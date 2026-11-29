@@ -22,6 +22,10 @@ contract MarketHandler is Test {
     uint256 public buys;
     uint256 public sells;
     uint256 public calls;
+    /// @dev Buy attempts made while a trade could legitimately succeed (market trading, before the halt, token not
+    ///      paused). A run can contain none at all: at high run counts the fuzzer generates single-selector runs,
+    ///      e.g. 200 warps. The "some trade succeeded" check applies only to runs that actually tried to trade.
+    uint256 public tradableAttempts;
     address public oracle;
     address public factoryAddr;
     bool public claimFailed;
@@ -46,6 +50,9 @@ contract MarketHandler is Test {
         address who = actors[a % 8];
         k = uint8(bound(k, 0, m.config().n - 1));
         sh = bound(sh, 1, 2 * (m.config().bWad / 1e12));
+        if (m.state() == ILMSRMarket.State.Trading && block.timestamp < halt && !token.oraclePaused()) {
+            ++tradableAttempts;
+        }
         vm.prank(who);
         try m.buy(k, sh, type(uint256).max, type(uint64).max, address(0)) {
             ++buys;
@@ -201,7 +208,9 @@ contract LMSRMarketInvariantTest is MarketFixture {
         if (vm.envOr("LOG_TRADES", false)) emit log_named_uint("endedVoid", h.endedVoid());
         if (vm.envOr("LOG_TRADES", false)) emit log_named_uint("claimsPaid", h.claimsPaid());
         if (vm.envOr("LOG_TRADES", false)) emit log_named_uint("sweeps", h.sweeps());
-        if (h.calls() >= 50) assertGt(h.buys() + h.sells(), 0, "no trade succeeded in a run");
+        if (h.tradableAttempts() >= 10) {
+            assertGt(h.buys() + h.sells(), 0, "no trade succeeded although trades were possible");
+        }
     }
 
     function invariant_I7_noTradeAfterHalt() public view {
