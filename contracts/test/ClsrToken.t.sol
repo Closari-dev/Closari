@@ -60,10 +60,14 @@ contract ClsrTokenTest is Test {
         calls[7] = abi.encodeWithSignature("transferOwnership(address)", address(this));
         calls[8] = abi.encodeWithSignature("blacklist(address)", distributor);
         calls[9] = abi.encodeWithSignature("setBlocked(address,bool)", distributor, true);
-        for (uint256 i; i < calls.length; ++i) {
-            vm.prank(distributor);
-            (bool ok,) = address(tok).call(calls[i]);
-            assertFalse(ok);
+        address[2] memory callers = [address(this), distributor]; // the deployer and the recipient
+        for (uint256 c; c < callers.length; ++c) {
+            for (uint256 i; i < calls.length; ++i) {
+                vm.prank(callers[c]);
+                (bool ok, bytes memory ret) = address(tok).call(calls[i]);
+                assertFalse(ok);
+                assertEq(ret.length, 0); // an unmatched selector with no fallback reverts with empty data
+            }
         }
         assertEq(tok.totalSupply(), SUPPLY);
         assertEq(tok.balanceOf(distributor), SUPPLY);
