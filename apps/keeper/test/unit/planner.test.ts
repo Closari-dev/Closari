@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { type Action, actionKey, closeFinalAt, pipelinePending, plan } from "../../src/planner.ts";
+import {
+  type Action,
+  actionKey,
+  claimKey,
+  closeFinalAt,
+  pipelinePending,
+  plan,
+} from "../../src/planner.ts";
 import {
   addr,
   CFG,
@@ -300,6 +307,42 @@ describe("pushes, delay and backoff", () => {
     const mem = { ...MEM, backoffUntil: new Map([[`recordOpen:${T1}:${D}`, OPEN + 30]]) };
     expect(plan(snap({ now: OPEN + 29, days: [d] }), CFG, mem)).toEqual([]);
     expect(kinds(plan(snap({ now: OPEN + 30, days: [d] }), CFG, mem))).toEqual(["recordOpen"]);
+  });
+
+  test("claims back off per account: a deferred account leaves its chunk until its time", () => {
+    const [a, b, c] = [addr(0x501), addr(0x502), addr(0x503)];
+    const claims = [a, b, c].map((account) => ({ account, amount: 1n }));
+    const m = market(0, { state: 1, live: false, claims });
+    const s = (now: number) => snap({ now, days: [finishedDay({ markets: [m], marketCount: 1 })] });
+    const mem = { ...MEM, backoffUntil: new Map([[claimKey(m.address, b), CLOSE + 1_000]]) };
+    const cfg = { ...CFG, claimChunk: 2 };
+    const many = (now: number) => plan(s(now), cfg, mem).filter((x) => x.kind === "claimMany");
+    expect(many(CLOSE + 999).map((x) => x.kind === "claimMany" && x.accounts)).toEqual([[a, c]]);
+    expect(many(CLOSE + 1_000).map((x) => x.kind === "claimMany" && x.accounts)).toEqual([
+      [a, b],
+      [c],
+    ]);
+  });
+
+  test("the hot spare skips the non-urgent pushes but still claims the bounty", () => {
+    const claims = [{ account: addr(0x501), amount: 1n }];
+    const ms = [market(0, { state: 1, live: false, claims })];
+    const s = snap({
+      now: CLOSE + 4_000,
+      bountyOwed: 5_000_000n,
+      treasuryOwed: 1n,
+      owedWithdrawals: [{ receiver: addr(0x99), amount: 7n }],
+      pool: { tradedLive: 0n, maturedQueuePending: true, reserved: 0n, navInstant: 1n },
+      days: [finishedDay({ markets: ms, marketCount: 1 })],
+    });
+    expect(kinds(plan(s, CFG, MEM))).toEqual([
+      "processQueue",
+      "claimBounty",
+      "claimTreasury",
+      "claimWithdrawal",
+      "claimMany",
+    ]);
+    expect(kinds(plan(s, { ...CFG, actionDelaySeconds: 20 }, MEM))).toEqual(["claimBounty"]);
   });
 
   test("action keys", () => {

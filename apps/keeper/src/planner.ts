@@ -56,6 +56,11 @@ export type PlannerConfig = Pick<
   | "bountyClaimMin"
 >;
 
+/** Backoff key for one trader account on one market (a payout refused again is retried later). */
+export function claimKey(market: Address, account: Address): string {
+  return `claim:${market}:${account}`;
+}
+
 export function actionKey(a: Action): string {
   switch (a.kind) {
     case "distribute":
@@ -178,7 +183,11 @@ export function plan(s: Snapshot, cfg: PlannerConfig, mem: PlannerMemory): Actio
     sweeps.forEach(push);
   }
 
-  if (s.pool.tradedLive === 0n && s.pool.maturedQueuePending) {
+  // The hot spare (delay > 0) covers only the time-critical steps and its own bounty claim; the
+  // due-0 pushes (queue, treasury, LP payouts, trader claims) are left to the primary.
+  const primary = cfg.actionDelaySeconds === 0;
+
+  if (primary && s.pool.tradedLive === 0n && s.pool.maturedQueuePending) {
     push({ kind: "processQueue", maxItems: cfg.maxQueueItems, due: 0 });
   }
 
@@ -202,17 +211,23 @@ export function plan(s: Snapshot, cfg: PlannerConfig, mem: PlannerMemory): Actio
   if (s.bountyOwed > 0n && s.bountyOwed >= cfg.bountyClaimMin) {
     push({ kind: "claimBounty", due: 0 });
   }
-  if (s.treasuryOwed > 0n && mem.treasuryDay !== utcDay(s.now)) {
+  if (primary && s.treasuryOwed > 0n && mem.treasuryDay !== utcDay(s.now)) {
     push({ kind: "claimTreasury", due: 0 });
   }
-  for (const w of s.owedWithdrawals)
-    push({ kind: "claimWithdrawal", receiver: w.receiver, due: 0 });
-  if (cfg.claimTraders) {
+  if (primary) {
+    for (const w of s.owedWithdrawals)
+      push({ kind: "claimWithdrawal", receiver: w.receiver, due: 0 });
+  }
+  if (primary && cfg.claimTraders) {
     const markets = [
       ...s.days.flatMap((d) => d.markets.map((m) => ({ market: m.address, claims: m.claims }))),
       ...s.deferredClaims,
     ];
-    for (const { market, claims } of markets) {
+    for (const { market, claims: all } of markets) {
+      // Per-account backoff: drop deferred accounts first so chunk indices stay stable for the rest.
+      const claims = all.filter(
+        (c) => (mem.backoffUntil.get(claimKey(market, c.account)) ?? 0) <= s.now,
+      );
       for (let i = 0; i * cfg.claimChunk < claims.length; i++) {
         const accounts = claims
           .slice(i * cfg.claimChunk, (i + 1) * cfg.claimChunk)
