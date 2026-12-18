@@ -488,8 +488,7 @@ contract PoolHandler is Test {
         uint256 which = r % 7;
         uint256 x = r / 7;
         if (which == 0) {
-            vm.prank(actors[x % N]);
-            try hp.claimWithdrawal() {}
+            try hp.claimWithdrawal(actors[x % N]) {}
             catch (bytes memory e) {
                 _note(e);
             }

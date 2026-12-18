@@ -215,30 +215,28 @@ contract HousePoolTest is PoolUnitFixture {
         _withdraw(lp1, 50_000e6); // 49,875 net
     }
 
-    function test_withdrawInstant_frozenReceiver_deferredThenClaimed() public {
+    /// The caller picked the receiver and can retry: a refused payout reverts the whole exit and nothing moves.
+    function test_withdrawInstant_refusedPayout_reverts() public {
         _deposit(lp1, 10_000e6);
-        usdg.setFrozen(lp1, true);
-        vm.expectEmit(true, false, false, true, address(hp));
-        emit IHousePool.WithdrawDeferred(lp1, 4_987_500_000);
+        uint256 free0 = hp.freeCash();
+        uint256 supply0 = hp.totalSupply();
+        uint256 shares0 = hp.balanceOf(lp1);
+        usdg.setFrozen(lp2, true);
         vm.prank(lp1);
-        uint256 out = hp.withdrawInstant(5_000e6, lp1, 0);
-        gWithdrawn += out;
-        _checkLedger();
-        assertEq(hp.owedWithdrawal(lp1), out);
-        assertEq(hp.owedTotal(), out);
+        vm.expectRevert(abi.encodeWithSelector(MockUSDG.Frozen.selector, lp2));
+        hp.withdrawInstant(5_000e6, lp2, 0);
+        usdg.setPaused(true);
         vm.prank(lp1);
-        hp.claimWithdrawal(); // still frozen: stays owed, no revert
-        assertEq(hp.owedWithdrawal(lp1), out);
-        usdg.setFrozen(lp1, false);
-        vm.prank(lp1);
-        hp.claimWithdrawal();
-        assertEq(hp.owedWithdrawal(lp1), 0);
+        vm.expectRevert(MockUSDG.Paused.selector);
+        hp.withdrawInstant(5_000e6, lp1, 0);
+        assertEq(hp.freeCash(), free0);
+        assertEq(hp.totalSupply(), supply0);
+        assertEq(hp.balanceOf(lp1), shares0);
+        assertEq(hp.owedWithdrawal(lp1) + hp.owedWithdrawal(lp2), 0, "nothing deferred");
         assertEq(hp.owedTotal(), 0);
-        assertEq(usdg.balanceOf(lp1), out);
-        vm.prank(lp1);
-        vm.expectRevert(IHousePool.ZeroAmount.selector);
-        hp.claimWithdrawal();
-        _checkLedger();
+        usdg.setPaused(false);
+        _withdraw(lp1, 5_000e6); // the retry is paid
+        assertEq(usdg.balanceOf(lp1), 4_987_500_000);
     }
 
     function test_withdrawInstant_dustPaysNothing() public {

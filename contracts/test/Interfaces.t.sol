@@ -32,7 +32,7 @@ contract InterfacesTest is Test {
         assertEq(IHousePool.allocate.selector, bytes4(keccak256("allocate(address,uint256)")));
         assertEq(IFeeRouter.creditBounty.selector, bytes4(keccak256("creditBounty(address,uint256)")));
         assertEq(IFeeRouter.fundBounty.selector, bytes4(keccak256("fundBounty(uint256)")));
-        assertEq(IHousePool.claimWithdrawal.selector, bytes4(keccak256("claimWithdrawal()")));
+        assertEq(IHousePool.claimWithdrawal.selector, bytes4(keccak256("claimWithdrawal(address)")));
         assertEq(IHousePool.setLimits.selector, bytes4(keccak256("setLimits(uint16,uint16,uint16)")));
         assertEq(IHousePool.limits.selector, bytes4(keccak256("limits()")));
         assertEq(IHousePool.tradedLiveMarkets.selector, bytes4(keccak256("tradedLiveMarkets()")));

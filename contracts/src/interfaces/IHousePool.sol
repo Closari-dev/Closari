@@ -28,8 +28,10 @@ interface IHousePool {
     event WithdrawProcessed(uint256 indexed id, uint256 assets);
     event Allocated(address indexed market, uint256 budget);
     event Swept(address indexed market, uint256 budget, uint256 returned);
-    /// @notice A payout USDG refused (frozen receiver, paused token); `claimWithdrawal` pays it later.
+    /// @notice A queue payout USDG refused (frozen receiver, paused token); `claimWithdrawal` pays it later.
     event WithdrawDeferred(address indexed receiver, uint256 assets);
+    /// @notice A deferred payout reached its receiver.
+    event WithdrawClaimed(address indexed receiver, uint256 assets);
     event LimitsSet(uint16 maxBudgetBps, uint16 maxReservedBps, uint16 exitFeeBps);
 
     function deposit(uint256 assets, address receiver, uint256 minShares) external returns (uint256 shares);
@@ -45,11 +47,13 @@ interface IHousePool {
         bytes32 r,
         bytes32 s
     ) external returns (uint256);
+    /// @notice Pays at once, less the exit fee. A payout USDG refuses reverts the whole call; nothing is deferred.
     function withdrawInstant(uint256 shares, address receiver, uint256 minAssets) external returns (uint256 assets);
     function requestWithdraw(uint256 shares, address receiver) external returns (uint256 id);
     function processQueue(uint256 maxItems) external;
-    /// @notice Pays the caller what refused payouts left owed to it. A transfer refused again stays owed.
-    function claimWithdrawal() external;
+    /// @notice Anyone; pays `receiver` what refused queue payouts left owed to it. Nothing owed: returns. A transfer
+    ///         refused again stays owed.
+    function claimWithdrawal(address receiver) external;
 
     function allocate(address market, uint256 budget) external;
     function onMark(int256 dWorst, int256 dBest) external;

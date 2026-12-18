@@ -205,10 +205,58 @@ contract HousePoolQueueTest is PoolUnitFixture {
         assertEq(hp.owedWithdrawal(lp3), 10_000e6);
         assertEq(usdg.balanceOf(lp2), 10_000e6, "the next request was still paid");
         assertEq(hp.queueHead(), 2);
+        hp.claimWithdrawal(lp3); // still frozen: stays owed, no revert
+        assertEq(hp.owedWithdrawal(lp3), 10_000e6);
         usdg.setFrozen(lp3, false);
-        vm.prank(lp3);
-        hp.claimWithdrawal();
+        vm.expectEmit(true, false, false, true, address(hp));
+        emit IHousePool.WithdrawClaimed(lp3, 10_000e6);
+        vm.prank(lp1);
+        hp.claimWithdrawal(lp3); // anyone may push it
         assertEq(usdg.balanceOf(lp3), 10_000e6);
+        assertEq(hp.owedWithdrawal(lp3), 0);
+        assertEq(hp.owedTotal(), 0);
+        _checkLedger();
+    }
+
+    /// A receiver contract that cannot call the pool is still paid: anyone pushes its deferred payout.
+    function test_claimWithdrawal_pushedToAReceiverThatCannotCall() public {
+        address vault = address(new NoCalls());
+        _track(vault);
+        _deposit(lp1, 50_000e6);
+        vm.prank(lp1);
+        hp.requestWithdraw(10_000e6, vault);
+        usdg.setFrozen(vault, true);
+        _cycle();
+        hp.processQueue(10);
+        gWithdrawn += 10_000e6;
+        _checkLedger();
+        assertEq(hp.owedWithdrawal(vault), 10_000e6);
+        usdg.setFrozen(vault, false);
+        vm.prank(lp2);
+        hp.claimWithdrawal(vault);
+        assertEq(usdg.balanceOf(vault), 10_000e6);
+        assertEq(hp.owedTotal(), 0);
+        _checkLedger();
+    }
+
+    function test_claimWithdrawal_nothingOwed_returns() public {
+        vm.recordLogs();
+        hp.claimWithdrawal(lp1);
+        assertEq(vm.getRecordedLogs().length, 0);
+    }
+
+    function test_claimWithdrawal_refusedAgain_staysOwed() public {
+        _deposit(lp1, 50_000e6);
+        _request(lp1, 10_000e6);
+        usdg.setFrozen(lp1, true);
+        _cycle();
+        _process(10);
+        usdg.setPaused(true);
+        vm.expectEmit(true, false, false, true, address(hp));
+        emit IHousePool.WithdrawDeferred(lp1, 10_000e6);
+        hp.claimWithdrawal(lp1);
+        assertEq(hp.owedWithdrawal(lp1), 10_000e6);
+        assertEq(hp.owedTotal(), 10_000e6);
         _checkLedger();
     }
 
@@ -319,3 +367,6 @@ contract HousePoolQueueTest is PoolUnitFixture {
         assertEq(hp.queueHead(), 1);
     }
 }
+
+/// @dev A receiver with no functions: it can hold USDG but can never call the pool.
+contract NoCalls {}

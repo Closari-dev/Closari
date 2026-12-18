@@ -15,7 +15,8 @@ import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 ///         keeps its own ledger and never prices off `balanceOf`, so donations change nothing. Two prices:
 ///         `navInstant = freeCash + Σ worst` for instant exits, caps and the queue; `navDeposit = freeCash + Σ best`
 ///         for deposits. Markets may call it only if `allocate` funded them (its own registry); it subtracts its own
-///         stored marks at the sweep. Every refused payout is kept owed (`owedWithdrawal`), never reverted.
+///         stored marks at the sweep. A refused queue payout is kept owed (`owedWithdrawal`); a refused instant exit
+///         reverts.
 contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     using SafeTransferLib for address;
 
@@ -165,7 +166,8 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         if (assets < minAssets) revert Slippage();
         _burn(msg.sender, shares);
         freeCash -= assets; // the exit fee stays in the pool
-        _pay(receiver, assets);
+        // The caller picked the receiver and can retry: a refused payout reverts the exit, nothing is deferred.
+        if (assets != 0) _send(receiver, assets);
         emit WithdrawInstant(msg.sender, receiver, shares, assets, fee);
     }
 
@@ -205,12 +207,18 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         }
     }
 
-    function claimWithdrawal() external nonReentrant {
-        uint256 amount = owedWithdrawal[msg.sender];
-        if (amount == 0) revert ZeroAmount();
-        owedWithdrawal[msg.sender] = 0;
+    /// @dev Anyone may push a deferred payout to its receiver, so a receiver contract that cannot call the pool is
+    ///      still paid. Nothing owed: returns. A transfer refused again stays owed.
+    function claimWithdrawal(address receiver) external nonReentrant {
+        uint256 amount = owedWithdrawal[receiver];
+        if (amount == 0) return;
+        owedWithdrawal[receiver] = 0;
         owedTotal -= amount;
-        _pay(msg.sender, amount);
+        if (TryTransfer.tryTransfer(USDG, receiver, amount)) {
+            emit WithdrawClaimed(receiver, amount);
+        } else {
+            _defer(receiver, amount);
+        }
     }
 
     // ------------------------------------------------------------------ market side
@@ -231,7 +239,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         sumWorst += budget;
         sumBest += budget;
         marketInfo[market] = MarketInfo({worst: b, best: b, budget: b, live: true, traded: false});
-        _sendBudget(market, budget);
+        _send(market, budget);
         emit Allocated(market, budget);
     }
 
@@ -358,11 +366,12 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         IUSDG(USDG).receiveWithAuthorization(from, address(this), assets, validAfter, validBefore, nonce, v, r, s);
     }
 
-    /// @dev Bubbles the token's raw revert data: an out-of-gas transfer stays empty, so the factory reverts the whole
-    ///      listing (AllocationFailed) instead of skipping the market (M1 obligation 3).
-    function _sendBudget(address market, uint256 budget) internal {
+    /// @dev Transfers or reverts, bubbling the token's raw revert data: in `allocate` an out-of-gas transfer stays
+    ///      empty, so the factory reverts the whole listing (AllocationFailed) instead of skipping the market (M1
+    ///      obligation 3). A transfer that returns false reverts TransferFailed.
+    function _send(address to, uint256 amount) internal {
         // slither-disable-next-line low-level-calls
-        (bool ok, bytes memory ret) = USDG.call(abi.encodeCall(IUSDG.transfer, (market, budget)));
+        (bool ok, bytes memory ret) = USDG.call(abi.encodeCall(IUSDG.transfer, (to, amount)));
         if (!ok) {
             assembly ("memory-safe") {
                 revert(add(ret, 0x20), mload(ret))
@@ -373,10 +382,14 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         }
     }
 
-    /// @dev Pays, or keeps the amount owed when USDG refuses: the caller's transaction never reverts for it.
+    /// @dev Pays, or keeps the amount owed when USDG refuses: the queue never reverts for it.
     function _pay(address to, uint256 amount) internal {
         if (amount == 0) return;
         if (TryTransfer.tryTransfer(USDG, to, amount)) return;
+        _defer(to, amount);
+    }
+
+    function _defer(address to, uint256 amount) internal {
         owedWithdrawal[to] += amount;
         owedTotal += amount;
         emit WithdrawDeferred(to, amount);

@@ -300,6 +300,11 @@ Found in the M1 final review. Each later milestone must honour these; the M1 fac
 - Why: refused LP payouts are kept owed and claimed later; the caps are timelocked parameters; every `allocate` refusal needs a named error (M1 obligation 3); the keeper needs `tradedLiveMarkets` to know when `processQueue` can run (M7 spec §3, §7).
 - Affects: M4 keeper (sweep, then `processQueue`, then `listDay`), M4 indexer (`WithdrawDeferred`), M5 app (LP screens), M8 deploy (limits through the timelock).
 
+### 2026-12-18 — IHousePool.claimWithdrawal(address) and WithdrawClaimed (M7)
+- Change: `claimWithdrawal()` becomes `claimWithdrawal(address receiver)`: anyone may call it, and it pays `owedWithdrawal[receiver]` to `receiver`; nothing owed returns without reverting; a transfer refused again stays owed (`WithdrawDeferred`). Adds `event WithdrawClaimed(address indexed receiver, uint256 assets)`. `withdrawInstant` no longer defers: a refused payout reverts the whole call, since the caller picked the receiver and can retry. Only `processQueue` defers.
+- Why: under the caller-pays form, a receiver contract that cannot call the pool would never collect a deferred payout and its funds would be stranded. The push form matches `FeeRouter.claimBounty(address)` and `claimBuilder(address, address[])`.
+- Affects: M4 keeper (may push deferred payouts), M4 indexer (`WithdrawClaimed`), M5 app (LP screens).
+
 ### 2026-12-18 — IFeeRouter: treasury, bounty debts, errors and events (M7)
 - Change: adds `claimTreasury()`, `setTreasury(address)` (onlyTimelock, non-zero), `bountyOwed(address)`, `bountyOwedTotal()`, events `BountyCredited`, `BuilderClaimed`, `TreasuryClaimed`, `TreasurySet`, `PayoutDeferred`, and errors `UnknownMarket`, `NotSettlementSource`, `NotTimelock`, `ZeroAddress`. `bountyBalance()` keeps its meaning: what can still be credited. No existing signature changes.
 - Why: `creditBounty` caps at the uncommitted fund and never reverts (M1 obligation 4); the treasury share accrues and is pulled; refused payouts stay owed (M7 spec §4).
