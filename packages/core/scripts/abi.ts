@@ -22,8 +22,15 @@ export const INTERFACES = [
   "IBeacon",
   "IUSDG",
 ] as const;
-// Contracts whose ABIs are exported once they exist (added in Tasks 7–9).
-export const CONTRACTS = ["ExchangeCalendar", "StockTokenAllowList", "MarketFactory"] as const;
+// Deployed contracts whose full ABIs (public getters and contract-level errors beyond the interfaces) are exported.
+export const CONTRACTS = [
+  "ExchangeCalendar",
+  "StockTokenAllowList",
+  "MarketFactory",
+  "HousePool",
+  "FeeRouter",
+  "SettlementOracle",
+] as const;
 
 type AbiItem = { type: string; name?: string; inputs?: { type: string }[] };
 

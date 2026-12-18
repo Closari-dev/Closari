@@ -223,6 +223,7 @@ contract DeployLocal is Script {
             }
         } else {
             _setAsset(dep, dep.nvda, address(new MockAggregator(8, "RHNVDA / USD")), "NVDA");
+            _extraLocalTokens(dep);
         }
 
         _viaTimelock(
@@ -302,6 +303,19 @@ contract DeployLocal is Script {
         _viaTimelock(
             dep.timelock, address(dep.allowList), abi.encodeCall(StockTokenAllowList.setAsset, (token, a)), ticker
         );
+    }
+
+    /// @dev Local chain only (M4): CLOSARI_LOCAL_TOKENS="NVDA,TSLA,SPY" adds a mock stock token, a mock feed and an
+    ///      allow-list entry for every ticker after NVDA (which is always first and the only one listed here).
+    ///      MockStockToken has no immutables, so each copy shares the genuine codehash.
+    function _extraLocalTokens(Deployed memory dep) internal {
+        string[] memory tickers = vm.split(vm.envOr("CLOSARI_LOCAL_TOKENS", string("NVDA")), ",");
+        for (uint256 i; i < tickers.length; ++i) {
+            if (keccak256(bytes(tickers[i])) == keccak256("NVDA")) continue;
+            address token = address(new MockStockToken(1e18));
+            _setAsset(dep, token, address(new MockAggregator(8, string.concat("RH", tickers[i], " / USD"))), tickers[i]);
+            console2.log(string.concat("token    ", tickers[i]), token);
+        }
     }
 
     function _viaTimelock(Timelock tl, address to, bytes memory data, string memory salt) internal {
