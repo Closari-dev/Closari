@@ -26,14 +26,27 @@ abstract contract PoolUnitFixture is Test {
     int256 internal gPnl;
     uint256 internal gFees;
     StubPoolMarket[] internal stubs;
+    /// @dev Every address that can be owed a withdrawal: the ghost owed sum is taken over these, not over `owedTotal`.
+    address[] internal actors;
+    mapping(address => bool) internal isActor;
 
     function setUp() public virtual {
         vm.warp(T0);
         usdg = new MockUSDG();
         hp = new HousePool(address(usdg), router, factory, timelock);
+        _track(lp1);
+        _track(lp2);
+        _track(lp3);
+    }
+
+    function _track(address who) internal {
+        if (isActor[who]) return;
+        isActor[who] = true;
+        actors.push(who);
     }
 
     function _deposit(address who, uint256 assets) internal returns (uint256 shares) {
+        _track(who);
         usdg.mint(who, assets);
         vm.prank(who);
         usdg.approve(address(hp), assets);
@@ -90,6 +103,7 @@ abstract contract PoolUnitFixture is Test {
     }
 
     function _request(address who, uint256 shares) internal returns (uint256 id) {
+        _track(who);
         vm.prank(who);
         id = hp.requestWithdraw(shares, who);
         _checkLedger();
@@ -119,22 +133,37 @@ abstract contract PoolUnitFixture is Test {
             int256(gDeposited) - int256(gWithdrawn) + gPnl + int256(gFees),
             "I6: freeCash + reserved = deposited - withdrawn + realised P&L + fees"
         );
-        uint256 sw;
-        uint256 sb;
-        uint256 res;
-        uint256 traded;
+        // Independent expectations: a live stub holds exactly its budget in USDG (nothing else reaches it before the
+        // sweep), and its worst/best are that budget plus the marks the stub itself was told to report.
+        int256 gSumWorst;
+        int256 gSumBest;
+        uint256 gReserved;
+        uint256 gTraded;
         for (uint256 i; i < stubs.length; ++i) {
-            (uint128 w, uint128 b, uint128 budget, bool live, bool tr) = hp.marketInfo(address(stubs[i]));
-            if (!live) continue;
-            sw += w;
-            sb += b;
-            res += budget;
-            if (tr) ++traded;
+            StubPoolMarket s = stubs[i];
+            (uint128 w, uint128 b, uint128 budget, bool live, bool tr) = hp.marketInfo(address(s));
+            uint256 funded = usdg.balanceOf(address(s));
+            bool gLive = funded != 0 && !s.ghostSwept();
+            assertEq(live, gLive, "ghost: live");
+            if (!gLive) continue;
+            assertEq(budget, funded, "ghost: budget");
+            assertEq(tr, s.ghostTraded(), "ghost: traded");
+            assertEq(int256(uint256(w)), int256(funded) + s.ghostWorst(), "ghost: market worst");
+            assertEq(int256(uint256(b)), int256(funded) + s.ghostBest(), "ghost: market best");
+            gSumWorst += int256(funded) + s.ghostWorst();
+            gSumBest += int256(funded) + s.ghostBest();
+            gReserved += funded;
+            if (s.ghostTraded()) ++gTraded;
         }
-        assertEq(hp.sumWorst(), sw, "I13: sumWorst");
-        assertEq(hp.sumBest(), sb, "I13: sumBest");
-        assertEq(hp.tradedLiveMarkets(), traded, "I13: tradedLive");
-        assertEq(hp.reserved(), res, "reserved = live budgets");
-        assertGe(usdg.balanceOf(address(hp)), hp.freeCash() + hp.owedTotal(), "solvency");
+        assertEq(int256(hp.sumWorst()), gSumWorst, "I13: sumWorst");
+        assertEq(int256(hp.sumBest()), gSumBest, "I13: sumBest");
+        assertEq(hp.tradedLiveMarkets(), gTraded, "I13: tradedLive");
+        assertEq(hp.reserved(), gReserved, "reserved = live budgets");
+        uint256 gOwed;
+        for (uint256 i; i < actors.length; ++i) {
+            gOwed += hp.owedWithdrawal(actors[i]);
+        }
+        assertEq(hp.owedTotal(), gOwed, "owedTotal = sum of owed amounts");
+        assertGe(usdg.balanceOf(address(hp)), hp.freeCash() + gOwed, "solvency");
     }
 }

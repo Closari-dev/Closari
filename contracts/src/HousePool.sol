@@ -35,7 +35,6 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     }
 
     error ZeroAddress();
-    error NotYetImplemented();
 
     bytes32 public constant DEPOSIT_TYPEHASH =
         keccak256("ClosariDeposit(address from,uint256 assets,address receiver,uint256 minShares,bytes32 salt)");
@@ -167,12 +166,38 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         emit WithdrawInstant(msg.sender, receiver, shares, assets, fee);
     }
 
-    function requestWithdraw(uint256, address) external pure returns (uint256) {
-        revert NotYetImplemented();
+    /// @dev The shares move into the pool and stay in totalSupply until processed, so the queue is priced with
+    ///      everyone else. Requests cannot be cancelled.
+    function requestWithdraw(uint256 shares, address receiver) external nonReentrant returns (uint256 id) {
+        if (shares == 0) revert ZeroAmount();
+        if (receiver == address(0)) revert ZeroAddress();
+        _transfer(msg.sender, address(this), shares);
+        id = queueTail++;
+        requests[id] =
+            Request({owner: msg.sender, requestedAt: uint64(block.timestamp), receiver: receiver, shares: shares});
+        queuedShares += shares;
+        emit WithdrawQueued(id, msg.sender, shares);
     }
 
-    function processQueue(uint256) external pure {
-        revert NotYetImplemented();
+    /// @dev Anyone, only while no traded market is live: then every live market is untraded and navInstant is exact.
+    ///      Oldest first; stops at the first request that free cash cannot cover. No exit fee. A refused payout is
+    ///      kept owed, so a frozen receiver never blocks the queue.
+    function processQueue(uint256 maxItems) external nonReentrant {
+        if (_tradedLive != 0) revert MarketsTrading();
+        uint256 head = queueHead;
+        uint256 end = queueTail;
+        for (uint256 i = 0; i < maxItems && head < end; ++i) {
+            Request memory q = requests[head];
+            uint256 assets = FixedPointMathLib.mulDiv(q.shares, navInstant(), totalSupply());
+            if (assets > freeCash) break;
+            delete requests[head];
+            queueHead = ++head;
+            _burn(address(this), q.shares);
+            queuedShares -= q.shares;
+            freeCash -= assets;
+            _pay(q.receiver, assets);
+            emit WithdrawProcessed(head - 1, assets);
+        }
     }
 
     function claimWithdrawal() external nonReentrant {
@@ -349,7 +374,9 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
 
     function _setLimits(uint16 maxBudgetBps, uint16 maxReservedBps, uint16 exitFeeBps) internal {
         if (maxBudgetBps > MAX_BUDGET_BPS_CAP || maxReservedBps > MAX_RESERVED_BPS_CAP || exitFeeBps > EXIT_FEE_BPS_CAP)
-        revert BadLimits();
+        {
+            revert BadLimits();
+        }
         (_maxBudgetBps, _maxReservedBps, _exitFeeBps) = (maxBudgetBps, maxReservedBps, exitFeeBps);
         emit LimitsSet(maxBudgetBps, maxReservedBps, exitFeeBps);
     }
