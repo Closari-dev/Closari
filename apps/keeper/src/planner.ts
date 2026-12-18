@@ -44,7 +44,12 @@ export type Action =
   | { kind: "claimWithdrawal"; receiver: Address; due: number }
   | { kind: "claimMany"; market: Address; chunk: number; accounts: Address[]; due: number };
 
-export type PlannerMemory = { backoffUntil: ReadonlyMap<string, number>; treasuryDay: number };
+export type PlannerMemory = {
+  backoffUntil: ReadonlyMap<string, number>;
+  treasuryDay: number;
+  /** When each action key first became plannable (nextFirstSeen): the spare's delay counts from there. */
+  firstSeen: ReadonlyMap<string, number>;
+};
 export type PlannerConfig = Pick<
   KeeperConfig,
   | "actionDelaySeconds"
@@ -142,10 +147,45 @@ export function pipelinePending(s: Snapshot, beforeDay: number): string[] {
   return out;
 }
 
+/** The due actions (M4 spec §5). An action is ready once now >= max(due, firstSeen ?? now) + ACTION_DELAY_SECONDS
+ *  and its key is not backed off. Counting the delay from when the action first became plannable matters for
+ *  state-gated steps: a listing is due at the previous close and a sweep at closeFinalAt, both long before the
+ *  primary can send them, so a delay from `due` alone would let the hot spare race the primary. */
 export function plan(s: Snapshot, cfg: PlannerConfig, mem: PlannerMemory): Action[] {
+  return planWith(s, cfg, mem, false);
+}
+
+/** The keys plan() would emit with every delay already served: the actions plannable now (backoff still applies).
+ *  The keeper feeds them to nextFirstSeen before calling plan(). */
+export function plannableKeys(s: Snapshot, cfg: PlannerConfig, mem: PlannerMemory): string[] {
+  return planWith(s, cfg, mem, true).map(actionKey);
+}
+
+/** First-plannable times after a tick: known keys keep their time, new keys get `now`, and keys no longer plannable
+ *  are dropped. */
+export function nextFirstSeen(
+  prev: ReadonlyMap<string, number>,
+  keys: Iterable<string>,
+  now: number,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const k of keys) out.set(k, prev.get(k) ?? now);
+  return out;
+}
+
+function planWith(
+  s: Snapshot,
+  cfg: PlannerConfig,
+  mem: PlannerMemory,
+  delayServed: boolean,
+): Action[] {
   const out: Action[] = [];
-  const ready = (a: Action) =>
-    s.now >= a.due + cfg.actionDelaySeconds && (mem.backoffUntil.get(actionKey(a)) ?? 0) <= s.now;
+  const ready = (a: Action) => {
+    const key = actionKey(a);
+    if ((mem.backoffUntil.get(key) ?? 0) > s.now) return false;
+    if (delayServed) return s.now >= a.due;
+    return s.now >= Math.max(a.due, mem.firstSeen.get(key) ?? s.now) + cfg.actionDelaySeconds;
+  };
   const push = (a: Action) => {
     if (ready(a)) out.push(a);
   };
@@ -224,7 +264,8 @@ export function plan(s: Snapshot, cfg: PlannerConfig, mem: PlannerMemory): Actio
       ...s.deferredClaims,
     ];
     for (const { market, claims: all } of markets) {
-      // Per-account backoff: drop deferred accounts first so chunk indices stay stable for the rest.
+      // Per-account backoff: deferred accounts are dropped before chunking, so a chunk index names a different set
+      // of accounts while any account of the market is backed off.
       const claims = all.filter(
         (c) => (mem.backoffUntil.get(claimKey(market, c.account)) ?? 0) <= s.now,
       );

@@ -67,9 +67,9 @@ describe("nextBackoff", () => {
 
   test("a processQueue with deferrals leaves the queue key alone (receivers retry via claimWithdrawal)", () => {
     const queue: Action = { kind: "processQueue", maxItems: 20, due: 0 };
-    expect(nextBackoff(queue, r(queue, { deferred: 2 }), undefined, 0)).toBeNull();
+    expect(nextBackoff(queue, r(queue, { deferred: 2, processed: 2 }), undefined, 0)).toBeNull();
     expect(
-      nextBackoff(queue, r(queue, { deferred: 1 }), { until: 900, attempts: 2 }, 0),
+      nextBackoff(queue, r(queue, { deferred: 1, processed: 1 }), { until: 900, attempts: 2 }, 0),
     ).toBeNull();
     expect(nextBackoff(queue, r(queue, { status: "retry" }), undefined, 0)).toEqual({
       until: 30,
@@ -79,6 +79,26 @@ describe("nextBackoff", () => {
       until: 60,
       attempts: 1,
     });
+  });
+
+  test("a processQueue that processed nothing backs off 10 min, doubling to 24 h", () => {
+    const queue: Action = { kind: "processQueue", maxItems: 20, due: 0 };
+    expect(nextBackoff(queue, r(queue, { processed: 0 }), undefined, 100)).toEqual({
+      until: 700,
+      attempts: 1,
+    });
+    expect(
+      nextBackoff(queue, r(queue, { processed: 0 }), { until: 700, attempts: 1 }, 700),
+    ).toEqual({ until: 1_900, attempts: 2 });
+    expect(
+      nextBackoff(queue, r(queue, { processed: 0 }), { until: 0, attempts: 20 }, 0)?.until,
+    ).toBe(86_400);
+    // A queue that moved clears the key, even after earlier stalls.
+    expect(
+      nextBackoff(queue, r(queue, { processed: 1 }), { until: 1_900, attempts: 2 }, 0),
+    ).toBeNull();
+    // A count only matters for processQueue.
+    expect(nextBackoff(submit, r(submit, { processed: 0 }), undefined, 0)).toBeNull();
   });
 
   test("a claimMany with deferrals leaves its chunk key alone (backoff is per account)", () => {

@@ -15,7 +15,7 @@ import type { AlertSink } from "./alerts.ts";
 import type { Clients, Contracts } from "./chain.ts";
 import { findRound, latestRound } from "./chainlink.ts";
 import type { KeeperConfig } from "./config.ts";
-import { classify, revertName } from "./errors.ts";
+import { BENIGN, classify, revertName } from "./errors.ts";
 import type { Logger } from "./log.ts";
 import type { Action } from "./planner.ts";
 import type { PriceSource } from "./prices/source.ts";
@@ -34,6 +34,8 @@ export type ExecResult = {
   deferred?: number;
   /** claimMany only: the accounts of the market's ClaimDeferred events (backed off per account). */
   deferredAccounts?: Address[];
+  /** processQueue only: the WithdrawProcessed events in the receipt (0: the queue did not move). */
+  processed?: number;
   /** Skipped because no update exists for the tier asked. */
   noPrice?: boolean;
 };
@@ -75,6 +77,10 @@ const DEFERRED_EVENTS = [
   ...CLAIM_DEFERRED,
 ] as Abi;
 
+const WITHDRAW_PROCESSED = housePoolAbi.filter(
+  (i) => i.type === "event" && i.name === "WithdrawProcessed",
+) as Abi;
+
 /** The accounts of `market`'s ClaimDeferred events in a receipt. */
 function claimDeferredAccounts(logs: unknown[], market: Address): Address[] {
   return parseEventLogs({ abi: CLAIM_DEFERRED, logs: logs as never })
@@ -95,8 +101,20 @@ export class Executor {
 
   async run(a: Action, s: Snapshot): Promise<ExecResult> {
     try {
-      const receipt = await this.send(await this.build(a, s), a);
+      const call = await this.build(a, s);
+      const receipt = await this.send(call, a);
       if (receipt.status !== "success") {
+        // Lost a race inside the block (the other keeper's transaction landed first): not an alert.
+        const benign = await this.benignNow(call);
+        if (benign)
+          return {
+            action: a,
+            status: "skipped",
+            hash: receipt.hash,
+            gasUsed: receipt.gasUsed,
+            error: "reverted: the state moved on",
+            errorName: benign,
+          };
         this.d.alerts.raise(`reverted:${a.kind}`, "keeper transaction reverted", {
           action: a.kind,
           hash: receipt.hash,
@@ -113,6 +131,11 @@ export class Executor {
       };
       if (a.kind === "claimMany")
         res.deferredAccounts = claimDeferredAccounts(receipt.logs, a.market);
+      if (a.kind === "processQueue")
+        res.processed = parseEventLogs({
+          abi: WITHDRAW_PROCESSED,
+          logs: receipt.logs as never,
+        }).filter((l) => l.address.toLowerCase() === this.d.contracts.pool.toLowerCase()).length;
       return res;
     } catch (e) {
       if (e instanceof NoPrice)
@@ -295,6 +318,17 @@ export class Executor {
     );
     if (receipt.status !== "success")
       throw new Error(`mock setRound reverted on ${d.clFeed} (tx ${receipt.hash})`);
+  }
+
+  /** After a reverted receipt, simulates once more: the benign error name if the call now reverts with one. */
+  private async benignNow(call: Call): Promise<string | undefined> {
+    try {
+      await this.simulate(call);
+      return undefined;
+    } catch (e) {
+      const name = revertName(e);
+      return name !== undefined && BENIGN.has(name) ? name : undefined;
+    }
   }
 
   private simulate(call: Call) {

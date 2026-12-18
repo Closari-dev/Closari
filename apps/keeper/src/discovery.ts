@@ -86,8 +86,8 @@ export class Discovery {
           break;
       }
     }
-    // Sorting puts listings before their trades only when the listing is in an earlier block. A trade in the
-    // listing's own block cannot happen: markets are created and funded inside listDay.
+    // Sorting by block and log index puts every DayListed before the trades that follow it, in the same block too
+    // (another transaction later in the listing's block can trade), so no trade of a known market is missed.
     return trades;
   }
 

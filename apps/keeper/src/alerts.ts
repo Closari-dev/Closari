@@ -46,7 +46,11 @@ export function createAlerts(opts: {
           body: stringifyLine({ alert: key, msg, ...fields }),
           signal: AbortSignal.timeout(5_000),
         }).catch((e: unknown) =>
-          opts.log("warn", "alert webhook failed", { alert: key, error: String(e) }),
+          // The name only: a fetch error's message can hold the webhook URL, which is a secret.
+          opts.log("warn", "alert webhook failed", {
+            alert: key,
+            error: e instanceof Error ? e.name : "unknown",
+          }),
         );
       }
       return true;

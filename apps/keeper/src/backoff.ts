@@ -17,16 +17,21 @@ const grow = (base: number, cap: number, prev: Backoff | undefined, now: number)
   return { until: now + Math.min(cap, base * 2 ** (attempts - 1)), attempts };
 };
 
-/** M4 spec §5.7 and §6.1. Null clears the key's backoff. A sent claimMany or processQueue never backs off its
- *  key on deferral; failures (retry, alert, reverted) still do. */
+/** M4 spec §5.5, §5.7 and §6.1. Null clears the key's backoff. A sent claimMany or processQueue never backs off its
+ *  key on deferral; failures (retry, alert, reverted) still do. A sent processQueue that processed no request (the
+ *  head request needs more than the pool's free cash: HousePool stops without reverting) waits 10 min, doubling to
+ *  24 h, instead of sending the same no-op every tick. */
 export function nextBackoff(
   a: Action,
   r: ExecResult,
   prev: Backoff | undefined,
   now: number,
 ): Backoff | null {
-  if (r.status === "sent")
+  if (r.status === "sent") {
+    if (a.kind === "processQueue")
+      return r.processed === 0 ? grow(PAYOUT_BASE, PAYOUT_CAP, prev, now) : null;
     return r.deferred && PAYOUTS.has(a.kind) ? grow(PAYOUT_BASE, PAYOUT_CAP, prev, now) : null;
+  }
   if (r.status === "skipped") {
     const improving = (a.kind === "recordOpen" || a.kind === "submitClose") && a.minTier > 1;
     return r.noPrice && improving ? grow(30, 30, prev, now) : null;

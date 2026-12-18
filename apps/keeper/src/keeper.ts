@@ -8,7 +8,14 @@ import { Discovery } from "./discovery.ts";
 import { type ExecResult, Executor } from "./executor.ts";
 import { jsonLogger, type Logger } from "./log.ts";
 import { runMonitor } from "./monitor.ts";
-import { type Action, actionKey, plan } from "./planner.ts";
+import {
+  type Action,
+  actionKey,
+  nextFirstSeen,
+  type PlannerMemory,
+  plan,
+  plannableKeys,
+} from "./planner.ts";
 import { HermesSource } from "./prices/hermes.ts";
 import { MockSource } from "./prices/mock.ts";
 import type { PriceSource } from "./prices/source.ts";
@@ -51,6 +58,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const blockTimes = new Map<bigint, number>();
   const address = clients.account.address;
   let treasuryDay = -1;
+  let firstSeen = new Map<string, number>();
   let prevNow: number | null = null;
 
   const blockTime = async (bn: bigint) => {
@@ -120,10 +128,14 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       ]);
       const newTrades = await discovery.sync(clients.client, head.number, cfg.logChunkBlocks);
       const s = await snapshotAt(head);
-      const planned = plan(s, cfg, {
+      const mem: PlannerMemory = {
         backoffUntil: new Map([...backoff].map(([k, v]) => [k, v.until])),
         treasuryDay,
-      });
+        firstSeen,
+      };
+      // The hot spare's delay runs from when an action first became plannable (spec §2, hot spare).
+      firstSeen = nextFirstSeen(firstSeen, plannableKeys(s, cfg, mem), s.now);
+      const planned = plan(s, cfg, { ...mem, firstSeen });
       const results: ExecResult[] = [];
       for (const a of planned) {
         const r = await executor.run(a, s);

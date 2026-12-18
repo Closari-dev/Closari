@@ -5,9 +5,12 @@ import {
   ContractFunctionRevertedError,
   encodeErrorResult,
   HttpRequestError,
+  InsufficientFundsError,
+  RpcRequestError,
+  TransactionExecutionError,
 } from "viem";
 import { ERROR_ABI, withErrors } from "../../src/abis.ts";
-import { classify, revertName } from "../../src/errors.ts";
+import { classify, revertName, safeErrorText, tickHealth } from "../../src/errors.ts";
 
 function reverted(errorName: string, args: readonly unknown[] = []) {
   const data = encodeErrorResult({ abi: ERROR_ABI, errorName, args } as never);
@@ -66,6 +69,83 @@ describe("error decoding and classes", () => {
       name: "HermesError",
     });
     expect(classify(new Error("weird")).cls).toBe("alert");
+  });
+
+  test("a listing at the cutoff edge or behind a late close retries", () => {
+    expect(classify(reverted("TooLate", [7]))).toMatchObject({ cls: "retry", name: "TooLate" });
+    expect(classify(reverted("TooLate"))).toMatchObject({ cls: "retry", name: "TooLate" });
+    expect(
+      classify(reverted("PreviousDayNotFinal", ["0x0000000000000000000000000000000000000001", 7])),
+    ).toMatchObject({ cls: "retry", name: "PreviousDayNotFinal" });
+  });
+
+  test("a revert with no decodable data is an alert, not a network retry", () => {
+    const rpc = new RpcRequestError({
+      body: {},
+      error: { code: 3, message: "" },
+      url: "http://rpc.invalid",
+    });
+    const err = new BaseError("call reverted", {
+      cause: new ContractFunctionRevertedError({
+        abi: ERROR_ABI,
+        functionName: "f",
+        message: "",
+        cause: rpc,
+      }),
+    });
+    expect(revertName(err)).toBeUndefined();
+    expect(classify(err)).toMatchObject({ cls: "alert", name: "UnknownRevert" });
+  });
+
+  test("insufficient funds is an alert even when an RPC error is in the chain", () => {
+    const rpc = new RpcRequestError({
+      body: {},
+      error: { code: -32000, message: "insufficient funds for gas * price + value" },
+      url: "http://rpc.invalid",
+    });
+    const err = new TransactionExecutionError(new InsufficientFundsError({ cause: rpc }), {
+      account: { address: "0x0000000000000000000000000000000000000001", type: "json-rpc" },
+    } as never);
+    expect(classify(err)).toMatchObject({ cls: "alert", name: "InsufficientFunds" });
+    // Matched by text too, when the node's message is not mapped to InsufficientFundsError.
+    expect(
+      classify(
+        new BaseError("send failed", {
+          cause: new RpcRequestError({
+            body: {},
+            error: { code: -32003, message: "insufficient funds for transfer" },
+            url: "http://rpc.invalid",
+          }),
+        }),
+      ),
+    ).toMatchObject({ cls: "alert", name: "InsufficientFunds" });
+  });
+
+  test("safeErrorText never carries the URL of a viem error or the message of another error", () => {
+    const http = new HttpRequestError({
+      url: "https://rpc.invalid/v2/SECRETKEY",
+      body: {},
+      details: "ECONNREFUSED",
+    });
+    expect(String(http)).toContain("SECRETKEY");
+    expect(safeErrorText(http)).not.toContain("SECRETKEY");
+    expect(safeErrorText(http)).toBe(http.shortMessage);
+    expect(safeErrorText(new TypeError("fetch https://hook.invalid/T0/SECRET failed"))).toBe(
+      "TypeError",
+    );
+    expect(safeErrorText("boom")).toBe("unknown");
+  });
+
+  test("tickHealth counts consecutive failures and alerts from the third", () => {
+    let h = tickHealth(0, false);
+    expect(h).toEqual({ failures: 1, alert: false });
+    h = tickHealth(h.failures, false);
+    expect(h).toEqual({ failures: 2, alert: false });
+    h = tickHealth(h.failures, false);
+    expect(h).toEqual({ failures: 3, alert: true });
+    expect(tickHealth(h.failures, false)).toEqual({ failures: 4, alert: true });
+    expect(tickHealth(h.failures, true)).toEqual({ failures: 0, alert: false });
+    expect(tickHealth(0, true)).toEqual({ failures: 0, alert: false });
   });
 
   test("revertName reads a decoded error", () => {

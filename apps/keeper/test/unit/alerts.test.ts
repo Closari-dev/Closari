@@ -38,18 +38,21 @@ describe("alerts", () => {
     expect(a.sent.map((s) => s.key)).toEqual(["dayVoid:x:1"]);
   });
 
-  test("a failing webhook is logged, never thrown", async () => {
+  test("a failing webhook is logged by error name only, never thrown", async () => {
     const lines: string[] = [];
     const a = createAlerts({
       log: jsonLogger((l) => lines.push(l)),
-      webhookUrl: "https://hook.example",
+      webhookUrl: "https://hook.example/T0/SECRET",
       fetch: (async () => {
-        throw new Error("down");
+        throw new TypeError("fetch to https://hook.example/T0/SECRET failed");
       }) as unknown as typeof fetch,
       clock: () => 0,
     });
     a.raise("k", "m");
     await Bun.sleep(5);
-    expect(lines.some((l) => l.includes("alert webhook failed"))).toBe(true);
+    const failed = lines.find((l) => l.includes("alert webhook failed"));
+    expect(failed).toBeDefined();
+    expect(JSON.parse(failed as string)).toMatchObject({ alert: "k", error: "TypeError" });
+    expect(lines.some((l) => l.includes("SECRET"))).toBe(false);
   });
 });

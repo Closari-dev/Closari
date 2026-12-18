@@ -4,8 +4,10 @@ import {
   actionKey,
   claimKey,
   closeFinalAt,
+  nextFirstSeen,
   pipelinePending,
   plan,
+  plannableKeys,
 } from "../../src/planner.ts";
 import {
   addr,
@@ -210,6 +212,7 @@ describe("listing", () => {
     });
     const s = (now: number) => snap({ now, days: [stuck], candidates: [cand()] });
     expect(kinds(plan(s(fri.closeTs + 60), CFG, MEM))).toEqual(["sweep"]);
+    expect(kinds(plan(s(fri.closeTs + 8_999), CFG, MEM))).toEqual(["sweep"]);
     const forced = plan(s(fri.closeTs + 9_000), CFG, MEM).find((a) => a.kind === "listDay");
     expect(forced).toMatchObject({ forced: true, due: fri.closeTs + 9_000 });
     expect(forced?.kind === "listDay" && forced.pending[0]).toContain("not swept");
@@ -245,6 +248,13 @@ describe("listing", () => {
     expect(
       plan(snap({ now, tokens: [{ token: T2, listed: false }], candidates: [cand()] }), CFG, MEM),
     ).toEqual([]);
+    expect(plan(snap({ now: mon.closeTs - 4_200, candidates: [cand()] }), CFG, MEM)).toEqual([]);
+  });
+
+  test("the cutoff: listing allowed at closeTs - 4,201, refused at closeTs - 4,200", () => {
+    expect(kinds(plan(snap({ now: mon.closeTs - 4_201, candidates: [cand()] }), CFG, MEM))).toEqual(
+      ["listDay"],
+    );
     expect(plan(snap({ now: mon.closeTs - 4_200, candidates: [cand()] }), CFG, MEM)).toEqual([]);
   });
 
@@ -295,11 +305,111 @@ describe("pushes, delay and backoff", () => {
     expect(kinds(plan(s, { ...CFG, claimTraders: false }, MEM))).not.toContain("claimMany");
   });
 
-  test("the spare acts only once an action has waited ACTION_DELAY_SECONDS", () => {
+  test("treasury at most once per UTC day", () => {
+    const s = (now: number) => snap({ now, treasuryOwed: 1n });
+    const today = Math.floor(CLOSE / 86_400);
+    expect(kinds(plan(s(CLOSE), CFG, MEM))).toEqual(["claimTreasury"]);
+    expect(plan(s(CLOSE), CFG, { ...MEM, treasuryDay: today })).toEqual([]);
+    expect(plan(s((today + 1) * 86_400 - 1), CFG, { ...MEM, treasuryDay: today })).toEqual([]);
+    expect(kinds(plan(s((today + 1) * 86_400), CFG, { ...MEM, treasuryDay: today }))).toEqual([
+      "claimTreasury",
+    ]);
+  });
+
+  test("the spare acts only once an action has waited ACTION_DELAY_SECONDS since it first became plannable", () => {
     const d = day({ open: { tier: 3, final: true, firstSubmitTs: OPEN + 2, dayVoid: 0 } });
     const spare = { ...CFG, actionDelaySeconds: 20 };
-    expect(plan(snap({ now: CLOSE + 19, days: [d] }), spare, MEM)).toEqual([]);
-    expect(kinds(plan(snap({ now: CLOSE + 20, days: [d] }), spare, MEM))).toEqual(["submitClose"]);
+    const key = `submitClose:${T1}:${D}`;
+    const seen = (t: number) => ({ ...MEM, firstSeen: new Map([[key, t]]) });
+    // Seen at the bell: due and first seen agree.
+    expect(plan(snap({ now: CLOSE + 19, days: [d] }), spare, seen(CLOSE))).toEqual([]);
+    expect(kinds(plan(snap({ now: CLOSE + 20, days: [d] }), spare, seen(CLOSE)))).toEqual([
+      "submitClose",
+    ]);
+    // Never seen before: not ready this tick, however long ago it was due.
+    expect(plan(snap({ now: CLOSE + 600, days: [d] }), spare, MEM)).toEqual([]);
+    // First seen late (the spare started late): 20 s from then.
+    expect(plan(snap({ now: CLOSE + 619, days: [d] }), spare, seen(CLOSE + 600))).toEqual([]);
+    expect(kinds(plan(snap({ now: CLOSE + 620, days: [d] }), spare, seen(CLOSE + 600)))).toEqual([
+      "submitClose",
+    ]);
+    // An improvement after the primary's submission waits 20 s after that submission (its due).
+    const stored = day({
+      open: d.open,
+      close: { tier: 1, final: false, firstSubmitTs: CLOSE + 30, dayVoid: 0 },
+    });
+    expect(plan(snap({ now: CLOSE + 49, days: [stored] }), spare, seen(CLOSE))).toEqual([]);
+    expect(kinds(plan(snap({ now: CLOSE + 50, days: [stored] }), spare, seen(CLOSE)))).toEqual([
+      "submitClose",
+    ]);
+  });
+
+  test("the spare does not list or sweep until 20 s after the action first became plannable", () => {
+    const spare = { ...CFG, actionDelaySeconds: 20 };
+    // listDay is due at the previous close, long before the spare sees it.
+    const cand = {
+      token: T2,
+      dayId: mon.dayId,
+      openTs: mon.openTs,
+      closeTs: mon.closeTs,
+      prevCloseTs: fri.closeTs,
+      skipped: false,
+    };
+    const t = fri.closeTs + 3_600;
+    const ls = (now: number) => snap({ now, candidates: [cand] });
+    expect(plannableKeys(ls(t), spare, MEM)).toEqual([`listDay:${T2}:${mon.dayId}`]);
+    const listSeen = { ...MEM, firstSeen: new Map([[`listDay:${T2}:${mon.dayId}`, t]]) };
+    expect(plan(ls(t), spare, MEM)).toEqual([]);
+    expect(plan(ls(t + 19), spare, listSeen)).toEqual([]);
+    expect(kinds(plan(ls(t + 20), spare, listSeen))).toEqual(["listDay"]);
+    // The primary lists at once.
+    expect(kinds(plan(ls(t), CFG, MEM))).toEqual(["listDay"]);
+
+    // A sweep is due at closeFinalAt, but becomes plannable only once the market is resolved.
+    const closed = { tier: 3, final: true, firstSubmitTs: CLOSE + 5, dayVoid: 0 };
+    const m = market(0, { state: 1 });
+    const sw = (now: number) =>
+      snap({ now, days: [day({ close: closed, open: closed, markets: [m], marketCount: 1 })] });
+    const key = `sweep:${m.address}`;
+    expect(plannableKeys(sw(CLOSE + 500), spare, MEM)).toEqual([key]);
+    const sweepSeen = { ...MEM, firstSeen: new Map([[key, CLOSE + 500]]) };
+    expect(plan(sw(CLOSE + 500), spare, MEM)).toEqual([]);
+    expect(plan(sw(CLOSE + 519), spare, sweepSeen)).toEqual([]);
+    expect(kinds(plan(sw(CLOSE + 520), spare, sweepSeen))).toEqual(["sweep"]);
+    expect(kinds(plan(sw(CLOSE + 500), CFG, MEM))).toEqual(["sweep"]);
+  });
+
+  test("plannableKeys: what plan would emit with the delay served; the spare's own pushes only", () => {
+    const claims = [{ account: addr(0x501), amount: 1n }];
+    const s = snap({
+      now: CLOSE + 4_000,
+      bountyOwed: 5_000_000n,
+      treasuryOwed: 1n,
+      owedWithdrawals: [{ receiver: addr(0x99), amount: 7n }],
+      pool: { tradedLive: 0n, maturedQueuePending: true, reserved: 0n, navInstant: 1n },
+      days: [
+        finishedDay({ markets: [market(0, { state: 1, live: false, claims })], marketCount: 1 }),
+      ],
+    });
+    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, MEM)).toEqual(["claimBounty"]);
+    expect(plannableKeys(s, CFG, MEM)).toEqual(plan(s, CFG, MEM).map(actionKey));
+    // A backed-off action is not plannable.
+    const mem = { ...MEM, backoffUntil: new Map([["claimBounty", CLOSE + 5_000]]) };
+    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual([]);
+  });
+
+  test("nextFirstSeen keeps known keys, stamps new ones and drops those no longer plannable", () => {
+    const prev = new Map([
+      ["a", 100],
+      ["b", 150],
+    ]);
+    expect(nextFirstSeen(prev, ["a", "c"], 200)).toEqual(
+      new Map([
+        ["a", 100],
+        ["c", 200],
+      ]),
+    );
+    expect(nextFirstSeen(prev, [], 200).size).toBe(0);
   });
 
   test("a backed-off key is skipped until its time", () => {
@@ -342,7 +452,8 @@ describe("pushes, delay and backoff", () => {
       "claimWithdrawal",
       "claimMany",
     ]);
-    expect(kinds(plan(s, { ...CFG, actionDelaySeconds: 20 }, MEM))).toEqual(["claimBounty"]);
+    const spareMem = { ...MEM, firstSeen: new Map([["claimBounty", s.now - 20]]) };
+    expect(kinds(plan(s, { ...CFG, actionDelaySeconds: 20 }, spareMem))).toEqual(["claimBounty"]);
   });
 
   test("action keys", () => {

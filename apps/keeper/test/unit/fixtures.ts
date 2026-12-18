@@ -95,7 +95,11 @@ export const CFG: PlannerConfig = {
   bountyClaimMin: 5_000_000n,
 };
 
-export const MEM: PlannerMemory = { backoffUntil: new Map(), treasuryDay: -1 };
+export const MEM: PlannerMemory = {
+  backoffUntil: new Map(),
+  treasuryDay: -1,
+  firstSeen: new Map(),
+};
 
 /** Every market final (Resolved, no fees) and swept: a finished day. */
 export function finishedDay(o: Partial<DaySnap> = {}): DaySnap {
