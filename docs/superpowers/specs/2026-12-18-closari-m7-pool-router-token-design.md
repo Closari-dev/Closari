@@ -181,4 +181,4 @@ The nightly invariant job runs the pool suite at 1,000 runs × depth 200 and the
 - $CLSR supply and distribution, and the staking tier thresholds (deploy time and timelock).
 - Pool seed size and source: it sets the budgets (at 0.75% and 96 markets, the 40% cap binds at about a 240,000 USDG pool for 1,000 USDG budgets).
 - The market size headroom (about 1.1 KB) is unchanged by M7.
-- Lowering `exitFeeBps` toward 0 removes the backstop against deposit-then-instant-exit fee capture, so M8 should set a floor or document it.
+- Lowering `exitFeeBps` toward 0 removes the backstop against deposit-then-instant-exit fee capture, so M8 should set a floor or document it. The floor applies only to that path: queued exits pay no fee, so it does not touch queue-based fee capture (see `security/triage.md`).

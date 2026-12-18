@@ -612,7 +612,11 @@ contract PoolInvariantTest is PoolFixture {
         assertEq(hp.tradedLiveMarkets(), traded, "I13: tradedLive");
         (uint256 cnt, uint64 from) = h.tradedSet();
         assertEq(cnt, traded, "handler's traded set matches the pool's count");
-        assertEq(hp.freezeFrom(), from, "freezeFrom = earliest (haltTs - 1800) of traded live markets");
+        assertEq(
+            hp.freezeFrom(),
+            from,
+            "freezeFrom = min (haltTs - 1800) over markets traded since the traded count was last 0"
+        );
         assertGe(usdg.balanceOf(address(hp)), hp.freeCash() + hp.owedTotal(), "pool solvency");
         assertGe(
             usdg.balanceOf(address(fr)), fr.treasuryOwed() + fr.bountyFund() + fr.builderReserve(), "router solvency"
