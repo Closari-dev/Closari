@@ -161,7 +161,7 @@ contract SettlementOracleSettleTest is SettlementFixture {
         assertEq(_m(0).claim(alice), 10e6);
     }
 
-    function test_settle_skipsEmptyAndFinal_batchBountyOnce() public {
+    function test_settle_skipsEmptyAndFinal_batchBountyToTheFinishingCall() public {
         pool.setRefuseMarket(factory.predictMarket(address(nvda), FRI, 2), true);
         mk = _listAndFund();
         assertEq(mk[2], address(0));
@@ -172,14 +172,52 @@ contract SettlementOracleSettleTest is SettlementFixture {
         _closeA(P, CONF);
         vm.prank(alice);
         so.settleMarkets(address(nvda), FRI, 0, 3); // settles 0, skips the voided 1 and the empty 2
-        assertEq(router.bounties(alice), 1e6);
+        assertEq(router.bounties(alice), 0, "a partial call earns nothing");
         vm.prank(bob);
-        so.settleMarkets(address(nvda), FRI, 3, 100); // `to` is clamped
-        assertEq(router.bounties(bob), 0, "one batch bounty per token-day");
+        so.settleMarkets(address(nvda), FRI, 3, 100); // `to` is clamped; this call finishes the day
+        assertEq(router.bounties(bob), 1e6, "the finishing call earns the batch bounty");
         for (uint256 i; i < mk.length; ++i) {
             if (mk[i] != address(0)) assertTrue(_m(i).state() != ILMSRMarket.State.Trading);
         }
         assertEq(_reason(1), uint8(ISettlementOracle.VoidReason.GUARDIAN), "a final market is never touched");
+        vm.prank(alice);
+        so.settleMarkets(address(nvda), FRI, 0, 100); // nothing left to settle
+        assertEq(router.bounties(alice), 0, "one batch bounty per token-day");
+    }
+
+    function test_settle_oneMarketCalls_onlyTheLastEarns() public {
+        mk = _listAndFund();
+        _openA(P, CONF);
+        _closeA(P, CONF);
+        uint256 n = mk.length;
+        for (uint256 i; i + 1 < n; ++i) {
+            vm.prank(alice);
+            so.settleMarkets(address(nvda), FRI, i, i + 1);
+        }
+        assertEq(router.bounties(alice), 0);
+        vm.prank(bob);
+        so.settleMarkets(address(nvda), FRI, n - 1, n);
+        assertEq(router.bounties(bob), 1e6);
+    }
+
+    function test_openBounty_notPaidForAGuardianVoidedUpDown() public {
+        mk = _listAndFund();
+        vm.warp(FO - 60);
+        vm.prank(guardian);
+        factory.guardianVoid(mk[7], keccak256("closure"));
+        vm.warp(FO + 2);
+        _recordOpenAs(bob, A, FO, P, CONF);
+        assertTrue(_open().final_, "the open still becomes final");
+        assertEq(router.bounties(bob), 0, "nobody can use this open");
+    }
+
+    function test_openBounty_paidAfterTheHalt_whileTrading() public {
+        mk = _listAndFund();
+        vm.warp(FO + 40);
+        _recordOpenAs(bob, C, FO + 30, P, CONF);
+        vm.warp(FC - 300); // past haltTs: the market never receives the open, but settlement uses it
+        so.finalizeOpen(address(nvda), FRI);
+        assertEq(router.bounties(bob), 5e5);
     }
 
     // ------------------------------------------------------------ opens

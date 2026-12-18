@@ -26,6 +26,14 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
     uint64 public constant OPEN_WINDOW = 7_200;
     uint96 public constant MAX_BOUNTY = 5e6;
 
+    /// @notice Gas forwarded to the Chainlink proxy's latestRoundData (M4 spec §3.1). A live proxy read costs a small
+    ///         fraction of it, so a failure with the full stipend means the proxy itself reverts.
+    uint256 public constant CL_GAS = 200_000;
+
+    /// @notice The caller left too little gas for CL_GAS to be forwarded in full (EIP-150 keeps 1/64 back), so a
+    ///         failing read could be caller-starved rather than a broken proxy. Contract-level, not in the interface.
+    error ClGasTooLow();
+
     IPyth public immutable pyth;
     IMarketFactory public immutable factory;
     IFeeRouter public immutable router;
@@ -192,10 +200,19 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
             _settle(token, dayId, d, m, r);
             ++settled;
         }
-        if (settled != 0 && !s.batchPaid) {
+        if (settled != 0 && !s.batchPaid && _noneTrading(d.markets)) {
             s.batchPaid = true;
             _credit(msg.sender, _batchBounty);
         }
+    }
+
+    /// @dev True when no listed market of the day is still Trading (M4 spec §3.2): the batch bounty pays the call that
+    ///      finishes the day, so a one-market call cannot take it. Guardian-voided markets count as finished.
+    function _noneTrading(address[] memory markets) internal view returns (bool) {
+        for (uint256 i; i < markets.length; ++i) {
+            if (markets[i] != address(0) && ILMSRMarket(markets[i]).state() == ILMSRMarket.State.Trading) return false;
+        }
+        return true;
     }
 
     function _settle(address token, uint32 dayId, IMarketFactory.DayInfo memory d, ILMSRMarket m, PriceResult memory r)
@@ -338,15 +355,25 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
 
     /// @dev Phase-safe round location (ISettlementOracle.submitClose natspec). Reverts PhaseMismatch for a round outside
     ///      the current phase and BadRound for any round that is not the last one at or before the bell, so a caller
-    ///      can never dodge the cross-check. `ok` is false only when the cross-check is unavailable.
+    ///      can never dodge the cross-check. `ok` is false only when the cross-check is unavailable. A reverting
+    ///      `latestRoundData` (with the full `CL_GAS` stipend) makes the cross-check unavailable (M4 spec §3.1); once
+    ///      it answers, a reverting `getRoundData` still reverts the submission.
     function _locate(address feed, uint80 rid, uint64 closeTs)
         internal
         view
         returns (bool ok, bool fresh, int256 answer, uint256 updatedAt, uint80 used)
     {
         AggregatorV3Interface agg = AggregatorV3Interface(feed);
+        // EIP-150: a CALL forwards at most 63/64 of what is left, so require enough for the whole stipend plus the
+        // call's own overhead before trying; a revert then cannot be the caller starving the read.
+        if (gasleft() < CL_GAS + CL_GAS / 63 + 10_000) revert ClGasTooLow();
+        uint80 latest;
         // slither-disable-next-line unused-return -- triaged, security/triage.md T9
-        (uint80 latest,,,,) = agg.latestRoundData();
+        try agg.latestRoundData{gas: CL_GAS}() returns (uint80 r, int256, uint256, uint256, uint80) {
+            latest = r;
+        } catch {
+            return (false, false, 0, 0, 0); // a reverting proxy: the cross-check is unavailable and Pyth governs
+        }
         uint80 phase = latest >> 64;
         if (rid == 0) {
             // slither-disable-next-line unused-return -- triaged, security/triage.md T9
@@ -382,13 +409,15 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
     }
 
     /// @dev Passes the open to the market only while it trades and before its halt (M3 spec §9.4); after the halt
-    ///      settlement uses the oracle's open directly and a void uses the window ending at openTs.
+    ///      settlement uses the oracle's open directly and a void uses the window ending at openTs. The open bounty
+    ///      is paid only while the market trades: an open for a market already final helps nobody (M4 spec §3.3).
     function _finalOpen(address token, uint32 dayId, Open storage o, ILMSRMarket m) internal {
         o.r.final_ = true;
-        if (m.state() == ILMSRMarket.State.Trading && block.timestamp < m.config().haltTs) {
+        bool trading = m.state() == ILMSRMarket.State.Trading;
+        if (trading && block.timestamp < m.config().haltTs) {
             m.setOpenReference(o.r.price8, o.r.conf8);
         }
-        _credit(o.submitter, _openBounty);
+        if (trading) _credit(o.submitter, _openBounty);
         emit OpenFinal(token, dayId, o.r.price8, VoidReason.NONE);
     }
 

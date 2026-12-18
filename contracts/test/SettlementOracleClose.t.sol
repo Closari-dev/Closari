@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
+import {SettlementOracle} from "../src/SettlementOracle.sol";
 import {ISettlementOracle} from "../src/interfaces/ISettlementOracle.sol";
 import {SettlementFixture} from "./utils/SettlementFixture.sol";
 import {PythErrors} from "@pythnetwork/pyth-sdk-solidity/PythErrors.sol";
@@ -267,6 +268,64 @@ contract SettlementOracleCloseTest is SettlementFixture {
         vm.warp(FC + 5);
         _submit(A, FC, P, CONF, rid);
         assertTrue(_close().final_);
+    }
+
+    // ------------------------------------------------------------ Chainlink proxy reverts (M4 spec §3.1)
+
+    function test_cl_revertingProxy_pythGoverns() public {
+        _listAndFund();
+        feed.setRevertAll(true);
+        vm.warp(FC + 5);
+        vm.expectEmit(true, true, false, true, address(so));
+        emit ISettlementOracle.CrossCheck(address(nvda), FRI, 0, 0, 0, false, 0);
+        _submit(A, FC, P, CONF, 0);
+        assertTrue(_close().final_);
+        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NONE), "the cross-check is unavailable");
+    }
+
+    function test_cl_revertingProxy_anyRoundIdIgnored_divergenceNeverApplies() public {
+        _listAndFund();
+        uint80 rid = _round(10, P * 15 / 10, FC - 60); // would diverge if the feed answered
+        feed.setRevertAll(true);
+        vm.warp(FC + 5);
+        _submit(C, FC - 30, P, CONF, rid);
+        feed.setRevertAll(false); // a recovery inside the improvement window does not reopen the check
+        _submit(A, FC, P, CONF, rid);
+        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NONE));
+    }
+
+    function test_cl_bogusRoundOnLiveFeed_stillReverts() public {
+        _listAndFund();
+        _clOk();
+        feed.setRevertOnMissing(true);
+        vm.warp(FC + 5);
+        uint80 bogus = uint80((uint256(1) << 64) | 999);
+        vm.expectRevert(bytes("No data present"));
+        _submit(A, FC, P, CONF, bogus);
+    }
+
+    /// @dev Gas starvation can never skip a live cross-check: across a sweep of gas limits, every attempt either
+    ///      reverts (ClGasTooLow or out of gas) or lands with the divergence the live feed demands.
+    function test_cl_gasStarvation_neverDodgesTheCrossCheck() public {
+        _listAndFund();
+        uint80 rid = _round(10, P * 102 / 100, FC - 60); // fresh and 2% away: DIVERGENCE
+        vm.warp(FC + 5);
+        bytes[] memory u = _upd(FC, FC - 61, P, CONF);
+        bool sawGuard;
+        bool sawSuccess;
+        for (uint256 g = 120_000; g <= 700_000; g += 2_000) {
+            uint256 id = vm.snapshotState();
+            vm.prank(keeper);
+            try so.submitClose{value: 1, gas: g}(address(nvda), FRI, A, u, rid) {
+                sawSuccess = true;
+                assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.DIVERGENCE), "dodged at this gas");
+            } catch (bytes memory err) {
+                if (err.length >= 4 && bytes4(err) == SettlementOracle.ClGasTooLow.selector) sawGuard = true;
+            }
+            vm.revertToState(id);
+        }
+        assertTrue(sawGuard, "the guard fires for a starved call");
+        assertTrue(sawSuccess, "enough gas succeeds");
     }
 
     // ------------------------------------------------------------ corporate actions (frozen at the first submission)

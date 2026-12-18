@@ -25,7 +25,15 @@ contract MockAggregator {
         revertOnMissing = v;
     }
 
+    bool public revertAll;
+
+    /// @dev A deprecated or paused proxy: every read reverts.
+    function setRevertAll(bool v) external {
+        revertAll = v;
+    }
+
     function getRoundData(uint80 roundId) public view returns (uint80, int256, uint256, uint256, uint80) {
+        require(!revertAll, "proxy disabled");
         require(!revertOnMissing || _updatedAt[roundId] != 0, "No data present");
         return (roundId, _answer[roundId], _updatedAt[roundId], _updatedAt[roundId], roundId);
     }
