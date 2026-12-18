@@ -105,6 +105,8 @@ abstract contract Fixture is Test {
         calendar = new ExchangeCalendar(timelock, predicted);
         allowList = new StockTokenAllowList(address(beacon), address(nvda).codehash, timelock);
         (poolAddr, routerAddr) = _deployPoolAndRouter(predicted, predictedOracle);
+        require(poolAddr == vm.computeCreateAddress(address(this), n + 2), "pool address prediction");
+        require(routerAddr == vm.computeCreateAddress(address(this), n + 3), "router address prediction");
         oracleAddr = _deployOracle(pyth_, predicted);
         require(oracleAddr == predictedOracle, "oracle address prediction");
         factory = new MarketFactory(
