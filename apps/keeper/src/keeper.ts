@@ -1,0 +1,168 @@
+import { HermesClient } from "@closari/hermes";
+import type { Address } from "viem";
+import { type AlertSink, createAlerts } from "./alerts.ts";
+import { type Backoff, claimBackoffs, nextBackoff } from "./backoff.ts";
+import { type Contracts, connect, discoverContracts } from "./chain.ts";
+import type { KeeperConfig } from "./config.ts";
+import { Discovery } from "./discovery.ts";
+import { type ExecResult, Executor } from "./executor.ts";
+import { jsonLogger, type Logger } from "./log.ts";
+import { runMonitor } from "./monitor.ts";
+import { type Action, actionKey, plan } from "./planner.ts";
+import { HermesSource } from "./prices/hermes.ts";
+import { MockSource } from "./prices/mock.ts";
+import type { PriceSource } from "./prices/source.ts";
+import { dayKey, newCache, takeSnapshot } from "./snapshot.ts";
+import { State, utcDay } from "./time.ts";
+
+export type KeeperOptions = { prices?: PriceSource; log?: Logger; alerts?: AlertSink };
+export type TickReport = { now: number; block: bigint; planned: Action[]; results: ExecResult[] };
+export type Keeper = {
+  address: Address;
+  contracts: Contracts;
+  tick(): Promise<TickReport>;
+  /** Runs one action against a fresh snapshot (tests: duplicate submissions). */
+  execute(a: Action): Promise<ExecResult>;
+  gasReport(): Record<string, { count: number; max: string; mean: string }>;
+};
+
+export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}): Promise<Keeper> {
+  const log = opts.log ?? jsonLogger();
+  const alerts = opts.alerts ?? createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
+  const clients = await connect(cfg);
+  const contracts = await discoverContracts(clients.client, cfg.factory);
+  const prices =
+    opts.prices ??
+    (cfg.priceSource === "mock"
+      ? new MockSource({ defaultPrice8: cfg.mockDefaultPrice8 })
+      : new HermesSource(
+          new HermesClient({
+            url: cfg.hermesUrl as string,
+            apiKey: cfg.hermesApiKey,
+            apiKeyHeader: cfg.hermesApiKeyHeader,
+          }),
+        ));
+  const executor = new Executor({ clients, contracts, prices, log, alerts, cfg });
+  const discovery = new Discovery(contracts, cfg.startBlock);
+  const cache = newCache();
+  const backoff = new Map<string, Backoff>();
+  const doneDays = new Set<string>();
+  const gas = new Map<string, bigint[]>();
+  const blockTimes = new Map<bigint, number>();
+  const address = clients.account.address;
+  let treasuryDay = -1;
+  let prevNow: number | null = null;
+
+  const blockTime = async (bn: bigint) => {
+    const hit = blockTimes.get(bn);
+    if (hit !== undefined) return hit;
+    const t = Number((await clients.client.getBlock({ blockNumber: bn })).timestamp);
+    blockTimes.set(bn, t);
+    return t;
+  };
+  const snapshotAt = (head: { number: bigint; timestamp: bigint }) =>
+    takeSnapshot(
+      {
+        client: clients.client,
+        contracts,
+        keeper: address,
+        discovery,
+        cfg,
+        cache,
+        skipDays: doneDays,
+      },
+      head,
+    );
+
+  const setBackoff = (key: string, next: Backoff | null) => {
+    if (next) backoff.set(key, next);
+    else backoff.delete(key);
+  };
+
+  const record = (a: Action, r: ExecResult, now: number) => {
+    const key = actionKey(a);
+    setBackoff(key, nextBackoff(a, r, backoff.get(key), now));
+    // claimMany: a deferral backs off that account (claimKey), a payment clears it (spec §5.7).
+    for (const [k, v] of claimBackoffs(a, r, backoff, now)) setBackoff(k, v);
+    if (r.status === "sent" && r.gasUsed !== undefined)
+      gas.set(a.kind, [...(gas.get(a.kind) ?? []), r.gasUsed]);
+    if (r.status === "sent" && a.kind === "claimTreasury") treasuryDay = utcDay(now);
+    const level =
+      r.status === "sent"
+        ? "info"
+        : r.status === "skipped"
+          ? "debug"
+          : r.status === "retry"
+            ? "warn"
+            : "error";
+    log(level, `${a.kind} ${r.status}`, {
+      action: a,
+      hash: r.hash,
+      gasUsed: r.gasUsed,
+      error: r.error,
+      errorName: r.errorName,
+      deferred: r.deferred,
+      deferredAccounts: r.deferredAccounts,
+    });
+  };
+
+  return {
+    address,
+    contracts,
+    async tick() {
+      const head = await clients.client.getBlock();
+      const newTrades = await discovery.sync(clients.client, head.number, cfg.logChunkBlocks);
+      const s = await snapshotAt(head);
+      const planned = plan(s, cfg, {
+        backoffUntil: new Map([...backoff].map(([k, v]) => [k, v.until])),
+        treasuryDay,
+      });
+      const results: ExecResult[] = [];
+      for (const a of planned) {
+        const r = await executor.run(a, s);
+        record(a, r, s.now);
+        results.push(r);
+      }
+      const head2 = clients.client2
+        ? await clients.client2.getBlockNumber().catch(() => null)
+        : null;
+      const forced = planned.filter((a) => a.kind === "listDay" && a.forced);
+      await runMonitor({ s, prevNow, newTrades, blockTime, head2, forced }, cfg, alerts);
+      prevNow = s.now;
+      for (const d of s.days) {
+        const done =
+          d.close.final &&
+          d.markets.every(
+            (m) =>
+              m.state !== State.Trading &&
+              !m.live &&
+              m.claims.length === 0 &&
+              (m.state === State.Voided || m.feeEscrow === 0n),
+          );
+        if (done) doneDays.add(dayKey(d.token, d.dayId));
+      }
+      return { now: s.now, block: s.blockNumber, planned, results };
+    },
+    async execute(a) {
+      const head = await clients.client.getBlock();
+      const s = await snapshotAt(head);
+      const r = await executor.run(a, s);
+      record(a, r, s.now);
+      return r;
+    },
+    gasReport() {
+      const out: Record<string, { count: number; max: string; mean: string }> = {};
+      for (const [k, v] of gas) {
+        // Gas is bigint, so Math.max does not apply.
+        let max = 0n;
+        for (const x of v) if (x > max) max = x;
+        out[k] = {
+          count: v.length,
+          max: max.toString(),
+          mean: (v.reduce((t, x) => t + x, 0n) / BigInt(v.length)).toString(),
+        };
+      }
+      return out;
+    },
+  };
+}
