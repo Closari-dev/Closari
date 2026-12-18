@@ -84,7 +84,7 @@ if [ "$REDEPLOY" = "1" ]; then
 fi
 
 if [ "$(cast nonce "$DEPLOYER" --rpc-url "$RPC")" = "0" ]; then
-  log "deploy contracts (DeployLocal: real LMSRMarket, mock pool/oracle/router)"
+  log "deploy contracts (DeployLocal: real market, oracle, pool, router, token and staking; mock Pyth and stock token)"
   (cd contracts && CLOSARI_LOCAL_DEPLOY=true forge script script/DeployLocal.s.sol --rpc-url "$RPC" --broadcast --sender "$DEPLOYER" --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80) |
     tee "$STATE/deploy.log"
 else

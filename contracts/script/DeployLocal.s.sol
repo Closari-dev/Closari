@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
+import {ClsrStaking} from "../src/ClsrStaking.sol";
+import {ClsrToken} from "../src/ClsrToken.sol";
 import {ExchangeCalendar} from "../src/ExchangeCalendar.sol";
+import {FeeRouter} from "../src/FeeRouter.sol";
+import {HousePool} from "../src/HousePool.sol";
 import {LMSRMarket} from "../src/LMSRMarket.sol";
 import {MarketFactory} from "../src/MarketFactory.sol";
 import {SettlementOracle} from "../src/SettlementOracle.sol";
 import {StockTokenAllowList} from "../src/StockTokenAllowList.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
+import {IUSDG} from "../src/interfaces/external/IUSDG.sol";
 import {MockAggregator} from "../test/mocks/MockAggregator.sol";
 import {MockBeacon} from "../test/mocks/MockBeacon.sol";
-import {MockFeeRouter} from "../test/mocks/MockFeeRouter.sol";
-import {MockHousePool} from "../test/mocks/MockHousePool.sol";
 import {MockPythUnique} from "../test/mocks/MockPythUnique.sol";
 import {MockStockToken} from "../test/mocks/MockStockToken.sol";
 import {MockUSDG} from "../test/mocks/MockUSDG.sol";
@@ -20,8 +23,10 @@ import {Script, console2} from "forge-std/Script.sol";
 import {ERC7821} from "solady/accounts/ERC7821.sol";
 import {Timelock} from "solady/accounts/Timelock.sol";
 
-/// @notice End-to-end on anvil (31337) or an anvil fork of 4663. Deploys the real LMSRMarket implementation and SettlementOracle
-///         and MOCKS for pool/router (and USDG on 31337; a 4663 fork uses the real USDG).
+/// @notice End-to-end on anvil (31337) or an anvil fork of 4663. Deploys the real LMSRMarket implementation,
+///         SettlementOracle, HousePool, FeeRouter, ClsrToken and ClsrStaking; mocks only for the stock token, beacon,
+///         Chainlink feed and Pyth (and USDG on 31337; a 4663 fork uses the real USDG and seeds the pool only if the
+///         deployer holds the seed).
 ///         An anvil fork and the live chain 4663 share the chain id, so the chain id cannot tell them apart. The
 ///         guards are the CLOSARI_LOCAL_DEPLOY=true flag plus an `anvil_nodeInfo` RPC probe that only anvil answers.
 ///         The hardcoded keys are anvil's PUBLIC test keys: never fund them on a live chain.
@@ -31,15 +36,21 @@ contract DeployLocal is Script {
     uint256 constant DEPLOYER_PK = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
     uint256 constant MULTISIG_PK = 0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d;
     address constant GUARDIAN = 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC;
-    address constant STAKING_PLACEHOLDER = address(0xC15A);
     address constant BEACON_4663 = 0xe10b6f6B275de231345c20D14Ab812db62151b00;
     address constant USDG_4663 = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168; // M1 chain facts (chain-probe.ts)
     address constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3; // canonical, same on every chain
+    uint256 constant POOL_SEED = 300_000e6; // 2,000 USDG budgets at 0.75% need 266,667 USDG
+    uint256 constant CLSR_SUPPLY = 1_000_000_000e18; // a local figure: the real supply is a deploy-time decision
+    uint96 constant BUDGET = 2_000e6;
 
     struct Deployed {
         Timelock timelock;
+        ClsrToken clsr;
+        ClsrStaking staking;
         ExchangeCalendar calendar;
         StockTokenAllowList allowList;
+        HousePool pool;
+        FeeRouter router;
         MarketFactory factory;
         MockPyth pyth;
         address pythU;
@@ -66,6 +77,13 @@ contract DeployLocal is Script {
         _seed(dep);
         vm.stopBroadcast();
 
+        _checkWiring(dep, deployer, multisig);
+        _log(dep);
+        if (!_seedPool(dep, deployer)) {
+            console2.log("pool not seeded (the deployer holds less USDG than the seed): listing skipped");
+            return dep;
+        }
+
         uint32 dayId = _nextListableDay(dep.calendar);
         bytes[] memory u = new bytes[](1);
         u[0] = dep.pyth
@@ -83,44 +101,32 @@ contract DeployLocal is Script {
         address[] memory markets = dep.factory.listDay{value: 1}(dep.nvda, dayId, u);
         vm.stopBroadcast();
 
-        // Post-deploy assertions (the brief's "deployer has no roles").
-        for (uint256 role; role <= 3; ++role) {
-            require(!dep.timelock.hasRole(deployer, role), "deployer holds a timelock role");
-        }
-        require(dep.factory.timelock() == address(dep.timelock), "factory timelock");
-        require(dep.factory.guardian() == GUARDIAN, "factory guardian");
-        require(address(dep.calendar.factory()) == address(dep.factory), "calendar factory link");
         require(markets.length == 8, "8 markets");
-        require(address(dep.factory.oracle()) == address(dep.oracle), "factory oracle");
-        require(address(dep.oracle.factory()) == address(dep.factory), "oracle factory");
-        (uint96 cb,,) = dep.oracle.bounties();
-        require(cb == 2e6, "bounties set");
-
-        console2.log("timelock ", address(dep.timelock));
-        console2.log("calendar ", address(dep.calendar));
-        console2.log("allowList", address(dep.allowList));
-        console2.log("factory  ", address(dep.factory));
-        console2.log("oracle   ", address(dep.oracle));
-        console2.log("listed NVDA dayId", dayId, "markets", markets.length);
+        uint256 funded;
+        for (uint256 i; i < markets.length; ++i) {
+            if (markets[i] == address(0)) continue; // skipped by the factory (UP/DOWN once the session has opened)
+            require(IUSDG(dep.usdg).balanceOf(markets[i]) == BUDGET, "the pool funded the market");
+            ++funded;
+        }
+        require(funded != 0, "no market listed");
+        require(dep.pool.reserved() == funded * uint256(BUDGET), "pool reserved the budgets");
+        console2.log("listed NVDA dayId", dayId, "funded markets", funded);
 
         if (block.chainid == 31337) _smokeTrade(dep, deployer, markets);
     }
 
-    /// @dev Local chain only: mint each budget into its market (standing in for the M7 pool), then buy 10 shares and
-    ///      sell 5 on market 0.
+    /// @dev Local chain only: buy 10 shares and sell 5 on market 0; the trade marks the pool.
     function _smokeTrade(Deployed memory dep, address deployer, address[] memory markets) internal {
         MockUSDG usdg = MockUSDG(dep.usdg);
         LMSRMarket m0 = LMSRMarket(markets[0]);
         vm.startBroadcast(DEPLOYER_PK);
-        for (uint256 i; i < markets.length; ++i) {
-            if (markets[i] != address(0)) usdg.mint(markets[i], LMSRMarket(markets[i]).config().budget);
-        }
         usdg.mint(deployer, 1_000e6);
         usdg.approve(address(m0), type(uint256).max);
         m0.buy(1, 10e6, type(uint256).max, type(uint64).max, address(0));
         m0.sell(1, 5e6, 0, type(uint64).max, address(0));
         vm.stopBroadcast();
         require(m0.shares(deployer, 1) == 5e6, "smoke trade");
+        require(dep.pool.tradedLiveMarkets() == 1, "the trade marked the pool");
         console2.log("smoke trade ok, market0 cash", m0.cash());
     }
 
@@ -129,6 +135,8 @@ contract DeployLocal is Script {
         roles[0] = multisig;
         dep.timelock = new Timelock();
         dep.timelock.initialize(0, address(0), roles, roles, roles); // local: no delay; production: 48 h
+        dep.clsr = new ClsrToken(CLSR_SUPPLY, multisig); // the distribution multisig receives the whole supply
+        dep.staking = new ClsrStaking(address(dep.clsr), address(dep.timelock));
 
         address beacon;
         bytes32 codehash;
@@ -145,33 +153,51 @@ contract DeployLocal is Script {
         }
         dep.pyth = new MockPyth(120, 1);
         dep.pythU = address(new MockPythUnique(dep.pyth)); // factory and oracle use the uniqueness-checking forwarder
-        address pool = address(new MockHousePool());
-        address router = address(new MockFeeRouter());
         address impl = address(new LMSRMarket(dep.usdg, PERMIT2));
-
-        // calendar, allow-list, oracle, factory: the factory is predicted at nonce + 3 (the oracle takes the factory address, so it deploys before the factory; M3 spec §2, deployment order)
-        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 3);
-        dep.calendar = new ExchangeCalendar(address(dep.timelock), predicted);
-        dep.allowList = new StockTokenAllowList(beacon, codehash, address(dep.timelock));
-        dep.oracle = new SettlementOracle(dep.pythU, predicted, router, address(dep.timelock));
-        dep.factory = new MarketFactory(
-            MarketFactory.Params({
-                calendar: address(dep.calendar),
-                allowList: address(dep.allowList),
-                pool: pool,
-                oracle: address(dep.oracle),
-                router: router,
-                staking: STAKING_PLACEHOLDER,
-                pyth: dep.pythU,
-                marketImpl: impl,
-                timelock: address(dep.timelock),
-                guardian: GUARDIAN
-            })
-        );
-        require(address(dep.factory) == predicted, "factory address prediction");
+        _deployCore(dep, deployer, multisig, beacon, codehash, impl);
     }
 
-    /// @dev Calendar (all vector sessions) and assets, both through the timelock.
+    /// @dev Calendar, allow-list, pool, router, oracle, factory at nonces n .. n + 5 (M7 spec §8). The calendar, pool,
+    ///      router and oracle take the predicted factory; the pool takes the predicted router; the router takes the
+    ///      predicted oracle. No other transaction may run between the nonce read and the factory.
+    function _deployCore(
+        Deployed memory dep,
+        address deployer,
+        address multisig,
+        address beacon,
+        bytes32 codehash,
+        address impl
+    ) internal {
+        uint256 n = vm.getNonce(deployer);
+        address predRouter = vm.computeCreateAddress(deployer, n + 3);
+        address predOracle = vm.computeCreateAddress(deployer, n + 4);
+        address predFactory = vm.computeCreateAddress(deployer, n + 5);
+        dep.calendar = new ExchangeCalendar(address(dep.timelock), predFactory);
+        dep.allowList = new StockTokenAllowList(beacon, codehash, address(dep.timelock));
+        dep.pool = new HousePool(dep.usdg, predRouter, predFactory, address(dep.timelock));
+        dep.router =
+            new FeeRouter(dep.usdg, address(dep.pool), predFactory, predOracle, address(dep.timelock), multisig);
+        dep.oracle = new SettlementOracle(dep.pythU, predFactory, address(dep.router), address(dep.timelock));
+        dep.factory = new MarketFactory(_factoryParams(dep, impl));
+        require(address(dep.router) == predRouter, "router address prediction");
+        require(address(dep.oracle) == predOracle, "oracle address prediction");
+        require(address(dep.factory) == predFactory, "factory address prediction");
+    }
+
+    function _factoryParams(Deployed memory dep, address impl) internal pure returns (MarketFactory.Params memory p) {
+        p.calendar = address(dep.calendar);
+        p.allowList = address(dep.allowList);
+        p.pool = address(dep.pool);
+        p.oracle = address(dep.oracle);
+        p.router = address(dep.router);
+        p.staking = address(dep.staking);
+        p.pyth = dep.pythU;
+        p.marketImpl = impl;
+        p.timelock = address(dep.timelock);
+        p.guardian = GUARDIAN;
+    }
+
+    /// @dev Calendar (all vector sessions), assets, oracle bounties and staking tiers, all through the timelock.
     function _seed(Deployed memory dep) internal {
         string memory cal = vm.readFile(string.concat(vm.projectRoot(), "/test/vectors/calendar.json"));
         uint256[] memory d = vm.parseJsonUintArray(cal, ".dayIds");
@@ -202,6 +228,64 @@ contract DeployLocal is Script {
         _viaTimelock(
             dep.timelock, address(dep.oracle), abi.encodeCall(SettlementOracle.setBounties, (2e6, 1e6, 5e5)), "bounties"
         );
+        uint256[3] memory tiers = [uint256(1_000e18), 10_000e18, 100_000e18];
+        _viaTimelock(dep.timelock, address(dep.staking), abi.encodeCall(ClsrStaking.setTiers, (tiers)), "tiers");
+    }
+
+    /// @dev The first deposit (1,000 dead shares). On 31337 the deployer mints mock USDG; on a 4663 fork it must
+    ///      already hold the seed. Returns false (and deposits nothing) when it does not.
+    function _seedPool(Deployed memory dep, address deployer) internal returns (bool funded) {
+        vm.startBroadcast(DEPLOYER_PK);
+        if (block.chainid == 31337) MockUSDG(dep.usdg).mint(deployer, POOL_SEED);
+        funded = IUSDG(dep.usdg).balanceOf(deployer) >= POOL_SEED;
+        if (funded) {
+            IUSDG(dep.usdg).approve(address(dep.pool), POOL_SEED);
+            dep.pool.deposit(POOL_SEED, deployer, 0);
+        }
+        vm.stopBroadcast();
+        if (funded) {
+            require(dep.pool.totalSupply() == POOL_SEED && dep.pool.freeCash() == POOL_SEED, "pool seeded");
+        }
+    }
+
+    /// @dev Post-deploy assertions: every link, the brief's "deployer has no roles", supply, tiers and bounties.
+    function _checkWiring(Deployed memory dep, address deployer, address multisig) internal view {
+        for (uint256 role; role <= 3; ++role) {
+            require(!dep.timelock.hasRole(deployer, role), "deployer holds a timelock role");
+        }
+        require(dep.factory.timelock() == address(dep.timelock), "factory timelock");
+        require(dep.factory.guardian() == GUARDIAN, "factory guardian");
+        require(address(dep.calendar.factory()) == address(dep.factory), "calendar factory link");
+        require(address(dep.factory.oracle()) == address(dep.oracle), "factory oracle");
+        require(address(dep.oracle.factory()) == address(dep.factory), "oracle factory");
+        require(address(dep.factory.pool()) == address(dep.pool), "factory pool");
+        require(address(dep.factory.router()) == address(dep.router), "factory router");
+        require(dep.factory.staking() == address(dep.staking), "factory staking");
+        require(dep.pool.factory() == address(dep.factory), "pool factory");
+        require(dep.pool.router() == address(dep.router), "pool router");
+        require(dep.pool.timelock() == address(dep.timelock), "pool timelock");
+        require(address(dep.router.pool()) == address(dep.pool), "router pool");
+        require(address(dep.router.factory()) == address(dep.factory), "router factory");
+        require(dep.router.oracle() == address(dep.oracle), "router oracle");
+        require(address(dep.oracle.router()) == address(dep.router), "oracle router");
+        require(dep.router.treasury() == multisig, "treasury");
+        require(dep.clsr.totalSupply() == CLSR_SUPPLY, "CLSR supply");
+        require(dep.clsr.balanceOf(multisig) == CLSR_SUPPLY, "CLSR to the distribution multisig");
+        require(dep.staking.tiers()[0] == 1_000e18, "staking tiers");
+        (uint96 cb,,) = dep.oracle.bounties();
+        require(cb == 2e6, "bounties set");
+    }
+
+    function _log(Deployed memory dep) internal pure {
+        console2.log("timelock ", address(dep.timelock));
+        console2.log("CLSR     ", address(dep.clsr));
+        console2.log("staking  ", address(dep.staking));
+        console2.log("calendar ", address(dep.calendar));
+        console2.log("allowList", address(dep.allowList));
+        console2.log("pool     ", address(dep.pool));
+        console2.log("router   ", address(dep.router));
+        console2.log("oracle   ", address(dep.oracle));
+        console2.log("factory  ", address(dep.factory));
     }
 
     function _setAsset(Deployed memory dep, address token, address clFeed, string memory ticker) internal {
@@ -209,9 +293,9 @@ contract DeployLocal is Script {
             pythId: keccak256(bytes(string.concat("local:", ticker))),
             clFeed: clFeed,
             tickPrice8: 50_000_000,
-            budgetAbove: 2_000e6,
-            budgetRange: 2_000e6,
-            budgetUpDown: 2_000e6,
+            budgetAbove: BUDGET,
+            budgetRange: BUDGET,
+            budgetUpDown: BUDGET,
             volBps: 300,
             listed: true
         });
