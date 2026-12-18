@@ -40,6 +40,43 @@ export const iClsrStakingAbi = [
   },
   {
     "type": "function",
+    "name": "pendingOf",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "since",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "setTiers",
+    "inputs": [
+      {
+        "name": "thresholds",
+        "type": "uint256[3]",
+        "internalType": "uint256[3]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "stake",
     "inputs": [
       {
@@ -98,6 +135,19 @@ export const iClsrStakingAbi = [
   },
   {
     "type": "event",
+    "name": "TiersSet",
+    "inputs": [
+      {
+        "name": "thresholds",
+        "type": "uint256[3]",
+        "indexed": false,
+        "internalType": "uint256[3]"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Unstaked",
     "inputs": [
       {
@@ -114,5 +164,25 @@ export const iClsrStakingAbi = [
       }
     ],
     "anonymous": false
+  },
+  {
+    "type": "error",
+    "name": "BadTiers",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InsufficientStake",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotTimelock",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroAmount",
+    "inputs": []
   }
 ] as const;

@@ -294,3 +294,18 @@ Found in the M1 final review. Each later milestone must honour these; the M1 fac
 - Change: adds `claimable(address) view returns (uint256)`, `finalInfo() view returns (uint8 winner, uint8 voidReason, uint256[] voidPricesWad)`, and errors `NotFactory`, `NotRouter`, `NotFinal`, `NotResolved`, `AlreadySwept`, `BadReason`, `TooEarly`. No existing signature changes.
 - Why: the UI, API and keeper need what an account can claim and the final outcome without replaying events (M3 spec §6–§7).
 - Affects: M4 indexer and API, M5 web app.
+
+### 2026-12-18 — IHousePool: claims, limits, views, errors and events (M7)
+- Change: adds `claimWithdrawal()`, `setLimits(uint16,uint16,uint16)` (onlyTimelock; hard caps 200 / 5,000 / 100 bps), `limits()`, `tradedLiveMarkets()`, `owedWithdrawal(address)`, events `WithdrawDeferred` and `LimitsSet`, and 16 custom errors (`NotFactory`, `NotMarket`, `NotRouter`, `NotTimelock`, `AlreadyAllocated`, `BudgetTooLarge`, `ReserveCapExceeded`, `QueueFirst`, `DepositsFrozen`, `FirstDepositTooSmall`, `PoolInsolvent`, `Slippage`, `InsufficientFreeCash`, `MarketsTrading`, `BadLimits`, `ZeroAmount`). No existing signature changes.
+- Why: refused LP payouts are kept owed and claimed later; the caps are timelocked parameters; every `allocate` refusal needs a named error (M1 obligation 3); the keeper needs `tradedLiveMarkets` to know when `processQueue` can run (M7 spec §3, §7).
+- Affects: M4 keeper (sweep, then `processQueue`, then `listDay`), M4 indexer (`WithdrawDeferred`), M5 app (LP screens), M8 deploy (limits through the timelock).
+
+### 2026-12-18 — IFeeRouter: treasury, bounty debts, errors and events (M7)
+- Change: adds `claimTreasury()`, `setTreasury(address)` (onlyTimelock, non-zero), `bountyOwed(address)`, `bountyOwedTotal()`, events `BountyCredited`, `BuilderClaimed`, `TreasuryClaimed`, `TreasurySet`, `PayoutDeferred`, and errors `UnknownMarket`, `NotSettlementSource`, `NotTimelock`, `ZeroAddress`. `bountyBalance()` keeps its meaning: what can still be credited. No existing signature changes.
+- Why: `creditBounty` caps at the uncommitted fund and never reverts (M1 obligation 4); the treasury share accrues and is pulled; refused payouts stay owed (M7 spec §4).
+- Affects: M4 keeper (claims bounties), M4 indexer, M8 deploy (treasury multisig).
+
+### 2026-12-18 — IClsrStaking: tiers, pending lot, errors and events (M7)
+- Change: adds `setTiers(uint256[3])` (onlyTimelock, `0 < t1 < t2 < t3`), `pendingOf(address) returns (uint256 amount, uint64 since)`, event `TiersSet`, and errors `NotTimelock`, `BadTiers`, `InsufficientStake`, `ZeroAmount`. No existing signature changes.
+- Why: tier thresholds are timelocked values; the app shows the lot still warming up (M7 spec §6).
+- Affects: M5 app (staking screen), M8 deploy (tiers through the timelock).

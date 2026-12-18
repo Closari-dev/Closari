@@ -26,6 +26,12 @@ M7 replaces the test stand-ins for the pool and the fee router with the real con
 | Markets that may call the pool | Only addresses the pool funded through `allocate` (its own registry). No call to the factory on the trade path |
 | Marks used at sweep | The pool subtracts its own stored values for the market, not the values the market reports |
 | Refused payouts | Every payout to an LP, the treasury, a builder or a settler that USDG refuses is kept as owed; the caller's transaction does not revert, and nobody else is blocked |
+| `allocate` transfer (planning) | A reverting USDG transfer in `allocate` re-reverts with the token's raw revert data, so an out-of-gas transfer stays empty (the factory reverts `AllocationFailed`) and a refusal stays non-empty (the factory skips, reason 3). A `false` return reverts `SafeTransferLib.TransferFailed()` |
+| Deferral everywhere (planning) | `withdrawInstant`, `claimWithdrawal`, `claimBounty` and `claimTreasury` also keep a refused amount owed and do not revert; `claimBuilder` leaves every market in the call unclaimed |
+| Contract-level errors (planning) | `ZeroAddress` on the pool, token and staking constructors and on a zero LP receiver; `ZeroAmount` on a zero token supply; a deposit that would mint 0 shares reverts `Slippage`. None is an interface change |
+| Extra getters (planning) | Public getters beyond the interfaces: pool `marketInfo`, `sumWorst`, `sumBest`, `freezeFrom`, `windowOpenedAt`, `queuedShares`, `owedTotal`, `queueHead`, `queueTail`, `requests`; router `treasuryOwed`, `bountyFund`, `builderReserve`, `distributed`, `builderPot`, `builderPaid`, `builderClaimed` |
+| No Permit2 allowance (planning) | CLSR and CLSR-LP turn off Solady's built-in infinite Permit2 allowance: plain, revocable ERC-20 allowances |
+| Seed (planning) | `DeployLocal` and the test fixture seed 300,000 USDG (2,000 USDG budgets at 0.75% need 266,667). On an anvil fork of 4663 `DeployLocal` seeds only if the deployer holds the seed, else it stops before listing |
 
 ## 3. HousePool
 

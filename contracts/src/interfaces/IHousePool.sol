@@ -1,8 +1,25 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
-/// @notice The single USDG house pool that funds every market's budget (Backend §3.7). Implemented in M7.
+/// @notice The single USDG house pool that funds every market's budget (Backend §3.7, M7 spec §3).
 interface IHousePool {
+    error NotFactory();
+    error NotMarket();
+    error NotRouter();
+    error NotTimelock();
+    error AlreadyAllocated();
+    error BudgetTooLarge();
+    error ReserveCapExceeded();
+    error QueueFirst();
+    error DepositsFrozen();
+    error FirstDepositTooSmall();
+    error PoolInsolvent();
+    error Slippage();
+    error InsufficientFreeCash();
+    error MarketsTrading();
+    error BadLimits();
+    error ZeroAmount();
+
     event Deposit(address indexed from, address indexed receiver, uint256 assets, uint256 shares);
     event WithdrawInstant(
         address indexed owner, address indexed receiver, uint256 shares, uint256 assets, uint256 exitFee
@@ -11,6 +28,9 @@ interface IHousePool {
     event WithdrawProcessed(uint256 indexed id, uint256 assets);
     event Allocated(address indexed market, uint256 budget);
     event Swept(address indexed market, uint256 budget, uint256 returned);
+    /// @notice A payout USDG refused (frozen receiver, paused token); `claimWithdrawal` pays it later.
+    event WithdrawDeferred(address indexed receiver, uint256 assets);
+    event LimitsSet(uint16 maxBudgetBps, uint16 maxReservedBps, uint16 exitFeeBps);
 
     function deposit(uint256 assets, address receiver, uint256 minShares) external returns (uint256 shares);
     function depositWithAuthorization(
@@ -28,11 +48,17 @@ interface IHousePool {
     function withdrawInstant(uint256 shares, address receiver, uint256 minAssets) external returns (uint256 assets);
     function requestWithdraw(uint256 shares, address receiver) external returns (uint256 id);
     function processQueue(uint256 maxItems) external;
+    /// @notice Pays the caller what refused payouts left owed to it. A transfer refused again stays owed.
+    function claimWithdrawal() external;
 
     function allocate(address market, uint256 budget) external;
     function onMark(int256 dWorst, int256 dBest) external;
     function onSweep(uint256 budget, uint256 returned, uint256 lastWorst, uint256 lastBest) external;
     function addFees(uint256 amount) external;
+
+    /// @notice onlyTimelock. Hard caps: maxBudgetBps ≤ 200, maxReservedBps ≤ 5,000, exitFeeBps ≤ 100.
+    function setLimits(uint16 maxBudgetBps, uint16 maxReservedBps, uint16 exitFeeBps) external;
+    function limits() external view returns (uint16 maxBudgetBps, uint16 maxReservedBps, uint16 exitFeeBps);
 
     function freeCash() external view returns (uint256);
     function reserved() external view returns (uint256);
@@ -41,4 +67,8 @@ interface IHousePool {
     function navDeposit() external view returns (uint256);
     /// @notice True while a withdrawal request older than the previous close is unprocessed (listing blocks on it).
     function maturedQueuePending() external view returns (bool);
+    /// @notice Live markets that have traded at least once; processQueue runs only at 0.
+    function tradedLiveMarkets() external view returns (uint256);
+    /// @notice USDG owed to `receiver` after a refused payout.
+    function owedWithdrawal(address receiver) external view returns (uint256);
 }

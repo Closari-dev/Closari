@@ -33,6 +33,13 @@ export const iHousePoolAbi = [
   },
   {
     "type": "function",
+    "name": "claimWithdrawal",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "deposit",
     "inputs": [
       {
@@ -139,6 +146,29 @@ export const iHousePoolAbi = [
   },
   {
     "type": "function",
+    "name": "limits",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "maxBudgetBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "maxReservedBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "exitFeeBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "maturedQueuePending",
     "inputs": [],
     "outputs": [
@@ -224,6 +254,25 @@ export const iHousePoolAbi = [
   },
   {
     "type": "function",
+    "name": "owedWithdrawal",
+    "inputs": [
+      {
+        "name": "receiver",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "processQueue",
     "inputs": [
       {
@@ -275,6 +324,42 @@ export const iHousePoolAbi = [
   {
     "type": "function",
     "name": "reserved",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "setLimits",
+    "inputs": [
+      {
+        "name": "maxBudgetBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "maxReservedBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "exitFeeBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "tradedLiveMarkets",
     "inputs": [],
     "outputs": [
       {
@@ -366,6 +451,31 @@ export const iHousePoolAbi = [
   },
   {
     "type": "event",
+    "name": "LimitsSet",
+    "inputs": [
+      {
+        "name": "maxBudgetBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "maxReservedBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "exitFeeBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Swept",
     "inputs": [
       {
@@ -382,6 +492,25 @@ export const iHousePoolAbi = [
       },
       {
         "name": "returned",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "WithdrawDeferred",
+    "inputs": [
+      {
+        "name": "receiver",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "assets",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -469,5 +598,85 @@ export const iHousePoolAbi = [
       }
     ],
     "anonymous": false
+  },
+  {
+    "type": "error",
+    "name": "AlreadyAllocated",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BadLimits",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BudgetTooLarge",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "DepositsFrozen",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "FirstDepositTooSmall",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InsufficientFreeCash",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "MarketsTrading",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotFactory",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotMarket",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotRouter",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotTimelock",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "PoolInsolvent",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "QueueFirst",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ReserveCapExceeded",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "Slippage",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroAmount",
+    "inputs": []
   }
 ] as const;

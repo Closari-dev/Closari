@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
+import {IClsrStaking} from "../src/interfaces/IClsrStaking.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {IFeeRouter} from "../src/interfaces/IFeeRouter.sol";
 import {IHousePool} from "../src/interfaces/IHousePool.sol";
@@ -31,6 +32,18 @@ contract InterfacesTest is Test {
         assertEq(IHousePool.allocate.selector, bytes4(keccak256("allocate(address,uint256)")));
         assertEq(IFeeRouter.creditBounty.selector, bytes4(keccak256("creditBounty(address,uint256)")));
         assertEq(IFeeRouter.fundBounty.selector, bytes4(keccak256("fundBounty(uint256)")));
+        assertEq(IHousePool.claimWithdrawal.selector, bytes4(keccak256("claimWithdrawal()")));
+        assertEq(IHousePool.setLimits.selector, bytes4(keccak256("setLimits(uint16,uint16,uint16)")));
+        assertEq(IHousePool.limits.selector, bytes4(keccak256("limits()")));
+        assertEq(IHousePool.tradedLiveMarkets.selector, bytes4(keccak256("tradedLiveMarkets()")));
+        assertEq(IHousePool.owedWithdrawal.selector, bytes4(keccak256("owedWithdrawal(address)")));
+        assertEq(IFeeRouter.claimTreasury.selector, bytes4(keccak256("claimTreasury()")));
+        assertEq(IFeeRouter.setTreasury.selector, bytes4(keccak256("setTreasury(address)")));
+        assertEq(IFeeRouter.bountyOwed.selector, bytes4(keccak256("bountyOwed(address)")));
+        assertEq(IFeeRouter.bountyOwedTotal.selector, bytes4(keccak256("bountyOwedTotal()")));
+        assertEq(IClsrStaking.setTiers.selector, bytes4(keccak256("setTiers(uint256[3])")));
+        assertEq(IClsrStaking.pendingOf.selector, bytes4(keccak256("pendingOf(address)")));
+        assertEq(IClsrStaking.discountBps.selector, bytes4(keccak256("discountBps(address)")));
         assertEq(ILMSRMarket.pullFees.selector, bytes4(keccak256("pullFees()")));
         assertEq(
             ILMSRMarket.initialize.selector,
