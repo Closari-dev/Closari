@@ -55,6 +55,8 @@ abstract contract Fixture is Test {
     StockTokenAllowList internal allowList;
     MarketFactory internal factory;
     address internal oracleAddr;
+    address internal poolAddr;
+    address internal routerAddr;
 
     function setUp() public virtual {
         vm.warp(THU_OPEN - 3 hours);
@@ -62,8 +64,6 @@ abstract contract Fixture is Test {
         nvda = new MockStockToken(1e18);
         feed = new MockAggregator(8, "RHNVDA / USD");
         pyth = new MockPyth(120, 1);
-        pool = new MockHousePool();
-        router = new MockFeeRouter();
         marketImpl = MockMarket(_impl());
         _deployCore(_pythFor());
         _seedCalendar();
@@ -87,19 +87,33 @@ abstract contract Fixture is Test {
         return address(oracle);
     }
 
-    /// @dev Calendar needs the factory address and the factory needs the calendar: predict by nonce.
+    /// @dev Deploys exactly TWO contracts, the pool and then the router (the oracle and factory predictions count on
+    ///      it). M1–M3 tests keep the mocks; the M7 PoolFixture deploys the real HousePool and FeeRouter, which take
+    ///      the predicted factory (both) and the predicted oracle (the router).
+    function _deployPoolAndRouter(address, address) internal virtual returns (address pool_, address router_) {
+        pool = new MockHousePool();
+        router = new MockFeeRouter();
+        return (address(pool), address(router));
+    }
+
+    /// @dev Calendar, allow-list, pool, router, oracle, factory (M7 spec §8). The calendar, pool, router and oracle
+    ///      need the factory address and the factory needs theirs: predict by nonce and assert.
     function _deployCore(address pyth_) internal {
-        address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 3);
+        uint256 n = vm.getNonce(address(this));
+        address predictedOracle = vm.computeCreateAddress(address(this), n + 4);
+        address predicted = vm.computeCreateAddress(address(this), n + 5);
         calendar = new ExchangeCalendar(timelock, predicted);
         allowList = new StockTokenAllowList(address(beacon), address(nvda).codehash, timelock);
+        (poolAddr, routerAddr) = _deployPoolAndRouter(predicted, predictedOracle);
         oracleAddr = _deployOracle(pyth_, predicted);
+        require(oracleAddr == predictedOracle, "oracle address prediction");
         factory = new MarketFactory(
             MarketFactory.Params({
                 calendar: address(calendar),
                 allowList: address(allowList),
-                pool: address(pool),
+                pool: poolAddr,
                 oracle: oracleAddr,
-                router: address(router),
+                router: routerAddr,
                 staking: staking,
                 pyth: pyth_,
                 marketImpl: address(marketImpl),

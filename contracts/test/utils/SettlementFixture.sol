@@ -34,7 +34,7 @@ abstract contract SettlementFixture is Fixture {
     }
 
     function _deployOracle(address pyth_, address predictedFactory) internal virtual override returns (address) {
-        so = new SettlementOracle(pyth_, predictedFactory, address(router), timelock);
+        so = new SettlementOracle(pyth_, predictedFactory, routerAddr, timelock);
         return address(so);
     }
 
@@ -47,16 +47,22 @@ abstract contract SettlementFixture is Fixture {
         vm.deal(bob, 1 ether);
     }
 
-    /// @dev Lists FRI, mints each budget into its market (the M7 pool's job), funds alice and bob.
+    /// @dev True when the pool moves each budget into its market at listing (the real M7 pool). The mocks do not.
+    function _poolFundsMarkets() internal pure virtual returns (bool) {
+        return false;
+    }
+
+    /// @dev Lists FRI, mints each budget into its market unless the pool already sent it, funds alice and bob.
     function _listAndFund() internal returns (address[] memory markets) {
         markets = _listFri();
         address[2] memory who = [alice, bob];
         for (uint256 j; j < 2; ++j) {
             usdg.mint(who[j], 1_000_000e6);
         }
+        bool poolFunds = _poolFundsMarkets();
         for (uint256 i; i < markets.length; ++i) {
             if (markets[i] == address(0)) continue;
-            usdg.mint(markets[i], LMSRMarket(markets[i]).config().budget);
+            if (!poolFunds) usdg.mint(markets[i], LMSRMarket(markets[i]).config().budget);
             for (uint256 j; j < 2; ++j) {
                 vm.prank(who[j]);
                 usdg.approve(markets[i], type(uint256).max);
