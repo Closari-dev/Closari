@@ -55,6 +55,7 @@ const lines: string[] = [];
 const log = jsonLogger((l) => lines.push(l), "debug");
 let primary: Keeper;
 let spare: Keeper | undefined;
+let restarted: Keeper | undefined;
 const TRADER_A = acct(6);
 const TRADER_B = acct(7);
 const LP = acct(8);
@@ -97,7 +98,7 @@ const cfgFor = (i: number, extra: Partial<KeeperConfig> = {}): KeeperConfig => (
 });
 
 /** Chain time with nothing sent before the keeper counts as idle: longer than the spare's 20 s delay, which leaves
- *  a gap between its own tier A close and the settlement that becomes due 20 s after it. */
+ *  a gap between its own tier A close and the settlement that becomes ready 20 s after it is first seen. */
 const QUIET = 24;
 
 /** Ticks until nothing has been sent for QUIET seconds of chain time, moving the clock 6 s between ticks. */
@@ -203,7 +204,11 @@ beforeAll(async () => {
 }, 600_000);
 
 afterAll(async () => {
-  const report = { primary: primary?.gasReport(), spare: spare?.gasReport() };
+  const report = {
+    primary: primary?.gasReport(),
+    spare: spare?.gasReport(),
+    restarted: restarted?.gasReport(),
+  };
   await Bun.write(
     join(import.meta.dir, "..", "..", "gas-report.local.json"),
     `${JSON.stringify(report, null, 2)}\n`,
@@ -374,7 +379,7 @@ describe("keeper on anvil over seven trading days", () => {
   test("Thursday: a fresh keeper after a restart catches up a missed open and close", async () => {
     const s = await session(DAY.THU);
     await chain.at(s.closeTs + 2_400);
-    const restarted = await createKeeper(cfgFor(4), { prices, log });
+    restarted = await createKeeper(cfgFor(4), { prices, log });
     noAlerts(await idle(restarted));
     await expectDayDone(DAY.THU);
     for (const t of Object.values(tokens))

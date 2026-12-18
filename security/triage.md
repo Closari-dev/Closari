@@ -96,7 +96,8 @@ Measured by the keeper's anvil end-to-end run (three tokens, eight markets each;
 | claimWithdrawal | 63,687 | 51,419 |
 | finalizeClose | 126,996 | 104,196 |
 | voidExpired | 92,315 | 92,315 |
+| voidNoOpen | 256,838 | 256,838 |
 
-The run sent no `voidNoOpen` (the report has no such row), so it is omitted. Max is the larger of the primary and the hot spare; mean is the primary's.
+The report has three keepers: the primary, the hot spare (Monday) and the keeper restarted on Thursday, which voids the missed opens with `voidNoOpen` before catching up the close. Max is the largest of the three; mean is the primary's, except `voidNoOpen`, which only the restarted keeper sent.
 
 A trading day for 12 tokens: about 12 × (listDay + recordOpen + submitClose + settle) + 96 × (distribute or sweep) + claims.

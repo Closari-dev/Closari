@@ -26,7 +26,7 @@ M4 makes the daily cycle run without a human:
 | Early-close days (M1 open decision c) | The keeper does not list a day whose session is shorter than 6 h 30 min unless `LIST_EARLY_CLOSE=true` (Backend §4.3: no listing until the 13:00 feed behaviour has been seen live). Anyone else can still list; the guardian's `setSkip` stays the on-chain block. Decided 2026-12-18 |
 | Keeper shape | A reconciling loop: each tick reads chain state, a pure planner returns the due actions, an executor sends them one at a time. No database, no Redis: this supersedes the BullMQ worker set in Backend §4.1 for M4. A restart or missed tick catches up, because the contracts refuse every repeat. Decided 2026-12-18 |
 | Time | The keeper's clock is the latest block's timestamp, never the wall clock, so it agrees with the contracts and anvil time jumps drive the tests |
-| Hot spare (Backend §4.1) | The same keeper with its own key and `ACTION_DELAY_SECONDS=20`: it plans an action only once it has been due for that long, so it acts only when the primary has not. Duplicate submissions are harmless |
+| Hot spare (Backend §4.1) | The same keeper with its own key and `ACTION_DELAY_SECONDS=20`: it plans an action only once it has been due, and plannable in its own snapshots, for that long (`now ≥ max(due, firstSeen) + delay`), so it acts only when the primary has not. Counting from the first plannable tick matters for state-gated steps (a listing is due at the previous close, a sweep at the close's finality). Duplicate submissions are harmless; a receipt that reverted because the other keeper landed first is re-simulated and, on a benign error, logged as skipped without an alert |
 | Optional pushes | All three: deferred LP payouts (`claimWithdrawal`), the treasury share (`claimTreasury`) and trader claims (`claimMany`), plus the keeper's own `claimBounty`. Decided 2026-12-18 |
 | Trader discovery | From `Trade` and `ClaimDeferred` logs; the M5 indexer may replace it later |
 | Listing order (M1 open decision b) | Settle, distribute, sweep (untraded first, traded last), `processQueue`, then `listDay`. The keeper waits for that pipeline at most until the previous close plus 2.5 h (Backend §6 F1), so one stuck step cannot block every listing (§5.6) |
@@ -43,6 +43,7 @@ M4 makes the daily cycle run without a human:
 | USDG pause (planning) | No keeper-known error name: such reverts are alerts, rate limited to once an hour per key |
 | Late-trade alert (planning) | Covers trades seen after the keeper started |
 | Hot spare pushes (implementation) | With ACTION_DELAY_SECONDS > 0 the spare sends no processQueue, claimWithdrawal, claimMany or claimTreasury: it covers the time-critical oracle steps, settlement, distribution, sweeps, listing and its own claimBounty; the primary does the rest |
+| Deferred-claim discovery (implementation) | `ClaimDeferred` logs count only for markets learned from the factory's `DayListed` logs since `START_BLOCK`; this equals a `factory.isMarket` check when `START_BLOCK` is at or before the factory deploy |
 | Claim backoff (implementation) | A trader claim refused again backs off that account (`claim:<market>:<account>`), not the claimMany batch; a queue payout refused inside processQueue does not hold the queue, the receiver is retried through claimWithdrawal |
 
 ## 3. SettlementOracle changes
@@ -134,7 +135,7 @@ Only in a tick that planned no distribution. `sweep()` for every final market st
 
 ### 5.5 Queue
 
-`processQueue(MAX_QUEUE_ITEMS)` when `tradedLiveMarkets() == 0` and `maturedQueuePending()`, every tick until it is false.
+`processQueue(MAX_QUEUE_ITEMS)` when `tradedLiveMarkets() == 0` and `maturedQueuePending()`, every tick until it is false. A sent `processQueue` with no `WithdrawProcessed` event (the head request needs more than the free cash, and the pool stops without reverting) backs off 10 min, doubling to 24 h.
 
 ### 5.6 Listing
 
@@ -163,8 +164,8 @@ The first attempt sends an empty reference update; on `ReferenceUpdateRequired` 
 | Class | Errors | Handling |
 |---|---|---|
 | Benign (state moved) | `AlreadyFinal`, `AlreadyListed`, `TooEarly`, `TierNotHigher`, `AlreadySwept`, `NotTrading`, `NotFinal` | Debug log; skip |
-| Retry later | `NoMarketsOpened`, `QueuePending`, `FeesFirst`, `MarketsTrading`, `InsufficientFee`, `ReferenceUpdateRequired` (after the one retry), a USDG pause, RPC and network errors | Warn; backoff for that action |
-| Alert | Anything else, and a reverted receipt | Alert with the action and decoded error |
+| Retry later | `NoMarketsOpened`, `QueuePending`, `FeesFirst`, `MarketsTrading`, `InsufficientFee`, `ReferenceUpdateRequired` (after the one retry), `TooLate`, `PreviousDayNotFinal`, RPC and network errors | Warn; backoff for that action |
+| Alert | Anything else (a USDG pause, a revert with no decodable data, insufficient funds for gas), and a reverted receipt whose call does not now revert with a benign error | Alert with the action and decoded error |
 
 - A failed action never stops the others in the tick.
 - The gas used per action kind is logged, and the end-to-end test writes it to a gas report (§8).
@@ -180,6 +181,7 @@ The first attempt sends an empty reference update; on `ReferenceUpdateRequired` 
 - When `RPC_URL_2` is set: the two RPCs' head blocks more than 20 apart.
 - Calendar guard: today's and tomorrow's on-chain sessions differ from `@closari/core`'s NYSE table.
 - A listing made at the wait deadline (§5.6), and any action in the alert class (§6.1).
+- Three consecutive failed ticks (`tickFailed`). Logs and alerts carry viem's short message or the error's name, never the full message, which can hold the RPC or webhook URL.
 
 Each alert is a JSON log line at level `error`, and is POSTed to `ALERT_WEBHOOK_URL` when set. A repeated alert is sent at most once per hour per key.
 
@@ -237,3 +239,14 @@ CI: `bun run lint` and `bun run typecheck` cover `apps/keeper` and `apps/hermes`
 - The indexer (M5) reads `owedWithdrawal(receiver)` rather than summing `WithdrawDeferred`, and reads `Distributed` for fee pulls.
 - Trade gas estimates: a buy or sell estimated against a block in which the market already traded skips the accumulator writes (`_roll` returns early at the same timestamp) and comes out about 9% low; the M5/M6 trade builders must add a margin of at least 20% (the keeper already does).
 - Batch bounty: if the guardian voids a day's last trading market after earlier partial settles, no later call settles anything, so the batch bounty is never paid for that day (consistent with §3.2).
+
+Before the keeper runs on chain 4663 (final M4 review, 2026-12-18):
+
+- Discovery: `START_BLOCK` must be set off 31337 (the default 0 rescans the chain). `getLogs` chunks do not shrink on range-limit errors and have no address filter. A `getLogs` error fails the whole tick, closes included. If `START_BLOCK` is after the allow-list's `AssetSet` logs, the token list silently becomes empty (alert on an empty token list). Make discovery best-effort and separate from the oracle steps.
+- Snapshot: all-or-nothing, with unbounded concurrent reads. Add a concurrency limit, let the claim and deferred reads fail independently, and pin reads to the head block.
+- Stuck transactions: a receipt timeout makes later sends queue behind the stuck nonce. Stop sending for the rest of the tick and replace at the same nonce with a fee bump.
+- Hermes fetch timeouts, network errors and non-JSON bodies surface raw instead of as `HermesError` (retry class).
+- A throwing `runMonitor` loses that tick's new trades.
+- In-memory maps (alerts, claim backoffs, block times, deferred receivers, zero claims, statics, traders) grow without bound; prune them by finished days.
+- Hermes mode: confirm that a listing after a voided day can still get a reference update within 120 s once the regular-session feeds stop at 16:00 (`MarketFactory._referenceFromPyth`).
+- A fixed `CL_GAS` makes an aggregator needing more than 200k gas look like a reverting proxy; alert when `CrossCheck` reports round 0 although the keeper passed a non-zero round.

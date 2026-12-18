@@ -18,4 +18,4 @@ __pycache__/
 docs/internal/
 
 # Local-only reports (keeper gas report from the end-to-end test)
-*.local.json
+apps/keeper/*.local.json
