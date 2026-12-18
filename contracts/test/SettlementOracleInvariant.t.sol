@@ -111,12 +111,16 @@ contract SettlementOracleInvariantTest is SettlementFixture {
 
     /// forge-config: default.invariant.runs = 64
     /// forge-config: default.invariant.depth = 64
+    /// forge-config: nightly.invariant.runs = 2000
+    /// forge-config: nightly.invariant.depth = 200
     function invariant_I8_finalNeverChanges() public view {
         assertFalse(h.changed(), "a final close result changed");
     }
 
     /// forge-config: default.invariant.runs = 64
     /// forge-config: default.invariant.depth = 64
+    /// forge-config: nightly.invariant.runs = 2000
+    /// forge-config: nightly.invariant.depth = 200
     function invariant_noPanic() public view {
         assertFalse(h.panicked(), "panic in an oracle call");
     }

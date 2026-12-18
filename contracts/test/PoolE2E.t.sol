@@ -28,6 +28,14 @@ contract PoolE2ETest is PoolFixture {
         );
     }
 
+    function _sweepOne(address m) internal {
+        uint256 ret = _returnedOf(m);
+        LMSRMarket(m).sweep();
+        pnl += int256(ret) - int256(uint256(BUDGET));
+        (,,, bool live,) = hp.marketInfo(m);
+        assertFalse(live);
+    }
+
     function test_day_withRealPoolAndRouter() public {
         deposited = SEED;
         usdg.mint(address(this), 100e6);
@@ -68,19 +76,6 @@ contract PoolE2ETest is PoolFixture {
         assertEq(above.claim(bob), 0);
         assertEq(ud.claim(alice), 10e6);
 
-        for (uint256 i; i < mk.length; ++i) {
-            uint256 ret = _returnedOf(mk[i]);
-            LMSRMarket(mk[i]).sweep();
-            pnl += int256(ret) - int256(uint256(BUDGET));
-            (,,, bool live,) = hp.marketInfo(mk[i]);
-            assertFalse(live);
-        }
-        assertEq(hp.reserved(), 0);
-        assertEq(hp.sumWorst(), 0);
-        assertEq(hp.sumBest(), 0);
-        assertEq(hp.tradedLiveMarkets(), 0);
-        _ledger();
-
         uint256 tOwed;
         for (uint256 i; i < mk.length; ++i) {
             LMSRMarket m = LMSRMarket(mk[i]);
@@ -93,6 +88,24 @@ contract PoolE2ETest is PoolFixture {
             tOwed += amount * 1_000 / 10_000;
         }
         assertEq(fr.treasuryOwed(), tOwed);
+        _ledger();
+
+        // Keeper order: every resolved market's fees are distributed first; the day's last traded market is swept
+        // last, because that sweep opens the queue window.
+        for (uint256 i; i < mk.length; ++i) {
+            if (mk[i] == address(above) || mk[i] == address(ud)) continue; // the traded markets come last
+            _sweepOne(mk[i]);
+        }
+        assertEq(hp.tradedLiveMarkets(), 2, "traded markets are still live");
+        _sweepOne(address(above));
+        assertEq(hp.tradedLiveMarkets(), 1);
+        assertFalse(hp.maturedQueuePending(), "the window is still closed: a traded market is live");
+        _sweepOne(address(ud)); // the last traded market
+        assertEq(hp.reserved(), 0);
+        assertEq(hp.sumWorst(), 0);
+        assertEq(hp.sumBest(), 0);
+        assertEq(hp.tradedLiveMarkets(), 0);
+        assertEq(hp.windowOpenedAt(), block.timestamp, "the last traded sweep opened the window");
         _ledger();
 
         uint256 wantB = above.feesByBuilder(builderA) * 500 / 10_000 + ud.feesByBuilder(builderA) * 500 / 10_000;
@@ -111,8 +124,10 @@ contract PoolE2ETest is PoolFixture {
         vm.expectRevert(IMarketFactory.QueuePending.selector);
         factory.listDay(address(nvda), MON, new bytes[](0));
         uint256 want = s2 * hp.navInstant() / hp.totalSupply();
+        assertEq(hp.queueHead(), 0);
         hp.processQueue(10);
         withdrawn += want;
+        assertEq(hp.queueHead(), 1, "the queued exit was paid");
         assertEq(usdg.balanceOf(lp2), want);
         _ledger();
 
