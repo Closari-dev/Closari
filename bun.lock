@@ -10,6 +10,10 @@
         "typescript": "5.9.3",
       },
     },
+    "apps/hermes": {
+      "name": "@closari/hermes",
+      "version": "0.0.0",
+    },
     "apps/site": {
       "name": "@closari/site",
       "version": "1.0.0",
@@ -66,6 +70,8 @@
     "@closari/contracts": ["@closari/contracts@workspace:contracts"],
 
     "@closari/core": ["@closari/core@workspace:packages/core"],
+
+    "@closari/hermes": ["@closari/hermes@workspace:apps/hermes"],
 
     "@closari/site": ["@closari/site@workspace:apps/site"],
 

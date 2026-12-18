@@ -23,7 +23,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run lint
       - run: bun run typecheck
-      - run: bun test scripts/checks packages
+      - run: bun test scripts/checks packages apps/hermes
       - run: bun run checks
       - run: bun run contracts:build && bun run abi:check
       - name: gitleaks

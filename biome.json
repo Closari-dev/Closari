@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
-    "includes": ["packages/**", "scripts/**", "!**/node_modules", "!packages/core/src/abi"]
+    "includes": ["packages/**", "scripts/**", "apps/hermes/**", "apps/keeper/**", "!**/node_modules", "!packages/core/src/abi"]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "linter": { "enabled": true, "rules": { "recommended": true } }
