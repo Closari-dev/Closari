@@ -1,0 +1,118 @@
+import { join } from "node:path";
+import {
+  type Address,
+  createPublicClient,
+  createTestClient,
+  type Hex,
+  http,
+  type PublicClient,
+  type TestClient,
+  toHex,
+} from "viem";
+import { type HDAccount, mnemonicToAccount } from "viem/accounts";
+import { foundry } from "viem/chains";
+
+/** anvil's public test mnemonic and its account 0 key (already in README.md). Test-only, never real funds. */
+export const MNEMONIC = "test test test test test test test test test test test junk";
+export const DEPLOYER_PK =
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as Hex;
+const CONTRACTS = join(import.meta.dir, "..", "..", "..", "..", "contracts");
+
+export const acct = (i: number): HDAccount => mnemonicToAccount(MNEMONIC, { addressIndex: i });
+export const keyOf = (i: number): Hex => toHex(acct(i).getHdKey().privateKey as Uint8Array);
+
+export type Chain = {
+  rpc: string;
+  client: PublicClient;
+  test: TestClient;
+  /** Mines one block at exactly `ts` (must be later than the latest block). */
+  at(ts: number): Promise<void>;
+  stop(): Promise<void>;
+};
+
+export async function startAnvil(port: number, genesisTs: number): Promise<Chain> {
+  const proc = Bun.spawn(
+    [
+      "anvil",
+      "--port",
+      String(port),
+      "--timestamp",
+      String(genesisTs),
+      "--gas-limit",
+      "60000000",
+      "--silent",
+    ],
+    { stdout: "ignore", stderr: "inherit" },
+  );
+  const rpc = `http://127.0.0.1:${port}`;
+  // viem waits a full polling interval (4 s by default) for every receipt; anvil mines instantly.
+  const client = createPublicClient({
+    chain: foundry,
+    transport: http(rpc),
+    pollingInterval: 50,
+  }) as PublicClient;
+  const test = createTestClient({
+    chain: foundry,
+    mode: "anvil",
+    transport: http(rpc),
+  }) as TestClient;
+  for (let i = 0; ; i++) {
+    try {
+      await client.getChainId();
+      break;
+    } catch (e) {
+      if (i > 100) throw e;
+      await Bun.sleep(100);
+    }
+  }
+  const at = async (ts: number) => {
+    const latest = Number((await client.getBlock()).timestamp);
+    if (ts <= latest) throw new Error(`at(${ts}) is not after the latest block (${latest})`);
+    await test.setNextBlockTimestamp({ timestamp: BigInt(ts) });
+    await test.mine({ blocks: 1 });
+  };
+  return {
+    rpc,
+    client,
+    test,
+    at,
+    stop: async () => {
+      proc.kill();
+      await proc.exited;
+    },
+  };
+}
+
+/** Runs contracts/script/DeployLocal.s.sol against the node and returns the factory address. */
+export async function deployLocal(rpc: string, tickers: string[]): Promise<Address> {
+  const p = Bun.spawn(
+    [
+      "forge",
+      "script",
+      "script/DeployLocal.s.sol",
+      "--rpc-url",
+      rpc,
+      "--broadcast",
+      "--sender",
+      acct(0).address,
+      "--private-key",
+      DEPLOYER_PK,
+    ],
+    {
+      cwd: CONTRACTS,
+      env: {
+        ...process.env,
+        CLOSARI_LOCAL_DEPLOY: "true",
+        CLOSARI_LOCAL_TOKENS: tickers.join(","),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const out = await new Response(p.stdout).text();
+  const err = await new Response(p.stderr).text();
+  if ((await p.exited) !== 0) throw new Error(`DeployLocal failed\n${out}\n${err}`);
+  const m = out.match(/factory\s+(0x[0-9a-fA-F]{40})/);
+  if (!m?.[1]) throw new Error(`no factory address in DeployLocal output\n${out}`);
+  return m[1] as Address;
+}

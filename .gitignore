@@ -16,3 +16,6 @@ __pycache__/
 
 # Internal working documents (briefs, handoff notes, implementation plans, ledgers): local only, never pushed
 docs/internal/
+
+# Local-only reports (keeper gas report from the end-to-end test)
+*.local.json

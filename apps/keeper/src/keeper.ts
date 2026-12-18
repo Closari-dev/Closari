@@ -60,7 +60,10 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     blockTimes.set(bn, t);
     return t;
   };
-  const snapshotAt = (head: { number: bigint; timestamp: bigint }) =>
+  const snapshotAt = (
+    head: { number: bigint; timestamp: bigint },
+    skipDays: ReadonlySet<string> = doneDays,
+  ) =>
     takeSnapshot(
       {
         client: clients.client,
@@ -69,7 +72,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         discovery,
         cfg,
         cache,
-        skipDays: doneDays,
+        skipDays,
       },
       head,
     );
@@ -149,7 +152,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     },
     async execute(a) {
       const head = await clients.client.getBlock();
-      const s = await snapshotAt(head);
+      // Every day, finished ones included: the action may target a day tick() no longer reads.
+      const s = await snapshotAt(head, new Set());
       const r = await executor.run(a, s);
       record(a, r, s.now);
       return r;
