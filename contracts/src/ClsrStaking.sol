@@ -77,7 +77,7 @@ contract ClsrStaking is IClsrStaking, ReentrancyGuardTransient {
 
     function pendingOf(address account) external view returns (uint256 amount, uint64 since) {
         Account memory a = _accounts[account];
-        if (a.pending == 0 || _warm(a)) return (0, 0);
+        if (a.pending < 1 || _warm(a)) return (0, 0);
         return (a.pending, a.pendingSince);
     }
 

@@ -598,27 +598,14 @@ contract PoolInvariantTest is PoolFixture {
             "I6"
         );
         uint256 n = h.allMarketsLength();
-        uint256 sw;
-        uint256 sb;
-        uint256 res;
-        uint256 traded;
+        Acc memory acc;
         for (uint256 i; i < n; ++i) {
-            address m = h.allMarkets(i);
-            LMSRMarket mk = LMSRMarket(m);
-            assertGe(mk.cash(), mk.liability(), "I5: a market never returns less than nothing");
-            assertLe(fr.builderPaid(m), fr.builderPot(m), "I10: builder claims within the pot");
-            (uint128 w, uint128 b, uint128 budget, bool live, bool tr) = hp.marketInfo(m);
-            assertEq(live, !h.isSwept(m), "I13: live iff not swept");
-            assertEq(uint256(budget), h.budgetOf(m), "I13: stored budget is the market's budget");
-            assertEq(tr, h.hasTraded(m), "I13: traded flag matches the handler's record");
-            if (!live) continue;
-            sw += w;
-            sb += b;
-            res += budget;
-            if (tr) ++traded;
-            assertLe(uint256(w), uint256(b), "worst <= best");
-            if (mk.state() == ILMSRMarket.State.Trading) _checkMarks(m, w, b);
+            _checkMarket(h.allMarkets(i), acc);
         }
+        uint256 sw = acc.sumWorst;
+        uint256 sb = acc.sumBest;
+        uint256 res = acc.reserved;
+        uint256 traded = acc.traded;
         assertEq(hp.sumWorst(), sw, "I13: sumWorst");
         assertEq(hp.sumBest(), sb, "I13: sumBest");
         assertEq(hp.reserved(), res, "reserved = live budgets");
@@ -632,6 +619,31 @@ contract PoolInvariantTest is PoolFixture {
         );
         assertLe(fr.bountyOwedTotal(), fr.bountyFund(), "bounties owed within the fund");
         assertFalse(h.unexpected(), h.failure());
+    }
+
+    struct Acc {
+        uint256 sumWorst;
+        uint256 sumBest;
+        uint256 reserved;
+        uint256 traded;
+    }
+
+    /// @dev Per-market checks of the pool invariant, accumulating the live markets' figures into `acc`.
+    function _checkMarket(address m, Acc memory acc) internal view {
+        LMSRMarket mk = LMSRMarket(m);
+        assertGe(mk.cash(), mk.liability(), "I5: a market never returns less than nothing");
+        assertLe(fr.builderPaid(m), fr.builderPot(m), "I10: builder claims within the pot");
+        (uint128 w, uint128 b, uint128 budget, bool live, bool tr) = hp.marketInfo(m);
+        assertEq(live, !h.isSwept(m), "I13: live iff not swept");
+        assertEq(uint256(budget), h.budgetOf(m), "I13: stored budget is the market's budget");
+        assertEq(tr, h.hasTraded(m), "I13: traded flag matches the handler's record");
+        if (!live) return;
+        acc.sumWorst += w;
+        acc.sumBest += b;
+        acc.reserved += budget;
+        if (tr) ++acc.traded;
+        assertLe(uint256(w), uint256(b), "worst <= best");
+        if (mk.state() == ILMSRMarket.State.Trading) _checkMarks(m, w, b);
     }
 
     /// @dev I13 from the shares outstanding: best = cash − min_k Σ shares, worst = cash − max_k Σ shares, and the

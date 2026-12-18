@@ -22,8 +22,8 @@ M7 replaces the test stand-ins for the pool and the fee router with the real con
 | Fee split | 80% pool, 10% treasury, 5% settler bounties, 5% builder rebates; nothing to $CLSR holders or stakers. Fixed in code, no setter (product owner confirmed 2026-12-18) |
 | Bounty shortfall | `creditBounty` credits `min(amount, bountyFund − bountyOwedTotal)`; any shortfall is dropped, never owed later (decided 2026-12-18) |
 | Pool shape | A purpose-built pool with a plain ERC-20 LP share, not ERC-4626: the pool has two share prices (§3.2), which ERC-4626 cannot express |
-| Listing vs sweep order (M1 open decision b) | A keeper rule: distribute every resolved market's fees, then sweep (the day's last traded market last), then `processQueue`, then `listDay`. No new on-chain gate. The chain already refuses listings while matured withdrawals wait (§3.6), and a stricter gate would let one stuck sweep block every listing |
-| Queue timing | A queued exit is paid after the next traded sweep or 24 hours after the request, whichever comes first. Capturing fees through the queue would need capital locked for 24 hours while fees stay undistributed, and the keeper distributes promptly. A deposit followed by an instant exit still pays the exit fee. The keeper's distribute-before-the-last-sweep order is best effort (sweeps and distribution are permissionless); the 0.25% exit fee is the backstop against deposit-then-instant-exit fee capture |
+| Listing vs sweep order (M1 open decision b) | A keeper rule: distribute every resolved market's fees, then sweep (the day's last traded market last), then `processQueue`, then `listDay`. No new on-chain gate. The chain already refuses listings while matured withdrawals wait (§3.6), and a stricter gate would let one stuck sweep block every listing, with one exception: once any queued request is 24 hours old, a traded market whose sweep is stuck blocks listing until it is swept. This is deliberate: LPs who have waited rank ahead of new risk |
+| Queue timing | A queued exit becomes payable after the next traded sweep or 24 hours after the request, whichever comes first. Capturing fees through the queue needs fees undistributed at the moment of deposit, and capital locked until the next traded sweep or 24 hours, and the keeper distributes promptly. A deposit followed by an instant exit still pays the exit fee. The keeper's distribute-before-the-last-sweep order is best effort (sweeps and distribution are permissionless); the 0.25% exit fee is the backstop against deposit-then-instant-exit fee capture |
 | Markets that may call the pool | Only addresses the pool funded through `allocate` (its own registry). No call to the factory on the trade path |
 | Marks used at sweep | The pool subtracts its own stored values for the market, not the values the market reports |
 | Refused payouts | Every payout to an LP, the treasury, a builder or a settler that USDG refuses is kept as owed; the caller's transaction does not revert, and nobody else is blocked |
@@ -43,7 +43,7 @@ M7 replaces the test stand-ins for the pool and the fee router with the real con
 - `sumWorst`, `sumBest`: Σ of each live market's `vWorst = cash − max t` and `vBest = cash − min t` (≥ 0 by I1′).
 - Per market: `budget`, `worst`, `best`, `live`, `traded`.
 - `tradedLive`: live markets that have traded at least once.
-- `freezeFrom`: `min(haltTs) − 1800` over traded live markets; `type(uint64).max` when `tradedLive == 0`.
+- `freezeFrom`: the minimum `haltTs − 1800` over markets traded since `tradedLive` was last 0, which may be stricter than over live markets only (a swept market keeps its contribution until `tradedLive` returns to 0); `type(uint64).max` when `tradedLive == 0`.
 - `windowOpenedAt`: the last time `tradedLive` fell to 0 (set to the deploy time at construction).
 - Queue: FIFO of `{owner, receiver, shares, requestedAt}`; `queuedShares`.
 - `owedWithdrawals[receiver]`: payouts USDG refused.
@@ -166,6 +166,8 @@ All additions; no existing signature changes. `ILMSRMarket`, `IMarketFactory` an
 | Frozen pool | A USDG freeze of the pool makes `sweep` revert while trader claims are still paid (Backend §3.7) |
 | Invariant | A handler deposits, withdraws, queues, trades in several markets, settles, sweeps, distributes and claims: I5, I6, I13 and solvency |
 | End-to-end | The M3 day with real pool and router: seed, list, trade, open, close, settle, claim, sweep, distribute, builder and treasury claims, process the queue, list the next day |
+
+The nightly invariant job runs the pool suite at 1,000 runs × depth 200 and the oracle suite at 2,000 runs × depth 200 (inline settings in each suite), not the nightly profile's 50,000 runs.
 
 ## 10. Definition of done
 

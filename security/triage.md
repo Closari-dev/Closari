@@ -17,6 +17,7 @@ Every Slither finding (Aderyn is retired upstream) at medium or above is either 
 | forge coverage | uncovered lines and branches (M2) | Lines: `LMSRMarket.sol` 470-472 (the `_discount` assembly block), `MarketFactory.sol` 283-284 (clone and `initialize`), `PriorMath.sol` 79, `StrikeMath.sol` 32. Branches: `LMSRMarket.sol` 375 and 471, `PriorMath.sol` 32 and 33 | Accepted | Overall 98.92% lines (644/651) and 97.14% branches (136/140) on 2026-11-22, with the coverage profile's fuzz seed fixed (`0x4d32`), so the figures repeat run to run. The listed lines all run in ordinary tests (every listing test, every trade, `test_stakingWithoutCode_noDiscount`); their zero hits are an artifact of `--ir-minimum` source mapping, which also hides the assembly branch at 471. Branch 375 (`TradeTooLarge` once `x/1e12` exceeds `uint128`) is a defensive guard that cannot be reached: one trade adds at most `20·b` with `b ≤ uint128`, so it would take ~1e10 trades inside the price clamp. `PriorMath` 32-33 clamp the A&S tail to [0, 1e18]; the polynomial and density keep it inside that range for every input, so the clamps are defensive. |
 | Decision (d), accepted risk | Pyth reference on the listing path | `MarketFactory._referenceFromPyth` | Accepted | The listing reference uses the non-Unique parse, so a lister may choose any update within 120 s. The reference only centres the strikes and the prior; it never settles anything (settlement uses the oracle's Unique parse and the tiers). Decided 2026-11-22; see the M1 spec's open decisions. |
 | M3 release gates | Real Hermes fixtures | `test/fork/OracleFork.t.sol` | Gate before M8 | `test_pythUnique_realFixture` and `test_soxx_multiplierAppliedOnce` skip without Hermes fixtures in the environment. Both must pass with real fixtures before M8 (they confirm `parsePriceFeedUpdatesUnique` semantics on the deployed Pyth and that the SOXX multiplier is applied once, I11). The Chainlink round tests run against chain 4663 whenever `RPC_4663` is set. Regular-session feed ids in `config/assets.4663.json` are to be confirmed per feed before M8. |
+| M7 accepted residual | Queue exit after a last sweep | `HousePool.deposit`, `FeeRouter.distribute`, `HousePool.requestWithdraw` | Accepted | After the day's last sweep a depositor can deposit while fees are still undistributed, call `distribute`, and leave through the queue after 24 hours or at the next traded sweep. They gain about F·D/(N+D) (F the undistributed fees, D the deposit, N the pool's net assets) for a 24-hour lock of capital. On weekends the pool carries no trading exposure during that lock. Mitigations: the keeper distributes before the last sweep, and the 0.25% exit fee applies to instant exits. M8 should set a floor on `exitFeeBps` so the gain stays below the fee. |
 
 ## Gas
 
@@ -53,3 +54,20 @@ Measured 2026-11-23 with `forge test --gas-report`. The first five come from `te
 | `voidMarket` | 170,309 |
 
 Final runtime sizes: `LMSRMarket` 23,419 B (gate 23,500), `SettlementOracle` 17,854 B, `MarketSettlement` 13,195 B.
+
+## Gas (M7)
+
+Measured 2026-12-18 with `forge test --gas-report` and the logged figures of `test/PoolE2E.t.sol`, `test/HousePool.t.sol`, `test/HousePoolQueue.t.sol`, `test/PoolIntegration.t.sol` and `test/ClsrStaking.t.sol`. The pool medians for `deposit` and `withdrawInstant` come from `HousePool.t.sol` and the `processQueue` median from `HousePoolQueue.t.sol`; the router and sweep figures come from the end-to-end day (8 markets, real pool and router).
+
+| Call | Gas |
+|---|---|
+| `HousePool.deposit` (median) | 154,385 |
+| `HousePool.withdrawInstant` (median) | 84,572 |
+| `HousePool.processQueue` (median; range 23,909 to 166,395) | 91,309 |
+| `FeeRouter.distribute` (E2E, a market with fees; 174,054 for a second market with fees, 48,176 for a market with none) | 208,254 |
+| `FeeRouter.claimBuilder` (E2E, one builder across the day's 8 markets) | 190,887 |
+| `LMSRMarket.sweep` with the real pool (E2E median of 8; range 138,814 to 201,158) | 144,280 |
+| Added gas of a market's first `onMark` (upper bound: the cooled market's Core, Times and Money slots are warm in a real trade) | 39,651 |
+| `ClsrStaking.discountBps`, cold (against the market's 50,000 cap) | 9,996 |
+
+Final runtime sizes: `HousePool` 14,047 B, `FeeRouter` 6,414 B, `ClsrStaking` 3,508 B, `ClsrToken` 1,956 B, `LMSRMarket` 23,419 B (gate 23,500).
