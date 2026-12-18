@@ -1,0 +1,18 @@
+{
+  "name": "@closari/keeper",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/keeper.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "start": "bun run src/main.ts"
+  },
+  "dependencies": {
+    "@closari/core": "workspace:*",
+    "@closari/hermes": "workspace:*",
+    "viem": "2.58.4"
+  }
+}

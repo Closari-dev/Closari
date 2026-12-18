@@ -14,6 +14,15 @@
       "name": "@closari/hermes",
       "version": "0.0.0",
     },
+    "apps/keeper": {
+      "name": "@closari/keeper",
+      "version": "0.0.0",
+      "dependencies": {
+        "@closari/core": "workspace:*",
+        "@closari/hermes": "workspace:*",
+        "viem": "2.58.4",
+      },
+    },
     "apps/site": {
       "name": "@closari/site",
       "version": "1.0.0",
@@ -72,6 +81,8 @@
     "@closari/core": ["@closari/core@workspace:packages/core"],
 
     "@closari/hermes": ["@closari/hermes@workspace:apps/hermes"],
+
+    "@closari/keeper": ["@closari/keeper@workspace:apps/keeper"],
 
     "@closari/site": ["@closari/site@workspace:apps/site"],
 

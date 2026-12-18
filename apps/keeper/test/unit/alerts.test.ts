@@ -1,0 +1,55 @@
+import { describe, expect, test } from "bun:test";
+import { createAlerts } from "../../src/alerts.ts";
+import { jsonLogger } from "../../src/log.ts";
+
+describe("alerts", () => {
+  test("logs at error, posts to the webhook, and rate limits a key to once an hour", async () => {
+    const lines: string[] = [];
+    const posts: unknown[] = [];
+    let now = 1_000;
+    const fetchFn = (async (_u: string | URL | Request, init?: RequestInit) => {
+      posts.push(JSON.parse(String(init?.body)));
+      return new Response("ok");
+    }) as typeof fetch;
+    const a = createAlerts({
+      log: jsonLogger((l) => lines.push(l)),
+      webhookUrl: "https://hook.example",
+      fetch: fetchFn,
+      clock: () => now,
+    });
+    expect(a.raise("balance", "keeper balance low", { balance: 5n })).toBe(true);
+    expect(a.raise("balance", "keeper balance low")).toBe(false);
+    now += 3_600;
+    expect(a.raise("balance", "keeper balance low")).toBe(true);
+    await Bun.sleep(0);
+    expect(posts.length).toBe(2);
+    expect(JSON.parse(lines[0] as string)).toMatchObject({
+      level: "error",
+      msg: "keeper balance low",
+      alert: "balance",
+      balance: "5",
+    });
+  });
+
+  test("once keys fire a single time", () => {
+    const a = createAlerts({ log: () => {}, clock: () => 0 });
+    expect(a.raise("dayVoid:x:1", "void", {}, { once: true })).toBe(true);
+    expect(a.raise("dayVoid:x:1", "void", {}, { once: true })).toBe(false);
+    expect(a.sent.map((s) => s.key)).toEqual(["dayVoid:x:1"]);
+  });
+
+  test("a failing webhook is logged, never thrown", async () => {
+    const lines: string[] = [];
+    const a = createAlerts({
+      log: jsonLogger((l) => lines.push(l)),
+      webhookUrl: "https://hook.example",
+      fetch: (async () => {
+        throw new Error("down");
+      }) as unknown as typeof fetch,
+      clock: () => 0,
+    });
+    a.raise("k", "m");
+    await Bun.sleep(5);
+    expect(lines.some((l) => l.includes("alert webhook failed"))).toBe(true);
+  });
+});
