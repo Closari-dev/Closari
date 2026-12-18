@@ -75,4 +75,28 @@ Final runtime sizes: `HousePool` 14,588 B, `FeeRouter` 6,414 B, `ClsrStaking` 3,
 
 ## Chainlink stipend (M4)
 
-`SettlementOracle._locate` reads `latestRoundData` with a fixed `CL_GAS = 200,000` stipend inside `try`. A revert makes the cross-check unavailable and Pyth governs, as with a stale round (M4 spec §3.1, decided 2026-12-18). Before the call the oracle requires `gasleft() ≥ CL_GAS + CL_GAS/63 + 10,000`, so EIP-150's 63/64 rule always forwards the whole stipend: a failure cannot be the caller starving the read to dodge the divergence check (`test_cl_gasStarvation_neverDodgesTheCrossCheck`). Only `latestRoundData` is caught; a reverting `getRoundData(clRoundId)` still reverts the submission, so a made-up round cannot dodge the check either. Slither's `unused-return` on the `try` is the same T9 pattern.
+`SettlementOracle._locate` reads `latestRoundData` with a fixed `CL_GAS = 200,000` stipend inside `try`. A revert makes the cross-check unavailable and Pyth governs, as with a stale round (M4 spec §3.1, decided 2026-12-18). Before the call the oracle requires `gasleft() ≥ CL_GAS + CL_GAS/63 + 10,000`, so EIP-150's 63/64 rule always forwards the whole stipend: a failure cannot be the caller starving the read to dodge the divergence check (`test_cl_gasStarvation_neverDodgesTheCrossCheck`). Only `latestRoundData` is caught; a reverting `getRoundData(clRoundId)` still reverts the submission, so a made-up round cannot dodge the check either. Slither's `unused-return` on the `try` is the same T9 pattern. With a live mock feed the EIP-150 remainder alone already makes a starved read fail the whole submission, so the guard is defence in depth; the test's `sawGuard` check is what proves the guard fires.
+
+## Gas (M4)
+
+Measured by the keeper's anvil end-to-end run (three tokens, eight markets each; `bun run keeper:e2e`, then `apps/keeper/gas-report.local.json`). Max / mean gas per action:
+
+| Action | Max | Mean |
+|---|---|---|
+| listDay | 5,680,220 | 5,555,214 |
+| recordOpen | 443,414 | 420,614 |
+| submitClose | 316,306 | 276,494 |
+| settle | 1,553,581 | 979,578 |
+| distribute | 208,254 | 171,349 |
+| sweep | 224,066 | 174,914 |
+| processQueue | 122,726 | 122,726 |
+| claimMany | 154,690 | 114,205 |
+| claimBounty | 67,289 | 51,743 |
+| claimTreasury | 64,755 | 53,355 |
+| claimWithdrawal | 63,687 | 51,419 |
+| finalizeClose | 126,996 | 104,196 |
+| voidExpired | 92,315 | 92,315 |
+
+The run sent no `voidNoOpen` (the report has no such row), so it is omitted. Max is the larger of the primary and the hot spare; mean is the primary's.
+
+A trading day for 12 tokens: about 12 × (listDay + recordOpen + submitClose + settle) + 96 × (distribute or sweep) + claims.

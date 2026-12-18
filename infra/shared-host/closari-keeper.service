@@ -1,0 +1,22 @@
+# Closari keeper against the local devnet (M4). Not installed by deploy.sh: install it by hand, after review, with
+# __USER__, __REPO__, __BUN__ and __ENV__ filled in (see infra/README.md, "Keeper on the devnet").
+# The env file lives outside the repository and holds the keeper key; on the devnet that key is an anvil test key.
+[Unit]
+Description=Closari keeper (devnet)
+After=network.target closari-devnet.service
+Wants=closari-devnet.service
+
+[Service]
+User=__USER__
+WorkingDirectory=__REPO__
+EnvironmentFile=__ENV__
+ExecStart=__BUN__ run apps/keeper/src/main.ts
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

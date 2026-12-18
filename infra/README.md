@@ -39,6 +39,16 @@ The script installs Foundry v1.8.1 under `/opt/closari/toolchain`, builds, publi
 
 anvil persists the chain in `/opt/closari/devnet/state.json`, so a plain re-run keeps the existing deployment: the deployer nonce is already above 0 and the deploy step is skipped. After a contract change, run `REDEPLOY=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`. It stops `closari-devnet`, deletes `state.json`, starts the service again, waits for the RPC and deploys the current contracts. Every devnet address and balance is reset.
 
+### Keeper on the devnet
+
+The keeper (`apps/keeper`, M4) runs the daily cycle against the devnet with `PRICE_SOURCE=mock`: it builds MockPyth updates from each day's listing price and posts mock Chainlink rounds, so no Hermes key is needed. `deploy.sh` does not install it.
+
+1. Copy `infra/shared-host/keeper.env.example` to a file outside the repository (mode 600) and fill in `KEEPER_PRIVATE_KEY` (an anvil test key with no role) and `FACTORY_ADDRESS` (from `devnet/deploy.log`). For several tokens, redeploy the devnet with `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY` in the environment of `deploy.sh`.
+2. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `infra/shared-host/closari-keeper.service`, install it in `/etc/systemd/system/`, then `sudo systemctl enable --now closari-keeper`.
+3. Logs are JSON lines: `journalctl -u closari-keeper -f`. Alert lines have `"level":"error"` and an `alert` key; set `ALERT_WEBHOOK_URL` to forward them.
+
+Gas: the M4 end-to-end run measured the figures in `security/triage.md` ("Gas (M4)"); a day for 12 tokens is about 12 × (`listDay` + `recordOpen` + `submitClose` + `settleMarkets`) + 8 × 12 × (`distribute` or `sweep`) + claims. A hot spare is the same service with its own key and `ACTION_DELAY_SECONDS=20`.
+
 ## Later milestones
 
-Postgres 16 + TimescaleDB, Redis, keeper, Hermes fetcher, indexer, API and MCP are added to `docker-compose.yml` in M4–M6 with images pinned by digest. Keeper and Hermes secrets live only in the VPS environment, never in the repo (Backend §10).
+Postgres 16 + TimescaleDB, Redis, indexer, API and MCP are added to `docker-compose.yml` in M5–M6 with images pinned by digest; the M4 keeper needs neither a database nor Redis. Keeper and Hermes secrets live only in the VPS environment, never in the repo (Backend §10).

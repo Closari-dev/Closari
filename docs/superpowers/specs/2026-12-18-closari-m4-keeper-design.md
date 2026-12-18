@@ -1,6 +1,6 @@
 # Closari M4: keeper, Hermes client and the settlement fixes, design
 
-Date: 2026-12-18. Status: approved in brainstorming, pending written-spec review. Builds on the M1, M2, M3 and M7 designs (`2026-11-21-closari-monorepo-m1-design.md`, `2026-11-21-closari-m2-lmsr-market-design.md`, `2026-11-22-closari-m3-settlement-design.md`, `2026-12-18-closari-m7-pool-router-token-design.md`). The M1 spec's "Cross-milestone obligations" and "Interface change log" stay binding. Sources: Backend §4.1 (keeper), §4.2 (Hermes fetcher), §6 F1, F4 and F5 (listing, open, bell), §7 T4 (keeper failure), the M3 final review's deferred items, and M1 open decisions (b) and (c).
+Date: 2026-12-18. Status: approved 2026-12-18; implemented on branch m4. Builds on the M1, M2, M3 and M7 designs (`2026-11-21-closari-monorepo-m1-design.md`, `2026-11-21-closari-m2-lmsr-market-design.md`, `2026-11-22-closari-m3-settlement-design.md`, `2026-12-18-closari-m7-pool-router-token-design.md`). The M1 spec's "Cross-milestone obligations" and "Interface change log" stay binding. Sources: Backend §4.1 (keeper), §4.2 (Hermes fetcher), §6 F1, F4 and F5 (listing, open, bell), §7 T4 (keeper failure), the M3 final review's deferred items, and M1 open decisions (b) and (c).
 
 ## 1. Goal and scope
 
@@ -35,6 +35,15 @@ M4 makes the daily cycle run without a human:
 | Alerts | JSON-line logs always; alert-class events are also POSTed to `ALERT_WEBHOOK_URL` when set (§6.2) |
 | Devnet run | M4 adds a generic service unit, an env template and a runbook section. Installing it is a separate step approved by the user after the merge. Decided 2026-12-18 |
 | M1 open decision (e) | Applies to the OVH Docker stack, not to the shared host the devnet runs on; carried to M8 |
+| Mock updates (planning) | Encoded locally in the `MockPyth` layout; prices move ±2% from the day's `refPrice8`; `MOCK_DEFAULT_PRICE8` replaces `MOCK_BASE_PRICES` |
+| Mock Chainlink rounds (planning) | In mock mode the keeper posts a round to `MockAggregator` before `submitClose` when none at or before the bell is fresh (the devnet aggregator has none, and the oracle would revert `BadRound`) |
+| Local tokens (planning) | `DeployLocal` reads `CLOSARI_LOCAL_TOKENS` on chain 31337 |
+| Sweep holding (planning) | A market needing no distribution may be swept; a tick that sends a distribution holds every sweep to the next tick; a backed-off distribution holds only its own market |
+| Hermes key header (planning) | `HERMES_API_KEY_HEADER`, default `Authorization: Bearer` (the header name is unconfirmed) |
+| USDG pause (planning) | No keeper-known error name: such reverts are alerts, rate limited to once an hour per key |
+| Late-trade alert (planning) | Covers trades seen after the keeper started |
+| Hot spare pushes (implementation) | With ACTION_DELAY_SECONDS > 0 the spare sends no processQueue, claimWithdrawal, claimMany or claimTreasury: it covers the time-critical oracle steps, settlement, distribution, sweeps, listing and its own claimBounty; the primary does the rest |
+| Claim backoff (implementation) | A trader claim refused again backs off that account (`claim:<market>:<account>`), not the claimMany batch; a queue payout refused inside processQueue does not hold the queue, the receiver is retried through claimWithdrawal |
 
 ## 3. SettlementOracle changes
 
@@ -184,8 +193,8 @@ Each alert is a JSON log line at level `error`, and is POSTed to `ALERT_WEBHOOK_
 | `TOKENS` | Optional comma list; default: the listed tokens from the allow-list's `AssetSet` logs |
 | `START_BLOCK` | First block for log scans (default 0) |
 | `PRICE_SOURCE` | `hermes` or `mock` |
-| `HERMES_URL`, `HERMES_API_KEY` | Hermes endpoint; the key is optional |
-| `MOCK_BASE_PRICES` | For `mock`: `TOKEN=price8` pairs |
+| `HERMES_URL`, `HERMES_API_KEY`, `HERMES_API_KEY_HEADER` | Hermes endpoint; the key is optional; the header defaults to `Authorization: Bearer` |
+| `MOCK_DEFAULT_PRICE8` | For mock: the price when no listing reference exists (default 100 USDG in 8 decimals) |
 | `ALERT_WEBHOOK_URL` | Optional alert sink |
 | `ACTION_DELAY_SECONDS` | 0 for the primary, 20 for the hot spare |
 | `TICK_SECONDS` (5), `LIST_WAIT_SECONDS` (9,000), `LIST_EARLY_CLOSE` (false), `MAX_QUEUE_ITEMS` (50), `CLAIM_TRADERS` (true), `CLAIM_CHUNK` (100), `CLAIM_MAX_AGE_DAYS` (90), `BOUNTY_CLAIM_MIN` (5e6), `LOG_CHUNK_BLOCKS` (10,000), `RPC_BATCH_SIZE` (100), `TX_TIMEOUT_SECONDS` (120), `MAX_FEE_GWEI`, `MIN_BALANCE_WEI`, `RESERVED_ALERT_BPS` (3,500) | Tuning |
@@ -226,3 +235,5 @@ CI: `bun run lint` and `bun run typecheck` cover `apps/keeper` and `apps/hermes`
 - Installing the keeper on the devnet, after the merge and with the user's go-ahead.
 - M1 open decision (e) (VPS deploy user) moves to M8.
 - The indexer (M5) reads `owedWithdrawal(receiver)` rather than summing `WithdrawDeferred`, and reads `Distributed` for fee pulls.
+- Trade gas estimates: a buy or sell estimated against a block in which the market already traded skips the accumulator writes (`_roll` returns early at the same timestamp) and comes out about 9% low; the M5/M6 trade builders must add a margin of at least 20% (the keeper already does).
+- Batch bounty: if the guardian voids a day's last trading market after earlier partial settles, no later call settles anything, so the batch bounty is never paid for that day (consistent with §3.2).
