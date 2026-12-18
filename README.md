@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml"><img src="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-design%20%26%20M1%20build-6c7bd9" alt="Status: design and M1 build">
+  <img src="https://img.shields.io/badge/status-M1--M3%20built%2C%20M7%20in%20review-6c7bd9" alt="Status: M1 to M3 built, M7 in review">
   <img src="https://img.shields.io/badge/deployed-no-lightgrey" alt="Not deployed">
   <img src="https://img.shields.io/badge/chain-Robinhood%20Chain%204663-23375a" alt="Robinhood Chain 4663">
 </p>
@@ -135,12 +135,12 @@ with their own keys.
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1** | Monorepo, CI, `ExchangeCalendar`, `StockTokenAllowList`, `MarketFactory`, frozen interfaces, generated ABIs | ✅ built and reviewed |
-| **M2** | `LMSRMarket` trading: math, rounding, fees and ramp, halt, gasless entry (EIP-3009, Permit2) | ✅ built, in review |
-| M3 | `SettlementOracle`: Pyth tiers, Chainlink cross-check, voids, claims | |
+| **M2** | `LMSRMarket` trading: math, rounding, fees and ramp, halt, gasless entry (EIP-3009, Permit2) | ✅ built and merged |
+| **M3** | `SettlementOracle`: Pyth tiers, Chainlink cross-check, voids, claims | ✅ built and merged |
 | M4 | Keeper and Hermes fetcher | |
 | M5 | Indexer and public API | |
 | M6 | MCP server for agents | |
-| M7 | `HousePool`, `FeeRouter`, `$CLSR` staking | |
+| **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | built, in review |
 | M8 | Security pass, 30-day settlement replay, external review, mainnet | |
 
 Open design decisions are tracked in the
