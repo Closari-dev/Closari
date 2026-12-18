@@ -15,6 +15,17 @@ contract HousePoolQueueTest is PoolUnitFixture {
         vm.warp(T0 + 1); // a request in the deploy block would already count as matured
     }
 
+    /// @dev One short trading cycle with no result: a traded market is swept for its budget, which opens a new window
+    ///      strictly after every request made before this call.
+    function _cycle() internal {
+        vm.warp(block.timestamp + 1);
+        StubPoolMarket m = _stub(HALT);
+        _allocate(m, 1e6);
+        _mark(m, 0, 0);
+        vm.warp(block.timestamp + 1);
+        _sweep(m, 1e6);
+    }
+
     function test_request_movesSharesIntoThePool() public {
         _deposit(lp1, 10_000e6);
         vm.expectEmit(true, true, false, true, address(hp));
@@ -55,6 +66,7 @@ contract HousePoolQueueTest is PoolUnitFixture {
         _request(lp1, 1_000e6);
         vm.expectRevert(IHousePool.MarketsTrading.selector);
         hp.processQueue(1);
+        vm.warp(block.timestamp + 1); // the window must open after the request
         _sweep(m, 750e6);
         uint256 paid = _process(1);
         assertGt(paid, 0);
@@ -68,6 +80,7 @@ contract HousePoolQueueTest is PoolUnitFixture {
         uint256 s2 = _deposit(lp2, 20_000e6);
         _request(lp2, s2);
         _mark(m, -100e6, 300e6);
+        vm.warp(block.timestamp + 1); // the window must open after the request
         _sweep(m, 900e6); // the market made 150 for the pool while lp2 waited
         assertEq(hp.navInstant(), hp.navDeposit(), "one price when nothing trades");
         uint256 want = s2 * hp.navInstant() / hp.totalSupply();
@@ -91,8 +104,13 @@ contract HousePoolQueueTest is PoolUnitFixture {
         for (uint256 i; i < 20; ++i) {
             _allocate(_stub(HALT), 2_000e6); // 40,000 reserved, untraded; 60,000 free
         }
+        StubPoolMarket t = _stub(HALT); // one traded market, swept later to open the window
+        _allocate(t, 1e6);
+        _mark(t, 0, 0);
         _request(lp1, 49_000e6);
         _request(lp2, 30_000e6);
+        vm.warp(block.timestamp + 1);
+        _sweep(t, 1e6); // the window opens after both requests
         uint256 paid = _process(10);
         assertEq(paid, 49_000e6);
         assertEq(hp.queueHead(), 1, "the second request waits: 30,000 > 11,000 free");
@@ -128,10 +146,47 @@ contract HousePoolQueueTest is PoolUnitFixture {
         vm.warp(block.timestamp + 1);
         _request(lp1, 1_000e6); // inside the window
         _process(1);
+        assertEq(hp.queueHead(), 1, "only the request older than the window was paid");
         assertFalse(hp.maturedQueuePending(), "a request made inside the window does not block listing");
+        assertEq(_process(1), 0, "and it waits for the next window");
+        _cycle();
+        assertTrue(hp.maturedQueuePending());
         _process(1);
         assertEq(hp.queueHead(), 2);
         assertFalse(hp.maturedQueuePending());
+    }
+
+    function test_jitFeeCapture_blocked() public {
+        _deposit(lp1, 100_000e6);
+        uint256 sh = _deposit(lp2, 10_000e6); // the attacker, in an open window
+        _request(lp2, sh);
+        _addFees(1_000e6); // the router distributes fees
+        assertEq(_process(10), 0, "not paid: the request is not older than the window");
+        assertEq(hp.queueHead(), 0);
+        assertEq(hp.balanceOf(address(hp)), sh, "shares still escrowed");
+        assertEq(usdg.balanceOf(lp2), 0);
+        _cycle(); // one more trading cycle opens a new window
+        uint256 want = sh * hp.navInstant() / hp.totalSupply();
+        assertEq(_process(10), want, "paid at the then-current exact price");
+        assertEq(usdg.balanceOf(lp2), want);
+        assertEq(hp.queueHead(), 1);
+    }
+
+    function test_sameBlockRequest_notMatured() public {
+        _deposit(lp1, 100_000e6);
+        StubPoolMarket m = _stub(HALT);
+        _allocate(m, 750e6);
+        _mark(m, -1e6, 1e6);
+        vm.warp(HALT + 1 hours);
+        _sweep(m, 750e6); // the window opens now
+        _request(lp1, 1_000e6); // same block
+        assertFalse(hp.maturedQueuePending());
+        assertEq(_process(10), 0);
+        assertEq(hp.queueHead(), 0);
+        _cycle();
+        assertTrue(hp.maturedQueuePending());
+        assertGt(_process(10), 0);
+        assertEq(hp.queueHead(), 1);
     }
 
     function test_process_frozenReceiver_deferredNotBlocking() public {
@@ -141,6 +196,7 @@ contract HousePoolQueueTest is PoolUnitFixture {
         hp.requestWithdraw(10_000e6, lp3);
         _request(lp2, 10_000e6);
         usdg.setFrozen(lp3, true);
+        _cycle();
         vm.expectEmit(true, false, false, true, address(hp));
         emit IHousePool.WithdrawDeferred(lp3, 10_000e6);
         hp.processQueue(10);

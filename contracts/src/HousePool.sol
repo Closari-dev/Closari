@@ -180,7 +180,8 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     }
 
     /// @dev Anyone, only while no traded market is live: then every live market is untraded and navInstant is exact.
-    ///      Oldest first; stops at the first request that free cash cannot cover. No exit fee. A refused payout is
+    ///      Oldest first; only requests made before the window opened (strict), so a deposit cannot capture fees through
+    ///      the fee-free queue; stops at the first request that free cash cannot cover. No exit fee. A refused payout is
     ///      kept owed, so a frozen receiver never blocks the queue.
     function processQueue(uint256 maxItems) external nonReentrant {
         if (_tradedLive != 0) revert MarketsTrading();
@@ -188,6 +189,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         uint256 end = queueTail;
         for (uint256 i = 0; i < maxItems && head < end; ++i) {
             Request memory q = requests[head];
+            if (q.requestedAt >= windowOpenedAt) break; // made in or after the window's block: next window
             uint256 assets = FixedPointMathLib.mulDiv(q.shares, navInstant(), totalSupply());
             if (assets > freeCash) break;
             delete requests[head];
@@ -299,7 +301,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
 
     function maturedQueuePending() external view returns (bool) {
         uint256 head = queueHead;
-        return head < queueTail && requests[head].requestedAt <= windowOpenedAt;
+        return head < queueTail && requests[head].requestedAt < windowOpenedAt;
     }
 
     function tradedLiveMarkets() external view returns (uint256) {
