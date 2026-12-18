@@ -631,6 +631,7 @@ contract PoolInvariantTest is PoolFixture {
             "freezeFrom = min (haltTs - 1800) over markets traded since the traded count was last 0"
         );
         assertGe(usdg.balanceOf(address(hp)), hp.freeCash() + hp.owedTotal(), "pool solvency");
+        assertGe(hp.balanceOf(address(hp)), hp.queuedShares(), "the pool holds every queued share");
         assertGe(
             usdg.balanceOf(address(fr)), fr.treasuryOwed() + fr.bountyFund() + fr.builderReserve(), "router solvency"
         );

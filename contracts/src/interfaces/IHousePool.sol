@@ -28,7 +28,7 @@ interface IHousePool {
     event WithdrawProcessed(uint256 indexed id, uint256 assets);
     event Allocated(address indexed market, uint256 budget);
     event Swept(address indexed market, uint256 budget, uint256 returned);
-    /// @notice A queue payout USDG refused (frozen receiver, paused token); `claimWithdrawal` pays it later.
+    /// @notice A queue payout, or a claim of one, that USDG refused (frozen receiver, paused token); it stays owed.
     event WithdrawDeferred(address indexed receiver, uint256 assets);
     /// @notice A deferred payout reached its receiver.
     event WithdrawClaimed(address indexed receiver, uint256 assets);
@@ -69,7 +69,8 @@ interface IHousePool {
     function queuedAssetsEstimate() external view returns (uint256);
     function navInstant() external view returns (uint256);
     function navDeposit() external view returns (uint256);
-    /// @notice True while a withdrawal request older than the previous close is unprocessed (listing blocks on it).
+    /// @notice True while the oldest unprocessed withdrawal request has matured: made before the current queue window
+    ///         opened (the last traded sweep), or at least 24 hours ago. Listing blocks on it.
     function maturedQueuePending() external view returns (bool);
     /// @notice Live markets that have traded at least once; processQueue runs only at 0.
     function tradedLiveMarkets() external view returns (uint256);

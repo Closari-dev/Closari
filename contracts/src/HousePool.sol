@@ -185,9 +185,10 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     }
 
     /// @dev Anyone, only while no traded market is live: then every live market is untraded and navInstant is exact.
-    ///      Oldest first; only matured requests (made before the window opened, or at least QUEUE_MATURITY ago), so a queued exit becomes
-    ///      payable only after the next traded sweep or 24 hours, which bounds fee capture, and a mass queue cannot jam; stops at the first request that free cash cannot cover. No exit fee. A refused payout is
-    ///      kept owed, so a frozen receiver never blocks the queue.
+    ///      Oldest first, and only matured requests: made before the window opened, or at least QUEUE_MATURITY ago.
+    ///      So a queued exit becomes payable only after the next traded sweep or 24 hours, and a mass queue cannot
+    ///      jam. Stops at the first request that free cash cannot cover. No exit fee. A refused payout is kept owed,
+    ///      so a frozen receiver never blocks the queue.
     function processQueue(uint256 maxItems) external nonReentrant {
         if (_tradedLive != 0) revert MarketsTrading();
         uint256 head = queueHead;

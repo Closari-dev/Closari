@@ -165,5 +165,6 @@ abstract contract PoolUnitFixture is Test {
         }
         assertEq(hp.owedTotal(), gOwed, "owedTotal = sum of owed amounts");
         assertGe(usdg.balanceOf(address(hp)), hp.freeCash() + gOwed, "solvency");
+        assertGe(hp.balanceOf(address(hp)), hp.queuedShares(), "the pool holds every queued share");
     }
 }

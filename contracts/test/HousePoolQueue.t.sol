@@ -239,6 +239,25 @@ contract HousePoolQueueTest is PoolUnitFixture {
         _checkLedger();
     }
 
+    /// Shares sent straight to the pool are not a request: they stay in the supply, nobody can redeem them, and the
+    /// queue pays only the shares it recorded.
+    function test_sharesSentToThePool_areLockedForGood() public {
+        _deposit(lp1, 50_000e6);
+        _deposit(lp2, 50_000e6);
+        _request(lp2, 10_000e6);
+        vm.prank(lp1);
+        hp.transfer(address(hp), 5_000e6);
+        _checkLedger();
+        assertEq(hp.balanceOf(address(hp)), hp.queuedShares() + 5_000e6);
+        uint256 pps = _pps();
+        _cycle();
+        assertEq(_process(10), 10_000e6);
+        assertEq(hp.queueHead(), 1);
+        assertEq(hp.queuedShares(), 0);
+        assertEq(hp.balanceOf(address(hp)), 5_000e6, "the sent shares stay in the pool");
+        assertEq(_pps(), pps, "other LPs neither gain nor lose");
+    }
+
     function test_claimWithdrawal_nothingOwed_returns() public {
         vm.recordLogs();
         hp.claimWithdrawal(lp1);
