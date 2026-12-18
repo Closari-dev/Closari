@@ -5,7 +5,9 @@ import {IHousePool} from "../../src/interfaces/IHousePool.sol";
 import {ILMSRMarket} from "../../src/interfaces/ILMSRMarket.sol";
 import {MockUSDG} from "./MockUSDG.sol";
 
-/// @notice Stands in for a funded market in pool unit tests: reports marks and sweeps, serves config().haltTs.
+/// @notice Stands in for a funded market in pool unit tests: reports marks and sweeps, serves config().haltTs, and
+///         answers state() and feeEscrow() for the pool's sweep check. By default it sweeps as a resolved market whose
+///         fees are already distributed; `setFinal` sets another state or undistributed fees.
 contract StubPoolMarket {
     IHousePool public immutable pool;
     MockUSDG public immutable usdg;
@@ -18,6 +20,9 @@ contract StubPoolMarket {
     bool public ghostTraded;
     bool public ghostSwept;
 
+    ILMSRMarket.State public state = ILMSRMarket.State.Resolved;
+    uint256 public feeEscrow;
+
     constructor(IHousePool pool_, MockUSDG usdg_, uint64 haltTs_) {
         pool = pool_;
         usdg = usdg_;
@@ -26,6 +31,11 @@ contract StubPoolMarket {
 
     function config() external view returns (ILMSRMarket.Config memory c) {
         c.haltTs = haltTs;
+    }
+
+    function setFinal(ILMSRMarket.State state_, uint256 feeEscrow_) external {
+        state = state_;
+        feeEscrow = feeEscrow_;
     }
 
     function mark(int256 dWorst, int256 dBest) external {

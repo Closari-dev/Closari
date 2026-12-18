@@ -359,6 +359,32 @@ contract HousePoolTest is PoolUnitFixture {
         assertTrue(traded);
     }
 
+    function test_onSweep_resolvedWithFees_refusedFeesFirst_voidedSweeps() public {
+        _deposit(lp1, 100_000e6);
+        StubPoolMarket r = _stub(HALT);
+        StubPoolMarket v = _stub(HALT);
+        _allocate(r, 750e6);
+        _allocate(v, 750e6);
+        _mark(r, -1e6, 1e6);
+        _mark(v, -1e6, 1e6);
+        r.setFinal(ILMSRMarket.State.Resolved, 1);
+        v.setFinal(ILMSRMarket.State.Voided, 5e6); // kept for the refunds, never distributed
+        vm.expectRevert(HousePool.FeesFirst.selector);
+        r.sweep(750e6, 0);
+        (,,, bool live,) = hp.marketInfo(address(r));
+        assertTrue(live, "the refused sweep changed nothing");
+        _sweep(v, 750e6);
+        assertEq(hp.tradedLiveMarkets(), 1, "the resolved market still holds the window shut");
+        vm.warp(HALT);
+        vm.prank(lp2);
+        vm.expectRevert(IHousePool.DepositsFrozen.selector);
+        hp.deposit(1e6, lp2, 0);
+        r.setFinal(ILMSRMarket.State.Resolved, 0); // distributed
+        _sweep(r, 750e6);
+        assertEq(hp.tradedLiveMarkets(), 0);
+        assertEq(hp.windowOpenedAt(), block.timestamp);
+    }
+
     function test_onSweep_usesStoredMarks() public {
         _deposit(lp1, 100_000e6);
         StubPoolMarket m = _stub(HALT);

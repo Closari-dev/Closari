@@ -184,6 +184,7 @@ contract PoolIntegrationTest is PoolFixture {
         vm.prank(bob);
         vm.expectRevert(IHousePool.DepositsFrozen.selector);
         hp.deposit(1_000e6, bob, 0); // settled is not enough: the last traded sweep ends the freeze
+        fr.distribute(mk[0]); // a resolved market's fees reach the pool before its sweep
         LMSRMarket(mk[0]).sweep();
         assertEq(hp.tradedLiveMarkets(), 0);
         assertEq(hp.windowOpenedAt(), block.timestamp);
@@ -207,6 +208,8 @@ contract PoolIntegrationTest is PoolFixture {
         m.sweep();
         assertEq(m.claim(alice), 50e6, "trader claims are paid while the pool is frozen");
         usdg.setFrozen(address(hp), false);
+        fr.distribute(address(m));
+        ret = _returnedOf(address(m));
         uint256 free0 = hp.freeCash();
         m.sweep();
         assertEq(hp.freeCash(), free0 + ret);
@@ -228,6 +231,7 @@ contract PoolIntegrationTest is PoolFixture {
         hp.processQueue(10);
         _closeAndSettleFri(NVDA_PRICE);
         assertFalse(hp.maturedQueuePending(), "not matured before the window opens");
+        fr.distribute(mk[0]);
         LMSRMarket(mk[0]).sweep(); // the only traded market: the window opens
         assertTrue(hp.maturedQueuePending());
         vm.prank(lister);

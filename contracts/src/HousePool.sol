@@ -35,6 +35,8 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     }
 
     error ZeroAddress();
+    /// @notice The sweeping market is resolved and its fees are not yet distributed: `FeeRouter.distribute` it first.
+    error FeesFirst();
 
     bytes32 public constant DEPOSIT_TYPEHASH =
         keccak256("ClosariDeposit(address from,uint256 assets,address receiver,uint256 minShares,bytes32 salt)");
@@ -252,10 +254,15 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     }
 
     /// @dev The market transferred `returned` before calling (M3). The pool subtracts its own stored budget and marks,
-    ///      not the reported ones. The last traded sweep reopens deposits and the queue window.
+    ///      not the reported ones. The last traded sweep reopens deposits and the queue window. A resolved market is
+    ///      refused while its fees are still in escrow (`FeeRouter.distribute` first, anyone may call it), so every
+    ///      resolved market's fees are in free cash before deposits reopen and no deposit can buy into them. A voided
+    ///      market keeps its fees for the refunds and is never refused.
     function onSweep(uint256, uint256 returned, uint256, uint256) external nonReentrant {
         MarketInfo storage mi = marketInfo[msg.sender];
         if (!mi.live) revert NotMarket();
+        ILMSRMarket m = ILMSRMarket(msg.sender);
+        if (m.state() == ILMSRMarket.State.Resolved && m.feeEscrow() != 0) revert FeesFirst();
         uint256 budget = mi.budget;
         mi.live = false;
         reserved -= budget;

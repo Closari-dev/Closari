@@ -86,6 +86,8 @@ contract PoolHandler is Test {
     uint256 public instantExits;
     uint256 public sweepAttempts;
     uint256 public sweeps;
+    uint256 public feesFirstAttempts; // sweeps of a resolved market whose fees are still in its escrow
+    uint256 public feesFirstRefusals;
     uint256 public distAttempts;
     uint256 public distributions;
     uint256 public payExpected;
@@ -392,16 +394,28 @@ contract PoolHandler is Test {
     function sweep(uint256 i) external tick {
         uint256 len = allMarkets.length;
         for (uint256 j; j < len; ++j) {
-            address m = allMarkets[(i + j) % len];
+            address m = allMarkets[(i % len + j) % len];
             if (isSwept[m] || LMSRMarket(m).state() == ILMSRMarket.State.Trading) continue;
-            ++sweepAttempts;
             _sweep(m);
             return;
         }
     }
 
+    /// @dev A resolved market whose fees are still in its escrow must be refused `FeesFirst`; any other final market
+    ///      must sweep.
     function _sweep(address mAddr) internal {
         LMSRMarket m = LMSRMarket(mAddr);
+        if (m.state() == ILMSRMarket.State.Resolved && m.feeEscrow() != 0) {
+            ++feesFirstAttempts;
+            try m.sweep() {
+                _fail("a resolved market swept before its fees were distributed");
+            } catch (bytes memory e) {
+                if (_sel(e) == HousePool.FeesFirst.selector) ++feesFirstRefusals;
+                else _fail("an undistributed sweep refused for another reason");
+            }
+            return;
+        }
+        ++sweepAttempts;
         uint256 c = m.cash();
         uint256 res = m.liability();
         uint256 ret = c > res ? c - res : 0;
@@ -448,8 +462,9 @@ contract PoolHandler is Test {
         }
     }
 
-    /// @dev The keeper's order (spec): distribute every resolved market, then sweep with the traded markets last (the
-    ///      last traded sweep opens the window), then process the queue, then list the next day.
+    /// @dev The keeper's order (spec): distribute every resolved market (the pool refuses the sweep before it), then
+    ///      sweep with the traded markets last (the last traded sweep opens the window), then process the queue, then
+    ///      list the next day.
     function keeperDay() external tick {
         if (!settled) return;
         ++keeperDays;
@@ -462,7 +477,6 @@ contract PoolHandler is Test {
                 address m = allMarkets[i];
                 if (isSwept[m] || LMSRMarket(m).state() == ILMSRMarket.State.Trading) continue;
                 if ((pass == 1) != hasTraded[m]) continue;
-                ++sweepAttempts;
                 _sweep(m);
             }
         }
@@ -641,7 +655,12 @@ contract PoolInvariantTest is PoolFixture {
         assertEq(live, !h.isSwept(m), "I13: live iff not swept");
         assertEq(uint256(budget), h.budgetOf(m), "I13: stored budget is the market's budget");
         assertEq(tr, h.hasTraded(m), "I13: traded flag matches the handler's record");
-        if (!live) return;
+        if (!live) {
+            if (mk.state() == ILMSRMarket.State.Resolved) {
+                assertEq(mk.feeEscrow(), 0, "a swept resolved market's fees were distributed first");
+            }
+            return;
+        }
         acc.sumWorst += w;
         acc.sumBest += b;
         acc.reserved += budget;
@@ -672,6 +691,7 @@ contract PoolInvariantTest is PoolFixture {
         if (h.distAttempts() > 0) assertGt(h.distributions(), 0, "no distribution although fees were pending");
         if (h.payExpected() > 0) assertGt(h.queuePaid(), 0, "no queue payout although one was due");
         assertEq(h.frozenRefusals(), h.frozenAttempts(), "every frozen deposit was refused DepositsFrozen");
+        assertEq(h.feesFirstRefusals(), h.feesFirstAttempts(), "every sweep ahead of its fees was refused FeesFirst");
         assertEq(h.cappedExits(), h.capExpected(), "every over-cap instant exit was refused");
     }
 
@@ -695,6 +715,9 @@ contract PoolInvariantTest is PoolFixture {
         assertTrue(h.settled());
         h.deposit(1, 1_000e6); // traded markets are unswept past the freeze point
         assertEq(h.frozenRefusals(), 1);
+        h.sweep(0); // a resolved market with fees in escrow: refused until distributed
+        assertEq(h.feesFirstRefusals(), 1);
+        assertEq(h.sweeps(), 0);
         for (uint256 i; i < h.allMarketsLength(); ++i) {
             h.distribute(i);
             h.payouts(1 + 7 * (i + 16 * i));
