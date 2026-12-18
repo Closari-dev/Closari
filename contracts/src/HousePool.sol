@@ -41,6 +41,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
     uint256 public constant DEAD_SHARES = 1_000;
     uint64 public constant FREEZE_BEFORE_HALT = 1_800;
+    uint64 public constant QUEUE_MATURITY = 24 hours;
     uint16 public constant MAX_BUDGET_BPS_CAP = 200;
     uint16 public constant MAX_RESERVED_BPS_CAP = 5_000;
     uint16 public constant EXIT_FEE_BPS_CAP = 100;
@@ -180,8 +181,8 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     }
 
     /// @dev Anyone, only while no traded market is live: then every live market is untraded and navInstant is exact.
-    ///      Oldest first; only requests made before the window opened (strict), so a deposit cannot capture fees through
-    ///      the fee-free queue; stops at the first request that free cash cannot cover. No exit fee. A refused payout is
+    ///      Oldest first; only matured requests (made before the window opened, or at least QUEUE_MATURITY ago), so a deposit
+    ///      cannot capture fees through the fee-free queue and a mass queue cannot jam; stops at the first request that free cash cannot cover. No exit fee. A refused payout is
     ///      kept owed, so a frozen receiver never blocks the queue.
     function processQueue(uint256 maxItems) external nonReentrant {
         if (_tradedLive != 0) revert MarketsTrading();
@@ -189,7 +190,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         uint256 end = queueTail;
         for (uint256 i = 0; i < maxItems && head < end; ++i) {
             Request memory q = requests[head];
-            if (q.requestedAt >= windowOpenedAt) break; // made in or after the window's block: next window
+            if (!_matured(q.requestedAt)) break; // FIFO with non-decreasing requestedAt: the rest are not matured
             uint256 assets = FixedPointMathLib.mulDiv(q.shares, navInstant(), totalSupply());
             if (assets > freeCash) break;
             delete requests[head];
@@ -301,7 +302,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
 
     function maturedQueuePending() external view returns (bool) {
         uint256 head = queueHead;
-        return head < queueTail && requests[head].requestedAt < windowOpenedAt;
+        return head < queueTail && _matured(requests[head].requestedAt);
     }
 
     function tradedLiveMarkets() external view returns (uint256) {
@@ -381,6 +382,11 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         }
         (_maxBudgetBps, _maxReservedBps, _exitFeeBps) = (maxBudgetBps, maxReservedBps, exitFeeBps);
         emit LimitsSet(maxBudgetBps, maxReservedBps, exitFeeBps);
+    }
+
+    /// @dev The one maturity rule, shared by processQueue and maturedQueuePending.
+    function _matured(uint64 requestedAt) internal view returns (bool) {
+        return requestedAt < windowOpenedAt || block.timestamp >= uint256(requestedAt) + QUEUE_MATURITY;
     }
 
     function _shift(uint256 v, int256 d) internal pure returns (uint256) {

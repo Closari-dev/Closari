@@ -286,4 +286,36 @@ contract HousePoolQueueTest is PoolUnitFixture {
         assertEq(_withdraw(lp1, 50_000e6), 50_000e6);
         assertEq(hp.freeCash(), hp.queuedAssetsEstimate(), "exactly the queue's share is left");
     }
+
+    function test_queue_maturesAfter24h_withoutTrading() public {
+        _deposit(lp1, 100_000e6);
+        _request(lp1, 1_000e6);
+        uint256 at = block.timestamp;
+        vm.warp(at + 24 hours - 1);
+        assertFalse(hp.maturedQueuePending());
+        assertEq(_process(10), 0);
+        assertEq(hp.queueHead(), 0);
+        vm.warp(at + 24 hours);
+        assertTrue(hp.maturedQueuePending());
+        uint256 want = 1_000e6 * hp.navInstant() / hp.totalSupply();
+        assertEq(_process(10), want);
+        assertEq(usdg.balanceOf(lp1), want);
+        assertFalse(hp.maturedQueuePending());
+    }
+
+    function test_massQueue_doesNotJam() public {
+        uint256 sh = _deposit(lp1, 100_000e6);
+        _request(lp1, sh); // nearly all shares (the dead shares stay)
+        uint256 at = block.timestamp;
+        address m = makeAddr("m");
+        vm.prank(factory);
+        vm.expectRevert(IHousePool.QueueFirst.selector);
+        hp.allocate(m, 1e6); // the jam condition: no market can be funded
+        assertEq(_process(10), 0, "no later traded sweep can come, and 24 hours have not passed");
+        vm.warp(at + 24 hours);
+        assertTrue(hp.maturedQueuePending());
+        uint256 want = sh * hp.navInstant() / hp.totalSupply();
+        assertEq(_process(10), want);
+        assertEq(hp.queueHead(), 1);
+    }
 }
