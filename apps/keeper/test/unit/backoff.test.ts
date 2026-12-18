@@ -65,6 +65,22 @@ describe("nextBackoff", () => {
     ).toBe(86_400);
   });
 
+  test("a processQueue with deferrals leaves the queue key alone (receivers retry via claimWithdrawal)", () => {
+    const queue: Action = { kind: "processQueue", maxItems: 20, due: 0 };
+    expect(nextBackoff(queue, r(queue, { deferred: 2 }), undefined, 0)).toBeNull();
+    expect(
+      nextBackoff(queue, r(queue, { deferred: 1 }), { until: 900, attempts: 2 }, 0),
+    ).toBeNull();
+    expect(nextBackoff(queue, r(queue, { status: "retry" }), undefined, 0)).toEqual({
+      until: 30,
+      attempts: 1,
+    });
+    expect(nextBackoff(queue, r(queue, { status: "alert" }), undefined, 0)).toEqual({
+      until: 60,
+      attempts: 1,
+    });
+  });
+
   test("a claimMany with deferrals leaves its chunk key alone (backoff is per account)", () => {
     const res = r(many, { deferred: 1, deferredAccounts: [A2] });
     expect(nextBackoff(many, res, undefined, 0)).toBeNull();

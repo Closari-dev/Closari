@@ -280,9 +280,11 @@ export class Executor {
     const r = await findRound(this.d.clients.client, d.clFeed, d.closeTs);
     if (r && d.closeTs - r.updatedAt <= CL_FRESH) return;
     const latest = await latestRound(this.d.clients.client, d.clFeed);
+    // A round already after the bell: a new one stamped closeTs - 30 would go back in time, so post nothing.
+    if (latest && latest.updatedAt > d.closeTs) return;
     const phase = latest ? latest.roundId >> 64n : 1n;
     const n = latest ? (latest.roundId & ((1n << 64n) - 1n)) + 1n : 1n;
-    await this.send(
+    const receipt = await this.send(
       {
         address: d.clFeed,
         abi: mockAggregatorAbi,
@@ -291,6 +293,8 @@ export class Executor {
       },
       null,
     );
+    if (receipt.status !== "success")
+      throw new Error(`mock setRound reverted on ${d.clFeed} (tx ${receipt.hash})`);
   }
 
   private simulate(call: Call) {

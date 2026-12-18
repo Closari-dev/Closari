@@ -3,12 +3,10 @@ import { type Action, claimKey } from "./planner.ts";
 
 export type Backoff = { until: number; attempts: number };
 
-const PAYOUTS = new Set<Action["kind"]>([
-  "claimWithdrawal",
-  "claimBounty",
-  "claimTreasury",
-  "processQueue",
-]);
+/** Payouts whose action key is the payee (spec §5.7: backoff per receiver or account). processQueue and claimMany
+ *  pay many payees: their deferrals never back off the action key (receivers retry via claimWithdrawal, accounts via
+ *  claimBackoffs). */
+const PAYOUTS = new Set<Action["kind"]>(["claimWithdrawal", "claimBounty", "claimTreasury"]);
 
 /** A payout refused again: 10 min, doubling to 24 h. */
 const PAYOUT_BASE = 600;
@@ -19,8 +17,8 @@ const grow = (base: number, cap: number, prev: Backoff | undefined, now: number)
   return { until: now + Math.min(cap, base * 2 ** (attempts - 1)), attempts };
 };
 
-/** M4 spec §5.7 and §6.1. Null clears the key's backoff. A sent claimMany never backs off its chunk key: its
- *  deferrals back off each account instead (claimBackoffs). */
+/** M4 spec §5.7 and §6.1. Null clears the key's backoff. A sent claimMany or processQueue never backs off its
+ *  key on deferral; failures (retry, alert, reverted) still do. */
 export function nextBackoff(
   a: Action,
   r: ExecResult,

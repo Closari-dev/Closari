@@ -110,7 +110,11 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     address,
     contracts,
     async tick() {
-      const head = await clients.client.getBlock();
+      // Both heads are read together so the head-gap check compares reads from the same moment.
+      const [head, head2] = await Promise.all([
+        clients.client.getBlock(),
+        clients.client2 ? clients.client2.getBlockNumber().catch(() => null) : null,
+      ]);
       const newTrades = await discovery.sync(clients.client, head.number, cfg.logChunkBlocks);
       const s = await snapshotAt(head);
       const planned = plan(s, cfg, {
@@ -123,10 +127,10 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         record(a, r, s.now);
         results.push(r);
       }
-      const head2 = clients.client2
-        ? await clients.client2.getBlockNumber().catch(() => null)
-        : null;
-      const forced = planned.filter((a) => a.kind === "listDay" && a.forced);
+      // Only listings actually made at the wait deadline (spec §6.2).
+      const forced = results
+        .filter((r) => r.status === "sent" && r.action.kind === "listDay" && r.action.forced)
+        .map((r) => r.action);
       await runMonitor({ s, prevNow, newTrades, blockTime, head2, forced }, cfg, alerts);
       prevNow = s.now;
       for (const d of s.days) {
