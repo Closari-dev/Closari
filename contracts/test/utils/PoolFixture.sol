@@ -69,7 +69,8 @@ abstract contract PoolFixture is SettlementFixture {
         so.settleMarkets(address(nvda), FRI, 0, type(uint256).max);
     }
 
-    /// @dev What a final market's sweep returns to the pool: cash above the final reserve (MarketSettlement.sweepFinal).
+    /// @dev What a final market's sweep returns to the pool: cash above the final reserve
+    ///      (MarketSettlement.sweepFinal).
     function _returnedOf(address market) internal view returns (uint256) {
         uint256 c = LMSRMarket(market).cash();
         uint256 r = LMSRMarket(market).liability();

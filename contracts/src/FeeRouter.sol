@@ -9,9 +9,10 @@ import {TryTransfer} from "./lib/TryTransfer.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
-/// @notice The fixed fee split (M7 spec §4, Backend §3.8): 80% to the pool, 10% to the treasury, 5% to settler bounties,
-///         5% to builder rebates; nothing to $CLSR holders or stakers. No setter changes the split. Fees are pulled
-///         from a resolved market once. A refused payout (treasury, builder, settler) stays owed and never reverts.
+/// @notice The fixed fee split (M7 spec §4, Backend §3.8): 80% to the pool, 10% to the treasury, 5% to settler
+///         bounties, 5% to builder rebates; nothing to $CLSR holders or stakers. No setter changes the split.
+///         Fees are pulled from a resolved market once. A refused payout (treasury, builder, settler) stays owed
+///         and never reverts.
 contract FeeRouter is IFeeRouter, ReentrancyGuardTransient {
     using SafeTransferLib for address;
 
