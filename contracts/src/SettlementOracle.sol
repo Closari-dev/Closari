@@ -367,6 +367,7 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
         // EIP-150: a CALL forwards at most 63/64 of what is left, so require enough for the whole stipend plus the
         // call's own overhead before trying; a revert then cannot be the caller starving the read.
         if (gasleft() < CL_GAS + CL_GAS / 63 + 10_000) revert ClGasTooLow();
+        // slither-disable-next-line uninitialized-local -- triaged, security/triage.md T8
         uint80 latest;
         // slither-disable-next-line unused-return -- triaged, security/triage.md T9
         try agg.latestRoundData{gas: CL_GAS}() returns (uint80 r, int256, uint256, uint256, uint80) {
