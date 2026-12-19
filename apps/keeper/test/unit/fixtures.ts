@@ -72,6 +72,8 @@ export function snap(o: Partial<Snapshot> = {}): Snapshot {
       maturedQueuePending: false,
       reserved: 0n,
       navInstant: 300_000_000_000n,
+      freeCash: 300_000_000_000n,
+      queueHead: 0n,
     },
     bountyOwed: 0n,
     treasuryOwed: 0n,

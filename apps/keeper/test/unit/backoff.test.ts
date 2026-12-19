@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { claimBackoffs, nextBackoff } from "../../src/backoff.ts";
+import { type Backoff, claimBackoffs, nextBackoff, pruneQueueBackoff } from "../../src/backoff.ts";
 import type { ExecResult } from "../../src/executor.ts";
 import { type Action, claimKey } from "../../src/planner.ts";
 import { addr, D, T1 } from "./fixtures.ts";
@@ -101,6 +101,21 @@ describe("nextBackoff", () => {
     expect(nextBackoff(submit, r(submit, { processed: 0 }), undefined, 0)).toBeNull();
   });
 
+  test("a processQueue no-op records the pool's free cash and queue head", () => {
+    const queue: Action = { kind: "processQueue", maxItems: 20, due: 0 };
+    const pool = { freeCash: 500n, queueHead: 3n };
+    expect(nextBackoff(queue, r(queue, { processed: 0 }), undefined, 100, pool)).toEqual({
+      until: 700,
+      attempts: 1,
+      pool,
+    });
+    // Only the queue backoff carries the pool state.
+    expect(nextBackoff(payout, r(payout, { deferred: 1 }), undefined, 0, pool)).toEqual({
+      until: 600,
+      attempts: 1,
+    });
+  });
+
   test("a claimMany with deferrals leaves its chunk key alone (backoff is per account)", () => {
     const res = r(many, { deferred: 1, deferredAccounts: [A2] });
     expect(nextBackoff(many, res, undefined, 0)).toBeNull();
@@ -155,5 +170,39 @@ describe("claimBackoffs", () => {
     expect(claimBackoffs(many, r(many, { status: "retry" }), new Map(), 0).size).toBe(0);
     expect(claimBackoffs(many, r(many, { status: "skipped" }), new Map(), 0).size).toBe(0);
     expect(claimBackoffs(payout, r(payout, { deferred: 1 }), new Map(), 0).size).toBe(0);
+  });
+});
+
+describe("pruneQueueBackoff", () => {
+  const stalled = (): Map<string, Backoff> =>
+    new Map([
+      ["processQueue", { until: 86_400, attempts: 9, pool: { freeCash: 500n, queueHead: 3n } }],
+      ["claimTreasury", { until: 86_400, attempts: 9 }],
+    ]);
+
+  test("free cash that rose since the no-op clears the queue backoff only", () => {
+    const b = stalled();
+    pruneQueueBackoff(b, { freeCash: 501n, queueHead: 3n });
+    expect(b.has("processQueue")).toBe(false);
+    expect(b.has("claimTreasury")).toBe(true);
+  });
+
+  test("a queue head that moved clears the queue backoff", () => {
+    const b = stalled();
+    pruneQueueBackoff(b, { freeCash: 100n, queueHead: 4n });
+    expect(b.has("processQueue")).toBe(false);
+  });
+
+  test("unchanged or lower free cash on the same head keeps it", () => {
+    const b = stalled();
+    pruneQueueBackoff(b, { freeCash: 500n, queueHead: 3n });
+    pruneQueueBackoff(b, { freeCash: 400n, queueHead: 3n });
+    expect(b.get("processQueue")?.attempts).toBe(9);
+  });
+
+  test("a queue backoff without pool state (a failed send) is left to expire", () => {
+    const b = new Map<string, Backoff>([["processQueue", { until: 60, attempts: 1 }]]);
+    pruneQueueBackoff(b, { freeCash: 10n ** 18n, queueHead: 99n });
+    expect(b.has("processQueue")).toBe(true);
   });
 });

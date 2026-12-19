@@ -135,7 +135,7 @@ Only in a tick that planned no distribution. `sweep()` for every final market st
 
 ### 5.5 Queue
 
-`processQueue(MAX_QUEUE_ITEMS)` when `tradedLiveMarkets() == 0` and `maturedQueuePending()`, every tick until it is false. A sent `processQueue` with no `WithdrawProcessed` event (the head request needs more than the free cash, and the pool stops without reverting) backs off 10 min, doubling to 24 h.
+`processQueue(MAX_QUEUE_ITEMS)` when `tradedLiveMarkets() == 0` and `maturedQueuePending()`, every tick until it is false. A sent `processQueue` with no `WithdrawProcessed` event (the head request needs more than the free cash, and the pool stops without reverting) backs off 10 min, doubling to 24 h. The backoff records the pool's `freeCash` and `queueHead` at the no-op, and the keeper drops it as soon as a snapshot shows more free cash (a sweep or a deposit) or a moved head, so a long wait never holds the queue, or the listing behind it, after cash frees up.
 
 ### 5.6 Listing
 

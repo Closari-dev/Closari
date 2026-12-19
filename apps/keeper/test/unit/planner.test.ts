@@ -166,7 +166,14 @@ describe("distribute, sweep, queue", () => {
       kinds(
         plan(
           snap({
-            pool: { tradedLive, maturedQueuePending: matured, reserved: 0n, navInstant: 1n },
+            pool: {
+              tradedLive,
+              maturedQueuePending: matured,
+              reserved: 0n,
+              navInstant: 1n,
+              freeCash: 1n,
+              queueHead: 0n,
+            },
           }),
           CFG,
           MEM,
@@ -222,7 +229,14 @@ describe("listing", () => {
     expect(
       pipelinePending(
         snap({
-          pool: { tradedLive: 0n, maturedQueuePending: true, reserved: 0n, navInstant: 1n },
+          pool: {
+            tradedLive: 0n,
+            maturedQueuePending: true,
+            reserved: 0n,
+            navInstant: 1n,
+            freeCash: 1n,
+            queueHead: 0n,
+          },
         }),
         mon.dayId,
       ),
@@ -386,7 +400,14 @@ describe("pushes, delay and backoff", () => {
       bountyOwed: 5_000_000n,
       treasuryOwed: 1n,
       owedWithdrawals: [{ receiver: addr(0x99), amount: 7n }],
-      pool: { tradedLive: 0n, maturedQueuePending: true, reserved: 0n, navInstant: 1n },
+      pool: {
+        tradedLive: 0n,
+        maturedQueuePending: true,
+        reserved: 0n,
+        navInstant: 1n,
+        freeCash: 1n,
+        queueHead: 0n,
+      },
       days: [
         finishedDay({ markets: [market(0, { state: 1, live: false, claims })], marketCount: 1 }),
       ],
@@ -442,7 +463,14 @@ describe("pushes, delay and backoff", () => {
       bountyOwed: 5_000_000n,
       treasuryOwed: 1n,
       owedWithdrawals: [{ receiver: addr(0x99), amount: 7n }],
-      pool: { tradedLive: 0n, maturedQueuePending: true, reserved: 0n, navInstant: 1n },
+      pool: {
+        tradedLive: 0n,
+        maturedQueuePending: true,
+        reserved: 0n,
+        navInstant: 1n,
+        freeCash: 1n,
+        queueHead: 0n,
+      },
       days: [finishedDay({ markets: ms, marketCount: 1 })],
     });
     expect(kinds(plan(s, CFG, MEM))).toEqual([

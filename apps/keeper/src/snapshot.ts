@@ -69,6 +69,8 @@ export type Snapshot = {
     maturedQueuePending: boolean;
     reserved: bigint;
     navInstant: bigint;
+    freeCash: bigint;
+    queueHead: bigint;
   };
   bountyOwed: bigint;
   treasuryOwed: bigint;
@@ -175,6 +177,8 @@ export async function takeSnapshot(
     matured,
     reserved,
     navInstant,
+    freeCash,
+    queueHead,
     bountyOwed,
     treasuryOwed,
     balance,
@@ -194,6 +198,8 @@ export async function takeSnapshot(
     read({ address: c.pool, abi: housePoolAbi, functionName: "maturedQueuePending" }),
     read({ address: c.pool, abi: housePoolAbi, functionName: "reserved" }),
     read({ address: c.pool, abi: housePoolAbi, functionName: "navInstant" }),
+    read({ address: c.pool, abi: housePoolAbi, functionName: "freeCash" }),
+    read({ address: c.pool, abi: housePoolAbi, functionName: "queueHead" }),
     read({ address: c.router, abi: feeRouterAbi, functionName: "bountyOwed", args: [ctx.keeper] }),
     read({ address: c.router, abi: feeRouterAbi, functionName: "treasuryOwed" }),
     client.getBalance({ address: ctx.keeper }),
@@ -285,6 +291,8 @@ export async function takeSnapshot(
       maturedQueuePending: matured as boolean,
       reserved: reserved as bigint,
       navInstant: navInstant as bigint,
+      freeCash: freeCash as bigint,
+      queueHead: queueHead as bigint,
     },
     bountyOwed: bountyOwed as bigint,
     treasuryOwed: treasuryOwed as bigint,

@@ -1,7 +1,7 @@
 import { HermesClient } from "@closari/hermes";
 import type { Address } from "viem";
 import { type AlertSink, createAlerts } from "./alerts.ts";
-import { type Backoff, claimBackoffs, nextBackoff } from "./backoff.ts";
+import { type Backoff, claimBackoffs, nextBackoff, pruneQueueBackoff } from "./backoff.ts";
 import { type Contracts, connect, discoverContracts } from "./chain.ts";
 import type { KeeperConfig } from "./config.ts";
 import { Discovery } from "./discovery.ts";
@@ -19,7 +19,7 @@ import {
 import { HermesSource } from "./prices/hermes.ts";
 import { MockSource } from "./prices/mock.ts";
 import type { PriceSource } from "./prices/source.ts";
-import { dayKey, newCache, takeSnapshot } from "./snapshot.ts";
+import { dayKey, newCache, type Snapshot, takeSnapshot } from "./snapshot.ts";
 import { State, utcDay } from "./time.ts";
 
 export type KeeperOptions = { prices?: PriceSource; log?: Logger; alerts?: AlertSink };
@@ -90,9 +90,10 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     else backoff.delete(key);
   };
 
-  const record = (a: Action, r: ExecResult, now: number) => {
+  const record = (a: Action, r: ExecResult, s: Snapshot) => {
+    const now = s.now;
     const key = actionKey(a);
-    setBackoff(key, nextBackoff(a, r, backoff.get(key), now));
+    setBackoff(key, nextBackoff(a, r, backoff.get(key), now, s.pool));
     // claimMany: a deferral backs off that account (claimKey), a payment clears it (spec §5.7).
     for (const [k, v] of claimBackoffs(a, r, backoff, now)) setBackoff(k, v);
     if (r.status === "sent" && r.gasUsed !== undefined)
@@ -128,6 +129,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       ]);
       const newTrades = await discovery.sync(clients.client, head.number, cfg.logChunkBlocks);
       const s = await snapshotAt(head);
+      // A queue no-op waits only while the pool is unchanged (spec §5.5).
+      pruneQueueBackoff(backoff, s.pool);
       const mem: PlannerMemory = {
         backoffUntil: new Map([...backoff].map(([k, v]) => [k, v.until])),
         treasuryDay,
@@ -139,7 +142,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       const results: ExecResult[] = [];
       for (const a of planned) {
         const r = await executor.run(a, s);
-        record(a, r, s.now);
+        record(a, r, s);
         results.push(r);
       }
       // Only listings actually made at the wait deadline (spec §6.2).
@@ -167,7 +170,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       // Every day, finished ones included: the action may target a day tick() no longer reads.
       const s = await snapshotAt(head, new Set());
       const r = await executor.run(a, s);
-      record(a, r, s.now);
+      record(a, r, s);
       return r;
     },
     gasReport() {

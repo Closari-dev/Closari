@@ -56,7 +56,14 @@ describe("monitor", () => {
     const a = quiet();
     const s = snap({
       balance: 1n,
-      pool: { tradedLive: 0n, maturedQueuePending: false, reserved: 36n, navInstant: 100n },
+      pool: {
+        tradedLive: 0n,
+        maturedQueuePending: false,
+        reserved: 36n,
+        navInstant: 100n,
+        freeCash: 1n,
+        queueHead: 0n,
+      },
       blockNumber: 100n,
     });
     const forced = [
