@@ -302,6 +302,10 @@
 }
 
 /* Transaction tracker: fixed panel, bottom right. */
+/* Set by TxTracker while its panel shows: room at the end of the page to scroll past the panel. */
+#root {
+  padding-bottom: var(--live-tx-space, 0px);
+}
 .live-tx {
   position: fixed;
   right: 16px;

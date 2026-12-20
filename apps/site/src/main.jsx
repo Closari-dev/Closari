@@ -79,7 +79,7 @@ function App() {
         route={route}
         desk={DESK_THEME.test(path)}
         extra={
-          live && desk ? (
+          live && desk && !paper ? (
             <Suspense fallback={null}>
               <HeaderExtras />
             </Suspense>
@@ -90,7 +90,9 @@ function App() {
       {!home && !desk && <Footer />}
     </>
   );
-  if (!live) return tree;
+  // The paper terminal stays paper in a live build: no live provider, so no request to the API or
+  // the RPC (spec B4).
+  if (!live || paper) return tree;
   // While the live chunk loads, show the page without live extras (no provider yet, so nothing
   // that reads it): the header and the editorial or paper body stay on screen. This plain body
   // must stay free of side effects: it mounts once more when LiveRoot loads.

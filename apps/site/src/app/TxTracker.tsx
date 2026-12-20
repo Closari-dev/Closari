@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
 import { useLive } from "./context.ts";
 
@@ -38,10 +39,28 @@ function Hash({ hash, explorerUrl }: { hash: string; explorerUrl: string | null 
 /** Fixed panel, bottom right. The live region stays mounted so new steps are announced. */
 export default function TxTracker() {
   const { steps, clearSteps, cfg } = useLive();
+  const panel = useRef<HTMLElement>(null);
+  const open = steps.length > 0;
+  // The panel is fixed over the page: while it shows, the page ends with room for it, so the last
+  // controls (bottom right) can still be scrolled clear of it.
+  useEffect(() => {
+    const el = panel.current;
+    const root = document.documentElement;
+    if (!open || !el) return;
+    const reserve = () =>
+      root.style.setProperty("--live-tx-space", `${Math.ceil(el.offsetHeight) + 32}px`);
+    reserve();
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(reserve) : null;
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      root.style.removeProperty("--live-tx-space");
+    };
+  }, [open]);
   return (
     <div className="live-tx" aria-live="polite">
-      {steps.length > 0 && (
-        <section className="live-tx-panel" aria-label="Transactions">
+      {open && (
+        <section ref={panel} className="live-tx-panel" aria-label="Transactions">
           <div className="live-tx-top">
             <p className="eyebrow">Transactions</p>
             <button type="button" className="bracket" onClick={clearSteps}>
