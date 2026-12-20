@@ -57,8 +57,8 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
 2. Dry run before enabling the units, each command in a subshell so the env file stays out of your shell:
 
        (set -a; . /opt/closari/indexer.env; set +a; bun run db:migrate)           # as closari_indexer: "schema version 2"
-       (set -a; . /opt/closari/indexer.env; set +a; timeout 120 bun run indexer)  # its first catch-up; timeout stops it
-       (set -a; . /opt/closari/api.env; set +a; NODE_ENV=production timeout 30 bun run api) &
+       (set -a; . /opt/closari/indexer.env; set +a; timeout 120 bun run apps/indexer/src/main.ts)  # its first catch-up; timeout stops it
+       (set -a; . /opt/closari/api.env; set +a; NODE_ENV=production timeout 30 bun run apps/api/src/main.ts) &
        sleep 5; curl -s http://127.0.0.1:18620/v1/status
 
    `db:migrate` must report the schema version without an error (a permission error means the database or its
@@ -66,7 +66,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
    the `timeout` stops it. A start-up failure (configuration, an older schema, an unreachable RPC or database) is one
    JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 2 and no open
    critical alert.
-3. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `closari-indexer.service` and `closari-api.service`, install both in `/etc/systemd/system/`, then `sudo systemctl enable --now closari-indexer closari-api`. Start the indexer first: it migrates; the API refuses an older schema.
+3. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `closari-indexer.service` and `closari-api.service`, install both in `/etc/systemd/system/`, first check that no dry-run process is left (`pgrep -fa 'apps/(indexer|api)/src/main.ts'` prints nothing), then `sudo systemctl enable --now closari-indexer closari-api`. Start the indexer first: it migrates; the API refuses an older schema.
 4. Add the two locations of `infra/shared-host/nginx-closari-api.conf` (and the one-line `map` it names, in the `http` context) to the site's HTTPS server block by hand, copying any server-level `add_header` lines into them, `sudo nginx -t && sudo systemctl reload nginx`. Check: `curl -s https://<domain>/api/v1/status` shows the cursor at the head and no open critical alert.
 5. To reset the devnet (`REDEPLOY=1`), stop the services first: `sudo systemctl stop closari-indexer closari-api`. `deploy.sh` refuses `REDEPLOY=1` while either unit is active. Then run `REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`: the env files get the new factory and start block and the indexer resets its chain tables (`bun run indexer -- --reset`). Afterwards `sudo systemctl start closari-indexer closari-api`.
 6. A reorg deeper than `REORG_WINDOW` stops ingestion with the critical alert `reorgBeyondWindow`; after checking the chain, `set -a; . /opt/closari/indexer.env; set +a; bun run indexer -- --resync-from <block>` rewinds there and lifts the stop.
