@@ -152,11 +152,11 @@ export function createStream(apiUrl: string, opts: Opts = {}): Stream {
     if (closed || ws) return;
     let sock: WebSocket;
     try {
-      sock = opts.apiKey ? new WS(url, [`cls.${opts.apiKey}`]) : new WS(url);
+      sock = opts.apiKey ? new WS(url, ["closari.v1", `cls.${opts.apiKey}`]) : new WS(url);
     } catch {
+      if (!closed && subs.size > 0) scheduleReconnect(nextBackoff());
       emit("connecting");
       emit("closed");
-      if (!closed && subs.size > 0) scheduleReconnect(nextBackoff());
       return;
     }
     ws = sock;

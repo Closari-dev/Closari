@@ -220,7 +220,7 @@ describe("stream", () => {
 
   test("api key is passed as the cls. subprotocol; none otherwise", () => {
     mk("k1").subscribe("pool", () => {});
-    expect(last().protocols).toEqual(["cls.k1"]);
+    expect(last().protocols).toEqual(["closari.v1", "cls.k1"]);
     FakeWebSocket.instances = [];
     mk().subscribe("pool", () => {});
     expect(last().protocols).toBeUndefined();
@@ -357,5 +357,53 @@ describe("stream", () => {
     expect(first.readyState).toBe(3);
     advance(1000);
     expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  test("unsubscribe then resubscribe in one tick sends nothing", () => {
+    const s = mk();
+    const u = s.subscribe("pool", () => {});
+    s.subscribe("status", () => {});
+    const ws = last();
+    ws.serverOpen();
+    ws.sent = [];
+    u();
+    s.subscribe("pool", () => {});
+    advance(0);
+    expect(ws.sent).toEqual([]);
+  });
+
+  test("close() clears reorg and status callbacks", () => {
+    const s = mk();
+    const orgs: number[] = [];
+    const sts: string[] = [];
+    s.onReorg((b) => orgs.push(b));
+    s.onStatus((x) => sts.push(x));
+    s.subscribe("pool", () => {});
+    const ws = last();
+    ws.serverOpen();
+    s.close();
+    sts.length = 0;
+    ws.serverMessage({ type: "reorg", fromBlock: 1 });
+    expect(orgs).toEqual([]);
+    expect(sts).toEqual([]);
+  });
+
+  test("no reconnect after close() during a 1008 wait", () => {
+    const s = mk();
+    s.subscribe("pool", () => {});
+    last().serverOpen();
+    last().serverDrop(1008);
+    s.close();
+    advance(120_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  test("no reconnect after close() while the watchdog is pending", () => {
+    const s = mk();
+    s.subscribe("pool", () => {});
+    s.close();
+    advance(120_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(last().readyState).toBe(3);
   });
 });
