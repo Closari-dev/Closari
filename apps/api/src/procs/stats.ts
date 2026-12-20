@@ -5,9 +5,17 @@ import { ok, proc } from "./registry.ts";
 
 const THRESHOLDS = [
   { metric: "uniqueWallets", offsetDays: 14, threshold: 250 },
-  { metric: "cumulativeVolume", offsetDays: 30, threshold: 500_000_000_000 },
+  { metric: "cumulativeVolume", offsetDays: 30, threshold: "500000000000" },
   { metric: "activeMarkets7dAvg", offsetDays: 60, threshold: 15 },
 ] as const;
+
+const ET = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+export const etDate = (unixSeconds: number): string => ET.format(new Date(unixSeconds * 1_000));
 
 export const statsGet = proc({
   name: "stats.get",
@@ -23,7 +31,8 @@ export const statsGet = proc({
     const launch = await getState<string | null>(sql, "launchDate");
     const [first] = await sql<{ d: number | null }[]>`select min(day_id) as d from markets`;
     const base = launch ? calendar.dayIdOf(launch) : (first?.d ?? 0);
-    const todayId = calendar.dayIdOf(new Date(ctx.deps.now() * 1_000).toISOString().slice(0, 10));
+    // The ET trading date of now (not the UTC date): the metrics are by ET trading day.
+    const todayId = calendar.dayIdOf(etDate(ctx.deps.now()));
     const upTo = async (lastDay: number) => {
       const [r] = await sql<{ wallets: string; volume: string }[]>`
         select count(distinct t.owner)::text as wallets, coalesce(sum(t.gross), 0)::text as volume
@@ -78,16 +87,22 @@ export const statsGet = proc({
         if (todayId < day)
           return { ...t, date: calendar.isoOf(day), status: "PENDING" as const, valueAtDate: null };
         const at = await upTo(day);
+        const pass =
+          t.metric === "uniqueWallets"
+            ? at.wallets >= t.threshold
+            : t.metric === "cumulativeVolume"
+              ? at.volume >= BigInt(t.threshold)
+              : avg7(day) >= t.threshold;
         const v =
           t.metric === "uniqueWallets"
             ? at.wallets
             : t.metric === "cumulativeVolume"
-              ? Number(at.volume)
+              ? at.volume
               : avg7(day);
         return {
           ...t,
           date: calendar.isoOf(day),
-          status: v >= t.threshold ? ("PASS" as const) : ("MISS" as const),
+          status: pass ? ("PASS" as const) : ("MISS" as const),
           valueAtDate: String(v),
         };
       }),

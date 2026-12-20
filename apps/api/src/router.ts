@@ -1,6 +1,6 @@
 import { initTRPC, TRPCError } from "@trpc/server";
-import type { z } from "zod";
-import { ApiError, STATUS, TRPC_CODE, toApiError } from "./errors.ts";
+import { z } from "zod";
+import { ApiError, badRequestFrom, httpStatus, TRPC_CODE, toApiError } from "./errors.ts";
 import { accountsGet } from "./procs/accounts.ts";
 import { buildersGet } from "./procs/builders.ts";
 import { calendarRange } from "./procs/calendar.ts";
@@ -21,14 +21,16 @@ const t = initTRPC.context<Ctx>().create({
       error.cause instanceof ApiError
         ? error.cause
         : error.code === "BAD_REQUEST"
-          ? new ApiError("BAD_REQUEST", { issue: "input" })
+          ? badRequestFrom(
+              (error.cause as { issues?: { path?: unknown[]; message?: string }[] })?.issues,
+            )
           : new ApiError("INTERNAL");
     return {
       ...shape,
       message: api.message,
       data: {
         code: shape.data.code,
-        httpStatus: STATUS[api.code],
+        httpStatus: httpStatus(api.code),
         apiCode: api.code,
         details: api.details ?? null,
         path: shape.data.path,
@@ -49,10 +51,18 @@ async function call<I extends z.ZodType, O>(
     throw new TRPCError({ code: TRPC_CODE[api.code], message: api.message, cause: api });
   }
 }
+/** A procedure with no required input accepts a call with no argument. */
+const lenient = <I extends z.ZodType>(s: I) =>
+  (s.safeParse({}).success ? z.preprocess((v) => v ?? {}, s) : s) as unknown as z.ZodType<
+    z.output<I>,
+    {} extends z.input<I> ? z.input<I> | undefined : z.input<I>
+  >;
 const q = <I extends z.ZodType, O>(d: ProcDef<I, O>) =>
-  t.procedure.input(d.input).query(({ ctx, input }) => call(d, ctx, input as z.output<I>));
+  t.procedure.input(lenient(d.input)).query(({ ctx, input }) => call(d, ctx, input as z.output<I>));
 const m = <I extends z.ZodType, O>(d: ProcDef<I, O>) =>
-  t.procedure.input(d.input).mutation(({ ctx, input }) => call(d, ctx, input as z.output<I>));
+  t.procedure
+    .input(lenient(d.input))
+    .mutation(({ ctx, input }) => call(d, ctx, input as z.output<I>));
 
 export const appRouter = t.router({
   calendar: t.router({ range: q(calendarRange) }),

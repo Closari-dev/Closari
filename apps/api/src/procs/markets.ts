@@ -5,7 +5,16 @@ import { decodeCursor, enc, encodeCursor } from "../envelope.ts";
 import { ApiError } from "../errors.ts";
 import { encodeMarket, MARKET_SELECT, type MarketRow } from "./encode.ts";
 import { ok, page, proc } from "./registry.ts";
-import { zAddress, zCursor, zDay, zKind, zLimit, zState } from "./schemas.ts";
+import {
+  isBounded,
+  MAX_DAY_ID,
+  zAddress,
+  zCursor,
+  zDay,
+  zKind,
+  zLimit,
+  zState,
+} from "./schemas.ts";
 
 const b = (a: string) => Buffer.from(a.slice(2), "hex");
 const KIND = { ABOVE: 0, RANGE: 1, UPDOWN: 2 } as const;
@@ -35,7 +44,7 @@ export const marketsList = proc({
           i.cursor,
           (v) =>
             isObj(v) &&
-            Number.isInteger(v.d) &&
+            isBounded(v.d, MAX_DAY_ID) &&
             typeof v.a === "string" &&
             /^0x[0-9a-fA-F]{40}$/.test(v.a),
         )
@@ -96,7 +105,8 @@ export const marketsTrades = proc({
     const c = cursor
       ? decodeCursor<{ b: number; l: number }>(
           cursor,
-          (v) => isObj(v) && Number.isInteger(v.b) && Number.isInteger(v.l),
+          (v) =>
+            isObj(v) && isBounded(v.b, Number.MAX_SAFE_INTEGER) && isBounded(v.l, 2_147_483_647),
         )
       : null;
     const rows = await sql<

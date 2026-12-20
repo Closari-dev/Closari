@@ -3,7 +3,7 @@ import { z } from "zod";
 import { enc } from "../envelope.ts";
 import { ApiError } from "../errors.ts";
 import { ok, proc } from "./registry.ts";
-import { zAddress } from "./schemas.ts";
+import { MAX_TS, zAddress } from "./schemas.ts";
 
 const SECONDS = { "1m": 60, "5m": 300, "15m": 900, "1h": 3_600, "1d": 86_400 } as const;
 export const MAX_POINTS = 2_000;
@@ -32,8 +32,8 @@ export const marketsHistory = proc({
       .enum(["trade", "1m", "5m", "15m", "1h", "1d"])
       .default("1m")
       .describe("trade, 1m, 5m, 15m, 1h or 1d"),
-    from: z.coerce.number().int().min(0).optional().describe("Start, unix seconds"),
-    to: z.coerce.number().int().min(0).optional().describe("End, unix seconds"),
+    from: z.coerce.number().int().min(0).max(MAX_TS).optional().describe("Start, unix seconds"),
+    to: z.coerce.number().int().min(0).max(MAX_TS).optional().describe("End, unix seconds"),
   }),
   async run(ctx, i) {
     const sql = ctx.deps.sql;
@@ -51,7 +51,7 @@ export const marketsHistory = proc({
         select extract(epoch from ts)::bigint::text as t, block::text, trade_tx as tx, log_index, outcome, price_wad::text as p
         from price_points
         where market = ${b(i.address)} and ts >= ${tsParam(sql, from)} and ts <= ${tsParam(sql, to)}
-        order by ts, log_index, outcome limit ${(MAX_POINTS + 1) * m.n}`;
+        order by block, log_index, outcome limit ${(MAX_POINTS + 1) * m.n}`;
       const points: {
         ts: number;
         block: number;

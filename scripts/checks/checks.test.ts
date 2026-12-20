@@ -134,4 +134,15 @@ describe("API copy (Overview §14, full list)", () => {
     ]);
     expect(copyStrings(src, "apps/api/src/procs/x.ts")).toEqual(["Returns a thing"]);
   });
+  test("collects procedure descriptions and note strings, so they can fail the check", () => {
+    const src = [
+      'description: "Returns the first trade",',
+      'netPaidNote: "an earning figure",',
+      "note: 'guaranteed',",
+      'const other = "returns";',
+    ].join("\n");
+    const found = copyStrings(src, "apps/api/src/procs/x.ts");
+    expect(found).toEqual(["Returns the first trade", "an earning figure", "guaranteed"]);
+    expect(found.flatMap(apiCopyHits)).toEqual(["returns", "first", "earning", "guaranteed"]);
+  });
 });

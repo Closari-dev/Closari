@@ -79,3 +79,19 @@ export function errorBody(e: ApiError) {
     error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) },
   };
 }
+
+/** The HTTP status REST answers with. WebSocket-only codes (1013) have no HTTP meaning: they map to 503. */
+export const httpStatus = (code: ApiCode): number =>
+  STATUS[code] >= 400 && STATUS[code] < 600 ? STATUS[code] : 503;
+
+type IssueLike = { path?: readonly unknown[]; message?: string };
+const seg = (p: unknown) =>
+  String(typeof p === "object" && p !== null && "key" in p ? (p as { key: unknown }).key : p);
+/** BAD_REQUEST naming the first failing field, for REST and tRPC alike. */
+export function badRequestFrom(issues: readonly IssueLike[] | undefined): ApiError {
+  const i = issues?.[0];
+  return new ApiError("BAD_REQUEST", {
+    field: i?.path?.map(seg).join(".") || null,
+    issue: i?.message ?? "invalid",
+  });
+}

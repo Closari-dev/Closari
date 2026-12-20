@@ -7,6 +7,12 @@ export const zAddress = z
   .regex(/^0x[0-9a-fA-F]{40}$/)
   .transform((a) => getAddress(a))
   .describe("An address in any casing");
+/** About year 2243: far beyond any calendar table, and still a safe Postgres integer. */
+export const MAX_DAY_ID = 100_000;
+/** Unix seconds up to year 2100. */
+export const MAX_TS = 4_102_444_800;
+export const isBounded = (v: unknown, max: number): boolean =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= max;
 const isoDate = (s: string) => {
   try {
     return calendar.isoOf(calendar.dayIdOf(s)) === s;
@@ -20,7 +26,7 @@ export const zDay = z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .refine(isoDate),
-    z.coerce.number().int().min(0),
+    z.coerce.number().int().min(0).max(MAX_DAY_ID),
   ])
   .transform((v) => (typeof v === "number" ? v : calendar.dayIdOf(v)))
   .describe("An ET trading date as YYYY-MM-DD, or a dayId");

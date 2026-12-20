@@ -37,7 +37,7 @@ export const MARKET_SELECT = `
   m.address, m.token, a.ticker, m.day_id, m.slot, m.kind, m.n, m.edges_price8, m.b_wad::text, m.budget::text, m.multiplier::text,
   m.prior_wad, m.base_fee_bps, m.ramp_max_bps, m.state, m.winner, m.void_reason, m.void_prices_wad, m.settle_price8::text,
   m.open_ts, m.halt_ts, m.close_ts, m.created_ts,
-  (select t.prices_wad from trades t where t.market = m.address order by t.ts desc, t.log_index desc limit 1) as last_prices,
+  (select t.prices_wad from trades t where t.market = m.address order by t.block desc, t.log_index desc limit 1) as last_prices,
   (select coalesce(sum(t.gross), 0)::text from trades t where t.market = m.address) as volume,
   (select count(*)::text from trades t where t.market = m.address) as trades`;
 

@@ -1,3 +1,4 @@
+import { safeErrorText } from "@closari/service";
 import type { z } from "zod";
 import type { ClientInfo } from "../client.ts";
 import type { ApiDeps } from "../deps.ts";
@@ -32,7 +33,15 @@ export async function runProc<I extends z.ZodType, O>(
     for (const g of ctx.deps.guards) await g(ctx, d, input);
     return await d.run(ctx, input);
   } catch (e) {
-    throw toApiError(e);
+    const api = toApiError(e);
+    // The original cause is the only trace of an unexpected failure; the client sees the fixed message only.
+    if (api.code === "INTERNAL" || api.code === "UPSTREAM_RPC")
+      ctx.deps.log("error", "procedure failed", {
+        proc: d.name,
+        code: api.code,
+        error: safeErrorText(e),
+      });
+    throw api;
   }
 }
 

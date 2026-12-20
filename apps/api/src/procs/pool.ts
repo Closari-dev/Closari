@@ -1,3 +1,4 @@
+import { tsParam } from "@closari/db";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
 import { ok, proc } from "./registry.ts";
@@ -31,7 +32,7 @@ export const poolGet = proc({
             Snap[]
           >`select nav_instant::text, nav_deposit::text, total_supply::text, ts from pool_snapshots
             where not missing and total_supply > 0 and nav_instant is not null and nav_deposit is not null
-              and ts <= now() - ${window}::interval order by ts desc limit 1`
+              and ts <= ${tsParam(sql, ctx.deps.now())} - ${window}::interval order by ts desc limit 1`
         : await sql<
             Snap[]
           >`select nav_instant::text, nav_deposit::text, total_supply::text, ts from pool_snapshots

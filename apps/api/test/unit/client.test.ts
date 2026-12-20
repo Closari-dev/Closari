@@ -52,4 +52,9 @@ describe("client identity (D42)", () => {
       "invalid",
     );
   });
+  test("X-Forwarded-For is never used; a malformed X-Real-IP falls back to the peer", () => {
+    const c = clientInfo(req({ "x-forwarded-for": "203.0.113.9, 10.0.0.1" }), "127.0.0.1", cfg);
+    expect(c.ip).toBe("127.0.0.1");
+    expect(clientInfo(req({ "x-real-ip": "not an ip" }), "127.0.0.1", cfg).ip).toBe("127.0.0.1");
+  });
 });

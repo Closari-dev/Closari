@@ -1,5 +1,6 @@
 import { envReader, ServiceConfigError } from "@closari/service";
 import type { Address, Hex } from "viem";
+import { parseCidr } from "./client.ts";
 
 export type GeofenceMode = "off" | "header" | "strict";
 export type ApiConfig = {
@@ -48,13 +49,16 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     r.problems.push("RELAYER_PRIVATE_KEY must be 32 bytes of hex");
   const gasMarginBps = r.int("GAS_MARGIN_BPS", 2_500);
   if (gasMarginBps < 2_000) r.problems.push("GAS_MARGIN_BPS must be at least 2000");
+  const cidrs = list(r.str("TRUSTED_PROXY_CIDRS") ?? "127.0.0.1/32,::1/128");
+  if (cidrs.some((c) => !parseCidr(c)))
+    r.problems.push("TRUSTED_PROXY_CIDRS has a malformed entry (expected address or address/bits)");
   const cfg: ApiConfig = {
     databaseUrl: r.req("DATABASE_URL"),
     rpcUrl: r.req("RPC_URL"),
     factory: f ? r.addr("FACTORY_ADDRESS", f) : ("0x" as Address),
     host: r.str("API_HOST") ?? "127.0.0.1",
     port: r.int("API_PORT", 18_620, 1),
-    trustedProxyCidrs: list(r.str("TRUSTED_PROXY_CIDRS") ?? "127.0.0.1/32,::1/128"),
+    trustedProxyCidrs: cidrs,
     geofenceMode: mode,
     countryHeader: (r.str("GEOFENCE_COUNTRY_HEADER") ?? "X-Closari-Country").toLowerCase(),
     regionHeader: r.str("GEOFENCE_REGION_HEADER")?.toLowerCase(),

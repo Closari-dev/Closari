@@ -1,11 +1,13 @@
 import { calendar, settlement } from "@closari/core";
 import { toAddress } from "@closari/db";
+import { mapLimit } from "@closari/service";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
 import type { Ctx } from "./registry.ts";
 import { ok, proc } from "./registry.ts";
 import { zAddress } from "./schemas.ts";
 
+const CLAIM_READS = 8;
 const b = (a: string) => Buffer.from(a.slice(2), "hex");
 export type PosRow = {
   market: Buffer;
@@ -28,7 +30,7 @@ export async function positionRows(ctx: Ctx, account: string) {
   return ctx.deps.sql<PosRow[]>`
     select p.market, a.ticker, m.day_id, m.kind, m.state, m.winner, m.void_reason, m.halt_ts, p.outcome,
            p.shares::text, p.fees_paid::text, p.net_paid::text, m.prior_wad,
-           (select t.prices_wad from trades t where t.market = p.market order by t.ts desc, t.log_index desc limit 1) as last_prices
+           (select t.prices_wad from trades t where t.market = p.market order by t.block desc, t.log_index desc limit 1) as last_prices
     from positions p join markets m on m.address = p.market left join assets a on a.token = m.token
     where p.owner = ${b(account)} order by m.day_id desc, p.market, p.outcome`;
 }
@@ -38,12 +40,15 @@ export async function claimables(ctx: Ctx, account: string) {
   const ms = await ctx.deps.sql<{ market: Buffer }[]>`
     select p.market from positions p join markets m on m.address = p.market
       where p.owner = ${b(account)} and m.state <> 0
+        and not exists (select 1 from claims c where c.market = p.market and c.account = p.owner and c.status = 'paid')
     union select c.market from claims c where c.account = ${b(account)} and c.status = 'deferred'`;
-  const out: { market: string; amount: string }[] = [];
-  for (const r of ms) {
-    const amount = await ctx.deps.chain.claimable(toAddress(r.market), account as `0x${string}`);
-    if (amount > 0n) out.push({ market: toAddress(r.market), amount: amount.toString() });
-  }
+  const reads = await mapLimit(ms, CLAIM_READS, async (r) => {
+    const market = toAddress(r.market);
+    return { market, amount: await ctx.deps.chain.claimable(market, account as `0x${string}`) };
+  });
+  const out = reads
+    .filter((x) => x.amount > 0n)
+    .map((x) => ({ market: x.market, amount: x.amount.toString() }));
   return out.sort((x, y) => (x.market < y.market ? -1 : 1));
 }
 

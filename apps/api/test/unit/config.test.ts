@@ -32,4 +32,14 @@ describe("loadApiConfig", () => {
     expect(msg).toContain("GEOFENCE_MODE");
     expect(msg).not.toContain("deadbeef");
   });
+  test("a malformed TRUSTED_PROXY_CIDRS entry is refused (fail closed)", () => {
+    for (const bad of ["10.0.0.1/", "10.0.0.1/33", "nope", "10.0.0.0/8,::1/129", "10.0.0.1/x"])
+      expect(() => loadApiConfig({ ...base, TRUSTED_PROXY_CIDRS: bad })).toThrow(
+        /TRUSTED_PROXY_CIDRS/,
+      );
+    expect(
+      loadApiConfig({ ...base, TRUSTED_PROXY_CIDRS: "10.0.0.0/8, 2001:db8::/32" })
+        .trustedProxyCidrs,
+    ).toEqual(["10.0.0.0/8", "2001:db8::/32"]);
+  });
 });

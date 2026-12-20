@@ -1,5 +1,5 @@
 // Overview §14, the whole list, over user-facing API copy: string literals in apps/api/src/copy/ and the text of every
-// .describe(...) in apps/api/src (spec §8.7, D40). Identifiers are not scanned ("returns" is a Solidity keyword and a
+// .describe(...), `description:`, `*Note:` and `issue:` string in apps/api/src (spec §8.7, D40). Identifiers are not scanned ("returns" is a Solidity keyword and a
 // common word in code; user-facing copy has no such constraint).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -61,6 +61,9 @@ export function apiCopyHits(text: string): string[] {
 
 const LITERAL = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
 const DESCRIBE = /\.describe\(\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)/g;
+// Procedure descriptions and the note and issue strings that responses carry are user-facing too.
+const PROP =
+  /\b(?:description|[A-Za-z]*[Nn]ote|issue)\s*:\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)/g;
 const unquote = (s: string) => s.slice(1, -1);
 
 export function copyStrings(source: string, file: string): string[] {
@@ -70,6 +73,7 @@ export function copyStrings(source: string, file: string): string[] {
   if (isCopy) for (const m of code.match(LITERAL) ?? []) out.push(unquote(m));
   for (const m of code.matchAll(DESCRIBE))
     if (!isCopy || !out.includes(unquote(m[1] as string))) out.push(unquote(m[1] as string));
+  for (const m of code.matchAll(PROP)) out.push(unquote(m[1] as string));
   return out;
 }
 

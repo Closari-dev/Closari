@@ -37,6 +37,7 @@ export function parseCidr(c: string): Cidr | null {
   const x = ipToBig(ip);
   if (!x) return null;
   const width = x.v6 ? 128 : 32;
+  if (b !== undefined && !/^\d{1,3}$/.test(b)) return null;
   const bits = b === undefined ? width : Number(b);
   if (!Number.isInteger(bits) || bits < 0 || bits > width) return null;
   return { v6: x.v6, base: x.n >> BigInt(width - bits), bits };
@@ -56,6 +57,8 @@ const header = (req: Request, name?: string) => {
   return v ? v : null;
 };
 
+const validIp = (v: string | null) => (v && ipToBig(v) ? v : null);
+
 /** D42: proxy headers (client IP, country, region, ASN) count only from a peer in TRUSTED_PROXY_CIDRS. */
 export function clientInfo(
   req: Request,
@@ -63,9 +66,8 @@ export function clientInfo(
   cfg: Pick<ApiConfig, "trustedProxyCidrs" | "countryHeader" | "regionHeader" | "asnHeader">,
 ): ClientInfo {
   const trusted = inCidrs(peer, cfg.trustedProxyCidrs);
-  const fwd = trusted
-    ? (header(req, "x-real-ip") ?? header(req, "x-forwarded-for")?.split(",")[0]?.trim() ?? null)
-    : null;
+  // X-Real-IP only, as the documented proxy sets it. X-Forwarded-For is client-appendable, so it is not used.
+  const fwd = trusted ? validIp(header(req, "x-real-ip")) : null;
   const auth = req.headers.get("authorization") ?? "";
   const m = /^Bearer\s+(cls_[A-Za-z0-9_-]{43})$/.exec(auth.trim());
   return {
