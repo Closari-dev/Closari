@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clientInfo, inCidrs } from "../../src/client.ts";
+import { clientInfo, inCidrs, rateIdOf } from "../../src/client.ts";
 
 const cfg = {
   trustedProxyCidrs: ["127.0.0.1/32", "::1/128", "10.0.0.0/8"],
@@ -51,6 +51,21 @@ describe("client identity (D42)", () => {
     expect(clientInfo(req({ authorization: "Bearer nope" }), "1.2.3.4", cfg).apiKey).toBe(
       "invalid",
     );
+    // The scheme is case-insensitive; the key is not.
+    for (const scheme of ["bearer", "BEARER", "BeArEr"])
+      expect(clientInfo(req({ authorization: `${scheme} ${key}` }), "1.2.3.4", cfg).apiKey).toBe(
+        key,
+      );
+    expect(
+      clientInfo(req({ authorization: `Bearer ${key.toUpperCase()}` }), "1.2.3.4", cfg).apiKey,
+    ).toBe("invalid");
+    expect(clientInfo(req({ authorization: "Basic abc" }), "1.2.3.4", cfg).apiKey).toBeNull();
+  });
+  test("rate identity: IPv4 as is, IPv6 by /64, mapped IPv4 as IPv4", () => {
+    expect(rateIdOf("2001:db8:1:2::1")).toBe(rateIdOf("2001:db8:1:2:ffff::9"));
+    expect(rateIdOf("2001:db8:1:2::1")).not.toBe(rateIdOf("2001:db8:1:3::1"));
+    expect(rateIdOf("::ffff:10.1.2.3")).toBe(rateIdOf("10.1.2.3"));
+    expect(rateIdOf("10.1.2.3")).not.toBe(rateIdOf("10.1.2.4"));
   });
   test("X-Forwarded-For is never used; a malformed X-Real-IP falls back to the peer", () => {
     const c = clientInfo(req({ "x-forwarded-for": "203.0.113.9, 10.0.0.1" }), "127.0.0.1", cfg);

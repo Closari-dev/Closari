@@ -23,19 +23,54 @@ describe("token buckets (spec §8.6)", () => {
   });
   test("the guard: a key spends its own bucket at its tier; no key spends the IP bucket", async () => {
     const tier = { value: 2 };
+    const row = { hash: `0x${"ab".repeat(32)}`, account: null, expiresAt: null };
     const keys = {
-      resolve: async (k: string | null) =>
-        k === null ? null : { hash: `0x${"ab".repeat(32)}`, tier: tier.value, account: null },
+      peek: () => row,
+      lookup: async () => row,
+      withTier: async () => ({ ...row, tier: tier.value }),
     };
     const deps = { services: { keys } } as unknown as ApiDeps;
     const guard = rateGuard(deps, new RateLimiter(() => 0));
-    const ctx = (apiKey: string | null) =>
-      ({ deps, client: { ip: "203.0.113.9", apiKey } }) as unknown as Ctx;
+    const ctx = (apiKey: string | null, ip = "203.0.113.9") =>
+      ({ deps, client: { ip, apiKey } }) as unknown as Ctx;
     const read = { cls: "read" } as AnyProc;
-    for (let i = 0; i < LIMITS.read[3]; i++) await guard(ctx("cls_k"), read, {});
-    await expect(guard(ctx("cls_k"), read, {})).rejects.toMatchObject({ code: "RATE_LIMITED" });
-    for (let i = 0; i < LIMITS.read[0]; i++) await guard(ctx(null), read, {});
-    await expect(guard(ctx(null), read, {})).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    for (let i = 0; i < LIMITS.read[3]; i++) await guard(ctx("cls_k"), read);
+    await expect(guard(ctx("cls_k"), read)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    // A relink to a higher tier adopts the new capacity; it does not get a fresh, full bucket.
+    tier.value = 3;
+    await expect(guard(ctx("cls_k"), read)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    for (let i = 0; i < LIMITS.read[0]; i++) await guard(ctx(null), read);
+    await expect(guard(ctx(null), read)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+  });
+  test("IPv6 clients are counted by /64: rotating the low 64 bits shares one bucket", async () => {
+    const deps = { services: { keys: {} } } as unknown as ApiDeps;
+    const guard = rateGuard(deps, new RateLimiter(() => 0));
+    const build = { cls: "build" } as AnyProc;
+    const ctx = (ip: string) => ({ deps, client: { ip, apiKey: null } }) as unknown as Ctx;
+    for (let i = 0; i < LIMITS.build[0]; i++)
+      await guard(ctx(`2001:db8:1:2::${(i + 1).toString(16)}`), build);
+    await expect(guard(ctx("2001:db8:1:2:ffff:ffff:ffff:ffff"), build)).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+    });
+    await guard(ctx("2001:db8:1:3::1"), build); // the next /64 is someone else
+  });
+  test("the bucket map stays at its cap under churn, least recently used out first", () => {
+    const l = new RateLimiter(() => 0, 100);
+    for (let i = 0; i < 1_000; i++) l.take(`ip:${i}`, "read", 120, 1);
+    expect(l.size).toBe(100);
+    // An active caller is not the one evicted: ip:999 was used last, and survives more churn of 99.
+    for (let i = 0; i < 119; i++) l.take("ip:999", "read", 120, 1);
+    for (let i = 1_000; i < 1_099; i++) l.take(`ip:${i}`, "read", 120, 1);
+    expect(l.size).toBe(100);
+    expect(l.take("ip:999", "read", 120, 1).ok).toBe(false);
+  });
+  test("idle buckets are dropped as new callers arrive", () => {
+    let now = 0;
+    const l = new RateLimiter(() => now, 1_000);
+    for (let i = 0; i < 50; i++) l.take(`ip:${i}`, "read", 120, 1);
+    now = 700_000;
+    l.take("ip:new", "read", 120, 1);
+    expect(l.size).toBe(1);
   });
   test("Retry-After: every 429 has one; a daily cap waits until the next UTC midnight", () => {
     const day = 86_400 * 20_000;

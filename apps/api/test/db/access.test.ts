@@ -2,9 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { jsonb } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { SCENARIO as S, seedFull } from "@closari/indexer/testing";
-import { createApp } from "../../src/app.ts";
+import { createApp, MAX_BATCH } from "../../src/app.ts";
 import { installAccess } from "../../src/deps.ts";
 import { ApiError } from "../../src/errors.ts";
+import { hashKey, newKey } from "../../src/keys.ts";
 import { RateLimiter } from "../../src/limits.ts";
 import { call, testDeps } from "../support.ts";
 
@@ -22,7 +23,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
   afterAll(async () => {
     await t?.drop();
   });
-  const app = (
+  const setup = (
     env: Record<string, string> = {},
     relay: unknown = FAKE_RELAY,
     log: (...a: unknown[]) => void = () => {},
@@ -30,8 +31,16 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
     const deps = testDeps(t.sql, { log } as never, env);
     deps.services.relay = relay;
     // Time stands still for the buckets, so the counts below do not depend on how fast the requests run.
-    installAccess(deps, new RateLimiter(() => 0));
-    return createApp(deps);
+    const keys = installAccess(deps, new RateLimiter(() => 0));
+    return { app: createApp(deps), keys };
+  };
+  const app = (...a: Parameters<typeof setup>) => setup(...a).app;
+  const until = async (f: () => Promise<boolean>, ms = 5_000) => {
+    const end = Date.now() + ms;
+    while (!(await f())) {
+      if (Date.now() > end) throw new Error("condition not met in time");
+      await Bun.sleep(10);
+    }
   };
   const post = (
     a: ReturnType<typeof app>,
@@ -133,17 +142,33 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       }
     ).data.key;
     expect(key).toMatch(/^cls_[A-Za-z0-9_-]{43}$/);
-    expect(
-      (await call(a, "/v1/pool", { headers: { authorization: `Bearer ${key}` } }, "10.9.9.9"))
-        .status,
-    ).toBe(200);
+    const withKey = { headers: { authorization: `Bearer ${key}` } };
+    // A key not seen before is looked up only after the caller's IP bucket pays for it: from the spent IP, refused.
+    expect((await call(a, "/v1/pool", withKey, "10.9.9.9")).status).toBe(429);
+    // Once known (here, from another address) the key spends only its own bucket.
+    expect((await call(a, "/v1/pool", withKey, "10.9.9.7")).status).toBe(200);
+    expect((await call(a, "/v1/pool", withKey, "10.9.9.9")).status).toBe(200);
     const [row] =
       await t.sql`select key_prefix, last_used_day from api_keys where key_prefix = ${key.slice(0, 8)}`;
     expect(row?.last_used_day).not.toBeNull();
-    // Only the hash is stored.
-    const [raw] = await t.sql<{ n: number }[]>`
-      select count(*)::int as n from api_keys where encode(key_hash, 'escape') like ${`%${key.slice(4, 20)}%`}`;
-    expect(raw?.n).toBe(0);
+    // Only the hash is stored: neither the key text nor its bytes appear in any column of any row that could hold
+    // it (bytea is rendered as hex in JSON, so both forms are looked for).
+    const forms = [
+      key,
+      key.slice(4),
+      Buffer.from(key).toString("hex"),
+      Buffer.from(key.slice(4)).toString("hex"),
+    ];
+    const rows = await t.sql<{ j: string }[]>`
+      select row_to_json(k)::text as j from api_keys k
+      union all select row_to_json(l)::text from api_key_links l
+      union all select row_to_json(a)::text from alerts a`;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows)
+      for (const f of forms) expect(r.j.toLowerCase()).not.toContain(f.toLowerCase());
+    const [hashed] = await t.sql<{ n: number }[]>`
+      select count(*)::int as n from api_keys where key_hash = ${Buffer.from(hashKey(key).slice(2), "hex")}`;
+    expect(hashed?.n).toBe(1);
   });
 
   test("clients behind the trusted proxy get their own buckets from X-Real-IP", async () => {
@@ -166,18 +191,24 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
   test("a tRPC batch of N procedures costs N tokens and its 429 carries Retry-After", async () => {
     const a = app();
     const peer = "10.6.6.6";
-    const n = 121;
-    const names = Array(n).fill("pool.get").join(",");
-    const input = Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i), {}]));
-    const r = await call(
-      a,
-      `/trpc/${names}?batch=1&input=${encodeURIComponent(JSON.stringify(input))}`,
-      {},
-      peer,
-    );
-    const items = (await r.json()) as { error?: { data: { apiCode: string } } }[];
-    expect(items.length).toBe(n);
-    expect(items.filter((x) => x.error?.data.apiCode === "RATE_LIMITED").length).toBe(1);
+    const batch = (n: number) =>
+      call(
+        a,
+        `/trpc/${Array(n).fill("pool.get").join(",")}?batch=1&input=${encodeURIComponent(
+          JSON.stringify(Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i), {}]))),
+        )}`,
+        {},
+        peer,
+      );
+    const limited = async (r: Response) =>
+      ((await r.json()) as { error?: { data: { apiCode: string } } }[]).filter(
+        (x) => x.error?.data.apiCode === "RATE_LIMITED",
+      ).length;
+    // 4 × 25 + 21 = 121 reads against a bucket of 120: exactly one is refused.
+    for (let i = 0; i < 4; i++) expect(await limited(await batch(25))).toBe(0);
+    const r = await batch(21);
+    expect(r.status).toBe(207);
+    expect(await limited(r.clone())).toBe(1);
     expect(Number(r.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
     // The bucket is spent: a single read is refused too.
     expect((await call(a, "/v1/pool", {}, peer)).status).toBe(429);
@@ -202,6 +233,56 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
     const r3 = await call(a, "/trpc/pool.get", {}, peer);
     expect(r3.status).toBe(429);
     expect(Number(r3.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+  });
+
+  test("a batch with an unknown key: at most one database lookup, and batches above 25 are refused", async () => {
+    const { app: a, keys } = setup();
+    const auth = { authorization: `Bearer ${newKey()}` };
+    const batch = (n: number, peer: string) =>
+      call(
+        a,
+        `/trpc/${Array(n).fill("pool.get").join(",")}?batch=1&input=${encodeURIComponent(
+          JSON.stringify(Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i), {}]))),
+        )}`,
+        { headers: auth },
+        peer,
+      );
+    const before = keys.lookups;
+    const big = await batch(100, "10.4.4.1");
+    expect(big.status).toBe(400);
+    expect(keys.lookups).toBe(before);
+    const r = await batch(MAX_BATCH, "10.4.4.2");
+    const items = (await r.json()) as { error?: { data: { apiCode: string } } }[];
+    expect(items.length).toBe(MAX_BATCH);
+    expect(items.every((x) => x.error?.data.apiCode === "API_KEY_INVALID")).toBe(true);
+    expect(keys.lookups - before).toBeLessThanOrEqual(1);
+    // The unknown key is remembered: the next request does not reach the database either.
+    await batch(MAX_BATCH, "10.4.4.3");
+    expect(keys.lookups - before).toBeLessThanOrEqual(1);
+  });
+
+  test("invalid input is charged before it is parsed (REST and tRPC)", async () => {
+    const a = app();
+    for (let i = 0; i < 10; i++)
+      expect((await post(a, "/v1/claims/build", { account: "nope" }, {}, "10.8.8.1")).status).toBe(
+        400,
+      );
+    for (let i = 0; i < 5; i++) {
+      const r = await call(
+        a,
+        "/v1/claims/build",
+        { method: "POST", headers: { "content-type": "application/json" }, body: "{not json" },
+        "10.8.8.1",
+      );
+      expect(r.status).toBe(400);
+    }
+    for (let i = 0; i < 5; i++)
+      expect(
+        (await post(a, "/trpc/claims.build", { account: "nope" }, {}, "10.8.8.1")).status,
+      ).toBe(400);
+    expect((await post(a, "/v1/claims/build", { account: S.bob }, {}, "10.8.8.1")).status).toBe(
+      429,
+    );
   });
 
   test("a daily relay cap (429) carries Retry-After until the next UTC midnight", async () => {
@@ -256,10 +337,11 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
     await call(a, "/v1/pool", {}, "198.51.100.9");
     const warns = lines.filter((l) => l[0] === "warn" && String(l[1]).includes("X-Real-IP"));
     expect(warns.length).toBe(1);
-    await Bun.sleep(50);
-    const [al] = await t.sql<{ severity: string }[]>`
-      select severity from alerts where key = 'proxyNoRealIp' and resolved_at is null`;
-    expect(al?.severity).toBe("warn");
+    await until(async () => {
+      const [al] = await t.sql<{ severity: string }[]>`
+        select severity from alerts where key = 'proxyNoRealIp' and resolved_at is null`;
+      return al?.severity === "warn";
+    });
   });
 
   test("GET /v1/intents reports the relay row's mode ahead of the stored intent's", async () => {

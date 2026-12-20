@@ -154,6 +154,10 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   purge.unref?.();
   timers.push(purge);
   const keys = installAccess(deps);
+  // The one-time proxy warning describes this run only.
+  await deps.alerts
+    .clear("proxyNoRealIp")
+    .catch((e) => log("warn", "alert clear failed", { error: safeErrorText(e) }));
   const keyPurge = setInterval(() => {
     keys.purge().catch((e) => log("warn", "key purge failed", { error: safeErrorText(e) }));
   }, KEY_PURGE_EVERY_MS);
@@ -170,6 +174,7 @@ export function installAccess(deps: ApiDeps, limiter = new RateLimiter()): KeySe
     client: deps.client,
     chainId: deps.chainId,
     now: deps.now,
+    log: deps.log,
   });
   deps.services.keys = keys;
   deps.guards.push(rateGuard(deps, limiter));

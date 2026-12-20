@@ -14,7 +14,7 @@ import { poolGet } from "./procs/pool.ts";
 import { poolBuild } from "./procs/poolbuild.ts";
 import { positionsGet } from "./procs/positions.ts";
 import { marketsQuote } from "./procs/quote.ts";
-import { type AnyProc, type Ctx, type ProcDef, runProc } from "./procs/registry.ts";
+import { type AnyProc, type Ctx, type ProcDef, runGuards, runProc } from "./procs/registry.ts";
 import { settlementsGet } from "./procs/settlements.ts";
 import { statsGet } from "./procs/stats.ts";
 import { statusGet } from "./procs/status.ts";
@@ -63,10 +63,23 @@ const lenient = <I extends z.ZodType>(s: I) =>
     z.output<I>,
     {} extends z.input<I> ? z.input<I> | undefined : z.input<I>
   >;
+/** The guards run as middleware ahead of .input(): tRPC reads and parses the input only after they pass. */
+const guarded = (d: AnyProc) =>
+  t.procedure.use(async ({ ctx, next }) => {
+    try {
+      await runGuards(d, ctx);
+    } catch (e) {
+      const api = toApiError(e);
+      throw new TRPCError({ code: TRPC_CODE[api.code], message: api.message, cause: api });
+    }
+    return next();
+  });
 const q = <I extends z.ZodType, O>(d: ProcDef<I, O>) =>
-  t.procedure.input(lenient(d.input)).query(({ ctx, input }) => call(d, ctx, input as z.output<I>));
+  guarded(d)
+    .input(lenient(d.input))
+    .query(({ ctx, input }) => call(d, ctx, input as z.output<I>));
 const m = <I extends z.ZodType, O>(d: ProcDef<I, O>) =>
-  t.procedure
+  guarded(d)
     .input(lenient(d.input))
     .mutation(({ ctx, input }) => call(d, ctx, input as z.output<I>));
 

@@ -91,7 +91,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | D42 | Trusted proxy | Client IP, country and ASN headers are read only from peers in `TRUSTED_PROXY_CIDRS` (default loopback); otherwise ignored | none | controller default |
 | D43 | Rate limits | Token buckets per IP and per API key, tiered by staked $CLSR (§8.6); limits are an M8 scale-out item | Backend §4.5 | controller default |
 | D44 | API keys | `cls_` + 43 base64url characters (32 random bytes); only the SHA-256 is stored; `POST /v1/keys`, at most 5 per IP per day; no email or identity | Backend §5 `api_keys` | controller default |
-| D45 | Stake link | EIP-712 message binding the key hash to an account, verified with viem `verifyTypedData` (EOA and ERC-1271); tier from `matureOf` against `tiers()`; at most 3 keys per account; a link lasts 30 days | Backend §4.5 | controller default |
+| D45 | Stake link | EIP-712 message binding the key hash to an account, verified by local recovery for EOAs and a gas-capped ERC-1271 call for contracts; ERC-6492/8010 wrapped signatures are refused (no undeployed account can hold a mature stake); tier from `matureOf` against `tiers()`; at most 3 keys per account; a link lasts 30 days (amended 2026-12-20 (Task 11 review)) | Backend §4.5 | controller default |
 | D46 | Stream | `WS /v1/stream`; JSON messages `trade`, `prices`, `market`, `settlement`, `pool`, `reorg`, `heartbeat`, `error` (§8.5) | Backend §4.5 | controller default |
 | D47 | Versioning | `/v1` changes are additive only; a breaking change opens `/v2` with at least 90 days of overlap; tRPC procedures follow the same rule; `meta.apiVersion` on every response | none | controller default |
 | D48 | Database roles | `closari_indexer` writes chain tables; `closari_api` reads them and writes only its own tables | Backend §10 | controller default |
@@ -552,8 +552,9 @@ sent as `Authorization: Bearer cls_…`.
   is shown once and only its SHA-256 is stored. Keys unused for 90 days are deleted.
 - **Stake link.** `POST /v1/keys/link` with the key in the header and `{account, issuedAt, signature}`. The signature
   is EIP-712 over `ClosariApiKey(bytes32 keyHash,address account,uint64 issuedAt)` with the domain `{name: "Closari
-  API", version: "1", chainId}`. It is verified with viem's `verifyTypedData`, so EOAs and ERC-1271 accounts both
-  work.
+  API", version: "1", chainId}`. It is verified by local recovery for EOAs (7702-delegated ones included) and a gas-capped
+  (300,000) ERC-1271 `isValidSignature` call for contracts; ERC-6492/8010 wrapped signatures are refused (D45,
+  amended 2026-12-20, Task 11 review).
   - `issuedAt` must be within 10 minutes of the API's clock. The link lasts 30 days.
   - One account links at most 3 keys (a 4th drops the oldest); a key links one account.
 - **Tier.** The rate tier is the account's discount tier: `matureOf(account)` against `tiers()`, cached 10 minutes;

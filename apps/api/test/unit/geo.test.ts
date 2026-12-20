@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ClientInfo } from "../../src/client.ts";
 import { loadApiConfig } from "../../src/config.ts";
-import { geoDecision } from "../../src/geo.ts";
+import { geoDecision, geoOf } from "../../src/geo.ts";
 
 const base = {
   DATABASE_URL: "x",
@@ -57,5 +57,23 @@ describe("geofence modes (spec §8.8)", () => {
       geoDecision(cfg({ GEOFENCE_ASN_BLOCKLIST: "64500" }), who({ country: "JP", asn: "64500" }))
         .blocked,
     ).toBe(false);
+  });
+});
+
+describe("geofence header hygiene (review M3, M4)", () => {
+  test("strict: a malformed or placeholder country counts as missing", () => {
+    const strict = cfg({ GEOFENCE_MODE: "strict" });
+    for (const country of ["XX", "T1", "USA", "1A", "u"])
+      expect(geoDecision(strict, who({ country }))).toEqual({ blocked: true, reason: "noCountry" });
+    expect(geoDecision(cfg(), who({ country: "XX" })).blocked).toBe(false);
+  });
+  test("a region without a hyphen is prefixed with the country", () => {
+    expect(geoOf(who({ country: "US", region: "NY" }))).toEqual({ country: "US", region: "US-NY" });
+    expect(geoOf(who({ country: "JP", region: "JP-13" })).region).toBe("JP-13");
+    expect(geoOf(who({ country: null, region: "43" })).region).toBeNull();
+    expect(geoDecision(cfg(), who({ country: "XX", region: "UA-43" }))).toEqual({
+      blocked: true,
+      reason: "region",
+    });
   });
 });

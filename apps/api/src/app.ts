@@ -8,6 +8,9 @@ import { ApiError, errorBody, httpStatus, retryAfterOf, toApiError } from "./err
 import { mountRest } from "./rest.ts";
 import { ALL_PROCS, appRouter } from "./router.ts";
 
+/** At most this many procedures in one tRPC batch request. */
+export const MAX_BATCH = 25;
+
 export type Env = { Variables: { client: ClientInfo }; Bindings: { peer?: string } };
 
 export function createApp(deps: ApiDeps, procs = ALL_PROCS): Hono<Env> {
@@ -25,13 +28,15 @@ export function createApp(deps: ApiDeps, procs = ALL_PROCS): Hono<Env> {
     }),
   );
   // Once per process: a trusted proxy that sends no X-Real-IP puts every client in the proxy's own rate bucket.
+  // A loopback health check (curl on the host, a trusted peer) without X-Real-IP raises it too; openApi resolves the
+  // alert at startup, so it reflects the current run only.
   let warnedNoRealIp = false;
   app.use("*", async (c, next) => {
     const client = clientInfo(c.req.raw, c.env?.peer ?? "", deps.cfg);
     if (client.trusted && !warnedNoRealIp && !realIpOf(c.req.raw)) {
       warnedNoRealIp = true;
       const msg =
-        "a trusted proxy sent no X-Real-IP: its clients share one rate-limit bucket until the proxy sets it";
+        "a trusted proxy sent no X-Real-IP: its clients share one rate-limit bucket until the proxy sets it (a loopback health check without X-Real-IP also triggers this)";
       deps.log("warn", msg);
       deps.alerts
         .raise("proxyNoRealIp", "proxyNoRealIp", "warn", msg)
@@ -46,6 +51,8 @@ export function createApp(deps: ApiDeps, procs = ALL_PROCS): Hono<Env> {
       router: appRouter,
       endpoint: "/trpc",
       createContext: (_o, c) => ({ deps, client: c.get("client") }),
+      // A batch costs one token per call; the cap bounds the work one request can ask for.
+      maxBatchSize: MAX_BATCH,
       // Every 429 carries Retry-After, in a batch too (the longest wait of its items).
       responseMeta({ errors }) {
         let wait: number | undefined;

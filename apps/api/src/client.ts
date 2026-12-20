@@ -32,6 +32,17 @@ function ipToBig(ip: string): { v6: boolean; n: bigint } | null {
   };
 }
 
+/**
+ * The identity a rate limit counts: an IPv4 address as it is, an IPv6 client by its /64 (one host typically holds a
+ * whole /64, so rotating within it must not mint fresh buckets). Anything unparsable is used verbatim.
+ */
+export function rateIdOf(ip: string): string {
+  const x = ipToBig(ip);
+  if (!x) return ip;
+  if (!x.v6) return `v4:${x.n.toString(16)}`;
+  return `v6:${(x.n >> 64n).toString(16)}/64`;
+}
+
 export function parseCidr(c: string): Cidr | null {
   const [ip, b] = c.split("/") as [string, string | undefined];
   const x = ipToBig(ip);
@@ -70,14 +81,14 @@ export function clientInfo(
   const trusted = inCidrs(peer, cfg.trustedProxyCidrs);
   // X-Real-IP only, as the documented proxy sets it. X-Forwarded-For is client-appendable, so it is not used.
   const fwd = trusted ? realIpOf(req) : null;
-  const auth = req.headers.get("authorization") ?? "";
-  const m = /^Bearer\s+(cls_[A-Za-z0-9_-]{43})$/.exec(auth.trim());
+  // The scheme is case-insensitive (RFC 9110); the key itself is not.
+  const m = /^bearer(?:\s+(.*))?$/i.exec((req.headers.get("authorization") ?? "").trim());
   return {
     ip: fwd ?? peer,
     country: trusted ? (header(req, cfg.countryHeader)?.toUpperCase() ?? null) : null,
     region: trusted ? (header(req, cfg.regionHeader)?.toUpperCase() ?? null) : null,
     asn: trusted ? (header(req, cfg.asnHeader)?.replace(/^AS/i, "") ?? null) : null,
     trusted,
-    apiKey: m ? (m[1] as string) : auth.toLowerCase().startsWith("bearer ") ? "invalid" : null,
+    apiKey: m ? (/^cls_[A-Za-z0-9_-]{43}$/.test(m[1] ?? "") ? (m[1] as string) : "invalid") : null,
   };
 }
