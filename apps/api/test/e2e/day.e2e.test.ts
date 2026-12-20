@@ -1,0 +1,612 @@
+// M5a acceptance (spec §12): one keeper-driven trading day for two tokens on anvil, with trades (one with a builder,
+// one relayed through the API), an LP deposit and a queued withdrawal refused then paid, opens, a tie-zone void, a
+// tier B close, settlement, distribution, sweeps and claims. An indexer runs alongside; a second one replays from
+// START_BLOCK; the database is checked against the chain.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  exchangeCalendarAbi,
+  feeRouterAbi,
+  housePoolAbi,
+  iLMSRMarketAbi,
+  marketFactoryAbi,
+  settlementOracleAbi,
+  stockTokenAllowListAbi,
+} from "@closari/core";
+import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import {
+  type Indexer,
+  loadIndexerConfig,
+  monitorJobs,
+  openIndexer,
+  rpcMonitorChain,
+} from "@closari/indexer";
+import { buy, dump, send, T0, usdgAbi } from "@closari/indexer/testing";
+import { createKeeper, type Keeper } from "@closari/keeper";
+import {
+  acct,
+  type Chain,
+  deployLocal,
+  keyOf,
+  placePermit2,
+  startAnvil,
+} from "@closari/keeper/anvil";
+import { loadConfig } from "@closari/keeper/config";
+import { MockSource } from "@closari/keeper/mock";
+import { discoverAll, type Logger, type ServiceContracts } from "@closari/service";
+import { type Address, getAbiItem, keccak256, parseEventLogs, toBytes } from "viem";
+import { createApp } from "../../src/app.ts";
+import { loadApiConfig } from "../../src/config.ts";
+import { type ApiDeps, openApi } from "../../src/deps.ts";
+import { StreamHub, streamUpgrade } from "../../src/stream.ts";
+import { call } from "../support.ts";
+
+const PORT = Number(process.env.SERVICES_E2E_RPC_PORT ?? 18605);
+const TICKERS = ["NVDA", "TSLA"];
+const WED = 20782;
+const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+const TRADER_A = acct(6);
+const TRADER_B = acct(7);
+const LP = acct(8);
+const RECEIVER = acct(9);
+const FUNDER = acct(3);
+const SIGNER = acct(12); // relayed buyer: holds USDG, no ETH
+/** The client the API sees behind its (loopback) proxy: a documentation address. */
+const CLIENT = { "x-real-ip": "198.51.100.7" };
+
+let chain: Chain;
+let c: ServiceContracts;
+const tokens: Record<string, Address> = {};
+const prices = new MockSource({ defaultPrice8: 10_000_000_000n });
+let keeper: Keeper;
+let a: TestDb;
+let ixA: Indexer;
+let deps: ApiDeps;
+let app: ReturnType<typeof createApp>;
+let hub: StreamHub;
+let server: ReturnType<typeof Bun.serve>;
+let monitor: ReturnType<typeof monitorJobs>;
+let m0: Address;
+let intentId = "";
+const noop = () => {};
+/** Indexer errors (a failing monitor check or job is logged at error level before any alert). */
+const ixErrors: string[] = [];
+const ixLog: Logger = (level, msg, fields) => {
+  if (level === "error") ixErrors.push(`${msg} ${JSON.stringify(fields ?? {})}`);
+};
+/** Stream messages received by the test's WebSocket client. */
+const streamed: Record<string, unknown>[] = [];
+let ws: WebSocket | undefined;
+
+const read = <T>(
+  address: Address,
+  abi: unknown,
+  functionName: string,
+  args: unknown[] = [],
+  blockNumber?: bigint,
+) =>
+  chain.client.readContract({
+    address,
+    abi,
+    functionName,
+    args,
+    blockNumber,
+  } as never) as Promise<T>;
+const markets = async (t: Address) =>
+  (
+    (await read<{ markets: readonly Address[] }>(c.factory, marketFactoryAbi, "dayInfo", [t, WED]))
+      .markets as Address[]
+  ).filter((m) => m !== ZERO);
+const session = async () => {
+  const s = await read<{ openTs: bigint; closeTs: bigint }>(
+    c.calendar,
+    exchangeCalendarAbi,
+    "session",
+    [WED],
+  );
+  return { openTs: Number(s.openTs), closeTs: Number(s.closeTs) };
+};
+const json = async (r: Response | Promise<Response>) => {
+  const body = (await (await r).json()) as { data?: Record<string, unknown>; error?: unknown };
+  if (!body.data) throw new Error(`expected data, got ${JSON.stringify(body)}`);
+  return body.data;
+};
+const post = (path: string, body: unknown) =>
+  call(app, path, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...CLIENT },
+    body: JSON.stringify(body),
+  });
+const until = async (pred: () => boolean | Promise<boolean>, ms = 10_000) => {
+  const end = Date.now() + ms;
+  while (!(await pred()) && Date.now() < end) await Bun.sleep(25);
+  return pred();
+};
+
+/** Keeper ticks (and indexer ticks) until 24 s of chain time pass with nothing sent. */
+async function idle(max = 40) {
+  let quietSince: number | undefined;
+  for (let i = 0; i < max; i++) {
+    const r = await keeper.tick();
+    await ixA.tick();
+    if (r.results.some((x) => x.status === "alert" || x.status === "reverted"))
+      throw new Error(
+        `keeper: ${r.results.map((x) => `${x.action.kind} ${x.status} ${x.errorName ?? ""}`).join("; ")}`,
+      );
+    if (r.results.some((x) => x.status === "sent")) quietSince = undefined;
+    else {
+      quietSince ??= r.now;
+      if (r.now - quietSince >= 24) return;
+    }
+    await chain.test.increaseTime({ seconds: 6 });
+    await chain.test.mine({ blocks: 1 });
+  }
+  throw new Error("keeper did not go idle");
+}
+
+/** Indexer ticks until it is at the head with nothing left to ingest. */
+async function caughtUp(ix: Indexer) {
+  for (let i = 0; i < 60; i++) {
+    const r = await ix.tick();
+    if (r.pages === 0 && r.cursor >= r.head) return;
+  }
+  throw new Error("indexer did not catch up");
+}
+
+/** One run of every monitor job over indexer A (its cheap checks and the invariant sweep). */
+async function runMonitor() {
+  await caughtUp(ixA);
+  for (const j of monitor) await j.run(ixA.ctx);
+}
+
+beforeAll(async () => {
+  chain = await startAnvil(PORT, T0);
+  await chain.at(T0 + 1);
+  const factory = await deployLocal(chain.rpc, TICKERS);
+  await placePermit2(chain.test);
+  c = await discoverAll(chain.client, factory);
+  const logs = await chain.client.getLogs({
+    address: c.allowList,
+    event: getAbiItem({ abi: stockTokenAllowListAbi, name: "AssetSet" }),
+    fromBlock: 0n,
+  });
+  for (const l of logs) {
+    const ticker = TICKERS.find((x) => keccak256(toBytes(`local:${x}`)) === l.args.asset?.pythId);
+    if (ticker && l.args.token) tokens[ticker] = l.args.token;
+  }
+  for (const w of [TRADER_A, TRADER_B, LP, FUNDER, SIGNER])
+    await send(chain, acct(0), c.usdg, usdgAbi, "mint", [w.address, 1_000_000_000_000n]);
+  await send(chain, FUNDER, c.usdg, usdgAbi, "approve", [c.router, 2n ** 255n]);
+  await send(chain, FUNDER, c.router, feeRouterAbi, "fundBounty", [100_000_000n]);
+  keeper = await createKeeper(
+    loadConfig({
+      RPC_URL: chain.rpc,
+      KEEPER_PRIVATE_KEY: keyOf(4),
+      FACTORY_ADDRESS: factory,
+      PRICE_SOURCE: "mock",
+      BOUNTY_CLAIM_MIN: "1",
+      LOG_CHUNK_BLOCKS: "5000",
+    }),
+    { prices, log: noop },
+  );
+  a = await freshDatabase();
+  ixA = await openIndexer(
+    loadIndexerConfig({
+      DATABASE_URL: a.url,
+      RPC_URL: chain.rpc,
+      FACTORY_ADDRESS: factory,
+      START_BLOCK: "1",
+    }),
+    { log: ixLog },
+  );
+  monitor = monitorJobs(rpcMonitorChain(chain.client, c));
+  deps = await openApi(
+    loadApiConfig({
+      DATABASE_URL: a.url,
+      RPC_URL: chain.rpc,
+      FACTORY_ADDRESS: factory,
+      RELAYER_PRIVATE_KEY: keyOf(5),
+    }),
+    { log: noop },
+  );
+  app = createApp(deps);
+  hub = new StreamHub(deps);
+  await hub.start();
+  server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req, srv) {
+      const r = await streamUpgrade(req, srv, deps, hub);
+      return r === null ? app.fetch(req, { peer: srv.requestIP(req)?.address ?? "" }) : r;
+    },
+    websocket: hub.websocket(),
+  });
+}, 600_000);
+
+afterAll(async () => {
+  if (ws)
+    await new Promise<void>((r) => {
+      (ws as WebSocket).onclose = () => r();
+      (ws as WebSocket).close();
+    });
+  await hub?.stop();
+  server?.stop(true);
+  deps?.stop();
+  await deps?.sql.end({ timeout: 5 });
+  await ixA?.close();
+  await a?.drop();
+  await chain?.stop();
+});
+
+describe.skipIf(noPg())("services on anvil over one trading day", () => {
+  test("Wednesday morning: both tokens are listed, and the API serves the day", async () => {
+    await idle();
+    let n = 0;
+    for (const t of Object.values(tokens)) {
+      const ms = await markets(t);
+      expect(ms.length).toBeGreaterThan(0);
+      n += ms.length;
+    }
+    await caughtUp(ixA);
+    const list = (await (await call(app, "/v1/markets?date=2026-11-25&limit=500")).json()) as {
+      data: { address: string }[];
+    };
+    expect(list.data.length).toBe(n);
+  }, 300_000);
+
+  test("trades with a builder; API quotes equal the chain's exactly", async () => {
+    for (const t of Object.values(tokens))
+      for (const m of (await markets(t)).slice(0, 3)) {
+        await buy(chain, TRADER_A, c.usdg, m, 1, 20_000_000n, FUNDER.address);
+        await buy(chain, TRADER_B, c.usdg, m, 0, 10_000_000n);
+      }
+    await ixA.tick();
+    m0 = (await markets(tokens.NVDA as Address))[0] as Address;
+    const cases: [number, bigint, "buy" | "sell", Address | undefined][] = [
+      [0, 1_000_000n, "buy", undefined],
+      [1, 7_000_000n, "buy", TRADER_A.address],
+      [0, 25_000_000n, "buy", SIGNER.address],
+      [1, 5_000_000n, "sell", TRADER_A.address],
+      [0, 3_000_000n, "sell", TRADER_B.address],
+    ];
+    for (const [outcome, shares, side, account] of cases) {
+      const q = await json(
+        call(
+          app,
+          `/v1/markets/${m0}/quote?outcome=${outcome}&shares=${shares}&side=${side}${account ? `&account=${account}` : ""}`,
+          { headers: CLIENT },
+        ),
+      );
+      const [gross, fee] = await read<readonly [bigint, bigint]>(
+        m0,
+        iLMSRMarketAbi,
+        side === "buy" ? "quoteBuy" : "quoteSell",
+        [outcome, shares, account ?? ZERO],
+        BigInt(q.block as number),
+      );
+      expect([q.gross, q.fee]).toEqual([gross.toString(), fee.toString()]);
+      const p = await read<readonly bigint[]>(
+        m0,
+        iLMSRMarketAbi,
+        "prices",
+        [],
+        BigInt(q.block as number),
+      );
+      expect(q.pricesWad).toEqual(p.map(String));
+    }
+  }, 300_000);
+
+  test("a relayed EIP-3009 buy: built, signed by a test key, relayed, mined, reported by the intents endpoint and streamed", async () => {
+    // The stream client subscribes first; a malformed message after the subscribe is answered only once the
+    // subscribe is done (one connection's messages are handled in order).
+    const sock = new WebSocket(`ws://127.0.0.1:${server.port}/v1/stream`, {
+      headers: CLIENT,
+    } as never);
+    ws = sock;
+    sock.onmessage = (e) => streamed.push(JSON.parse(String(e.data)));
+    await new Promise<void>((resolve, reject) => {
+      sock.onopen = () => resolve();
+      sock.onerror = () => reject(new Error("stream refused"));
+    });
+    sock.send(JSON.stringify({ op: "subscribe", channels: [`trades:${m0}`] }));
+    sock.send("sync");
+    expect(await until(() => streamed.some((m) => m.type === "error"))).toBe(true);
+
+    const built = await json(
+      post("/v1/trades/build", {
+        market: m0,
+        owner: SIGNER.address,
+        outcome: 1,
+        side: "buy",
+        shares: "3000000",
+      }),
+    );
+    expect(built.mode).toBe("eip3009");
+    intentId = built.intentId as string;
+    const signature = await SIGNER.signTypedData(built.typedData as never);
+    const relayed = await json(post("/v1/trades/relay", { intentId, signature }));
+    const relayId = relayed.relayId as number;
+    const status = async () =>
+      (await a.sql`select status from relays where id = ${relayId}`)[0]?.status as string;
+    expect(await until(async () => (await status()) !== "sent", 30_000)).toBe(true);
+    expect(await status()).toBe("mined");
+    expect(await read<bigint>(m0, iLMSRMarketAbi, "shares", [SIGNER.address, 1])).toBe(3_000_000n);
+    // GET /v1/intents/:intentId: executed (the nonce is used at the API's pinned head) and the relay mined.
+    let intent: Record<string, unknown> = {};
+    expect(
+      await until(async () => {
+        intent = await json(call(app, `/v1/intents/${intentId}`, { headers: CLIENT }));
+        return intent.executed === true;
+      }, 10_000),
+    ).toBe(true);
+    expect(intent).toMatchObject({
+      mode: "eip3009",
+      executed: true,
+      relay: { status: "mined", errorCode: null, txHash: relayed.txHash },
+    });
+    // The indexer commits the trade; its NOTIFY reaches the subscriber.
+    await ixA.tick();
+    const mine = () =>
+      streamed.find(
+        (m) =>
+          m.type === "trade" &&
+          String(m.owner).toLowerCase() === SIGNER.address.toLowerCase() &&
+          m.tx === relayed.txHash,
+      );
+    expect(await until(() => mine() !== undefined)).toBe(true);
+    expect(mine()).toMatchObject({ isBuy: true, outcome: 1, shares: "3000000" });
+  }, 300_000);
+
+  test("an LP deposit and a queued withdrawal to a receiver that is then frozen", async () => {
+    await send(chain, LP, c.usdg, usdgAbi, "approve", [c.pool, 2n ** 255n]);
+    await send(chain, LP, c.pool, housePoolAbi, "deposit", [10_000_000_000n, LP.address, 0n]);
+    const shares = await read<bigint>(c.pool, housePoolAbi, "balanceOf", [LP.address]);
+    await send(chain, LP, c.pool, housePoolAbi, "requestWithdraw", [shares / 2n, RECEIVER.address]);
+    await send(chain, acct(0), c.usdg, usdgAbi, "setFrozen", [RECEIVER.address, true]);
+    await runMonitor();
+  }, 300_000);
+
+  test("09:30: every open at tier A", async () => {
+    const s = await session();
+    await chain.at(s.openTs + 5);
+    await idle();
+    for (const t of Object.values(tokens))
+      expect(
+        (
+          await read<{ final_: boolean; tier: number }>(
+            c.oracle,
+            settlementOracleAbi,
+            "openResult",
+            [t, WED],
+          )
+        ).tier,
+      ).toBe(3);
+    await runMonitor();
+  }, 300_000);
+
+  test("the bell: NVDA closes on an ABOVE strike (tie zone), TSLA at tier B; settlement, distribution, sweeps, claims", async () => {
+    const s = await session();
+    const nvda = tokens.NVDA as Address;
+    const tsla = tokens.TSLA as Address;
+    let edge = 0n;
+    for (const m of await markets(nvda)) {
+      const k = await read<{ kind: number; edges: readonly bigint[] }>(m, iLMSRMarketAbi, "config");
+      if (Number(k.kind) === 0) {
+        edge = k.edges[0] as bigint;
+        break;
+      }
+    }
+    expect(edge).toBeGreaterThan(0n);
+    prices.plan = (req) =>
+      req.side !== "close" || req.anchor !== s.closeTs
+        ? undefined
+        : req.token === nvda
+          ? { price8: edge }
+          : req.token === tsla
+            ? { tier: 2 }
+            : undefined;
+    await chain.at(s.closeTs + 5);
+    await idle();
+    const first = await read<{ firstSubmitTs: bigint; tier: number; final_: boolean }>(
+      c.oracle,
+      settlementOracleAbi,
+      "closeResult",
+      [tsla, WED],
+    );
+    expect([first.tier, first.final_]).toEqual([2, false]);
+    await chain.at(Number(first.firstSubmitTs) + 1_801);
+    await idle();
+    prices.plan = undefined;
+    for (const t of Object.values(tokens)) {
+      expect(
+        (await read<{ final_: boolean }>(c.oracle, settlementOracleAbi, "closeResult", [t, WED]))
+          .final_,
+      ).toBe(true);
+      for (const m of await markets(t))
+        expect(await read<number>(m, iLMSRMarketAbi, "state")).not.toBe(0);
+    }
+    expect(
+      await read<bigint>(c.pool, housePoolAbi, "owedWithdrawal", [RECEIVER.address]),
+    ).toBeGreaterThan(0n);
+    await runMonitor();
+  }, 600_000);
+
+  test("after the unfreeze the deferred LP payout is pushed; the builder claims its rebates", async () => {
+    await send(chain, acct(0), c.usdg, usdgAbi, "setFrozen", [RECEIVER.address, false]);
+    await chain.test.increaseTime({ seconds: 600 });
+    await chain.test.mine({ blocks: 1 });
+    await idle();
+    expect(await read<bigint>(c.pool, housePoolAbi, "owedWithdrawal", [RECEIVER.address])).toBe(0n);
+    const all = [
+      ...(await markets(tokens.NVDA as Address)),
+      ...(await markets(tokens.TSLA as Address)),
+    ];
+    const r = await send(chain, FUNDER, c.router, feeRouterAbi, "claimBuilder", [
+      FUNDER.address,
+      all,
+    ]);
+    const ev = parseEventLogs({ abi: feeRouterAbi, logs: r.logs, eventName: "BuilderClaimed" });
+    expect(ev.length).toBe(1);
+    await caughtUp(ixA);
+    const [sum] = await a.sql`
+      select coalesce(sum(amount), 0)::text as s from builder_accruals
+      where builder = ${Buffer.from(FUNDER.address.slice(2), "hex")} and claimed`;
+    expect(sum?.s).toBe(String(ev[0]?.args.amount));
+    await runMonitor();
+  }, 300_000);
+
+  test("a second indexer from START_BLOCK ends with identical tables, and the tables match the chain", async () => {
+    await caughtUp(ixA);
+    await caughtUp(ixA); // the bundle job runs after the last page
+    const b = await freshDatabase();
+    const ixB = await openIndexer(
+      loadIndexerConfig({
+        DATABASE_URL: b.url,
+        RPC_URL: chain.rpc,
+        FACTORY_ADDRESS: c.factory,
+        START_BLOCK: "1",
+      }),
+      { log: noop },
+    );
+    try {
+      await caughtUp(ixB);
+      await caughtUp(ixB); // the bundle job runs after the last page
+      expect(await dump(b.sql)).toEqual(await dump(a.sql));
+
+      const sql = b.sql;
+      const hex = (x: Buffer) => `0x${x.toString("hex")}` as Address;
+      // Markets and states
+      for (const m of await sql<
+        { address: Buffer; state: number }[]
+      >`select address, state from markets`)
+        expect(Number(await read<number>(hex(m.address), iLMSRMarketAbi, "state"))).toBe(m.state);
+      // Trades and price points
+      const known = new Set(
+        (await sql<{ address: Buffer }[]>`select address from markets`).map((m) =>
+          hex(m.address).toLowerCase(),
+        ),
+      );
+      const tradeLogs = (
+        await chain.client.getLogs({
+          event: getAbiItem({ abi: iLMSRMarketAbi, name: "Trade" }),
+          fromBlock: 0n,
+        })
+      ).filter((l) => known.has(l.address.toLowerCase()));
+      expect(Number((await sql`select count(*)::int as n from trades`)[0]?.n)).toBe(
+        tradeLogs.length,
+      );
+      const points = tradeLogs.reduce((s, l) => s + (l.args.pricesWad?.length ?? 0), 0);
+      expect(Number((await sql`select count(*)::int as n from price_points`)[0]?.n)).toBe(points);
+      // Positions against shares()
+      for (const p of await sql<
+        { market: Buffer; owner: Buffer; outcome: number; shares: string }[]
+      >`select market, owner, outcome, shares::text from positions`)
+        expect(
+          (
+            await read<bigint>(hex(p.market), iLMSRMarketAbi, "shares", [hex(p.owner), p.outcome])
+          ).toString(),
+        ).toBe(p.shares);
+      // Claims, and P&L at final equals claims
+      const claimed = (
+        await chain.client.getLogs({
+          event: getAbiItem({ abi: iLMSRMarketAbi, name: "Claimed" }),
+          fromBlock: 0n,
+        })
+      ).filter((l) => known.has(l.address.toLowerCase()));
+      expect(
+        Number((await sql`select count(*)::int as n from claims where status = 'paid'`)[0]?.n),
+      ).toBe(claimed.length);
+      for (const r of await sql<
+        { paid: string; received: string; claimed: string; result_at_final: string }[]
+      >`
+          select p.paid::text, p.received::text, p.claimed::text, p.result_at_final::text from pnl p
+          join markets m on m.address = p.market where m.state <> 0 and p.claim_status = 'paid'`)
+        expect(BigInt(r.result_at_final)).toBe(
+          BigInt(r.received) + BigInt(r.claimed) - BigInt(r.paid),
+        );
+      // Settlements and bundles: level 1, recompute matches, the tie zone and the tier B close
+      const bundles = await sql<
+        {
+          level: number;
+          recompute_ok: boolean;
+          verify_ok: boolean;
+          unavailable: boolean;
+          bundle: {
+            ticker: string;
+            close: { tier: string };
+            verification: { level: number; ok: boolean };
+            markets: { voidReason: string | null; recomputed: { matches: boolean } }[];
+          };
+        }[]
+      >`select level, recompute_ok, verify_ok, unavailable, bundle from proof_bundles where day_id = ${WED}`;
+      expect(bundles.length).toBe(2);
+      for (const x of bundles) {
+        expect([x.level, x.recompute_ok, x.verify_ok, x.unavailable]).toEqual([
+          1,
+          true,
+          true,
+          false,
+        ]);
+        expect([x.bundle.verification.level, x.bundle.verification.ok]).toEqual([1, true]);
+        expect(x.bundle.markets.every((m) => m.recomputed.matches)).toBe(true);
+      }
+      const nv = bundles.find((x) => x.bundle.ticker === "NVDA");
+      expect(
+        nv?.bundle.markets.some((m) => m.voidReason === "TIE_ZONE" && m.recomputed.matches),
+      ).toBe(true);
+      expect(bundles.find((x) => x.bundle.ticker === "TSLA")?.bundle.close.tier).toBe("B");
+      // The API serves the bundle with the same verdict.
+      const st = await json(call(app, `/v1/settlements/NVDA/${WED}`, { headers: CLIENT }));
+      expect(st.summary).toMatchObject({ level: 1, verifyOk: true, recomputeOk: true });
+      // Pool snapshots equal navInstant / navDeposit at their blocks
+      for (const s of await sql<{ read_block: string; nav_instant: string; nav_deposit: string }[]>`
+          select read_block::text, nav_instant::text, nav_deposit::text from pool_snapshots
+          where not missing and trigger = 'event' order by read_block limit 12`) {
+        expect(
+          (
+            await read<bigint>(c.pool, housePoolAbi, "navInstant", [], BigInt(s.read_block))
+          ).toString(),
+        ).toBe(s.nav_instant);
+        expect(
+          (
+            await read<bigint>(c.pool, housePoolAbi, "navDeposit", [], BigInt(s.read_block))
+          ).toString(),
+        ).toBe(s.nav_deposit);
+      }
+      // Fee distributions
+      const dist = await chain.client.getLogs({
+        address: c.router,
+        event: getAbiItem({ abi: feeRouterAbi, name: "Distributed" }),
+        fromBlock: 0n,
+      });
+      expect(Number((await sql`select count(*)::int as n from fee_distributions`)[0]?.n)).toBe(
+        dist.length,
+      );
+      // The refused-then-paid LP payout: events stored, the owed amount read live (D20).
+      // A claim refused again re-emits WithdrawDeferred (spec §4), so only the shape is fixed: deferred first, claimed
+      // last.
+      const kinds = (
+        await sql`select kind from pool_events where kind in ('withdrawDeferred', 'withdrawClaimed') order by block, log_index`
+      ).map((r) => r.kind);
+      expect([kinds[0], kinds.at(-1)]).toEqual(["withdrawDeferred", "withdrawClaimed"]);
+      const acc = (await json(
+        call(app, `/v1/accounts/${RECEIVER.address}`, { headers: CLIENT }),
+      )) as {
+        lp: { owedWithdrawal: string };
+      };
+      expect(acc.lp.owedWithdrawal).toBe("0");
+      // The monitor ran over the whole day: no check failed and no critical alert is open in either database.
+      await runMonitor();
+      for (const j of monitor) await j.run(ixB.ctx);
+      expect(ixErrors).toEqual([]);
+      for (const db of [a, b])
+        expect(
+          (
+            await db.sql`select key from alerts where resolved_at is null and severity = 'critical'`
+          ).map((r) => r.key),
+        ).toEqual([]);
+    } finally {
+      await ixB.close();
+      await b.drop();
+    }
+  }, 600_000);
+});

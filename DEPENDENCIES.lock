@@ -42,6 +42,12 @@
     "@trpc/server": "11.37.2",
     "zod": "4.6.7"
   },
+  "images": {
+    "timescaledb": {
+      "ref": "timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521fac46652da6b6f21de634ab081114a8f7b",
+      "files": [".github/workflows/ci.yml"]
+    }
+  },
   "ci": {
     "actions/checkout": {
       "tag": "v7.0.1",

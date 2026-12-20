@@ -11,6 +11,7 @@
     "typecheck": "bun run --cwd packages/core typecheck && bun run --cwd apps/hermes typecheck && bun run --cwd apps/keeper typecheck && bun run --cwd packages/service typecheck && bun run --cwd packages/db typecheck && bun run --cwd apps/indexer typecheck && bun run --cwd apps/api typecheck",
     "db:migrate": "bun run --cwd packages/db migrate",
     "services:test": "bun test packages/db/test apps/indexer/test/db apps/api/test/db --timeout 600000",
+    "services:e2e": "bun test apps/api/test/e2e --timeout 1200000",
     "test:ts": "bun test packages apps/hermes apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit --timeout 120000",
     "indexer": "bun run apps/indexer/src/main.ts",
     "api": "bun run apps/api/src/main.ts",

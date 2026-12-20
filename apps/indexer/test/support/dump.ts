@@ -27,9 +27,12 @@ export async function dump(
   const out: Record<string, string[]> = {};
   for (const t of tables) {
     const where = t === "pool_snapshots" ? "where trigger = 'event'" : "";
-    const rows = await sql.unsafe(
-      `select (to_jsonb(x) - '{${VOLATILE.join(",")}}'::text[]) as j from ${t} x ${where}`,
-    );
+    // A bundle's verifiedAtBlock is the block it was verified at, which depends on when the indexer built it.
+    const select =
+      t === "proof_bundles"
+        ? `select ((to_jsonb(x) - '{${VOLATILE.join(",")}}'::text[]) || jsonb_build_object('bundle', x.bundle #- '{verification,verifiedAtBlock}')) as j from ${t} x`
+        : `select (to_jsonb(x) - '{${VOLATILE.join(",")}}'::text[]) as j from ${t} x ${where}`;
+    const rows = await sql.unsafe(select);
     out[t] = rows.map((r) => JSON.stringify(r.j)).sort();
   }
   return out;
