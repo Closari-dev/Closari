@@ -2,8 +2,10 @@
 import type { Address, Hex } from "viem";
 import { z } from "zod";
 
-const zHex = z.string().regex(/^0x[0-9a-fA-F]*$/);
-// Typed as viem's Address so the parsed values feed the client's typed inputs directly.
+// Parsed values are typed as viem's Address and Hex so they feed the client's typed inputs directly.
+const zHexStr = z.string().regex(/^0x[0-9a-fA-F]*$/);
+const zHex = zHexStr.transform((s) => s as Hex);
+const zHash = zHexStr.length(66).transform((s) => s as Hex);
 const zAddr = z
   .string()
   .regex(/^0x[0-9a-fA-F]{40}$/)
@@ -56,7 +58,7 @@ export const zTypedData = z.looseObject({
   message: z.record(z.string(), z.unknown()),
 });
 export const zBuildResult = z.looseObject({
-  intentId: zHex.length(66),
+  intentId: zHash,
   mode: z.enum(["eip3009", "permit2", "direct"]),
   intent: zIntent,
   quote: zQuote,
@@ -69,8 +71,8 @@ export const zBuildResult = z.looseObject({
 });
 export type BuildResult = z.infer<typeof zBuildResult>;
 
-export const zRelayResult = z.looseObject({ relayId: z.number().int(), txHash: zHex.length(66) });
-export type RelayResult = { relayId: number; txHash: Hex } & Record<string, unknown>;
+export const zRelayResult = z.looseObject({ relayId: z.number().int(), txHash: zHash });
+export type RelayResult = z.infer<typeof zRelayResult>;
 
 export const zMarket = z.looseObject({
   address: zAddr,

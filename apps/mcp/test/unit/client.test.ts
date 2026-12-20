@@ -86,6 +86,71 @@ describe("ApiClient requests (spec §5)", () => {
   });
 });
 
+describe("ApiClient hardening (review fix round 1)", () => {
+  test("an API error code outside the catalogue shape is a bad response, with its status", async () => {
+    const err = (code: string) => ({ error: { code, message: "The request failed." } });
+    const { api } = apiWith([
+      { method: "GET", path: "/v1/pool", status: 422, body: err("not valid") },
+      { method: "GET", path: "/v1/stats", status: 500, body: err("lower_case") },
+      { method: "GET", path: "/v1/status", status: 409, body: err(`A${"B".repeat(40)}`) },
+      { method: "GET", path: "/v1/geo", status: 409, body: err("AB") },
+    ]);
+    const a = await fail(api.pool());
+    expect([a.code, a.status]).toEqual(["API_BAD_RESPONSE", 422]);
+    const b = await fail(api.stats());
+    expect([b.code, b.status]).toEqual(["API_BAD_RESPONSE", 500]);
+    const c = await fail(api.status());
+    expect([c.code, c.status]).toEqual(["API_BAD_RESPONSE", 409]);
+    expect((await fail(api.geo())).code).toBe("AB");
+  });
+  test("a timeout or abort while reading the body is API_TIMEOUT, not a bad response", async () => {
+    const withBody = (json: () => Promise<unknown>) =>
+      apiWith([], {
+        fetch: (async () =>
+          ({
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            json,
+          }) as unknown as Response) as unknown as typeof fetch,
+      }).api;
+    const t = await fail(
+      withBody(async () => {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      }).pool(),
+    );
+    expect(t.code).toBe("API_TIMEOUT");
+    const a = await fail(
+      withBody(async () => {
+        throw new DOMException("The operation was aborted.", "AbortError");
+      }).pool(),
+    );
+    expect(a.code).toBe("API_TIMEOUT");
+  });
+  test("an invalid header value is BAD_INPUT before any request, never a retried network error", async () => {
+    const { api, calls } = apiWith([{ method: "GET", path: "/v1/pool", body: env({}) }], {
+      apiKey: "cls_bad\nvalue",
+    });
+    const f = await fail(api.pool());
+    expect([f.code, f.status, f.message]).toEqual(["BAD_INPUT", 0, "The tool input is not valid."]);
+    expect(calls.length).toBe(0);
+  });
+  test("requests never follow redirects", async () => {
+    let init: RequestInit | undefined;
+    const { api } = apiWith([], {
+      fetch: (async (_u: unknown, i?: RequestInit) => {
+        init = i;
+        return new Response(JSON.stringify(env({})), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+    });
+    await api.pool();
+    expect(init?.redirect).toBe("error");
+  });
+});
+
 describe("ApiClient failures (spec D7, D16, D19)", () => {
   test("API errors keep code, message, details, status and Retry-After", async () => {
     const { api } = apiWith([

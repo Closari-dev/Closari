@@ -1,5 +1,6 @@
 // The M5a REST client (spec §5): envelope checks, typed parsing (D16), retries for reads only (D19), and the
-// caller's key and identity (D9–D11). No upstream error text ever leaves this file.
+// caller's key and identity (D9–D11). From an API error, only its code (shape-checked), its fixed message (capped)
+// and its details (capped) pass through (D7). Network and transport texts never do; they map to fixed client texts.
 import type { Address, Hex } from "viem";
 import type { z } from "zod";
 import type { HeaderNames } from "../config.ts";
@@ -43,7 +44,10 @@ export const CLIENT_MESSAGES = {
   API_UNREACHABLE: "The Closari API could not be reached.",
   API_TIMEOUT: "The Closari API did not answer in time.",
   API_BAD_RESPONSE: "The Closari API sent a response this server does not understand.",
+  BAD_INPUT: "The tool input is not valid.",
 } as const;
+/** An API error code: upper-case words, digits and underscores (the M5a catalogue shape). */
+const CODE_RE = /^[A-Z][A-Z0-9_]{1,39}$/;
 
 export class ApiFailure extends Error {
   constructor(
@@ -153,7 +157,7 @@ export class ApiClient {
       body,
       schema: zRelayResult,
       write: true,
-    }) as Promise<Res<RelayResult>>;
+    });
   }
   positions(account: Address): Promise<Res<Positions>> {
     return this.one("GET", `/v1/positions/${enc(account)}`, { schema: zPositions, write: false });
@@ -250,12 +254,21 @@ export class ApiClient {
   }
 
   private async once(method: "GET" | "POST", url: URL, body: unknown) {
+    // Built outside the fetch try block: an invalid header value is caller input, not a network failure.
+    let headers: Headers;
+    try {
+      headers = this.headers(method === "POST");
+    } catch {
+      throw new ApiFailure("BAD_INPUT", CLIENT_MESSAGES.BAD_INPUT, 0);
+    }
     let res: Response;
     try {
       res = await this.f(url.href, {
         method,
-        headers: this.headers(method === "POST"),
+        headers,
         body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+        // A redirect would replay the forwarded identity and key to another host, so it is an error.
+        redirect: "error",
         signal: AbortSignal.timeout(this.o.timeoutMs),
       });
     } catch (e) {
@@ -267,14 +280,23 @@ export class ApiClient {
     let parsed: unknown;
     try {
       parsed = await res.json();
-    } catch {
+    } catch (e) {
+      // The same signal bounds the body read, so a late abort is still a timeout.
+      const name = (e as { name?: string } | null)?.name;
+      if (name === "TimeoutError" || name === "AbortError")
+        throw new ApiFailure("API_TIMEOUT", CLIENT_MESSAGES.API_TIMEOUT, 0);
       throw bad(res.status);
     }
     if (!res.ok) {
       const err = (
         parsed as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null
       )?.error;
-      if (!err || typeof err.code !== "string" || typeof err.message !== "string")
+      if (
+        !err ||
+        typeof err.code !== "string" ||
+        !CODE_RE.test(err.code) ||
+        typeof err.message !== "string"
+      )
         throw bad(res.status);
       const details =
         err.details &&
@@ -284,7 +306,7 @@ export class ApiClient {
           : undefined;
       const ra = Number(res.headers.get("retry-after"));
       throw new ApiFailure(
-        err.code.slice(0, 40),
+        err.code,
         err.message.slice(0, MAX_MESSAGE),
         res.status,
         details,
