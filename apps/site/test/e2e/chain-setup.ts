@@ -116,8 +116,13 @@ async function idle(chain: Chain, k: Keeper, lines: string[]): Promise<void> {
   throw new Error(`keeper did not go idle\n${lines.slice(-20).join("\n")}`);
 }
 
-export async function setupChain(port: number): Promise<SetupResult> {
+/** `onStarted` receives anvil as soon as it runs, so a caller can stop it if setup is interrupted. */
+export async function setupChain(
+  port: number,
+  onStarted?: (anvil: { stop(): Promise<void> }) => void,
+): Promise<SetupResult> {
   const chain = await startAnvil(port, T0);
+  onStarted?.(chain);
   try {
     return await setup(chain);
   } catch (e) {

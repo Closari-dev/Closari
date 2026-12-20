@@ -18,21 +18,26 @@ function envFactory(): string {
   return getAddress(m[1]);
 }
 
-const chain = await setupChain(ANVIL_PORT);
+let anvil: { stop(): Promise<void> } | null = null;
 let api: ReturnType<typeof startStubApi> | null = null;
 let stopping = false;
 async function stop(code: number): Promise<never> {
   if (!stopping) {
     stopping = true;
     api?.stop();
-    await chain.stop();
+    await anvil?.stop();
   }
   process.exit(code);
 }
+// Installed before anvil starts; setupChain hands anvil over as soon as it runs, so a signal during
+// setup still stops it.
 process.on("SIGINT", () => void stop(0));
 process.on("SIGTERM", () => void stop(0));
 
 try {
+  const chain = await setupChain(ANVIL_PORT, (a) => {
+    anvil = a;
+  });
   // The site is built with this address: DeployLocal is deterministic from a fresh anvil.
   const expected = envFactory();
   if (getAddress(chain.factory) !== expected) {

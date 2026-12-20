@@ -6,6 +6,7 @@ import {
   type Address,
   createPublicClient,
   createWalletClient,
+  type Hex,
   http,
   keccak256,
   parseAbi,
@@ -30,6 +31,11 @@ const balanceAbi = parseAbi(["function balanceOf(address) view returns (uint256)
 const sharesAbi = parseAbi([
   "function shares(address account, uint8 outcome) view returns (uint256)",
 ]);
+const usdgOfAbi = parseAbi(["function USDG() view returns (address)"]);
+const authorizationAbi = parseAbi([
+  "function authorizationState(address authorizer, bytes32 nonce) view returns (bool)",
+]);
+const claimableAbi = parseAbi(["function claimable(address account) view returns (uint256)"]);
 
 type Market = { address: Address; ticker: string; kind: string; edges8: string[]; token: Address };
 
@@ -181,7 +187,8 @@ test("3. buy 10 Yes through the relay; outcome 1 on chain; the portfolio lists i
   const positions = panel(page, "Positions");
   const row = positions.getByRole("row").filter({ hasText: `NVDA · Strike · ${DATE}` });
   await expect(row).toContainText("Yes", { timeout: 30_000 });
-  await expect(row).toContainText("10");
+  // Columns: market, outcome, shares, state, halt. The shares cell is exactly the on-chain balance.
+  await expect(row.getByRole("cell").nth(2)).toHaveText(String((before + 10n * SHARE) / SHARE));
 });
 
 test("4. with the relay off, buy 10 Yes directly: approval, then buy", async ({ page }) => {
@@ -197,6 +204,10 @@ test("4. with the relay off, buy 10 Yes directly: approval, then buy", async ({ 
   await expectConfirmed(page, "Buy shares");
   await expect(ticket(page)).toContainText("Bought 10 Yes shares. Sent from your wallet.");
   expect(await yesShares(m.address)).toBe(before + 10n * SHARE);
+  // The direct path signs nothing.
+  await expect(
+    tracker(page).getByRole("listitem").filter({ hasText: "Sign the order" }),
+  ).toHaveCount(0);
 });
 
 test("5. sell 5 Yes", async ({ page }) => {
@@ -223,6 +234,13 @@ test("5b. the relay refuses a signed order (RELAY_FEE_CAP): sent once from the w
   const before = await yesShares(m.address);
   await control({ relayRefuse: "RELAY_FEE_CAP" });
   expectNoise(/status of 503/, "Chrome logs the relay's 503 RELAY_FEE_CAP answer as a failed load");
+  // The intent id the site sent to the relay: its EIP-3009 nonce.
+  const relayed: Hex[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/v1/trades/relay")) {
+      relayed.push((req.postDataJSON() as { intentId: Hex }).intentId);
+    }
+  });
   await openTerminal(page);
   await reviewBuy(page, "10");
   await expect(review(page)).toContainText("Signed order");
@@ -239,6 +257,20 @@ test("5b. the relay refuses a signed order (RELAY_FEE_CAP): sent once from the w
   await expectConfirmed(page, "Buy shares");
   await expect(ticket(page)).toContainText("Bought 10 Yes shares. Sent from your wallet.");
   expect(await yesShares(m.address)).toBe(before + 10n * SHARE);
+  // The single-use authorization the user signed is the one that was used, on chain.
+  expect(relayed).toHaveLength(1);
+  const usdg = await reader.readContract({
+    address: m.address,
+    abi: usdgOfAbi,
+    functionName: "USDG",
+  });
+  const used = await reader.readContract({
+    address: usdg,
+    abi: authorizationAbi,
+    functionName: "authorizationState",
+    args: [TRADER, relayed[0] as Hex],
+  });
+  expect(used).toBe(true);
 });
 
 test("7. pool: deposit 100 USDG, then queue a withdrawal of 1 share", async ({ page }) => {
@@ -332,11 +364,11 @@ test("9. guardian void: claim from the portfolio; the claimable row goes and USD
     args: [m.address, keccak256(toBytes("e2e"))],
   });
   expect((await reader.waitForTransactionReceipt({ hash })).status).toBe("success");
-  const usdg = (await reader.readContract({
+  const usdg = await reader.readContract({
     address: m.address,
-    abi: parseAbi(["function USDG() view returns (address)"]),
+    abi: usdgOfAbi,
     functionName: "USDG",
-  })) as Address;
+  });
   const balance = () =>
     reader.readContract({
       address: usdg,
@@ -358,6 +390,14 @@ test("9. guardian void: claim from the portfolio; the claimable row goes and USD
   });
   await expect(claims).toContainText("Nothing to claim.");
   expect(await balance()).toBeGreaterThan(before);
+  expect(
+    await reader.readContract({
+      address: m.address,
+      abi: claimableAbi,
+      functionName: "claimable",
+      args: [TRADER],
+    }),
+  ).toBe(0n);
 });
 
 test("10. settlement page: the browser check decodes and matches", async ({ page }) => {
