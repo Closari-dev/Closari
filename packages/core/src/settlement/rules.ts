@@ -12,16 +12,15 @@ export const OPEN_WINDOW = 7_200;
 export type Side = "close" | "open";
 
 /** Tier width in seconds: A 0, B 5, C 60. */
-export function tierWidth(tier: 1 | 2 | 3): number {
-  return tier === 3 ? 0 : tier === 2 ? 5 : 60;
+export function tierWidth(tier: number): number {
+  if (tier === 3) return 0;
+  if (tier === 2) return 5;
+  if (tier === 1) return 60;
+  throw new RangeError(`tier ${tier} is not A, B or C`);
 }
 
 /** The publish-time window a tier accepts: close [closeTs − w, closeTs], open [openTs, openTs + w]. */
-export function tierWindow(
-  side: Side,
-  anchor: number,
-  tier: 1 | 2 | 3,
-): { lo: number; hi: number } {
+export function tierWindow(side: Side, anchor: number, tier: number): { lo: number; hi: number } {
   const w = tierWidth(tier);
   return side === "close" ? { lo: anchor - w, hi: anchor } : { lo: anchor, hi: anchor + w };
 }
@@ -41,6 +40,8 @@ export function diverges(cl8: bigint, p: bigint): boolean {
 }
 
 export type CloseResult = { price8: bigint; conf8: bigint; dayVoid: number };
+/** `final` is the open's state after the in-transaction `_syncOpen` that `settleMarkets` performs: an `OpenFinal` in the
+ *  same transaction as the settle counts as final. */
 export type OpenResult = { final: boolean; dayVoid: number; price8: bigint; conf8: bigint };
 export type Outcome = {
   state: "RESOLVED" | "VOIDED";
@@ -63,7 +64,12 @@ export function closeFromUpdate(i: {
   let v = priceVoid(p8, c8);
   const p = toTokenTerms(p8, i.wad);
   const c = toTokenTermsConf(c8, i.wad);
-  if (v === VoidReason.NONE && i.crossCheck?.fresh && diverges(i.crossCheck.answer8, p))
+  if (
+    v === VoidReason.NONE &&
+    i.crossCheck?.fresh &&
+    i.crossCheck.answer8 > 0n &&
+    diverges(i.crossCheck.answer8, p)
+  )
     v = VoidReason.DIVERGENCE;
   if (FROM_CHAIN.has(i.chainDayVoid)) v = i.chainDayVoid;
   return { price8: p, conf8: c, dayVoid: v };

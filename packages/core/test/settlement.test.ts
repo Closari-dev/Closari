@@ -135,3 +135,81 @@ describe("enum names", () => {
     expect(() => S.voidReasonName(10)).toThrow(RangeError);
   });
 });
+
+describe("fix round 1", () => {
+  const WAD2 = WAD / 2n;
+  const upd = { price: 10_000_000_000n, conf: 1_000_000n, expo: -8 };
+  test("closeFromUpdate converts to token terms with a non-WAD scale", () => {
+    expect(
+      S.closeFromUpdate({ update: upd, wad: WAD2, crossCheck: null, chainDayVoid: V.NONE }),
+    ).toEqual({
+      price8: 5_000_000_000n,
+      conf8: 500_000n,
+      dayVoid: V.NONE,
+    });
+  });
+  test("BAD_PRICE and CONF_WIDE from the update", () => {
+    expect(
+      S.closeFromUpdate({
+        update: { ...upd, price: 0n },
+        wad: WAD,
+        crossCheck: null,
+        chainDayVoid: V.NONE,
+      }).dayVoid,
+    ).toBe(V.BAD_PRICE);
+    expect(
+      S.closeFromUpdate({
+        update: { ...upd, conf: 60_000_000n },
+        wad: WAD,
+        crossCheck: null,
+        chainDayVoid: V.NONE,
+      }).dayVoid,
+    ).toBe(V.CONF_WIDE);
+  });
+  test("ORACLE_PAUSED comes from the chain", () => {
+    expect(
+      S.closeFromUpdate({ update: upd, wad: WAD, crossCheck: null, chainDayVoid: V.ORACLE_PAUSED })
+        .dayVoid,
+    ).toBe(V.ORACLE_PAUSED);
+  });
+  test("a price void suppresses DIVERGENCE", () => {
+    const fresh = { fresh: true, answer8: 20_000_000_000n };
+    expect(
+      S.closeFromUpdate({
+        update: { ...upd, conf: 60_000_000n },
+        wad: WAD,
+        crossCheck: fresh,
+        chainDayVoid: V.NONE,
+      }).dayVoid,
+    ).toBe(V.CONF_WIDE);
+  });
+  test("null cross-check with an update present never diverges", () => {
+    expect(
+      S.closeFromUpdate({ update: upd, wad: WAD, crossCheck: null, chainDayVoid: V.NONE }).dayVoid,
+    ).toBe(V.NONE);
+  });
+  test("a non-positive fresh Chainlink answer never diverges", () => {
+    for (const answer8 of [0n, -5n])
+      expect(
+        S.closeFromUpdate({
+          update: upd,
+          wad: WAD,
+          crossCheck: { fresh: true, answer8 },
+          chainDayVoid: V.NONE,
+        }).dayVoid,
+      ).toBe(V.NONE);
+  });
+  test("tie band is tested from below the edge as well", () => {
+    const c = (p: bigint) => ({ price8: p, conf8: 10n, dayVoid: 0 });
+    expect(S.marketOutcome("ABOVE", [1_000n], c(990n), null).voidReason).toBe("TIE_ZONE");
+    expect(S.marketOutcome("ABOVE", [1_000n], c(1_010n), null).voidReason).toBe("TIE_ZONE");
+    expect(S.marketOutcome("RANGE", [900n, 1_000n], c(905n), null).voidReason).toBe("TIE_ZONE");
+    expect(S.marketOutcome("RANGE", [900n, 1_000n], c(890n), null).voidReason).toBe("TIE_ZONE");
+  });
+  test("tiers outside A, B, C are rejected", () => {
+    for (const t of [0, 4, -1]) {
+      expect(() => S.tierWidth(t)).toThrow(RangeError);
+      expect(() => S.tierWindow("close", 1_000, t)).toThrow(RangeError);
+    }
+  });
+});

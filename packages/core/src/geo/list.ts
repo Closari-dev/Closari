@@ -15,9 +15,9 @@ export const BLOCKED_COUNTRIES: readonly BlockEntry[] = [
   ]),
   ...group("European Economic Area", ["IS", "LI", "NO"]),
   ...group("EU outermost regions and Åland", ["GF", "GP", "MQ", "RE", "YT", "MF", "AX"]),
-  ...group("Switzerland (U)", ["CH"]),
-  ...group("United Arab Emirates (U)", ["AE"]),
-  ...group("Restricted market (Overview §10)", ["AU", "SG", "TH", "TW", "BR", "AR", "KR", "UA"]),
+  ...group("Switzerland", ["CH"]),
+  ...group("United Arab Emirates", ["AE"]),
+  ...group("Restricted market", ["AU", "SG", "TH", "TW", "BR", "AR", "KR", "UA"]),
   ...group("Comprehensive sanctions programme", ["CU", "IR", "KP", "SY"]),
   // biome-ignore format: one row per group
   ...group("Country sanctions programme (conservative)", [
