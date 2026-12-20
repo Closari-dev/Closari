@@ -68,6 +68,7 @@
       "devDependencies": {
         "@closari/api": "workspace:*",
         "@closari/db": "workspace:*",
+        "@closari/indexer": "workspace:*",
         "@closari/keeper": "workspace:*",
         "@closari/service": "workspace:*",
         "@playwright/test": "1.66.1",

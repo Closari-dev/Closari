@@ -1,10 +1,13 @@
 // The smoke's chain: anvil with DeployLocal, Permit2, one listed day with its UP/DOWN open recorded, and a
-// funded trader. Every key here is one of anvil's public test keys (test-only, never real funds).
+// funded trader. With `settledDay` (the real-stack run) the chain starts a day earlier and that day is listed,
+// opened, closed and settled first, so the indexer has a final day and a proof bundle to serve. Every key here is
+// one of anvil's public test keys (test-only, never real funds).
 import {
   clsrStakingAbi,
   exchangeCalendarAbi,
   feeRouterAbi,
   housePoolAbi,
+  iLMSRMarketAbi,
   marketFactoryAbi,
   stockTokenAllowListAbi,
 } from "@closari/core";
@@ -37,6 +40,10 @@ import { foundry } from "viem/chains";
 export const T0 = 1_795_608_000;
 /** 2026-11-25. */
 export const DAY_ID = 20782;
+/** Tue 2026-11-24, the day `settledDay` lists and settles before DAY_ID. */
+export const SETTLED_DAY_ID = DAY_ID - 1;
+export const SETTLED_DATE = "2026-11-24";
+const DAY = 86_400;
 export const TICKERS = ["NVDA", "TSLA", "SPY"] as const;
 /** anvil account 1: the trader the wallet shim connects. DeployLocal also uses it as its multisig. */
 export const TRADER = acct(1);
@@ -116,26 +123,85 @@ async function idle(chain: Chain, k: Keeper, lines: string[]): Promise<void> {
   throw new Error(`keeper did not go idle\n${lines.slice(-20).join("\n")}`);
 }
 
+export type SetupOptions = {
+  /** Start a day earlier and settle SETTLED_DAY_ID (listed, opened, closed, final and swept) before DAY_ID. */
+  settledDay?: boolean;
+};
+
+/**
+ * SETTLED_DAY_ID from its morning (DeployLocal listed NVDA and traded on it): the keeper lists the other tokens,
+ * records the opens, then, from the close, settles, distributes and sweeps every market. Leaves the chain at T0.
+ */
+async function settleDay(
+  chain: Chain,
+  k: Keeper,
+  lines: string[],
+  c: { calendar: Address; pool: Address },
+  factory: Address,
+  tokens: Record<string, Address>,
+): Promise<void> {
+  const read = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
+    chain.client.readContract({ address, abi, functionName, args } as never) as Promise<T>;
+  await idle(chain, k, lines);
+  const s = await read<{ openTs: bigint; closeTs: bigint }>(
+    c.calendar,
+    exchangeCalendarAbi,
+    "session",
+    [SETTLED_DAY_ID],
+  );
+  await chain.at(Number(s.openTs) + 5);
+  await idle(chain, k, lines);
+  await chain.at(Number(s.closeTs) + 1);
+  const markets: Address[] = [];
+  for (const t of TICKERS) {
+    const list = await read<readonly Address[]>(factory, marketFactoryAbi, "marketsOf", [
+      tokens[t],
+      SETTLED_DAY_ID,
+    ]);
+    markets.push(...list.filter((m) => m !== zeroAddress));
+  }
+  if (markets.length === 0) throw new Error("no market listed on the settled day");
+  // Final and swept: a traded market that is not swept keeps pool deposits frozen. The keeper's tier waits raise
+  // alerts on the way, so this loop does not stop at them (as the M5a stack's first day).
+  for (let i = 0; i < 300; i++) {
+    await k.tick();
+    await chain.test.increaseTime({ seconds: 30 });
+    await chain.test.mine({ blocks: 1 });
+    const states = await Promise.all(
+      markets.map((m) => read<number | bigint>(m, iLMSRMarketAbi, "state")),
+    );
+    const traded = await read<bigint>(c.pool, housePoolAbi, "tradedLiveMarkets");
+    if (states.every((x) => Number(x) !== 0) && traded === 0n) {
+      await chain.at(T0);
+      return;
+    }
+  }
+  throw new Error(`the settled day did not settle and sweep\n${lines.slice(-20).join("\n")}`);
+}
+
 /** `onStarted` receives anvil as soon as it runs, so a caller can stop it if setup is interrupted. */
+
 export async function setupChain(
   port: number,
   onStarted?: (anvil: { stop(): Promise<void> }) => void,
+  opts: SetupOptions = {},
 ): Promise<SetupResult> {
-  const chain = await startAnvil(port, T0);
+  const start = opts.settledDay ? T0 - DAY : T0;
+  const chain = await startAnvil(port, start);
   onStarted?.(chain);
   try {
-    return await setup(chain);
+    return await setup(chain, start, opts);
   } catch (e) {
     await chain.stop();
     throw e;
   }
 }
 
-async function setup(chain: Chain): Promise<SetupResult> {
+async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<SetupResult> {
   const read = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
     chain.client.readContract({ address, abi, functionName, args } as never) as Promise<T>;
 
-  await chain.at(T0 + 1);
+  await chain.at(start + 1);
   const factory = await deployLocal(chain.rpc, [...TICKERS]);
   await placePermit2(chain.test);
   const c = await discoverContracts(chain.client, factory);
@@ -176,6 +242,7 @@ async function setup(chain: Chain): Promise<SetupResult> {
       log: jsonLogger((l) => lines.push(l), "debug"),
     },
   );
+  if (opts.settledDay) await settleDay(chain, keeper, lines, c, factory, tokens);
   await idle(chain, keeper, lines);
   const session = await read<{ openTs: bigint; closeTs: bigint }>(
     c.calendar,
