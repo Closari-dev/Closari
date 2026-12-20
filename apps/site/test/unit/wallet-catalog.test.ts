@@ -73,9 +73,17 @@ describe("wallet catalog", () => {
     expect(l.others).toEqual([]);
   });
 
-  test("Coinbase is detected by its registry rdns", () => {
-    const l = walletList([found("c", "com.coinbase")], off);
-    expect(l.rows[0]?.kind === "catalog" && l.rows[0].entry.id).toBe("coinbase");
+  test("matching is by namespace: equal or followed by a dot", () => {
+    const id = (rdns: string) => {
+      const r = walletList([found("x", rdns)], off).rows[0];
+      return r?.kind === "catalog" && r.detected ? r.entry.id : null;
+    };
+    expect(id("com.coinbase.wallet")).toBe("coinbase");
+    expect(id("io.metamask.flask")).toBe("metamask");
+    expect(id("com.trustwallet.app")).toBe("trust");
+    expect(id("app.phantom")).toBe("phantom");
+    expect(id("io.metamaskevil")).toBeNull();
+    expect(walletList([found("e", "io.metamaskevil")], off).others).toHaveLength(1);
   });
 
   test("an unknown rdns lands in others", () => {
