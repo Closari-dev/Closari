@@ -98,7 +98,7 @@ Every row is a controller default.
 | B36 | Ports | anvil 18701, stub API 18702, preview 18703, dev 18704. All are on loopback and inside the 18700–18749 block | Task |
 | B37 | Labels | Live builds show the network in the header: "Local devnet · test tokens" on 31337, "Robinhood Chain" on 4663. P&L marks before final are labelled estimates. Paper surfaces keep their paper labels | AGENTS.md |
 | B38 | Explorer | Transaction links only when `VITE_CLOSARI_EXPLORER_URL` is set; otherwise the hash is shown as text | controller default |
-| B39 | No second fill after signing | Once the user has signed an order, the site never falls back to a direct buy on its own. A relay that refuses the signed order could still submit it before its deadline, so a fallback could fill twice. The site shows the refusal and offers "Send from your wallet" only after the latest block time passes the signed deadline (at most 120 s), with a fresh quote and deadline | controller default |
+| B39 | No second fill after signing | Once the user has signed an order, the site never sends a separate direct `buy` for it. When the relay refuses or fails, the review dialog offers "Send this signed order from your wallet": the site encodes `buyWithAuthorization(intent, 0, deadline, v, r, s)` or `buyWithPermit2(intent, permit, signature)` itself, so the same single-use authorization can fill at most once whoever submits it. After the signed deadline passes, the user starts again from a fresh quote. The signed deadline must not exceed the deadline the site asked for (latest block time + 120 s) | controller default |
 
 ## 3. Layout
 
@@ -211,9 +211,9 @@ apps/site/
    - an exact approval to the market if the allowance is short;
    - then `buy(outcome, shares, maxTotal, deadline, builder)`, simulated, estimated and sent with the margin.
 
-   When the relay refuses an order the user has already signed, the buy stops there (B39). The review dialog shows
-   the refusal and the signed order's deadline. "Send from your wallet" becomes available once the latest block
-   time passes that deadline, and it starts again from a fresh quote and deadline.
+   When the relay refuses or fails an order the user has already signed, the buy stops there (B39). The review
+   dialog shows the refusal and offers to send the same signed order from the user's wallet until its deadline.
+   The authorization is single-use, so at most one fill can happen.
 7. **Result.** The tracker shows sent, confirmed in block N, or reverted with the decoded error name. Account data
    and quotes refetch.
 
@@ -238,8 +238,10 @@ Gate (wallet, chain, trading, before halt, shares held), review, then an on-chai
   the discovered `PERMIT2`). `permitted.token` is USDG, `permitted.amount` equals `maxTotal`, `spender` is the
   market, and `deadline` equals `intent.deadline`. The witness equals the intent, and the witness type matches the
   market's `WITNESS_TYPE_STRING()` read on chain.
-- **Relay receipt:** the receipt's `to` is the market and its status is success; otherwise the buy is shown as
-  failed.
+- **Relay receipt:** the receipt's `to` is the market, its status is success, it holds the market's `Trade` log for
+  the owner, and for EIP-3009 `authorizationState(owner, intentId)` reads true at the receipt block. Otherwise the
+  buy is not shown as filled.
+- **Deadline:** `intent.deadline` is at most the deadline the site requested.
 
 ### 6.5 Sending (B8, B9)
 
