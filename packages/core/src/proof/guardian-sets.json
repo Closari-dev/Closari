@@ -1,0 +1,8 @@
+{
+  "source": "Pyth core 0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a on chain 4663: wormhole() then getGuardianSet(index); validDataSources(); quorum measured on the Wormhole contract with eth_call state overrides (scripts/guardian-sets.ts)",
+  "wormhole": null,
+  "fetched": null,
+  "dataSources": [],
+  "quorum": null,
+  "sets": {}
+}
