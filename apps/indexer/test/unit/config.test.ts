@@ -1,0 +1,46 @@
+import { describe, expect, test } from "bun:test";
+import { loadIndexerConfig } from "../../src/config.ts";
+
+const base = {
+  DATABASE_URL: "postgres://closari_indexer:s3cret@127.0.0.1:18632/closari",
+  RPC_URL: "http://127.0.0.1:18545",
+  FACTORY_ADDRESS: "0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE",
+  START_BLOCK: "1",
+};
+
+describe("loadIndexerConfig", () => {
+  test("defaults (spec §10.1)", () => {
+    const c = loadIndexerConfig(base);
+    expect(c.startBlock).toBe(1n);
+    expect([c.confirmations, c.reorgWindow, c.pollMs]).toEqual([0, 64, 1_000]);
+    expect([c.logSpanInitial, c.logSpanMax]).toEqual([2_000n, 100_000n]);
+    expect([c.rpcBatchSize, c.rpcConcurrency, c.lagAlertBlocks, c.reservedAlertBps]).toEqual([
+      100, 8, 300, 3_500,
+    ]);
+    expect(c.launchDate).toBeUndefined();
+  });
+  test("START_BLOCK is required on every chain (D8)", () => {
+    const { START_BLOCK: _, ...rest } = base;
+    expect(() => loadIndexerConfig(rest)).toThrow(/START_BLOCK is required/);
+    expect(() => loadIndexerConfig({ ...base, START_BLOCK: "latest" })).toThrow(
+      /START_BLOCK must be a whole number/,
+    );
+  });
+  test("bad values are reported together and the database password never appears", () => {
+    let msg = "";
+    try {
+      loadIndexerConfig({
+        ...base,
+        LAUNCH_DATE: "soon",
+        LOG_SPAN_INITIAL: "200000",
+        REORG_WINDOW: "0",
+      });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("LAUNCH_DATE");
+    expect(msg).toContain("LOG_SPAN_INITIAL");
+    expect(msg).toContain("REORG_WINDOW");
+    expect(msg).not.toContain("s3cret");
+  });
+});

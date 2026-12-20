@@ -1,0 +1,92 @@
+import type { Db, Sql, StreamMessage, Tx } from "@closari/db";
+import type { AlertBook, Logger, ServiceContracts, Severity } from "@closari/service";
+import type { Address, Hex } from "viem";
+import type { IndexerConfig } from "./config.ts";
+import type { Decoded, Known } from "./decode.ts";
+import type { Reader } from "./reader.ts";
+import type { TickerBook } from "./tickers.ts";
+
+export type Finding = {
+  code: string;
+  key: string;
+  severity: Severity;
+  msg: string;
+  detail?: Record<string, unknown>;
+};
+
+export type Touched = {
+  assets: Set<Address>;
+  days: Set<number>;
+  markets: Set<Address>;
+  positions: Set<string>;
+  pnl: Set<string>;
+  pnlMarkets: Set<Address>;
+  claims: Set<string>;
+  settlements: Set<string>;
+  requests: Set<bigint>;
+  builders: Set<string>;
+  builderMarkets: Set<Address>;
+  poolBlocks: Set<number>;
+};
+export const newTouched = (): Touched => ({
+  assets: new Set(),
+  days: new Set(),
+  markets: new Set(),
+  positions: new Set(),
+  pnl: new Set(),
+  pnlMarkets: new Set(),
+  claims: new Set(),
+  settlements: new Set(),
+  requests: new Set(),
+  builders: new Set(),
+  builderMarkets: new Set(),
+  poolBlocks: new Set(),
+});
+
+export type DeriveStep = {
+  name: string;
+  prefetch?(pc: PageCtx, events: Decoded[]): Promise<void>;
+  apply(tx: Tx, pc: PageCtx, events: Decoded[]): Promise<void>;
+};
+export type Job = { name: string; everyMs: number; run(ix: IndexerCtx): Promise<void> };
+
+export type IndexerCtx = {
+  cfg: IndexerConfig;
+  db: Db;
+  sql: Sql;
+  chainId: number;
+  contracts: ServiceContracts;
+  reader: Reader;
+  known: Known;
+  tickers: TickerBook;
+  log: Logger;
+  alerts: AlertBook;
+  /** Derived-data steps run after the handlers in the page transaction (Task 5 onwards). */
+  derive: DeriveStep[];
+  /** Runs before ingestion each tick (Task 5: the reconciler). */
+  beforeIngest: ((ix: IndexerCtx) => Promise<void>)[];
+  jobs: Job[];
+  /** Markets traded in the latest page (the monitor checks them at once). */
+  recentTrades: Set<Address>;
+  heads: { primary: bigint; secondary: bigint | null };
+};
+
+export type PageCtx = {
+  ix: IndexerCtx;
+  reader: Reader;
+  headers: Map<number, { hash: Hex; timestamp: number }>;
+  touched: Touched;
+  notes: StreamMessage[];
+  findings: Finding[];
+  /** Trade owners per market in this page (Resolved/Voided read their claimable). */
+  pageOwners: Map<Address, Set<Address>>;
+  /** Markets each builder traded on in this page, and the markets distributed in it (BuilderClaimed reads both). */
+  pageBuilders: Map<Address, Set<Address>>;
+  pageDistributed: Set<Address>;
+};
+
+export function tsOf(pc: PageCtx, block: number): Date {
+  const h = pc.headers.get(block);
+  if (!h) throw new Error(`no header for block ${block}`);
+  return new Date(h.timestamp * 1_000);
+}

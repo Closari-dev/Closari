@@ -14,6 +14,20 @@
       "name": "@closari/hermes",
       "version": "0.0.0",
     },
+    "apps/indexer": {
+      "name": "@closari/indexer",
+      "version": "0.0.0",
+      "dependencies": {
+        "@closari/core": "workspace:*",
+        "@closari/db": "workspace:*",
+        "@closari/service": "workspace:*",
+        "drizzle-orm": "0.45.4",
+        "viem": "2.58.4",
+      },
+      "devDependencies": {
+        "@closari/keeper": "workspace:*",
+      },
+    },
     "apps/keeper": {
       "name": "@closari/keeper",
       "version": "0.0.0",
@@ -105,6 +119,8 @@
     "@closari/db": ["@closari/db@workspace:packages/db"],
 
     "@closari/hermes": ["@closari/hermes@workspace:apps/hermes"],
+
+    "@closari/indexer": ["@closari/indexer@workspace:apps/indexer"],
 
     "@closari/keeper": ["@closari/keeper@workspace:apps/keeper"],
 

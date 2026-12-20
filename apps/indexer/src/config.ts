@@ -1,0 +1,59 @@
+import { envReader, ServiceConfigError } from "@closari/service";
+import type { Address } from "viem";
+
+export type IndexerConfig = {
+  databaseUrl: string;
+  rpcUrl: string;
+  rpcUrl2?: string;
+  factory: Address;
+  startBlock: bigint;
+  confirmations: number;
+  reorgWindow: number;
+  pollMs: number;
+  logSpanInitial: bigint;
+  logSpanMax: bigint;
+  rpcBatchSize: number;
+  rpcConcurrency: number;
+  launchDate?: string;
+  alertWebhookUrl?: string;
+  lagAlertBlocks: number;
+  reservedAlertBps: number;
+  assetsConfig?: string;
+};
+
+/** Spec §10.1. Secrets (DATABASE_URL, ALERT_WEBHOOK_URL, RPC URLs with keys) never appear in messages. */
+export function loadIndexerConfig(env: Record<string, string | undefined>): IndexerConfig {
+  const r = envReader(env);
+  const databaseUrl = r.req("DATABASE_URL");
+  const rpcUrl = r.req("RPC_URL");
+  const f = r.req("FACTORY_ADDRESS");
+  const factory = f ? r.addr("FACTORY_ADDRESS", f) : ("0x" as Address);
+  const sb = r.req("START_BLOCK");
+  if (sb && !/^\d+$/.test(sb)) r.problems.push("START_BLOCK must be a whole number");
+  const launchDate = r.str("LAUNCH_DATE");
+  if (launchDate && !/^\d{4}-\d{2}-\d{2}$/.test(launchDate))
+    r.problems.push("LAUNCH_DATE must be YYYY-MM-DD");
+  const cfg: IndexerConfig = {
+    databaseUrl,
+    rpcUrl,
+    rpcUrl2: r.str("RPC_URL_SECONDARY"),
+    factory,
+    startBlock: /^\d+$/.test(sb) ? BigInt(sb) : 0n,
+    confirmations: r.int("CONFIRMATIONS", 0),
+    reorgWindow: r.int("REORG_WINDOW", 64, 1),
+    pollMs: r.int("POLL_MS", 1_000, 50),
+    logSpanInitial: r.big("LOG_SPAN_INITIAL", 2_000n) ?? 2_000n,
+    logSpanMax: r.big("LOG_SPAN_MAX", 100_000n) ?? 100_000n,
+    rpcBatchSize: r.int("RPC_BATCH_SIZE", 100, 1),
+    rpcConcurrency: r.int("RPC_CONCURRENCY", 8, 1),
+    launchDate,
+    alertWebhookUrl: r.str("ALERT_WEBHOOK_URL"),
+    lagAlertBlocks: r.int("LAG_ALERT_BLOCKS", 300, 1),
+    reservedAlertBps: r.int("RESERVED_ALERT_BPS", 3_500),
+    assetsConfig: r.str("ASSETS_CONFIG"),
+  };
+  if (cfg.logSpanInitial < 1n || cfg.logSpanInitial > cfg.logSpanMax)
+    r.problems.push("LOG_SPAN_INITIAL must be between 1 and LOG_SPAN_MAX");
+  if (r.problems.length) throw new ServiceConfigError("indexer", r.problems);
+  return cfg;
+}
