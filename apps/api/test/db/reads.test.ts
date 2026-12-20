@@ -1,0 +1,207 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import { SCENARIO as S, seedFull } from "@closari/indexer/testing";
+import { createApp } from "../../src/app.ts";
+import { checkSchema } from "../../src/deps.ts";
+import { call, testDeps, trpcGet, trpcPost } from "../support.ts";
+
+const INTENT = `0x${"ab".repeat(32)}`;
+
+describe.skipIf(noPg())("API reads over the scenario day", () => {
+  let t: TestDb;
+  let app: ReturnType<typeof createApp>;
+  beforeAll(async () => {
+    t = await freshDatabase();
+    await seedFull(t);
+    // Task 7's bundle job fills proof_bundles; this test reads the columns Task 3 defines, so it writes a row.
+    await t.sql`insert into proof_bundles (token, day_id, block, bundle, level, verify_ok, recompute_ok, unavailable, built_block)
+      select token, day_id, final_block, '{"ticker":"NVDA","markets":[]}'::jsonb, 1, true, true, false, final_block
+      from settlements where kind = 0 and final on conflict do nothing`;
+    // A stored intent for trades.intent (GET /v1/intents/:intentId).
+    await t.sql`insert into trade_intents (intent_id, owner, market, mode, intent, expires_at)
+      values (decode(${INTENT.slice(2)}, 'hex'), decode(${S.bob.slice(2)}, 'hex'), decode(${S.m0.slice(2)}, 'hex'),
+              'eip3009', ${JSON.stringify({ deadline: "1795700000" })}::jsonb, now() + interval '1 hour')`;
+    app = createApp(testDeps(t.sql));
+  });
+  afterAll(async () => {
+    await t?.drop();
+  });
+  const json = async (r: Response | Promise<Response>) =>
+    (await r).json() as Promise<Record<string, unknown>>;
+
+  test("tRPC and REST give identical bodies for every read endpoint", async () => {
+    const cases: [string, string, Record<string, unknown>, "GET" | "POST"][] = [
+      [
+        "/v1/calendar?from=2026-11-25&to=2026-11-27",
+        "calendar.range",
+        { from: "2026-11-25", to: "2026-11-27" },
+        "GET",
+      ],
+      ["/v1/markets?date=2026-11-25", "markets.list", { date: "2026-11-25" }, "GET"],
+      [`/v1/markets/${S.m0}`, "markets.get", { address: S.m0 }, "GET"],
+      [
+        `/v1/markets/${S.m0}/history?interval=trade&from=0`,
+        "markets.history",
+        { address: S.m0, interval: "trade", from: 0 },
+        "GET",
+      ],
+      [`/v1/markets/${S.m0}/trades`, "markets.trades", { address: S.m0 }, "GET"],
+      [`/v1/positions/${S.bob}`, "positions.get", { account: S.bob }, "GET"],
+      [`/v1/accounts/${S.alice}`, "accounts.get", { account: S.alice }, "GET"],
+      ["/v1/claims/build", "claims.build", { account: S.bob }, "POST"],
+      ["/v1/pool", "pool.get", {}, "GET"],
+      [`/v1/builders/${S.builder}`, "builders.get", { address: S.builder }, "GET"],
+      [
+        "/v1/settlements/nvda/2026-11-25",
+        "settlements.get",
+        { ticker: "nvda", date: "2026-11-25" },
+        "GET",
+      ],
+      ["/v1/status", "status.get", {}, "GET"],
+      [`/v1/intents/${INTENT}`, "trades.intent", { intentId: INTENT }, "GET"],
+      ["/v1/stats", "stats.get", {}, "GET"],
+    ];
+    for (const [rest, name, input, method] of cases) {
+      const r = await call(
+        app,
+        rest,
+        method === "POST"
+          ? {
+              method,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(input),
+            }
+          : {},
+      );
+      expect([name, r.status]).toEqual([name, 200]);
+      const body = await r.json();
+      const tr = (await (method === "POST"
+        ? trpcPost(app, name, input)
+        : trpcGet(app, name, input)
+      ).then((x) => x.json())) as { result: { data: unknown } };
+      expect([name, tr.result.data]).toEqual([name, body]);
+      expect((body as { meta: { apiVersion: string } }).meta.apiVersion).toBe("1");
+    }
+  });
+
+  test("D30 encoding on a market", async () => {
+    const m = (await json(call(app, `/v1/markets/${S.m0.toLowerCase()}`))).data as Record<
+      string,
+      unknown
+    >;
+    expect(m.address).toBe(S.m0);
+    expect([m.kind, m.state, m.winner, m.settlePrice8]).toEqual([
+      "ABOVE",
+      "RESOLVED",
+      1,
+      "19000000000",
+    ]);
+    expect(typeof m.haltTs).toBe("number");
+    expect(m.budget).toBe("2000000000");
+    expect((m.rule as { void: string }).void).toContain("not at cost");
+    expect(m.edgesShareEquivalent8).toEqual(["18800000000"]);
+  });
+
+  test("pagination: newest trades first, opaque cursor, null at the end", async () => {
+    const p1 = await json(call(app, `/v1/markets/${S.m0}/trades?limit=2`));
+    expect((p1.data as unknown[]).length).toBe(2);
+    expect(typeof p1.nextCursor).toBe("string");
+    const p2 = await json(call(app, `/v1/markets/${S.m0}/trades?limit=2&cursor=${p1.nextCursor}`));
+    expect([(p2.data as unknown[]).length, p2.nextCursor]).toEqual([1, null]);
+    const blocks = [...(p1.data as { block: number }[]), ...(p2.data as { block: number }[])].map(
+      (x) => x.block,
+    );
+    expect(blocks).toEqual([16, 15, 14]);
+  });
+
+  test("filters, history intervals and the 1-minute aggregate", async () => {
+    expect(((await json(call(app, "/v1/markets?kind=RANGE"))).data as unknown[]).length).toBe(1);
+    expect(((await json(call(app, "/v1/markets?ticker=TSLA"))).data as unknown[]).length).toBe(0);
+    const h = (await json(call(app, `/v1/markets/${S.m0}/history?interval=1m&from=0`))).data as {
+      points: { close: string[] }[];
+    };
+    expect(h.points.length).toBeGreaterThan(0);
+    expect(h.points.at(-1)?.close).toEqual(["520000000000000000", "480000000000000000"]);
+  });
+
+  test("positions, claims, builders, settlements, status and stats content", async () => {
+    const pos = (await json(call(app, `/v1/positions/${S.bob}`))).data as {
+      positions: unknown[];
+      claimable: { market: string }[];
+      deferred: unknown[];
+    };
+    expect([pos.positions.length, pos.claimable.map((c) => c.market), pos.deferred.length]).toEqual(
+      [2, [S.m2], 1],
+    );
+    const cl = (
+      await json(
+        call(app, "/v1/claims/build", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ account: S.bob }),
+        }),
+      )
+    ).data as { calls: { to: string; data: string }[] };
+    expect(cl.calls.map((c) => c.to)).toEqual([S.m2]);
+    const bld = (await json(call(app, `/v1/builders/${S.builder}`))).data as {
+      accruals: { claimed: boolean }[];
+      claimable: string[];
+    };
+    expect([bld.accruals[0]?.claimed, bld.claimable]).toEqual([true, []]);
+    const st = (await json(call(app, "/v1/settlements/NVDA/20782"))).data as {
+      summary: { level: number; recomputeOk: boolean };
+    };
+    expect(st.summary).toMatchObject({ level: 1, recomputeOk: true });
+    const status = (await json(call(app, "/v1/status"))).data as {
+      indexer: { cursor: number };
+      settlement: { tier: string }[];
+      geofence: { mode: string };
+    };
+    expect([status.indexer.cursor, status.settlement[0]?.tier, status.geofence.mode]).toEqual([
+      S.lastBlock,
+      "A",
+      "header",
+    ]);
+    const stats = (await json(call(app, "/v1/stats"))).data as {
+      phase: string;
+      value: { uniqueWallets: number };
+    };
+    expect([stats.phase, stats.value.uniqueWallets]).toEqual(["pre-launch", 2]);
+  });
+
+  test("errors: 404 and BAD_REQUEST naming the field; CORS for any origin; no cookies", async () => {
+    const r = await call(app, `/v1/markets/0x${"ab".repeat(20)}`, {
+      headers: { origin: "https://site.example" },
+    });
+    expect(r.status).toBe(404);
+    const body404 = (await r.json()) as { error: { code: string; message: string } };
+    expect(body404.error).toMatchObject({
+      code: "NOT_FOUND",
+      message: "Nothing was found for this request.",
+    });
+    expect(r.headers.get("access-control-allow-origin")).toBe("*");
+    expect(r.headers.get("set-cookie")).toBeNull();
+    const bad = await json(call(app, "/v1/markets/0x12"));
+    expect(bad).toMatchObject({ error: { code: "BAD_REQUEST", details: { field: "address" } } });
+    const badDate = await call(app, "/v1/markets?date=2026-13-45");
+    expect([
+      badDate.status,
+      ((await badDate.json()) as { error: { code: string } }).error.code,
+    ]).toEqual([400, "BAD_REQUEST"]);
+    const shapeless = Buffer.from("{}").toString("base64url");
+    const badCursor = await json(call(app, `/v1/markets?cursor=${shapeless}`));
+    expect(badCursor).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { field: "cursor" } },
+    });
+    const trpcBad = (await trpcGet(app, "markets.get", { address: "0x12" }).then((x) =>
+      x.json(),
+    )) as { error: { data: { apiCode: string; httpStatus: number } } };
+    expect(trpcBad.error.data).toMatchObject({ apiCode: "BAD_REQUEST", httpStatus: 400 });
+  });
+
+  test("the API refuses an older schema (D49)", async () => {
+    const empty = await freshDatabase({ migrate: false });
+    await expect(checkSchema(empty.sql)).rejects.toThrow(/older than 2/);
+    await empty.drop();
+  });
+});

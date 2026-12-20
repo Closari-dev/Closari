@@ -1,0 +1,132 @@
+import { calendar } from "@closari/core";
+import { getState } from "@closari/db";
+import { z } from "zod";
+import { ok, proc } from "./registry.ts";
+
+const THRESHOLDS = [
+  { metric: "uniqueWallets", offsetDays: 14, threshold: 250 },
+  { metric: "cumulativeVolume", offsetDays: 30, threshold: "500000000000" },
+  { metric: "activeMarkets7dAvg", offsetDays: 60, threshold: 15 },
+] as const;
+
+const ET = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+export const etDate = (unixSeconds: number): string => ET.format(new Date(unixSeconds * 1_000));
+
+export const statsGet = proc({
+  name: "stats.get",
+  kind: "query",
+  method: "GET",
+  path: "/stats",
+  cls: "read",
+  description:
+    "Launch metrics by ET trading day: unique trading wallets, cumulative volume, active markets and the safety-stop measures",
+  input: z.object({}),
+  async run(ctx) {
+    const sql = ctx.deps.sql;
+    const launch = await getState<string | null>(sql, "launchDate");
+    const [first] = await sql<{ d: number | null }[]>`select min(day_id) as d from markets`;
+    const base = launch ? calendar.dayIdOf(launch) : (first?.d ?? 0);
+    // The ET trading date of now (not the UTC date): the metrics are by ET trading day.
+    const todayId = calendar.dayIdOf(etDate(ctx.deps.now()));
+    const upTo = async (lastDay: number) => {
+      const [r] = await sql<{ wallets: string; volume: string }[]>`
+        select count(distinct t.owner)::text as wallets, coalesce(sum(t.gross), 0)::text as volume
+        from trades t join markets m on m.address = t.market where m.day_id >= ${base} and m.day_id <= ${lastDay}`;
+      return { wallets: Number(r?.wallets ?? 0), volume: BigInt(r?.volume ?? "0") };
+    };
+    const perDay = await sql<{ day_id: number; active: string }[]>`
+      select day_id, count(*) filter (where n >= 10 or gross >= 1000000000)::text as active from (
+        select m.day_id, m.address, count(t.*) as n, coalesce(sum(t.gross), 0) as gross
+        from markets m left join trades t on t.market = m.address where m.day_id >= ${base} group by m.day_id, m.address) x
+      group by day_id order by day_id`;
+    const avg7 = (lastDay: number) => {
+      const w = perDay.filter((d) => d.day_id <= lastDay).slice(-7);
+      return w.length ? w.reduce((s, d) => s + Number(d.active), 0) / w.length : 0;
+    };
+    const voids = await sql<{ day_id: number; finals: string; voided: string }[]>`
+      select day_id, count(*) filter (where final)::text as finals, count(*) filter (where final and day_void <> 0)::text as voided
+      from settlements where kind = 0 and day_id >= ${base} group by day_id order by day_id`;
+    const loss = await sql<{ day_id: number; budget: string; returned: string }[]>`
+      select day_id, coalesce(sum(budget) filter (where state = 2 and swept), 0)::text as budget,
+             coalesce(sum(swept_to_pool) filter (where state = 2 and swept), 0)::text as returned
+      from markets where day_id >= ${base} group by day_id order by day_id`;
+    const counts = await sql<{ code: string; n: string }[]>`
+      select code, coalesce(sum(count), 0)::text as n from alerts where code in ('i1', 'i2', 'lateTrade') group by code`;
+    const [mism] = await sql<
+      { n: string }[]
+    >`select count(*)::text as n from proof_bundles where not recompute_ok`;
+    const rate = (v: string, f: string) => (Number(f) ? Number(v) / Number(f) : 0);
+    const windows = loss
+      .map((_, i) => loss.slice(i, i + 5))
+      .filter((w) => w.length === 5 || loss.length < 5)
+      .map((w) => {
+        const budget = w.reduce((s, x) => s + BigInt(x.budget), 0n);
+        const lost = w.reduce((s, x) => s + BigInt(x.budget) - BigInt(x.returned), 0n);
+        return {
+          from: calendar.isoOf(w[0]?.day_id ?? base),
+          budget: budget.toString(),
+          loss: lost.toString(),
+          over25: budget > 0n && lost * 100n > budget * 25n,
+        };
+      });
+    const now = await upTo(todayId);
+    const value = {
+      uniqueWallets: now.wallets,
+      cumulativeVolume: now.volume.toString(),
+      activeMarkets7dAvg: avg7(todayId),
+    };
+    const thresholds = await Promise.all(
+      THRESHOLDS.map(async (t) => {
+        const day = base + t.offsetDays;
+        if (!launch) return { ...t, date: null, status: "PRE_LAUNCH" as const, valueAtDate: null };
+        if (todayId < day)
+          return { ...t, date: calendar.isoOf(day), status: "PENDING" as const, valueAtDate: null };
+        const at = await upTo(day);
+        const pass =
+          t.metric === "uniqueWallets"
+            ? at.wallets >= t.threshold
+            : t.metric === "cumulativeVolume"
+              ? at.volume >= BigInt(t.threshold)
+              : avg7(day) >= t.threshold;
+        const v =
+          t.metric === "uniqueWallets"
+            ? at.wallets
+            : t.metric === "cumulativeVolume"
+              ? at.volume
+              : avg7(day);
+        return {
+          ...t,
+          date: calendar.isoOf(day),
+          status: pass ? ("PASS" as const) : ("MISS" as const),
+          valueAtDate: String(v),
+        };
+      }),
+    );
+    return ok(ctx, {
+      phase: launch ? "launched" : "pre-launch",
+      from: calendar.isoOf(base),
+      value,
+      thresholds,
+      activeMarketsByDay: perDay.map((d) => ({
+        date: calendar.isoOf(d.day_id),
+        active: Number(d.active),
+      })),
+      safety: {
+        dayVoidRate: voids.map((d) => ({
+          date: calendar.isoOf(d.day_id),
+          rate: rate(d.voided, d.finals),
+        })),
+        threeDayRule:
+          voids.length >= 3 && voids.slice(-3).every((d) => rate(d.voided, d.finals) > 0.1),
+        voidLossWindows: windows,
+        alerts: Object.fromEntries(counts.map((c) => [c.code, Number(c.n)])),
+        recomputeMismatches: Number(mism?.n ?? 0),
+      },
+    });
+  },
+});

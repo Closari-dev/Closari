@@ -19,6 +19,7 @@ import {
   toBytes,
 } from "viem";
 import type { IndexerCtx } from "../../src/context.ts";
+import { installDerived } from "../../src/derived/install.ts";
 import { ingestPage } from "../../src/ingest.ts";
 import { CONTRACTS as C, testCtx } from "./ctx.ts";
 import { A, fakeLog, T0, txOf } from "./logs.ts";
@@ -447,6 +448,18 @@ export async function seedScenario(
 ): Promise<IndexerCtx & { stub: ReturnType<typeof scenarioReader> }> {
   const stub = scenarioReader();
   const ix = await testCtx(t, stub, over);
+  await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+  return Object.assign(ix, { stub });
+}
+
+/** The scenario with the derived steps installed (the API's read tests start from this). Proof bundles come from
+ *  Task 7's job and are added here when it lands; until then API tests insert a bundle row themselves. */
+export async function seedFull(
+  t: TestDb,
+): Promise<IndexerCtx & { stub: ReturnType<typeof scenarioReader> }> {
+  const stub = scenarioReader();
+  const ix = await testCtx(t, stub);
+  installDerived(ix);
   await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
   return Object.assign(ix, { stub });
 }
