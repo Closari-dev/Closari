@@ -1,0 +1,29 @@
+{
+  "name": "@closari/mcp",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "bin": {
+    "closari-mcp": "src/stdio.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "stdio": "bun run src/stdio.ts",
+    "recovery": "bun run src/stdio.ts --recovery",
+    "http": "bun run src/main-http.ts"
+  },
+  "dependencies": {
+    "@closari/core": "workspace:*",
+    "@closari/service": "workspace:*",
+    "@modelcontextprotocol/server": "2.6.0",
+    "viem": "2.58.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@closari/keeper": "workspace:*",
+    "@modelcontextprotocol/client": "2.6.0"
+  }
+}

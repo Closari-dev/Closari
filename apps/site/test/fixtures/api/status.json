@@ -1,0 +1,78 @@
+{
+  "data": {
+    "indexer": {
+      "cursor": 1204,
+      "heads": {
+        "primary": 1204,
+        "secondary": null
+      },
+      "lagBlocks": 0,
+      "lagSeconds": 0,
+      "lastReconcile": 1795530600,
+      "lastMonitor": 1795530600,
+      "schemaVersion": 1,
+      "halted": null
+    },
+    "alerts": {
+      "open": [],
+      "resolved7d": [
+        {
+          "key": "indexerBehind",
+          "code": "indexerBehind",
+          "severity": "warn",
+          "source": "indexer",
+          "since": 1795529700,
+          "lastSeen": 1795530000,
+          "count": 3,
+          "resolvedAt": 1795530300
+        }
+      ]
+    },
+    "settlement": [
+      {
+        "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+        "ticker": "NVDA",
+        "date": "2026-11-24",
+        "tier": "A",
+        "final": true,
+        "dayVoid": "NONE",
+        "proofLevel": 0,
+        "verifyOk": true,
+        "recomputeMatches": true
+      }
+    ],
+    "usdg": {
+      "mode": "eip3009",
+      "at": 1795530600,
+      "domain": true,
+      "probe": "ok"
+    },
+    "relay": {
+      "enabled": true,
+      "paused": false,
+      "today": {
+        "trades": 4,
+        "feeWei": "4000000000000000"
+      },
+      "caps": {
+        "perAccount": 20,
+        "trades": 200,
+        "gasWei": "1000000000000000000",
+        "maxGasPerTrade": "600000"
+      }
+    },
+    "geofence": {
+      "mode": "header"
+    },
+    "builds": {
+      "indexer": null,
+      "api": "0.0.0+fixture"
+    }
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

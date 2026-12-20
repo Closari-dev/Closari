@@ -1,0 +1,507 @@
+// The M5b smoke (spec §10.2): the live build on anvil, the stub API and the EIP-6963 test wallet.
+// Tests share one chain and run in file order (workers: 1). Their numbers follow the brief; the order
+// differs where a test needs an earlier one's state (8 stakes before 6 checks that unstaking stays open).
+// `site:e2e:real` runs the same tests against the M5a indexer and API (real-stack.ts). Its /__control switches
+// use the real mechanisms (a trusted country header, the relay's database pause flag, an API restart with a
+// fee cap below the base fee), so every test runs in both modes; where the real stack differs, the test says so.
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import {
+  type Address,
+  createPublicClient,
+  createWalletClient,
+  type Hex,
+  http,
+  keccak256,
+  parseAbi,
+  toBytes,
+} from "viem";
+import { mnemonicToAccount } from "viem/accounts";
+import { foundry } from "viem/chains";
+import { installCspListener, installWallet } from "./wallet-shim.ts";
+
+const RPC = "http://127.0.0.1:18701";
+const API = "http://127.0.0.1:18702";
+// anvil's public test mnemonic (README.md): account 1 trades, account 2 is DeployLocal's guardian.
+const MNEMONIC = "test test test test test test test test test test test junk";
+const TRADER = mnemonicToAccount(MNEMONIC, { addressIndex: 1 }).address;
+const GUARDIAN = mnemonicToAccount(MNEMONIC, { addressIndex: 2 });
+const DATE = "2026-11-25";
+const REAL = process.env.CLOSARI_E2E_STACK === "real";
+// The real stack's final day is the one before DATE (chain-setup.ts SETTLED_DATE): the indexer builds its proof
+// bundle from the keeper's MockPyth closes. The stub serves its fixture bundle for DATE.
+const SETTLED_DATE = REAL ? "2026-11-24" : DATE;
+const SHARE = 1_000_000n; // 6-decimal share base units
+
+const reader = createPublicClient({ chain: foundry, transport: http(RPC), cacheTime: 0 });
+const factoryAbi = parseAbi(["function guardianVoid(address market, bytes32 reasonHash)"]);
+const balanceAbi = parseAbi(["function balanceOf(address) view returns (uint256)"]);
+const sharesAbi = parseAbi([
+  "function shares(address account, uint8 outcome) view returns (uint256)",
+]);
+const usdgOfAbi = parseAbi(["function USDG() view returns (address)"]);
+const authorizationAbi = parseAbi([
+  "function authorizationState(address authorizer, bytes32 nonce) view returns (bool)",
+]);
+const claimableAbi = parseAbi(["function claimable(address account) view returns (uint256)"]);
+
+type Market = { address: Address; ticker: string; kind: string; edges8: string[]; token: Address };
+
+/** The market /terminal/nvda opens: NVDA's +1% strike (the fourth of six ABOVE strikes, ascending). */
+async function nvdaStrike(): Promise<Market> {
+  // The real API lists every indexed day (the settled day too): DATE's markets only.
+  const res = await fetch(`${API}/v1/markets?ticker=NVDA&kind=ABOVE&date=${DATE}`);
+  const list = ((await res.json()) as { data: Market[] }).data;
+  list.sort((a, b) => Number(BigInt(a.edges8[0] ?? 0) - BigInt(b.edges8[0] ?? 0)));
+  expect(list).toHaveLength(6);
+  return list[3] as Market;
+}
+
+const yesShares = async (m: Address) =>
+  reader.readContract({
+    address: m,
+    abi: sharesAbi,
+    functionName: "shares",
+    args: [TRADER, 1],
+  });
+
+async function factoryAddress(): Promise<Address> {
+  const res = await fetch(`${API}/v1/markets?ticker=NVDA`);
+  const m = ((await res.json()) as { data: Market[] }).data[0] as Market;
+  return reader.readContract({
+    address: m.address,
+    abi: parseAbi(["function factory() view returns (address)"]),
+    functionName: "factory",
+  });
+}
+
+async function control(body: Record<string, unknown>): Promise<void> {
+  const res = await fetch(`${API}/__control`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(res.ok).toBe(true);
+}
+
+// No console error is expected by default. A test that provokes one adds it with `expectNoise`,
+// giving the reason; anything else fails the test.
+let expectedNoise: RegExp[] = [];
+function expectNoise(re: RegExp, _reason: string): void {
+  expectedNoise.push(re);
+}
+
+function watch(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  return errors;
+}
+
+async function assertClean(page: Page, errors: string[]): Promise<void> {
+  expect(errors.filter((e) => !expectedNoise.some((re) => re.test(e)))).toEqual([]);
+  const csp = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? []);
+  expect(csp).toEqual([]);
+}
+
+let errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  await control({ geoBlocked: false, relayEnabled: true, relayRefuse: null });
+  expectedNoise = [];
+  errors = watch(page);
+  await installWallet(page, { rpc: RPC, account: TRADER, startChainId: 1 });
+});
+
+test.afterEach(async ({ page }) => {
+  await assertClean(page, errors);
+});
+
+/** Opens the connect dialog, picks the test wallet, then switches to the devnet. */
+async function connect(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Connect wallet" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Connect wallet" });
+  await dialog.getByRole("button", { name: "Test wallet" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Switch to Local devnet" }).first().click();
+  await expect(page.getByRole("button", { name: `Wallet ${TRADER}` })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Switch to Local devnet" })).toHaveCount(0);
+}
+
+const ticket = (page: Page) => page.getByRole("complementary", { name: "Order ticket" });
+const tracker = (page: Page) => page.getByRole("region", { name: "Transactions" });
+const panel = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+
+/** A tracker row for `label` that reached "Confirmed in block N" (a signature: "Confirmed", no block). */
+async function expectConfirmed(page: Page, label: string, mined = true): Promise<void> {
+  const row = tracker(page).getByRole("listitem").filter({ hasText: label }).last();
+  await expect(row).toContainText(mined ? /Confirmed in block \d+/ : /Confirmed$/, {
+    timeout: 30_000,
+  });
+}
+
+async function openTerminal(page: Page): Promise<void> {
+  await page.goto("/terminal/nvda");
+  await connect(page);
+  await expect(ticket(page).getByText(/Quote at block \d+/)).toBeVisible({ timeout: 30_000 });
+}
+
+async function reviewBuy(page: Page, shares: string): Promise<void> {
+  const t = ticket(page);
+  await t.getByRole("button", { name: "Buy", exact: true }).click();
+  await t.getByRole("button", { name: /^Yes/ }).click();
+  await t.getByLabel("Shares to buy").fill(shares);
+  await expect(t.getByText(/Quote at block \d+/)).toBeVisible();
+  const review = t.getByRole("button", { name: "Review buy" });
+  await expect(review).toBeEnabled({ timeout: 30_000 });
+  await review.click();
+}
+
+const review = (page: Page) => page.getByRole("dialog", { name: /^(Buy|Sell) \d+ shares$/ });
+
+test("1. the paper desk in a live build makes no request to anvil or the API", async ({ page }) => {
+  const urls: string[] = [];
+  page.on("request", (r) => urls.push(r.url()));
+  await page.goto("/paper/nvda");
+  await expect(page.getByText("Paper", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connect wallet" })).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(2_000);
+  expect(urls.filter((u) => u.includes(":18701") || u.includes(":18702"))).toEqual([]);
+});
+
+test("2. terminal: connect, switch chain, live prices and a quote at a block", async ({ page }) => {
+  await openTerminal(page);
+  await expect(ticket(page).getByRole("button", { name: /^Yes\s*\d+(\.\d+)?¢$/ })).toBeVisible();
+  await expect(ticket(page).getByText(/Quote at block \d+/)).toBeVisible();
+});
+
+test("3. buy 10 Yes through the relay; outcome 1 on chain; the portfolio lists it", async ({
+  page,
+}) => {
+  const m = await nvdaStrike();
+  const before = await yesShares(m.address);
+  await openTerminal(page);
+  await reviewBuy(page, "10");
+  await expect(review(page)).toContainText("Signed order");
+  await review(page).getByRole("button", { name: "Confirm buy" }).click();
+  await expectConfirmed(page, "Sign the order", false);
+  await expectConfirmed(page, "Relay the order");
+  await expect(ticket(page)).toContainText("Bought 10 Yes shares. Sent by the Closari relayer.");
+  expect(await yesShares(m.address)).toBe(before + 10n * SHARE);
+
+  await page.goto("/portfolio");
+  const positions = panel(page, "Positions");
+  const row = positions.getByRole("row").filter({ hasText: `NVDA · Strike · ${DATE}` });
+  await expect(row).toContainText("Yes", { timeout: 30_000 });
+  // Columns: market, outcome, shares, state, halt. The shares cell is exactly the on-chain balance.
+  await expect(row.getByRole("cell").nth(2)).toHaveText(String((before + 10n * SHARE) / SHARE));
+});
+
+test("4. with the relay off, buy 10 Yes directly: approval, then buy", async ({ page }) => {
+  const m = await nvdaStrike();
+  const before = await yesShares(m.address);
+  await control({ relayEnabled: false });
+  await openTerminal(page);
+  await reviewBuy(page, "10");
+  await expect(review(page)).toContainText("Sent from your wallet");
+  await expect(review(page)).not.toContainText("Signed order");
+  await review(page).getByRole("button", { name: "Confirm buy" }).click();
+  await expectConfirmed(page, "Approve USDG");
+  await expectConfirmed(page, "Buy shares");
+  await expect(ticket(page)).toContainText("Bought 10 Yes shares. Sent from your wallet.");
+  expect(await yesShares(m.address)).toBe(before + 10n * SHARE);
+  // The direct path signs nothing.
+  await expect(
+    tracker(page).getByRole("listitem").filter({ hasText: "Sign the order" }),
+  ).toHaveCount(0);
+});
+
+test("5. sell 5 Yes", async ({ page }) => {
+  const m = await nvdaStrike();
+  const before = await yesShares(m.address);
+  await openTerminal(page);
+  const t = ticket(page);
+  await t.getByRole("button", { name: "Sell", exact: true }).click();
+  await t.getByRole("button", { name: /^Yes/ }).click();
+  await t.getByLabel("Shares to sell").fill("5");
+  const reviewSell = t.getByRole("button", { name: "Review sell" });
+  await expect(reviewSell).toBeEnabled({ timeout: 30_000 });
+  await reviewSell.click();
+  await review(page).getByRole("button", { name: "Confirm sell" }).click();
+  await expectConfirmed(page, "Sell shares");
+  await expect(t).toContainText("Sold 5 Yes shares.");
+  expect(await yesShares(m.address)).toBe(before - 5n * SHARE);
+});
+
+test("5b. the relay refuses a signed order (RELAY_FEE_CAP): sent once from the wallet", async ({
+  page,
+}) => {
+  const m = await nvdaStrike();
+  const before = await yesShares(m.address);
+  await control({ relayRefuse: "RELAY_FEE_CAP" });
+  expectNoise(/status of 503/, "Chrome logs the relay's 503 RELAY_FEE_CAP answer as a failed load");
+  // The intent id the site sent to the relay: its EIP-3009 nonce.
+  const relayed: Hex[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/v1/trades/relay")) {
+      relayed.push((req.postDataJSON() as { intentId: Hex }).intentId);
+    }
+  });
+  await openTerminal(page);
+  await reviewBuy(page, "10");
+  await expect(review(page)).toContainText("Signed order");
+  await review(page).getByRole("button", { name: "Confirm buy" }).click();
+  await expectConfirmed(page, "Sign the order", false);
+  const dialog = review(page);
+  await expect(dialog).toContainText("Network fees are above the relay's limit right now.");
+  await expect(dialog.getByRole("button", { name: "Try again later" })).toBeVisible();
+  const send = dialog.getByRole("button", { name: "Send this signed order from your wallet" });
+  await expect(send).toBeEnabled({ timeout: 30_000 });
+  // B39: nothing was filled before the user chose to send it.
+  expect(await yesShares(m.address)).toBe(before);
+  await send.click();
+  await expectConfirmed(page, "Buy shares");
+  await expect(ticket(page)).toContainText("Bought 10 Yes shares. Sent from your wallet.");
+  expect(await yesShares(m.address)).toBe(before + 10n * SHARE);
+  // The single-use authorization the user signed is the one that was used, on chain.
+  expect(relayed).toHaveLength(1);
+  const usdg = await reader.readContract({
+    address: m.address,
+    abi: usdgOfAbi,
+    functionName: "USDG",
+  });
+  const used = await reader.readContract({
+    address: usdg,
+    abi: authorizationAbi,
+    functionName: "authorizationState",
+    args: [TRADER, relayed[0] as Hex],
+  });
+  expect(used).toBe(true);
+});
+
+test("7. pool: deposit 100 USDG, then queue a withdrawal of 1 share", async ({ page }) => {
+  await page.goto("/pool");
+  await connect(page);
+  const deposit = panel(page, "Deposit");
+  await deposit.getByLabel("USDG to deposit").fill("100");
+  await deposit.getByRole("button", { name: "Deposit", exact: true }).click();
+  await expectConfirmed(page, "Approve USDG");
+  await expectConfirmed(page, "Deposit");
+  await expect(deposit).toContainText(/Deposited 100(\.0+)? USDG/);
+
+  const queued = panel(page, "Queued withdrawal");
+  await queued.getByLabel("Pool shares to queue").fill("1");
+  const request = queued.getByRole("button", { name: "Request withdrawal" });
+  await expect(request).toBeEnabled({ timeout: 30_000 });
+  await request.click();
+  await expectConfirmed(page, "Request withdrawal");
+  await expect(queued).toContainText(/Queued 1(\.0+)? pool shares/);
+});
+
+test("8. staking: stake 1000 CLSR (warming up), then unstake 500", async ({ page }) => {
+  await page.goto("/staking");
+  await connect(page);
+  const stake = panel(page, "Stake");
+  await stake.getByLabel("CLSR to stake").fill("1000");
+  const stakeButton = stake.getByRole("button", { name: "Stake", exact: true });
+  await expect(stakeButton).toBeEnabled({ timeout: 30_000 });
+  await stakeButton.click();
+  await expectConfirmed(page, "Approve CLSR");
+  await expectConfirmed(page, "Stake");
+  const mine = panel(page, "Your stake");
+  await expect(mine.getByRole("definition").filter({ hasText: /1,000/ }).first()).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(mine).toContainText(/Warming up\s*1,000/);
+
+  const unstake = panel(page, "Unstake");
+  await unstake.getByLabel("CLSR to unstake").fill("500");
+  const unstakeButton = unstake.getByRole("button", { name: "Unstake", exact: true });
+  await expect(unstakeButton).toBeEnabled({ timeout: 30_000 });
+  await unstakeButton.click();
+  await expectConfirmed(page, "Unstake");
+  await expect(mine).toContainText(/Warming up\s*500/, { timeout: 30_000 });
+});
+
+test("6. geo blocked: buy, deposit and stake refused; sell and unstake stay open", async ({
+  page,
+}) => {
+  await control({ geoBlocked: true });
+  await openTerminal(page);
+  const banner = page.getByRole("region", { name: "Region" });
+  await expect(banner).toContainText("New positions are not available from your region (FR).");
+  const t = ticket(page);
+  await t.getByRole("button", { name: "Buy", exact: true }).click();
+  await expect(t.getByRole("status")).toContainText(
+    "New positions are not available from your region.",
+  );
+  await expect(t.getByRole("button", { name: "Review buy" })).toHaveCount(0);
+  await t.getByRole("button", { name: "Sell", exact: true }).click();
+  await t.getByRole("button", { name: /^Yes/ }).click();
+  await t.getByLabel("Shares to sell").fill("1");
+  await expect(t.getByRole("button", { name: "Review sell" })).toBeEnabled({ timeout: 30_000 });
+
+  await page.goto("/pool");
+  const deposit = panel(page, "Deposit");
+  await expect(deposit).toContainText("New positions are not available from your region.");
+  await expect(deposit.getByRole("button", { name: "Deposit", exact: true })).toHaveCount(0);
+
+  await page.goto("/staking");
+  const stake = panel(page, "Stake");
+  await expect(stake).toContainText("New stakes are not available from your region.");
+  await expect(stake.getByRole("button", { name: "Stake", exact: true })).toHaveCount(0);
+  const unstake = panel(page, "Unstake");
+  await unstake.getByLabel("CLSR to unstake").fill("1");
+  await expect(unstake.getByRole("button", { name: "Unstake", exact: true })).toBeEnabled({
+    timeout: 30_000,
+  });
+});
+
+test("9. guardian void: claim from the portfolio; the claimable row goes and USDG goes up", async ({
+  page,
+}) => {
+  const m = await nvdaStrike();
+  const factory = await factoryAddress();
+  const guardian = createWalletClient({ account: GUARDIAN, chain: foundry, transport: http(RPC) });
+  const hash = await guardian.writeContract({
+    address: factory,
+    abi: factoryAbi,
+    functionName: "guardianVoid",
+    args: [m.address, keccak256(toBytes("e2e"))],
+  });
+  expect((await reader.waitForTransactionReceipt({ hash })).status).toBe("success");
+  const usdg = await reader.readContract({
+    address: m.address,
+    abi: usdgOfAbi,
+    functionName: "USDG",
+  });
+  const balance = () =>
+    reader.readContract({
+      address: usdg,
+      abi: balanceAbi,
+      functionName: "balanceOf",
+      args: [TRADER],
+    });
+  const before = await balance();
+
+  await page.goto("/portfolio");
+  await connect(page);
+  const claims = panel(page, "Claims");
+  const claim = claims.getByRole("button", { name: `Claim NVDA ${DATE}` });
+  await expect(claim).toBeVisible({ timeout: 30_000 });
+  await claim.click();
+  await expectConfirmed(page, "Claim payout");
+  await expect(claims.getByRole("button", { name: `Claim NVDA ${DATE}` })).toHaveCount(0, {
+    timeout: 30_000,
+  });
+  await expect(claims).toContainText("Nothing to claim.");
+  expect(await balance()).toBeGreaterThan(before);
+  expect(
+    await reader.readContract({
+      address: m.address,
+      abi: claimableAbi,
+      functionName: "claimable",
+      args: [TRADER],
+    }),
+  ).toBe(0n);
+});
+
+test("10. settlement page: the browser check decodes and matches", async ({ page }) => {
+  await page.goto(`/settlements/NVDA/${SETTLED_DATE}`);
+  const check = panel(page, "Browser check");
+  await check.getByRole("button", { name: "Check in this browser" }).click();
+  await expect(check).toContainText("Decoded and matched", { timeout: 30_000 });
+});
+
+test("11. status shows the indexer lag and the relay state; stats the pre-launch banner", async ({
+  page,
+}) => {
+  await page.goto("/status");
+  await expect(page.getByText("Lag", { exact: true })).toBeVisible({ timeout: 30_000 });
+  // The stub reports no lag; the real indexer polls every 500 ms behind a block a second, so a block or two.
+  await expect(page.locator("dt", { hasText: /^Lag$/ }).locator("xpath=..")).toContainText(
+    REAL ? /\d+ blocks? \(\d+ s\)/ : "0 blocks (0 s)",
+  );
+  await expect(page.locator("dt", { hasText: /^Relay$/ }).locator("xpath=..")).toContainText("On");
+  // The settled day's NVDA row: a level-1 bundle whose checks passed (the row's verifyOk), recomputed.
+  const nvda = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: `NVDA settlement for ${SETTLED_DATE}` }) });
+  await expect(nvda).toContainText("Level 1, checks passed");
+  await expect(nvda).toContainText("Matches the on-chain result");
+  await page.goto("/stats");
+  await expect(page.getByText("Notice · Pre-launch")).toBeVisible({ timeout: 30_000 });
+});
+
+test("12. the preview sends a CSP that allows the API's stream", async ({ page, request }) => {
+  const res = await request.get("/");
+  expect(res.ok()).toBe(true);
+  const csp = res.headers()["content-security-policy"] ?? "";
+  expect(csp).toContain("ws://127.0.0.1:18702");
+  await page.goto("/");
+});
+
+test("13. without a wallet, the connect dialog lists the catalog in B40 order, each to install", async ({
+  browser,
+}) => {
+  const { page: bare, close } = await plainPage(browser);
+  try {
+    const plainErrors = watch(bare);
+    await bare.goto("/terminal/nvda");
+    await bare.getByRole("button", { name: "Connect wallet" }).first().click();
+    const dialog = bare.getByRole("dialog", { name: "Connect wallet" });
+    const rows = dialog.getByRole("list").first().getByRole("listitem");
+    const names = [
+      "Robinhood Wallet",
+      "MetaMask",
+      "Coinbase Wallet",
+      "Rabby",
+      "Trust Wallet",
+      "SafePal",
+      "OKX Wallet",
+      "Phantom",
+    ];
+    await expect(rows).toHaveCount(names.length);
+    for (const [i, name] of names.entries()) {
+      await expect(rows.nth(i)).toContainText(name);
+      await expect(rows.nth(i).getByRole("link", { name: `Install ${name}` })).toBeVisible();
+    }
+    await expect(dialog.getByText("Detected")).toHaveCount(0);
+    await assertClean(bare, plainErrors);
+  } finally {
+    await close();
+  }
+});
+
+async function plainPage(browser: Browser): Promise<{ page: Page; close(): Promise<void> }> {
+  const ctx = await browser.newContext({ baseURL: "http://127.0.0.1:18703" });
+  const page = await ctx.newPage();
+  await installCspListener(page);
+  return { page, close: () => ctx.close() };
+}
+
+test("14. recovery pages render; the footer and the status page link to them", async ({ page }) => {
+  await page.goto("/recovery");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Keep access to your funds" }),
+  ).toBeVisible();
+  const footer = page.getByRole("contentinfo");
+  await expect(footer.getByRole("link", { name: "Keep access to your funds" })).toHaveAttribute(
+    "href",
+    "/recovery",
+  );
+  await expect(footer.getByRole("link", { name: "If Closari stops" })).toHaveAttribute(
+    "href",
+    "/if-closari-stops",
+  );
+  await page.goto("/if-closari-stops");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "What happens if the Closari service stops" }),
+  ).toBeVisible();
+  await page.goto("/status");
+  await expect(
+    page.getByRole("link", { name: "What happens if the Closari service stops" }),
+  ).toHaveAttribute("href", "/if-closari-stops");
+});

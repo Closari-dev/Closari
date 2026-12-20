@@ -33,14 +33,23 @@
     "@pythnetwork/pyth-sdk-solidity": "4.3.1"
   },
   "ts": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "zod": "4.6.7",
     "viem": "2.58.4",
     "drizzle-orm": "0.45.4",
     "drizzle-kit": "0.31.11",
     "postgres": "3.4.11",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "vite": "7.2.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@playwright/test": "1.66.1",
+    "typescript": "5.9.3",
     "hono": "4.13.27",
     "@hono/trpc-server": "0.4.2",
-    "@trpc/server": "11.37.2",
-    "zod": "4.6.7"
+    "@trpc/server": "11.37.2"
   },
   "images": {
     "timescaledb": {
@@ -72,6 +81,10 @@
     "actions/setup-node": {
       "tag": "v7.1.0",
       "sha": "949feb2413d6458794dcd2491c4babbbce0c15c1"
+    },
+    "actions/upload-artifact": {
+      "tag": "v7.0.2",
+      "sha": "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
     },
     "slither-analyzer": "0.11.6",
     "@cyfrin/aderyn": "retired upstream: npm package, binaries and crates withdrawn; not run in CI",

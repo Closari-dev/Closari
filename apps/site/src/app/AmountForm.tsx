@@ -1,0 +1,169 @@
+import { type FormEvent, type ReactNode, useCallback, useRef, useState } from "react";
+import { flowErrorText } from "../live/desk.ts";
+import type { FlowDeps } from "../live/tx/flows.ts";
+import type { TxStep } from "../live/tx/send.ts";
+import { useLive } from "./context.ts";
+import NetworkGuard from "./NetworkGuard.tsx";
+
+export type Outcome = { ok: boolean; text: string };
+export const NOT_READY = "Connect a wallet on the right network first.";
+
+/**
+ * One write action at a time: hands the work the flow deps and a step callback (every step goes to
+ * the tracker), then reports a sentence. `done` runs after success and after failure, so the page
+ * re-reads what the chain now holds.
+ */
+export function useAction(done?: () => void, explain: (e: unknown) => string = flowErrorText) {
+  const { flowDeps, pushStep } = useLive();
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const running = useRef(false);
+  const doneRef = useRef(done);
+  doneRef.current = done;
+  const explainRef = useRef(explain);
+  explainRef.current = explain;
+
+  const run = useCallback(
+    async (work: (d: FlowDeps, onStep: (s: TxStep) => void) => Promise<string>) => {
+      if (running.current) return;
+      const deps = flowDeps();
+      if (!deps) {
+        setOutcome({ ok: false, text: NOT_READY });
+        return;
+      }
+      running.current = true;
+      setBusy(true);
+      setOutcome(null);
+      try {
+        setOutcome({ ok: true, text: await work(deps, pushStep) });
+      } catch (e) {
+        setOutcome({ ok: false, text: explainRef.current(e) });
+      } finally {
+        running.current = false;
+        setBusy(false);
+        doneRef.current?.();
+      }
+    },
+    [flowDeps, pushStep],
+  );
+  const clear = useCallback(() => setOutcome(null), []);
+  return { busy, outcome, run, clear };
+}
+
+export function OutcomeLine({ outcome }: { outcome: Outcome | null }) {
+  if (!outcome) return null;
+  return (
+    <p className={outcome.ok ? "live-ok" : "live-error"} role="status">
+      {outcome.text}
+    </p>
+  );
+}
+
+export type PreviewLine = { label: string; value: string };
+
+/**
+ * Amount input, preview lines, and the action. `blocked` (geo, freeze) is a page fact shown in place
+ * of the action even without a wallet; otherwise the action sits inside NetworkGuard, and `reason`
+ * (the input) replaces the button.
+ */
+export default function AmountForm({
+  id,
+  label,
+  unit,
+  value,
+  onChange,
+  fill,
+  preview,
+  note,
+  blocked,
+  reason,
+  action,
+  busy,
+  disabled = false,
+  onSubmit,
+  outcome,
+}: {
+  id: string;
+  label: string;
+  unit: string;
+  value: string;
+  onChange(v: string): void;
+  /** A quick fill, such as the whole balance. */
+  fill?: { label: string; value: string } | null;
+  preview: PreviewLine[];
+  note?: ReactNode;
+  blocked: string | null;
+  reason: string | null;
+  action: string;
+  busy: boolean;
+  /** No reason to show yet (an empty input), but nothing to send either. */
+  disabled?: boolean;
+  onSubmit(): void;
+  outcome: Outcome | null;
+}) {
+  const reasonId = `${id}-reason`;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!busy && !disabled && !blocked && !reason) onSubmit();
+  };
+  return (
+    <form className="live-amount" onSubmit={submit} noValidate>
+      <label className="ticket-label" htmlFor={id}>
+        {label}
+      </label>
+      <div className="qty-input">
+        <input
+          id={id}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          spellCheck={false}
+          value={value}
+          disabled={busy}
+          onChange={(e) => onChange(e.target.value.trim())}
+          aria-describedby={blocked || reason ? reasonId : undefined}
+        />
+        <span>{unit}</span>
+        {fill && (
+          <button
+            type="button"
+            className="live-fill"
+            disabled={busy}
+            onClick={() => onChange(fill.value)}
+          >
+            {fill.label}
+          </button>
+        )}
+      </div>
+      {preview.length > 0 && (
+        <dl className="live-lines">
+          {preview.map((p) => (
+            <div key={p.label}>
+              <dt>{p.label}</dt>
+              <dd>{p.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {note}
+      {blocked ? (
+        <p id={reasonId} className="ticket-error" role="status">
+          {blocked}
+        </p>
+      ) : (
+        <NetworkGuard>
+          {reason ? (
+            <p id={reasonId} className="ticket-error" role="status">
+              {reason}
+            </p>
+          ) : (
+            <button type="submit" className="ticket-cta" disabled={busy || disabled}>
+              <span>{busy ? "Waiting for the wallet…" : action}</span>
+            </button>
+          )}
+        </NetworkGuard>
+      )}
+      <OutcomeLine outcome={outcome} />
+    </form>
+  );
+}

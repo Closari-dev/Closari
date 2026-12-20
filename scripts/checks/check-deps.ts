@@ -12,7 +12,14 @@ type Lock = {
   images?: Record<string, { ref: string; files: string[] }>;
 };
 /** Workspaces whose every external dependency must be in the lock's `ts` section (M5a). */
-export const STRICT_WORKSPACES = ["packages/service", "packages/db", "apps/indexer", "apps/api"];
+export const STRICT_WORKSPACES = [
+  "packages/service",
+  "packages/db",
+  "apps/indexer",
+  "apps/api",
+  "apps/site",
+  "apps/mcp",
+];
 
 export type PkgDeps = { path: string; deps: Record<string, string>; strict: boolean };
 

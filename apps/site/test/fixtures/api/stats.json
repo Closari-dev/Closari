@@ -1,0 +1,68 @@
+{
+  "data": {
+    "phase": "pre-launch",
+    "from": "2026-11-24",
+    "value": {
+      "uniqueWallets": 12,
+      "cumulativeVolume": "250000000",
+      "activeMarkets7dAvg": 16
+    },
+    "thresholds": [
+      {
+        "metric": "uniqueWallets",
+        "offsetDays": 14,
+        "threshold": 250,
+        "date": null,
+        "status": "PRE_LAUNCH",
+        "valueAtDate": null
+      },
+      {
+        "metric": "cumulativeVolume",
+        "offsetDays": 30,
+        "threshold": "500000000000",
+        "date": null,
+        "status": "PRE_LAUNCH",
+        "valueAtDate": null
+      },
+      {
+        "metric": "activeMarkets7dAvg",
+        "offsetDays": 60,
+        "threshold": 15,
+        "date": null,
+        "status": "PRE_LAUNCH",
+        "valueAtDate": null
+      }
+    ],
+    "activeMarketsByDay": [
+      {
+        "date": "2026-11-24",
+        "active": 16
+      }
+    ],
+    "safety": {
+      "dayVoidRate": [
+        {
+          "date": "2026-11-24",
+          "rate": 0
+        }
+      ],
+      "threeDayRule": false,
+      "voidLossWindows": [
+        {
+          "from": "2026-11-24",
+          "budget": "800000000",
+          "loss": "0",
+          "over25": false
+        }
+      ],
+      "alerts": {},
+      "recomputeMismatches": 0
+    }
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

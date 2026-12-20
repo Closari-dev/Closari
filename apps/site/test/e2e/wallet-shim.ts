@@ -1,0 +1,125 @@
+// An EIP-6963 "Test wallet" for the smoke. The page holds no key: every request goes through a function
+// Playwright exposes, which answers account and chain requests itself and forwards the rest to anvil, whose
+// unlocked dev account signs.
+import type { Page } from "@playwright/test";
+import type { Address } from "viem";
+
+export const TEST_WALLET = {
+  name: "Test wallet",
+  icon: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+  rdns: "dev.closari.testwallet",
+} as const;
+
+type RpcError = { code: number; message: string; data?: unknown };
+
+export async function installWallet(
+  page: Page,
+  o: { rpc: string; account: Address; startChainId: number },
+): Promise<void> {
+  let connected = false;
+  let chainId = o.startChainId;
+  let id = 0;
+
+  await page.exposeFunction("__closariWalletRpc", async (method: string, params: unknown) => {
+    switch (method) {
+      case "eth_requestAccounts":
+        connected = true;
+        return [o.account];
+      case "eth_accounts":
+        return connected ? [o.account] : [];
+      case "eth_chainId":
+        return `0x${chainId.toString(16)}`;
+      case "wallet_switchEthereumChain":
+        chainId = 31337;
+        return { result: null, emit: ["chainChanged", "0x7a69"] };
+      case "wallet_addEthereumChain":
+        return null;
+    }
+    const list = Array.isArray(params) ? [...params] : [];
+    if (method === "eth_sendTransaction" && list[0] && typeof list[0] === "object") {
+      list[0] = { ...(list[0] as Record<string, unknown>), from: o.account };
+    }
+    id += 1;
+    const res = await fetch(o.rpc, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params: list }),
+    });
+    const body = (await res.json()) as { result?: unknown; error?: RpcError };
+    // Rethrown as a plain { code, message } object; the page side turns it into an EIP-1193 error.
+    if (body.error)
+      return {
+        __rpcError: { code: body.error.code, message: body.error.message, data: body.error.data },
+      };
+    return body.result ?? null;
+  });
+
+  await page.addInitScript((info) => {
+    type Listener = (...args: unknown[]) => void;
+    const w = window as unknown as {
+      __closariWalletRpc(method: string, params: unknown): Promise<unknown>;
+      __csp?: string[];
+    };
+    const listeners = new Map<string, Set<Listener>>();
+    const fire = (event: string, ...args: unknown[]) => {
+      for (const fn of [...(listeners.get(event) ?? [])]) fn(...args);
+    };
+    const provider = {
+      request: async ({ method, params }: { method: string; params?: unknown }) => {
+        const r = (await w.__closariWalletRpc(method, params ?? [])) as {
+          emit?: [string, ...unknown[]];
+          result?: unknown;
+          __rpcError?: { code: number; message: string; data?: unknown };
+        } | null;
+        if (r && typeof r === "object" && "__rpcError" in r && r.__rpcError) {
+          const err = new Error(r.__rpcError.message) as Error & { code: number; data?: unknown };
+          err.code = r.__rpcError.code;
+          err.data = r.__rpcError.data;
+          throw err;
+        }
+        if (r && typeof r === "object" && !Array.isArray(r) && r.emit) {
+          const [event, ...args] = r.emit;
+          fire(event, ...args);
+          return r.result;
+        }
+        return r;
+      },
+      on(event: string, fn: Listener) {
+        let set = listeners.get(event);
+        if (!set) {
+          set = new Set();
+          listeners.set(event, set);
+        }
+        set.add(fn);
+        return provider;
+      },
+      removeListener(event: string, fn: Listener) {
+        listeners.get(event)?.delete(fn);
+        return provider;
+      },
+    };
+    const detail = Object.freeze({
+      info: Object.freeze({ uuid: crypto.randomUUID(), ...info }),
+      provider,
+    });
+    const announce = () =>
+      window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail }));
+    window.addEventListener("eip6963:requestProvider", announce);
+    announce();
+    document.addEventListener("securitypolicyviolation", (e) => {
+      w.__csp ??= [];
+      w.__csp.push(e.violatedDirective);
+    });
+  }, TEST_WALLET);
+}
+
+/** The CSP listener alone, for pages opened without the wallet. */
+export async function installCspListener(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __csp?: string[] };
+    document.addEventListener("securitypolicyviolation", (e) => {
+      w.__csp ??= [];
+      w.__csp.push(e.violatedDirective);
+    });
+  });
+}

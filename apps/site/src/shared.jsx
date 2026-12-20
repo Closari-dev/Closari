@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef, useId } from "react";
 import { Appearance } from "./appearance";
 import FoldedMark from "./FoldedMark";
+import { OFFICIAL_X } from "./links";
 export function go(href, replace = false) {
   const url = new URL(href, location.origin);
   if (url.origin !== location.origin) return;
@@ -122,9 +123,9 @@ const pages = [
   ["Protocol", "/protocol"],
   ["Docs", "/docs"],
 ];
-export function Header({ route }) {
+export function Header({ route, desk: deskTheme, extra = null }) {
   const isHome = route === "/",
-    desk = route.startsWith("/terminal");
+    desk = deskTheme ?? route.startsWith("/terminal");
   const dialog = useRef(null),
     trigger = useRef(null);
   const [open, setOpen] = useState(false);
@@ -174,6 +175,7 @@ export function Header({ route }) {
         </Bracket>
       </nav>
       <Appearance desk={desk} />
+      {extra}
       <div className="mobile-mark">
         <Cube />
       </div>
@@ -261,6 +263,14 @@ export function Footer() {
           <a href="/docs/privacy">Privacy</a>
           <a href="/docs/terms">Preview terms</a>
           <a href="/docs/settlement">Settlement rules</a>
+          <a href="/recovery">Keep access to your funds</a>
+          <a href="/if-closari-stops">If Closari stops</a>
+        </div>
+        <div>
+          <small>Follow</small>
+          <a href={OFFICIAL_X.href} target="_blank" rel="noopener noreferrer">
+            {OFFICIAL_X.label}
+          </a>
         </div>
       </div>
       <div className="footer-floor">

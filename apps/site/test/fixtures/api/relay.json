@@ -1,0 +1,12 @@
+{
+  "data": {
+    "relayId": 7,
+    "txHash": "0x27b9bb7c30f51bf4880fa566c686698158cc66ced876eea3d978f509585dd691"
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

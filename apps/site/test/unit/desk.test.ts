@@ -1,0 +1,745 @@
+import { describe, expect, test } from "bun:test";
+import { ApiError } from "../../src/live/api/client.ts";
+import type {
+  ApiMarket,
+  ApiMarketDetail,
+  ApiTrade,
+  History,
+  IntentStatus,
+} from "../../src/live/api/types.ts";
+import {
+  afterError,
+  apiBlockTs,
+  BAD_SHARES,
+  bAsShares,
+  CONTRACTS_ERROR,
+  CONTRACTS_LOADING,
+  defaultOutcome,
+  feeShare,
+  fillToProve,
+  flowErrorText,
+  GEO_BUY,
+  guardText,
+  HALTED,
+  historyQuery,
+  intentAnswer,
+  laterTs,
+  liveMarket,
+  marketsOfDay,
+  markValue,
+  mergeTrades,
+  NETWORK,
+  NOT_FILLED_TEXT,
+  NOT_TRADING,
+  POSITIONS_LOADING,
+  paperPath,
+  parseSelection,
+  positionLabel,
+  positionMark,
+  priceAfter,
+  type ReasonInput,
+  railTickers,
+  rangeLookups,
+  readSlippage,
+  referenceMarket,
+  referencePrice,
+  refusalText,
+  relayPathText,
+  type SignedBuy,
+  type SignedInput,
+  SLIPPAGE_KEY,
+  saveSlippage,
+  sessionProgress,
+  signedHash,
+  signedNext,
+  signedOrderOpen,
+  signedPolls,
+  signedText,
+  slippageFromInput,
+  stateBadge,
+  terminalPath,
+  ticketClock,
+  ticketReason,
+  toPoints,
+  tradeCash,
+  UNCONFIRMED_TEXT,
+  USED_TEXT,
+  withLive,
+} from "../../src/live/desk.ts";
+import { RelayRefused } from "../../src/live/tx/flows.ts";
+import { GuardError } from "../../src/live/tx/guard.ts";
+import { TxError } from "../../src/live/tx/send.ts";
+import intentFixture from "../fixtures/api/intent.json" with { type: "json" };
+import marketsFixture from "../fixtures/api/markets.json" with { type: "json" };
+import tradesFixture from "../fixtures/api/trades.json" with { type: "json" };
+
+const LIST = marketsFixture.data as ApiMarket[];
+const TRADES = tradesFixture.data as ApiTrade[];
+const withDate = (m: ApiMarket, date: string): ApiMarket => ({ ...m, date });
+const first = LIST[0] as ApiMarket;
+
+describe("parseSelection", () => {
+  test("reads ticker, format, level, market and outcome", () => {
+    const a = "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74";
+    expect(parseSelection(`/terminal/tsla?format=Strike&level=-200&market=${a}&outcome=1`)).toEqual(
+      { ticker: "TSLA", format: "Strike", level: -200, address: a, outcome: 1 },
+    );
+  });
+  test("defaults and bad values", () => {
+    expect(parseSelection("/terminal")).toEqual({
+      ticker: "NVDA",
+      format: "Strike",
+      level: null,
+      address: null,
+      outcome: null,
+    });
+    const s = parseSelection("/terminal/nvda?format=Range&level=100&market=0x12&outcome=-1");
+    expect(s.format).toBe("Range");
+    expect(s.level).toBeNull(); // levels apply to Strike only
+    expect(s.address).toBeNull();
+    expect(s.outcome).toBeNull();
+    expect(parseSelection("/terminal/nvda?format=Up%2Fdown").format).toBe("Up/down");
+    expect(parseSelection("/terminal/nvda?format=Nope&level=300").level).toBeNull();
+  });
+});
+
+describe("terminalPath", () => {
+  test("omits defaults, keeps the rest", () => {
+    expect(terminalPath("NVDA", { format: "Strike", level: 100 })).toBe("/terminal/nvda");
+    expect(terminalPath("NVDA", { format: "Strike", level: -500 })).toBe(
+      "/terminal/nvda?level=-500",
+    );
+    expect(terminalPath("TSLA", { format: "Up/down", level: 200 })).toBe(
+      "/terminal/tsla?format=Up%2Fdown",
+    );
+    expect(parseSelection(terminalPath("TSLA", { format: "Range" })).format).toBe("Range");
+  });
+});
+
+describe("marketsOfDay", () => {
+  const mixed = [withDate(first, "2026-11-26"), ...LIST.slice(1, 3), withDate(first, "2026-11-24")];
+  test("earliest for the TRADING list, latest for the full list", () => {
+    expect(marketsOfDay(mixed, "earliest").map((m) => m.date)).toEqual(["2026-11-24"]);
+    expect(marketsOfDay(mixed, "latest").map((m) => m.date)).toEqual(["2026-11-26"]);
+    expect(marketsOfDay([], "latest")).toEqual([]);
+  });
+});
+
+describe("rail", () => {
+  test("tickers in the known order, unknown ones last", () => {
+    const extra = { ...first, ticker: "ZZZ" };
+    expect(railTickers([extra, ...LIST], ["TSLA", "NVDA"])).toEqual(["TSLA", "NVDA", "ZZZ"]);
+  });
+  test("reference prices: +1% Yes, Range middle bucket, Up", () => {
+    const strike = referenceMarket(LIST, "NVDA", "Strike") as ApiMarket;
+    expect(strike.address).toBe("0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74");
+    expect(referencePrice(strike)).toBe(BigInt(strike.lastPricesWad[1] as string));
+    const range = referenceMarket(LIST, "NVDA", "Range") as ApiMarket;
+    expect(referencePrice(range)).toBe(
+      BigInt(range.lastPricesWad[Math.floor(range.outcomes / 2)] as string),
+    );
+    const up = referenceMarket(LIST, "NVDA", "Up/down") as ApiMarket;
+    expect(referencePrice(up)).toBe(BigInt(up.lastPricesWad[1] as string));
+    expect(referenceMarket(LIST, "AAPL", "Strike")).toBeNull();
+  });
+  test("default outcome", () => {
+    expect(defaultOutcome("RANGE", 5)).toBe(2);
+    expect(defaultOutcome("RANGE", 3)).toBe(1);
+    expect(defaultOutcome("ABOVE", 2)).toBe(1);
+    expect(defaultOutcome("UPDOWN", 2)).toBe(1);
+  });
+});
+
+describe("chart data", () => {
+  test("history windows", () => {
+    expect(historyQuery("1H", 10_000, 1_000)).toEqual({ interval: "1m", from: 6_400 });
+    expect(historyQuery("3H", 20_000, 1_000)).toEqual({ interval: "1m", from: 9_200 });
+    expect(historyQuery("Session", 20_000, 1_000)).toEqual({ interval: "5m", from: 1_000 });
+    expect(historyQuery("1H", null, 1_000)).toEqual({ interval: "1m", from: 1_000 });
+  });
+  test("points for one outcome, oldest first, live point appended", () => {
+    const h: History["points"] = [
+      {
+        ts: 20,
+        block: 2,
+        tx: "0x01",
+        logIndex: 0,
+        pricesWad: ["250000000000000000", "750000000000000000"],
+      },
+      {
+        ts: 10,
+        block: 1,
+        tx: "0x02",
+        logIndex: 0,
+        pricesWad: ["500000000000000000", "500000000000000000"],
+      },
+    ];
+    const pts = toPoints(h, 1);
+    expect(pts).toEqual([
+      { ts: 10, value: 0.5 },
+      { ts: 20, value: 0.75 },
+    ]);
+    expect(toPoints(h, 2)).toEqual([]);
+    expect(withLive(pts, { ts: 30, value: 0.8 })).toHaveLength(3);
+    expect(withLive(pts, { ts: 20, value: 0.8 })).toBe(pts);
+    expect(withLive([], { ts: 30, value: 0.8 })).toEqual([]);
+  });
+  test("bucketed history uses each bucket's close; a missing outcome is skipped", () => {
+    const w = (x: string) => `${x}00000000000000000`;
+    const h: History["points"] = [
+      {
+        ts: 120,
+        open: [w("4"), w("6")],
+        high: [w("5"), w("6")],
+        low: [w("4"), w("5")],
+        close: [w("3"), null],
+      },
+      {
+        ts: 60,
+        open: [w("5"), w("5")],
+        high: [w("5"), w("5")],
+        low: [w("5"), w("5")],
+        close: [w("4"), w("6")],
+      },
+    ];
+    expect(toPoints(h, 0)).toEqual([
+      { ts: 60, value: 0.4 },
+      { ts: 120, value: 0.3 },
+    ]);
+    expect(toPoints(h, 1)).toEqual([{ ts: 60, value: 0.6 }]);
+  });
+  test("a trade point with a hole (null) for an outcome is skipped for that outcome", () => {
+    const h: History["points"] = [
+      { ts: 10, block: 1, tx: "0x01", logIndex: 0, pricesWad: [null, "500000000000000000"] },
+      { ts: 20, block: 2, tx: "0x02", logIndex: 0, pricesWad: ["250000000000000000", null] },
+    ];
+    expect(toPoints(h, 0)).toEqual([{ ts: 20, value: 0.25 }]);
+    expect(toPoints(h, 1)).toEqual([{ ts: 10, value: 0.5 }]);
+  });
+});
+
+describe("live market", () => {
+  const detail: ApiMarketDetail = {
+    ...first,
+    volume: "99",
+    live: { block: 50, state: "RESOLVED", pricesWad: ["1", "2"] },
+  };
+  test("markets.get's head prices and state replace the list row's", () => {
+    const m = liveMarket(first, detail, {});
+    expect(m.lastPricesWad).toEqual(["1", "2"]);
+    expect(m.state).toBe("RESOLVED");
+    expect(m.volume).toBe("99");
+    expect("live" in m).toBe(false);
+    expect(liveMarket(first, null, {})).toEqual(first);
+  });
+  test("the stream's prices and final state come last", () => {
+    const m = liveMarket(first, detail, {
+      pricesWad: ["3", "4"],
+      state: "VOIDED",
+      winner: null,
+      voidReason: "TIE_ZONE",
+    });
+    expect(m.lastPricesWad).toEqual(["3", "4"]);
+    expect(m.state).toBe("VOIDED");
+    expect(m.voidReason).toBe("TIE_ZONE");
+  });
+  test("priceAfter reads the quoted outcome from the off-chain array", () => {
+    expect(priceAfter({ outcome: 1, priceAfterWad: ["576", "424"] })).toBe(424n);
+    expect(priceAfter({ outcome: 2, priceAfterWad: ["576", "424"] })).toBeNull();
+  });
+  test("positionMark: latest price while trading, 1 or 0 once resolved, void price once voided", () => {
+    const W = 10n ** 18n;
+    const base = { winner: null, voidPricesWad: [], lastPricesWad: ["300", "700"] };
+    expect(positionMark({ ...base, state: "TRADING" }, 1)).toEqual({ wad: 700n, estimate: true });
+    expect(positionMark({ ...base, state: "RESOLVED", winner: 1 }, 1)).toEqual({
+      wad: W,
+      estimate: false,
+    });
+    expect(positionMark({ ...base, state: "RESOLVED", winner: 1 }, 0)).toEqual({
+      wad: 0n,
+      estimate: false,
+    });
+    expect(positionMark({ ...base, state: "RESOLVED" }, 0)).toBeNull();
+    expect(positionMark({ ...base, state: "VOIDED", voidPricesWad: ["400", "600"] }, 0)).toEqual({
+      wad: 400n,
+      estimate: false,
+    });
+    expect(positionMark({ ...base, state: "TRADING" }, 5)).toBeNull();
+  });
+});
+
+describe("ticketReason", () => {
+  const ok: ReasonInput = {
+    side: "buy",
+    walletReady: true,
+    contracts: "ready",
+    geoAllowsBuy: true,
+    state: "TRADING",
+    blockTs: 100,
+    haltTs: 200,
+    shares: 100_000_000n,
+    quoteError: null,
+    held: null,
+  };
+  test("no reason when everything is in order", () => {
+    expect(ticketReason(ok)).toBeNull();
+    expect(ticketReason({ ...ok, side: "sell", held: 100_000_000n })).toBeNull();
+  });
+  test("each reason in order", () => {
+    // Every condition fails at once; peel them off one at a time.
+    let i: ReasonInput = {
+      ...ok,
+      walletReady: false,
+      contracts: "error",
+      geoAllowsBuy: false,
+      state: "VOIDED",
+      blockTs: 300,
+      shares: null,
+      quoteError: new ApiError("RATE_LIMITED", 429, ""),
+    };
+    expect(ticketReason(i)).toBe(NETWORK);
+    i = { ...i, walletReady: true };
+    expect(ticketReason(i)).toBe(CONTRACTS_ERROR);
+    expect(ticketReason({ ...i, contracts: "loading" })).toBe(CONTRACTS_LOADING);
+    i = { ...i, contracts: "ready" };
+    expect(ticketReason(i)).toBe(GEO_BUY);
+    expect(ticketReason({ ...i, side: "sell" })).toBe(NOT_TRADING); // geo never blocks a sell
+    i = { ...i, geoAllowsBuy: true };
+    expect(ticketReason(i)).toBe(NOT_TRADING);
+    i = { ...i, state: "TRADING" };
+    expect(ticketReason(i)).toBe(HALTED);
+    expect(ticketReason({ ...i, blockTs: 200 })).toBe(HALTED);
+    i = { ...i, blockTs: null };
+    expect(ticketReason(i)).toBe(BAD_SHARES);
+    i = { ...i, shares: 5_000_000n };
+    expect(ticketReason(i)).toBe("Too many requests. Try again shortly.");
+    i = { ...i, quoteError: null, side: "sell" };
+    expect(ticketReason(i)).toBe(POSITIONS_LOADING);
+    expect(ticketReason({ ...i, held: 4_500_000n })).toBe("You hold 4.5 shares of this outcome.");
+    expect(ticketReason({ ...i, held: 5_000_000n })).toBeNull();
+  });
+  test("the halt check reads the API's block time until the chain's first read arrives", () => {
+    const halted = new ApiError("MARKET_HALTED", 409, "", { market: "0x01", haltTs: 250 });
+    expect(apiBlockTs({ error: halted })).toBe(250);
+    expect(apiBlockTs({ quote: { blockTs: 180 } })).toBe(180);
+    expect(apiBlockTs({ error: new ApiError("MARKET_HALTED", 409, "") })).toBeNull();
+    expect(
+      apiBlockTs({ error: new ApiError("RATE_LIMITED", 429, "", { haltTs: 250 }) }),
+    ).toBeNull();
+    expect(apiBlockTs({ error: new Error("x") })).toBeNull();
+    expect(laterTs(null, 5)).toBe(5);
+    expect(laterTs(7, null)).toBe(7);
+    expect(laterTs(7, 5)).toBe(7);
+    expect(laterTs(5, 7)).toBe(7);
+    expect(ticketClock(null, null)).toBeNull();
+    expect(ticketClock(null, 250)).toBe(250);
+    expect(ticketClock(240, 250)).toBe(240);
+    // No chain read yet: the API's halt answer alone reports the halt, before the share count is checked.
+    const base = { ...ok, shares: null, haltTs: 250 };
+    expect(ticketReason({ ...base, blockTs: ticketClock(null, null) })).toBe(BAD_SHARES);
+    expect(
+      ticketReason({ ...base, blockTs: ticketClock(null, apiBlockTs({ error: halted })) }),
+    ).toBe(HALTED);
+  });
+  test("an up/down market awaiting its open is reported by the quote", () => {
+    expect(ticketReason({ ...ok, quoteError: new ApiError("AWAITING_OPEN", 409, "") })).toBe(
+      "This up/down market opens once its opening price is recorded.",
+    );
+  });
+});
+
+describe("numbers", () => {
+  test("fee share of gross", () => {
+    expect(feeShare(418_000n, 41_800_000n)).toBe("1.00%");
+    expect(feeShare(1n, 3n)).toBe("33.33%");
+    expect(feeShare(5n, 1_000n)).toBe("0.50%");
+    expect(feeShare(0n, 0n)).toBe("0.00%");
+  });
+  test("mark value, b, trade cash", () => {
+    expect(markValue(100_000_000n, 580_000_000_000_000_000n)).toBe(58_000_000n);
+    expect(bAsShares("50000000000000000000")).toBe("50");
+    expect(tradeCash({ side: "BUY", gross: "41800000", fee: "418000" })).toBe("−42.22 USDG");
+    expect(tradeCash({ side: "SELL", gross: "41200000", fee: "418000" })).toBe("+40.78 USDG");
+  });
+  test("session progress", () => {
+    expect(sessionProgress(null, 0, 100)).toBe(0);
+    expect(sessionProgress(50, 0, 100)).toBe(0.5);
+    expect(sessionProgress(500, 0, 100)).toBe(1);
+    expect(sessionProgress(-5, 0, 100)).toBe(0);
+  });
+});
+
+describe("trades", () => {
+  test("merge: newest first, deduplicated, limited", () => {
+    const newest = { ...(TRADES[0] as ApiTrade), block: 9_999, logIndex: 0, tx: "0xabc" as const };
+    const merged = mergeTrades([newest, TRADES[0] as ApiTrade], TRADES, 3);
+    expect(merged).toHaveLength(3);
+    expect(merged[0]).toBe(newest);
+    expect(merged[1]?.tx).toBe((TRADES[0] as ApiTrade).tx);
+    expect(new Set(mergeTrades(TRADES, TRADES).map((t) => t.tx)).size).toBe(TRADES.length);
+  });
+});
+
+describe("stateBadge", () => {
+  const v = {
+    state: "TRADING" as const,
+    winner: null,
+    voidReason: null,
+    haltTs: 200,
+    labels: ["No", "Yes"],
+  };
+  test("halted, resolved, voided", () => {
+    expect(stateBadge(v, 100)).toBeNull();
+    expect(stateBadge(v, null)).toBeNull();
+    expect(stateBadge(v, 200)).toBe("Halted");
+    expect(stateBadge({ ...v, state: "RESOLVED", winner: 1 }, 300)).toBe("Resolved: Yes");
+    expect(stateBadge({ ...v, state: "VOIDED", voidReason: "ORACLE_STALE" }, 300)).toBe(
+      "Voided: ORACLE_STALE",
+    );
+  });
+});
+
+describe("slippage storage", () => {
+  const store = (v: string | null) => ({ getItem: () => v });
+  test("reads, clamps and falls back to 50", () => {
+    expect(readSlippage(store(null))).toBe(50);
+    expect(readSlippage(store(""))).toBe(50);
+    expect(readSlippage(store("abc"))).toBe(50);
+    expect(readSlippage(store("5"))).toBe(10);
+    expect(readSlippage(store("900"))).toBe(500);
+    expect(readSlippage(store("120.6"))).toBe(121);
+    expect(readSlippage(null)).toBe(50);
+    expect(
+      readSlippage({
+        getItem: () => {
+          throw new Error("denied");
+        },
+      }),
+    ).toBe(50);
+  });
+  test("input is clamped to an integer", () => {
+    expect(slippageFromInput("")).toBe(50);
+    expect(slippageFromInput("0")).toBe(10);
+    expect(slippageFromInput("75.4")).toBe(75);
+    expect(slippageFromInput("1e9")).toBe(500);
+    expect(Number.isInteger(slippageFromInput("33.3"))).toBe(true);
+  });
+  test("saves the clamped value under the key", () => {
+    const saved: Record<string, string> = {};
+    saveSlippage(
+      {
+        setItem: (k, v) => {
+          saved[k] = v;
+        },
+      },
+      9_000,
+    );
+    expect(saved[SLIPPAGE_KEY]).toBe("500");
+    expect(() =>
+      saveSlippage(
+        {
+          setItem: () => {
+            throw new Error("full");
+          },
+        },
+        50,
+      ),
+    ).not.toThrow();
+  });
+});
+
+describe("refusals and errors", () => {
+  test("relay refusal sentences", () => {
+    expect(refusalText("UNCONFIRMED")).toBe(UNCONFIRMED_TEXT);
+    expect(refusalText("NOT_FILLED")).toBe(NOT_FILLED_TEXT);
+    expect(refusalText("RELAY_FEE_CAP")).toBe(
+      "Network fees are above the relay's limit right now. Try again later, or send from your wallet.",
+    );
+    expect(refusalText("UNKNOWN")).toBe("The request could not be completed.");
+  });
+  test("signed order window is chain time, strictly before the deadline", () => {
+    expect(signedOrderOpen(99, 100n)).toBe(true);
+    expect(signedOrderOpen(100, 100n)).toBe(false);
+    expect(signedOrderOpen(null, 100n)).toBe(false);
+  });
+  test("guard errors: API mismatches get the fixed sentence, flow checks their own", () => {
+    const api = new GuardError(
+      "eip3009.value",
+      "Refused: the order from the API failed the x check.",
+    );
+    expect(guardText(api)).toBe(
+      "The order did not match the API's data (check: eip3009.value). Nothing was signed or sent.",
+    );
+    expect(guardText(new GuardError("typed.present", "The order has nothing to sign."))).toContain(
+      "(check: typed.present)",
+    );
+    const bound = new GuardError("quote.bound", "The on-chain price moved past your limit.");
+    expect(guardText(bound)).toBe("The on-chain price moved past your limit.");
+  });
+  test("flow errors", () => {
+    expect(flowErrorText(new TxError("cancelled", null, "whatever"))).toBe(
+      "Cancelled in the wallet",
+    );
+    expect(
+      flowErrorText(new TxError("revert", "Halted", "Trading has halted for this market.")),
+    ).toBe("Trading has halted for this market.");
+    expect(flowErrorText(new ApiError("GEO_BLOCKED", 451, ""))).toBe(GEO_BUY);
+    expect(flowErrorText(new Error("x"))).toBe("The request could not be completed.");
+  });
+});
+
+describe("after an error", () => {
+  const signed: SignedBuy = {
+    mode: "eip3009",
+    intent: {
+      market: "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
+      owner: "0xC31eEA48ebC77D47E9DA426E3607C615e66C814b",
+      outcome: 1,
+      shares: 100_000_000n,
+      maxTotal: 42_430_000n,
+      deadline: 1_000n,
+      builder: "0x0000000000000000000000000000000000000000",
+      salt: `0x${"00".repeat(32)}`,
+    },
+    intentId: `0x${"11".repeat(32)}`,
+    signature: "0x00",
+    deadline: 1_000n,
+    permit: null,
+  };
+  const hash = `0x${"22".repeat(32)}` as const;
+  test("a broadcast with an unknown outcome is never offered again", () => {
+    const a = afterError(new TxError("network", null, "x", hash));
+    expect(a).toEqual({ kind: "unknown", hash });
+  });
+  test("a relay refusal goes to the signed-order check", () => {
+    const r = new RelayRefused(signed, "UNCONFIRMED", hash);
+    const a = afterError(r);
+    expect(a.kind).toBe("signed");
+    if (a.kind === "signed") expect(a.refusal).toBe(r);
+  });
+  test("nothing broadcast: retry allowed", () => {
+    expect(afterError(new TxError("cancelled", null, "x"))).toEqual({
+      kind: "retry",
+      text: "Cancelled in the wallet",
+      requote: false,
+    });
+    expect(
+      afterError(new TxError("revert", "Halted", "Trading has halted for this market.")).kind,
+    ).toBe("retry");
+    const g = afterError(
+      new GuardError("quote.bound", "The on-chain price moved past your limit."),
+    );
+    expect(g).toEqual({
+      kind: "retry",
+      text: "The on-chain price moved past your limit.",
+      requote: true,
+    });
+    expect(afterError(new GuardError("eip3009.to", "Refused: x")).kind).toBe("retry");
+  });
+});
+
+describe("signedNext", () => {
+  const base = intentFixture.data as IntentStatus;
+  const relay = base.relay as NonNullable<IntentStatus["relay"]>;
+  const st = (
+    over: Partial<IntentStatus>,
+    rel: Partial<typeof relay> | null = {},
+  ): IntentStatus => ({
+    ...base,
+    ...over,
+    relay: rel === null ? null : { ...relay, ...rel },
+  });
+  const input = (over: Partial<SignedInput>): SignedInput => ({
+    source: "relay",
+    code: "UNCONFIRMED",
+    status: st({}),
+    apiFailed: false,
+    timedOut: false,
+    blockTs: 500,
+    deadline: 1_000n,
+    proof: "pending",
+    ...over,
+  });
+  test("before the first answer, and when the API cannot be read", () => {
+    expect(signedNext(input({ status: null }))).toBe("checking");
+    expect(signedNext(input({ status: null, apiFailed: true }))).toBe("unknown");
+  });
+  test("relay sent: wait, never resend", () => {
+    expect(signedNext(input({}))).toBe("waiting");
+    expect(signedPolls("waiting")).toBe(true);
+  });
+  test("relay mined: filled only once the fill is proven on chain (B7, §6.4)", () => {
+    const mined = st({ executed: true }, { status: "mined" });
+    // The API's word alone is not enough: wait for the site's own receipt check.
+    expect(signedNext(input({ status: mined }))).toBe("waiting");
+    expect(signedNext(input({ status: st({}, { status: "mined" }) }))).toBe("waiting");
+    expect(signedNext(input({ status: mined, proof: "proven" }))).toBe("filled");
+    // A failed proof is never offered again and never shown as filled.
+    expect(signedNext(input({ status: mined, proof: "failed" }))).toBe("unknown");
+    expect(
+      signedNext(input({ status: st({ executed: false }, { status: "mined" }), proof: "failed" })),
+    ).toBe("unknown");
+    // Still unproven when the polling budget is spent: unknown, no resend.
+    expect(signedNext(input({ status: mined, timedOut: true }))).toBe("unknown");
+    // A proof that lands after the budget still shows the fill.
+    expect(signedNext(input({ status: mined, timedOut: true, proof: "proven" }))).toBe("filled");
+  });
+  test("relay mined without a transaction hash cannot be proven: unknown", () => {
+    expect(signedNext(input({ status: st({}, { status: "mined", txHash: null }) }))).toBe(
+      "unknown",
+    );
+  });
+  test("fillToProve names the relay's hash only for a mined relay order", () => {
+    const hash = relay.txHash as `0x${string}`;
+    expect(fillToProve(input({ status: st({}, { status: "mined" }) }))).toBe(hash);
+    expect(fillToProve(input({ status: st({}, { status: "sent" }) }))).toBeNull();
+    expect(
+      fillToProve(input({ status: st({}, { status: "mined" }), code: "NOT_FILLED" })),
+    ).toBeNull();
+    expect(
+      fillToProve(input({ status: st({}, { status: "mined" }), source: "wallet" })),
+    ).toBeNull();
+    expect(fillToProve(input({ status: st({}, { status: "mined", txHash: null }) }))).toBeNull();
+    expect(fillToProve(input({ status: null }))).toBeNull();
+  });
+  test("mined without the fill (checked on chain): new quote only", () => {
+    expect(signedNext(input({ code: "NOT_FILLED", status: st({}, { status: "mined" }) }))).toBe(
+      "reverted",
+    );
+  });
+  test("superseded or executed: used, no resend", () => {
+    expect(signedNext(input({ status: st({}, { status: "superseded" }) }))).toBe("used");
+    expect(signedNext(input({ status: st({ executed: true }, { status: "dropped" }) }))).toBe(
+      "used",
+    );
+    expect(signedNext(input({ status: st({ executed: true }, null) }))).toBe("used");
+  });
+  test("dropped: offer only when executed is false, not when unknown (null)", () => {
+    expect(signedNext(input({ status: st({ executed: null }, { status: "dropped" }) }))).toBe(
+      "unknown",
+    );
+    expect(signedNext(input({ code: "RELAY_FEE_CAP", status: st({ executed: null }, null) }))).toBe(
+      "unknown",
+    );
+  });
+  test("after the polling budget, undecided states become unknown", () => {
+    expect(signedNext(input({ timedOut: true }))).toBe("unknown"); // was waiting
+    expect(signedNext(input({ status: null, timedOut: true }))).toBe("unknown"); // was checking
+    expect(signedNext(input({ status: st({}, { status: "dropped" }), timedOut: true }))).toBe(
+      "offer",
+    );
+  });
+  test("dropped: offer while before the deadline (chain time), else expired", () => {
+    expect(signedNext(input({ status: st({}, { status: "dropped" }) }))).toBe("offer");
+    expect(signedNext(input({ status: st({}, { status: "dropped" }), blockTs: 1_000 }))).toBe(
+      "expired",
+    );
+    expect(signedNext(input({ status: st({}, { status: "dropped" }), blockTs: null }))).toBe(
+      "unknown",
+    );
+  });
+  test("reverted: never this intent again", () => {
+    expect(signedNext(input({ status: st({}, { status: "reverted" }) }))).toBe("reverted");
+    expect(signedPolls("reverted")).toBe(false);
+  });
+  test("no relay record", () => {
+    // Not stored and no deadline: the relay decides; with no relay record either, unknown.
+    expect(signedNext(input({ status: st({ stored: false, deadline: null }, null) }))).toBe(
+      "unknown",
+    );
+    // An outright refusal (the relay never took it): offer.
+    expect(signedNext(input({ code: "RELAY_FEE_CAP", status: st({}, null) }))).toBe("offer");
+    // A relay answer after which it may have submitted: unknown.
+    expect(signedNext(input({ code: "TIMEOUT", status: st({}, null) }))).toBe("unknown");
+    expect(signedNext(input({ code: "UNKNOWN", status: st({}, null) }))).toBe("unknown");
+  });
+  test("the user's own broadcast: wait for executed, never resend", () => {
+    const w = { source: "wallet" as const, code: "" };
+    expect(signedNext(input({ ...w, status: st({}, { status: "dropped" }) }))).toBe("unknown");
+    expect(signedNext(input({ ...w, status: st({ executed: true }, { status: "dropped" }) }))).toBe(
+      "used",
+    );
+    expect(signedNext(input({ ...w, status: st({}, { status: "mined" }) }))).toBe("unknown");
+  });
+  test("texts and hash", () => {
+    expect(signedText("used")).toBe(USED_TEXT);
+    expect(signedText("expired")).toBe("This signed order has expired. Review a new quote.");
+    expect(signedHash("relay", st({}, null), hash2)).toBe(hash2);
+    expect(signedHash("relay", st({}), null)).toBe(relay.txHash);
+    // The user's own broadcast, never the relay's hash.
+    expect(signedHash("wallet", st({}), hash2)).toBe(hash2);
+  });
+  test("intent answers count only for the intent asked about", () => {
+    const id = base.intentId;
+    const other = `0x${"44".repeat(32)}` as const;
+    const mined = st({ executed: true }, { status: "mined" });
+    // An answer left over from an earlier review is no answer for this one.
+    expect(intentAnswer({ intentId: other, status: mined, failed: false }, id)).toEqual({
+      status: null,
+      apiFailed: false,
+    });
+    expect(intentAnswer({ intentId: other, status: null, failed: true }, id)).toEqual({
+      status: null,
+      apiFailed: false,
+    });
+    expect(intentAnswer(null, id)).toEqual({ status: null, apiFailed: false });
+    // Case-insensitive match.
+    const upper = id.toUpperCase().replace("0X", "0x") as `0x${string}`;
+    expect(intentAnswer({ intentId: upper, status: mined, failed: false }, id).status).toBe(mined);
+    // A payload naming another intent is ignored even under the right key.
+    const wrong = { ...mined, intentId: other };
+    expect(intentAnswer({ intentId: id, status: wrong, failed: false }, id).status).toBeNull();
+    // So a stale "mined" cannot drive a new review to "filled".
+    const a = intentAnswer({ intentId: other, status: mined, failed: false }, id);
+    expect(signedNext(input({ ...a }))).toBe("checking");
+  });
+  test("range positions outside today's list are looked up", () => {
+    const x = "0x00000000000000000000000000000000000000aa" as const;
+    const pos = [
+      { market: x, kind: "RANGE" as const, shares: "1000000" },
+      { market: x, kind: "RANGE" as const, shares: "2000000" },
+      { market: first.address, kind: "RANGE" as const, shares: "1000000" }, // listed today
+      {
+        market: "0x00000000000000000000000000000000000000bb" as const,
+        kind: "ABOVE" as const,
+        shares: "1",
+      },
+      {
+        market: "0x00000000000000000000000000000000000000cc" as const,
+        kind: "RANGE" as const,
+        shares: "0",
+      },
+    ];
+    expect(rangeLookups(pos, LIST)).toEqual([x]);
+  });
+  test("position labels by kind", () => {
+    expect(positionLabel("ABOVE", 1)).toBe("Yes");
+    expect(positionLabel("ABOVE", 0)).toBe("No");
+    expect(positionLabel("UPDOWN", 0)).toBe("Down");
+    expect(positionLabel("UPDOWN", 1)).toBe("Up");
+    expect(positionLabel("RANGE", 2)).toBe("Bucket 3");
+  });
+});
+const hash2 = `0x${"33".repeat(32)}` as const;
+
+describe("relayPathText", () => {
+  test("no gas from the user only when USDG signs with EIP-3009 (no approval)", () => {
+    expect(relayPathText("eip3009")).toBe(
+      "Signed order, sent by the Closari relayer: no gas from you",
+    );
+    for (const mode of ["permit2", "unknown", null] as const) {
+      const t = relayPathText(mode);
+      expect(t).toStartWith("Signed order, sent by the Closari relayer.");
+      expect(t).not.toContain("no gas from you");
+      expect(t).toContain("Permit2 approval");
+    }
+  });
+});
+
+describe("paths from API data", () => {
+  test("ticker segments are encoded", () => {
+    expect(terminalPath("A/B?x")).toBe("/terminal/a%2Fb%3Fx");
+    expect(paperPath("NVDA")).toBe("/paper/nvda");
+    expect(paperPath("a/../b")).toBe("/paper/a%2F..%2Fb");
+  });
+});

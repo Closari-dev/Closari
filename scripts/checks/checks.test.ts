@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { nginxHeaders } from "../../apps/site/security-headers.mjs";
 import { apiCopyHits, copyStrings } from "./check-api-copy.ts";
 import { bannedIn } from "./check-banned-words.ts";
 import { coverageOf } from "./check-coverage.ts";
 import { imageErrors, tsDepErrors } from "./check-deps.ts";
 import { multiplierViolations } from "./check-multiplier.ts";
+import { copyHits } from "./check-site-copy.ts";
 
 describe("multiplier rule (I11)", () => {
   test("flags multiplier arithmetic outside PriceMath", () => {
@@ -112,6 +114,53 @@ describe("dependency lock: ts and images", () => {
       "b.yml: timescale (timescale/timescaledb:2.32.3-pg16@sha256:aa) is missing",
       "b.yml: unpinned timescale/timescaledb reference timescale/timescaledb:latest-pg16",
     ]);
+  });
+});
+
+describe("site copy check", () => {
+  test("flags a word in a string, not in a comment", () => {
+    const h = copyHits("a.tsx", 'const x = "Earn more"; // earn');
+    expect(h).toHaveLength(1);
+    expect(h[0]).toMatchObject({ hit: "earn", line: 1 });
+  });
+  test("flags JSX text", () => {
+    expect(copyHits("a.jsx", "const p = <p>No odds here</p>;").map((h) => h.hit)).toEqual(["odds"]);
+  });
+  test("flags a phrase in a template", () => {
+    const src = ["const t = `a rate of return ", "$", "{x}`;"].join("");
+    expect(copyHits("a.ts", src).map((h) => h.hit)).toEqual(["rate of return"]);
+  });
+  test("ignores identifiers and plain code", () => {
+    expect(copyHits("a.ts", "function f(){ return 1 }")).toEqual([]);
+    expect(copyHits("a.ts", "const returns = 1;")).toEqual([]);
+  });
+  test("skips className values and module specifiers", () => {
+    expect(copyHits("a.tsx", 'const i = <i className="bet" />;')).toEqual([]);
+    expect(copyHits("a.ts", 'import x from "./earn";')).toEqual([]);
+  });
+});
+
+describe("site copy check, hyphens and attributes", () => {
+  test("hyphenated and prefixed words hit", () => {
+    expect(copyHits("a.ts", 'const a = "high-yield";')[0]?.hit).toBe("yield");
+    expect(copyHits("a.ts", 'const a = "no-odds";')[0]?.hit).toBe("odds");
+    expect(copyHits("a.ts", 'const a = "$earn";')[0]?.hit).toBe("earn");
+    expect(copyHits("a.ts", 'const a = "risk-free";')[0]?.hit).toBe("risk-free");
+  });
+  test("attribute strings are scanned, className is not", () => {
+    expect(copyHits("a.tsx", 'const a = <input placeholder="your odds" />;')).toHaveLength(1);
+    expect(copyHits("a.tsx", 'const a = <b aria-label="guaranteed" />;')).toHaveLength(1);
+  });
+  test("template middle and tail are scanned", () => {
+    const src = ["const t = `a ", "$", "{x} partner ", "$", "{y} wagers`;"].join("");
+    expect(copyHits("a.ts", src).map((h) => h.hit)).toEqual(["partner", "wagers"]);
+  });
+});
+
+describe("nginxHeaders", () => {
+  test("refuses values that are unsafe inside an nginx string", () => {
+    for (const v of ['a"b', "a\\b", "a$b"]) expect(() => nginxHeaders({ X: v })).toThrow();
+    expect(nginxHeaders({ X: "ok 'v'" })).toBe("add_header X \"ok 'v'\" always;");
   });
 });
 

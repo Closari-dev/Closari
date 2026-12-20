@@ -19,7 +19,8 @@
 > [!IMPORTANT]
 > Closari is in development. **Nothing is deployed**, no contract has had an external security review, and the
 > figures below are design proposals that will change after the 30-day settlement replay. The website in this repo
-> is a paper-trading preview with illustrative prices.
+> is a paper-trading preview with illustrative prices by default. A separate build can connect a wallet to a local
+> devnet; it is not published.
 
 ---
 
@@ -130,6 +131,42 @@ open, settling, claiming) is permissionless. The keeper is a convenience, not a 
 users: a public API and an MCP server let them read markets, quote, build and relay trades, and claim, while signing
 with their own keys.
 
+## The website
+
+`apps/site` is one codebase with two modes, chosen when it is built.
+
+**Paper mode (default).** `bun run site:build` produces the paper-trading preview. Prices and fills are
+illustrative and labelled as such, and the build makes no API or RPC request.
+
+**Live mode.** A build with network config adds a wallet-connected app on top of the same site: the terminal reads
+markets and quotes from the public API, checks the quote on chain at send time, and sends trades from the user's own
+wallet (injected wallets discovered through EIP-6963). Signed orders can be relayed or sent from the wallet, never
+both. The config is read at build time:
+
+| Variable | Meaning |
+|---|---|
+| `VITE_CLOSARI_API_URL` | Base URL of the public API (M5a) |
+| `VITE_CLOSARI_CHAIN_ID` | Chain id: `31337` for a local devnet, `4663` for Robinhood Chain |
+| `VITE_CLOSARI_RPC_URL` | JSON-RPC URL used for chain reads |
+| `VITE_CLOSARI_FACTORY` | `MarketFactory` address |
+| `VITE_CLOSARI_EXPLORER_URL` | Optional. Block explorer base URL; without it a transaction hash is shown as text |
+| `VITE_CLOSARI_BUILDER` | Optional. Builder address recorded on trades |
+| `VITE_WALLETCONNECT_PROJECT_ID` | Reserved. WalletConnect is not wired in this milestone |
+
+If any required value is missing or invalid the build is a paper build. `apps/site/env/devnet/.env.devnet` holds
+loopback values for a local devnet; `bun run site:build:live` builds with it.
+
+Pages in a live build: the terminal, **portfolio** (positions, fills, estimated and final P&L), **pool** (deposit,
+withdraw, queue), **staking** ($CLSR tiers and API keys), **settlements** (per-market settlement detail), **status**
+(service state, halts and relay), and **stats**. Two pages are in every build, paper or live: **recovery** (keep
+access to your funds: Closari never holds keys and cannot restore a lost one) and **if Closari stops** (each exit
+that lives in the contracts, with the contract, function and who may call it). The network is shown in the header
+("Local devnet · test tokens" or "Robinhood Chain"). The site sends a Content-Security-Policy built from the same
+config; see `infra/README.md`.
+
+    bun run site:build:live      # live build against the devnet config
+    bun run site:e2e             # Playwright smoke on anvil with a stub of the M5a API (ports 18701-18703)
+
 Official links: [x.com/closari_rh](https://x.com/closari_rh)
 
 ## Roadmap
@@ -142,7 +179,7 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 | **M4** | Keeper and Hermes client | ✅ built and merged |
 | **M5a** | Indexer, public API and monitor | ✅ built and merged |
 | M5b | Wallet-connected site on the public API | built, merging next |
-| M6 | MCP server for agents | built, merging next |
+| **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | built, merging next |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
 | M8 | Security pass, 30-day settlement replay, external review, mainnet | next |
 
@@ -156,6 +193,7 @@ Open design decisions are tracked in the
   update only on 0.5% moves, so at 16:00 the cross-check is often stale and Pyth alone governs.
 - **The house pool can lose**, up to the full budget of every market on a given day.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
+- **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).
 - **Access is restricted.** The front end, API, MCP server and relayer block the United States, Canada, the United
   Kingdom, the EU/EEA and other restricted or sanctioned jurisdictions. Contracts cannot be geofenced, and legal risk
   is real.
@@ -168,10 +206,10 @@ Open design decisions are tracked in the
 
 | Path | What |
 |---|---|
-| `apps/site` | The paper-trading website (React/Vite) |
+| `apps/site` | The website (React/Vite): paper trading by default, live mode with network config |
 | `contracts` | Foundry project (`@closari/contracts`) |
 | `packages/core` | Generated ABIs, calendar and strike references (`@closari/core`) |
-| `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `indexer` and `api` from M5a; `mcp` and `calendar` later |
+| `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `indexer` and `api` from M5a; `mcp` from M6; `calendar` later |
 | `packages/{service,db}` | Shared service code (logging, alerts, discovery, the log pager) and the Postgres schema and migrations (M5a) |
 | `infra` | OVH VPS stack (Caddy, Postgres, indexer, API) and shared-host run files; see `infra/README.md` |
 | `docs/superpowers/specs` | Design spec, interface change log, cross-milestone obligations, open decisions |

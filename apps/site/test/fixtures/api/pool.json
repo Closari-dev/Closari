@@ -1,0 +1,73 @@
+{
+  "data": {
+    "block": 1204,
+    "freeCash": "900000000",
+    "reserved": "100000000",
+    "navInstant": "1000000000",
+    "navDeposit": "1005000000",
+    "totalSupply": "980000000",
+    "navPerShareInstant": "1020408",
+    "navPerShareDeposit": "1025510",
+    "limits": {
+      "maxBudgetBps": 1000,
+      "maxReservedBps": 5000,
+      "exitFeeBps": 25
+    },
+    "queue": {
+      "head": "3",
+      "length": "2",
+      "queuedShares": "150000000",
+      "estimate": "153000000",
+      "owedTotal": "0"
+    },
+    "depositFreezeFrom": null,
+    "changes": {
+      "days7": {
+        "since": 1794925800,
+        "navPerShareInstant": {
+          "before": "1010000",
+          "now": "1020408",
+          "changeBps": 103
+        },
+        "navPerShareDeposit": {
+          "before": "1010000",
+          "now": "1025510",
+          "changeBps": 103
+        }
+      },
+      "days30": {
+        "since": 1792938600,
+        "navPerShareInstant": {
+          "before": "1000000",
+          "now": "1020408",
+          "changeBps": 204
+        },
+        "navPerShareDeposit": {
+          "before": "1000000",
+          "now": "1025510",
+          "changeBps": 204
+        }
+      },
+      "sinceStart": {
+        "since": 1792074600,
+        "navPerShareInstant": {
+          "before": "1000000",
+          "now": "1020408",
+          "changeBps": 204
+        },
+        "navPerShareDeposit": {
+          "before": "1000000",
+          "now": "1025510",
+          "changeBps": 204
+        }
+      },
+      "note": "past changes over the stated windows; not annualised and not a forecast"
+    }
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

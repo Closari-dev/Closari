@@ -895,3 +895,160 @@
 .chapter-body aside .brand-name {
   font-size: 22px;
 }
+
+/* Recovery pages: the exit tables, the address lookups and the MCP client entry. */
+.recovery-page code {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+.recovery-head {
+  max-width: 1280px;
+  margin: 64px auto 0;
+  font-size: clamp(28px, 3vw, 46px);
+  letter-spacing: -0.05em;
+}
+.exit-table {
+  max-width: 1280px;
+  margin: 22px auto 0;
+}
+.exit-table table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.exit-table caption {
+  text-align: left;
+  font: 550 11px var(--mono);
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 10px 0;
+}
+.exit-table th,
+.exit-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 12px 14px 12px 0;
+  border-top: 1px solid var(--line);
+}
+.exit-table thead th {
+  font: 550 10px var(--mono);
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.exit-table thead th:nth-child(1) {
+  width: 17%;
+}
+.exit-table thead th:nth-child(2) {
+  width: 10%;
+}
+.exit-table thead th:nth-child(3) {
+  width: 20%;
+}
+.exit-table thead th:nth-child(4) {
+  width: 17%;
+}
+.exit-table tbody th {
+  font-weight: 620;
+}
+.exit-table tbody td {
+  color: var(--muted);
+}
+.exit-table td code {
+  color: var(--fg);
+}
+.exit-table td small {
+  display: block;
+  margin-top: 5px;
+  font: 10px var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.recovery-address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 18px;
+}
+.recovery-address code {
+  color: var(--fg);
+}
+.recovery-page .body-section a:not(.bracket) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.recovery-lookups {
+  margin-top: 14px;
+  display: grid;
+  gap: 10px;
+}
+.recovery-lookups div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 4px 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 15px;
+}
+.recovery-lookups dd {
+  margin: 0;
+  color: var(--muted);
+}
+.recovery-code {
+  margin: 14px 0;
+  padding: 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.recovery-code code {
+  overflow-wrap: normal;
+  white-space: pre;
+}
+.recovery-page .body-section p + p,
+.recovery-page .body-section p + .bracket {
+  margin-top: 12px;
+}
+@media (max-width: 809px) {
+  .exit-table table,
+  .exit-table tbody,
+  .exit-table tr,
+  .exit-table th,
+  .exit-table td {
+    display: block;
+    width: auto;
+  }
+  .exit-table thead {
+    display: none;
+  }
+  .exit-table tbody tr {
+    border-top: 1px solid var(--line);
+    padding: 12px 0;
+  }
+  .exit-table tbody th,
+  .exit-table tbody td {
+    border-top: 0;
+    padding: 3px 0;
+  }
+  .exit-table tbody td::before {
+    content: attr(data-label);
+    display: block;
+    font: 550 10px var(--mono);
+    letter-spacing: 0.045em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-top: 6px;
+  }
+  .exit-table tbody th {
+    font-size: 17px;
+  }
+  .recovery-lookups div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

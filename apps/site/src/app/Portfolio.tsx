@@ -1,0 +1,366 @@
+import type { Address } from "viem";
+import { errorText } from "../live/api/client.ts";
+import type { Account, BuilderInfo, DeferredClaim } from "../live/api/types.ts";
+import { terminalPath } from "../live/desk.ts";
+import { etDateTime, formatShares, formatUsdg, shortAddress } from "../live/format.ts";
+import { allows, geoBlockedText } from "../live/geo.ts";
+import { FORMAT_OF } from "../live/markets.ts";
+import {
+  builderMarkets,
+  claimMarkets,
+  DEFERRED_TEXT,
+  hasAccruals,
+  marketName,
+  outcomeLabel,
+  pnlTotals,
+} from "../live/portfolio.ts";
+import { claim, claimBuilder } from "../live/tx/flows.ts";
+import { OutcomeLine, useAction } from "./AmountForm.tsx";
+import { useLive } from "./context.ts";
+import { useApi } from "./hooks.ts";
+import NetworkGuard from "./NetworkGuard.tsx";
+import { ConnectPrompt, Empty, Figures, Page, Panel } from "./PageParts.tsx";
+
+const REFRESH_MS = 30_000;
+const STATE_TEXT = { TRADING: "Trading", RESOLVED: "Resolved", VOIDED: "Voided" } as const;
+
+function signedUsdg(v: bigint): string {
+  return v > 0n ? `+${formatUsdg(v)}` : formatUsdg(v);
+}
+
+function Positions({ account }: { account: Account }) {
+  const held = account.positions.filter((p) => BigInt(p.shares) > 0n);
+  return (
+    <Panel title="Positions">
+      {held.length === 0 ? (
+        <Empty>No open positions.</Empty>
+      ) : (
+        <div className="table-wrap">
+          <table className="live-table">
+            <thead>
+              <tr>
+                <th>Market</th>
+                <th>Outcome</th>
+                <th>Shares</th>
+                <th>State</th>
+                <th>Trading halts</th>
+              </tr>
+            </thead>
+            <tbody>
+              {held.map((p) => {
+                const shares = BigInt(p.shares);
+                const name = `${FORMAT_OF[p.kind]} · ${p.date}`;
+                return (
+                  <tr key={`${p.market}:${p.outcome}`}>
+                    <td>
+                      {p.ticker ? (
+                        <a
+                          href={terminalPath(p.ticker, {
+                            format: FORMAT_OF[p.kind],
+                            market: p.market,
+                          })}
+                        >
+                          {p.ticker} · {name}
+                        </a>
+                      ) : (
+                        `${shortAddress(p.market)} · ${name}`
+                      )}
+                    </td>
+                    <td>{outcomeLabel(p.kind, p.outcome)}</td>
+                    <td>{formatShares(shares)}</td>
+                    <td>{STATE_TEXT[p.state]}</td>
+                    <td>{etDateTime(p.haltTs)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function Claims({
+  account,
+  deferred,
+  reload,
+}: {
+  account: Account;
+  /** From /v1/positions: claims whose USDG transfer was refused. */
+  deferred: DeferredClaim[];
+  reload(): void;
+}) {
+  const { wallet, onRightChain, geo } = useLive();
+  const act = useAction(reload);
+  const entries = account.claimable.filter((c) => BigInt(c.amount) > 0n);
+  const markets = claimMarkets(entries);
+  const blocked = geoBlockedText(geo, "claim");
+  const ready = wallet.status === "connected" && onRightChain && allows(geo, "claim");
+  const send = (list: Address[], what: string) =>
+    void act.run(async (d, onStep) => {
+      const hashes = await claim(d, list, onStep);
+      if (hashes.length === 0) return "Nothing is claimable on chain right now.";
+      return hashes.length === 1 ? `Claim sent for ${what}.` : `${hashes.length} claims sent.`;
+    });
+
+  return (
+    <Panel title="Claims">
+      {entries.length === 0 ? (
+        <Empty>Nothing to claim.</Empty>
+      ) : (
+        <>
+          <ul className="live-claims">
+            {entries.map((c) => {
+              const name = marketName(c.market, account.positions);
+              const isDeferred = deferred.some(
+                (d) => d.market.toLowerCase() === c.market.toLowerCase(),
+              );
+              return (
+                <li key={c.market}>
+                  <div className="live-claim-row">
+                    <span>{name}</span>
+                    <b>{formatUsdg(BigInt(c.amount))}</b>
+                    {ready && (
+                      <button
+                        type="button"
+                        className="bracket"
+                        disabled={act.busy}
+                        onClick={() => send([c.market], name)}
+                        aria-label={`Claim ${name}`}
+                      >
+                        <span>Claim</span>
+                      </button>
+                    )}
+                  </div>
+                  {isDeferred && <p className="live-warn">{DEFERRED_TEXT}</p>}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="live-panel-actions">
+            {blocked ? (
+              <p className="ticket-error" role="status">
+                {blocked}
+              </p>
+            ) : (
+              <NetworkGuard>
+                <button
+                  type="button"
+                  className="ticket-cta"
+                  disabled={act.busy || markets.length === 0}
+                  onClick={() => send(markets, markets.length === 1 ? "1 market" : "all markets")}
+                >
+                  <span>{act.busy ? "Waiting for the wallet…" : "Claim all"}</span>
+                </button>
+              </NetworkGuard>
+            )}
+            <p className="live-note">
+              Each claim is its own transaction. Before each one the site reads the market's
+              claimable amount on chain and skips markets with nothing to claim.
+            </p>
+          </div>
+        </>
+      )}
+      <OutcomeLine outcome={act.outcome} />
+    </Panel>
+  );
+}
+
+function Totals({ account }: { account: Account }) {
+  const t = pnlTotals(account.pnl);
+  return (
+    <Panel title="Activity totals (analytics, not used for payouts)" label="Activity totals">
+      {account.pnl.length === 0 ? (
+        <Empty>No activity yet.</Empty>
+      ) : (
+        <>
+          <Figures
+            rows={[
+              ["Paid", formatUsdg(t.paid)],
+              ["Received from sales", formatUsdg(t.received)],
+              ["Claimed", formatUsdg(t.claimed)],
+              [
+                "Result at final",
+                t.resultAtFinal === null ? "Not final yet" : signedUsdg(t.resultAtFinal),
+              ],
+            ]}
+          />
+          <div className="table-wrap">
+            <table className="live-table">
+              <thead>
+                <tr>
+                  <th>Market</th>
+                  <th>Paid</th>
+                  <th>Received</th>
+                  <th>Claimed</th>
+                  <th>Result</th>
+                </tr>
+              </thead>
+              <tbody>
+                {account.pnl.map((r) => (
+                  <tr key={r.market}>
+                    <td>{marketName(r.market, account.positions)}</td>
+                    <td>{formatUsdg(BigInt(r.paid))}</td>
+                    <td>{formatUsdg(BigInt(r.received))}</td>
+                    <td>{formatUsdg(BigInt(r.claimed))}</td>
+                    <td>
+                      {r.result === null
+                        ? "Not final yet"
+                        : `${signedUsdg(BigInt(r.result))}${r.basis === "ESTIMATE" ? " · estimate at the latest prices" : ""}`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function Builder({
+  info,
+  positions,
+  reload,
+}: {
+  info: BuilderInfo;
+  positions: Account["positions"];
+  reload(): void;
+}) {
+  const act = useAction(reload);
+  const markets = builderMarkets(info);
+  const claimable = new Set(markets.map((m) => m.toLowerCase()));
+  return (
+    <Panel title="Builder rebates">
+      <div className="table-wrap">
+        <table className="live-table">
+          <thead>
+            <tr>
+              <th>Market</th>
+              <th>Fees routed</th>
+              <th>Rebate</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {info.accruals.map((a) => (
+              <tr key={a.market}>
+                <td>{marketName(a.market, positions)}</td>
+                <td>{formatUsdg(BigInt(a.fees))}</td>
+                <td>{formatUsdg(BigInt(a.amount))}</td>
+                <td>
+                  {a.claimed
+                    ? "Claimed"
+                    : claimable.has(a.market.toLowerCase())
+                      ? "Claimable"
+                      : "Not claimable yet"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="live-panel-actions">
+        <NetworkGuard>
+          <button
+            type="button"
+            className="ticket-cta"
+            disabled={act.busy || markets.length === 0}
+            onClick={() =>
+              void act.run(async (d, onStep) => {
+                await claimBuilder(d, markets, onStep);
+                return "Builder rebate claim sent.";
+              })
+            }
+          >
+            <span>{act.busy ? "Waiting for the wallet…" : "Claim builder rebates"}</span>
+          </button>
+        </NetworkGuard>
+        {markets.length === 0 && <p className="live-note">Nothing is claimable yet.</p>}
+      </div>
+      <OutcomeLine outcome={act.outcome} />
+    </Panel>
+  );
+}
+
+function Summary({ account }: { account: Account }) {
+  const { status } = useLive();
+  const cap = status ? ` of ${status.relay.caps.perAccount}` : "";
+  return (
+    <Panel title="Pool and relay">
+      <Figures
+        rows={[
+          ["Pool shares", formatShares(BigInt(account.lp.balance))],
+          ["Pool shares at the instant NAV", formatUsdg(BigInt(account.lp.valueAtNavInstant))],
+          ["Owed pool payout", formatUsdg(BigInt(account.lp.owedWithdrawal))],
+          ["Relays used today", `${account.relaysToday}${cap}`],
+        ]}
+      />
+      <p className="live-note">
+        <a href="/pool">House pool</a> · <a href="/staking">Staking</a>
+      </p>
+    </Panel>
+  );
+}
+
+export default function Portfolio(_props: { route: string }) {
+  const { api, wallet, reorgEpoch } = useLive();
+  const account = wallet.status === "connected" ? wallet.account : null;
+  const acct = useApi(
+    async () => (account ? (await api.account(account)).data : null),
+    [api, account, reorgEpoch],
+    { refreshMs: REFRESH_MS },
+  );
+  // Anyone may be a builder; an account that never was one has no accruals (or no record).
+  const builder = useApi(
+    async () => (account ? (await api.builder(account)).data : null),
+    [api, account, reorgEpoch],
+  );
+  // /v1/accounts carries no deferred flag; /v1/positions lists deferred claims.
+  const held = useApi(
+    async () => (account ? (await api.positions(account)).data : null),
+    [api, account, reorgEpoch],
+    { refreshMs: REFRESH_MS },
+  );
+  const reload = () => {
+    acct.reload();
+    builder.reload();
+    held.reload();
+  };
+
+  if (!account) {
+    return (
+      <Page title="Portfolio">
+        <Panel title="Account">
+          <ConnectPrompt />
+        </Panel>
+      </Page>
+    );
+  }
+  const a = acct.data;
+  return (
+    <Page title="Portfolio" intro={<span className="live-mono">{account}</span>}>
+      {a ? (
+        <div className="live-page-grid">
+          <div className="live-col">
+            <Positions account={a} />
+            <Totals account={a} />
+          </div>
+          <div className="live-col live-actions">
+            <Claims account={a} deferred={held.data?.deferred ?? []} reload={reload} />
+            {builder.data && hasAccruals(builder.data) && (
+              <Builder info={builder.data} positions={a.positions} reload={reload} />
+            )}
+            <Summary account={a} />
+          </div>
+        </div>
+      ) : (
+        <Panel title="Account">
+          <Empty>{acct.error ? errorText(acct.error) : "Loading…"}</Empty>
+        </Panel>
+      )}
+    </Page>
+  );
+}

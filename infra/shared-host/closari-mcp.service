@@ -1,0 +1,23 @@
+# Closari MCP server (M6): Streamable HTTP on loopback. Not installed by deploy.sh: install it by hand, after review,
+# with __USER__, __REPO__, __BUN__ and __ENV__ filled in as for the keeper unit (see infra/README.md, "MCP server (M6)").
+# Install it after the API. The env file lives outside the repository.
+[Unit]
+Description=Closari MCP server
+After=network.target
+Wants=network.target
+
+[Service]
+User=__USER__
+WorkingDirectory=__REPO__
+EnvironmentFile=__ENV__
+ExecStart=__BUN__ run apps/mcp/src/main-http.ts
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

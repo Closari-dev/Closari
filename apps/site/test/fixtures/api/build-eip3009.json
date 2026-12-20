@@ -1,0 +1,94 @@
+{
+  "data": {
+    "intentId": "0xb57305d01a3f8e205f052bd0b32de84c8a677aac8f7fcbec297e6b2468beecb0",
+    "mode": "eip3009",
+    "intent": {
+      "market": "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
+      "owner": "0xC31eEA48ebC77D47E9DA426E3607C615e66C814b",
+      "outcome": 1,
+      "shares": "100000000",
+      "maxTotal": "43000000",
+      "deadline": "1795538100",
+      "builder": "0xF4689542129d1fDb2E9874c3150D9b2e04E1CDD3",
+      "salt": "0x5ded74c9d1e5d39a6c0f05348d7dc163328a88919815fb1bf9d0d4332c6f2a5b"
+    },
+    "quote": {
+      "block": 1204,
+      "blockTs": 1795537800,
+      "side": "buy",
+      "outcome": 1,
+      "shares": "100000000",
+      "gross": "41800000",
+      "fee": "418000",
+      "total": "42218000",
+      "avgPriceWad": "418000000000000000",
+      "pricesWad": ["580000000000000000", "420000000000000000"],
+      "priceAfterWad": ["576000000000000000", "424000000000000000"],
+      "priceAfterSource": "offchain",
+      "discountBps": 0,
+      "rampActive": false,
+      "haltTs": 1795639800
+    },
+    "typedData": {
+      "domain": {
+        "name": "USDG",
+        "version": "1",
+        "chainId": 31337,
+        "verifyingContract": "0x0d6BF2fABD857FE79BF0Ff3C5239602033beADBA"
+      },
+      "types": {
+        "ReceiveWithAuthorization": [
+          {
+            "name": "from",
+            "type": "address"
+          },
+          {
+            "name": "to",
+            "type": "address"
+          },
+          {
+            "name": "value",
+            "type": "uint256"
+          },
+          {
+            "name": "validAfter",
+            "type": "uint256"
+          },
+          {
+            "name": "validBefore",
+            "type": "uint256"
+          },
+          {
+            "name": "nonce",
+            "type": "bytes32"
+          }
+        ]
+      },
+      "primaryType": "ReceiveWithAuthorization",
+      "message": {
+        "from": "0xC31eEA48ebC77D47E9DA426E3607C615e66C814b",
+        "to": "0x0B4cDD1B23b30d62B60873d5f23B103e5D7d0185",
+        "value": "43000000",
+        "validAfter": "0",
+        "validBefore": "1795538100",
+        "nonce": "0x7d24d18ecbdd7485fcfd3324c7d0660640c21ab7971dcb8f5e81b84399c0a8e8"
+      }
+    },
+    "witnessTypeString": null,
+    "direct": {
+      "to": "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
+      "data": "0x5a4b3c2d",
+      "value": "0",
+      "gas": "450000"
+    },
+    "approve": null,
+    "fundsChecked": true,
+    "gasSource": "estimate"
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

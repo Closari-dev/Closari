@@ -1,0 +1,46 @@
+import { createContext, useContext } from "react";
+import type { Address, PublicClient } from "viem";
+import type { ApiClient } from "../live/api/client.ts";
+import type { Stream, StreamStatus } from "../live/api/stream.ts";
+import type { Status } from "../live/api/types.ts";
+import type { Contracts } from "../live/chain/discover.ts";
+import type { LiveConfig } from "../live/config.ts";
+import type { GeoState } from "../live/geo.ts";
+import type { FlowDeps } from "../live/tx/flows.ts";
+import type { TxStep } from "../live/tx/send.ts";
+import type { Session, SessionState } from "../live/wallet/session.ts";
+
+export type Live = {
+  cfg: LiveConfig;
+  api: ApiClient;
+  stream: Stream;
+  reader: PublicClient;
+  contracts: Contracts | null;
+  contractsError: boolean;
+  session: Session;
+  wallet: SessionState;
+  onRightChain: boolean;
+  isMarket: (m: Address) => Promise<boolean>;
+  geo: GeoState;
+  /** False until the first /v1/geo answer or failure, so the banner does not flash on load. */
+  geoChecked: boolean;
+  status: Status | null;
+  heartbeat: { indexedBlock: number | null; headBlock: number | null } | null;
+  /** The stream socket's state; polling fallbacks run unless it is "open". */
+  streamStatus: StreamStatus;
+  reorgEpoch: number;
+  steps: TxStep[];
+  pushStep(s: TxStep): void;
+  clearSteps(): void;
+  openConnect(): void;
+  /** Null unless connected, on the right chain, contracts discovered and a wallet client exists. */
+  flowDeps(): FlowDeps | null;
+};
+
+export const LiveContext = createContext<Live | null>(null);
+
+export function useLive(): Live {
+  const live = useContext(LiveContext);
+  if (!live) throw new Error("useLive must be used inside LiveRoot");
+  return live;
+}

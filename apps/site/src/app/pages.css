@@ -1,0 +1,295 @@
+/* Portfolio, house pool and staking pages: terminal panels on the existing theme properties. */
+.live-page {
+  min-height: 70vh;
+}
+.live-page-head {
+  margin: 8px 0 22px;
+  max-width: 980px;
+}
+.live-page-head h1 {
+  margin-top: 6px;
+  font-size: clamp(40px, 4.4vw, 68px);
+  line-height: 0.98;
+  letter-spacing: -0.068em;
+}
+.live-page-intro {
+  margin-top: 12px;
+  max-width: 72ch;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.live-page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+  gap: 14px;
+  align-items: start;
+}
+.live-col {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.live-panel {
+  min-width: 0;
+  padding: 16px 19px 18px;
+  background: var(--panel);
+  border: 1px solid var(--outline);
+  border-radius: 11px;
+  box-shadow: var(--fine-bevel);
+}
+.live-panel > h2 {
+  margin: 0 0 12px;
+  font: 550 11px / 1.4 var(--mono);
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.live-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 0 24px;
+  margin: 0;
+}
+.live-figures > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.live-figures dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.live-figures dd {
+  margin: 0;
+  font: 12px var(--mono);
+  color: var(--fg);
+  text-align: right;
+}
+.live-table {
+  border-collapse: collapse;
+  width: 100%;
+  font: 11px var(--mono);
+  text-align: left;
+}
+.live-table caption {
+  padding: 14px 0 6px;
+  text-align: left;
+  font: 550 10px var(--mono);
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.live-table th,
+.live-table td {
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.live-table th {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+.live-table td a,
+.live-panel .live-note a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.live-table tr[aria-current] td {
+  color: var(--accent);
+  font-weight: 600;
+}
+.live-claims {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.live-claims li {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.live-claim-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font: 12px var(--mono);
+}
+.live-claim-row span {
+  flex: 1 1 auto;
+}
+.live-claim-row .bracket {
+  min-height: 28px;
+  font-size: 12px;
+}
+.live-empty {
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.live-panel .live-note {
+  margin-top: 10px;
+}
+.live-warn {
+  margin: 10px 0 0;
+  padding-left: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--peach);
+  border-left: 2px solid currentColor;
+}
+.live-ok {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--green);
+}
+.live-risk {
+  margin-top: 14px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg);
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.live-change-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.live-change-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 9px 0;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+.live-change-list b {
+  font: 500 13px var(--mono);
+}
+.live-change-list small {
+  font: 10px var(--mono);
+  color: var(--muted);
+}
+
+/* Amount forms: the ticket's input and call to action. */
+.live-amount .ticket-label {
+  margin-top: 0;
+}
+.live-amount .qty-input input {
+  font-size: 18px;
+}
+.live-fill {
+  flex: none;
+  padding: 3px 8px;
+  font: 10px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.live-fill:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.live-lines {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.live-lines > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 7px 0;
+}
+.live-lines dd {
+  margin: 0;
+  font: 11px var(--mono);
+  color: var(--fg);
+  text-align: right;
+}
+.live-amount .live-note {
+  margin: 8px 0 0;
+}
+.live-amount .ticket-cta,
+.live-panel-actions .ticket-cta,
+.live-key .ticket-cta {
+  margin-top: 12px;
+}
+.live-amount .ticket-cta:disabled,
+.live-panel-actions .ticket-cta:disabled,
+.live-key .ticket-cta:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.live-actions .live-guard,
+.live-panel-actions .live-guard,
+.live-key .live-guard {
+  margin-top: 12px;
+}
+.live-panel-actions {
+  margin-top: 4px;
+}
+.live-connect-prompt {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.live-connect-prompt p {
+  font-size: 14px;
+  color: var(--fg);
+}
+
+/* API key: shown once, wraps on phones. */
+.live-key {
+  margin-top: 14px;
+}
+.live-key-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.live-key-row code {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.live-claims .live-warn {
+  margin-top: 6px;
+}
+@media (max-width: 980px) {
+  .live-page-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .live-panel {
+    padding: 14px 14px 16px;
+  }
+  .live-figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

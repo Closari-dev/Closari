@@ -1,0 +1,140 @@
+import type { ReactNode } from "react";
+import { getAddress } from "viem";
+import type { AlertRow, StatusSettlement } from "../live/api/types.ts";
+import { isTxHash } from "../live/format.ts";
+import { proofCell, recomputeCell, tierText, voidText } from "../live/proof.ts";
+import { SEVERITY_TEXT, settlementPath } from "../live/records.ts";
+import { useLive } from "./context.ts";
+import "./records.css";
+
+/** A transaction hash: a link when an explorer is configured (B38), otherwise text. */
+export function TxLink({ hash }: { hash: string | null }) {
+  const { cfg } = useLive();
+  if (!hash) return <span>—</span>;
+  // API data: only a well-formed hash becomes a link; anything else is shown as text.
+  if (!cfg.explorerUrl || !isTxHash(hash))
+    return <code className="live-mono live-hash">{hash}</code>;
+  return (
+    <a
+      className="live-mono live-hash"
+      href={`${cfg.explorerUrl}/tx/${hash}`}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
+      {hash}
+    </a>
+  );
+}
+
+/** An address in checksummed form, as text. */
+export function AddressText({ address }: { address: string }) {
+  let shown = address;
+  try {
+    shown = getAddress(address);
+  } catch {
+    // not an address: shown as the API sent it
+  }
+  return <code className="live-mono live-hash">{shown}</code>;
+}
+
+/** Label and value rows on the figures style; values may hold links. */
+export function Facts({ rows }: { rows: readonly [string, ReactNode][] }) {
+  return (
+    <dl className="live-figures live-facts">
+      {rows.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Named checks with "pass" or "fail" as text and a mark beside it. */
+export function CheckList({ checks }: { checks: readonly [string, boolean][] }) {
+  if (checks.length === 0) return <p className="live-empty">No checks reported.</p>;
+  return (
+    <ul className="live-checks">
+      {checks.map(([name, ok]) => (
+        <li key={name} data-result={ok ? "pass" : "fail"}>
+          <code>{name}</code>
+          <span>
+            <span className="live-check-mark" aria-hidden="true">
+              {ok ? "✓" : "✗"}
+            </span>
+            {ok ? "pass" : "fail"}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Notes({ notes }: { notes: readonly string[] }) {
+  if (notes.length === 0) return null;
+  return (
+    <ul className="live-proof-notes" aria-label="Notes">
+      {notes.map((n) => (
+        <li key={n}>{n}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** Severity as a word and a shape, not colour alone. */
+export function Severity({ level }: { level: AlertRow["severity"] }) {
+  return <span className={`live-sev live-sev-${level}`}>{SEVERITY_TEXT[level]}</span>;
+}
+
+/** Recent token-days from /v1/status, each linked to its settlement page. */
+export function SettlementTable({ rows, caption }: { rows: StatusSettlement[]; caption?: string }) {
+  if (rows.length === 0) return <p className="live-empty">No settled token-days yet.</p>;
+  const sorted = [...rows].sort(
+    (a, b) =>
+      (a.date < b.date ? 1 : a.date > b.date ? -1 : 0) ||
+      (a.ticker ?? a.token).localeCompare(b.ticker ?? b.token),
+  );
+  return (
+    <div className="table-wrap">
+      <table className="live-table">
+        {caption && <caption>{caption}</caption>}
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Token</th>
+            <th>Tier</th>
+            <th>Final</th>
+            <th>Day void</th>
+            <th>Proof</th>
+            <th>Recompute</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((s) => (
+            <tr key={`${s.date}:${s.token}`}>
+              <td>
+                {s.ticker ? (
+                  <a
+                    href={settlementPath(s.ticker, s.date)}
+                    aria-label={`${s.ticker} settlement for ${s.date}`}
+                  >
+                    {s.date}
+                  </a>
+                ) : (
+                  s.date
+                )}
+              </td>
+              <td>{s.ticker ?? <AddressText address={s.token} />}</td>
+              <td>{tierText(s.tier)}</td>
+              <td>{s.final ? "Final" : "Not final"}</td>
+              <td>{voidText(s.dayVoid)}</td>
+              <td>{proofCell(s.proofLevel, s.verifyOk)}</td>
+              <td>{recomputeCell(s.recomputeMatches)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

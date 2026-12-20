@@ -1,0 +1,452 @@
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { Hex } from "viem";
+import {
+  afterError,
+  buyInput,
+  type FillProof,
+  fillToProve,
+  INTENT_POLL_LIMIT_MS,
+  INTENT_POLL_MS,
+  type IntentAnswer,
+  intentAnswer,
+  priceAfter,
+  refusalText,
+  relayPathText,
+  type SignedBuy,
+  type SignedState,
+  sellInput,
+  signedHash,
+  signedNext,
+  signedPolls,
+  signedText,
+} from "../live/desk.ts";
+import { etTime, formatShares, formatUsdg, isTxHash, wadToCents } from "../live/format.ts";
+import { requireAllowed } from "../live/geo.ts";
+import type { MarketView } from "../live/markets.ts";
+import { buy, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
+import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
+import { Icon } from "../shared.jsx";
+import { useLive } from "./context.ts";
+import type { Review } from "./LiveTicket.tsx";
+
+// Verbatim from the paper review in Terminal.jsx.
+const WIN_SENTENCE = "A winning share pays 1 USDG. A losing share pays 0. ";
+const VOID_SENTENCE =
+  "On a void, shares redeem at their time-weighted price and fees are refunded. The standard window is the final 60 minutes of trading. A guardian void uses the market’s full trading life.";
+
+const WALLET_PATH = "Sent from your wallet. Your wallet shows the network fee.";
+const FALLBACK_PATH = "Send from your wallet: your wallet shows the network fee.";
+
+/** An order under review together with the market as it was when the review opened. */
+export type ReviewItem = { r: Review; view: MarketView };
+
+type Phase =
+  | { kind: "idle" }
+  // A direct send was broadcast and its outcome is not known: never the same order again.
+  | { kind: "unknown"; hash: Hex }
+  // A signed order the relay refused or failed, or that the wallet broadcast without a known outcome.
+  | {
+      kind: "signed";
+      signed: SignedBuy;
+      source: "relay" | "wallet";
+      code: string;
+      hash: Hex | null;
+    };
+
+const IDLE: Phase = { kind: "idle" };
+
+function stepText(s: TxStep): string {
+  switch (s.status) {
+    case "wallet":
+      return "waiting for the wallet";
+    case "sent":
+      return "sent, waiting for a block";
+    case "confirmed":
+      return s.block !== null ? `confirmed in block ${s.block}` : "done";
+    case "cancelled":
+      return "cancelled in the wallet";
+    case "unknown":
+      return "not confirmed yet";
+    default:
+      return s.error ?? s.status;
+  }
+}
+
+function TxHash({ hash, explorerUrl }: { hash: Hex; explorerUrl: string | null }) {
+  // The relay hash comes from the API: only a well-formed hash becomes a link.
+  if (!explorerUrl || !isTxHash(hash)) return <code className="live-mono live-hash">{hash}</code>;
+  return (
+    <a
+      className="live-mono live-hash"
+      href={`${explorerUrl}/tx/${hash}`}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
+      {hash}
+    </a>
+  );
+}
+
+export default function ReviewDialog({
+  item,
+  blockTs,
+  onClose,
+  onFilled,
+  onRefresh,
+  onStale,
+}: {
+  item: ReviewItem | null;
+  /** Latest block time (protocol time); null until read. */
+  blockTs: number | null;
+  onClose(): void;
+  /** A fill landed; the text is the ticket notice. */
+  onFilled(text: string): void;
+  /** Positions may have changed (an order was used): reload account data. */
+  onRefresh(): void;
+  /** Fetch a new quote. */
+  onStale(): void;
+}) {
+  const { api, cfg, contracts, flowDeps, geo, pushStep, reader, status } = useLive();
+  const modal = useRef<HTMLDialogElement | null>(null);
+  const inFlight = useRef(false);
+  const [running, setRunning] = useState(false);
+  const [step, setStep] = useState<TxStep | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>(IDLE);
+  // Answers are kept with their intent id: only the current phase's intent may decide it.
+  const [answer, setAnswer] = useState<IntentAnswer | null>(null);
+  // The phase whose polling budget ran out (identity, so a new phase starts fresh).
+  const [spent, setSpent] = useState<Phase | null>(null);
+  // The site's own receipt check of a relay order the API reports mined (B7, §6.4): per phase and hash.
+  const [proof, setProof] = useState<{ phase: Phase; hash: Hex; result: FillProof } | null>(null);
+  const proofStarted = useRef<{ phase: Phase; hash: Hex } | null>(null);
+  const relayAllowed = !!status?.relay.enabled && !status.relay.paused;
+
+  // A new review starts clean; closing (item null) also stops any intent polling below.
+  useEffect(() => {
+    setStep(null);
+    setError(null);
+    setPhase(IDLE);
+    setAnswer(null);
+    setSpent(null);
+    setProof(null);
+    proofStarted.current = null;
+    const el = modal.current;
+    if (!el) return;
+    if (item && !el.open) el.showModal();
+    else if (!item && el.open) el.close();
+  }, [item]);
+
+  const mine = phase.kind === "signed" ? intentAnswer(answer, phase.signed.intentId) : null;
+  const toProve =
+    phase.kind === "signed" && mine
+      ? fillToProve({ source: phase.source, code: phase.code, status: mine.status })
+      : null;
+  const proofResult: FillProof =
+    proof !== null && proof.phase === phase && proof.hash === toProve ? proof.result : "pending";
+  const signedState: SignedState | null =
+    phase.kind === "signed" && mine
+      ? signedNext({
+          source: phase.source,
+          code: phase.code,
+          status: mine.status,
+          apiFailed: mine.apiFailed,
+          timedOut: spent === phase,
+          blockTs,
+          deadline: phase.signed.deadline,
+          proof: proofResult,
+        })
+      : null;
+  const stateRef = useRef(signedState);
+  stateRef.current = signedState;
+
+  // Ask the API what became of a signed order: every 3 s for up to 60 s while it is undecided.
+  useEffect(() => {
+    if (phase.kind !== "signed") return;
+    const current = phase;
+    const id = phase.signed.intentId;
+    let alive = true;
+    let ticks = 0;
+    setAnswer(null);
+    const read = () => {
+      api.intent(id).then(
+        (r) => {
+          if (alive) setAnswer({ intentId: id, status: r.data, failed: false });
+        },
+        () => {
+          // A failed read keeps the last good answer for this intent.
+          if (alive) {
+            setAnswer((a) =>
+              a && a.intentId === id
+                ? { ...a, failed: true }
+                : { intentId: id, status: null, failed: true },
+            );
+          }
+        },
+      );
+    };
+    read();
+    const timer = setInterval(() => {
+      ticks += 1;
+      if (ticks * INTENT_POLL_MS > INTENT_POLL_LIMIT_MS) {
+        clearInterval(timer);
+        if (alive) setSpent(current);
+      } else if (stateRef.current === null || signedPolls(stateRef.current)) read();
+    }, INTENT_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [phase, api]);
+
+  // "mined" from the API starts the receipt check on the site's RPC; until it passes the order shows
+  // as waiting, and a failed check shows it as unknown (never resent).
+  useEffect(() => {
+    if (phase.kind !== "signed" || toProve === null || !contracts) return;
+    const started = proofStarted.current;
+    if (started && started.phase === phase && started.hash === toProve) return;
+    const current = phase;
+    const hash = toProve;
+    proofStarted.current = { phase: current, hash };
+    setProof({ phase: current, hash, result: "pending" });
+    const report = (s: TxStep) => {
+      pushStep(s);
+      setStep(s);
+    };
+    void proveRelayFill({ reader, contracts }, current.signed, hash, report).then((result) =>
+      setProof((p) => (p && p.phase === current && p.hash === hash ? { ...p, result } : p)),
+    );
+  }, [phase, toProve, contracts, reader, pushStep]);
+
+  // Terminal answers act once per signed phase.
+  const acted = useRef<Phase | null>(null);
+  const count = item ? formatShares(item.r.shares) : "";
+  const label = item ? (item.view.labels[item.r.outcome] ?? `Outcome ${item.r.outcome + 1}`) : "";
+  useEffect(() => {
+    if (acted.current === phase) return;
+    if (signedState === "filled") {
+      acted.current = phase;
+      onFilled(`Bought ${count} ${label} shares. Sent by the Closari relayer.`);
+    } else if (signedState === "used") {
+      acted.current = phase;
+      onRefresh();
+    }
+  }, [signedState, phase, count, label, onFilled, onRefresh]);
+
+  if (!item) {
+    return (
+      <dialog className="review-modal" ref={modal} onClose={onClose} aria-label="Order review" />
+    );
+  }
+  const { r, view } = item;
+  const buying = r.side === "buy";
+  const q = r.quote;
+  const after = priceAfter(q);
+
+  const onStep = (s: TxStep) => {
+    pushStep(s);
+    setStep(s);
+  };
+
+  async function run(work: () => Promise<string>, signed: SignedBuy | null) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setRunning(true);
+    setError(null);
+    try {
+      onFilled(await work());
+    } catch (e) {
+      const next = afterError(e);
+      if (next.kind === "signed") {
+        const x = next.refusal;
+        setPhase({
+          kind: "signed",
+          signed: x.signed,
+          source: "relay",
+          code: x.code,
+          hash: x.txHash,
+        });
+      } else if (next.kind === "unknown") {
+        setPhase(
+          signed
+            ? { kind: "signed", signed, source: "wallet", code: "", hash: next.hash }
+            : { kind: "unknown", hash: next.hash },
+        );
+      } else {
+        setError(next.text);
+        if (next.requote) onStale();
+      }
+    } finally {
+      inFlight.current = false;
+      setRunning(false);
+    }
+  }
+
+  function confirm() {
+    const deps = flowDeps();
+    if (!deps) {
+      setError("Connect a wallet on the right network first.");
+      return;
+    }
+    void run(async () => {
+      if (buying) {
+        // The ticket gated on the region; check again at the action (defence in depth).
+        requireAllowed(geo, "buy");
+        // r.outcome is the on-chain index the ticket picked (ABOVE 1 = Yes, UPDOWN 1 = Up).
+        const res = await buy(deps, buyInput(view, r, relayAllowed), onStep);
+        const path =
+          res.path === "relay" ? "Sent by the Closari relayer." : "Sent from your wallet.";
+        return `Bought ${count} ${label} shares. ${path}`;
+      }
+      await sell(deps, sellInput(view, r), onStep);
+      return `Sold ${count} ${label} shares.`;
+    }, null);
+  }
+
+  function sendSigned(signed: SignedBuy) {
+    const deps = flowDeps();
+    if (!deps) {
+      setError("Connect a wallet on the right network first.");
+      return;
+    }
+    void run(async () => {
+      requireAllowed(geo, "buy");
+      await sendSignedBuy(deps, signed, onStep);
+      return `Bought ${count} ${label} shares. Sent from your wallet.`;
+    }, signed);
+  }
+
+  const close = () => modal.current?.close();
+  const newQuote = () => {
+    onStale();
+    close();
+  };
+  const lines: [string, string][] = [
+    ["Outcome", label],
+    ["Average price", wadToCents(BigInt(q.avgPriceWad))],
+    ["Price after (computed off-chain)", after === null ? "—" : wadToCents(after)],
+    ["Fee included", formatUsdg(BigInt(q.fee))],
+    [buying ? "Total cost" : "Net proceeds", formatUsdg(BigInt(q.total))],
+  ];
+  if (buying) lines.push(["Payout if correct", formatUsdg(r.shares)]);
+  const path =
+    phase.kind === "signed"
+      ? FALLBACK_PATH
+      : buying && relayAllowed && phase.kind === "idle"
+        ? relayPathText(status?.usdg.mode ?? null)
+        : WALLET_PATH;
+
+  const endButtons = (
+    <div className="live-desk-actions">
+      <button type="button" className="bracket" onClick={newQuote}>
+        <span>Review a new quote</span>
+      </button>
+      <button type="button" className="bracket" onClick={close}>
+        <span>Close</span>
+      </button>
+    </div>
+  );
+
+  let body: ReactNode;
+  if (phase.kind === "unknown") {
+    body = (
+      <div className="live-desk-refusal" role="alert">
+        <p>{UNKNOWN_TEXT}</p>
+        <TxHash hash={phase.hash} explorerUrl={cfg.explorerUrl} />
+        {endButtons}
+      </div>
+    );
+  } else if (phase.kind === "signed" && signedState !== null) {
+    const hash = signedHash(phase.source, mine?.status ?? null, phase.hash);
+    body = (
+      <div className="live-desk-refusal" role="alert">
+        {phase.source === "relay" && <p>{refusalText(phase.code)}</p>}
+        <p className="live-desk-signed">{signedText(signedState)}</p>
+        {hash && <TxHash hash={hash} explorerUrl={cfg.explorerUrl} />}
+        {signedState === "offer" && (
+          <>
+            <p className="live-desk-signed">Valid until {etTime(Number(phase.signed.deadline))}.</p>
+            <button
+              type="button"
+              className="ticket-cta"
+              disabled={running}
+              onClick={() => sendSigned(phase.signed)}
+            >
+              <span>{running ? "Working…" : "Send this signed order from your wallet"}</span>
+              <Icon name="arrow" />
+            </button>
+            {phase.code === "RELAY_FEE_CAP" && (
+              <button type="button" className="bracket" disabled={running} onClick={close}>
+                <span>Try again later</span>
+              </button>
+            )}
+          </>
+        )}
+        {(signedState === "expired" ||
+          signedState === "reverted" ||
+          signedState === "unknown" ||
+          signedState === "used") &&
+          endButtons}
+        {(signedState === "checking" || signedState === "waiting") && (
+          <button type="button" className="bracket" onClick={close}>
+            <span>Close</span>
+          </button>
+        )}
+      </div>
+    );
+  } else {
+    body = (
+      <button type="button" className="ticket-cta" disabled={running} onClick={confirm}>
+        {running ? "Working…" : `Confirm ${buying ? "buy" : "sell"}`}
+        <Icon name="check" />
+      </button>
+    );
+  }
+
+  return (
+    <dialog
+      className="review-modal"
+      ref={modal}
+      onClose={onClose}
+      onCancel={(e) => {
+        if (inFlight.current) e.preventDefault();
+      }}
+      aria-labelledby="live-review-title"
+    >
+      <div className="modal-top">
+        <p className="eyebrow">Order preview / Quote at block {q.block}</p>
+        <button type="button" aria-label="Close review" disabled={running} onClick={close}>
+          <Icon name="close" />
+        </button>
+      </div>
+      <h2 id="live-review-title">
+        {buying ? "Buy" : "Sell"} {count} shares
+      </h2>
+      <p>{view.question}</p>
+      <dl className="quote-lines">
+        {lines.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="review-risk">
+        {buying ? WIN_SENTENCE : ""}
+        {VOID_SENTENCE}
+      </p>
+      <p className="live-desk-path">{path}</p>
+      {step && (
+        <p className="live-desk-step" role="status">
+          {step.label}: {stepText(step)}
+        </p>
+      )}
+      {error && (
+        <p className="live-error" role="alert">
+          {error}
+        </p>
+      )}
+      {body}
+    </dialog>
+  );
+}

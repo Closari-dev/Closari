@@ -1,0 +1,67 @@
+// Checks the built site in apps/site/dist (spec B1, B24).
+//   node apps/site/verification/bundle-check.mjs          paper build: one JS chunk, no wallet or viem code,
+//                                                         and a CSP whose connect-src is 'self' only
+//   node apps/site/verification/bundle-check.mjs --live   live build: the proof verifier is only in a chunk
+//                                                         loaded on demand, never with the first page
+// Both: no server code (hono, tRPC, zod) in any chunk. The site imports the API's types only (src/live/api/types.ts).
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+
+const dist = new URL("../dist/", import.meta.url);
+const live = process.argv.includes("--live");
+const html = readFileSync(new URL("index.html", dist), "utf8");
+const assets = new URL("assets/", dist);
+const chunks = readdirSync(assets).filter((f) => f.endsWith(".js"));
+const text = new Map(chunks.map((f) => [f, readFileSync(new URL(f, assets), "utf8")]));
+
+const entries = [...html.matchAll(/<script[^>]*\ssrc="\/assets\/([^"]+\.js)"/g)].map((m) => m[1]);
+assert.equal(entries.length, 1, `one entry script in index.html, found ${entries.length}`);
+const entry = entries[0];
+assert.ok(text.has(entry), `the entry ${entry} is in dist/assets`);
+
+// String literals each library carries in its runtime code (minification keeps them).
+const SERVER_MARKERS = [
+  ["hono", "next() called multiple times"],
+  ["hono", "This context has no ExecutionContext"],
+  ["tRPC", "TRPCError"],
+  ["zod", "ZodError"],
+  ["zod", "$ZodType"],
+];
+for (const [f, js] of text) {
+  for (const [lib, marker] of SERVER_MARKERS) {
+    assert.ok(!js.includes(marker), `${f} carries ${lib} code (${marker})`);
+  }
+}
+
+if (!live) {
+  assert.equal(chunks.length, 1, `the paper build has one JS chunk, found ${chunks.join(", ")}`);
+  const js = text.get(entry);
+  assert.ok(!/eip6963/i.test(js), "no EIP-6963 wallet discovery in the paper build");
+  assert.ok(!js.includes("viem@"), "no viem in the paper build");
+  const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1];
+  assert.ok(csp, "index.html carries the CSP meta");
+  const connect = csp
+    .split(";")
+    .map((d) => d.trim())
+    .find((d) => d.startsWith("connect-src"));
+  assert.equal(connect, "connect-src 'self'", "the paper CSP connects to 'self' only");
+  console.log(`paper bundle ok: ${entry}, connect-src 'self', no server code`);
+} else {
+  // core's verifier id, a string only the proof verifier carries.
+  const MARKER = "core-proof-1";
+  // Static imports only (`from"./x.js"`, `import"./x.js"`); `import("./x.js")` loads on demand.
+  const staticDeps = (f) =>
+    [...(text.get(f) ?? "").matchAll(/(?:from|import)\s*"\.\/([^"]+\.js)"/g)].map((m) => m[1]);
+  const preloaded = [...html.matchAll(/<link[^>]*rel="modulepreload"[^>]*href="\/assets\/([^"]+)"/g)];
+  const first = new Set([entry, ...preloaded.map((m) => m[1])]);
+  // A Set visits what is added while it is iterated: this walks the static import graph.
+  for (const f of first) for (const d of staticDeps(f)) first.add(d);
+  const holders = chunks.filter((f) => text.get(f).includes(MARKER));
+  assert.ok(holders.length > 0, "the proof verifier is in the live build");
+  for (const f of holders) {
+    assert.ok(!first.has(f), `the verifier chunk ${f} is not loaded with the first page`);
+  }
+  console.log(
+    `live bundle ok: verifier in ${holders.join(", ")}, first page ${first.size} chunks, no server code`,
+  );
+}
