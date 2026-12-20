@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { nginxHeaders } from "../../apps/site/security-headers.mjs";
 import { apiCopyHits, copyStrings } from "./check-api-copy.ts";
 import { bannedIn } from "./check-banned-words.ts";
-import { coverageOf } from "./check-coverage.ts";
+import { coverageByFile, coverageOf, parseExceptions, perFileFailures } from "./check-coverage.ts";
 import { imageErrors, tsDepErrors } from "./check-deps.ts";
 import { multiplierViolations } from "./check-multiplier.ts";
 import { copyHits } from "./check-site-copy.ts";
@@ -95,6 +95,47 @@ describe("coverage", () => {
       "end_of_record",
     ].join("\n");
     expect(coverageOf(lcov)).toEqual({ lines: 1, branches: 1, files: ["src/A.sol"] });
+  });
+
+  const rec = (sf: string, lf: number, lh: number, brf: number, brh: number) =>
+    [`SF:${sf}`, `LF:${lf}`, `LH:${lh}`, `BRF:${brf}`, `BRH:${brh}`, "end_of_record"].join("\n");
+
+  test("one file under 90% fails even when the total passes", () => {
+    const lcov = [rec("src/Big.sol", 1000, 1000, 100, 100), rec("src/Small.sol", 10, 8, 4, 4)].join(
+      "\n",
+    );
+    const total = coverageOf(lcov);
+    expect(total.lines).toBeGreaterThan(0.95);
+    expect(perFileFailures(coverageByFile(lcov), {})).toEqual([
+      "src/Small.sol: lines 80.00% below 90.00%",
+    ]);
+  });
+
+  test("a triaged exception lowers that file's floor only", () => {
+    const md = [
+      "## Coverage per-file exceptions",
+      "",
+      "| File | Lines floor (%) | Branches floor (%) | Reason |",
+      "|---|---|---|---|",
+      "| `src/lib/PriorMath.sol` | 90 | 77 | clamps |",
+      "",
+      "## Gas",
+      "| `src/Other.sol` | 10 | 10 | not in the table |",
+    ].join("\n");
+    const ex = parseExceptions(md);
+    expect(ex).toEqual({ "src/lib/PriorMath.sol": { lines: 0.9, branches: 0.77 } });
+    const lcov = [
+      rec("src/lib/PriorMath.sol", 50, 49, 9, 7),
+      rec("src/Other.sol", 10, 10, 9, 7),
+    ].join("\n");
+    expect(perFileFailures(coverageByFile(lcov), ex)).toEqual([
+      "src/Other.sol: branches 77.78% below 90.00%",
+    ]);
+  });
+
+  test("absolute SF paths are reported relative to contracts/", () => {
+    const lcov = rec("/home/runner/work/x/contracts/src/A.sol", 4, 4, 0, 0);
+    expect(coverageByFile(lcov).map((f) => f.file)).toEqual(["src/A.sol"]);
   });
 });
 
