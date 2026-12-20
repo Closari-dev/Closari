@@ -21,6 +21,8 @@ import { coreAddresses, logFilters } from "./events.ts";
 import { ingestPage } from "./ingest.ts";
 import { loadKnown } from "./known.ts";
 import { checkMeta, getCursor, isHalted } from "./meta.ts";
+import { rpcMonitorChain } from "./monitor/data.ts";
+import { monitorJobs } from "./monitor/monitor.ts";
 import { chainReader, type Reader } from "./reader.ts";
 import { assetsConfigPath, loadAssetsConfig, localTickers, TickerBook } from "./tickers.ts";
 
@@ -135,6 +137,7 @@ export async function openIndexer(
       },
     });
     installDerived(ctx);
+    ctx.jobs.push(...monitorJobs(rpcMonitorChain(rc.client, contracts)));
     return buildIndexer(ctx, pager, rc, h.sql, () => h.close());
   } catch (e) {
     await h.close().catch(() => {});

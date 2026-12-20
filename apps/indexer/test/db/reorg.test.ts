@@ -101,4 +101,24 @@ describe.skipIf(noPg())("reorg on anvil (spec §12)", () => {
     expect((await t.sql`select block from indexer_cursor`)[0]?.block).toBe(before);
     await ix.close();
   }, 300_000);
+
+  test("a fork repaired at the window edge by the fallback raises the warn alert reorgNearWindow, not a halt", async () => {
+    const t = await db();
+    const ix = await openIndexer(cfg(t.url, { REORG_WINDOW: "2" }), { log });
+    await ix.tick();
+    const base = Number((await t.sql`select block from indexer_cursor`)[0]?.block);
+    const snap = await chain.test.snapshot();
+    for (let i = 0; i < 4; i++) await chain.test.mine({ blocks: 1 });
+    await ix.tick();
+    // Only the cursor block and the pre-fork history keep a stored hash: the window has no edge row.
+    await t.sql`delete from block_hashes where number > ${base} and number < (select block from indexer_cursor)`;
+    await chain.test.revert({ id: snap });
+    await chain.test.increaseTime({ seconds: 7 });
+    for (let i = 0; i < 6; i++) await chain.test.mine({ blocks: 1 });
+    expect((await ix.tick()).halted).toBe(false);
+    const [a] = await t.sql`select severity, resolved_at from alerts where key = 'reorgNearWindow'`;
+    expect(a).toEqual({ severity: "warn", resolved_at: null });
+    expect((await t.sql`select 1 from alerts where key = 'reorgBeyondWindow'`).length).toBe(0);
+    await ix.close();
+  }, 300_000);
 });

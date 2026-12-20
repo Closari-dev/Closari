@@ -109,6 +109,15 @@ export async function reconcile(ix: IndexerCtx): Promise<ReconcileResult> {
     ix.log("warn", "the chain moved while a reorg was repaired: retrying next tick", { fork });
     return "retry";
   }
+  // The fallbacks can repair a fork about twice the window deep: not a halt, but the operator should know.
+  if (fork <= lo)
+    await ix.alerts.raise(
+      "reorgNearWindow",
+      "reorgNearWindow",
+      "warn",
+      "a reorg was repaired at or below the lower edge of REORG_WINDOW",
+      { fork, cursor, window: ix.cfg.reorgWindow },
+    );
   return "rewound";
 }
 
