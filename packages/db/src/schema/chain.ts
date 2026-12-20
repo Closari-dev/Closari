@@ -436,7 +436,8 @@ export const proofBundles = pgTable(
     bundle: jsonb("bundle").$type<Json>().notNull(),
     level: smallint("level").notNull(),
     verifyOk: boolean("verify_ok").notNull(),
-    recomputeOk: boolean("recompute_ok").notNull(),
+    /** null: no recompute ran (an incomplete bundle); false is a recompute that differs from the chain. */
+    recomputeOk: boolean("recompute_ok"),
     unavailable: boolean("unavailable").notNull(),
     builtBlock: num("built_block").notNull(),
     builtAt: tz("built_at").notNull().defaultNow(),

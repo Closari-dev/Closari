@@ -64,7 +64,40 @@ export async function cleanupTestDatabases(maxAgeMs = 3_600_000): Promise<string
   return dropped;
 }
 
-/** The two service roles (cluster-wide, NOLOGIN in tests). */
+/**
+ * A database laid out as production lays it out (`infra/shared-host/deploy.sh` and `infra/postgres-init/10-roles.sh`;
+ * keep the three in step): the superuser creates the timescaledb extension, then hands the database and its public
+ * schema to `closari_indexer`, which migrates it. Both service roles can log in (the test server trusts local
+ * connections, so no password). Not migrated: `urlAs("closari_indexer")` is the indexer's URL.
+ */
+export async function ownedDatabase(): Promise<TestDb & { urlAs(role: string): string }> {
+  if (!TEST_PG) throw new Error("TEST_DATABASE_URL is not set");
+  await ensureRoles();
+  const admin = postgres(TEST_PG, { max: 1, onnotice: () => {} });
+  try {
+    for (const r of ["closari_indexer", "closari_api"]) await admin.unsafe(`alter role ${r} login`);
+  } finally {
+    await admin.end({ timeout: 5 });
+  }
+  const t = await freshDatabase({ migrate: false }); // the extension is created here, by the superuser
+  try {
+    const name = new URL(t.url).pathname.slice(1);
+    await t.sql.unsafe(`alter database ${name} owner to closari_indexer`);
+    await t.sql.unsafe("alter schema public owner to closari_indexer");
+  } catch (e) {
+    await t.drop();
+    throw e;
+  }
+  const urlAs = (role: string) => {
+    const u = new URL(t.url);
+    u.username = role;
+    u.password = "";
+    return u.toString();
+  };
+  return { ...t, urlAs };
+}
+
+/** The two service roles (cluster-wide, NOLOGIN in tests unless `ownedDatabase` gave them LOGIN). */
 export async function ensureRoles(): Promise<void> {
   if (!TEST_PG) throw new Error("TEST_DATABASE_URL is not set");
   const admin = postgres(TEST_PG, { max: 1, onnotice: () => {} });

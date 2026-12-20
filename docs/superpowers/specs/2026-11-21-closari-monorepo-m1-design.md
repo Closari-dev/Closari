@@ -316,6 +316,10 @@ Found in the M1 final review. Each later milestone must honour these; the M1 fac
 - Why: tier thresholds are timelocked values; the app shows the lot still warming up (M7 spec §6).
 - Affects: M5 app (staking screen), M8 deploy (tiers through the timelock).
 
+### 2026-12-20 — M5a: no interface change
+
+The indexer, API and monitor (M5a) read the frozen interfaces and the full contract ABIs as they are. No `I*.sol` file changed; `contracts/interfaces.lock.json` is untouched. Test-only devnet tooling changed: `MockUSDG` gained `setFacetRemoved(bool)` and `FacetNotFound()` (both EIP-3009 calls revert while removed) and `MockERC1271` was added.
+
 ### 2026-12-20 — M5b: no interface change
 - Change: none. The wallet-connected site (`apps/site`) reads the frozen interfaces and generated ABIs from `@closari/core` and calls only existing functions; no contract, interface or ABI file is edited, and `abi:check` is unchanged.
 - Why: M5b is a client of the contracts and of the M5a API. The two recovery pages list existing exits only (market `claim`, pool `withdrawInstant`, `requestWithdraw`, `processQueue`, `claimWithdrawal(receiver)`, staking `unstake`, the oracle's permissionless fallbacks).

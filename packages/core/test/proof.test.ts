@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Address, Hex } from "viem";
 import { keccak256, toHex } from "viem";
-import { proof } from "../src/index.ts";
+import { calendar, proof } from "../src/index.ts";
 import {
   accumulatorUpdates,
   flip,
@@ -23,6 +23,7 @@ const SETS = { 4: GUARDIANS };
 const TRUST: proof.TrustAnchors = {
   sources: [{ chain: proof.PYTHNET_CHAIN_ID, emitter: proof.PYTH_ACCUMULATOR_EMITTER }],
   quorum: "two-thirds",
+  expiry: { 4: 0 },
 };
 const OPTS = { sets: SETS, trust: TRUST };
 const A = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
@@ -101,7 +102,7 @@ function bundle(
       answer8: P.toString(),
       updatedAt: CLOSE - 30,
       fresh: true,
-      diffBps: 0,
+      diffBps: "0",
     },
     open: null,
     markets,
@@ -396,7 +397,23 @@ describe("level 1 (MockPyth) and level 0", () => {
       OPTS,
     );
     expect([v.level, v.recomputeOk, v.checks["close.eventWindow"]]).toEqual([0, true, true]);
+    expect([v.ok, v.checks["close.updateBytes"]]).toEqual([false, false]);
     expect(v.notes.join(" ")).toContain("unverified");
+  });
+
+  test("open bytes unavailable also fail ok (the open has no event window check)", async () => {
+    const b = bundle([sub([mockUpdate(px())])], []);
+    const open: proof.SideResult = {
+      ...b.close,
+      price8: "18800000000",
+      submissions: [sub(null, { price8: "18800000000", publishTime: null, reason: "no trace" })],
+    };
+    const v = await proof.verifyBundle({ ...b, open }, OPTS);
+    expect([v.ok, v.checks["open.updateBytes"], v.checks["close.updateBytes"]]).toEqual([
+      false,
+      false,
+      undefined,
+    ]);
   });
 
   test("a GUARDIAN void is taken from the chain", async () => {
@@ -412,14 +429,29 @@ describe("level 1 (MockPyth) and level 0", () => {
 });
 
 describe("guardian sets", () => {
-  test("every committed set is 1 to 19 unique addresses", () => {
-    for (const [i, keys] of Object.entries(proof.GUARDIAN_SETS)) {
-      expect(Number.isInteger(Number(i))).toBe(true);
-      expect(keys.length).toBeGreaterThanOrEqual(1);
-      expect(keys.length).toBeLessThanOrEqual(19);
-      expect(new Set(keys.map((k) => k.toLowerCase())).size).toBe(keys.length);
-      for (const k of keys) expect(k).toMatch(/^0x[0-9a-fA-F]{40}$/);
+  test("every committed set lists exactly the key count it declares, at least 1, unique", () => {
+    expect(proof.pinnedFileErrors(proof.PINNED)).toEqual([]);
+    for (const [i, s] of Object.entries(proof.PINNED.sets)) {
+      expect(s.count).toBeGreaterThanOrEqual(1);
+      expect(s.keys.length).toBe(s.count);
+      expect(proof.GUARDIAN_SETS[Number(i)]?.length).toBe(s.count);
+      expect(proof.GUARDIAN_EXPIRY[Number(i)]).toBe(s.expirationTime);
     }
+  });
+  test("a truncated or empty set is reported", () => {
+    const keys = GUARDIANS.slice(0, 18);
+    const bad: proof.PinnedFile = {
+      sets: {
+        "4": { keys, count: 19, expirationTime: 0 },
+        "5": { keys: [], count: 0, expirationTime: 0 },
+        "6": { keys: [keys[0] as string, keys[0] as string], count: 2, expirationTime: -1 },
+      },
+    };
+    const errors = proof.pinnedFileErrors(bad).join(" | ");
+    expect(errors).toContain("set 4: 18 keys listed, 19 declared");
+    expect(errors).toContain("set 5: count 0 is below 1");
+    expect(errors).toContain("set 6: repeated key");
+    expect(errors).toContain("set 6: expirationTime -1");
   });
   test("the pinned trust anchors are well formed", () => {
     expect(proof.PYTH_TRUST.sources.length).toBeGreaterThan(0);
@@ -428,5 +460,263 @@ describe("guardian sets", () => {
       expect(s.emitter).toMatch(/^0x[0-9a-f]{64}$/);
     }
     expect(["two-thirds", "majority"]).toContain(proof.PYTH_TRUST.quorum);
+  });
+});
+
+describe("guardian-set expiry", () => {
+  const at = (expiry: number) => ({ sets: SETS, trust: { ...TRUST, expiry: { 4: expiry } } });
+  test("a set that expired before the publish time stops at level 2", async () => {
+    const [u0] = await signed();
+    const v = await proof.verifyBundle(bundle([sub([u0 as Hex])], []), at(CLOSE - 1));
+    expect([v.level, v.ok, v.checks["close.guardianSetExpiry"]]).toEqual([2, false, false]);
+    expect(v.checks["close.signatures"]).toBeUndefined();
+    expect(v.notes.join(" ")).toContain("expired");
+  });
+  test("a set that expires at or after the publish time, or never (0), still reaches level 3", async () => {
+    const [u0] = await signed();
+    for (const e of [CLOSE, CLOSE + 86_400, 0]) {
+      const v = await proof.verifyBundle(bundle([sub([u0 as Hex])], []), at(e));
+      expect([v.level, v.ok, v.checks["close.guardianSetExpiry"]]).toEqual([3, true, true]);
+    }
+  });
+});
+
+describe("trust anchors without an expiry map", () => {
+  test("fall back to the pinned expiries; a set with no entry fails and stops at level 2", async () => {
+    const [u0] = await signed();
+    const { expiry: _e, ...noExpiry } = TRUST;
+    const v = await proof.verifyBundle(bundle([sub([u0 as Hex])], []), {
+      sets: SETS,
+      trust: noExpiry,
+    });
+    expect([v.level, v.ok, v.checks["close.guardianSetExpiry"]]).toEqual([2, false, false]);
+    expect(v.notes.join(" ")).toContain("no expiry pinned");
+  });
+});
+
+describe("more signature tampering", () => {
+  const SIG0 = 16;
+  test("a signature index outside the set breaks the signatures", async () => {
+    const [u0] = await signed();
+    const v = await proof.verifyBundle(
+      bundle([sub([setByte(u0 as Hex, SIG0 + 18 * 66, 19)])], []),
+      OPTS,
+    );
+    expect([v.checks["close.signatures"], v.level]).toEqual([false, 2]);
+  });
+  test("a guardian-set index switched to another pinned set breaks the signatures", async () => {
+    const others = Array.from({ length: 19 }, (_, i) => A(0xbeef00 + i));
+    const [u0] = await signed();
+    const switched = setByte(u0 as Hex, 10 + 4, 3); // VAA guardian-set index 4 → 3 (not signed)
+    const v = await proof.verifyBundle(bundle([sub([switched])], []), {
+      sets: { 3: others, 4: GUARDIANS },
+      trust: { ...TRUST, expiry: { 3: 0, 4: 0 } },
+    });
+    expect([v.checks["close.guardianSet"], v.checks["close.signatures"], v.level]).toEqual([
+      true,
+      false,
+      2,
+    ]);
+  });
+  test("valid signatures in descending order fail on their own", async () => {
+    const order = [1, 0, ...Array.from({ length: 17 }, (_, i) => i + 2)];
+    const [u0] = await signed({ signers: order });
+    const v = await proof.verifyBundle(bundle([sub([u0 as Hex])], []), OPTS);
+    expect([v.checks["close.signatures"], v.level]).toEqual([false, 2]);
+  });
+});
+
+describe("window anchors come from the calendar", () => {
+  test("a close time that disagrees with the calendar fails the anchors and uses the calendar's", async () => {
+    const u0 = mockUpdate(px({ publishTime: CLOSE + 3_600, prevPublishTime: CLOSE }));
+    const b = bundle([sub([u0], { publishTime: CLOSE + 3_600 })], [], { closeTs: CLOSE + 3_600 });
+    const v = await proof.verifyBundle(
+      { ...b, close: { ...b.close, publishTime: CLOSE + 3_600 } },
+      OPTS,
+    );
+    expect([v.checks["bundle.anchors"], v.checks["close.tierWindow"], v.ok]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+  test("an early close (13:00 ET) anchors the close window", async () => {
+    const s = calendar.sessionFor("2026-11-27") as calendar.Session;
+    expect(s.early).toBe(true);
+    const u0 = mockUpdate(px({ publishTime: s.closeTs, prevPublishTime: s.closeTs - 1 }));
+    const day = { date: "2026-11-27", dayId: s.dayId, openTs: s.openTs };
+    const good = bundle([sub([u0], { publishTime: s.closeTs })], [], {
+      ...day,
+      closeTs: s.closeTs,
+    });
+    const v = await proof.verifyBundle(good, OPTS);
+    expect([v.checks["bundle.anchors"], v.level, v.ok]).toEqual([true, 1, true]);
+    const late = mockUpdate(px({ publishTime: s.closeTs + 10_800, prevPublishTime: s.closeTs }));
+    const claimed = bundle([sub([late], { publishTime: s.closeTs + 10_800 })], [], {
+      ...day,
+      closeTs: s.closeTs + 10_800,
+    });
+    const w = await proof.verifyBundle(claimed, OPTS);
+    expect([w.checks["bundle.anchors"], w.checks["close.tierWindow"], w.ok]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+  test("a date with no session fails the anchors", async () => {
+    const v = await proof.verifyBundle(
+      bundle([sub([mockUpdate(px())])], [], { date: "2026-11-26" }),
+      OPTS,
+    );
+    expect([v.checks["bundle.anchors"], v.ok]).toEqual([false, false]);
+  });
+});
+
+describe("a day nobody priced (voidExpired)", () => {
+  const expired = (o: Partial<proof.SideResult> = {}) => {
+    const b = bundle([], [market("ABOVE", [P], "VOIDED", null, "NO_PRICE")]);
+    return {
+      ...b,
+      close: {
+        ...b.close,
+        tier: "NONE" as const,
+        price8: null,
+        conf8: null,
+        dayVoid: "NO_PRICE" as const,
+        publishTime: null,
+        ...o,
+      },
+    };
+  };
+  test("null prices verify and recompute: the day is void", async () => {
+    const v = await proof.verifyBundle(expired(), OPTS);
+    expect([v.recomputeOk, v.markets[0]?.matches]).toEqual([true, true]);
+  });
+  test("voidNoOpen: a final open with no submissions and null prices verifies, UPDOWN voids NO_OPEN", async () => {
+    const b = bundle(
+      [sub([mockUpdate(px())])],
+      [
+        market("ABOVE", [18_000_000_000n], "RESOLVED", 1, null),
+        { ...market("UPDOWN", [], "VOIDED", null, "NO_OPEN"), settlePrice8: null },
+      ],
+    );
+    const open: proof.SideResult = {
+      ...b.close,
+      tier: "NONE",
+      price8: null,
+      conf8: null,
+      publishTime: null,
+      dayVoid: "NO_OPEN",
+      submissions: [],
+    };
+    const v = await proof.verifyBundle({ ...b, open }, OPTS);
+    expect([v.recomputeOk, v.markets.map((m) => m.matches), v.ok, v.level]).toEqual([
+      true,
+      [true, true],
+      true,
+      1,
+    ]);
+  });
+  test("a null price on a day that is not NO_PRICE is malformed", async () => {
+    const b = expired({ dayVoid: "NONE", tier: "A" });
+    const v = await proof.verifyBundle(b, OPTS);
+    expect([v.ok, v.notes.join(" ").includes("price8")]).toEqual([false, true]);
+  });
+});
+
+describe("malformed bundles fail, never throw", () => {
+  const cases: [string, (b: proof.Bundle) => proof.Bundle, string][] = [
+    [
+      "an unknown submission tier",
+      (b) => ({
+        ...b,
+        close: { ...b.close, submissions: [sub([mockUpdate(px())], { tier: "Z" as never })] },
+      }),
+      "tier",
+    ],
+    [
+      "a non-numeric price8",
+      (b) => ({
+        ...b,
+        close: { ...b.close, submissions: [sub([mockUpdate(px())], { price8: "19e9" })] },
+      }),
+      "price8",
+    ],
+    ["a non-numeric scale", (b) => ({ ...b, multiplierSnapshot: "1e18" }), "multiplierSnapshot"],
+    [
+      "a non-numeric edge",
+      (b) => ({
+        ...b,
+        markets: [{ ...market("ABOVE", [P], "VOIDED", null, "TIE_ZONE"), edges8: ["x"] }],
+      }),
+      "edges8",
+    ],
+    [
+      "an unknown void reason",
+      (b) => ({ ...b, close: { ...b.close, dayVoid: "LATE" as never } }),
+      "dayVoid",
+    ],
+    [
+      "an unknown market kind",
+      (b) => ({
+        ...b,
+        markets: [{ ...market("ABOVE", [P], "VOIDED", null, "TIE_ZONE"), kind: "BELOW" as never }],
+      }),
+      "kind",
+    ],
+    [
+      "non-hex update bytes",
+      (b) => ({ ...b, close: { ...b.close, submissions: [sub(["0xzz" as Hex])] } }),
+      "updateData",
+    ],
+    ["a missing close", (b) => ({ ...b, close: undefined as never }), "close"],
+    [
+      "a null submission",
+      (b) => ({ ...b, close: { ...b.close, submissions: [null as never] } }),
+      "submissions[0]",
+    ],
+    [
+      "a null open submission",
+      (b) => ({
+        ...b,
+        open: { ...b.close, submissions: [null as never] },
+      }),
+      "submissions[0]",
+    ],
+    ["a null market", (b) => ({ ...b, markets: [null as never] }), "markets[0]"],
+  ];
+  for (const [name, edit, reason] of cases)
+    test(name, async () => {
+      const v = await proof.verifyBundle(edit(bundle([sub([mockUpdate(px())])], [])), OPTS);
+      expect([v.ok, v.recomputeOk]).toEqual([false, null]);
+      expect(v.notes.join(" ")).toContain(reason);
+    });
+});
+
+test("a date beyond the calendar tables fails the anchors, with the reason", async () => {
+  const v = await proof.verifyBundle(
+    bundle([sub([mockUpdate(px())])], [], { date: "2031-01-02" }),
+    OPTS,
+  );
+  expect([v.checks["bundle.anchors"], v.ok]).toEqual([false, false]);
+  expect(v.notes.join(" ")).toContain("beyond");
+});
+
+describe("malformed bundles and the trust fingerprint", () => {
+  test("a malformed bundle is not ok and has recomputeOk null (nothing was recomputed)", async () => {
+    const v = await proof.verifyBundle({} as never, OPTS);
+    expect([v.ok, v.level, v.recomputeOk]).toEqual([false, 0, null]);
+  });
+
+  test("the fingerprint changes with the guardian sets, sources, quorum and expiry, and not with key case", () => {
+    const f = (s: Record<number, Address[]> = SETS, t = TRUST) => proof.trustFingerprint(s, t);
+    expect(f()).toBe(f());
+    expect(f({ 4: GUARDIANS.map((a) => a.toLowerCase() as Address) })).toBe(f());
+    expect(f({ ...SETS, 5: GUARDIANS })).not.toBe(f());
+    expect(
+      f(SETS, { ...TRUST, quorum: TRUST.quorum === "majority" ? "two-thirds" : "majority" }),
+    ).not.toBe(f());
+    expect(f(SETS, { ...TRUST, expiry: { 4: 99 } })).not.toBe(f());
+    expect(f(SETS, { ...TRUST, sources: [] })).not.toBe(f());
   });
 });

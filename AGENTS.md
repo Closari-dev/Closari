@@ -1,6 +1,6 @@
 # Closari
 
-Monorepo: `apps/site` (website: paper mode by default, live mode with network config), `contracts` (Foundry), `packages/core` (ABIs + references), `infra` (OVH VPS). Start with `README.md`. The design spec lives in `docs/superpowers/specs/`.
+Monorepo: `apps/site` (website: paper mode by default, live mode with network config), `contracts` (Foundry), `packages/core` (ABIs + references, browser-safe), `packages/service` and `packages/db` (service code and the Postgres schema), `apps/keeper`, `apps/indexer` and `apps/api` (services), `infra` (VPS and shared-host run files). Start with `README.md`. The design spec lives in `docs/superpowers/specs/`.
 
 This repository is **public**. Internal working documents (the product briefs, handoff notes, implementation plans and execution ledgers) live in `docs/internal/`, which is git-ignored and exists only on the maintainers' machines. The Backend brief there (`docs/internal/briefs/CLOSARI_Backend.md`) is the contract design source; its 2026-11-18 audit log governs the void rule (60-minute TWAP, lifetime window for guardian voids).
 

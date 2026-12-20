@@ -1,0 +1,274 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { ensureRoles, freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import { CONTRACTS, SCENARIO as S, seedFull } from "@closari/indexer/testing";
+import { z } from "zod";
+import { createApp } from "../../src/app.ts";
+import { rpcChain } from "../../src/chain.ts";
+import { proc, runProc } from "../../src/procs/registry.ts";
+import { RELAY_COUNTED } from "../../src/trade/relay.ts";
+import { call, NOW, stubChain, testDeps, trpcGet } from "../support.ts";
+
+const hexOf = (a: string) => `decode('${a.slice(2)}','hex')`;
+const json = async (r: Response | Promise<Response>) =>
+  (await r).json() as Promise<Record<string, any>>;
+
+describe.skipIf(noPg())("API fixes over the scenario day", () => {
+  let t: TestDb;
+  beforeAll(async () => {
+    await ensureRoles();
+    t = await freshDatabase();
+    await seedFull(t);
+  });
+  afterAll(async () => {
+    await t?.drop();
+  });
+
+  test("two blocks in the same second: the last price and the series follow block order", async () => {
+    const ts = new Date((S.close + 60) * 1_000).toISOString();
+    const row = (block: number, tx: string, prices: string[]) =>
+      t.sql.unsafe(`
+        insert into trades (ts, block, block_hash, tx, log_index, market, owner, outcome, is_buy, shares, gross, fee, builder, prices_wad)
+        values ('${ts}', ${block}, '\\x${"0".repeat(63)}${block % 10}', '\\x${tx.repeat(32)}', 0, ${hexOf(S.m3)}, ${hexOf(S.alice)}, 0, true, 1, 1, 0, null, '${JSON.stringify(prices)}'::jsonb);
+        insert into price_points (ts, market, outcome, price_wad, trade_tx, log_index, block)
+        values ('${ts}', ${hexOf(S.m3)}, 0, ${prices[0]}, '\\x${tx.repeat(32)}', 0, ${block}),
+               ('${ts}', ${hexOf(S.m3)}, 1, ${prices[1]}, '\\x${tx.repeat(32)}', 0, ${block})`);
+    // Inserted newest block first, so physical or timestamp order would give the wrong answer.
+    await row(61, "bb", ["610000000000000000", "390000000000000000"]);
+    await row(60, "aa", ["400000000000000000", "600000000000000000"]);
+    const app = createApp(testDeps(t.sql));
+    const m = (await json(call(app, `/v1/markets/${S.m3}`))).data;
+    expect(m.lastPricesWad).toEqual(["610000000000000000", "390000000000000000"]);
+    const h = (await json(call(app, `/v1/markets/${S.m3}/history?interval=trade&from=0`))).data;
+    expect(h.points.map((p: { block: number }) => p.block)).toEqual([60, 61]);
+    const pos = (await json(call(app, `/v1/positions/${S.alice}`))).data;
+    expect(pos.positions.length).toBeGreaterThan(0);
+  });
+
+  test("history buckets of 5m, 15m, 1h and 1d", async () => {
+    const app = createApp(testDeps(t.sql));
+    const step = { "5m": 300, "15m": 900, "1h": 3_600, "1d": 86_400 };
+    for (const [interval, s] of Object.entries(step)) {
+      const h = (await json(call(app, `/v1/markets/${S.m0}/history?interval=${interval}&from=0`)))
+        .data;
+      expect([interval, h.points.length > 0]).toEqual([interval, true]);
+      for (const p of h.points) expect(p.ts % s).toBe(0);
+      expect(h.points.at(-1).close).toEqual(["520000000000000000", "480000000000000000"]);
+    }
+  });
+
+  test("claimables skip paid claims and read concurrently, bounded", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const asked: string[] = [];
+    const chain = stubChain({
+      claimable: async (m, a) => {
+        asked.push(`${m}|${a}`);
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 30));
+        inFlight--;
+        return m === S.m2 && a === S.bob ? 2_000_000n : 0n;
+      },
+    });
+    const app = createApp(testDeps(t.sql, { chain }));
+    const bob = (await json(call(app, `/v1/positions/${S.bob}`))).data;
+    expect(bob.claimable.map((c: { market: string }) => c.market)).toEqual([S.m2]);
+    expect(peak).toBe(2); // m0 (resolved, unclaimed) and m2 (deferred) at once
+    asked.length = 0;
+    await json(call(app, `/v1/positions/${S.alice}`));
+    expect(asked).toEqual([]); // alice's only final market (m0) is paid: no chain read
+  });
+
+  test("an unexpected failure is logged with the procedure name and never reaches the client", async () => {
+    const lines: unknown[][] = [];
+    const deps = testDeps(t.sql, { log: (...a: unknown[]) => void lines.push(a) } as never);
+    const boom = proc({
+      name: "test.boom",
+      kind: "query",
+      method: "GET",
+      path: "/boom",
+      cls: "read",
+      description: "A failing procedure",
+      input: z.object({}),
+      async run() {
+        throw new TypeError("postgres://user:secret@host");
+      },
+    });
+    await expect(runProc(boom, { deps, client: {} as never }, {})).rejects.toMatchObject({
+      code: "INTERNAL",
+    });
+    const app = createApp(deps, [boom]);
+    // With X-Real-IP, as the proxy sends it: no one-time proxy warning joins the log lines counted here.
+    const r = await call(app, "/v1/boom", { headers: { "x-real-ip": "203.0.113.7" } });
+    expect(r.status).toBe(500);
+    expect(JSON.stringify(await r.json())).not.toContain("secret");
+    expect(lines.length).toBe(2);
+    for (const l of lines) {
+      expect(l[0]).toBe("error");
+      expect(l[2]).toMatchObject({ proc: "test.boom", code: "INTERNAL" });
+      expect(JSON.stringify(l)).not.toContain("secret");
+      expect(String((l[2] as { error: string }).error)).toContain("TypeError");
+    }
+  });
+
+  test("out-of-range input is a 400, not a 500", async () => {
+    const app = createApp(testDeps(t.sql));
+    const cursor = Buffer.from('{"b":1e300,"l":0}').toString("base64url");
+    for (const path of [
+      `/v1/markets/${S.m0}/trades?cursor=${cursor}`,
+      "/v1/markets?date=99999999999",
+      "/v1/settlements/NVDA/99999999999",
+      `/v1/markets/${S.m0}/history?from=99999999999999`,
+    ]) {
+      const r = await call(app, path);
+      expect([path, r.status]).toEqual([path, 400]);
+      expect(((await r.json()) as { error: { code: string } }).error.code).toBe("BAD_REQUEST");
+    }
+  });
+
+  test("tRPC BAD_REQUEST names the field like REST; empty-input procedures take no argument", async () => {
+    const app = createApp(testDeps(t.sql));
+    const bad = await json(trpcGet(app, "markets.get", { address: "0x12" }));
+    expect(bad.error.data.details).toMatchObject({ field: "address" });
+    for (const name of ["pool.get", "status.get", "stats.get"]) {
+      const r = await call(app, `/trpc/${name}`);
+      expect([name, r.status]).toEqual([name, 200]);
+    }
+  });
+
+  test("CORS: Retry-After is exposed and credentials are never allowed", async () => {
+    const app = createApp(testDeps(t.sql));
+    const r = await call(app, "/v1/pool", { headers: { origin: "https://site.example" } });
+    expect(r.headers.get("access-control-expose-headers")).toContain("Retry-After");
+    expect(r.headers.get("access-control-allow-credentials")).toBeNull();
+    const pre = await call(app, "/v1/pool", {
+      method: "OPTIONS",
+      headers: { origin: "https://site.example", "access-control-request-method": "GET" },
+    });
+    expect(pre.headers.get("access-control-allow-credentials")).toBeNull();
+  });
+
+  test("stats: the 500,000 USDG threshold is a decimal string", async () => {
+    const app = createApp(testDeps(t.sql));
+    const s = (await json(call(app, "/v1/stats"))).data;
+    const vol = s.thresholds.find((x: { metric: string }) => x.metric === "cumulativeVolume");
+    expect(vol.threshold).toBe("500000000000");
+  });
+
+  test("the closari_api role (not a superuser) reads everything the endpoints read", async () => {
+    const [role] = await t.sql<
+      { rolsuper: boolean }[]
+    >`select rolsuper from pg_roles where rolname = 'closari_api'`;
+    expect(role?.rolsuper).toBe(false);
+    const [mat] = await t.sql<{ s: string; n: string }[]>`
+      select materialization_hypertable_schema as s, materialization_hypertable_name as n
+      from timescaledb_information.continuous_aggregates where view_name = 'price_1m'`;
+    const tables = [
+      "markets",
+      "assets",
+      "trades",
+      "price_points",
+      "price_1m",
+      "positions",
+      "pnl",
+      "claims",
+      "settlements",
+      "proof_bundles",
+      "alerts",
+      "calendar_days",
+      "listings",
+      "withdraw_requests",
+      "relays",
+      "builder_accruals",
+      "fee_distributions",
+      "pool_snapshots",
+      "indexer_cursor",
+      "block_hashes",
+      "service_state",
+    ].map((x) => `public.${x}`);
+    if (mat) tables.push(`${mat.s}.${mat.n}`);
+    await t.sql.begin(async (tx) => {
+      await tx.unsafe("set local role closari_api");
+      for (const tb of tables) await tx.unsafe(`select count(*) from ${tb}`);
+      await tx.unsafe(
+        "select time_bucket('5 minutes'::interval, bucket), first(open, bucket), last(close, bucket) from price_1m group by 1",
+      );
+    });
+  });
+
+  test("status: an old open alert is listed however many newer alerts were resolved (M1)", async () => {
+    await t.sql`insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count)
+      values ('m1.open', 'monitorX', 'critical', 'indexer', 'm', '{}', now() - interval '6 days',
+              now() - interval '6 days', 1)`;
+    await t.sql.unsafe(`
+      insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count, resolved_at)
+      select 'm1.resolved.' || i, 'monitorY', 'warn', 'indexer', 'm', '{}', now() - interval '1 hour',
+             now() - interval '1 hour', 1, now() - interval '30 minutes'
+      from generate_series(1, 200) i`);
+    try {
+      const app = createApp(testDeps(t.sql));
+      const st = (await json(call(app, "/v1/status"))).data;
+      const open = st.alerts.open.find((a: { key: string }) => a.key === "m1.open");
+      expect(open).toMatchObject({ severity: "critical", resolvedAt: null });
+      expect(st.alerts.resolved7d.length).toBe(200);
+    } finally {
+      await t.sql`delete from alerts where key like 'm1.%'`;
+    }
+  });
+
+  test("status: settlement rows carry verifyOk from the stored bundle (M2)", async () => {
+    const app = createApp(testDeps(t.sql));
+    type Row = { proofLevel: number | null; verifyOk: boolean | null };
+    const rows = async () => (await json(call(app, "/v1/status"))).data.settlement as Row[];
+    const all = await rows();
+    for (const r of all) expect("verifyOk" in r).toBe(true);
+    const withBundle = all.filter((r) => r.proofLevel !== null);
+    expect(withBundle.length).toBeGreaterThan(0);
+    for (const r of withBundle) expect(r.verifyOk).toBe(true);
+    await t.sql`update proof_bundles set verify_ok = false`;
+    try {
+      for (const r of (await rows()).filter((x) => x.proofLevel !== null))
+        expect(r.verifyOk).toBe(false);
+    } finally {
+      await t.sql`update proof_bundles set verify_ok = true`;
+    }
+  });
+
+  test("pool: depositFreezeFrom is null when no freeze is set (type(uint64).max), else the time", async () => {
+    const client = (freeze: bigint) =>
+      ({
+        getBlock: async () => ({ number: 40n, timestamp: BigInt(NOW) }),
+        readContract: async ({ functionName }: { functionName: string }) => {
+          if (functionName === "freezeFrom") return freeze;
+          if (functionName === "limits") return [75, 4_000, 25];
+          return 0n;
+        },
+      }) as never;
+    const at = async (freeze: bigint) => {
+      const app = createApp(testDeps(t.sql, { chain: rpcChain(client(freeze), CONTRACTS) }));
+      return (await json(call(app, "/v1/pool"))).data.depositFreezeFrom;
+    };
+    expect(await at(2n ** 64n - 1n)).toBeNull();
+    expect(await at(BigInt(S.close - 1_800))).toBe(S.close - 1_800);
+  });
+
+  test("relays today count sent, mined, reverted and superseded alike in accounts, status and the caps (M4)", async () => {
+    const day = new Date(NOW * 1_000).toISOString().slice(0, 10);
+    const statuses = ["sent", "mined", "reverted", "superseded", "dropped"];
+    for (const [i, st] of statuses.entries())
+      await t.sql.unsafe(
+        `insert into relays (intent_id, account, market, mode, utc_day, status, fee_wei)
+         values ('\\x0${i + 1}', ${hexOf(S.alice)}, ${hexOf(S.m0)}, 'eip3009', '${day}', '${st}', 1)`,
+      );
+    try {
+      const app = createApp(testDeps(t.sql));
+      const acct = (await json(call(app, `/v1/accounts/${S.alice}`))).data;
+      expect(acct.relaysToday).toBe(4);
+      const st = (await json(call(app, "/v1/status"))).data;
+      expect(st.relay.today).toEqual({ trades: 4, feeWei: "4" });
+      expect([...RELAY_COUNTED].sort()).toEqual(["mined", "reverted", "sent", "superseded"]);
+    } finally {
+      await t.sql`delete from relays`;
+    }
+  });
+});

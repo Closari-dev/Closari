@@ -43,7 +43,21 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@playwright/test": "1.66.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "hono": "4.13.27",
+    "@hono/trpc-server": "0.4.2",
+    "@trpc/server": "11.37.2",
+    "zod": "4.6.7"
+  },
+  "images": {
+    "timescaledb": {
+      "ref": "timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521fac46652da6b6f21de634ab081114a8f7b",
+      "files": [".github/workflows/ci.yml", "infra/docker-compose.yml", "infra/shared-host/deploy.sh"]
+    },
+    "bun": {
+      "ref": "oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61",
+      "files": ["infra/docker-compose.yml"]
+    }
   },
   "ci": {
     "actions/checkout": {

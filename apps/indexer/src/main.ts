@@ -73,6 +73,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const)
     log("info", "indexer stopping", { signal: sig });
   });
 
+const stopMonitor = ix.startMonitor();
 let failures = 0;
 while (!stopping) {
   try {
@@ -92,4 +93,5 @@ while (!stopping) {
   }
   await Bun.sleep(cfg.pollMs);
 }
+await stopMonitor();
 await ix.close();

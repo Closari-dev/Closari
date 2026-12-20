@@ -1,0 +1,29 @@
+{
+  "name": "@closari/api",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "start": "bun run src/main.ts",
+    "relay:pause": "bun run src/relay-flag.ts pause",
+    "relay:resume": "bun run src/relay-flag.ts resume"
+  },
+  "dependencies": {
+    "@closari/core": "workspace:*",
+    "@closari/db": "workspace:*",
+    "@closari/service": "workspace:*",
+    "@hono/trpc-server": "0.4.2",
+    "@trpc/server": "11.37.2",
+    "hono": "4.13.27",
+    "viem": "2.58.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@closari/indexer": "workspace:*",
+    "@closari/keeper": "workspace:*"
+  }
+}

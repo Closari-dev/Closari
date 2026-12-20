@@ -1,7 +1,7 @@
 # Closari M5a: indexer, public API and monitor, design
 
-Date: 2026-12-20. Status: written for the M5a plan with controller defaults (the user asked for the project to be
-built without check-in questions, so every call below is recorded as a controller default). Builds on the M1, M2,
+Date: 2026-12-20. Status: written for the M5a plan with controller defaults; implemented on branch m5a (the user asked for the
+project to be built without check-in questions, so every call below is recorded as a controller default). Builds on the M1, M2,
 M3, M4 and M7 designs (`2026-11-21-closari-monorepo-m1-design.md`, `2026-11-21-closari-m2-lmsr-market-design.md`,
 `2026-11-22-closari-m3-settlement-design.md`, `2026-12-18-closari-m4-keeper-design.md`,
 `2026-12-18-closari-m7-pool-router-token-design.md`). The M1 spec's "Cross-milestone obligations" and "Interface
@@ -70,7 +70,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | D21 | Market config | Read once per market with `config()` (immutable, I9), at any block | none | controller default |
 | D22 | Tickers | From `contracts/config/assets.<chainId>.json` when present, else the token's `symbol()` | Asset struct has no ticker | controller default |
 | D23 | Proof bundles | Per token-day from oracle events and the `submitClose`/`recordOpen` calldata (`getTransaction`). Calls made through another contract use `debug_traceTransaction` when the RPC offers it, else the bytes are marked unavailable | none | controller default |
-| D24 | Proof verification | Three levels (§6.7): mock updates are decoded and matched; Pyth accumulator updates get Merkle proofs and a guardian quorum against a pinned guardian set. A real Hermes fixture test is written and skipped until a fixture exists | No real Pyth fixture is committed (§14) | controller default |
+| D24 | Proof verification | Three levels (§6.7): mock updates are decoded and matched; Pyth accumulator updates get Merkle proofs and a guardian quorum against a pinned guardian set. A real Hermes fixture test is written and skipped until a fixture exists. Level 3 is the same check the chain runs and nothing stronger: the quorum rule, data sources and guardian-set expiries are those of the on-chain Pyth receiver, measured per chain (amended 2026-12-20, Task 6 review) | No real Pyth fixture is committed (§14) | controller default |
 | D25 | Settlement recompute | The core reference recomputes every final close and market outcome from its bundle; corporate-action and `oraclePaused` voids are taken from the chain, not recomputed | Backend §12 safety stop | controller default |
 | D26 | Monitor | A module of the indexer process with the §7 checks. Day voids: warn above 10% over 7 days rolling, and the Backend §12 safety stop above 10% on 3 consecutive trading days | Controller 7-day rule vs Backend §12 3-day rule: both run | controller default |
 | D27 | Alerts | `alerts` table plus the keeper's webhook pattern (one send per key per hour); a condition that clears marks the row resolved. `/v1/status` serves open and recent alerts | Backend §5 `alerts` | controller default |
@@ -91,7 +91,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | D42 | Trusted proxy | Client IP, country and ASN headers are read only from peers in `TRUSTED_PROXY_CIDRS` (default loopback); otherwise ignored | none | controller default |
 | D43 | Rate limits | Token buckets per IP and per API key, tiered by staked $CLSR (§8.6); limits are an M8 scale-out item | Backend §4.5 | controller default |
 | D44 | API keys | `cls_` + 43 base64url characters (32 random bytes); only the SHA-256 is stored; `POST /v1/keys`, at most 5 per IP per day; no email or identity | Backend §5 `api_keys` | controller default |
-| D45 | Stake link | EIP-712 message binding the key hash to an account, verified with viem `verifyTypedData` (EOA and ERC-1271); tier from `matureOf` against `tiers()`; at most 3 keys per account; a link lasts 30 days | Backend §4.5 | controller default |
+| D45 | Stake link | EIP-712 message binding the key hash to an account, verified by local recovery for EOAs and a gas-capped ERC-1271 call for contracts; ERC-6492/8010 wrapped signatures are refused (no undeployed account can hold a mature stake); tier from `matureOf` against `tiers()`; at most 3 keys per account; a link lasts 30 days (amended 2026-12-20 (Task 11 review)) | Backend §4.5 | controller default |
 | D46 | Stream | `WS /v1/stream`; JSON messages `trade`, `prices`, `market`, `settlement`, `pool`, `reorg`, `heartbeat`, `error` (§8.5) | Backend §4.5 | controller default |
 | D47 | Versioning | `/v1` changes are additive only; a breaking change opens `/v2` with at least 90 days of overlap; tRPC procedures follow the same rule; `meta.apiVersion` on every response | none | controller default |
 | D48 | Database roles | `closari_indexer` writes chain tables; `closari_api` reads them and writes only its own tables | Backend §10 | controller default |
@@ -101,6 +101,31 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | D52 | Devnet USDG and Permit2 | `MockUSDG` gains `authorizationState` and `setFacetRemoved(bool)` (both 3009 calls then revert `FacetNotFound()`); the e2e harness and the devnet install set Permit2's runtime code from `contracts/test/fixtures/permit2.runtime.hex` with `anvil_setCode` | Plain anvil has neither | controller default |
 | D53 | Stats | Kill metrics by ET trading day from `LAUNCH_DATE`; before it is set, from the first indexed block, marked pre-launch | Backend §12 | controller default |
 | D54 | CI | Service tests against a Postgres + TimescaleDB container; an anvil end-to-end on the keeper harness; root lint, typecheck and test scripts cover the new workspaces | Backend §10 item 9 (Redis dropped) | controller default |
+| P1 | MockUSDG facet | `authorizationState` already existed (a public mapping); D52 adds `setFacetRemoved(bool)` and `FacetNotFound()`, and the getter becomes a function that reverts while removed | D52 | planning |
+| P2 | Tickers on anvil | Config by token address, then `symbol()`, then on 31337 DeployLocal's `keccak256("local:<T>")` pythId rule, then `T` and 8 hex digits; a ticker held by another token falls through | D22 | planning |
+| P3 | Discovery | `discoverContracts` unchanged for the keeper; `discoverAll` adds staking, USDG and CLSR; `PERMIT2` is read from the first market | D3 | planning |
+| P4 | Reorg-safe state | Event rows are immutable; state tables are recomputed from them. Adds `market_skips`, `market_events`, `settlement_finals`, and `SessionSet`/`SkipSet`/`AssetSet` in `config_events`; RPC reads the state needs are stored on the event row | D12, §5.1 | planning |
+| P5 | Arrays | `jsonb` arrays of decimal strings, not `numeric[]` | §5 | planning |
+| P6 | Skips | `calendar_days.skipped` lists the skipped tokens (`SkipSet` is per token and day); `listings.skipped` holds the slots | §5.1 | planning |
+| P7 | Test database | Postgres tests read `TEST_DATABASE_URL` only | §11 | planning |
+| P8 | Versions | Hono 4.13.27, postgres.js 3.4.11, `@trpc/server` 11.37.2, `@hono/trpc-server` 0.4.2, zod 4.6.7, drizzle-orm 0.45.4, drizzle-kit 0.31.11; images by digest. Hono 5 and postgres.js 4 are an M8 move | §3 | planning |
+| P9 | Dependency lock | `DEPENDENCIES.lock` gains `ts` and `images`, checked by `check-deps.ts` | §3 | planning |
+| P10 | Migrations | drizzle-kit `0000_init` plus hand-written `0001_timescale`; our runner under an advisory lock; `SCHEMA_VERSION = 2`; the aggregate is created `WITH NO DATA` | D49 | planning |
+| P11 | Roles | Created by ops; the migration grants conditionally; `closari_api` also writes `alerts` and `service_state` | D48 | planning |
+| P12 | Launch date | `LAUNCH_DATE` is an indexer setting copied to `service_state`; `/v1/stats` reads it there | D53 | planning |
+| P13 | Build simulation | The direct path from the owner; `TransferFromFailed()` means funds not checked and `FALLBACK_GAS`; the signed call is simulated at relay | D34, §8.4 | planning |
+| P14 | tRPC errors | Nearest tRPC code, with `apiCode` and `httpStatus` in `error.data`; REST uses §8.7 exactly | §8.7 | planning |
+| P15 | Stream `status` | Accepted; adds nothing in M5a (heartbeat and reorg reach every connection) | §8.5 | planning |
+| P16 | Recompute | `GUARDIAN` voids are taken from the chain, like corporate-action and `oraclePaused` | D25 | planning |
+| P17 | API copy check | The rest of Overview §14 over `apps/api/src/copy/` literals and `.describe()` texts | D40 | planning |
+| P18 | Guardian sets | Pinned by a script from Pyth core on 4663 (`guardian-sets.json`): guardian set 1 (5 keys), the data source from `validDataSources()` (Pythnet, chain 26, emitter `0x5079…`) and the majority quorum measured on chain. The verifier uses the pinned `dataSources`; the script is re-run whenever Pyth rotates; level 3 on a real fixture is checked before M8 | D24 | planning |
+| P19 | Keeper test exports | `./config`, `./mock`, `./anvil` and `placePermit2` | D3, D52 | planning |
+| P20 | Alert rows | One row per key; a recurrence after resolution reopens it | D27 | planning |
+| P21 | Keys and caps | A valid key spends the key's bucket; a relay `sent`, `mined`, `reverted` or `superseded` counts as used, one definition (`RELAY_COUNTED`) for the caps, `/v1/status` and `/v1/accounts` `relaysToday` | D43, D38 | planning |
+| P22 | Settlement actions | `settleMarkets` gives one row per transaction; a final in the same transaction as a tier A submission adds none | D6 | planning |
+| P23 | Services e2e | One trading day for two tokens; a tier B close and a tie-zone void forced with `MockSource.plan` | §12 | planning |
+| P24 | Build deadline | Head time + 120 s, capped at `haltTs − 1` | §8.4 | planning |
+| P25 | `pool.get` change fields | Each NAV-per-share change reads `{ before, now, changeBps }`: `before` replaces the plan's `then` (an object with a `then` field is mistaken for a promise) | §8.2 | planning |
 
 ## 3. Packages
 
@@ -332,12 +357,18 @@ The verifier takes a bundle and a guardian-set file and needs no network. The ch
 |---|---|---|
 | 0 | Bytes unavailable | Event fields only: the tier window from the event's publish time, and the outcome recomputed from the event prices; marked unverified |
 | 1 | `MockPyth` encoding (devnet and tests: `abi.encode(PriceFeed, uint64 prevPublishTime)`) | Decode; feed id equals `pythId`; `price`, `conf`, `expo` and `publishTime` give the event's `price8` and `conf8` after `PriceMath.to8` and the token-terms conversion with `multiplierSnapshot`; the tier's window holds `publishTime` and `prevPublishTime` is before the window start (the Unique parse); outcome recomputed. No signature exists in this format, so none is checked |
-| 2 | Pyth accumulator (`PNAU`, Wormhole Merkle) | Level 1 checks on the price message, plus: header magic and version; the VAA's emitter chain and address equal Pythnet's Pyth accumulator emitter; the VAA payload root; the message's Merkle proof (keccak-160 with leaf and node prefixes) against that root |
-| 3 | Accumulator with a known guardian set | Level 2, plus the VAA guardian signatures: each recovered address equals the pinned guardian at its index, indexes ascending and unique, and at least `floor(2n/3) + 1` valid signatures over the double-keccak of the VAA body |
+| 2 | Pyth accumulator (`PNAU`, Wormhole Merkle) | Level 1 checks on the price message, plus: header magic and version; the VAA's emitter chain and address are one of the pinned data sources (Pyth's `validDataSources()` on 4663: Pythnet, chain 26, emitter `0x5079…`); the VAA payload root; the message's Merkle proof (keccak-160 with leaf and node prefixes) against that root |
+| 3 | Accumulator with a known guardian set | Level 2, plus the VAA guardian signatures: each recovered address equals the pinned guardian at its index, indexes ascending and unique, and at least the quorum the on-chain Pyth receiver enforces (measured per chain: a majority, `floor(n/2) + 1`, on chain 1; see the amendment bullet below) of valid signatures over the double-keccak of the VAA body, from a set that had not expired at the message's publish time |
 
 - Guardian sets are public addresses read once from the Wormhole contract that Pyth on 4663 uses
-  (`getGuardianSet(index)`), committed as JSON in `packages/core/src/proof/guardian-sets/`.
+  (`getGuardianSet(index)`), committed as JSON in `packages/core/src/proof/guardian-sets.json` (written by `bun run --cwd packages/core guardians` with `RPC_4663`, run on a host that can reach chain 4663). Pinned on 2026-12-20: guardian set 1 (5 keys), the data sources and the
+  majority quorum measured on 4663. The script is re-run whenever Pyth rotates its guardian set or data sources.
 - A bundle whose VAA names an unknown guardian-set index stops at level 2 and says so.
+- Level 3 is the same check the chain runs and nothing stronger: the signatures meet the quorum rule that the
+  on-chain Pyth receiver enforces, measured per chain by `scripts/guardian-sets.ts` (Pyth's receiver on chain 1
+  takes a majority, `floor(n/2) + 1`), against its pinned guardian set, which must not have expired before the
+  message's publish time; the emitter is checked against that receiver's `validDataSources()` (amended 2026-12-20,
+  Task 6 review).
 - The settlement reference then recomputes the close (confidence void, divergence when the round is fresh,
   corporate-action and `oraclePaused` voids taken from `DayFinal`) and each market's outcome. For ABOVE and RANGE:
   a tie zone when any edge is within `conf8` of the price, else the edge count below the price. For UPDOWN: no
@@ -419,6 +450,7 @@ sets `resolved_at`.
 | `GET /v1/pool` | `pool.get` | Free cash, reserved, both NAVs, NAV per share at each, limits, queue (head, length, estimate), deposit freeze from, changes in NAV per share over 7 and 30 days and since start (never annualised) | M5b |
 | `POST /v1/pool/build` | `pool.build` | `deposit` (direct calldata, or EIP-3009 typed data for `depositWithAuthorization` with the bound nonce), `withdrawInstant`, `requestWithdraw`, `claimWithdrawal` | M5b |
 | `GET /v1/builders/:address` | `builders.get` | Accruals per market, claimable markets, `claimBuilder` calldata | M5b, M6 |
+| `GET /v1/intents/:intentId` | `trades.intent` | A built or relayed intent: `stored`, `modeCurrent` (the signing mode is still the current one), `executed` (its nonce is used, by a trade or a cancellation, read at one pinned block; null when unknown), `deadline` (null once purged) and its `relay` row (`relayId`, `txHash`, `status`, `errorCode`, `createdAt`) | M5b, M6 |
 | `GET /v1/settlements/:ticker/:date` | `settlements.get` | Proof bundle with verification and per-market outcomes (§6.6) | M5b, M6 |
 | `GET /v1/status` | `status.get` | §8.9 | M5b status page |
 | `GET /v1/stats` | `stats.get` | §8.10 | M5b stats page |
@@ -528,7 +560,7 @@ Kill switch and safety:
 {"type":"pool","block","freeCash","reserved","navInstant","navDeposit","totalSupply"}
 {"type":"reorg","fromBlock"}
 {"type":"heartbeat","indexedBlock","headBlock"}        every 15 s
-{"type":"error","code","message"}
+{"type":"error","code","message","channel"?}
 ```
 
 - The API holds one `LISTEN closari` connection; the indexer's `NOTIFY` payloads are these messages (each well
@@ -536,6 +568,9 @@ Kill switch and safety:
 - After `reorg`, clients refetch from `fromBlock`. A slow client whose send buffer passes 1 MB is closed with
   `error` `STREAM_BACKPRESSURE`.
 - Limits: 3 connections per IP, 10 per key, 50 subscriptions per connection.
+- An unknown channel draws one `error` (`BAD_REQUEST`, with `"channel"` naming it); the known channels of the same
+  message still apply. The 50-subscription cap is all or nothing: a message that would pass it, or names more than
+  50 channels, changes nothing and draws one `RATE_LIMITED`.
 
 ### 8.6 Rate limits, keys and stake links
 
@@ -552,8 +587,9 @@ sent as `Authorization: Bearer cls_…`.
   is shown once and only its SHA-256 is stored. Keys unused for 90 days are deleted.
 - **Stake link.** `POST /v1/keys/link` with the key in the header and `{account, issuedAt, signature}`. The signature
   is EIP-712 over `ClosariApiKey(bytes32 keyHash,address account,uint64 issuedAt)` with the domain `{name: "Closari
-  API", version: "1", chainId}`. It is verified with viem's `verifyTypedData`, so EOAs and ERC-1271 accounts both
-  work.
+  API", version: "1", chainId}`. It is verified by local recovery for EOAs (7702-delegated ones included) and a gas-capped
+  (300,000) ERC-1271 `isValidSignature` call for contracts; ERC-6492/8010 wrapped signatures are refused (D45,
+  amended 2026-12-20, Task 11 review).
   - `issuedAt` must be within 10 minutes of the API's clock. The link lasts 30 days.
   - One account links at most 3 keys (a 4th drops the oldest); a key links one account.
 - **Tier.** The rate tier is the account's discount tier: `matureOf(account)` against `tiers()`, cached 10 minutes;
@@ -580,6 +616,9 @@ sent as `Authorization: Bearer cls_…`.
 | `RELAY_DISABLED` | 503 | No relayer, switched off, or paused |
 | `RELAY_ACCOUNT_CAP` / `RELAY_GLOBAL_CAP` | 429 | Daily relay cap reached |
 | `RELAY_DUPLICATE` | 409 | The intent was already relayed |
+| `RELAY_OWNER_CONTRACT` | 422 | The intent owner has code (a contract or a delegated account); its gas use cannot be bounded, so it is not relayed |
+| `RELAY_GAS_LIMIT` | 422 | The gas estimate with its margin is above the relay ceiling (`RELAY_MAX_GAS`, 600,000) |
+| `RELAY_FEE_CAP` | 503 | `MAX_FEE_GWEI` is below the current base fee; retry later |
 | `STREAM_BACKPRESSURE` | (WS) | Client too slow |
 | `UPSTREAM_RPC` | 502 | The chain could not be read |
 | `INDEXER_BEHIND` | 503 | A read needs indexed data newer than the cursor (only when the request pins a block) |
@@ -626,9 +665,9 @@ code-wide check cannot hold it; user-facing API copy has no such constraint.
 ### 8.9 Status data (`/v1/status`)
 
 - Indexer: cursor, head per RPC, lag in blocks and seconds, last reconcile, last monitor run, schema version.
-- Open alerts (code, severity, since, count) and alerts resolved in the last 7 days.
-- Settlement for the last 5 trading days, per token: tier, final, day void, bundle verification level, recompute
-  match.
+- Open alerts (code, severity, since, count), every one of them, and up to 200 alerts resolved in the last 7 days.
+- Settlement for the last 5 trading days, per token: tier, final, day void, bundle verification level, whether the
+  bundle verified (`verifyOk`), recompute match.
 - USDG mode and last probe; relay state (`enabled`, `paused`, today's use against the caps); geofence mode.
 - Build ids (git commit) of the indexer and the API.
 

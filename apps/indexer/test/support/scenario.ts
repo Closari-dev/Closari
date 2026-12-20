@@ -8,10 +8,21 @@ import {
   settlementOracleAbi,
   stockTokenAllowListAbi,
 } from "@closari/core";
+import { refreshPrice1m } from "@closari/db";
 import type { TestDb } from "@closari/db/testing";
-import { type Abi, type Address, encodeFunctionData, keccak256, type Log, toBytes } from "viem";
+import {
+  type Abi,
+  type Address,
+  encodeAbiParameters,
+  encodeFunctionData,
+  keccak256,
+  type Log,
+  toBytes,
+} from "viem";
 import type { IndexerCtx } from "../../src/context.ts";
+import { installDerived } from "../../src/derived/install.ts";
 import { ingestPage } from "../../src/ingest.ts";
+import { bundleJob } from "../../src/proofs/job.ts";
 import { CONTRACTS as C, testCtx } from "./ctx.ts";
 import { A, fakeLog, T0, txOf } from "./logs.ts";
 import { stubReader } from "./reader.ts";
@@ -380,7 +391,56 @@ export function scenarioReader() {
     }),
     value: 0n,
   });
+  // The close is sent straight to the oracle (calldata); the open goes through a forwarding contract (trace).
+  const forwarder = A(0xff01);
+  r.state.txs.set(txOf(22), {
+    from: S.keeper,
+    to: C.oracle,
+    input: encodeFunctionData({
+      abi: settlementOracleAbi,
+      functionName: "submitClose",
+      args: [S.token, D, 3, [scenarioMock(S.closePrice8, CLOSE, CLOSE - 1)], (1n << 64n) | 1n],
+    }),
+    value: 1n,
+  });
+  const openCall = encodeFunctionData({
+    abi: settlementOracleAbi,
+    functionName: "recordOpen",
+    args: [S.token, D, 3, [scenarioMock(S.openPrice8, OPEN, OPEN - 1)]],
+  });
+  r.state.txs.set(txOf(19), { from: S.keeper, to: forwarder, input: "0x12345678", value: 1n });
+  r.state.traces.set(txOf(19), {
+    from: S.keeper,
+    to: forwarder,
+    input: "0x12345678",
+    calls: [{ from: forwarder, to: C.oracle, input: openCall }],
+  });
   return r;
+}
+
+const MOCK_PRICE = [
+  { name: "price", type: "int64" },
+  { name: "conf", type: "uint64" },
+  { name: "expo", type: "int32" },
+  { name: "publishTime", type: "uint256" },
+] as const;
+/** The MockPyth layout the keeper's MockSource sends (abi.encode(PriceFeed, uint64 prevPublishTime)). */
+export function scenarioMock(price8: bigint, publishTime: number, prev: number) {
+  const p = { price: price8, conf: S.conf8, expo: -8, publishTime: BigInt(publishTime) };
+  return encodeAbiParameters(
+    [
+      {
+        type: "tuple",
+        components: [
+          { name: "id", type: "bytes32" },
+          { name: "price", type: "tuple", components: MOCK_PRICE },
+          { name: "emaPrice", type: "tuple", components: MOCK_PRICE },
+        ],
+      },
+      { type: "uint64" },
+    ],
+    [{ id: S.pythId, price: p, emaPrice: p }, BigInt(prev)],
+  );
 }
 
 /** A migrated database with the whole scenario ingested in one page (blocks 1–40). */
@@ -391,5 +451,22 @@ export async function seedScenario(
   const stub = scenarioReader();
   const ix = await testCtx(t, stub, over);
   await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+  return Object.assign(ix, { stub });
+}
+
+/** The scenario with the derived steps installed and the day's proof bundle built by the bundle job (the API's read
+ *  tests start from this). MockPyth updates verify at level 1. */
+export async function seedFull(
+  t: TestDb,
+): Promise<IndexerCtx & { stub: ReturnType<typeof scenarioReader> }> {
+  const stub = scenarioReader();
+  const ix = await testCtx(t, stub);
+  installDerived(ix);
+  await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+  await bundleJob.run(ix);
+  // As the indexer does after its first catch-up: the scenario's day is weeks behind the wall clock, and a Timescale
+  // policy run that overlapped the page's commit can leave those rows below price_1m's watermark until its next run
+  // (the history tests read the aggregate). Retried past a concurrent policy run.
+  await refreshPrice1m(t.sql, null, { attempts: 30, backoffMs: 100 });
   return Object.assign(ix, { stub });
 }

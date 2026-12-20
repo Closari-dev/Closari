@@ -1,4 +1,5 @@
 import type { IndexerCtx } from "../context.ts";
+import { bundleJob } from "../proofs/job.ts";
 import { aggregateJob, reconcile } from "../reorg.ts";
 import { actionsStep } from "./actions.ts";
 import { poolStep, poolTickJob } from "./pool.ts";
@@ -10,5 +11,5 @@ export function installDerived(ix: IndexerCtx): void {
   ix.derive.push(actionsStep, poolStep, refreshStep);
   // A reorg repair that met a chain still moving writes nothing; ingesting on top of the old cursor would be wrong.
   ix.beforeIngest.push(async (c) => ((await reconcile(c)) === "retry" ? "skip" : undefined));
-  ix.jobs.push(aggregateJob, poolTickJob, positionCheckJob);
+  ix.jobs.push(aggregateJob, poolTickJob, positionCheckJob, bundleJob);
 }

@@ -18,6 +18,8 @@ export type IndexerConfig = {
   alertWebhookUrl?: string;
   lagAlertBlocks: number;
   reservedAlertBps: number;
+  /** The monitor's own timer (spec §7), default 15 s. */
+  monitorEveryMs: number;
   assetsConfig?: string;
 };
 
@@ -50,6 +52,7 @@ export function loadIndexerConfig(env: Record<string, string | undefined>): Inde
     alertWebhookUrl: r.str("ALERT_WEBHOOK_URL"),
     lagAlertBlocks: r.int("LAG_ALERT_BLOCKS", 300, 1),
     reservedAlertBps: r.int("RESERVED_ALERT_BPS", 3_500),
+    monitorEveryMs: r.int("MONITOR_INTERVAL_MS", 15_000, 1_000),
     assetsConfig: r.str("ASSETS_CONFIG"),
   };
   if (cfg.logSpanInitial < 1n || cfg.logSpanInitial > cfg.logSpanMax)
