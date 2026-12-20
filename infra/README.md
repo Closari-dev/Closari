@@ -104,6 +104,33 @@ The offline proof verifier pins the trust that Pyth on chain 4663 uses in `packa
 
 `docker-compose.yml` also runs `postgres`, `indexer` and `api` next to Caddy, with `/api/*` routed to the API. Put the three passwords in `infra/.env` (random hex), set `RPC_URL` in `indexer.env` and `api.env` to an address the containers can reach (`127.0.0.1` inside a container is the container itself, not the host), run `chmod 600 infra/.env infra/indexer.env infra/api.env`, create `indexer.env` and `api.env` beside it from the shared-host templates (leave out `DATABASE_URL`, `API_HOST`, `API_PORT` and `TRUSTED_PROXY_CIDRS`, which Compose sets), and clone the repository to `/srv/closari/repo` with `bun install --frozen-lockfile` run on the host. `postgres-init/10-roles.sh` runs only on an empty data volume. IPv6: with Docker's default setup, IPv6 clients reach Caddy through the userland proxy and all appear as one address, so they share one rate bucket (and `X-Real-IP` is that address). Enable IPv6 in the Docker daemon (`ipv6` and `ip6tables`) to give them their own addresses, or accept the shared bucket.
 
+### MCP server (M6)
+
+The MCP server (`apps/mcp`) lets agents read markets, quote, and build and relay trades and claims. It holds no keys and keeps no state: every tool calls the public API, so the API (`CLOSARI_API_URL`, default `http://127.0.0.1:18620`) must be running before it starts. `deploy.sh` does not install it.
+
+Operations: `infra/runbook-mcp.md` (crash or hang, dropped transports, API or RPC trouble, API keys, rollback). Agent flows: `apps/mcp/README.md`, "Recovery". Users who need their funds while Closari's services are down: `docs/keep-access-to-your-funds.md`.
+
+1. Copy `infra/shared-host/mcp.env.example` to a file outside the repository (mode 600). Set `MCP_ALLOWED_HOSTS` to include the public host name that nginx serves (`<public-mcp-host>`).
+2. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `infra/shared-host/closari-mcp.service` with the same values as the keeper unit, install it in `/etc/systemd/system/`, then `sudo systemctl enable --now closari-mcp`.
+3. Check it: `curl -s http://127.0.0.1:18640/healthz`. Logs are JSON lines: `journalctl -u closari-mcp -f`.
+4. Add the block from `infra/shared-host/nginx-closari-mcp.conf` by hand inside the site's `server` block, then `sudo nginx -t && sudo systemctl reload nginx`. It sets `X-Real-IP` (the only client-address header the MCP server reads), clears the upstream `Connection` header, overwrites the geo headers with the proxy's own values, turns buffering off for the event stream and caps request bodies at 256 KiB.
+
+Trusted proxies, on both hops. The geofence and the rate limits see the real caller only if each hop trusts the one before it:
+
+- nginx to MCP: the MCP server reads the client address and the country, region and ASN headers only from a peer in `MCP_TRUSTED_PROXY_CIDRS` (default loopback). From any other peer it uses the peer's own address and ignores those headers.
+- MCP to API: the MCP server forwards them as `X-Real-IP` and the geo headers, and the API accepts them only from a peer in its own `TRUSTED_PROXY_CIDRS`. On this host both servers use loopback, which the API trusts by default. If the MCP server runs elsewhere, add its address to the API's `TRUSTED_PROXY_CIDRS`, or every hosted caller counts as the MCP host.
+
+Optional recovery settings. With `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` in the env file (and `CLOSARI_START_BLOCK` set to the factory's deployment block), the default mode `auto` moves a tool to the chain when the API is down, so exits keep working. Without them the server needs the API. See `infra/runbook-mcp.md`, section 3.
+
+For an agent that runs the server locally (stdio), no service or proxy is involved. The client config launches the process and, optionally, passes an API key (placeholders only):
+
+```json
+{ "mcpServers": { "closari": { "command": "bun", "args": ["run", "<repo>/apps/mcp/src/stdio.ts"],
+  "env": { "CLOSARI_API_URL": "https://<api-host>", "CLOSARI_API_KEY": "cls_<key>" } } } }
+```
+
+The Compose `mcp` service and the install on the devnet follow the M5a API install, and happen on the user's go-ahead. A code change alone never authorizes a deploy.
+
 ## Later milestones
 
 The MCP server (M6) is added to `docker-compose.yml` with its image pinned by digest. M5a dropped Redis: `LISTEN/NOTIFY` feeds the stream and rate limits are in-process (a shared store is an M8 item). Keeper, relayer and Hermes secrets live only in the host's environment files, never in the repo (Backend §10).
