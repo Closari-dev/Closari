@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { createApiClient } from "../live/api/client.ts";
-import { createStream } from "../live/api/stream.ts";
+import { createStream, type StreamStatus } from "../live/api/stream.ts";
 import type { Status } from "../live/api/types.ts";
 import { createReader } from "../live/chain/client.ts";
 import { type Contracts, createMarketCheck, discover } from "../live/chain/discover.ts";
@@ -38,6 +38,7 @@ export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children:
   const [geoChecked, setGeoChecked] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [heartbeat, setHeartbeat] = useState<Live["heartbeat"]>(null);
+  const [streamStatus, setStreamStatus] = useState<StreamStatus>("closed");
   const [reorgEpoch, setReorgEpoch] = useState(0);
   const [steps, setSteps] = useState<TxStep[]>([]);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -108,12 +109,15 @@ export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children:
   }, [api]);
 
   useEffect(() => {
+    // Registered before the first subscribe, which opens the socket and reports "connecting".
+    const offSocket = stream.onStatus(setStreamStatus);
     const offStatus = stream.subscribe("status", (m) => {
       if (m.type === "heartbeat")
         setHeartbeat({ indexedBlock: m.indexedBlock, headBlock: m.headBlock });
     });
     const offReorg = stream.onReorg(() => setReorgEpoch((e) => e + 1));
     return () => {
+      offSocket();
       offStatus();
       offReorg();
     };
@@ -162,6 +166,7 @@ export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children:
       geoChecked,
       status,
       heartbeat,
+      streamStatus,
       reorgEpoch,
       steps,
       pushStep,
@@ -184,6 +189,7 @@ export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children:
     geoChecked,
     status,
     heartbeat,
+    streamStatus,
     reorgEpoch,
     steps,
     pushStep,

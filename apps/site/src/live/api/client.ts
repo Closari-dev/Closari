@@ -12,6 +12,7 @@ import type {
   ErrorCode,
   Geo,
   HistoryPoint,
+  IntentStatus,
   KeyCreated,
   Kind,
   MarketState,
@@ -58,6 +59,7 @@ export type ApiClient = {
   trades(address: Address, q?: { limit?: number; cursor?: string }): Promise<Paged<ApiTrade>>;
   build(body: BuildRequest): Promise<Envelope<BuildResponse>>;
   relay(body: { intentId: Hex; signature: Hex }): Promise<Envelope<RelayResponse>>;
+  intent(intentId: Hex): Promise<Envelope<IntentStatus>>;
   positions(account: Address): Promise<Envelope<Positions>>;
   account(account: Address): Promise<Envelope<Account>>;
   pool(): Promise<Envelope<Pool>>;
@@ -177,6 +179,7 @@ export function createApiClient(
     trades: (a, q) => get(`/markets/${seg(a)}/trades`, q),
     build: (body) => post("/trades/build", body),
     relay: (body) => post("/trades/relay", body),
+    intent: (id) => get(`/intents/${seg(id)}`),
     positions: (a) => get(`/positions/${seg(a)}`),
     account: (a) => get(`/accounts/${seg(a)}`),
     pool: () => get("/pool"),

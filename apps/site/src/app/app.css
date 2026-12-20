@@ -406,6 +406,14 @@ a.live-hash {
 .live-desk-refusal .bracket {
   justify-self: start;
 }
+.live-desk-refusal > p.live-desk-signed {
+  color: var(--fg);
+}
+.live-desk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
 .live-desk-missing {
   padding: clamp(18px, 2vw, 28px);
 }

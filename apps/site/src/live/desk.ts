@@ -1,12 +1,21 @@
 // Pure helpers for the live terminal (app/LiveDesk.tsx and its parts). No React, no DOM.
-import type { Address } from "viem";
+import type { Address, Hex } from "viem";
 import { ApiError, errorText } from "./api/client.ts";
-import type { ApiMarket, ApiTrade, HistoryPoint, MarketState, StreamMessage } from "./api/types.ts";
+import {
+  type ApiMarket,
+  type ApiTrade,
+  ERROR_CODES,
+  type HistoryPoint,
+  type IntentStatus,
+  type MarketState,
+  type StreamMessage,
+} from "./api/types.ts";
 import { formatShares, formatUsdg, MINUS, WAD } from "./format.ts";
 import { type Format, LEVELS, pickMarket } from "./markets.ts";
+import { RelayRefused, type SignedBuy } from "./tx/flows.ts";
 import { GuardError } from "./tx/guard.ts";
 import { clampSlippage, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
-import { TxError } from "./tx/send.ts";
+import { TxError, UNKNOWN_TEXT } from "./tx/send.ts";
 
 export const FORMATS: readonly Format[] = ["Strike", "Range", "Up/down"];
 export const DEFAULT_TICKER = "NVDA";
@@ -309,3 +318,119 @@ export function flowErrorText(e: unknown): string {
   if (e instanceof ApiError) return errorText(e);
   return "The request could not be completed.";
 }
+
+/** A position's outcome label from its kind alone (Range bucket edges need the market itself). */
+export function positionLabel(kind: ApiMarket["kind"], outcome: number): string {
+  if (kind === "ABOVE") return outcome === 0 ? "Yes" : "No";
+  if (kind === "UPDOWN") return outcome === 0 ? "Up" : "Down";
+  return `Bucket ${outcome + 1}`;
+}
+
+/**
+ * What the review dialog may do after buy, sell or sendSignedBuy throws.
+ * - "signed": the relay refused or failed a signed order; ask the API about the intent (signedNext).
+ * - "unknown": a transaction was broadcast and its outcome is not known: never offer the same order
+ *   again; show the hash and allow only a new quote.
+ * - "retry": nothing was broadcast; the same order may be confirmed again.
+ */
+export type AfterError =
+  | { kind: "signed"; refusal: RelayRefused }
+  | { kind: "unknown"; hash: Hex }
+  | { kind: "retry"; text: string; requote: boolean };
+
+export function afterError(e: unknown): AfterError {
+  if (e instanceof RelayRefused) return { kind: "signed", refusal: e };
+  if (e instanceof TxError && e.hash !== null) return { kind: "unknown", hash: e.hash };
+  const requote = e instanceof GuardError && e.check === "quote.bound";
+  return { kind: "retry", text: flowErrorText(e), requote };
+}
+
+// Relay answers after which the relay may still have submitted (mirrors tx/flows.ts).
+const MAYBE_SUBMITTED = new Set(["NETWORK", "TIMEOUT", "BAD_RESPONSE", "INTERNAL", "UPSTREAM_RPC"]);
+/** An API error code that says the relay did not take the order. */
+function refusedOutright(code: string): boolean {
+  return (ERROR_CODES as readonly string[]).includes(code) && !MAYBE_SUBMITTED.has(code);
+}
+
+export type SignedState =
+  | "checking" // no answer from /v1/intents yet
+  | "waiting" // the relay broadcast it; wait for it to be mined
+  | "filled" // the relay's transaction was mined: done
+  | "used" // the authorization was used or replaced: never resend
+  | "offer" // nothing was broadcast and it is still valid: "Send this signed order from your wallet"
+  | "expired" // nothing was broadcast and the deadline passed: new quote
+  | "reverted" // the relay's transaction did not fill: new quote, never this intent again
+  | "unknown"; // cannot tell: no resend, show the hash
+
+export type SignedInput = {
+  /** Who broadcast last: the relay (RelayRefused) or the user's wallet (sendSignedBuy unknown). */
+  source: "relay" | "wallet";
+  /** RelayRefused.code; "" for the wallet source. */
+  code: string;
+  /** The last /v1/intents answer; null until one arrives. */
+  status: IntentStatus | null;
+  /** /v1/intents could not be read. */
+  apiFailed: boolean;
+  blockTs: number | null;
+  deadline: bigint;
+};
+
+/** The next step for a signed order (B39 with /v1/intents). Never offers a resend when in doubt. */
+export function signedNext(i: SignedInput): SignedState {
+  if (i.status === null) return i.apiFailed ? "unknown" : "checking";
+  const s = i.status;
+  const relay = s.relay?.status ?? null;
+  if (i.source === "relay" && relay === "mined" && i.code !== "NOT_FILLED") return "filled";
+  if (s.executed === true || relay === "superseded") return "used";
+  // The user's own transaction may still be pending: wait for `executed`, never resend.
+  if (i.source === "wallet") return "unknown";
+  if (relay === "sent") return "waiting";
+  if (relay === "reverted" || relay === "mined") return "reverted";
+  const open = i.blockTs === null ? null : signedOrderOpen(i.blockTs, i.deadline);
+  if (relay === "dropped") return open === null ? "unknown" : open ? "offer" : "expired";
+  // No relay record.
+  if (!s.stored && s.deadline === null) return "unknown";
+  if (!refusedOutright(i.code) || open === null) return "unknown";
+  return open ? "offer" : "expired";
+}
+
+/** States in which /v1/intents keeps being polled while the dialog is open. */
+export function signedPolls(state: SignedState): boolean {
+  return state === "checking" || state === "waiting" || state === "unknown";
+}
+export const INTENT_POLL_MS = 3_000;
+export const INTENT_POLL_LIMIT_MS = 60_000;
+
+export const USED_TEXT = "This order has already been used.";
+export const REVERTED_TEXT =
+  "The relay's transaction did not fill this order. It will not be sent again: review a new quote.";
+export const WAITING_TEXT = "The relay sent this order. Waiting for it to be mined.";
+export const CHECKING_TEXT = "Checking this order with the Closari API…";
+
+export function signedText(state: SignedState): string {
+  switch (state) {
+    case "checking":
+      return CHECKING_TEXT;
+    case "waiting":
+      return WAITING_TEXT;
+    case "filled":
+      return "The relay's transaction filled this order.";
+    case "used":
+      return USED_TEXT;
+    case "offer":
+      return "This signed order was not sent. You can send it from your wallet; it can fill at most once.";
+    case "expired":
+      return SIGNED_EXPIRED_TEXT;
+    case "reverted":
+      return REVERTED_TEXT;
+    case "unknown":
+      return UNKNOWN_TEXT;
+  }
+}
+
+/** The hash to show for a signed order: the relay's from /v1/intents, else the one we know. */
+export function signedHash(status: IntentStatus | null, known: Hex | null): Hex | null {
+  return status?.relay?.txHash ?? known;
+}
+
+export type { SignedBuy };

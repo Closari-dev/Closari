@@ -151,6 +151,25 @@ export type BuildResponse = {
   } | null;
 };
 export type RelayResponse = { relayId: number; txHash: Hex };
+export type RelayStatus = "sent" | "mined" | "reverted" | "dropped" | "superseded";
+/** GET /v1/intents/:intentId: what the API knows about one built intent and its relay. */
+export type IntentStatus = {
+  intentId: Hex;
+  owner: Address;
+  market: Address;
+  mode: "eip3009" | "permit2" | "direct";
+  deadline: number | null;
+  stored: boolean;
+  modeCurrent: boolean | null;
+  executed: boolean | null;
+  relay: {
+    relayId: number;
+    txHash: Hex | null;
+    status: RelayStatus;
+    errorCode: string | null;
+    createdAt: number;
+  } | null;
+};
 export type Position = {
   market: Address;
   ticker: string;

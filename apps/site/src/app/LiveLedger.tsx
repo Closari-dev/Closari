@@ -1,5 +1,12 @@
 import type { ApiMarket, ApiTrade, Position } from "../live/api/types.ts";
-import { bAsShares, markValue, stateBadge, terminalPath, tradeCash } from "../live/desk.ts";
+import {
+  bAsShares,
+  markValue,
+  positionLabel,
+  stateBadge,
+  terminalPath,
+  tradeCash,
+} from "../live/desk.ts";
 import {
   bpsToPct,
   etDateTime,
@@ -121,16 +128,17 @@ function Positions({
         <tbody>
           {held.map((p) => {
             const m = day.find((x) => x.address.toLowerCase() === p.market.toLowerCase());
+            // Today's markets give full labels; others (earlier dates) are labelled from their kind.
             const label = m ? toMarketView(m, day).labels[p.outcome] : undefined;
             const shares = BigInt(p.shares);
             return (
               <tr key={`${p.market}:${p.outcome}`}>
                 <td>
-                  <a href={terminalPath(p.ticker, { format: FORMAT_OF[p.kind], market: p.market })}>
+                  <a href={terminalPath(p.ticker, { market: p.market })}>
                     {p.ticker} · {FORMAT_OF[p.kind]} · {p.date} ↗
                   </a>
                 </td>
-                <td>{label ?? `Outcome ${p.outcome + 1}`}</td>
+                <td>{label ?? positionLabel(p.kind, p.outcome)}</td>
                 <td>{formatShares(shares)}</td>
                 <td>
                   {p.markWad === null

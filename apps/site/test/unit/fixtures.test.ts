@@ -11,6 +11,7 @@ import type {
   ErrorBody,
   Geo,
   HistoryPoint,
+  IntentStatus,
   Paged,
   Pool,
   Positions,
@@ -27,6 +28,7 @@ import errorRelayFeeCap from "../fixtures/api/error-relay-fee-cap.json" with { t
 import geoBlocked from "../fixtures/api/geo-blocked.json" with { type: "json" };
 import geoOpen from "../fixtures/api/geo-open.json" with { type: "json" };
 import history from "../fixtures/api/history.json" with { type: "json" };
+import intent from "../fixtures/api/intent.json" with { type: "json" };
 import market from "../fixtures/api/market.json" with { type: "json" };
 import markets from "../fixtures/api/markets.json" with { type: "json" };
 import pool from "../fixtures/api/pool.json" with { type: "json" };
@@ -47,6 +49,7 @@ const typed = {
   trades: trades as Paged<ApiTrade>,
   build: buildEip3009 as Envelope<BuildResponse>,
   relay: relay as Envelope<RelayResponse>,
+  intent: intent as Envelope<IntentStatus>,
   positions: positions as Envelope<Positions>,
   account: account as Envelope<Account>,
   pool: pool as Envelope<Pool>,
@@ -78,8 +81,8 @@ function walk(v: unknown, key: string, visit: (k: string, v: unknown) => void): 
 }
 
 describe("api fixtures", () => {
-  test("18 fixtures are present", () => {
-    expect(Object.keys(typed)).toHaveLength(18);
+  test("19 fixtures are present", () => {
+    expect(Object.keys(typed)).toHaveLength(19);
   });
 
   test("markets: 8 NVDA (6 ABOVE, 1 RANGE, 1 UPDOWN) and 8 TSLA", () => {

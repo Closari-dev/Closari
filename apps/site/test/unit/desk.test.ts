@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "../../src/live/api/client.ts";
-import type { ApiMarket, ApiTrade, HistoryPoint } from "../../src/live/api/types.ts";
+import type { ApiMarket, ApiTrade, HistoryPoint, IntentStatus } from "../../src/live/api/types.ts";
 import {
   AWAITING_OPEN,
+  afterError,
   BAD_SHARES,
   bAsShares,
   CONTRACTS_ERROR,
@@ -22,16 +23,23 @@ import {
   NOT_TRADING,
   POSITIONS_LOADING,
   parseSelection,
+  positionLabel,
   type ReasonInput,
   railTickers,
   readSlippage,
   referenceMarket,
   referencePrice,
   refusalText,
+  type SignedBuy,
+  type SignedInput,
   SLIPPAGE_KEY,
   saveSlippage,
   sessionProgress,
+  signedHash,
+  signedNext,
   signedOrderOpen,
+  signedPolls,
+  signedText,
   slippageFromInput,
   stateBadge,
   terminalPath,
@@ -39,10 +47,13 @@ import {
   toPoints,
   tradeCash,
   UNCONFIRMED_TEXT,
+  USED_TEXT,
   withLive,
 } from "../../src/live/desk.ts";
+import { RelayRefused } from "../../src/live/tx/flows.ts";
 import { GuardError } from "../../src/live/tx/guard.ts";
 import { TxError } from "../../src/live/tx/send.ts";
+import intentFixture from "../fixtures/api/intent.json" with { type: "json" };
 import marketsFixture from "../fixtures/api/markets.json" with { type: "json" };
 import tradesFixture from "../fixtures/api/trades.json" with { type: "json" };
 
@@ -339,3 +350,144 @@ describe("refusals and errors", () => {
     expect(flowErrorText(new Error("x"))).toBe("The request could not be completed.");
   });
 });
+
+describe("after an error", () => {
+  const signed: SignedBuy = {
+    mode: "eip3009",
+    intent: {
+      market: "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
+      owner: "0xC31eEA48ebC77D47E9DA426E3607C615e66C814b",
+      outcome: 1,
+      shares: 100_000_000n,
+      maxTotal: 42_430_000n,
+      deadline: 1_000n,
+      builder: "0x0000000000000000000000000000000000000000",
+      salt: `0x${"00".repeat(32)}`,
+    },
+    intentId: `0x${"11".repeat(32)}`,
+    signature: "0x00",
+    deadline: 1_000n,
+    permit: null,
+  };
+  const hash = `0x${"22".repeat(32)}` as const;
+  test("a broadcast with an unknown outcome is never offered again", () => {
+    const a = afterError(new TxError("network", null, "x", hash));
+    expect(a).toEqual({ kind: "unknown", hash });
+  });
+  test("a relay refusal goes to the signed-order check", () => {
+    const r = new RelayRefused(signed, "UNCONFIRMED", hash);
+    const a = afterError(r);
+    expect(a.kind).toBe("signed");
+    if (a.kind === "signed") expect(a.refusal).toBe(r);
+  });
+  test("nothing broadcast: retry allowed", () => {
+    expect(afterError(new TxError("cancelled", null, "x"))).toEqual({
+      kind: "retry",
+      text: "Cancelled in the wallet",
+      requote: false,
+    });
+    expect(
+      afterError(new TxError("revert", "Halted", "Trading has halted for this market.")).kind,
+    ).toBe("retry");
+    const g = afterError(
+      new GuardError("quote.bound", "The on-chain price moved past your limit."),
+    );
+    expect(g).toEqual({
+      kind: "retry",
+      text: "The on-chain price moved past your limit.",
+      requote: true,
+    });
+    expect(afterError(new GuardError("eip3009.to", "Refused: x")).kind).toBe("retry");
+  });
+});
+
+describe("signedNext", () => {
+  const base = intentFixture.data as IntentStatus;
+  const relay = base.relay as NonNullable<IntentStatus["relay"]>;
+  const st = (
+    over: Partial<IntentStatus>,
+    rel: Partial<typeof relay> | null = {},
+  ): IntentStatus => ({
+    ...base,
+    ...over,
+    relay: rel === null ? null : { ...relay, ...rel },
+  });
+  const input = (over: Partial<SignedInput>): SignedInput => ({
+    source: "relay",
+    code: "UNCONFIRMED",
+    status: st({}),
+    apiFailed: false,
+    blockTs: 500,
+    deadline: 1_000n,
+    ...over,
+  });
+  test("before the first answer, and when the API cannot be read", () => {
+    expect(signedNext(input({ status: null }))).toBe("checking");
+    expect(signedNext(input({ status: null, apiFailed: true }))).toBe("unknown");
+  });
+  test("relay sent: wait, never resend", () => {
+    expect(signedNext(input({}))).toBe("waiting");
+    expect(signedPolls("waiting")).toBe(true);
+  });
+  test("relay mined: done", () => {
+    expect(signedNext(input({ status: st({ executed: true }, { status: "mined" }) }))).toBe(
+      "filled",
+    );
+  });
+  test("mined without the fill (checked on chain): new quote only", () => {
+    expect(signedNext(input({ code: "NOT_FILLED", status: st({}, { status: "mined" }) }))).toBe(
+      "reverted",
+    );
+  });
+  test("superseded or executed: used, no resend", () => {
+    expect(signedNext(input({ status: st({}, { status: "superseded" }) }))).toBe("used");
+    expect(signedNext(input({ status: st({ executed: true }, { status: "dropped" }) }))).toBe(
+      "used",
+    );
+    expect(signedNext(input({ status: st({ executed: true }, null) }))).toBe("used");
+  });
+  test("dropped: offer while before the deadline (chain time), else expired", () => {
+    expect(signedNext(input({ status: st({}, { status: "dropped" }) }))).toBe("offer");
+    expect(signedNext(input({ status: st({}, { status: "dropped" }), blockTs: 1_000 }))).toBe(
+      "expired",
+    );
+    expect(signedNext(input({ status: st({}, { status: "dropped" }), blockTs: null }))).toBe(
+      "unknown",
+    );
+  });
+  test("reverted: never this intent again", () => {
+    expect(signedNext(input({ status: st({}, { status: "reverted" }) }))).toBe("reverted");
+    expect(signedPolls("reverted")).toBe(false);
+  });
+  test("no relay record", () => {
+    // Not stored and no deadline: the relay decides; with no relay record either, unknown.
+    expect(signedNext(input({ status: st({ stored: false, deadline: null }, null) }))).toBe(
+      "unknown",
+    );
+    // An outright refusal (the relay never took it): offer.
+    expect(signedNext(input({ code: "RELAY_FEE_CAP", status: st({}, null) }))).toBe("offer");
+    // A relay answer after which it may have submitted: unknown.
+    expect(signedNext(input({ code: "TIMEOUT", status: st({}, null) }))).toBe("unknown");
+    expect(signedNext(input({ code: "UNKNOWN", status: st({}, null) }))).toBe("unknown");
+  });
+  test("the user's own broadcast: wait for executed, never resend", () => {
+    const w = { source: "wallet" as const, code: "" };
+    expect(signedNext(input({ ...w, status: st({}, { status: "dropped" }) }))).toBe("unknown");
+    expect(signedNext(input({ ...w, status: st({ executed: true }, { status: "dropped" }) }))).toBe(
+      "used",
+    );
+    expect(signedNext(input({ ...w, status: st({}, { status: "mined" }) }))).toBe("unknown");
+  });
+  test("texts and hash", () => {
+    expect(signedText("used")).toBe(USED_TEXT);
+    expect(signedText("expired")).toBe("This signed order has expired. Review a new quote.");
+    expect(signedHash(st({}, null), hash2)).toBe(hash2);
+    expect(signedHash(st({}), null)).toBe(relay.txHash);
+  });
+  test("position labels by kind", () => {
+    expect(positionLabel("ABOVE", 1)).toBe("No");
+    expect(positionLabel("UPDOWN", 0)).toBe("Up");
+    expect(positionLabel("RANGE", 2)).toBe("Bucket 3");
+  });
+});
+const hash2 = `0x${"33".repeat(32)}` as const;

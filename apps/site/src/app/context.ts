@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import type { Address, PublicClient } from "viem";
 import type { ApiClient } from "../live/api/client.ts";
-import type { Stream } from "../live/api/stream.ts";
+import type { Stream, StreamStatus } from "../live/api/stream.ts";
 import type { Status } from "../live/api/types.ts";
 import type { Contracts } from "../live/chain/discover.ts";
 import type { LiveConfig } from "../live/config.ts";
@@ -26,6 +26,8 @@ export type Live = {
   geoChecked: boolean;
   status: Status | null;
   heartbeat: { indexedBlock: number; headBlock: number } | null;
+  /** The stream socket's state; polling fallbacks run unless it is "open". */
+  streamStatus: StreamStatus;
   reorgEpoch: number;
   steps: TxStep[];
   pushStep(s: TxStep): void;

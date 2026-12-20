@@ -1,10 +1,22 @@
-import { useEffect, useRef, useState } from "react";
-import { flowErrorText, refusalText, SIGNED_EXPIRED_TEXT, signedOrderOpen } from "../live/desk.ts";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { Hex } from "viem";
+import type { IntentStatus } from "../live/api/types.ts";
+import {
+  afterError,
+  INTENT_POLL_LIMIT_MS,
+  INTENT_POLL_MS,
+  refusalText,
+  type SignedBuy,
+  type SignedState,
+  signedHash,
+  signedNext,
+  signedPolls,
+  signedText,
+} from "../live/desk.ts";
 import { etTime, formatShares, formatUsdg, wadToCents } from "../live/format.ts";
 import type { MarketView } from "../live/markets.ts";
-import { buy, RelayRefused, sell, sendSignedBuy } from "../live/tx/flows.ts";
-import { GuardError } from "../live/tx/guard.ts";
-import type { TxStep } from "../live/tx/send.ts";
+import { buy, sell, sendSignedBuy } from "../live/tx/flows.ts";
+import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
 import type { Review } from "./LiveTicket.tsx";
@@ -16,6 +28,25 @@ const VOID_SENTENCE =
 
 const RELAY_PATH = "Signed order, sent by the Closari relayer: no gas from you";
 const WALLET_PATH = "Sent from your wallet. Your wallet shows the network fee.";
+const FALLBACK_PATH = "Send from your wallet: your wallet shows the network fee.";
+
+/** An order under review together with the market as it was when the review opened. */
+export type ReviewItem = { r: Review; view: MarketView };
+
+type Phase =
+  | { kind: "idle" }
+  // A direct send was broadcast and its outcome is not known: never the same order again.
+  | { kind: "unknown"; hash: Hex }
+  // A signed order the relay refused or failed, or that the wallet broadcast without a known outcome.
+  | {
+      kind: "signed";
+      signed: SignedBuy;
+      source: "relay" | "wallet";
+      code: string;
+      hash: Hex | null;
+    };
+
+const IDLE: Phase = { kind: "idle" };
 
 function stepText(s: TxStep): string {
   switch (s.status) {
@@ -34,53 +65,129 @@ function stepText(s: TxStep): string {
   }
 }
 
+function TxHash({ hash, explorerUrl }: { hash: Hex; explorerUrl: string | null }) {
+  if (!explorerUrl) return <code className="live-mono live-hash">{hash}</code>;
+  return (
+    <a
+      className="live-mono live-hash"
+      href={`${explorerUrl}/tx/${hash}`}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
+      {hash}
+    </a>
+  );
+}
+
 export default function ReviewDialog({
-  review,
-  view,
+  item,
   blockTs,
   onClose,
   onFilled,
+  onRefresh,
   onStale,
 }: {
-  review: Review | null;
-  view: MarketView;
+  item: ReviewItem | null;
+  /** Latest block time (protocol time); null until read. */
   blockTs: number | null;
   onClose(): void;
   /** A fill landed; the text is the ticket notice. */
   onFilled(text: string): void;
-  /** The on-chain price moved past the limit: fetch a new quote. */
+  /** Positions may have changed (an order was used): reload account data. */
+  onRefresh(): void;
+  /** Fetch a new quote. */
   onStale(): void;
 }) {
-  const { flowDeps, pushStep, status } = useLive();
+  const { api, cfg, flowDeps, pushStep, status } = useLive();
   const modal = useRef<HTMLDialogElement | null>(null);
+  const inFlight = useRef(false);
   const [running, setRunning] = useState(false);
   const [step, setStep] = useState<TxStep | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [refused, setRefused] = useState<RelayRefused | null>(null);
+  const [phase, setPhase] = useState<Phase>(IDLE);
+  const [intent, setIntent] = useState<IntentStatus | null>(null);
+  const [apiFailed, setApiFailed] = useState(false);
   const relayAllowed = !!status?.relay.enabled && !status.relay.paused;
 
+  // A new review starts clean; closing (item null) also stops any intent polling below.
   useEffect(() => {
+    setStep(null);
+    setError(null);
+    setPhase(IDLE);
     const el = modal.current;
     if (!el) return;
-    if (review) {
-      setStep(null);
-      setError(null);
-      setRefused(null);
-      if (!el.open) el.showModal();
-    } else if (el.open) {
-      el.close();
-    }
-  }, [review]);
+    if (item && !el.open) el.showModal();
+    else if (!item && el.open) el.close();
+  }, [item]);
 
-  if (!review) {
+  const signedState: SignedState | null =
+    phase.kind === "signed"
+      ? signedNext({
+          source: phase.source,
+          code: phase.code,
+          status: intent,
+          apiFailed,
+          blockTs,
+          deadline: phase.signed.deadline,
+        })
+      : null;
+  const stateRef = useRef(signedState);
+  stateRef.current = signedState;
+
+  // Ask the API what became of a signed order: every 3 s for up to 60 s while it is undecided.
+  useEffect(() => {
+    if (phase.kind !== "signed") return;
+    const id = phase.signed.intentId;
+    let alive = true;
+    let ticks = 0;
+    setIntent(null);
+    setApiFailed(false);
+    const read = () => {
+      api.intent(id).then(
+        (r) => {
+          if (!alive) return;
+          setIntent(r.data);
+          setApiFailed(false);
+        },
+        () => {
+          if (alive) setApiFailed(true);
+        },
+      );
+    };
+    read();
+    const timer = setInterval(() => {
+      ticks += 1;
+      if (ticks * INTENT_POLL_MS > INTENT_POLL_LIMIT_MS) clearInterval(timer);
+      else if (stateRef.current === null || signedPolls(stateRef.current)) read();
+    }, INTENT_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [phase, api]);
+
+  // Terminal answers act once per signed phase.
+  const acted = useRef<Phase | null>(null);
+  const count = item ? formatShares(item.r.shares) : "";
+  const label = item ? (item.view.labels[item.r.outcome] ?? `Outcome ${item.r.outcome + 1}`) : "";
+  useEffect(() => {
+    if (acted.current === phase) return;
+    if (signedState === "filled") {
+      acted.current = phase;
+      onFilled(`Bought ${count} ${label} shares. Sent by the Closari relayer.`);
+    } else if (signedState === "used") {
+      acted.current = phase;
+      onRefresh();
+    }
+  }, [signedState, phase, count, label, onFilled, onRefresh]);
+
+  if (!item) {
     return (
       <dialog className="review-modal" ref={modal} onClose={onClose} aria-label="Order review" />
     );
   }
-  const r = review;
-  const label = view.labels[r.outcome] ?? `Outcome ${r.outcome + 1}`;
+  const { r, view } = item;
   const buying = r.side === "buy";
-  const count = formatShares(r.shares);
   const q = r.quote;
 
   const onStep = (s: TxStep) => {
@@ -88,21 +195,36 @@ export default function ReviewDialog({
     setStep(s);
   };
 
-  async function run(work: () => Promise<string>) {
-    if (running) return;
+  async function run(work: () => Promise<string>, signed: SignedBuy | null) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setRunning(true);
     setError(null);
     try {
-      const text = await work();
-      onFilled(text);
+      onFilled(await work());
     } catch (e) {
-      if (e instanceof RelayRefused) {
-        setRefused(e);
+      const next = afterError(e);
+      if (next.kind === "signed") {
+        const x = next.refusal;
+        setPhase({
+          kind: "signed",
+          signed: x.signed,
+          source: "relay",
+          code: x.code,
+          hash: x.txHash,
+        });
+      } else if (next.kind === "unknown") {
+        setPhase(
+          signed
+            ? { kind: "signed", signed, source: "wallet", code: "", hash: next.hash }
+            : { kind: "unknown", hash: next.hash },
+        );
       } else {
-        setError(flowErrorText(e));
-        if (e instanceof GuardError && e.check === "quote.bound") onStale();
+        setError(next.text);
+        if (next.requote) onStale();
       }
     } finally {
+      inFlight.current = false;
       setRunning(false);
     }
   }
@@ -145,23 +267,26 @@ export default function ReviewDialog({
         onStep,
       );
       return `Sold ${count} ${label} shares.`;
-    });
+    }, null);
   }
 
-  function sendSigned(refusal: RelayRefused) {
+  function sendSigned(signed: SignedBuy) {
     const deps = flowDeps();
     if (!deps) {
       setError("Connect a wallet on the right network first.");
       return;
     }
     void run(async () => {
-      await sendSignedBuy(deps, refusal.signed, onStep);
-      setRefused(null);
+      await sendSignedBuy(deps, signed, onStep);
       return `Bought ${count} ${label} shares. Sent from your wallet.`;
-    });
+    }, signed);
   }
 
-  const open = refused !== null && signedOrderOpen(blockTs, refused.signed.deadline);
+  const close = () => modal.current?.close();
+  const newQuote = () => {
+    onStale();
+    close();
+  };
   const lines: [string, string][] = [
     ["Outcome", label],
     ["Average price", wadToCents(BigInt(q.avgPriceWad))],
@@ -170,6 +295,79 @@ export default function ReviewDialog({
     [buying ? "Total cost" : "Net proceeds", formatUsdg(BigInt(q.total))],
   ];
   if (buying) lines.push(["Payout if correct", formatUsdg(r.shares)]);
+  const path =
+    phase.kind === "signed"
+      ? FALLBACK_PATH
+      : buying && relayAllowed && phase.kind === "idle"
+        ? RELAY_PATH
+        : WALLET_PATH;
+
+  const endButtons = (
+    <div className="live-desk-actions">
+      <button type="button" className="bracket" onClick={newQuote}>
+        <span>Review a new quote</span>
+      </button>
+      <button type="button" className="bracket" onClick={close}>
+        <span>Close</span>
+      </button>
+    </div>
+  );
+
+  let body: ReactNode;
+  if (phase.kind === "unknown") {
+    body = (
+      <div className="live-desk-refusal" role="alert">
+        <p>{UNKNOWN_TEXT}</p>
+        <TxHash hash={phase.hash} explorerUrl={cfg.explorerUrl} />
+        {endButtons}
+      </div>
+    );
+  } else if (phase.kind === "signed" && signedState !== null) {
+    const hash = signedHash(intent, phase.hash);
+    body = (
+      <div className="live-desk-refusal" role="alert">
+        {phase.source === "relay" && <p>{refusalText(phase.code)}</p>}
+        <p className="live-desk-signed">{signedText(signedState)}</p>
+        {hash && <TxHash hash={hash} explorerUrl={cfg.explorerUrl} />}
+        {signedState === "offer" && (
+          <>
+            <p className="live-desk-signed">Valid until {etTime(Number(phase.signed.deadline))}.</p>
+            <button
+              type="button"
+              className="ticket-cta"
+              disabled={running}
+              onClick={() => sendSigned(phase.signed)}
+            >
+              <span>{running ? "Working…" : "Send this signed order from your wallet"}</span>
+              <Icon name="arrow" />
+            </button>
+            {phase.code === "RELAY_FEE_CAP" && (
+              <button type="button" className="bracket" disabled={running} onClick={close}>
+                <span>Try again later</span>
+              </button>
+            )}
+          </>
+        )}
+        {(signedState === "expired" ||
+          signedState === "reverted" ||
+          signedState === "unknown" ||
+          signedState === "used") &&
+          endButtons}
+        {(signedState === "checking" || signedState === "waiting") && (
+          <button type="button" className="bracket" onClick={close}>
+            <span>Close</span>
+          </button>
+        )}
+      </div>
+    );
+  } else {
+    body = (
+      <button type="button" className="ticket-cta" disabled={running} onClick={confirm}>
+        {running ? "Working…" : `Confirm ${buying ? "buy" : "sell"}`}
+        <Icon name="check" />
+      </button>
+    );
+  }
 
   return (
     <dialog
@@ -177,18 +375,13 @@ export default function ReviewDialog({
       ref={modal}
       onClose={onClose}
       onCancel={(e) => {
-        if (running) e.preventDefault();
+        if (inFlight.current) e.preventDefault();
       }}
       aria-labelledby="live-review-title"
     >
       <div className="modal-top">
         <p className="eyebrow">Order preview / Quote at block {q.block}</p>
-        <button
-          type="button"
-          aria-label="Close review"
-          disabled={running}
-          onClick={() => modal.current?.close()}
-        >
+        <button type="button" aria-label="Close review" disabled={running} onClick={close}>
           <Icon name="close" />
         </button>
       </div>
@@ -208,7 +401,7 @@ export default function ReviewDialog({
         {buying ? WIN_SENTENCE : ""}
         {VOID_SENTENCE}
       </p>
-      <p className="live-desk-path">{buying && relayAllowed ? RELAY_PATH : WALLET_PATH}</p>
+      <p className="live-desk-path">{path}</p>
       {step && (
         <p className="live-desk-step" role="status">
           {step.label}: {stepText(step)}
@@ -219,46 +412,7 @@ export default function ReviewDialog({
           {error}
         </p>
       )}
-      {refused ? (
-        <div className="live-desk-refusal" role="alert">
-          <p>{refusalText(refused.code)}</p>
-          {refused.txHash && <code className="live-mono live-hash">{refused.txHash}</code>}
-          {open ? (
-            <>
-              <p>
-                Your signed order can be sent from your wallet until{" "}
-                {etTime(Number(refused.signed.deadline))}. It can fill at most once.
-              </p>
-              <button
-                type="button"
-                className="ticket-cta"
-                disabled={running}
-                onClick={() => sendSigned(refused)}
-              >
-                <span>{running ? "Working…" : "Send this signed order from your wallet"}</span>
-                <Icon name="arrow" />
-              </button>
-            </>
-          ) : (
-            <p>{SIGNED_EXPIRED_TEXT}</p>
-          )}
-          {refused.code === "RELAY_FEE_CAP" && (
-            <button
-              type="button"
-              className="bracket"
-              disabled={running}
-              onClick={() => modal.current?.close()}
-            >
-              <span>Try again later</span>
-            </button>
-          )}
-        </div>
-      ) : (
-        <button type="button" className="ticket-cta" disabled={running} onClick={confirm}>
-          {running ? "Working…" : `Confirm ${buying ? "buy" : "sell"}`}
-          <Icon name="check" />
-        </button>
-      )}
+      {body}
     </dialog>
   );
 }

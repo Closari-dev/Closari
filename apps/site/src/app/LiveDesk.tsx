@@ -1,4 +1,5 @@
-import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Address } from "viem";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
 import type { ApiMarket, ApiMarketDetail, ApiTrade, MarketState } from "../live/api/types.ts";
 import { networkLabel } from "../live/chains.ts";
@@ -31,8 +32,8 @@ import GeoBanner from "./GeoBanner.tsx";
 import { useApi, useBlockTime, useStreamChannel } from "./hooks.ts";
 import LiveChart from "./LiveChart.tsx";
 import LiveLedger, { type Tab } from "./LiveLedger.tsx";
-import LiveTicket, { type Review } from "./LiveTicket.tsx";
-import ReviewDialog from "./ReviewDialog.tsx";
+import LiveTicket from "./LiveTicket.tsx";
+import ReviewDialog, { type ReviewItem } from "./ReviewDialog.tsx";
 import "../terminal.css";
 
 const POLL_MS = 10_000;
@@ -51,20 +52,41 @@ const ASSETS = universe as unknown as readonly Asset[];
 const assetOf = (ticker: string): Asset | null => ASSETS.find((a) => a.ticker === ticker) ?? null;
 const KNOWN = ASSETS.map((a) => a.ticker);
 
-/** True while the stream is open: then prices arrive by message, else they are polled. */
-function useStreamUp(): boolean {
-  const { stream, heartbeat } = useLive();
-  const [up, setUp] = useState(heartbeat !== null);
-  useEffect(() => stream.onStatus((s) => setUp(s === "open")), [stream]);
-  useEffect(() => {
-    if (heartbeat) setUp(true);
-  }, [heartbeat]);
-  return up;
-}
-
-/** Chain time; before the first block read, the API's block time. */
-function useDeskTime(fallback: number | null): number | null {
-  return useBlockTime() ?? fallback;
+/** A market pinned with `?market=` that is not in today's list: shown read only. */
+function Pinned({ address }: { address: Address }) {
+  const { api, reorgEpoch } = useLive();
+  const m = useApi(async () => (await api.market(address)).data, [api, address, reorgEpoch]);
+  if (!m.data) {
+    return (
+      <section className="analysis-panel live-desk-missing">
+        <p className="ledger-empty">{m.error ? "This market could not be read." : "Loading…"}</p>
+      </section>
+    );
+  }
+  const v = toMarketView(m.data, [m.data]);
+  const badge = stateBadge(v, m.data.blockTs);
+  return (
+    <section className="analysis-panel live-desk-missing">
+      <p className="eyebrow">
+        {v.ticker} · {v.format} · {v.date}
+        {badge && <span className="live-desk-badge">{badge}</span>}
+      </p>
+      <h1>{v.question}</h1>
+      <p>This market is not listed for trading today. Shown read only.</p>
+      <ul>
+        {v.labels.map((l, i) => (
+          <li key={l}>
+            {l} {wadToCents(v.pricesWad[i] ?? 0n)}
+          </li>
+        ))}
+      </ul>
+      <p>
+        <a href={`/settlements/${v.ticker.toLowerCase()}/${v.date}`}>
+          Settlement record and proof ↗
+        </a>
+      </p>
+    </section>
+  );
 }
 
 function Rail({ day, sel, current }: { day: ApiMarket[]; sel: Selection; current: string }) {
@@ -182,7 +204,45 @@ export default function LiveDesk({ route }: { route: string }) {
     if (trading.length) return marketsOfDay(trading, "earliest");
     return marketsOfDay((await api.markets({})).data, "latest");
   }, [api, reorgEpoch]);
-  const day = markets.data ?? [];
+  // A refetch (reorg) keeps the last list on screen instead of dropping to "Loading…".
+  const lastDay = useRef<ApiMarket[] | null>(null);
+  if (markets.data) lastDay.current = markets.data;
+  const dayData = markets.data ?? lastDay.current;
+  const chainTs = useBlockTime();
+
+  // The review lives above the desk's remount key, so a reorg or list refetch mid-flow keeps an
+  // open review, its refusal and its signed order.
+  const [review, setReview] = useState<ReviewItem | null>(null);
+  const [notice, setNotice] = useState<{ address: string; text: string } | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [staleTick, setStaleTick] = useState(0);
+  const reviewAddress = review?.view.address ?? null;
+  const onFilled = useCallback(
+    (text: string) => {
+      setReview(null);
+      if (reviewAddress) setNotice({ address: reviewAddress, text });
+      setReloadTick((n) => n + 1);
+    },
+    [reviewAddress],
+  );
+  const onRefresh = useCallback(() => setReloadTick((n) => n + 1), []);
+  const onStale = useCallback(() => setStaleTick((n) => n + 1), []);
+  const onReview = useCallback((item: ReviewItem) => {
+    setNotice(null);
+    setReview(item);
+  }, []);
+  const dialog = (
+    <ReviewDialog
+      item={review}
+      blockTs={chainTs}
+      onClose={() => setReview(null)}
+      onFilled={onFilled}
+      onRefresh={onRefresh}
+      onStale={onStale}
+    />
+  );
+
+  const day = dayData ?? [];
   const date = day[0]?.date ?? null;
   const reloadMarkets = markets.reload;
   useStreamChannel(date ? `markets:${date}` : null, () => reloadMarkets());
@@ -191,7 +251,7 @@ export default function LiveDesk({ route }: { route: string }) {
   const asset = assetOf(ticker);
   const style = { "--asset": asset?.color ?? NEUTRAL } as CSSProperties;
 
-  if (!markets.data) {
+  if (!dayData) {
     return (
       <main className="terminal live-loading" style={style}>
         <GeoBanner />
@@ -206,6 +266,7 @@ export default function LiveDesk({ route }: { route: string }) {
         ) : (
           <p className="ledger-empty">Loading…</p>
         )}
+        {dialog}
       </main>
     );
   }
@@ -215,17 +276,28 @@ export default function LiveDesk({ route }: { route: string }) {
       <GeoBanner />
       <Rail day={day} sel={sel} current={ticker} />
       {picked ? (
-        <Desk key={`${picked.address}:${reorgEpoch}`} base={picked} day={day} sel={sel} />
+        <Desk
+          key={`${picked.address}:${reorgEpoch}`}
+          base={picked}
+          day={day}
+          sel={sel}
+          chainTs={chainTs}
+          notice={notice?.address === picked.address ? notice.text : ""}
+          reloadTick={reloadTick}
+          staleTick={staleTick}
+          onReview={onReview}
+        />
       ) : (
         <>
           <div className="workspace-grid">
             <div className="market-column">
-              <Missing day={day} sel={sel} />
+              {sel.address ? <Pinned address={sel.address} /> : <Missing day={day} sel={sel} />}
             </div>
           </div>
           <Footer ticker={ticker} block={null} />
         </>
       )}
+      {dialog}
     </main>
   );
 }
@@ -238,8 +310,29 @@ type Patch = {
   voidReason?: string | null;
 };
 
-function Desk({ base, day, sel }: { base: ApiMarket; day: ApiMarket[]; sel: Selection }) {
-  const { api, wallet } = useLive();
+function Desk({
+  base,
+  day,
+  sel,
+  chainTs,
+  notice,
+  reloadTick,
+  staleTick,
+  onReview,
+}: {
+  base: ApiMarket;
+  day: ApiMarket[];
+  sel: Selection;
+  chainTs: number | null;
+  /** The ticket notice for this market (set after a fill). */
+  notice: string;
+  /** Bumped after a fill or when an order was used: reload account, market, trades and quote. */
+  reloadTick: number;
+  /** Bumped when the review asks for a new quote. */
+  staleTick: number;
+  onReview(item: ReviewItem): void;
+}) {
+  const { api, wallet, streamStatus } = useLive();
   const address = base.address;
   const detail = useApi<ApiMarketDetail>(
     async () => (await api.market(address)).data,
@@ -260,11 +353,13 @@ function Desk({ base, day, sel }: { base: ApiMarket; day: ApiMarket[]; sel: Sele
     [base, detail.data, patch],
   );
   const view = useMemo(() => toMarketView(src, day), [src, day]);
-  const blockTs = useDeskTime(detail.data?.blockTs ?? null);
+  // Chain time; before the first block read, the API's block time.
+  const blockTs = chainTs ?? detail.data?.blockTs ?? null;
   const block = patch.block ?? detail.data?.block ?? null;
 
   const reloadDetail = detail.reload;
-  const streamUp = useStreamUp();
+  // Prices arrive by message only while the socket is open; otherwise they are polled.
+  const streamUp = streamStatus === "open";
   useEffect(() => {
     if (streamUp) return;
     const timer = setInterval(reloadDetail, POLL_MS);
@@ -314,10 +409,13 @@ function Desk({ base, day, sel }: { base: ApiMarket; day: ApiMarket[]; sel: Sele
     const n = base.pricesWad.length;
     return sel.outcome !== null && sel.outcome < n ? sel.outcome : defaultOutcome(base.kind, n);
   });
+  // Follow the route's outcome when it changes for the same market.
+  const nOutcomes = base.pricesWad.length;
+  useEffect(() => {
+    if (sel.outcome !== null && sel.outcome < nOutcomes) setSelected(sel.outcome);
+  }, [sel.outcome, nOutcomes]);
   const outcome = Math.min(selected, view.labels.length - 1);
   const [tab, setTab] = useState<Tab>("Outcomes");
-  const [notice, setNotice] = useState("");
-  const [review, setReview] = useState<Review | null>(null);
 
   const held = useMemo(() => {
     if (!account || !acct.data) return null;
@@ -340,18 +438,25 @@ function Desk({ base, day, sel }: { base: ApiMarket; day: ApiMarket[]; sel: Sele
 
   const reloadAcct = acct.reload;
   const reloadTrades = trades.reload;
-  const onFilled = useCallback(
-    (text: string) => {
-      setReview(null);
-      setNotice(text);
-      setTab("Positions");
-      reloadAcct();
-      reloadDetail();
-      reloadTrades();
-      setRefresh((n) => n + 1);
-    },
-    [reloadAcct, reloadDetail, reloadTrades],
-  );
+  // Ticks from above: skip the value seen at mount (a remount must not reload twice).
+  const seenReload = useRef(reloadTick);
+  useEffect(() => {
+    if (seenReload.current === reloadTick) return;
+    seenReload.current = reloadTick;
+    reloadAcct();
+    reloadDetail();
+    reloadTrades();
+    setRefresh((n) => n + 1);
+  }, [reloadTick, reloadAcct, reloadDetail, reloadTrades]);
+  const seenStale = useRef(staleTick);
+  useEffect(() => {
+    if (seenStale.current === staleTick) return;
+    seenStale.current = staleTick;
+    setRefresh((n) => n + 1);
+  }, [staleTick]);
+  useEffect(() => {
+    if (notice) setTab("Positions");
+  }, [notice]);
 
   const asset = assetOf(view.ticker);
   const badge = stateBadge(view, blockTs);
@@ -486,10 +591,7 @@ function Desk({ base, day, sel }: { base: ApiMarket; day: ApiMarket[]; sel: Sele
             held={held}
             refresh={refresh}
             notice={notice}
-            onReview={(r) => {
-              setNotice("");
-              setReview(r);
-            }}
+            onReview={(r) => onReview({ r, view })}
           />
           <section className="session-card">
             <div className="session-card-top">
@@ -533,14 +635,6 @@ function Desk({ base, day, sel }: { base: ApiMarket; day: ApiMarket[]; sel: Sele
         </div>
       </div>
       <Footer ticker={view.ticker} block={block} />
-      <ReviewDialog
-        review={review}
-        view={view}
-        blockTs={blockTs}
-        onClose={() => setReview(null)}
-        onFilled={onFilled}
-        onStale={() => setRefresh((n) => n + 1)}
-      />
     </>
   );
 }

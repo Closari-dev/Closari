@@ -3,6 +3,7 @@ import type { Hex } from "viem";
 import { ApiError, createApiClient, errorText } from "../../src/live/api/client.ts";
 import errorGeo from "../fixtures/api/error-geo.json" with { type: "json" };
 import errorRelayFeeCap from "../fixtures/api/error-relay-fee-cap.json" with { type: "json" };
+import intent from "../fixtures/api/intent.json" with { type: "json" };
 import markets from "../fixtures/api/markets.json" with { type: "json" };
 import pool from "../fixtures/api/pool.json" with { type: "json" };
 
@@ -50,6 +51,16 @@ describe("api client", () => {
     const s = stub(() => json({ data: {}, meta: {} }));
     await createApiClient("http://x", { fetch: s.fetchFn }).settlement("NVDA", "2026-11-25");
     expect(s.calls[0]?.url).toBe("http://x/v1/settlements/NVDA/2026-11-25");
+  });
+
+  test("intent status path and envelope", async () => {
+    const s = stub(() => json(intent));
+    const id = intent.data.intentId as Hex;
+    const r = await createApiClient("http://x", { fetch: s.fetchFn }).intent(id);
+    expect(s.calls[0]?.url).toBe(`http://x/v1/intents/${id}`);
+    expect(s.calls[0]?.init.method).toBe("GET");
+    expect(r.data.relay?.status).toBe("sent");
+    expect(r.data.executed).toBe(false);
   });
 
   test("path segments are encoded", async () => {
