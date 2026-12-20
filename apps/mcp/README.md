@@ -64,7 +64,7 @@ Placeholders only:
 | `CLOSARI_API_TIMEOUT_MS`                                    | both      | Default 15000                                                                                                                                            |
 | `CLOSARI_BUILDER`                                           | both      | Optional default builder address for trade builds; a tool input overrides it                                                                             |
 | `MCP_HOST`, `MCP_PORT`                                      | HTTP      | Default `127.0.0.1`, `18640`                                                                                                                             |
-| `MCP_TRUSTED_PROXY_CIDRS`                                   | HTTP      | Peers whose client address and geo headers are believed. Default `127.0.0.1/32,::1/128`                                                                  |
+| `MCP_TRUSTED_PROXY_CIDRS`                                   | HTTP      | Peers whose `X-Real-IP` (only that header; a valid IP address) and geo headers are believed. Default `127.0.0.1/32,::1/128`                              |
 | `MCP_COUNTRY_HEADER`, `MCP_REGION_HEADER`, `MCP_ASN_HEADER` | HTTP      | Incoming header names from the proxy. Defaults are the API's names                                                                                       |
 | `API_COUNTRY_HEADER`, `API_REGION_HEADER`, `API_ASN_HEADER` | HTTP      | Outgoing header names. Defaults are the API's names                                                                                                      |
 | `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS`                  | HTTP      | Comma lists for Host and Origin validation, default loopback names only. A foreign Host, or an Origin that is sent, gets 403                             |
@@ -81,7 +81,7 @@ import { toViemTypedData } from "@closari/mcp";
 const signature = await account.signTypedData(toViemTypedData(built.typedData));
 ```
 
-`direct.gas` is already the gas limit to use, with a margin over the node's estimate. When `approve` is present, send it before `direct`.
+`direct.gas` is already the gas limit to use, with a margin over the node's estimate. For the sign-and-relay path, do not send `direct` from an EIP-3009 or Permit2 build: its `approve` (null in EIP-3009 mode) targets Permit2, not the market. To send the owner's own transactions instead, call `closari_build_trade` again with `mode: "direct"` and send its `approve` (when present) and then its `direct` from the owner.
 
 ## Units
 

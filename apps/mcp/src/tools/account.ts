@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FIELD } from "../copy.ts";
+import { FIELD, plural } from "../copy.ts";
 import { fromBase, isoTime, usdg } from "../units.ts";
 import { defineTool, READ, zAddress } from "./define.ts";
 
@@ -12,7 +12,7 @@ export const getPositions = defineTool({
     const p = r.data;
     const total = p.claimable.reduce((s, c) => s + BigInt(c.amount), 0n);
     return {
-      summary: `${p.positions.length} open positions; ${usdg(total)} claimable now in ${p.claimable.length} markets.`,
+      summary: `${plural(p.positions.length, "open position", "open positions")}; ${usdg(total)} claimable now in ${plural(p.claimable.length, "market", "markets")}.`,
       data: p,
       meta: r.meta,
       display: {

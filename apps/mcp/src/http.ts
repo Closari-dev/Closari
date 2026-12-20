@@ -6,7 +6,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { ApiClient, type Forward } from "./api/client.ts";
 import { API_KEY_RE, type McpConfig } from "./config.ts";
-import { inCidrs, normalizeIp } from "./http/cidr.ts";
+import { inCidrs, isIp, normalizeIp } from "./http/cidr.ts";
 import { createServer } from "./server.ts";
 
 export const CALLER_HEADER = "x-closari-mcp-caller";
@@ -23,9 +23,8 @@ const header = (req: Request, name: string) => {
 export function callerOf(req: Request, peer: string, cfg: McpConfig): Caller {
   const p = normalizeIp(peer);
   const trusted = inCidrs(p, cfg.trustedProxyCidrs);
-  const fwd = trusted
-    ? (header(req, "x-real-ip") ?? header(req, "x-forwarded-for")?.split(",")[0]?.trim() ?? null)
-    : null;
+  const real = trusted ? header(req, "x-real-ip") : null;
+  const fwd = real && isIp(real) ? real : null;
   const m = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization")?.trim() ?? "");
   const key = m && API_KEY_RE.test(m[1] as string) ? (m[1] as string) : null;
   return {
@@ -75,13 +74,15 @@ export function createHttpApp(cfg: McpConfig, o: { log?: Logger; fetch?: typeof 
       const url = new URL(req.url);
       if (url.pathname === "/healthz" && req.method === "GET") return json(200, { ok: true });
       if (url.pathname !== "/mcp") return json(404, { error: "not found" });
+      const peer = server.requestIP(req)?.address?.trim();
+      if (!peer) return json(400, { error: "no peer address" });
       const rejected =
         hostHeaderValidationResponse(req, cfg.allowedHosts) ??
         (req.headers.has("origin") ? originValidationResponse(req, cfg.allowedOrigins) : undefined);
       if (rejected) return rejected;
       if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY)
         return json(413, { error: "request too large" });
-      const caller = callerOf(req, server.requestIP(req)?.address ?? "", cfg);
+      const caller = callerOf(req, peer, cfg);
       const headers = new Headers(req.headers);
       headers.delete(CALLER_HEADER);
       headers.set(CALLER_HEADER, encodeCaller(caller));

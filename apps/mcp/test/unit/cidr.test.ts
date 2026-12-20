@@ -1,14 +1,28 @@
 import { describe, expect, test } from "bun:test";
-import { type Cidr, inCidrs, normalizeIp, parseCidr } from "../../src/http/cidr.ts";
+import { type Cidr, inCidrs, isIp, normalizeIp, parseCidr } from "../../src/http/cidr.ts";
 
 const c = (...xs: string[]) => xs.map((x) => parseCidr(x)).filter((x): x is Cidr => x !== null);
 
 describe("CIDRs (spec D9)", () => {
+  test("isIp accepts addresses only", () => {
+    for (const ok of ["203.0.113.9", "::1", "2001:db8::9", "::ffff:127.0.0.1"])
+      expect(isIp(ok)).toBe(true);
+    for (const bad of [
+      "",
+      "x",
+      "1.2.3",
+      "1.2.3.4, 5.6.7.8",
+      "1.2.3.4:80",
+      "1.2.3.256",
+      "10.0.0.0/8",
+    ])
+      expect(isIp(bad)).toBe(false);
+  });
   test("IPv4", () => {
     expect(inCidrs("127.0.0.1", c("127.0.0.1/32"))).toBe(true);
     expect(inCidrs("127.0.0.2", c("127.0.0.1/32"))).toBe(false);
     expect(inCidrs("10.1.2.3", c("10.0.0.0/8"))).toBe(true);
-    expect(inCidrs("11.1.2.3", c("10.0.0.0/8"))).toBe(false);
+    expect(inCidrs("192.0.2.3", c("10.0.0.0/8"))).toBe(false);
     expect(inCidrs("203.0.113.9", c("0.0.0.0/0"))).toBe(true);
   });
   test("IPv6 and IPv4-mapped IPv6", () => {

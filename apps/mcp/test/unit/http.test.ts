@@ -38,9 +38,27 @@ describe("caller identity (spec D9, D11)", () => {
       asn: "64500",
       apiKey: KEY,
     });
+  });
+  test("X-Forwarded-For alone is ignored: the peer is used", () => {
     expect(
       callerOf(req({ "x-forwarded-for": "198.51.100.4, 10.0.0.1" }), "::ffff:127.0.0.1", cfg()).ip,
-    ).toBe("198.51.100.4");
+    ).toBe("127.0.0.1");
+  });
+  test("an X-Real-IP that is not an address falls back to the peer", () => {
+    for (const bad of ["not-an-ip", "203.0.113.9, 10.0.0.1", "203.0.113.9:80", "999.1.1.1"])
+      expect(callerOf(req({ "x-real-ip": bad }), "127.0.0.1", cfg()).ip).toBe("127.0.0.1");
+    expect(callerOf(req({ "x-real-ip": "2001:db8::9" }), "127.0.0.1", cfg()).ip).toBe(
+      "2001:db8::9",
+    );
+  });
+  test("an empty or missing peer address is refused with 400", async () => {
+    const a = createHttpApp(cfg(), { log: () => {} });
+    for (const peer of [null, { address: "" }]) {
+      const r = await a.fetch(req({}), { requestIP: () => peer });
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({ error: "no peer address" });
+    }
+    await a.close();
   });
   test("untrusted peer: the peer address and no geo header", () => {
     const c = callerOf(
@@ -98,7 +116,7 @@ describe("Streamable HTTP transport (spec D17)", () => {
             "x-real-ip": "203.0.113.9",
             "x-closari-country": "JP",
             [CALLER_HEADER]: encodeCaller({
-              ip: "1.1.1.1",
+              ip: "192.0.2.1",
               country: "ZZ",
               region: null,
               asn: null,

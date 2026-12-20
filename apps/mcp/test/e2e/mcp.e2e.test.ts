@@ -4,7 +4,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import type { Address, Hex, PublicClient } from "viem";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { type Address, createWalletClient, type Hex, http, type PublicClient } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { loadMcpConfig } from "../../src/config.ts";
 import { createHttpApp } from "../../src/http.ts";
@@ -20,13 +21,34 @@ const owner = mnemonicToAccount("test test test test test test test test test te
   addressIndex: 6,
 });
 
+// P6 drift: `rpcUrl` is not in M5a's Stack type as far as this branch knows; the stack must expose its anvil RPC URL.
 type Stack = {
   c: PublicClient;
+  rpcUrl: string;
   app: { fetch(req: Request, env?: unknown): Response | Promise<Response> };
   markets: Address[];
   stop(): Promise<void>;
 };
 type Sc = { data: unknown };
+const ENTRY = join(import.meta.dir, "..", "..", "src", "stdio.ts");
+/** The minimum a child Bun needs; nothing else of this process's environment (as in unit/stdio.test.ts). */
+const base = () => {
+  const out: Record<string, string> = {};
+  for (const k of [
+    "PATH",
+    "Path",
+    "SYSTEMROOT",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+  ]) {
+    const v = process.env[k];
+    if (v) out[k] = v;
+  }
+  return out;
+};
 
 describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
   let stack: Stack;
@@ -44,7 +66,7 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
     const mod = (await import(STACK)) as {
       startStack(port: number, env?: Record<string, string>): Promise<Stack>;
     };
-    stack = await mod.startStack(18830);
+    stack = await mod.startStack(18830, { GEOFENCE_MODE: "header" });
     apiServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 18831,
@@ -74,8 +96,10 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
   test("list → get → quote → build → sign → relay → positions → claim", async () => {
     const markets = (await call("closari_list_markets", { state: "TRADING" })).data as {
       address: Address;
+      ticker: string;
+      date: string;
     }[];
-    const m = markets[0] as { address: Address };
+    const m = markets[0] as { address: Address; ticker: string; date: string };
     expect(m).toBeDefined();
     await call("closari_get_market", { address: m.address });
     const q = (
@@ -101,16 +125,35 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
       direct: { to: Address; data: Hex; gas: string };
       quote: { block: number };
     };
-    // Spec D8: the gas limit carries at least a 20% margin over the node's estimate at the quote block.
-    const est = await stack.c
-      .estimateGas({
-        account: owner.address,
-        to: built.direct.to,
-        data: built.direct.data,
-        blockNumber: BigInt(built.quote.block),
+    // Spec D8: the gas limit carries at least a 20% margin over the node's estimate at the quote block. The
+    // eip3009 build gives the owner no market allowance, so `direct` would revert there; build again with mode
+    // direct, send its approve from the owner, then estimate `direct`. A null estimate fails the test.
+    const direct = (
+      await call("closari_build_trade", {
+        address: m.address,
+        owner: owner.address,
+        outcome: 1,
+        shares: "10",
+        mode: "direct",
       })
+    ).data as {
+      approve: { to: Address; data: Hex } | null;
+      direct: { to: Address; data: Hex; gas: string };
+    };
+    if (direct.approve) {
+      const wallet = createWalletClient({ account: owner, transport: http(stack.rpcUrl) });
+      const hash = await wallet.sendTransaction({
+        chain: undefined,
+        to: direct.approve.to,
+        data: direct.approve.data,
+      });
+      expect((await stack.c.waitForTransactionReceipt({ hash })).status).toBe("success");
+    }
+    const est = await stack.c
+      .estimateGas({ account: owner.address, to: direct.direct.to, data: direct.direct.data })
       .catch(() => null);
-    if (est !== null) expect(BigInt(built.direct.gas) * 10n >= est * 12n).toBe(true);
+    expect(est).not.toBeNull();
+    expect(BigInt(direct.direct.gas) * 10n >= (est as bigint) * 12n).toBe(true);
     const signature = await owner.signTypedData(toViemTypedData(built.typedData) as never);
     const relayed = (
       await call("closari_relay_signed_trade", { intentId: built.intentId, signature })
@@ -135,6 +178,13 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
     expect(Array.isArray(claim.calls)).toBe(true);
     await call("closari_get_status");
     await call("closari_check_access");
+    // The stack may not settle a day, so a settlement read gives either a bundle or NOT_FOUND.
+    const sr = await client.callTool({
+      name: "closari_get_settlement",
+      arguments: { ticker: m.ticker, date: m.date },
+    });
+    if (sr.isError) expect(JSON.stringify(sr.content)).toContain("NOT_FOUND");
+    else expect((sr.structuredContent as Sc).data).toBeDefined();
   }, 600_000);
 
   test("GEO_BLOCKED reaches the agent through the HTTP transport", async () => {
@@ -157,4 +207,21 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
     expect(JSON.stringify(r.content)).toContain("GEO_BLOCKED");
     await blocked.close();
   }, 120_000);
+
+  test("stdio smoke: the spawned entry reads the same API", async () => {
+    const stdio = new Client({ name: "e2e-stdio", version: "0" });
+    await stdio.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["run", ENTRY],
+        env: { ...base(), CLOSARI_API_URL: "http://127.0.0.1:18831" },
+        stderr: "pipe",
+      }),
+    );
+    const list = await stdio.callTool({ name: "closari_list_markets", arguments: {} });
+    expect(list.isError).toBeFalsy();
+    const status = await stdio.callTool({ name: "closari_get_status", arguments: {} });
+    expect(status.isError).toBeFalsy();
+    await stdio.close();
+  }, 60_000);
 });

@@ -46,6 +46,12 @@ export function normalizeIp(ip: string): string {
   return m ? (m[1] as string) : s;
 }
 
+/** True when the text is a plain IPv4 or IPv6 address (no port, no list). */
+export function isIp(s: string): boolean {
+  const t = s.trim();
+  return v4(t) !== null || v6(t) !== null;
+}
+
 export function parseCidr(s: string): Cidr | null {
   const [addr, bitsText, extra] = s.trim().split("/");
   if (!addr || bitsText === undefined || extra !== undefined || !/^\d{1,3}$/.test(bitsText))

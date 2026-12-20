@@ -1,7 +1,7 @@
 import { proof } from "@closari/core";
 import { z } from "zod";
 import type { Settlement } from "../api/types.ts";
-import { FIELD, VERIFY_FAILED } from "../copy.ts";
+import { FIELD, plural, SETTLEMENT_TEXT as ST, VERIFY_FAILED } from "../copy.ts";
 import { defineTool, READ, zDate, zTicker } from "./define.ts";
 
 export type LocalVerification = {
@@ -66,10 +66,11 @@ export const getSettlement = defineTool({
     const head = `${d.ticker} settlement for ${d.date}: tier ${close.tier ?? "unknown"}, ${close.final ? "final" : "not final"}${voidPart}`;
     if (!(i.verify ?? true)) return { summary: `${head}.`, data: d, meta: r.meta };
     const lv = await localVerification(d);
+    const failed = Object.values(lv.checks).filter((x) => !x).length;
     const tail =
       lv.level === null
         ? VERIFY_FAILED
-        : `verified here at level ${lv.level}, ${lv.matchesServer ? "matching the server" : "which does not match the server"}`;
+        : `checked here at level ${lv.level}: ${lv.ok ? ST.checksPassed : failed > 0 ? plural(failed, ST.checkFailed, ST.checksFailed) : ST.checksFailed}; ${lv.recomputeOk ? ST.recomputes : ST.noRecompute}; ${d.verification === null ? ST.noServer : lv.matchesServer ? ST.matches : ST.mismatch}`;
     return {
       summary: `${head}; ${tail}.`,
       data: d,

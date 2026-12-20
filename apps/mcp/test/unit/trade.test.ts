@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildClaim, buildTrade, relaySignedTrade } from "../../src/tools/trade.ts";
+import { buildClaim, buildTrade, nextStepsFor, relaySignedTrade } from "../../src/tools/trade.ts";
 import { isoTime } from "../../src/units.ts";
 import {
   BUILD_EIP3009,
@@ -125,6 +125,30 @@ describe("closari_build_trade", () => {
       expect.stringContaining("Sells are never relayed"),
     ]);
     await s.close();
+  });
+  test("a zero minNet is refused before any call (P1)", async () => {
+    const s = await connect([build(env(BUILD_SELL))], { tools });
+    const r = await s.client.callTool({
+      name: "closari_build_trade",
+      arguments: { address: M, owner: OWNER, outcome: 1, shares: "1", side: "sell", minNet: "0" },
+    });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("more than zero");
+    expect(s.calls.length).toBe(0);
+    await s.close();
+  });
+  test("next steps in the signed modes send the owner back to mode direct, never to approve then direct", () => {
+    const e = nextStepsFor(BUILD_EIP3009);
+    expect(e.length).toBe(3);
+    expect(e[2]).toContain("mode direct");
+    expect(e.join(" ")).not.toContain("Permit2 needs");
+    const p = nextStepsFor({ ...BUILD_PERMIT2, approve: { to: M, data: "0x", gas: "1" } as never });
+    expect(p[0]).toContain("Permit2 needs a USDG allowance");
+    expect(p[1]).toContain("Sign typedData");
+    expect(p.at(-1)).toContain("closari_build_trade again with mode direct");
+    for (const x of [...e, ...p]) expect(x).not.toContain("approve when present, then direct");
+    const d = nextStepsFor({ ...BUILD_EIP3009, mode: "direct" });
+    expect(d[0]).toContain("approve from the owner when present, then direct");
   });
   test("an unchecked balance adds a step", async () => {
     const s = await connect(

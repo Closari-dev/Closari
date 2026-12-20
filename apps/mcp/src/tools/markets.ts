@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Market, Quote } from "../api/types.ts";
-import { FIELD } from "../copy.ts";
+import { FIELD, plural } from "../copy.ts";
 import { chance, fromBase, isoTime, toBase, usdg } from "../units.ts";
 import { defineTool, READ, zAddress, zAmount, zDate, zOutcome, zSide } from "./define.ts";
 
@@ -59,7 +59,7 @@ export const listMarkets = defineTool({
   async run({ api }, i) {
     const r = await api.markets({ ...i, ticker: i.ticker?.toUpperCase() });
     return {
-      summary: `${r.data.length} markets${r.nextCursor ? "; more with nextCursor" : ""}.`,
+      summary: `${plural(r.data.length, "market", "markets")}${r.nextCursor ? "; more with nextCursor" : ""}.`,
       data: r.data,
       meta: r.meta,
       display: { markets: r.data.map(marketDisplay) },

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { BuildBody } from "../api/client.ts";
 import type { BuildResult } from "../api/types.ts";
-import { FIELD, NEXT_STEPS } from "../copy.ts";
+import { FIELD, NEXT_STEPS, plural } from "../copy.ts";
 import { ToolInputError } from "../errors.ts";
 import { fromBase, isoTime, toBase, usdg } from "../units.ts";
 import {
@@ -58,7 +58,9 @@ export const buildTrade = defineTool({
       ...(i.maxTotal !== undefined
         ? { maxTotal: toBase("maxTotal", i.maxTotal, { positive: true }).toString() }
         : {}),
-      ...(i.minNet !== undefined ? { minNet: toBase("minNet", i.minNet).toString() } : {}),
+      ...(i.minNet !== undefined
+        ? { minNet: toBase("minNet", i.minNet, { positive: true }).toString() }
+        : {}),
       ...(i.slippageBps !== undefined ? { slippageBps: i.slippageBps } : {}),
       ...(i.deadline !== undefined ? { deadline: i.deadline } : {}),
       ...(builder ? { builder } : {}),
@@ -115,7 +117,7 @@ export const buildClaim = defineTool({
     if (!calls.length) return { summary: NEXT_STEPS.nothingToClaim, data, meta: r.meta };
     const total = calls.reduce((s, c) => s + BigInt(c.amount), 0n);
     return {
-      summary: `${calls.length} claim transactions for ${usdg(total)} in total.`,
+      summary: `${plural(calls.length, "claim transaction", "claim transactions")} for ${usdg(total)} in total.`,
       data,
       meta: r.meta,
       display: {

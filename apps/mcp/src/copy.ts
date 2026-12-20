@@ -21,10 +21,12 @@ export const GEO_OPEN_NOTE =
 const DIRECT_INSTEAD =
   "The owner can send the direct transaction from closari_build_trade instead.";
 
+const APIKEY_USE =
+  "Set the key as CLOSARI_API_KEY in the MCP client's config (stdio), or send it as Authorization: Bearer <key> to a hosted endpoint.";
+
 export const ERROR_HINTS: Partial<Record<string, string>> = {
   GEO_BLOCKED: `This applies to buys, relays and pool deposits from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
-  RATE_LIMITED:
-    "A free API key raises the limit: create one with closari_create_api_key and set it as CLOSARI_API_KEY in the MCP client's config.",
+  RATE_LIMITED: `A free API key raises the limit: create one with closari_create_api_key. ${APIKEY_USE}`,
   RELAY_DISABLED: DIRECT_INSTEAD,
   RELAY_ACCOUNT_CAP: DIRECT_INSTEAD,
   RELAY_GLOBAL_CAP: DIRECT_INSTEAD,
@@ -181,7 +183,7 @@ export const NEXT_STEPS = {
   permit2Approve:
     "Permit2 needs a USDG allowance: send approve from the owner and wait for it to be mined before relaying.",
   directAlt:
-    "Or send the owner's own transactions: approve when present, then direct, with the gas limit given.",
+    "Or call closari_build_trade again with mode direct and send its approve (when present) and direct from the owner.",
   directSell: "Send direct from the owner with the gas limit given. Sells are never relayed.",
   directBuy: "Send approve from the owner when present, then direct, with the gas limit given.",
   fundsUnchecked:
@@ -191,9 +193,21 @@ export const NEXT_STEPS = {
   claim:
     "Send each transaction from any account; the payout goes to the account named in the claim.",
   nothingToClaim: "Nothing is claimable now for this account.",
-  apiKey:
-    "Set the key as CLOSARI_API_KEY in the MCP client's config (stdio), or send it as Authorization: Bearer <key> to a hosted endpoint.",
+  apiKey: APIKEY_USE,
 } as const;
 
 export const DISPLAY_NOTE = "Display values only; the base-unit strings in data are authoritative.";
 export const VERIFY_FAILED = "The bundle could not be re-verified here.";
+
+export const SETTLEMENT_TEXT = {
+  checksPassed: "checks passed",
+  checkFailed: "check failed",
+  checksFailed: "checks failed",
+  recomputes: "outcomes recompute",
+  noRecompute: "outcomes do not recompute",
+  matches: "matches the server",
+  mismatch: "does not match the server",
+  noServer: "the server has no verification",
+} as const;
+
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

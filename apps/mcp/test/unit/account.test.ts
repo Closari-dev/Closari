@@ -17,7 +17,7 @@ describe("account tools", () => {
       arguments: { account: OWNER.toLowerCase() },
     });
     expect(s.calls[0]?.url.pathname).toBe(`/v1/positions/${OWNER}`);
-    expect(textOf(r).startsWith("1 open positions; 25.00 USDG claimable now in 1 markets.")).toBe(
+    expect(textOf(r).startsWith("1 open position; 25.00 USDG claimable now in 1 market.")).toBe(
       true,
     );
     const d = structured<{

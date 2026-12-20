@@ -129,7 +129,7 @@ describe("closari_get_settlement (spec D13)", () => {
     });
     expect(
       textOf(r).startsWith(
-        "NVDA settlement for 2026-11-25: tier A, final; verified here at level 1, matching the server.",
+        "NVDA settlement for 2026-11-25: tier A, final; checked here at level 1: checks passed; outcomes recompute; matches the server.",
       ),
     ).toBe(true);
     await s.close();
@@ -143,7 +143,23 @@ describe("closari_get_settlement (spec D13)", () => {
     const lv = structured<Lv>(r).localVerification;
     expect(lv.matchesServer).toBe(false);
     expect(lv.ok && lv.recomputeOk).toBe(false);
-    expect(textOf(r)).toContain("does not match the server");
+    const text = textOf(r);
+    expect(text).toContain("check");
+    expect(text).toMatch(/(\d+ checks? failed|checks failed|outcomes do not recompute)/);
+    expect(text).not.toContain("checks passed; outcomes recompute; matches");
+    expect(text).toContain("does not match the server");
+    await s.close();
+  });
+  test("a null server verification is stated", async () => {
+    const s = await connect([route({ ...bundle(), verification: null })], {
+      tools: [getSettlement],
+    });
+    const r = await s.client.callTool({
+      name: "closari_get_settlement",
+      arguments: { ticker: "NVDA", date: "2026-11-25" },
+    });
+    expect(structured<Lv>(r).localVerification.matchesServer).toBe(false);
+    expect(textOf(r)).toContain("the server has no verification");
     await s.close();
   });
   test("verify false skips the local check", async () => {

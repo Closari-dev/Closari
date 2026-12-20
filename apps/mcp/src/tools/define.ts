@@ -91,7 +91,12 @@ export function registerTool<S extends z.ZodObject>(
     } catch (e) {
       const r = toolError(e);
       const code = (r.structuredContent as { error: { code: string } }).error.code;
-      deps.log(code === "INTERNAL" ? "error" : "info", "tool", { tool: def.name, ms: ms(), code });
+      deps.log(code === "INTERNAL" ? "error" : "info", "tool", {
+        tool: def.name,
+        ms: ms(),
+        code,
+        ...(code === "INTERNAL" && e instanceof Error ? { error: e.name } : {}),
+      });
       return r;
     }
   };
