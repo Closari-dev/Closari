@@ -937,8 +937,13 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(r.relayId).toBe(Number(row?.id));
     expect(await waitMined(r.relayId as number)).toBe("mined");
     expect(await count()).toBe(before + 1);
-    await Bun.sleep(300); // the API pins reads to its head, cached for 250 ms
-    const mined = await data(call(s.app, `/v1/intents/${x.build.intentId}`));
+    // The API pins reads to its head, cached for 250 ms: poll until the read sees the mined block.
+    let mined: Record<string, unknown> = {};
+    for (let i = 0; i < 100; i++) {
+      mined = await data(call(s.app, `/v1/intents/${x.build.intentId}`));
+      if (mined.executed === true) break;
+      await Bun.sleep(50);
+    }
     expect(mined).toMatchObject({ executed: true, relay: { status: "mined", errorCode: null } });
     expect((mined.relay as { txHash: string }).txHash).toBe(r.txHash as string);
     // A mined intent blocks a third send.

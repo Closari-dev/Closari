@@ -21,6 +21,7 @@ import {
 import type { IndexerCtx } from "../../src/context.ts";
 import { installDerived } from "../../src/derived/install.ts";
 import { ingestPage } from "../../src/ingest.ts";
+import { bundleJob } from "../../src/proofs/job.ts";
 import { CONTRACTS as C, testCtx } from "./ctx.ts";
 import { A, fakeLog, T0, txOf } from "./logs.ts";
 import { stubReader } from "./reader.ts";
@@ -452,8 +453,8 @@ export async function seedScenario(
   return Object.assign(ix, { stub });
 }
 
-/** The scenario with the derived steps installed (the API's read tests start from this). Proof bundles come from
- *  Task 7's job and are added here when it lands; until then API tests insert a bundle row themselves. */
+/** The scenario with the derived steps installed and the day's proof bundle built by the bundle job (the API's read
+ *  tests start from this). MockPyth updates verify at level 1. */
 export async function seedFull(
   t: TestDb,
 ): Promise<IndexerCtx & { stub: ReturnType<typeof scenarioReader> }> {
@@ -461,5 +462,6 @@ export async function seedFull(
   const ix = await testCtx(t, stub);
   installDerived(ix);
   await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+  await bundleJob.run(ix);
   return Object.assign(ix, { stub });
 }

@@ -27,10 +27,11 @@ describe.skipIf(noPg())("NOTIFY inside a transaction", () => {
       await tx.execute(
         dsql`select pg_notify(${CHANNEL}, ${encodeNotify({ type: "reorg", fromBlock: 2 })})`,
       );
-      await Bun.sleep(50);
+      await Bun.sleep(50); // nothing may arrive before the commit: a fixed wait is the only way to see an absence
       expect(got).toEqual([]);
     });
-    await Bun.sleep(100);
+    const until = Date.now() + 5_000;
+    while (got.length === 0 && Date.now() < until) await Bun.sleep(10);
     expect(got.map((p) => JSON.parse(p).fromBlock)).toEqual([2]);
     await sub.unlisten();
   });

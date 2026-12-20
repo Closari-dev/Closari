@@ -13,10 +13,6 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
   beforeAll(async () => {
     t = await freshDatabase();
     await seedFull(t);
-    // Task 7's bundle job fills proof_bundles; this test reads the columns Task 3 defines, so it writes a row.
-    await t.sql`insert into proof_bundles (token, day_id, block, bundle, level, verify_ok, recompute_ok, unavailable, built_block)
-      select token, day_id, final_block, '{"ticker":"NVDA","markets":[]}'::jsonb, 1, true, true, false, final_block
-      from settlements where kind = 0 and final on conflict do nothing`;
     // A stored intent for trades.intent (GET /v1/intents/:intentId).
     await t.sql`insert into trade_intents (intent_id, owner, market, mode, intent, expires_at)
       values (decode(${INTENT.slice(2)}, 'hex'), decode(${S.bob.slice(2)}, 'hex'), decode(${S.m0.slice(2)}, 'hex'),
@@ -148,10 +144,27 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
       claimable: string[];
     };
     expect([bld.accruals[0]?.claimed, bld.claimable]).toEqual([true, []]);
+    // The bundle the indexer's job built: MockPyth updates verify at level 1.
     const st = (await json(call(app, "/v1/settlements/NVDA/20782"))).data as {
-      summary: { level: number; recomputeOk: boolean };
+      ticker: string;
+      verification: { level: number; ok: boolean };
+      markets: { recomputed: { matches: boolean } }[];
+      summary: {
+        level: number;
+        verifyOk: boolean;
+        recomputeOk: boolean;
+        bytesUnavailable: boolean;
+      };
     };
-    expect(st.summary).toMatchObject({ level: 1, recomputeOk: true });
+    expect(st.summary).toMatchObject({
+      level: 1,
+      verifyOk: true,
+      recomputeOk: true,
+      bytesUnavailable: false,
+    });
+    expect([st.ticker, st.verification.level, st.verification.ok]).toEqual(["NVDA", 1, true]);
+    expect(st.markets.length).toBe(3);
+    expect(st.markets.every((m) => m.recomputed.matches)).toBe(true);
     const status = (await json(call(app, "/v1/status"))).data as {
       indexer: { cursor: number };
       settlement: { tier: string }[];

@@ -285,15 +285,113 @@ describe("stream routing and limits (spec §8.5)", () => {
     void onlisten;
   });
 
-  test("a market whose day read hangs is dropped after the timeout and the chain moves on", async () => {
+  test("a market whose day read hangs is dropped after the timeout with a warning and a gap reorg; the chain moves on", async () => {
     const sql = (() => new Promise(() => {})) as never;
-    const hub = new StreamHub({ sql, log() {} } as never, { dateTimeoutMs: 30 });
+    const logs: string[] = [];
+    const hub = new StreamHub({ sql, log: (_l: string, m: string) => logs.push(m) } as never, {
+      dateTimeoutMs: 30,
+    });
     const w = fakeWs({ subs: new Set(["markets:2026-01-02"]) });
     hub.open(w.ws);
-    const a = hub.dispatch({ type: "market", market: M, block: 1 } as never);
+    await hub.onNotify('{"type":"pool","block":100}');
+    const a = hub.dispatch({ type: "market", market: M, block: 99 } as never);
     const b = hub.dispatch({ type: "reorg", fromBlock: 3 });
     await Promise.all([a, b]);
-    expect(w.sent.map((m) => m.type)).toEqual(["reorg"]);
+    await hub.dispatch({ type: "pool", block: 100 } as never); // the gap was queued behind b
+    expect(w.sent).toEqual([
+      { type: "reorg", fromBlock: 3 },
+      { type: "reorg", fromBlock: 36 },
+    ]);
+    expect(logs.some((l) => l.includes("could not be read"))).toBe(true);
+  });
+
+  test("a market whose day read fails is dropped with a gap reorg too", async () => {
+    const sql = (() => Promise.reject(new Error("connection refused"))) as never;
+    const hub = new StreamHub({ sql, log() {} } as never, { dateTimeoutMs: 5_000 });
+    const w = fakeWs({ subs: new Set(["markets:2026-01-02"]) });
+    hub.open(w.ws);
+    await hub.dispatch({ type: "market", market: M, block: 7 } as never);
+    await hub.dispatch({ type: "pool", block: 7 } as never);
+    expect(w.sent).toEqual([{ type: "reorg", fromBlock: 0 }]);
+  });
+
+  test("gap announcements are rate limited but trailing: a second gap within the interval is sent when it ends", async () => {
+    const sql = (() => new Promise(() => {})) as never;
+    const hub = new StreamHub({ sql, log() {} } as never, {
+      dateTimeoutMs: 1,
+      gapEveryMs: 150,
+      reorgWindow: 10,
+    });
+    const w = fakeWs();
+    hub.open(w.ws);
+    await hub.onNotify('{"type":"pool","block":100}');
+    const reorgs = () => w.sent.filter((m) => m.type === "reorg");
+    const t0 = Date.now();
+    await hub.dispatch({ type: "market", market: M, block: 95 } as never); // gap from 90, sent now
+    await hub.dispatch({ type: "market", market: M, block: 80 } as never); // within the interval: from 80
+    await hub.dispatch({ type: "market", market: M, block: 97 } as never); // merged: still from 80
+    await hub.dispatch({ type: "pool", block: 100 } as never);
+    expect(reorgs()).toEqual([{ type: "reorg", fromBlock: 90 }]);
+    while (reorgs().length < 2 && Date.now() - t0 < 3_000) await Bun.sleep(10);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(140);
+    expect(reorgs()).toEqual([
+      { type: "reorg", fromBlock: 90 },
+      { type: "reorg", fromBlock: 80 },
+    ]);
+    await Bun.sleep(300); // nothing else is pending
+    expect(reorgs()).toHaveLength(2);
+    await hub.stop();
+  });
+
+  test("stop() cancels a trailing gap", async () => {
+    const sql = (() => new Promise(() => {})) as never;
+    const hub = new StreamHub({ sql, log() {} } as never, { dateTimeoutMs: 1, gapEveryMs: 50 });
+    const w = fakeWs();
+    hub.open(w.ws);
+    await hub.dispatch({ type: "market", market: M, block: 1 } as never);
+    await hub.dispatch({ type: "market", market: M, block: 2 } as never);
+    await hub.dispatch({ type: "pool", block: 2 } as never);
+    await hub.stop();
+    await Bun.sleep(150);
+    expect(w.sent.filter((m) => m.type === "reorg")).toHaveLength(1);
+  });
+
+  test("a failed re-listen is retried after pingTimeoutMs / 4, not after another timeout", async () => {
+    let listens = 0;
+    let fail = false;
+    const at: number[] = [];
+    const listen = Object.assign(
+      async (_c: string, _n: unknown, ol: () => void) => {
+        listens++;
+        at.push(Date.now());
+        if (fail) throw new Error("connection refused");
+        ol();
+        return { unlisten: async () => {} };
+      },
+      { channels: { closari: { stale: true } } as Record<string, unknown> },
+    );
+    const sql = Object.assign(() => Promise.resolve([]), { listen });
+    const logs: string[] = [];
+    const deps = {
+      sql,
+      log: (_l: string, m: string) => logs.push(m),
+      alerts: { raise: async () => {} },
+    } as never;
+    // The regular watchdog runs far apart: only the retry timer can make the second attempt soon.
+    const hub = new StreamHub(deps, { pingMs: 10_000, pingTimeoutMs: 400, heartbeatMs: 10_000 });
+    await hub.start();
+    fail = true;
+    (hub as unknown as { lastPing: number }).lastPing = 0;
+    const t0 = Date.now();
+    await hub.watchdog(); // fails: the stale channel entry is dropped, a retry is due in 100 ms
+    expect(listen.channels.closari).toBeUndefined();
+    expect(logs).toContain("stream re-listen failed");
+    fail = false;
+    while (listens < 3 && Date.now() - t0 < 2_000) await Bun.sleep(5);
+    expect(listens).toBe(3);
+    expect((at[2] as number) - (at[1] as number)).toBeGreaterThanOrEqual(90);
+    expect((at[2] as number) - (at[1] as number)).toBeLessThan(400);
+    await hub.stop();
   });
 
   test("a capacity warning above 80 % of the connections, resolved below 70 %", () => {

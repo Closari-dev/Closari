@@ -64,7 +64,7 @@ export const STREAM_LIMITS = {
   stopTimeoutMs: 2_000,
   /** A market's day is read from the database; past this the message is dropped rather than stall the chain. */
   dateTimeoutMs: 3_000,
-  /** A gap is announced at most this often. */
+  /** A gap is announced at most this often; one asked for sooner is sent when the interval ends (never dropped). */
   gapEveryMs: 5_000,
 };
 /** The capacity warning rises above this share of maxConnections and clears below the lower one. */
@@ -180,6 +180,12 @@ export class StreamHub {
   /** The current LISTEN generation: callbacks of an older one (postgres.js keeps them after a re-listen) are ignored. */
   private gen = 0;
   private lastGapAt = Number.NEGATIVE_INFINITY;
+  /** The lowest fromBlock of the gaps waiting for the end of the interval, and the timer that sends them. */
+  private gapFrom: number | null = null;
+  private gapWhy = "";
+  private gapTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A re-listen that failed is tried again after pingTimeoutMs / 4. */
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private capAlert = false;
   private lastPing = Date.now();
   private resubscribing = false;
@@ -214,27 +220,63 @@ export class StreamHub {
     // postgres.js re-creates its listener objects when it reconnects by itself, so the unlisten of an earlier listen
     // may no longer remove the live one: every listen is a generation, and only the newest one is heard.
     const gen = ++this.gen;
-    const sub = await this.deps.sql.listen(
-      CHANNEL,
-      (p) => {
-        if (gen === this.gen) void this.onNotify(p);
-      },
-      // Called when the LISTEN is established, and again after every reconnect: notifications of the gap are lost.
-      () => {
-        if (gen !== this.gen) return;
-        if (++this.listens > 1) this.announceGap("the LISTEN connection was re-established");
-      },
-    );
+    let sub: { unlisten(): Promise<void> };
+    try {
+      sub = await this.deps.sql.listen(
+        CHANNEL,
+        (p) => {
+          if (gen === this.gen) void this.onNotify(p);
+        },
+        // Called when the LISTEN is established, and again after every reconnect: notifications of the gap are lost.
+        () => {
+          if (gen !== this.gen) return;
+          if (++this.listens > 1) this.announceGap("the LISTEN connection was re-established");
+        },
+      );
+    } catch (e) {
+      // postgres.js keeps a channel whose LISTEN failed, and every later listen() of it awaits that same rejection,
+      // so it could never recover: the stale entry is dropped and the next listen starts afresh.
+      const channels = (this.deps.sql.listen as unknown as { channels?: Record<string, unknown> })
+        .channels;
+      if (channels) delete channels[CHANNEL];
+      throw e;
+    }
     this.unlisten = () => sub.unlisten();
   }
 
-  /** A reorg from `lastBlock - reorgWindow`: every client refetches what it holds past that block. */
-  private announceGap(why: string): void {
-    const now = Date.now();
-    if (now - this.lastGapAt < this.opts.gapEveryMs) return;
-    this.lastGapAt = now;
-    const fromBlock = Math.max(0, this.lastBlock - this.opts.reorgWindow);
-    this.deps.log("warn", `stream notifications may have been missed: ${why}`, { fromBlock });
+  /**
+   * A reorg from `lastBlock - reorgWindow` (or `block` when lower): every client refetches what it holds past that
+   * block. At most one per `gapEveryMs`; gaps asked for within the interval are merged (lowest fromBlock) and sent
+   * when it ends.
+   */
+  private announceGap(why: string, block?: number): void {
+    const from = Math.max(
+      0,
+      Math.min(this.lastBlock - this.opts.reorgWindow, block ?? Number.POSITIVE_INFINITY),
+    );
+    this.gapFrom = this.gapFrom === null ? from : Math.min(this.gapFrom, from);
+    this.gapWhy = why;
+    if (this.gapTimer) return; // a trailing announcement is already due
+    const wait = this.lastGapAt + this.opts.gapEveryMs - Date.now();
+    if (wait <= 0) {
+      this.flushGap();
+      return;
+    }
+    this.gapTimer = setTimeout(() => {
+      this.gapTimer = undefined;
+      this.flushGap();
+    }, wait);
+    this.gapTimer.unref?.();
+  }
+
+  private flushGap(): void {
+    if (this.gapFrom === null || this.stopped) return;
+    const fromBlock = this.gapFrom;
+    this.gapFrom = null;
+    this.lastGapAt = Date.now();
+    this.deps.log("warn", `stream notifications may have been missed: ${this.gapWhy}`, {
+      fromBlock,
+    });
     this.dispatch({ type: "reorg", fromBlock }).catch(() => {});
   }
 
@@ -267,6 +309,21 @@ export class StreamHub {
         await this.stopListening();
         this.lastPing = Date.now();
         await this.subscribe(); // its onlisten announces the gap
+      } catch (e) {
+        // Still not listening (the database may be down): try again soon rather than after a whole timeout.
+        this.deps.log("warn", "stream re-listen failed", { error: safeErrorText(e) });
+        this.lastPing = Number.NEGATIVE_INFINITY;
+        clearTimeout(this.retryTimer);
+        this.retryTimer = setTimeout(
+          () => {
+            this.retryTimer = undefined;
+            this.watchdog().catch((err) =>
+              this.deps.log("warn", "stream watchdog failed", { error: safeErrorText(err) }),
+            );
+          },
+          Math.max(1, Math.floor(this.opts.pingTimeoutMs / 4)),
+        );
+        this.retryTimer.unref?.();
       } finally {
         this.resubscribing = false;
       }
@@ -293,6 +350,8 @@ export class StreamHub {
     this.stopped = true;
     clearInterval(this.timer);
     clearInterval(this.pinger);
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.gapTimer);
     await this.stopListening();
     for (const ws of [...this.conns]) ws.close(1001, "server stopping");
   }
@@ -465,18 +524,31 @@ export class StreamHub {
           if (r) this.dates.set(key, calendar.isoOf(r.day_id));
         },
       );
-      q.catch(() => {}); // a failure after the timeout is not reported twice
       let t: ReturnType<typeof setTimeout> | undefined;
+      let failure: string | null = null;
       try {
-        // On timeout the message has no known day and is dropped (channelsOf gives none): the chain moves on.
+        // On a timeout or an error the message has no known day and is dropped (channelsOf gives none): the chain
+        // moves on, and clients are told to refetch through a gap reorg.
         await Promise.race([
-          q,
+          q.catch((e) => {
+            failure ??= safeErrorText(e);
+          }),
           new Promise<void>((r) => {
-            t = setTimeout(r, this.opts.dateTimeoutMs);
+            t = setTimeout(() => {
+              failure ??= "timed out";
+              r();
+            }, this.opts.dateTimeoutMs);
           }),
         ]);
       } finally {
         clearTimeout(t);
+      }
+      if (failure !== null && !this.dates.peek(key)) {
+        this.deps.log("warn", "stream: a market's day could not be read; the message is dropped", {
+          error: failure,
+        });
+        const block = m.type === "market" && typeof m.block === "number" ? m.block : undefined;
+        this.announceGap("a market message was dropped", block);
       }
     }
     const chans = channelsOf(m, (a) => this.dates.peek(a.toLowerCase()) ?? null);
