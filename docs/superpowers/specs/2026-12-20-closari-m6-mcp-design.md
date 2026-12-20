@@ -66,7 +66,7 @@ Every row is a controller default.
 | D35 | Mode reporting | Every tool result carries `mode: "api" \| "recovery"` in `structuredContent`. A recovery-mode summary starts with "[recovery mode]" and, under `auto`, says why ("the Closari API could not be reached") | Parent request | controller default |
 | D36 | Funds document | `docs/keep-access-to-your-funds.md` (public, copy rules apply). It covers: Closari holds no recovery power and cannot restore lost wallet keys; what the guardian and timelock can and cannot do; every exit function by contract, with who may call it and when; the permissionless settlement safety nets; and how to run the MCP locally in recovery mode against any RPC, or to call the functions from any wallet without it. The M5b site's `/if-closari-stops` page links to it | Parent request | controller default |
 | D37 | Recovery tests | Unit tests run with the API mocked as unreachable and a fake chain port. The anvil integration test (`apps/mcp/test/e2e/recovery.e2e.test.ts`) uses the keeper's harness (`@closari/keeper/anvil`) and no API: list a day, the user buys directly, the keeper settles, then through recovery mode the user claims, sells on a trading market, and withdraws LP shares, all sent with the user's own key. It needs Foundry's `anvil` and skips with a clear message without it. It does not wait for M5a | Parent request | controller default |
-| D38 | Intent status (M5a final contract) | M5a adds `relay.status = "superseded"` (a third party executed the same intent) and `executed` = "the nonce is used" (by a trade or a cancellation). Both map to `SUPERSEDED`: do not send it again, and check positions. The signing-mode change is `MODE_CHANGED`. A `dropped` row no longer blocks a resend | M5a Task 10 fix round 2 | controller default |
+| D38 | Intent status (M5a final contract) | M5a adds `relay.status = "superseded"` (a third party executed the same intent) and `executed` = "the nonce is used" (by a trade or a cancellation). Both map to `SUPERSEDED`: do not send it again, and check positions. The signing-mode change is `MODE_CHANGED`. Only a `dropped` row (never broadcast) can be sent again; a `reverted` row still blocks a resend, so after `REVERTED` the next step is a new intent (new id and nonce), never the old one. `deadline` is null once the stored intent is purged (an hour after its deadline) and only the relay row remains: then the relay row decides, and with no relay row the status is `EXPIRED` | M5a Task 10 fix round 2 and commit 5ec2115 | controller default |
 
 ## 2a. Planning adjustments
 
@@ -227,11 +227,11 @@ Tool results never contain an upstream error message, a stack, the API URL or a 
 |---|---|---|
 | `MINED` | The relay row is `mined` | Nothing to do; `closari_get_positions` shows the shares |
 | `SENT` | The relay row is `sent` (broadcast, no receipt yet) | Wait and check again; do not build a new trade for the same purpose yet |
-| `REVERTED` | The relay row is `reverted` | Nothing was traded and the owner paid no gas. Check the market (`closari_get_market`) and build again if it still trades |
+| `REVERTED` | The relay row is `reverted` | Nothing was traded and the owner paid no gas. Never send this intent again. Check the market (`closari_get_market`) and build a new trade (new intent) if it still trades |
 | `SUPERSEDED` | The relay row is `superseded`, or `executed` is true (the nonce was used by another sender or a cancellation) | Do not send it again; check `closari_get_positions` for the owner (D38) |
 | `DROPPED` | The relay row is `dropped` (never broadcast) | Send the same `intentId` and signature again, or build again with mode `direct` |
 | `MODE_CHANGED` | `modeCurrent` is false | Build the trade again; the signing mode changed |
-| `EXPIRED` | The deadline has passed | Build the trade again; the old signature can never execute |
+| `EXPIRED` | The deadline has passed, or the stored intent is purged (`deadline` null) with no relay row | Build the trade again; the old signature can never execute |
 | `BUILT` | Anything else | Sign and relay it, or send `direct` from the owner |
 | `UNKNOWN` | The API answers `NOT_FOUND` | Never built here, or purged after its deadline. Check `closari_get_positions`; build again if needed |
 
