@@ -276,7 +276,7 @@ describe("stream", () => {
     ws.sent = [];
     u0();
     u1();
-    const tmp = s.subscribe("trades:x", () => {});
+    const tmp = s.subscribe(`trades:${M}`, () => {});
     tmp();
     advance(0);
     expect(ws.sent.map((x) => JSON.parse(x))).toEqual([
@@ -290,16 +290,38 @@ describe("stream", () => {
     console.warn = (...a: unknown[]) => warns.push(a);
     try {
       const s = mk();
-      for (let i = 0; i < 50; i++) s.subscribe(`trades:${i}`, () => {});
+      const addr = (i: number) => `trades:0x${i.toString(16).padStart(40, "0")}`;
+      for (let i = 0; i < 50; i++) s.subscribe(addr(i), () => {});
       const ws = last();
       ws.serverOpen();
       expect(JSON.parse(ws.sent[0] as string).channels).toHaveLength(50);
-      const u = s.subscribe("trades:extra", () => {});
-      s.subscribe("trades:extra2", () => {});
+      const u = s.subscribe(addr(50), () => {});
+      s.subscribe(addr(51), () => {});
       u();
       advance(0);
       expect(ws.sent).toHaveLength(1);
       expect(warns).toHaveLength(1);
+    } finally {
+      console.warn = orig;
+    }
+  });
+
+  test("a channel the API does not accept is refused locally, never sent", () => {
+    const warns: unknown[] = [];
+    const orig = console.warn;
+    console.warn = (...a: unknown[]) => warns.push(a);
+    try {
+      const s = mk();
+      s.subscribe("pool", () => {});
+      const ws = last();
+      ws.serverOpen();
+      ws.sent = [];
+      for (const c of [`market:${M}`, "trades:x", "markets:25-11-2026", "prices"]) {
+        s.subscribe(c, () => {});
+      }
+      advance(0);
+      expect(ws.sent).toEqual([]);
+      expect(warns).toHaveLength(4);
     } finally {
       console.warn = orig;
     }

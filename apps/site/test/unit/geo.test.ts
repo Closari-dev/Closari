@@ -23,7 +23,16 @@ const gated = ["buy", "deposit", "stake"];
 describe("geo", () => {
   test("states", () => {
     expect(geoState(null, true)).toEqual({ kind: "unknown" });
-    const blocked: Geo = { country: "FR", blocked: true, mode: "header", scope: [] };
+    const blocked: Geo = {
+      country: "FR",
+      region: null,
+      blocked: true,
+      reason: "country",
+      mode: "header",
+      scope: [],
+      open: "",
+      note: "",
+    };
     expect(geoState(blocked, false)).toEqual({ kind: "blocked", country: "FR" });
     expect(geoState({ ...blocked, blocked: false }, false)).toEqual({ kind: "open" });
   });

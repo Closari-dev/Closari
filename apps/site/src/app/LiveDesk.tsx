@@ -1,12 +1,22 @@
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Address } from "viem";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
-import type { ApiMarket, ApiMarketDetail, ApiTrade, MarketState } from "../live/api/types.ts";
+import type { ApiMarket, ApiMarketDetail, ApiTrade } from "../live/api/types.ts";
 import { networkLabel } from "../live/chains.ts";
 import {
   defaultOutcome,
   FORMATS,
   historyQuery,
+  liveMarket,
+  type MarketPatch,
   marketsOfDay,
   mergeTrades,
   type Period,
@@ -62,6 +72,7 @@ const KNOWN = ASSETS.map((a) => a.ticker);
 /** A market pinned with `?market=` that is not in today's list: shown read only. */
 function Pinned({ address }: { address: Address }) {
   const { api, reorgEpoch } = useLive();
+  const blockTs = useBlockTime();
   const m = useApi(async () => (await api.market(address)).data, [api, address, reorgEpoch]);
   if (!m.data) {
     return (
@@ -70,8 +81,9 @@ function Pinned({ address }: { address: Address }) {
       </section>
     );
   }
-  const v = toMarketView(m.data, [m.data]);
-  const badge = stateBadge(v, m.data.blockTs);
+  const md = liveMarket(m.data, m.data, {});
+  const v = toMarketView(md, [md]);
+  const badge = stateBadge(v, blockTs);
   return (
     <section className="analysis-panel live-desk-missing">
       <p className="eyebrow">
@@ -309,14 +321,6 @@ export default function LiveDesk({ route }: { route: string }) {
   );
 }
 
-type Patch = {
-  pricesWad?: string[];
-  block?: number;
-  state?: MarketState;
-  winner?: number | null;
-  voidReason?: string | null;
-};
-
 function Desk({
   base,
   day,
@@ -345,7 +349,7 @@ function Desk({
     async () => (await api.market(address)).data,
     [api, address],
   );
-  const [patch, setPatch] = useState<Patch>({});
+  const [patch, setPatch] = useState<MarketPatch>({});
   const [refresh, setRefresh] = useState(0);
   // A fresh read replaces what the stream patched; either way the quote follows the prices.
   useEffect(() => {
@@ -356,13 +360,13 @@ function Desk({
   }, [detail.data]);
 
   const src: ApiMarket = useMemo(
-    () => ({ ...base, ...(detail.data ?? {}), ...patch }),
+    () => liveMarket(base, detail.data, patch),
     [base, detail.data, patch],
   );
   const view = useMemo(() => toMarketView(src, day), [src, day]);
-  // Chain time; before the first block read, the API's block time.
-  const blockTs = chainTs ?? detail.data?.blockTs ?? null;
-  const block = patch.block ?? detail.data?.block ?? null;
+  // Chain time only (markets.get sends a block number, not its time).
+  const blockTs = chainTs;
+  const block = patch.block ?? detail.data?.live.block ?? null;
 
   const reloadDetail = detail.reload;
   // Prices arrive by message only while the socket is open; otherwise they are polled.
@@ -401,8 +405,9 @@ function Desk({
     setLiveTrades((l) => mergeTrades([tradeFromMessage(m)], l));
     reloadHistory();
   });
-  useStreamChannel(`market:${address}`, (m) => {
-    if (m.type !== "market") return;
+  // Market messages arrive on the date's channel; this desk keeps its own market's.
+  useStreamChannel(`markets:${base.date}`, (m) => {
+    if (m.type !== "market" || m.market.toLowerCase() !== address.toLowerCase()) return;
     setPatch((p) => ({ ...p, state: m.state, winner: m.winner, voidReason: m.voidReason }));
   });
 
@@ -413,11 +418,11 @@ function Desk({
   );
 
   const [selected, setSelected] = useState(() => {
-    const n = base.pricesWad.length;
+    const n = base.outcomes;
     return sel.outcome !== null && sel.outcome < n ? sel.outcome : defaultOutcome(base.kind, n);
   });
   // Follow the route's outcome when it changes for the same market.
-  const nOutcomes = base.pricesWad.length;
+  const nOutcomes = base.outcomes;
   useEffect(() => {
     if (sel.outcome !== null && sel.outcome < nOutcomes) setSelected(sel.outcome);
   }, [sel.outcome, nOutcomes]);
@@ -437,7 +442,7 @@ function Desk({
 
   const current = view.pricesWad[outcome];
   const points = useMemo(() => {
-    const raw = toPoints(history.data ?? [], outcome);
+    const raw = toPoints(history.data?.points ?? [], outcome);
     const live = current !== undefined && blockTs !== null;
     return withLive(raw, live ? { ts: blockTs, value: wadToFraction(current) } : null);
   }, [history.data, outcome, current, blockTs]);
@@ -467,12 +472,25 @@ function Desk({
 
   const asset = assetOf(view.ticker);
   const badge = stateBadge(view, blockTs);
-  const formatLabel: Record<Format, string> = {
-    Strike: "Token strike",
-    Range: "Ladder reference",
-    "Up/down": "Opening reference",
+  // The API sends no reference price: Strike shows its strike, Range its outer edges, Up/down its rule.
+  const firstEdge = view.edges8[0];
+  const lastEdge = view.edges8[view.edges8.length - 1];
+  const formatLine: Record<Format, ReactNode> = {
+    Strike: (
+      <>
+        Token strike <b>{price8ToUsd(view.strike8 ?? 0n)}</b>
+      </>
+    ),
+    Range:
+      firstEdge !== undefined && lastEdge !== undefined ? (
+        <>
+          Ladder edges <b>{price8ToUsd(firstEdge)}</b> to <b>{price8ToUsd(lastEdge)}</b>
+        </>
+      ) : (
+        "Ladder edges"
+      ),
+    "Up/down": "Settles against the session's recorded open",
   };
-  const reference = view.kind === "ABOVE" ? (view.strike8 ?? 0n) : view.refPrice8;
   const label = view.labels[outcome] ?? "";
   const strikes = LEVELS.map((lv) => ({
     lv,
@@ -524,7 +542,7 @@ function Desk({
                 ))}
               </div>
               <span>
-                {formatLabel[view.format]} <b>{price8ToUsd(reference)}</b>
+                {formatLine[view.format]}
                 {view.shareEquivalent8 !== null && (
                   <small>≈ {price8ToUsd(view.shareEquivalent8)} / share (display only)</small>
                 )}
@@ -534,16 +552,15 @@ function Desk({
               <nav className="strike-board" aria-label="Daily strike markets">
                 <div className="instrument-label">
                   <span>Strike ladder</span>
-                  <span>Reference {price8ToUsd(view.refPrice8)}</span>
                 </div>
                 <div className="strike-keys">
                   {strikes.map(({ lv, m }) => {
                     if (!m) return null;
                     const edge = BigInt(m.edges8[0] ?? "0");
-                    const eq = m.shareEquivalents8[0];
+                    const eq = m.edgesShareEquivalent8[0];
                     // The Yes price is outcome 1 (a close above the strike).
                     const yes =
-                      m.address === address ? view.pricesWad[1] : BigInt(m.pricesWad[1] ?? "0");
+                      m.address === address ? view.pricesWad[1] : BigInt(m.lastPricesWad[1] ?? "0");
                     return (
                       <a
                         key={lv}
@@ -592,7 +609,6 @@ function Desk({
         <div className="order-column">
           <LiveTicket
             view={view}
-            awaitingOpen={detail.data?.awaitingOpen ?? false}
             blockTs={blockTs}
             outcome={outcome}
             setOutcome={setSelected}

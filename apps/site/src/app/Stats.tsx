@@ -1,13 +1,14 @@
 import { errorText } from "../live/api/client.ts";
 import type { Stats as StatsData } from "../live/api/types.ts";
-import { bpsToPct, formatUsdg } from "../live/format.ts";
+import { formatUsdg } from "../live/format.ts";
 import {
+  dayRows,
   PRE_LAUNCH,
+  rateText,
   safetyRows,
   THRESHOLD_NAME,
   thresholdFigure,
   thresholdResult,
-  withSevenDayAverage,
 } from "../live/records.ts";
 import { useLive } from "./context.ts";
 import { useApi } from "./hooks.ts";
@@ -25,17 +26,17 @@ function Thresholds({ s }: { s: StatsData }) {
             <th>Measure</th>
             <th>Target</th>
             <th>Date</th>
-            <th>Value</th>
+            <th>Value at the date</th>
             <th>Result</th>
           </tr>
         </thead>
         <tbody>
           {s.thresholds.map((t) => (
-            <tr key={t.name} data-result={t.result}>
-              <td>{THRESHOLD_NAME[t.name] ?? t.name}</td>
-              <td>{thresholdFigure(t.name, t.target)}</td>
+            <tr key={t.metric} data-result={t.status}>
+              <td>{THRESHOLD_NAME[t.metric] ?? t.metric}</td>
+              <td>{thresholdFigure(t.metric, t.threshold)}</td>
               <td>{t.date ?? "Not set"}</td>
-              <td>{thresholdFigure(t.name, t.value)}</td>
+              <td>{thresholdFigure(t.metric, t.valueAtDate)}</td>
               <td>{thresholdResult(t)}</td>
             </tr>
           ))}
@@ -45,17 +46,27 @@ function Thresholds({ s }: { s: StatsData }) {
   );
 }
 
+function Totals({ s }: { s: StatsData }) {
+  return (
+    <Figures
+      rows={[
+        ["Unique trading wallets", s.value.uniqueWallets.toLocaleString("en-US")],
+        ["Cumulative volume", formatUsdg(BigInt(s.value.cumulativeVolume), 0)],
+        ["Active markets per day, 7-day average", s.value.activeMarkets7dAvg.toFixed(1)],
+      ]}
+    />
+  );
+}
+
 function Days({ s }: { s: StatsData }) {
-  if (s.days.length === 0) return <Empty>No trading days counted yet.</Empty>;
-  const rows = withSevenDayAverage(s.days).reverse();
+  const rows = dayRows(s).reverse();
+  if (rows.length === 0) return <Empty>No trading days counted yet.</Empty>;
   return (
     <div className="table-wrap">
       <table className="live-table">
         <thead>
           <tr>
             <th>Trading day</th>
-            <th>Unique trading wallets</th>
-            <th>Volume</th>
             <th>Active markets</th>
             <th>Active markets, 7-day average</th>
             <th>Day-void rate</th>
@@ -65,11 +76,9 @@ function Days({ s }: { s: StatsData }) {
           {rows.map((d) => (
             <tr key={d.date}>
               <td>{d.date}</td>
-              <td>{d.uniqueWallets.toLocaleString("en-US")}</td>
-              <td>{formatUsdg(BigInt(d.volume), 0)}</td>
-              <td>{d.activeMarkets.toLocaleString("en-US")}</td>
+              <td>{d.active.toLocaleString("en-US")}</td>
               <td>{d.avg7.toFixed(1)}</td>
-              <td>{d.dayVoidBps === null ? "—" : bpsToPct(d.dayVoidBps)}</td>
+              <td>{d.dayVoidRate === null ? "—" : rateText(d.dayVoidRate)}</td>
             </tr>
           ))}
         </tbody>
@@ -97,10 +106,13 @@ export default function Stats(_props: { route: string }) {
               <p>{PRE_LAUNCH}</p>
             </div>
           ) : (
-            data.launchDate && <p className="live-note">Counted from {data.launchDate}.</p>
+            <p className="live-note">Counted from {data.from}.</p>
           )}
           <Panel title="Thresholds">
             <Thresholds s={data} />
+          </Panel>
+          <Panel title="So far">
+            <Totals s={data} />
           </Panel>
           <Panel title="Safety stops">
             <Figures rows={safetyRows(data.safety)} />

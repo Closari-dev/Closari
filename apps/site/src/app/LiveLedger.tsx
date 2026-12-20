@@ -1,8 +1,10 @@
-import type { ApiMarket, ApiTrade, Position } from "../live/api/types.ts";
+import type { ApiMarket, ApiTrade, MarketRule, Position } from "../live/api/types.ts";
 import {
   bAsShares,
+  liveMarket,
   markValue,
   positionLabel,
+  positionMark,
   rangeLookups,
   stateBadge,
   terminalPath,
@@ -32,6 +34,17 @@ const KIND_TEXT: Readonly<Record<ApiMarket["kind"], string>> = {
   UPDOWN: "Up/down (close against the open)",
 };
 
+/** The API's rule, sentence by sentence (settlement, outcome, halt, void), as text. */
+function Rule({ rule }: { rule: MarketRule }) {
+  return (
+    <>
+      {[rule.settlement, rule.outcome, rule.halt, rule.void].map((s) => (
+        <p key={s}>{s}</p>
+      ))}
+    </>
+  );
+}
+
 function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
   const rows: [string, string][] = [
     ["Kind", KIND_TEXT[m.kind]],
@@ -41,7 +54,7 @@ function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
     ["Late fee ramp, max", bpsToPct(m.rampMaxBps)],
     ["Trading halts", etTime(m.haltTs)],
   ];
-  const equivalents = m.shareEquivalents8.map((e) => price8ToUsd(BigInt(e)));
+  const equivalents = m.edgesShareEquivalent8.map((e) => price8ToUsd(BigInt(e)));
   return (
     <div className="market-terms">
       <dl>
@@ -57,7 +70,7 @@ function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
         {equivalents.length > 0 &&
           ` Equivalent share prices ${equivalents.join(" · ")} (display only).`}
       </p>
-      <p>{m.rule}</p>
+      <Rule rule={m.rule} />
       <a href="/field/liquidity">How the pool funds this market ↗</a>
     </div>
   );
@@ -94,7 +107,7 @@ function Settlement({
           </div>
         ))}
       </dl>
-      <p>{m.rule}</p>
+      <Rule rule={m.rule} />
       <a href={`/settlements/${m.ticker.toLowerCase()}/${m.date}`}>Settlement record and proof ↗</a>
     </div>
   );
@@ -104,24 +117,28 @@ function Positions({
   positions,
   connected,
   day,
+  current,
 }: {
   positions: Position[] | null;
   connected: boolean;
   day: ApiMarket[];
+  /** The desk's market with its live prices. */
+  current: ApiMarket;
 }) {
   const { api } = useLive();
   // Range positions on other dates: read their markets once for the bucket labels.
   const lookups = rangeLookups(positions ?? [], day);
   const key = lookups.join(",");
   const others = useApi(async () => {
-    const out = new Map<string, string[]>();
+    const out = new Map<string, { labels: string[]; market: ApiMarket }>();
     await Promise.all(
       lookups.map(async (a) => {
         try {
-          const m = (await api.market(a)).data;
-          out.set(a.toLowerCase(), toMarketView(m, [m]).labels);
+          const d = (await api.market(a)).data;
+          const m = liveMarket(d, d, {});
+          out.set(a.toLowerCase(), { labels: toMarketView(m, [m]).labels, market: m });
         } catch {
-          // keep "Bucket N"
+          // keep "Bucket N" and no mark
         }
       }),
     );
@@ -149,24 +166,31 @@ function Positions({
         <tbody>
           {held.map((p) => {
             const m = day.find((x) => x.address.toLowerCase() === p.market.toLowerCase());
+            const other = others.data?.get(p.market.toLowerCase());
             // Today's markets give full labels; others (earlier dates) are labelled from their kind.
-            const label = m
-              ? toMarketView(m, day).labels[p.outcome]
-              : others.data?.get(p.market.toLowerCase())?.[p.outcome];
+            const label = m ? toMarketView(m, day).labels[p.outcome] : other?.labels[p.outcome];
             const shares = BigInt(p.shares);
+            const isCurrent = p.market.toLowerCase() === current.address.toLowerCase();
+            const markSrc = isCurrent ? current : (m ?? other?.market);
+            const mark = markSrc ? positionMark(markSrc, p.outcome) : null;
+            const ticker = p.ticker ?? m?.ticker ?? other?.market.ticker ?? null;
             return (
               <tr key={`${p.market}:${p.outcome}`}>
                 <td>
-                  <a href={terminalPath(p.ticker, { market: p.market })}>
-                    {p.ticker} · {FORMAT_OF[p.kind]} · {p.date} ↗
-                  </a>
+                  {ticker ? (
+                    <a href={terminalPath(ticker, { market: p.market })}>
+                      {ticker} · {FORMAT_OF[p.kind]} · {p.date} ↗
+                    </a>
+                  ) : (
+                    `${FORMAT_OF[p.kind]} · ${p.date}`
+                  )}
                 </td>
                 <td>{label ?? positionLabel(p.kind, p.outcome)}</td>
                 <td>{formatShares(shares)}</td>
                 <td>
-                  {p.markWad === null
+                  {mark === null
                     ? "—"
-                    : `${formatUsdg(markValue(shares, BigInt(p.markWad)))}${p.markIsEstimate ? " · estimate" : ""}`}
+                    : `${formatUsdg(markValue(shares, mark.wad))}${mark.estimate ? " · estimate" : ""}`}
                 </td>
               </tr>
             );
@@ -205,7 +229,7 @@ function Activity({
         <tbody>
           {trades.map((t) => (
             <tr key={`${t.tx}:${t.logIndex}`}>
-              <td>{t.isBuy ? "Buy" : "Sell"}</td>
+              <td>{t.side === "BUY" ? "Buy" : "Sell"}</td>
               <td>{labels[t.outcome] ?? `Outcome ${t.outcome + 1}`}</td>
               <td>{formatShares(BigInt(t.shares))}</td>
               <td>{tradeCash(t)}</td>
@@ -275,7 +299,9 @@ export default function LiveLedger({
           })}
         </div>
       )}
-      {tab === "Positions" && <Positions positions={positions} connected={connected} day={day} />}
+      {tab === "Positions" && (
+        <Positions positions={positions} connected={connected} day={day} current={market} />
+      )}
       {tab === "Activity" && (
         <Activity trades={trades} loading={tradesLoading} labels={view.labels} />
       )}

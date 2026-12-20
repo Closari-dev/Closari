@@ -109,7 +109,7 @@ function buildFor(req: BuildRequest, mode: BuildResponse["mode"]): BuildResponse
     outcome: req.outcome,
     shares: req.shares,
     maxTotal: req.maxTotal as string,
-    deadline: req.deadline as number,
+    deadline: String(req.deadline),
     builder: req.builder as Address,
     salt: SALT,
   };
@@ -179,9 +179,13 @@ function buildFor(req: BuildRequest, mode: BuildResponse["mode"]): BuildResponse
     mode,
     intent,
     quote: {} as BuildResponse["quote"],
-    block: 1,
     typedData,
-    direct: null,
+    witnessTypeString: mode === "permit2" ? WITNESS_TYPE_STRING : null,
+    // The API's calldata: the site never sends it.
+    direct: { to: intent.market, data: "0xdead", value: "0", gas: "1" },
+    approve: null,
+    fundsChecked: true,
+    gasSource: "estimate",
   };
 }
 

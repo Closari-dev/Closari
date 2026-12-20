@@ -1,5 +1,6 @@
 // Writes settlement.json: a level-1 MockPyth proof bundle for NVDA on 2026-11-25 (one ABOVE and one RANGE
-// market, a tier-A close, a stale Chainlink cross-check), with `verification` from core's verifyBundle.
+// market, a tier-A close, a stale Chainlink cross-check), with `verification` from core's verifyBundle, in M5a's
+// wire form (settlements.get: diffBps as a decimal string, plus the indexer's `summary`).
 // Run: bun apps/site/test/fixtures/make-settlement.ts
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -7,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { proof, settlement } from "@closari/core";
 import { type Address, getAddress, type Hex, keccak256, toHex } from "viem";
 import { mockUpdate } from "../../../../packages/core/test/proof-fixture.ts";
+import type { Settlement } from "../../src/live/api/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const id = (label: string): Hex => keccak256(toHex(`closari-fixture:${label}`));
@@ -130,7 +132,21 @@ bundle.verification = {
   verifiedAtBlock: v.verifiedAtBlock,
 };
 
+const wire: Settlement = {
+  ...bundle,
+  crossCheck: {
+    ...bundle.crossCheck,
+    diffBps: bundle.crossCheck.diffBps === null ? null : String(bundle.crossCheck.diffBps),
+  },
+  summary: {
+    level: v.level,
+    verifyOk: v.ok,
+    recomputeOk: v.recomputeOk,
+    bytesUnavailable: false,
+    builtBlock: 1204,
+  },
+};
 const out = join(here, "settlement.json");
-writeFileSync(out, `${JSON.stringify(bundle, null, 2)}\n`);
+writeFileSync(out, `${JSON.stringify(wire, null, 2)}\n`);
 Bun.spawnSync(["bun", "x", "biome", "format", "--write", out], { stdout: "ignore" });
 console.log(`settlement.json: level ${v.level}, recompute ${v.recomputeOk}`);

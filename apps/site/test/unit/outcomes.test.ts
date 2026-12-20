@@ -33,21 +33,23 @@ function market(over: Partial<ApiMarket>): ApiMarket {
     ticker: "NVDA",
     date: "2026-11-25",
     dayId: 1,
-    index: 0,
+    slot: 3,
     kind: "ABOVE",
-    n: 2,
+    outcomes: 2,
     edges8: [STRIKE.toString()],
-    refPrice8: "18812000000",
     multiplierSnapshot: "1000000000000000000",
-    shareEquivalents8: [],
+    edgesShareEquivalent8: [],
+    shareEquivalentNote: "display only",
+    priorWad: [],
     bWad: "1",
     budget: "1",
     baseFeeBps: 50,
     rampMaxBps: 0,
     state: "TRADING",
     // Distinct prices so an index mix-up shows: outcome 0 (No / Down) 0.30, outcome 1 (Yes / Up) 0.70.
-    pricesWad: ["300000000000000000", "700000000000000000"],
-    lastTradeBlock: null,
+    lastPricesWad: ["300000000000000000", "700000000000000000"],
+    trades: 0,
+    createdTs: 900,
     volume: "0",
     openTs: 1000,
     closeTs: 2000,
@@ -56,7 +58,7 @@ function market(over: Partial<ApiMarket>): ApiMarket {
     voidReason: null,
     voidPricesWad: [],
     settlePrice8: null,
-    rule: "rule",
+    rule: { settlement: "s", outcome: "o", halt: "h", void: "v" },
     ...over,
   } as ApiMarket;
 }
@@ -64,9 +66,9 @@ const above = market({});
 const updown = market({ kind: "UPDOWN", edges8: [] });
 const range = market({
   kind: "RANGE",
-  n: 5,
+  outcomes: 5,
   edges8: RANGE_EDGES.map(String),
-  pricesWad: ["1", "2", "3", "4", "5"].map((x) => `${x}00000000000000000`),
+  lastPricesWad: ["1", "2", "3", "4", "5"].map((x) => `${x}00000000000000000`),
 });
 
 describe("outcome labels follow the contract's indexes", () => {

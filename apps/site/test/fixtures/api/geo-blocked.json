@@ -1,9 +1,13 @@
 {
   "data": {
     "country": "US",
+    "region": null,
     "blocked": true,
+    "reason": "country",
     "mode": "header",
-    "scope": ["US"]
+    "scope": ["trades.build for buys", "trades.relay", "pool.build for deposits"],
+    "open": "Reads, quotes, sells, claims, pool withdrawals, intent lookups and the stream stay open everywhere, so a position can always be exited.",
+    "note": "This is a mitigation, not a defence: the contracts cannot be geofenced and anyone can call them directly."
   },
   "meta": {
     "apiVersion": "1",

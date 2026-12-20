@@ -4,14 +4,18 @@
     "accruals": [
       {
         "market": "0x779432c3009eE71165991f827cB915942D56Aee6",
-        "ticker": "NVDA",
-        "date": "2026-11-24",
         "fees": "400000",
         "amount": "100000",
         "claimed": false,
-        "claimable": true
+        "distributed": true
       }
-    ]
+    ],
+    "claimable": ["0x779432c3009eE71165991f827cB915942D56Aee6"],
+    "call": {
+      "to": "0x0B306BF915C4d645ff596e518fAf3F9669b97016",
+      "data": "0x1d4e2f3a",
+      "value": "0"
+    }
   },
   "meta": {
     "apiVersion": "1",

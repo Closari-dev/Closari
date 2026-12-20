@@ -5,6 +5,7 @@ import type { Quote } from "../live/api/types.ts";
 import {
   feeShare,
   NETWORK,
+  priceAfter,
   quoteRequest,
   readSlippage,
   saveSlippage,
@@ -52,7 +53,6 @@ function Line({ label, value }: { label: string; value: string }) {
 
 export default function LiveTicket({
   view,
-  awaitingOpen,
   blockTs,
   outcome,
   setOutcome,
@@ -62,7 +62,6 @@ export default function LiveTicket({
   onReview,
 }: {
   view: MarketView;
-  awaitingOpen: boolean;
   blockTs: number | null;
   outcome: number;
   setOutcome(i: number): void;
@@ -120,7 +119,6 @@ export default function LiveTicket({
     state: view.state,
     blockTs,
     haltTs: view.haltTs,
-    awaitingOpen,
     shares,
     quoteError,
     held,
@@ -131,6 +129,7 @@ export default function LiveTicket({
   const total = q ? BigInt(q.total) : 0n;
   const nowWad = view.pricesWad[outcome] ?? 0n;
   const buying = side === "buy";
+  const after = q ? priceAfter(q) : null;
 
   function commitSlippage() {
     setSlipRaw(String(slippageBps));
@@ -212,11 +211,8 @@ export default function LiveTicket({
         />
         <span>bps</span>
       </div>
-      {q && (
-        <ExecutionPreview
-          before={wadToFraction(nowWad)}
-          q={{ priceAfter: wadToFraction(BigInt(q.priceAfterWad)) }}
-        />
+      {after !== null && (
+        <ExecutionPreview before={wadToFraction(nowWad)} q={{ priceAfter: wadToFraction(after) }} />
       )}
       <dl className="quote-lines">
         <Line label="Average / share" value={q ? wadToCents(BigInt(q.avgPriceWad)) : "—"} />

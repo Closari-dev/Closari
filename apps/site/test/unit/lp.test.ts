@@ -49,6 +49,12 @@ describe("lp", () => {
     expect(depositGate(100, 101)).toEqual({ kind: "frozen" });
   });
 
+  test("depositGate: the pool's unset freeze (uint64 max, as M5a sends it) is open", () => {
+    // M5a pool.get sends `freezeFrom || null`; HousePool's unset value is type(uint64).max.
+    expect(depositGate(Number(2n ** 64n - 1n), 10)).toEqual({ kind: "open" });
+    expect(depositGate(Number(2n ** 64n - 1n), null)).toEqual({ kind: "open" });
+  });
+
   test("changeLines reads the deposit basis per window", () => {
     const changes = pool.data.changes as Pool["changes"];
     expect(changeLines(changes)).toEqual([

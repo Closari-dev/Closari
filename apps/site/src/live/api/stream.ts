@@ -28,6 +28,11 @@ type Opts = {
   clearTimeout?: typeof clearTimeout;
 };
 
+// The channels the API accepts (M5a stream.ts CHANNEL_RE).
+const CHANNEL_RE =
+  /^(trades|prices):0x[0-9a-fA-F]{40}$|^markets:\d{4}-\d{2}-\d{2}$|^(settlements|pool|status)$/;
+export const isChannel = (c: string): boolean => CHANNEL_RE.test(c);
+
 // Market addresses in channel keys are lowercased on both sides.
 function norm(channel: string): string {
   const i = channel.indexOf(":");
@@ -41,7 +46,9 @@ function routes(m: StreamMessage, live: Iterable<string>): string[] {
     case "prices":
       return [`prices:${m.market.toLowerCase()}`];
     case "market": {
-      const out = [`market:${m.market.toLowerCase()}`];
+      // The API sends a market message on its date's markets:<date> channel only (M5a stream.ts
+      // channelsOf); the message carries no date, so every markets:* subscriber gets it.
+      const out: string[] = [];
       for (const c of live) if (c.startsWith("markets:")) out.push(c);
       return out;
     }
@@ -228,6 +235,11 @@ export function createStream(apiUrl: string, opts: Opts = {}): Stream {
   return {
     subscribe(channel, onMessage) {
       if (closed) return () => {};
+      // The API refuses a whole subscribe message that names one unknown channel.
+      if (!isChannel(channel)) {
+        console.warn("stream: unknown channel refused");
+        return () => {};
+      }
       const key = norm(channel);
       let set = subs.get(key);
       if (!set) {

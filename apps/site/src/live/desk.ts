@@ -3,9 +3,10 @@ import type { Address, Hex } from "viem";
 import { ApiError, errorText } from "./api/client.ts";
 import {
   type ApiMarket,
+  type ApiMarketDetail,
   type ApiTrade,
   ERROR_CODES,
-  type HistoryPoint,
+  type History,
   type IntentStatus,
   type MarketState,
   type Quote,
@@ -90,8 +91,40 @@ export function referenceMarket(list: ApiMarket[], ticker: string, format: Forma
 
 /** Strike: Yes; Range: the middle bucket; Up/down: Up. */
 export function referencePrice(m: ApiMarket): bigint | null {
-  const p = m.pricesWad[defaultOutcome(m.kind, m.pricesWad.length)];
+  const p = m.lastPricesWad[defaultOutcome(m.kind, m.outcomes)];
   return p === undefined ? null : BigInt(p);
+}
+
+/** What the desk patches onto a market from the stream: prices, and a final state. */
+export type MarketPatch = {
+  pricesWad?: string[];
+  block?: number;
+  state?: ApiMarket["state"];
+  winner?: number | null;
+  voidReason?: string | null;
+};
+
+/**
+ * The market the desk shows: the list row, overlaid with markets.get (its state and prices read at
+ * the head) and then the stream's newer prices or final state. Prices land in `lastPricesWad`,
+ * the field the view reads.
+ */
+export function liveMarket(
+  base: ApiMarket,
+  detail: ApiMarketDetail | null,
+  patch: MarketPatch,
+): ApiMarket {
+  const { live, ...fields } = detail ?? { live: null };
+  const m: ApiMarket = { ...base, ...fields };
+  if (live) {
+    m.lastPricesWad = live.pricesWad;
+    m.state = live.state;
+  }
+  if (patch.pricesWad) m.lastPricesWad = patch.pricesWad;
+  if (patch.state !== undefined) m.state = patch.state;
+  if (patch.winner !== undefined) m.winner = patch.winner;
+  if (patch.voidReason !== undefined) m.voidReason = patch.voidReason;
+  return m;
 }
 
 export type Period = "1H" | "3H" | "Session";
@@ -116,12 +149,14 @@ export function wadToFraction(wad: bigint): number {
   return Number(wad / 10n ** 12n) / 1e6;
 }
 
-/** History rows → the selected outcome's points, oldest first. */
-export function toPoints(history: HistoryPoint[], outcome: number): Point[] {
+/** History points → the selected outcome's points, oldest first: a trade's price, or a bucket's close. */
+export function toPoints(points: History["points"], outcome: number): Point[] {
   const out: Point[] = [];
-  for (const h of history) {
-    const w = h.pricesWad[outcome];
-    if (w !== undefined) out.push({ ts: h.ts, value: wadToFraction(BigInt(w)) });
+  for (const h of points) {
+    const w = "pricesWad" in h ? h.pricesWad[outcome] : h.close[outcome];
+    if (typeof w === "string" && /^[0-9]+$/.test(w)) {
+      out.push({ ts: h.ts, value: wadToFraction(BigInt(w)) });
+    }
   }
   return out.sort((a, b) => a.ts - b.ts);
 }
@@ -152,7 +187,6 @@ export type ReasonInput = {
   state: MarketState;
   blockTs: number | null;
   haltTs: number;
-  awaitingOpen: boolean;
   /** Parsed whole shares in base units; null when the input is not valid. */
   shares: bigint | null;
   quoteError: unknown;
@@ -162,7 +196,8 @@ export type ReasonInput = {
 
 /**
  * The first reason the order cannot go ahead, or null. NETWORK means "show NetworkGuard".
- * Order (spec §6): wallet and chain, geo (buys), state, halt, awaiting open, input, quote, holding.
+ * Order (spec §6): wallet and chain, geo (buys), state, halt, input, quote, holding. An up/down
+ * market awaiting its open is reported by the quote (AWAITING_OPEN): markets.get carries no flag.
  */
 export function ticketReason(i: ReasonInput): string | null {
   if (!i.walletReady) return NETWORK;
@@ -171,7 +206,6 @@ export function ticketReason(i: ReasonInput): string | null {
   if (i.side === "buy" && !i.geoAllowsBuy) return GEO_BUY;
   if (i.state !== "TRADING") return NOT_TRADING;
   if (i.blockTs !== null && i.blockTs >= i.haltTs) return HALTED;
-  if (i.awaitingOpen) return AWAITING_OPEN;
   if (i.shares === null) return BAD_SHARES;
   if (i.quoteError) return errorText(i.quoteError);
   if (i.side === "sell") {
@@ -179,6 +213,12 @@ export function ticketReason(i: ReasonInput): string | null {
     if (i.shares > i.held) return `You hold ${formatShares(i.held)} shares of this outcome.`;
   }
   return null;
+}
+
+/** The quoted outcome's price after the trade (the API sends every outcome's, computed off-chain). */
+export function priceAfter(q: Pick<Quote, "priceAfterWad" | "outcome">): bigint | null {
+  const v = q.priceAfterWad[q.outcome];
+  return typeof v === "string" && /^[0-9]+$/.test(v) ? BigInt(v) : null;
 }
 
 /** fee as a percentage of gross, two decimals, rounded half up. */
@@ -194,16 +234,36 @@ export function markValue(shares: bigint, markWad: bigint): bigint {
   return (shares * markWad) / WAD;
 }
 
+/**
+ * A position's mark from its market (the API sends none): the latest price while trading (an
+ * estimate), 1 or 0 once resolved, the void price once voided; null when it cannot be told.
+ */
+export function positionMark(
+  m: Pick<ApiMarket, "state" | "winner" | "voidPricesWad" | "lastPricesWad">,
+  outcome: number,
+): { wad: bigint; estimate: boolean } | null {
+  const big = (v: string | undefined) => (v !== undefined && /^[0-9]+$/.test(v) ? BigInt(v) : null);
+  if (m.state === "RESOLVED") {
+    return m.winner === null ? null : { wad: m.winner === outcome ? WAD : 0n, estimate: false };
+  }
+  if (m.state === "VOIDED") {
+    const v = big(m.voidPricesWad[outcome]);
+    return v === null ? null : { wad: v, estimate: false };
+  }
+  const v = big(m.lastPricesWad[outcome]);
+  return v === null ? null : { wad: v, estimate: true };
+}
+
 /** The liquidity parameter b as a share count: bWad / 10^12 gives 6-decimal base units. */
 export function bAsShares(bWad: string): string {
   return formatShares(BigInt(bWad) / 10n ** 12n);
 }
 
 /** Cash moved by a fill, signed from the trader's side: a buy pays gross + fee, a sell gets gross − fee. */
-export function tradeCash(t: Pick<ApiTrade, "isBuy" | "gross" | "fee">): string {
+export function tradeCash(t: Pick<ApiTrade, "side" | "gross" | "fee">): string {
   const gross = BigInt(t.gross);
   const fee = BigInt(t.fee);
-  if (t.isBuy) return `${MINUS}${formatUsdg(gross + fee)}`;
+  if (t.side === "BUY") return `${MINUS}${formatUsdg(gross + fee)}`;
   return `+${formatUsdg(gross - fee)}`;
 }
 
@@ -215,7 +275,7 @@ export function tradeFromMessage(m: Extract<StreamMessage, { type: "trade" }>): 
     logIndex: m.logIndex,
     owner: m.owner,
     outcome: m.outcome,
-    isBuy: m.isBuy,
+    side: m.isBuy ? "BUY" : "SELL",
     shares: m.shares,
     gross: m.gross,
     fee: m.fee,

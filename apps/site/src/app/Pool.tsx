@@ -57,7 +57,7 @@ function poolFigures(p: PoolData): Figure[] {
     ["Queue estimate at instant NAV", formatUsdg(BigInt(p.queue.estimate))],
     ["Owed payouts, all accounts", formatUsdg(BigInt(p.queue.owedTotal))],
   ];
-  if (p.depositFreezeFrom !== null)
+  if (p.depositFreezeFrom !== null && Number.isSafeInteger(p.depositFreezeFrom))
     rows.push(["Deposit freeze from", etDateTime(p.depositFreezeFrom)]);
   return rows;
 }
@@ -345,16 +345,18 @@ function Owed({ owed, reload }: { owed: bigint; reload(): void }) {
 
 function Position({ account }: { account: Account }) {
   const lp = account.lp;
+  // Unprocessed requests only (M5a accounts.get); paid ones leave the list.
+  const requests = account.queuedRequests;
   return (
     <Panel title="Your pool shares">
       <Figures
         rows={[
-          ["Pool shares", formatShares(BigInt(lp.shares))],
-          ["Value at the instant NAV", formatUsdg(BigInt(lp.valueAtInstant))],
-          ["Value at the deposit NAV", formatUsdg(BigInt(lp.valueAtDeposit))],
+          ["Pool shares", formatShares(BigInt(lp.balance))],
+          ["Value at the instant NAV", formatUsdg(BigInt(lp.valueAtNavInstant))],
+          ["Value at the deposit NAV", formatUsdg(BigInt(lp.valueAtNavDeposit))],
         ]}
       />
-      {lp.requests.length > 0 && (
+      {requests.length > 0 && (
         <div className="table-wrap">
           <table className="live-table">
             <caption>Your queued requests</caption>
@@ -367,17 +369,15 @@ function Position({ account }: { account: Account }) {
               </tr>
             </thead>
             <tbody>
-              {lp.requests.map((r) => (
+              {requests.map((r) => (
                 <tr key={r.id}>
                   <td>#{r.id}</td>
                   <td>{formatShares(BigInt(r.shares))}</td>
-                  <td>{etDateTime(r.requestedAt)}</td>
+                  <td>{r.requestedAt === null ? "—" : etDateTime(r.requestedAt)}</td>
                   <td>
-                    {!r.processed
-                      ? "Waiting in the queue"
-                      : r.deferred
-                        ? `Transfer refused, now owed: ${r.assets ? formatUsdg(BigInt(r.assets)) : "—"}`
-                        : `Paid ${r.assets ? formatUsdg(BigInt(r.assets)) : "—"}`}
+                    {r.detailsUnavailable
+                      ? "Waiting in the queue (details could not be read)"
+                      : "Waiting in the queue"}
                   </td>
                 </tr>
               ))}
@@ -438,7 +438,7 @@ export default function Pool(_props: { route: string }) {
     owed.reload();
   };
   const p = pool.data;
-  const held = heldShares(acct.data?.lp.shares, lpChain.data);
+  const held = heldShares(acct.data?.lp.balance, lpChain.data);
 
   return (
     <Page

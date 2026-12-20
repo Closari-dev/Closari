@@ -1,7 +1,7 @@
 // The settlement page's proof wording (spec §7.2, B25) and the in-browser check on core's verifier.
 import type { proof } from "@closari/core";
 import type { Address } from "viem";
-import type { Kind } from "./api/types.ts";
+import type { Kind, Settlement, Verification } from "./api/types.ts";
 import { price8ToUsd, wadToCents } from "./format.ts";
 import { displayOrder, outcomeLabels, outcomeName } from "./markets.ts";
 
@@ -26,7 +26,7 @@ export function recomputeText(ok: boolean | null): string {
 }
 
 /** A settlement row's proof cell: "Verified" only beside a level whose checks all passed. */
-export function proofCell(level: Level | null, ok: boolean | null | undefined): string {
+export function proofCell(level: Level | null, ok?: boolean | null): string {
   if (level === null) return "Not verified yet";
   if (ok === false) return `Level ${level}, checks did not pass`;
   if (level === 0) return "Level 0, not verified";
@@ -108,14 +108,15 @@ export type BrowserCheck = {
   ok: boolean;
   checks: [string, boolean][];
   notes: string[];
-  recomputeOk: boolean;
+  recomputeOk: boolean | null;
   markets: { address: Address; matches: boolean | null }[];
 };
 
 /** Runs core's verifier on the served bundle. The dynamic import keeps the verifier in its own chunk. */
-export async function checkInBrowser(bundle: proof.Bundle): Promise<BrowserCheck> {
+export async function checkInBrowser(bundle: Settlement): Promise<BrowserCheck> {
   const { proof } = await import("@closari/core");
-  const v = await proof.verifyBundle(bundle);
+  // The wire bundle is M5a core's Bundle (nullable prices, a string diffBps); the verifier reads it as served.
+  const v = await proof.verifyBundle(bundle as unknown as proof.Bundle);
   return {
     level: v.level,
     ok: v.ok,
@@ -129,10 +130,7 @@ export async function checkInBrowser(bundle: proof.Bundle): Promise<BrowserCheck
   };
 }
 
-export function disagreement(
-  server: proof.Verification | null,
-  browser: BrowserCheck,
-): string | null {
+export function disagreement(server: Verification | null, browser: BrowserCheck): string | null {
   if (!server) return null;
   if (server.level !== browser.level)
     return `The API reported level ${server.level}; this browser found level ${browser.level}.`;

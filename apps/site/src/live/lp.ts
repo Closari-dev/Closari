@@ -44,7 +44,8 @@ export type DepositGate =
 
 /** Chain time only: the latest block timestamp against the API's deposit freeze time. */
 export function depositGate(freezeFrom: number | null, blockTs: number | null): DepositGate {
-  if (freezeFrom === null) return { kind: "open" };
+  // HousePool's unset freezeFrom is type(uint64).max, which M5a passes through as a number: not a safe integer.
+  if (freezeFrom === null || !Number.isSafeInteger(freezeFrom)) return { kind: "open" };
   if (blockTs === null) return { kind: "unknown" };
   return blockTs >= freezeFrom ? { kind: "frozen" } : { kind: "pausing", from: freezeFrom };
 }

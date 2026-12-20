@@ -11,9 +11,11 @@ import type {
   ErrorBody,
   ErrorCode,
   Geo,
-  HistoryPoint,
+  History,
+  HistoryInterval,
   IntentStatus,
   KeyCreated,
+  KeyLinked,
   Kind,
   MarketState,
   Paged,
@@ -54,8 +56,8 @@ export type ApiClient = {
   ): Promise<Envelope<Quote>>;
   history(
     address: Address,
-    q: { interval: "trade" | "1m" | "5m" | "15m" | "1h" | "1d"; from?: number; to?: number },
-  ): Promise<Envelope<HistoryPoint[]>>;
+    q: { interval: HistoryInterval; from?: number; to?: number },
+  ): Promise<Envelope<History>>;
   trades(address: Address, q?: { limit?: number; cursor?: string }): Promise<Paged<ApiTrade>>;
   build(body: BuildRequest): Promise<Envelope<BuildResponse>>;
   relay(body: { intentId: Hex; signature: Hex }): Promise<Envelope<RelayResponse>>;
@@ -72,7 +74,7 @@ export type ApiClient = {
   linkKey(
     key: string,
     body: { account: Address; issuedAt: number; signature: Hex },
-  ): Promise<Envelope<{ account: Address; expiresAt: number }>>;
+  ): Promise<Envelope<KeyLinked>>;
 };
 
 type Query = Record<string, string | number | bigint | undefined>;

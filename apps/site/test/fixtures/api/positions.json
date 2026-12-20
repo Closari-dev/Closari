@@ -7,23 +7,24 @@
         "ticker": "NVDA",
         "date": "2026-11-25",
         "kind": "ABOVE",
+        "state": "TRADING",
+        "winner": null,
+        "voidReason": null,
+        "haltTs": 1795639800,
         "outcome": 1,
         "shares": "100000000",
-        "markWad": "580000000000000000",
-        "markIsEstimate": false,
-        "state": "TRADING",
-        "haltTs": 1795639800
+        "feesPaid": "418000",
+        "netPaid": "42218000",
+        "netPaidNote": "analytics only; never used for payouts"
       }
     ],
     "claimable": [
       {
         "market": "0x779432c3009eE71165991f827cB915942D56Aee6",
-        "ticker": "NVDA",
-        "date": "2026-11-24",
-        "amount": "25000000",
-        "status": "claimable"
+        "amount": "25000000"
       }
-    ]
+    ],
+    "deferred": []
   },
   "meta": {
     "apiVersion": "1",

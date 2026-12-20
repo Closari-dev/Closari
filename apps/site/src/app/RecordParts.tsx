@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { getAddress } from "viem";
-import type { AlertRow, Status } from "../live/api/types.ts";
+import type { AlertRow, StatusSettlement } from "../live/api/types.ts";
 import { proofCell, recomputeCell, tierText, voidText } from "../live/proof.ts";
 import { SEVERITY_TEXT, settlementPath } from "../live/records.ts";
 import { useLive } from "./context.ts";
@@ -85,16 +85,12 @@ export function Severity({ level }: { level: AlertRow["severity"] }) {
 }
 
 /** Recent token-days from /v1/status, each linked to its settlement page. */
-export function SettlementTable({
-  rows,
-  caption,
-}: {
-  rows: Status["settlements"];
-  caption?: string;
-}) {
+export function SettlementTable({ rows, caption }: { rows: StatusSettlement[]; caption?: string }) {
   if (rows.length === 0) return <p className="live-empty">No settled token-days yet.</p>;
   const sorted = [...rows].sort(
-    (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0) || a.ticker.localeCompare(b.ticker),
+    (a, b) =>
+      (a.date < b.date ? 1 : a.date > b.date ? -1 : 0) ||
+      (a.ticker ?? a.token).localeCompare(b.ticker ?? b.token),
   );
   return (
     <div className="table-wrap">
@@ -113,20 +109,24 @@ export function SettlementTable({
         </thead>
         <tbody>
           {sorted.map((s) => (
-            <tr key={`${s.date}:${s.ticker}`}>
+            <tr key={`${s.date}:${s.token}`}>
               <td>
-                <a
-                  href={settlementPath(s.ticker, s.date)}
-                  aria-label={`${s.ticker} settlement for ${s.date}`}
-                >
-                  {s.date}
-                </a>
+                {s.ticker ? (
+                  <a
+                    href={settlementPath(s.ticker, s.date)}
+                    aria-label={`${s.ticker} settlement for ${s.date}`}
+                  >
+                    {s.date}
+                  </a>
+                ) : (
+                  s.date
+                )}
               </td>
-              <td>{s.ticker}</td>
+              <td>{s.ticker ?? <AddressText address={s.token} />}</td>
               <td>{tierText(s.tier)}</td>
               <td>{s.final ? "Final" : "Not final"}</td>
               <td>{voidText(s.dayVoid)}</td>
-              <td>{proofCell(s.proofLevel, s.ok)}</td>
+              <td>{proofCell(s.proofLevel)}</td>
               <td>{recomputeCell(s.recomputeMatches)}</td>
             </tr>
           ))}

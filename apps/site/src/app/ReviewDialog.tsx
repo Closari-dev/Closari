@@ -7,6 +7,7 @@ import {
   INTENT_POLL_MS,
   type IntentAnswer,
   intentAnswer,
+  priceAfter,
   refusalText,
   type SignedBuy,
   type SignedState,
@@ -205,6 +206,7 @@ export default function ReviewDialog({
   const { r, view } = item;
   const buying = r.side === "buy";
   const q = r.quote;
+  const after = priceAfter(q);
 
   const onStep = (s: TxStep) => {
     pushStep(s);
@@ -284,7 +286,7 @@ export default function ReviewDialog({
   const lines: [string, string][] = [
     ["Outcome", label],
     ["Average price", wadToCents(BigInt(q.avgPriceWad))],
-    ["Price after (computed off-chain)", wadToCents(BigInt(q.priceAfterWad))],
+    ["Price after (computed off-chain)", after === null ? "—" : wadToCents(after)],
     ["Fee included", formatUsdg(BigInt(q.fee))],
     [buying ? "Total cost" : "Net proceeds", formatUsdg(BigInt(q.total))],
   ];

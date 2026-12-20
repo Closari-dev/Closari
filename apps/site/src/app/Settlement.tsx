@@ -78,18 +78,19 @@ function Submissions({ subs, label }: { subs: Sub[]; label: string }) {
 }
 
 function SideFacts({ side, wad, what }: { side: Side; wad: bigint; what: string }) {
-  const p8 = BigInt(side.price8);
-  const share = wad === 0n || p8 === 0n ? null : units.shareEquivalent(p8, wad);
+  // null only when no price was ever submitted (M5a core): shown as such, never as zero.
+  const p8 = side.price8 === null ? null : BigInt(side.price8);
+  const share = p8 === null || wad === 0n || p8 === 0n ? null : units.shareEquivalent(p8, wad);
   return (
     <Facts
       rows={[
         ["Tier", tierText(side.tier)],
-        [`${what} price, token terms`, price8ToUsd(p8)],
+        [`${what} price, token terms`, p8 === null ? "No price submitted" : price8ToUsd(p8)],
         [
           "Share-price equivalent",
           share === null ? "—" : `${price8ToUsd(share)} (${units.DISPLAY_ONLY})`,
         ],
-        ["Confidence", `±${price8ToUsd(BigInt(side.conf8))}`],
+        ["Confidence", side.conf8 === null ? "—" : `±${price8ToUsd(BigInt(side.conf8))}`],
         ["Publish time", timeText(side.publishTime)],
         ["Final", side.final ? "Yes" : "Not yet"],
         ["Final kind", side.finalKind ?? "—"],
@@ -185,7 +186,9 @@ function ApiVerification({ v }: { v: Bundle["verification"] }) {
       {v ? (
         <>
           <LevelBlock level={v.level} ok={v.ok} who="on the API" />
-          <p className="live-proof-line">{recomputeText(v.recomputeOk)}</p>
+          <p className="live-proof-line">
+            {v.recomputeOk === null ? RECOMPUTE_CELL.none : recomputeText(v.recomputeOk)}
+          </p>
           <CheckList checks={Object.entries(v.checks)} />
           <Notes notes={v.notes} />
           <p className="live-note">

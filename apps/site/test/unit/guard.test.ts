@@ -38,7 +38,7 @@ const apiIntent: TradeIntent = {
   outcome: 1,
   shares: "100000000",
   maxTotal: "62720000",
-  deadline: 1795640000,
+  deadline: "1795640000",
   builder: ZERO,
   salt: SALT,
 };
@@ -89,7 +89,6 @@ function eip3009Build(): BuildResponse {
     mode: "eip3009",
     intent: { ...apiIntent },
     quote: {} as BuildResponse["quote"],
-    block: 1,
     typedData: {
       domain: { ...usdgDomain },
       types: {
@@ -113,7 +112,11 @@ function eip3009Build(): BuildResponse {
         nonce: PINNED_INTENT_HASH,
       },
     },
-    direct: null,
+    witnessTypeString: null,
+    direct: { to: MARKET, data: "0xdead", value: "0", gas: "1" },
+    approve: null,
+    fundsChecked: true,
+    gasSource: "estimate",
   };
 }
 
@@ -123,7 +126,6 @@ function permit2Build(): BuildResponse {
     mode: "permit2",
     intent: { ...apiIntent },
     quote: {} as BuildResponse["quote"],
-    block: 1,
     typedData: {
       domain: { name: "Permit2", chainId: 31337, verifyingContract: PERMIT2 },
       types: {
@@ -163,7 +165,11 @@ function permit2Build(): BuildResponse {
         witness: { ...apiIntent },
       },
     },
-    direct: null,
+    witnessTypeString: WITNESS_TYPE_STRING,
+    direct: { to: MARKET, data: "0xdead", value: "0", gas: "1" },
+    approve: null,
+    fundsChecked: true,
+    gasSource: "estimate",
   };
 }
 
@@ -216,12 +222,12 @@ describe("checkBuild: EIP-3009", () => {
   });
   test("a deadline past the requested deadline fails intent.deadline (B39)", () => {
     const b = eip3009Build();
-    b.intent.deadline = 1795640001; // still before haltTs
+    b.intent.deadline = "1795640001"; // still before haltTs
     expectCheck(b, facts, "intent.deadline");
   });
   test("a deadline past haltTs fails intent.deadline even with a later requested deadline", () => {
     const b = eip3009Build();
-    b.intent.deadline = HALT + 1;
+    b.intent.deadline = String(HALT + 1);
     expectCheck(b, facts, "intent.deadline", { ...order, deadline: BigInt(HALT + 50) });
   });
   test("isMarket false gives market.known", () => {
@@ -268,7 +274,7 @@ describe("checkBuild: EIP-3009", () => {
       "deadline = haltTs + 1",
       "intent.deadline",
       (b) => {
-        b.intent.deadline = HALT + 1;
+        b.intent.deadline = String(HALT + 1);
       },
     ],
     [
@@ -385,7 +391,7 @@ describe("checkBuild: EIP-3009", () => {
   test("a lower maxTotal and an earlier deadline pass when everything else agrees", () => {
     const b = eip3009Build();
     b.intent.maxTotal = "62000000";
-    b.intent.deadline = 1795639000;
+    b.intent.deadline = "1795639000";
     const h = intentHash(intentFromApi(b.intent));
     b.intentId = h;
     Object.assign(msg(b), { value: "62000000", validBefore: "1795639000", nonce: h });

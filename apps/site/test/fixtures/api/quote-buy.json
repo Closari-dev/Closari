@@ -10,7 +10,7 @@
     "total": "42218000",
     "avgPriceWad": "418000000000000000",
     "pricesWad": ["580000000000000000", "420000000000000000"],
-    "priceAfterWad": "424000000000000000",
+    "priceAfterWad": ["576000000000000000", "424000000000000000"],
     "priceAfterSource": "offchain",
     "discountBps": 0,
     "rampActive": false,

@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "../../src/live/api/client.ts";
-import type { ApiMarket, ApiTrade, HistoryPoint, IntentStatus } from "../../src/live/api/types.ts";
+import type {
+  ApiMarket,
+  ApiMarketDetail,
+  ApiTrade,
+  History,
+  IntentStatus,
+} from "../../src/live/api/types.ts";
 import {
-  AWAITING_OPEN,
   afterError,
   BAD_SHARES,
   bAsShares,
@@ -16,6 +21,7 @@ import {
   HALTED,
   historyQuery,
   intentAnswer,
+  liveMarket,
   marketsOfDay,
   markValue,
   mergeTrades,
@@ -25,6 +31,8 @@ import {
   POSITIONS_LOADING,
   parseSelection,
   positionLabel,
+  positionMark,
+  priceAfter,
   type ReasonInput,
   railTickers,
   rangeLookups,
@@ -119,11 +127,13 @@ describe("rail", () => {
   test("reference prices: +1% Yes, Range middle bucket, Up", () => {
     const strike = referenceMarket(LIST, "NVDA", "Strike") as ApiMarket;
     expect(strike.address).toBe("0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74");
-    expect(referencePrice(strike)).toBe(BigInt(strike.pricesWad[1] as string));
+    expect(referencePrice(strike)).toBe(BigInt(strike.lastPricesWad[1] as string));
     const range = referenceMarket(LIST, "NVDA", "Range") as ApiMarket;
-    expect(referencePrice(range)).toBe(BigInt(range.pricesWad[1] as string));
+    expect(referencePrice(range)).toBe(
+      BigInt(range.lastPricesWad[Math.floor(range.outcomes / 2)] as string),
+    );
     const up = referenceMarket(LIST, "NVDA", "Up/down") as ApiMarket;
-    expect(referencePrice(up)).toBe(BigInt(up.pricesWad[1] as string));
+    expect(referencePrice(up)).toBe(BigInt(up.lastPricesWad[1] as string));
     expect(referenceMarket(LIST, "AAPL", "Strike")).toBeNull();
   });
   test("default outcome", () => {
@@ -142,9 +152,21 @@ describe("chart data", () => {
     expect(historyQuery("1H", null, 1_000)).toEqual({ interval: "1m", from: 1_000 });
   });
   test("points for one outcome, oldest first, live point appended", () => {
-    const h: HistoryPoint[] = [
-      { ts: 20, pricesWad: ["250000000000000000", "750000000000000000"] },
-      { ts: 10, pricesWad: ["500000000000000000", "500000000000000000"] },
+    const h: History["points"] = [
+      {
+        ts: 20,
+        block: 2,
+        tx: "0x01",
+        logIndex: 0,
+        pricesWad: ["250000000000000000", "750000000000000000"],
+      },
+      {
+        ts: 10,
+        block: 1,
+        tx: "0x02",
+        logIndex: 0,
+        pricesWad: ["500000000000000000", "500000000000000000"],
+      },
     ];
     const pts = toPoints(h, 1);
     expect(pts).toEqual([
@@ -155,6 +177,80 @@ describe("chart data", () => {
     expect(withLive(pts, { ts: 30, value: 0.8 })).toHaveLength(3);
     expect(withLive(pts, { ts: 20, value: 0.8 })).toBe(pts);
     expect(withLive([], { ts: 30, value: 0.8 })).toEqual([]);
+  });
+  test("bucketed history uses each bucket's close; a missing outcome is skipped", () => {
+    const w = (x: string) => `${x}00000000000000000`;
+    const h: History["points"] = [
+      {
+        ts: 120,
+        open: [w("4"), w("6")],
+        high: [w("5"), w("6")],
+        low: [w("4"), w("5")],
+        close: [w("3"), null],
+      },
+      {
+        ts: 60,
+        open: [w("5"), w("5")],
+        high: [w("5"), w("5")],
+        low: [w("5"), w("5")],
+        close: [w("4"), w("6")],
+      },
+    ];
+    expect(toPoints(h, 0)).toEqual([
+      { ts: 60, value: 0.4 },
+      { ts: 120, value: 0.3 },
+    ]);
+    expect(toPoints(h, 1)).toEqual([{ ts: 60, value: 0.6 }]);
+  });
+});
+
+describe("live market", () => {
+  const detail: ApiMarketDetail = {
+    ...first,
+    volume: "99",
+    live: { block: 50, state: "RESOLVED", pricesWad: ["1", "2"] },
+  };
+  test("markets.get's head prices and state replace the list row's", () => {
+    const m = liveMarket(first, detail, {});
+    expect(m.lastPricesWad).toEqual(["1", "2"]);
+    expect(m.state).toBe("RESOLVED");
+    expect(m.volume).toBe("99");
+    expect("live" in m).toBe(false);
+    expect(liveMarket(first, null, {})).toEqual(first);
+  });
+  test("the stream's prices and final state come last", () => {
+    const m = liveMarket(first, detail, {
+      pricesWad: ["3", "4"],
+      state: "VOIDED",
+      winner: null,
+      voidReason: "TIE_ZONE",
+    });
+    expect(m.lastPricesWad).toEqual(["3", "4"]);
+    expect(m.state).toBe("VOIDED");
+    expect(m.voidReason).toBe("TIE_ZONE");
+  });
+  test("priceAfter reads the quoted outcome from the off-chain array", () => {
+    expect(priceAfter({ outcome: 1, priceAfterWad: ["576", "424"] })).toBe(424n);
+    expect(priceAfter({ outcome: 2, priceAfterWad: ["576", "424"] })).toBeNull();
+  });
+  test("positionMark: latest price while trading, 1 or 0 once resolved, void price once voided", () => {
+    const W = 10n ** 18n;
+    const base = { winner: null, voidPricesWad: [], lastPricesWad: ["300", "700"] };
+    expect(positionMark({ ...base, state: "TRADING" }, 1)).toEqual({ wad: 700n, estimate: true });
+    expect(positionMark({ ...base, state: "RESOLVED", winner: 1 }, 1)).toEqual({
+      wad: W,
+      estimate: false,
+    });
+    expect(positionMark({ ...base, state: "RESOLVED", winner: 1 }, 0)).toEqual({
+      wad: 0n,
+      estimate: false,
+    });
+    expect(positionMark({ ...base, state: "RESOLVED" }, 0)).toBeNull();
+    expect(positionMark({ ...base, state: "VOIDED", voidPricesWad: ["400", "600"] }, 0)).toEqual({
+      wad: 400n,
+      estimate: false,
+    });
+    expect(positionMark({ ...base, state: "TRADING" }, 5)).toBeNull();
   });
 });
 
@@ -167,7 +263,6 @@ describe("ticketReason", () => {
     state: "TRADING",
     blockTs: 100,
     haltTs: 200,
-    awaitingOpen: false,
     shares: 100_000_000n,
     quoteError: null,
     held: null,
@@ -185,7 +280,6 @@ describe("ticketReason", () => {
       geoAllowsBuy: false,
       state: "VOIDED",
       blockTs: 300,
-      awaitingOpen: true,
       shares: null,
       quoteError: new ApiError("RATE_LIMITED", 429, ""),
     };
@@ -202,8 +296,6 @@ describe("ticketReason", () => {
     expect(ticketReason(i)).toBe(HALTED);
     expect(ticketReason({ ...i, blockTs: 200 })).toBe(HALTED);
     i = { ...i, blockTs: null };
-    expect(ticketReason(i)).toBe(AWAITING_OPEN);
-    i = { ...i, awaitingOpen: false };
     expect(ticketReason(i)).toBe(BAD_SHARES);
     i = { ...i, shares: 5_000_000n };
     expect(ticketReason(i)).toBe("Too many requests. Try again shortly.");
@@ -211,6 +303,11 @@ describe("ticketReason", () => {
     expect(ticketReason(i)).toBe(POSITIONS_LOADING);
     expect(ticketReason({ ...i, held: 4_500_000n })).toBe("You hold 4.5 shares of this outcome.");
     expect(ticketReason({ ...i, held: 5_000_000n })).toBeNull();
+  });
+  test("an up/down market awaiting its open is reported by the quote", () => {
+    expect(ticketReason({ ...ok, quoteError: new ApiError("AWAITING_OPEN", 409, "") })).toBe(
+      "This up/down market opens once its opening price is recorded.",
+    );
   });
 });
 
@@ -224,8 +321,8 @@ describe("numbers", () => {
   test("mark value, b, trade cash", () => {
     expect(markValue(100_000_000n, 580_000_000_000_000_000n)).toBe(58_000_000n);
     expect(bAsShares("50000000000000000000")).toBe("50");
-    expect(tradeCash({ isBuy: true, gross: "41800000", fee: "418000" })).toBe("−42.22 USDG");
-    expect(tradeCash({ isBuy: false, gross: "41200000", fee: "418000" })).toBe("+40.78 USDG");
+    expect(tradeCash({ side: "BUY", gross: "41800000", fee: "418000" })).toBe("−42.22 USDG");
+    expect(tradeCash({ side: "SELL", gross: "41200000", fee: "418000" })).toBe("+40.78 USDG");
   });
   test("session progress", () => {
     expect(sessionProgress(null, 0, 100)).toBe(0);

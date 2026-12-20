@@ -8,7 +8,7 @@
       "outcome": 1,
       "shares": "100000000",
       "maxTotal": "43000000",
-      "deadline": 1795538100,
+      "deadline": "1795538100",
       "builder": "0xF4689542129d1fDb2E9874c3150D9b2e04E1CDD3",
       "salt": "0x5ded74c9d1e5d39a6c0f05348d7dc163328a88919815fb1bf9d0d4332c6f2a5b"
     },
@@ -23,13 +23,12 @@
       "total": "42218000",
       "avgPriceWad": "418000000000000000",
       "pricesWad": ["580000000000000000", "420000000000000000"],
-      "priceAfterWad": "424000000000000000",
+      "priceAfterWad": ["576000000000000000", "424000000000000000"],
       "priceAfterSource": "offchain",
       "discountBps": 0,
       "rampActive": false,
       "haltTs": 1795639800
     },
-    "block": 1204,
     "typedData": {
       "domain": {
         "name": "USDG",
@@ -75,7 +74,16 @@
         "nonce": "0x7d24d18ecbdd7485fcfd3324c7d0660640c21ab7971dcb8f5e81b84399c0a8e8"
       }
     },
-    "direct": null
+    "witnessTypeString": null,
+    "direct": {
+      "to": "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
+      "data": "0x5a4b3c2d",
+      "value": "0",
+      "gas": "450000"
+    },
+    "approve": null,
+    "fundsChecked": true,
+    "gasSource": "estimate"
   },
   "meta": {
     "apiVersion": "1",

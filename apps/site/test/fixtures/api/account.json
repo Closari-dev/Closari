@@ -7,61 +7,84 @@
         "ticker": "NVDA",
         "date": "2026-11-25",
         "kind": "ABOVE",
+        "state": "TRADING",
+        "winner": null,
+        "voidReason": null,
+        "haltTs": 1795639800,
         "outcome": 1,
         "shares": "100000000",
-        "markWad": "580000000000000000",
-        "markIsEstimate": false,
-        "state": "TRADING",
-        "haltTs": 1795639800
+        "feesPaid": "418000",
+        "netPaid": "42218000",
+        "netPaidNote": "analytics only; never used for payouts"
+      },
+      {
+        "market": "0x779432c3009eE71165991f827cB915942D56Aee6",
+        "ticker": "NVDA",
+        "date": "2026-11-24",
+        "kind": "ABOVE",
+        "state": "RESOLVED",
+        "winner": 1,
+        "voidReason": null,
+        "haltTs": 1795553400,
+        "outcome": 1,
+        "shares": "25000000",
+        "feesPaid": "418000",
+        "netPaid": "42218000",
+        "netPaidNote": "analytics only; never used for payouts"
       }
     ],
     "claimable": [
       {
         "market": "0x779432c3009eE71165991f827cB915942D56Aee6",
-        "ticker": "NVDA",
-        "date": "2026-11-24",
-        "amount": "25000000",
-        "status": "claimable"
+        "amount": "25000000"
       }
     ],
     "pnl": [
       {
         "market": "0x779432c3009eE71165991f827cB915942D56Aee6",
-        "ticker": "NVDA",
-        "date": "2026-11-24",
         "paid": "20000000",
         "received": "0",
         "claimed": "0",
-        "resultAtFinal": "5000000"
+        "claimStatus": null,
+        "result": "5000000",
+        "basis": "FINAL"
+      },
+      {
+        "market": "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
+        "paid": "42218000",
+        "received": "0",
+        "claimed": "0",
+        "claimStatus": null,
+        "result": "15782000",
+        "basis": "ESTIMATE"
       }
     ],
     "staking": {
-      "mature": "1000000000000000000000",
-      "pending": "0",
-      "pendingSince": null,
+      "matureOf": "1000000000000000000000",
+      "pendingOf": {
+        "amount": "0",
+        "since": 0
+      },
       "discountBps": 500,
       "tier": 1
     },
     "lp": {
-      "shares": "500000000",
-      "valueAtInstant": "510000000",
-      "valueAtDeposit": "505000000",
-      "owedWithdrawal": "0",
-      "requests": [
-        {
-          "id": 3,
-          "shares": "100000000",
-          "requestedAt": 1795530600,
-          "processed": false,
-          "assets": null,
-          "deferred": false
-        }
-      ]
+      "balance": "500000000",
+      "valueAtNavInstant": "510000000",
+      "valueAtNavDeposit": "505000000",
+      "owedWithdrawal": "0"
     },
-    "relaysToday": {
-      "used": 1,
-      "cap": 20
-    }
+    "queuedRequests": [
+      {
+        "id": "3",
+        "owner": "0xC31eEA48ebC77D47E9DA426E3607C615e66C814b",
+        "receiver": "0xC31eEA48ebC77D47E9DA426E3607C615e66C814b",
+        "shares": "100000000",
+        "requestedAt": 1795530600,
+        "detailsUnavailable": false
+      }
+    ],
+    "relaysToday": 1
   },
   "meta": {
     "apiVersion": "1",

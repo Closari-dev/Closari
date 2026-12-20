@@ -45,10 +45,12 @@ import type {
   ErrorBody,
   ErrorCode,
   Geo,
-  HistoryPoint,
+  History,
   IntentStatus,
   KeyCreated,
+  KeyLinked,
   Kind,
+  MarketRule,
   MarketState,
   Meta,
   Paged,
@@ -62,22 +64,45 @@ import type {
   Settlement,
   Stats,
   Status,
+  StatusSettlement,
   StreamMessage,
   TradeIntent,
   TypedDataJson,
 } from "../../src/live/api/types.ts";
 import { intentFromApi, intentHash } from "../../src/live/tx/guard.ts";
 import { withMargin } from "../../src/live/tx/send.ts";
-import statsFixture from "../fixtures/api/stats.json" with { type: "json" };
-import statusFixture from "../fixtures/api/status.json" with { type: "json" };
 
-export const RULE =
-  "Settles on the first Pyth price published in the bell second, converted to token terms. A void pays each outcome's time-weighted price over the last 60 minutes of trading, and refunds every fee.";
+// M5a copy/rules.ts, so the stub's rule reads as the API's does.
+const SETTLEMENT_RULE =
+  "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.";
+const VOID_RULE =
+  "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.";
+const price2 = (p8: bigint) =>
+  `${p8 / 100_000_000n}.${(p8 % 100_000_000n).toString().padStart(8, "0").slice(0, 2)}`;
+function ruleOf(
+  kind: Kind,
+  ticker: string,
+  date: string,
+  edges: readonly bigint[],
+  haltTs: number,
+): MarketRule {
+  const outcome =
+    kind === "ABOVE"
+      ? `Outcome 1 if the ${ticker} settlement price for ${date} is above ${price2(edges[0] ?? 0n)}, else outcome 0.`
+      : kind === "RANGE"
+        ? `The winning outcome is the number of edges (${edges.map(price2).join(", ")}) below the ${ticker} settlement price for ${date}.`
+        : `Outcome 1 if the ${ticker} settlement price for ${date} is above the session's recorded open, else outcome 0.`;
+  return {
+    settlement: SETTLEMENT_RULE,
+    outcome,
+    halt: `Trading halts at ${new Date(haltTs * 1_000).toISOString()}.`,
+    void: VOID_RULE,
+  };
+}
 const CHAIN_ID = 31337;
 const KINDS: readonly Kind[] = ["ABOVE", "RANGE", "UPDOWN"];
 const STATES: readonly MarketState[] = ["TRADING", "RESOLVED", "VOIDED"];
 const WAD = 10n ** 18n;
-const U64_MAX = 2n ** 64n - 1n;
 const RELAY_CAP = 20;
 const DEADLINE_SECONDS = 120;
 const STATUS_OF: Partial<Record<ErrorCode, number>> = {
@@ -140,6 +165,8 @@ type Cfg = {
   kind: number;
   n: number;
   edges: readonly bigint[];
+  priorWad: readonly bigint[];
+  createdTs: bigint;
   openTs: bigint;
   haltTs: bigint;
   closeTs: bigint;
@@ -307,40 +334,42 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       }
     }
     const mine = logs.filter((x) => x.address.toLowerCase() === l.address.toLowerCase());
-    const last = mine.reduce<bigint | null>(
-      (a, x) => (a === null || x.blockNumber > a ? x.blockNumber : a),
-      null,
-    );
     const volume = mine.reduce((a, x) => a + (x.args.gross ?? 0n), 0n);
+    const kind = KINDS[cfg.kind] as Kind;
+    // M5a encodeMarket: the prices after the last trade (read here from the chain, which equals them), else the prior.
     const m: ApiMarket = {
       address: getAddress(l.address),
       token: getAddress(l.token),
       ticker: l.ticker,
       date,
       dayId: o.dayId,
-      index: l.index,
-      kind: KINDS[cfg.kind] as Kind,
-      n: cfg.n,
+      slot: l.index,
+      kind,
+      outcomes: cfg.n,
       edges8: cfg.edges.map(s),
-      refPrice8: s(l.day.refPrice8),
-      multiplierSnapshot: s(cfg.multiplierSnapshot),
-      shareEquivalents8: cfg.edges.map((e) => s(units.shareEquivalent(e, cfg.multiplierSnapshot))),
+      edgesShareEquivalent8: cfg.edges.map((e) =>
+        s(units.shareEquivalent(e, cfg.multiplierSnapshot)),
+      ),
+      shareEquivalentNote: units.DISPLAY_ONLY,
       bWad: s(cfg.bWad),
       budget: s(cfg.budget),
+      multiplierSnapshot: s(cfg.multiplierSnapshot),
+      priorWad: cfg.priorWad.map(s),
       baseFeeBps: cfg.baseFeeBps,
       rampMaxBps: cfg.rampMaxBps,
       state: marketState,
-      pricesWad: prices.map(s),
-      lastTradeBlock: last === null ? null : Number(last),
-      volume: s(volume),
-      openTs: Number(cfg.openTs),
-      closeTs: Number(cfg.closeTs),
-      haltTs: Number(cfg.haltTs),
       winner,
       voidReason,
       voidPricesWad,
       settlePrice8: null,
-      rule: RULE,
+      createdTs: Number(cfg.createdTs),
+      openTs: Number(cfg.openTs),
+      haltTs: Number(cfg.haltTs),
+      closeTs: Number(cfg.closeTs),
+      lastPricesWad: (mine.length ? prices : cfg.priorWad).map(s),
+      volume: s(volume),
+      trades: mine.length,
+      rule: ruleOf(kind, l.ticker, date, cfg.edges, Number(cfg.haltTs)),
     };
     return m;
   }
@@ -400,7 +429,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       total: s(side === "buy" ? gross + fee : gross - fee),
       avgPriceWad: s((gross * WAD) / shares),
       pricesWad: prices.map(s),
-      priceAfterWad: s(after[outcome] ?? 0n),
+      priceAfterWad: after.map(s),
       priceAfterSource: "offchain",
       discountBps: Number(discount),
       rampActive: BigInt(b.ts) >= cfg.haltTs - 1_800n,
@@ -457,7 +486,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       outcome: body.outcome,
       shares: body.shares,
       maxTotal,
-      deadline: body.deadline ?? q.blockTs + DEADLINE_SECONDS,
+      deadline: s(body.deadline ?? q.blockTs + DEADLINE_SECONDS),
       builder: body.builder ? getAddress(body.builder) : zeroAddress,
       salt: toHex(crypto.getRandomValues(new Uint8Array(32))),
     };
@@ -480,7 +509,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         to: intent.market,
         value: intent.maxTotal,
         validAfter: "0",
-        validBefore: s(intent.deadline),
+        validBefore: intent.deadline,
         nonce: intentId,
       },
     };
@@ -490,9 +519,13 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       mode: "eip3009",
       intent,
       quote: q,
-      block: q.block,
       typedData,
-      direct: null,
+      witnessTypeString: null,
+      // The API's own calldata; the site encodes its own and never sends this.
+      direct: { to: intent.market, data: "0x", value: "0", gas: "0" },
+      approve: null,
+      fundsChecked: true,
+      gasSource: "fallback",
     };
     return res;
   }
@@ -550,7 +583,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       owner: rec.intent.owner,
       market: rec.intent.market,
       mode: "eip3009",
-      deadline: rec.intent.deadline,
+      deadline: Number(rec.intent.deadline),
       stored: true,
       modeCurrent: true,
       executed,
@@ -578,47 +611,40 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
     await Promise.all(
       markets.map(async (m) => {
         const held = await Promise.all(
-          m.pricesWad.map((_, i) => read<bigint>(m.address, lMSRMarketAbi, "shares", [account, i])),
+          Array.from({ length: m.outcomes }, (_, i) =>
+            read<bigint>(m.address, lMSRMarketAbi, "shares", [account, i]),
+          ),
         );
         held.forEach((shares, i) => {
           if (shares === 0n) return;
-          const mark =
-            m.state === "TRADING"
-              ? m.pricesWad[i]
-              : m.state === "RESOLVED"
-                ? m.winner === i
-                  ? s(WAD)
-                  : "0"
-                : (m.voidPricesWad[i] ?? null);
+          // M5a encodePosition. fees and net paid are analytics only; the stub does not track them.
           const p: Position = {
             market: m.address,
             ticker: m.ticker,
             date: m.date,
             kind: m.kind,
+            state: m.state,
+            winner: m.winner,
+            voidReason: m.voidReason,
+            haltTs: m.haltTs,
             outcome: i,
             shares: s(shares),
-            markWad: mark ?? null,
-            markIsEstimate: m.state === "TRADING",
-            state: m.state,
-            haltTs: m.haltTs,
+            feesPaid: "0",
+            netPaid: "0",
+            netPaidNote: "analytics only; never used for payouts",
           };
           pos.push(p);
         });
         const owed = await read<bigint>(m.address, lMSRMarketAbi, "claimable", [account]);
         if (owed > 0n) {
-          const c: ClaimableEntry = {
-            market: m.address,
-            ticker: m.ticker,
-            date: m.date,
-            amount: s(owed),
-            status: "claimable",
-          };
+          const c: ClaimableEntry = { market: m.address, amount: s(owed) };
           claimable.push(c);
         }
       }),
     );
     pos.sort((x, y) => x.market.localeCompare(y.market) || x.outcome - y.outcome);
-    const res: Positions = { account, positions: pos, claimable };
+    claimable.sort((x, y) => (x.market < y.market ? -1 : 1));
+    const res: Positions = { account, positions: pos, claimable, deferred: [] };
     return res;
   }
 
@@ -637,26 +663,27 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         read<bigint>(pool, housePoolAbi, "totalSupply"),
         read<bigint>(pool, housePoolAbi, "owedWithdrawal", [p.account]),
       ]);
-    const tier = tiers.filter((t) => t !== 0n && t <= mature).length as 0 | 1 | 2 | 3;
+    const tier = tiers.filter((t) => t !== 0n && t <= mature).length;
     const value = (nav: bigint) => (supply === 0n ? 0n : (lpShares * nav) / supply);
     const res: Account = {
-      ...p,
+      account: p.account,
+      positions: p.positions,
+      claimable: p.claimable,
       pnl: [],
       staking: {
-        mature: s(mature),
-        pending: s(pending[0]),
-        pendingSince: pending[1] === 0n ? null : Number(pending[1]),
+        matureOf: s(mature),
+        pendingOf: { amount: s(pending[0]), since: Number(pending[1]) },
         discountBps: Number(discountBps),
         tier,
       },
       lp: {
-        shares: s(lpShares),
-        valueAtInstant: s(value(navInstant)),
-        valueAtDeposit: s(value(navDeposit)),
+        balance: s(lpShares),
+        valueAtNavInstant: s(value(navInstant)),
+        valueAtNavDeposit: s(value(navDeposit)),
         owedWithdrawal: s(owed),
-        requests: [],
       },
-      relaysToday: { used: relaysByOwner.get(p.account.toLowerCase()) ?? 0, cap: RELAY_CAP },
+      queuedRequests: [],
+      relaysToday: relaysByOwner.get(p.account.toLowerCase()) ?? 0,
     };
     return res;
   }
@@ -735,7 +762,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         estimate: s(estimate),
         owedTotal: s(owedTotal),
       },
-      depositFreezeFrom: freezeFrom >= U64_MAX ? null : Number(freezeFrom),
+      // M5a pool.get: `freezeFrom || null`, so the unset type(uint64).max passes through as a number.
+      depositFreezeFrom: Number(freezeFrom) || null,
       changes: {
         days7: null,
         days30: null,
@@ -748,30 +776,103 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
 
   // ---------------------------------------------------------------- fixtures
 
-  function status(h: number): Status {
-    const base = structuredClone(statusFixture.data) as Status;
+  // M5a procs/status.ts, with the stub's own values (no casts: every field is typed here).
+  function status(h: number, ts: number): Status {
+    const nvda: StatusSettlement = {
+      token: getAddress(o.tokens.NVDA ?? zeroAddress),
+      ticker: "NVDA",
+      date,
+      tier: "A",
+      final: true,
+      dayVoid: "NONE",
+      proofLevel: 1,
+      recomputeMatches: true,
+    };
     const res: Status = {
-      ...base,
       indexer: {
-        ...base.indexer,
         cursor: h,
         heads: { primary: h, secondary: null },
         lagBlocks: 0,
         lagSeconds: 0,
+        lastReconcile: ts,
+        lastMonitor: ts,
+        schemaVersion: 1,
+        halted: null,
       },
-      settlements: [
+      alerts: {
+        open: [],
+        resolved7d: [
+          {
+            key: "indexerBehind",
+            code: "indexerBehind",
+            severity: "warn",
+            source: "indexer",
+            since: ts - 900,
+            lastSeen: ts - 600,
+            count: 3,
+            resolvedAt: ts - 300,
+          },
+        ],
+      },
+      settlement: [nvda],
+      usdg: { mode: "eip3009", at: ts, domain: true, probe: "ok" },
+      relay: {
+        enabled: state.relayEnabled,
+        paused: false,
+        today: { trades: relaySeq, feeWei: "0" },
+        caps: {
+          perAccount: RELAY_CAP,
+          trades: 500,
+          gasWei: "1000000000000000000",
+          maxGasPerTrade: "600000",
+        },
+      },
+      geofence: { mode: "header" },
+      builds: { indexer: null, api: null },
+    };
+    return res;
+  }
+
+  // M5a procs/stats.ts before launch: no launch date, so every threshold is PRE_LAUNCH.
+  function stats(): Stats {
+    const res: Stats = {
+      phase: "pre-launch",
+      from: date,
+      value: { uniqueWallets: 0, cumulativeVolume: "0", activeMarkets7dAvg: 0 },
+      thresholds: [
         {
-          date,
-          ticker: "NVDA",
-          tier: "A",
-          final: true,
-          dayVoid: "none",
-          proofLevel: 1,
-          recomputeMatches: true,
-          ok: true,
+          metric: "uniqueWallets",
+          offsetDays: 14,
+          threshold: 250,
+          date: null,
+          status: "PRE_LAUNCH",
+          valueAtDate: null,
+        },
+        {
+          metric: "cumulativeVolume",
+          offsetDays: 30,
+          threshold: "500000000000",
+          date: null,
+          status: "PRE_LAUNCH",
+          valueAtDate: null,
+        },
+        {
+          metric: "activeMarkets7dAvg",
+          offsetDays: 60,
+          threshold: 15,
+          date: null,
+          status: "PRE_LAUNCH",
+          valueAtDate: null,
         },
       ],
-      relay: { ...base.relay, enabled: state.relayEnabled, paused: false },
+      activeMarketsByDay: [{ date, active: 0 }],
+      safety: {
+        dayVoidRate: [],
+        threeDayRule: false,
+        voidLossWindows: [],
+        alerts: {},
+        recomputeMismatches: 0,
+      },
     };
     return res;
   }
@@ -827,14 +928,18 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       if (r.length === 1 && r[0] === "geo") {
         const g: Geo = {
           country: state.geoBlocked ? "FR" : null,
+          region: null,
           blocked: state.geoBlocked,
+          reason: state.geoBlocked ? "country" : null,
           mode: "header",
-          scope: ["trades.build:buy", "trades.relay", "pool.build:deposit"],
+          scope: ["trades.build for buys", "trades.relay", "pool.build for deposits"],
+          open: "Reads, quotes, sells, claims, pool withdrawals, intent lookups and the stream stay open everywhere, so a position can always be exited.",
+          note: "This is a mitigation, not a defence: the contracts cannot be geofenced and anyone can call them directly.",
         };
         return ok(g, h);
       }
-      if (r.length === 1 && r[0] === "status") return ok(status(h), h);
-      if (r.length === 1 && r[0] === "stats") return ok(statsFixture.data as Stats, h);
+      if (r.length === 1 && r[0] === "status") return ok(status(h, (await head()).ts), h);
+      if (r.length === 1 && r[0] === "stats") return ok(stats(), h);
       if (r.length === 1 && r[0] === "markets") {
         const list = (await allMarkets()).filter(
           (m) =>
@@ -843,18 +948,24 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
             (!q.get("kind") || m.kind === q.get("kind")) &&
             (!q.get("date") || m.date === q.get("date")),
         );
-        return ok(list, h);
+        const page: Paged<ApiMarket> = { data: list, nextCursor: null, meta: meta(h) };
+        return json(page);
       }
       if (r[0] === "markets" && r.length === 2) {
         const l = await findListed(r[1] as string);
         const b = await head();
         const m = await buildMarket(l, await tradeLogs([l.address], 0n));
+        const [st, prices] = await Promise.all([
+          read<number>(l.address, lMSRMarketAbi, "state", [], b.number),
+          read<readonly bigint[]>(l.address, lMSRMarketAbi, "prices", [], b.number),
+        ]);
         const d: ApiMarketDetail = {
           ...m,
-          block: Number(b.number),
-          blockTs: b.ts,
-          awaitingOpen: false,
-          rampActive: b.ts >= m.haltTs - 1_800,
+          live: {
+            block: Number(b.number),
+            state: STATES[st] as MarketState,
+            pricesWad: prices.map(s),
+          },
         };
         return ok(d, Number(b.number));
       }
@@ -875,8 +986,17 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         return ok(qt, qt.block);
       }
       if (r[0] === "markets" && r.length === 3 && r[2] === "history") {
-        await findListed(r[1] as string);
-        const empty: HistoryPoint[] = [];
+        const l = await findListed(r[1] as string);
+        const cfg = await cfgOf(l.address);
+        const to = Number(q.get("to") ?? (await head()).ts);
+        const empty: History = {
+          interval: (q.get("interval") ?? "1m") as History["interval"],
+          outcomes: cfg.n,
+          from: Number(q.get("from") ?? to - 60 * 2_000),
+          to,
+          truncated: false,
+          points: [],
+        };
         return ok(empty, h);
       }
       if (r[0] === "markets" && r.length === 3 && r[2] === "trades") {
@@ -897,7 +1017,12 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       }
       if (r[0] === "builders" && r.length === 2) {
         if (!isAddress(r[1] as string)) throw new HttpError("BAD_REQUEST", "bad address");
-        const b: BuilderInfo = { builder: getAddress(r[1] as string), accruals: [] };
+        const b: BuilderInfo = {
+          builder: getAddress(r[1] as string),
+          accruals: [],
+          claimable: [],
+          call: null,
+        };
         return ok(b, h);
       }
       if (r[0] === "settlements" && r.length === 3) {
@@ -914,14 +1039,23 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         return ok(await relay(await body(req)), h);
       if (r.length === 1 && r[0] === "keys") {
         const key = `cls_${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")}`;
-        const k: KeyCreated = { key, prefix: key.slice(0, 8) };
+        const k: KeyCreated = {
+          key,
+          prefix: key.slice(0, 8),
+          note: "Shown once. Send it as Authorization: Bearer <key>.",
+        };
         return ok(k, h);
       }
       if (r.length === 2 && r[0] === "keys" && r[1] === "link") {
         const b = await body<{ account?: string; issuedAt?: number }>(req);
         if (!b.account || !isAddress(b.account) || typeof b.issuedAt !== "number")
           throw new HttpError("BAD_REQUEST", "account and issuedAt required");
-        return ok({ account: getAddress(b.account), expiresAt: b.issuedAt + 30 * 86_400 }, h);
+        const linked: KeyLinked = {
+          account: getAddress(b.account),
+          tier: 0,
+          expiresAt: b.issuedAt + 30 * 86_400,
+        };
+        return ok(linked, h);
       }
     }
     return fail("NOT_FOUND", "not found");
@@ -935,11 +1069,11 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       logIndex: x.logIndex,
       owner: getAddress(x.args.owner ?? zeroAddress),
       outcome: x.args.outcome ?? 0,
-      isBuy: x.args.isBuy ?? false,
+      side: x.args.isBuy ? "BUY" : "SELL",
       shares: s(x.args.shares ?? 0n),
       gross: s(x.args.gross ?? 0n),
       fee: s(x.args.fee ?? 0n),
-      builder: getAddress(x.args.builder ?? zeroAddress),
+      builder: x.args.builder && x.args.builder !== zeroAddress ? getAddress(x.args.builder) : null,
       pricesWad: (x.args.pricesWad ?? []).map(s),
     };
     return t;
@@ -968,10 +1102,11 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       );
       lastBlock = h;
       for (const x of logs) {
-        const t = await tradeOf(x);
+        const { side, ...t } = await tradeOf(x);
         const market = getAddress(x.address);
         const key = market.toLowerCase();
-        sendTo(`trades:${key}`, { type: "trade", market, ...t });
+        // The stream's trade message keeps isBuy (M5a notify.ts TradeMsg); REST sends side.
+        sendTo(`trades:${key}`, { type: "trade", market, ...t, isBuy: side === "BUY" });
         sendTo(`prices:${key}`, {
           type: "prices",
           market,

@@ -1,31 +1,61 @@
 {
   "data": {
     "phase": "pre-launch",
-    "launchDate": null,
-    "days": [
-      {
-        "date": "2026-11-24",
-        "uniqueWallets": 12,
-        "volume": "250000000",
-        "activeMarkets": 16,
-        "dayVoidBps": null
-      }
-    ],
+    "from": "2026-11-24",
+    "value": {
+      "uniqueWallets": 12,
+      "cumulativeVolume": "250000000",
+      "activeMarkets7dAvg": 16
+    },
     "thresholds": [
       {
-        "name": "uniqueWallets",
-        "target": "100",
+        "metric": "uniqueWallets",
+        "offsetDays": 14,
+        "threshold": 250,
         "date": null,
-        "value": "12",
-        "result": "pending"
+        "status": "PRE_LAUNCH",
+        "valueAtDate": null
+      },
+      {
+        "metric": "cumulativeVolume",
+        "offsetDays": 30,
+        "threshold": "500000000000",
+        "date": null,
+        "status": "PRE_LAUNCH",
+        "valueAtDate": null
+      },
+      {
+        "metric": "activeMarkets7dAvg",
+        "offsetDays": 60,
+        "threshold": 15,
+        "date": null,
+        "status": "PRE_LAUNCH",
+        "valueAtDate": null
+      }
+    ],
+    "activeMarketsByDay": [
+      {
+        "date": "2026-11-24",
+        "active": 16
       }
     ],
     "safety": {
-      "dayVoid3d": false,
-      "voidLoss5dBps": null,
-      "i1": 0,
-      "i2": 0,
-      "i7": 0,
+      "dayVoidRate": [
+        {
+          "date": "2026-11-24",
+          "rate": 0
+        }
+      ],
+      "threeDayRule": false,
+      "voidLossWindows": [
+        {
+          "from": "2026-11-24",
+          "budget": "800000000",
+          "loss": "0",
+          "over25": false
+        }
+      ],
+      "alerts": {},
       "recomputeMismatches": 0
     }
   },

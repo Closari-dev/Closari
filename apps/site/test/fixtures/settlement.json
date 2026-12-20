@@ -65,7 +65,7 @@
     "answer8": "19012000000",
     "updatedAt": 1795638900,
     "fresh": false,
-    "diffBps": 1
+    "diffBps": "1"
   },
   "open": null,
   "markets": [
@@ -119,5 +119,12 @@
     "recomputeOk": true,
     "verifier": "core-proof-1",
     "verifiedAtBlock": 1204
+  },
+  "summary": {
+    "level": 1,
+    "verifyOk": true,
+    "recomputeOk": true,
+    "bytesUnavailable": false,
+    "builtBlock": 1204
   }
 }

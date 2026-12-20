@@ -1,6 +1,5 @@
-import { units } from "@closari/core";
 import type { Address } from "viem";
-import type { ApiMarket, Kind, MarketState } from "./api/types.ts";
+import type { ApiMarket, Kind, MarketRule, MarketState } from "./api/types.ts";
 import { price8ToUsd } from "./format.ts";
 
 export type Format = "Strike" | "Range" | "Up/down";
@@ -24,8 +23,8 @@ export type MarketView = {
   question: string;
   edges8: bigint[];
   strike8: bigint | null;
-  refPrice8: bigint;
-  shareEquivalent8: bigint | null; // display only
+  /** The strike's share-price equivalent from the API (ABOVE only, display only). */
+  shareEquivalent8: bigint | null;
   pricesWad: bigint[];
   state: MarketState;
   haltTs: number;
@@ -33,7 +32,7 @@ export type MarketView = {
   closeTs: number;
   winner: number | null;
   voidReason: string | null;
-  rule: string;
+  rule: MarketRule;
 };
 
 const edgeOf = (m: ApiMarket): bigint => BigInt(m.edges8[0] ?? "0");
@@ -46,11 +45,9 @@ export function levelOf(m: ApiMarket, siblings: ApiMarket[]): number | null {
   group.sort((a, b) => (edgeOf(a) < edgeOf(b) ? -1 : edgeOf(a) > edgeOf(b) ? 1 : 0));
   const i = group.findIndex((s) => s.address === m.address);
   if (i >= 0 && group.length === LEVELS.length) return LEVELS[i] ?? null;
-  // Partial set: derive the offset from the reference and accept only an exact level.
-  const ref = BigInt(m.refPrice8);
-  if (ref === 0n) return null;
-  const bps = Number(((edgeOf(m) - ref) * 10_000n) / ref);
-  return LEVELS.includes(bps) ? bps : null;
+  // Partial set (a strike collapsed and was skipped): the API sends no reference price, but an ABOVE
+  // market's slot is its position in the factory's strike template, which LEVELS mirrors.
+  return Number.isInteger(m.slot) ? (LEVELS[m.slot] ?? null) : null;
 }
 
 /**
@@ -117,8 +114,6 @@ export function outcomeButtons(
 
 export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
   const edges8 = m.edges8.map((e) => BigInt(e));
-  const refPrice8 = BigInt(m.refPrice8);
-  const mult = BigInt(m.multiplierSnapshot);
   const labels = outcomeLabels(m.kind, edges8);
   let question: string;
   let strike8: bigint | null = null;
@@ -130,7 +125,7 @@ export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
     strike8 = edges8[0] ?? null;
     question = `Will ${m.ticker} close above ${price8ToUsd(strike8 ?? 0n)}?`;
   }
-  const basis = m.kind === "ABOVE" ? strike8 : refPrice8;
+  const eq = m.kind === "ABOVE" ? m.edgesShareEquivalent8[0] : undefined;
   return {
     address: m.address,
     ticker: m.ticker,
@@ -142,9 +137,8 @@ export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
     question,
     edges8,
     strike8,
-    refPrice8,
-    shareEquivalent8: basis === null || mult === 0n ? null : units.shareEquivalent(basis, mult),
-    pricesWad: m.pricesWad.map((p) => BigInt(p)),
+    shareEquivalent8: eq === undefined ? null : BigInt(eq),
+    pricesWad: m.lastPricesWad.map((p) => BigInt(p)),
     state: m.state,
     haltTs: m.haltTs,
     openTs: m.openTs,

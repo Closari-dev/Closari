@@ -3,6 +3,7 @@ import { errorText } from "../live/api/client.ts";
 import type { AlertRow, Status as StatusData } from "../live/api/types.ts";
 import { etDateTime } from "../live/format.ts";
 import {
+  blockText,
   ethText,
   GEOFENCE_TEXT,
   lagText,
@@ -49,15 +50,15 @@ const LINK_GROUPS: readonly LinkGroup[] = [
 function indexerRows(s: StatusData): Figure[] {
   const i = s.indexer;
   return [
-    ["Indexed block (cursor)", i.cursor.toLocaleString("en-US")],
-    ["Head, primary RPC", i.heads.primary.toLocaleString("en-US")],
+    ["Indexed block (cursor)", blockText(i.cursor)],
+    ["Head, primary RPC", blockText(i.heads.primary)],
     [
       "Head, second RPC",
       i.heads.secondary === null ? "Not configured" : i.heads.secondary.toLocaleString("en-US"),
     ],
     ["Lag", lagText(i.lagBlocks, i.lagSeconds)],
     ["Last reconcile", when(i.lastReconcile)],
-    ["Last monitor run", when(i.lastMonitorRun)],
+    ["Last monitor run", when(i.lastMonitor)],
     ["Schema version", String(i.schemaVersion)],
   ];
 }
@@ -66,7 +67,7 @@ function serviceRows(s: StatusData): Figure[] {
   const r = s.relay;
   return [
     ["USDG authorization mode", USDG_MODE_TEXT[s.usdg.mode] ?? s.usdg.mode],
-    ["Last USDG probe", when(s.usdg.lastProbe)],
+    ["Last USDG probe", s.usdg.probe === "failed" ? `${when(s.usdg.at)}, failed` : when(s.usdg.at)],
     ["Relay", relayStateText(r)],
     ["Relayed trades today", `${r.today.trades} of ${r.caps.trades}`],
     ["Relay network fees today", `${ethText(r.today.feeWei)} of ${ethText(r.caps.gasWei)}`],
@@ -95,7 +96,7 @@ function AlertTable({ rows, resolved }: { rows: AlertRow[]; resolved: boolean })
         </thead>
         <tbody>
           {sortAlerts(rows).map((a) => (
-            <tr key={`${a.code}:${a.since}`}>
+            <tr key={a.key}>
               <td>
                 <Severity level={a.severity} />
               </td>
@@ -120,10 +121,10 @@ function Alerts({ s }: { s: StatusData }) {
       ) : (
         <AlertTable rows={s.alerts.open} resolved={false} />
       )}
-      {s.alerts.resolved.length === 0 ? (
+      {s.alerts.resolved7d.length === 0 ? (
         <Empty>No alerts resolved in the last 7 days.</Empty>
       ) : (
-        <AlertTable rows={s.alerts.resolved} resolved />
+        <AlertTable rows={s.alerts.resolved7d} resolved />
       )}
     </Panel>
   );
@@ -181,7 +182,7 @@ export default function Status(_props: { route: string }) {
             </div>
           </div>
           <Panel title="Settlements, last 5 trading days">
-            <SettlementTable rows={data.settlements} />
+            <SettlementTable rows={data.settlement} />
           </Panel>
         </div>
       ) : error ? null : (

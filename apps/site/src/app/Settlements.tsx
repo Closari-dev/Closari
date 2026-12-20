@@ -53,7 +53,7 @@ export default function Settlements(_props: { route: string }) {
   const { data, error } = useApi(async () => (await api.status()).data, [api], {
     refreshMs: REFRESH_MS,
   });
-  const latest = data?.settlements.reduce<string | null>(
+  const latest = data?.settlement.reduce<string | null>(
     (m, s) => (m === null || s.date > m ? s.date : m),
     null,
   );
@@ -69,7 +69,7 @@ export default function Settlements(_props: { route: string }) {
         </Panel>
         <Panel title="Recent token-days">
           {data ? (
-            <SettlementTable rows={data.settlements} />
+            <SettlementTable rows={data.settlement} />
           ) : error ? (
             <p className="live-warn">{errorText(error)}</p>
           ) : (

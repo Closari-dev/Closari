@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { proof } from "@closari/core";
+import type { Settlement } from "../../src/live/api/types.ts";
 import {
   type BrowserCheck,
   CHAIN_VOID_NOTE,
@@ -16,7 +17,7 @@ import {
 } from "../../src/live/proof.ts";
 import fixture from "../fixtures/settlement.json" with { type: "json" };
 
-const clone = (): proof.Bundle => structuredClone(fixture) as proof.Bundle;
+const clone = (): Settlement => structuredClone(fixture) as Settlement;
 
 describe("checkInBrowser", () => {
   test("the fixture bundle is level 1 and its outcome recomputes", async () => {
@@ -29,7 +30,7 @@ describe("checkInBrowser", () => {
 
   test("a close price one unit off fails the recompute", async () => {
     const b = clone();
-    b.close.price8 = (BigInt(b.close.price8) + 1n).toString();
+    b.close.price8 = (BigInt(b.close.price8 ?? "0") + 1n).toString();
     const c = await checkInBrowser(b);
     expect(c.recomputeOk).toBe(false);
     expect(c.ok).toBe(false);

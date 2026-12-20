@@ -9,15 +9,18 @@
       "lagBlocks": 0,
       "lagSeconds": 0,
       "lastReconcile": 1795530600,
-      "lastMonitorRun": 1795530600,
-      "schemaVersion": 1
+      "lastMonitor": 1795530600,
+      "schemaVersion": 1,
+      "halted": null
     },
     "alerts": {
       "open": [],
-      "resolved": [
+      "resolved7d": [
         {
-          "code": "INDEXER_BEHIND",
+          "key": "indexerBehind",
+          "code": "indexerBehind",
           "severity": "warn",
+          "source": "indexer",
           "since": 1795529700,
           "lastSeen": 1795530000,
           "count": 3,
@@ -25,21 +28,23 @@
         }
       ]
     },
-    "settlements": [
+    "settlement": [
       {
-        "date": "2026-11-24",
+        "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
         "ticker": "NVDA",
+        "date": "2026-11-24",
         "tier": "A",
         "final": true,
-        "dayVoid": "none",
+        "dayVoid": "NONE",
         "proofLevel": 0,
-        "recomputeMatches": true,
-        "ok": true
+        "recomputeMatches": true
       }
     ],
     "usdg": {
       "mode": "eip3009",
-      "lastProbe": 1795530600
+      "at": 1795530600,
+      "domain": true,
+      "probe": "ok"
     },
     "relay": {
       "enabled": true,

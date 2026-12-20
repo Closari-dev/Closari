@@ -14,20 +14,22 @@ function market(over: Partial<ApiMarket>): ApiMarket {
     ticker: "NVDA",
     date: "2026-11-25",
     dayId: 1,
-    index: seq,
+    slot: 0,
     kind: "ABOVE",
-    n: 2,
+    outcomes: 2,
     edges8: ["19000000000"],
-    refPrice8: REF.toString(),
     multiplierSnapshot: MULT,
-    shareEquivalents8: [],
+    edgesShareEquivalent8: [],
+    shareEquivalentNote: "display only",
+    priorWad: [],
     bWad: "1",
     budget: "1",
     baseFeeBps: 50,
     rampMaxBps: 0,
     state: "TRADING",
-    pricesWad: ["600000000000000000", "400000000000000000"],
-    lastTradeBlock: null,
+    lastPricesWad: ["600000000000000000", "400000000000000000"],
+    trades: 0,
+    createdTs: 900,
     volume: "0",
     openTs: 1000,
     closeTs: 2000,
@@ -36,7 +38,7 @@ function market(over: Partial<ApiMarket>): ApiMarket {
     voidReason: null,
     voidPricesWad: [],
     settlePrice8: null,
-    rule: "rule",
+    rule: { settlement: "s", outcome: "o", halt: "h", void: "v" },
     ...over,
   } as ApiMarket;
 }
@@ -52,20 +54,31 @@ describe("markets", () => {
     for (let i = 0; i < 6; i++)
       expect(levelOf(aboves[i] as ApiMarket, shuffled)).toBe(pcts[i] ?? null);
   });
+  test("levelOf in a partial set reads the strike template slot", () => {
+    const partial = [aboves[0], aboves[2], aboves[5]].map((m, i) => ({
+      ...(m as ApiMarket),
+      slot: [0, 2, 5][i] as number,
+    }));
+    expect(partial.map((m) => levelOf(m, partial))).toEqual([-500, -100, 500]);
+    expect(levelOf({ ...(partial[0] as ApiMarket), slot: 9 }, partial)).toBeNull();
+    expect(levelOf(market({ kind: "RANGE" }), [])).toBeNull();
+  });
   test("ABOVE view", () => {
-    const m = market({ edges8: ["19000000000"] });
+    const eq = units.shareEquivalent(19_000_000_000n, BigInt(MULT));
+    const m = market({ edges8: ["19000000000"], edgesShareEquivalent8: [eq.toString()] });
     const v = toMarketView(m, [m]);
     expect(v.question).toBe("Will NVDA close above $190.00?");
     expect(v.labels).toEqual(["No", "Yes"]);
     expect(v.format).toBe("Strike");
     expect(v.strike8).toBe(19_000_000_000n);
-    expect(v.shareEquivalent8).toBe(units.shareEquivalent(19_000_000_000n, BigInt(MULT)));
-    expect(v.shareEquivalent8).toBe((19_000_000_000n * 10n ** 18n) / BigInt(MULT));
+    // The API's own equivalent for the strike, display only.
+    expect(v.shareEquivalent8).toBe(eq);
+    expect(toMarketView(market({}), []).shareEquivalent8).toBeNull();
   });
   test("RANGE view", () => {
     const m = market({
       kind: "RANGE",
-      n: 5,
+      outcomes: 5,
       edges8: ["18436000000", "18718000000", "18906000000", "19188000000"],
     });
     const v = toMarketView(m, [m]);
@@ -79,7 +92,8 @@ describe("markets", () => {
     expect(v.question).toBe("Where will NVDA close?");
     expect(v.level).toBeNull();
     expect(v.strike8).toBeNull();
-    expect(v.shareEquivalent8).toBe(units.shareEquivalent(REF, BigInt(MULT)));
+    // The API sends no reference price, so a Range market shows no single equivalent.
+    expect(v.shareEquivalent8).toBeNull();
   });
   test("UPDOWN view", () => {
     const m = market({ kind: "UPDOWN", edges8: [] });
@@ -90,7 +104,7 @@ describe("markets", () => {
     expect(v.format).toBe("Up/down");
   });
   test("pickMarket", () => {
-    const range = market({ kind: "RANGE", n: 5, edges8: ["1", "2", "3", "4"] });
+    const range = market({ kind: "RANGE", outcomes: 5, edges8: ["1", "2", "3", "4"] });
     const ud = market({ kind: "UPDOWN", edges8: [] });
     const list = [...shuffled, range, ud];
     const q = { ticker: "NVDA", format: "Strike" as const, level: 200, address: null };

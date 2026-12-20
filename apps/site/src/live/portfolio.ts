@@ -1,5 +1,6 @@
 import type { Address } from "viem";
-import type { BuilderInfo, ClaimableEntry, Kind, PnlRow } from "./api/types.ts";
+import type { BuilderInfo, ClaimableEntry, Kind, PnlRow, Position } from "./api/types.ts";
+import { shortAddress } from "./format.ts";
 import { outcomeName } from "./markets.ts";
 
 export const DEFERRED_TEXT =
@@ -18,10 +19,16 @@ export function claimMarkets(entries: readonly ClaimableEntry[]): Address[] {
   return out;
 }
 
-/** Builder accruals that FeeRouter.claimBuilder can pay now. */
+/** The markets FeeRouter.claimBuilder can pay now, as the API lists them, each once. */
 export function builderMarkets(info: BuilderInfo | null): Address[] {
   if (!info) return [];
-  return [...new Set(info.accruals.filter((a) => a.claimable && !a.claimed).map((a) => a.market))];
+  const seen = new Set<string>();
+  return info.claimable.filter((m) => {
+    const k = m.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 export function hasAccruals(info: BuilderInfo | null): boolean {
@@ -34,11 +41,22 @@ export function outcomeLabel(kind: Kind, outcome: number): string {
   return outcomeName(kind, outcome);
 }
 
+/** "NVDA 2026-11-24" from the account's positions (claims and P&L rows carry only the market). */
+export function marketName(
+  market: Address,
+  positions: readonly Pick<Position, "market" | "ticker" | "date">[],
+): string {
+  const k = market.toLowerCase();
+  const p = positions.find((x) => x.market.toLowerCase() === k);
+  if (!p) return shortAddress(market);
+  return `${p.ticker ?? shortAddress(market)} ${p.date}`;
+}
+
 export type PnlTotals = {
   paid: bigint;
   received: bigint;
   claimed: bigint;
-  /** Sum over markets with a result at final; null when none has one yet. */
+  /** Sum over final markets with a result; null when none has one yet. */
   resultAtFinal: bigint | null;
 };
 
@@ -51,7 +69,7 @@ export function pnlTotals(rows: readonly PnlRow[]): PnlTotals {
     paid += BigInt(r.paid);
     received += BigInt(r.received);
     claimed += BigInt(r.claimed);
-    if (r.resultAtFinal !== null) result = (result ?? 0n) + BigInt(r.resultAtFinal);
+    if (r.basis === "FINAL" && r.result !== null) result = (result ?? 0n) + BigInt(r.result);
   }
   return { paid, received, claimed, resultAtFinal: result };
 }

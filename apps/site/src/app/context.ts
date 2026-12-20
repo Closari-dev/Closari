@@ -25,7 +25,7 @@ export type Live = {
   /** False until the first /v1/geo answer or failure, so the banner does not flash on load. */
   geoChecked: boolean;
   status: Status | null;
-  heartbeat: { indexedBlock: number; headBlock: number } | null;
+  heartbeat: { indexedBlock: number | null; headBlock: number | null } | null;
   /** The stream socket's state; polling fallbacks run unless it is "open". */
   streamStatus: StreamStatus;
   reorgEpoch: number;
