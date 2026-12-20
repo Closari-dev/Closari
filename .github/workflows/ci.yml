@@ -133,20 +133,11 @@ jobs:
           python -m venv "$RUNNER_TEMP/wake"
           "$RUNNER_TEMP/wake/bin/pip" install eth-wake==5.0.0
       # Slither compiles through crytic-compile -> `forge build` (solc 0.8.28 from foundry.toml), so no solc-select.
-      - name: slither
-        run: slither . --config-file slither.config.json --json slither.json --fail-none
-        working-directory: contracts
-      - name: wake
-        working-directory: contracts
-        run: |
-          set +e
-          "$RUNNER_TEMP/wake/bin/wake" detect --export json all --min-impact medium
-          code=$?
-          set -e
-          if [ "$code" -ne 0 ] && [ "$code" -ne 3 ]; then echo "wake stopped with exit code $code"; exit 1; fi
-          test -f .wake/detections.json
-      - name: triage gate
-        run: bun run static:check
+      # `bun run static` deletes old reports, runs Slither, then Wake (a compile error fails), then the triage gate.
+      - name: slither, wake and the triage gate
+        run: bun run static
+        env:
+          WAKE: ${{ runner.temp }}/wake/bin/wake
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

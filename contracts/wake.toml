@@ -1,4 +1,4 @@
-# Wake 5.0.0 static analysis (M8 spec D3). Run from contracts/: wake detect --export json all --min-impact medium
+# Wake 5.0.0 static analysis (M8 spec D3). `bun run static` (repo root) runs it beside Slither, then the triage gate.
 [compiler.solc]
 target_version = "0.8.28"
 evm_version = "cancun"

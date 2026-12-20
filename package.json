@@ -27,6 +27,7 @@
     "abi:check": "bun run --cwd packages/core abi:check",
     "abi:freeze": "bun run --cwd packages/core abi:freeze",
     "vectors": "bun run --cwd packages/core vectors",
+    "static": "bun run scripts/checks/run-static.ts",
     "static:check": "bun run scripts/checks/check-static.ts contracts/slither.json contracts/.wake/detections.json",
     "checks": "bun run scripts/checks/check-deps.ts && bun run scripts/checks/check-multiplier.ts && bun run scripts/checks/check-banned-words.ts && bun run scripts/checks/check-api-copy.ts && bun run scripts/checks/check-mcp-copy.ts && bun run scripts/checks/check-site-copy.ts",
     "mcp:stdio": "bun run apps/mcp/src/stdio.ts",
