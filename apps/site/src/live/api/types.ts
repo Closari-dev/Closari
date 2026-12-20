@@ -16,6 +16,7 @@ import type { proof } from "@closari/core";
 import type { StreamMessage as DbStreamMessage } from "@closari/db";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import type { Address, Hex } from "viem";
+import type { ApiCode } from "../../../../api/src/errors.ts";
 
 type Out = inferRouterOutputs<AppRouter>;
 type In = inferRouterInputs<AppRouter>;
@@ -44,7 +45,7 @@ export type Meta = Out["status"]["get"]["meta"];
 export type Envelope<T> = { data: T; meta: Meta };
 /** envelope.ts PageOf. */
 export type Paged<T> = { data: T[]; nextCursor: string | null; meta: Meta };
-// errors.ts STATUS's keys (ApiCode is not exported from the package): the site checks codes at run time.
+// errors.ts STATUS keys, checked against its ApiCode below (a type-only import): the site checks codes at run time.
 export const ERROR_CODES = [
   "BAD_REQUEST",
   "NOT_FOUND",
@@ -73,6 +74,11 @@ export const ERROR_CODES = [
   "INTERNAL",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type Assert<T extends true> = T;
+/** A compile error when ERROR_CODES and errors.ts's ApiCode differ by a code, either way. */
+export type ErrorCodesMatchApi = Assert<Same<ErrorCode, ApiCode>>;
+
 export type ErrorBody = {
   error: { code: ErrorCode; message: string; details?: Record<string, unknown> };
 };
