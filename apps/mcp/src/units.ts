@@ -51,3 +51,31 @@ export function chance(wad: bigint | string): string {
 }
 
 export const isoTime = (ts: number): string => new Date(ts * 1_000).toISOString();
+
+/** Whole units of a token with `decimals` (LP shares, CLSR): "2.5" → 2.5 × 10^decimals. At most `decimals` (and 18)
+ *  decimals; no sign, exponent or separators. */
+export const UNITS_RE = /^\d{1,30}(\.\d{1,18})?$/;
+export function toUnits(
+  field: string,
+  v: string,
+  decimals: number,
+  opts: { positive?: boolean } = {},
+): bigint {
+  const s = v.trim();
+  const m = /^(\d{1,30})(?:\.(\d{1,18}))?$/.exec(s);
+  if (!m) throw new UnitError(field, "a decimal number of whole units, such as 100 or 2.5");
+  const frac = m[2] ?? "";
+  if (frac.length > decimals) throw new UnitError(field, `at most ${decimals} decimals`);
+  const n =
+    BigInt(m[1] as string) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, "0") || "0");
+  if (opts.positive && n === 0n) throw new UnitError(field, "must be more than zero");
+  return n;
+}
+
+/** Base units of a token with `decimals` → whole units (trailing zeros trimmed). */
+export function fromUnits(v: bigint | string, decimals: number): string {
+  const n = BigInt(v);
+  const scale = 10n ** BigInt(decimals);
+  const frac = decimals ? (n % scale).toString().padStart(decimals, "0").replace(/0+$/, "") : "";
+  return frac ? `${n / scale}.${frac}` : (n / scale).toString();
+}

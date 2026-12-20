@@ -1,36 +1,111 @@
+import { calendar } from "@closari/core";
 import { z } from "zod";
-import { FIELD, plural } from "../copy.ts";
-import { fromBase, isoTime, usdg } from "../units.ts";
-import { defineTool, READ, zAddress } from "./define.ts";
+import type { Positions } from "../api/types.ts";
+import type { ChainReader } from "../chain/reader.ts";
+import { FIELD, plural, RECOVERY_TEXT } from "../copy.ts";
+import { withModeOutput } from "../mode.ts";
+import { fromBase, fromUnits, isoTime, usdg } from "../units.ts";
+import { defineTool, READ, type ToolOutput, zAddress } from "./define.ts";
+
+type PositionsLike = Pick<Positions, "positions" | "claimable" | "deferred">;
+
+/** The summary and display shared by the API and the chain path. */
+function positionsView(p: PositionsLike) {
+  const total = p.claimable.reduce((s, c) => s + BigInt(c.amount), 0n);
+  return {
+    summary: `${plural(p.positions.length, "open position", "open positions")}; ${usdg(total)} claimable now in ${plural(p.claimable.length, "market", "markets")}.`,
+    display: {
+      positions: p.positions.map((x) => ({
+        market: x.market,
+        ticker: x.ticker,
+        outcome: x.outcome,
+        shares: fromBase(x.shares),
+        state: x.state,
+        haltTime: isoTime(x.haltTs),
+      })),
+      claimable: p.claimable.map((c) => ({ market: c.market, amount: usdg(c.amount) })),
+      deferred: p.deferred.map((c) => ({ market: c.market, amount: usdg(c.amount) })),
+    },
+  };
+}
+
+/** D34: positions, claimable amounts, the LP block and the stake, all read at one head block. */
+async function positionsFromChain(chain: ChainReader, account: `0x${string}`): Promise<ToolOutput> {
+  const { head, positions } = await chain.positions(account);
+  const [pool, staking] = await Promise.all([
+    chain.pool(account, head),
+    chain.staking(account, head),
+  ]);
+  const data = {
+    account,
+    block: Number(head.number),
+    positions: positions.flatMap((p) =>
+      p.shares.flatMap((s, outcome) =>
+        s > 0n
+          ? [
+              {
+                market: p.market,
+                ticker: null,
+                date: calendar.isoOf(Number(p.config.dayId)),
+                kind: p.kindName,
+                state: p.stateName,
+                haltTs: Number(p.config.haltTs),
+                outcome,
+                shares: s.toString(),
+              },
+            ]
+          : [],
+      ),
+    ),
+    claimable: positions
+      .filter((p) => p.claimable > 0n)
+      .map((p) => ({ market: p.market, amount: p.claimable.toString() })),
+    deferred: [] as { market: `0x${string}`; amount: string; block: number }[],
+    lp: {
+      pool: pool.pool,
+      balance: pool.balance.toString(),
+      decimals: pool.decimals,
+      owedWithdrawal: pool.owedWithdrawal.toString(),
+    },
+    staking: {
+      staking: staking.staking,
+      decimals: staking.decimals,
+      mature: staking.mature.toString(),
+      pending: staking.pending.toString(),
+    },
+  };
+  const v = positionsView(data);
+  return {
+    summary: v.summary,
+    data,
+    display: {
+      ...v.display,
+      lp: {
+        balance: `${fromUnits(pool.balance, pool.decimals)} LP shares`,
+        owedWithdrawal: usdg(pool.owedWithdrawal),
+      },
+      staking: {
+        mature: `${fromUnits(staking.mature, staking.decimals)} CLSR`,
+        pending: `${fromUnits(staking.pending, staking.decimals)} CLSR`,
+      },
+    },
+    extra: { deferredNote: RECOVERY_TEXT.deferredNote },
+  };
+}
 
 export const getPositions = defineTool({
   name: "closari_get_positions",
   input: z.object({ account: zAddress(FIELD.account) }),
   annotations: READ,
-  async run({ api }, i) {
-    const r = await api.positions(i.account);
-    const p = r.data;
-    const total = p.claimable.reduce((s, c) => s + BigInt(c.amount), 0n);
-    return {
-      summary: `${plural(p.positions.length, "open position", "open positions")}; ${usdg(total)} claimable now in ${plural(p.claimable.length, "market", "markets")}.`,
-      data: p,
-      meta: r.meta,
-      display: {
-        positions: p.positions.map((x) => ({
-          market: x.market,
-          ticker: x.ticker,
-          outcome: x.outcome,
-          shares: fromBase(x.shares),
-          state: x.state,
-          haltTime: isoTime(x.haltTs),
-        })),
-        claimable: p.claimable.map((c) => ({ market: c.market, amount: usdg(c.amount) })),
-        deferred: p.deferred.map((c) => ({ market: c.market, amount: usdg(c.amount) })),
+  run: (deps, i) =>
+    withModeOutput(deps, {
+      api: async () => {
+        const r = await deps.api.positions(i.account);
+        return { ...positionsView(r.data), data: r.data, meta: r.meta };
       },
-    };
-  },
+      chain: () => positionsFromChain(deps.chain as ChainReader, i.account),
+    }),
 });
-
 export const getAccount = defineTool({
   name: "closari_get_account",
   input: z.object({ account: zAddress(FIELD.account) }),

@@ -126,7 +126,7 @@ describe("Streamable HTTP transport (spec D17)", () => {
         },
       }),
     );
-    expect((await client.listTools()).tools.length).toBe(19);
+    expect((await client.listTools()).tools.length).toBe(22);
     expect(
       (await client.callTool({ name: "closari_check_access", arguments: {} })).isError,
     ).toBeFalsy();

@@ -2,7 +2,13 @@ import { getAccount, getBuilder, getPositions } from "./account.ts";
 import type { ToolDef } from "./define.ts";
 import { getCalendar, getHistory, getMarket, listMarkets, quote } from "./markets.ts";
 import { checkAccess, createApiKey, getPool, getStats, getStatus } from "./protocol.ts";
-import { buildLpClaim, getIntentStatus } from "./recovery.ts";
+import {
+  buildLpClaim,
+  buildLpWithdraw,
+  buildUnstake,
+  getIntentStatus,
+  recoveryInfo,
+} from "./recovery.ts";
 import { getSettlement } from "./settlement.ts";
 import { buildClaim, buildTrade, relaySignedTrade } from "./trade.ts";
 
@@ -21,6 +27,9 @@ export const ALL_TOOLS: ToolDef<any>[] = [
   buildClaim,
   getIntentStatus,
   buildLpClaim,
+  buildLpWithdraw,
+  buildUnstake,
+  recoveryInfo,
   getSettlement,
   getBuilder,
   getPool,

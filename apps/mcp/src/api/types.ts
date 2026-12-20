@@ -189,6 +189,13 @@ export const zPoolCall = z.looseObject({
 });
 export type PoolCall = z.infer<typeof zPoolCall>;
 
+/** POST /v1/pool/build for an LP exit (M5a pool.build): withdrawInstant or requestWithdraw. */
+export const zPoolWithdraw = z.looseObject({
+  kind: z.enum(["withdrawInstant", "requestWithdraw"]),
+  call: z.looseObject({ to: zAddr, data: zHex, value: z.literal("0") }),
+});
+export type PoolWithdraw = z.infer<typeof zPoolWithdraw>;
+
 export const zAccount = z.looseObject({
   lp: z.looseObject({ owedWithdrawal: zUintStr.optional() }).optional(),
   queuedRequests: z.array(z.unknown()).optional(),

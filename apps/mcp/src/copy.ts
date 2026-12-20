@@ -112,6 +112,9 @@ export const TOOL_NAMES = [
   "closari_build_claim",
   "closari_get_intent_status",
   "closari_build_lp_claim",
+  "closari_build_lp_withdraw",
+  "closari_build_unstake",
+  "closari_recovery_info",
   "closari_get_settlement",
   "closari_get_builder",
   "closari_get_pool",
@@ -151,7 +154,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_build_trade: {
     title: "Build a trade",
     description:
-      "Builds a buy or sell for the owner and gives an intent id, EIP-712 typed data for the owner's wallet to sign (EIP-3009 or Permit2) and a direct transaction the owner can send instead. Sells are direct only. This server signs nothing and holds no key.",
+      "Builds a buy or sell for the owner and gives an intent id, EIP-712 typed data for the owner's wallet to sign (EIP-3009 or Permit2) and a direct transaction the owner can send instead. Sells are direct only. In recovery mode, sells are built from the chain without the Closari API, and buys are refused. This server signs nothing and holds no key.",
   },
   closari_relay_signed_trade: {
     title: "Relay a signed buy",
@@ -161,7 +164,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_get_positions: {
     title: "Positions",
     description:
-      "An account's open positions, the USDG it can claim now (read live from the chain) and deferred claims.",
+      "An account's open positions, the USDG it can claim now (read live from the chain) and deferred claims. In recovery mode it is read from the chain without the Closari API, with the LP balance and stake.",
   },
   closari_get_account: {
     title: "Account",
@@ -171,7 +174,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_build_claim: {
     title: "Build claims",
     description:
-      "One claim transaction per market where the account has USDG to claim now, deferred claims (claims a frozen wallet could not take earlier) included. Anyone may send them; the payout always goes to the account.",
+      "One claim transaction per market where the account has USDG to claim now, deferred claims (claims a frozen wallet could not take earlier) included. Anyone may send them; the payout always goes to the account. Works without the Closari API in recovery mode.",
   },
   closari_get_intent_status: {
     title: "Intent status",
@@ -181,7 +184,22 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_build_lp_claim: {
     title: "Build an LP payout claim",
     description:
-      "The claimWithdrawal call that pays an LP payout the pool owes to a receiver (owedWithdrawal), for example after a refused payout. Anyone may send it; the payout always goes to the receiver.",
+      "The claimWithdrawal call that pays an LP payout the pool owes to a receiver (owedWithdrawal), for example after a refused payout. Anyone may send it; the payout always goes to the receiver. Works without the Closari API in recovery mode.",
+  },
+  closari_build_lp_withdraw: {
+    title: "Build an LP withdrawal",
+    description:
+      "Builds a house pool exit for the LP share owner: instant (withdrawInstant, paid now from free cash less the pool's exit fee, with a least amount of USDG) or queued (requestWithdraw, no exit fee, paid by the pool in queue order). The owner sends it from their own wallet. Works without the Closari API: in recovery mode it is built from the chain.",
+  },
+  closari_build_unstake: {
+    title: "Build an unstake",
+    description:
+      "Builds unstake(amount) on the CLSR staking contract for the staker to send; pending stake is taken before mature stake. Always built from the chain, so it works without the Closari API; it needs CLOSARI_RPC_URL and CLOSARI_FACTORY.",
+  },
+  closari_recovery_info: {
+    title: "Recovery info",
+    description:
+      "How to reach funds without Closari's services: the mode in effect and why, whether the Closari API answers, the contracts found from the factory, the scanned blocks, every permissionless exit with who may call it and when, and the settlement safety nets. With an account, what it can exit now. Works without the Closari API. Read only.",
   },
   closari_get_settlement: {
     title: "Settlement proof",
@@ -250,7 +268,156 @@ export const FIELD = {
   fromTs: "Start, unix seconds (optional)",
   toTs: "End, unix seconds (optional)",
   verify: "Re-run the offline verifier on the bundle (default true)",
+  lpOwner: "The account that holds the LP shares and sends the withdrawal",
+  lpShares: "LP shares in whole shares, for example 10 or 2.5; converted with the pool's decimals",
+  lpKind:
+    "instant (withdrawInstant: paid now from free cash, less the exit fee) or queued (requestWithdraw: no exit fee, paid in queue order)",
+  receiver: "The address the USDG is paid to (default: the owner)",
+  minAssets:
+    "Instant only: the least USDG to receive after the exit fee, in whole USDG (default: the pool's quote less 0.5%)",
+  staker: "The staking account; it sends the unstake itself",
+  stakeAmount: "CLSR to unstake in whole tokens, for example 100 or 2.5",
+  infoAccount: "An account to summarise what it can exit now (optional)",
 } as const;
+
+/** Recovery mode's fixed texts (D31–D35, §8b). */
+export const RECOVERY_TEXT = {
+  principle:
+    "Closari holds no recovery power. With an RPC URL, the factory address and their own wallet, a user reaches their funds without any Closari service. This server signs nothing and holds no key.",
+  deferredNote:
+    "From the chain, deferred claims cannot be told apart: claimable includes them, so deferred is empty here.",
+  notMarket: "This address is not a market the factory listed.",
+  marketNotTrading:
+    "This market no longer trades; it can be claimed once it has resolved or voided.",
+  marketHalted: "Trading in this market has halted (the chain head is at or after its haltTs).",
+  gasFallback:
+    "The gas could not be estimated, so the limit is the fallback (500,000 plus 25%). Check the call before sending it.",
+  instantShort:
+    "The pool's free cash, after queued requests, does not cover this instant withdrawal now. Use kind queued: the pool pays it in queue order, with no exit fee.",
+  lpSend: "Send the call from the owner.",
+  lpQueued:
+    "The pool pays queued requests in order; when it has paid, closari_build_lp_claim shows anything owed.",
+  lpDecimalsDefault: "The API's pool response gave no decimals, so 18 was used for LP shares.",
+  lpDecimalsApi: "LP share decimals are from the API's pool response.",
+  lpDecimalsChain: "LP share decimals are read from the pool.",
+  noLpOwed: "No LP payout is owed to this receiver.",
+  lpQueueWait: "Queued withdrawal requests are processed in order by the pool; check again later.",
+  lpClaimSend: "Send the call from any account; the payout goes to the receiver.",
+  processQueue:
+    "A matured queued request is waiting: anyone may call processQueue(maxItems) on the pool while no traded market is live, then check again.",
+  unstakeSend:
+    "Send the call from the staking account itself; pending stake is taken before mature stake.",
+  chainMissing:
+    "Set CLOSARI_RPC_URL (any RPC for the chain) and CLOSARI_FACTORY (the factory address) to read the chain and build exits without the Closari API.",
+  chainDown:
+    "The chain could not be read through the configured RPC; try again or use another RPC.",
+  apiSkipped: "Not checked: recovery mode never calls the Closari API.",
+  modeRecovery: "CLOSARI_MODE is recovery, so the Closari API is never called",
+  modeApi: "CLOSARI_MODE is api, so only the chain-only tools use the chain",
+  modeAutoUp: "the Closari API answers",
+  modeAutoDownNoChain: "the Closari API could not be reached and the chain is not configured",
+  claimMany:
+    "claimMany(accounts) on a market claims for several accounts at once; this server lists it but does not build it.",
+} as const;
+
+/** §8b: every permissionless exit, with who may call it and when. */
+export const EXIT_TABLE = [
+  {
+    contract: "Market",
+    function: "claim(account)",
+    whoMayCall: "Anyone; the payout goes to the account",
+    when: "After the market resolved or voided, while claimable(account) is above zero (deferred claims included)",
+    tool: "closari_build_claim",
+  },
+  {
+    contract: "Market",
+    function: "claimMany(accounts)",
+    whoMayCall: "Anyone; each payout goes to its account",
+    when: "The same, for several accounts in one market",
+    tool: null,
+  },
+  {
+    contract: "Market",
+    function: "sell(outcome, shares, minNet, deadline, builder)",
+    whoMayCall: "The share owner",
+    when: "While the market trades, before haltTs",
+    tool: "closari_build_trade (sells)",
+  },
+  {
+    contract: "House pool",
+    function: "withdrawInstant(shares, receiver, minAssets)",
+    whoMayCall: "The LP share owner",
+    when: "When free cash, after queued requests, covers it",
+    tool: "closari_build_lp_withdraw (instant)",
+  },
+  {
+    contract: "House pool",
+    function: "requestWithdraw(shares, receiver)",
+    whoMayCall: "The LP share owner",
+    when: "Any time; paid in queue order",
+    tool: "closari_build_lp_withdraw (queued)",
+  },
+  {
+    contract: "House pool",
+    function: "claimWithdrawal(receiver)",
+    whoMayCall: "Anyone; the payout goes to the receiver",
+    when: "While owedWithdrawal(receiver) is above zero",
+    tool: "closari_build_lp_claim",
+  },
+  {
+    contract: "Staking",
+    function: "unstake(amount)",
+    whoMayCall: "The staker",
+    when: "Any time; pending stake is taken before mature stake",
+    tool: "closari_build_unstake",
+  },
+] as const;
+
+/** §8b: the settlement safety nets that need no operator. */
+export const SAFETY_NETS = [
+  {
+    contract: "Settlement oracle",
+    function: "finalizeClose(token, dayId)",
+    whoMayCall: "Anyone",
+    when: "30 minutes after the day's earliest valid close price was submitted",
+  },
+  {
+    contract: "Settlement oracle",
+    function: "finalizeOpen(token, dayId)",
+    whoMayCall: "Anyone",
+    when: "UPDOWN days: 30 minutes after the earliest valid open price was submitted",
+  },
+  {
+    contract: "Settlement oracle",
+    function: "voidExpired(token, dayId)",
+    whoMayCall: "Anyone",
+    when: "When no valid close price was submitted within 2 hours after the close; the day's markets are voided",
+  },
+  {
+    contract: "Settlement oracle",
+    function: "voidNoOpen(token, dayId)",
+    whoMayCall: "Anyone",
+    when: "UPDOWN days: when no valid open price was submitted within 2 hours after the open",
+  },
+  {
+    contract: "Settlement oracle",
+    function: "settleMarkets(token, dayId, from, to)",
+    whoMayCall: "Anyone",
+    when: "Once the day's close is final; resolves or voids the day's markets in batches",
+  },
+  {
+    contract: "Market",
+    function: "sweep()",
+    whoMayCall: "Anyone",
+    when: "Once per market after it resolved or voided; moves the cash above what claims need to the house pool",
+  },
+  {
+    contract: "House pool",
+    function: "processQueue(maxItems)",
+    whoMayCall: "Anyone",
+    when: "While no traded market is live; pays matured queued requests in order while free cash covers them",
+  },
+] as const;
 
 export const NEXT_STEPS = {
   sign: "Sign typedData with the owner's wallet as EIP-712 typed data (eth_signTypedData_v4).",

@@ -15,6 +15,7 @@ import {
   type MarketDetail,
   type Meta,
   type PoolCall,
+  type PoolWithdraw,
   type Positions,
   type Quote,
   type RelayResult,
@@ -31,6 +32,7 @@ import {
   zMarketDetail,
   zMeta,
   zPoolCall,
+  zPoolWithdraw,
   zPositions,
   zQuote,
   zRelayResult,
@@ -135,6 +137,16 @@ export type BuildBody = {
   builder?: Address;
   mode: "auto" | "eip3009" | "permit2" | "direct";
 };
+/** M5a pool.build for an LP exit; amounts are base-unit strings. */
+export type PoolWithdrawBody =
+  | {
+      kind: "withdrawInstant";
+      owner: Address;
+      shares: string;
+      receiver?: Address;
+      minAssets: string;
+    }
+  | { kind: "requestWithdraw"; owner: Address; shares: string; receiver?: Address };
 type Query = Record<string, string | number | undefined>;
 type Opts<T> = { query?: Query; body?: unknown; schema: z.ZodType<T>; write: boolean };
 
@@ -221,6 +233,9 @@ export class ApiClient {
       write: true,
     });
   }
+  buildPoolWithdraw(body: PoolWithdrawBody): Promise<Res<PoolWithdraw>> {
+    return this.one("POST", "/v1/pool/build", { body, schema: zPoolWithdraw, write: true });
+  }
   buildClaims(account: Address): Promise<Res<ClaimsBuild>> {
     return this.one("POST", "/v1/claims/build", {
       body: { account },
@@ -242,6 +257,18 @@ export class ApiClient {
   }
   status(): Promise<Res<Status>> {
     return this.one("GET", "/v1/status", { schema: zStatus, write: false });
+  }
+  /** One GET /v1/status with its own timeout and no retry: whether the API answers now (closari_recovery_info). */
+  async probe(timeoutMs: number): Promise<Res<Status>> {
+    const { env, status } = await this.once(
+      "GET",
+      new URL(`${this.o.baseUrl}/v1/status`),
+      undefined,
+      timeoutMs,
+    );
+    const data = zStatus.safeParse(env.data);
+    if (!data.success) throw bad(status);
+    return { data: data.data, meta: env.meta };
   }
   stats(): Promise<Res<unknown>> {
     return this.one("GET", "/v1/stats", { schema: zAny, write: false });
@@ -309,7 +336,12 @@ export class ApiClient {
     }
   }
 
-  private async once(method: "GET" | "POST", url: URL, body: unknown) {
+  private async once(
+    method: "GET" | "POST",
+    url: URL,
+    body: unknown,
+    timeoutMs = this.o.timeoutMs,
+  ) {
     // Built outside the fetch try block: an invalid header value is caller input, not a network failure.
     let headers: Headers;
     try {
@@ -325,7 +357,7 @@ export class ApiClient {
         body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
         // A redirect would replay the forwarded identity and key to another host, so it is an error.
         redirect: "error",
-        signal: AbortSignal.timeout(this.o.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       const name = (e as { name?: string } | null)?.name;

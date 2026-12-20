@@ -7,14 +7,17 @@ const WRITERS = [
   "closari_relay_signed_trade",
   "closari_build_claim",
   "closari_build_lp_claim",
+  "closari_build_lp_withdraw",
+  "closari_build_unstake",
   "closari_create_api_key",
 ];
 
 describe("the tool catalogue (spec §4, §7)", () => {
-  test("19 tools, in order, each with the rule text, a title, an object schema and annotations", async () => {
+  test("22 tools, in order, each with the rule text, a title, an object schema and annotations", async () => {
     const s = await connect([]);
     const { tools } = await s.client.listTools();
     expect(tools.map((t) => t.name)).toEqual([...TOOL_NAMES]);
+    expect(tools.length).toBe(22);
     for (const t of tools) {
       expect(t.description?.endsWith(RULE_TEXT)).toBe(true);
       expect(t.title).toBeTruthy();
@@ -33,10 +36,24 @@ describe("the tool catalogue (spec §4, §7)", () => {
   });
   test("the recovery tools sit after closari_build_claim", () => {
     const i = TOOL_NAMES.indexOf("closari_build_claim");
-    expect(TOOL_NAMES.slice(i + 1, i + 3)).toEqual([
+    expect(TOOL_NAMES.slice(i + 1, i + 7)).toEqual([
       "closari_get_intent_status",
       "closari_build_lp_claim",
+      "closari_build_lp_withdraw",
+      "closari_build_unstake",
+      "closari_recovery_info",
+      "closari_get_settlement",
     ]);
+  });
+  test("the three recovery tools say they work without the Closari API", async () => {
+    const s = await connect([]);
+    const { tools } = await s.client.listTools();
+    for (const n of ["closari_build_lp_withdraw", "closari_build_unstake", "closari_recovery_info"])
+      expect(tools.find((t) => t.name === n)?.description).toContain("without the Closari API");
+    expect(tools.find((t) => t.name === "closari_recovery_info")?.annotations?.readOnlyHint).toBe(
+      true,
+    );
+    await s.close();
   });
   test("schemas require only the fields without defaults", async () => {
     const s = await connect([]);
@@ -49,6 +66,9 @@ describe("the tool catalogue (spec §4, §7)", () => {
     expect(req("closari_get_settlement")).toEqual(["date", "ticker"]);
     expect(req("closari_get_intent_status")).toEqual(["intentId"]);
     expect(req("closari_build_lp_claim")).toEqual(["receiver"]);
+    expect(req("closari_build_lp_withdraw")).toEqual(["kind", "owner", "shares"]);
+    expect(req("closari_build_unstake")).toEqual(["account", "amount"]);
+    expect(req("closari_recovery_info")).toEqual([]);
     await s.close();
   });
 });
