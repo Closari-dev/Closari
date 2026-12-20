@@ -632,8 +632,9 @@ sign-off are team items.
 
 From the M5a ledger and its final review ("rest to M8"), the M5b and M6 carry-forward sections, and M6's merge note.
 M5b and M6 kept no separate ledger of review minors on their branches; their final-review fixes are in their commit
-history, and what they deferred is in their specs (M5b §12 to §14, M6 §11). The M8a plan's task 1 re-reads both
-branches after they merge and adds anything missing here.
+history, and what they deferred is in their specs (M5b §12 to §14, M6 §11). The M8a plan's task 1 re-read both
+specs after `main` (with M5b and M6) was merged, and the M5a ledger's CROSS and carry lines; the rows after the M6
+merge row are what it added.
 
 | Source | Item | Decision |
 |---|---|---|
@@ -682,6 +683,19 @@ branches after they merge and adds anything missing here.
 | M6 D20 | MCP-side rate limits with a shared store | Defer after launch (D39) |
 | M6 D22, §11 | npm publication; hosted endpoint domain | Team |
 | M6 merge | `mcp:e2e` in the CI services job | Do in M8b |
+| M5b ledger | API type: `status.ts` `usdg` shape differs from `usdg.ts` | Do in M8b (one shared type; a type-level test) |
+| M5b ledger | API type: settlements `recompute_ok` typed `boolean`, the value is nullable | Do in M8b (type it `boolean \| null`; the site already treats null as unknown) |
+| M5b ledger | API type: history arrays typed `string[]` with null holes | Do in M8b (type the holes or drop them at the source) |
+| M5b ledger | API type: the settlements bundle carries unknown fields | Do in M8b (a typed bundle, no index signature) |
+| M5b ledger | API type: widely inferred outputs | Do in M8b (explicit output types on the public routes, so a handler change shows in the wire type) |
+| M5b ledger | API type: the stream message type is not exported | Do in M8b (export it; the site and the MCP import it) |
+| M5b ledger | `cleanupTestDatabases` drops other sessions' `closari_t_%` databases on a shared container | Do in M8b (each run names its databases with a run prefix and drops only those) |
+| M5a final CROSS | Outcome labels: M5b showed index 0 as "Yes"; every UI and tool must map ABOVE 1 = Yes, UPDOWN 1 = Up | Do in M8a (D8: one `outcomeLabel` in core, vectors asserted on the site, the API copy and the MCP) |
+| M5a T4 | Two `eth_getLogs` pages may hit different lagging backends with `CONFIRMATIONS=0`; lost logs are not caught by the header-hash check | Do in M8b (D30: `CONFIRMATIONS=0` needs `RPC_PINNED_BACKEND=true`; the runbook says so) |
+| M5a ledger | The 11 stock tokens in the nightly scan (224 against the 213 pinned) | Do in M8a (D9: re-run the scan where 4663 is reachable, commit the pin; the launch tokens stay unchanged) |
+| M5b §12 | No real Pyth fixture: in-browser level 2 and 3 checks run on the synthetic accumulator | Do in M8a (D11: fixtures committed from the Hermes fetch in the shared-host task) |
+| M5b §12 | CSP and wallets: extensions inject through their own worlds, so the CSP must not be loosened if a wallet breaks | Accept; any change needs a review (M8b security pass) |
+| M6 §11 | After the M5a merge: run the MCP integration test, which skips without the API | Closed (the M6 merge note records the recovery e2e 11/11 and the trade e2e); CI wiring is the `mcp:e2e` row |
 
 ## 12. Tests and CI
 
