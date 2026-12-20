@@ -139,7 +139,7 @@ with their own keys.
 | **M3** | `SettlementOracle`: Pyth tiers, Chainlink cross-check, voids, claims | ✅ built and merged |
 | **M4** | Keeper and Hermes client | built, in review |
 | M5 | Indexer and public API | |
-| **M6** | MCP server for agents: 17 tools over stdio and Streamable HTTP | built, in review |
+| **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | built, in review |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
 | M8 | Security pass, 30-day settlement replay, external review, mainnet | |
 
@@ -153,6 +153,7 @@ Open design decisions are tracked in the
   update only on 0.5% moves, so at 16:00 the cross-check is often stale and Pyth alone governs.
 - **The house pool can lose**, up to the full budget of every market on a given day.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
+- **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).
 - **Access is restricted.** The front end, API, MCP server and relayer block the United States, Canada, the United
   Kingdom, the EU/EEA and other restricted or sanctioned jurisdictions. Contracts cannot be geofenced, and legal risk
   is real.

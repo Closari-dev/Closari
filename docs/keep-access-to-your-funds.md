@@ -1,0 +1,163 @@
+# Keep access to your funds (if the Closari service stops)
+
+Closari's contracts hold your USDG, your market shares and your pool shares. The website, the API, the relayer, the keeper and the MCP server are conveniences. If every one of them stops, you can still reach your funds with a wallet and an RPC for the chain. This page says how.
+
+No contract on this chain has been deployed yet, so addresses below are placeholders: `<factory address>`, `<rpc url>` and `<repo>`. The published addresses will be listed in the repository when they exist.
+
+## What Closari cannot do
+
+- **Closari holds no recovery power over your funds.** There is no admin path to user funds, no upgradeable contract, and no account at Closari that can pay you out, reverse a trade or restore access.
+- **Closari cannot restore a lost wallet key or seed phrase.** The contracts pay the address that owns the position. Whoever controls that address's key controls the funds. If the key is lost, nobody can move them, including Closari.
+- **Closari cannot undo a sent transaction.** Check an amount and an address before you send.
+
+## What the guardian and the timelock can do
+
+Two roles are set in the factory when it is deployed: the timelock (a 48-hour timelock held by a multisig, as the README describes) and the guardian. This is everything they can do, from the contract code.
+
+**The guardian** (`MarketFactory`, `onlyGuardian`):
+
+- `guardianVoid(market, reasonHash)` voids one market, and only before that market's halt time (`haltTs`, 10 minutes before the session close). After the halt it reverts. A guardian void exists for an unscheduled closure. Positions in a voided market are paid at the market's void prices, not at 1 USDG per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
+- `setListingPaused(bool)` stops new listings. Markets already listed keep trading and settling.
+- `setSkip(tokens, dayIds, skip)` skips the listing of a chosen stock token on a chosen day.
+
+**The timelock** (`onlyTimelock`) changes parameters, each within a hard cap in the code:
+
+- the market template (strikes, range edges, whether an up/down market is listed), the fees copied into new markets (base at most 2.00%, ramp at most 5.00%) and the listing bounty (at most 5 USDG), all in the factory;
+- the settlement bounties (each at most 5 USDG);
+- the house pool's limits: the per-market budget and reserve caps, and the exit fee on instant withdrawals (at most 1.00%; queued withdrawals pay none);
+- the staking tiers, the fee router's treasury address, the trading calendar (not for a day that already has markets) and the stock-token allow-list.
+
+**Neither role can move your funds or block a claim.** Neither can transfer your shares, take your USDG, take your pool shares or your stake, change a market that is already listed (fees are copied into a market when it is listed), or stop `claim`, `sell` (before the halt), `withdrawInstant`, `requestWithdraw`, `claimWithdrawal` or `unstake`. The one effect on a position is the guardian's void, described above, and it is possible only before the halt.
+
+## If USDG freezes your wallet
+
+USDG's issuer can freeze wallets and pause the token (this is in the README's "Honest boundaries"). If your wallet is frozen:
+
+- A market claim that USDG refuses is **deferred, not lost**. The market emits `ClaimDeferred`, leaves your account unclaimed and keeps the USDG. Call `claim` again when the freeze ends.
+- A queued pool payout that USDG refuses stays owed to you in `owedWithdrawal(receiver)`. Call `claimWithdrawal(receiver)` when the freeze ends. Anyone may call it, and the payout goes to the receiver.
+- `sell` reverts while the seller's wallet is frozen, and `withdrawInstant` reverts while the receiver's wallet is frozen. Nothing is deferred in either case. Repeat the call after the freeze, or for `withdrawInstant` name a different receiver.
+- Nobody else is affected. One frozen wallet never blocks another account's claim.
+
+## The exits
+
+Every function below is on a contract you can call from any wallet. None needs Closari's permission or service.
+
+| Contract | Function | Who may call | When |
+|---|---|---|---|
+| Market | `claim(account)` | Anyone. The payout goes to `account` | After the market resolved or voided, while `claimable(account)` is above zero. A resolved market pays 1 USDG per winning share. A voided market pays your shares at the void prices and refunds the fees you paid. Deferred claims are included |
+| Market | `claimMany(accounts)` | Anyone | The same, for several accounts of one market in one call |
+| Market | `sell(outcome, shares, minNet, deadline, builder)` | The share owner | While the market trades and before `haltTs`. It reverts while the token's multiplier or oracle state shows a pending corporate action, and, for an up/down market after its open time, until the open price is recorded or the market voids. `builder` can be the zero address |
+| House pool | `withdrawInstant(shares, receiver, minAssets)` | The pool share owner | When free cash, after the queued requests that rank ahead, covers the amount. It pays at once, less the exit fee. `minAssets` is your floor |
+| House pool | `requestWithdraw(shares, receiver)` | The pool share owner | Any time. The shares move into the pool and the request cannot be cancelled. It is paid in queue order, with no exit fee, once it has matured (see "Safety nets") |
+| House pool | `claimWithdrawal(receiver)` | Anyone. The payout goes to `receiver` | While `owedWithdrawal(receiver)` is above zero |
+| Staking | `unstake(amount)` | The staker | Any time. Pending stake (still warming up) is taken before mature stake |
+
+Notes.
+
+- Shares in a market are tied to the address that bought them. `claim(account)` can be sent by anyone, but the USDG always goes to `account`.
+- Contract amounts are in base units. USDG and pool shares have 6 decimals, so 1 pool share is `1000000`. The staked token has the decimals its own `decimals()` reports.
+- Always read the market before you act: `state()` is 0 while trading, 1 when resolved and 2 when voided. `finalInfo()` gives the winner or the void prices.
+
+## Finding the contract addresses
+
+You need one address: the factory (`<factory address>`). Everything else comes from it.
+
+| To find | Call or log on the factory |
+|---|---|
+| The house pool | `pool()` |
+| The settlement oracle | `oracle()` |
+| The staking contract | `staking()` |
+| The markets of one stock token on one day | `marketsOf(token, dayId)` (a list in template order; address zero means that slot was not listed). `dayId` is the day number of the trading date, counted from 1970-01-01 |
+| Every market ever listed | The factory's `DayListed(token, dayId, refPrice8, multiplier, markets)` logs. `isMarket(address)` confirms that an address is a market the factory made |
+| The markets where you hold shares | The `Trade` logs of each market, filtered by the indexed `owner` topic, or `shares(you, outcome)` on each market from `DayListed` |
+
+The pool's `USDG()` gives the USDG token address, and the staking contract's `token()` gives the CLSR token.
+
+Reading logs from block 0 is slow on a public RPC. If you know the block where the factory was deployed, start there.
+
+## Safety nets: settlement and payouts without the keeper
+
+The keeper normally lists days, records opens, submits the closing price and settles markets. It is a convenience. Each step is permissionless once its condition holds, so anyone can finish a day.
+
+| Contract | Function | Who may call | When |
+|---|---|---|---|
+| Settlement oracle | `finalizeClose(token, dayId)` | Anyone | 30 minutes (1,800 s) after the earliest close price submitted for that day. A top-tier price is final at once, so this is for the lower tiers |
+| Settlement oracle | `finalizeOpen(token, dayId)` | Anyone | Up/down days: 30 minutes after the earliest open price submitted |
+| Settlement oracle | `voidExpired(token, dayId)` | Anyone | When no close price was submitted and more than 2 hours (7,200 s) have passed since the session close. The day is then final as a void |
+| Settlement oracle | `voidNoOpen(token, dayId)` | Anyone | Up/down days: when no open price was submitted and more than 2 hours have passed since the session open. It voids the up/down market |
+| Settlement oracle | `settleMarkets(token, dayId, from, to)` | Anyone | Once the day's close is final. It resolves or voids the day's markets in the index range `from` to `to` (exclusive), skipping markets that are already final |
+| Market | `sweep()` | Anyone | Once per market, after it resolved or voided. It sends the cash that claims do not need back to the house pool. Claims do not wait for it |
+| House pool | `processQueue(maxItems)` | Anyone | While no market that has traded is still live (`tradedLiveMarkets()` is 0). It pays matured queued requests, starting with the oldest, while free cash covers each, and stops at the request it cannot cover. A request matures after the next traded market is swept, or 24 hours after it was made |
+
+If nobody submits a closing price within 2 hours of the close, `voidExpired` and `settleMarkets` void the day and every position is paid at the void prices. An oracle void uses the 60-minute time-weighted average before the halt (an up/down market with no recorded open uses the 60 minutes before the session open). Submitting a price needs a signed Pyth update, which anyone can fetch from Pyth's public service.
+
+## Run the Closari MCP server locally in recovery mode
+
+Recovery mode reads the contracts through any RPC and gives you **unsigned** transactions for the exits above. It needs no Closari API, no account and no key. It signs nothing and holds nothing: **your own wallet sends every transaction.**
+
+1. Clone the repository and install its dependencies (Bun, at the version in `.bun-version`):
+
+   ```
+   git clone <repo url> <repo>
+   cd <repo>
+   bun install --frozen-lockfile
+   ```
+
+2. Pick an RPC for the chain (`<rpc url>`). Any RPC works, because the server reads only public contract state. Note the factory address (`<factory address>`) and, if you can, the block where the factory was deployed.
+
+3. Add the server to an MCP client. The `--recovery` flag sets recovery mode, which never calls the Closari API:
+
+   ```json
+   {
+     "mcpServers": {
+       "closari-recovery": {
+         "command": "bun",
+         "args": ["run", "<repo>/apps/mcp/src/stdio.ts", "--recovery"],
+         "env": {
+           "CLOSARI_RPC_URL": "<rpc url>",
+           "CLOSARI_FACTORY": "<factory address>",
+           "CLOSARI_START_BLOCK": "<factory deployment block>"
+         }
+       }
+     }
+   }
+   ```
+
+   Or run it from the repository root with the same three variables in the environment, and point an MCP client at the process:
+
+   ```
+   CLOSARI_RPC_URL=<rpc url> CLOSARI_FACTORY=<factory address> CLOSARI_START_BLOCK=<factory deployment block> bun run mcp:recovery
+   ```
+
+   `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` are required in recovery mode. `CLOSARI_START_BLOCK` is optional and defaults to 0. Set it to the factory's deployment block: a scan from block 0 is slow on a public RPC. Keep the RPC URL private, since it can hold a provider key. The server never logs it.
+
+4. Ask the client for what you need. In recovery mode these tools work:
+
+   | Tool | What it gives |
+   |---|---|
+   | `closari_recovery_info` | The mode, the contracts found from the factory, the block range scanned, every exit above and the safety nets. With an `account`, what that account can exit now |
+   | `closari_get_positions` | Your positions, what you can claim now, your pool shares and your stake, read from the chain |
+   | `closari_build_claim` | One `claim(account)` transaction per market where you have USDG to claim |
+   | `closari_build_lp_claim` | `claimWithdrawal(receiver)` when the pool owes the receiver USDG |
+   | `closari_build_lp_withdraw` | `withdrawInstant` (kind `instant`) or `requestWithdraw` (kind `queued`) for your pool shares |
+   | `closari_build_trade` | A sell on a market that still trades (side `sell`). Buys are refused in recovery mode |
+   | `closari_build_unstake` | `unstake(amount)` on the staking contract |
+
+   Every other tool answers `RECOVERY_UNSUPPORTED`. A tool result that was built from the chain starts with "[recovery mode]".
+
+5. Each build tool gives a transaction with `to`, `data` and `value`. Review it, then send it from your own wallet (use a wallet or tool that can send a transaction with custom data, or sign it with your own script). Nothing is sent until you do it.
+
+If you set `CLOSARI_MODE` to `auto` (the default) and also give the RPC and the factory, the server uses the Closari API while it answers and moves to the chain when it does not. `recovery` never calls the API. `api` never reads the chain, except for the two chain-only tools.
+
+## Do the same with a wallet or a block explorer, without the MCP
+
+Every exit is a normal contract call. On a block explorer's "Write contract" page (or in any wallet that can call a contract), connect your wallet and:
+
+1. Open the factory at `<factory address>`. Read `pool()` and `staking()`, and `marketsOf(token, dayId)` for the day you traded.
+2. **Claim a market payout.** Open the market address. Read `state()`: it must be 1 (resolved) or 2 (voided). Read `claimable(<your address>)`. If it is above zero, write `claim(<your address>)`.
+3. **Sell before the halt.** On a market that still trades, read `shares(<your address>, outcome)`, read `quoteSell(outcome, shares, <your address>)` for the gross amount and the fee, then write `sell(outcome, shares, minNet, deadline, 0x0000000000000000000000000000000000000000)`. Set `minNet` below the quote's gross less its fee, and `deadline` to a Unix time before the halt.
+4. **Pool shares.** On the pool, read `balanceOf(<your address>)`. For an instant exit, check `freeCash()` and `queuedAssetsEstimate()` and write `withdrawInstant(shares, receiver, minAssets)`. Otherwise write `requestWithdraw(shares, receiver)`. When the pool owes you, read `owedWithdrawal(<receiver>)` and write `claimWithdrawal(<receiver>)`.
+5. **Stake.** On the staking contract, read `matureOf(<your address>)` and `pendingOf(<your address>)`, then write `unstake(amount)`.
+6. **Finish a day nobody settled.** Use the safety-net table above on the settlement oracle (`oracle()` on the factory), then `settleMarkets`.
+
+A transaction that the contract refuses fails with a named error. The error name tells you what the contract needs (for example `NotFinal` for a claim before the market is final, or `Halted` for a sell after the halt).
