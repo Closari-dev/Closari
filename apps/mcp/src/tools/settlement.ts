@@ -7,7 +7,8 @@ import { defineTool, READ, zDate, zTicker } from "./define.ts";
 export type LocalVerification = {
   level: number | null;
   ok: boolean;
-  recomputeOk: boolean;
+  /** null when core's verifier ran no recompute (a malformed bundle). */
+  recomputeOk: boolean | null;
   matchesServer: boolean;
   notes: string[];
   checks: Record<string, boolean>;
@@ -70,7 +71,7 @@ export const getSettlement = defineTool({
     const tail =
       lv.level === null
         ? VERIFY_FAILED
-        : `checked here at level ${lv.level}: ${lv.ok ? ST.checksPassed : failed > 0 ? plural(failed, ST.checkFailed, ST.checksFailed) : ST.checksFailed}; ${lv.recomputeOk ? ST.recomputes : ST.noRecompute}; ${d.verification === null ? ST.noServer : lv.matchesServer ? ST.matches : ST.mismatch}`;
+        : `checked here at level ${lv.level}: ${lv.ok ? ST.checksPassed : failed > 0 ? plural(failed, ST.checkFailed, ST.checksFailed) : ST.checksFailed}; ${lv.recomputeOk === null ? ST.notRecomputed : lv.recomputeOk ? ST.recomputes : ST.noRecompute}; ${d.verification === null ? ST.noServer : lv.matchesServer ? ST.matches : ST.mismatch}`;
     return {
       summary: `${head}; ${tail}.`,
       data: d,

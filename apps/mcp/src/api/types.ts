@@ -146,10 +146,19 @@ export const zSettlement = z.looseObject({
   close: z.looseObject({ submissions: z.array(z.unknown()) }),
   markets: z.array(z.unknown()),
   verification: z
-    .looseObject({ level: z.number().int(), ok: z.boolean(), recomputeOk: z.boolean() })
+    .looseObject({
+      level: z.number().int(),
+      ok: z.boolean(),
+      /** M5a: null when no recompute ran (a malformed or incomplete bundle). */
+      recomputeOk: z.boolean().nullable(),
+    })
     .nullable(),
   summary: z
-    .looseObject({ level: z.number().int(), verifyOk: z.boolean(), recomputeOk: z.boolean() })
+    .looseObject({
+      level: z.number().int(),
+      verifyOk: z.boolean(),
+      recomputeOk: z.boolean().nullable(),
+    })
     .optional(),
 });
 export type Settlement = z.infer<typeof zSettlement>;

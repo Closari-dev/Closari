@@ -64,7 +64,7 @@ function bundle(price8 = P.toString()): proof.Bundle {
       answer8: P.toString(),
       updatedAt: CLOSE - 30,
       fresh: true,
-      diffBps: 0,
+      diffBps: null, // a number before M5a, a decimal string after: null types under both
     },
     open: null,
     markets: [
@@ -109,7 +109,7 @@ type Lv = {
   localVerification: {
     level: number | null;
     ok: boolean;
-    recomputeOk: boolean;
+    recomputeOk: boolean | null;
     matchesServer: boolean;
   };
 };
@@ -160,6 +160,37 @@ describe("closari_get_settlement (spec D13)", () => {
     });
     expect(structured<Lv>(r).localVerification.matchesServer).toBe(false);
     expect(textOf(r)).toContain("the server has no verification");
+    await s.close();
+  });
+  test("a null recomputeOk from the server (no recompute ran) is read, not refused", async () => {
+    const b = bundle();
+    const s = await connect(
+      [
+        {
+          ...route(b),
+          body: env({
+            ...b,
+            verification: { ...b.verification, recomputeOk: null },
+            summary: {
+              level: 1,
+              verifyOk: true,
+              recomputeOk: null,
+              bytesUnavailable: false,
+              builtBlock: 120,
+            },
+          }),
+        },
+      ],
+      { tools: [getSettlement] },
+    );
+    const r = await s.client.callTool({
+      name: "closari_get_settlement",
+      arguments: { ticker: "NVDA", date: "2026-11-25" },
+    });
+    expect(r.isError).toBeFalsy();
+    const d = structured<{ data: { verification: { recomputeOk: unknown } } }>(r).data;
+    expect(d.verification.recomputeOk).toBeNull();
+    expect(structured<Lv>(r).localVerification.matchesServer).toBe(false);
     await s.close();
   });
   test("verify false skips the local check", async () => {

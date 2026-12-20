@@ -498,6 +498,7 @@ export const SETTLEMENT_TEXT = {
   checksFailed: "checks failed",
   recomputes: "outcomes recompute",
   noRecompute: "outcomes do not recompute",
+  notRecomputed: "outcomes were not recomputed",
   matches: "matches the server",
   mismatch: "does not match the server",
   noServer: "the server has no verification",
