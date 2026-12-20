@@ -94,6 +94,27 @@ export function outcomePicks(v: Pick<MarketView, "kind" | "labels" | "pricesWad"
   }));
 }
 
+export type OutcomeButton = OutcomePick & {
+  key: string;
+  pressed: boolean;
+  /** Chooses this outcome's on-chain index (never the display position). */
+  choose(): void;
+};
+
+/** The ticket's and ledger's outcome buttons: display order, each choosing its on-chain index. */
+export function outcomeButtons(
+  v: Pick<MarketView, "kind" | "labels" | "pricesWad">,
+  selected: number,
+  onChoose: (index: number) => void,
+): OutcomeButton[] {
+  return outcomePicks(v).map((p) => ({
+    ...p,
+    key: String(p.index),
+    pressed: selected === p.index,
+    choose: () => onChoose(p.index),
+  }));
+}
+
 export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
   const edges8 = m.edges8.map((e) => BigInt(e));
   const refPrice8 = BigInt(m.refPrice8);

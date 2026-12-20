@@ -2,8 +2,8 @@
 import type { proof } from "@closari/core";
 import type { Address } from "viem";
 import type { Kind } from "./api/types.ts";
-import { price8ToUsd } from "./format.ts";
-import { outcomeName } from "./markets.ts";
+import { price8ToUsd, wadToCents } from "./format.ts";
+import { displayOrder, outcomeLabels, outcomeName } from "./markets.ts";
 
 type Level = 0 | 1 | 2 | 3;
 
@@ -77,12 +77,30 @@ export function winnerLabel(kind: Kind, edges8: readonly string[], winner: numbe
   if (kind === "ABOVE" && e[0] && (winner === 0 || winner === 1))
     return `${name}, ${winner === 1 ? "above" : "below"} ${e[0]}`;
   if (kind === "UPDOWN" && (winner === 0 || winner === 1)) return name;
-  if (kind === "RANGE" && e.length > 0 && winner >= 0 && winner <= e.length) {
-    if (winner === 0) return `Below ${e[0]}`;
-    if (winner === e.length) return `${e[e.length - 1]} or above`;
-    return `${e[winner - 1]} to ${e[winner]}`;
+  if (kind === "RANGE") {
+    const bucket = outcomeLabels(
+      kind,
+      edges8.map((x) => BigInt(x)),
+    )[winner];
+    if (bucket !== undefined) return bucket;
   }
   return `Outcome ${winner + 1}`;
+}
+
+/** A void's per-outcome prices, labelled and in display order (Yes, Up first; Range ascending): "Yes 70.0¢ · No 30.0¢". */
+export function voidPricesText(
+  kind: Kind,
+  edges8: readonly string[],
+  voidPricesWad: readonly string[],
+): string {
+  if (voidPricesWad.length === 0) return "—";
+  const labels = outcomeLabels(
+    kind,
+    edges8.map((x) => BigInt(x)),
+  );
+  return displayOrder(kind, voidPricesWad.length)
+    .map((i) => `${labels[i] ?? `Outcome ${i + 1}`} ${wadToCents(BigInt(voidPricesWad[i] ?? "0"))}`)
+    .join(" · ");
 }
 
 export type BrowserCheck = {

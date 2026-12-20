@@ -11,7 +11,13 @@ import {
   referencePrice,
   sellInput,
 } from "../../src/live/desk.ts";
-import { displayOrder, outcomeLabels, outcomePicks, toMarketView } from "../../src/live/markets.ts";
+import {
+  displayOrder,
+  outcomeButtons,
+  outcomeLabels,
+  outcomePicks,
+  toMarketView,
+} from "../../src/live/markets.ts";
 import { outcomeLabel } from "../../src/live/portfolio.ts";
 import { winnerLabel } from "../../src/live/proof.ts";
 
@@ -207,5 +213,39 @@ describe("the ticket's choice reaches the quote and the order as the on-chain in
       expect(first?.index).toBe(1);
       expect(first?.index).toBe(defaultOutcome(m.kind, view.pricesWad.length));
     }
+  });
+});
+
+describe("outcome buttons: a click chooses the on-chain index, never the display position", () => {
+  function clicks(m: ApiMarket, selected: number) {
+    const chosen: number[] = [];
+    const buttons = outcomeButtons(toMarketView(m, [m]), selected, (i) => chosen.push(i));
+    return { buttons, chosen };
+  }
+  test("Strike: the first button is Yes and chooses 1; No chooses 0", () => {
+    const { buttons, chosen } = clicks(above, 1);
+    expect(buttons.map((b) => b.label)).toEqual(["Yes", "No"]);
+    expect(buttons.map((b) => b.pressed)).toEqual([true, false]);
+    expect(buttons.map((b) => b.priceWad)).toEqual([
+      700_000_000_000_000_000n,
+      300_000_000_000_000_000n,
+    ]);
+    buttons[0]?.choose();
+    buttons[1]?.choose();
+    expect(chosen).toEqual([1, 0]);
+  });
+  test("Up/down: the first button is Up and chooses 1", () => {
+    const { buttons, chosen } = clicks(updown, 0);
+    expect(buttons.map((b) => b.label)).toEqual(["Up", "Down"]);
+    expect(buttons.map((b) => b.pressed)).toEqual([false, true]);
+    buttons.find((b) => b.label === "Up")?.choose();
+    expect(chosen).toEqual([1]);
+  });
+  test("Range: buttons ascending, each choosing its bucket", () => {
+    const { buttons, chosen } = clicks(range, 2);
+    expect(buttons.map((b) => b.pressed)).toEqual([false, false, true, false, false]);
+    for (const b of buttons) b.choose();
+    expect(chosen).toEqual([0, 1, 2, 3, 4]);
+    expect(new Set(buttons.map((b) => b.key)).size).toBe(5);
   });
 });

@@ -14,7 +14,7 @@ import {
 } from "../live/desk.ts";
 import { formatShares, formatUsdg, parseWholeShares, wadToCents } from "../live/format.ts";
 import { allows } from "../live/geo.ts";
-import { type MarketView, outcomePicks } from "../live/markets.ts";
+import { type MarketView, outcomeButtons } from "../live/markets.ts";
 import { maxTotalFor, SLIPPAGE_MAX_BPS, SLIPPAGE_MIN_BPS } from "../live/tx/order.ts";
 import { ExecutionPreview } from "../MarketInstruments.jsx";
 import { Icon } from "../shared.jsx";
@@ -155,16 +155,11 @@ export default function LiveTicket({
       </div>
       <p className="ticket-label">Outcome</p>
       <div className={`outcome-picks ${view.labels.length > 2 ? "many" : ""}`}>
-        {/* Display order (Yes, Up first); `index` is the on-chain outcome the quote and order use. */}
-        {outcomePicks(view).map((p) => (
-          <button
-            type="button"
-            key={p.index}
-            aria-pressed={outcome === p.index}
-            onClick={() => setOutcome(p.index)}
-          >
-            <span>{p.label}</span>
-            <b>{wadToCents(p.priceWad)}</b>
+        {/* Display order (Yes, Up first); each button chooses its on-chain outcome index. */}
+        {outcomeButtons(view, outcome, setOutcome).map((b) => (
+          <button type="button" key={b.key} aria-pressed={b.pressed} onClick={b.choose}>
+            <span>{b.label}</span>
+            <b>{wadToCents(b.priceWad)}</b>
           </button>
         ))}
       </div>

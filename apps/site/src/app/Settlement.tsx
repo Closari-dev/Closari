@@ -2,7 +2,7 @@ import { units } from "@closari/core";
 import { useState } from "react";
 import { ApiError, errorText } from "../live/api/client.ts";
 import type { Settlement as Bundle } from "../live/api/types.ts";
-import { etDateTime, price8ToUsd, wadToCents } from "../live/format.ts";
+import { etDateTime, price8ToUsd } from "../live/format.ts";
 import { FORMAT_OF } from "../live/markets.ts";
 import {
   type BrowserCheck,
@@ -15,6 +15,7 @@ import {
   recomputeText,
   SCOPE_NOTE,
   tierText,
+  voidPricesText,
   voidText,
   winnerLabel,
 } from "../live/proof.ts";
@@ -155,11 +156,7 @@ function Markets({ b, browser }: { b: Bundle; browser: BrowserCheck | null }) {
                     ? "—"
                     : winnerLabel(m.kind as keyof typeof FORMAT_OF, m.edges8, m.winner)}
               </td>
-              <td>
-                {m.voidPricesWad.length === 0
-                  ? "—"
-                  : m.voidPricesWad.map((w) => wadToCents(BigInt(w))).join(", ")}
-              </td>
+              <td>{voidPricesText(m.kind as keyof typeof FORMAT_OF, m.edges8, m.voidPricesWad)}</td>
               <td className="live-wrap-cell">
                 {m.recomputed === null ? RECOMPUTE_CELL.none : recomputeText(m.recomputed.matches)}
               </td>

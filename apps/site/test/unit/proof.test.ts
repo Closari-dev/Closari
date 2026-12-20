@@ -11,6 +11,7 @@ import {
   recomputeCell,
   recomputeText,
   SCOPE_NOTE,
+  voidPricesText,
   winnerLabel,
 } from "../../src/live/proof.ts";
 import fixture from "../fixtures/settlement.json" with { type: "json" };
@@ -97,10 +98,23 @@ describe("wording", () => {
     expect(winnerLabel("UPDOWN", ["18800000000"], 1)).toBe("Up");
     expect(winnerLabel("UPDOWN", ["18800000000"], 0)).toBe("Down");
     const edges = ["18600000000", "18900000000", "19200000000"];
-    expect(winnerLabel("RANGE", edges, 0)).toBe("Below $186.00");
-    expect(winnerLabel("RANGE", edges, 2)).toBe("$189.00 to $192.00");
-    expect(winnerLabel("RANGE", edges, 3)).toBe("$192.00 or above");
+    // Range winners use the terminal's bucket labels (outcomeLabels): one wording everywhere.
+    expect(winnerLabel("RANGE", edges, 0)).toBe("< $186.00");
+    expect(winnerLabel("RANGE", edges, 2)).toBe("$189.00 – $192.00");
+    expect(winnerLabel("RANGE", edges, 3)).toBe("≥ $192.00");
     expect(winnerLabel("RANGE", edges, 7)).toBe("Outcome 8");
+  });
+
+  test("void prices are labelled and shown in display order", () => {
+    const w = (c: number) => (BigInt(c) * 10n ** 16n).toString();
+    // On-chain order [No, Yes]: shown Yes first.
+    expect(voidPricesText("ABOVE", ["18800000000"], [w(30), w(70)])).toBe("Yes 70.0¢ · No 30.0¢");
+    expect(voidPricesText("UPDOWN", [], [w(45), w(55)])).toBe("Up 55.0¢ · Down 45.0¢");
+    const edges = ["18600000000", "18900000000"];
+    expect(voidPricesText("RANGE", edges, [w(20), w(50), w(30)])).toBe(
+      "< $186.00 20.0¢ · $186.00 – $189.00 50.0¢ · ≥ $189.00 30.0¢",
+    );
+    expect(voidPricesText("ABOVE", ["18800000000"], [])).toBe("—");
   });
 });
 
