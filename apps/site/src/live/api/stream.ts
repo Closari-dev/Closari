@@ -10,6 +10,10 @@ export type Stream = {
 
 export const BACKOFF_MS: readonly number[] = [1000, 2000, 4000, 8000, 16000, 30000];
 export const HEARTBEAT_TIMEOUT_MS = 45_000;
+// Close code 1008 (too many messages or errors): stay away for at least this long.
+export const POLICY_CLOSE_DELAY_MS = 60_000;
+// The stream accepts at most 50 channels per connection.
+export const MAX_CHANNELS = 50;
 
 export function streamUrl(apiUrl: string): string {
   const u = apiUrl.replace(/\/+$/, "");
@@ -18,6 +22,7 @@ export function streamUrl(apiUrl: string): string {
 }
 
 type Opts = {
+  apiKey?: string;
   WebSocket?: typeof WebSocket;
   setTimeout?: typeof setTimeout;
   clearTimeout?: typeof clearTimeout;
@@ -51,25 +56,51 @@ function routes(m: StreamMessage, live: Iterable<string>): string[] {
   }
 }
 
+type Rec = { cb: (m: StreamMessage) => void };
+
 export function createStream(apiUrl: string, opts: Opts = {}): Stream {
   const WS = opts.WebSocket ?? globalThis.WebSocket;
   const setT = opts.setTimeout ?? globalThis.setTimeout.bind(globalThis);
   const clearT = opts.clearTimeout ?? globalThis.clearTimeout.bind(globalThis);
   const url = streamUrl(apiUrl);
-  const subs = new Map<string, Set<(m: StreamMessage) => void>>();
+  const subs = new Map<string, Set<Rec>>();
   const reorgCbs = new Set<(b: number) => void>();
   const statusCbs = new Set<(s: StreamStatus) => void>();
+  const pendSub = new Set<string>();
+  const pendUnsub = new Set<string>();
   let ws: WebSocket | null = null;
   let backoffIdx = 0;
   let reconnectTimer: unknown;
   let heartbeatTimer: unknown;
+  let flushTimer: unknown;
   let closed = false;
+  let warnedCap = false;
 
   const emit = (s: StreamStatus) => {
     for (const cb of [...statusCbs]) cb(s);
   };
-  const send = (op: "subscribe" | "unsubscribe", channels: string[]) => {
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ op, channels }));
+  const sendChunks = (op: "subscribe" | "unsubscribe", channels: string[]) => {
+    if (ws?.readyState !== 1) return;
+    for (let i = 0; i < channels.length; i += MAX_CHANNELS) {
+      ws.send(JSON.stringify({ op, channels: channels.slice(i, i + MAX_CHANNELS) }));
+    }
+  };
+  const clearFlush = () => {
+    if (flushTimer !== undefined) clearT(flushTimer as ReturnType<typeof setTimeout>);
+    flushTimer = undefined;
+  };
+  const flush = () => {
+    clearFlush();
+    const un = [...pendUnsub];
+    const sb = [...pendSub];
+    pendUnsub.clear();
+    pendSub.clear();
+    if (un.length > 0) sendChunks("unsubscribe", un);
+    if (sb.length > 0) sendChunks("subscribe", sb);
+  };
+  const scheduleFlush = () => {
+    if (ws?.readyState !== 1 || flushTimer !== undefined) return;
+    flushTimer = setT(flush, 0);
   };
   const clearHeartbeat = () => {
     if (heartbeatTimer !== undefined) clearT(heartbeatTimer as ReturnType<typeof setTimeout>);
@@ -79,6 +110,7 @@ export function createStream(apiUrl: string, opts: Opts = {}): Stream {
     if (reconnectTimer !== undefined) clearT(reconnectTimer as ReturnType<typeof setTimeout>);
     reconnectTimer = undefined;
   };
+  // Doubles as the connect watchdog: armed at connect, re-armed on open and on every message.
   const armHeartbeat = (sock: WebSocket) => {
     clearHeartbeat();
     heartbeatTimer = setT(() => {
@@ -91,33 +123,54 @@ export function createStream(apiUrl: string, opts: Opts = {}): Stream {
       }
     }, HEARTBEAT_TIMEOUT_MS);
   };
-
-  function dropped(sock: WebSocket) {
-    if (sock !== ws) return;
-    ws = null;
-    sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
-    clearHeartbeat();
-    emit("closed");
-    if (closed || subs.size === 0) return;
-    const delay = BACKOFF_MS[Math.min(backoffIdx, BACKOFF_MS.length - 1)] as number;
-    backoffIdx += 1;
+  const scheduleReconnect = (delay: number) => {
     reconnectTimer = setT(() => {
       reconnectTimer = undefined;
       connect();
     }, delay);
+  };
+  const nextBackoff = () => {
+    const delay = BACKOFF_MS[Math.min(backoffIdx, BACKOFF_MS.length - 1)] as number;
+    backoffIdx += 1;
+    return delay;
+  };
+
+  function dropped(sock: WebSocket, code?: number) {
+    if (sock !== ws) return;
+    ws = null;
+    sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
+    clearHeartbeat();
+    clearFlush();
+    pendSub.clear();
+    pendUnsub.clear();
+    emit("closed");
+    if (closed || subs.size === 0) return;
+    scheduleReconnect(code === 1008 ? POLICY_CLOSE_DELAY_MS : nextBackoff());
   }
 
   function connect() {
     if (closed || ws) return;
-    const sock = new WS(url);
+    let sock: WebSocket;
+    try {
+      sock = opts.apiKey ? new WS(url, [`cls.${opts.apiKey}`]) : new WS(url);
+    } catch {
+      emit("connecting");
+      emit("closed");
+      if (!closed && subs.size > 0) scheduleReconnect(nextBackoff());
+      return;
+    }
     ws = sock;
     emit("connecting");
+    armHeartbeat(sock);
     sock.onopen = () => {
       if (sock !== ws) return;
       backoffIdx = 0;
       emit("open");
       armHeartbeat(sock);
-      if (subs.size > 0) send("subscribe", [...subs.keys()]);
+      clearFlush();
+      pendSub.clear();
+      pendUnsub.clear();
+      if (subs.size > 0) sendChunks("subscribe", [...subs.keys()]);
     };
     sock.onmessage = (ev) => {
       if (sock !== ws) return;
@@ -146,28 +199,30 @@ export function createStream(apiUrl: string, opts: Opts = {}): Stream {
       }
       for (const c of routes(msg, subs.keys())) {
         const set = subs.get(c);
-        if (set) for (const cb of [...set]) cb(msg);
+        if (set) for (const rec of [...set]) rec.cb(msg);
       }
     };
-    sock.onclose = () => dropped(sock);
+    sock.onclose = (ev) => dropped(sock, (ev as CloseEvent | undefined)?.code);
     sock.onerror = () => {};
   }
 
-  function teardownSocket() {
+  function detachSocket(): boolean {
     clearReconnect();
     clearHeartbeat();
+    clearFlush();
+    pendSub.clear();
+    pendUnsub.clear();
     const sock = ws;
     ws = null;
     backoffIdx = 0;
-    if (sock) {
-      sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
-      try {
-        sock.close();
-      } catch {
-        // already closed
-      }
-      emit("closed");
+    if (!sock) return false;
+    sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
+    try {
+      sock.close();
+    } catch {
+      // already closed
     }
+    return true;
   }
 
   return {
@@ -175,20 +230,31 @@ export function createStream(apiUrl: string, opts: Opts = {}): Stream {
       if (closed) return () => {};
       const key = norm(channel);
       let set = subs.get(key);
-      const first = !set;
       if (!set) {
+        if (subs.size >= MAX_CHANNELS) {
+          if (!warnedCap) {
+            warnedCap = true;
+            console.warn(`stream: more than ${MAX_CHANNELS} channels refused`);
+          }
+          return () => {};
+        }
         set = new Set();
         subs.set(key, set);
+        if (!pendUnsub.delete(key)) pendSub.add(key);
       }
-      set.add(onMessage);
+      const rec: Rec = { cb: onMessage };
+      set.add(rec);
       if (!ws && reconnectTimer === undefined) connect();
-      else if (first) send("subscribe", [key]);
+      else scheduleFlush();
       return () => {
         const cur = subs.get(key);
-        if (!cur?.delete(onMessage) || cur.size > 0) return;
+        if (!cur?.delete(rec) || cur.size > 0) return;
         subs.delete(key);
-        send("unsubscribe", [key]);
-        if (subs.size === 0) teardownSocket();
+        if (!pendSub.delete(key)) pendUnsub.add(key);
+        if (subs.size === 0) {
+          flush();
+          if (detachSocket()) emit("closed");
+        } else scheduleFlush();
       };
     },
     onReorg(cb) {
@@ -200,10 +266,13 @@ export function createStream(apiUrl: string, opts: Opts = {}): Stream {
       return () => statusCbs.delete(cb);
     },
     close() {
+      if (closed) return;
       closed = true;
       subs.clear();
-      teardownSocket();
+      detachSocket();
       emit("closed");
+      statusCbs.clear();
+      reorgCbs.clear();
     },
   };
 }

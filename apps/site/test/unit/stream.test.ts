@@ -3,6 +3,7 @@ import {
   BACKOFF_MS,
   createStream,
   HEARTBEAT_TIMEOUT_MS,
+  POLICY_CLOSE_DELAY_MS,
   streamUrl,
 } from "../../src/live/api/stream.ts";
 import type { StreamMessage } from "../../src/live/api/types.ts";
@@ -15,7 +16,15 @@ class FakeWebSocket {
   onmessage: ((e: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  constructor(readonly url: string) {
+  static throwNext = false;
+  constructor(
+    readonly url: string,
+    readonly protocols?: string[],
+  ) {
+    if (FakeWebSocket.throwNext) {
+      FakeWebSocket.throwNext = false;
+      throw new Error("SecurityError");
+    }
     FakeWebSocket.instances.push(this);
   }
   send(s: string) {
@@ -33,9 +42,11 @@ class FakeWebSocket {
   serverMessage(o: unknown) {
     this.onmessage?.({ data: typeof o === "string" ? o : JSON.stringify(o) });
   }
-  serverDrop() {
+  serverDrop(code?: number) {
     this.readyState = 3;
-    this.onclose?.();
+    (this.onclose as ((e?: { code: number }) => void) | null)?.(
+      code === undefined ? undefined : { code },
+    );
   }
 }
 
@@ -61,8 +72,9 @@ function advance(ms: number) {
   }
   now = end;
 }
-const mk = () =>
+const mk = (apiKey?: string) =>
   createStream("http://h", {
+    apiKey,
     WebSocket: FakeWebSocket as unknown as typeof WebSocket,
     setTimeout: fakeSetTimeout,
     clearTimeout: fakeClearTimeout,
@@ -72,6 +84,7 @@ const last = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1] a
 
 beforeEach(() => {
   FakeWebSocket.instances = [];
+  FakeWebSocket.throwNext = false;
   timers = [];
   now = 0;
 });
@@ -203,5 +216,146 @@ describe("stream", () => {
     advance(100_000);
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(sts[sts.length - 1]).toBe("closed");
+  });
+
+  test("api key is passed as the cls. subprotocol; none otherwise", () => {
+    mk("k1").subscribe("pool", () => {});
+    expect(last().protocols).toEqual(["cls.k1"]);
+    FakeWebSocket.instances = [];
+    mk().subscribe("pool", () => {});
+    expect(last().protocols).toBeUndefined();
+  });
+
+  test("close 1013 reconnects on the normal backoff", () => {
+    mk().subscribe("pool", () => {});
+    last().serverOpen();
+    last().serverDrop(1013);
+    expect(timers[0]?.ms).toBe(1000);
+  });
+
+  test("close 1008 waits 60 s, then resumes normal backoff", () => {
+    expect(POLICY_CLOSE_DELAY_MS).toBe(60_000);
+    mk().subscribe("pool", () => {});
+    last().serverOpen();
+    last().serverDrop(1008);
+    expect(timers[0]?.ms).toBe(60_000);
+    advance(59_999);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    advance(1);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    last().serverDrop();
+    expect(timers[0]?.ms).toBe(1000);
+  });
+
+  test("same-tick subscribes become one message", () => {
+    const s = mk();
+    s.subscribe("pool", () => {});
+    last().serverOpen();
+    const ws = last();
+    ws.sent = [];
+    s.subscribe("status", () => {});
+    s.subscribe("settlements", () => {});
+    s.subscribe(`prices:${M}`, () => {});
+    expect(ws.sent).toHaveLength(0);
+    advance(0);
+    expect(ws.sent).toHaveLength(1);
+    expect(JSON.parse(ws.sent[0] as string).channels).toEqual([
+      "status",
+      "settlements",
+      `prices:${M.toLowerCase()}`,
+    ]);
+  });
+
+  test("same-tick unsubscribes are one message; subscribe then unsubscribe cancels", () => {
+    const s = mk();
+    const u0 = s.subscribe("pool", () => {});
+    const u1 = s.subscribe("status", () => {});
+    s.subscribe("settlements", () => {});
+    const ws = last();
+    ws.serverOpen();
+    ws.sent = [];
+    u0();
+    u1();
+    const tmp = s.subscribe("trades:x", () => {});
+    tmp();
+    advance(0);
+    expect(ws.sent.map((x) => JSON.parse(x))).toEqual([
+      { op: "unsubscribe", channels: ["pool", "status"] },
+    ]);
+  });
+
+  test("the 51st channel is refused with one warning and no message", () => {
+    const warns: unknown[] = [];
+    const orig = console.warn;
+    console.warn = (...a: unknown[]) => warns.push(a);
+    try {
+      const s = mk();
+      for (let i = 0; i < 50; i++) s.subscribe(`trades:${i}`, () => {});
+      const ws = last();
+      ws.serverOpen();
+      expect(JSON.parse(ws.sent[0] as string).channels).toHaveLength(50);
+      const u = s.subscribe("trades:extra", () => {});
+      s.subscribe("trades:extra2", () => {});
+      u();
+      advance(0);
+      expect(ws.sent).toHaveLength(1);
+      expect(warns).toHaveLength(1);
+    } finally {
+      console.warn = orig;
+    }
+  });
+
+  test("a synchronous constructor throw schedules a retry and does not escape", () => {
+    const s = mk();
+    FakeWebSocket.throwNext = true;
+    expect(() => s.subscribe("pool", () => {})).not.toThrow();
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(timers[0]?.ms).toBe(1000);
+    advance(1000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  test("the same callback subscribed twice unsubscribes independently", () => {
+    const s = mk();
+    let n = 0;
+    const cb = () => {
+      n++;
+    };
+    const u1 = s.subscribe("pool", cb);
+    const u2 = s.subscribe("pool", cb);
+    last().serverOpen();
+    last().serverMessage({ type: "pool" });
+    expect(n).toBe(2);
+    u1();
+    u1();
+    last().serverMessage({ type: "pool" });
+    expect(n).toBe(3);
+    u2();
+    expect(last().readyState).toBe(3);
+  });
+
+  test("close() emits closed once and clears callbacks", () => {
+    const s = mk();
+    const sts: string[] = [];
+    s.onStatus((x) => sts.push(x));
+    s.subscribe("pool", () => {});
+    last().serverOpen();
+    sts.length = 0;
+    s.close();
+    expect(sts).toEqual(["closed"]);
+    s.close();
+    expect(sts).toEqual(["closed"]);
+  });
+
+  test("a socket stuck connecting is closed and retried", () => {
+    const s = mk();
+    s.subscribe("pool", () => {});
+    const first = last();
+    advance(HEARTBEAT_TIMEOUT_MS - 1);
+    expect(first.readyState).toBe(0);
+    advance(1);
+    expect(first.readyState).toBe(3);
+    advance(1000);
+    expect(FakeWebSocket.instances).toHaveLength(2);
   });
 });
