@@ -215,14 +215,14 @@ export async function listMarkets(
   for (let i = 0; i < maxPages; i++) {
     const page = await api.markets({ ...q, limit: MARKETS_PAGE, cursor });
     out.push(...page.data);
-    if (!page.nextCursor) break;
+    if (!page.nextCursor) return out;
     cursor = page.nextCursor;
   }
+  console.warn(`markets: stopped at ${maxPages} pages; later pages not read`);
   return out;
 }
 
 // Fixed copy per code. The server's message is never shown: API copy may change.
-
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiError)) return "The request could not be completed.";
   switch (e.code) {

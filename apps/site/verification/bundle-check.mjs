@@ -33,7 +33,6 @@ for (const [f, js] of text) {
   }
 }
 
-
 if (!live) {
   assert.equal(chunks.length, 1, `the paper build has one JS chunk, found ${chunks.join(", ")}`);
   const js = text.get(entry);

@@ -215,8 +215,16 @@ describe("listMarkets", () => {
     ]);
     i = 0;
     const capped = stub(() => json(page(0, "again")));
-    const few = await listMarkets(createApiClient("http://x", { fetch: capped.fetchFn }), {}, 3);
-    expect(few).toHaveLength(6);
-    expect(capped.calls).toHaveLength(3);
+    const warns: unknown[] = [];
+    const orig = console.warn;
+    console.warn = (...a: unknown[]) => warns.push(a);
+    try {
+      const few = await listMarkets(createApiClient("http://x", { fetch: capped.fetchFn }), {}, 3);
+      expect(few).toHaveLength(6);
+      expect(capped.calls).toHaveLength(3);
+      expect(warns).toEqual([["markets: stopped at 3 pages; later pages not read"]]);
+    } finally {
+      console.warn = orig;
+    }
   });
 });

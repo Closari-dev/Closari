@@ -180,7 +180,6 @@ async function settleDay(
 }
 
 /** `onStarted` receives anvil as soon as it runs, so a caller can stop it if setup is interrupted. */
-
 export async function setupChain(
   port: number,
   onStarted?: (anvil: { stop(): Promise<void> }) => void,

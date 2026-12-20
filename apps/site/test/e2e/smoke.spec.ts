@@ -424,17 +424,14 @@ test("11. status shows the indexer lag and the relay state; stats the pre-launch
   await expect(page.locator("dt", { hasText: /^Lag$/ }).locator("xpath=..")).toContainText(
     REAL ? /\d+ blocks? \(\d+ s\)/ : "0 blocks (0 s)",
   );
-
   await expect(page.locator("dt", { hasText: /^Relay$/ }).locator("xpath=..")).toContainText("On");
   // The settled day's NVDA row: a level-1 bundle whose checks passed (the row's verifyOk), recomputed.
   const nvda = page
     .getByRole("row")
     .filter({ has: page.getByRole("link", { name: `NVDA settlement for ${SETTLED_DATE}` }) });
-
   await expect(nvda).toContainText("Level 1, checks passed");
   await expect(nvda).toContainText("Matches the on-chain result");
   await page.goto("/stats");
-
   await expect(page.getByText("Notice · Pre-launch")).toBeVisible({ timeout: 30_000 });
 });
 
