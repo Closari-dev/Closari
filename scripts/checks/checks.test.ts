@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nginxHeaders } from "../../apps/site/security-headers.mjs";
@@ -10,14 +10,21 @@ import { imageErrors, tsDepErrors } from "./check-deps.ts";
 import { multiplierViolations } from "./check-multiplier.ts";
 import { copyHits } from "./check-site-copy.ts";
 import {
+  argsErrors,
   disableCommentErrors,
   enclosingFunction,
   parseTriage,
-  slitherDbError,
+  SLITHER_ARGS,
+  slitherConfigErrors,
   slitherFindings,
   staleRows,
+  triageDatabaseErrors,
   triageErrors,
+  triageFileErrors,
   untriaged,
+  WAKE_ARGS,
+  wakeConfigErrors,
+  wakeEnv,
   wakeFindings,
 } from "./check-static.ts";
 
@@ -462,14 +469,170 @@ describe("static analysis gate", () => {
     expect(staleRows([slither, wake], fixed)).toEqual([]);
   });
 
-  test("a Slither triage database fails the gate", () => {
+  test("a Slither triage file in contracts/ fails the gate", () => {
     const dir = mkdtempSync(join(tmpdir(), "closari-static-"));
     try {
-      expect(slitherDbError(dir)).toBeNull();
+      expect(triageFileErrors(dir)).toEqual([]);
       writeFileSync(join(dir, "slither.db.json"), "[]");
-      expect(slitherDbError(dir)).toContain("slither.db.json exists");
+      writeFileSync(join(dir, "export.sarif.sarifexplorer"), "{}");
+      expect(triageFileErrors(dir)).toEqual([
+        "contracts/slither.db.json exists: Slither reads it as triage and hides findings from this gate; delete it",
+        "contracts/export.sarif.sarifexplorer exists: Slither reads it as triage and hides findings from this gate; delete it",
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("static analysis gate: pinned analyser settings", () => {
+  const contracts = join(import.meta.dir, "..", "..", "contracts");
+  const slitherConfig = readFileSync(join(contracts, "slither.config.json"), "utf8");
+  const wakeToml = readFileSync(join(contracts, "wake.toml"), "utf8");
+  const withSlither = (extra: Record<string, unknown>) =>
+    JSON.stringify({ ...JSON.parse(slitherConfig), ...extra });
+  const swap = (text: string, from: string, to: string) => {
+    expect(text).toContain(from);
+    return text.replace(from, to);
+  };
+
+  test("the committed configs and the runner's command lines pass", () => {
+    expect(slitherConfigErrors(slitherConfig)).toEqual([]);
+    expect(wakeConfigErrors(wakeToml)).toEqual([]);
+    expect(argsErrors("slither", SLITHER_ARGS)).toEqual([]);
+    expect(argsErrors("wake", WAKE_ARGS)).toEqual([]);
+    expect(WAKE_ARGS.join(" ")).toContain("--min-impact medium --min-confidence low");
+  });
+
+  test("a Slither detector excluded fails", () => {
+    const errors = slitherConfigErrors(withSlither({ detectors_to_exclude: "reentrancy-eth" }));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("detectors_to_exclude not allowed (it drops detectors)");
+    expect(slitherConfigErrors(withSlither({ detectors_to_run: "unused-return" }))[0]).toContain(
+      "detectors_to_run not allowed",
+    );
+    expect(slitherConfigErrors(withSlither({ exclude_medium: true }))[0]).toContain(
+      "exclude_medium not allowed",
+    );
+  });
+
+  test("Slither include_paths narrowed (or a filter_paths added) fails", () => {
+    const narrowed = slitherConfigErrors(
+      withSlither({ include_paths: "contracts/src/(?!vendor/|SettlementOracle)" }),
+    );
+    expect(narrowed).toHaveLength(1);
+    expect(narrowed[0]).toContain("include_paths differs from the pinned value");
+    expect(slitherConfigErrors(withSlither({ filter_paths: "MarketFactory" }))[0]).toContain(
+      "filter_paths not allowed (it drops findings by path)",
+    );
+  });
+
+  test("a renamed Slither triage database fails", () => {
+    expect(slitherConfigErrors(withSlither({ triage_database: "notes.json" }))[0]).toContain(
+      "triage_database not allowed (a triage database hides findings)",
+    );
+    expect(slitherConfigErrors(withSlither({ sarif_triage: "x.sarifexplorer" }))[0]).toContain(
+      "sarif_triage not allowed",
+    );
+    const id = "a".repeat(64);
+    expect(
+      triageDatabaseErrors([
+        { path: "contracts/notes.json", text: JSON.stringify([{ id }]) },
+        { path: "docs/old.json", text: JSON.stringify([{ description: "Reentrancy in X.f" }]) },
+        { path: "contracts/findings.sarif", text: "{}" },
+        { path: "package.json", text: "{}" },
+        { path: "vectors.json", text: JSON.stringify([[1, 2], { kind: "ABOVE" }]) },
+      ]),
+    ).toEqual([
+      "contracts/notes.json: Slither could read this as a triage database (a list of objects with an id or description); triage lives only in security/triage.md",
+      "docs/old.json: Slither could read this as a triage database (a list of objects with an id or description); triage lives only in security/triage.md",
+      "contracts/findings.sarif: a Slither triage file is committed; triage lives only in security/triage.md",
+    ]);
+  });
+
+  test("Slither CLI flags that change detectors fail", () => {
+    expect(argsErrors("slither", [...SLITHER_ARGS, "--exclude", "reentrancy-eth"])).toEqual([
+      "slither must run as `slither . --config-file slither.config.json --json slither.json --fail-none`, not `slither . --config-file slither.config.json --json slither.json --fail-none --exclude reentrancy-eth` (not allowed: --exclude reentrancy-eth)",
+    ]);
+    for (const extra of [
+      ["--detect", "unused-return"],
+      ["--triage-database", "x.json"],
+      ["--exclude-medium"],
+    ])
+      expect(argsErrors("slither", [...SLITHER_ARGS, ...extra])).toHaveLength(1);
+    const otherConfig = SLITHER_ARGS.map((a) => (a === "slither.config.json" ? "other.json" : a));
+    expect(argsErrors("slither", otherConfig)).toHaveLength(1);
+    const highOnly = WAKE_ARGS.map((a) => (a === "low" ? "high" : a));
+    expect(argsErrors("wake", highOnly)).toHaveLength(1);
+    expect(argsErrors("wake", WAKE_ARGS.slice(0, 6))).toHaveLength(1);
+  });
+
+  test("a Wake detector excluded (or an only list) fails", () => {
+    const excluded = wakeConfigErrors(
+      swap(wakeToml, "[detectors]\n", '[detectors]\nexclude = ["reentrancy"]\n'),
+    );
+    expect(excluded).toHaveLength(1);
+    expect(excluded[0]).toContain("detectors.exclude not allowed (it drops detectors)");
+    expect(
+      wakeConfigErrors(
+        swap(wakeToml, "[detectors]\n", '[detectors]\nonly = ["unchecked-return-value"]\n'),
+      )[0],
+    ).toContain("detectors.only not allowed (it limits the detectors)");
+  });
+
+  test("a Wake ignore_paths change fails", () => {
+    const errors = wakeConfigErrors(
+      swap(
+        wakeToml,
+        'ignore_paths = ["test", "script", "lib", "src/vendor"]',
+        'ignore_paths = ["test", "script", "lib", "src/vendor", "src/lib"]',
+      ),
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("detectors.ignore_paths differs from the pinned value");
+    expect(
+      wakeConfigErrors(
+        swap(
+          wakeToml,
+          '"lib", "script", "src/vendor"]',
+          '"lib", "script", "src/vendor", "src/FeeRouter.sol"]',
+        ),
+      )[0],
+    ).toContain("detectors.exclude_paths differs from the pinned value");
+  });
+
+  test("Wake subconfigs and [detector.*] tables fail", () => {
+    const sub = wakeConfigErrors(`subconfigs = ["more.toml"]\n${wakeToml}`);
+    expect(sub).toHaveLength(1);
+    expect(sub[0]).toContain("subconfigs not allowed (it loads settings from another file)");
+    const table = wakeConfigErrors(`${wakeToml}\n[detector.reentrancy]\nexclude = true\n`);
+    expect(table).toHaveLength(1);
+    expect(table[0]).toContain(
+      "detector not allowed (a [detector.*] table changes a detector's options)",
+    );
+  });
+
+  test("Wake environment variables never reach Wake, nor a global config", () => {
+    expect(
+      wakeEnv(
+        {
+          PATH: "/bin",
+          WAKE: "/venv/bin/wake",
+          WAKE_DETECT_EXCLUDE: "reentrancy",
+          wake_detect_only: "unused-import",
+          WAKE_DETECTOR_ALL_MIN_CONFIDENCE: "high",
+          WAKE_CONFIG: "other.toml",
+          _WAKE_COMPLETE: "1",
+          XDG_CONFIG_HOME: "/home/x/.config",
+          UNSET: undefined,
+        },
+        "/tmp/empty",
+      ),
+    ).toEqual({
+      PATH: "/bin",
+      WAKE: "/venv/bin/wake",
+      XDG_CONFIG_HOME: "/tmp/empty",
+      PYTHONIOENCODING: "utf-8",
+    });
   });
 });

@@ -2,7 +2,8 @@
 // triaged in security/triage.md, on a triage row that no longer matches a finding (and on an empty run of either
 // tool), on a duplicate triage id, and on any slither-disable or wake-disable comment in contracts/src. Findings are
 // never silenced inline: Slither drops a finding when any one of its elements sits under a disable comment, so an
-// inline disable could hide a later, different finding that merely lists the same function.
+// inline disable could hide a later, different finding that merely lists the same function. For the same reason the
+// analyser configs, command lines and Wake's environment are pinned below, and Slither triage files are refused.
 // Run both analysers and this gate from scratch with `bun run static` (scripts/checks/run-static.ts).
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -253,12 +254,210 @@ export function disableCommentErrors(files: { path: string; text: string }[]): s
   return errors;
 }
 
-/** Slither's triage database silences findings outside security/triage.md. */
-export function slitherDbError(contractsDir: string): string | null {
-  const db = join(contractsDir, "slither.db.json");
-  return existsSync(db)
-    ? `contracts/slither.db.json exists: Slither's triage database hides findings from this gate; delete it`
-    : null;
+// The analyser settings the triage rows were made under. Each analyser reads more than its report shows (detector
+// lists, path filters, triage databases, subconfigs, environment variables), so a targeted setting could silence one
+// finding with no triage row. The settings are therefore pinned here: changing one is a change to this gate.
+
+/** contracts/slither.config.json, exactly: no detector list, path filter, triage database or SARIF triage. */
+export const SLITHER_CONFIG = {
+  include_paths: "contracts/src/(?!vendor/)",
+  exclude_informational: true,
+  exclude_low: true,
+  foundry_out_directory: "out",
+};
+
+/** contracts/wake.toml as `Bun.TOML.parse` reads it, exactly: no detectors.exclude/only, subconfigs or [detector.*]. */
+export const WAKE_CONFIG = {
+  compiler: {
+    solc: {
+      target_version: "0.8.28",
+      evm_version: "cancun",
+      allow_paths: ["../node_modules"],
+      remappings: [
+        "forge-std/=lib/forge-std/src/",
+        "solady/=../node_modules/solady/src/",
+        "@pythnetwork/pyth-sdk-solidity/=../node_modules/@pythnetwork/pyth-sdk-solidity/",
+        "@chainlink/=src/vendor/chainlink/",
+        "permit2/=src/vendor/permit2/",
+      ],
+      exclude_paths: ["node_modules", "lib", "script", "test", "out", "cache", "broadcast"],
+      optimizer: { enabled: true, runs: 10000 },
+    },
+  },
+  detectors: {
+    exclude_paths: ["node_modules", "../node_modules", "lib", "script", "src/vendor"],
+    ignore_paths: ["test", "script", "lib", "src/vendor"],
+  },
+};
+
+/** The command lines `bun run static` runs in contracts/, exactly. Wake's minimum impact and confidence are explicit. */
+export const SLITHER_ARGS = [
+  ".",
+  "--config-file",
+  "slither.config.json",
+  "--json",
+  "slither.json",
+  "--fail-none",
+] as const;
+export const WAKE_ARGS = [
+  "detect",
+  "--export",
+  "json",
+  "all",
+  "--min-impact",
+  "medium",
+  "--min-confidence",
+  "low",
+] as const;
+
+const WHY: Record<string, string> = {
+  detectors_to_exclude: "it drops detectors",
+  detectors_to_run: "it limits the detectors",
+  detectors_to_include: "it changes the detectors",
+  triage_database: "a triage database hides findings",
+  sarif_input: "SARIF triage hides findings",
+  sarif_triage: "SARIF triage hides findings",
+  filter_paths: "it drops findings by path",
+  include_paths: "it decides which findings are reported",
+  "detectors.exclude": "it drops detectors",
+  "detectors.only": "it limits the detectors",
+  "detectors.exclude_paths": "it drops detections by path",
+  "detectors.ignore_paths": "it drops detections by path",
+  subconfigs: "it loads settings from another file",
+  detector: "a [detector.*] table changes a detector's options",
+};
+
+type Diff = { path: string; kind: "not allowed" | "missing" | "differs from the pinned value" };
+
+function configDiff(actual: unknown, expected: unknown, path = ""): Diff[] {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    v !== null && typeof v === "object" && !Array.isArray(v);
+  if (isObj(actual) && isObj(expected)) {
+    const keys = [...new Set([...Object.keys(actual), ...Object.keys(expected)])].sort();
+    return keys.flatMap((k) => configDiff(actual[k], expected[k], path ? `${path}.${k}` : k));
+  }
+  if (Bun.deepEquals(actual, expected, true)) return [];
+  const kind =
+    expected === undefined
+      ? "not allowed"
+      : actual === undefined
+        ? "missing"
+        : "differs from the pinned value";
+  return [{ path, kind }];
+}
+
+function pinErrors(file: string, actual: unknown, expected: unknown): string[] {
+  return configDiff(actual, expected).map(({ path, kind }) => {
+    const why = WHY[path];
+    return `${file}: ${path || "(the whole file)"} ${kind}${why ? ` (${why})` : ""}; the analyser settings are pinned in scripts/checks/check-static.ts`;
+  });
+}
+
+export function slitherConfigErrors(text: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    return [`contracts/slither.config.json: not JSON (${(e as Error).message})`];
+  }
+  return pinErrors("contracts/slither.config.json", parsed, SLITHER_CONFIG);
+}
+
+export function wakeConfigErrors(text: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = Bun.TOML.parse(text);
+  } catch (e) {
+    return [`contracts/wake.toml: not TOML (${(e as Error).message})`];
+  }
+  return pinErrors("contracts/wake.toml", parsed, WAKE_CONFIG);
+}
+
+/** A command line other than the pinned one: any added, dropped or changed flag fails. */
+export function argsErrors(tool: "slither" | "wake", args: readonly string[]): string[] {
+  const pinned: readonly string[] = tool === "slither" ? SLITHER_ARGS : WAKE_ARGS;
+  if (Bun.deepEquals([...args], [...pinned], true)) return [];
+  const extra = args.filter((a) => !pinned.includes(a));
+  return [
+    `${tool} must run as \`${tool} ${pinned.join(" ")}\`, not \`${tool} ${args.join(" ")}\`` +
+      (extra.length ? ` (not allowed: ${extra.join(" ")})` : ""),
+  ];
+}
+
+/**
+ * The environment Wake runs in. Wake reads every option from a variable as well (WAKE_DETECT_EXCLUDE, WAKE_DETECT_ONLY,
+ * WAKE_DETECT_IGNORE_PATHS, WAKE_DETECTOR_ALL_MIN_*, WAKE_CONFIG, ...) and a global config.toml under XDG_CONFIG_HOME,
+ * so every WAKE_ variable is dropped and the config home is an empty directory.
+ */
+export function wakeEnv(
+  env: Record<string, string | undefined>,
+  emptyConfigHome: string,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env))
+    if (v !== undefined && !/^_*WAKE_/i.test(k) && !/^XDG_CONFIG_HOME$/i.test(k)) out[k] = v;
+  out.XDG_CONFIG_HOME = emptyConfigHome;
+  out.PYTHONIOENCODING = "utf-8";
+  return out;
+}
+
+/**
+ * Slither hides a finding whose id or description is in a triage database (contracts/slither.db.json unless
+ * `triage_database` names another file) or that SARIF Explorer triaged (export.sarif with export.sarif.sarifexplorer).
+ */
+const SLITHER_TRIAGE_FILES = ["slither.db.json", "export.sarif", "export.sarif.sarifexplorer"];
+
+export function triageFileErrors(contractsDir: string): string[] {
+  return SLITHER_TRIAGE_FILES.filter((f) => existsSync(join(contractsDir, f))).map(
+    (f) =>
+      `contracts/${f} exists: Slither reads it as triage and hides findings from this gate; delete it`,
+  );
+}
+
+/** A committed file Slither could read as a triage database: a JSON list of objects with an `id` or `description`. */
+export function triageDatabaseErrors(files: { path: string; text: string }[]): string[] {
+  const errors: string[] = [];
+  for (const f of files) {
+    const name = f.path.split("/").pop() ?? "";
+    if (/\.(sarif|sarifexplorer)$/i.test(name) || /^slither\.db\.json$/i.test(name)) {
+      errors.push(
+        `${f.path}: a Slither triage file is committed; triage lives only in security/triage.md`,
+      );
+      continue;
+    }
+    if (!/^\s*\[/.test(f.text)) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(f.text);
+    } catch {
+      continue;
+    }
+    if (
+      Array.isArray(parsed) &&
+      parsed.some(
+        (e) =>
+          e !== null &&
+          typeof e === "object" &&
+          !Array.isArray(e) &&
+          ("id" in e || "description" in e),
+      )
+    )
+      errors.push(
+        `${f.path}: Slither could read this as a triage database (a list of objects with an id or description); triage lives only in security/triage.md`,
+      );
+  }
+  return errors;
+}
+
+/** Every file git tracks, read as text (directories and submodule links are skipped). */
+function trackedFiles(root: string): { path: string; text: string }[] {
+  const r = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root });
+  if (r.exitCode !== 0) throw new Error(`git ls-files failed: ${r.stderr.toString()}`);
+  return r.stdout
+    .toString()
+    .split("\0")
+    .filter((p) => p && statSync(join(root, p), { throwIfNoEntry: false })?.isFile())
+    .map((p) => ({ path: p, text: readFileSync(join(root, p), "utf8") }));
 }
 
 if (import.meta.main) {
@@ -293,8 +492,12 @@ if (import.meta.main) {
       errors.push(
         `${p} is older than the contracts or the analyser config: run \`bun run static\``,
       );
-  const dbError = slitherDbError(contracts);
-  if (dbError) errors.push(dbError);
+  errors.push(
+    ...slitherConfigErrors(readFileSync(join(contracts, "slither.config.json"), "utf8")),
+    ...wakeConfigErrors(readFileSync(join(contracts, "wake.toml"), "utf8")),
+    ...triageFileErrors(contracts),
+    ...triageDatabaseErrors(trackedFiles(root)),
+  );
   const rows = parseTriage(readFileSync(join(root, "security", "triage.md"), "utf8"));
   errors.push(...triageErrors(rows));
   const read = (rel: string) => {
