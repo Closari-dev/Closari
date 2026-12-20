@@ -1,6 +1,9 @@
 // The M5b smoke (spec §10.2): the live build on anvil, the stub API and the EIP-6963 test wallet.
 // Tests share one chain and run in file order (workers: 1). Their numbers follow the brief; the order
 // differs where a test needs an earlier one's state (8 stakes before 6 checks that unstaking stays open).
+// `site:e2e:real` runs the same tests against the M5a indexer and API (real-stack.ts). Its /__control switches
+// use the real mechanisms (a trusted country header, the relay's database pause flag, an API restart with a
+// fee cap below the base fee), so every test runs in both modes; where the real stack differs, the test says so.
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   type Address,
@@ -23,6 +26,10 @@ const MNEMONIC = "test test test test test test test test test test test junk";
 const TRADER = mnemonicToAccount(MNEMONIC, { addressIndex: 1 }).address;
 const GUARDIAN = mnemonicToAccount(MNEMONIC, { addressIndex: 2 });
 const DATE = "2026-11-25";
+const REAL = process.env.CLOSARI_E2E_STACK === "real";
+// The real stack's final day is the one before DATE (chain-setup.ts SETTLED_DATE): the indexer builds its proof
+// bundle from the keeper's MockPyth closes. The stub serves its fixture bundle for DATE.
+const SETTLED_DATE = REAL ? "2026-11-24" : DATE;
 const SHARE = 1_000_000n; // 6-decimal share base units
 
 const reader = createPublicClient({ chain: foundry, transport: http(RPC), cacheTime: 0 });
@@ -41,7 +48,8 @@ type Market = { address: Address; ticker: string; kind: string; edges8: string[]
 
 /** The market /terminal/nvda opens: NVDA's +1% strike (the fourth of six ABOVE strikes, ascending). */
 async function nvdaStrike(): Promise<Market> {
-  const res = await fetch(`${API}/v1/markets?ticker=NVDA&kind=ABOVE`);
+  // The real API lists every indexed day (the settled day too): DATE's markets only.
+  const res = await fetch(`${API}/v1/markets?ticker=NVDA&kind=ABOVE&date=${DATE}`);
   const list = ((await res.json()) as { data: Market[] }).data;
   list.sort((a, b) => Number(BigInt(a.edges8[0] ?? 0) - BigInt(b.edges8[0] ?? 0)));
   expect(list).toHaveLength(6);
@@ -401,7 +409,7 @@ test("9. guardian void: claim from the portfolio; the claimable row goes and USD
 });
 
 test("10. settlement page: the browser check decodes and matches", async ({ page }) => {
-  await page.goto(`/settlements/NVDA/${DATE}`);
+  await page.goto(`/settlements/NVDA/${SETTLED_DATE}`);
   const check = panel(page, "Browser check");
   await check.getByRole("button", { name: "Check in this browser" }).click();
   await expect(check).toContainText("Decoded and matched", { timeout: 30_000 });
@@ -412,15 +420,25 @@ test("11. status shows the indexer lag and the relay state; stats the pre-launch
 }) => {
   await page.goto("/status");
   await expect(page.getByText("Lag", { exact: true })).toBeVisible({ timeout: 30_000 });
+  // The stub reports no lag; the real indexer polls every 500 ms behind a block a second, so a block or two.
   await expect(page.locator("dt", { hasText: /^Lag$/ }).locator("xpath=..")).toContainText(
-    "0 blocks (0 s)",
+    REAL ? /\d+ blocks? \(\d+ s\)/ : "0 blocks (0 s)",
   );
+
   await expect(page.locator("dt", { hasText: /^Relay$/ }).locator("xpath=..")).toContainText("On");
+  // The settled day's NVDA row: a level-1 bundle whose checks passed (the row's verifyOk), recomputed.
+  const nvda = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: `NVDA settlement for ${SETTLED_DATE}` }) });
+
+  await expect(nvda).toContainText("Level 1, checks passed");
+  await expect(nvda).toContainText("Matches the on-chain result");
   await page.goto("/stats");
+
   await expect(page.getByText("Notice · Pre-launch")).toBeVisible({ timeout: 30_000 });
 });
 
-test("12. the preview sends a CSP that allows the stub API's stream", async ({ page, request }) => {
+test("12. the preview sends a CSP that allows the API's stream", async ({ page, request }) => {
   const res = await request.get("/");
   expect(res.ok()).toBe(true);
   const csp = res.headers()["content-security-policy"] ?? "";

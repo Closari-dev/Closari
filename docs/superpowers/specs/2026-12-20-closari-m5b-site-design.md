@@ -511,6 +511,10 @@ Where the headers apply:
    the stub for the unit-level fake.
 3. Share one banned-word list between `check-api-copy.ts` and `check-site-copy.ts`.
 
+Items 1 and 2 are done: the site's wire types derive from `AppRouter` (type-only), and `bun run site:e2e:real` runs
+the smoke against the M5a indexer and API (`apps/site/test/e2e/README.md`). The stub-based `site:e2e` stays the CI
+path.
+
 ## 14. Out of scope
 
 - WalletConnect and any other non-injected wallet (B16).

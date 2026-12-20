@@ -1,7 +1,8 @@
 # Site smoke (Playwright)
 
 `bun run site:e2e` builds the site in live mode with `apps/site/env/devnet/.env.devnet` and runs
-`smoke.spec.ts` against a local stack. Nothing here talks to a real chain or a real API.
+`smoke.spec.ts` against a local stack with a stub API. `bun run site:e2e:real` runs the same spec against the
+M5a indexer and API (see "Against the real indexer and API" below). Nothing here talks to a public chain.
 
 ## What runs
 
@@ -38,7 +39,28 @@ must be free: Playwright starts the stack and the preview itself and stops both 
 To poke at the stack by hand: `bun apps/site/test/e2e/stack.ts`, wait for `READY`, then use the API on
 18702 and the RPC on 18701.
 
-## Follow-up
+## Against the real indexer and API
 
-When M5a lands (spec §13), switch this smoke from the stub to the real indexer and API on the M5a services
-e2e harness, and keep the stub only as a unit-level fake.
+```sh
+TEST_DATABASE_URL=postgres://postgres@127.0.0.1:<port>/postgres bun run site:e2e:real
+```
+
+`playwright.real.config.ts` starts `real-stack.ts` instead of `stack.ts`; the preview is the same.
+
+- **18701, anvil**: `setupChain` with `settledDay`: the chain starts on 2026-11-24, which DeployLocal and the
+  keeper list, open, close, settle and sweep, then the smoke's day as above. The indexer has a final day and
+  its level-1 proof bundle to serve.
+- **18706, the M5a API** (`openApi`, `StreamHub`, `serveApi`, as `apps/api/src/main.ts`), with a relayer key
+  (anvil account 3) and `GEOFENCE_MODE=header`. The indexer runs alongside on a fresh database in the
+  TimescaleDB test container (`TEST_DATABASE_URL`, as M5a's services tests), ticking every 500 ms.
+- **18702, a loopback proxy** standing in for the production nginx: it sets `X-Real-IP` and forwards HTTP and
+  the stream to 18706. Its `POST /__control` drives the real mechanisms: `geoBlocked` adds the trusted
+  country header (`X-Closari-Country: FR`), `relayEnabled` sets or clears the relay's database pause flag (as
+  `relay:pause` does), and `relayRefuse: "RELAY_FEE_CAP"` restarts the API with `MAX_FEE_GWEI=0`, so the relayer's
+  fee cap is below any base fee.
+
+Every scenario runs in both modes. The real run differs in two places, each noted in the spec: the settlement
+page and the status row read the settled day (2026-11-24), and the indexer may lag a block or two. The real run
+is not in CI (it needs Postgres, Foundry and a few minutes of chain setup); `site:e2e` stays the CI path.
+On Windows Playwright ends the stack with a hard kill, so its database can outlive the run; the next run drops
+test databases older than an hour (`cleanupTestDatabases`).
