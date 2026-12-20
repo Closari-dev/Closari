@@ -122,9 +122,9 @@ const pages = [
   ["Protocol", "/protocol"],
   ["Docs", "/docs"],
 ];
-export function Header({ route }) {
+export function Header({ route, desk: deskTheme, extra = null }) {
   const isHome = route === "/",
-    desk = route.startsWith("/terminal");
+    desk = deskTheme ?? route.startsWith("/terminal");
   const dialog = useRef(null),
     trigger = useRef(null);
   const [open, setOpen] = useState(false);
@@ -174,6 +174,7 @@ export function Header({ route }) {
         </Bracket>
       </nav>
       <Appearance desk={desk} />
+      {extra}
       <div className="mobile-mark">
         <Cube />
       </div>

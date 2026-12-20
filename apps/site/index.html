@@ -4,7 +4,10 @@
     <meta charset="utf-8" />
     <meta name="theme-color" content="#111b32" />
     <script>
-      const desk = /^\/terminal(?:\/|$)/.test(location.pathname);
+      const desk =
+        /^\/(terminal|paper|portfolio|pool|staking|settlements|status|stats)(?:\/|$)/.test(
+          location.pathname,
+        );
       let theme = desk ? "light" : "dark";
       try {
         const saved = localStorage.getItem(

@@ -93,3 +93,14 @@ describe("headers", () => {
     for (const l of lines) expect(l).toMatch(/^add_header [A-Za-z-]+ ".*" always;$/);
   });
 });
+
+describe("shared-host nginx snapshot", () => {
+  test("every script hash in the nginx file matches the inline script in index.html", () => {
+    const nginx = readFileSync("infra/shared-host/nginx-closari.conf", "utf8");
+    const found = nginx.match(/sha256-[A-Za-z0-9+/=]+/g) ?? [];
+    const want = inlineScriptHashes(readFileSync("apps/site/index.html", "utf8"));
+    expect(found.length).toBeGreaterThan(0);
+    for (const h of found) expect(want).toContain(h);
+    expect(new Set(found)).toEqual(new Set(want));
+  });
+});

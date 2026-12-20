@@ -1,0 +1,201 @@
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { createApiClient } from "../live/api/client.ts";
+import { createStream } from "../live/api/stream.ts";
+import type { Status } from "../live/api/types.ts";
+import { createReader } from "../live/chain/client.ts";
+import { type Contracts, createMarketCheck, discover } from "../live/chain/discover.ts";
+import type { LiveConfig } from "../live/config.ts";
+import { type GeoState, geoState } from "../live/geo.ts";
+import type { FlowDeps } from "../live/tx/flows.ts";
+import type { TxStep } from "../live/tx/send.ts";
+import { createWalletDiscovery } from "../live/wallet/discovery.ts";
+import { createSession } from "../live/wallet/session.ts";
+import ConnectDialog from "./ConnectDialog.tsx";
+import { type Live, LiveContext } from "./context.ts";
+import TxTracker from "./TxTracker.tsx";
+import "./app.css";
+
+const GEO_MS = 300_000;
+const STATUS_MS = 30_000;
+const MAX_STEPS = 8;
+
+export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children: ReactNode }) {
+  const core = useMemo(() => {
+    const api = createApiClient(cfg.apiUrl);
+    const stream = createStream(cfg.apiUrl);
+    const reader = createReader(cfg);
+    const discovery = createWalletDiscovery();
+    const session = createSession(cfg, discovery);
+    const isMarket = createMarketCheck(reader, cfg.factory);
+    return { api, stream, reader, discovery, session, isMarket };
+  }, [cfg]);
+  const { api, stream, reader, discovery, session, isMarket } = core;
+
+  const [contracts, setContracts] = useState<Contracts | null>(null);
+  const [contractsError, setContractsError] = useState(false);
+  const [wallet, setWallet] = useState(() => session.state());
+  const [geo, setGeo] = useState<GeoState>({ kind: "unknown" });
+  const [geoChecked, setGeoChecked] = useState(false);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [heartbeat, setHeartbeat] = useState<Live["heartbeat"]>(null);
+  const [reorgEpoch, setReorgEpoch] = useState(0);
+  const [steps, setSteps] = useState<TxStep[]>([]);
+  const [connectOpen, setConnectOpen] = useState(false);
+
+  // Contract discovery runs once per session (discover itself does not cache).
+  useEffect(() => {
+    let alive = true;
+    discover(reader, cfg.factory).then(
+      (c) => {
+        if (alive) setContracts(c);
+      },
+      () => {
+        if (alive) setContractsError(true);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [reader, cfg.factory]);
+
+  useEffect(() => {
+    setWallet(session.state());
+    const off = session.subscribe(setWallet);
+    void session.reconnect();
+    return off;
+  }, [session]);
+
+  useEffect(() => {
+    let alive = true;
+    const read = () =>
+      api.geo().then(
+        (r) => {
+          if (!alive) return;
+          setGeo(geoState(r.data, false));
+          setGeoChecked(true);
+        },
+        () => {
+          if (!alive) return;
+          setGeo(geoState(null, true));
+          setGeoChecked(true);
+        },
+      );
+    void read();
+    const timer = setInterval(read, GEO_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [api]);
+
+  useEffect(() => {
+    let alive = true;
+    const read = () =>
+      api.status().then(
+        (r) => {
+          if (alive) setStatus(r.data);
+        },
+        () => {
+          // keep the last answer; views that need fresh status read it themselves
+        },
+      );
+    void read();
+    const timer = setInterval(read, STATUS_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [api]);
+
+  useEffect(() => {
+    const offStatus = stream.subscribe("status", (m) => {
+      if (m.type === "heartbeat")
+        setHeartbeat({ indexedBlock: m.indexedBlock, headBlock: m.headBlock });
+    });
+    const offReorg = stream.onReorg(() => setReorgEpoch((e) => e + 1));
+    return () => {
+      offStatus();
+      offReorg();
+    };
+  }, [stream]);
+
+  useEffect(
+    () => () => {
+      stream.close();
+      discovery.stop();
+    },
+    [stream, discovery],
+  );
+
+  const pushStep = useCallback((s: TxStep) => {
+    setSteps((prev) => {
+      const i = prev.findIndex((p) => p.id === s.id);
+      const next = i < 0 ? [...prev, s] : prev.map((p, j) => (j === i ? s : p));
+      return next.slice(-MAX_STEPS);
+    });
+  }, []);
+  const clearSteps = useCallback(() => setSteps([]), []);
+  const openConnect = useCallback(() => setConnectOpen(true), []);
+  const closeConnect = useCallback(() => setConnectOpen(false), []);
+
+  const onRightChain = wallet.status === "connected" && wallet.chainId === cfg.chainId;
+
+  const value = useMemo<Live>(() => {
+    const flowDeps = (): FlowDeps | null => {
+      if (!onRightChain || !contracts || !wallet.account) return null;
+      const wc = session.walletClient();
+      if (!wc) return null;
+      return { reader, wallet: wc, account: wallet.account, api, contracts, cfg, isMarket };
+    };
+    return {
+      cfg,
+      api,
+      stream,
+      reader,
+      contracts,
+      contractsError,
+      session,
+      wallet,
+      onRightChain,
+      isMarket,
+      geo,
+      geoChecked,
+      status,
+      heartbeat,
+      reorgEpoch,
+      steps,
+      pushStep,
+      clearSteps,
+      openConnect,
+      flowDeps,
+    };
+  }, [
+    cfg,
+    api,
+    stream,
+    reader,
+    contracts,
+    contractsError,
+    session,
+    wallet,
+    onRightChain,
+    isMarket,
+    geo,
+    geoChecked,
+    status,
+    heartbeat,
+    reorgEpoch,
+    steps,
+    pushStep,
+    clearSteps,
+    openConnect,
+  ]);
+
+  return (
+    <LiveContext.Provider value={value}>
+      {children}
+      <ConnectDialog open={connectOpen} onClose={closeConnect} discovery={discovery} />
+      <TxTracker />
+    </LiveContext.Provider>
+  );
+}

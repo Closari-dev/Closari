@@ -1,0 +1,340 @@
+/* Live app shell. New live- classes only, on the existing theme properties (edition.css, base.css). */
+.live-mono {
+  font-family: var(--mono);
+}
+
+/* Header row: app navigation, network label and wallet button under the desk header. */
+.site-head:has(.live-head-extras) {
+  row-gap: 8px;
+}
+.live-head-extras {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--edge) 48%, transparent);
+}
+.live-app-nav {
+  display: flex;
+  gap: 22px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  font: 550 12px / 1.2 var(--mono);
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+.live-app-nav::-webkit-scrollbar {
+  display: none;
+}
+.site-head .live-app-nav a {
+  padding: 8px 0;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.site-head .live-app-nav a:hover {
+  color: var(--accent);
+}
+.site-head .live-app-nav a[aria-current] {
+  color: var(--fg);
+}
+.live-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+}
+.live-network {
+  font: 500 11px / 1.2 var(--mono);
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--well);
+}
+
+/* Wallet button and its account menu. */
+.live-wallet {
+  position: relative;
+}
+.live-wallet-button {
+  white-space: nowrap;
+}
+/* Addresses keep their checksummed case inside the uppercase bracket button. */
+.live-wallet-button .live-mono {
+  text-transform: none;
+}
+.live-wallet-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: 270px;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--outline);
+  border-radius: 11px;
+  box-shadow:
+    var(--fine-bevel),
+    0 14px 40px var(--cast);
+}
+.live-wallet-menu[hidden] {
+  display: none;
+}
+.live-wallet-menu button {
+  text-align: left;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--well);
+  font: 550 12px / 1.2 var(--mono);
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+.live-wallet-menu button:hover {
+  border-color: var(--accent);
+}
+.live-wallet-address {
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.live-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* Connect dialog: the terminal's review-modal frame with a wallet list. */
+.review-modal.live-connect h2 {
+  font-size: 30px;
+  margin: 14px 0 4px;
+}
+.live-wallets {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.live-wallets button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 14px;
+  text-align: left;
+  font-weight: 550;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.live-wallets button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.live-wallets img {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.review-modal > p.live-connect-empty,
+.review-modal > p.live-connect-note {
+  margin-top: 14px;
+  line-height: 1.5;
+}
+.live-error {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--error);
+}
+.review-modal > p.live-error {
+  color: var(--error);
+}
+
+/* Network guard. */
+.live-guard-wrap {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+/* Banners: geofence (inside a view) and contract discovery (above the view). */
+.live-banner {
+  padding: 11px 15px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--outline);
+  border-radius: 11px;
+  box-shadow: var(--fine-bevel);
+}
+/* Severity is a text label plus a shape: a hollow triangle for a notice. */
+.live-flag {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
+  font: 550 11px / 1.4 var(--mono);
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.live-flag::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-inline: 5px solid transparent;
+  border-bottom: 9px solid currentColor;
+}
+.live-geo {
+  margin: 0 0 14px;
+}
+.live-contracts {
+  margin: 14px max(var(--gutter), calc((100% - 1600px) / 2 + var(--gutter))) 0;
+}
+.live-geo summary {
+  margin-top: 6px;
+  cursor: pointer;
+  width: fit-content;
+  font: 550 11px / 1.6 var(--mono);
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.live-geo ul {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+.live-geo li strong {
+  font-weight: 600;
+}
+.live-geo li span {
+  color: var(--muted);
+}
+.live-geo-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Not available and loading. */
+.live-unavailable h1 {
+  font-size: clamp(28px, 4vw, 44px);
+  letter-spacing: -0.05em;
+  line-height: 1.05;
+  margin: 18px 0 10px;
+}
+.live-unavailable p {
+  color: var(--muted);
+  margin-bottom: 18px;
+}
+.live-loading {
+  min-height: 40vh;
+}
+
+/* Transaction tracker: fixed panel, bottom right. */
+.live-tx {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 30;
+  width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.live-tx-panel {
+  pointer-events: auto;
+  max-height: 60dvh;
+  overflow: auto;
+  padding: 10px 14px 12px;
+  background: var(--panel);
+  border: 1px solid var(--outline);
+  border-radius: 11px;
+  box-shadow:
+    var(--fine-bevel),
+    0 18px 50px var(--cast);
+}
+.live-tx-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.live-tx ol {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.live-tx li {
+  display: grid;
+  gap: 3px;
+  padding-top: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  border-top: 1px solid var(--line);
+}
+.live-tx li > span {
+  color: var(--muted);
+}
+.live-tx li[data-status="reverted"] > span,
+.live-tx li[data-status="failed"] > span {
+  color: var(--error);
+}
+.live-hash {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+a.live-hash {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 809px) {
+  .live-head-extras {
+    gap: 10px;
+  }
+  .live-app-nav {
+    gap: 16px;
+  }
+}
+@media (max-width: 480px) {
+  .live-head-extras {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .live-head-tools {
+    flex: 1 0 100%;
+    justify-content: space-between;
+  }
+  .live-app-nav {
+    order: 2;
+    flex: 1 0 100%;
+  }
+  .live-wallet-menu {
+    width: min(270px, calc(100vw - 32px));
+  }
+  .live-tx {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto;
+  }
+}
