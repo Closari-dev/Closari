@@ -5,9 +5,9 @@ import type { Address, Hex } from "viem";
 import type { z } from "zod";
 import type { HeaderNames } from "../config.ts";
 import {
+  type Account,
   type ApiKeyResult,
   type BuildResult,
-  type Account,
   type ClaimsBuild,
   type Geo,
   type IntentRecord,
@@ -38,7 +38,7 @@ import {
   zStatus,
 } from "./types.ts";
 
-/** The M5a ง8.7 catalogue plus the relay codes of M5a Task 10 (D28). Unknown codes still pass through. */
+/** The M5a ยง8.7 catalogue plus the relay codes of M5a Task 10 (D28). Unknown codes still pass through. */
 export const API_CODES = [
   "BAD_REQUEST",
   "NOT_FOUND",
@@ -94,6 +94,7 @@ export class ApiFailure extends Error {
     readonly status: number,
     readonly details?: Record<string, unknown>,
     readonly retryAfter?: number,
+    readonly hint?: string,
   ) {
     super(message);
     this.name = "ApiFailure";

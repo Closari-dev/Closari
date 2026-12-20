@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiFailure } from "../api/client.ts";
+import { ApiFailure, CLIENT_MESSAGES } from "../api/client.ts";
 import type { IntentRecord } from "../api/types.ts";
 import { FIELD, INTENT_NEXT, type IntentStatus } from "../copy.ts";
 import { usdg } from "../units.ts";
@@ -62,8 +62,10 @@ export const buildLpClaim = defineTool({
   annotations: WRITE,
   async run({ api }, i) {
     const a = await api.account(i.receiver);
-    const owed = a.data.lp.owedWithdrawal;
-    const queued = a.data.queuedRequests;
+    const owed = a.data.lp?.owedWithdrawal;
+    if (owed === undefined)
+      throw new ApiFailure("API_BAD_RESPONSE", CLIENT_MESSAGES.API_BAD_RESPONSE, 200);
+    const queued = a.data.queuedRequests ?? [];
     if (BigInt(owed) === 0n)
       return {
         summary: "No LP payout is owed to this receiver.",

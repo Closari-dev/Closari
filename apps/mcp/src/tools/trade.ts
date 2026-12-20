@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ApiFailure, type BuildBody } from "../api/client.ts";
 import type { BuildResult } from "../api/types.ts";
-import { FIELD, NEXT_STEPS, plural } from "../copy.ts";
+import { FIELD, NEXT_STEPS, plural, RELAY_UNCERTAIN } from "../copy.ts";
 import { ToolInputError } from "../errors.ts";
 import { fromBase, isoTime, toBase, usdg } from "../units.ts";
 import {
@@ -99,6 +99,8 @@ export const relaySignedTrade = defineTool({
     try {
       r = await api.relay({ intentId: i.intentId, signature: i.signature });
     } catch (e) {
+      if (e instanceof ApiFailure && (e.code === "API_TIMEOUT" || e.code === "API_UNREACHABLE"))
+        throw new ApiFailure(e.code, e.message, e.status, e.details, e.retryAfter, RELAY_UNCERTAIN);
       if (!(e instanceof ApiFailure && e.code === "RELAY_DUPLICATE")) throw e;
       // D27: an intent executes at most once, so a duplicate is reported as its status. Lookup failure: the original error.
       let rec: Awaited<ReturnType<typeof api.intent>>;
@@ -108,13 +110,13 @@ export const relaySignedTrade = defineTool({
         throw e;
       }
       const status = intentStatusOf(rec.data, nowOf(deps));
+      const tx = rec.data.relay?.txHash ? ` Transaction ${rec.data.relay.txHash}.` : "";
+      const executed = status === "SENT" || status === "MINED" || status === "SUPERSEDED";
+      const summary = executed
+        ? `Already relayed: intent ${rec.data.intentId} is ${status}.${tx}`
+        : `Intent ${rec.data.intentId} is ${status}; it was not executed by this relay.${tx}`;
       return {
-        ...intentOutput(
-          rec.data,
-          status,
-          `Already relayed: intent ${rec.data.intentId} is ${status}.${rec.data.relay?.txHash ? ` Transaction ${rec.data.relay.txHash}.` : ""}`,
-          { alreadyRelayed: true },
-        ),
+        ...intentOutput(rec.data, status, summary, { alreadyRelayed: true }),
         meta: rec.meta,
       };
     }

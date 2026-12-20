@@ -189,8 +189,8 @@ export const zPoolCall = z.looseObject({
 export type PoolCall = z.infer<typeof zPoolCall>;
 
 export const zAccount = z.looseObject({
-  lp: z.looseObject({ owedWithdrawal: zUintStr }),
-  queuedRequests: z.array(z.unknown()),
+  lp: z.looseObject({ owedWithdrawal: zUintStr.optional() }).optional(),
+  queuedRequests: z.array(z.unknown()).optional(),
 });
 export type Account = z.infer<typeof zAccount>;
 
@@ -199,12 +199,14 @@ export const zStatus = z.looseObject({
     .looseObject({
       enabled: z.boolean(),
       paused: z.boolean(),
-      caps: z.looseObject({
-        perAccount: z.number().int().optional(),
-        trades: z.number().int().optional(),
-        gasWei: z.string().nullable().optional(),
-        maxGasPerTrade: z.string().nullable().optional(),
-      }),
+      caps: z
+        .looseObject({
+          perAccount: z.number().int().optional(),
+          trades: z.number().int().optional(),
+          gasWei: z.string().nullable().optional(),
+          maxGasPerTrade: z.string().nullable().optional(),
+        })
+        .optional(),
     })
     .optional(),
 });

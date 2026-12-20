@@ -19,13 +19,14 @@ export const MCP_MESSAGES: Record<McpCode, string> = {
 export const GEO_OPEN_NOTE =
   "Reading, selling, claiming and LP withdrawals stay open. The contracts cannot be geofenced; this is a policy of this API.";
 // One fallback for every relay refusal (D28); NEXT_STEPS.directAlt shares its tail.
-const DIRECT_TAIL = "with mode direct and send its approve (when present) and then direct from the owner.";
+const DIRECT_TAIL =
+  "with mode direct and send its approve (when present) and then direct from the owner.";
 const DIRECT_INSTEAD = `Build the trade again ${DIRECT_TAIL}`;
 
 const APIKEY_USE =
   "Set the key as CLOSARI_API_KEY in the MCP client's config (stdio), or send it as Authorization: Bearer <key> to a hosted endpoint.";
 
-const RELAY_CHECK =
+export const RELAY_UNCERTAIN =
   "If this was a relay, check closari_get_intent_status before sending it again; a signed intent executes at most once.";
 
 export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
@@ -41,8 +42,6 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   RELAY_FEE_CAP:
     "The network fee is above the relayer's cap now. Try again later, or build the trade again with mode direct and send it from the owner.",
   RELAY_DUPLICATE: "Check closari_get_intent_status for this intent.",
-  API_TIMEOUT: RELAY_CHECK,
-  API_UNREACHABLE: RELAY_CHECK,
 };
 
 export type IntentStatus =
@@ -56,7 +55,7 @@ export type IntentStatus =
   | "EXPIRED"
   | "UNKNOWN";
 
-/** The next step of each intent status (spec ง8a). */
+/** The next step of each intent status (spec ยง8a). */
 export const INTENT_NEXT: Record<IntentStatus, string> = {
   MINED: "Nothing to do; closari_get_positions shows the shares.",
   SENT: "Wait and check again; do not build a new trade for the same purpose yet.",
@@ -64,8 +63,7 @@ export const INTENT_NEXT: Record<IntentStatus, string> = {
     "Nothing was traded and the owner paid no gas. Check the market with closari_get_market and build again if it still trades.",
   SUPERSEDED:
     "This intent's nonce was used elsewhere (by another sender or a cancellation); do not send it again. Check closari_get_positions for the owner.",
-  DROPPED:
-    "Send the same intent and signature again, or build again with mode direct.",
+  DROPPED: "Send the same intent and signature again, or build again with mode direct.",
   MODE_CHANGED: "Build the trade again; the signing mode changed.",
   EXPIRED: "Build the trade again; the old signature can never execute.",
   BUILT: "Sign and relay it, or send direct from the owner.",
@@ -232,8 +230,7 @@ export const NEXT_STEPS = {
     "Call closari_relay_signed_trade with intentId and the signature. The relayer pays the gas.",
   permit2Approve:
     "Permit2 needs a USDG allowance: send approve from the owner and wait for it to be mined before relaying.",
-  directAlt:
-    `Or call closari_build_trade again ${DIRECT_TAIL}`,
+  directAlt: `Or call closari_build_trade again ${DIRECT_TAIL}`,
   directSell: "Send direct from the owner with the gas limit given. Sells are never relayed.",
   directBuy: "Send approve from the owner when present, then direct, with the gas limit given.",
   fundsUnchecked:

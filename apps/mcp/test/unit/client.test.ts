@@ -299,12 +299,15 @@ describe("ApiClient failures (spec D7, D16, D19)", () => {
     expect((await w.api.intent(ID)).data.relay?.status).toBe("superseded");
     expect((await w.api.buildPoolClaim(OWNER)).data.call.value).toBe("0");
     expect(w.calls[1]?.body).toEqual({ kind: "claimWithdrawal", receiver: OWNER });
-    expect((await w.api.account(OWNER)).data.lp.owedWithdrawal).toBe("5");
-    expect((await w.api.status()).data.relay?.caps.maxGasPerTrade).toBe("900000");
-    const bad = apiWith([
-      { method: "GET", path: `/v1/accounts/${OWNER}`, body: env({ lp: {}, queuedRequests: [] }) },
+    expect((await w.api.account(OWNER)).data.lp?.owedWithdrawal).toBe("5");
+    expect((await w.api.status()).data.relay?.caps?.maxGasPerTrade).toBe("900000");
+    // A payload without lp or caps is still readable (the lp tool alone requires owedWithdrawal).
+    const loose = apiWith([
+      { method: "GET", path: `/v1/accounts/${OWNER}`, body: env({ pnl: [] }) },
+      { method: "GET", path: "/v1/status", body: env({ relay: { enabled: true, paused: false } }) },
     ]);
-    expect((await fail(bad.api.account(OWNER))).code).toBe("API_BAD_RESPONSE");
+    expect((await loose.api.account(OWNER)).data.lp).toBeUndefined();
+    expect((await loose.api.status()).data.relay?.caps).toBeUndefined();
   });
   test("writes never retry", async () => {
     const runs: ((a: ApiClient) => Promise<unknown>)[] = [

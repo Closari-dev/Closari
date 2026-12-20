@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { INTENT_NEXT } from "../../src/copy.ts";
+import { getAccount } from "../../src/tools/account.ts";
 import {
   buildLpClaim,
   getIntentStatus,
@@ -174,6 +175,20 @@ describe("closari_build_lp_claim (D29)", () => {
     const sc = structured<{ data: unknown; nextSteps?: string[] }>(r);
     expect(sc.data).toEqual({ receiver: OWNER, owedWithdrawal: "0", queuedRequests: [] });
     expect(sc.nextSteps).toBeUndefined();
+    await s.close();
+  });
+  test("a payload without lp is API_BAD_RESPONSE here, while closari_get_account still works", async () => {
+    const s = await connect([acct({ account: OWNER, pnl: [] })], {
+      tools: [...tools, getAccount],
+    });
+    const r = await run(s);
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("API_BAD_RESPONSE");
+    const a = await s.client.callTool({
+      name: "closari_get_account",
+      arguments: { account: OWNER },
+    });
+    expect(a.isError).toBeFalsy();
     await s.close();
   });
   test("owed zero with queued requests adds the queue step", async () => {

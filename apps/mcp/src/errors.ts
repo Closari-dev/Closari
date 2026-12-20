@@ -23,7 +23,7 @@ type ErrorView = {
 
 function view(e: unknown): ErrorView {
   if (e instanceof ApiFailure) {
-    const hint = (ERROR_HINTS as Partial<Record<string, string>>)[e.code];
+    const hint = e.hint ?? (ERROR_HINTS as Partial<Record<string, string>>)[e.code];
     return {
       code: e.code,
       message: e.message,

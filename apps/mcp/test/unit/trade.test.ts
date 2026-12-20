@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { getPool } from "../../src/tools/protocol.ts";
 import { buildClaim, buildTrade, nextStepsFor, relaySignedTrade } from "../../src/tools/trade.ts";
 import { isoTime } from "../../src/units.ts";
 import {
@@ -296,6 +297,29 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
     expect(s.calls.filter((c) => c.method === "POST").length).toBe(1);
     await s.close();
   });
+  test("a duplicate that did not execute is not reported as already relayed", async () => {
+    for (const [o, want] of [
+      [{ relay: relayRow("reverted") }, "REVERTED"],
+      [{}, "BUILT"],
+    ] as const) {
+      const s = await connect(
+        [relayErr("RELAY_DUPLICATE", 409), intentGet({ ...INTENT_RECORD, ...o })],
+        { tools, now: () => Number(INTENT.deadline) - 50 },
+      );
+      const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
+      expect(r.isError).toBeFalsy();
+      const t = textOf(r);
+      expect(
+        t.startsWith(
+          `Intent ${INTENT_RECORD.intentId} is ${want}; it was not executed by this relay.`,
+        ),
+      ).toBe(true);
+      expect(t).not.toContain("Already relayed");
+      const sc = structured<{ status: string; alreadyRelayed: boolean; nextSteps: string[] }>(r);
+      expect([sc.status, sc.alreadyRelayed, sc.nextSteps.length]).toEqual([want, true, 1]);
+      await s.close();
+    }
+  });
   test("a duplicate whose lookup gives NOT_FOUND returns the RELAY_DUPLICATE error", async () => {
     const s = await connect(
       [
@@ -321,6 +345,15 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
       "If this was a relay, check closari_get_intent_status before sending it again; a signed intent executes at most once.",
     );
     expect(s.calls.length).toBe(1);
+    await s.close();
+  });
+  test("the uncertainty hint is for the relay only", async () => {
+    const s = await connect([{ method: "GET", path: "/v1/pool", throws: "timeout" }], {
+      tools: [...tools, getPool],
+    });
+    const r = await s.client.callTool({ name: "closari_get_pool", arguments: {} });
+    expect(textOf(r)).toContain("API_TIMEOUT");
+    expect(textOf(r)).not.toContain("closari_get_intent_status");
     await s.close();
   });
 });

@@ -22,7 +22,7 @@ export const getStatus = defineTool({
     const r = await api.status();
     const rl = r.data.relay;
     const relay = rl
-      ? ` Relay ${rl.enabled ? "enabled" : "disabled"}${rl.paused ? ", paused" : ""}; max gas per trade ${rl.caps.maxGasPerTrade ?? "not set"}.`
+      ? ` Relay ${rl.enabled ? "enabled" : "disabled"}${rl.paused ? ", paused" : ""}; max gas per trade ${rl.caps?.maxGasPerTrade ?? "not set"}.`
       : "";
     return { summary: `Closari status.${relay}`, data: r.data, meta: r.meta };
   },
