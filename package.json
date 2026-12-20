@@ -15,7 +15,7 @@
     "db:migrate": "bun run --cwd packages/db migrate",
     "services:test": "bun test packages/db/test apps/indexer/test/db apps/api/test/db --timeout 600000",
     "services:e2e": "bun test apps/api/test/e2e --timeout 1200000",
-    "test:ts": "bun test packages/core packages/service apps/hermes apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit apps/mcp/test/unit apps/site/test/unit && bun test packages/db/test --timeout 120000",
+    "test:ts": "bun test scripts/checks scripts/release packages/core packages/service apps/hermes apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit apps/mcp/test/unit apps/site/test/unit && bun test packages/db/test --timeout 120000",
     "indexer": "bun run apps/indexer/src/main.ts",
     "api": "bun run apps/api/src/main.ts",
     "keeper": "bun run apps/keeper/src/main.ts",

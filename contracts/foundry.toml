@@ -37,6 +37,15 @@ runs = 512
 runs = 50000
 depth = 200
 
+# Release strength (M8 spec D5): run by .github/workflows/release.yml on the review commit and the deploy commit.
+# Inline forge-config keys are profile-scoped, so none of them applies under this profile.
+[profile.release.fuzz]
+runs = 100000
+
+[profile.release.invariant]
+runs = 50000
+depth = 200
+
 # Coverage instruments every opcode: run lighter fuzz/invariant campaigns there. The full-strength campaigns run in
 # `test` (and nightly). A fixed seed makes the coverage gate deterministic run to run. Foundry 1.8.1 has no
 # `invariant.seed` key: the invariant campaigns draw from `fuzz.seed` as well.
