@@ -240,6 +240,10 @@ export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
           and(eq(schema.proofBundles.token, token), eq(schema.proofBundles.dayId, Number(day))),
         );
     }
+    // A bundle built at or after the fork may hold market states or update rows of the dead branch (its own day
+    // can sit wholly below the fork): it goes too, and bundleJob rebuilds it from the recomputed state. The
+    // submissions' update_* columns die with their rows; pyth_updates and proof_bundles go with REORG_DELETES.
+    await tx.delete(schema.proofBundles).where(gte(schema.proofBundles.builtBlock, fork));
     // Page findings are keyed `<code>:…:<tx>:<logIndex>`: those of orphaned transactions are resolved.
     const orphans = TX_TABLES.map(
       (t) =>

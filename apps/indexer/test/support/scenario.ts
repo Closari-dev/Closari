@@ -9,7 +9,15 @@ import {
   stockTokenAllowListAbi,
 } from "@closari/core";
 import type { TestDb } from "@closari/db/testing";
-import { type Abi, type Address, encodeFunctionData, keccak256, type Log, toBytes } from "viem";
+import {
+  type Abi,
+  type Address,
+  encodeAbiParameters,
+  encodeFunctionData,
+  keccak256,
+  type Log,
+  toBytes,
+} from "viem";
 import type { IndexerCtx } from "../../src/context.ts";
 import { ingestPage } from "../../src/ingest.ts";
 import { CONTRACTS as C, testCtx } from "./ctx.ts";
@@ -380,7 +388,56 @@ export function scenarioReader() {
     }),
     value: 0n,
   });
+  // The close is sent straight to the oracle (calldata); the open goes through a forwarding contract (trace).
+  const forwarder = A(0xff01);
+  r.state.txs.set(txOf(22), {
+    from: S.keeper,
+    to: C.oracle,
+    input: encodeFunctionData({
+      abi: settlementOracleAbi,
+      functionName: "submitClose",
+      args: [S.token, D, 3, [scenarioMock(S.closePrice8, CLOSE, CLOSE - 1)], (1n << 64n) | 1n],
+    }),
+    value: 1n,
+  });
+  const openCall = encodeFunctionData({
+    abi: settlementOracleAbi,
+    functionName: "recordOpen",
+    args: [S.token, D, 3, [scenarioMock(S.openPrice8, OPEN, OPEN - 1)]],
+  });
+  r.state.txs.set(txOf(19), { from: S.keeper, to: forwarder, input: "0x12345678", value: 1n });
+  r.state.traces.set(txOf(19), {
+    from: S.keeper,
+    to: forwarder,
+    input: "0x12345678",
+    calls: [{ from: forwarder, to: C.oracle, input: openCall }],
+  });
   return r;
+}
+
+const MOCK_PRICE = [
+  { name: "price", type: "int64" },
+  { name: "conf", type: "uint64" },
+  { name: "expo", type: "int32" },
+  { name: "publishTime", type: "uint256" },
+] as const;
+/** The MockPyth layout the keeper's MockSource sends (abi.encode(PriceFeed, uint64 prevPublishTime)). */
+export function scenarioMock(price8: bigint, publishTime: number, prev: number) {
+  const p = { price: price8, conf: S.conf8, expo: -8, publishTime: BigInt(publishTime) };
+  return encodeAbiParameters(
+    [
+      {
+        type: "tuple",
+        components: [
+          { name: "id", type: "bytes32" },
+          { name: "price", type: "tuple", components: MOCK_PRICE },
+          { name: "emaPrice", type: "tuple", components: MOCK_PRICE },
+        ],
+      },
+      { type: "uint64" },
+    ],
+    [{ id: S.pythId, price: p, emaPrice: p }, BigInt(prev)],
+  );
 }
 
 /** A migrated database with the whole scenario ingested in one page (blocks 1–40). */

@@ -102,7 +102,7 @@ function bundle(
       answer8: P.toString(),
       updatedAt: CLOSE - 30,
       fresh: true,
-      diffBps: 0,
+      diffBps: "0",
     },
     open: null,
     markets,

@@ -43,7 +43,8 @@ export type CrossCheckInfo = {
   answer8: string | null;
   updatedAt: number | null;
   fresh: boolean;
-  diffBps: number | null;
+  /** uint, decimal string (D30). */
+  diffBps: string | null;
 };
 export type Recomputed = {
   state: "RESOLVED" | "VOIDED";
