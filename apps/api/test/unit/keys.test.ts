@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { Sql } from "@closari/db";
-import { KEYS_PER_IP_DAY, KeyService, TIER_FALLBACK_MS } from "../../src/keys.ts";
+import { serializeErc6492Signature, serializeErc8010Signature, signatureToHex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import {
+  isWrappedSignature,
+  KEYS_PER_IP_DAY,
+  KeyService,
+  newKey,
+  TIER_FALLBACK_MS,
+} from "../../src/keys.ts";
 import { stubChain } from "../support.ts";
 
 // A tagged-template stand-in for postgres.js: every statement succeeds with no rows.
@@ -76,5 +84,63 @@ describe("KeyService without a database", () => {
     expect(await k.tierOf("0x00000000000000000000000000000000000000b2")).toBe(0);
     expect(lines.filter((l) => l[0] === "warn").length).toBe(2);
     for (const l of lines) expect(JSON.stringify(l)).not.toContain("cls_");
+  });
+
+  test("single flight: concurrent reads of one key hash and of one account's tier share one read", async () => {
+    let selects = 0;
+    const sql = ((strings: TemplateStringsArray, ...v: unknown[]) => {
+      if (!strings[0]?.includes("select k.key_hash")) return Promise.resolve([]);
+      selects++;
+      return new Promise((r) =>
+        setTimeout(() => r([{ key_hash: v[0], account: null, expires_at: null }]), 20),
+      );
+    }) as unknown as Sql;
+    let accountReads = 0;
+    const chain = stubChain({
+      account: async () => {
+        accountReads++;
+        await Bun.sleep(20);
+        return {
+          lpBalance: 0n,
+          owedWithdrawal: 0n,
+          matureOf: 10_000n * 10n ** 18n,
+          pendingAmount: 0n,
+          pendingSince: 0,
+          discountBps: 0,
+        };
+      },
+    });
+    const k = new KeyService({ sql, chain, chainId: 31337, now: () => NOW });
+    const key = newKey();
+    const rows = await Promise.all(Array.from({ length: 25 }, () => k.lookup(key)));
+    expect(selects).toBe(1);
+    expect(k.lookups).toBe(1);
+    expect(new Set(rows.map((r) => r.hash)).size).toBe(1);
+    await k.lookup(key); // the flight ended: a later call reads again
+    expect(selects).toBe(2);
+    const tiers = await Promise.all(Array.from({ length: 25 }, () => k.tierOf(A)));
+    expect(new Set(tiers)).toEqual(new Set([2]));
+    expect(accountReads).toBe(1);
+  });
+});
+
+describe("wrapped signature detector", () => {
+  const sig = signatureToHex({ r: `0x${"11".repeat(32)}`, s: `0x${"22".repeat(32)}`, yParity: 0 });
+  test("a plain signature is not wrapped", () => {
+    expect(isWrappedSignature(sig)).toBe(false);
+    expect(isWrappedSignature("0x")).toBe(false);
+  });
+  test("an ERC-6492 wrapper is detected", () => {
+    const w = serializeErc6492Signature({ address: A, data: "0x1234", signature: sig });
+    expect(isWrappedSignature(w)).toBe(true);
+  });
+  test("an ERC-8010 wrapper is detected", async () => {
+    // anvil's public test key 0
+    const acct = privateKeyToAccount(
+      "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+    );
+    const authorization = await acct.signAuthorization({ address: A, chainId: 31337, nonce: 0 });
+    const w = serializeErc8010Signature({ authorization, signature: sig });
+    expect(isWrappedSignature(w)).toBe(true);
   });
 });

@@ -114,6 +114,9 @@ export class KeyService {
   private readonly known: Lru<Hex, { row: KeyRow; at: number }>;
   private readonly unknown = new Lru<Hex, number>(MAX_UNKNOWN);
   private tierWarnAt = Number.NEGATIVE_INFINITY;
+  /** One in-flight read per key hash and per account: concurrent callers share it (single flight). */
+  private readonly keyFlights = new Map<Hex, Promise<KeyRow>>();
+  private readonly tierFlights = new Map<Address, Promise<number>>();
   /** Database lookups of a key (for tests and metrics). */
   lookups = 0;
 
@@ -179,6 +182,18 @@ export class KeyService {
   async lookup(apiKey: string): Promise<KeyRow> {
     if (!KEY_PATTERN.test(apiKey)) throw new ApiError("API_KEY_INVALID");
     const hash = hashKey(apiKey);
+    const flight = this.keyFlights.get(hash);
+    if (flight) return flight;
+    const p = this.readKey(hash);
+    this.keyFlights.set(hash, p);
+    try {
+      return await p;
+    } finally {
+      this.keyFlights.delete(hash);
+    }
+  }
+
+  private async readKey(hash: Hex): Promise<KeyRow> {
     const want = b(hash);
     this.lookups++;
     const [row] = await this.o.sql<
@@ -222,9 +237,24 @@ export class KeyService {
   /** The rate tier is the discount tier: matureOf against tiers(), cached 10 minutes (spec §8.6). When the chain
    *  cannot be read, the last known tier (or 0) is used for 30 seconds, with one warning per such window. */
   async tierOf(account: Address): Promise<number> {
-    const now = this.ms();
     const hit = this.tiers.get(account);
-    if (hit && now < hit.until) return hit.tier;
+    if (hit && this.ms() < hit.until) return hit.tier;
+    const flight = this.tierFlights.get(account);
+    if (flight) return flight;
+    const p = this.readTier(account, hit);
+    this.tierFlights.set(account, p);
+    try {
+      return await p;
+    } finally {
+      this.tierFlights.delete(account);
+    }
+  }
+
+  private async readTier(
+    account: Address,
+    hit: { tier: number; until: number } | undefined,
+  ): Promise<number> {
+    const now = this.ms();
     try {
       const [a, t] = await Promise.all([this.o.chain.account(account), this.o.chain.tiers()]);
       const tier = tierOf(a.matureOf, t);
