@@ -19,6 +19,12 @@ export const ERROR_MESSAGES = {
   RELAY_ACCOUNT_CAP: "This account has used today's relayed trades.",
   RELAY_GLOBAL_CAP: "Today's relay budget is used up. Send the transaction directly.",
   RELAY_DUPLICATE: "This intent was already relayed.",
+  RELAY_OWNER_CONTRACT:
+    "This account holds code (a contract or a delegated account), so it is not relayed. Send the transaction directly.",
+  RELAY_GAS_LIMIT:
+    "This trade needs more gas than the relayer allows. Send the transaction directly.",
+  RELAY_FEE_CAP:
+    "Network fees are above the relayer fee cap now. Try again later or send the transaction directly.",
   STREAM_BACKPRESSURE: "The stream connection fell too far behind and was closed.",
   UPSTREAM_RPC: "The chain could not be read. Try again.",
   INDEXER_BEHIND: "The indexer has not reached the requested block yet.",

@@ -16,7 +16,7 @@ import { type ApiChain, rpcChain } from "./chain.ts";
 import type { ApiConfig } from "./config.ts";
 import { API_VERSION, type Meta } from "./envelope.ts";
 import type { Guard } from "./procs/registry.ts";
-import { RelayService } from "./trade/relay.ts";
+import { RelayService, SWEEP_EVERY_MS } from "./trade/relay.ts";
 import { TxSender } from "./trade/sender.ts";
 import { UsdgService } from "./trade/usdg.ts";
 
@@ -128,9 +128,20 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
         rpcUrl: cfg.rpcUrl,
         key: cfg.relayerPrivateKey,
         gasMarginBps: cfg.gasMarginBps,
+        maxGas: cfg.relayMaxGas,
         maxFeeGwei: cfg.maxFeeGwei,
       }),
     );
+  const relay = deps.services.relay as RelayService | undefined;
+  if (relay) {
+    // Rows left `sent` by an earlier run (or a lost receipt) are resolved now and then every minute.
+    const sweep = () =>
+      relay.sweep().catch((e) => log("warn", "relay sweep failed", { error: safeErrorText(e) }));
+    await sweep();
+    const t = setInterval(sweep, SWEEP_EVERY_MS);
+    t.unref?.();
+    timers.push(t);
+  }
   const purge = setInterval(() => {
     h.sql`delete from trade_intents where expires_at < now() - interval '1 hour'`.catch((e) =>
       log("warn", "intent purge failed", { error: safeErrorText(e) }),

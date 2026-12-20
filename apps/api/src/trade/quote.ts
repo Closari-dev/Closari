@@ -1,9 +1,10 @@
 import { clsrStakingAbi, iLMSRMarketAbi, lmsr, settlementOracleAbi } from "@closari/core";
 import { fromTs, type Sql, toAddress } from "@closari/db";
-import { revertName, withErrors } from "@closari/service";
+import { withErrors } from "@closari/service";
 import type { Abi, Address } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
+import { revertOf } from "./revert.ts";
 
 const RAMP_WINDOW = 1_800;
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -72,7 +73,7 @@ const settle = <T>(p: Promise<T>): Promise<Settled<T>> =>
   );
 function value<T>(s: Settled<T>): T {
   if (s.ok) return s.v;
-  const name = revertName(s.e);
+  const name = revertOf(s.e);
   if (name) throw new ApiError("SIMULATION_REVERTED", { error: name });
   throw s.e;
 }

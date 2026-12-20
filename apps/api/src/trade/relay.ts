@@ -1,7 +1,16 @@
 import { lMSRMarketAbi } from "@closari/core";
-import { getState, numeric, setState } from "@closari/db";
-import { revertName, safeErrorText } from "@closari/service";
-import { type Abi, type Hex, parseSignature, recoverTypedDataAddress } from "viem";
+import { numeric, toAddress, toHex } from "@closari/db";
+import { isInsufficientFunds, safeErrorText } from "@closari/service";
+import {
+  type Abi,
+  type Address,
+  type Hex,
+  parseAbi,
+  parseSignature,
+  recoverTypedDataAddress,
+  TransactionNotFoundError,
+  TransactionReceiptNotFoundError,
+} from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
 import {
@@ -10,19 +19,31 @@ import {
   type IntentJson,
   intentFromJson,
   intentHash,
+  PERMIT2,
   permit2TypedData,
 } from "./intent.ts";
 import { marketMeta } from "./quote.ts";
-import type { Call, TxSender } from "./sender.ts";
-import type { UsdgService } from "./usdg.ts";
+import { bumpReverts, pauseRelay, relayPaused, resetReverts } from "./relay-state.ts";
+import { maybeBroadcast, revertOf } from "./revert.ts";
+import { type Call, FeeCapError, GasCeilingError, type Prepared, type TxSender } from "./sender.ts";
+import { type UsdgService, usdgAbi } from "./usdg.ts";
 
 export const AUTO_PAUSE_REVERTS = 5;
+/** Receipt sweep period, and the age after which a `sent` row the chain does not know is marked dropped. */
+export const SWEEP_EVERY_MS = 60_000;
+export const STALE_SENT_SECONDS = 900;
 export type RelayInput =
   | { intentId: Hex; signature: Hex }
   | { intent: IntentJson; mode: "eip3009" | "permit2"; signature: Hex };
+export type RelayOutcome = "mined" | "reverted" | "superseded";
+type SentRow = { id: number; account: Address; market: Address; mode: string; intentId: Hex };
 const b = (h: string) => Buffer.from(h.slice(2), "hex");
-/** Statuses that count against the caps (spec adjustment 21). */
-const COUNTED = ["sent", "mined", "reverted"];
+/** Statuses that count against the caps (spec adjustment 21). A `sent` row holds its reservation (gas limit × max
+ *  fee) in fee_wei until its receipt replaces it with the fee paid, so the gas cap never undercounts. */
+const COUNTED = ["sent", "mined", "reverted", "superseded"];
+const permit2Abi = parseAbi([
+  "function nonceBitmap(address owner, uint256 wordPos) view returns (uint256)",
+]);
 
 /** The intent and its hash, or BAD_REQUEST: a client-sent intent can hold values no ABI word can carry. */
 function parseIntent(j: IntentJson): { t: Intent; id: Hex } {
@@ -35,8 +56,8 @@ function parseIntent(j: IntentJson): { t: Intent; id: Hex } {
 }
 
 export class RelayService {
-  private reverts = 0;
-  /** Serialises the duplicate and cap checks with the row insert, so concurrent requests cannot pass a cap. */
+  /** Serialises everything from the duplicate and cap checks to the broadcast, so concurrent requests cannot pass a
+   *  cap, a pause cannot be missed, and the relayer's nonces stay in order. */
   private gate: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -50,21 +71,11 @@ export class RelayService {
 
   /** The env switch (RELAY_ENABLED) and the database flag (relay.paused, set by relay:pause or an auto-pause). */
   async enabled(): Promise<boolean> {
-    return (
-      this.deps.cfg.relayEnabled &&
-      (await getState<boolean>(this.deps.sql, "relay.paused")) !== true
-    );
+    return this.deps.cfg.relayEnabled && !(await relayPaused(this.deps.sql));
   }
 
-  async pause(reason: string, detail: Record<string, unknown> = {}): Promise<void> {
-    await setState(this.deps.sql, "relay.paused", true);
-    await this.deps.alerts.raise(
-      "relayAutoPaused",
-      `relayAutoPaused:${reason}`,
-      "warn",
-      "relaying paused automatically",
-      { reason, ...detail },
-    );
+  pause(reason: string, detail: Record<string, unknown> = {}): Promise<void> {
+    return pauseRelay(this.deps.sql, this.deps.alerts, reason, detail);
   }
 
   private exclusive<T>(f: () => Promise<T>): Promise<T> {
@@ -76,6 +87,9 @@ export class RelayService {
   /** Spec §8.4 relay steps 1 and 3–8 (step 2, the geofence, is in the procedure). Buys only (D39). */
   async relay(input: RelayInput): Promise<{ relayId: number; txHash: Hex }> {
     const deps = this.deps;
+    const client = deps.client;
+    // The relayer's call is always simulated first; without a chain client nothing is sent.
+    if (!client) throw new ApiError("UPSTREAM_RPC");
     if (!(await this.enabled())) throw new ApiError("RELAY_DISABLED");
     const sql = deps.sql;
     let parsed: { t: Intent; id: Hex };
@@ -112,6 +126,10 @@ export class RelayService {
       signature: input.signature,
     } as Parameters<typeof recoverTypedDataAddress>[0]).catch(() => null);
     if (!signer || signer !== t.owner) throw new ApiError("SIGNATURE_INVALID");
+    // A contract wallet or an EIP-7702 delegated account can make its own call revert or burn gas at the relayer's
+    // cost (a fallback, a hook on the token pull): such owners send their trades directly.
+    const code = await client.getCode({ address: t.owner });
+    if (code && code !== "0x") throw new ApiError("RELAY_OWNER_CONTRACT");
     let call: Call;
     try {
       call =
@@ -149,92 +167,232 @@ export class RelayService {
     } catch {
       throw new ApiError("SIGNATURE_INVALID");
     }
-    const relayId = await this.exclusive(async () => {
-      const [dup] = await sql<{ id: number }[]>`select id from relays where intent_id = ${b(id)}`;
-      if (dup) throw new ApiError("RELAY_DUPLICATE", { relayId: Number(dup.id) });
-      const day = new Date(deps.now() * 1_000).toISOString().slice(0, 10);
-      const [mine] = await sql<{ n: number }[]>`
-        select count(*)::int as n from relays
-        where account = ${b(t.owner)} and utc_day = ${day} and status in ${sql(COUNTED)}`;
-      if ((mine?.n ?? 0) >= deps.cfg.relayPerAccountDay)
-        throw new ApiError("RELAY_ACCOUNT_CAP", { perDay: deps.cfg.relayPerAccountDay });
-      const [all] = await sql<{ n: number; gas: string }[]>`
-        select count(*)::int as n, coalesce(sum(fee_wei), 0)::text as gas from relays
-        where utc_day = ${day} and status in ${sql(COUNTED)}`;
-      if (
-        (all?.n ?? 0) >= deps.cfg.relayDailyMax ||
-        (deps.cfg.relayDailyGasWei !== undefined &&
-          BigInt(all?.gas ?? "0") >= deps.cfg.relayDailyGasWei)
-      )
-        throw new ApiError("RELAY_GLOBAL_CAP");
-      if (
-        deps.cfg.relayMinBalanceWei !== undefined &&
-        (await this.sender.balance()) < deps.cfg.relayMinBalanceWei
-      ) {
+    return this.exclusive(() => this.gateAndSend(t, id, mode, call));
+  }
+
+  private async gateAndSend(
+    t: Intent,
+    id: Hex,
+    mode: "eip3009" | "permit2",
+    call: Call,
+  ): Promise<{ relayId: number; txHash: Hex }> {
+    const deps = this.deps;
+    const sql = deps.sql;
+    // A pause can land while this request waited for the gate.
+    if (!(await this.enabled())) throw new ApiError("RELAY_DISABLED");
+    const [dup] = await sql<{ id: number }[]>`select id from relays where intent_id = ${b(id)}`;
+    if (dup) throw new ApiError("RELAY_DUPLICATE", { relayId: Number(dup.id) });
+    const day = new Date(deps.now() * 1_000).toISOString().slice(0, 10);
+    const [mine] = await sql<{ n: number }[]>`
+      select count(*)::int as n from relays
+      where account = ${b(t.owner)} and utc_day = ${day} and status in ${sql(COUNTED)}`;
+    if ((mine?.n ?? 0) >= deps.cfg.relayPerAccountDay)
+      throw new ApiError("RELAY_ACCOUNT_CAP", { perDay: deps.cfg.relayPerAccountDay });
+    const [all] = await sql<{ n: number; gas: string }[]>`
+      select count(*)::int as n, coalesce(sum(fee_wei), 0)::text as gas from relays
+      where utc_day = ${day} and status in ${sql(COUNTED)}`;
+    const spent = BigInt(all?.gas ?? "0");
+    if ((all?.n ?? 0) >= deps.cfg.relayDailyMax || spent >= deps.cfg.relayDailyGasWei)
+      throw new ApiError("RELAY_GLOBAL_CAP");
+    if (
+      deps.cfg.relayMinBalanceWei !== undefined &&
+      (await this.sender.balance()) < deps.cfg.relayMinBalanceWei
+    ) {
+      await this.pause("lowBalance", { relayer: this.sender.address });
+      throw new ApiError("RELAY_DISABLED");
+    }
+    let p: Prepared;
+    try {
+      p = await this.sender.prepare(call);
+    } catch (e) {
+      throw await this.prepareError(e);
+    }
+    await deps.alerts.clear("relayFeeCap");
+    // The worst case of this transaction must fit too.
+    if (spent + p.reserveWei > deps.cfg.relayDailyGasWei) throw new ApiError("RELAY_GLOBAL_CAP");
+    const [row] = await sql<{ id: number }[]>`
+      insert into relays (intent_id, account, market, mode, utc_day, status, tx, fee_wei)
+      values (${b(id)}, ${b(t.owner)}, ${b(t.market)}, ${mode}, ${day}, 'sent', ${b(p.hash)},
+              ${numeric(sql, p.reserveWei)})
+      on conflict (intent_id) do nothing returning id`;
+    if (!row) throw new ApiError("RELAY_DUPLICATE");
+    const relayId = Number(row.id);
+    try {
+      await this.sender.broadcast(p);
+    } catch (e) {
+      if (maybeBroadcast(e)) {
+        // It may be in the mempool: keep the row `sent` with its hash; the receipt sweep resolves it.
+        deps.log("warn", "relay broadcast unconfirmed", { relayId, error: safeErrorText(e) });
+        return { relayId, txHash: p.hash };
+      }
+      const funds = isInsufficientFunds(e);
+      const name = revertOf(e);
+      await sql`update relays set status = 'dropped', fee_wei = null,
+        error_code = ${funds ? "INSUFFICIENT_FUNDS" : (name ?? "SEND_FAILED")} where id = ${relayId}`;
+      deps.log("warn", "relay send failed", { relayId, error: safeErrorText(e) });
+      if (funds) {
         await this.pause("lowBalance", { relayer: this.sender.address });
         throw new ApiError("RELAY_DISABLED");
       }
-      try {
-        await deps.client?.simulateContract({ ...call, account: this.sender.address } as never);
-      } catch (e) {
-        const name = revertName(e);
-        if (name === "CorporateActionVisible") throw new ApiError("CORPORATE_ACTION_STOP");
-        if (name) throw new ApiError("SIMULATION_REVERTED", { error: name });
-        throw e;
-      }
-      const [row] = await sql<{ id: number }[]>`
-        insert into relays (intent_id, account, market, mode, utc_day, status)
-        values (${b(id)}, ${b(t.owner)}, ${b(t.market)}, ${mode}, ${day}, 'sent')
-        on conflict (intent_id) do nothing returning id`;
-      if (!row) throw new ApiError("RELAY_DUPLICATE");
-      return Number(row.id);
-    });
-    let hash: Hex;
-    try {
-      hash = await this.sender.send(call);
-    } catch (e) {
-      const name = revertName(e);
-      await sql`update relays set status = 'dropped', error_code = ${name ?? "SEND_FAILED"}
-        where id = ${relayId}`;
-      deps.log("warn", "relay send failed", { relayId, error: safeErrorText(e) });
-      throw new ApiError("SIMULATION_REVERTED", { error: name ?? "send failed" });
+      if (name) throw new ApiError("SIMULATION_REVERTED", { error: name });
+      throw new ApiError("UPSTREAM_RPC");
     }
-    await sql`update relays set tx = ${b(hash)} where id = ${relayId}`;
-    void this.track(relayId, hash);
-    return { relayId, txHash: hash };
+    void this.track(relayId, p.hash);
+    return { relayId, txHash: p.hash };
+  }
+
+  /** The ApiError for a failure before anything was signed or sent. */
+  private async prepareError(e: unknown): Promise<unknown> {
+    if (e instanceof GasCeilingError)
+      return new ApiError("RELAY_GAS_LIMIT", {
+        estimate: e.estimate.toString(),
+        ceiling: this.deps.cfg.relayMaxGas.toString(),
+      });
+    if (e instanceof FeeCapError) {
+      await this.deps.alerts.raise(
+        "relayFeeCap",
+        "relayFeeCap",
+        "warn",
+        "MAX_FEE_GWEI is below the base fee: relays are refused until fees fall",
+        { baseFeePerGas: e.baseFeePerGas.toString(), capPerGas: e.capPerGas.toString() },
+      );
+      return new ApiError("RELAY_FEE_CAP");
+    }
+    if (isInsufficientFunds(e)) {
+      await this.pause("lowBalance", { relayer: this.sender.address });
+      return new ApiError("RELAY_DISABLED");
+    }
+    const name = revertOf(e);
+    if (name === "CorporateActionVisible") return new ApiError("CORPORATE_ACTION_STOP");
+    if (name) return new ApiError("SIMULATION_REVERTED", { error: name });
+    return e;
   }
 
   private async track(relayId: number, hash: Hex): Promise<void> {
     try {
       const r = await this.deps.client?.waitForTransactionReceipt({ hash, timeout: 180_000 });
-      if (!r) return;
-      await this.recordOutcome(
-        relayId,
-        r.status === "success" ? "mined" : "reverted",
-        r.gasUsed,
-        r.gasUsed * r.effectiveGasPrice,
-      );
+      if (r) await this.settleReceipt(relayId, r);
     } catch (e) {
+      // Left `sent`: the sweep fetches the receipt later.
       this.deps.log("warn", "relay receipt not seen", { relayId, error: safeErrorText(e) });
     }
   }
 
-  /** Counts consecutive reverted relays; the fifth pauses relaying (spec §8.4 kill switch). */
+  /** Mined, reverted, or superseded (reverted because the same intent ran in another transaction). */
+  async settleReceipt(
+    relayId: number,
+    r: { status: "success" | "reverted"; gasUsed: bigint; effectiveGasPrice: bigint },
+  ): Promise<RelayOutcome | null> {
+    let outcome: RelayOutcome = r.status === "success" ? "mined" : "reverted";
+    if (outcome === "reverted") {
+      const row = await this.sentRow(relayId);
+      if (row && (await this.ranElsewhere(row))) outcome = "superseded";
+    }
+    const done = await this.recordOutcome(
+      relayId,
+      outcome,
+      r.gasUsed,
+      r.gasUsed * r.effectiveGasPrice,
+    );
+    return done ? outcome : null;
+  }
+
+  private async sentRow(relayId: number): Promise<SentRow | null> {
+    const [row] = await this.deps.sql<
+      { id: number; account: Buffer; market: Buffer; mode: string; intent_id: Buffer }[]
+    >`select id, account, market, mode, intent_id from relays where id = ${relayId}`;
+    return row
+      ? {
+          id: Number(row.id),
+          account: toAddress(row.account),
+          market: toAddress(row.market),
+          mode: row.mode,
+          intentId: toHex(row.intent_id),
+        }
+      : null;
+  }
+
+  /** The intent's EIP-3009 authorisation or Permit2 nonce is spent: someone else's transaction ran it. */
+  async ranElsewhere(row: SentRow): Promise<boolean> {
+    const client = this.deps.client;
+    if (!client) return false;
+    try {
+      if (row.mode === "eip3009")
+        return await client.readContract({
+          address: this.deps.contracts.usdg,
+          abi: usdgAbi,
+          functionName: "authorizationState",
+          args: [row.account, row.intentId],
+        });
+      const nonce = BigInt(row.intentId);
+      const bitmap = await client.readContract({
+        address: PERMIT2,
+        abi: permit2Abi,
+        functionName: "nonceBitmap",
+        args: [row.account, nonce >> 8n],
+      });
+      return ((bitmap >> (nonce & 255n)) & 1n) === 1n;
+    } catch (e) {
+      this.deps.log("warn", "relay nonce check failed", {
+        relayId: row.id,
+        error: safeErrorText(e),
+      });
+      return false;
+    }
+  }
+
+  /** Records a `sent` row's outcome once (a second call for the same row changes nothing and returns false).
+   *  Consecutive reverts are counted in service_state; the fifth pauses relaying (spec §8.4 kill switch). */
   async recordOutcome(
     relayId: number,
-    status: "mined" | "reverted",
+    status: RelayOutcome,
     gasUsed: bigint,
     feeWei: bigint,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const sql = this.deps.sql;
-    await sql`update relays set status = ${status}, gas_used = ${Number(gasUsed)},
-      fee_wei = ${numeric(sql, feeWei)} where id = ${relayId}`;
-    if (status === "mined") {
-      this.reverts = 0;
-      return;
+    const [row] = await sql<{ id: number }[]>`
+      update relays set status = ${status}, gas_used = ${Number(gasUsed)}, fee_wei = ${numeric(sql, feeWei)}
+      where id = ${relayId} and status = 'sent' returning id`;
+    if (!row) return false;
+    if (status === "mined") await resetReverts(sql);
+    else if (status === "reverted") {
+      const n = await bumpReverts(sql);
+      if (n >= AUTO_PAUSE_REVERTS) await this.pause("reverts", { consecutive: n });
     }
-    this.reverts += 1;
-    if (this.reverts >= AUTO_PAUSE_REVERTS)
-      await this.pause("reverts", { consecutive: this.reverts });
+    return true;
+  }
+
+  /** Fetches receipts for `sent` rows (at startup and every SWEEP_EVERY_MS); a row the chain has never seen after
+   *  STALE_SENT_SECONDS is marked dropped. Returns how many rows it resolved. */
+  async sweep(): Promise<number> {
+    const client = this.deps.client;
+    if (!client) return 0;
+    const rows = await this.deps.sql<{ id: number; tx: Buffer; age: number }[]>`
+      select id, tx, extract(epoch from now() - created_at)::int as age from relays
+      where status = 'sent' and tx is not null order by id`;
+    let n = 0;
+    for (const row of rows) {
+      const id = Number(row.id);
+      const hash = toHex(row.tx);
+      try {
+        const r = await client.getTransactionReceipt({ hash });
+        if (await this.settleReceipt(id, r)) n++;
+      } catch (e) {
+        if (!(e instanceof TransactionReceiptNotFoundError)) {
+          this.deps.log("warn", "relay sweep failed", { relayId: id, error: safeErrorText(e) });
+          continue;
+        }
+        if (row.age < STALE_SENT_SECONDS) continue;
+        const known = await client.getTransaction({ hash }).then(
+          () => true,
+          (x) => !(x instanceof TransactionNotFoundError),
+        );
+        if (known) continue;
+        const [d] = await this.deps.sql`update relays set status = 'dropped', fee_wei = null,
+          error_code = 'NOT_MINED' where id = ${id} and status = 'sent' returning id`;
+        if (d) n++;
+      }
+    }
+    return n;
   }
 }

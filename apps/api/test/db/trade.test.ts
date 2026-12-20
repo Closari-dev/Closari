@@ -1,15 +1,19 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { iLMSRMarketAbi } from "@closari/core";
+import { housePoolAbi, iLMSRMarketAbi, lMSRMarketAbi } from "@closari/core";
 import { setState } from "@closari/db";
 import { noPg } from "@closari/db/testing";
 import { send, usdgAbi } from "@closari/indexer/testing";
 import { acct, PERMIT2 } from "@closari/keeper/anvil";
-import type { Address, Hex } from "viem";
+import { revertName, withErrors } from "@closari/service";
+import { type Abi, type Address, createWalletClient, type Hex, http, parseSignature } from "viem";
+import { foundry } from "viem/chains";
 import { createApp } from "../../src/app.ts";
 import { loadApiConfig } from "../../src/config.ts";
 import { type ApiDeps, openApi } from "../../src/deps.ts";
 import { FALLBACK_GAS } from "../../src/trade/build.ts";
+import { type IntentJson, intentFromJson } from "../../src/trade/intent.ts";
 import type { RelayService } from "../../src/trade/relay.ts";
+import { relayReverts, resetReverts, resumeRelay } from "../../src/trade/relay-state.ts";
 import { deriveDomain, type UsdgService } from "../../src/trade/usdg.ts";
 import { type Stack, startStack } from "../stack.ts";
 import { call } from "../support.ts";
@@ -302,7 +306,50 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     }
   }, 300_000);
 
-  test("pause flag, automatic pause after 5 reverts, low balance, and no key", async () => {
+  /** Relay rows outside any cap day, in status `sent`, for the counter and sweep tests. */
+  const fakeSent = async (n: number, extra: { tx?: Hex; ageSeconds?: number } = {}) => {
+    const ids: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const id = Buffer.from(crypto.getRandomValues(new Uint8Array(32)));
+      const tx = extra.tx ? Buffer.from(extra.tx.slice(2), "hex") : null;
+      const [r] = await s.t.sql`
+        insert into relays (intent_id, account, market, mode, utc_day, status, tx, created_at)
+        values (${id}, ${Buffer.from(acct(3).address.slice(2), "hex")}, ${Buffer.from(m0.slice(2), "hex")},
+                'eip3009', '2000-01-01', 'sent', ${tx}, now() - make_interval(secs => ${extra.ageSeconds ?? 0}))
+        returning id`;
+      ids.push(Number(r?.id));
+    }
+    return ids;
+  };
+  const paused = async () =>
+    (await s.t.sql`select value from service_state where key = 'relay.paused'`)[0]?.value;
+  const reverts = async () => relayReverts(s.t.sql);
+  const openAlert = async (key: string) =>
+    (
+      await s.t
+        .sql`select count(*)::int as n from alerts where key = ${key} and resolved_at is null`
+    )[0]?.n;
+  /** Sends without a simulation or an estimate, so a reverting call is mined; returns the hash. */
+  const sendUnchecked = async (
+    a: ReturnType<typeof acct>,
+    to: Address,
+    abi: unknown,
+    fn: string,
+    args: unknown[],
+  ) => {
+    const w = createWalletClient({ account: a, chain: foundry, transport: http(s.chain.rpc) });
+    const hash = await w.writeContract({
+      address: to,
+      abi,
+      functionName: fn,
+      args,
+      gas: 500_000n,
+    } as never);
+    await s.chain.client.waitForTransactionReceipt({ hash });
+    return hash;
+  };
+
+  test("pause flag, consecutive reverts kept across a restart, resume resets, low balance, and no key", async () => {
     await setState(s.t.sql, "relay.paused", true);
     const x = await signedBuy(acct(11));
     expect(
@@ -310,20 +357,36 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         post(s, "/v1/trades/relay", { intentId: x.build.intentId, signature: x.signature }),
       ),
     ).toMatchObject({ code: "RELAY_DISABLED" });
-    await setState(s.t.sql, "relay.paused", false);
+    await resumeRelay(s.t.sql);
     const relay = s.deps.services.relay as RelayService;
-    const [row] = await s.t.sql`select id from relays order by id desc limit 1`;
-    for (let i = 0; i < 5; i++) await relay.recordOutcome(Number(row?.id), "reverted", 21_000n, 1n);
-    expect(
-      (await s.t.sql`select value from service_state where key = 'relay.paused'`)[0]?.value,
-    ).toBe(true);
-    expect(
-      (
-        await s.t.sql`select count(*)::int as n from alerts where key = 'relayAutoPaused:reverts'`
-      )[0]?.n,
-    ).toBe(1);
-    await relay.recordOutcome(Number(row?.id), "mined", 21_000n, 1n);
-    await setState(s.t.sql, "relay.paused", false);
+    const rows = await fakeSent(7);
+    // A row's outcome is recorded once.
+    expect(await relay.recordOutcome(rows[0] as number, "reverted", 21_000n, 1n)).toBe(true);
+    expect(await relay.recordOutcome(rows[0] as number, "reverted", 21_000n, 1n)).toBe(false);
+    for (const id of rows.slice(1, 3)) await relay.recordOutcome(id, "reverted", 21_000n, 1n);
+    expect(await reverts()).toBe(3);
+    // A restarted API keeps counting from the database.
+    const again = await openApi(loadApiConfig(s.env), { log: () => {} });
+    const relay2 = again.services.relay as RelayService;
+    await relay2.recordOutcome(rows[3] as number, "reverted", 21_000n, 1n);
+    expect(await paused()).toBe(false);
+    await relay2.recordOutcome(rows[4] as number, "reverted", 21_000n, 1n);
+    expect(await paused()).toBe(true);
+    expect(await openAlert("relayAutoPaused:reverts")).toBe(1);
+    expect(await reverts()).toBe(0); // the pause resets the counter
+    await close(again);
+    // relay:resume clears the flag, resets the counter and resolves the alert; one more revert does not pause.
+    await relay.recordOutcome(rows[5] as number, "reverted", 21_000n, 1n);
+    expect(await reverts()).toBe(1);
+    await resumeRelay(s.t.sql);
+    expect([await paused(), await reverts(), await openAlert("relayAutoPaused:reverts")]).toEqual([
+      false,
+      0,
+      0,
+    ]);
+    await relay.recordOutcome(rows[6] as number, "reverted", 21_000n, 1n);
+    expect([await paused(), await reverts()]).toEqual([false, 1]);
+    await resetReverts(s.t.sql);
     const low = await openApi(
       loadApiConfig({ ...s.env, RELAY_MIN_BALANCE_WEI: (10n ** 30n).toString() }),
       { log: () => {} },
@@ -339,13 +402,8 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         ),
       ),
     ).toMatchObject({ code: "RELAY_DISABLED" });
-    expect(
-      (
-        await s.t
-          .sql`select count(*)::int as n from alerts where key = 'relayAutoPaused:lowBalance'`
-      )[0]?.n,
-    ).toBe(1);
-    await setState(s.t.sql, "relay.paused", false);
+    expect(await openAlert("relayAutoPaused:lowBalance")).toBe(1);
+    await resumeRelay(s.t.sql);
     await close(low);
     const { RELAYER_PRIVATE_KEY: _k, ...noKey } = s.env;
     const none = await openApi(loadApiConfig(noKey), { log: () => {} });
@@ -377,16 +435,234 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     await close(off);
   });
 
-  test("pool build: deposit with its EIP-3009 typed data, and the withdrawal calls", async () => {
-    const from = acct(6).address;
-    const d = await data(post(s, "/v1/pool/build", { kind: "deposit", from, assets: 5_000_000n }));
+  test("the sweep resolves stale sent rows: mined, reverted (counted), and unknown to the chain (dropped)", async () => {
+    const relay = s.deps.services.relay as RelayService;
+    const okHash = await sendUnchecked(acct(6), s.usdg, usdgAbi, "approve", [m0, 2n ** 255n]);
+    // maxTotal 0: the market's slippage check reverts.
+    const badHash = await sendUnchecked(acct(6), m0, iLMSRMarketAbi, "buy", [
+      0,
+      1_000_000n,
+      0n,
+      2n ** 63n,
+      ZERO,
+    ]);
+    const [okRow] = await fakeSent(1, { tx: okHash });
+    const [badRow] = await fakeSent(1, { tx: badHash });
+    const [lostRow] = await fakeSent(1, { tx: `0x${"ab".repeat(32)}`, ageSeconds: 3_600 });
+    const [freshRow] = await fakeSent(1, { tx: `0x${"cd".repeat(32)}` });
+    expect(await relay.sweep()).toBe(3);
+    const status = async (id: number | undefined) =>
+      (
+        await s.t
+          .sql`select status, fee_wei::text as fee, error_code from relays where id = ${id as number}`
+      )[0];
+    const ok = await s.chain.client.getTransactionReceipt({ hash: okHash });
+    expect(await status(okRow)).toMatchObject({
+      status: "mined",
+      fee: (ok.gasUsed * ok.effectiveGasPrice).toString(),
+    });
+    expect((await status(badRow))?.status).toBe("reverted");
+    expect(await status(lostRow)).toMatchObject({ status: "dropped", error_code: "NOT_MINED" });
+    expect((await status(freshRow))?.status).toBe("sent");
+    // Swept in id order: the mined row resets the counter, the reverted one counts.
+    expect(await reverts()).toBe(1);
+    await resetReverts(s.t.sql);
+    await s.t.sql`update relays set status = 'dropped' where id = ${freshRow as number}`;
+  });
+
+  test("a reverted relay whose intent ran in another transaction is superseded and not counted", async () => {
+    await resetReverts(s.t.sql);
+    const relay = s.deps.services.relay as RelayService;
+    const { build, signature } = await signedBuy(acct(9));
+    const t = intentFromJson(build.intent as IntentJson);
+    const sig = parseSignature(signature);
+    // Someone else sends the same signed buy directly.
+    await send(s.chain, acct(0), m0, lMSRMarketAbi, "buyWithAuthorization", [
+      t,
+      0n,
+      t.deadline,
+      Number(sig.v),
+      sig.r,
+      sig.s,
+    ]);
+    const [r] = await s.t.sql`
+      insert into relays (intent_id, account, market, mode, utc_day, status)
+      values (${Buffer.from((build.intentId as string).slice(2), "hex")}, ${Buffer.from(t.owner.slice(2), "hex")},
+              ${Buffer.from(m0.slice(2), "hex")}, 'eip3009', '2000-01-01', 'sent') returning id`;
+    expect(
+      await relay.settleReceipt(Number(r?.id), {
+        status: "reverted",
+        gasUsed: 60_000n,
+        effectiveGasPrice: 1n,
+      }),
+    ).toBe("superseded");
+    expect(await reverts()).toBe(0);
+    const [other] = await fakeSent(1);
+    expect(
+      await relay.settleReceipt(other as number, {
+        status: "reverted",
+        gasUsed: 60_000n,
+        effectiveGasPrice: 1n,
+      }),
+    ).toBe("reverted");
+    expect(await reverts()).toBe(1);
+    await resetReverts(s.t.sql);
+  });
+
+  test("an owner with code is refused; an estimate above RELAY_MAX_GAS is refused; a fee cap below the base fee is refused", async () => {
+    const owner = acct(8);
+    const x = await signedBuy(owner);
+    // An EIP-7702 delegation designator: the account now runs code.
+    await s.chain.test.setCode({ address: owner.address, bytecode: `0xef0100${"11".repeat(20)}` });
+    expect(
+      await err(
+        post(s, "/v1/trades/relay", { intentId: x.build.intentId, signature: x.signature }),
+      ),
+    ).toMatchObject({ code: "RELAY_OWNER_CONTRACT" });
+    await s.chain.test.setCode({ address: owner.address, bytecode: "0x" });
+    const tight = await openApi(loadApiConfig({ ...s.env, RELAY_MAX_GAS: "60000" }), {
+      log: () => {},
+    });
+    const y = await signedBuy(acct(11));
+    const e = await err(
+      post(
+        s,
+        "/v1/trades/relay",
+        { intentId: y.build.intentId, signature: y.signature },
+        createApp(tight),
+      ),
+    );
+    expect(e).toMatchObject({ code: "RELAY_GAS_LIMIT", details: { ceiling: "60000" } });
+    expect(BigInt(e.details?.estimate as string) > 60_000n).toBe(true);
+    await close(tight);
+    expect(
+      await s.t
+        .sql`select id from relays where intent_id = ${Buffer.from((y.build.intentId as string).slice(2), "hex")}`,
+    ).toHaveLength(0);
+    await s.chain.test.setNextBlockBaseFeePerGas({ baseFeePerGas: 50_000_000_000n });
+    await s.chain.test.mine({ blocks: 1 });
+    const capped = await openApi(loadApiConfig({ ...s.env, MAX_FEE_GWEI: "10" }), {
+      log: () => {},
+    });
+    expect(
+      await err(
+        post(
+          s,
+          "/v1/trades/relay",
+          { intentId: y.build.intentId, signature: y.signature },
+          createApp(capped),
+        ),
+      ),
+    ).toMatchObject({ code: "RELAY_FEE_CAP" });
+    expect(await openAlert("relayFeeCap")).toBe(1);
+    await close(capped);
+    await s.chain.test.setNextBlockBaseFeePerGas({ baseFeePerGas: 1_000_000_000n });
+    await s.chain.test.mine({ blocks: 1 });
+  });
+
+  test("a rebuild of the same intent in another mode is refused", async () => {
+    const body = {
+      market: m0,
+      owner: acct(9).address,
+      outcome: 1,
+      side: "buy",
+      shares: 1_000_000n,
+      maxTotal: 2_000_000n,
+      deadline: Number((await s.chain.client.getBlock()).timestamp) + 300,
+      salt: `0x${"42".repeat(32)}`,
+    };
+    const a = await data(post(s, "/v1/trades/build", { ...body, mode: "eip3009" }));
+    const same = await data(post(s, "/v1/trades/build", { ...body, mode: "eip3009" }));
+    expect(same.intentId).toBe(a.intentId);
+    expect(await err(post(s, "/v1/trades/build", { ...body, mode: "permit2" }))).toMatchObject({
+      code: "BAD_REQUEST",
+      details: { field: "mode" },
+    });
+  });
+
+  test("pool build: deposit by EIP-3009 end to end, a past deadline refused, and the withdrawal calls", async () => {
+    const owner = acct(6);
+    const from = owner.address;
+    expect(
+      await err(
+        post(s, "/v1/pool/build", { kind: "deposit", from, assets: 5_000_000n, deadline: 0 }),
+      ),
+    ).toMatchObject({ code: "BAD_REQUEST", details: { field: "deadline" } });
+    const past = Number((await s.chain.client.getBlock()).timestamp) - 10;
+    expect(
+      await err(
+        post(s, "/v1/pool/build", { kind: "deposit", from, assets: 5_000_000n, deadline: past }),
+      ),
+    ).toMatchObject({ code: "BAD_REQUEST", details: { field: "deadline" } });
+    const d = await data(
+      post(s, "/v1/pool/build", { kind: "deposit", from, assets: 100_000_000n }),
+    );
     expect((d.call as { to: string }).to).toBe(s.c.pool);
-    expect((d.approve as { spender: string }).spender).toBe(s.c.pool);
-    const auth = d.authorization as { typedData: { message: { to: string; value: string } } };
+    const auth = d.authorization as {
+      typedData: { message: { to: string; value: string } };
+      depositWithAuthorization: { to: Address; args: string[] };
+    };
     expect([auth.typedData.message.to, auth.typedData.message.value]).toEqual([
       s.c.pool,
-      "5000000",
+      "100000000",
     ]);
+    const sig = parseSignature(await owner.signTypedData(auth.typedData as never));
+    const [f, assets, receiver, minShares, validAfter, validBefore, salt] =
+      auth.depositWithAuthorization.args;
+    const lp = () =>
+      s.chain.client.readContract({
+        address: s.c.pool,
+        abi: housePoolAbi,
+        functionName: "balanceOf",
+        args: [from],
+      });
+    const before = await lp();
+    const depositArgs = [
+      f,
+      BigInt(assets as string),
+      receiver,
+      BigInt(minShares as string),
+      BigInt(validAfter as string),
+      BigInt(validBefore as string),
+      salt,
+      Number(sig.v),
+      sig.r,
+      sig.s,
+    ];
+    const why = await s.chain.client
+      .simulateContract({
+        address: s.c.pool,
+        abi: withErrors(housePoolAbi as Abi),
+        functionName: "depositWithAuthorization",
+        args: depositArgs,
+        account: acct(0).address,
+      })
+      .then(
+        () => null,
+        (e) => revertName(e) ?? "unknown",
+      );
+    expect(why).toBeNull();
+    // Anyone may submit it: here anvil account 0.
+    await send(
+      s.chain,
+      acct(0),
+      auth.depositWithAuthorization.to,
+      housePoolAbi,
+      "depositWithAuthorization",
+      [
+        f,
+        BigInt(assets as string),
+        receiver,
+        BigInt(minShares as string),
+        BigInt(validAfter as string),
+        BigInt(validBefore as string),
+        salt,
+        Number(sig.v),
+        sig.r,
+        sig.s,
+      ],
+    );
+    expect((await lp()) > before).toBe(true);
     for (const body of [
       { kind: "withdrawInstant", owner: from, shares: 1_000n },
       { kind: "requestWithdraw", owner: from, shares: 1_000n },

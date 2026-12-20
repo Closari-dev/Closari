@@ -1,5 +1,7 @@
-// bun run --cwd apps/api relay:pause | relay:resume: flips the database pause flag (spec §8.4 kill switch).
-import { openDb, setState } from "@closari/db";
+// bun run --cwd apps/api relay:pause | relay:resume: flips the database pause flag (spec §8.4 kill switch). Both reset
+// the consecutive-revert counter; resume also resolves the relayAutoPaused:* alerts.
+import { openDb } from "@closari/db";
+import { pauseRelay, resumeRelay } from "./trade/relay-state.ts";
 
 const action = process.argv[2];
 const url = process.env.DATABASE_URL;
@@ -8,6 +10,7 @@ if (!url || (action !== "pause" && action !== "resume")) {
   process.exit(1);
 }
 const h = openDb(url, { max: 1, app: "closari-relay-flag" });
-await setState(h.sql, "relay.paused", action === "pause");
+if (action === "pause") await pauseRelay(h.sql);
+else await resumeRelay(h.sql);
 console.log(`relay ${action === "pause" ? "paused" : "resumed"}`);
 await h.close();

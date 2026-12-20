@@ -2,6 +2,12 @@ import { envReader, ServiceConfigError } from "@closari/service";
 import type { Address, Hex } from "viem";
 import { parseCidr } from "./client.ts";
 
+/** Gas ceiling of one relayed transaction (RELAY_MAX_GAS): the build's FALLBACK_GAS.buy. A relay whose estimate is
+ *  above it is refused, and no relayed transaction is sent with a higher gas limit. */
+export const RELAY_MAX_GAS_DEFAULT = 600_000n;
+/** The typical fee per gas behind the RELAY_DAILY_GAS_WEI default: 1 gwei. */
+export const RELAY_TYPICAL_FEE_WEI = 1_000_000_000n;
+
 export type GeofenceMode = "off" | "header" | "strict";
 export type ApiConfig = {
   databaseUrl: string;
@@ -22,7 +28,8 @@ export type ApiConfig = {
   relayEnabled: boolean;
   relayPerAccountDay: number;
   relayDailyMax: number;
-  relayDailyGasWei?: bigint;
+  relayMaxGas: bigint;
+  relayDailyGasWei: bigint;
   relayMinBalanceWei?: bigint;
   maxFeeGwei?: bigint;
   alertWebhookUrl?: string;
@@ -52,6 +59,9 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
   const cidrs = list(r.str("TRUSTED_PROXY_CIDRS") ?? "127.0.0.1/32,::1/128");
   if (cidrs.some((c) => !parseCidr(c)))
     r.problems.push("TRUSTED_PROXY_CIDRS has a malformed entry (expected address or address/bits)");
+  const relayDailyMax = r.int("RELAY_DAILY_MAX", 500, 1);
+  const relayMaxGas = r.big("RELAY_MAX_GAS", RELAY_MAX_GAS_DEFAULT) ?? RELAY_MAX_GAS_DEFAULT;
+  if (relayMaxGas < 21_000n) r.problems.push("RELAY_MAX_GAS must be at least 21000");
   const cfg: ApiConfig = {
     databaseUrl: r.req("DATABASE_URL"),
     rpcUrl: r.req("RPC_URL"),
@@ -70,8 +80,12 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     relayerPrivateKey: key && /^0x[0-9a-fA-F]{64}$/.test(key) ? (key as Hex) : undefined,
     relayEnabled: r.bool("RELAY_ENABLED", true),
     relayPerAccountDay: r.int("RELAY_PER_ACCOUNT_DAY", 20, 1),
-    relayDailyMax: r.int("RELAY_DAILY_MAX", 500, 1),
-    relayDailyGasWei: r.big("RELAY_DAILY_GAS_WEI"),
+    relayDailyMax,
+    relayMaxGas,
+    // Default: every relay of a full day at the gas ceiling and a typical 1 gwei fee
+    // (RELAY_DAILY_MAX × RELAY_MAX_GAS × 1 gwei; 500 × 600,000 × 1e9 wei = 0.3 ETH).
+    relayDailyGasWei:
+      r.big("RELAY_DAILY_GAS_WEI") ?? BigInt(relayDailyMax) * relayMaxGas * RELAY_TYPICAL_FEE_WEI,
     relayMinBalanceWei: r.big("RELAY_MIN_BALANCE_WEI"),
     maxFeeGwei: r.big("MAX_FEE_GWEI"),
     alertWebhookUrl: r.str("ALERT_WEBHOOK_URL"),

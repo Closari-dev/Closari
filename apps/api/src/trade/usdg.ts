@@ -132,7 +132,9 @@ export class UsdgService {
       return;
     }
     await this.o.alerts.clear("usdgProbeFailed");
-    if (this.mode !== "unknown" && r !== this.mode)
+    // A change raises usdgModeChanged; a probe that finds the same mode again (one cycle stable) resolves it.
+    if (r === this.mode) await this.o.alerts.clear("usdgModeChanged");
+    else if (this.mode !== "unknown")
       await this.o.alerts.raise(
         "usdgModeChanged",
         "usdgModeChanged",

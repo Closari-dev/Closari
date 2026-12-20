@@ -18,7 +18,13 @@ export const poolBuild = proc({
       assets: zUint256,
       receiver: zAddress.optional(),
       minShares: zUint256.default(0n),
-      deadline: z.number().int().min(0).max(MAX_TS).optional(),
+      deadline: z
+        .number()
+        .int()
+        .min(1)
+        .max(MAX_TS)
+        .optional()
+        .describe("Unix seconds the authorisation is valid before; after the latest block"),
       salt: z
         .string()
         .regex(/^0x[0-9a-fA-F]{64}$/)

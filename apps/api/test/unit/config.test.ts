@@ -20,6 +20,14 @@ describe("loadApiConfig", () => {
     expect([c.relayEnabled, c.relayPerAccountDay, c.relayDailyMax]).toEqual([true, 20, 500]);
     expect(c.relayerPrivateKey).toBeUndefined();
   });
+  test("relay gas: a 600,000 ceiling and a daily gas cap on by default (RELAY_DAILY_MAX × RELAY_MAX_GAS × 1 gwei)", () => {
+    const c = loadApiConfig(base);
+    expect([c.relayMaxGas, c.relayDailyGasWei]).toEqual([600_000n, 500n * 600_000n * 10n ** 9n]);
+    const d = loadApiConfig({ ...base, RELAY_DAILY_MAX: "10", RELAY_MAX_GAS: "400000" });
+    expect(d.relayDailyGasWei).toBe(10n * 400_000n * 10n ** 9n);
+    expect(loadApiConfig({ ...base, RELAY_DAILY_GAS_WEI: "7" }).relayDailyGasWei).toBe(7n);
+    expect(() => loadApiConfig({ ...base, RELAY_MAX_GAS: "20000" })).toThrow(/RELAY_MAX_GAS/);
+  });
   test("a margin below 2,000 bps is refused; the relayer key never appears in errors", () => {
     expect(() => loadApiConfig({ ...base, GAS_MARGIN_BPS: "1999" })).toThrow(/GAS_MARGIN_BPS/);
     let msg = "";

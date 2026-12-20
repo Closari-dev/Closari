@@ -1,6 +1,6 @@
 import { iLMSRMarketAbi, lMSRMarketAbi } from "@closari/core";
 import { jsonb, tsParam } from "@closari/db";
-import { revertName, withErrors } from "@closari/service";
+import { withErrors } from "@closari/service";
 import { type Abi, type Address, encodeFunctionData, type Hex, parseAbi, toHex } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
@@ -14,6 +14,7 @@ import {
   permit2TypedData,
 } from "./intent.ts";
 import { marketMeta, type Quote, quoteAt } from "./quote.ts";
+import { revertOf } from "./revert.ts";
 import { type UsdgService, usdgAbi } from "./usdg.ts";
 
 export const FALLBACK_GAS = { buy: 600_000n, sell: 500_000n } as const;
@@ -101,7 +102,7 @@ export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildRes
     await client.simulateContract(req);
     gas = await client.estimateContractGas(req);
   } catch (e) {
-    const name = revertName(e);
+    const name = revertOf(e);
     if (name === "TransferFromFailed" || name === "TransferFailed") fundsChecked = false;
     else if (name === "CorporateActionVisible")
       throw new ApiError("CORPORATE_ACTION_STOP", { market: i.market });
@@ -148,10 +149,22 @@ export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildRes
       : null;
   const intent = intentJson(t);
   const sql = deps.sql;
-  await sql`insert into trade_intents (intent_id, owner, market, mode, intent, typed_data, expires_at)
+  const [stored] =
+    await sql`insert into trade_intents (intent_id, owner, market, mode, intent, typed_data, expires_at)
     values (${b(intentId)}, ${b(t.owner)}, ${b(t.market)}, ${mode}, ${jsonb(sql, intent)},
             ${typedJson ? jsonb(sql, typedJson) : null}, ${tsParam(sql, deadline)})
-    on conflict (intent_id) do update set mode = excluded.mode, typed_data = excluded.typed_data`;
+    on conflict (intent_id) do nothing returning mode`;
+  if (!stored) {
+    // The same intent id (same fields and salt) was built before: it keeps the mode it was built with.
+    const [prev] = await sql<
+      { mode: string }[]
+    >`select mode from trade_intents where intent_id = ${b(intentId)}`;
+    if (prev && prev.mode !== mode)
+      throw new ApiError("BAD_REQUEST", {
+        field: "mode",
+        issue: `this intent was built in ${prev.mode} mode; use a new salt for another mode`,
+      });
+  }
   return {
     intentId,
     mode,

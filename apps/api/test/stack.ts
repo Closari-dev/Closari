@@ -3,6 +3,7 @@
 import {
   clsrStakingAbi,
   exchangeCalendarAbi,
+  housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
 } from "@closari/core";
@@ -94,8 +95,16 @@ export async function startStack(port: number, env: Record<string, string> = {})
     });
     await chain.at(Number(first.closeTs) + 1);
     const firstMarkets = await listed(chain, factory, FIRST_DAY);
-    if (!(await tickUntil(() => allFinal(chain, firstMarkets), 30, 300)))
-      throw new Error("the keeper did not settle the first day");
+    // Settled and swept: a traded market that is not swept keeps pool deposits frozen.
+    const firstDone = async () =>
+      (await allFinal(chain, firstMarkets)) &&
+      (await chain.client.readContract({
+        address: c.pool,
+        abi: housePoolAbi,
+        functionName: "tradedLiveMarkets",
+      })) === 0n;
+    if (!(await tickUntil(firstDone, 30, 300)))
+      throw new Error("the keeper did not settle and sweep the first day");
     for (const i of [6, 7, 9, 10, 11])
       await send(chain, acct(0), c.usdg, usdgAbi, "mint", [acct(i).address, 1_000_000_000_000n]);
     await chain.at(T0); // eight days after the stakes: they are mature

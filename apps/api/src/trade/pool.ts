@@ -9,6 +9,7 @@ import {
   toHex,
 } from "viem";
 import type { ApiDeps } from "../deps.ts";
+import { ApiError } from "../errors.ts";
 import { jsonSafeTyped, RECEIVE_WITH_AUTHORIZATION } from "./intent.ts";
 import { type UsdgService, usdgAbi } from "./usdg.ts";
 
@@ -56,6 +57,12 @@ export async function buildPool(deps: ApiDeps, i: PoolBuildInput) {
     return { kind: i.kind, call: call("claimWithdrawal", [i.receiver]) };
   const receiver = i.receiver ?? i.from;
   const head = await deps.chain.head();
+  // An authorisation valid before a time already passed could never be used.
+  if (i.deadline !== undefined && i.deadline <= head.timestamp)
+    throw new ApiError("BAD_REQUEST", {
+      field: "deadline",
+      issue: "must be after the latest block",
+    });
   const deadline = BigInt(i.deadline ?? head.timestamp + 600);
   const salt = (i.salt?.toLowerCase() ?? toHex(crypto.getRandomValues(new Uint8Array(32)))) as Hex;
   const nonce = keccak256(

@@ -62,7 +62,7 @@ export const statusGet = proc({
     const today = new Date(ctx.deps.now() * 1_000).toISOString().slice(0, 10);
     const [use] = await sql<{ n: string; gas: string }[]>`
       select count(*)::text as n, coalesce(sum(fee_wei), 0)::text as gas from relays
-      where utc_day = ${today} and status in ('sent', 'mined', 'reverted')`;
+      where utc_day = ${today} and status in ('sent', 'mined', 'reverted', 'superseded')`;
     const cfg = ctx.deps.cfg;
     const cursorBlock = cur ? Number(cur.block) : null;
     const map = (a: (typeof alerts)[number]) => ({
@@ -110,6 +110,7 @@ export const statusGet = proc({
           perAccount: cfg.relayPerAccountDay,
           trades: cfg.relayDailyMax,
           gasWei: enc.big(cfg.relayDailyGasWei),
+          maxGasPerTrade: enc.big(cfg.relayMaxGas),
         },
       },
       geofence: { mode: cfg.geofenceMode },
