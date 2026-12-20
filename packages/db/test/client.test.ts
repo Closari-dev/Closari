@@ -51,3 +51,14 @@ describe.skipIf(noPg())("raw sql helpers on an openDb client (I-4)", () => {
     expect(fromTs("2026-12-20 10:00:00+00").toISOString()).toBe("2026-12-20T10:00:00.000Z");
   });
 });
+
+describe("numeric() accepts only bigint or string", () => {
+  test("a JS number is a type error (it can become 1e+21 or round a fraction)", () => {
+    // Never called: the point is that this line must not compile without the directive.
+    const _typeOnly = (sql: Parameters<typeof numeric>[0]) => {
+      // @ts-expect-error a number is not accepted
+      numeric(sql, 1e21);
+    };
+    expect(typeof _typeOnly).toBe("function");
+  });
+});

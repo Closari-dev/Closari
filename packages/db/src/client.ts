@@ -30,8 +30,9 @@ export function openDb(
 
 /** A raw-`sql` fragment: JSON text cast to jsonb (bigints become decimal strings). */
 export const jsonb = (sql: Sql, v: unknown) => sql`${JSON.stringify(jsonSafe(v))}::jsonb`;
-/** A raw-`sql` fragment: a uint256 or int256 as its decimal string cast to numeric. */
-export const numeric = (sql: Sql, v: bigint | number | string) => sql`${String(v)}::numeric`;
+/** A raw-`sql` fragment: a uint256 or int256 as its decimal string cast to numeric. Not a JS number: it can
+ *  stringify as "1e+21" or carry a fraction that Postgres rounds without complaint. */
+export const numeric = (sql: Sql, v: bigint | string) => sql`${String(v)}::numeric`;
 /** A raw-`sql` fragment: a timestamptz from unix seconds or a Date. */
 export const tsParam = (sql: Sql, v: Date | number) =>
   sql`to_timestamp(${(v instanceof Date ? v.getTime() / 1000 : v).toString()}::double precision)`;
