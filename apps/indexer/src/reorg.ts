@@ -76,7 +76,11 @@ export async function reconcile(ix: IndexerCtx): Promise<ReconcileResult> {
   const cur = await getCursor(ix.db);
   if (!cur) return "ok";
   const cursor = Number(cur.block);
-  if ((await hashAt(ix, cursor)) === cur.hash) return "ok";
+  if ((await hashAt(ix, cursor)) === cur.hash) {
+    // A repaired near-window fork is over once the chain agrees with the cursor again.
+    await ix.alerts.clear("reorgNearWindow");
+    return "ok";
+  }
   const start = Number(ix.cfg.startBlock);
   const lo = cursor - ix.cfg.reorgWindow;
   const stored = await ix.db

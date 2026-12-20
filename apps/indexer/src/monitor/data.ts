@@ -6,37 +6,57 @@ import type { Address, PublicClient } from "viem";
 import type { IndexerCtx } from "../context.ts";
 import type { BundleRow, DayVoids, MarketLive, PoolLive, VoidLoss } from "./checks.ts";
 
+/** Every read is pinned to `block` (the indexer's cursor): one block's state, the one the database holds. */
 export type MonitorChain = {
-  pool(): Promise<PoolLive>;
-  markets(addresses: Address[]): Promise<Omit<MarketLive, "returned">[]>;
+  pool(block: bigint): Promise<PoolLive>;
+  markets(addresses: Address[], block: bigint): Promise<Omit<MarketLive, "returned">[]>;
+  /** Both RPC heads; absent in stubs (the indexer's last tick is used). */
+  heads?(): Promise<{ primary: bigint; secondary: bigint | null; secondaryDown: boolean }>;
 };
 
-export function rpcMonitorChain(client: PublicClient, c: ServiceContracts): MonitorChain {
-  const r = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
-    client.readContract({ address, abi, functionName, args } as never) as Promise<T>;
+export function rpcMonitorChain(
+  client: PublicClient,
+  c: ServiceContracts,
+  client2?: PublicClient,
+): MonitorChain {
+  const r = <T>(
+    blockNumber: bigint,
+    address: Address,
+    abi: unknown,
+    functionName: string,
+    args: unknown[] = [],
+  ) =>
+    client.readContract({ address, abi, functionName, args, blockNumber } as never) as Promise<T>;
   return {
-    async pool() {
+    async heads() {
+      const primary = await client.getBlockNumber({ cacheTime: 0 });
+      const secondary = client2
+        ? await client2.getBlockNumber({ cacheTime: 0 }).catch(() => null)
+        : null;
+      return { primary, secondary, secondaryDown: client2 !== undefined && secondary === null };
+    },
+    async pool(block) {
       const [usdgBalance, freeCash, owedTotal, lpHeld, queuedShares, reserved, navInstant] =
         await Promise.all([
-          r<bigint>(c.usdg, iUSDGAbi, "balanceOf", [c.pool]),
-          r<bigint>(c.pool, housePoolAbi, "freeCash"),
-          r<bigint>(c.pool, housePoolAbi, "owedTotal"),
-          r<bigint>(c.pool, housePoolAbi, "balanceOf", [c.pool]),
-          r<bigint>(c.pool, housePoolAbi, "queuedShares"),
-          r<bigint>(c.pool, housePoolAbi, "reserved"),
-          r<bigint>(c.pool, housePoolAbi, "navInstant"),
+          r<bigint>(block, c.usdg, iUSDGAbi, "balanceOf", [c.pool]),
+          r<bigint>(block, c.pool, housePoolAbi, "freeCash"),
+          r<bigint>(block, c.pool, housePoolAbi, "owedTotal"),
+          r<bigint>(block, c.pool, housePoolAbi, "balanceOf", [c.pool]),
+          r<bigint>(block, c.pool, housePoolAbi, "queuedShares"),
+          r<bigint>(block, c.pool, housePoolAbi, "reserved"),
+          r<bigint>(block, c.pool, housePoolAbi, "navInstant"),
         ]);
       return { usdgBalance, freeCash, owedTotal, lpHeld, queuedShares, reserved, navInstant };
     },
-    markets: (addresses) =>
+    markets: (addresses, block) =>
       mapLimit(addresses, 8, async (m) => {
         const [state, cash, liability, feeEscrow, paidOut, balance] = await Promise.all([
-          r<number>(m, lMSRMarketAbi, "state"),
-          r<bigint>(m, lMSRMarketAbi, "cash"),
-          r<bigint>(m, lMSRMarketAbi, "liability"),
-          r<bigint>(m, lMSRMarketAbi, "feeEscrow"),
-          r<bigint>(m, lMSRMarketAbi, "paidOut"),
-          r<bigint>(c.usdg, iUSDGAbi, "balanceOf", [m]),
+          r<number>(block, m, lMSRMarketAbi, "state"),
+          r<bigint>(block, m, lMSRMarketAbi, "cash"),
+          r<bigint>(block, m, lMSRMarketAbi, "liability"),
+          r<bigint>(block, m, lMSRMarketAbi, "feeEscrow"),
+          r<bigint>(block, m, lMSRMarketAbi, "paidOut"),
+          r<bigint>(block, c.usdg, iUSDGAbi, "balanceOf", [m]),
         ]);
         return { address: m, state: Number(state), cash, liability, feeEscrow, paidOut, balance };
       }),
@@ -46,13 +66,23 @@ export function rpcMonitorChain(client: PublicClient, c: ServiceContracts): Moni
 const q = async <T>(ix: IndexerCtx, s: ReturnType<typeof dsql>) =>
   (await ix.db.execute(s)) as unknown as T[];
 
-export async function dayVoidData(ix: IndexerCtx): Promise<DayVoids[]> {
+/** Per trading day: final and voided close prices. A day counts once every listing of it is final, or once it is past
+ *  the bell plus 30 minutes (`now`, unix seconds): a day half settled would read as a low void rate. */
+export async function dayVoidData(ix: IndexerCtx, now: number): Promise<DayVoids[]> {
   const rows = await q<{ day_id: number; finals: string; voided: string }>(
     ix,
-    dsql`select day_id, count(*) filter (where final)::text as finals,
-           count(*) filter (where final and day_void <> 0)::text as voided
-         from settlements where kind = 0 group by day_id
-         having count(*) filter (where final) > 0 order by day_id`,
+    dsql`select s.day_id, count(*) filter (where s.final)::text as finals,
+           count(*) filter (where s.final and s.day_void <> 0)::text as voided
+         from settlements s
+         where s.kind = 0 and (
+           not exists (select 1 from listings l where l.day_id = s.day_id)
+           or s.day_id in (
+             select l.day_id from listings l
+             left join settlements f on f.token = l.token and f.day_id = l.day_id and f.kind = 0
+             group by l.day_id
+             having bool_and(coalesce(f.final, false))
+               or max(l.close_ts) < to_timestamp(${now}::double precision) - interval '30 minutes'))
+         group by s.day_id having count(*) filter (where s.final) > 0 order by s.day_id`,
   );
   return rows.map((r) => ({
     dayId: r.day_id,
@@ -125,4 +155,23 @@ export async function unsweptMarkets(ix: IndexerCtx): Promise<Address[]> {
       dsql`select address as a from markets where not swept order by day_id, slot`,
     )
   ).map((r) => toAddress(r.a));
+}
+
+/** What each market's pool Swept returned, as ingested (0 for a market not swept): the final form of I2 needs it. */
+export async function sweptReturns(
+  ix: IndexerCtx,
+  markets: Address[],
+): Promise<Map<Address, bigint>> {
+  const out = new Map<Address, bigint>();
+  if (markets.length === 0) return out;
+  const rows = await q<{ a: Buffer; r: string }>(
+    ix,
+    dsql`select address as a, coalesce(swept_to_pool, 0)::text as r from markets
+         where address in (${dsql.join(
+           markets.map((m) => dsql`${Buffer.from(m.slice(2), "hex")}`),
+           dsql`, `,
+         )})`,
+  );
+  for (const r of rows) out.set(toAddress(r.a), BigInt(r.r));
+  return out;
 }

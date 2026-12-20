@@ -113,11 +113,15 @@ describe.skipIf(noPg())("reorg on anvil (spec §12)", () => {
     // Only the cursor block and the pre-fork history keep a stored hash: the window has no edge row.
     await t.sql`delete from block_hashes where number > ${base} and number < (select block from indexer_cursor)`;
     await chain.test.revert({ id: snap });
-    await chain.test.increaseTime({ seconds: 7 });
+    await chain.test.increaseTime({ seconds: 600 });
     for (let i = 0; i < 6; i++) await chain.test.mine({ blocks: 1 });
     expect((await ix.tick()).halted).toBe(false);
     const [a] = await t.sql`select severity, resolved_at from alerts where key = 'reorgNearWindow'`;
     expect(a).toEqual({ severity: "warn", resolved_at: null });
+    // The next reconcile finds the chain and the cursor in agreement again: the warn resolves.
+    await ix.tick();
+    const [b] = await t.sql`select resolved_at from alerts where key = 'reorgNearWindow'`;
+    expect(b?.resolved_at).not.toBeNull();
     expect((await t.sql`select 1 from alerts where key = 'reorgBeyondWindow'`).length).toBe(0);
     await ix.close();
   }, 300_000);

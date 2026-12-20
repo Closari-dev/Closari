@@ -69,7 +69,8 @@ export type IndexerCtx = {
   jobs: Job[];
   /** Markets traded in the latest page (the monitor checks them at once). */
   recentTrades: Set<Address>;
-  heads: { primary: bigint; secondary: bigint | null };
+  /** `secondaryDown`: a second RPC is configured but did not answer (so no gap can be measured). */
+  heads: { primary: bigint; secondary: bigint | null; secondaryDown?: boolean };
 };
 
 export type PageCtx = {

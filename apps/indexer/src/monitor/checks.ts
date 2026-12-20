@@ -2,6 +2,7 @@ import type { Address } from "viem";
 import type { Finding } from "../context.ts";
 
 export const HEAD_GAP_BLOCKS = 20n;
+export const SECONDARY_DOWN_KEY = "secondaryRpcDown";
 export const LAG_HOLD_MS = 120_000;
 
 export function headGap(primary: bigint, secondary: bigint | null): Finding | null {
@@ -18,7 +19,18 @@ export function headGap(primary: bigint, secondary: bigint | null): Finding | nu
     : null;
 }
 
-/** Cursor more than LAG_ALERT_BLOCKS behind the head for 2 minutes. */
+export function secondaryDown(down: boolean): Finding | null {
+  return down
+    ? {
+        code: SECONDARY_DOWN_KEY,
+        key: SECONDARY_DOWN_KEY,
+        severity: "warn",
+        msg: "the second RPC did not answer: the head gap cannot be measured",
+      }
+    : null;
+}
+
+/** Target (head - CONFIRMATIONS) more than LAG_ALERT_BLOCKS behind the head for 2 minutes. */
 export class LagTracker {
   private since: number | null = null;
   check(cursor: bigint, head: bigint, nowMs: number, limit: number): Finding | null {
@@ -76,22 +88,21 @@ export function dayVoidStop(days: DayVoids[]): Finding | null {
 
 export type VoidLoss = { dayId: number; budget: bigint; returned: bigint };
 
-/** Backend §12 (T13): pool loss on voided markets above 25% of their budgets over any 5 trading days. */
+/** Backend §12 (T13): pool loss on voided markets above 25% of their budgets over the last 5 trading days
+ *  (rolling, like dayVoidStop, so the stop clears once the window moves on). */
 export function voidLossStop(days: VoidLoss[]): Finding | null {
   const d = [...days].sort((a, b) => a.dayId - b.dayId);
-  for (let i = 0; i + 5 <= Math.max(d.length, 5); i++) {
-    const w = d.slice(i, i + 5);
-    const budget = w.reduce((s, x) => s + x.budget, 0n);
-    const loss = w.reduce((s, x) => s + (x.budget - x.returned), 0n);
-    if (budget > 0n && loss * 100n > budget * 25n)
-      return {
-        code: "voidLossStop",
-        key: "voidLossStop",
-        severity: "critical",
-        msg: "safety stop: void losses above 25% of their budgets over 5 trading days",
-        detail: { from: w[0]?.dayId, budget, loss },
-      };
-  }
+  const w = d.slice(-5);
+  const budget = w.reduce((s, x) => s + x.budget, 0n);
+  const loss = w.reduce((s, x) => s + (x.budget - x.returned), 0n);
+  if (budget > 0n && loss * 100n > budget * 25n)
+    return {
+      code: "voidLossStop",
+      key: "voidLossStop",
+      severity: "critical",
+      msg: "safety stop: void losses above 25% of their budgets over 5 trading days",
+      detail: { from: w[0]?.dayId, budget, loss },
+    };
   return null;
 }
 
@@ -130,7 +141,8 @@ export function poolReserve(
   p: Pick<PoolLive, "reserved" | "navInstant">,
   bps: number,
 ): Finding | null {
-  return p.navInstant > 0n && p.reserved * 10_000n > p.navInstant * BigInt(bps)
+  // A zero NAV with capital reserved is the worst case, not an exemption.
+  return p.reserved > 0n && p.reserved * 10_000n > p.navInstant * BigInt(bps)
     ? {
         code: "poolReserve",
         key: "poolReserve",
