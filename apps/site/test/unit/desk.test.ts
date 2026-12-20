@@ -15,6 +15,7 @@ import {
   guardText,
   HALTED,
   historyQuery,
+  intentAnswer,
   marketsOfDay,
   markValue,
   mergeTrades,
@@ -26,6 +27,7 @@ import {
   positionLabel,
   type ReasonInput,
   railTickers,
+  rangeLookups,
   readSlippage,
   referenceMarket,
   referencePrice,
@@ -417,6 +419,7 @@ describe("signedNext", () => {
     code: "UNCONFIRMED",
     status: st({}),
     apiFailed: false,
+    timedOut: false,
     blockTs: 500,
     deadline: 1_000n,
     ...over,
@@ -445,6 +448,21 @@ describe("signedNext", () => {
       "used",
     );
     expect(signedNext(input({ status: st({ executed: true }, null) }))).toBe("used");
+  });
+  test("dropped: offer only when executed is false, not when unknown (null)", () => {
+    expect(signedNext(input({ status: st({ executed: null }, { status: "dropped" }) }))).toBe(
+      "unknown",
+    );
+    expect(signedNext(input({ code: "RELAY_FEE_CAP", status: st({ executed: null }, null) }))).toBe(
+      "unknown",
+    );
+  });
+  test("after the polling budget, undecided states become unknown", () => {
+    expect(signedNext(input({ timedOut: true }))).toBe("unknown"); // was waiting
+    expect(signedNext(input({ status: null, timedOut: true }))).toBe("unknown"); // was checking
+    expect(signedNext(input({ status: st({}, { status: "dropped" }), timedOut: true }))).toBe(
+      "offer",
+    );
   });
   test("dropped: offer while before the deadline (chain time), else expired", () => {
     expect(signedNext(input({ status: st({}, { status: "dropped" }) }))).toBe("offer");
@@ -481,8 +499,53 @@ describe("signedNext", () => {
   test("texts and hash", () => {
     expect(signedText("used")).toBe(USED_TEXT);
     expect(signedText("expired")).toBe("This signed order has expired. Review a new quote.");
-    expect(signedHash(st({}, null), hash2)).toBe(hash2);
-    expect(signedHash(st({}), null)).toBe(relay.txHash);
+    expect(signedHash("relay", st({}, null), hash2)).toBe(hash2);
+    expect(signedHash("relay", st({}), null)).toBe(relay.txHash);
+    // The user's own broadcast, never the relay's hash.
+    expect(signedHash("wallet", st({}), hash2)).toBe(hash2);
+  });
+  test("intent answers count only for the intent asked about", () => {
+    const id = base.intentId;
+    const other = `0x${"44".repeat(32)}` as const;
+    const mined = st({ executed: true }, { status: "mined" });
+    // An answer left over from an earlier review is no answer for this one.
+    expect(intentAnswer({ intentId: other, status: mined, failed: false }, id)).toEqual({
+      status: null,
+      apiFailed: false,
+    });
+    expect(intentAnswer({ intentId: other, status: null, failed: true }, id)).toEqual({
+      status: null,
+      apiFailed: false,
+    });
+    expect(intentAnswer(null, id)).toEqual({ status: null, apiFailed: false });
+    // Case-insensitive match.
+    const upper = id.toUpperCase().replace("0X", "0x") as `0x${string}`;
+    expect(intentAnswer({ intentId: upper, status: mined, failed: false }, id).status).toBe(mined);
+    // A payload naming another intent is ignored even under the right key.
+    const wrong = { ...mined, intentId: other };
+    expect(intentAnswer({ intentId: id, status: wrong, failed: false }, id).status).toBeNull();
+    // So a stale "mined" cannot drive a new review to "filled".
+    const a = intentAnswer({ intentId: other, status: mined, failed: false }, id);
+    expect(signedNext(input({ ...a }))).toBe("checking");
+  });
+  test("range positions outside today's list are looked up", () => {
+    const x = "0x00000000000000000000000000000000000000aa" as const;
+    const pos = [
+      { market: x, kind: "RANGE" as const, shares: "1000000" },
+      { market: x, kind: "RANGE" as const, shares: "2000000" },
+      { market: first.address, kind: "RANGE" as const, shares: "1000000" }, // listed today
+      {
+        market: "0x00000000000000000000000000000000000000bb" as const,
+        kind: "ABOVE" as const,
+        shares: "1",
+      },
+      {
+        market: "0x00000000000000000000000000000000000000cc" as const,
+        kind: "RANGE" as const,
+        shares: "0",
+      },
+    ];
+    expect(rangeLookups(pos, LIST)).toEqual([x]);
   });
   test("position labels by kind", () => {
     expect(positionLabel("ABOVE", 1)).toBe("No");

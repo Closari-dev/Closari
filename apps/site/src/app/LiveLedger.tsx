@@ -3,6 +3,7 @@ import {
   bAsShares,
   markValue,
   positionLabel,
+  rangeLookups,
   stateBadge,
   terminalPath,
   tradeCash,
@@ -19,6 +20,8 @@ import {
 } from "../live/format.ts";
 import { FORMAT_OF, type MarketView, toMarketView } from "../live/markets.ts";
 import { Icon } from "../shared.jsx";
+import { useLive } from "./context.ts";
+import { useApi } from "./hooks.ts";
 
 export const TABS = ["Outcomes", "Positions", "Activity", "Market terms", "Settlement"] as const;
 export type Tab = (typeof TABS)[number];
@@ -106,6 +109,24 @@ function Positions({
   connected: boolean;
   day: ApiMarket[];
 }) {
+  const { api } = useLive();
+  // Range positions on other dates: read their markets once for the bucket labels.
+  const lookups = rangeLookups(positions ?? [], day);
+  const key = lookups.join(",");
+  const others = useApi(async () => {
+    const out = new Map<string, string[]>();
+    await Promise.all(
+      lookups.map(async (a) => {
+        try {
+          const m = (await api.market(a)).data;
+          out.set(a.toLowerCase(), toMarketView(m, [m]).labels);
+        } catch {
+          // keep "Bucket N"
+        }
+      }),
+    );
+    return out;
+  }, [api, key]);
   if (!connected) {
     return <p className="ledger-empty">Connect a wallet to see your positions.</p>;
   }
@@ -129,7 +150,9 @@ function Positions({
           {held.map((p) => {
             const m = day.find((x) => x.address.toLowerCase() === p.market.toLowerCase());
             // Today's markets give full labels; others (earlier dates) are labelled from their kind.
-            const label = m ? toMarketView(m, day).labels[p.outcome] : undefined;
+            const label = m
+              ? toMarketView(m, day).labels[p.outcome]
+              : others.data?.get(p.market.toLowerCase())?.[p.outcome];
             const shares = BigInt(p.shares);
             return (
               <tr key={`${p.market}:${p.outcome}`}>

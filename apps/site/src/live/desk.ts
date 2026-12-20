@@ -326,6 +326,21 @@ export function positionLabel(kind: ApiMarket["kind"], outcome: number): string 
   return `Bucket ${outcome + 1}`;
 }
 
+/** Range positions on markets outside `day`: their bucket labels need the market's own edges. */
+export function rangeLookups(
+  positions: readonly { market: Address; kind: ApiMarket["kind"]; shares: string }[],
+  day: readonly ApiMarket[],
+): Address[] {
+  const listed = new Set(day.map((m) => m.address.toLowerCase()));
+  const out = new Set<Address>();
+  for (const p of positions) {
+    if (p.kind === "RANGE" && BigInt(p.shares) > 0n && !listed.has(p.market.toLowerCase())) {
+      out.add(p.market);
+    }
+  }
+  return [...out].sort();
+}
+
 /**
  * What the review dialog may do after buy, sell or sendSignedBuy throws.
  * - "signed": the relay refused or failed a signed order; ask the API about the intent (signedNext).
@@ -367,16 +382,23 @@ export type SignedInput = {
   source: "relay" | "wallet";
   /** RelayRefused.code; "" for the wallet source. */
   code: string;
-  /** The last /v1/intents answer; null until one arrives. */
+  /** The last /v1/intents answer for THIS intent (see intentAnswer); null until one arrives. */
   status: IntentStatus | null;
   /** /v1/intents could not be read. */
   apiFailed: boolean;
+  /** The polling budget is spent: undecided states become "unknown". */
+  timedOut: boolean;
   blockTs: number | null;
   deadline: bigint;
 };
 
 /** The next step for a signed order (B39 with /v1/intents). Never offers a resend when in doubt. */
 export function signedNext(i: SignedInput): SignedState {
+  const state = decide(i);
+  return i.timedOut && (state === "checking" || state === "waiting") ? "unknown" : state;
+}
+
+function decide(i: SignedInput): SignedState {
   if (i.status === null) return i.apiFailed ? "unknown" : "checking";
   const s = i.status;
   const relay = s.relay?.status ?? null;
@@ -386,12 +408,34 @@ export function signedNext(i: SignedInput): SignedState {
   if (i.source === "wallet") return "unknown";
   if (relay === "sent") return "waiting";
   if (relay === "reverted" || relay === "mined") return "reverted";
+  // A resend needs the API to say the authorization is unused (executed === false, not null).
+  const unused = s.executed === false;
   const open = i.blockTs === null ? null : signedOrderOpen(i.blockTs, i.deadline);
-  if (relay === "dropped") return open === null ? "unknown" : open ? "offer" : "expired";
+  if (relay === "dropped") {
+    if (!unused || open === null) return "unknown";
+    return open ? "offer" : "expired";
+  }
   // No relay record.
   if (!s.stored && s.deadline === null) return "unknown";
-  if (!refusedOutright(i.code) || open === null) return "unknown";
+  if (!refusedOutright(i.code) || !unused || open === null) return "unknown";
   return open ? "offer" : "expired";
+}
+
+/** One /v1/intents answer, remembered with the intent it was asked for. */
+export type IntentAnswer = { intentId: Hex; status: IntentStatus | null; failed: boolean };
+
+/**
+ * The answer for `intentId` only: an answer for another intent (an earlier review, or the
+ * payload naming a different id) counts as no answer at all.
+ */
+export function intentAnswer(
+  a: IntentAnswer | null,
+  intentId: Hex,
+): { status: IntentStatus | null; apiFailed: boolean } {
+  const want = intentId.toLowerCase();
+  if (!a || a.intentId.toLowerCase() !== want) return { status: null, apiFailed: false };
+  const status = a.status && a.status.intentId.toLowerCase() === want ? a.status : null;
+  return { status, apiFailed: a.failed };
 }
 
 /** States in which /v1/intents keeps being polled while the dialog is open. */
@@ -428,8 +472,16 @@ export function signedText(state: SignedState): string {
   }
 }
 
-/** The hash to show for a signed order: the relay's from /v1/intents, else the one we know. */
-export function signedHash(status: IntentStatus | null, known: Hex | null): Hex | null {
+/**
+ * The hash to show for a signed order: the user's own broadcast for the wallet source; for the
+ * relay source the relay's from /v1/intents, else the one the relay returned.
+ */
+export function signedHash(
+  source: "relay" | "wallet",
+  status: IntentStatus | null,
+  known: Hex | null,
+): Hex | null {
+  if (source === "wallet") return known;
   return status?.relay?.txHash ?? known;
 }
 

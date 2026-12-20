@@ -1,10 +1,11 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Hex } from "viem";
-import type { IntentStatus } from "../live/api/types.ts";
 import {
   afterError,
   INTENT_POLL_LIMIT_MS,
   INTENT_POLL_MS,
+  type IntentAnswer,
+  intentAnswer,
   refusalText,
   type SignedBuy,
   type SignedState,
@@ -105,8 +106,10 @@ export default function ReviewDialog({
   const [step, setStep] = useState<TxStep | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>(IDLE);
-  const [intent, setIntent] = useState<IntentStatus | null>(null);
-  const [apiFailed, setApiFailed] = useState(false);
+  // Answers are kept with their intent id: only the current phase's intent may decide it.
+  const [answer, setAnswer] = useState<IntentAnswer | null>(null);
+  // The phase whose polling budget ran out (identity, so a new phase starts fresh).
+  const [spent, setSpent] = useState<Phase | null>(null);
   const relayAllowed = !!status?.relay.enabled && !status.relay.paused;
 
   // A new review starts clean; closing (item null) also stops any intent polling below.
@@ -114,19 +117,23 @@ export default function ReviewDialog({
     setStep(null);
     setError(null);
     setPhase(IDLE);
+    setAnswer(null);
+    setSpent(null);
     const el = modal.current;
     if (!el) return;
     if (item && !el.open) el.showModal();
     else if (!item && el.open) el.close();
   }, [item]);
 
+  const mine = phase.kind === "signed" ? intentAnswer(answer, phase.signed.intentId) : null;
   const signedState: SignedState | null =
-    phase.kind === "signed"
+    phase.kind === "signed" && mine
       ? signedNext({
           source: phase.source,
           code: phase.code,
-          status: intent,
-          apiFailed,
+          status: mine.status,
+          apiFailed: mine.apiFailed,
+          timedOut: spent === phase,
           blockTs,
           deadline: phase.signed.deadline,
         })
@@ -137,28 +144,35 @@ export default function ReviewDialog({
   // Ask the API what became of a signed order: every 3 s for up to 60 s while it is undecided.
   useEffect(() => {
     if (phase.kind !== "signed") return;
+    const current = phase;
     const id = phase.signed.intentId;
     let alive = true;
     let ticks = 0;
-    setIntent(null);
-    setApiFailed(false);
+    setAnswer(null);
     const read = () => {
       api.intent(id).then(
         (r) => {
-          if (!alive) return;
-          setIntent(r.data);
-          setApiFailed(false);
+          if (alive) setAnswer({ intentId: id, status: r.data, failed: false });
         },
         () => {
-          if (alive) setApiFailed(true);
+          // A failed read keeps the last good answer for this intent.
+          if (alive) {
+            setAnswer((a) =>
+              a && a.intentId === id
+                ? { ...a, failed: true }
+                : { intentId: id, status: null, failed: true },
+            );
+          }
         },
       );
     };
     read();
     const timer = setInterval(() => {
       ticks += 1;
-      if (ticks * INTENT_POLL_MS > INTENT_POLL_LIMIT_MS) clearInterval(timer);
-      else if (stateRef.current === null || signedPolls(stateRef.current)) read();
+      if (ticks * INTENT_POLL_MS > INTENT_POLL_LIMIT_MS) {
+        clearInterval(timer);
+        if (alive) setSpent(current);
+      } else if (stateRef.current === null || signedPolls(stateRef.current)) read();
     }, INTENT_POLL_MS);
     return () => {
       alive = false;
@@ -323,7 +337,7 @@ export default function ReviewDialog({
       </div>
     );
   } else if (phase.kind === "signed" && signedState !== null) {
-    const hash = signedHash(intent, phase.hash);
+    const hash = signedHash(phase.source, mine?.status ?? null, phase.hash);
     body = (
       <div className="live-desk-refusal" role="alert">
         {phase.source === "relay" && <p>{refusalText(phase.code)}</p>}
