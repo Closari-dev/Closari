@@ -1,0 +1,150 @@
+import { describe, expect, test } from "bun:test";
+import type { proof } from "@closari/core";
+import {
+  type BrowserCheck,
+  CHAIN_VOID_NOTE,
+  checkInBrowser,
+  disagreement,
+  LEVEL_TEXT,
+  proofCell,
+  RECOMPUTE_CELL,
+  recomputeCell,
+  recomputeText,
+  SCOPE_NOTE,
+  winnerLabel,
+} from "../../src/live/proof.ts";
+import fixture from "../fixtures/settlement.json" with { type: "json" };
+
+const clone = (): proof.Bundle => structuredClone(fixture) as proof.Bundle;
+
+describe("checkInBrowser", () => {
+  test("the fixture bundle is level 1 and its outcome recomputes", async () => {
+    const c = await checkInBrowser(clone());
+    expect([c.level, c.ok, c.recomputeOk]).toEqual([1, true, true]);
+    expect(c.markets.map((m) => m.matches)).toEqual([true, true]);
+    expect(c.checks).toContainEqual(["close.price8", true]);
+    expect(c.notes.join(" ")).toContain("MockPyth");
+  });
+
+  test("a close price one unit off fails the recompute", async () => {
+    const b = clone();
+    b.close.price8 = (BigInt(b.close.price8) + 1n).toString();
+    const c = await checkInBrowser(b);
+    expect(c.recomputeOk).toBe(false);
+    expect(c.ok).toBe(false);
+    expect(c.checks).toContainEqual(["close.recompute", false]);
+  });
+
+  test("a decisive submission without its bytes is level 0", async () => {
+    const b = clone();
+    const last = b.close.submissions.at(-1) as proof.Submission;
+    b.close.submissions[b.close.submissions.length - 1] = {
+      ...last,
+      updateData: null,
+      source: "unavailable",
+    };
+    const c = await checkInBrowser(b);
+    expect(c.level).toBe(0);
+    expect(c.notes.join(" ")).toContain("unavailable");
+  });
+});
+
+describe("wording", () => {
+  test("no level sentence claims more than was checked", () => {
+    for (const s of Object.values(LEVEL_TEXT))
+      expect(s).not.toMatch(/proven|guarantee|trustless|secure|safe|verified on-chain/i);
+    for (const s of [SCOPE_NOTE, CHAIN_VOID_NOTE])
+      expect(s).not.toMatch(/proven|guarantee|trustless|secure/i);
+  });
+
+  test("level 0 starts with Not verified; every level is a fixed sentence", () => {
+    expect(LEVEL_TEXT[0].startsWith("Not verified")).toBe(true);
+    expect(LEVEL_TEXT[1]).toContain("This format carries no signature");
+    expect(LEVEL_TEXT[2]).toContain("The guardian signatures were not checked");
+    expect(LEVEL_TEXT[3]).toContain("pinned in this site's code");
+    expect(SCOPE_NOTE).toContain("It does not read the chain");
+    expect(CHAIN_VOID_NOTE).toBe(
+      "Corporate-action and oracle-pause voids are taken from the chain, not recomputed.",
+    );
+  });
+
+  test("recompute lines", () => {
+    expect(recomputeText(true)).toBe(
+      "Outcome recomputed from the price: matches the on-chain result",
+    );
+    expect(recomputeText(false)).toBe(
+      "Outcome recomputed from the price: differs from the on-chain result",
+    );
+    expect(recomputeText(null)).toBe("Not final yet");
+  });
+
+  test("table cells say verified only when every check passed", () => {
+    expect(proofCell(1, true)).toBe("Verified level 1");
+    expect(proofCell(2, false)).toBe("Level 2, checks did not pass");
+    expect(proofCell(1, null)).toBe("Level 1, checks not reported");
+    expect(proofCell(1, undefined)).toBe("Level 1, checks not reported");
+    expect(proofCell(0, true)).toBe("Level 0, not verified");
+    expect(proofCell(0, false)).toBe("Level 0, checks did not pass");
+    expect(proofCell(null, null)).toBe("Not verified yet");
+    expect(recomputeCell(true)).toBe(RECOMPUTE_CELL.match);
+    expect(recomputeCell(false)).toBe(RECOMPUTE_CELL.differ);
+    expect(recomputeCell(null)).toBe("Not recomputed");
+  });
+
+  test("winner labels follow the contract's outcome order", () => {
+    expect(winnerLabel("ABOVE", ["18800000000"], 1)).toBe("Yes, above $188.00");
+    expect(winnerLabel("ABOVE", ["18800000000"], 0)).toBe("No, below $188.00");
+    expect(winnerLabel("UPDOWN", ["18800000000"], 1)).toBe("Up");
+    expect(winnerLabel("UPDOWN", ["18800000000"], 0)).toBe("Down");
+    const edges = ["18600000000", "18900000000", "19200000000"];
+    expect(winnerLabel("RANGE", edges, 0)).toBe("Below $186.00");
+    expect(winnerLabel("RANGE", edges, 2)).toBe("$189.00 to $192.00");
+    expect(winnerLabel("RANGE", edges, 3)).toBe("$192.00 or above");
+    expect(winnerLabel("RANGE", edges, 7)).toBe("Outcome 8");
+  });
+});
+
+describe("disagreement", () => {
+  const browser = (o: Partial<BrowserCheck> = {}): BrowserCheck => ({
+    level: 1,
+    ok: true,
+    checks: [],
+    notes: [],
+    recomputeOk: true,
+    markets: [],
+    ...o,
+  });
+  const server = (o: Partial<proof.Verification> = {}): proof.Verification => ({
+    level: 1,
+    ok: true,
+    checks: {},
+    notes: [],
+    recomputeOk: true,
+    verifier: "core-proof-1",
+    verifiedAtBlock: 1,
+    ...o,
+  });
+
+  test("different levels", () => {
+    expect(disagreement(server({ level: 2 }), browser())).toBe(
+      "The API reported level 2; this browser found level 1.",
+    );
+  });
+
+  test("same level, different recompute", () => {
+    expect(disagreement(server({ recomputeOk: false }), browser())).toBe(
+      "The API and this browser disagree on the recomputed outcome.",
+    );
+  });
+
+  test("same level and recompute, different overall result", () => {
+    expect(disagreement(server({ ok: false }), browser())).toBe(
+      "The API and this browser disagree on whether every check passed.",
+    );
+  });
+
+  test("agreement, or nothing from the API to compare", () => {
+    expect(disagreement(server(), browser())).toBeNull();
+    expect(disagreement(null, browser())).toBeNull();
+  });
+});

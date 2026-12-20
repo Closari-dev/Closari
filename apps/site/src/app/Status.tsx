@@ -1,11 +1,174 @@
-import GeoBanner from "./GeoBanner.tsx";
+import { errorText } from "../live/api/client.ts";
+import type { AlertRow, Status as StatusData } from "../live/api/types.ts";
+import { etDateTime } from "../live/format.ts";
+import {
+  ethText,
+  GEOFENCE_TEXT,
+  lagText,
+  relayStateText,
+  sortAlerts,
+  USDG_MODE_TEXT,
+} from "../live/records.ts";
+import { useLive } from "./context.ts";
+import { useApi } from "./hooks.ts";
+import { Empty, type Figure, Figures, Page, Panel } from "./PageParts.tsx";
+import { SettlementTable, Severity } from "./RecordParts.tsx";
 
-// Placeholder until this view is built later in M5b.
-export default function Status(_props: { route: string }) {
+const REFRESH_MS = 15_000;
+
+const when = (ts: number | null): string => (ts === null ? "Not yet" : etDateTime(ts));
+
+/** Links at the foot of the status page, shown even when the API cannot be reached. More groups
+ *  (recovery pages, the official account) join this list. */
+type LinkGroup = { title: string; links: readonly { href: string; label: string }[] };
+const LINK_GROUPS: readonly LinkGroup[] = [
+  {
+    title: "Records",
+    links: [
+      { href: "/settlements", label: "Settlements and proof checks" },
+      { href: "/stats", label: "Stats and safety stops" },
+    ],
+  },
+];
+
+function indexerRows(s: StatusData): Figure[] {
+  const i = s.indexer;
+  return [
+    ["Indexed block (cursor)", i.cursor.toLocaleString("en-US")],
+    ["Head, primary RPC", i.heads.primary.toLocaleString("en-US")],
+    [
+      "Head, second RPC",
+      i.heads.secondary === null ? "Not configured" : i.heads.secondary.toLocaleString("en-US"),
+    ],
+    ["Lag", lagText(i.lagBlocks, i.lagSeconds)],
+    ["Last reconcile", when(i.lastReconcile)],
+    ["Last monitor run", when(i.lastMonitorRun)],
+    ["Schema version", String(i.schemaVersion)],
+  ];
+}
+
+function serviceRows(s: StatusData): Figure[] {
+  const r = s.relay;
+  return [
+    ["USDG authorization mode", USDG_MODE_TEXT[s.usdg.mode] ?? s.usdg.mode],
+    ["Last USDG probe", when(s.usdg.lastProbe)],
+    ["Relay", relayStateText(r)],
+    ["Relayed trades today", `${r.today.trades} of ${r.caps.trades}`],
+    ["Relay network fees today", `${ethText(r.today.feeWei)} of ${ethText(r.caps.gasWei)}`],
+    ["Relayed trades per account per day", String(r.caps.perAccount)],
+    ["Gas limit per relayed trade", BigInt(r.caps.maxGasPerTrade).toLocaleString("en-US")],
+    ["Region check", GEOFENCE_TEXT[s.geofence.mode] ?? s.geofence.mode],
+    ["Indexer build", s.builds.indexer ?? "Not reported"],
+    ["API build", s.builds.api ?? "Not reported"],
+  ];
+}
+
+function AlertTable({ rows, resolved }: { rows: AlertRow[]; resolved: boolean }) {
   return (
-    <main className="terminal">
-      <GeoBanner />
-      <h1>Coming in this milestone</h1>
-    </main>
+    <div className="table-wrap">
+      <table className="live-table">
+        <caption>{resolved ? "Resolved in the last 7 days" : "Open"}</caption>
+        <thead>
+          <tr>
+            <th>Severity</th>
+            <th>Code</th>
+            <th>Since</th>
+            <th>Last seen</th>
+            <th>Count</th>
+            {resolved && <th>Resolved</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {sortAlerts(rows).map((a) => (
+            <tr key={`${a.code}:${a.since}`}>
+              <td>
+                <Severity level={a.severity} />
+              </td>
+              <td>{a.code}</td>
+              <td>{etDateTime(a.since)}</td>
+              <td>{etDateTime(a.lastSeen)}</td>
+              <td>{a.count.toLocaleString("en-US")}</td>
+              {resolved && <td>{when(a.resolvedAt)}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Alerts({ s }: { s: StatusData }) {
+  return (
+    <Panel title="Alerts">
+      {s.alerts.open.length === 0 ? (
+        <Empty>No open alerts.</Empty>
+      ) : (
+        <AlertTable rows={s.alerts.open} resolved={false} />
+      )}
+      {s.alerts.resolved.length === 0 ? (
+        <Empty>No alerts resolved in the last 7 days.</Empty>
+      ) : (
+        <AlertTable rows={s.alerts.resolved} resolved />
+      )}
+    </Panel>
+  );
+}
+
+function Links() {
+  return (
+    <Panel title="Links" className="live-links">
+      {LINK_GROUPS.map((g) => (
+        <nav key={g.title} aria-label={g.title}>
+          <h3>{g.title}</h3>
+          <ul>
+            {g.links.map((l) => (
+              <li key={l.href}>
+                <a href={l.href}>{l.label}</a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      ))}
+    </Panel>
+  );
+}
+
+export default function Status(_props: { route: string }) {
+  const { api } = useLive();
+  const { data, error } = useApi(async () => (await api.status()).data, [api], {
+    refreshMs: REFRESH_MS,
+  });
+  return (
+    <Page
+      title="Status"
+      intro="What the Closari indexer and API report, refreshed every 15 seconds. Times are Eastern."
+    >
+      {error ? <p className="live-warn live-page-warn">{errorText(error)}</p> : null}
+      {data ? (
+        <div className="live-col">
+          <div className="live-page-grid">
+            <div className="live-col">
+              <Panel title="Indexer">
+                <Figures rows={indexerRows(data)} />
+              </Panel>
+              <Alerts s={data} />
+            </div>
+            <div className="live-col">
+              <Panel title="Services">
+                <Figures rows={serviceRows(data)} />
+              </Panel>
+            </div>
+          </div>
+          <Panel title="Settlements, last 5 trading days">
+            <SettlementTable rows={data.settlements} />
+          </Panel>
+        </div>
+      ) : error ? null : (
+        <Panel title="Indexer">
+          <Empty>Loading…</Empty>
+        </Panel>
+      )}
+      <Links />
+    </Page>
   );
 }

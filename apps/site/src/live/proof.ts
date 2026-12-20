@@ -1,0 +1,123 @@
+// The settlement page's proof wording (spec §7.2, B25) and the in-browser check on core's verifier.
+import type { proof } from "@closari/core";
+import type { Address } from "viem";
+import type { Kind } from "./api/types.ts";
+import { price8ToUsd } from "./format.ts";
+
+type Level = 0 | 1 | 2 | 3;
+
+export const LEVEL_TEXT: Readonly<Record<Level, string>> = {
+  0: "Not verified. The price update bytes are not in this bundle, so only the event fields were compared.",
+  1: "Decoded and matched. The update was decoded and its feed, price, confidence and publish time match the on-chain record. This format carries no signature, so nothing here shows who published the price.",
+  2: "Decoded, matched and Merkle-checked. The price message is included under the root in a Wormhole message from Pyth's data source. The guardian signatures were not checked, because this guardian set is not in the site's pinned list.",
+  3: "Decoded, matched, Merkle-checked and signed. The Wormhole message carries a quorum of valid signatures from the guardian set pinned in this site's code.",
+};
+
+export const SCOPE_NOTE =
+  "This check runs on the bundle the API served and the guardian sets shipped with this site. It does not read the chain, so it cannot show that these transactions were mined. Use the transaction links for that.";
+
+export const CHAIN_VOID_NOTE =
+  "Corporate-action and oracle-pause voids are taken from the chain, not recomputed.";
+
+export function recomputeText(ok: boolean | null): string {
+  if (ok === null) return "Not final yet";
+  return `Outcome recomputed from the price: ${ok ? "matches" : "differs from"} the on-chain result`;
+}
+
+/** A settlement row's proof cell: "Verified" only beside a level whose checks all passed. */
+export function proofCell(level: Level | null, ok: boolean | null | undefined): string {
+  if (level === null) return "Not verified yet";
+  if (ok === false) return `Level ${level}, checks did not pass`;
+  if (level === 0) return "Level 0, not verified";
+  if (ok === true) return `Verified level ${level}`;
+  return `Level ${level}, checks not reported`;
+}
+
+export const RECOMPUTE_CELL = {
+  match: "Matches the on-chain result",
+  differ: "Differs from the on-chain result",
+  none: "Not recomputed",
+} as const;
+
+/** A settlement row's recompute cell; null means not recomputed or the proof is unverifiable. */
+export function recomputeCell(matches: boolean | null): string {
+  if (matches === null) return RECOMPUTE_CELL.none;
+  return matches ? RECOMPUTE_CELL.match : RECOMPUTE_CELL.differ;
+}
+
+const VOID_TEXT: Readonly<Record<string, string>> = {
+  NONE: "None",
+  CONF_WIDE: "Confidence too wide",
+  DIVERGENCE: "Chainlink divergence",
+  TIE_ZONE: "Tie zone",
+  CORP_ACTION: "Corporate action",
+  ORACLE_PAUSED: "Oracle paused",
+  NO_PRICE: "No price",
+  NO_OPEN: "No opening price",
+  BAD_PRICE: "Bad price",
+  GUARDIAN: "Guardian void",
+};
+
+/** A void reason name as words; an unknown name is shown as the API sent it. */
+export function voidText(name: string | null): string {
+  if (name === null) return "None";
+  return VOID_TEXT[name.toUpperCase()] ?? name;
+}
+
+export function tierText(tier: string): string {
+  return tier === "NONE" ? "None" : `Tier ${tier}`;
+}
+
+/** The winning outcome in the contract's order: ABOVE [No, Yes], UPDOWN [Down, Up], RANGE buckets by edge. */
+export function winnerLabel(kind: Kind, edges8: readonly string[], winner: number): string {
+  const e = edges8.map((x) => price8ToUsd(BigInt(x)));
+  if (kind === "ABOVE" && e[0] && (winner === 0 || winner === 1))
+    return winner === 1 ? `Yes, above ${e[0]}` : `No, below ${e[0]}`;
+  if (kind === "UPDOWN" && (winner === 0 || winner === 1)) return winner === 1 ? "Up" : "Down";
+  if (kind === "RANGE" && e.length > 0 && winner >= 0 && winner <= e.length) {
+    if (winner === 0) return `Below ${e[0]}`;
+    if (winner === e.length) return `${e[e.length - 1]} or above`;
+    return `${e[winner - 1]} to ${e[winner]}`;
+  }
+  return `Outcome ${winner + 1}`;
+}
+
+export type BrowserCheck = {
+  level: Level;
+  ok: boolean;
+  checks: [string, boolean][];
+  notes: string[];
+  recomputeOk: boolean;
+  markets: { address: Address; matches: boolean | null }[];
+};
+
+/** Runs core's verifier on the served bundle. The dynamic import keeps the verifier in its own chunk. */
+export async function checkInBrowser(bundle: proof.Bundle): Promise<BrowserCheck> {
+  const { proof } = await import("@closari/core");
+  const v = await proof.verifyBundle(bundle);
+  return {
+    level: v.level,
+    ok: v.ok,
+    checks: Object.entries(v.checks),
+    notes: v.notes,
+    recomputeOk: v.recomputeOk,
+    markets: bundle.markets.map((m, i) => ({
+      address: m.address,
+      matches: v.markets[i]?.matches ?? null,
+    })),
+  };
+}
+
+export function disagreement(
+  server: proof.Verification | null,
+  browser: BrowserCheck,
+): string | null {
+  if (!server) return null;
+  if (server.level !== browser.level)
+    return `The API reported level ${server.level}; this browser found level ${browser.level}.`;
+  if (server.recomputeOk !== browser.recomputeOk)
+    return "The API and this browser disagree on the recomputed outcome.";
+  if (server.ok !== browser.ok)
+    return "The API and this browser disagree on whether every check passed.";
+  return null;
+}
