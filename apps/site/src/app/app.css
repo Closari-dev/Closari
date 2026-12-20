@@ -142,6 +142,60 @@
 .live-wallets button:hover:not(:disabled) {
   border-color: var(--accent);
 }
+.live-wallets .live-wallet-icon {
+  flex: none;
+  color: var(--muted);
+}
+.live-wallet-tag {
+  margin-left: auto;
+  font-size: 11px;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.live-wallet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 52px;
+  padding: 10px 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.live-wallet-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 550;
+}
+.live-wallet-name .live-wallet-icon {
+  flex: none;
+  color: var(--muted);
+}
+.live-wallet-links {
+  display: flex;
+  gap: 14px;
+  font-size: 13px;
+}
+.live-wallet-links a {
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+.review-modal > p.live-connect-intro {
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+.live-wallets-sub {
+  margin: 20px 0 0;
+  font-size: 13px;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
 .live-wallets img {
   width: 28px;
   height: 28px;

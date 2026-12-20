@@ -55,19 +55,18 @@ function App() {
     else if (!desk || previousPath.current !== path) window.scrollTo(0, 0);
     previousPath.current = path;
   }, [route]);
+  const loading = (
+    <main className="terminal live-loading">
+      <p className="ledger-empty">Loading…</p>
+    </main>
+  );
   let body;
   if (home) body = <Gallery />;
   else if (live && paper)
     body = <Terminal route={route.replace(/^\/paper/, "/terminal")} />;
   else if (app)
     body = (
-      <Suspense
-        fallback={
-          <main className="terminal live-loading">
-            <p className="ledger-empty">Loading…</p>
-          </main>
-        }
-      >
+      <Suspense fallback={loading}>
         <LiveRoutes route={route} />
       </Suspense>
     );
@@ -90,8 +89,17 @@ function App() {
     </>
   );
   if (!live) return tree;
+  // While the live chunk loads, show the page without live extras (no provider yet, so nothing
+  // that reads it): the header and the editorial or paper body stay on screen.
+  const plain = (
+    <>
+      <Header route={route} desk={DESK_THEME.test(path)} extra={null} />
+      {app ? loading : body}
+      {!home && !desk && <Footer />}
+    </>
+  );
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={plain}>
       <LiveRoot cfg={live}>{tree}</LiveRoot>
     </Suspense>
   );
