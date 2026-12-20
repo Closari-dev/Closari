@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { iLMSRMarketAbi, marketFactoryAbi } from "@closari/core";
-import { decodeLogs, type Known } from "../../src/decode.ts";
+import { decodeLogs, type Known, LogDecodeError } from "../../src/decode.ts";
 import { A, fakeLog, SCENARIO as S } from "../support/index.ts";
 
 const known = (): Known => ({ core: new Map([[S.c.factory, "factory"]]), markets: new Map() });
@@ -46,6 +46,16 @@ describe("decodeLogs", () => {
   });
   test("a core address cannot emit another contract's event", () => {
     const r = decodeLogs([trade(S.c.factory, 1, 0)], known());
+    expect([r.events.length, r.dropped]).toEqual([0, 1]);
+  });
+  test("a log from a core contract that does not decode throws; from an unknown emitter it is dropped", () => {
+    const good = trade(S.m0, 1, 0);
+    const bad = (address: `0x${string}`) => ({ ...good, address, data: "0x" as const });
+    const k = known();
+    k.markets.set(S.m0, null);
+    expect(() => decodeLogs([bad(S.c.factory)], k)).toThrow(LogDecodeError);
+    expect(() => decodeLogs([bad(S.m0)], k)).toThrow(LogDecodeError);
+    const r = decodeLogs([bad(A(0xbad))], k);
     expect([r.events.length, r.dropped]).toEqual([0, 1]);
   });
 });

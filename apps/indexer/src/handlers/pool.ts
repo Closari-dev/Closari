@@ -49,12 +49,21 @@ export const POOL_HANDLERS: Record<string, Handler> = {
     async (ev, pc) => {
       const a = argsOf(ev);
       const r = await pc.reader.request(a.big("id"), BigInt(ev.block));
+      if (!r.available)
+        pc.findings.push({
+          code: "readUnavailable",
+          key: `readUnavailable:request:${ev.tx}:${ev.logIndex}`,
+          severity: "warn",
+          msg: "requests(id) returned no data for a queued withdrawal: the row is stored flagged, without receiver and time",
+          detail: { id: a.big("id"), block: ev.block },
+        });
       return {
         account: a.addr("owner"),
         shares: a.big("shares"),
         requestId: a.big("id"),
         receiver: r.receiver,
-        requestedAt: new Date(r.requestedAt * 1_000),
+        requestedAt: r.requestedAt === null ? null : new Date(r.requestedAt * 1_000),
+        readsUnavailable: !r.available,
       };
     },
     async (ev, pc) => {

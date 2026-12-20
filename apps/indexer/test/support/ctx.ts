@@ -4,7 +4,7 @@ import { AlertBook, createAlerts, type ServiceContracts } from "@closari/service
 import type { IndexerConfig } from "../../src/config.ts";
 import type { IndexerCtx } from "../../src/context.ts";
 import { coreAddresses } from "../../src/events.ts";
-import { loadKnown } from "../../src/indexer.ts";
+import { loadKnown } from "../../src/known.ts";
 import type { Reader } from "../../src/reader.ts";
 import { TickerBook } from "../../src/tickers.ts";
 import { A } from "./logs.ts";

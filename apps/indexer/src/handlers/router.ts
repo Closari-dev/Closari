@@ -69,12 +69,14 @@ export const ROUTER_HANDLERS: Record<string, Handler> = {
   },
   "router.BuilderClaimed": {
     async prefetch(ev, pc) {
-      await builderFlags(ev, pc);
+      // Taken here, in log order: later trades and distributions in the page must not count, and the transaction
+      // must not read the chain.
+      pc.builderFlags.set(`${ev.tx}:${ev.logIndex}`, await builderFlags(ev, pc));
     },
     async apply(ev, pc, tx) {
       const a = argsOf(ev);
       const builder = a.addr("builder");
-      const flags = await builderFlags(ev, pc);
+      const flags = pc.builderFlags.get(`${ev.tx}:${ev.logIndex}`) ?? {};
       await tx
         .insert(schema.routerEvents)
         .values({

@@ -56,6 +56,14 @@ export class TickerBook {
     return b;
   }
 
+  /** Forgets everything and reloads from the database (after a failed page, or a rewind). */
+  async reload(db: Db): Promise<void> {
+    this.byToken.clear();
+    this.owner.clear();
+    for (const r of await db.select().from(schema.assets))
+      this.set(r.token, { ticker: r.ticker, source: r.tickerSource as TickerSource });
+  }
+
   has(token: Address): boolean {
     return this.byToken.has(getAddress(token));
   }

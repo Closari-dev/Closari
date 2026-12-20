@@ -83,6 +83,10 @@ export type PageCtx = {
   /** Markets each builder traded on in this page, and the markets distributed in it (BuilderClaimed reads both). */
   pageBuilders: Map<Address, Set<Address>>;
   pageDistributed: Set<Address>;
+  /** Reads that depend on log order, taken in prefetch (log order) and used by apply, keyed `tx:logIndex`: the
+   *  result of an event never depends on where the page boundaries fall, and no RPC runs in the transaction. */
+  claimables: Map<string, Record<string, string>>;
+  builderFlags: Map<string, Record<string, boolean>>;
 };
 
 export function tsOf(pc: PageCtx, block: number): Date {

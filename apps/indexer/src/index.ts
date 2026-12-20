@@ -4,6 +4,7 @@ export * from "./decode.ts";
 export * from "./events.ts";
 export * from "./indexer.ts";
 export * from "./ingest.ts";
+export * from "./known.ts";
 export * from "./meta.ts";
 export * from "./reader.ts";
 export * from "./tickers.ts";

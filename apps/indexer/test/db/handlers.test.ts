@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { iLMSRMarketAbi, marketFactoryAbi } from "@closari/core";
+import { feeRouterAbi, iLMSRMarketAbi, marketFactoryAbi, settlementOracleAbi } from "@closari/core";
 import { CHANNEL } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { ingestPage } from "../../src/ingest.ts";
@@ -10,6 +10,7 @@ import {
   SCENARIO as S,
   scenarioLogs,
   scenarioReader,
+  seedScenario,
   testCtx,
 } from "../support/index.ts";
 
@@ -110,9 +111,33 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
     expect(builders.length).toBe(1);
   });
 
-  test("a NoMarketsOpened day leaves no rows (D+1 was only skipped, never listed)", async () => {
-    const rows = await t.sql`select * from listings where day_id = ${S.day + 1}`;
-    expect(rows.length).toBe(0);
+  test("a NoMarketsOpened day: every slot skipped, no DayListed, so skips but no listing and no markets", async () => {
+    const d = await freshDatabase();
+    try {
+      const ix = await testCtx(d, scenarioReader());
+      const day = S.day + 1;
+      await ingestPage(ix, {
+        from: 1n,
+        to: 6n,
+        logs: [0, 1, 2, 3].map((slot) =>
+          fakeLog(
+            marketFactoryAbi,
+            "MarketSkipped",
+            { token: S.token, dayId: day, index: slot, reason: 1 },
+            { address: S.c.factory, block: 5, logIndex: slot },
+          ),
+        ),
+      });
+      expect(
+        (await d.sql`select count(*)::int as n from market_skips where day_id = ${day}`)[0]?.n,
+      ).toBe(4);
+      expect(
+        (await d.sql`select count(*)::int as n from listings where day_id = ${day}`)[0]?.n,
+      ).toBe(0);
+      expect((await d.sql`select count(*)::int as n from markets`)[0]?.n).toBe(0);
+    } finally {
+      await d.drop();
+    }
   });
 
   test("a trade at or after haltTs is stored and raises lateTrade (I7)", async () => {
@@ -140,6 +165,10 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
       ],
     });
     expect(r.findings.map((f) => f.code)).toEqual(["lateTrade"]);
+    // The finding is an alert row committed with the page (nothing raised it through the alert book).
+    const [al] =
+      await t.sql`select code, severity, source, count from alerts where code = 'lateTrade'`;
+    expect(al).toEqual({ code: "lateTrade", severity: "critical", source: "indexer", count: 1 });
     expect((await t.sql`select count(*)::int as n from trades`)[0]?.n).toBe(5);
   });
 
@@ -173,5 +202,149 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
       ],
     });
     expect(r.findings.map((f) => f.key)).toEqual([`startBlockAfterAssets:${S.token2}`]);
+  });
+
+  test("a huge diffBps and an out-of-range updatedAt do not stop ingestion", async () => {
+    const d = await freshDatabase();
+    try {
+      const ix = await testCtx(d, scenarioReader());
+      const huge = 2n ** 70n;
+      await ingestPage(ix, {
+        from: 1n,
+        to: 9n,
+        logs: [
+          fakeLog(
+            settlementOracleAbi,
+            "CrossCheck",
+            {
+              token: S.token,
+              dayId: S.day,
+              roundId: 1n,
+              clAnswer: 1n,
+              updatedAt: 2n ** 60n,
+              fresh: false,
+              diffBps: huge,
+            },
+            { address: S.c.oracle, block: 8, logIndex: 0 },
+          ),
+        ],
+      });
+      const [r] = await d.sql`select diff_bps::text as d, updated_at from cross_checks`;
+      expect(r).toEqual({ d: huge.toString(), updated_at: null });
+    } finally {
+      await d.drop();
+    }
+  });
+
+  test("a withdrawal request and a day listing that cannot be read are stored flagged, with a warning, never as zeros", async () => {
+    const d = await freshDatabase();
+    try {
+      const stub = scenarioReader();
+      stub.state.requests.set(1n, {
+        available: false,
+        owner: null,
+        requestedAt: null,
+        receiver: null,
+        shares: null,
+      });
+      stub.state.dayInfos.set(`${S.token}|${S.day}`, {
+        available: false,
+        createdTs: null,
+        openTs: null,
+        closeTs: null,
+        pythId: null,
+        clFeed: null,
+        multiplierSnapshot: null,
+        refPrice8: null,
+        markets: [S.m0, A(0), S.m2, S.m3],
+      });
+      const ix = await testCtx(d, stub);
+      await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+      const [q] =
+        await d.sql`select receiver is null as r, requested_at is null as t, reads_unavailable as f from pool_events where kind = 'withdrawQueued'`;
+      expect(q).toEqual({ r: true, t: true, f: true });
+      const [l] =
+        await d.sql`select pyth_id is null as p, created_ts is null as c, reads_unavailable as f from listings`;
+      expect(l).toEqual({ p: true, c: true, f: true });
+      const al =
+        await d.sql`select severity from alerts where code = 'readUnavailable' order by key`;
+      expect(al.map((x) => x.severity)).toEqual(["warn", "warn"]);
+      const [ok] = await d.sql`select count(*)::int as n from pool_events where reads_unavailable`;
+      expect(ok?.n).toBe(1);
+    } finally {
+      await d.drop();
+    }
+  });
+
+  test("a failed page leaves no market or ticker behind in memory", async () => {
+    const d = await freshDatabase();
+    try {
+      const stub = scenarioReader();
+      stub.state.configs.delete(S.m2); // the second market's read fails after the first was learned
+      const ix = await testCtx(d, stub);
+      await expect(
+        ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() }),
+      ).rejects.toThrow(/no config/);
+      expect(ix.known.markets.size).toBe(0);
+      expect(ix.tickers.has(S.token)).toBe(false);
+      expect((await d.sql`select count(*)::int as n from config_events`)[0]?.n).toBe(0);
+    } finally {
+      await d.drop();
+    }
+  });
+
+  test("BuilderClaimed counts only trades and distributions before it, whatever the page boundaries", async () => {
+    const d = await freshDatabase();
+    try {
+      const ix = await seedScenario(d);
+      const later = (block: number) => block;
+      await ingestPage(ix, {
+        from: BigInt(S.lastBlock + 1),
+        to: 60n,
+        logs: [
+          fakeLog(
+            feeRouterAbi,
+            "BuilderClaimed",
+            { builder: S.builder, amount: 5n },
+            { address: S.c.router, block: later(50), logIndex: 0 },
+          ),
+          fakeLog(
+            iLMSRMarketAbi,
+            "Trade",
+            {
+              owner: S.bob,
+              outcome: 0,
+              isBuy: true,
+              shares: 1n,
+              gross: 1n,
+              fee: 0n,
+              builder: S.builder,
+              pricesWad: [1n, 1n, 1n],
+            },
+            { address: S.m2, block: 51, logIndex: 0 },
+          ),
+          fakeLog(
+            feeRouterAbi,
+            "Distributed",
+            {
+              market: S.m2,
+              total: 1n,
+              toPool: 1n,
+              toTreasury: 0n,
+              toBounty: 0n,
+              toBuilders: 0n,
+              builderlessToPool: 0n,
+            },
+            { address: S.c.router, block: 52, logIndex: 0 },
+          ),
+        ],
+      });
+      const rows =
+        await d.sql`select args->'flags' as f from router_events where kind = 'BuilderClaimed' order by block`;
+      // Both claims saw only m0 (the second claim, in the scenario page, predates m2's trade and distribution).
+      expect(rows.map((r) => Object.keys(r.f as object))).toEqual([[S.m0], [S.m0]]);
+    } finally {
+      await d.drop();
+    }
   });
 });

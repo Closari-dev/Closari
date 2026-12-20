@@ -1,15 +1,26 @@
 import { feeRouterAbi, housePoolAbi, iLMSRMarketAbi, marketFactoryAbi } from "@closari/core";
 import { type Logger, type ServiceContracts, safeErrorText } from "@closari/service";
-import { type Address, BaseError, type Hex, type PublicClient, parseAbi } from "viem";
+import {
+  type Address,
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  type Hex,
+  type PublicClient,
+  parseAbi,
+} from "viem";
 
+/** `available: false`: the factory's dayInfo could not be read (a zero struct for a listed day); every field except
+ *  `markets` is then null and the row is stored flagged, not as zeros. */
 export type DayInfoRead = {
-  createdTs: number;
-  openTs: number;
-  closeTs: number;
-  pythId: Hex;
-  clFeed: Address;
-  multiplierSnapshot: bigint;
-  refPrice8: bigint;
+  available: boolean;
+  createdTs: number | null;
+  openTs: number | null;
+  closeTs: number | null;
+  pythId: Hex | null;
+  clFeed: Address | null;
+  multiplierSnapshot: bigint | null;
+  refPrice8: bigint | null;
   markets: Address[];
 };
 export type MarketConfigRead = {
@@ -29,11 +40,13 @@ export type MarketConfigRead = {
   baseFeeBps: number;
   rampMaxBps: number;
 };
+/** `available: false`: requests(id) is gone (processed and deleted) and every field is null. */
 export type RequestRead = {
-  owner: Address;
-  requestedAt: number;
-  receiver: Address;
-  shares: bigint;
+  available: boolean;
+  owner: Address | null;
+  requestedAt: number | null;
+  receiver: Address | null;
+  shares: bigint | null;
 };
 export type PoolSnap = {
   freeCash: bigint;
@@ -68,22 +81,30 @@ export type Reader = {
   updateFee(updateData: readonly Hex[], block: bigint): Promise<bigint>;
 };
 
-const STATE_GONE =
-  /missing trie node|header not found|state (is )?not available|historical state|pruned|old data not available|unknown block|block not found/i;
+/** The node no longer keeps state that old: only then may a read be answered from the head. */
+const STATE_PRUNED =
+  /missing trie node|historical state|state (is )?not available|pruned|old data not available/i;
 
 export function isStateUnavailable(e: unknown): boolean {
   if (!(e instanceof BaseError)) return false;
   return (
-    e.walk((x) => x instanceof BaseError && STATE_GONE.test(`${x.shortMessage} ${x.details}`)) !==
+    e.walk((x) => x instanceof BaseError && STATE_PRUNED.test(`${x.shortMessage} ${x.details}`)) !==
     null
   );
 }
+
+const isRevert = (e: unknown): boolean =>
+  e instanceof BaseError &&
+  e.walk(
+    (x) => x instanceof ContractFunctionRevertedError || x instanceof ContractFunctionZeroDataError,
+  ) !== null;
 
 const symbolAbi = parseAbi(["function symbol() view returns (string)"]);
 const pythFeeAbi = parseAbi(["function getUpdateFee(bytes[] updateData) view returns (uint256)"]);
 
 export function chainReader(client: PublicClient, c: ServiceContracts, log: Logger): Reader {
-  /** Reads at `block`; a node without that state answers at the head instead (logged). */
+  /** Reads at `block`. Only a node that has pruned that state answers at the head instead (logged); a node that has
+   *  not reached the block yet (header not found, unknown block) throws, and the page is retried. */
   const at = async <T>(what: string, block: bigint, f: (b?: bigint) => Promise<T>): Promise<T> => {
     try {
       return await f(block);
@@ -120,7 +141,21 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
           markets: readonly Address[];
         }>(c.factory, marketFactoryAbi, "dayInfo", [token, dayId], b),
       );
+      const markets = [...d.markets];
+      if (d.createdTs === 0n)
+        return {
+          available: false,
+          createdTs: null,
+          openTs: null,
+          closeTs: null,
+          pythId: null,
+          clFeed: null,
+          multiplierSnapshot: null,
+          refPrice8: null,
+          markets,
+        };
       return {
+        available: true,
         createdTs: Number(d.createdTs),
         openTs: Number(d.openTs),
         closeTs: Number(d.closeTs),
@@ -128,7 +163,7 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
         clFeed: d.clFeed,
         multiplierSnapshot: d.multiplierSnapshot,
         refPrice8: d.refPrice8,
-        markets: [...d.markets],
+        markets,
       };
     },
     async marketConfig(market, block) {
@@ -172,8 +207,10 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
     async symbol(token) {
       try {
         return await read<string>(token, symbolAbi, "symbol", []);
-      } catch {
-        return null;
+      } catch (e) {
+        // A token with no symbol() (a revert, or empty return data) has none; a network or node error is not that.
+        if (isRevert(e)) return null;
+        throw e;
       }
     },
     async request(id, block) {
@@ -186,7 +223,16 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
           b,
         ),
       );
-      return { owner: r[0], requestedAt: Number(r[1]), receiver: r[2], shares: r[3] };
+      // A processed request is deleted: the getter then returns zeros, which are not the request.
+      if (BigInt(r[0]) === 0n)
+        return { available: false, owner: null, requestedAt: null, receiver: null, shares: null };
+      return {
+        available: true,
+        owner: r[0],
+        requestedAt: Number(r[1]),
+        receiver: r[2],
+        shares: r[3],
+      };
     },
     builderClaimed: (builder, market, block) =>
       at("builderClaimed", block, (b) =>

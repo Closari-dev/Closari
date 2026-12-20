@@ -346,6 +346,7 @@ const config = (kind: number, n: number, edges: bigint[]) => ({
 export function scenarioReader() {
   const r = stubReader();
   r.state.dayInfos.set(`${S.token}|${D}`, {
+    available: true,
     createdTs: T0 + 144,
     openTs: OPEN,
     closeTs: CLOSE,
@@ -361,6 +362,7 @@ export function scenarioReader() {
   r.state.claimables.set(`${S.m0}|${S.alice}`, 15n * E6);
   r.state.claimables.set(`${S.m2}|${S.bob}`, 2n * E6);
   r.state.requests.set(1n, {
+    available: true,
     owner: S.lp,
     requestedAt: T0 + 18 * 12,
     receiver: S.receiver,

@@ -59,13 +59,22 @@ export const FACTORY_HANDLERS: Record<string, Handler> = {
           multiplier: a.big("multiplier"),
           pythId: d.pythId,
           clFeed: d.clFeed,
-          createdTs: new Date(d.createdTs * 1_000),
-          openTs: new Date(d.openTs * 1_000),
-          closeTs: new Date(d.closeTs * 1_000),
+          createdTs: d.createdTs === null ? null : new Date(d.createdTs * 1_000),
+          openTs: d.openTs === null ? null : new Date(d.openTs * 1_000),
+          closeTs: d.closeTs === null ? null : new Date(d.closeTs * 1_000),
+          readsUnavailable: !d.available,
           markets,
           skipped: skips,
         })
         .onConflictDoNothing();
+      if (!d.available)
+        pc.findings.push({
+          code: "readUnavailable",
+          key: `readUnavailable:dayInfo:${ev.tx}:${ev.logIndex}`,
+          severity: "warn",
+          msg: "dayInfo returned no data for a listed day: the listing is stored flagged, without the factory's fields",
+          detail: { token, dayId, block: ev.block },
+        });
       for (const [slot, m] of markets.entries()) {
         if (m === ZERO) continue;
         const k = await pc.reader.marketConfig(m, block);

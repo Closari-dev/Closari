@@ -25,11 +25,12 @@ async function holdersClaimable(ev: Decoded, pc: PageCtx): Promise<Record<string
 
 const finalEvent = (kind: "Resolved" | "Voided"): Handler => ({
   async prefetch(ev, pc) {
-    await holdersClaimable(ev, pc);
+    // Taken here, in log order: the holders are the trades stored before this page plus this page's earlier ones.
+    pc.claimables.set(`${ev.tx}:${ev.logIndex}`, await holdersClaimable(ev, pc));
   },
   async apply(ev, pc, tx) {
     const a = argsOf(ev);
-    const claimables = await holdersClaimable(ev, pc);
+    const claimables = pc.claimables.get(`${ev.tx}:${ev.logIndex}`) ?? {};
     await tx
       .insert(schema.marketEvents)
       .values({ ...base(ev, pc), market: ev.address, kind, args: { ...json(ev.args), claimables } })

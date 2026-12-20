@@ -5,7 +5,7 @@ import type { Address } from "viem";
 import type { PageCtx } from "../context.ts";
 import type { Decoded } from "../decode.ts";
 import type { Handler } from "./index.ts";
-import { argsOf, base, key } from "./util.ts";
+import { argsOf, base, key, tsOrNull } from "./util.ts";
 
 const note = (
   pc: PageCtx,
@@ -50,7 +50,7 @@ const submission = (kind: 0 | 1): Handler => ({
         tier: a.num("tier"),
         price8: a.big("price8"),
         conf8: a.big("conf8"),
-        publishTime: kind === 0 ? new Date(a.num("publishTime") * 1_000) : null,
+        publishTime: kind === 0 ? tsOrNull(a.big("publishTime")) : null,
         sender,
       })
       .onConflictDoNothing();
@@ -109,7 +109,6 @@ export const ORACLE_HANDLERS: Record<string, Handler> = {
       const a = argsOf(ev);
       const token = a.addr("token");
       const dayId = a.num("dayId");
-      const updatedAt = a.num("updatedAt");
       await tx
         .insert(schema.crossChecks)
         .values({
@@ -118,9 +117,9 @@ export const ORACLE_HANDLERS: Record<string, Handler> = {
           dayId,
           roundId: a.big("roundId"),
           answer: a.big("clAnswer"),
-          updatedAt: updatedAt === 0 ? null : new Date(updatedAt * 1_000),
+          updatedAt: tsOrNull(a.big("updatedAt")),
           fresh: a.bool("fresh"),
-          diffBps: a.num("diffBps"),
+          diffBps: a.big("diffBps"),
         })
         .onConflictDoNothing();
       pc.touched.settlements.add(key(token, dayId, 0));

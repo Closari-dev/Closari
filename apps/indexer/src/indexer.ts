@@ -1,13 +1,4 @@
-import {
-  alertStore,
-  type Db,
-  migrate,
-  openDb,
-  refreshPrice1m,
-  type Sql,
-  schema,
-  setState,
-} from "@closari/db";
+import { alertStore, migrate, openDb, refreshPrice1m, type Sql, setState } from "@closari/db";
 import {
   AlertBook,
   buildId,
@@ -24,9 +15,10 @@ import {
 import { getAddress } from "viem";
 import type { IndexerConfig } from "./config.ts";
 import type { IndexerCtx } from "./context.ts";
-import type { Known } from "./decode.ts";
+import { LogDecodeError } from "./decode.ts";
 import { coreAddresses, logFilters } from "./events.ts";
 import { ingestPage } from "./ingest.ts";
+import { loadKnown } from "./known.ts";
 import { checkMeta, getCursor, isHalted } from "./meta.ts";
 import { chainReader, type Reader } from "./reader.ts";
 import { assetsConfigPath, loadAssetsConfig, localTickers, TickerBook } from "./tickers.ts";
@@ -50,32 +42,6 @@ export class StartupError extends Error {
     super(message);
     this.name = "StartupError";
   }
-}
-
-export async function loadKnown(db: Db, core: Known["core"]): Promise<Known> {
-  const rows = await db
-    .select({
-      a: schema.markets.address,
-      token: schema.markets.token,
-      dayId: schema.markets.dayId,
-      haltTs: schema.markets.haltTs,
-      n: schema.markets.n,
-    })
-    .from(schema.markets);
-  return {
-    core,
-    markets: new Map(
-      rows.map((r) => [
-        r.a,
-        {
-          token: r.token,
-          dayId: r.dayId,
-          haltTs: Math.floor(r.haltTs.getTime() / 1_000),
-          n: r.n,
-        },
-      ]),
-    ),
-  };
 }
 
 /** After the first catch-up: no AssetSet at all means START_BLOCK is after the asset setup (spec §6.2). */
@@ -254,9 +220,21 @@ export function buildIndexer(
       let events = 0;
       while (cursor < target && pages < MAX_PAGES_PER_TICK) {
         const page = await pager.page(cursor + 1n, target);
-        const r = await ingestPage(ctx, page);
+        let r: Awaited<ReturnType<typeof ingestPage>>;
+        try {
+          r = await ingestPage(ctx, page);
+        } catch (e) {
+          if (e instanceof LogDecodeError)
+            await ctx.alerts.raise("logDecodeFailed", "logDecodeFailed", "critical", e.message, {
+              address: e.address,
+              block: e.block,
+              logIndex: e.logIndex,
+            });
+          throw e;
+        }
+        // The alert rows were committed with the page; only the log line and the webhook are left.
         for (const f of r.findings)
-          await ctx.alerts.raise(f.code, f.key, f.severity, f.msg, f.detail);
+          ctx.alerts.sink.raise(f.key, f.msg, { code: f.code, severity: f.severity, ...f.detail });
         cursor = page.to;
         pages += 1;
         events += r.events;
