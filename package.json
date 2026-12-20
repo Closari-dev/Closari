@@ -8,11 +8,12 @@
     "site:preview": "node apps/site/serve-preview.mjs",
     "site:check": "node apps/site/verification/domain-check.mjs && node apps/site/verification/daily-market-check.mjs",
     "lint": "biome check packages scripts apps/hermes apps/keeper apps/indexer apps/api",
-    "typecheck": "bun run --cwd packages/core typecheck && bun run --cwd apps/hermes typecheck && bun run --cwd apps/keeper typecheck && bun run --cwd packages/service typecheck && bun run --cwd packages/db typecheck && bun run --cwd apps/indexer typecheck",
+    "typecheck": "bun run --cwd packages/core typecheck && bun run --cwd apps/hermes typecheck && bun run --cwd apps/keeper typecheck && bun run --cwd packages/service typecheck && bun run --cwd packages/db typecheck && bun run --cwd apps/indexer typecheck && bun run --cwd apps/api typecheck",
     "db:migrate": "bun run --cwd packages/db migrate",
     "services:test": "bun test packages/db/test apps/indexer/test/db apps/api/test/db --timeout 600000",
     "test:ts": "bun test packages apps/hermes apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit",
     "indexer": "bun run apps/indexer/src/main.ts",
+    "api": "bun run apps/api/src/main.ts",
     "keeper": "bun run apps/keeper/src/main.ts",
     "keeper:e2e": "bun test apps/keeper/test/e2e --timeout 900000",
     "contracts:build": "bun run --cwd contracts build",
@@ -22,7 +23,7 @@
     "abi:check": "bun run --cwd packages/core abi:check",
     "abi:freeze": "bun run --cwd packages/core abi:freeze",
     "vectors": "bun run --cwd packages/core vectors",
-    "checks": "bun run scripts/checks/check-deps.ts && bun run scripts/checks/check-multiplier.ts && bun run scripts/checks/check-banned-words.ts"
+    "checks": "bun run scripts/checks/check-deps.ts && bun run scripts/checks/check-multiplier.ts && bun run scripts/checks/check-banned-words.ts && bun run scripts/checks/check-api-copy.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",

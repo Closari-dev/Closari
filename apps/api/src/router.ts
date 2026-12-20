@@ -1,0 +1,91 @@
+import { initTRPC, TRPCError } from "@trpc/server";
+import type { z } from "zod";
+import { ApiError, STATUS, TRPC_CODE, toApiError } from "./errors.ts";
+import { accountsGet } from "./procs/accounts.ts";
+import { buildersGet } from "./procs/builders.ts";
+import { calendarRange } from "./procs/calendar.ts";
+import { claimsBuild } from "./procs/claims.ts";
+import { marketsHistory } from "./procs/history.ts";
+import { marketsGet, marketsList, marketsTrades } from "./procs/markets.ts";
+import { poolGet } from "./procs/pool.ts";
+import { positionsGet } from "./procs/positions.ts";
+import { type AnyProc, type Ctx, type ProcDef, runProc } from "./procs/registry.ts";
+import { settlementsGet } from "./procs/settlements.ts";
+import { statsGet } from "./procs/stats.ts";
+import { statusGet } from "./procs/status.ts";
+
+const t = initTRPC.context<Ctx>().create({
+  isDev: false,
+  errorFormatter({ shape, error }) {
+    const api =
+      error.cause instanceof ApiError
+        ? error.cause
+        : error.code === "BAD_REQUEST"
+          ? new ApiError("BAD_REQUEST", { issue: "input" })
+          : new ApiError("INTERNAL");
+    return {
+      ...shape,
+      message: api.message,
+      data: {
+        code: shape.data.code,
+        httpStatus: STATUS[api.code],
+        apiCode: api.code,
+        details: api.details ?? null,
+        path: shape.data.path,
+      },
+    };
+  },
+});
+
+async function call<I extends z.ZodType, O>(
+  d: ProcDef<I, O>,
+  ctx: Ctx,
+  input: z.output<I>,
+): Promise<O> {
+  try {
+    return await runProc(d, ctx, input);
+  } catch (e) {
+    const api = toApiError(e);
+    throw new TRPCError({ code: TRPC_CODE[api.code], message: api.message, cause: api });
+  }
+}
+const q = <I extends z.ZodType, O>(d: ProcDef<I, O>) =>
+  t.procedure.input(d.input).query(({ ctx, input }) => call(d, ctx, input as z.output<I>));
+const m = <I extends z.ZodType, O>(d: ProcDef<I, O>) =>
+  t.procedure.input(d.input).mutation(({ ctx, input }) => call(d, ctx, input as z.output<I>));
+
+export const appRouter = t.router({
+  calendar: t.router({ range: q(calendarRange) }),
+  markets: t.router({
+    list: q(marketsList),
+    get: q(marketsGet),
+    history: q(marketsHistory),
+    trades: q(marketsTrades),
+  }),
+  positions: t.router({ get: q(positionsGet) }),
+  accounts: t.router({ get: q(accountsGet) }),
+  claims: t.router({ build: m(claimsBuild) }),
+  pool: t.router({ get: q(poolGet) }),
+  builders: t.router({ get: q(buildersGet) }),
+  settlements: t.router({ get: q(settlementsGet) }),
+  status: t.router({ get: q(statusGet) }),
+  stats: t.router({ get: q(statsGet) }),
+});
+export type AppRouter = typeof appRouter;
+
+/** Every procedure, in the order REST mounts them (specific paths before parameterised ones). */
+export const ALL_PROCS: AnyProc[] = [
+  calendarRange,
+  marketsList,
+  marketsHistory,
+  marketsTrades,
+  marketsGet,
+  positionsGet,
+  accountsGet,
+  claimsBuild,
+  poolGet,
+  buildersGet,
+  settlementsGet,
+  statusGet,
+  statsGet,
+];
