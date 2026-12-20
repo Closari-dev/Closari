@@ -63,4 +63,49 @@ describe("stdio transport (spec D10, D11)", () => {
     expect(err).toContain("CLOSARI_API_KEY");
     expect(err).not.toContain("secret-value");
   }, 30_000);
+  test("--recovery: without the chain variables start-up stops naming both, the RPC URL hidden", async () => {
+    const p = Bun.spawn([process.execPath, "run", ENTRY, "--recovery"], {
+      env: {
+        ...base(),
+        CLOSARI_RPC_URL: "https://user:rpc-secret-key@rpc.example.test/rpc-secret-key",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await p.exited).toBe(1);
+    const err = await new Response(p.stderr).text();
+    expect(err).toContain("CLOSARI_RPC_URL");
+    expect(err).toContain("CLOSARI_FACTORY");
+    expect(err).not.toContain("secret");
+  }, 30_000);
+  test("--recovery: API-only tools are refused and the API is never called; the log holds no URL", async () => {
+    const before = api.calls.length;
+    const client = new Client({ name: "t", version: "0" });
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ["run", ENTRY, "--recovery"],
+      env: {
+        ...base(),
+        CLOSARI_API_URL: api.url,
+        // Nothing listens here: no tool in this test reads the chain.
+        CLOSARI_RPC_URL: "http://127.0.0.1:18849/rpc-secret-key",
+        CLOSARI_FACTORY: "0x00000000000000000000000000000000000000fa",
+      },
+      stderr: "pipe",
+    });
+    let stderr = "";
+    transport.stderr?.on("data", (d: Buffer) => {
+      stderr += d.toString();
+    });
+    await client.connect(transport);
+    const r = await client.callTool({ name: "closari_list_markets", arguments: {} });
+    expect(r.isError).toBe(true);
+    expect((r.structuredContent as { error: { code: string } }).error.code).toBe(
+      "RECOVERY_UNSUPPORTED",
+    );
+    expect(api.calls.length).toBe(before);
+    await client.close();
+    expect(stderr).toContain('"mode":"recovery"');
+    expect(stderr).not.toContain("secret");
+  }, 30_000);
 });

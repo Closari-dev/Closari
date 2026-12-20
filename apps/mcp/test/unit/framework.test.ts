@@ -92,6 +92,7 @@ describe("tool framework (spec §6, D7)", () => {
     expect(text).toContain("closari_create_api_key");
     expect(toolResult({ summary: "s", data: { big: 1n } }).structuredContent).toEqual({
       data: { big: "1" },
+      mode: "api",
     });
   });
 });

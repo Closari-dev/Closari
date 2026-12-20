@@ -12,6 +12,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "stdio": "bun run src/stdio.ts",
+    "recovery": "bun run src/stdio.ts --recovery",
     "http": "bun run src/main-http.ts"
   },
   "dependencies": {

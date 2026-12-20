@@ -14,7 +14,32 @@ export const MCP_MESSAGES: Record<McpCode, string> = {
   API_BAD_RESPONSE: "The Closari API sent a response this server does not understand.",
   BAD_INPUT: "The tool input is not valid.",
   INTERNAL: "Something went wrong in the MCP server.",
+  CHAIN_UNAVAILABLE: "The chain could not be read through the configured RPC.",
+  RECOVERY_UNSUPPORTED: "This tool needs the Closari API. Recovery mode covers exits only.",
+  RECOVERY_EXITS_ONLY:
+    "Recovery mode builds exits only: sells, claims, LP withdrawals and unstaking. New positions need the Closari API.",
+  CHAIN_NOT_CONFIGURED: "This needs CLOSARI_RPC_URL and CLOSARI_FACTORY.",
 };
+
+/** SIMULATION_REVERTED from the chain itself (recovery mode); details.error holds the decoded revert name. */
+export const CHAIN_REVERTED =
+  "The contract would refuse this call at the current block; details.error names the reason.";
+
+/** The tools that work in recovery mode (D34), in the order RECOVERY_UNSUPPORTED's hint lists them. */
+export const RECOVERY_TOOLS = [
+  "closari_get_positions",
+  "closari_build_claim",
+  "closari_build_lp_claim",
+  "closari_build_lp_withdraw",
+  "closari_build_unstake",
+  "closari_build_trade (sells)",
+  "closari_recovery_info",
+] as const;
+
+/** D35: a recovery-mode summary starts with this, then the reason when there is one. */
+export const RECOVERY_PREFIX = "[recovery mode]";
+/** D32: why auto mode moved to the chain. */
+export const MODE_REASON_API_DOWN = "the Closari API could not be reached";
 
 export const GEO_OPEN_NOTE =
   "Reading, selling, claiming and LP withdrawals stay open. The contracts cannot be geofenced; this is a policy of this API.";
@@ -42,6 +67,7 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   RELAY_FEE_CAP:
     "The network fee is above the relayer's cap now. Try again later, or build the trade again with mode direct and send it from the owner.",
   RELAY_DUPLICATE: "Check closari_get_intent_status for this intent.",
+  RECOVERY_UNSUPPORTED: `The tools that work in recovery mode: ${RECOVERY_TOOLS.join(", ")}.`,
 };
 
 export type IntentStatus =

@@ -4,8 +4,16 @@ import { type Cidr, parseCidr } from "./http/cidr.ts";
 
 export type Transport = "stdio" | "http";
 export type HeaderNames = { country: string; region: string; asn: string };
+/** D32: `auto` tries the API and falls back to the chain; `api` never reads the chain; `recovery` never calls the API. */
+export type ModeSetting = "auto" | "api" | "recovery";
+export const MODE_SETTINGS: readonly ModeSetting[] = ["auto", "api", "recovery"];
 export type McpConfig = {
   transport: Transport;
+  mode: ModeSetting;
+  /** Can hold a provider key: never logged and never in a message. */
+  rpcUrl: string | null;
+  factory: Address | null;
+  startBlock: bigint;
   apiUrl: string;
   apiKey: string | null;
   timeoutMs: number;
@@ -35,10 +43,22 @@ const list = (v: string | undefined) =>
         .map((x) => x.trim())
         .filter(Boolean);
 
-/** Every spec §9 variable. Problems are collected; values never appear in messages (some are secrets). */
+const isHttpUrl = (v: string) => {
+  try {
+    const u = new URL(v);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+/** Every spec §9 variable, and D32's recovery variables. Problems are collected; values never appear in messages
+ *  (some are secrets: the API key, and the RPC URL, which can hold a provider key). `opts.recovery` is stdio's
+ *  `--recovery` flag; it forces recovery mode. */
 export function loadMcpConfig(
   env: Record<string, string | undefined>,
   transport: Transport,
+  opts: { recovery?: boolean } = {},
 ): McpConfig {
   const r = envReader(env);
   const p = r.problems;
@@ -65,9 +85,28 @@ export function loadMcpConfig(
     if (parsed) trustedProxyCidrs.push(parsed);
     else p.push("MCP_TRUSTED_PROXY_CIDRS must be a comma list of CIDRs");
   }
+  const modeText = r.str("CLOSARI_MODE")?.toLowerCase() ?? "auto";
+  const envMode = MODE_SETTINGS.find((m) => m === modeText);
+  if (!envMode) p.push("CLOSARI_MODE must be auto, api or recovery");
+  const mode: ModeSetting = opts.recovery ? "recovery" : (envMode ?? "auto");
+  const rpcText = r.str("CLOSARI_RPC_URL");
+  const rpcUrl = rpcText !== undefined && isHttpUrl(rpcText) ? rpcText : null;
+  if (rpcText !== undefined && rpcUrl === null)
+    p.push("CLOSARI_RPC_URL must be an http or https URL");
+  const factoryText = r.str("CLOSARI_FACTORY");
+  const factory = factoryText === undefined ? null : r.addr("CLOSARI_FACTORY", factoryText);
+  const startBlock = r.big("CLOSARI_START_BLOCK", 0n) ?? 0n;
+  if (mode === "recovery" && (rpcText === undefined || factoryText === undefined))
+    p.push("recovery mode needs both CLOSARI_RPC_URL and CLOSARI_FACTORY");
+  else if ((rpcText === undefined) !== (factoryText === undefined))
+    p.push("CLOSARI_RPC_URL and CLOSARI_FACTORY must be set together");
   const header = (k: string, def: string) => (r.str(k) ?? def).toLowerCase();
   const cfg: McpConfig = {
     transport,
+    mode,
+    rpcUrl,
+    factory,
+    startBlock,
     apiUrl,
     apiKey: transport === "stdio" && key !== undefined && API_KEY_RE.test(key) ? key : null,
     timeoutMs,

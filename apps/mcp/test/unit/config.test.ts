@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceConfigError } from "@closari/service";
+import { getAddress } from "viem";
 import { loadMcpConfig } from "../../src/config.ts";
 
 const KEY = `cls_${"A".repeat(43)}`;
@@ -85,5 +86,92 @@ describe("config (spec §9)", () => {
       /MCP_TRUSTED_PROXY_CIDRS/,
     );
     expect(() => loadMcpConfig({ MCP_PORT: "70000" }, "http")).toThrow(/MCP_PORT/);
+  });
+});
+
+const FACTORY = "0xabcdef00000000000000000000000000000000fa";
+/** A provider-style URL with a key in its path and its user part: it must never reach a message. */
+const SECRET_RPC = "https://user:rpc-secret-key@rpc.example.test/v2/rpc-secret-key";
+
+describe("recovery mode config (spec D32)", () => {
+  test("defaults: auto, no chain, start block 0", () => {
+    const c = loadMcpConfig({}, "stdio");
+    expect([c.mode, c.rpcUrl, c.factory, c.startBlock]).toEqual(["auto", null, null, 0n]);
+  });
+  test("values are read; the factory is checksummed", () => {
+    const c = loadMcpConfig(
+      {
+        CLOSARI_MODE: "recovery",
+        CLOSARI_RPC_URL: SECRET_RPC,
+        CLOSARI_FACTORY: FACTORY,
+        CLOSARI_START_BLOCK: "123456",
+      },
+      "http",
+    );
+    expect(c.mode).toBe("recovery");
+    expect(c.rpcUrl).toBe(SECRET_RPC);
+    expect(c.factory).toBe(getAddress(FACTORY));
+    expect(c.startBlock).toBe(123_456n);
+    expect(loadMcpConfig({ CLOSARI_MODE: "api" }, "stdio").mode).toBe("api");
+  });
+  test("the --recovery flag forces recovery mode over CLOSARI_MODE", () => {
+    const e = { CLOSARI_MODE: "api", CLOSARI_RPC_URL: SECRET_RPC, CLOSARI_FACTORY: FACTORY };
+    expect(loadMcpConfig(e, "stdio", { recovery: true }).mode).toBe("recovery");
+    expect(loadMcpConfig(e, "stdio", { recovery: false }).mode).toBe("api");
+  });
+  test("recovery without the RPC URL and the factory names both variables", () => {
+    for (const e of [
+      { CLOSARI_MODE: "recovery" },
+      { CLOSARI_MODE: "recovery", CLOSARI_RPC_URL: SECRET_RPC },
+      { CLOSARI_MODE: "recovery", CLOSARI_FACTORY: FACTORY },
+    ]) {
+      let err: unknown;
+      try {
+        loadMcpConfig(e, "stdio");
+      } catch (x) {
+        err = x;
+      }
+      expect(err).toBeInstanceOf(ServiceConfigError);
+      expect((err as Error).message).toContain("CLOSARI_RPC_URL");
+      expect((err as Error).message).toContain("CLOSARI_FACTORY");
+      expect((err as Error).message).not.toContain("secret");
+    }
+    expect(() => loadMcpConfig({}, "stdio", { recovery: true })).toThrow(/CLOSARI_FACTORY/);
+  });
+  test("bad values are refused, and the RPC URL never appears in the message", () => {
+    let err: unknown;
+    try {
+      loadMcpConfig(
+        {
+          CLOSARI_MODE: "rescue",
+          CLOSARI_RPC_URL: "ws://user:rpc-secret-key@rpc.example.test/rpc-secret-key",
+          CLOSARI_FACTORY: "0x12",
+          CLOSARI_START_BLOCK: "-5",
+        },
+        "stdio",
+      );
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ServiceConfigError);
+    const m = (err as Error).message;
+    for (const k of ["CLOSARI_MODE", "CLOSARI_RPC_URL", "CLOSARI_FACTORY", "CLOSARI_START_BLOCK"])
+      expect(m).toContain(k);
+    expect(m).not.toContain("secret");
+    expect(m).not.toContain("rescue");
+    expect(m).not.toContain("example.test");
+  });
+  test("the RPC URL and the factory go together; a valid config never echoes the URL", () => {
+    expect(() => loadMcpConfig({ CLOSARI_RPC_URL: SECRET_RPC }, "stdio")).toThrow(
+      /CLOSARI_FACTORY/,
+    );
+    expect(() => loadMcpConfig({ CLOSARI_FACTORY: FACTORY }, "http")).toThrow(/CLOSARI_RPC_URL/);
+    let err: unknown;
+    try {
+      loadMcpConfig({ CLOSARI_RPC_URL: SECRET_RPC }, "stdio");
+    } catch (e) {
+      err = e;
+    }
+    expect(String(err)).not.toContain("secret");
   });
 });

@@ -4,15 +4,26 @@ import { getAddress } from "viem";
 import { z } from "zod";
 import type { ApiClient } from "../api/client.ts";
 import type { Meta } from "../api/types.ts";
+import type { ChainReader } from "../chain/reader.ts";
 import type { McpConfig } from "../config.ts";
-import { DISPLAY_NOTE, FIELD, RULE_TEXT, TOOL_TEXT, type ToolName } from "../copy.ts";
+import {
+  DISPLAY_NOTE,
+  FIELD,
+  RECOVERY_PREFIX,
+  RULE_TEXT,
+  TOOL_TEXT,
+  type ToolName,
+} from "../copy.ts";
 import { toolError } from "../errors.ts";
+import type { Mode } from "../mode.ts";
 import { AMOUNT_RE } from "../units.ts";
 
 export type ToolDeps = {
   api: ApiClient;
   cfg: McpConfig;
   log: Logger;
+  /** The chain reader (D33) when CLOSARI_RPC_URL and CLOSARI_FACTORY are set; built once per process. */
+  chain: ChainReader | null;
   /** Unix seconds; injectable so tests can pin the clock. */
   now?: () => number;
 };
@@ -24,6 +35,10 @@ export type ToolOutput = {
   display?: Record<string, unknown>;
   nextSteps?: string[];
   extra?: Record<string, unknown>;
+  /** D35: the mode that produced this result; "api" when absent. */
+  mode?: Mode;
+  /** Why auto mode used the chain (D32). */
+  modeReason?: string;
 };
 export type ToolDef<S extends z.ZodObject> = {
   name: ToolName;
@@ -66,18 +81,26 @@ export const zTicker = z
 const json = (v: unknown) =>
   JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x), 2);
 
-/** Spec §6: structuredContent {data, meta, display?, nextSteps?, ...extra}; text = summary + the same JSON. */
+/** Spec §6: structuredContent {data, meta, display?, nextSteps?, ...extra, mode, modeReason?}; text = summary + the
+ *  same JSON. D35: a recovery-mode summary starts with "[recovery mode]" and the reason when there is one. */
 export function toolResult(out: ToolOutput): CallToolResult {
+  const mode: Mode = out.mode ?? "api";
   const sc: Record<string, unknown> = {
     data: out.data,
     ...(out.meta ? { meta: out.meta } : {}),
     ...(out.display ? { display: { ...out.display, note: DISPLAY_NOTE } } : {}),
     ...(out.nextSteps?.length ? { nextSteps: out.nextSteps } : {}),
     ...(out.extra ?? {}),
+    mode,
+    ...(out.modeReason ? { modeReason: out.modeReason } : {}),
   };
   const text = json(sc);
+  const summary =
+    mode === "recovery"
+      ? `${RECOVERY_PREFIX} ${out.modeReason ? `${out.modeReason}. ` : ""}${out.summary}`
+      : out.summary;
   return {
-    content: [{ type: "text", text: `${out.summary}\n\n${text}` }],
+    content: [{ type: "text", text: `${summary}\n\n${text}` }],
     structuredContent: JSON.parse(text),
   };
 }

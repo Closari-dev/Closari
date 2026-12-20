@@ -1,0 +1,261 @@
+import { describe, expect, test } from "bun:test";
+import { z } from "zod";
+import { ApiFailure, CLIENT_MESSAGES } from "../../src/api/client.ts";
+import { ChainReader } from "../../src/chain/reader.ts";
+import type { McpConfig } from "../../src/config.ts";
+import {
+  ERROR_HINTS,
+  MCP_MESSAGES,
+  MODE_REASON_API_DOWN,
+  RECOVERY_PREFIX,
+  RECOVERY_TOOLS,
+} from "../../src/copy.ts";
+import { withMode, withModeOutput } from "../../src/mode.ts";
+import { defineTool, READ, toolResult } from "../../src/tools/define.ts";
+import { ALL_TOOLS } from "../../src/tools/index.ts";
+import { FACTORY, FakeChain } from "../chain-fake.ts";
+import { connect, env, structured, TEST_CFG, textOf } from "../support.ts";
+
+const reader = () => new ChainReader(new FakeChain().withContracts(), FACTORY, 0n, () => {});
+const deps = (mode: McpConfig["mode"], chain: ChainReader | null = reader()) => ({
+  cfg: { ...TEST_CFG, mode },
+  chain,
+});
+const fail = (code: string) => () => Promise.reject(new ApiFailure(code, "x", 0));
+const ok = (v: string) => async () => v;
+
+async function failure(p: Promise<unknown>): Promise<ApiFailure> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof ApiFailure) return e;
+    throw e;
+  }
+  throw new Error("expected a failure");
+}
+
+describe("withMode (D32)", () => {
+  test("api: the API only, never the chain, even when it is unreachable", async () => {
+    let chainRuns = 0;
+    const chain = async () => {
+      chainRuns += 1;
+      return "chain";
+    };
+    expect(await withMode(deps("api"), { api: ok("api"), chain })).toEqual({
+      mode: "api",
+      value: "api",
+    });
+    const f = await failure(withMode(deps("api"), { api: fail("API_UNREACHABLE"), chain }));
+    expect(f.code).toBe("API_UNREACHABLE");
+    expect(chainRuns).toBe(0);
+  });
+
+  test("recovery: the chain only; the API is never called", async () => {
+    let apiRuns = 0;
+    const api = async () => {
+      apiRuns += 1;
+      return "api";
+    };
+    expect(await withMode(deps("recovery"), { api, chain: ok("chain") })).toEqual({
+      mode: "recovery",
+      value: "chain",
+    });
+    expect(apiRuns).toBe(0);
+  });
+
+  test("recovery without a chain path is RECOVERY_UNSUPPORTED; without a reader CHAIN_NOT_CONFIGURED", async () => {
+    const f = await failure(withMode(deps("recovery"), { api: ok("api") }));
+    expect(f.code).toBe("RECOVERY_UNSUPPORTED");
+    expect(f.message).toBe(MCP_MESSAGES.RECOVERY_UNSUPPORTED);
+    const n = await failure(withMode(deps("recovery", null), { api: ok("a"), chain: ok("c") }));
+    expect([n.code, n.message]).toEqual([
+      "CHAIN_NOT_CONFIGURED",
+      MCP_MESSAGES.CHAIN_NOT_CONFIGURED,
+    ]);
+  });
+
+  for (const code of ["API_UNREACHABLE", "API_TIMEOUT"])
+    test(`auto: ${code} falls back to the chain, with the reason`, async () => {
+      expect(await withMode(deps("auto"), { api: fail(code), chain: ok("chain") })).toEqual({
+        mode: "recovery",
+        value: "chain",
+        reason: MODE_REASON_API_DOWN,
+      });
+    });
+
+  for (const code of ["API_BAD_RESPONSE", "GEO_BLOCKED", "RATE_LIMITED", "NOT_FOUND", "INTERNAL"])
+    test(`auto: ${code} is not a fallback`, async () => {
+      const f = await failure(withMode(deps("auto"), { api: fail(code), chain: ok("chain") }));
+      expect(f.code).toBe(code);
+    });
+
+  test("auto: no fallback without a chain path or without a reader", async () => {
+    expect((await failure(withMode(deps("auto"), { api: fail("API_UNREACHABLE") }))).code).toBe(
+      "API_UNREACHABLE",
+    );
+    const f = await failure(
+      withMode(deps("auto", null), { api: fail("API_TIMEOUT"), chain: ok("chain") }),
+    );
+    expect(f.code).toBe("API_TIMEOUT");
+    expect(await withMode(deps("auto"), { api: ok("api"), chain: ok("chain") })).toEqual({
+      mode: "api",
+      value: "api",
+    });
+  });
+
+  test("a tool with only a chain path runs on the chain in every mode, and needs the reader", async () => {
+    for (const m of ["auto", "api", "recovery"] as const)
+      expect(await withMode(deps(m), { chain: ok("chain") })).toEqual({
+        mode: "recovery",
+        value: "chain",
+      });
+    expect((await failure(withMode(deps("auto", null), { chain: ok("c") }))).code).toBe(
+      "CHAIN_NOT_CONFIGURED",
+    );
+  });
+});
+
+describe("mode reporting (D35)", () => {
+  test("toolResult writes mode: api by default, with no other change", () => {
+    const r = toolResult({ summary: "Pool read.", data: { a: 1 } });
+    expect(r.structuredContent).toEqual({ data: { a: 1 }, mode: "api" });
+    expect((r.content[0] as { text: string }).text.startsWith("Pool read.\n\n{")).toBe(true);
+  });
+
+  test("recovery mode: mode and reason in structuredContent; the summary is prefixed", () => {
+    const r = toolResult({
+      summary: "1 open position.",
+      data: {},
+      mode: "recovery",
+      modeReason: MODE_REASON_API_DOWN,
+    });
+    expect(r.structuredContent).toEqual({
+      data: {},
+      mode: "recovery",
+      modeReason: MODE_REASON_API_DOWN,
+    });
+    const text = (r.content[0] as { text: string }).text;
+    expect(text.startsWith(`${RECOVERY_PREFIX} ${MODE_REASON_API_DOWN}. 1 open position.`)).toBe(
+      true,
+    );
+    const plain = toolResult({ summary: "Read.", data: {}, mode: "recovery" });
+    expect((plain.content[0] as { text: string }).text.startsWith("[recovery mode] Read.")).toBe(
+      true,
+    );
+  });
+
+  test("withModeOutput carries the mode and reason into the tool output", async () => {
+    const out = await withModeOutput(deps("auto"), {
+      api: fail("API_UNREACHABLE"),
+      chain: async () => ({ summary: "s", data: 1 }),
+    });
+    expect(out).toEqual({
+      summary: "s",
+      data: 1,
+      mode: "recovery",
+      modeReason: MODE_REASON_API_DOWN,
+    });
+  });
+});
+
+const probe = defineTool({
+  name: "closari_get_pool",
+  input: z.object({}),
+  annotations: READ,
+  run: (d) =>
+    withModeOutput(d, {
+      api: async () => ({ summary: "Pool read.", data: (await d.api.pool()).data }),
+      chain: async () => ({
+        summary: "Pool read from the chain.",
+        data: (await d.chain?.head())?.number,
+      }),
+    }),
+});
+
+describe("modes through the MCP server", () => {
+  test("every existing tool reports mode: api", async () => {
+    const s = await connect([{ method: "GET", path: "/v1/pool", body: env({ freeCash: "5" }) }]);
+    const r = await s.client.callTool({ name: "closari_get_pool", arguments: {} });
+    expect(r.isError).toBeFalsy();
+    expect(structured(r).mode).toBe("api");
+    await s.close();
+  });
+
+  test("recovery mode: an API-only tool is RECOVERY_UNSUPPORTED with the exit tools, and calls no API", async () => {
+    const s = await connect([{ method: "GET", path: "/v1/pool", body: env({ freeCash: "5" }) }], {
+      cfg: { mode: "recovery" },
+      chain: reader(),
+    });
+    for (const name of ["closari_get_pool", "closari_list_markets", "closari_get_calendar"]) {
+      const t = ALL_TOOLS.find((x) => x.name === name);
+      expect(t).toBeDefined();
+      const args = name === "closari_get_calendar" ? { from: "2026-12-21", to: "2026-12-22" } : {};
+      const r = await s.client.callTool({ name, arguments: args });
+      expect(r.isError).toBe(true);
+      const e = structured<{ error: { code: string; message: string; hint: string } }>(r).error;
+      expect(e.code).toBe("RECOVERY_UNSUPPORTED");
+      expect(e.message).toBe(MCP_MESSAGES.RECOVERY_UNSUPPORTED);
+      for (const tool of RECOVERY_TOOLS) expect(e.hint).toContain(tool);
+    }
+    expect(s.calls.length).toBe(0);
+    await s.close();
+  });
+
+  test("auto mode: an unreachable API moves a two-path tool to the chain, said in the summary", async () => {
+    const s = await connect([{ method: "GET", path: "/v1/pool", throws: "network" }], {
+      tools: [probe],
+      chain: reader(),
+    });
+    const r = await s.client.callTool({ name: "closari_get_pool", arguments: {} });
+    expect(r.isError).toBeFalsy();
+    expect(
+      textOf(r).startsWith(`[recovery mode] ${MODE_REASON_API_DOWN}. Pool read from the chain.`),
+    ).toBe(true);
+    expect(structured<Record<string, unknown>>(r)).toEqual({
+      data: "1000",
+      mode: "recovery",
+      modeReason: MODE_REASON_API_DOWN,
+    });
+    await s.close();
+  });
+
+  test("auto mode with the API up: mode api", async () => {
+    const s = await connect([{ method: "GET", path: "/v1/pool", body: env({ freeCash: "5" }) }], {
+      tools: [probe],
+      chain: reader(),
+    });
+    const r = await s.client.callTool({ name: "closari_get_pool", arguments: {} });
+    expect(structured(r).mode).toBe("api");
+    expect(textOf(r).startsWith("Pool read.")).toBe(true);
+    await s.close();
+  });
+});
+
+describe("recovery copy", () => {
+  test("the four codes have their texts; the hint lists every exit tool", () => {
+    expect(MCP_MESSAGES.CHAIN_UNAVAILABLE).toBe(
+      "The chain could not be read through the configured RPC.",
+    );
+    expect(MCP_MESSAGES.RECOVERY_UNSUPPORTED).toBe(
+      "This tool needs the Closari API. Recovery mode covers exits only.",
+    );
+    expect(MCP_MESSAGES.RECOVERY_EXITS_ONLY).toBe(
+      "Recovery mode builds exits only: sells, claims, LP withdrawals and unstaking. New positions need the Closari API.",
+    );
+    expect(MCP_MESSAGES.CHAIN_NOT_CONFIGURED).toBe(
+      "This needs CLOSARI_RPC_URL and CLOSARI_FACTORY.",
+    );
+    expect([...RECOVERY_TOOLS]).toEqual([
+      "closari_get_positions",
+      "closari_build_claim",
+      "closari_build_lp_claim",
+      "closari_build_lp_withdraw",
+      "closari_build_unstake",
+      "closari_build_trade (sells)",
+      "closari_recovery_info",
+    ]);
+    for (const t of RECOVERY_TOOLS) expect(ERROR_HINTS.RECOVERY_UNSUPPORTED).toContain(t);
+    for (const k of Object.keys(CLIENT_MESSAGES) as (keyof typeof CLIENT_MESSAGES)[])
+      expect(MCP_MESSAGES[k]).toBe(CLIENT_MESSAGES[k]);
+  });
+});

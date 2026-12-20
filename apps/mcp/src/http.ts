@@ -5,6 +5,7 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import { ApiClient, type Forward } from "./api/client.ts";
+import { type ChainReader, chainReaderFor } from "./chain/reader.ts";
 import { API_KEY_RE, type McpConfig } from "./config.ts";
 import { inCidrs, isIp, normalizeIp } from "./http/cidr.ts";
 import { createServer } from "./server.ts";
@@ -50,9 +51,14 @@ export function decodeCaller(h: string | null): Caller | null {
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-/** Spec D17: stateless Streamable HTTP at /mcp, liveness at /healthz, Host and Origin checks, a body cap. */
-export function createHttpApp(cfg: McpConfig, o: { log?: Logger; fetch?: typeof fetch } = {}) {
+/** Spec D17: stateless Streamable HTTP at /mcp, liveness at /healthz, Host and Origin checks, a body cap. D33: one
+ *  chain reader for the app, shared by every request (its market and account scans are cached). */
+export function createHttpApp(
+  cfg: McpConfig,
+  o: { log?: Logger; fetch?: typeof fetch; chain?: ChainReader | null } = {},
+) {
   const log = o.log ?? jsonLogger((l) => process.stderr.write(`${l}\n`));
+  const chain = o.chain !== undefined ? o.chain : chainReaderFor(cfg, log);
   const handler = createMcpHandler(
     (ctx) => {
       const caller = decodeCaller(ctx.requestInfo?.headers.get(CALLER_HEADER) ?? null);
@@ -65,7 +71,7 @@ export function createHttpApp(cfg: McpConfig, o: { log?: Logger; fetch?: typeof 
         headerNames: cfg.outHeaders,
         fetch: o.fetch,
       });
-      return createServer({ api, cfg, log });
+      return createServer({ api, cfg, log, chain });
     },
     { maxRequestBodySize: MAX_BODY, onerror: (e) => log("warn", "mcp http", { error: e.name }) },
   );

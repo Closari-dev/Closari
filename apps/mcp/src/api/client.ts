@@ -74,6 +74,10 @@ export const MCP_CODES = [
   "API_BAD_RESPONSE",
   "BAD_INPUT",
   "INTERNAL",
+  "CHAIN_UNAVAILABLE",
+  "RECOVERY_UNSUPPORTED",
+  "RECOVERY_EXITS_ONLY",
+  "CHAIN_NOT_CONFIGURED",
 ] as const;
 export type McpCode = (typeof MCP_CODES)[number];
 

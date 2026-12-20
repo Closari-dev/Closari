@@ -1,6 +1,7 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { ApiClient, type ClientOptions } from "../src/api/client.ts";
 import type { Meta } from "../src/api/types.ts";
+import type { ChainReader } from "../src/chain/reader.ts";
 import { DEFAULT_HEADERS, loadMcpConfig, type McpConfig } from "../src/config.ts";
 import { createServer } from "../src/server.ts";
 import type { ToolDef } from "../src/tools/define.ts";
@@ -84,8 +85,13 @@ export const TEST_CFG: McpConfig = loadMcpConfig({}, "stdio");
 /** An official client talking to createServer over an in-memory pair, with the API mocked. */
 export async function connect(
   routes: Route[],
-  // biome-ignore lint/suspicious/noExplicitAny: each tool has its own input schema
-  o: { cfg?: Partial<McpConfig>; tools?: ToolDef<any>[]; now?: () => number } = {},
+  o: {
+    cfg?: Partial<McpConfig>;
+    // biome-ignore lint/suspicious/noExplicitAny: each tool has its own input schema
+    tools?: ToolDef<any>[];
+    now?: () => number;
+    chain?: ChainReader | null;
+  } = {},
 ) {
   const { api, calls } = apiWith(routes);
   const logs: string[] = [];
@@ -93,7 +99,13 @@ export async function connect(
     logs.push(JSON.stringify({ level, msg, ...f }));
   };
   const server = createServer(
-    { api, cfg: { ...TEST_CFG, ...o.cfg }, log, ...(o.now ? { now: o.now } : {}) },
+    {
+      api,
+      cfg: { ...TEST_CFG, ...o.cfg },
+      log,
+      chain: o.chain ?? null,
+      ...(o.now ? { now: o.now } : {}),
+    },
     o.tools,
   );
   const [a, b] = InMemoryTransport.createLinkedPair();

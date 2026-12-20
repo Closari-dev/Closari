@@ -12,7 +12,12 @@ export function startHttp(env: Record<string, string | undefined> = process.env)
     idleTimeout: 120,
     fetch: (r, s) => app.fetch(r, s),
   });
-  log("info", "mcp http listening", { host: cfg.host, port: cfg.port });
+  log("info", "mcp http listening", {
+    host: cfg.host,
+    port: cfg.port,
+    mode: cfg.mode,
+    chain: cfg.rpcUrl !== null && cfg.factory !== null,
+  });
   return {
     server,
     stop: async () => {

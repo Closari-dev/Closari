@@ -24,6 +24,7 @@
     "vectors": "bun run --cwd packages/core vectors",
     "checks": "bun run scripts/checks/check-deps.ts && bun run scripts/checks/check-multiplier.ts && bun run scripts/checks/check-banned-words.ts && bun run scripts/checks/check-mcp-copy.ts",
     "mcp:stdio": "bun run apps/mcp/src/stdio.ts",
+    "mcp:recovery": "bun run apps/mcp/src/stdio.ts --recovery",
     "mcp:http": "bun run apps/mcp/src/main-http.ts",
     "mcp:e2e": "bun test apps/mcp/test/e2e --timeout 900000"
   },

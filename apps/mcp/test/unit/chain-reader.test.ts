@@ -1,0 +1,429 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { iLMSRMarketAbi } from "@closari/core";
+import {
+  type Address,
+  ContractFunctionExecutionError,
+  ContractFunctionRevertedError,
+  encodeErrorResult,
+  getAbiItem,
+  pad,
+  RpcRequestError,
+  toEventSelector,
+} from "viem";
+import { ApiFailure } from "../../src/api/client.ts";
+import { chainFailure, viemPort } from "../../src/chain/port.ts";
+import { ChainReader } from "../../src/chain/reader.ts";
+import { CHAIN_REVERTED, MCP_MESSAGES } from "../../src/copy.ts";
+import {
+  addr,
+  CONTRACTS,
+  covers,
+  dayListedLog,
+  downError,
+  FACTORY,
+  FakeChain,
+  SECRET_RPC,
+  tradeLog,
+} from "../chain-fake.ts";
+
+const OWNER = addr(0xa1);
+const OTHER = addr(0xa2);
+const M1 = addr(0x101);
+const M2 = addr(0x102);
+const M3 = addr(0x103);
+const SPOOF = addr(0xbad);
+const TRADE_TOPIC = toEventSelector(getAbiItem({ abi: iLMSRMarketAbi, name: "Trade" }));
+
+function setup(start = 10n) {
+  const port = new FakeChain().withContracts();
+  const lines: string[] = [];
+  const log = (level: string, msg: string, f: Record<string, unknown> = {}) => {
+    lines.push(
+      JSON.stringify({ level, msg, ...f }, (_k, v) => (typeof v === "bigint" ? `${v}` : v)),
+    );
+  };
+  const reader = new ChainReader(port, FACTORY, start, log, { sleep: async () => {} });
+  return { port, reader, lines };
+}
+const dayCalls = (p: FakeChain) =>
+  p.okLogCalls.filter((q) => q.address?.[0] === FACTORY && q.topic1 === undefined);
+const tradeCalls = (p: FakeChain) => p.okLogCalls.filter((q) => q.topic1 !== undefined);
+
+async function failure(p: Promise<unknown>): Promise<ApiFailure> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof ApiFailure) return e;
+    throw e;
+  }
+  throw new Error("expected a failure");
+}
+
+/** A market answering config/state/shares/claimable; records nothing itself (the fake records calls). */
+function market(p: FakeChain, m: Address, o: { n?: number; state?: number; claim?: bigint } = {}) {
+  const n = o.n ?? 2;
+  p.on(m, "config", {
+    token: addr(0x70),
+    dayId: 20_000,
+    kind: 0,
+    n,
+    edges: [],
+    createdTs: 1n,
+    openTs: 2n,
+    haltTs: 1_800_000_600n,
+    closeTs: 1_800_001_200n,
+    multiplierSnapshot: 10n ** 18n,
+    bWad: 10n ** 18n,
+    budget: 10n ** 9n,
+    priorWad: Array(n).fill(10n ** 18n / BigInt(n)),
+    baseFeeBps: 100,
+    rampMaxBps: 200,
+  });
+  p.on(m, "state", o.state ?? 0);
+  p.on(m, "shares", (args: readonly unknown[]) => (args[1] === 0 ? 7n * 10n ** 6n : 0n));
+  p.on(m, "claimable", o.claim ?? 0n);
+}
+
+describe("ChainReader: discovery (D33)", () => {
+  test("contracts() is discoverAll over the port, read once", async () => {
+    const { port, reader } = setup();
+    expect(await reader.contracts()).toEqual({ ...CONTRACTS });
+    const n = port.readCalls.length;
+    expect(n).toBe(9);
+    await reader.contracts();
+    expect(port.readCalls.length).toBe(n);
+  });
+
+  test("markets(): DayListed scanned with the adaptive pager across several pages", async () => {
+    const { port, reader } = setup(10n);
+    port.maxSpan = 300n;
+    port.logs.push(
+      dayListedLog(20n, [M1]),
+      dayListedLog(500n, [M2]),
+      dayListedLog(990n, [M3]),
+      dayListedLog(995n, [SPOOF], { factory: addr(0xfb) }), // another contract's event: not the factory
+    );
+    const markets = await reader.markets();
+    expect([...markets].sort()).toEqual([M1, M2, M3].sort());
+    const ok = dayCalls(port);
+    expect(ok.length).toBeGreaterThan(1);
+    expect(covers(ok, 10n, 1_000n)).toBe(true);
+    for (const q of ok) expect(q.toBlock - q.fromBlock + 1n).toBeLessThanOrEqual(300n);
+    expect(port.logCalls.length).toBeGreaterThan(ok.length); // wide pages were refused and halved
+    expect(reader.scanned()).toEqual({ fromBlock: 10n, toBlock: 1_000n, markets: 3 });
+  });
+
+  test("markets() is cached; later calls scan only the new range", async () => {
+    const { port, reader } = setup(10n);
+    port.logs.push(dayListedLog(20n, [M1]));
+    expect([...(await reader.markets())]).toEqual([M1]);
+    const before = port.logCalls.length;
+    expect([...(await reader.markets())]).toEqual([M1]);
+    expect(port.logCalls.length).toBe(before); // same head: nothing to scan
+    port.head = { number: 1_500n, timestamp: port.head.timestamp + 60 };
+    port.logs.push(dayListedLog(1_200n, [M2]));
+    expect([...(await reader.markets())].sort()).toEqual([M1, M2].sort());
+    const later = port.logCalls.slice(before);
+    expect(later.length).toBeGreaterThan(0);
+    for (const q of later) expect(q.fromBlock).toBeGreaterThanOrEqual(1_001n);
+    expect(covers(later, 1_001n, 1_500n)).toBe(true);
+    expect(await reader.isMarket(M2)).toBe(true);
+    expect(await reader.isMarket(SPOOF)).toBe(false);
+  });
+
+  test("a start block after the head scans nothing", async () => {
+    const { port, reader } = setup(5_000n);
+    expect((await reader.markets()).size).toBe(0);
+    expect(port.logCalls.length).toBe(0);
+    expect(reader.scanned()).toEqual({ fromBlock: 5_000n, toBlock: null, markets: 0 });
+  });
+});
+
+describe("ChainReader: an account's markets (D33, M5a D10)", () => {
+  test("Trade logs by owner topic, any address; a spoofed log from an unknown address is dropped", async () => {
+    const { port, reader } = setup(10n);
+    port.logs.push(
+      dayListedLog(20n, [M1, M2]),
+      tradeLog(M1, 30n, OWNER),
+      tradeLog(M1, 31n, OWNER, 1),
+      tradeLog(M2, 400n, OWNER),
+      tradeLog(SPOOF, 410n, OWNER), // Trade-shaped, but not a Closari market
+      tradeLog(M3, 420n, OTHER), // someone else's
+    );
+    expect((await reader.accountMarkets(OWNER)).sort()).toEqual([M1, M2].sort());
+    const t = tradeCalls(port);
+    expect(t.length).toBeGreaterThan(0);
+    for (const q of t) {
+      expect(q.address).toBeUndefined();
+      expect(q.topic1).toBe(pad(OWNER.toLowerCase() as `0x${string}`, { size: 32 }));
+      expect(q.events.map((e) => toEventSelector(e))).toEqual([TRADE_TOPIC]);
+    }
+    expect(covers(t, 10n, 1_000n)).toBe(true);
+  });
+
+  test("a market listed in the same range as the trade is kept; account scans are incremental", async () => {
+    const { port, reader } = setup(10n);
+    port.logs.push(dayListedLog(20n, [M1]), tradeLog(M1, 30n, OWNER));
+    expect(await reader.accountMarkets(OWNER)).toEqual([M1]);
+    port.head = { number: 2_000n, timestamp: port.head.timestamp };
+    port.logs.push(dayListedLog(1_500n, [M2]), tradeLog(M2, 1_600n, OWNER));
+    const before = tradeCalls(port).length;
+    expect((await reader.accountMarkets(OWNER)).sort()).toEqual([M1, M2].sort());
+    const later = tradeCalls(port).slice(before);
+    expect(covers(later, 1_001n, 2_000n)).toBe(true);
+  });
+});
+
+describe("ChainReader: state at one pinned block (D33)", () => {
+  test("position(): config, state, shares(i) for i < n and claimable, all at the head block", async () => {
+    const { port, reader } = setup();
+    market(port, M1, { n: 3, claim: 25n * 10n ** 6n });
+    port.advance = 5n; // the head moves on every getBlock
+    const p = await reader.position(OWNER, M1);
+    expect(p.market).toBe(M1);
+    expect(p.block).toBe(1_000n);
+    expect(p.timestamp).toBe(1_800_000_000);
+    expect(p.config.n).toBe(3);
+    expect(p.config.haltTs).toBe(1_800_000_600n);
+    expect([p.state, p.stateName, p.kindName]).toEqual([0, "TRADING", "ABOVE"]);
+    expect(p.shares).toEqual([7n * 10n ** 6n, 0n, 0n]);
+    expect(p.claimable).toBe(25n * 10n ** 6n);
+    const calls = port.readCalls.filter((c) => c.address === M1);
+    expect(calls.map((c) => c.functionName).sort()).toEqual(
+      ["claimable", "config", "shares", "shares", "shares", "state"].sort(),
+    );
+    expect(new Set(calls.map((c) => c.blockNumber))).toEqual(new Set([1_000n]));
+    expect(calls.filter((c) => c.functionName === "shares").map((c) => (c.args ?? [])[1])).toEqual([
+      0, 1, 2,
+    ]);
+  });
+
+  test("positions(): every market of the account at one block", async () => {
+    const { port, reader } = setup(10n);
+    port.logs.push(dayListedLog(20n, [M1, M2]), tradeLog(M1, 30n, OWNER), tradeLog(M2, 31n, OWNER));
+    market(port, M1);
+    market(port, M2, { state: 2, claim: 3n });
+    port.advance = 7n;
+    const { head, positions: ps } = await reader.positions(OWNER);
+    expect(head.number).toBe(1_000n);
+    expect(ps.map((p) => p.market).sort()).toEqual([M1, M2].sort());
+    expect(new Set(ps.map((p) => p.block)).size).toBe(1);
+    const reads = port.readCalls.filter((c) => c.address === M1 || c.address === M2);
+    expect(new Set(reads.map((c) => c.blockNumber)).size).toBe(1);
+    expect(ps.find((p) => p.market === M2)?.stateName).toBe("VOIDED");
+  });
+
+  test("pool() and staking() at one block", async () => {
+    const { port, reader } = setup();
+    port.on(CONTRACTS.pool, "balanceOf", 5n * 10n ** 18n);
+    port.on(CONTRACTS.pool, "decimals", 18);
+    port.on(CONTRACTS.pool, "owedWithdrawal", 2n * 10n ** 6n);
+    port.on(CONTRACTS.pool, "navInstant", 1_000n * 10n ** 6n);
+    port.on(CONTRACTS.pool, "totalSupply", 1_000n * 10n ** 18n);
+    port.on(CONTRACTS.staking, "matureOf", 9n);
+    port.on(CONTRACTS.staking, "pendingOf", [4n, 1_700_000_000n]);
+    port.on(CONTRACTS.clsr, "decimals", 18);
+    port.advance = 3n;
+    expect(await reader.pool(OWNER)).toEqual({
+      pool: CONTRACTS.pool,
+      block: 1_000n,
+      balance: 5n * 10n ** 18n,
+      decimals: 18,
+      owedWithdrawal: 2n * 10n ** 6n,
+      navInstant: 1_000n * 10n ** 6n,
+      totalSupply: 1_000n * 10n ** 18n,
+    });
+    const s = await reader.staking(OWNER);
+    expect(s).toEqual({
+      staking: CONTRACTS.staking,
+      token: CONTRACTS.clsr,
+      block: 1_003n,
+      decimals: 18,
+      mature: 9n,
+      pending: 4n,
+      pendingSince: 1_700_000_000,
+    });
+    const poolReads = port.readCalls.filter((c) => c.address === CONTRACTS.pool && c.blockNumber);
+    expect(new Set(poolReads.map((c) => c.blockNumber))).toEqual(new Set([1_000n]));
+    expect(poolReads.find((c) => c.functionName === "owedWithdrawal")?.args?.[0]).toBe(OWNER);
+  });
+
+  test("quoteSell() and estimateGas() for the exit builders", async () => {
+    const { port, reader } = setup();
+    port.on(M1, "quoteSell", [900_000n, 10_000n]);
+    expect(await reader.quoteSell(M1, 1, 10n ** 6n, OWNER, 1_000n)).toEqual({
+      gross: 900_000n,
+      fee: 10_000n,
+    });
+    const q = port.readCalls.find((c) => c.functionName === "quoteSell");
+    expect(q?.args).toEqual([1, 10n ** 6n, OWNER]);
+    expect(q?.blockNumber).toBe(1_000n);
+    port.gas = 123_456n;
+    expect(await reader.estimateGas({ from: OWNER, to: M1, data: "0x1234" })).toBe(123_456n);
+    expect(await reader.chainId()).toBe(31_337);
+    expect(await reader.head()).toEqual({ number: 1_000n, timestamp: 1_800_000_000 });
+  });
+});
+
+describe("chain errors (D33): fixed codes, never the error text or the URL", () => {
+  test("a transport failure is CHAIN_UNAVAILABLE in every reader method", async () => {
+    const { port, reader, lines } = setup();
+    market(port, M1);
+    port.fail = downError;
+    const checks: Promise<unknown>[] = [
+      reader.contracts(),
+      reader.markets(),
+      reader.accountMarkets(OWNER),
+      reader.position(OWNER, M1),
+      reader.pool(OWNER),
+      reader.staking(OWNER),
+      reader.head(),
+      reader.chainId(),
+      reader.quoteSell(M1, 0, 1n, OWNER),
+      reader.estimateGas({ from: OWNER, to: M1, data: "0x" }),
+    ];
+    for (const c of checks) {
+      const f = await failure(c);
+      expect(f.code).toBe("CHAIN_UNAVAILABLE");
+      expect(f.message).toBe(MCP_MESSAGES.CHAIN_UNAVAILABLE);
+      expect(f.details).toBeUndefined();
+      const all = `${f.message} ${f.stack ?? ""} ${JSON.stringify(f)}`;
+      expect(all).not.toContain("secret");
+      expect(all).not.toContain("rpc.example");
+    }
+    expect(lines.join("\n")).not.toContain("secret");
+  });
+
+  test("a scan that keeps failing at one block is CHAIN_UNAVAILABLE; the logs hold no URL", async () => {
+    const { port, reader, lines } = setup(10n);
+    port.maxSpan = 0n; // every page refused, down to one block
+    const f = await failure(reader.markets());
+    expect(f.code).toBe("CHAIN_UNAVAILABLE");
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join("\n")).not.toContain("secret");
+    expect(lines.join("\n")).not.toContain("rpc.example");
+  });
+
+  test("a contract revert is SIMULATION_REVERTED with only its decoded name", async () => {
+    const { port, reader } = setup();
+    port.on(M1, "quoteSell", () => {
+      throw new ContractFunctionExecutionError(
+        new ContractFunctionRevertedError({
+          abi: iLMSRMarketAbi,
+          data: encodeErrorResult({ abi: iLMSRMarketAbi, errorName: "Halted" }),
+          functionName: "quoteSell",
+        }),
+        { abi: iLMSRMarketAbi, functionName: "quoteSell", contractAddress: M1, args: [] },
+      );
+    });
+    const f = await failure(reader.quoteSell(M1, 0, 1n, OWNER));
+    expect(f.code).toBe("SIMULATION_REVERTED");
+    expect(f.details).toEqual({ error: "Halted" });
+    expect(f.message).toBe(CHAIN_REVERTED);
+  });
+
+  test("a raw JSON-RPC revert (estimateGas) is decoded; a bare one is CHAIN_UNAVAILABLE", () => {
+    const raw = (data?: `0x${string}`) =>
+      new RpcRequestError({
+        body: { method: "eth_estimateGas" },
+        error: { code: 3, message: "execution reverted", ...(data ? { data } : {}) },
+        url: SECRET_RPC,
+      });
+    const named = chainFailure(
+      raw(encodeErrorResult({ abi: iLMSRMarketAbi, errorName: "Expired" })),
+    );
+    expect([named.code, named.details]).toEqual(["SIMULATION_REVERTED", { error: "Expired" }]);
+    expect(chainFailure(raw()).code).toBe("CHAIN_UNAVAILABLE");
+    const kept = new ApiFailure("BAD_INPUT", "x", 0);
+    expect(chainFailure(kept)).toBe(kept);
+    expect(chainFailure(new Error(SECRET_RPC)).message).toBe(MCP_MESSAGES.CHAIN_UNAVAILABLE);
+  });
+});
+
+// viemPort against a local JSON-RPC stand-in (test port 18840) whose URL holds a secret-looking path.
+const PORT = 18_840;
+const rpcCalls: { method: string; params: unknown[] }[] = [];
+let rpcMode: "ok" | "down" = "ok";
+const rpc = Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT,
+  async fetch(req) {
+    if (rpcMode === "down") return new Response("upstream rpc-secret-key failed", { status: 500 });
+    const body = (await req.json()) as
+      | { id: number; method: string; params: unknown[] }
+      | { id: number; method: string; params: unknown[] }[];
+    const one = (b: { id: number; method: string; params: unknown[] }) => {
+      rpcCalls.push({ method: b.method, params: b.params });
+      const ok = (result: unknown) => ({ jsonrpc: "2.0", id: b.id, result });
+      const err = (code: number, message: string, data?: string) => ({
+        jsonrpc: "2.0",
+        id: b.id,
+        error: { code, message, ...(data ? { data } : {}) },
+      });
+      switch (b.method) {
+        case "eth_chainId":
+          return ok("0x7a69");
+        case "eth_getBlockByNumber":
+          return ok({ number: "0x3e8", timestamp: "0x6b49d200", hash: pad("0x01", { size: 32 }) });
+        case "eth_call":
+          return err(
+            3,
+            "execution reverted",
+            encodeErrorResult({ abi: iLMSRMarketAbi, errorName: "Halted" }),
+          );
+        case "eth_estimateGas":
+          return ok("0x5208");
+        case "eth_getLogs": {
+          const p = b.params[0] as { fromBlock: string; toBlock: string };
+          if (BigInt(p.toBlock) - BigInt(p.fromBlock) + 1n > 100n)
+            return err(-32005, "query returned more than 10000 results");
+          return ok([]);
+        }
+        default:
+          return err(-32601, "method not found");
+      }
+    };
+    return Response.json(Array.isArray(body) ? body.map(one) : one(body));
+  },
+});
+afterAll(() => rpc.stop(true));
+
+describe("viemPort (a real viem client against a local stand-in)", () => {
+  const url = `http://127.0.0.1:${PORT}/v2/rpc-secret-key`;
+  test("reads, head, gas and chain id; reverts decode; outages are CHAIN_UNAVAILABLE without the URL", async () => {
+    rpcMode = "ok";
+    const port = viemPort(url, { timeoutMs: 2_000 });
+    expect(await port.chainId()).toBe(31_337);
+    expect(await port.getBlock()).toEqual({ number: 1_000n, timestamp: 1_800_000_000 });
+    expect(await port.estimateGas({ from: OWNER, to: M1, data: "0x" })).toBe(21_000n);
+    const rev = await failure(
+      port.read({ address: M1, abi: iLMSRMarketAbi, functionName: "state", blockNumber: 999n }),
+    );
+    expect([rev.code, rev.details]).toEqual(["SIMULATION_REVERTED", { error: "Halted" }]);
+    const call = rpcCalls.find((c) => c.method === "eth_call");
+    expect(call?.params[1]).toBe("0x3e7");
+    rpcMode = "down";
+    const down = await failure(port.chainId());
+    expect(down.code).toBe("CHAIN_UNAVAILABLE");
+    expect(`${down.message} ${JSON.stringify(down)}`).not.toContain("secret");
+    rpcMode = "ok";
+  });
+
+  test("getLogs sends the owner topic; the reader pages through a refusing RPC", async () => {
+    rpcMode = "ok";
+    rpcCalls.length = 0;
+    const reader = new ChainReader(viemPort(url, { timeoutMs: 2_000 }), FACTORY, 600n, () => {}, {
+      sleep: async () => {},
+    });
+    expect((await reader.markets()).size).toBe(0);
+    expect(await reader.accountMarkets(OWNER)).toEqual([]);
+    const logs = rpcCalls.filter((c) => c.method === "eth_getLogs");
+    type P = { topics: unknown[]; address?: unknown };
+    const owner = logs.map((c) => c.params[0] as P).find((p) => p.topics.length === 2);
+    expect(owner).toBeDefined();
+    expect(owner?.topics[1]).toBe(pad(OWNER.toLowerCase() as `0x${string}`, { size: 32 }));
+    expect(owner?.address).toBeUndefined();
+    expect(logs.length).toBeGreaterThan(2); // the 401-block range was refused and paged
+    expect(reader.scanned().toBlock).toBe(1_000n);
+  });
+});
