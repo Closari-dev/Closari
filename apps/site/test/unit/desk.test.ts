@@ -119,17 +119,18 @@ describe("rail", () => {
   test("reference prices: +1% Yes, Range middle bucket, Up", () => {
     const strike = referenceMarket(LIST, "NVDA", "Strike") as ApiMarket;
     expect(strike.address).toBe("0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74");
-    expect(referencePrice(strike)).toBe(BigInt(strike.pricesWad[0] as string));
+    expect(referencePrice(strike)).toBe(BigInt(strike.pricesWad[1] as string));
     const range = referenceMarket(LIST, "NVDA", "Range") as ApiMarket;
     expect(referencePrice(range)).toBe(BigInt(range.pricesWad[1] as string));
     const up = referenceMarket(LIST, "NVDA", "Up/down") as ApiMarket;
-    expect(referencePrice(up)).toBe(BigInt(up.pricesWad[0] as string));
+    expect(referencePrice(up)).toBe(BigInt(up.pricesWad[1] as string));
     expect(referenceMarket(LIST, "AAPL", "Strike")).toBeNull();
   });
   test("default outcome", () => {
     expect(defaultOutcome("RANGE", 5)).toBe(2);
     expect(defaultOutcome("RANGE", 3)).toBe(1);
-    expect(defaultOutcome("ABOVE", 2)).toBe(0);
+    expect(defaultOutcome("ABOVE", 2)).toBe(1);
+    expect(defaultOutcome("UPDOWN", 2)).toBe(1);
   });
 });
 
@@ -251,13 +252,13 @@ describe("stateBadge", () => {
     winner: null,
     voidReason: null,
     haltTs: 200,
-    labels: ["Yes", "No"],
+    labels: ["No", "Yes"],
   };
   test("halted, resolved, voided", () => {
     expect(stateBadge(v, 100)).toBeNull();
     expect(stateBadge(v, null)).toBeNull();
     expect(stateBadge(v, 200)).toBe("Halted");
-    expect(stateBadge({ ...v, state: "RESOLVED", winner: 1 }, 300)).toBe("Resolved: No");
+    expect(stateBadge({ ...v, state: "RESOLVED", winner: 1 }, 300)).toBe("Resolved: Yes");
     expect(stateBadge({ ...v, state: "VOIDED", voidReason: "ORACLE_STALE" }, 300)).toBe(
       "Voided: ORACLE_STALE",
     );
@@ -548,8 +549,10 @@ describe("signedNext", () => {
     expect(rangeLookups(pos, LIST)).toEqual([x]);
   });
   test("position labels by kind", () => {
-    expect(positionLabel("ABOVE", 1)).toBe("No");
-    expect(positionLabel("UPDOWN", 0)).toBe("Up");
+    expect(positionLabel("ABOVE", 1)).toBe("Yes");
+    expect(positionLabel("ABOVE", 0)).toBe("No");
+    expect(positionLabel("UPDOWN", 0)).toBe("Down");
+    expect(positionLabel("UPDOWN", 1)).toBe("Up");
     expect(positionLabel("RANGE", 2)).toBe("Bucket 3");
   });
 });

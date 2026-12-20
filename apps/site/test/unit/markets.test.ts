@@ -56,7 +56,7 @@ describe("markets", () => {
     const m = market({ edges8: ["19000000000"] });
     const v = toMarketView(m, [m]);
     expect(v.question).toBe("Will NVDA close above $190.00?");
-    expect(v.labels).toEqual(["Yes", "No"]);
+    expect(v.labels).toEqual(["No", "Yes"]);
     expect(v.format).toBe("Strike");
     expect(v.strike8).toBe(19_000_000_000n);
     expect(v.shareEquivalent8).toBe(units.shareEquivalent(19_000_000_000n, BigInt(MULT)));
@@ -84,7 +84,7 @@ describe("markets", () => {
   test("UPDOWN view", () => {
     const m = market({ kind: "UPDOWN", edges8: [] });
     const v = toMarketView(m, [m]);
-    expect(v.labels).toEqual(["Up", "Down"]);
+    expect(v.labels).toEqual(["Down", "Up"]);
     expect(v.question).toBe("Will NVDA close above its open?");
     expect(v.level).toBeNull();
     expect(v.format).toBe("Up/down");

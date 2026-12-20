@@ -19,6 +19,7 @@ export type MarketView = {
   kind: Kind;
   format: Format;
   level: number | null; // ABOVE only, else null
+  /** By on-chain outcome index (see `outcomeLabels`); render with `outcomePicks`. */
   labels: string[];
   question: string;
   edges8: bigint[];
@@ -52,27 +53,60 @@ export function levelOf(m: ApiMarket, siblings: ApiMarket[]): number | null {
   return LEVELS.includes(bps) ? bps : null;
 }
 
+/**
+ * Outcome names by on-chain index, the order SettlementOracle._settle resolves to (core `marketOutcome`):
+ * ABOVE [No, Yes] (1 when the close is above the strike), UPDOWN [Down, Up] (1 when the close is above the
+ * open), RANGE ascending buckets (index k when k edges are below the close). Every quote, order, position and
+ * winner uses these indexes; only the display order (`displayOrder`) differs.
+ */
+export function outcomeLabels(kind: Kind, edges8: readonly bigint[]): string[] {
+  if (kind === "ABOVE") return ["No", "Yes"];
+  if (kind === "UPDOWN") return ["Down", "Up"];
+  const p = edges8.map(price8ToUsd);
+  if (p.length === 0) return [];
+  return [
+    `< ${p[0]}`,
+    ...p.slice(0, -1).map((v, i) => `${v} – ${p[i + 1]}`),
+    `≥ ${p[p.length - 1]}`,
+  ];
+}
+
+/** An outcome's name from the kind alone: Yes/No, Up/Down, or "Bucket N" (Range edges need the market). */
+export function outcomeName(kind: Kind, outcome: number): string {
+  if (kind === "RANGE") return `Bucket ${outcome + 1}`;
+  return outcomeLabels(kind, [])[outcome] ?? `Outcome ${outcome + 1}`;
+}
+
+/** The on-chain indexes in the order shown: Yes before No, Up before Down, Range buckets ascending. */
+export function displayOrder(kind: Kind, n: number): number[] {
+  const asc = Array.from({ length: n }, (_, i) => i);
+  return kind === "RANGE" ? asc : asc.reverse();
+}
+
+export type OutcomePick = { index: number; label: string; priceWad: bigint };
+
+/** A view's outcomes in display order; `index` is the on-chain outcome every quote and order uses. */
+export function outcomePicks(v: Pick<MarketView, "kind" | "labels" | "pricesWad">): OutcomePick[] {
+  return displayOrder(v.kind, v.labels.length).map((index) => ({
+    index,
+    label: v.labels[index] ?? `Outcome ${index + 1}`,
+    priceWad: v.pricesWad[index] ?? 0n,
+  }));
+}
+
 export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
   const edges8 = m.edges8.map((e) => BigInt(e));
   const refPrice8 = BigInt(m.refPrice8);
   const mult = BigInt(m.multiplierSnapshot);
-  let labels: string[];
+  const labels = outcomeLabels(m.kind, edges8);
   let question: string;
   let strike8: bigint | null = null;
   if (m.kind === "RANGE") {
-    const p = edges8.map(price8ToUsd);
-    labels = [
-      `< ${p[0]}`,
-      ...p.slice(0, -1).map((v, i) => `${v} – ${p[i + 1]}`),
-      `≥ ${p[p.length - 1]}`,
-    ];
     question = `Where will ${m.ticker} close?`;
   } else if (m.kind === "UPDOWN") {
-    labels = ["Up", "Down"];
     question = `Will ${m.ticker} close above its open?`;
   } else {
     strike8 = edges8[0] ?? null;
-    labels = ["Yes", "No"];
     question = `Will ${m.ticker} close above ${price8ToUsd(strike8 ?? 0n)}?`;
   }
   const basis = m.kind === "ABOVE" ? strike8 : refPrice8;

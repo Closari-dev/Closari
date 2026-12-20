@@ -53,10 +53,10 @@ describe("portfolio", () => {
   });
 
   test("outcomeLabel", () => {
-    expect(outcomeLabel("ABOVE", 0)).toBe("Yes");
-    expect(outcomeLabel("ABOVE", 1)).toBe("No");
-    expect(outcomeLabel("UPDOWN", 0)).toBe("Up");
-    expect(outcomeLabel("UPDOWN", 1)).toBe("Down");
+    expect(outcomeLabel("ABOVE", 0)).toBe("No");
+    expect(outcomeLabel("ABOVE", 1)).toBe("Yes");
+    expect(outcomeLabel("UPDOWN", 0)).toBe("Down");
+    expect(outcomeLabel("UPDOWN", 1)).toBe("Up");
     expect(outcomeLabel("RANGE", 2)).toBe("Bucket 3");
   });
 

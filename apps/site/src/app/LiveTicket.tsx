@@ -5,6 +5,7 @@ import type { Quote } from "../live/api/types.ts";
 import {
   feeShare,
   NETWORK,
+  quoteRequest,
   readSlippage,
   saveSlippage,
   slippageFromInput,
@@ -13,7 +14,7 @@ import {
 } from "../live/desk.ts";
 import { formatShares, formatUsdg, parseWholeShares, wadToCents } from "../live/format.ts";
 import { allows } from "../live/geo.ts";
-import type { MarketView } from "../live/markets.ts";
+import { type MarketView, outcomePicks } from "../live/markets.ts";
 import { maxTotalFor, SLIPPAGE_MAX_BPS, SLIPPAGE_MIN_BPS } from "../live/tx/order.ts";
 import { ExecutionPreview } from "../MarketInstruments.jsx";
 import { Icon } from "../shared.jsx";
@@ -92,7 +93,7 @@ export default function LiveTicket({
     const ctrl = new AbortController();
     const client = createApiClient(cfg.apiUrl, { signal: ctrl.signal });
     const timer = setTimeout(() => {
-      client.quote(view.address, { outcome, shares, side, account: account ?? undefined }).then(
+      client.quote(view.address, quoteRequest({ outcome, shares, side, account })).then(
         (r) => {
           if (ctrl.signal.aborted) return;
           setQuote({ key, q: r.data });
@@ -154,15 +155,16 @@ export default function LiveTicket({
       </div>
       <p className="ticket-label">Outcome</p>
       <div className={`outcome-picks ${view.labels.length > 2 ? "many" : ""}`}>
-        {view.labels.map((label, i) => (
+        {/* Display order (Yes, Up first); `index` is the on-chain outcome the quote and order use. */}
+        {outcomePicks(view).map((p) => (
           <button
             type="button"
-            key={label}
-            aria-pressed={outcome === i}
-            onClick={() => setOutcome(i)}
+            key={p.index}
+            aria-pressed={outcome === p.index}
+            onClick={() => setOutcome(p.index)}
           >
-            <span>{label}</span>
-            <b>{wadToCents(view.pricesWad[i] ?? 0n)}</b>
+            <span>{p.label}</span>
+            <b>{wadToCents(p.priceWad)}</b>
           </button>
         ))}
       </div>

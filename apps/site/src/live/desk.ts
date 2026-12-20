@@ -8,11 +8,12 @@ import {
   type HistoryPoint,
   type IntentStatus,
   type MarketState,
+  type Quote,
   type StreamMessage,
 } from "./api/types.ts";
 import { formatShares, formatUsdg, MINUS, WAD } from "./format.ts";
-import { type Format, LEVELS, pickMarket } from "./markets.ts";
-import { RelayRefused, type SignedBuy } from "./tx/flows.ts";
+import { type Format, LEVELS, outcomeName, pickMarket } from "./markets.ts";
+import { type BuyInput, RelayRefused, type SellInput, type SignedBuy } from "./tx/flows.ts";
 import { GuardError } from "./tx/guard.ts";
 import { clampSlippage, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
 import { TxError, UNKNOWN_TEXT } from "./tx/send.ts";
@@ -29,7 +30,9 @@ export type Selection = {
   outcome: number | null;
 };
 
-/** `/terminal/<ticker>?format=&level=&market=&outcome=` → the selection. Bad values fall back. */
+/** `/terminal/<ticker>?format=&level=&market=&outcome=` → the selection. Bad values fall back.
+ *  `outcome` is the on-chain outcome index (ABOVE 1 = Yes, UPDOWN 1 = Up, RANGE ascending buckets),
+ *  not a display position. */
 export function parseSelection(route: string): Selection {
   const url = new URL(route, "http://localhost");
   const ticker = (url.pathname.split("/")[2] ?? "").toUpperCase() || DEFAULT_TICKER;
@@ -75,9 +78,9 @@ export function railTickers(list: ApiMarket[], known: readonly string[]): string
   return set.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
-/** The outcome a fresh view starts on: the middle bucket for Range, else the first outcome. */
+/** The on-chain outcome a fresh view starts on: Yes (1) for Strike, Up (1) for Up/down, the middle Range bucket. */
 export function defaultOutcome(kind: ApiMarket["kind"], n: number): number {
-  return kind === "RANGE" ? Math.floor(n / 2) : 0;
+  return kind === "RANGE" ? Math.floor(n / 2) : n > 1 ? 1 : 0;
 }
 
 /** A ticker's reference market for a format: +1% strike, the Range or the Up/down market. */
@@ -321,9 +324,53 @@ export function flowErrorText(e: unknown): string {
 
 /** A position's outcome label from its kind alone (Range bucket edges need the market itself). */
 export function positionLabel(kind: ApiMarket["kind"], outcome: number): string {
-  if (kind === "ABOVE") return outcome === 0 ? "Yes" : "No";
-  if (kind === "UPDOWN") return outcome === 0 ? "Up" : "Down";
-  return `Bucket ${outcome + 1}`;
+  return outcomeName(kind, outcome);
+}
+
+/** The ticket's choice as sent to the API quote: `outcome` is the on-chain index from `outcomePicks`. */
+export function quoteRequest(i: {
+  outcome: number;
+  shares: bigint;
+  side: "buy" | "sell";
+  account: Address | null;
+}): { outcome: number; shares: bigint; side: "buy" | "sell"; account: Address | undefined } {
+  return { outcome: i.outcome, shares: i.shares, side: i.side, account: i.account ?? undefined };
+}
+
+type Reviewed = {
+  outcome: number;
+  shares: bigint;
+  quote: Pick<Quote, "total">;
+  slippageBps: number;
+};
+
+/** A reviewed buy → the flow input; the outcome stays the on-chain index the ticket picked. */
+export function buyInput(
+  view: { address: Address; haltTs: number },
+  r: Reviewed,
+  relayAllowed: boolean,
+): BuyInput {
+  return {
+    market: view.address,
+    outcome: r.outcome,
+    shares: r.shares,
+    quotedTotal: BigInt(r.quote.total),
+    slippageBps: r.slippageBps,
+    haltTs: view.haltTs,
+    relayAllowed,
+  };
+}
+
+/** A reviewed sell → the flow input (the quote's total is the net proceeds). */
+export function sellInput(view: { address: Address; haltTs: number }, r: Reviewed): SellInput {
+  return {
+    market: view.address,
+    outcome: r.outcome,
+    shares: r.shares,
+    quotedNet: BigInt(r.quote.total),
+    slippageBps: r.slippageBps,
+    haltTs: view.haltTs,
+  };
 }
 
 /** Range positions on markets outside `day`: their bucket labels need the market's own edges. */

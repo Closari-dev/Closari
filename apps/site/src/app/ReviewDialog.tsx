@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Hex } from "viem";
 import {
   afterError,
+  buyInput,
   INTENT_POLL_LIMIT_MS,
   INTENT_POLL_MS,
   type IntentAnswer,
@@ -9,6 +10,7 @@ import {
   refusalText,
   type SignedBuy,
   type SignedState,
+  sellInput,
   signedHash,
   signedNext,
   signedPolls,
@@ -251,35 +253,13 @@ export default function ReviewDialog({
     }
     void run(async () => {
       if (buying) {
-        const res = await buy(
-          deps,
-          {
-            market: view.address,
-            outcome: r.outcome,
-            shares: r.shares,
-            quotedTotal: BigInt(q.total),
-            slippageBps: r.slippageBps,
-            haltTs: view.haltTs,
-            relayAllowed,
-          },
-          onStep,
-        );
+        // r.outcome is the on-chain index the ticket picked (ABOVE 1 = Yes, UPDOWN 1 = Up).
+        const res = await buy(deps, buyInput(view, r, relayAllowed), onStep);
         const path =
           res.path === "relay" ? "Sent by the Closari relayer." : "Sent from your wallet.";
         return `Bought ${count} ${label} shares. ${path}`;
       }
-      await sell(
-        deps,
-        {
-          market: view.address,
-          outcome: r.outcome,
-          shares: r.shares,
-          quotedNet: BigInt(q.total),
-          slippageBps: r.slippageBps,
-          haltTs: view.haltTs,
-        },
-        onStep,
-      );
+      await sell(deps, sellInput(view, r), onStep);
       return `Sold ${count} ${label} shares.`;
     }, null);
   }

@@ -1,5 +1,6 @@
 import type { Address } from "viem";
 import type { BuilderInfo, ClaimableEntry, Kind, PnlRow } from "./api/types.ts";
+import { outcomeName } from "./markets.ts";
 
 export const DEFERRED_TEXT =
   "The USDG transfer was refused (for example, a frozen wallet). It stays claimable; try again later.";
@@ -27,13 +28,10 @@ export function hasAccruals(info: BuilderInfo | null): boolean {
   return !!info && info.accruals.length > 0;
 }
 
-/** Outcome names without the market's edges: strike Yes/No, up/down Up/Down, range buckets by number. */
+/** Outcome names without the market's edges, by on-chain index: strike 1 Yes / 0 No, up/down 1 Up / 0 Down,
+ *  range buckets by number. */
 export function outcomeLabel(kind: Kind, outcome: number): string {
-  if (kind === "ABOVE")
-    return outcome === 0 ? "Yes" : outcome === 1 ? "No" : `Outcome ${outcome + 1}`;
-  if (kind === "UPDOWN")
-    return outcome === 0 ? "Up" : outcome === 1 ? "Down" : `Outcome ${outcome + 1}`;
-  return `Bucket ${outcome + 1}`;
+  return outcomeName(kind, outcome);
 }
 
 export type PnlTotals = {

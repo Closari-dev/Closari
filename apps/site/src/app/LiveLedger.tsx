@@ -18,7 +18,7 @@ import {
   shortAddress,
   wadToPct,
 } from "../live/format.ts";
-import { FORMAT_OF, type MarketView, toMarketView } from "../live/markets.ts";
+import { FORMAT_OF, type MarketView, outcomePicks, toMarketView } from "../live/markets.ts";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
 import { useApi } from "./hooks.ts";
@@ -259,17 +259,17 @@ export default function LiveLedger({
       </div>
       {tab === "Outcomes" && (
         <div className="outcome-ledger">
-          {view.labels.map((name, i) => {
-            const pct = wadToPct(view.pricesWad[i] ?? 0n);
+          {outcomePicks(view).map((p, pos) => {
+            const pct = wadToPct(p.priceWad);
             return (
               <button
                 type="button"
-                key={name}
-                onClick={() => onChoose(i)}
-                aria-pressed={outcome === i}
+                key={p.index}
+                onClick={() => onChoose(p.index)}
+                aria-pressed={outcome === p.index}
               >
-                <span className="outcome-num">0{i + 1}</span>
-                <b>{name}</b>
+                <span className="outcome-num">0{pos + 1}</span>
+                <b>{p.label}</b>
                 <i>
                   <em style={{ width: pct.replace("−", "") }} />
                 </i>

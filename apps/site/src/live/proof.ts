@@ -3,6 +3,7 @@ import type { proof } from "@closari/core";
 import type { Address } from "viem";
 import type { Kind } from "./api/types.ts";
 import { price8ToUsd } from "./format.ts";
+import { outcomeName } from "./markets.ts";
 
 type Level = 0 | 1 | 2 | 3;
 
@@ -68,12 +69,14 @@ export function tierText(tier: string): string {
   return tier === "NONE" ? "None" : `Tier ${tier}`;
 }
 
-/** The winning outcome in the contract's order: ABOVE [No, Yes], UPDOWN [Down, Up], RANGE buckets by edge. */
+/** The winning outcome in the contract's order (`outcomeLabels`): ABOVE [No, Yes], UPDOWN [Down, Up], RANGE
+ *  buckets by edge. */
 export function winnerLabel(kind: Kind, edges8: readonly string[], winner: number): string {
   const e = edges8.map((x) => price8ToUsd(BigInt(x)));
+  const name = outcomeName(kind, winner);
   if (kind === "ABOVE" && e[0] && (winner === 0 || winner === 1))
-    return winner === 1 ? `Yes, above ${e[0]}` : `No, below ${e[0]}`;
-  if (kind === "UPDOWN" && (winner === 0 || winner === 1)) return winner === 1 ? "Up" : "Down";
+    return `${name}, ${winner === 1 ? "above" : "below"} ${e[0]}`;
+  if (kind === "UPDOWN" && (winner === 0 || winner === 1)) return name;
   if (kind === "RANGE" && e.length > 0 && winner >= 0 && winner <= e.length) {
     if (winner === 0) return `Below ${e[0]}`;
     if (winner === e.length) return `${e[e.length - 1]} or above`;

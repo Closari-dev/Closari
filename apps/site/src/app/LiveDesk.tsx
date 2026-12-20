@@ -24,7 +24,14 @@ import {
   withLive,
 } from "../live/desk.ts";
 import { etTime, price8ToUsd, wadToCents } from "../live/format.ts";
-import { type Format, LEVELS, levelOf, pickMarket, toMarketView } from "../live/markets.ts";
+import {
+  type Format,
+  LEVELS,
+  levelOf,
+  outcomePicks,
+  pickMarket,
+  toMarketView,
+} from "../live/markets.ts";
 import { pctOffset, universe } from "../markets.js";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
@@ -74,9 +81,9 @@ function Pinned({ address }: { address: Address }) {
       <h1>{v.question}</h1>
       <p>This market is not listed for trading today. Shown read only.</p>
       <ul>
-        {v.labels.map((l, i) => (
-          <li key={l}>
-            {l} {wadToCents(v.pricesWad[i] ?? 0n)}
+        {outcomePicks(v).map((p) => (
+          <li key={p.index}>
+            {p.label} {wadToCents(p.priceWad)}
           </li>
         ))}
       </ul>
@@ -534,8 +541,9 @@ function Desk({
                     if (!m) return null;
                     const edge = BigInt(m.edges8[0] ?? "0");
                     const eq = m.shareEquivalents8[0];
+                    // The Yes price is outcome 1 (a close above the strike).
                     const yes =
-                      m.address === address ? view.pricesWad[0] : BigInt(m.pricesWad[0] ?? "0");
+                      m.address === address ? view.pricesWad[1] : BigInt(m.pricesWad[1] ?? "0");
                     return (
                       <a
                         key={lv}
