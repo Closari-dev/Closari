@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "GEO_BLOCKED",
+    "message": "Not available in your region.",
+    "details": {
+      "country": "US"
+    }
+  }
+}

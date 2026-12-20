@@ -1,0 +1,38 @@
+{
+  "data": {
+    "phase": "pre-launch",
+    "launchDate": null,
+    "days": [
+      {
+        "date": "2026-11-24",
+        "uniqueWallets": 12,
+        "volume": "250000000",
+        "activeMarkets": 16,
+        "dayVoidBps": null
+      }
+    ],
+    "thresholds": [
+      {
+        "name": "uniqueWallets",
+        "target": "100",
+        "date": null,
+        "value": "12",
+        "result": "pending"
+      }
+    ],
+    "safety": {
+      "dayVoid3d": false,
+      "voidLoss5dBps": null,
+      "i1": 0,
+      "i2": 0,
+      "i7": 0,
+      "recomputeMismatches": 0
+    }
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

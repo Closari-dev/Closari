@@ -1,0 +1,42 @@
+{
+  "data": {
+    "address": "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
+    "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+    "ticker": "NVDA",
+    "date": "2026-11-25",
+    "dayId": 20782,
+    "index": 3,
+    "kind": "ABOVE",
+    "n": 2,
+    "edges8": ["18400000000"],
+    "refPrice8": "18200000000",
+    "multiplierSnapshot": "1000000000000000000",
+    "shareEquivalents8": ["18400000000"],
+    "bWad": "50000000000000000000",
+    "budget": "50000000",
+    "baseFeeBps": 100,
+    "rampMaxBps": 200,
+    "state": "TRADING",
+    "pricesWad": ["580000000000000000", "420000000000000000"],
+    "lastTradeBlock": 1193,
+    "volume": "4000000",
+    "openTs": 1795530600,
+    "closeTs": 1795640400,
+    "haltTs": 1795639800,
+    "winner": null,
+    "voidReason": null,
+    "voidPricesWad": [],
+    "settlePrice8": null,
+    "rule": "Settles on the official close if two oracle tiers agree, else the market voids at the last prices.",
+    "block": 1204,
+    "blockTs": 1795537800,
+    "awaitingOpen": false,
+    "rampActive": false
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

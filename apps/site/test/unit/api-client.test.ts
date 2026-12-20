@@ -1,0 +1,141 @@
+import { describe, expect, test } from "bun:test";
+import { ApiError, createApiClient, errorText } from "../../src/live/api/client.ts";
+import errorGeo from "../fixtures/api/error-geo.json" with { type: "json" };
+import markets from "../fixtures/api/markets.json" with { type: "json" };
+import pool from "../fixtures/api/pool.json" with { type: "json" };
+
+type Call = { url: string; init: RequestInit };
+function stub(respond: () => Promise<Response> | Response) {
+  const calls: Call[] = [];
+  const fetchFn = ((url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return Promise.resolve(respond());
+  }) as unknown as typeof fetch;
+  return { calls, fetchFn };
+}
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const A = "0x1111111111111111111111111111111111111111" as const;
+
+describe("api client", () => {
+  test("markets builds the query and returns the envelope", async () => {
+    const s = stub(() => json(markets));
+    const c = createApiClient("http://x", { fetch: s.fetchFn });
+    const r = await c.markets({ state: "TRADING", ticker: "NVDA" });
+    expect(s.calls[0]?.url).toBe("http://x/v1/markets?state=TRADING&ticker=NVDA");
+    expect(s.calls[0]?.init.credentials).toBe("omit");
+    expect(s.calls[0]?.init.cache).toBe("no-store");
+    expect(s.calls[0]?.init.redirect).toBe("error");
+    expect(r.data).toHaveLength(16);
+  });
+
+  test("undefined query values are skipped", async () => {
+    const s = stub(() => json(markets));
+    await createApiClient("http://x", { fetch: s.fetchFn }).markets({ date: undefined });
+    expect(s.calls[0]?.url).toBe("http://x/v1/markets");
+  });
+
+  test("quote query carries shares as a decimal string", async () => {
+    const s = stub(() => json({ data: {}, meta: {} }));
+    const c = createApiClient("http://x", { fetch: s.fetchFn });
+    await c.quote(A, { outcome: 1, shares: 100_000_000n, side: "sell", account: A });
+    expect(s.calls[0]?.url).toBe(
+      `http://x/v1/markets/${A}/quote?outcome=1&shares=100000000&side=sell&account=${A}`,
+    );
+  });
+
+  test("settlement path", async () => {
+    const s = stub(() => json({ data: {}, meta: {} }));
+    await createApiClient("http://x", { fetch: s.fetchFn }).settlement("NVDA", "2026-11-25");
+    expect(s.calls[0]?.url).toBe("http://x/v1/settlements/NVDA/2026-11-25");
+  });
+
+  test("path segments are encoded", async () => {
+    const s = stub(() => json({ data: {}, meta: {} }));
+    await createApiClient("http://x", { fetch: s.fetchFn }).settlement("A/B", "2026-11-25");
+    expect(s.calls[0]?.url).toBe("http://x/v1/settlements/A%2FB/2026-11-25");
+  });
+
+  test("451 with the geo body throws GEO_BLOCKED", async () => {
+    const s = stub(() => json(errorGeo, 451));
+    const c = createApiClient("http://x", { fetch: s.fetchFn });
+    const e = await c.pool().catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ApiError);
+    expect((e as ApiError).code).toBe("GEO_BLOCKED");
+    expect((e as ApiError).status).toBe(451);
+    expect(errorText(e)).toBe("New positions are not available from your region.");
+    expect(errorText(e)).not.toContain("Not available in your region.");
+  });
+
+  test("a 500 HTML body gives BAD_RESPONSE", async () => {
+    const s = stub(() => new Response("<html>oops</html>", { status: 500 }));
+    const e = await createApiClient("http://x", { fetch: s.fetchFn })
+      .pool()
+      .catch((x: unknown) => x);
+    expect((e as ApiError).code).toBe("BAD_RESPONSE");
+    expect((e as ApiError).status).toBe(500);
+  });
+
+  test("a rejecting fetch gives NETWORK", async () => {
+    const fetchFn = (() => Promise.reject(new TypeError("down"))) as unknown as typeof fetch;
+    const e = await createApiClient("http://x", { fetch: fetchFn })
+      .pool()
+      .catch((x: unknown) => x);
+    expect((e as ApiError).code).toBe("NETWORK");
+    expect(errorText(e)).toBe("The Closari API could not be reached.");
+  });
+
+  test("a hung fetch gives TIMEOUT", async () => {
+    const fetchFn = (() => new Promise(() => {})) as unknown as typeof fetch;
+    const e = await createApiClient("http://x", { fetch: fetchFn, timeoutMs: 20 })
+      .pool()
+      .catch((x: unknown) => x);
+    expect((e as ApiError).code).toBe("TIMEOUT");
+  });
+
+  test("build posts JSON with content-type", async () => {
+    const s = stub(() => json({ data: {}, meta: {} }));
+    const body = { market: A, owner: A, outcome: 0, side: "buy" as const, shares: "1" };
+    await createApiClient("http://x", { fetch: s.fetchFn }).build(body);
+    const call = s.calls[0];
+    expect(call?.url).toBe("http://x/v1/trades/build");
+    expect(call?.init.method).toBe("POST");
+    expect(new Headers(call?.init.headers).get("content-type")).toBe("application/json");
+    expect(call?.init.body).toBe(JSON.stringify(body));
+  });
+
+  test("only linkKey sends authorization", async () => {
+    const s = stub(() => json(pool));
+    const c = createApiClient("http://x", { fetch: s.fetchFn });
+    await c.pool();
+    expect(new Headers(s.calls[0]?.init.headers).get("authorization")).toBeNull();
+    const s2 = stub(() => json({ data: {}, meta: {} }));
+    await createApiClient("http://x", { fetch: s2.fetchFn }).linkKey("cls_x", {
+      account: A,
+      issuedAt: 1,
+      signature: "0x00",
+    });
+    const h = new Headers(s2.calls[0]?.init.headers);
+    expect(h.get("authorization")).toBe("Bearer cls_x");
+    expect(s2.calls[0]?.url).toBe("http://x/v1/keys/link");
+  });
+
+  test("a 200 without meta gives BAD_RESPONSE", async () => {
+    const s = stub(() => json({ data: {} }));
+    const e = await createApiClient("http://x", { fetch: s.fetchFn })
+      .pool()
+      .catch((x: unknown) => x);
+    expect((e as ApiError).code).toBe("BAD_RESPONSE");
+  });
+
+  test("errorText sentences", () => {
+    const t = (code: ConstructorParameters<typeof ApiError>[0], d?: Record<string, unknown>) =>
+      errorText(new ApiError(code, 400, "server words", d));
+    expect(t("MARKET_HALTED")).toBe("Trading has halted for this market.");
+    expect(t("SIMULATION_REVERTED", { error: "Slippage" })).toBe(
+      "The transaction would fail: Slippage",
+    );
+    expect(t("INTERNAL")).toBe("The request could not be completed.");
+    expect(errorText(new Error("x"))).toBe("The request could not be completed.");
+  });
+});

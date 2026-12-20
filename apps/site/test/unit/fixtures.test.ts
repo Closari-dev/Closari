@@ -1,0 +1,119 @@
+import { describe, expect, test } from "bun:test";
+import { getAddress, isAddress } from "viem";
+import type {
+  Account,
+  ApiMarket,
+  ApiMarketDetail,
+  ApiTrade,
+  BuilderInfo,
+  BuildResponse,
+  Envelope,
+  ErrorBody,
+  Geo,
+  HistoryPoint,
+  Paged,
+  Pool,
+  Positions,
+  Quote,
+  RelayResponse,
+  Stats,
+  Status,
+} from "../../src/live/api/types.ts";
+import account from "../fixtures/api/account.json" with { type: "json" };
+import buildEip3009 from "../fixtures/api/build-eip3009.json" with { type: "json" };
+import builder from "../fixtures/api/builder.json" with { type: "json" };
+import errorGeo from "../fixtures/api/error-geo.json" with { type: "json" };
+import geoBlocked from "../fixtures/api/geo-blocked.json" with { type: "json" };
+import geoOpen from "../fixtures/api/geo-open.json" with { type: "json" };
+import history from "../fixtures/api/history.json" with { type: "json" };
+import market from "../fixtures/api/market.json" with { type: "json" };
+import markets from "../fixtures/api/markets.json" with { type: "json" };
+import pool from "../fixtures/api/pool.json" with { type: "json" };
+import positions from "../fixtures/api/positions.json" with { type: "json" };
+import quoteBuy from "../fixtures/api/quote-buy.json" with { type: "json" };
+import quoteSell from "../fixtures/api/quote-sell.json" with { type: "json" };
+import relay from "../fixtures/api/relay.json" with { type: "json" };
+import stats from "../fixtures/api/stats.json" with { type: "json" };
+import status from "../fixtures/api/status.json" with { type: "json" };
+import trades from "../fixtures/api/trades.json" with { type: "json" };
+
+const typed = {
+  markets: markets as Envelope<ApiMarket[]>,
+  market: market as Envelope<ApiMarketDetail>,
+  quoteBuy: quoteBuy as Envelope<Quote>,
+  quoteSell: quoteSell as Envelope<Quote>,
+  history: history as Envelope<HistoryPoint[]>,
+  trades: trades as Paged<ApiTrade>,
+  build: buildEip3009 as Envelope<BuildResponse>,
+  relay: relay as Envelope<RelayResponse>,
+  positions: positions as Envelope<Positions>,
+  account: account as Envelope<Account>,
+  pool: pool as Envelope<Pool>,
+  builder: builder as Envelope<BuilderInfo>,
+  status: status as Envelope<Status>,
+  stats: stats as Envelope<Stats>,
+  geoOpen: geoOpen as Envelope<Geo>,
+  geoBlocked: geoBlocked as Envelope<Geo>,
+  errorGeo: errorGeo as ErrorBody,
+};
+
+const BIGINT_KEY = /(Wad|8|shares|gross|fee|total|amount|assets|volume|budget|Supply)$/;
+const ARRAY_KEYS = new Set(["pricesWad", "edges8"]);
+const ADDRESS_KEYS = new Set(["address", "market", "owner"]);
+const INT = /^-?\d+$/;
+
+function walk(v: unknown, key: string, visit: (k: string, v: unknown) => void): void {
+  if (Array.isArray(v)) {
+    for (const x of v) walk(x, key, visit);
+    return;
+  }
+  if (v !== null && typeof v === "object") {
+    for (const [k, x] of Object.entries(v)) {
+      visit(k, x);
+      walk(x, k, visit);
+    }
+  }
+}
+
+describe("api fixtures", () => {
+  test("17 fixtures are present", () => {
+    expect(Object.keys(typed)).toHaveLength(17);
+  });
+
+  test("markets: 8 NVDA (6 ABOVE, 1 RANGE, 1 UPDOWN) and 8 TSLA", () => {
+    const nvda = typed.markets.data.filter((m) => m.ticker === "NVDA");
+    const tsla = typed.markets.data.filter((m) => m.ticker === "TSLA");
+    expect(nvda).toHaveLength(8);
+    expect(tsla).toHaveLength(8);
+    expect(nvda.every((m) => m.date === "2026-11-25")).toBe(true);
+    const count = (k: string) => nvda.filter((m) => m.kind === k).length;
+    expect([count("ABOVE"), count("RANGE"), count("UPDOWN")]).toEqual([6, 1, 1]);
+  });
+
+  test("big integers are decimal strings", () => {
+    for (const [name, f] of Object.entries(typed)) {
+      walk(f, "", (k, v) => {
+        const isArr = ARRAY_KEYS.has(k) || k === "shareEquivalents8" || k === "voidPricesWad";
+        if (isArr && Array.isArray(v)) {
+          for (const x of v) expect(INT.test(String(x)) && typeof x === "string").toBe(true);
+        } else if (BIGINT_KEY.test(k) && v !== null && typeof v !== "object") {
+          if (!(typeof v === "string" && INT.test(v))) {
+            throw new Error(`${name}.${k} is not a decimal string: ${String(v)}`);
+          }
+        }
+      });
+    }
+  });
+
+  test("addresses are checksummed", () => {
+    for (const [name, f] of Object.entries(typed)) {
+      walk(f, "", (k, v) => {
+        if (ADDRESS_KEYS.has(k) && typeof v === "string") {
+          if (!isAddress(v, { strict: true }) || getAddress(v) !== v) {
+            throw new Error(`${name}.${k} is not a checksummed address: ${v}`);
+          }
+        }
+      });
+    }
+  });
+});

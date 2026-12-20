@@ -1,0 +1,34 @@
+{
+  "data": {
+    "account": "0xC31eEA48ebC77D47E9DA426E3607C615e66C814b",
+    "positions": [
+      {
+        "market": "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
+        "ticker": "NVDA",
+        "date": "2026-11-25",
+        "kind": "ABOVE",
+        "outcome": 1,
+        "shares": "100000000",
+        "markWad": "580000000000000000",
+        "markIsEstimate": false,
+        "state": "TRADING",
+        "haltTs": 1795639800
+      }
+    ],
+    "claimable": [
+      {
+        "market": "0x779432c3009eE71165991f827cB915942D56Aee6",
+        "ticker": "NVDA",
+        "date": "2026-11-24",
+        "amount": "25000000",
+        "status": "claimable"
+      }
+    ]
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

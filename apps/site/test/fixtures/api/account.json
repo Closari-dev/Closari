@@ -1,0 +1,72 @@
+{
+  "data": {
+    "account": "0xC31eEA48ebC77D47E9DA426E3607C615e66C814b",
+    "positions": [
+      {
+        "market": "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
+        "ticker": "NVDA",
+        "date": "2026-11-25",
+        "kind": "ABOVE",
+        "outcome": 1,
+        "shares": "100000000",
+        "markWad": "580000000000000000",
+        "markIsEstimate": false,
+        "state": "TRADING",
+        "haltTs": 1795639800
+      }
+    ],
+    "claimable": [
+      {
+        "market": "0x779432c3009eE71165991f827cB915942D56Aee6",
+        "ticker": "NVDA",
+        "date": "2026-11-24",
+        "amount": "25000000",
+        "status": "claimable"
+      }
+    ],
+    "pnl": [
+      {
+        "market": "0x779432c3009eE71165991f827cB915942D56Aee6",
+        "ticker": "NVDA",
+        "date": "2026-11-24",
+        "paid": "20000000",
+        "received": "0",
+        "claimed": "0",
+        "resultAtFinal": "5000000"
+      }
+    ],
+    "staking": {
+      "mature": "1000000000000000000000",
+      "pending": "0",
+      "pendingSince": null,
+      "discountBps": 500,
+      "tier": 1
+    },
+    "lp": {
+      "shares": "500000000",
+      "valueAtInstant": "510000000",
+      "valueAtDeposit": "505000000",
+      "owedWithdrawal": "0",
+      "requests": [
+        {
+          "id": 3,
+          "shares": "100000000",
+          "requestedAt": 1795530600,
+          "processed": false,
+          "assets": null,
+          "deferred": false
+        }
+      ]
+    },
+    "relaysToday": {
+      "used": 1,
+      "cap": 20
+    }
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

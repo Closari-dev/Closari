@@ -1,0 +1,14 @@
+{
+  "data": {
+    "country": "US",
+    "blocked": true,
+    "mode": "header",
+    "scope": ["US"]
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

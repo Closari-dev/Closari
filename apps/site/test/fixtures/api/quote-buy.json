@@ -1,0 +1,25 @@
+{
+  "data": {
+    "block": 1204,
+    "blockTs": 1795537800,
+    "side": "buy",
+    "outcome": 1,
+    "shares": "100000000",
+    "gross": "41800000",
+    "fee": "418000",
+    "total": "42218000",
+    "avgPriceWad": "418000000000000000",
+    "pricesWad": ["580000000000000000", "420000000000000000"],
+    "priceAfterWad": "424000000000000000",
+    "priceAfterSource": "offchain",
+    "discountBps": 0,
+    "rampActive": false,
+    "haltTs": 1795639800
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

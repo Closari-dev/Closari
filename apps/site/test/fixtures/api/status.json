@@ -1,0 +1,65 @@
+{
+  "data": {
+    "indexer": {
+      "cursor": 1204,
+      "heads": {
+        "primary": 1204,
+        "secondary": null
+      },
+      "lagBlocks": 0,
+      "lagSeconds": 0,
+      "lastReconcile": 1795530600,
+      "lastMonitorRun": 1795530600,
+      "schemaVersion": 1
+    },
+    "alerts": {
+      "open": [],
+      "resolved": [
+        {
+          "code": "INDEXER_BEHIND",
+          "severity": "warn",
+          "since": 1795529700,
+          "lastSeen": 1795530000,
+          "count": 3,
+          "resolvedAt": 1795530300
+        }
+      ]
+    },
+    "settlements": [
+      {
+        "date": "2026-11-24",
+        "ticker": "NVDA",
+        "tier": "A",
+        "final": true,
+        "dayVoid": "none",
+        "level": 0,
+        "recomputeMatch": true
+      }
+    ],
+    "usdg": {
+      "mode": "eip3009",
+      "lastProbe": 1795530600
+    },
+    "relay": {
+      "enabled": true,
+      "paused": false,
+      "tradesToday": 4,
+      "tradesCap": 200,
+      "gasTodayWei": "4000000000000000",
+      "gasCapWei": "1000000000000000000"
+    },
+    "geofence": {
+      "mode": "header"
+    },
+    "builds": {
+      "indexer": null,
+      "api": null
+    }
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}

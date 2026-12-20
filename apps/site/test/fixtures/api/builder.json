@@ -1,0 +1,22 @@
+{
+  "data": {
+    "builder": "0xF4689542129d1fDb2E9874c3150D9b2e04E1CDD3",
+    "accruals": [
+      {
+        "market": "0x779432c3009eE71165991f827cB915942D56Aee6",
+        "ticker": "NVDA",
+        "date": "2026-11-24",
+        "fees": "400000",
+        "amount": "100000",
+        "claimed": false,
+        "claimable": true
+      }
+    ]
+  },
+  "meta": {
+    "apiVersion": "1",
+    "chainId": 31337,
+    "indexedBlock": 1204,
+    "headBlock": 1204
+  }
+}
