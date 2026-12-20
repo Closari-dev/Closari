@@ -1,0 +1,53 @@
+import postgres from "postgres";
+import { type Db, openDb, type Sql } from "./client.ts";
+import { migrate } from "./migrate.ts";
+
+export const TEST_PG = process.env.TEST_DATABASE_URL;
+let warned = false;
+
+/** True (and a one-time message) when Postgres-backed tests must skip. */
+export function noPg(): boolean {
+  if (TEST_PG) return false;
+  if (!warned) {
+    warned = true;
+    console.warn("TEST_DATABASE_URL is not set: Postgres-backed tests are skipped");
+  }
+  return true;
+}
+
+export type TestDb = { url: string; sql: Sql; db: Db; drop(): Promise<void> };
+
+/** A new database with TimescaleDB, migrated unless `migrate: false`; `drop()` removes it. */
+export async function freshDatabase(opts: { migrate?: boolean } = {}): Promise<TestDb> {
+  if (!TEST_PG) throw new Error("TEST_DATABASE_URL is not set");
+  const admin = postgres(TEST_PG, { max: 1, onnotice: () => {} });
+  const name = `closari_t_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  await admin.unsafe(`create database ${name}`);
+  const u = new URL(TEST_PG);
+  u.pathname = `/${name}`;
+  const url = u.toString();
+  const h = openDb(url, { max: 6, app: "closari-test" });
+  await h.sql`create extension if not exists timescaledb`;
+  if (opts.migrate !== false) await migrate(h.sql);
+  return {
+    url,
+    sql: h.sql,
+    db: h.db,
+    drop: async () => {
+      await h.close();
+      await admin.unsafe(`drop database if exists ${name} with (force)`);
+      await admin.end({ timeout: 5 });
+    },
+  };
+}
+
+/** The two service roles (cluster-wide, NOLOGIN in tests). */
+export async function ensureRoles(): Promise<void> {
+  if (!TEST_PG) throw new Error("TEST_DATABASE_URL is not set");
+  const admin = postgres(TEST_PG, { max: 1, onnotice: () => {} });
+  for (const r of ["closari_indexer", "closari_api"])
+    await admin.unsafe(
+      `do $$ begin if not exists (select 1 from pg_roles where rolname = '${r}') then create role ${r} nologin; end if; end $$`,
+    );
+  await admin.end({ timeout: 5 });
+}

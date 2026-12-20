@@ -1,0 +1,30 @@
+import type { AlertStore } from "@closari/service";
+import type { Sql } from "./client.ts";
+import { jsonSafe } from "./codec.ts";
+
+/** The `alerts` table (spec D27): one row per key; a raise bumps count and last_seen; a raise after resolution
+ *  reopens the row with count 1. */
+export function alertStore(sql: Sql): AlertStore {
+  return {
+    async upsert(a) {
+      // drizzle-orm replaces postgres.js's jsonb serializer with a pass-through, so send JSON text and cast.
+      const detail = JSON.stringify(jsonSafe(a.detail));
+      await sql`insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count)
+        values (${a.key}, ${a.code}, ${a.severity}, ${a.source}, ${a.msg}, ${detail}::jsonb, now(), now(), 1)
+        on conflict (key) do update set
+          code = excluded.code, severity = excluded.severity, msg = excluded.msg, detail = excluded.detail,
+          last_seen = now(),
+          count = case when alerts.resolved_at is null then alerts.count + 1 else 1 end,
+          first_seen = case when alerts.resolved_at is null then alerts.first_seen else now() end,
+          resolved_at = null`;
+    },
+    async resolve(key) {
+      await sql`update alerts set resolved_at = now() where key = ${key} and resolved_at is null`;
+    },
+    async open(source) {
+      const rows = await sql<{ key: string }[]>`
+        select key from alerts where source = ${source} and resolved_at is null order by first_seen, key`;
+      return rows.map((r) => r.key);
+    },
+  };
+}

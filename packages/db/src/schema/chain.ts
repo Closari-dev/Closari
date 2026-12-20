@@ -1,0 +1,556 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  bigserial,
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+  unique,
+} from "drizzle-orm/pg-core";
+import { address, big, hex, uint } from "./types.ts";
+
+const tz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+const num = (name: string) => bigint(name, { mode: "number" });
+const i64 = (name: string) => bigint(name, { mode: "bigint" });
+/** Columns every chain-event row carries (spec §5): block, block hash, tx, log index, block time. */
+const evt = () => ({
+  block: num("block").notNull(),
+  blockHash: hex("block_hash").notNull(),
+  tx: hex("tx").notNull(),
+  logIndex: integer("log_index").notNull(),
+  ts: tz("ts").notNull(),
+});
+type Json = Record<string, unknown>;
+
+export const indexerMeta = pgTable("indexer_meta", {
+  id: smallint("id").primaryKey(),
+  chainId: integer("chain_id").notNull(),
+  factory: address("factory").notNull(),
+  startBlock: num("start_block").notNull(),
+  schemaVersion: integer("schema_version").notNull(),
+  contracts: jsonb("contracts").$type<Record<string, string>>().notNull(),
+  createdAt: tz("created_at").notNull().defaultNow(),
+});
+
+export const indexerCursor = pgTable("indexer_cursor", {
+  stream: text("stream").primaryKey(),
+  block: num("block").notNull(),
+  hash: hex("hash").notNull(),
+  updatedAt: tz("updated_at").notNull().defaultNow(),
+});
+
+export const blockHashes = pgTable("block_hashes", {
+  number: num("number").primaryKey(),
+  hash: hex("hash").notNull(),
+  ts: tz("ts").notNull(),
+});
+
+/** SessionSet, SkipSet, AssetSet and every config event of spec §5.1 (`args` holds the decoded event). */
+export const configEvents = pgTable(
+  "config_events",
+  {
+    ...evt(),
+    contract: address("contract").notNull(),
+    kind: text("kind").notNull(),
+    args: jsonb("args").$type<Json>().notNull(),
+  },
+  (t) => [
+    unique("config_events_tx_log").on(t.tx, t.logIndex),
+    index("config_events_kind").on(t.kind, t.block),
+  ],
+);
+
+export const assets = pgTable("assets", {
+  token: address("token").primaryKey(),
+  ticker: text("ticker").notNull().unique(),
+  tickerSource: text("ticker_source").notNull(),
+  pythId: hex("pyth_id").notNull(),
+  clFeed: address("cl_feed").notNull(),
+  tickPrice8: i64("tick_price8").notNull(),
+  budgetAbove: uint("budget_above").notNull(),
+  budgetRange: uint("budget_range").notNull(),
+  budgetUpDown: uint("budget_up_down").notNull(),
+  volBps: integer("vol_bps").notNull(),
+  listed: boolean("listed").notNull(),
+  assetBlock: num("asset_block").notNull(),
+});
+
+export const calendarDays = pgTable("calendar_days", {
+  dayId: integer("day_id").primaryKey(),
+  openTs: tz("open_ts"),
+  closeTs: tz("close_ts"),
+  earlyClose: boolean("early_close").notNull().default(false),
+  onchain: boolean("onchain").notNull().default(false),
+  skipped: jsonb("skipped").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  listed: boolean("listed").notNull().default(false),
+});
+
+export const listings = pgTable(
+  "listings",
+  {
+    ...evt(),
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    refPrice8: i64("ref_price8").notNull(),
+    multiplier: uint("multiplier").notNull(),
+    pythId: hex("pyth_id").notNull(),
+    clFeed: address("cl_feed").notNull(),
+    createdTs: tz("created_ts").notNull(),
+    openTs: tz("open_ts").notNull(),
+    closeTs: tz("close_ts").notNull(),
+    markets: jsonb("markets").$type<string[]>().notNull(),
+    skipped: jsonb("skipped").$type<{ slot: number; reason: number; label: string }[]>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.token, t.dayId] }),
+    unique("listings_tx_log").on(t.tx, t.logIndex),
+  ],
+);
+
+export const marketSkips = pgTable(
+  "market_skips",
+  {
+    ...evt(),
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    slot: smallint("slot").notNull(),
+    reason: smallint("reason").notNull(),
+    label: text("label").notNull(),
+  },
+  (t) => [
+    unique("market_skips_tx_log").on(t.tx, t.logIndex),
+    index("market_skips_day").on(t.token, t.dayId),
+  ],
+);
+
+export const markets = pgTable(
+  "markets",
+  {
+    address: address("address").primaryKey(),
+    ...evt(),
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    slot: smallint("slot").notNull(),
+    kind: smallint("kind").notNull(),
+    n: smallint("n").notNull(),
+    edgesPrice8: jsonb("edges_price8").$type<string[]>().notNull(),
+    bWad: uint("b_wad").notNull(),
+    budget: uint("budget").notNull(),
+    multiplier: uint("multiplier").notNull(),
+    priorWad: jsonb("prior_wad").$type<string[]>().notNull(),
+    baseFeeBps: integer("base_fee_bps").notNull(),
+    rampMaxBps: integer("ramp_max_bps").notNull(),
+    createdTs: tz("created_ts").notNull(),
+    openTs: tz("open_ts").notNull(),
+    haltTs: tz("halt_ts").notNull(),
+    closeTs: tz("close_ts").notNull(),
+    state: smallint("state").notNull().default(0),
+    winner: smallint("winner"),
+    voidReason: smallint("void_reason"),
+    voidPricesWad: jsonb("void_prices_wad").$type<string[]>(),
+    settlePrice8: i64("settle_price8"),
+    finalBlock: num("final_block"),
+    swept: boolean("swept").notNull().default(false),
+    sweptToPool: uint("swept_to_pool"),
+    feesPulled: uint("fees_pulled"),
+  },
+  (t) => [
+    index("markets_day_state").on(t.dayId, t.state),
+    index("markets_token_day").on(t.token, t.dayId),
+    unique("markets_tx_log_slot").on(t.tx, t.logIndex, t.slot),
+  ],
+);
+
+/** A market's Resolved, Voided and Swept (args: winner, settlePrice8 | reason, voidPricesWad; claimables at final). */
+export const marketEvents = pgTable(
+  "market_events",
+  {
+    ...evt(),
+    market: address("market").notNull(),
+    kind: text("kind").notNull(),
+    args: jsonb("args").$type<Json>().notNull(),
+  },
+  (t) => [
+    unique("market_events_tx_log").on(t.tx, t.logIndex),
+    index("market_events_market").on(t.market),
+  ],
+);
+
+export const trades = pgTable(
+  "trades",
+  {
+    ...evt(),
+    market: address("market").notNull(),
+    owner: address("owner").notNull(),
+    outcome: smallint("outcome").notNull(),
+    isBuy: boolean("is_buy").notNull(),
+    shares: uint("shares").notNull(),
+    gross: uint("gross").notNull(),
+    fee: uint("fee").notNull(),
+    builder: address("builder"),
+    pricesWad: jsonb("prices_wad").$type<string[]>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ts, t.tx, t.logIndex] }),
+    index("trades_market_ts").on(t.market, t.ts.desc()),
+    index("trades_owner_ts").on(t.owner, t.ts.desc()),
+    index("trades_market_owner").on(t.market, t.owner),
+    index("trades_builder_market").on(t.builder, t.market),
+    index("trades_block").on(t.block),
+  ],
+);
+
+export const pricePoints = pgTable(
+  "price_points",
+  {
+    ts: tz("ts").notNull(),
+    market: address("market").notNull(),
+    outcome: smallint("outcome").notNull(),
+    priceWad: uint("price_wad").notNull(),
+    tradeTx: hex("trade_tx").notNull(),
+    logIndex: integer("log_index").notNull(),
+    block: num("block").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ts, t.tradeTx, t.logIndex, t.outcome] }),
+    index("price_points_market").on(t.market, t.outcome, t.ts),
+    index("price_points_block").on(t.block),
+  ],
+);
+
+export const positions = pgTable(
+  "positions",
+  {
+    market: address("market").notNull(),
+    owner: address("owner").notNull(),
+    outcome: smallint("outcome").notNull(),
+    shares: uint("shares").notNull(),
+    feesPaid: uint("fees_paid").notNull(),
+    netPaid: big("net_paid").notNull(),
+    lastBlock: num("last_block").notNull(),
+    checkedBlock: num("checked_block"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.market, t.owner, t.outcome] }),
+    index("positions_owner").on(t.owner),
+  ],
+);
+
+export const pnl = pgTable(
+  "pnl",
+  {
+    market: address("market").notNull(),
+    account: address("account").notNull(),
+    paid: uint("paid").notNull(),
+    received: uint("received").notNull(),
+    claimed: uint("claimed").notNull(),
+    claimStatus: text("claim_status"),
+    resultAtFinal: big("result_at_final"),
+  },
+  (t) => [primaryKey({ columns: [t.market, t.account] }), index("pnl_account").on(t.account)],
+);
+
+export const claims = pgTable(
+  "claims",
+  {
+    market: address("market").notNull(),
+    account: address("account").notNull(),
+    amount: uint("amount").notNull(),
+    status: text("status").notNull(),
+    tx: hex("tx").notNull(),
+    block: num("block").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.market, t.account] }), index("claims_account").on(t.account)],
+);
+
+export const claimEvents = pgTable(
+  "claim_events",
+  {
+    ...evt(),
+    market: address("market").notNull(),
+    account: address("account").notNull(),
+    kind: text("kind").notNull(),
+    amount: uint("amount").notNull(),
+  },
+  (t) => [
+    unique("claim_events_tx_log").on(t.tx, t.logIndex),
+    index("claim_events_ma").on(t.market, t.account),
+  ],
+);
+
+export const settlements = pgTable(
+  "settlements",
+  {
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    kind: smallint("kind").notNull(), // 0 close, 1 open
+    tier: smallint("tier").notNull(),
+    price8: i64("price8"),
+    conf8: uint("conf8"),
+    publishTime: tz("publish_time"),
+    firstSubmitTs: tz("first_submit_ts"),
+    clRoundId: uint("cl_round_id"),
+    clAnswer8: big("cl_answer8"),
+    clUpdatedAt: tz("cl_updated_at"),
+    clFresh: boolean("cl_fresh"),
+    diffBps: integer("diff_bps"),
+    dayVoid: smallint("day_void").notNull().default(0),
+    final: boolean("final").notNull(),
+    finalKind: text("final_kind"),
+    finalTx: hex("final_tx"),
+    finalBlock: num("final_block"),
+    tx: hex("tx"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.token, t.dayId, t.kind] }),
+    index("settlements_day").on(t.dayId),
+  ],
+);
+
+export const settlementSubmissions = pgTable(
+  "settlement_submissions",
+  {
+    ...evt(),
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    kind: smallint("kind").notNull(),
+    tier: smallint("tier").notNull(),
+    price8: i64("price8").notNull(),
+    conf8: uint("conf8").notNull(),
+    publishTime: tz("publish_time"),
+    sender: address("sender").notNull(),
+    updateSource: text("update_source"),
+    updateData: jsonb("update_data").$type<string[]>(),
+    decoded: jsonb("decoded").$type<Json>(),
+    updateFeeWei: uint("update_fee_wei"),
+  },
+  (t) => [
+    unique("settlement_submissions_tx_log").on(t.tx, t.logIndex),
+    index("settlement_submissions_day").on(t.token, t.dayId, t.kind),
+  ],
+);
+
+export const crossChecks = pgTable(
+  "cross_checks",
+  {
+    ...evt(),
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    roundId: uint("round_id").notNull(),
+    answer: big("answer").notNull(),
+    updatedAt: tz("updated_at"),
+    fresh: boolean("fresh").notNull(),
+    diffBps: integer("diff_bps").notNull(),
+  },
+  (t) => [
+    unique("cross_checks_tx_log").on(t.tx, t.logIndex),
+    index("cross_checks_day").on(t.token, t.dayId),
+  ],
+);
+
+export const settlementFinals = pgTable(
+  "settlement_finals",
+  {
+    ...evt(),
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    kind: smallint("kind").notNull(),
+    price8: i64("price8").notNull(),
+    dayVoid: smallint("day_void").notNull(),
+  },
+  (t) => [
+    unique("settlement_finals_tx_log").on(t.tx, t.logIndex),
+    index("settlement_finals_day").on(t.token, t.dayId),
+  ],
+);
+
+export const settlementActions = pgTable(
+  "settlement_actions",
+  {
+    ...evt(),
+    action: text("action").notNull(),
+    token: address("token"),
+    dayId: integer("day_id"),
+    market: address("market"),
+    sender: address("sender").notNull(),
+    gasUsed: num("gas_used").notNull(),
+  },
+  (t) => [
+    unique("settlement_actions_tx_log").on(t.tx, t.logIndex),
+    index("settlement_actions_day").on(t.token, t.dayId),
+  ],
+);
+
+export const pythUpdates = pgTable(
+  "pyth_updates",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    pythId: hex("pyth_id").notNull(),
+    publishTime: tz("publish_time").notNull(),
+    prevPublishTime: tz("prev_publish_time"),
+    price: i64("price").notNull(),
+    conf: uint("conf").notNull(),
+    expo: integer("expo").notNull(),
+    raw: hex("raw").notNull(),
+    fetchedAt: tz("fetched_at").notNull().defaultNow(),
+    source: text("source").notNull(),
+    tx: hex("tx").notNull(),
+    block: num("block").notNull(),
+  },
+  (t) => [
+    unique("pyth_updates_tx_feed_time").on(t.tx, t.pythId, t.publishTime),
+    index("pyth_updates_feed_time").on(t.pythId, t.publishTime),
+  ],
+);
+
+export const proofBundles = pgTable(
+  "proof_bundles",
+  {
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    block: num("block").notNull(), // the DayFinal block: a reorg from there deletes the bundle
+    bundle: jsonb("bundle").$type<Json>().notNull(),
+    level: smallint("level").notNull(),
+    verifyOk: boolean("verify_ok").notNull(),
+    recomputeOk: boolean("recompute_ok").notNull(),
+    unavailable: boolean("unavailable").notNull(),
+    builtBlock: num("built_block").notNull(),
+    builtAt: tz("built_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.token, t.dayId] })],
+);
+
+export const poolEvents = pgTable(
+  "pool_events",
+  {
+    ...evt(),
+    kind: text("kind").notNull(),
+    account: address("account"),
+    receiver: address("receiver"),
+    market: address("market"),
+    assets: uint("assets"),
+    shares: uint("shares"),
+    exitFee: uint("exit_fee"),
+    budget: uint("budget"),
+    requestId: uint("request_id"),
+    requestedAt: tz("requested_at"),
+  },
+  (t) => [
+    unique("pool_events_tx_log").on(t.tx, t.logIndex),
+    index("pool_events_kind").on(t.kind, t.block),
+    index("pool_events_request").on(t.requestId),
+  ],
+);
+
+export const poolSnapshots = pgTable(
+  "pool_snapshots",
+  {
+    ts: tz("ts").notNull(),
+    readBlock: num("read_block").notNull(),
+    trigger: text("trigger").notNull(), // event | tick
+    freeCash: uint("free_cash"),
+    reserved: uint("reserved"),
+    navInstant: uint("nav_instant"),
+    navDeposit: uint("nav_deposit"),
+    totalSupply: uint("total_supply"),
+    queuedShares: uint("queued_shares"),
+    owedTotal: uint("owed_total"),
+    sumWorst: uint("sum_worst"),
+    sumBest: uint("sum_best"),
+    tradedLive: uint("traded_live"),
+    missing: boolean("missing").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ts, t.readBlock, t.trigger] })],
+);
+
+export const withdrawRequests = pgTable("withdraw_requests", {
+  id: uint("id").primaryKey(),
+  owner: address("owner").notNull(),
+  receiver: address("receiver").notNull(),
+  shares: uint("shares").notNull(),
+  requestedAt: tz("requested_at").notNull(),
+  processedAssets: uint("processed_assets"),
+  processedBlock: num("processed_block"),
+  deferred: boolean("deferred").notNull().default(false),
+  block: num("block").notNull(),
+});
+
+export const feeDistributions = pgTable("fee_distributions", {
+  market: address("market").primaryKey(),
+  ...evt(),
+  total: uint("total").notNull(),
+  toPool: uint("to_pool").notNull(),
+  toTreasury: uint("to_treasury").notNull(),
+  toBounty: uint("to_bounty").notNull(),
+  toBuilders: uint("to_builders").notNull(),
+  builderlessToPool: uint("builderless_to_pool").notNull(),
+});
+
+export const builderAccruals = pgTable(
+  "builder_accruals",
+  {
+    builder: address("builder").notNull(),
+    market: address("market").notNull(),
+    fees: uint("fees").notNull(),
+    amount: uint("amount").notNull(),
+    claimed: boolean("claimed").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.builder, t.market] })],
+);
+
+export const routerEvents = pgTable(
+  "router_events",
+  {
+    ...evt(),
+    kind: text("kind").notNull(),
+    account: address("account"),
+    amount: uint("amount"),
+    requested: uint("requested"),
+    args: jsonb("args").$type<Json>().notNull(),
+  },
+  (t) => [
+    unique("router_events_tx_log").on(t.tx, t.logIndex),
+    index("router_events_kind").on(t.kind, t.account),
+  ],
+);
+
+export const stakingEvents = pgTable(
+  "staking_events",
+  {
+    ...evt(),
+    kind: text("kind").notNull(),
+    account: address("account"),
+    amount: uint("amount"),
+    args: jsonb("args").$type<Json>().notNull(),
+  },
+  (t) => [unique("staking_events_tx_log").on(t.tx, t.logIndex)],
+);
+
+export const alerts = pgTable(
+  "alerts",
+  {
+    key: text("key").primaryKey(),
+    code: text("code").notNull(),
+    severity: text("severity").notNull(),
+    source: text("source").notNull(),
+    msg: text("msg").notNull(),
+    detail: jsonb("detail").$type<Json>().notNull(),
+    firstSeen: tz("first_seen").notNull(),
+    lastSeen: tz("last_seen").notNull(),
+    count: integer("count").notNull(),
+    resolvedAt: tz("resolved_at"),
+  },
+  (t) => [index("alerts_open").on(t.resolvedAt, t.severity)],
+);
+
+export const serviceState = pgTable("service_state", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedAt: tz("updated_at").notNull().defaultNow(),
+});

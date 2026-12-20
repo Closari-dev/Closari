@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { bannedIn } from "./check-banned-words.ts";
 import { coverageOf } from "./check-coverage.ts";
+import { imageErrors, tsDepErrors } from "./check-deps.ts";
 import { multiplierViolations } from "./check-multiplier.ts";
 
 describe("multiplier rule (I11)", () => {
@@ -67,5 +68,48 @@ describe("coverage", () => {
       "end_of_record",
     ].join("\n");
     expect(coverageOf(lcov)).toEqual({ lines: 1, branches: 1, files: ["src/A.sol"] });
+  });
+});
+
+describe("dependency lock: ts and images", () => {
+  const lock = { "drizzle-orm": "0.45.4", viem: "2.58.4" };
+  test("a declared version must match the lock and be installed at it", () => {
+    const pkgs = [
+      {
+        path: "packages/db/package.json",
+        deps: { "drizzle-orm": "0.45.4", viem: "2.58.4" },
+        strict: true,
+      },
+      { path: "apps/site/package.json", deps: { viem: "2.58.3", react: "19.0.0" }, strict: false },
+    ];
+    expect(tsDepErrors(lock, pkgs, (n) => (n === "viem" ? "2.58.4" : "0.45.3"))).toEqual([
+      "apps/site/package.json: viem is 2.58.3, lock has 2.58.4",
+      "drizzle-orm: installed 0.45.3, lock has 0.45.4",
+    ]);
+  });
+  test("a strict workspace may not use an unlocked package; workspace packages are exempt", () => {
+    const pkgs = [
+      {
+        path: "apps/api/package.json",
+        deps: { hono: "4.13.27", "@closari/core": "workspace:*" },
+        strict: true,
+      },
+    ];
+    expect(tsDepErrors(lock, pkgs, () => "0.45.4")).toContain(
+      "apps/api/package.json: hono is not in DEPENDENCIES.lock",
+    );
+  });
+  test("each pinned image appears verbatim in its files and no other tag of it does", () => {
+    const images = {
+      timescale: { ref: "timescale/timescaledb:2.32.3-pg16@sha256:aa", files: ["a.yml", "b.yml"] },
+    };
+    const files: Record<string, string> = {
+      "a.yml": "image: timescale/timescaledb:2.32.3-pg16@sha256:aa",
+      "b.yml": "image: timescale/timescaledb:latest-pg16",
+    };
+    expect(imageErrors(images, (f) => files[f])).toEqual([
+      "b.yml: timescale (timescale/timescaledb:2.32.3-pg16@sha256:aa) is missing",
+      "b.yml: unpinned timescale/timescaledb reference timescale/timescaledb:latest-pg16",
+    ]);
   });
 });
