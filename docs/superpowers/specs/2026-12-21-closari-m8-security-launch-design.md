@@ -695,7 +695,7 @@ merge row are what it added.
 | M5a ledger | The 11 stock tokens in the nightly scan (224 against the 213 pinned) | Do in M8a (D9: re-run the scan where 4663 is reachable, commit the pin; the launch tokens stay unchanged) |
 | M5b §12 | No real Pyth fixture: in-browser level 2 and 3 checks run on the synthetic accumulator | Do in M8a (D11: fixtures committed from the Hermes fetch in the shared-host task) |
 | M5b §12 | CSP and wallets: extensions inject through their own worlds, so the CSP must not be loosened if a wallet breaks | Accept; any change needs a review (M8b security pass) |
-| M6 §11 | After the M5a merge: run the MCP integration test, which skips without the API | Closed (the M6 merge note records the recovery e2e 11/11 and the trade e2e); CI wiring is the `mcp:e2e` row |
+| M6 §11 | After the M5a merge: run the MCP integration test, which skips without the API | Closed (the ledger records the recovery e2e at 11/11 on the devnet harness); CI wiring is the `mcp:e2e` row |
 
 ## 12. Tests and CI
 
