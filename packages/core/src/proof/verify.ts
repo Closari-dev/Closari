@@ -1,8 +1,12 @@
 // Offline proof verifier (spec §6.7): re-checks a settlement's decisive Pyth update and recomputes the day.
 // Browser-safe: crypto comes from viem only.
 import { type Hex, recoverAddress } from "viem";
+import { sessionFor } from "../calendar/nyse.ts";
 import {
+  KINDS,
   type KindName,
+  STATES,
+  TIERS,
   VOID_REASONS,
   VoidReason,
   type VoidReasonName,
@@ -37,7 +41,14 @@ import {
   type TrustAnchors,
 } from "./guardians.ts";
 import { decodeMockUpdate } from "./mock.ts";
-import type { Bundle, DecodedPrice, Recomputed, Submission, Verification } from "./types.ts";
+import type {
+  Bundle,
+  DecodedPrice,
+  Recomputed,
+  SideResult,
+  Submission,
+  Verification,
+} from "./types.ts";
 
 export const VERIFIER_VERSION = "core-proof-1";
 const TIER: Readonly<Record<string, number>> = { A: 3, B: 2, C: 1 };
@@ -161,7 +172,14 @@ async function signaturesValid(
 }
 
 /** Spec §6.7: level 0 (no bytes), 1 (decoded and matched), 2 (accumulator Merkle proof), 3 (guardian quorum).
- *  A superseded guardian set's expiry is not checked: the pinned sets are the ones Pyth accepted. */
+ *
+ *  Level 3 means: the signatures meet the quorum rule that the on-chain Pyth receiver enforces, against its pinned
+ *  guardian set (the rule is measured per chain by scripts/guardian-sets.ts). It is the check the chain runs and
+ *  nothing stronger. A set whose pinned expirationTime is non-zero and earlier than the message's publishTime had
+ *  been superseded when the price was published, so the update stops at level 2.
+ *
+ *  `level` is the last level whose checks all passed; a failure above it does not lower it (an accumulator update
+ *  whose Merkle proof fails still reports level 1). Consumers must read `ok` (or the checks), not only `level`. */
 export async function verifySubmission(
   sub: Submission,
   ctx: { side: Side; anchor: number; pythId: Hex; wad: bigint },
@@ -227,6 +245,14 @@ export async function verifySubmission(
     notes.push(`${p}: unknown guardian set ${vaa.guardianSetIndex}; stops at level 2`);
     return { level: 2, checks, notes, decoded: d, update: raw };
   }
+  const expiry = trust.expiry?.[vaa.guardianSetIndex] ?? 0;
+  checks[`${p}.guardianSetExpiry`] = expiry === 0 || expiry >= d.publishTime;
+  if (!checks[`${p}.guardianSetExpiry`]) {
+    notes.push(
+      `${p}: guardian set ${vaa.guardianSetIndex} expired at ${expiry}, before the publish time ${d.publishTime}; stops at level 2`,
+    );
+    return { level: 2, checks, notes, decoded: d, update: raw };
+  }
   const sig = await signaturesValid(vaa, set);
   const need = quorum(set.length, trust.quorum);
   checks[`${p}.signatures`] = sig.allValid && vaa.signatures.length > 0;
@@ -241,22 +267,135 @@ export async function verifySubmission(
 
 export type BundleCheck = Verification & { close: CloseResult; markets: Recomputed[] };
 
-/** Verifies the decisive (last) submission of each side, recomputes the close and every market (spec D25). */
-export async function verifyBundle(
-  b: Bundle,
-  opts: { sets?: GuardianSets; block?: number; trust?: TrustAnchors } = {},
-): Promise<BundleCheck> {
+type VerifyOpts = { sets?: GuardianSets; block?: number; trust?: TrustAnchors };
+
+const INT = /^-?\d+$/;
+const UINT = /^\d+$/;
+const HEX32 = /^0x[0-9a-fA-F]{64}$/;
+const HEX_BYTES = /^0x([0-9a-fA-F]{2})*$/;
+const isIn = (list: readonly string[], v: unknown) => typeof v === "string" && list.includes(v);
+
+/** What makes a bundle unreadable: a non-numeric integer string, an unknown enum name, malformed hex or a missing
+ *  part. Empty means the verifier can run. */
+export function bundleProblems(b: Bundle): string[] {
+  const out: string[] = [];
+  const num = (what: string, v: unknown, re = INT) => {
+    if (typeof v !== "string" || !re.test(v))
+      out.push(`${what}: ${JSON.stringify(v)} is not an integer`);
+  };
+  const side = (name: string, s: SideResult) => {
+    if (!s || typeof s !== "object") return out.push(`${name}: missing`);
+    num(`${name}.price8`, s.price8);
+    num(`${name}.conf8`, s.conf8, UINT);
+    if (!isIn(TIERS, s.tier)) out.push(`${name}.tier: unknown ${JSON.stringify(s.tier)}`);
+    if (!isIn(VOID_REASONS, s.dayVoid))
+      out.push(`${name}.dayVoid: unknown ${JSON.stringify(s.dayVoid)}`);
+    if (!Array.isArray(s.submissions)) return out.push(`${name}.submissions: missing`);
+    s.submissions.forEach((x, i) => {
+      const at = `${name}.submissions[${i}]`;
+      num(`${at}.price8`, x.price8);
+      num(`${at}.conf8`, x.conf8, UINT);
+      if (!isIn(TIERS, x.tier)) out.push(`${at}.tier: unknown ${JSON.stringify(x.tier)}`);
+      if (x.publishTime !== null && !Number.isSafeInteger(x.publishTime))
+        out.push(`${at}.publishTime: ${JSON.stringify(x.publishTime)}`);
+      if (
+        x.updateData !== null &&
+        (!Array.isArray(x.updateData) ||
+          !x.updateData.every((h) => typeof h === "string" && HEX_BYTES.test(h)))
+      )
+        out.push(`${at}.updateData: not hex bytes`);
+    });
+  };
+  if (!b || typeof b !== "object") return ["bundle: not an object"];
+  num("multiplierSnapshot", b.multiplierSnapshot, UINT);
+  if (typeof b.pythId !== "string" || !HEX32.test(b.pythId))
+    out.push("pythId: not 32 bytes of hex");
+  if (typeof b.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(b.date))
+    out.push(`date: ${JSON.stringify(b.date)}`);
+  for (const k of ["dayId", "openTs", "closeTs"] as const)
+    if (!Number.isSafeInteger(b[k])) out.push(`${k}: ${JSON.stringify(b[k])}`);
+  side("close", b.close);
+  if (b.open !== null) side("open", b.open);
+  if (!b.crossCheck || typeof b.crossCheck !== "object") out.push("crossCheck: missing");
+  else if (b.crossCheck.answer8 !== null) num("crossCheck.answer8", b.crossCheck.answer8);
+  if (!Array.isArray(b.markets)) out.push("markets: missing");
+  else
+    b.markets.forEach((m, i) => {
+      if (!isIn(KINDS, m.kind)) out.push(`markets[${i}].kind: unknown ${JSON.stringify(m.kind)}`);
+      if (!isIn(STATES, m.state))
+        out.push(`markets[${i}].state: unknown ${JSON.stringify(m.state)}`);
+      if (m.voidReason !== null && !isIn(VOID_REASONS, m.voidReason))
+        out.push(`markets[${i}].voidReason: unknown ${JSON.stringify(m.voidReason)}`);
+      if (!Array.isArray(m.edges8)) out.push(`markets[${i}].edges8: missing`);
+      else
+        m.edges8.forEach((e, j) => {
+          num(`markets[${i}].edges8[${j}]`, e);
+        });
+    });
+  return out;
+}
+
+/** The result for a bundle the verifier cannot read: level 0, not ok, with the reasons. Never a throw. */
+function failed(reasons: string[], opts: VerifyOpts): BundleCheck {
+  return {
+    level: 0,
+    ok: false,
+    checks: { "bundle.wellFormed": false },
+    notes: reasons.map((r) => `bundle: ${r}`),
+    recomputeOk: false,
+    verifier: VERIFIER_VERSION,
+    verifiedAtBlock: opts.block ?? 0,
+    close: { price8: 0n, conf8: 0n, dayVoid: VoidReason.NO_PRICE },
+    markets: [],
+  };
+}
+
+/** Verifies the decisive (last) submission of each side, recomputes the close and every market (spec D25).
+ *  Never throws: a malformed bundle gives `ok: false` with the reasons in `notes`. The publish-time windows are
+ *  anchored on the session the NYSE calendar gives for `date` (early closes included), not on the bundle's own
+ *  `openTs`/`closeTs`; a disagreement fails `bundle.anchors`. Consumers must read `ok`, not only `level` (see
+ *  verifySubmission). */
+export async function verifyBundle(b: Bundle, opts: VerifyOpts = {}): Promise<BundleCheck> {
+  const problems = bundleProblems(b);
+  if (problems.length) return failed(problems, opts);
+  try {
+    return await verifyWellFormed(b, opts);
+  } catch (e) {
+    return failed([e instanceof Error ? e.message : String(e)], opts);
+  }
+}
+
+async function verifyWellFormed(b: Bundle, opts: VerifyOpts): Promise<BundleCheck> {
   const sets = opts.sets ?? GUARDIAN_SETS;
   const trust = opts.trust ?? PYTH_TRUST;
   const wad = BigInt(b.multiplierSnapshot);
   const notes: string[] = [];
   const checks: Record<string, boolean> = {};
+  let session: ReturnType<typeof sessionFor> = null;
+  try {
+    session = sessionFor(b.date);
+  } catch (e) {
+    notes.push(`bundle: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  checks["bundle.anchors"] =
+    session !== null &&
+    session.dayId === b.dayId &&
+    session.openTs === b.openTs &&
+    session.closeTs === b.closeTs;
+  if (!session)
+    notes.push(`bundle: ${b.date} is not a trading session; windows use the bundle's times`);
+  else if (!checks["bundle.anchors"])
+    notes.push(
+      `bundle: day ${b.dayId}, open ${b.openTs} and close ${b.closeTs} differ from the calendar's ${session.dayId}, ${session.openTs} and ${session.closeTs}`,
+    );
+  const closeTs = session?.closeTs ?? b.closeTs;
+  const openTs = session?.openTs ?? b.openTs;
   const chainVoid = voidIndex(b.close.dayVoid);
   const decisive = b.close.submissions.at(-1);
   const cv = decisive
     ? await verifySubmission(
         decisive,
-        { side: "close", anchor: b.closeTs, pythId: b.pythId, wad },
+        { side: "close", anchor: closeTs, pythId: b.pythId, wad },
         sets,
         "close",
         trust,
@@ -285,7 +424,7 @@ export async function verifyBundle(
     ov = od
       ? await verifySubmission(
           od,
-          { side: "open", anchor: b.openTs, pythId: b.pythId, wad },
+          { side: "open", anchor: openTs, pythId: b.pythId, wad },
           sets,
           "open",
           trust,

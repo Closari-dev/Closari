@@ -22,7 +22,12 @@ import {
   toHex,
 } from "viem";
 import { privateKeyToAddress, sign } from "viem/accounts";
-import { type QuorumRule, quorum } from "../src/proof/guardians.ts";
+import {
+  type PinnedSet,
+  pinnedFileErrors,
+  type QuorumRule,
+  quorum,
+} from "../src/proof/guardians.ts";
 
 export const PYTH_CORE_4663: Address = "0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a";
 
@@ -113,7 +118,13 @@ async function measureQuorum(
   return { rule, measured };
 }
 
-export async function readTrust(client: PublicClient, pyth: Address) {
+/** The current set and every index in `pinned`, each re-read (keys, count, expirationTime): a set that was current
+ *  when pinned gains its expiry once it is superseded. An index the contract no longer holds is dropped. */
+export async function readTrust(
+  client: PublicClient,
+  pyth: Address,
+  pinned: readonly number[] = [],
+) {
   const wormhole = await client.readContract({
     address: pyth,
     abi: PYTH,
@@ -136,6 +147,22 @@ export async function readTrust(client: PublicClient, pyth: Address) {
     args: [index],
   });
   const keys = set.keys.map((k) => getAddress(k));
+  const sets: Record<string, PinnedSet> = {};
+  const dropped: number[] = [];
+  for (const i of [...new Set([...pinned, index])].sort((a, b) => a - b)) {
+    const g = await client.readContract({
+      address: wormhole,
+      abi: WH,
+      functionName: "getGuardianSet",
+      args: [i],
+    });
+    if (g.keys.length === 0) {
+      dropped.push(i);
+      continue;
+    }
+    const k = g.keys.map((x) => getAddress(x));
+    sets[String(i)] = { keys: k, count: k.length, expirationTime: g.expirationTime };
+  }
   let q: { rule: QuorumRule | null; measured: Record<number, number>; error?: string };
   try {
     q = await measureQuorum(client, wormhole, index, keys);
@@ -150,6 +177,8 @@ export async function readTrust(client: PublicClient, pyth: Address) {
     })),
     index,
     keys,
+    sets,
+    dropped,
     quorum: q.rule,
     measured: q.measured,
     quorumError: q.error,
@@ -167,21 +196,32 @@ if (import.meta.main) {
     console.error("RPC_4663 is not chain 4663");
     process.exit(1);
   }
-  const t = await readTrust(client, PYTH_CORE_4663);
   const path = join(import.meta.dir, "..", "src", "proof", "guardian-sets.json");
   const cur = JSON.parse(readFileSync(path, "utf8"));
+  const t = await readTrust(client, PYTH_CORE_4663, Object.keys(cur.sets).map(Number));
+  if (cur.wormhole !== null && cur.wormhole !== t.wormhole)
+    console.warn(
+      `WARNING: Pyth now uses Wormhole ${t.wormhole} (was ${cur.wormhole}); every set is re-read from it`,
+    );
+  if (t.dropped.length)
+    console.warn(`WARNING: dropped guardian sets the contract does not hold: ${t.dropped}`);
   cur.wormhole = t.wormhole;
   cur.fetched = new Date().toISOString().slice(0, 10);
   cur.dataSources = t.dataSources;
   cur.quorum = t.quorum;
-  cur.sets[String(t.index)] = t.keys;
+  cur.sets = t.sets;
+  const errors = pinnedFileErrors(cur);
+  if (errors.length) {
+    console.error(`refusing to write guardian-sets.json: ${errors.join("; ")}`);
+    process.exit(1);
+  }
   writeFileSync(path, `${JSON.stringify(cur, null, 2)}\n`);
   if (t.quorum === null)
     console.warn(
       `WARNING: quorum not measured (${t.quorumError}); the verifier falls back to Wormhole's 2/3 rule`,
     );
   console.log(
-    `wrote guardian set ${t.index} (${t.keys.length} keys), ${t.dataSources.length} data source(s), quorum ${t.quorum} (measured ${JSON.stringify(t.measured)})`,
+    `wrote guardian sets ${Object.keys(t.sets).join(", ")} (current ${t.index}, ${t.keys.length} keys), ${t.dataSources.length} data source(s), quorum ${t.quorum} (measured ${JSON.stringify(t.measured)})`,
   );
   if (t.quorum === null) process.exit(2);
 }
