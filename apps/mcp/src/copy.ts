@@ -297,9 +297,13 @@ export const RECOVERY_TEXT = {
   lpSend: "Send the call from the owner.",
   lpQueued:
     "The pool pays queued requests in order; when it has paid, closari_build_lp_claim shows anything owed.",
-  lpDecimalsDefault: "The API's pool response gave no decimals, so 18 was used for LP shares.",
+  lpDecimalsDefault:
+    "Neither the chain nor the API's pool response gave the LP decimals, so the pool's fixed 6 decimals were used.",
   lpDecimalsApi: "LP share decimals are from the API's pool response.",
   lpDecimalsChain: "LP share decimals are read from the pool.",
+  tooSmall: "the amount is too small to protect with a minimum; give a larger amount",
+  minAssetsNeeded:
+    "must be given here: the API's pool response does not give navInstant, totalSupply and the exit fee to quote from",
   noLpOwed: "No LP payout is owed to this receiver.",
   lpQueueWait: "Queued withdrawal requests are processed in order by the pool; check again later.",
   lpClaimSend: "Send the call from any account; the payout goes to the receiver.",

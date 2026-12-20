@@ -215,11 +215,11 @@ describe("ChainReader: state at one pinned block (D33)", () => {
 
   test("pool() and staking() at one block", async () => {
     const { port, reader } = setup();
-    port.on(CONTRACTS.pool, "balanceOf", 5n * 10n ** 18n);
-    port.on(CONTRACTS.pool, "decimals", 18);
+    port.on(CONTRACTS.pool, "balanceOf", 5n * 10n ** 6n);
+    port.on(CONTRACTS.pool, "decimals", 6);
     port.on(CONTRACTS.pool, "owedWithdrawal", 2n * 10n ** 6n);
     port.on(CONTRACTS.pool, "navInstant", 1_000n * 10n ** 6n);
-    port.on(CONTRACTS.pool, "totalSupply", 1_000n * 10n ** 18n);
+    port.on(CONTRACTS.pool, "totalSupply", 1_000n * 10n ** 6n);
     port.on(CONTRACTS.pool, "freeCash", 100n * 10n ** 6n);
     port.on(CONTRACTS.pool, "queuedAssetsEstimate", 95n * 10n ** 6n);
     port.on(CONTRACTS.pool, "limits", [200, 5_000, 50]);
@@ -232,11 +232,11 @@ describe("ChainReader: state at one pinned block (D33)", () => {
     expect(await reader.pool(OWNER)).toEqual({
       pool: CONTRACTS.pool,
       block: 1_000n,
-      balance: 5n * 10n ** 18n,
-      decimals: 18,
+      balance: 5n * 10n ** 6n,
+      decimals: 6,
       owedWithdrawal: 2n * 10n ** 6n,
       navInstant: 1_000n * 10n ** 6n,
-      totalSupply: 1_000n * 10n ** 18n,
+      totalSupply: 1_000n * 10n ** 6n,
       freeCash: 100n * 10n ** 6n,
       queuedAssetsEstimate: 95n * 10n ** 6n,
       instantAvailable: 5n * 10n ** 6n,
@@ -444,10 +444,10 @@ describe("fix round 1: pool state for LP withdrawals (item 3)", () => {
     pool: CONTRACTS.pool,
     block: 1n,
     balance: 0n,
-    decimals: 18,
+    decimals: 6,
     owedWithdrawal: 0n,
     navInstant: 1_000n * 10n ** 6n,
-    totalSupply: 1_000n * 10n ** 18n,
+    totalSupply: 1_000n * 10n ** 6n,
     freeCash: 100n * 10n ** 6n,
     queuedAssetsEstimate: 0n,
     instantAvailable: 100n * 10n ** 6n,
@@ -458,23 +458,23 @@ describe("fix round 1: pool state for LP withdrawals (item 3)", () => {
   });
   test("instantWithdrawQuote mirrors HousePool.withdrawInstant: floor gross, fee rounded up, free cash after the queue", () => {
     // 10 shares of 1,000 at a NAV of 1,000 USDG: gross 10 USDG, fee 0.5% rounded up = 0.05, assets 9.95.
-    expect(instantWithdrawQuote(view(), 10n * 10n ** 18n)).toEqual({
+    expect(instantWithdrawQuote(view(), 10n * 10n ** 6n)).toEqual({
       gross: 10_000_000n,
       fee: 50_000n,
       assets: 9_950_000n,
       fits: true,
     });
     // An odd gross rounds the fee up: 3 base units of gross at 50 bps is a fee of 1.
-    expect(instantWithdrawQuote(view(), 3n * 10n ** 12n)).toEqual({
+    expect(instantWithdrawQuote(view(), 3n)).toEqual({
       gross: 3n,
       fee: 1n,
       assets: 2n,
       fits: true,
     });
     // Queued withdrawals rank ahead: only freeCash − queuedAssetsEstimate is open to instant exits.
-    expect(
-      instantWithdrawQuote(view({ instantAvailable: 9_949_999n }), 10n * 10n ** 18n).fits,
-    ).toBe(false);
+    expect(instantWithdrawQuote(view({ instantAvailable: 9_949_999n }), 10n * 10n ** 6n).fits).toBe(
+      false,
+    );
     expect(instantWithdrawQuote(view({ totalSupply: 0n }), 1n)).toEqual({
       gross: 0n,
       fee: 0n,
@@ -486,7 +486,7 @@ describe("fix round 1: pool state for LP withdrawals (item 3)", () => {
     const { port, reader } = setup();
     for (const [fn, v] of Object.entries({
       balanceOf: 0n,
-      decimals: 18,
+      decimals: 6,
       owedWithdrawal: 0n,
       navInstant: 1n,
       totalSupply: 1n,

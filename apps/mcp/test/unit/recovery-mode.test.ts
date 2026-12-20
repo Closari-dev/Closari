@@ -50,6 +50,8 @@ const M3 = addr(0x103); // listed, never traded by OWNER
 const HALT = 1_800_000_600;
 const HEAD_TS = 1_800_000_000;
 const E18 = 10n ** 18n;
+/** LP shares: HousePool.decimals() is pure and returns 6. */
+const LP = 10n ** 6n;
 const tools = [
   getPositions,
   buildClaim,
@@ -97,17 +99,17 @@ function chainSetup(o: { pool?: PoolState } = {}) {
     tradeLog(M1, 30n, OWNER),
     tradeLog(M2, 40n, OWNER, 1),
   );
-  market(port, M1, { state: 1, claim: 25_000_000n, shares: [0n, 0n] });
+  market(port, M1, { state: 1, claim: 25_000_000n, shares: [25_000_000n, 0n] });
   market(port, M2, { state: 0, claim: 0n, shares: [0n, 7_000_000n] });
   market(port, M3, { state: 0, claim: 0n, shares: [0n, 0n] });
   port.on(M2, "quoteSell", [1_300_000n, 13_000n]);
   const pool = o.pool ?? {};
   const P = CONTRACTS.pool;
-  port.on(P, "balanceOf", pool.balance ?? 50n * E18);
-  port.on(P, "decimals", 18);
+  port.on(P, "balanceOf", pool.balance ?? 50n * LP);
+  port.on(P, "decimals", 6);
   port.on(P, "owedWithdrawal", pool.owed ?? 0n);
   port.on(P, "navInstant", 1_000n * 10n ** 6n);
-  port.on(P, "totalSupply", 1_000n * E18);
+  port.on(P, "totalSupply", 1_000n * LP);
   port.on(P, "freeCash", pool.freeCash ?? 100n * 10n ** 6n);
   port.on(P, "queuedAssetsEstimate", pool.queued ?? 5n * 10n ** 6n);
   port.on(P, "limits", [200, 5_000, 50]);
@@ -194,6 +196,16 @@ describe("closari_get_positions from the chain (D34)", () => {
       block: 1000,
       positions: [
         {
+          market: M1,
+          ticker: null,
+          date: calendar.isoOf(20_000),
+          kind: "ABOVE",
+          state: "RESOLVED",
+          haltTs: HALT,
+          outcome: 0,
+          shares: "25000000",
+        },
+        {
           market: M2,
           ticker: null,
           date: calendar.isoOf(20_000),
@@ -208,8 +220,8 @@ describe("closari_get_positions from the chain (D34)", () => {
       deferred: [],
       lp: {
         pool: CONTRACTS.pool,
-        balance: (50n * E18).toString(),
-        decimals: 18,
+        balance: (50n * LP).toString(),
+        decimals: 6,
         owedWithdrawal: "0",
       },
       staking: {
@@ -222,6 +234,7 @@ describe("closari_get_positions from the chain (D34)", () => {
     expect(x.deferredNote).toBe(RECOVERY_TEXT.deferredNote);
     expect(x.display).toMatchObject({
       positions: [
+        { market: M1, ticker: null, outcome: 0, shares: "25", state: "RESOLVED" },
         {
           market: M2,
           ticker: null,
@@ -238,7 +251,7 @@ describe("closari_get_positions from the chain (D34)", () => {
     });
     expect(
       textOf(r).startsWith(
-        "[recovery mode] 1 open position; 25.00 USDG claimable now in 1 market.",
+        "[recovery mode] 1 open position, 1 holding in settled markets; 25.00 USDG claimable now in 1 market.",
       ),
     ).toBe(true);
     const blocks = new Set(
@@ -351,7 +364,8 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     expect(data.approve).toBeNull();
     expect(data.typedData).toBeNull();
     expect(data.gasSource).toBe("estimate");
-    expect(data.direct.gas).toBe(((100_001n * 12_500n) / 10_000n).toString());
+    // 100,001 × 1.25 = 125,001.25, rounded up: never under 1.25 × the estimate.
+    expect(data.direct.gas).toBe("125002");
     expect([data.direct.to, data.direct.value]).toEqual([M2, "0"]);
     const d = decodeFunctionData({ abi: iLMSRMarketAbi, data: data.direct.data });
     expect(d.functionName).toBe("sell");
@@ -500,14 +514,14 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
   });
 });
 
-const poolView = (balance = 50n * E18): PoolView => ({
+const poolView = (balance = 50n * LP): PoolView => ({
   pool: CONTRACTS.pool,
   block: 1_000n,
   balance,
-  decimals: 18,
+  decimals: 6,
   owedWithdrawal: 0n,
   navInstant: 1_000n * 10n ** 6n,
-  totalSupply: 1_000n * E18,
+  totalSupply: 1_000n * LP,
   freeCash: 100n * 10n ** 6n,
   queuedAssetsEstimate: 5n * 10n ** 6n,
   instantAvailable: 95n * 10n ** 6n,
@@ -527,19 +541,19 @@ describe("closari_build_lp_withdraw (D34)", () => {
     });
     const x = sc(r);
     expect(x.mode).toBe("recovery");
-    const q = instantWithdrawQuote(poolView(), 10n * E18);
+    const q = instantWithdrawQuote(poolView(), 10n * LP);
     expect([q.gross, q.fee, q.assets]).toEqual([10_000_000n, 50_000n, 9_950_000n]);
     const min = (q.assets * 9_950n) / 10_000n;
     const c = x.data.call as { to: Address; data: Hex; value: string };
     expect([c.to, c.value]).toEqual([CONTRACTS.pool, "0"]);
     const d = decodeFunctionData({ abi: housePoolAbi, data: c.data });
-    expect([d.functionName, d.args]).toEqual(["withdrawInstant", [10n * E18, RECV, min]]);
+    expect([d.functionName, d.args]).toEqual(["withdrawInstant", [10n * LP, RECV, min]]);
     expect(x.data).toMatchObject({
       kind: "withdrawInstant",
       owner: OWNER,
       receiver: RECV,
-      shares: (10n * E18).toString(),
-      decimals: 18,
+      shares: (10n * LP).toString(),
+      decimals: 6,
       minAssets: min.toString(),
       quote: { gross: "10000000", fee: "50000", assets: "9950000" },
     });
@@ -564,7 +578,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
     });
     const c = sc(r).data.call as { data: Hex };
     const d = decodeFunctionData({ abi: housePoolAbi, data: c.data });
-    expect([d.functionName, d.args]).toEqual(["requestWithdraw", [25n * 10n ** 17n, OWNER]]);
+    expect([d.functionName, d.args]).toEqual(["requestWithdraw", [2_500_000n, OWNER]]);
     expect(sc(r).nextSteps).toEqual([RECOVERY_TEXT.lpSend, RECOVERY_TEXT.lpQueued]);
     expect(RECOVERY_TEXT.lpQueued).toBe(
       "The pool pays queued requests in order; when it has paid, closari_build_lp_claim shows anything owed.",
@@ -646,9 +660,9 @@ describe("closari_build_lp_withdraw (D34)", () => {
     const s = await connect(
       [
         poolBody({
-          decimals: 18,
+          decimals: 6,
           navInstant: "1000000000",
-          totalSupply: (1_000n * E18).toString(),
+          totalSupply: (1_000n * LP).toString(),
           limits: { exitFeeBps: 50 },
         }),
         built("withdrawInstant"),
@@ -668,7 +682,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
     expect(s.calls[1]?.body).toEqual({
       kind: "withdrawInstant",
       owner: OWNER,
-      shares: (10n * E18).toString(),
+      shares: (10n * LP).toString(),
       minAssets: "9900250",
     });
     const x = sc(r);
@@ -683,7 +697,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
     await s.close();
   });
 
-  test("API mode, queued with a receiver; no decimals in the pool response means 18, and it says so", async () => {
+  test("API mode, queued with a receiver; no decimals anywhere means the pool's fixed 6, and it says so", async () => {
     const s = await connect([poolBody({}), built("requestWithdraw")], {
       tools,
       cfg: { mode: "api" },
@@ -697,7 +711,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
     expect(s.calls[1]?.body).toEqual({
       kind: "requestWithdraw",
       owner: OWNER,
-      shares: (15n * 10n ** 17n).toString(),
+      shares: "1500000",
       receiver: RECV,
     });
     expect(sc(r).display).toMatchObject({ decimals: RECOVERY_TEXT.lpDecimalsDefault });
@@ -864,8 +878,8 @@ describe("closari_recovery_info (D34, §8b)", () => {
       block: 1000,
       claimable: [{ market: M1, amount: "25000000" }],
       lp: {
-        balance: (50n * E18).toString(),
-        decimals: 18,
+        balance: (50n * LP).toString(),
+        decimals: 6,
         owedWithdrawal: "1000000",
         instantAvailable: "95000000",
       },
@@ -993,6 +1007,158 @@ describe("auto mode falls back only when the API is down", () => {
       shares: "1",
     });
     expect([sc(buy).error?.code, sc(buy).mode]).toEqual(["RECOVERY_EXITS_ONLY", "recovery"]);
+    await s.close();
+  });
+});
+
+describe("Task 11 fix round 1", () => {
+  const pool = (extra: Record<string, unknown>): Route => ({
+    method: "GET",
+    path: "/v1/pool",
+    body: env({ navInstant: "1000000000", totalSupply: (1_000n * LP).toString(), ...extra }),
+  });
+  const built: Route = {
+    method: "POST",
+    path: "/v1/pool/build",
+    body: env({
+      kind: "withdrawInstant",
+      call: { to: CONTRACTS.pool, data: "0xabcdef01", value: "0" },
+    }),
+  };
+  const instant = { owner: OWNER, shares: "10", kind: "instant" };
+
+  test("item 2: the exit fee from limits as an object or as the contract's tuple gives the same minAssets", async () => {
+    for (const limits of [{ exitFeeBps: 50 }, [200, 5_000, 50], ["200", "5000", "50"]]) {
+      const s = await connect([pool({ decimals: 6, limits }), built], {
+        tools,
+        cfg: { mode: "api" },
+      });
+      const r = await run(s, "closari_build_lp_withdraw", instant);
+      expect(r.isError).toBeFalsy();
+      expect(s.calls[1]?.body).toMatchObject({ minAssets: "9900250" });
+      await s.close();
+    }
+  });
+
+  test("item 2: an unknown exit fee is never taken as zero: BAD_INPUT and no build", async () => {
+    for (const extra of [
+      {},
+      { limits: {} },
+      { limits: [200, 5_000] },
+      { limits: { exitFeeBps: "x" } },
+    ]) {
+      const s = await connect([pool(extra), built], { tools, cfg: { mode: "api" } });
+      const r = await run(s, "closari_build_lp_withdraw", instant);
+      expect(sc(r).error).toMatchObject({
+        code: "BAD_INPUT",
+        details: { field: "minAssets", issue: RECOVERY_TEXT.minAssetsNeeded },
+      });
+      expect(s.calls.some((c) => c.method === "POST")).toBe(false);
+      await s.close();
+    }
+  });
+
+  test("item 1: API mode reads the LP decimals on chain when the chain is configured; else the API, else 6", async () => {
+    const c = chainSetup();
+    // The API says 9; the pool itself says 6, and the chain wins.
+    const s = await connect([pool({ decimals: 9, limits: [200, 5_000, 50] }), built], {
+      tools,
+      cfg: { mode: "api" },
+      chain: c.reader,
+    });
+    const r = await run(s, "closari_build_lp_withdraw", { ...instant, shares: "1.5" });
+    expect(s.calls[1]?.body).toMatchObject({ shares: "1500000" });
+    expect([sc(r).mode, sc(r).display?.decimals]).toEqual(["api", RECOVERY_TEXT.lpDecimalsChain]);
+    await s.close();
+    const a = await connect([pool({ decimals: 6, limits: [200, 5_000, 50] }), built], {
+      tools,
+      cfg: { mode: "api" },
+    });
+    const ra = await run(a, "closari_build_lp_withdraw", { ...instant, shares: "1.5" });
+    expect(a.calls[1]?.body).toMatchObject({ shares: "1500000" });
+    expect(sc(ra).display?.decimals).toBe(RECOVERY_TEXT.lpDecimalsApi);
+    await a.close();
+    expect(RECOVERY_TEXT.lpDecimalsDefault).not.toContain("18");
+    expect(RECOVERY_TEXT.lpDecimalsDefault).toContain("6");
+  });
+
+  test("item 3: a sell whose quote or default floor is zero is refused", async () => {
+    for (const [quote, args] of [
+      [[1n, 0n], {}], // net 1: the 0.5% floor rounds to 0
+      [[0n, 0n], {}], // nothing to receive
+      [[5n, 5n], { minNet: "1" }], // net 0, even with a minimum given
+    ] as const) {
+      const { s, port, gasCalls } = await recovery();
+      port.on(M2, "quoteSell", quote);
+      const r = await run(s, "closari_build_trade", {
+        address: M2,
+        owner: OWNER,
+        outcome: 1,
+        shares: "0.000001",
+        side: "sell",
+        ...args,
+      });
+      expect(sc(r).error).toMatchObject({
+        code: "BAD_INPUT",
+        details: { field: "shares", issue: RECOVERY_TEXT.tooSmall },
+      });
+      expect(gasCalls.length).toBe(0);
+      await s.close();
+    }
+  });
+
+  test("item 3: an instant LP withdrawal whose quote or default floor is zero is refused, on chain and through the API", async () => {
+    const { s } = await recovery();
+    // 1 base unit: gross 1, fee 1 (rounded up), assets 0. 2 base units: assets 1, floor 0.
+    for (const shares of ["0.000001", "0.000002"]) {
+      const r = await run(s, "closari_build_lp_withdraw", {
+        owner: OWNER,
+        shares,
+        kind: "instant",
+      });
+      expect(sc(r).error).toMatchObject({
+        code: "BAD_INPUT",
+        details: { field: "shares", issue: RECOVERY_TEXT.tooSmall },
+      });
+    }
+    await s.close();
+    const a = await connect([pool({ decimals: 6, limits: [200, 5_000, 50] }), built], {
+      tools,
+      cfg: { mode: "api" },
+    });
+    const r = await run(a, "closari_build_lp_withdraw", {
+      owner: OWNER,
+      shares: "0.000002",
+      kind: "instant",
+    });
+    expect(sc(r).error?.details).toEqual({ field: "shares", issue: RECOVERY_TEXT.tooSmall });
+    expect(a.calls.some((c) => c.method === "POST")).toBe(false);
+    await a.close();
+  });
+
+  test("item 4: the fallback gas is 625,000 with the same rounding", async () => {
+    const { s, port } = await recovery();
+    port.gas = downError;
+    const r = await run(s, "closari_build_trade", {
+      address: M2,
+      owner: OWNER,
+      outcome: 1,
+      shares: "1",
+      side: "sell",
+    });
+    expect((sc(r).data as { direct: { gas: string } }).direct.gas).toBe("625000");
+    await s.close();
+  });
+
+  test("item 5: no settled holdings: the summary says so", async () => {
+    const { s, port } = await recovery();
+    market(port, M1, { state: 1, claim: 25_000_000n, shares: [0n, 0n] });
+    const r = await run(s, "closari_get_positions", { account: OWNER });
+    expect(
+      textOf(r).startsWith(
+        "[recovery mode] 1 open position, 0 holdings in settled markets; 25.00 USDG claimable now in 1 market.",
+      ),
+    ).toBe(true);
     await s.close();
   });
 });

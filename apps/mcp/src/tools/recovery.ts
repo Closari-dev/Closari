@@ -1,3 +1,4 @@
+import { housePoolAbi } from "@closari/core";
 import type { Address } from "viem";
 import { z } from "zod";
 import { ApiFailure, CLIENT_MESSAGES } from "../api/client.ts";
@@ -140,7 +141,9 @@ function lpClaimOutput(receiver: Address, owed: string, call: unknown, meta?: Me
 /** The 0.5% floor under the pool's own instant quote, for the default minAssets. */
 export const MIN_ASSETS_BPS = 9_950n;
 const BPS = 10_000n;
-const LP_DEFAULT_DECIMALS = 18;
+/** LP share decimals: HousePool.decimals() is pure and returns 6, so this is fixed by the contract. It is used only
+ *  when neither the chain nor the API gives the value. */
+export const LP_DECIMALS = 6;
 const POOL_KIND = { instant: "withdrawInstant", queued: "requestWithdraw" } as const;
 const uintOf = (v: unknown): bigint | null =>
   typeof v === "string" && /^\d+$/.test(v)
@@ -237,16 +240,7 @@ export const buildLpWithdraw = defineTool({
       api: async () => {
         const pool = await deps.api.pool();
         const pd = (pool.data ?? {}) as Record<string, unknown>;
-        const apiDecimals =
-          typeof pd.decimals === "number" &&
-          Number.isInteger(pd.decimals) &&
-          pd.decimals >= 0 &&
-          pd.decimals <= 36
-            ? pd.decimals
-            : null;
-        const decimals = apiDecimals ?? LP_DEFAULT_DECIMALS;
-        const decimalsNote =
-          apiDecimals === null ? RECOVERY_TEXT.lpDecimalsDefault : RECOVERY_TEXT.lpDecimalsApi;
+        const { decimals, decimalsNote } = await lpDecimals(deps.chain, pd);
         const shares = toUnits("shares", i.shares, decimals, { positive: true });
         const base = {
           owner: i.owner,
@@ -256,11 +250,6 @@ export const buildLpWithdraw = defineTool({
         let minAssets: bigint | undefined;
         if (kind === "withdrawInstant") {
           minAssets = minIn ?? defaultMinFromApi(pd, shares);
-          if (minAssets === undefined)
-            throw new ToolInputError(
-              "minAssets",
-              "is needed here: the API's pool response gives no navInstant and totalSupply to quote from",
-            );
         }
         const r = await deps.api.buildPoolWithdraw(
           kind === "withdrawInstant"
@@ -315,7 +304,7 @@ export const buildLpWithdraw = defineTool({
             "minAssets",
             `is above what the pool pays now: ${usdg(q.assets)}`,
           );
-        const minAssets = minIn ?? (q.assets * MIN_ASSETS_BPS) / BPS;
+        const minAssets = minIn ?? floorOf(q.assets);
         return lpOutput(i, {
           kind,
           call: withdrawInstantCall(p.pool, shares, receiver, minAssets),
@@ -328,17 +317,56 @@ export const buildLpWithdraw = defineTool({
   },
 });
 
-/** API mode's default minAssets, when the pool response gives navInstant and totalSupply (and limits.exitFeeBps):
- *  the same arithmetic as the contract, less 0.5%. */
-function defaultMinFromApi(pd: Record<string, unknown>, shares: bigint): bigint | undefined {
+/** The default minimum: the quote less 0.5%. A quote, or a minimum, of zero cannot protect the call (D34): refused. */
+function floorOf(quoted: bigint): bigint {
+  const min = (quoted * MIN_ASSETS_BPS) / BPS;
+  if (quoted === 0n || min === 0n) throw new ToolInputError("shares", RECOVERY_TEXT.tooSmall);
+  return min;
+}
+
+/** limits().exitFeeBps from the API's pool response: an object with exitFeeBps, or the contract's tuple
+ *  (maxBudgetBps, maxReservedBps, exitFeeBps) as an array. Null when it is not there. */
+export function exitFeeOf(limits: unknown): bigint | null {
+  if (Array.isArray(limits)) return limits.length > 2 ? uintOf(limits[2]) : null;
+  if (limits && typeof limits === "object")
+    return uintOf((limits as Record<string, unknown>).exitFeeBps);
+  return null;
+}
+
+/** API mode's default minAssets: the contract's arithmetic on the pool response's navInstant, totalSupply and exit
+ *  fee, less 0.5%. Any of them unknown (a fee is never taken as zero): minAssets must be given. */
+function defaultMinFromApi(pd: Record<string, unknown>, shares: bigint): bigint {
   const nav = uintOf(pd.navInstant);
   const supply = uintOf(pd.totalSupply);
-  if (nav === null || supply === null || supply === 0n) return undefined;
-  const limits = (pd.limits ?? {}) as Record<string, unknown>;
-  const feeBps = uintOf(limits.exitFeeBps) ?? 0n;
+  const feeBps = exitFeeOf(pd.limits);
+  if (nav === null || supply === null || supply === 0n || feeBps === null)
+    throw new ToolInputError("minAssets", RECOVERY_TEXT.minAssetsNeeded);
   const gross = (shares * nav) / supply;
   const fee = (gross * feeBps + BPS - 1n) / BPS;
-  return ((gross - fee) * MIN_ASSETS_BPS) / BPS;
+  return floorOf(gross - fee);
+}
+
+/** LP share decimals in API mode: read on chain when the chain is configured, else the API's pool response, else
+ *  the contract's fixed 6. A chain that cannot be read here does not fail the API path. */
+async function lpDecimals(
+  chain: ChainReader | null,
+  pd: Record<string, unknown>,
+): Promise<{ decimals: number; decimalsNote: string }> {
+  if (chain)
+    try {
+      const { pool } = await chain.contracts();
+      const d = await chain.read<number>(
+        { address: pool, abi: housePoolAbi, functionName: "decimals" },
+        await chain.head(),
+      );
+      return { decimals: Number(d), decimalsNote: RECOVERY_TEXT.lpDecimalsChain };
+    } catch {
+      // fall through to the API's value
+    }
+  const d = pd.decimals;
+  if (typeof d === "number" && Number.isInteger(d) && d >= 0 && d <= 36)
+    return { decimals: d, decimalsNote: RECOVERY_TEXT.lpDecimalsApi };
+  return { decimals: LP_DECIMALS, decimalsNote: RECOVERY_TEXT.lpDecimalsDefault };
 }
 
 export const buildUnstake = defineTool({

@@ -100,6 +100,8 @@ async function sellFromChain(deps: ToolDeps, i: TradeInput): Promise<ToolOutput>
     i.minNet !== undefined
       ? toBase("minNet", i.minNet, { positive: true })
       : (net * (BPS - slippage)) / BPS;
+  // A quote, or a default floor, of zero would build a sell with no protection: refused.
+  if (net <= 0n || minNet === 0n) throw new ToolInputError("shares", RECOVERY_TEXT.tooSmall);
   const deadline = Math.min(i.deadline ?? head.timestamp + DEADLINE_SECONDS, haltTs - 1);
   if (deadline <= head.timestamp)
     throw new ToolInputError("deadline", "must be after the chain head's time");
@@ -120,7 +122,7 @@ async function sellFromChain(deps: ToolDeps, i: TradeInput): Promise<ToolOutput>
     gasSource = "fallback";
     gas = GAS_FALLBACK;
   }
-  gas = (gas * GAS_MARGIN_BPS) / BPS;
+  gas = (gas * GAS_MARGIN_BPS + BPS - 1n) / BPS; // rounded up: never under 1.25 × the estimate
   const quote = {
     block: Number(head.number),
     blockTs: head.timestamp,

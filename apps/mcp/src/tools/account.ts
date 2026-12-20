@@ -75,8 +75,12 @@ async function positionsFromChain(chain: ChainReader, account: `0x${string}`): P
     },
   };
   const v = positionsView(data);
+  // Shares in a resolved or voided market are not open positions: they are paid through claim.
+  const open = data.positions.filter((p) => p.state === "TRADING").length;
+  const settled = data.positions.length - open;
+  const total = positions.reduce((s, p) => s + p.claimable, 0n);
   return {
-    summary: v.summary,
+    summary: `${plural(open, "open position", "open positions")}, ${plural(settled, "holding", "holdings")} in settled markets; ${usdg(total)} claimable now in ${plural(data.claimable.length, "market", "markets")}.`,
     data,
     display: {
       ...v.display,
