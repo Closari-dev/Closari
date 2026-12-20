@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-let proc: ReturnType<typeof Bun.spawn>;
+let proc: Bun.Subprocess<"ignore", "pipe", "inherit">;
 let base = "";
 
 beforeAll(async () => {
