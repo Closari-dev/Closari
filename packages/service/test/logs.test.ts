@@ -166,6 +166,78 @@ describe("LogPager", () => {
     for (const l of lines) expect(l).not.toContain("secret-key");
   });
 
+  test("a persistent near-cap page at a span of one block keeps the span and makes progress", async () => {
+    const s = stub(() => logsOf(9_000));
+    const p = new LogPager({ getLogs: s.getLogs, filters: [CORE], initialSpan: 1n });
+    let from = 7n;
+    for (let i = 0; i < 3; i++) {
+      const pg = await p.page(from, 100n);
+      expect([pg.from, pg.to, p.span]).toEqual([from, from, 1n]);
+      from = pg.to + 1n;
+    }
+    expect(from).toBe(10n);
+  });
+
+  test("a near-cap halve resets the clean count: regrowth needs 4 clean pages after it", async () => {
+    const s = stub((_f, _t, call) => (call === 3 ? logsOf(9_000) : []));
+    const p = new LogPager({ getLogs: s.getLogs, filters: [CORE] });
+    const spans: bigint[] = [];
+    let from = 1n;
+    for (let i = 0; i < 8; i++) {
+      const pg = await p.page(from, 10_000_000n);
+      spans.push(pg.to - pg.from + 1n);
+      from = pg.to + 1n;
+    }
+    expect(spans).toEqual([2_000n, 2_000n, 2_000n, 1_000n, 1_000n, 1_000n, 1_000n, 2_000n]);
+  });
+
+  test("an error halve resets the clean count: regrowth needs 4 clean pages after it", async () => {
+    const s = stub((_f, _t, call) => (call === 4 ? (errors.range as () => Error)() : []));
+    const p = new LogPager({ getLogs: s.getLogs, filters: [CORE], sleep: noSleep });
+    const spans: bigint[] = [];
+    let from = 1n;
+    for (let i = 0; i < 8; i++) {
+      const pg = await p.page(from, 10_000_000n);
+      spans.push(pg.to - pg.from + 1n);
+      from = pg.to + 1n;
+    }
+    expect(spans).toEqual([2_000n, 2_000n, 2_000n, 1_000n, 1_000n, 1_000n, 1_000n, 2_000n]);
+  });
+
+  test("-32000 and -32614 count when the text names a limit, size or range", () => {
+    const rpc = (code: number, message: string) =>
+      new RpcRequestError({ body: { method: "eth_getLogs" }, error: { code, message }, url: URL });
+    for (const code of [-32000, -32614])
+      for (const m of [
+        "query exceeds max results 20000",
+        "response size exceeded",
+        "too many logs",
+        "limit exceeded",
+        "block range is too wide",
+      ])
+        expect(isPagingError(rpc(code, m))).toBe(true);
+    for (const code of [-32000, -32614])
+      for (const m of ["header not found", "nonce too low", "execution reverted"])
+        expect(isPagingError(rpc(code, m))).toBe(false);
+  });
+
+  test("viem errors that a smaller range cannot cure are not paging errors", () => {
+    const invalid = new RpcRequestError({
+      body: { method: "eth_getLogs" },
+      error: { code: -32602, message: "invalid params" },
+      url: URL,
+    });
+    const other = new RpcRequestError({
+      body: { method: "eth_getLogs" },
+      error: { code: -32601, message: "method not found, range" },
+      url: URL,
+    });
+    const http500 = new HttpRequestError({ status: 500, url: URL, details: "internal error" });
+    expect(isPagingError(invalid)).toBe(false);
+    expect(isPagingError(other)).toBe(false);
+    expect(isPagingError(http500)).toBe(false);
+  });
+
   test("isPagingError is false for plain errors", () => {
     expect(isPagingError(new Error("range"))).toBe(false);
     expect(isPagingError((errors.size as () => Error)())).toBe(true);

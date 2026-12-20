@@ -56,7 +56,7 @@ class PageTimeout extends Error {
 
 const RANGE_TEXT = /range|limit|too many|exceed|results|response size|too large/i;
 
-/** An error that a smaller range can cure: JSON-RPC -32005, -32602 naming a range or limit, HTTP 413, a timeout. */
+/** An error that a smaller range can cure: JSON-RPC -32005, or -32602, -32000 and -32614 naming a range, limit or size, HTTP 413, a timeout. */
 export function isPagingError(e: unknown): boolean {
   if (e instanceof PageTimeout || e instanceof TimeoutError) return true;
   if (!(e instanceof BaseError)) return false;
@@ -66,7 +66,9 @@ export function isPagingError(e: unknown): boolean {
       if (x instanceof HttpRequestError && x.status === 413) return true;
       const code = (x as { code?: unknown }).code;
       if (code === -32005) return true;
-      if (code === -32602) {
+      // -32602 (invalid params) and the providers' -32000 / -32614 limit signals count only when the text names a
+      // range, limit or size.
+      if (code === -32602 || code === -32000 || code === -32614) {
         const b = x as BaseError;
         return RANGE_TEXT.test(`${b.shortMessage} ${b.details}`);
       }
