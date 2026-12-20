@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "RELAY_FEE_CAP",
+    "message": "Network fee is above the relay cap.",
+    "details": {}
+  }
+}

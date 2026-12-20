@@ -204,6 +204,12 @@ export function errorText(e: unknown): string {
       return "This market is not trading.";
     case "CORPORATE_ACTION_STOP":
       return "Trading is stopped for a corporate action on this token.";
+    case "RELAY_OWNER_CONTRACT":
+      return "This wallet is a contract account, so the relay cannot send for it. Send from your wallet instead.";
+    case "RELAY_GAS_LIMIT":
+      return "This order needs more gas than the relay allows. Send from your wallet instead.";
+    case "RELAY_FEE_CAP":
+      return "Network fees are above the relay's limit right now. Try again later, or send from your wallet.";
     case "RATE_LIMITED":
       return "Too many requests. Try again shortly.";
     case "NETWORK":

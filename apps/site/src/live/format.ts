@@ -69,6 +69,13 @@ export function changePct(fromWad: bigint, toWad: bigint, dp = 2): string {
   return `${text.startsWith(MINUS) ? "" : "+"}${text}%`;
 }
 
+/** A change the API reports in basis points: "+0.41%", "\u22120.12%", "0.00%", or "\u2014" when null. */
+export function bpsChange(bps: number | null): string {
+  if (bps === null) return "\u2014";
+  if (bps === 0) return "0.00%";
+  return `${bps > 0 ? "+" : ""}${bpsToPct(bps)}`;
+}
+
 const etFormat = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York",
   year: "numeric",

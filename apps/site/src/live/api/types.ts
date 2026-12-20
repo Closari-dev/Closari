@@ -25,6 +25,9 @@ export const ERROR_CODES = [
   "RELAY_ACCOUNT_CAP",
   "RELAY_GLOBAL_CAP",
   "RELAY_DUPLICATE",
+  "RELAY_OWNER_CONTRACT",
+  "RELAY_GAS_LIMIT",
+  "RELAY_FEE_CAP",
   "STREAM_BACKPRESSURE",
   "UPSTREAM_RPC",
   "INDEXER_BEHIND",
@@ -203,25 +206,35 @@ export type Account = Positions & {
   };
   relaysToday: { used: number; cap: number };
 };
-export type NavChange = {
-  window: "7d" | "30d" | "sinceStart";
-  fromTs: number;
-  toTs: number;
-  fromPerShareWad: string;
-  toPerShareWad: string;
+export type PoolChange = {
+  since: number;
+  navPerShareInstant: { before: string; now: string; changeBps: number | null };
+  navPerShareDeposit: { before: string; now: string; changeBps: number | null };
 };
 export type Pool = {
+  block: number;
   freeCash: string;
   reserved: string;
   navInstant: string;
   navDeposit: string;
   totalSupply: string;
-  perShareInstantWad: string;
-  perShareDepositWad: string;
+  navPerShareInstant: string | null; // NAV x 1e6 / totalSupply; null when supply is 0
+  navPerShareDeposit: string | null;
   limits: { maxBudgetBps: number; maxReservedBps: number; exitFeeBps: number };
-  queue: { head: number; length: number; queuedShares: string; estimateAssets: string };
-  freezeFrom: number | null; // null when deposits are open
-  changes: NavChange[]; // deposit basis; never annualised
+  queue: {
+    head: string;
+    length: string;
+    queuedShares: string;
+    estimate: string;
+    owedTotal: string;
+  };
+  depositFreezeFrom: number | null;
+  changes: {
+    days7: PoolChange | null;
+    days30: PoolChange | null;
+    sinceStart: PoolChange | null;
+    note: string; // the API's fixed sentence: past changes, not annualised, not a forecast
+  };
 };
 export type BuilderInfo = {
   builder: Address;
@@ -261,17 +274,16 @@ export type Status = {
     tier: Tier;
     final: boolean;
     dayVoid: string;
-    level: 0 | 1 | 2 | 3 | null;
-    recomputeMatch: boolean | null;
+    proofLevel: 0 | 1 | 2 | 3 | null;
+    recomputeMatches: boolean | null; // null: not recomputed, or the proof is unverifiable
+    ok?: boolean | null; // read this, not only proofLevel
   }[];
   usdg: { mode: "eip3009" | "permit2"; lastProbe: number | null };
   relay: {
     enabled: boolean;
     paused: boolean;
-    tradesToday: number;
-    tradesCap: number;
-    gasTodayWei: string;
-    gasCapWei: string | null;
+    today: { trades: number; feeWei: string };
+    caps: { perAccount: number; trades: number; gasWei: string; maxGasPerTrade: string };
   };
   geofence: { mode: "off" | "header" | "strict" };
   builds: { indexer: string | null; api: string | null };

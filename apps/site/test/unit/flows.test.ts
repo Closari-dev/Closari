@@ -196,6 +196,7 @@ type Opts = {
   receiptFails?: boolean;
   receiptStatus?: "success" | "reverted";
   blockTs?: number[];
+  code?: Hex;
 };
 
 function tradeLog(o: { market?: Address; owner?: Address; isBuy?: boolean; shares?: bigint } = {}) {
@@ -248,6 +249,10 @@ function harness(o: Opts = {}) {
       if (!(a.functionName in answers)) throw new Error(`no answer for ${a.functionName}`);
       const v = answers[a.functionName];
       return typeof v === "function" ? v(a.address, a.args ?? []) : v;
+    },
+    getCode: async () => {
+      log.push("getCode");
+      return o.code;
     },
     getBlock: async () => {
       log.push("getBlock");
@@ -346,6 +351,7 @@ describe("buy", () => {
       "isMarket",
       "getBlock",
       "quoteBuy",
+      "getCode",
       "build",
       "DOMAIN_SEPARATOR",
       "PERMIT2",
@@ -389,7 +395,15 @@ describe("buy", () => {
     expect((h.signs[0] as Record<string, unknown>).primaryType).toBe("PermitWitnessTransferFrom");
   });
 
-  test.each(["RELAY_DISABLED", "RELAY_ACCOUNT_CAP", "GEO_BLOCKED", "SIGNATURE_INVALID"])(
+  test.each([
+    "RELAY_DISABLED",
+    "RELAY_ACCOUNT_CAP",
+    "GEO_BLOCKED",
+    "SIGNATURE_INVALID",
+    "RELAY_OWNER_CONTRACT",
+    "RELAY_GAS_LIMIT",
+    "RELAY_FEE_CAP",
+  ])(
     "%s from relay after signing throws RelayRefused and never sends a direct buy (B39)",
     async (code) => {
       const h = harness({ relay: relayed(code) });
@@ -506,14 +520,50 @@ describe("buy", () => {
     expect(h.log).toEqual([]);
   });
 
-  test.each(["RELAY_DISABLED", "RELAY_ACCOUNT_CAP", "RELAY_GLOBAL_CAP", "USDG_MODE_CHANGED"])(
-    "%s from build falls back to direct",
+  test.each([
+    "RELAY_DISABLED",
+    "RELAY_ACCOUNT_CAP",
+    "RELAY_GLOBAL_CAP",
+    "USDG_MODE_CHANGED",
+    "RELAY_OWNER_CONTRACT",
+    "RELAY_GAS_LIMIT",
+    "RELAY_FEE_CAP",
+  ])("%s from build falls back to direct", async (code) => {
+    const h = harness({ build: relayed(code) as never });
+    expect((await buy(h.d, buyInput, h.onStep)).path).toBe("direct");
+    expect(h.log).not.toContain("signTypedData");
+  });
+
+  test.each([["0x6080"], [`0xef0100${"ab".repeat(20)}`]])(
+    "an owner with code (%s) goes straight to direct: no build, no signature",
     async (code) => {
-      const h = harness({ build: relayed(code) as never });
-      expect((await buy(h.d, buyInput, h.onStep)).path).toBe("direct");
+      const h = harness({ code: code as Hex });
+      const r = await buy(h.d, buyInput, h.onStep);
+      expect(r.path).toBe("direct");
+      expect(h.log).toContain("getCode");
+      expect(h.log).not.toContain("build");
       expect(h.log).not.toContain("signTypedData");
+      expect(h.log).not.toContain("relay");
+      expect(h.builds).toEqual([]);
+      expect(h.signs).toEqual([]);
+      expect(h.writes.at(-1)?.functionName).toBe("buy");
     },
   );
+
+  test.each([[undefined], ["0x"]])(
+    "an owner without code (%p) still tries the relay",
+    async (code) => {
+      const h = harness({ code: code as Hex | undefined });
+      expect((await buy(h.d, buyInput, h.onStep)).path).toBe("relay");
+      expect(h.log.indexOf("getCode")).toBeLessThan(h.log.indexOf("build"));
+    },
+  );
+
+  test("relayAllowed false never reads the code", async () => {
+    const h = harness({ code: "0x6080" });
+    await buy(h.d, { ...buyInput, relayAllowed: false }, h.onStep);
+    expect(h.log).not.toContain("getCode");
+  });
 
   test("a direct build mode goes direct and never uses the API calldata", async () => {
     const h = harness({ build: async (req) => buildFor(req, "direct") });

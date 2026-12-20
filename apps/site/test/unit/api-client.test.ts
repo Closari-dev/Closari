@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import type { Hex } from "viem";
 import { ApiError, createApiClient, errorText } from "../../src/live/api/client.ts";
 import errorGeo from "../fixtures/api/error-geo.json" with { type: "json" };
+import errorRelayFeeCap from "../fixtures/api/error-relay-fee-cap.json" with { type: "json" };
 import markets from "../fixtures/api/markets.json" with { type: "json" };
 import pool from "../fixtures/api/pool.json" with { type: "json" };
 
@@ -65,6 +67,39 @@ describe("api client", () => {
     expect((e as ApiError).status).toBe(451);
     expect(errorText(e)).toBe("New positions are not available from your region.");
     expect(errorText(e)).not.toContain("Not available in your region.");
+  });
+
+  test.each([
+    [
+      "RELAY_OWNER_CONTRACT",
+      422,
+      "This wallet is a contract account, so the relay cannot send for it. Send from your wallet instead.",
+    ],
+    [
+      "RELAY_GAS_LIMIT",
+      422,
+      "This order needs more gas than the relay allows. Send from your wallet instead.",
+    ],
+    [
+      "RELAY_FEE_CAP",
+      503,
+      "Network fees are above the relay's limit right now. Try again later, or send from your wallet.",
+    ],
+  ])("%s maps to its code, status and fixed sentence", async (code, status, text) => {
+    const body =
+      code === "RELAY_FEE_CAP"
+        ? errorRelayFeeCap
+        : { error: { code, message: "server words", details: {} } };
+    const s = stub(() => json(body, status));
+    const c = createApiClient("http://x", { fetch: s.fetchFn });
+    const e = await c
+      .relay({ intentId: `0x${"11".repeat(32)}` as Hex, signature: "0x00" })
+      .catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ApiError);
+    expect((e as ApiError).code).toBe(code as never);
+    expect((e as ApiError).status).toBe(status);
+    expect(errorText(e)).toBe(text);
+    expect(errorText(e)).not.toContain("server words");
   });
 
   test("a 500 HTML body gives BAD_RESPONSE", async () => {

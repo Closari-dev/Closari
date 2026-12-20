@@ -23,6 +23,7 @@ import account from "../fixtures/api/account.json" with { type: "json" };
 import buildEip3009 from "../fixtures/api/build-eip3009.json" with { type: "json" };
 import builder from "../fixtures/api/builder.json" with { type: "json" };
 import errorGeo from "../fixtures/api/error-geo.json" with { type: "json" };
+import errorRelayFeeCap from "../fixtures/api/error-relay-fee-cap.json" with { type: "json" };
 import geoBlocked from "../fixtures/api/geo-blocked.json" with { type: "json" };
 import geoOpen from "../fixtures/api/geo-open.json" with { type: "json" };
 import history from "../fixtures/api/history.json" with { type: "json" };
@@ -55,6 +56,7 @@ const typed = {
   geoOpen: geoOpen as Envelope<Geo>,
   geoBlocked: geoBlocked as Envelope<Geo>,
   errorGeo: errorGeo as ErrorBody,
+  errorRelayFeeCap: errorRelayFeeCap as ErrorBody,
 };
 
 const BIGINT_KEY = /(Wad|8|shares|gross|fee|total|amount|assets|volume|budget|Supply)$/;
@@ -76,8 +78,8 @@ function walk(v: unknown, key: string, visit: (k: string, v: unknown) => void): 
 }
 
 describe("api fixtures", () => {
-  test("17 fixtures are present", () => {
-    expect(Object.keys(typed)).toHaveLength(17);
+  test("18 fixtures are present", () => {
+    expect(Object.keys(typed)).toHaveLength(18);
   });
 
   test("markets: 8 NVDA (6 ABOVE, 1 RANGE, 1 UPDOWN) and 8 TSLA", () => {
@@ -88,6 +90,11 @@ describe("api fixtures", () => {
     expect(nvda.every((m) => m.date === "2026-11-25")).toBe(true);
     const count = (k: string) => nvda.filter((m) => m.kind === k).length;
     expect([count("ABOVE"), count("RANGE"), count("UPDOWN")]).toEqual([6, 1, 1]);
+  });
+
+  test("status reports the relay gas ceiling and the fee-cap error is typed", () => {
+    expect(typed.status.data.relay.caps.maxGasPerTrade).toBe("600000");
+    expect(typed.errorRelayFeeCap.error.code).toBe("RELAY_FEE_CAP");
   });
 
   test("big integers are decimal strings", () => {

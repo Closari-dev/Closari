@@ -32,8 +32,9 @@
         "tier": "A",
         "final": true,
         "dayVoid": "none",
-        "level": 0,
-        "recomputeMatch": true
+        "proofLevel": 0,
+        "recomputeMatches": true,
+        "ok": true
       }
     ],
     "usdg": {
@@ -43,10 +44,16 @@
     "relay": {
       "enabled": true,
       "paused": false,
-      "tradesToday": 4,
-      "tradesCap": 200,
-      "gasTodayWei": "4000000000000000",
-      "gasCapWei": "1000000000000000000"
+      "today": {
+        "trades": 4,
+        "feeWei": "4000000000000000"
+      },
+      "caps": {
+        "perAccount": 20,
+        "trades": 200,
+        "gasWei": "1000000000000000000",
+        "maxGasPerTrade": "600000"
+      }
     },
     "geofence": {
       "mode": "header"

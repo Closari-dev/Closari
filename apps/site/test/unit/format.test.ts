@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  bpsChange,
   bpsToPct,
   changePct,
   etDateTime,
@@ -39,6 +40,13 @@ describe("format", () => {
     expect(bpsToPct(50)).toBe("0.50%");
     expect(bpsToPct(50n, 1)).toBe("0.5%");
   });
+  test("bpsChange", () => {
+    expect(bpsChange(41)).toBe("+0.41%");
+    expect(bpsChange(-12)).toBe("\u22120.12%");
+    expect(bpsChange(0)).toBe("0.00%");
+    expect(bpsChange(null)).toBe("\u2014");
+  });
+
   test("changePct", () => {
     expect(changePct(10n ** 18n, 1_004_100_000_000_000_000n)).toBe("+0.41%");
     expect(changePct(10n ** 18n, 998_800_000_000_000_000n)).toBe(`${MINUS}0.12%`);

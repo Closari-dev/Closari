@@ -110,6 +110,9 @@ const FALLBACK = new Set([
   "RELAY_ACCOUNT_CAP",
   "RELAY_GLOBAL_CAP",
   "USDG_MODE_CHANGED",
+  "RELAY_OWNER_CONTRACT",
+  "RELAY_GAS_LIMIT",
+  "RELAY_FEE_CAP",
 ]);
 
 async function send(d: FlowDeps, call: Call, label: string, onStep: OnStep): Promise<Hex> {
@@ -379,7 +382,15 @@ export async function buy(
     builder: d.cfg.builder,
   };
 
-  if (i.relayAllowed) {
+  // A contract account or an EIP-7702 delegated account has code: the relay refuses it (B41), so
+  // skip the signed path entirely. Nothing is built for signing and nothing is signed.
+  let relay = i.relayAllowed;
+  if (relay) {
+    const code = await d.reader.getCode({ address: d.account });
+    if (code !== undefined && code !== "0x") relay = false;
+  }
+
+  if (relay) {
     let b: BuildResponse | null = null;
     try {
       b = (
