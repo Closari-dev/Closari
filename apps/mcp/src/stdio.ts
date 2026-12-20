@@ -4,6 +4,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { ApiClient } from "./api/client.ts";
 import { chainReaderFor } from "./chain/reader.ts";
 import { loadMcpConfig } from "./config.ts";
+import { ApiBreaker } from "./mode.ts";
 import { createServer } from "./server.ts";
 
 /** Spec D10: no forwarding headers. D11: the key from the client's config. stdout is the protocol. D32: `--recovery`
@@ -23,7 +24,8 @@ export function startStdio(
     forward: null,
     headerNames: cfg.outHeaders,
   });
-  return serveStdio(() => createServer({ api, cfg, log, chain }));
+  const breaker = new ApiBreaker();
+  return serveStdio(() => createServer({ api, cfg, log, chain, breaker }));
 }
 
 if (import.meta.main) {

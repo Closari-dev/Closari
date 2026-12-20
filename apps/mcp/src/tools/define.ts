@@ -15,7 +15,7 @@ import {
   type ToolName,
 } from "../copy.ts";
 import { toolError } from "../errors.ts";
-import type { Mode } from "../mode.ts";
+import { type ApiBreaker, errorMode, type Mode } from "../mode.ts";
 import { AMOUNT_RE } from "../units.ts";
 
 export type ToolDeps = {
@@ -24,6 +24,8 @@ export type ToolDeps = {
   log: Logger;
   /** The chain reader (D33) when CLOSARI_RPC_URL and CLOSARI_FACTORY are set; built once per process. */
   chain: ChainReader | null;
+  /** Auto mode's circuit breaker (D32); one per process. */
+  breaker: ApiBreaker;
   /** Unix seconds; injectable so tests can pin the clock. */
   now?: () => number;
 };
@@ -119,7 +121,11 @@ export function registerTool<S extends z.ZodObject>(
       deps.log("info", "tool", { tool: def.name, ms: ms(), code: "OK" });
       return toolResult(out);
     } catch (e) {
-      const r = toolError(e);
+      // D35: errors carry the mode too; outside withMode it is the configured one.
+      const r = toolError(
+        e,
+        errorMode(e) ?? { mode: deps.cfg.mode === "recovery" ? "recovery" : "api" },
+      );
       const code = (r.structuredContent as { error: { code: string } }).error.code;
       deps.log(code === "INTERNAL" ? "error" : "info", "tool", {
         tool: def.name,

@@ -7,21 +7,28 @@ import {
   ERROR_HINTS,
   MCP_MESSAGES,
   MODE_REASON_API_DOWN,
+  MODE_REASON_API_DOWN_RECENT,
   RECOVERY_PREFIX,
   RECOVERY_TOOLS,
 } from "../../src/copy.ts";
-import { withMode, withModeOutput } from "../../src/mode.ts";
+import { ApiBreaker, errorMode, withMode, withModeOutput } from "../../src/mode.ts";
 import { defineTool, READ, toolResult } from "../../src/tools/define.ts";
 import { ALL_TOOLS } from "../../src/tools/index.ts";
-import { FACTORY, FakeChain } from "../chain-fake.ts";
+import { downError, FACTORY, FakeChain } from "../chain-fake.ts";
 import { connect, env, structured, TEST_CFG, textOf } from "../support.ts";
 
 const reader = () => new ChainReader(new FakeChain().withContracts(), FACTORY, 0n, () => {});
+let clock = 1_800_000_000;
 const deps = (mode: McpConfig["mode"], chain: ChainReader | null = reader()) => ({
   cfg: { ...TEST_CFG, mode },
   chain,
+  breaker: new ApiBreaker(),
+  now: () => clock,
 });
-const fail = (code: string) => () => Promise.reject(new ApiFailure(code, "x", 0));
+const fail =
+  (code: string, status = 0) =>
+  () =>
+    Promise.reject(new ApiFailure(code, "x", status));
 const ok = (v: string) => async () => v;
 
 async function failure(p: Promise<unknown>): Promise<ApiFailure> {
@@ -257,5 +264,150 @@ describe("recovery copy", () => {
     for (const t of RECOVERY_TOOLS) expect(ERROR_HINTS.RECOVERY_UNSUPPORTED).toContain(t);
     for (const k of Object.keys(CLIENT_MESSAGES) as (keyof typeof CLIENT_MESSAGES)[])
       expect(MCP_MESSAGES[k]).toBe(CLIENT_MESSAGES[k]);
+  });
+});
+
+describe("auto fallback on a gateway in front of a dead API (fix round 1, item 2)", () => {
+  for (const status of [502, 503, 504])
+    test(`API_BAD_RESPONSE with HTTP ${status} falls back`, async () => {
+      expect(
+        await withMode(deps("auto"), { api: fail("API_BAD_RESPONSE", status), chain: ok("chain") }),
+      ).toEqual({ mode: "recovery", value: "chain", reason: MODE_REASON_API_DOWN });
+    });
+  for (const [code, status] of [
+    ["API_BAD_RESPONSE", 500],
+    ["API_BAD_RESPONSE", 200],
+    ["UPSTREAM_RPC", 502],
+    ["GEO_BLOCKED", 451],
+    ["RATE_LIMITED", 503],
+  ] as const)
+    test(`${code} with HTTP ${status} does not fall back`, async () => {
+      const f = await failure(
+        withMode(deps("auto"), { api: fail(code, status), chain: ok("chain") }),
+      );
+      expect(f.code).toBe(code);
+    });
+});
+
+describe("the auto-mode circuit breaker (fix round 1, item 7)", () => {
+  test("after a fallback the API is skipped for 60 s, then tried again", async () => {
+    const d = deps("auto");
+    let apiCalls = 0;
+    let apiUp = false;
+    const api = async () => {
+      apiCalls += 1;
+      if (!apiUp) throw new ApiFailure("API_UNREACHABLE", "x", 0);
+      return "api";
+    };
+    clock = 1_800_000_000;
+    expect(await withMode(d, { api, chain: ok("chain") })).toEqual({
+      mode: "recovery",
+      value: "chain",
+      reason: MODE_REASON_API_DOWN,
+    });
+    expect(apiCalls).toBe(1);
+    apiUp = true;
+    clock += 59;
+    expect(await withMode(d, { api, chain: ok("chain") })).toEqual({
+      mode: "recovery",
+      value: "chain",
+      reason: MODE_REASON_API_DOWN_RECENT,
+    });
+    expect(apiCalls).toBe(1);
+    clock += 1;
+    expect(await withMode(d, { api, chain: ok("chain") })).toEqual({ mode: "api", value: "api" });
+    expect(apiCalls).toBe(2);
+  });
+
+  test("an API answer (GEO_BLOCKED), api mode, and a tool without a chain path never trip or use it", async () => {
+    const d = deps("auto");
+    clock = 1_800_000_000;
+    await failure(withMode(d, { api: fail("GEO_BLOCKED", 451), chain: ok("chain") }));
+    expect(d.breaker.isOpen(clock)).toBe(false);
+    await withMode(d, { api: fail("API_TIMEOUT"), chain: ok("chain") });
+    expect(d.breaker.isOpen(clock)).toBe(true);
+    // A tool with no chain path still asks the API while the breaker is open.
+    expect(await withMode(d, { api: ok("api") })).toEqual({ mode: "api", value: "api" });
+    const a = { ...deps("api"), breaker: d.breaker };
+    expect(await withMode(a, { api: ok("api"), chain: ok("chain") })).toEqual({
+      mode: "api",
+      value: "api",
+    });
+  });
+});
+
+describe("errors carry the mode (fix round 1, item 1)", () => {
+  test("withMode tags its failures with the mode and the reason", async () => {
+    const r = await failure(withMode(deps("recovery"), { api: ok("api") }));
+    expect(errorMode(r)).toEqual({ mode: "recovery" });
+    const a = await failure(withMode(deps("api"), { api: fail("GEO_BLOCKED", 451) }));
+    expect(errorMode(a)).toEqual({ mode: "api" });
+    const c = await failure(
+      withMode(deps("auto"), {
+        api: fail("API_UNREACHABLE"),
+        chain: () => Promise.reject(new ApiFailure("CHAIN_UNAVAILABLE", "x", 0)),
+      }),
+    );
+    expect(errorMode(c)).toEqual({ mode: "recovery", reason: MODE_REASON_API_DOWN });
+  });
+
+  test("recovery mode: RECOVERY_UNSUPPORTED carries mode recovery and the prefix", async () => {
+    const s = await connect([], { cfg: { mode: "recovery" }, chain: reader() });
+    const r = await s.client.callTool({ name: "closari_get_status", arguments: {} });
+    expect(r.isError).toBe(true);
+    const sc = structured<{ error: { code: string }; mode: string; modeReason?: string }>(r);
+    expect([sc.error.code, sc.mode, sc.modeReason]).toEqual([
+      "RECOVERY_UNSUPPORTED",
+      "recovery",
+      undefined,
+    ]);
+    expect(textOf(r).startsWith("[recovery mode] RECOVERY_UNSUPPORTED: ")).toBe(true);
+    await s.close();
+  });
+
+  test("auto mode: a fallback whose chain read fails is mode recovery with the reason", async () => {
+    const port = new FakeChain().withContracts();
+    port.fail = downError;
+    const s = await connect([{ method: "GET", path: "/v1/pool", throws: "network" }], {
+      tools: [probe],
+      chain: new ChainReader(port, FACTORY, 0n, () => {}),
+    });
+    const r = await s.client.callTool({ name: "closari_get_pool", arguments: {} });
+    expect(r.isError).toBe(true);
+    const sc = structured<{ error: { code: string }; mode: string; modeReason?: string }>(r);
+    expect([sc.error.code, sc.mode, sc.modeReason]).toEqual([
+      "CHAIN_UNAVAILABLE",
+      "recovery",
+      MODE_REASON_API_DOWN,
+    ]);
+    expect(
+      textOf(r).startsWith(`[recovery mode] ${MODE_REASON_API_DOWN}. CHAIN_UNAVAILABLE: `),
+    ).toBe(true);
+    expect(textOf(r)).not.toContain("secret");
+    await s.close();
+  });
+
+  test("api-mode errors carry mode api and no prefix; a gateway 502 falls back, a 451 does not", async () => {
+    const geo = {
+      error: { code: "GEO_BLOCKED", message: "New positions cannot be opened from here." },
+    };
+    const s = await connect([{ method: "GET", path: "/v1/pool", status: 451, body: geo }], {
+      tools: [probe],
+      chain: reader(),
+    });
+    const r = await s.client.callTool({ name: "closari_get_pool", arguments: {} });
+    const sc = structured<{ error: { code: string }; mode: string }>(r);
+    expect([sc.error.code, sc.mode]).toEqual(["GEO_BLOCKED", "api"]);
+    expect(textOf(r).startsWith("GEO_BLOCKED: ")).toBe(true);
+    await s.close();
+    const g = await connect(
+      [{ method: "GET", path: "/v1/pool", status: 502, body: "<html>Bad Gateway</html>" }],
+      { tools: [probe], chain: reader() },
+    );
+    const f = await g.client.callTool({ name: "closari_get_pool", arguments: {} });
+    expect(f.isError).toBeFalsy();
+    expect(structured(f).mode).toBe("recovery");
+    expect(textOf(f).startsWith(`[recovery mode] ${MODE_REASON_API_DOWN}.`)).toBe(true);
+    await g.close();
   });
 });

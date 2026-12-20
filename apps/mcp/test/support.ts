@@ -3,6 +3,7 @@ import { ApiClient, type ClientOptions } from "../src/api/client.ts";
 import type { Meta } from "../src/api/types.ts";
 import type { ChainReader } from "../src/chain/reader.ts";
 import { DEFAULT_HEADERS, loadMcpConfig, type McpConfig } from "../src/config.ts";
+import { ApiBreaker } from "../src/mode.ts";
 import { createServer } from "../src/server.ts";
 import type { ToolDef } from "../src/tools/define.ts";
 
@@ -104,6 +105,7 @@ export async function connect(
       cfg: { ...TEST_CFG, ...o.cfg },
       log,
       chain: o.chain ?? null,
+      breaker: new ApiBreaker(),
       ...(o.now ? { now: o.now } : {}),
     },
     o.tools,

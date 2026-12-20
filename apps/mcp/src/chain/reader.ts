@@ -1,10 +1,13 @@
 // Recovery mode's view of the chain (spec D31, D33): everything is found from the factory, the market set comes from
 // the factory's DayListed logs, an account's markets from Trade logs by owner topic, and state is read live at one
 // pinned block. Errors leave as fixed codes only (chainFailure); logs never carry an error text or the RPC URL.
+// Bounds: at most `maxInFlight` reads at once, a deadline per log scan, and a scan gives up after 3 timeouts in a row.
 import { clsrStakingAbi, housePoolAbi, iLMSRMarketAbi, marketFactoryAbi } from "@closari/core";
 import { type LogFilter, type Logger, LogPager } from "@closari/service";
 import {
+  type Abi,
   type Address,
+  BaseError,
   type ContractFunctionReturnType,
   decodeEventLog,
   erc20Abi,
@@ -13,9 +16,12 @@ import {
   type Hex,
   type Log,
   pad,
+  TimeoutError,
   toEventSelector,
 } from "viem";
+import { ApiFailure } from "../api/client.ts";
 import type { McpConfig } from "../config.ts";
+import { MCP_MESSAGES } from "../copy.ts";
 import { type ChainContracts, discoverFromPort } from "./discover.ts";
 import {
   type ChainLogQuery,
@@ -23,6 +29,7 @@ import {
   chainFailure,
   type GasCall,
   type Head,
+  type ReadCall,
   viemPort,
 } from "./port.ts";
 
@@ -51,6 +58,7 @@ export type MarketPosition = MarketView & {
   /** claimable(account): includes deferred claims; the chain cannot tell them apart. */
   claimable: bigint;
 };
+/** The pool at one block, with what an LP exit needs (HousePool.withdrawInstant / requestWithdraw). */
 export type PoolView = {
   pool: Address;
   block: bigint;
@@ -60,7 +68,18 @@ export type PoolView = {
   owedWithdrawal: bigint;
   navInstant: bigint;
   totalSupply: bigint;
+  freeCash: bigint;
+  queuedAssetsEstimate: bigint;
+  /** freeCash − queuedAssetsEstimate, floored at 0: queued exits rank ahead, so this is what instant exits may take. */
+  instantAvailable: bigint;
+  /** limits().exitFeeBps: charged on instant exits only (rounded up); queued exits pay none. */
+  exitFeeBps: number;
+  /** processQueue pays queued requests only while this is 0. */
+  tradedLiveMarkets: bigint;
+  /** The oldest queued request has matured (payable at the next processQueue). */
+  maturedQueuePending: boolean;
 };
+export type InstantQuote = { gross: bigint; fee: bigint; assets: bigint; fits: boolean };
 export type StakingView = {
   staking: Address;
   /** The staked token (CLSR). */
@@ -72,45 +91,107 @@ export type StakingView = {
   pendingSince: number;
 };
 export type ScanInfo = { fromBlock: bigint; toBlock: bigint | null; markets: number };
+/** A read without its block: the reader pins it. */
+export type PinnedRead = Omit<ReadCall, "blockNumber">;
 export type ReaderOptions = {
   initialSpan?: bigint;
   maxSpan?: bigint;
-  /** Per-page eth_getLogs timeout. */
+  /** Per eth_getLogs call; a scan gives up after 3 timeouts in a row. Default 15 s. */
   pageTimeoutMs?: number;
+  /** Per scan (the factory's DayListed, or an account's Trade logs). Default 60 s. */
+  scanDeadlineMs?: number;
+  /** Reads in flight at once, across every caller of this reader. Default 8. */
+  maxInFlight?: number;
   /** The pager's wait before it gives up on a single block. */
   sleep?: (ms: number) => Promise<void>;
   /** Accounts whose Trade scan is cached (the oldest is dropped past this). */
   maxAccounts?: number;
 };
 
+export const MAX_TIMEOUTS = 3;
+const BPS = 10_000n;
 const DAY_LISTED = getAbiItem({ abi: marketFactoryAbi, name: "DayListed" });
 const TRADE = getAbiItem({ abi: iLMSRMarketAbi, name: "Trade" });
 const TRADE_TOPIC = toEventSelector(TRADE);
 const market = (address: Address) => ({ address, abi: iLMSRMarketAbi }) as const;
 const nameOf = <T extends readonly string[]>(names: T, i: number) =>
   (names[i] ?? "UNKNOWN") as T[number] | "UNKNOWN";
+const blockOf = (at: Head | bigint) => (typeof at === "bigint" ? at : at.number);
+const unavailable = () => new ApiFailure("CHAIN_UNAVAILABLE", MCP_MESSAGES.CHAIN_UNAVAILABLE, 0);
 
-type AccountScan = { to: bigint; seen: Set<Address> };
+/** HousePool.withdrawInstant's arithmetic: gross = shares × navInstant / totalSupply (floor), fee = gross ×
+ *  exitFeeBps / 10,000 (rounded up), assets = gross − fee. The call reverts InsufficientFreeCash when assets exceed
+ *  instantAvailable (then requestWithdraw is the way out) and Slippage below minAssets. No freeze applies to exits. */
+export function instantWithdrawQuote(p: PoolView, shares: bigint): InstantQuote {
+  if (p.totalSupply === 0n) return { gross: 0n, fee: 0n, assets: 0n, fits: false };
+  const gross = (shares * p.navInstant) / p.totalSupply;
+  const fee = (gross * BigInt(p.exitFeeBps) + BPS - 1n) / BPS;
+  const assets = gross - fee;
+  return { gross, fee, assets, fits: assets <= p.instantAvailable };
+}
+
+/** A small semaphore: at most `max` calls of `run` in flight. */
+class Limiter {
+  private active = 0;
+  private readonly waiting: (() => void)[] = [];
+  constructor(private readonly max: number) {}
+  async run<T>(f: () => Promise<T>): Promise<T> {
+    if (this.active >= this.max) await new Promise<void>((r) => this.waiting.push(r));
+    else this.active += 1;
+    try {
+      return await f();
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.active -= 1;
+    }
+  }
+}
+
+const isTimeout = (e: unknown) =>
+  e instanceof TimeoutError ||
+  (e instanceof BaseError && e.walk((x) => x instanceof TimeoutError) !== null);
+
+class ScanDeadline extends Error {
+  constructor() {
+    super("chain scan deadline");
+    this.name = "ScanDeadline";
+  }
+}
+
+type AccountScan = { to: bigint; seen: Map<Address, bigint> };
 
 export class ChainReader {
   private contractsP: Promise<ChainContracts> | null = null;
   private chainIdV: number | null = null;
-  private readonly marketSet = new Set<Address>();
+  /** Market → the block of its DayListed log. */
+  private readonly marketSet = new Map<Address, bigint>();
   private scannedTo: bigint | null = null;
   private daySpan: bigint | undefined;
   private tradeSpan: bigint | undefined;
   private readonly accounts = new Map<Address, AccountScan>();
   private lock: Promise<unknown> = Promise.resolve();
   private readonly pagerLog: Logger;
+  private readonly limiter: Limiter;
+  /** The port with reads limited: every read of this reader, discovery included, goes through it. */
+  private readonly p: ChainPort;
 
   constructor(
-    private readonly port: ChainPort,
+    port: ChainPort,
     readonly factory: Address,
     readonly startBlock: bigint,
     private readonly log: Logger,
     private readonly o: ReaderOptions = {},
   ) {
     this.factory = getAddress(factory);
+    this.limiter = new Limiter(o.maxInFlight ?? 8);
+    this.p = {
+      getBlock: () => port.getBlock(),
+      read: <T>(c: ReadCall) => this.limiter.run(() => port.read<T>(c)),
+      getLogs: (q) => port.getLogs(q),
+      estimateGas: (tx) => port.estimateGas(tx),
+      chainId: () => port.chainId(),
+    };
     // The pager logs viem's short message; drop it, so no provider text reaches the log.
     this.pagerLog = (level, msg, f = {}) => {
       const { error: _drop, ...rest } = f;
@@ -120,12 +201,12 @@ export class ChainReader {
 
   /** The latest block. */
   head(): Promise<Head> {
-    return this.guard("head", () => this.port.getBlock());
+    return this.guard("head", () => this.p.getBlock());
   }
 
   chainId(): Promise<number> {
     return this.guard("chainId", async () => {
-      this.chainIdV ??= await this.port.chainId();
+      this.chainIdV ??= await this.p.chainId();
       return this.chainIdV;
     });
   }
@@ -134,7 +215,7 @@ export class ChainReader {
   contracts(): Promise<ChainContracts> {
     return this.guard("contracts", () => {
       if (!this.contractsP) {
-        const p = discoverFromPort(this.port, this.factory);
+        const p = discoverFromPort(this.p, this.factory);
         this.contractsP = p;
         p.catch(() => {
           if (this.contractsP === p) this.contractsP = null;
@@ -148,9 +229,9 @@ export class ChainReader {
    *  the new range. */
   markets(): Promise<ReadonlySet<Address>> {
     return this.guard("markets", async () => {
-      const h = await this.port.getBlock();
+      const h = await this.p.getBlock();
       await this.serial(() => this.scanMarkets(h.number));
-      return new Set(this.marketSet);
+      return new Set(this.marketSet.keys());
     });
   }
 
@@ -163,18 +244,19 @@ export class ChainReader {
     return { fromBlock: this.startBlock, toBlock: this.scannedTo, markets: this.marketSet.size };
   }
 
-  /** The markets the account traded in: Trade logs with topic1 = owner from any address, kept only when the address
-   *  is a listed market (a spoofed log from another contract is dropped, M5a D10). Sorted. */
+  /** The markets the account traded in up to `at` (default: the head): Trade logs with topic1 = owner from any
+   *  address, kept only when the address is a listed market (a spoofed log is dropped, M5a D10). A market listed or
+   *  first traded after `at` is left out (a lagging head never reads a market that does not exist yet). Sorted. */
   accountMarkets(account: Address, at?: Head): Promise<Address[]> {
     return this.guard("accountMarkets", async () =>
-      this.marketsOf(getAddress(account), at ?? (await this.port.getBlock())),
+      this.marketsOf(getAddress(account), at ?? (await this.p.getBlock())),
     );
   }
 
   /** config() and state() at one block (the head when `at` is not given). */
   market(address: Address, at?: Head): Promise<MarketView> {
     return this.guard("market", async () => {
-      const h = at ?? (await this.port.getBlock());
+      const h = at ?? (await this.p.getBlock());
       return this.readMarket(getAddress(address), h);
     });
   }
@@ -182,7 +264,7 @@ export class ChainReader {
   /** config(), state(), shares(account, i) for i < n and claimable(account), all at one block. */
   position(account: Address, address: Address, at?: Head): Promise<MarketPosition> {
     return this.guard("position", async () => {
-      const h = at ?? (await this.port.getBlock());
+      const h = at ?? (await this.p.getBlock());
       return this.readPosition(getAddress(account), getAddress(address), h);
     });
   }
@@ -191,33 +273,50 @@ export class ChainReader {
   positions(account: Address): Promise<{ head: Head; positions: MarketPosition[] }> {
     return this.guard("positions", async () => {
       const a = getAddress(account);
-      const h = await this.port.getBlock();
+      const h = await this.p.getBlock();
       const ms = await this.marketsOf(a, h);
       const positions = await Promise.all(ms.map((m) => this.readPosition(a, m, h)));
       return { head: h, positions };
     });
   }
 
-  /** The pool's balanceOf, decimals, owedWithdrawal, navInstant and totalSupply at one block. */
+  /** The pool at one block: balanceOf, decimals, owedWithdrawal, navInstant, totalSupply, freeCash,
+   *  queuedAssetsEstimate, limits().exitFeeBps, tradedLiveMarkets and maturedQueuePending. */
   pool(account: Address, at?: Head): Promise<PoolView> {
     return this.guard("pool", async () => {
       const { pool } = await this.contracts();
-      const h = at ?? (await this.port.getBlock());
+      const h = at ?? (await this.p.getBlock());
       const a = getAddress(account);
       const r = <T>(functionName: string, args?: readonly unknown[]) =>
-        this.port.read<T>({
+        this.p.read<T>({
           address: pool,
           abi: housePoolAbi,
           functionName,
           args,
           blockNumber: h.number,
         });
-      const [balance, decimals, owedWithdrawal, navInstant, totalSupply] = await Promise.all([
+      const [
+        balance,
+        decimals,
+        owedWithdrawal,
+        navInstant,
+        totalSupply,
+        freeCash,
+        queuedAssetsEstimate,
+        limits,
+        tradedLiveMarkets,
+        maturedQueuePending,
+      ] = await Promise.all([
         r<bigint>("balanceOf", [a]),
         r<number>("decimals"),
         r<bigint>("owedWithdrawal", [a]),
         r<bigint>("navInstant"),
         r<bigint>("totalSupply"),
+        r<bigint>("freeCash"),
+        r<bigint>("queuedAssetsEstimate"),
+        r<readonly [number, number, number]>("limits"),
+        r<bigint>("tradedLiveMarkets"),
+        r<boolean>("maturedQueuePending"),
       ]);
       return {
         pool,
@@ -227,6 +326,12 @@ export class ChainReader {
         owedWithdrawal,
         navInstant,
         totalSupply,
+        freeCash,
+        queuedAssetsEstimate,
+        instantAvailable: freeCash > queuedAssetsEstimate ? freeCash - queuedAssetsEstimate : 0n,
+        exitFeeBps: Number(limits[2]),
+        tradedLiveMarkets,
+        maturedQueuePending,
       };
     });
   }
@@ -235,13 +340,13 @@ export class ChainReader {
   staking(account: Address, at?: Head): Promise<StakingView> {
     return this.guard("staking", async () => {
       const { staking, clsr } = await this.contracts();
-      const h = at ?? (await this.port.getBlock());
+      const h = at ?? (await this.p.getBlock());
       const a = getAddress(account);
       const s = { address: staking, abi: clsrStakingAbi, blockNumber: h.number } as const;
       const [mature, pendingOf, decimals] = await Promise.all([
-        this.port.read<bigint>({ ...s, functionName: "matureOf", args: [a] }),
-        this.port.read<readonly [bigint, bigint]>({ ...s, functionName: "pendingOf", args: [a] }),
-        this.port.read<number>({
+        this.p.read<bigint>({ ...s, functionName: "matureOf", args: [a] }),
+        this.p.read<readonly [bigint, bigint]>({ ...s, functionName: "pendingOf", args: [a] }),
+        this.p.read<number>({
           address: clsr,
           abi: erc20Abi,
           functionName: "decimals",
@@ -260,6 +365,13 @@ export class ChainReader {
     });
   }
 
+  /** Any other view call, pinned to a block (a Head or a block number); errors mapped like every other read. */
+  read<T>(call: PinnedRead, at: Head | bigint): Promise<T> {
+    return this.guard("read", () =>
+      this.p.read<T>({ ...call, abi: call.abi as Abi, blockNumber: blockOf(at) }),
+    );
+  }
+
   /** quoteSell(outcome, shares, account) → (gross, fee), at `blockNumber` or the latest block. */
   quoteSell(
     address: Address,
@@ -269,7 +381,7 @@ export class ChainReader {
     blockNumber?: bigint,
   ): Promise<{ gross: bigint; fee: bigint }> {
     return this.guard("quoteSell", async () => {
-      const [gross, fee] = await this.port.read<readonly [bigint, bigint]>({
+      const [gross, fee] = await this.p.read<readonly [bigint, bigint]>({
         ...market(getAddress(address)),
         functionName: "quoteSell",
         args: [outcome, shares, getAddress(account)],
@@ -281,7 +393,7 @@ export class ChainReader {
 
   /** eth_estimateGas from `from`. A decoded revert is SIMULATION_REVERTED; anything else CHAIN_UNAVAILABLE. */
   estimateGas(tx: GasCall): Promise<bigint> {
-    return this.guard("estimateGas", () => this.port.estimateGas(tx));
+    return this.guard("estimateGas", () => this.p.estimateGas(tx));
   }
 
   private async marketsOf(account: Address, h: Head): Promise<Address[]> {
@@ -289,14 +401,20 @@ export class ChainReader {
       await this.scanMarkets(h.number);
       return this.scanAccount(account, h.number);
     });
-    return [...seen].filter((m) => this.marketSet.has(m)).sort();
+    return [...seen]
+      .filter(([m, traded]) => {
+        const listed = this.marketSet.get(m);
+        return listed !== undefined && listed <= h.number && traded <= h.number;
+      })
+      .map(([m]) => m)
+      .sort();
   }
 
   private async readMarket(address: Address, h: Head): Promise<MarketView> {
     const m = { ...market(address), blockNumber: h.number };
     const [config, state] = await Promise.all([
-      this.port.read<MarketConfig>({ ...m, functionName: "config" }),
-      this.port.read<number>({ ...m, functionName: "state" }),
+      this.p.read<MarketConfig>({ ...m, functionName: "config" }),
+      this.p.read<number>({ ...m, functionName: "state" }),
     ]);
     return {
       market: address,
@@ -313,60 +431,146 @@ export class ChainReader {
     const m = { ...market(address), blockNumber: h.number };
     const [view, claimable] = await Promise.all([
       this.readMarket(address, h),
-      this.port.read<bigint>({ ...m, functionName: "claimable", args: [account] }),
+      this.p.read<bigint>({ ...m, functionName: "claimable", args: [account] }),
     ]);
     const shares = await Promise.all(
       Array.from({ length: Number(view.config.n) }, (_, i) =>
-        this.port.read<bigint>({ ...m, functionName: "shares", args: [account, i] }),
+        this.p.read<bigint>({ ...m, functionName: "shares", args: [account, i] }),
       ),
     );
     return { ...view, account, shares, claimable };
   }
 
-  private pager(filter: LogFilter, span: bigint | undefined, getLogs: ChainPort["getLogs"]) {
-    return new LogPager({
+  /** A pager whose getLogs times out per call and fails the scan at the third timeout in a row. `stop()` makes an
+   *  abandoned pager (past the scan deadline) fail at its next call instead of calling the RPC again. */
+  private pager(filter: LogFilter, span: bigint | undefined, topic1?: Hex) {
+    const callMs = this.o.pageTimeoutMs ?? 15_000;
+    let timeouts = 0;
+    let stopped = false;
+    const getLogs = async (q: ChainLogQuery) => {
+      if (stopped) throw unavailable();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const call = this.p.getLogs(topic1 ? { ...q, topic1 } : q);
+      call.catch(() => {}); // a late answer after the timeout is dropped
+      try {
+        const logs = await Promise.race([
+          call,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new TimeoutError({ body: { method: "eth_getLogs" }, url: "rpc" })),
+              callMs,
+            );
+          }),
+        ]);
+        timeouts = 0;
+        return logs;
+      } catch (e) {
+        if (!isTimeout(e)) throw e;
+        timeouts += 1;
+        if (timeouts >= MAX_TIMEOUTS) throw unavailable();
+        throw e; // a paging error: the pager halves and retries
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const pager = new LogPager({
       getLogs: (q) => getLogs(q as ChainLogQuery),
       filters: [filter],
       initialSpan: span ?? this.o.initialSpan,
       maxSpan: this.o.maxSpan,
-      timeoutMs: this.o.pageTimeoutMs,
+      timeoutMs: callMs * 2, // our own per-call timeout answers first
       log: this.pagerLog,
       sleep: this.o.sleep,
     });
+    return {
+      pager,
+      stop: () => {
+        stopped = true;
+      },
+    };
+  }
+
+  /** Pages from `from` to `head` within the scan deadline; `take` keeps each page's logs and its end block. A
+   *  failed scan keeps what it already took and resets the span to the pager's default. */
+  private async scan(
+    { pager, stop }: { pager: LogPager; stop: () => void },
+    from: bigint,
+    head: bigint,
+    take: (logs: Log[], to: bigint) => void,
+  ): Promise<void> {
+    const end = Date.now() + (this.o.scanDeadlineMs ?? 60_000);
+    try {
+      await this.pages(pager, from, head, end, take);
+    } catch (e) {
+      stop();
+      throw e;
+    }
+  }
+
+  private async pages(
+    pager: LogPager,
+    from: bigint,
+    head: bigint,
+    end: number,
+    take: (logs: Log[], to: bigint) => void,
+  ): Promise<void> {
+    while (from <= head) {
+      const left = end - Date.now();
+      if (left <= 0) throw new ScanDeadline();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const page = pager.page(from, head);
+      page.catch(() => {}); // the pager may still settle after the deadline
+      try {
+        const p = await Promise.race([
+          page,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new ScanDeadline()), left);
+          }),
+        ]);
+        take(p.logs, p.to);
+        from = p.to + 1n;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
   }
 
   private async scanMarkets(head: bigint): Promise<void> {
-    let from = this.scannedTo === null ? this.startBlock : this.scannedTo + 1n;
+    const from = this.scannedTo === null ? this.startBlock : this.scannedTo + 1n;
     if (from > head) return;
-    const pager = this.pager(
+    const paging = this.pager(
       { name: "dayListed", address: [this.factory], events: [DAY_LISTED] },
       this.daySpan,
-      (q) => this.port.getLogs(q),
     );
     try {
-      while (from <= head) {
-        const p = await pager.page(from, head);
-        for (const l of p.logs) this.addDay(l);
-        this.scannedTo = p.to;
-        from = p.to + 1n;
-      }
-    } finally {
-      this.daySpan = pager.span;
+      await this.scan(paging, from, head, (logs, to) => {
+        for (const l of logs) this.addDay(l);
+        this.scannedTo = to;
+      });
+      this.daySpan = paging.pager.span;
+    } catch (e) {
+      this.daySpan = undefined;
+      throw e;
     }
   }
 
   private addDay(l: Log) {
     if (getAddress(l.address) !== this.factory) return;
+    const block = l.blockNumber ?? 0n;
     try {
       const d = decodeEventLog({ abi: [DAY_LISTED], data: l.data, topics: l.topics as [Hex] });
-      for (const m of d.args?.markets ?? []) this.marketSet.add(getAddress(m));
+      for (const m of d.args?.markets ?? []) {
+        const a = getAddress(m);
+        const was = this.marketSet.get(a);
+        if (was === undefined || block < was) this.marketSet.set(a, block);
+      }
     } catch {
-      this.log("warn", "chain DayListed log not decoded", { block: l.blockNumber });
+      this.log("warn", "chain DayListed log not decoded", { block });
     }
   }
 
-  private async scanAccount(account: Address, head: bigint): Promise<Set<Address>> {
-    const scan = this.accounts.get(account) ?? { to: this.startBlock - 1n, seen: new Set() };
+  private async scanAccount(account: Address, head: bigint): Promise<Map<Address, bigint>> {
+    const scan = this.accounts.get(account) ?? { to: this.startBlock - 1n, seen: new Map() };
     this.accounts.delete(account); // re-inserted last: the map's order is the eviction order
     this.accounts.set(account, scan);
     const max = this.o.maxAccounts ?? 1_000;
@@ -374,23 +578,25 @@ export class ChainReader {
       const oldest = this.accounts.keys().next().value as Address;
       this.accounts.delete(oldest);
     }
-    let from = scan.to + 1n;
+    const from = scan.to + 1n;
     if (from > head) return scan.seen;
     const topic1 = pad(account.toLowerCase() as Hex, { size: 32 });
-    const pager = this.pager({ name: "trades", events: [TRADE] }, this.tradeSpan, (q) =>
-      this.port.getLogs({ ...q, topic1 }),
-    );
+    const paging = this.pager({ name: "trades", events: [TRADE] }, this.tradeSpan, topic1);
     try {
-      while (from <= head) {
-        const p = await pager.page(from, head);
-        for (const l of p.logs)
-          if (l.topics[0] === TRADE_TOPIC && l.topics[1]?.toLowerCase() === topic1)
-            scan.seen.add(getAddress(l.address));
-        scan.to = p.to;
-        from = p.to + 1n;
-      }
-    } finally {
-      this.tradeSpan = pager.span;
+      await this.scan(paging, from, head, (logs, to) => {
+        for (const l of logs) {
+          if (l.topics[0] !== TRADE_TOPIC || l.topics[1]?.toLowerCase() !== topic1) continue;
+          const m = getAddress(l.address);
+          const block = l.blockNumber ?? 0n;
+          const was = scan.seen.get(m);
+          if (was === undefined || block < was) scan.seen.set(m, block);
+        }
+        scan.to = to;
+      });
+      this.tradeSpan = paging.pager.span;
+    } catch (e) {
+      this.tradeSpan = undefined;
+      throw e;
     }
     return scan.seen;
   }

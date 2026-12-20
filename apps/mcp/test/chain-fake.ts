@@ -114,6 +114,12 @@ export class FakeChain implements ChainPort {
   /** Every call throws this when set. */
   fail: (() => Error) | null = null;
   gas: bigint | (() => Error) = 100_000n;
+  /** Each read waits this long, so concurrent reads overlap and maxInFlight can be measured. */
+  readDelayMs = 0;
+  inFlight = 0;
+  maxInFlight = 0;
+  /** getLogs never answers (a hung RPC). */
+  hangLogs = false;
   readonly reads = new Map<string, ReadAnswer>();
   readonly readCalls: ReadCall[] = [];
   readonly logCalls: ChainLogQuery[] = [];
@@ -162,6 +168,17 @@ export class FakeChain implements ChainPort {
 
   async read<T>(call: ReadCall): Promise<T> {
     this.readCalls.push(call);
+    this.inFlight += 1;
+    this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+    try {
+      if (this.readDelayMs) await Bun.sleep(this.readDelayMs);
+      return this.answer<T>(call);
+    } finally {
+      this.inFlight -= 1;
+    }
+  }
+
+  private answer<T>(call: ReadCall): T {
     this.check();
     const k = key(call.address, call.functionName);
     if (!this.reads.has(k)) throw new Error(`fake chain: no answer for ${k}`);
@@ -171,6 +188,7 @@ export class FakeChain implements ChainPort {
 
   async getLogs(q: ChainLogQuery): Promise<Log[]> {
     this.logCalls.push(q);
+    if (this.hangLogs) return new Promise<Log[]>(() => {});
     this.check();
     if (this.maxSpan !== null && q.toBlock - q.fromBlock + 1n > this.maxSpan) throw limitError();
     this.okLogCalls.push(q);

@@ -40,6 +40,8 @@ export const RECOVERY_TOOLS = [
 export const RECOVERY_PREFIX = "[recovery mode]";
 /** D32: why auto mode moved to the chain. */
 export const MODE_REASON_API_DOWN = "the Closari API could not be reached";
+/** D32: auto mode skips the API for a while after it could not be reached. */
+export const MODE_REASON_API_DOWN_RECENT = "the Closari API could not be reached recently";
 
 export const GEO_OPEN_NOTE =
   "Reading, selling, claiming and LP withdrawals stay open. The contracts cannot be geofenced; this is a policy of this API.";

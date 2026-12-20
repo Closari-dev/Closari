@@ -8,6 +8,7 @@ import { ApiClient, type Forward } from "./api/client.ts";
 import { type ChainReader, chainReaderFor } from "./chain/reader.ts";
 import { API_KEY_RE, type McpConfig } from "./config.ts";
 import { inCidrs, isIp, normalizeIp } from "./http/cidr.ts";
+import { ApiBreaker } from "./mode.ts";
 import { createServer } from "./server.ts";
 
 export const CALLER_HEADER = "x-closari-mcp-caller";
@@ -59,6 +60,7 @@ export function createHttpApp(
 ) {
   const log = o.log ?? jsonLogger((l) => process.stderr.write(`${l}\n`));
   const chain = o.chain !== undefined ? o.chain : chainReaderFor(cfg, log);
+  const breaker = new ApiBreaker();
   const handler = createMcpHandler(
     (ctx) => {
       const caller = decodeCaller(ctx.requestInfo?.headers.get(CALLER_HEADER) ?? null);
@@ -71,7 +73,7 @@ export function createHttpApp(
         headerNames: cfg.outHeaders,
         fetch: o.fetch,
       });
-      return createServer({ api, cfg, log, chain });
+      return createServer({ api, cfg, log, chain, breaker });
     },
     { maxRequestBodySize: MAX_BODY, onerror: (e) => log("warn", "mcp http", { error: e.name }) },
   );

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { iLMSRMarketAbi } from "@closari/core";
+import { clsrStakingAbi, iLMSRMarketAbi } from "@closari/core";
 import {
   type Address,
   ContractFunctionExecutionError,
@@ -12,7 +12,7 @@ import {
 } from "viem";
 import { ApiFailure } from "../../src/api/client.ts";
 import { chainFailure, viemPort } from "../../src/chain/port.ts";
-import { ChainReader } from "../../src/chain/reader.ts";
+import { ChainReader, instantWithdrawQuote, type PoolView } from "../../src/chain/reader.ts";
 import { CHAIN_REVERTED, MCP_MESSAGES } from "../../src/copy.ts";
 import {
   addr,
@@ -34,7 +34,7 @@ const M3 = addr(0x103);
 const SPOOF = addr(0xbad);
 const TRADE_TOPIC = toEventSelector(getAbiItem({ abi: iLMSRMarketAbi, name: "Trade" }));
 
-function setup(start = 10n) {
+function setup(start = 10n, o: ConstructorParameters<typeof ChainReader>[4] = {}) {
   const port = new FakeChain().withContracts();
   const lines: string[] = [];
   const log = (level: string, msg: string, f: Record<string, unknown> = {}) => {
@@ -42,7 +42,7 @@ function setup(start = 10n) {
       JSON.stringify({ level, msg, ...f }, (_k, v) => (typeof v === "bigint" ? `${v}` : v)),
     );
   };
-  const reader = new ChainReader(port, FACTORY, start, log, { sleep: async () => {} });
+  const reader = new ChainReader(port, FACTORY, start, log, { sleep: async () => {}, ...o });
   return { port, reader, lines };
 }
 const dayCalls = (p: FakeChain) =>
@@ -220,6 +220,11 @@ describe("ChainReader: state at one pinned block (D33)", () => {
     port.on(CONTRACTS.pool, "owedWithdrawal", 2n * 10n ** 6n);
     port.on(CONTRACTS.pool, "navInstant", 1_000n * 10n ** 6n);
     port.on(CONTRACTS.pool, "totalSupply", 1_000n * 10n ** 18n);
+    port.on(CONTRACTS.pool, "freeCash", 100n * 10n ** 6n);
+    port.on(CONTRACTS.pool, "queuedAssetsEstimate", 95n * 10n ** 6n);
+    port.on(CONTRACTS.pool, "limits", [200, 5_000, 50]);
+    port.on(CONTRACTS.pool, "tradedLiveMarkets", 2n);
+    port.on(CONTRACTS.pool, "maturedQueuePending", true);
     port.on(CONTRACTS.staking, "matureOf", 9n);
     port.on(CONTRACTS.staking, "pendingOf", [4n, 1_700_000_000n]);
     port.on(CONTRACTS.clsr, "decimals", 18);
@@ -232,6 +237,12 @@ describe("ChainReader: state at one pinned block (D33)", () => {
       owedWithdrawal: 2n * 10n ** 6n,
       navInstant: 1_000n * 10n ** 6n,
       totalSupply: 1_000n * 10n ** 18n,
+      freeCash: 100n * 10n ** 6n,
+      queuedAssetsEstimate: 95n * 10n ** 6n,
+      instantAvailable: 5n * 10n ** 6n,
+      exitFeeBps: 50,
+      tradedLiveMarkets: 2n,
+      maturedQueuePending: true,
     });
     const s = await reader.staking(OWNER);
     expect(s).toEqual({
@@ -424,6 +435,178 @@ describe("viemPort (a real viem client against a local stand-in)", () => {
     expect(owner?.topics[1]).toBe(pad(OWNER.toLowerCase() as `0x${string}`, { size: 32 }));
     expect(owner?.address).toBeUndefined();
     expect(logs.length).toBeGreaterThan(2); // the 401-block range was refused and paged
+    expect(reader.scanned().toBlock).toBe(1_000n);
+  });
+});
+
+describe("fix round 1: pool state for LP withdrawals (item 3)", () => {
+  const view = (o: Partial<PoolView> = {}): PoolView => ({
+    pool: CONTRACTS.pool,
+    block: 1n,
+    balance: 0n,
+    decimals: 18,
+    owedWithdrawal: 0n,
+    navInstant: 1_000n * 10n ** 6n,
+    totalSupply: 1_000n * 10n ** 18n,
+    freeCash: 100n * 10n ** 6n,
+    queuedAssetsEstimate: 0n,
+    instantAvailable: 100n * 10n ** 6n,
+    exitFeeBps: 50,
+    tradedLiveMarkets: 0n,
+    maturedQueuePending: false,
+    ...o,
+  });
+  test("instantWithdrawQuote mirrors HousePool.withdrawInstant: floor gross, fee rounded up, free cash after the queue", () => {
+    // 10 shares of 1,000 at a NAV of 1,000 USDG: gross 10 USDG, fee 0.5% rounded up = 0.05, assets 9.95.
+    expect(instantWithdrawQuote(view(), 10n * 10n ** 18n)).toEqual({
+      gross: 10_000_000n,
+      fee: 50_000n,
+      assets: 9_950_000n,
+      fits: true,
+    });
+    // An odd gross rounds the fee up: 3 base units of gross at 50 bps is a fee of 1.
+    expect(instantWithdrawQuote(view(), 3n * 10n ** 12n)).toEqual({
+      gross: 3n,
+      fee: 1n,
+      assets: 2n,
+      fits: true,
+    });
+    // Queued withdrawals rank ahead: only freeCash − queuedAssetsEstimate is open to instant exits.
+    expect(
+      instantWithdrawQuote(view({ instantAvailable: 9_949_999n }), 10n * 10n ** 18n).fits,
+    ).toBe(false);
+    expect(instantWithdrawQuote(view({ totalSupply: 0n }), 1n)).toEqual({
+      gross: 0n,
+      fee: 0n,
+      assets: 0n,
+      fits: false,
+    });
+  });
+  test("instantAvailable is zero when the queue estimate is above free cash", async () => {
+    const { port, reader } = setup();
+    for (const [fn, v] of Object.entries({
+      balanceOf: 0n,
+      decimals: 18,
+      owedWithdrawal: 0n,
+      navInstant: 1n,
+      totalSupply: 1n,
+      freeCash: 5n,
+      queuedAssetsEstimate: 9n,
+      limits: [200, 5_000, 0],
+      tradedLiveMarkets: 0n,
+      maturedQueuePending: false,
+    }))
+      port.on(CONTRACTS.pool, fn, v);
+    expect((await reader.pool(OWNER)).instantAvailable).toBe(0n);
+  });
+  test("read(): a generic read pinned to a block, errors mapped", async () => {
+    const { port, reader } = setup();
+    port.on(CONTRACTS.staking, "matureOf", 9n);
+    const head = await reader.head();
+    expect(
+      await reader.read<bigint>(
+        {
+          address: CONTRACTS.staking,
+          abi: clsrStakingAbi,
+          functionName: "matureOf",
+          args: [OWNER],
+        },
+        head,
+      ),
+    ).toBe(9n);
+    expect(port.readCalls.at(-1)?.blockNumber).toBe(1_000n);
+    await reader.read({ address: M1, abi: iLMSRMarketAbi, functionName: "x" }, 77n).catch(() => {});
+    expect(port.readCalls.at(-1)?.blockNumber).toBe(77n);
+    port.fail = downError;
+    const f = await failure(
+      reader.read(
+        { address: CONTRACTS.staking, abi: clsrStakingAbi, functionName: "matureOf" },
+        5n,
+      ),
+    );
+    expect(f.code).toBe("CHAIN_UNAVAILABLE");
+  });
+});
+
+describe("fix round 1: bounded reads (item 4)", () => {
+  test("positions() over many markets keeps at most 8 reads in flight", async () => {
+    const { port, reader } = setup(10n);
+    const ms = [M1, M2, M3, addr(0x104), addr(0x105), addr(0x106)];
+    port.logs.push(dayListedLog(20n, ms), ...ms.map((m, i) => tradeLog(m, 30n + BigInt(i), OWNER)));
+    for (const m of ms) market(port, m, { n: 4 });
+    port.readDelayMs = 3;
+    const { positions } = await reader.positions(OWNER);
+    expect(positions.length).toBe(6);
+    expect(port.readCalls.filter((c) => ms.includes(c.address)).length).toBe(6 * 7);
+    expect(port.maxInFlight).toBeLessThanOrEqual(8);
+    expect(port.maxInFlight).toBeGreaterThan(1);
+  });
+  test("the limit is an option", async () => {
+    const { port, reader } = setup(10n, { maxInFlight: 2 });
+    port.logs.push(dayListedLog(20n, [M1, M2]), tradeLog(M1, 30n, OWNER), tradeLog(M2, 31n, OWNER));
+    market(port, M1, { n: 4 });
+    market(port, M2, { n: 4 });
+    port.readDelayMs = 2;
+    await reader.positions(OWNER);
+    expect(port.maxInFlight).toBe(2);
+  });
+});
+
+describe("fix round 1: markets past the pinned head are skipped (item 5)", () => {
+  test("a lagging head leaves out a market first seen after it, instead of failing", async () => {
+    const { port, reader } = setup(10n);
+    port.head = { number: 2_000n, timestamp: port.head.timestamp };
+    port.logs.push(
+      dayListedLog(20n, [M1]),
+      tradeLog(M1, 30n, OWNER),
+      dayListedLog(1_400n, [M2]),
+      tradeLog(M2, 1_500n, OWNER),
+    );
+    market(port, M1);
+    market(port, M2);
+    expect((await reader.accountMarkets(OWNER)).sort()).toEqual([M1, M2].sort());
+    // Another RPC node behind the last one: head 1,000.
+    port.head = { number: 1_000n, timestamp: port.head.timestamp };
+    const { head, positions } = await reader.positions(OWNER);
+    expect(head.number).toBe(1_000n);
+    expect(positions.map((p) => p.market)).toEqual([M1]);
+    expect(port.readCalls.some((c) => c.address === M2)).toBe(false);
+    expect(await reader.accountMarkets(OWNER, { number: 1_499n, timestamp: 0 })).toEqual([M1]);
+    expect((await reader.accountMarkets(OWNER, { number: 1_500n, timestamp: 0 })).sort()).toEqual(
+      [M1, M2].sort(),
+    );
+  });
+});
+
+describe("fix round 1: bounded hangs (item 6)", () => {
+  test("three timeouts in a row give CHAIN_UNAVAILABLE; the span is reset", async () => {
+    const { port, reader, lines } = setup(0n, { pageTimeoutMs: 20, scanDeadlineMs: 10_000 });
+    port.head = { number: 100_000n, timestamp: port.head.timestamp };
+    port.hangLogs = true;
+    const started = Date.now();
+    const f = await failure(reader.markets());
+    expect(f.code).toBe("CHAIN_UNAVAILABLE");
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(port.logCalls.length).toBe(3);
+    expect(lines.join("\n")).not.toContain("secret");
+    // The RPC answers again: the scan resumes at the pager's default span, not the halved one.
+    port.hangLogs = false;
+    const before = port.logCalls.length;
+    await reader.markets();
+    const next = port.logCalls[before];
+    expect(next?.fromBlock).toBe(0n);
+    expect((next?.toBlock ?? 0n) - (next?.fromBlock ?? 0n) + 1n).toBe(2_000n);
+  });
+  test("the scan deadline gives CHAIN_UNAVAILABLE and releases the lock", async () => {
+    const { port, reader } = setup(0n, { pageTimeoutMs: 5_000, scanDeadlineMs: 50 });
+    port.hangLogs = true;
+    const started = Date.now();
+    expect((await failure(reader.markets())).code).toBe("CHAIN_UNAVAILABLE");
+    expect((await failure(reader.accountMarkets(OWNER))).code).toBe("CHAIN_UNAVAILABLE");
+    expect(Date.now() - started).toBeLessThan(2_000);
+    port.hangLogs = false;
+    port.logs.push(dayListedLog(20n, [M1]));
+    expect([...(await reader.markets())]).toEqual([M1]);
     expect(reader.scanned().toBlock).toBe(1_000n);
   });
 });
