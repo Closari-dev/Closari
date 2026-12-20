@@ -129,7 +129,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
 
     // ------------------------------------------------------------------ listing
 
-    // slither-disable-next-line reentrancy-eth -- triaged, security/triage.md T1
     function listDay(address token, uint32 dayId, bytes[] calldata refPythUpdate)
         external
         payable
@@ -233,7 +232,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
             int64[] memory edge = new int64[](1);
             edge[0] = strikes[i];
             Spec memory sp = Spec(token, dayId, i, Kind.ABOVE, edge, a.budgetAbove, a.volBps);
-            // slither-disable-next-line incorrect-equality -- triaged, security/triage.md T3
             if (strikes[i] == 0) _skipped(sp, SKIP_COLLAPSED);
             else markets[i] = _open(sp);
         }
@@ -241,7 +239,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         if (eb.length != 0) {
             int64[] memory edges = StrikeMath.compact(StrikeMath.positional(ref8, eb, a.tickPrice8));
             Spec memory sp = Spec(token, dayId, idx, Kind.RANGE, edges, a.budgetRange, a.volBps);
-            // slither-disable-next-line incorrect-equality -- triaged, security/triage.md T3
             if (edges.length == 0) _skipped(sp, SKIP_NO_EDGE);
             else markets[idx] = _open(sp);
             ++idx;
@@ -264,7 +261,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     function _open(Spec memory sp) internal returns (address m) {
         uint256[] memory prior = _prior(sp);
         uint256 b = PriorMath.liquidity(sp.budget, prior);
-        // slither-disable-next-line incorrect-equality -- triaged, security/triage.md T3
         if (b == 0) {
             _skipped(sp, SKIP_BUDGET);
             return address(0);
@@ -279,7 +275,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
             _skipped(sp, SKIP_POOL_REFUSED);
             return address(0);
         }
-        // slither-disable-next-line unused-return -- triaged, security/triage.md T4
         LibClone.cloneDeterministic(marketImpl, salt);
         ILMSRMarket(m)
             .initialize(_config(sp, prior, b * 1e12), address(pool), address(oracle), address(router), staking);
@@ -309,7 +304,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     }
 
     function _prior(Spec memory sp) internal view returns (uint256[] memory) {
-        // slither-disable-next-line incorrect-equality -- triaged, security/triage.md T3
         if (sp.kind == Kind.UPDOWN) return PriorMath.uniform(2);
         return PriorMath.floorNormalize(PriorMath.raw(_days[sp.token][sp.dayId].refPrice8, sp.edges, sp.volBps));
     }

@@ -77,7 +77,6 @@ contract ClsrStaking is IClsrStaking, ReentrancyGuardTransient {
 
     function pendingOf(address account) external view returns (uint256 amount, uint64 since) {
         Account memory a = _accounts[account];
-        // slither-disable-next-line incorrect-equality -- triaged, security/triage.md T10
         if (a.pending == 0 || _warm(a)) return (0, 0);
         return (a.pending, a.pendingSince);
     }

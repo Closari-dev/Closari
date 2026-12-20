@@ -145,7 +145,9 @@ are a later step (call it M8d), planned once the review report exists.
 - Wake runs in a new CI step of `static-analysis`, next to Slither, at a pinned version, with its JSON output kept
   as a build artefact. The plan task confirms the pinned release is recent (D3) before wiring it in.
 - `check-static.ts` (D4) reads both reports. A triaged finding needs a `triage.md` row naming the tool, detector and
-  location, and, for Slither, the inline `slither-disable-next-line` pointer as today. The Aderyn row in `triage.md`
+  location. Nothing is silenced inline (M8a review): the gate refuses any `slither-disable` or `wake-disable` comment
+  in `contracts/src`, since Slither drops a finding when any one of its elements sits under one, and it fails on a
+  row that no longer matches a finding. The Aderyn row in `triage.md`
   becomes a short historical note.
 - Every new detector hit at medium or above on the M8a candidate commit is fixed or triaged with a reason, in the
   T-numbered format already used.

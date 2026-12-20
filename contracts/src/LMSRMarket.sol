@@ -419,7 +419,6 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
     }
 
     function _bookFee(address owner, address builder, uint256 fee) internal {
-        // slither-disable-next-line incorrect-equality -- triaged, security/triage.md T5
         if (fee == 0) return;
         feeEscrow += fee;
         feesPaid[owner] += fee;

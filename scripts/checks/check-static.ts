@@ -1,6 +1,8 @@
 // D4: fails on any Slither or Wake finding at medium or above whose detector and Contract.function location are not
-// triaged in security/triage.md, on a Wake triage row that no longer matches a finding (and on an empty Wake run), on a
-// duplicate triage id, and on any disable comment in contracts/src whose detectors lack a matching triage pointer.
+// triaged in security/triage.md, on a triage row that no longer matches a finding (and on an empty run of either
+// tool), on a duplicate triage id, and on any slither-disable or wake-disable comment in contracts/src. Findings are
+// never silenced inline: Slither drops a finding when any one of its elements sits under a disable comment, so an
+// inline disable could hide a later, different finding that merely lists the same function.
 // Run both analysers and this gate from scratch with `bun run static` (scripts/checks/run-static.ts).
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -22,8 +24,6 @@ export type TriageRow = {
 };
 
 const LOCATION = /^[A-Z]\w*\.(\w+|constructor)$/;
-/** Slither detectors below medium that may be disabled without a triage pointer. */
-export const POINTER_FREE = new Set(["low-level-calls"]);
 /** Only a triage verdict clears a finding; a "Fixed" or "Retired" row does not. */
 const VERDICT = /^(false positive|accepted)$/i;
 export const isVerdict = (r: TriageRow): boolean => VERDICT.test(r.decision);
@@ -97,28 +97,79 @@ export function slitherFindings(report: unknown): Finding[] {
 const DEF = /^\s*(?:function\s+(\w+)|(constructor)\b|modifier\s+(\w+)|(fallback)\b|(receive)\b)/;
 const CONTAINER = /^\s*(?:abstract\s+)?(?:contract|library|interface)\s+(\w+)/;
 
-/** The function, modifier or constructor whose body holds `line` (1-based), or null at contract level. */
-export function enclosingFunction(source: string, line: number): string | null {
-  const lines = source.split("\n");
-  for (let i = Math.min(line, lines.length) - 1; i >= 0; i--) {
-    const l = lines[i] ?? "";
-    const m = DEF.exec(l);
-    if (m) return m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? null;
-    if (CONTAINER.test(l)) return null;
-  }
-  return null;
+/** Code with comments and string literals blanked, so braces in them are not counted. */
+function codeLines(source: string): string[] {
+  let inBlock = false;
+  return source.split("\n").map((line) => {
+    let out = "";
+    for (let i = 0; i < line.length; i++) {
+      const two = line.slice(i, i + 2);
+      if (inBlock) {
+        if (two === "*/") {
+          inBlock = false;
+          i++;
+        }
+        continue;
+      }
+      if (two === "//") break;
+      if (two === "/*") {
+        inBlock = true;
+        i++;
+        continue;
+      }
+      const c = line[i] ?? "";
+      if (c === '"' || c === "'") {
+        const close = line.indexOf(c, i + 1);
+        i = close === -1 ? line.length : close;
+        continue;
+      }
+      out += c;
+    }
+    return out;
+  });
 }
 
-/** `Contract.function` for `line` (1-based), or null outside a function. */
-export function enclosingLocation(source: string, line: number): string | null {
-  const fn = enclosingFunction(source, line);
-  if (!fn) return null;
+/**
+ * The function, modifier or constructor whose header or body holds `line` (1-based), or null at contract level.
+ * Braces are counted from the enclosing contract's line, so a declaration after a function's body is not in it.
+ */
+export function enclosingFunction(source: string, line: number): string | null {
   const lines = source.split("\n");
-  for (let i = Math.min(line, lines.length) - 1; i >= 0; i--) {
-    const m = CONTAINER.exec(lines[i] ?? "");
-    if (m) return `${m[1]}.${fn}`;
+  const code = codeLines(source);
+  const last = Math.min(line, lines.length) - 1;
+  let start = -1;
+  for (let i = last; i >= 0; i--)
+    if (CONTAINER.test(lines[i] ?? "")) {
+      start = i;
+      break;
+    }
+  if (start < 0) return null;
+  let depth = 0;
+  let fn: string | null = null;
+  let fnDepth = 0;
+  let open = false; // between a header and its body's `{`
+  for (let i = start; i <= last; i++) {
+    const c = code[i] ?? "";
+    const m = i > start ? DEF.exec(c) : null;
+    if (m && fn === null) {
+      fn = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? null;
+      fnDepth = depth;
+      open = true;
+    }
+    for (const ch of c) {
+      if (ch === "{") {
+        depth++;
+        open = false;
+      } else if (ch === "}") {
+        depth--;
+        if (fn !== null && !open && depth === fnDepth && i < last) fn = null;
+      } else if (ch === ";" && open && fn !== null && i < last) {
+        fn = null; // a declaration without a body
+        open = false;
+      }
+    }
   }
-  return null;
+  return fn;
 }
 
 type WakeItem = {
@@ -163,163 +214,42 @@ export function untriaged(findings: Finding[], rows: TriageRow[]): Finding[] {
 }
 
 /**
- * Wake rows that no longer match a finding, and an empty Wake run. Wake's JSON export keeps suppressed detections, so
- * every Wake row should match one; a row that does not is stale, and a run that reports nothing compiled nothing.
- * Slither rows are not checked here: Slither drops what a disable comment silences, so those are bound by pointer.
+ * Rows that no longer match a finding, and an empty run. Nothing is silenced inline (see the header), and Wake's export
+ * keeps suppressed detections, so every location of every verdict row of either tool should match a finding; a row
+ * that does not is stale, and a run that reports nothing most likely analysed nothing.
  */
 export function staleRows(findings: Finding[], rows: TriageRow[]): string[] {
-  const wake = findings.filter((f) => f.tool === "Wake");
   const errors: string[] = [];
-  if (wake.length === 0)
-    errors.push(
-      "Wake reported no finding at medium or above: a run that compiled nothing looks the same, so this fails",
-    );
-  for (const r of rows) {
-    if (r.tool !== "Wake" || !isVerdict(r)) continue;
-    const id = r.id ?? `Wake row (${r.detectors.join(", ")})`;
-    if (r.locations.length === 0) errors.push(`${id}: names no Contract.function location`);
-    for (const loc of r.locations)
-      if (!wake.some((f) => r.detectors.includes(f.detector) && f.location === loc))
-        errors.push(`${id}: stale, no Wake ${r.detectors.join("/")} finding at ${loc}`);
+  for (const tool of ["Slither", "Wake"] as const) {
+    const own = findings.filter((f) => f.tool === tool);
+    if (own.length === 0)
+      errors.push(
+        `${tool} reported no finding at medium or above: a run that analysed nothing looks the same, so this fails`,
+      );
+    for (const r of rows) {
+      if (r.tool !== tool || !isVerdict(r)) continue;
+      const id = r.id ?? `${tool} row (${r.detectors.join(", ")})`;
+      if (r.locations.length === 0) errors.push(`${id}: names no Contract.function location`);
+      for (const loc of r.locations)
+        if (!own.some((f) => r.detectors.includes(f.detector) && f.location === loc))
+          errors.push(`${id}: stale, no ${tool} ${r.detectors.join("/")} finding at ${loc}`);
+    }
   }
   return errors;
 }
 
-// Every form Slither 0.11.6 or Wake 5.0.0 honours, in a `//` or `/*` comment. Slither reads -next-line, -start and
-// -end with a list matching [a-zA-Z0-9_,-]* split on commas, empty items dropped, `all` = every detector
-// (slither_core.parse_ignore_comments). Wake reads -next-line, -line, and a bare wake-disable ... wake-enable range,
-// with a comma list where no list means every detector (regex_parser/solidity_parser.py). slither-disable-line is not
-// a Slither form today but is read here so it cannot slip through later. Anything else that names a marker fails.
+/** Any slither-disable or wake-disable/-enable marker, in any form: triage lives only in security/triage.md. */
 const MARKER = /(slither|wake)-(disable|enable)/;
-const TOKEN =
-  /(?:\/\/|\/\*)\s*(slither|wake)-(disable-next-line|disable-line|disable-start|disable-end|disable|enable)(?![\w-])/;
-const SLITHER_LIST = /^\s*([a-zA-Z0-9_,-]*)/;
-const WAKE_LIST = /^\s*([a-zA-Z0-9_-]*(?:\s*,\s*[a-zA-Z0-9_-]+)*)/;
-const TAIL =
-  /^\s*(?:--\s*triaged,\s*security\/triage\.md\s+(T\d+(?:\s*,\s*T\d+)*))?\s*(?:\*\/\s*)?$/;
-const DETECTOR = /^[a-z][a-z0-9-]*$/;
 
-type Marker = {
-  i: number;
-  tool: "slither" | "wake";
-  form: string;
-  items: string[];
-  ids: string[];
-  errors: string[];
-};
-
-/** Parses one line's disable comment exactly as the tool reads its list; null when the line names no marker. */
-export function parseDisable(line: string, i: number): Marker | null {
-  if (!MARKER.test(line)) return null;
-  const m = TOKEN.exec(line);
-  if (!m)
-    return {
-      i,
-      tool: "slither",
-      form: "",
-      items: [],
-      ids: [],
-      errors: ["unrecognised disable comment"],
-    };
-  const tool = m[1] === "wake" ? "wake" : "slither";
-  const form = m[2] ?? "";
-  const rest = line.slice(m.index + m[0].length);
-  const list = (tool === "slither" ? SLITHER_LIST : WAKE_LIST).exec(rest);
-  const raw = list?.[1] ?? "";
-  const parts = raw.split(",").map((d) => d.trim());
-  const items = parts.filter(Boolean);
+export function disableCommentErrors(files: { path: string; text: string }[]): string[] {
   const errors: string[] = [];
-  if (items.length !== 0 && parts.length !== items.length)
-    errors.push("the detector list has an empty item");
-  for (const d of items) if (!DETECTOR.test(d)) errors.push(`"${d}" is not a detector name`);
-  const tail = TAIL.exec(rest.slice(list?.[0].length ?? 0));
-  if (!tail) errors.push("unexpected text after the detector list");
-  const ids = (tail?.[1] ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return { i, tool, form, items, ids, errors };
-}
-
-const isCode = (line: string): boolean => {
-  const t = line.trim();
-  return !(
-    t === "" ||
-    t.startsWith("//") ||
-    t.startsWith("/*") ||
-    t.startsWith("*") ||
-    /^[{}]+;?$/.test(t)
-  );
-};
-
-export function disablePointerErrors(
-  files: { path: string; text: string }[],
-  rows: TriageRow[],
-): string[] {
-  const errors: string[] = [];
-  for (const f of files) {
-    const lines = f.text.split("\n");
-    const markers = lines.map((l, i) => parseDisable(l, i)).filter((m) => m !== null);
-    for (const mk of markers) {
-      const at = `${f.path}:${mk.i + 1}`;
-      const name = `${mk.tool}-${mk.form}`;
-      for (const e of mk.errors) errors.push(`${at}: ${e}`);
-      if (!mk.form || mk.form === "disable-end" || mk.form === "enable") continue; // ends silence nothing
-      const detectors = mk.items.filter((d) => DETECTOR.test(d));
-      if (mk.items.length === 0 || mk.items.includes("all")) {
-        errors.push(`${at}: ${name} disables every detector`);
-        continue;
-      }
-      for (const id of mk.ids)
-        if (!rows.some((r) => r.id === id))
-          errors.push(`${at}: ${id} is not a row in security/triage.md`);
-      const toolName = mk.tool === "slither" ? "Slither" : "Wake";
-      const targets = rows.filter((r) => r.id !== null && mk.ids.includes(r.id));
-      for (const det of detectors) {
-        // The lines this detector is silenced on: a range ends only at an end marker that names the same detector.
-        let span: number[];
-        if (mk.form === "disable-next-line") span = [mk.i + 1];
-        else if (mk.form === "disable-line") span = [mk.i];
-        else {
-          const end = markers.find(
-            (e) =>
-              e.i > mk.i &&
-              e.tool === mk.tool &&
-              (mk.tool === "slither"
-                ? e.form === "disable-end" && e.items.includes(det)
-                : e.form === "enable" && (e.items.length === 0 || e.items.includes(det))),
-          );
-          if (!end) errors.push(`${at}: ${name} ${det} has no matching end`);
-          span = [];
-          for (let j = mk.i + 1; j < (end ? end.i : lines.length); j++) span.push(j);
-        }
-        if (mk.tool === "slither" && POINTER_FREE.has(det)) continue;
-        if (mk.ids.length === 0) {
-          errors.push(`${at}: ${det} is disabled without a triage pointer`);
-          continue;
-        }
-        const own = targets.filter((r) => r.detectors.includes(det));
-        if (own.length === 0) {
-          if (targets.length) errors.push(`${at}: ${mk.ids.join(", ")} does not triage ${det}`);
-          continue;
-        }
-        const valid = own.filter((r) => r.tool === toolName && isVerdict(r));
-        if (valid.length === 0) {
-          errors.push(
-            `${at}: ${own.map((r) => r.id).join(", ")} is not a ${toolName} false-positive or accepted row`,
-          );
-          continue;
-        }
-        const covered = span.filter((l) => isCode(lines[l] ?? ""));
-        const locs = covered.map((l) => enclosingLocation(f.text, l + 1));
-        if (covered.length === 0 || locs.some((l) => l === null))
-          errors.push(`${at}: ${det} is disabled outside a function`);
-        for (const loc of new Set(locs.filter((l) => l !== null)))
-          if (!valid.some((r) => r.locations.includes(loc)))
-            errors.push(`${at}: ${mk.ids.join(", ")} does not triage ${det} at ${loc}`);
-      }
-    }
-  }
+  for (const f of files)
+    f.text.split("\n").forEach((line, i) => {
+      if (MARKER.test(line))
+        errors.push(
+          `${f.path}:${i + 1}: disable comments are not allowed; triage the finding in security/triage.md`,
+        );
+    });
   return errors;
 }
 
@@ -346,12 +276,11 @@ if (import.meta.main) {
     console.error(errors.join("\n"));
     process.exit(1);
   }
-  const files = [...new Glob("src/**/*.sol").scanSync(contracts)]
-    .filter((p) => !p.replaceAll("\\", "/").includes("src/vendor/"))
-    .map((p) => ({
-      path: p.replaceAll("\\", "/"),
-      text: readFileSync(join(contracts, p), "utf8"),
-    }));
+  // Vendored sources too: a disable comment there could silence a finding whose other elements are ours.
+  const files = [...new Glob("src/**/*.sol").scanSync(contracts)].map((p) => ({
+    path: p.replaceAll("\\", "/"),
+    text: readFileSync(join(contracts, p), "utf8"),
+  }));
   // A report older than a source or analyser config describes other code.
   const inputs = [
     ...files.map((f) => join(contracts, f.path)),
@@ -378,7 +307,7 @@ if (import.meta.main) {
   ];
   const open = untriaged(findings, rows);
   errors.push(...staleRows(findings, rows));
-  errors.push(...disablePointerErrors(files, rows));
+  errors.push(...disableCommentErrors(files));
   for (const f of findings)
     console.log(
       `${open.includes(f) ? "OPEN   " : "triaged"} ${f.tool} ${f.impact} ${f.detector} ${f.location} (${f.where})`,

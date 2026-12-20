@@ -371,7 +371,6 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     ///      empty, so the factory reverts the whole listing (AllocationFailed) instead of skipping the market (M1
     ///      obligation 3). A transfer that returns false reverts TransferFailed.
     function _send(address to, uint256 amount) internal {
-        // slither-disable-next-line low-level-calls
         (bool ok, bytes memory ret) = USDG.call(abi.encodeCall(IUSDG.transfer, (to, amount)));
         if (!ok) {
             assembly ("memory-safe") {
