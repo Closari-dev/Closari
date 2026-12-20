@@ -72,4 +72,25 @@ describe("parseConfig", () => {
     });
     expect(c.mode).toBe("live");
   });
+  test("walletConnectProjectId: trimmed when set, null when blank or absent", () => {
+    const get = (extra: Record<string, string>) => {
+      const c = parseConfig({ ...good, ...extra });
+      if (c.mode !== "live") throw new Error("expected live");
+      return c.walletConnectProjectId;
+    };
+    expect(get({ VITE_WALLETCONNECT_PROJECT_ID: "  abc123 " })).toBe("abc123");
+    expect(get({ VITE_WALLETCONNECT_PROJECT_ID: "   " })).toBeNull();
+    expect(get({})).toBeNull();
+  });
+  test("URLs carrying a query or hash are refused", () => {
+    expect(parseConfig({ ...good, VITE_CLOSARI_API_URL: "http://127.0.0.1:18702/?k=v" }).mode).toBe(
+      "paper",
+    );
+    expect(parseConfig({ ...good, VITE_CLOSARI_RPC_URL: "http://127.0.0.1:18701/#x" }).mode).toBe(
+      "paper",
+    );
+    const c = parseConfig({ ...good, VITE_CLOSARI_EXPLORER_URL: "https://explorer.invalid/?a=1" });
+    if (c.mode !== "live") throw new Error("expected live");
+    expect(c.explorerUrl).toBeNull();
+  });
 });

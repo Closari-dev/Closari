@@ -27,6 +27,7 @@ function httpUrl(v: string | undefined): string | null {
   try {
     const u = new URL(v.trim());
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.href.includes("?") || u.href.includes("#")) return null;
     return u.href.replace(/\/+$/, "");
   } catch {
     return null;
@@ -71,6 +72,6 @@ export function parseConfig(env: EnvLike): SiteConfig {
     factory,
     explorerUrl: httpUrl(env.VITE_CLOSARI_EXPLORER_URL),
     builder: address(env.VITE_CLOSARI_BUILDER) ?? zeroAddress,
-    walletConnectProjectId: env.VITE_CLOSARI_WALLETCONNECT_PROJECT_ID?.trim() || null,
+    walletConnectProjectId: env.VITE_WALLETCONNECT_PROJECT_ID?.trim() || null,
   };
 }
