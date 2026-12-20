@@ -2,9 +2,9 @@ import { safeErrorText } from "@closari/service";
 import { trpcServer } from "@hono/trpc-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { type ClientInfo, clientInfo } from "./client.ts";
+import { type ClientInfo, clientInfo, realIpOf } from "./client.ts";
 import type { ApiDeps } from "./deps.ts";
-import { ApiError, errorBody, httpStatus, toApiError } from "./errors.ts";
+import { ApiError, errorBody, httpStatus, retryAfterOf, toApiError } from "./errors.ts";
 import { mountRest } from "./rest.ts";
 import { ALL_PROCS, appRouter } from "./router.ts";
 
@@ -24,8 +24,20 @@ export function createApp(deps: ApiDeps, procs = ALL_PROCS): Hono<Env> {
       maxAge: 600,
     }),
   );
+  // Once per process: a trusted proxy that sends no X-Real-IP puts every client in the proxy's own rate bucket.
+  let warnedNoRealIp = false;
   app.use("*", async (c, next) => {
-    c.set("client", clientInfo(c.req.raw, c.env?.peer ?? "", deps.cfg));
+    const client = clientInfo(c.req.raw, c.env?.peer ?? "", deps.cfg);
+    if (client.trusted && !warnedNoRealIp && !realIpOf(c.req.raw)) {
+      warnedNoRealIp = true;
+      const msg =
+        "a trusted proxy sent no X-Real-IP: its clients share one rate-limit bucket until the proxy sets it";
+      deps.log("warn", msg);
+      deps.alerts
+        .raise("proxyNoRealIp", "proxyNoRealIp", "warn", msg)
+        .catch((e) => deps.log("warn", "alert failed", { error: safeErrorText(e) }));
+    }
+    c.set("client", client);
     await next();
   });
   app.use(
@@ -34,6 +46,15 @@ export function createApp(deps: ApiDeps, procs = ALL_PROCS): Hono<Env> {
       router: appRouter,
       endpoint: "/trpc",
       createContext: (_o, c) => ({ deps, client: c.get("client") }),
+      // Every 429 carries Retry-After, in a batch too (the longest wait of its items).
+      responseMeta({ errors }) {
+        let wait: number | undefined;
+        for (const e of errors) {
+          const r = e.cause instanceof ApiError ? retryAfterOf(e.cause, deps.now()) : undefined;
+          if (r !== undefined) wait = Math.max(wait ?? 0, r);
+        }
+        return wait === undefined ? {} : { headers: { "Retry-After": String(wait) } };
+      },
     }),
   );
   mountRest(app, deps, procs);
@@ -43,7 +64,8 @@ export function createApp(deps: ApiDeps, procs = ALL_PROCS): Hono<Env> {
     // Procedure failures are logged by runProc; this is for anything thrown outside one.
     if (!(e instanceof ApiError) && (api.code === "INTERNAL" || api.code === "UPSTREAM_RPC"))
       deps.log("error", "request failed", { path: c.req.path, error: safeErrorText(e) });
-    if (api.retryAfter !== undefined) c.header("Retry-After", String(api.retryAfter));
+    const wait = retryAfterOf(api, deps.now());
+    if (wait !== undefined) c.header("Retry-After", String(wait));
     return c.json(errorBody(api), httpStatus(api.code) as never);
   });
   return app;

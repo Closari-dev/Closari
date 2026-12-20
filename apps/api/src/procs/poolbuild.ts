@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { assertOpen } from "../geo.ts";
 import { buildPool, type PoolBuildInput } from "../trade/pool.ts";
 import { ok, proc } from "./registry.ts";
 import { MAX_TS, zAddress, zUint256 } from "./schemas.ts";
@@ -46,6 +47,8 @@ export const poolBuild = proc({
     z.object({ kind: z.literal("claimWithdrawal"), receiver: zAddress }),
   ]),
   async run(ctx, i) {
+    // D41: a deposit is new exposure; withdrawals stay open.
+    if (i.kind === "deposit") assertOpen(ctx, "deposit");
     return ok(ctx, await buildPool(ctx.deps, i as PoolBuildInput));
   },
 });

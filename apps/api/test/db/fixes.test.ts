@@ -96,7 +96,8 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
       code: "INTERNAL",
     });
     const app = createApp(deps, [boom]);
-    const r = await call(app, "/v1/boom");
+    // With X-Real-IP, as the proxy sends it: no one-time proxy warning joins the log lines counted here.
+    const r = await call(app, "/v1/boom", { headers: { "x-real-ip": "203.0.113.7" } });
     expect(r.status).toBe(500);
     expect(JSON.stringify(await r.json())).not.toContain("secret");
     expect(lines.length).toBe(2);

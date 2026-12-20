@@ -5,8 +5,10 @@ import { accountsGet } from "./procs/accounts.ts";
 import { buildersGet } from "./procs/builders.ts";
 import { calendarRange } from "./procs/calendar.ts";
 import { claimsBuild } from "./procs/claims.ts";
+import { geoGet } from "./procs/geo.ts";
 import { marketsHistory } from "./procs/history.ts";
 import { intentsGet } from "./procs/intents.ts";
+import { keysCreate, keysLink } from "./procs/keys.ts";
 import { marketsGet, marketsList, marketsTrades } from "./procs/markets.ts";
 import { poolGet } from "./procs/pool.ts";
 import { poolBuild } from "./procs/poolbuild.ts";
@@ -86,6 +88,8 @@ export const appRouter = t.router({
   settlements: t.router({ get: q(settlementsGet) }),
   status: t.router({ get: q(statusGet) }),
   stats: t.router({ get: q(statsGet) }),
+  geo: t.router({ get: q(geoGet) }),
+  keys: t.router({ create: m(keysCreate), link: m(keysLink) }),
 });
 export type AppRouter = typeof appRouter;
 
@@ -109,4 +113,7 @@ export const ALL_PROCS: AnyProc[] = [
   settlementsGet,
   statusGet,
   statsGet,
+  geoGet,
+  keysCreate,
+  keysLink,
 ];

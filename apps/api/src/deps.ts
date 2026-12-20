@@ -15,12 +15,16 @@ import { privateKeyToAddress } from "viem/accounts";
 import { type ApiChain, rpcChain } from "./chain.ts";
 import type { ApiConfig } from "./config.ts";
 import { API_VERSION, type Meta } from "./envelope.ts";
+import { KeyService } from "./keys.ts";
+import { RateLimiter, rateGuard } from "./limits.ts";
 import type { Guard } from "./procs/registry.ts";
 import { RelayService, SWEEP_EVERY_MS } from "./trade/relay.ts";
 import { TxSender } from "./trade/sender.ts";
 import { UsdgService } from "./trade/usdg.ts";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+/** Keys unused for 90 days are purged hourly. */
+const KEY_PURGE_EVERY_MS = 3_600_000;
 /** D37: an intent is kept until its deadline and purged an hour after it. */
 const PURGE_EVERY_MS = 600_000;
 
@@ -149,5 +153,25 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   }, PURGE_EVERY_MS);
   purge.unref?.();
   timers.push(purge);
+  const keys = installAccess(deps);
+  const keyPurge = setInterval(() => {
+    keys.purge().catch((e) => log("warn", "key purge failed", { error: safeErrorText(e) }));
+  }, KEY_PURGE_EVERY_MS);
+  keyPurge.unref?.();
+  timers.push(keyPurge);
   return deps;
+}
+
+/** Keys, stake links and the rate-limit guard (Task 11). */
+export function installAccess(deps: ApiDeps, limiter = new RateLimiter()): KeyService {
+  const keys = new KeyService({
+    sql: deps.sql,
+    chain: deps.chain,
+    client: deps.client,
+    chainId: deps.chainId,
+    now: deps.now,
+  });
+  deps.services.keys = keys;
+  deps.guards.push(rateGuard(deps, limiter));
+  return keys;
 }

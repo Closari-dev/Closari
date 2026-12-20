@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApiError } from "../errors.ts";
+import { assertOpen } from "../geo.ts";
 import { buildTrade } from "../trade/build.ts";
 import type { RelayService } from "../trade/relay.ts";
 import { ok, proc } from "./registry.ts";
@@ -53,6 +54,8 @@ export const tradesBuild = proc({
     mode: z.enum(["auto", "eip3009", "permit2", "direct"]).default("auto").describe("Signing mode"),
   }),
   async run(ctx, i) {
+    // D41: a buy is new exposure; a sell is an exit and stays open.
+    if (i.side === "buy") assertOpen(ctx, "buy");
     return ok(ctx, await buildTrade(ctx.deps, i));
   },
 });
@@ -84,7 +87,9 @@ export const tradesRelay = proc({
   ]),
   async run(ctx, i) {
     const relay = ctx.deps.services.relay as RelayService | undefined;
-    if (!relay) throw new ApiError("RELAY_DISABLED");
+    if (!relay || !(await relay.enabled())) throw new ApiError("RELAY_DISABLED");
+    // D39: only buys are relayed, so every relay is new exposure.
+    assertOpen(ctx, "relay");
     return ok(ctx, await relay.relay(i));
   },
 });

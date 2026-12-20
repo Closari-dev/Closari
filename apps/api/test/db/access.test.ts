@@ -1,0 +1,279 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { jsonb } from "@closari/db";
+import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import { SCENARIO as S, seedFull } from "@closari/indexer/testing";
+import { createApp } from "../../src/app.ts";
+import { installAccess } from "../../src/deps.ts";
+import { ApiError } from "../../src/errors.ts";
+import { RateLimiter } from "../../src/limits.ts";
+import { call, testDeps } from "../support.ts";
+
+const FAKE_RELAY = {
+  enabled: async () => true,
+  relay: async () => ({ relayId: 1, txHash: `0x${"00".repeat(32)}` }),
+};
+
+describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => {
+  let t: TestDb;
+  beforeAll(async () => {
+    t = await freshDatabase();
+    await seedFull(t);
+  });
+  afterAll(async () => {
+    await t?.drop();
+  });
+  const app = (
+    env: Record<string, string> = {},
+    relay: unknown = FAKE_RELAY,
+    log: (...a: unknown[]) => void = () => {},
+  ) => {
+    const deps = testDeps(t.sql, { log } as never, env);
+    deps.services.relay = relay;
+    // Time stands still for the buckets, so the counts below do not depend on how fast the requests run.
+    installAccess(deps, new RateLimiter(() => 0));
+    return createApp(deps);
+  };
+  const post = (
+    a: ReturnType<typeof app>,
+    path: string,
+    body: unknown,
+    headers: Record<string, string> = {},
+    peer = "127.0.0.1",
+  ) =>
+    call(
+      a,
+      path,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      },
+      peer,
+    );
+  const US = { "x-closari-country": "US" };
+  const BUY = { market: S.m0, owner: S.alice, outcome: 1, side: "buy", shares: "1000000" };
+  const RELAY = { intentId: `0x${"11".repeat(32)}`, signature: "0x12" };
+
+  test("blocked: buy build, relay, deposit build — with the 451 body", async () => {
+    const a = app();
+    const r1 = await post(a, "/v1/trades/build", BUY, US);
+    expect(r1.status).toBe(451);
+    expect(await r1.json()).toEqual({
+      error: {
+        code: "GEO_BLOCKED",
+        message:
+          "New positions cannot be opened from this jurisdiction through this API. Exits stay open.",
+        details: { scope: "buy", reason: "country" },
+      },
+    });
+    expect((await post(a, "/v1/trades/relay", RELAY, US)).status).toBe(451);
+    expect(
+      (await post(a, "/v1/pool/build", { kind: "deposit", from: S.alice, assets: "1000000" }, US))
+        .status,
+    ).toBe(451);
+    // tRPC: the nearest code, with the API code and 451 in error.data.
+    const tr = await post(a, "/trpc/trades.build", BUY, US);
+    const body = (await tr.json()) as { error: { data: { apiCode: string; httpStatus: number } } };
+    expect([body.error.data.apiCode, body.error.data.httpStatus]).toEqual(["GEO_BLOCKED", 451]);
+  });
+
+  test("open: reads, sells, claims, withdrawals, intents and the geo endpoint", async () => {
+    const a = app({ GEOFENCE_REGION_HEADER: "X-Closari-Region" });
+    expect((await call(a, `/v1/markets/${S.m0}`, { headers: US })).status).toBe(200);
+    expect((await post(a, "/v1/trades/build", { ...BUY, side: "sell" }, US)).status).not.toBe(451);
+    expect((await post(a, "/v1/claims/build", { account: S.bob }, US)).status).toBe(200);
+    expect(
+      (
+        await post(
+          a,
+          "/v1/pool/build",
+          { kind: "withdrawInstant", owner: S.lp, shares: "1000000" },
+          US,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await call(a, `/v1/intents/0x${"22".repeat(32)}`, { headers: US })).status).toBe(404);
+    const g = (await (
+      await call(a, "/v1/geo", { headers: { ...US, "x-closari-region": "US-NY" } })
+    ).json()) as { data: Record<string, unknown> };
+    expect(g.data).toMatchObject({
+      country: "US",
+      region: "US-NY",
+      blocked: true,
+      reason: "country",
+      mode: "header",
+    });
+    expect(String(g.data.note)).toContain("mitigation, not a defence");
+  });
+
+  test("a header from an untrusted peer is ignored; strict mode blocks a missing header", async () => {
+    const a = app();
+    const r = await post(a, "/v1/trades/build", BUY, US, "198.51.100.7");
+    expect(r.status).not.toBe(451);
+    const g = (await (
+      await call(a, "/v1/geo", { headers: { ...US, "x-real-ip": "203.0.113.5" } }, "198.51.100.7")
+    ).json()) as { data: Record<string, unknown> };
+    expect([g.data.country, g.data.blocked]).toEqual([null, false]);
+    const strict = app({ GEOFENCE_MODE: "strict" });
+    expect((await post(strict, "/v1/trades/relay", RELAY)).status).toBe(451);
+    expect((await call(strict, "/v1/pool")).status).toBe(200);
+  });
+
+  test("IP bucket: 120 reads a minute, then 429 with Retry-After; a key has its own larger bucket", async () => {
+    const a = app();
+    for (let i = 0; i < 120; i++)
+      expect((await call(a, "/v1/pool", {}, "10.9.9.9")).status).toBe(200);
+    const r = await call(a, "/v1/pool", {}, "10.9.9.9");
+    expect(r.status).toBe(429);
+    expect(Number(r.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(((await r.json()) as { error: { code: string } }).error.code).toBe("RATE_LIMITED");
+    const key = (
+      (await (await post(a, "/v1/keys", {}, {}, "10.9.9.8")).json()) as {
+        data: { key: string };
+      }
+    ).data.key;
+    expect(key).toMatch(/^cls_[A-Za-z0-9_-]{43}$/);
+    expect(
+      (await call(a, "/v1/pool", { headers: { authorization: `Bearer ${key}` } }, "10.9.9.9"))
+        .status,
+    ).toBe(200);
+    const [row] =
+      await t.sql`select key_prefix, last_used_day from api_keys where key_prefix = ${key.slice(0, 8)}`;
+    expect(row?.last_used_day).not.toBeNull();
+    // Only the hash is stored.
+    const [raw] = await t.sql<{ n: number }[]>`
+      select count(*)::int as n from api_keys where encode(key_hash, 'escape') like ${`%${key.slice(4, 20)}%`}`;
+    expect(raw?.n).toBe(0);
+  });
+
+  test("clients behind the trusted proxy get their own buckets from X-Real-IP", async () => {
+    const a = app();
+    for (let i = 0; i < 20; i++)
+      expect(
+        (await post(a, "/v1/claims/build", { account: S.bob }, { "x-real-ip": "203.0.113.1" }))
+          .status,
+      ).toBe(200);
+    expect(
+      (await post(a, "/v1/claims/build", { account: S.bob }, { "x-real-ip": "203.0.113.1" }))
+        .status,
+    ).toBe(429);
+    expect(
+      (await post(a, "/v1/claims/build", { account: S.bob }, { "x-real-ip": "203.0.113.2" }))
+        .status,
+    ).toBe(200);
+  });
+
+  test("a tRPC batch of N procedures costs N tokens and its 429 carries Retry-After", async () => {
+    const a = app();
+    const peer = "10.6.6.6";
+    const n = 121;
+    const names = Array(n).fill("pool.get").join(",");
+    const input = Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i), {}]));
+    const r = await call(
+      a,
+      `/trpc/${names}?batch=1&input=${encodeURIComponent(JSON.stringify(input))}`,
+      {},
+      peer,
+    );
+    const items = (await r.json()) as { error?: { data: { apiCode: string } } }[];
+    expect(items.length).toBe(n);
+    expect(items.filter((x) => x.error?.data.apiCode === "RATE_LIMITED").length).toBe(1);
+    expect(Number(r.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    // The bucket is spent: a single read is refused too.
+    expect((await call(a, "/v1/pool", {}, peer)).status).toBe(429);
+    // Mutations: 21 builds in one POST batch, the build bucket holds 20.
+    const m = 21;
+    const r2 = await call(
+      a,
+      `/trpc/${Array(m).fill("claims.build").join(",")}?batch=1`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          Object.fromEntries(Array.from({ length: m }, (_, i) => [String(i), { account: S.bob }])),
+        ),
+      },
+      "10.6.6.7",
+    );
+    const items2 = (await r2.json()) as { error?: { data: { apiCode: string } } }[];
+    expect(items2.filter((x) => x.error?.data.apiCode === "RATE_LIMITED").length).toBe(1);
+    expect(r2.headers.get("retry-after")).not.toBeNull();
+    // A single tRPC call that is limited is a 429 with Retry-After.
+    const r3 = await call(a, "/trpc/pool.get", {}, peer);
+    expect(r3.status).toBe(429);
+    expect(Number(r3.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+  });
+
+  test("a daily relay cap (429) carries Retry-After until the next UTC midnight", async () => {
+    const capped = {
+      enabled: async () => true,
+      relay: async () => {
+        throw new ApiError("RELAY_ACCOUNT_CAP", { perDay: 20 });
+      },
+    };
+    const a = app({}, capped);
+    const r = await post(a, "/v1/trades/relay", RELAY);
+    expect(r.status).toBe(429);
+    const wait = Number(r.headers.get("retry-after"));
+    expect(wait).toBeGreaterThanOrEqual(1);
+    expect(wait).toBeLessThanOrEqual(86_400);
+  });
+
+  test("keys: at most 5 per IP per UTC day; unknown keys are 401 and still spend the IP bucket", async () => {
+    const a = app();
+    for (let i = 0; i < 5; i++)
+      expect((await post(a, "/v1/keys", {}, {}, "10.7.7.7")).status).toBe(200);
+    const sixth = await post(a, "/v1/keys", {}, {}, "10.7.7.7");
+    expect(sixth.status).toBe(429);
+    expect(Number(sixth.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    const bad = { headers: { authorization: `Bearer cls_${"x".repeat(43)}` } };
+    const r = await call(a, "/v1/pool", bad, "10.5.5.5");
+    expect([r.status, ((await r.json()) as { error: { code: string } }).error.code]).toEqual([
+      401,
+      "API_KEY_INVALID",
+    ]);
+    for (let i = 0; i < 119; i++)
+      expect((await call(a, "/v1/pool", bad, "10.5.5.5")).status).toBe(401);
+    expect((await call(a, "/v1/pool", bad, "10.5.5.5")).status).toBe(429);
+    const malformed = await call(
+      a,
+      "/v1/pool",
+      { headers: { authorization: "Bearer nope" } },
+      "10.5.5.4",
+    );
+    expect(malformed.status).toBe(401);
+    const stored = await t.sql`select count(*)::int as n from api_keys where key_hash is not null`;
+    expect(stored[0]?.n).toBeGreaterThanOrEqual(6);
+  });
+
+  test("a trusted proxy without X-Real-IP is reported once (log line and warn alert)", async () => {
+    const lines: unknown[][] = [];
+    const a = app({}, FAKE_RELAY, (...l: unknown[]) => void lines.push(l));
+    await call(a, "/v1/pool", { headers: { "x-real-ip": "203.0.113.3" } });
+    expect(lines.filter((l) => l[0] === "warn").length).toBe(0);
+    await call(a, "/v1/pool");
+    await call(a, "/v1/pool");
+    await call(a, "/v1/pool", {}, "198.51.100.9");
+    const warns = lines.filter((l) => l[0] === "warn" && String(l[1]).includes("X-Real-IP"));
+    expect(warns.length).toBe(1);
+    await Bun.sleep(50);
+    const [al] = await t.sql<{ severity: string }[]>`
+      select severity from alerts where key = 'proxyNoRealIp' and resolved_at is null`;
+    expect(al?.severity).toBe("warn");
+  });
+
+  test("GET /v1/intents reports the relay row's mode ahead of the stored intent's", async () => {
+    const id = Buffer.from("33".repeat(32), "hex");
+    const owner = Buffer.from(S.alice.slice(2), "hex");
+    const market = Buffer.from(S.m0.slice(2), "hex");
+    await t.sql`insert into trade_intents (intent_id, owner, market, mode, intent, expires_at)
+      values (${id}, ${owner}, ${market}, 'eip3009', ${jsonb(t.sql, { deadline: "4000000000" })},
+        now() + interval '1 hour')`;
+    await t.sql`insert into relays (intent_id, account, market, mode, utc_day, status)
+      values (${id}, ${owner}, ${market}, 'permit2', current_date, 'sent')`;
+    const r = (await (await call(app(), `/v1/intents/0x${"33".repeat(32)}`)).json()) as {
+      data: { mode: string; relay: { status: string } };
+    };
+    expect([r.data.mode, r.data.relay.status]).toEqual(["permit2", "sent"]);
+  });
+});

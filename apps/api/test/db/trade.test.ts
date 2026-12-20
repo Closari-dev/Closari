@@ -40,10 +40,13 @@ const receiveAbi = parseAbi([
 ]);
 const PORT = Number(process.env.API_TRADE_TEST_RPC_PORT ?? 18602);
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+let ipSeq = 0;
+/** Each request from its own client IP (the peer is the trusted proxy), so the per-IP buckets never interfere. */
+const nextIp = () => `10.200.${(ipSeq >> 8) & 255}.${ipSeq++ & 255}`;
 const post = (s: Stack, path: string, body: unknown, app = s.app) =>
   call(app, path, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-real-ip": nextIp() },
     body: JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
   });
 const data = async (r: Response | Promise<Response>) => {

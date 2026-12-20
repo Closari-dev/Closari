@@ -58,6 +58,8 @@ const header = (req: Request, name?: string) => {
 };
 
 const validIp = (v: string | null) => (v && ipToBig(v) ? v : null);
+/** A well-formed X-Real-IP, or null. Used only from a trusted peer. */
+export const realIpOf = (req: Request): string | null => validIp(header(req, "x-real-ip"));
 
 /** D42: proxy headers (client IP, country, region, ASN) count only from a peer in TRUSTED_PROXY_CIDRS. */
 export function clientInfo(
@@ -67,7 +69,7 @@ export function clientInfo(
 ): ClientInfo {
   const trusted = inCidrs(peer, cfg.trustedProxyCidrs);
   // X-Real-IP only, as the documented proxy sets it. X-Forwarded-For is client-appendable, so it is not used.
-  const fwd = trusted ? validIp(header(req, "x-real-ip")) : null;
+  const fwd = trusted ? realIpOf(req) : null;
   const auth = req.headers.get("authorization") ?? "";
   const m = /^Bearer\s+(cls_[A-Za-z0-9_-]{43})$/.exec(auth.trim());
   return {

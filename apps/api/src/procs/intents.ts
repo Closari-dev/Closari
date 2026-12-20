@@ -48,7 +48,8 @@ export const intentsGet = proc({
     if (!ti && !rl) throw new ApiError("NOT_FOUND", { intentId });
     const owner = toAddress((ti?.owner ?? rl?.account) as Buffer);
     const market = toAddress((ti?.market ?? rl?.market) as Buffer);
-    const mode = (ti?.mode ?? rl?.mode) as Mode;
+    // The relay row records the mode the intent was actually sent with; trade_intents may hold an older build.
+    const mode = (rl?.mode ?? ti?.mode) as Mode;
     const usdg = deps.services.usdg as UsdgService | undefined;
     const modeCurrent =
       mode === "direct" || !usdg ? null : mode === (usdg.eip3009Ready() ? "eip3009" : "permit2");

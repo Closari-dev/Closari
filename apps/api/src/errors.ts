@@ -90,6 +90,15 @@ export function errorBody(e: ApiError) {
 export const httpStatus = (code: ApiCode): number =>
   STATUS[code] >= 400 && STATUS[code] < 600 ? STATUS[code] : 503;
 
+/** Seconds until the next UTC midnight (daily caps reset then). */
+export const untilUtcMidnight = (s: number) => 86_400 - (((s % 86_400) + 86_400) % 86_400);
+/** Retry-After for an error, in seconds: its own value, else for any other 429 (the daily relay caps) the time until
+ *  the next UTC midnight. Every 429 carries one. */
+export function retryAfterOf(e: ApiError, nowS: number): number | undefined {
+  if (e.retryAfter !== undefined) return e.retryAfter;
+  return httpStatus(e.code) === 429 ? untilUtcMidnight(nowS) : undefined;
+}
+
 type IssueLike = { path?: readonly unknown[]; message?: string };
 const seg = (p: unknown) =>
   String(typeof p === "object" && p !== null && "key" in p ? (p as { key: unknown }).key : p);
