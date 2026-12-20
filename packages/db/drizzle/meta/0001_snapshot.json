@@ -1,6 +1,6 @@
 {
-  "id": "a99f56ba-e6f8-462a-b7b6-070dde2bd390",
-  "prevId": "dbe5eee2-b057-4d74-9592-8814a4ce73bd",
+  "id": "75e29a05-c49c-4145-ac5e-6c007219c75a",
+  "prevId": "ce40ed8b-1f6f-4b5b-b0ae-4e60c97f38a9",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1150,6 +1150,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "reads_unavailable": {
+          "name": "reads_unavailable",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "markets": {
           "name": "markets",
           "type": "jsonb",
@@ -1161,13 +1168,6 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
-        },
-        "reads_unavailable": {
-          "name": "reads_unavailable",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         }
       },
       "indexes": {
@@ -3739,7 +3739,7 @@
           "name": "receiver",
           "type": "bytea",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "shares": {
           "name": "shares",
@@ -3751,7 +3751,7 @@
           "name": "requested_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "processed_assets": {
           "name": "processed_assets",
@@ -3767,6 +3767,13 @@
         },
         "deferred": {
           "name": "deferred",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "reads_unavailable": {
+          "name": "reads_unavailable",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,

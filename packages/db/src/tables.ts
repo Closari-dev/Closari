@@ -44,3 +44,6 @@ export const REORG_DELETES: readonly { table: string; column: string }[] = [
   ...EVENT_TABLES.map((table) => ({ table, column: "block" })),
   { table: "pool_snapshots", column: "read_block" },
 ];
+/** The Timescale hypertables (partitioned by `ts`): a reorg delete on them also bounds `ts`, so old chunks are
+ *  excluded instead of scanned or decompressed. */
+export const HYPERTABLES = ["pool_snapshots", "price_points", "trades"] as const;

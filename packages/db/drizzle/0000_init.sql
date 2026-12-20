@@ -167,9 +167,9 @@ CREATE TABLE "listings" (
 	"created_ts" timestamp with time zone,
 	"open_ts" timestamp with time zone,
 	"close_ts" timestamp with time zone,
+	"reads_unavailable" boolean DEFAULT false NOT NULL,
 	"markets" jsonb NOT NULL,
 	"skipped" jsonb NOT NULL,
-	"reads_unavailable" boolean DEFAULT false NOT NULL,
 	CONSTRAINT "listings_token_day_id_pk" PRIMARY KEY("token","day_id"),
 	CONSTRAINT "listings_tx_log" UNIQUE("tx","log_index")
 );
@@ -491,12 +491,13 @@ CREATE TABLE "trades" (
 CREATE TABLE "withdraw_requests" (
 	"id" numeric(78, 0) PRIMARY KEY NOT NULL,
 	"owner" "bytea" NOT NULL,
-	"receiver" "bytea" NOT NULL,
+	"receiver" "bytea",
 	"shares" numeric(78, 0) NOT NULL,
-	"requested_at" timestamp with time zone NOT NULL,
+	"requested_at" timestamp with time zone,
 	"processed_assets" numeric(78, 0),
 	"processed_block" bigint,
 	"deferred" boolean DEFAULT false NOT NULL,
+	"reads_unavailable" boolean DEFAULT false NOT NULL,
 	"block" bigint NOT NULL
 );
 --> statement-breakpoint

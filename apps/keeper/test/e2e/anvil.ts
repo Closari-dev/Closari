@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Address,
@@ -115,4 +116,19 @@ export async function deployLocal(rpc: string, tickers: string[]): Promise<Addre
   const m = out.match(/factory\s+(0x[0-9a-fA-F]{40})/);
   if (!m?.[1]) throw new Error(`no factory address in DeployLocal output\n${out}`);
   return m[1] as Address;
+}
+
+/** Canonical Permit2 (same address on every chain); plain anvil has no code there (M5a spec D52). */
+export const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3" as Address;
+
+/** Places Permit2's runtime code from the committed 4663 fixture. */
+export async function placePermit2(test: TestClient): Promise<void> {
+  const code = readFileSync(
+    join(CONTRACTS, "test", "fixtures", "permit2.runtime.hex"),
+    "utf8",
+  ).trim();
+  await test.setCode({
+    address: PERMIT2,
+    bytecode: (code.startsWith("0x") ? code : `0x${code}`) as Hex,
+  });
 }

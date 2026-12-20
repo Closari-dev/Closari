@@ -1,0 +1,105 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { CHANNEL } from "@closari/db";
+import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import { acct, type Chain, deployLocal, startAnvil } from "@closari/keeper/anvil";
+import type { Address } from "viem";
+import { loadIndexerConfig } from "../../src/config.ts";
+import { openIndexer } from "../../src/indexer.ts";
+import { buy, dump, send, T0, usdgAbi } from "../support/index.ts";
+
+const PORT = Number(process.env.REORG_TEST_RPC_PORT ?? 18601);
+const log = () => {};
+
+describe.skipIf(noPg())("reorg on anvil (spec §12)", () => {
+  let chain: Chain;
+  let factory: Address;
+  let usdg: Address;
+  const dbs: TestDb[] = [];
+  const db = async () => {
+    const t = await freshDatabase();
+    dbs.push(t);
+    return t;
+  };
+  const cfg = (url: string, extra: Record<string, string> = {}) =>
+    loadIndexerConfig({
+      DATABASE_URL: url,
+      RPC_URL: chain.rpc,
+      FACTORY_ADDRESS: factory,
+      START_BLOCK: "1",
+      ...extra,
+    });
+
+  beforeAll(async () => {
+    chain = await startAnvil(PORT, T0);
+    await chain.at(T0 + 1);
+    factory = await deployLocal(chain.rpc, ["NVDA"]);
+    const t = await db();
+    const ix = await openIndexer(cfg(t.url), { log });
+    usdg = ix.ctx.contracts.usdg;
+    for (const i of [6, 7])
+      await send(chain, acct(0), usdg, usdgAbi, "mint", [acct(i).address, 1_000_000_000_000n]);
+    await ix.close();
+  }, 600_000);
+
+  afterAll(async () => {
+    for (const t of dbs) await t.drop();
+    await chain?.stop();
+  });
+
+  const tradable = async (t: TestDb): Promise<Address[]> =>
+    (
+      await t.sql`select '0x' || encode(address, 'hex') as a from markets where kind <> 2 order by slot limit 2`
+    ).map((r) => r.a as Address);
+  const tradesOf = async (t: TestDb, i: number) =>
+    (
+      await t.sql`select count(*)::int as n from trades where owner = ${Buffer.from(acct(i).address.slice(2), "hex")}`
+    )[0]?.n;
+
+  test("the reconciler finds the fork, deletes and re-ingests; the tables equal a fresh index; the stream gets reorg", async () => {
+    const t = await db();
+    const ix = await openIndexer(cfg(t.url), { log });
+    await ix.tick();
+    const [m0, m1] = await tradable(t);
+    const snap = await chain.test.snapshot();
+    await buy(chain, acct(6), usdg, m0 as Address, 1, 5_000_000n);
+    await ix.tick();
+    expect(await tradesOf(t, 6)).toBe(1);
+    await chain.test.revert({ id: snap });
+    await buy(chain, acct(7), usdg, m1 as Address, 0, 7_000_000n);
+    await buy(chain, acct(7), usdg, m1 as Address, 0, 3_000_000n);
+    const got: string[] = [];
+    const sub = await t.sql.listen(CHANNEL, (p) => got.push(p));
+    await ix.tick();
+    await Bun.sleep(150);
+    expect(got.some((p) => JSON.parse(p).type === "reorg")).toBe(true);
+    await sub.unlisten();
+    expect(await tradesOf(t, 6)).toBe(0);
+    expect(await tradesOf(t, 7)).toBe(2);
+    const fresh = await db();
+    const ix2 = await openIndexer(cfg(fresh.url), { log });
+    await ix2.tick();
+    expect(await dump(t.sql)).toEqual(await dump(fresh.sql));
+    await ix.close();
+    await ix2.close();
+  }, 300_000);
+
+  test("a mismatch older than the window stops ingestion with reorgBeyondWindow", async () => {
+    const t = await db();
+    const ix = await openIndexer(cfg(t.url, { REORG_WINDOW: "2" }), { log });
+    await ix.tick();
+    const snap = await chain.test.snapshot();
+    for (let i = 0; i < 4; i++) await chain.test.mine({ blocks: 1 });
+    await ix.tick();
+    await chain.test.revert({ id: snap });
+    await chain.test.increaseTime({ seconds: 7 });
+    for (let i = 0; i < 6; i++) await chain.test.mine({ blocks: 1 });
+    expect((await ix.tick()).halted).toBe(true);
+    const [a] =
+      await t.sql`select severity, resolved_at from alerts where key = 'reorgBeyondWindow'`;
+    expect(a).toEqual({ severity: "critical", resolved_at: null });
+    const before = (await t.sql`select block from indexer_cursor`)[0]?.block;
+    expect((await ix.tick()).halted).toBe(true);
+    expect((await t.sql`select block from indexer_cursor`)[0]?.block).toBe(before);
+    await ix.close();
+  }, 300_000);
+});

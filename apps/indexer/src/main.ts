@@ -3,6 +3,7 @@ import { jsonLogger, safeErrorText, tickHealth } from "@closari/service";
 import { loadIndexerConfig } from "./config.ts";
 import { migrateOrRefuse, openIndexer, StartupError } from "./indexer.ts";
 import { MetaMismatchError, resetChainTables } from "./meta.ts";
+import { resyncFrom } from "./reorg.ts";
 
 const log = jsonLogger();
 
@@ -44,6 +45,21 @@ if (argv.includes("--reset")) {
 }
 
 const ix = await openIndexer(cfg, { log }).catch(refuse);
+
+const rf = argv.indexOf("--resync-from");
+if (rf >= 0) {
+  const block = Number(argv[rf + 1]);
+  try {
+    await resyncFrom(ix.ctx, block);
+  } catch (e) {
+    log("error", "resync refused", {
+      error: e instanceof RangeError ? e.message : safeErrorText(e),
+    });
+    await ix.close();
+    process.exit(1);
+  }
+  log("info", "resynced", { from: block });
+}
 log("info", "indexer started", {
   chainId: ix.ctx.chainId,
   factory: cfg.factory,

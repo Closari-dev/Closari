@@ -30,7 +30,7 @@ describe.skipIf(noPg())("raw sql helpers on an openDb client (I-4)", () => {
       .from(schema.withdrawRequests)
       .where(eq(schema.withdrawRequests.id, v));
     expect(row?.shares).toBe(v + 1n);
-    expect(row?.requestedAt.getTime()).toBe(1_800_000_000_000);
+    expect(row?.requestedAt?.getTime()).toBe(1_800_000_000_000);
   });
 
   test("jsonb round-trips, bigints as strings", async () => {

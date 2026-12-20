@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  HYPERTABLES,
   migrate,
   REORG_DELETES,
   refreshPrice1m,
@@ -33,6 +34,7 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
       select hypertable_name as n from timescaledb_information.hypertables
       where hypertable_schema = 'public' order by 1`;
     expect(h.map((r) => r.n)).toEqual(["pool_snapshots", "price_points", "trades"]);
+    expect(h.map((r) => r.n)).toEqual([...HYPERTABLES]);
     const [c] = await t.sql<{ n: string }[]>`
       select count(*)::text as n from timescaledb_information.jobs where proc_name = 'policy_compression'`;
     expect(c?.n).toBe("3");

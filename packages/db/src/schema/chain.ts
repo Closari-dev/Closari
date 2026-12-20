@@ -496,12 +496,16 @@ export const poolSnapshots = pgTable(
 export const withdrawRequests = pgTable("withdraw_requests", {
   id: uint("id").primaryKey(),
   owner: address("owner").notNull(),
-  receiver: address("receiver").notNull(),
+  /** Null only when requests(id) could not be read and no WithdrawDeferred names the receiver. */
+  receiver: address("receiver"),
   shares: uint("shares").notNull(),
-  requestedAt: tz("requested_at").notNull(),
+  /** Null when requests(id) could not be read (`reads_unavailable`). */
+  requestedAt: tz("requested_at"),
   processedAssets: uint("processed_assets"),
   processedBlock: num("processed_block"),
   deferred: boolean("deferred").notNull().default(false),
+  /** The WithdrawQueued row was stored flagged: requests(id) was already gone when it was read. */
+  readsUnavailable: boolean("reads_unavailable").notNull().default(false),
   block: num("block").notNull(),
 });
 

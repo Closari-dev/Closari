@@ -16,6 +16,7 @@ import { getAddress } from "viem";
 import type { IndexerConfig } from "./config.ts";
 import type { IndexerCtx } from "./context.ts";
 import { LogDecodeError } from "./decode.ts";
+import { installDerived } from "./derived/install.ts";
 import { coreAddresses, logFilters } from "./events.ts";
 import { ingestPage } from "./ingest.ts";
 import { loadKnown } from "./known.ts";
@@ -133,6 +134,7 @@ export async function openIndexer(
           );
       },
     });
+    installDerived(ctx);
     return buildIndexer(ctx, pager, rc, h.sql, () => h.close());
   } catch (e) {
     await h.close().catch(() => {});
@@ -182,8 +184,11 @@ export function buildIndexer(
     ctx,
     close,
     async tick() {
-      const head = await rc.client.getBlockNumber();
-      const secondary = rc.client2 ? await rc.client2.getBlockNumber().catch(() => null) : null;
+      // cacheTime 0: viem otherwise serves the head cached for a polling interval, and a tick must see the latest.
+      const head = await rc.client.getBlockNumber({ cacheTime: 0 });
+      const secondary = rc.client2
+        ? await rc.client2.getBlockNumber({ cacheTime: 0 }).catch(() => null)
+        : null;
       ctx.heads = { primary: head, secondary };
       await setState(sql, "indexer.heads", {
         primary: Number(head),

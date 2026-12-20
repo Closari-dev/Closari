@@ -254,13 +254,14 @@ export function scenarioLogs(): Log[] {
     ),
     L(iLMSRMarketAbi, "Claimed", { account: S.alice, amount: 15n * E6 }, at(S.m0, 26)),
     L(iLMSRMarketAbi, "ClaimDeferred", { account: S.bob, amount: 2n * E6 }, at(S.m2, 27)),
-    L(housePoolAbi, "WithdrawProcessed", { id: 1n, assets: 5_100n * E6 }, at(C.pool, 28, 0)),
+    // processQueue order: the refused payout's WithdrawDeferred, then WithdrawProcessed.
     L(
       housePoolAbi,
       "WithdrawDeferred",
       { receiver: S.receiver, assets: 5_100n * E6 },
-      at(C.pool, 28, 1),
+      at(C.pool, 28, 0),
     ),
+    L(housePoolAbi, "WithdrawProcessed", { id: 1n, assets: 5_100n * E6 }, at(C.pool, 28, 1)),
     L(
       housePoolAbi,
       "WithdrawClaimed",

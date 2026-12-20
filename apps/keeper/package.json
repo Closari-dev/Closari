@@ -4,7 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
-    ".": "./src/keeper.ts"
+    ".": "./src/keeper.ts",
+    "./config": "./src/config.ts",
+    "./mock": "./src/prices/mock.ts",
+    "./anvil": "./test/e2e/anvil.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
