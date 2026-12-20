@@ -3,13 +3,16 @@ import { InstrumentIcon } from "../InstrumentIcon.jsx";
 import { createApiClient } from "../live/api/client.ts";
 import type { Quote } from "../live/api/types.ts";
 import {
+  apiBlockTs,
   feeShare,
+  laterTs,
   NETWORK,
   priceAfter,
   quoteRequest,
   readSlippage,
   saveSlippage,
   slippageFromInput,
+  ticketClock,
   ticketReason,
   wadToFraction,
 } from "../live/desk.ts";
@@ -83,6 +86,8 @@ export default function LiveTicket({
   const key = `${view.address}|${side}|${outcome}|${shares ?? ""}|${account ?? ""}`;
   const [quote, setQuote] = useState<{ key: string; q: Quote } | null>(null);
   const [failure, setFailure] = useState<{ key: string; e: unknown } | null>(null);
+  // The API's block time from the last quote answer: block time only moves forward, so it holds for any market.
+  const [apiTs, setApiTs] = useState<number | null>(null);
   const trading = view.state === "TRADING";
 
   // Debounced; a newer input or price update aborts the request in flight.
@@ -97,9 +102,12 @@ export default function LiveTicket({
           if (ctrl.signal.aborted) return;
           setQuote({ key, q: r.data });
           setFailure(null);
+          setApiTs((prev) => laterTs(prev, apiBlockTs({ quote: r.data })));
         },
         (e: unknown) => {
-          if (!ctrl.signal.aborted) setFailure({ key, e });
+          if (ctrl.signal.aborted) return;
+          setFailure({ key, e });
+          setApiTs((prev) => laterTs(prev, apiBlockTs({ error: e })));
         },
       );
     }, DEBOUNCE_MS);
@@ -117,7 +125,7 @@ export default function LiveTicket({
     contracts: contracts ? "ready" : contractsError ? "error" : "loading",
     geoAllowsBuy: allows(geo, "buy"),
     state: view.state,
-    blockTs,
+    blockTs: ticketClock(blockTs, apiTs),
     haltTs: view.haltTs,
     shares,
     quoteError,

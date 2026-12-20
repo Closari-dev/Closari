@@ -9,6 +9,7 @@ import type {
 } from "../../src/live/api/types.ts";
 import {
   afterError,
+  apiBlockTs,
   BAD_SHARES,
   bAsShares,
   CONTRACTS_ERROR,
@@ -22,6 +23,7 @@ import {
   HALTED,
   historyQuery,
   intentAnswer,
+  laterTs,
   liveMarket,
   marketsOfDay,
   markValue,
@@ -56,6 +58,7 @@ import {
   slippageFromInput,
   stateBadge,
   terminalPath,
+  ticketClock,
   ticketReason,
   toPoints,
   tradeCash,
@@ -205,6 +208,14 @@ describe("chart data", () => {
     ]);
     expect(toPoints(h, 1)).toEqual([{ ts: 60, value: 0.6 }]);
   });
+  test("a trade point with a hole (null) for an outcome is skipped for that outcome", () => {
+    const h: History["points"] = [
+      { ts: 10, block: 1, tx: "0x01", logIndex: 0, pricesWad: [null, "500000000000000000"] },
+      { ts: 20, block: 2, tx: "0x02", logIndex: 0, pricesWad: ["250000000000000000", null] },
+    ];
+    expect(toPoints(h, 0)).toEqual([{ ts: 20, value: 0.25 }]);
+    expect(toPoints(h, 1)).toEqual([{ ts: 10, value: 0.5 }]);
+  });
 });
 
 describe("live market", () => {
@@ -306,6 +317,29 @@ describe("ticketReason", () => {
     expect(ticketReason(i)).toBe(POSITIONS_LOADING);
     expect(ticketReason({ ...i, held: 4_500_000n })).toBe("You hold 4.5 shares of this outcome.");
     expect(ticketReason({ ...i, held: 5_000_000n })).toBeNull();
+  });
+  test("the halt check reads the API's block time until the chain's first read arrives", () => {
+    const halted = new ApiError("MARKET_HALTED", 409, "", { market: "0x01", haltTs: 250 });
+    expect(apiBlockTs({ error: halted })).toBe(250);
+    expect(apiBlockTs({ quote: { blockTs: 180 } })).toBe(180);
+    expect(apiBlockTs({ error: new ApiError("MARKET_HALTED", 409, "") })).toBeNull();
+    expect(
+      apiBlockTs({ error: new ApiError("RATE_LIMITED", 429, "", { haltTs: 250 }) }),
+    ).toBeNull();
+    expect(apiBlockTs({ error: new Error("x") })).toBeNull();
+    expect(laterTs(null, 5)).toBe(5);
+    expect(laterTs(7, null)).toBe(7);
+    expect(laterTs(7, 5)).toBe(7);
+    expect(laterTs(5, 7)).toBe(7);
+    expect(ticketClock(null, null)).toBeNull();
+    expect(ticketClock(null, 250)).toBe(250);
+    expect(ticketClock(240, 250)).toBe(240);
+    // No chain read yet: the API's halt answer alone reports the halt, before the share count is checked.
+    const base = { ...ok, shares: null, haltTs: 250 };
+    expect(ticketReason({ ...base, blockTs: ticketClock(null, null) })).toBe(BAD_SHARES);
+    expect(
+      ticketReason({ ...base, blockTs: ticketClock(null, apiBlockTs({ error: halted })) }),
+    ).toBe(HALTED);
   });
   test("an up/down market awaiting its open is reported by the quote", () => {
     expect(ticketReason({ ...ok, quoteError: new ApiError("AWAITING_OPEN", 409, "") })).toBe(

@@ -221,6 +221,32 @@ export function ticketReason(i: ReasonInput): string | null {
   return null;
 }
 
+/**
+ * The API's latest block time as a quote answer shows it: the quote's `blockTs`, or the `haltTs` a MARKET_HALTED
+ * refusal reports (the API's head is at or past it). null for any other answer.
+ */
+export function apiBlockTs(
+  answer: { quote: Pick<Quote, "blockTs"> } | { error: unknown },
+): number | null {
+  if ("quote" in answer) return answer.quote.blockTs;
+  const e = answer.error;
+  if (!(e instanceof ApiError) || e.code !== "MARKET_HALTED") return null;
+  const t = e.details?.haltTs;
+  return typeof t === "number" && Number.isSafeInteger(t) ? t : null;
+}
+
+/** The later of two block times, either of which may be unknown. */
+export function laterTs(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  return b === null || a >= b ? a : b;
+}
+
+/** The block time the ticket's halt check reads: the chain's latest block, else the API's until the first chain
+ *  read arrives, so a halted market is reported without waiting for the RPC. */
+export function ticketClock(chainTs: number | null, apiTs: number | null): number | null {
+  return chainTs ?? apiTs;
+}
+
 /** The quoted outcome's price after the trade (the API sends every outcome's, computed off-chain). */
 export function priceAfter(q: Pick<Quote, "priceAfterWad" | "outcome">): bigint | null {
   const v = q.priceAfterWad[q.outcome];
