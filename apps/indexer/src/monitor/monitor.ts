@@ -114,13 +114,15 @@ async function invariants(
   return out;
 }
 
-/** The chain-reading checks need a database that matches the chain at the cursor: not while a backfill is far
- *  behind, and not before the first catch-up. A halted indexer's cursor stands still on purpose, and the reads are
- *  pinned to it, so a halt does not stop them. */
+/** The cursor-pinned checks (market invariants) need a database that matches the chain at the cursor, and a cursor
+ *  on the live branch: not before the first catch-up, not while a backfill is far behind (the gate is at most 100
+ *  blocks, so a node keeping about 128 blocks of state can always serve the reads), and not while ingestion is halted
+ *  (the cursor may sit on a dead branch). Pool solvency needs no database state and is read at the head instead. */
+export const SYNC_GATE_MAX = 100;
 export async function inSync(ix: IndexerCtx, cursor: bigint, head: bigint): Promise<boolean> {
   const target = head - BigInt(ix.cfg.confirmations);
-  if (target - cursor <= BigInt(ix.cfg.lagAlertBlocks)) return head > 0n;
-  return isHalted(ix.sql);
+  const gate = BigInt(Math.min(ix.cfg.lagAlertBlocks, SYNC_GATE_MAX));
+  return head > 0n && target - cursor <= gate && !(await isHalted(ix.sql));
 }
 
 export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
@@ -196,17 +198,21 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
       });
       const synced = await inSync(ix, cur.block, heads.primary);
       if (synced) {
-        // Markets traded in the latest page are checked at once (only raised here; the full sweep resolves).
+        // Markets traded since the last run are checked at once (only raised here; the full sweep resolves).
         await check("recentTrades", async () => {
-          for (const f of await invariants(ix, chain, [...ix.recentTrades], cur.block))
-            await run.raise(f);
+          const markets = [...ix.recentTrades];
+          for (const f of await invariants(ix, chain, markets, cur.block)) await run.raise(f);
+          for (const m of markets) ix.recentTrades.delete(m);
         });
+      }
+      // Solvency needs no database state: read at the head (less confirmations), so it stays watched while ingestion
+      // lags or is halted.
+      if (heads.primary > 0n)
         await check("pool", async () => {
-          const pool = await chain.pool(cur.block);
+          const pool = await chain.pool(target);
           await run.raiseAndSettle("poolSolvency:", poolSolvency(pool));
           await run.raiseAndSettle("poolReserve", [poolReserve(pool, ix.cfg.reservedAlertBps)]);
         });
-      }
       await setState(ix.sql, "indexer.lastMonitor", Math.floor(Date.now() / 1_000));
     },
   };

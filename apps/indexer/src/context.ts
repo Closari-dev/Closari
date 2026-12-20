@@ -67,7 +67,7 @@ export type IndexerCtx = {
   // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing (an async function) is a plain hook
   beforeIngest: ((ix: IndexerCtx) => Promise<void | "skip">)[];
   jobs: Job[];
-  /** Markets traded in the latest page (the monitor checks them at once). */
+  /** Markets traded since the monitor's last run: the monitor drains it (a tick never clears it). */
   recentTrades: Set<Address>;
   /** `secondaryDown`: a second RPC is configured but did not answer (so no gap can be measured). */
   heads: { primary: bigint; secondary: bigint | null; secondaryDown?: boolean };

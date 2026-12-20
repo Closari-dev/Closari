@@ -226,7 +226,6 @@ export function buildIndexer(
           halted: true,
         };
       }
-      ctx.recentTrades.clear();
       let skip = false;
       for (const step of ctx.beforeIngest) if ((await step(ctx)) === "skip") skip = true;
       if (await isHalted(sql)) {

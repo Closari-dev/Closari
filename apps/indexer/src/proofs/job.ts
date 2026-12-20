@@ -46,7 +46,7 @@ export const bundleJob: Job = {
         or exists (
           select 1 from markets m where m.token = s.token and m.day_id = s.day_id
           and m.final_block is not null and m.final_block > b.built_block))
-      order by s.day_id, s.token limit ${WINDOW}`)) as unknown as Row[];
+      order by (b.token is not null), s.day_id, s.token limit ${WINDOW}`)) as unknown as Row[];
     // Next due time = built_at + the wait for the attempts so far (state n): the most overdue come first, so bundles
     // still waiting out a long interval cannot crowd out newer ones whose wait has passed.
     const candidates = (await ix.db.execute(dsql`

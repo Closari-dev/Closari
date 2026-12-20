@@ -317,23 +317,16 @@ export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
 export const AGGREGATE_FROM = "indexer.aggregateFrom";
 
 /** After a rewind (each tick, after ingestion): refreshes price_1m from the fork's time, then drops the marker unless
- *  a newer rewind moved it. The background policy may be refreshing at the same moment (Postgres 55P03): a few
- *  retries, then the job fails and the marker stays for the next tick. */
+ *  a newer rewind moved it. A concurrent background refresh is retried inside
+ *  refreshPrice1m, which then leaves the range to the policy. */
 export const aggregateJob: Job = {
   name: "price1m.afterReorg",
   everyMs: 0,
   async run(ix: IndexerCtx) {
     const from = await getState<number>(ix.sql, AGGREGATE_FROM);
     if (from === null) return;
-    for (let i = 0; ; i++) {
-      try {
-        await refreshPrice1m(ix.sql, Number(from) > 0 ? Number(from) : null);
-        break;
-      } catch (e) {
-        if ((e as { code?: string }).code !== "55P03" || i >= 4) throw e;
-        await Bun.sleep(250 * (i + 1));
-      }
-    }
+    // refreshPrice1m retries a concurrent background refresh itself, then leaves the range to the policy.
+    await refreshPrice1m(ix.sql, Number(from) > 0 ? Number(from) : null);
     await ix.sql`delete from service_state where key = ${AGGREGATE_FROM} and value = to_jsonb(${String(from)}::bigint)`;
   },
 };

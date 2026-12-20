@@ -101,22 +101,38 @@ describe.skipIf(noPg())("monitor review fixes", () => {
     expect(await open()).toEqual([]);
   });
 
-  test("chain checks are skipped while a backfill is far behind, and run when halted at the cursor", async () => {
-    const bad = { ...pool, usdgBalance: 1n };
-    Object.assign(pool, bad);
+  test("market checks are skipped while a backfill is far behind or ingestion is halted; the pool stays watched at the head", async () => {
+    Object.assign(pool, { usdgBalance: 1n });
     ix.heads = { primary: BigInt(S.lastBlock) + 10_000n, secondary: null };
-    await cheap.run(ix);
-    expect(await open()).toEqual([]);
     marketAt = (a) => ({ ...healthy(a), liability: 999n });
     await t.sql`update markets set swept = false`;
+    blocks.length = 0;
     await sweep.run(ix);
-    expect(await open()).toEqual([]);
-    await setHalted(ix.sql, { block: 1, reason: "test" });
+    ix.recentTrades.add(S.m0);
     await cheap.run(ix);
+    // No market read at all; the pool was read at the head and is critical.
+    expect(blocks).toEqual([BigInt(S.lastBlock) + 10_000n]);
     expect(await open()).toEqual(["poolSolvency:usdg:critical"]);
-    await setHalted(ix.sql, null);
+    expect(ix.recentTrades.has(S.m0)).toBe(true); // kept for the next in-sync run
     Object.assign(pool, { usdgBalance: 1_000n });
+    ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
+    await setHalted(ix.sql, { block: 1, reason: "test" });
+    blocks.length = 0;
+    await sweep.run(ix);
+    await cheap.run(ix);
+    expect(blocks).toEqual([BigInt(S.lastBlock)]); // the pool read only
+    expect(await open()).toEqual([]);
+    await setHalted(ix.sql, null);
+    ix.recentTrades.clear();
     marketAt = healthy;
+    // The gate is at most 100 blocks, whatever LAG_ALERT_BLOCKS says.
+    ix.heads = { primary: BigInt(S.lastBlock) + 101n, secondary: null };
+    ix.recentTrades.add(S.m0);
+    await cheap.run(ix);
+    expect(ix.recentTrades.has(S.m0)).toBe(true);
+    ix.heads = { primary: BigInt(S.lastBlock) + 100n, secondary: null };
+    await cheap.run(ix);
+    expect(ix.recentTrades.size).toBe(0); // drained by the run that checked it
     ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
     await cheap.run(ix);
     expect(await open()).toEqual([]);

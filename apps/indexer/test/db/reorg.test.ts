@@ -90,7 +90,7 @@ describe.skipIf(noPg())("reorg on anvil (spec §12)", () => {
     for (let i = 0; i < 4; i++) await chain.test.mine({ blocks: 1 });
     await ix.tick();
     await chain.test.revert({ id: snap });
-    await chain.test.increaseTime({ seconds: 7 });
+    await chain.test.increaseTime({ seconds: 600 });
     for (let i = 0; i < 6; i++) await chain.test.mine({ blocks: 1 });
     expect((await ix.tick()).halted).toBe(true);
     const [a] =
