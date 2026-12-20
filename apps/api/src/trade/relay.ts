@@ -1,11 +1,10 @@
 import { lMSRMarketAbi } from "@closari/core";
-import { numeric, toAddress, toHex } from "@closari/db";
+import { jsonb, numeric, toAddress, toHex, tsParam } from "@closari/db";
 import { isInsufficientFunds, safeErrorText } from "@closari/service";
 import {
   type Abi,
   type Address,
   type Hex,
-  parseAbi,
   parseSignature,
   recoverTypedDataAddress,
   TransactionNotFoundError,
@@ -19,14 +18,20 @@ import {
   type IntentJson,
   intentFromJson,
   intentHash,
-  PERMIT2,
+  intentJson,
   permit2TypedData,
 } from "./intent.ts";
 import { marketMeta } from "./quote.ts";
 import { bumpReverts, pauseRelay, relayPaused, resetReverts } from "./relay-state.ts";
-import { maybeBroadcast, revertOf } from "./revert.ts";
+import { maybeBroadcast, nodeSawIt, revertOf } from "./revert.ts";
 import { type Call, FeeCapError, GasCeilingError, type Prepared, type TxSender } from "./sender.ts";
-import { type UsdgService, usdgAbi } from "./usdg.ts";
+import {
+  isIntentExecution,
+  nonceUsed,
+  SUPERSEDE_LOOKBACK_BLOCKS,
+  TRADE_EVENT,
+} from "./supersede.ts";
+import type { UsdgService } from "./usdg.ts";
 
 export const AUTO_PAUSE_REVERTS = 5;
 /** Receipt sweep period, and the age after which a `sent` row the chain does not know is marked dropped. */
@@ -37,13 +42,20 @@ export type RelayInput =
   | { intent: IntentJson; mode: "eip3009" | "permit2"; signature: Hex };
 export type RelayOutcome = "mined" | "reverted" | "superseded";
 type SentRow = { id: number; account: Address; market: Address; mode: string; intentId: Hex };
+type Receipt = {
+  status: "success" | "reverted";
+  gasUsed: bigint;
+  effectiveGasPrice: bigint;
+  blockNumber: bigint;
+};
 const b = (h: string) => Buffer.from(h.slice(2), "hex");
 /** Statuses that count against the caps (spec adjustment 21). A `sent` row holds its reservation (gas limit × max
  *  fee) in fee_wei until its receipt replaces it with the fee paid, so the gas cap never undercounts. */
 const COUNTED = ["sent", "mined", "reverted", "superseded"];
-const permit2Abi = parseAbi([
-  "function nonceBitmap(address owner, uint256 wordPos) view returns (uint256)",
-]);
+/** Statuses that block another relay of the same intent. A `dropped` row was never broadcast (or never reached the
+ *  chain), so the intent may be sent again over it. A `reverted` row blocks too: relays.intent_id is unique, and
+ *  reusing a reverted row would drop its spent gas and its trade from the caps. */
+const BLOCKING = ["sent", "mined", "reverted", "superseded"];
 
 /** The intent and its hash, or BAD_REQUEST: a client-sent intent can hold values no ABI word can carry. */
 function parseIntent(j: IntentJson): { t: Intent; id: Hex } {
@@ -110,6 +122,11 @@ export class RelayService {
       mode = input.mode;
     }
     const { t, id } = parsed;
+    if (!("intentId" in input))
+      await sql`insert into trade_intents (intent_id, owner, market, mode, intent, typed_data, expires_at)
+        values (${b(id)}, ${b(t.owner)}, ${b(t.market)}, ${mode}, ${jsonb(sql, intentJson(t))}, null,
+                ${tsParam(sql, Number(t.deadline > 4_102_444_800n ? 4_102_444_800n : t.deadline))})
+        on conflict (intent_id) do nothing`;
     // Only a market the indexer knows: the relayer never pays gas for a call into an arbitrary contract.
     await marketMeta(sql, t.market);
     const head = await deps.chain.head();
@@ -128,8 +145,7 @@ export class RelayService {
     if (!signer || signer !== t.owner) throw new ApiError("SIGNATURE_INVALID");
     // A contract wallet or an EIP-7702 delegated account can make its own call revert or burn gas at the relayer's
     // cost (a fallback, a hook on the token pull): such owners send their trades directly.
-    const code = await client.getCode({ address: t.owner });
-    if (code && code !== "0x") throw new ApiError("RELAY_OWNER_CONTRACT");
+    await this.refuseCode(t.owner);
     let call: Call;
     try {
       call =
@@ -170,6 +186,12 @@ export class RelayService {
     return this.exclusive(() => this.gateAndSend(t, id, mode, call));
   }
 
+  /** RELAY_OWNER_CONTRACT when the owner holds code (a contract wallet or an EIP-7702 delegation). */
+  private async refuseCode(owner: Address): Promise<void> {
+    const code = await this.deps.client?.getCode({ address: owner });
+    if (code && code !== "0x") throw new ApiError("RELAY_OWNER_CONTRACT");
+  }
+
   private async gateAndSend(
     t: Intent,
     id: Hex,
@@ -180,8 +202,10 @@ export class RelayService {
     const sql = deps.sql;
     // A pause can land while this request waited for the gate.
     if (!(await this.enabled())) throw new ApiError("RELAY_DISABLED");
-    const [dup] = await sql<{ id: number }[]>`select id from relays where intent_id = ${b(id)}`;
-    if (dup) throw new ApiError("RELAY_DUPLICATE", { relayId: Number(dup.id) });
+    const [dup] = await sql<{ id: number; status: string }[]>`
+      select id, status from relays where intent_id = ${b(id)}`;
+    if (dup && BLOCKING.includes(dup.status))
+      throw new ApiError("RELAY_DUPLICATE", { relayId: Number(dup.id) });
     const day = new Date(deps.now() * 1_000).toISOString().slice(0, 10);
     const [mine] = await sql<{ n: number }[]>`
       select count(*)::int as n from relays
@@ -201,6 +225,8 @@ export class RelayService {
       await this.pause("lowBalance", { relayer: this.sender.address });
       throw new ApiError("RELAY_DISABLED");
     }
+    // Again under the lock, just before signing: the owner may have delegated code since the first check.
+    await this.refuseCode(t.owner);
     let p: Prepared;
     try {
       p = await this.sender.prepare(call);
@@ -210,25 +236,37 @@ export class RelayService {
     await deps.alerts.clear("relayFeeCap");
     // The worst case of this transaction must fit too.
     if (spent + p.reserveWei > deps.cfg.relayDailyGasWei) throw new ApiError("RELAY_GLOBAL_CAP");
+    // A dropped row of the same intent is reused for the resend (it held nothing against the caps).
     const [row] = await sql<{ id: number }[]>`
       insert into relays (intent_id, account, market, mode, utc_day, status, tx, fee_wei)
       values (${b(id)}, ${b(t.owner)}, ${b(t.market)}, ${mode}, ${day}, 'sent', ${b(p.hash)},
               ${numeric(sql, p.reserveWei)})
-      on conflict (intent_id) do nothing returning id`;
+      on conflict (intent_id) do update set
+        account = excluded.account, market = excluded.market, mode = excluded.mode, utc_day = excluded.utc_day,
+        status = 'sent', tx = excluded.tx, fee_wei = excluded.fee_wei, gas_used = null, error_code = null,
+        created_at = now()
+      where relays.status = 'dropped'
+      returning id`;
     if (!row) throw new ApiError("RELAY_DUPLICATE");
     const relayId = Number(row.id);
     try {
       await this.sender.broadcast(p);
     } catch (e) {
-      if (maybeBroadcast(e)) {
+      if (maybeBroadcast(e) && (!nodeSawIt(e) || (await this.known(p.hash)))) {
         // It may be in the mempool: keep the row `sent` with its hash; the receipt sweep resolves it.
         deps.log("warn", "relay broadcast unconfirmed", { relayId, error: safeErrorText(e) });
         return { relayId, txHash: p.hash };
       }
       const funds = isInsufficientFunds(e);
       const name = revertOf(e);
-      await sql`update relays set status = 'dropped', fee_wei = null,
-        error_code = ${funds ? "INSUFFICIENT_FUNDS" : (name ?? "SEND_FAILED")} where id = ${relayId}`;
+      // Not broadcast (or the node does not hold this hash): the row is dropped and its reservation released.
+      const code = funds
+        ? "INSUFFICIENT_FUNDS"
+        : nodeSawIt(e)
+          ? "NONCE_TAKEN"
+          : (name ?? "SEND_FAILED");
+      await sql`update relays set status = 'dropped', fee_wei = null, error_code = ${code}
+        where id = ${relayId}`;
       deps.log("warn", "relay send failed", { relayId, error: safeErrorText(e) });
       if (funds) {
         await this.pause("lowBalance", { relayer: this.sender.address });
@@ -241,11 +279,20 @@ export class RelayService {
     return { relayId, txHash: p.hash };
   }
 
+  /** The node knows this transaction hash (pending or mined). An RPC failure counts as known: the sweep decides. */
+  private async known(hash: Hex): Promise<boolean> {
+    return (this.deps.client as NonNullable<ApiDeps["client"]>).getTransaction({ hash }).then(
+      () => true,
+      (x) => !(x instanceof TransactionNotFoundError),
+    );
+  }
+
   /** The ApiError for a failure before anything was signed or sent. */
   private async prepareError(e: unknown): Promise<unknown> {
     if (e instanceof GasCeilingError)
       return new ApiError("RELAY_GAS_LIMIT", {
         estimate: e.estimate.toString(),
+        gasLimit: e.limit.toString(),
         ceiling: this.deps.cfg.relayMaxGas.toString(),
       });
     if (e instanceof FeeCapError) {
@@ -278,21 +325,21 @@ export class RelayService {
     }
   }
 
-  /** Mined, reverted, or superseded (reverted because the same intent ran in another transaction). */
-  async settleReceipt(
-    relayId: number,
-    r: { status: "success" | "reverted"; gasUsed: bigint; effectiveGasPrice: bigint },
-  ): Promise<RelayOutcome | null> {
+  /** Mined, reverted, or superseded (reverted because the same intent was traded in another transaction). */
+  async settleReceipt(relayId: number, r: Receipt): Promise<RelayOutcome | null> {
     let outcome: RelayOutcome = r.status === "success" ? "mined" : "reverted";
+    let by: Hex | null = null;
     if (outcome === "reverted") {
       const row = await this.sentRow(relayId);
-      if (row && (await this.ranElsewhere(row))) outcome = "superseded";
+      by = row ? await this.executedElsewhere(row, r.blockNumber) : null;
+      if (by) outcome = "superseded";
     }
     const done = await this.recordOutcome(
       relayId,
       outcome,
       r.gasUsed,
       r.gasUsed * r.effectiveGasPrice,
+      by ? `SUPERSEDED_BY:${by}` : null,
     );
     return done ? outcome : null;
   }
@@ -312,32 +359,51 @@ export class RelayService {
       : null;
   }
 
-  /** The intent's EIP-3009 authorisation or Permit2 nonce is spent: someone else's transaction ran it. */
-  async ranElsewhere(row: SentRow): Promise<boolean> {
+  /** The transaction that traded this intent before the relayer's reverted one, or null. A spent nonce is not
+   *  enough (an owner can cancel or invalidate it without trading, which would hide their reverts from the
+   *  auto-pause): a successful transaction in the SUPERSEDE_LOOKBACK_BLOCKS up to the revert must carry the market's
+   *  Trade for this intent and USDG's pull of exactly maxTotal from the owner to the market, and no other superseded
+   *  row may already have claimed that transaction. */
+  async executedElsewhere(row: SentRow, atBlock: bigint): Promise<Hex | null> {
     const client = this.deps.client;
-    if (!client) return false;
+    const sql = this.deps.sql;
+    if (!client || (row.mode !== "eip3009" && row.mode !== "permit2")) return null;
     try {
-      if (row.mode === "eip3009")
-        return await client.readContract({
-          address: this.deps.contracts.usdg,
-          abi: usdgAbi,
-          functionName: "authorizationState",
-          args: [row.account, row.intentId],
-        });
-      const nonce = BigInt(row.intentId);
-      const bitmap = await client.readContract({
-        address: PERMIT2,
-        abi: permit2Abi,
-        functionName: "nonceBitmap",
-        args: [row.account, nonce >> 8n],
+      const spent = await nonceUsed(client, this.deps.contracts.usdg, {
+        mode: row.mode,
+        owner: row.account,
+        intentId: row.intentId,
       });
-      return ((bitmap >> (nonce & 255n)) & 1n) === 1n;
+      if (!spent) return null;
+      const [ti] = await sql<{ intent: IntentJson }[]>`
+        select intent from trade_intents where intent_id = ${b(row.intentId)}`;
+      if (!ti) return null;
+      const t = intentFromJson(ti.intent);
+      if (t.owner !== row.account || t.market !== row.market) return null;
+      const logs = await client.getLogs({
+        address: t.market,
+        event: TRADE_EVENT,
+        args: { owner: t.owner, outcome: t.outcome, builder: t.builder },
+        fromBlock: atBlock > SUPERSEDE_LOOKBACK_BLOCKS ? atBlock - SUPERSEDE_LOOKBACK_BLOCKS : 0n,
+        toBlock: atBlock,
+      });
+      for (const l of logs) {
+        const hash = l.transactionHash;
+        if (!hash || l.args.shares !== t.shares || !l.args.isBuy) continue;
+        const r = await client.getTransactionReceipt({ hash });
+        if (r.status !== "success" || !isIntentExecution(t, this.deps.contracts.usdg, r.logs))
+          continue;
+        const [claimed] =
+          await sql`select id from relays where error_code = ${`SUPERSEDED_BY:${hash}`}`;
+        if (!claimed) return hash;
+      }
+      return null;
     } catch (e) {
-      this.deps.log("warn", "relay nonce check failed", {
+      this.deps.log("warn", "relay execution check failed", {
         relayId: row.id,
         error: safeErrorText(e),
       });
-      return false;
+      return null;
     }
   }
 
@@ -348,10 +414,12 @@ export class RelayService {
     status: RelayOutcome,
     gasUsed: bigint,
     feeWei: bigint,
+    errorCode: string | null = null,
   ): Promise<boolean> {
     const sql = this.deps.sql;
     const [row] = await sql<{ id: number }[]>`
-      update relays set status = ${status}, gas_used = ${Number(gasUsed)}, fee_wei = ${numeric(sql, feeWei)}
+      update relays set status = ${status}, gas_used = ${Number(gasUsed)}, fee_wei = ${numeric(sql, feeWei)},
+        error_code = ${errorCode}
       where id = ${relayId} and status = 'sent' returning id`;
     if (!row) return false;
     if (status === "mined") await resetReverts(sql);

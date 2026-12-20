@@ -5,6 +5,8 @@ import { createApp } from "../../src/app.ts";
 import { checkSchema } from "../../src/deps.ts";
 import { call, testDeps, trpcGet, trpcPost } from "../support.ts";
 
+const INTENT = `0x${"ab".repeat(32)}`;
+
 describe.skipIf(noPg())("API reads over the scenario day", () => {
   let t: TestDb;
   let app: ReturnType<typeof createApp>;
@@ -15,6 +17,10 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
     await t.sql`insert into proof_bundles (token, day_id, block, bundle, level, verify_ok, recompute_ok, unavailable, built_block)
       select token, day_id, final_block, '{"ticker":"NVDA","markets":[]}'::jsonb, 1, true, true, false, final_block
       from settlements where kind = 0 and final on conflict do nothing`;
+    // A stored intent for trades.intent (GET /v1/intents/:intentId).
+    await t.sql`insert into trade_intents (intent_id, owner, market, mode, intent, expires_at)
+      values (decode(${INTENT.slice(2)}, 'hex'), decode(${S.bob.slice(2)}, 'hex'), decode(${S.m0.slice(2)}, 'hex'),
+              'eip3009', ${JSON.stringify({ deadline: "1795700000" })}::jsonb, now() + interval '1 hour')`;
     app = createApp(testDeps(t.sql));
   });
   afterAll(async () => {
@@ -52,6 +58,7 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
         "GET",
       ],
       ["/v1/status", "status.get", {}, "GET"],
+      [`/v1/intents/${INTENT}`, "trades.intent", { intentId: INTENT }, "GET"],
       ["/v1/stats", "stats.get", {}, "GET"],
     ];
     for (const [rest, name, input, method] of cases) {

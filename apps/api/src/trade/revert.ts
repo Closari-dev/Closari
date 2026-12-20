@@ -4,6 +4,7 @@ import {
   ContractFunctionRevertedError,
   ExecutionRevertedError,
   HttpRequestError,
+  NonceTooLowError,
   TimeoutError,
 } from "viem";
 
@@ -23,11 +24,22 @@ export function revertOf(e: unknown): string | null {
 const KNOWN = /already known|known transaction|nonce too low/i;
 
 /** A broadcast failure after which the transaction may still be in the mempool: a timeout, a lost connection, or a
- *  node that already holds it (a retried send). The row stays `sent` for the receipt sweep to resolve. */
+ *  node that reports the nonce or the transaction as already seen (a retried send). */
 export function maybeBroadcast(e: unknown): boolean {
   if (!(e instanceof BaseError)) return false;
   if (e.walk((x) => x instanceof TimeoutError || x instanceof HttpRequestError)) return true;
+  return nodeSawIt(e);
+}
+
+/** The node answered that the nonce or the transaction is already known. Whether this transaction is the one it
+ *  holds is not certain ("nonce too low" can mean another transaction took the nonce): the caller asks for the hash. */
+export function nodeSawIt(e: unknown): boolean {
   return (
-    e.walk((x) => x instanceof BaseError && KNOWN.test(`${x.shortMessage} ${x.details}`)) !== null
+    e instanceof BaseError &&
+    e.walk(
+      (x) =>
+        x instanceof NonceTooLowError ||
+        (x instanceof BaseError && KNOWN.test(`${x.shortMessage} ${x.details}`)),
+    ) !== null
   );
 }

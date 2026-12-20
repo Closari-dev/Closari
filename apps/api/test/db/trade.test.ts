@@ -5,19 +5,36 @@ import { noPg } from "@closari/db/testing";
 import { send, usdgAbi } from "@closari/indexer/testing";
 import { acct, PERMIT2 } from "@closari/keeper/anvil";
 import { revertName, withErrors } from "@closari/service";
-import { type Abi, type Address, createWalletClient, type Hex, http, parseSignature } from "viem";
+import {
+  type Abi,
+  type Address,
+  BaseError,
+  createWalletClient,
+  type Hex,
+  http,
+  parseAbi,
+  parseSignature,
+} from "viem";
 import { foundry } from "viem/chains";
 import { createApp } from "../../src/app.ts";
 import { loadApiConfig } from "../../src/config.ts";
 import { type ApiDeps, openApi } from "../../src/deps.ts";
 import { FALLBACK_GAS } from "../../src/trade/build.ts";
-import { type IntentJson, intentFromJson } from "../../src/trade/intent.ts";
-import type { RelayService } from "../../src/trade/relay.ts";
+import {
+  type IntentJson,
+  intentFromJson,
+  RECEIVE_WITH_AUTHORIZATION,
+} from "../../src/trade/intent.ts";
+import { RelayService } from "../../src/trade/relay.ts";
 import { relayReverts, resetReverts, resumeRelay } from "../../src/trade/relay-state.ts";
 import { deriveDomain, type UsdgService } from "../../src/trade/usdg.ts";
 import { type Stack, startStack } from "../stack.ts";
 import { call } from "../support.ts";
 
+const permit2Abi = parseAbi(["function invalidateUnorderedNonces(uint256 wordPos, uint256 mask)"]);
+const receiveAbi = parseAbi([
+  "function receiveWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)",
+]);
 const PORT = Number(process.env.API_TRADE_TEST_RPC_PORT ?? 18602);
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const post = (s: Stack, path: string, body: unknown, app = s.app) =>
@@ -240,6 +257,10 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
   });
 
   test("gas limit is at least the estimate × 1.2; an unfunded owner gets the fallback and fundsChecked false", async () => {
+    // The market's accumulators are written only when time has moved since its last trade, which changes the
+    // estimate by an SSTORE: move the clock so both estimates below take the same path.
+    await s.chain.test.increaseTime({ seconds: 5 });
+    await s.chain.test.mine({ blocks: 1 });
     const b = await data(
       post(s, "/v1/trades/build", {
         market: m0,
@@ -470,14 +491,29 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     await s.t.sql`update relays set status = 'dropped' where id = ${freshRow as number}`;
   });
 
-  test("a reverted relay whose intent ran in another transaction is superseded and not counted", async () => {
+  const blockNow = async () => (await s.chain.client.getBlock()).number;
+  const relayRow = async (intentId: string, owner: Address, mode: "eip3009" | "permit2") => {
+    const [r] = await s.t.sql`
+      insert into relays (intent_id, account, market, mode, utc_day, status)
+      values (${Buffer.from(intentId.slice(2), "hex")}, ${Buffer.from(owner.slice(2), "hex")},
+              ${Buffer.from(m0.slice(2), "hex")}, ${mode}, '2000-01-01', 'sent') returning id`;
+    return Number(r?.id);
+  };
+  const reverted = async (blockNumber: bigint) => ({
+    status: "reverted" as const,
+    gasUsed: 60_000n,
+    effectiveGasPrice: 1n,
+    blockNumber,
+  });
+
+  test("a reverted relay whose intent was traded in another transaction is superseded and not counted", async () => {
     await resetReverts(s.t.sql);
     const relay = s.deps.services.relay as RelayService;
     const { build, signature } = await signedBuy(acct(9));
     const t = intentFromJson(build.intent as IntentJson);
     const sig = parseSignature(signature);
     // Someone else sends the same signed buy directly.
-    await send(s.chain, acct(0), m0, lMSRMarketAbi, "buyWithAuthorization", [
+    const done = await send(s.chain, acct(0), m0, lMSRMarketAbi, "buyWithAuthorization", [
       t,
       0n,
       t.deadline,
@@ -485,27 +521,67 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       sig.r,
       sig.s,
     ]);
-    const [r] = await s.t.sql`
-      insert into relays (intent_id, account, market, mode, utc_day, status)
-      values (${Buffer.from((build.intentId as string).slice(2), "hex")}, ${Buffer.from(t.owner.slice(2), "hex")},
-              ${Buffer.from(m0.slice(2), "hex")}, 'eip3009', '2000-01-01', 'sent') returning id`;
-    expect(
-      await relay.settleReceipt(Number(r?.id), {
-        status: "reverted",
-        gasUsed: 60_000n,
-        effectiveGasPrice: 1n,
-      }),
-    ).toBe("superseded");
+    const id = await relayRow(build.intentId as string, t.owner, "eip3009");
+    expect(await relay.settleReceipt(id, await reverted(await blockNow()))).toBe("superseded");
     expect(await reverts()).toBe(0);
+    const [row] = await s.t.sql`select error_code from relays where id = ${id}`;
+    expect(row?.error_code).toBe(`SUPERSEDED_BY:${done.transactionHash}`);
     const [other] = await fakeSent(1);
-    expect(
-      await relay.settleReceipt(other as number, {
-        status: "reverted",
-        gasUsed: 60_000n,
-        effectiveGasPrice: 1n,
-      }),
-    ).toBe("reverted");
+    expect(await relay.settleReceipt(other as number, await reverted(await blockNow()))).toBe(
+      "reverted",
+    );
     expect(await reverts()).toBe(1);
+    await resetReverts(s.t.sql);
+  });
+
+  test("a nonce spent without a trade is a counted revert: Permit2 invalidateUnorderedNonces, and an EIP-3009 authorisation to another payee", async () => {
+    await resetReverts(s.t.sql);
+    const relay = s.deps.services.relay as RelayService;
+    // Permit2: the owner invalidates the intent's nonce, so the relayed buy reverts.
+    const p = await signedBuy(acct(7), "permit2");
+    const nonce = BigInt(p.build.intentId as string);
+    await send(s.chain, acct(7), PERMIT2, permit2Abi, "invalidateUnorderedNonces", [
+      nonce >> 8n,
+      1n << (nonce & 255n),
+    ]);
+    const pid = await relayRow(p.build.intentId as string, acct(7).address, "permit2");
+    expect(await relay.settleReceipt(pid, await reverted(await blockNow()))).toBe("reverted");
+    expect(await reverts()).toBe(1);
+    // EIP-3009: the owner spends the intent's nonce on an authorisation paid to themself (what
+    // cancelAuthorization does on FiatToken-style USDG; MockUSDG has no cancelAuthorization).
+    const owner = acct(9);
+    const e = await signedBuy(owner);
+    const td = e.build.typedData as { domain: Record<string, unknown> };
+    const validBefore = 2n ** 62n;
+    const self = parseSignature(
+      await owner.signTypedData({
+        domain: td.domain,
+        types: { ReceiveWithAuthorization: RECEIVE_WITH_AUTHORIZATION },
+        primaryType: "ReceiveWithAuthorization",
+        message: {
+          from: owner.address,
+          to: owner.address,
+          value: 1n,
+          validAfter: 0n,
+          validBefore,
+          nonce: e.build.intentId as Hex,
+        },
+      } as never),
+    );
+    await send(s.chain, owner, s.usdg, receiveAbi, "receiveWithAuthorization", [
+      owner.address,
+      owner.address,
+      1n,
+      0n,
+      validBefore,
+      e.build.intentId,
+      Number(self.v),
+      self.r,
+      self.s,
+    ]);
+    const eid = await relayRow(e.build.intentId as string, owner.address, "eip3009");
+    expect(await relay.settleReceipt(eid, await reverted(await blockNow()))).toBe("reverted");
+    expect(await reverts()).toBe(2);
     await resetReverts(s.t.sql);
   });
 
@@ -535,6 +611,25 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(e).toMatchObject({ code: "RELAY_GAS_LIMIT", details: { ceiling: "60000" } });
     expect(BigInt(e.details?.estimate as string) > 60_000n).toBe(true);
     await close(tight);
+    // A ceiling above the estimate but below estimate × (1 + margin) is refused too: the margin is never cut.
+    const est = BigInt(e.details?.estimate as string);
+    const near = await openApi(
+      loadApiConfig({ ...s.env, RELAY_MAX_GAS: (est + 1_000n).toString() }),
+      { log: () => {} },
+    );
+    const n = await err(
+      post(
+        s,
+        "/v1/trades/relay",
+        { intentId: y.build.intentId, signature: y.signature },
+        createApp(near),
+      ),
+    );
+    expect(n).toMatchObject({ code: "RELAY_GAS_LIMIT" });
+    expect(BigInt(n.details?.gasLimit as string) >= ((est - 5_000n) * 12_500n) / 10_000n).toBe(
+      true,
+    );
+    await close(near);
     expect(
       await s.t
         .sql`select id from relays where intent_id = ${Buffer.from((y.build.intentId as string).slice(2), "hex")}`,
@@ -558,6 +653,74 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     await close(capped);
     await s.chain.test.setNextBlockBaseFeePerGas({ baseFeePerGas: 1_000_000_000n });
     await s.chain.test.mine({ blocks: 1 });
+  });
+
+  test("GET /v1/intents: unknown, built, dropped (a nonce the node never saw), then resent over the dropped row and mined", async () => {
+    const unknown = `0x${"77".repeat(32)}`;
+    expect(await err(call(s.app, `/v1/intents/${unknown}`))).toMatchObject({ code: "NOT_FOUND" });
+    const owner = acct(11);
+    const x = await signedBuy(owner);
+    const built = await data(call(s.app, `/v1/intents/${x.build.intentId}`));
+    expect(built).toMatchObject({
+      intentId: x.build.intentId,
+      owner: owner.address,
+      market: m0,
+      mode: "eip3009",
+      deadline: Number((x.build.intent as { deadline: string }).deadline),
+      stored: true,
+      modeCurrent: true,
+      executed: false,
+      relay: null,
+    });
+    // A broadcast answered with "nonce too low" for a hash the node does not hold: dropped, reservation released.
+    const real = (s.deps.services.relay as RelayService).sender;
+    const stub = Object.assign(Object.create(real), {
+      broadcast: async () => {
+        throw new BaseError("nonce too low");
+      },
+    });
+    const stubbed = new RelayService(s.deps, stub);
+    const failed = await stubbed
+      .relay({ intentId: x.build.intentId as Hex, signature: x.signature })
+      .then(
+        () => null,
+        (e: { code?: string }) => e.code,
+      );
+    expect(failed).toBe("UPSTREAM_RPC");
+    const [row] = await s.t
+      .sql`select id, status, fee_wei, error_code from relays where intent_id = ${Buffer.from((x.build.intentId as string).slice(2), "hex")}`;
+    expect([row?.status, row?.fee_wei, row?.error_code]).toEqual(["dropped", null, "NONCE_TAKEN"]);
+    const dropped = await data(call(s.app, `/v1/intents/${x.build.intentId}`));
+    expect(dropped.relay).toMatchObject({
+      relayId: Number(row?.id),
+      status: "dropped",
+      errorCode: "NONCE_TAKEN",
+    });
+    expect(typeof (dropped.relay as { createdAt: unknown }).createdAt).toBe("number");
+    // The dropped row does not block a resend, and the resend counts against the caps.
+    const day = new Date().toISOString().slice(0, 10);
+    const count = async () =>
+      (
+        await s.t
+          .sql`select count(*)::int as n from relays where utc_day = ${day} and status in ('sent', 'mined', 'reverted', 'superseded')`
+      )[0]?.n as number;
+    const before = await count();
+    const r = await data(
+      post(s, "/v1/trades/relay", { intentId: x.build.intentId, signature: x.signature }),
+    );
+    expect(r.relayId).toBe(Number(row?.id));
+    expect(await waitMined(r.relayId as number)).toBe("mined");
+    expect(await count()).toBe(before + 1);
+    await Bun.sleep(300); // the API pins reads to its head, cached for 250 ms
+    const mined = await data(call(s.app, `/v1/intents/${x.build.intentId}`));
+    expect(mined).toMatchObject({ executed: true, relay: { status: "mined", errorCode: null } });
+    expect((mined.relay as { txHash: string }).txHash).toBe(r.txHash as string);
+    // A mined intent blocks a third send.
+    expect(
+      await err(
+        post(s, "/v1/trades/relay", { intentId: x.build.intentId, signature: x.signature }),
+      ),
+    ).toMatchObject({ code: "RELAY_DUPLICATE" });
   });
 
   test("a rebuild of the same intent in another mode is refused", async () => {

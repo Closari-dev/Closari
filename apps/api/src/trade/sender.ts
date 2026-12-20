@@ -23,9 +23,12 @@ export type Prepared = {
   reserveWei: bigint;
 };
 
-/** The estimate is above RELAY_MAX_GAS. */
+/** The estimate with its margin is above RELAY_MAX_GAS. */
 export class GasCeilingError extends Error {
-  constructor(readonly estimate: bigint) {
+  constructor(
+    readonly estimate: bigint,
+    readonly limit: bigint,
+  ) {
     super("gas estimate above the relay ceiling");
     this.name = "GasCeilingError";
   }
@@ -86,9 +89,10 @@ export class TxSender {
     const req = { ...call, abi: withErrors(call.abi), account: this.address } as never;
     await c.simulateContract(req);
     const est = await c.estimateContractGas(req);
-    if (est > this.o.maxGas) throw new GasCeilingError(est);
-    const withMargin = (est * (10_000n + BigInt(this.o.gasMarginBps))) / 10_000n;
-    const gas = withMargin < this.o.maxGas ? withMargin : this.o.maxGas;
+    // The limit is the estimate with the full margin (D34, never below 20%); a limit above the ceiling is refused,
+    // never clamped.
+    const gas = (est * (10_000n + BigInt(this.o.gasMarginBps))) / 10_000n;
+    if (gas > this.o.maxGas) throw new GasCeilingError(est, gas);
     const [block, fees] = await Promise.all([c.getBlock(), c.estimateFeesPerGas()]);
     let maxFeePerGas = fees.maxFeePerGas;
     if (this.o.maxFeeGwei !== undefined) {

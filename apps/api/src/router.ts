@@ -6,6 +6,7 @@ import { buildersGet } from "./procs/builders.ts";
 import { calendarRange } from "./procs/calendar.ts";
 import { claimsBuild } from "./procs/claims.ts";
 import { marketsHistory } from "./procs/history.ts";
+import { intentsGet } from "./procs/intents.ts";
 import { marketsGet, marketsList, marketsTrades } from "./procs/markets.ts";
 import { poolGet } from "./procs/pool.ts";
 import { poolBuild } from "./procs/poolbuild.ts";
@@ -76,7 +77,7 @@ export const appRouter = t.router({
     trades: q(marketsTrades),
     quote: q(marketsQuote),
   }),
-  trades: t.router({ build: m(tradesBuild), relay: m(tradesRelay) }),
+  trades: t.router({ build: m(tradesBuild), relay: m(tradesRelay), intent: q(intentsGet) }),
   positions: t.router({ get: q(positionsGet) }),
   accounts: t.router({ get: q(accountsGet) }),
   claims: t.router({ build: m(claimsBuild) }),
@@ -97,6 +98,7 @@ export const ALL_PROCS: AnyProc[] = [
   marketsQuote,
   tradesBuild,
   tradesRelay,
+  intentsGet,
   marketsGet,
   positionsGet,
   accountsGet,
