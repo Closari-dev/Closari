@@ -314,7 +314,7 @@ CREATE TABLE "proof_bundles" (
 	"bundle" jsonb NOT NULL,
 	"level" smallint NOT NULL,
 	"verify_ok" boolean NOT NULL,
-	"recompute_ok" boolean NOT NULL,
+	"recompute_ok" boolean,
 	"unavailable" boolean NOT NULL,
 	"built_block" bigint NOT NULL,
 	"built_at" timestamp with time zone DEFAULT now() NOT NULL,

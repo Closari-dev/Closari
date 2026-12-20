@@ -28,8 +28,9 @@ export type Submission = {
 export type SideResult = {
   final: boolean;
   tier: TierName;
-  price8: string;
-  conf8: string;
+  /** null only when no price was ever submitted (dayVoid NO_PRICE, tier NONE): no zero stands in for it. */
+  price8: string | null;
+  conf8: string | null;
   publishTime: number | null;
   firstSubmitTs: number | null;
   dayVoid: VoidReasonName;
@@ -43,7 +44,8 @@ export type CrossCheckInfo = {
   answer8: string | null;
   updatedAt: number | null;
   fresh: boolean;
-  diffBps: number | null;
+  /** uint, decimal string (D30). */
+  diffBps: string | null;
 };
 export type Recomputed = {
   state: "RESOLVED" | "VOIDED";
@@ -67,9 +69,12 @@ export type Verification = {
   ok: boolean;
   checks: Record<string, boolean>;
   notes: string[];
-  recomputeOk: boolean;
+  /** null: no recompute ran (a malformed bundle). */
+  recomputeOk: boolean | null;
   verifier: string;
   verifiedAtBlock: number;
+  /** trustFingerprint() when verified: a bundle verified under other pinned trust is re-verified. */
+  trust?: string;
 };
 export type Bundle = {
   token: Address;

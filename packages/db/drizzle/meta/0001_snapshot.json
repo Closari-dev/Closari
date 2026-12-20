@@ -2310,7 +2310,7 @@
           "name": "recompute_ok",
           "type": "boolean",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "unavailable": {
           "name": "unavailable",

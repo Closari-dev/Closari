@@ -36,6 +36,7 @@ export const TEST_CFG: IndexerConfig = {
   rpcConcurrency: 4,
   lagAlertBlocks: 300,
   reservedAlertBps: 3_500,
+  monitorEveryMs: 15_000,
 };
 
 /** An IndexerCtx over a test database and a stub reader (no RPC). */

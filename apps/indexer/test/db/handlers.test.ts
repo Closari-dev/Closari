@@ -12,6 +12,7 @@ import {
   scenarioReader,
   seedScenario,
   testCtx,
+  waitFor,
 } from "../support/index.ts";
 
 const counts = async (t: TestDb) => {
@@ -73,7 +74,15 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
     expect(await counts(t)).toEqual(EXPECTED);
     const [cur] = await t.sql`select block from indexer_cursor where stream = 'main'`;
     expect(Number(cur?.block)).toBe(S.lastBlock);
-    await Bun.sleep(100);
+    const count = (x: string) => got.filter((p) => JSON.parse(p).type === x).length;
+    await waitFor(
+      () =>
+        count("trade") >= 4 &&
+        count("prices") >= 4 &&
+        count("market") >= 3 &&
+        count("settlement") >= 4,
+      "the notifications",
+    );
     const types = got.map((p) => JSON.parse(p).type);
     expect(types.filter((x) => x === "trade").length).toBe(4);
     expect(types.filter((x) => x === "prices").length).toBe(4);

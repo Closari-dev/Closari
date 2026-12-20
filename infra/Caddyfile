@@ -1,8 +1,18 @@
 {$CLOSARI_DOMAIN} {
-	root * /srv/site
 	encode zstd gzip
-	try_files {path} /index.html
-	file_server
+	# Access log without credentials: a WebSocket client may offer its API key in Sec-WebSocket-Protocol and a request
+	# may carry Authorization. Neither is ever written to the log.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>Sec-Websocket-Protocol delete
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+			}
+		}
+	}
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
@@ -10,14 +20,32 @@
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 	}
-	@hashed path /assets/*
-	header @hashed Cache-Control "public, max-age=31536000, immutable"
-	@static path /fonts/* /art/*
-	header @static Cache-Control "public, max-age=86400"
-	@shell {
-		not path /assets/* /fonts/* /art/* *.*
+	# M5a API. The proxy overwrites the client-IP and geofence headers; a client can never set them. The API trusts
+	# them only from this proxy's address (TRUSTED_PROXY_CIDRS in docker-compose.yml). Caddy upgrades WebSocket
+	# connections (/api/v1/stream) on its own. This host has no geo source, so the country, region and ASN headers
+	# are removed; set them here from a GeoIP lookup when one exists (a missing country passes in GEOFENCE_MODE=header).
+	handle_path /api/* {
+		reverse_proxy api:18620 {
+			header_up X-Real-IP {remote_host}
+			header_up -X-Forwarded-For
+			header_up -X-Closari-Country
+			header_up -X-Closari-Region
+			header_up -X-Closari-ASN
+		}
 	}
-	header @shell Cache-Control "no-cache"
-	@indexhtml path /index.html
-	header @indexhtml Cache-Control "no-cache"
+	handle {
+		root * /srv/site
+		try_files {path} /index.html
+		file_server
+		@hashed path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		@static path /fonts/* /art/*
+		header @static Cache-Control "public, max-age=86400"
+		@shell {
+			not path /assets/* /fonts/* /art/* *.*
+		}
+		header @shell Cache-Control "no-cache"
+		@indexhtml path /index.html
+		header @indexhtml Cache-Control "no-cache"
+	}
 }

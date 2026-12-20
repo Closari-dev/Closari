@@ -23,6 +23,7 @@ BEGIN
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO closari_indexer;
     -- The API owns these tables; the indexer only reads them.
     REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON api_keys, api_key_links, trade_intents, relays FROM closari_indexer;
-    REVOKE USAGE ON SEQUENCE relays_id_seq FROM closari_indexer;
+    -- UPDATE too: when the indexer owns the sequence (production), it holds UPDATE, and nextval() accepts either.
+    REVOKE USAGE, UPDATE ON SEQUENCE relays_id_seq FROM closari_indexer;
   END IF;
 END $$;

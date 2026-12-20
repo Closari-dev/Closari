@@ -1,0 +1,32 @@
+// Fixed English strings for every error code (spec §8.7). Checked by scripts/checks/check-api-copy.ts.
+export const ERROR_MESSAGES = {
+  BAD_REQUEST: "The request does not match the schema.",
+  NOT_FOUND: "Nothing was found for this request.",
+  API_KEY_INVALID: "The API key is unknown or was deleted.",
+  STAKE_LINK_INVALID: "The stake link signature, time or account is not valid.",
+  GEO_BLOCKED:
+    "New positions cannot be opened from this jurisdiction through this API. Exits stay open.",
+  RATE_LIMITED: "Too many requests. Wait and try again.",
+  MARKET_NOT_TRADING: "This market is not trading.",
+  MARKET_HALTED: "This market is past its halt time.",
+  AWAITING_OPEN: "This up-or-down market is waiting for its session open.",
+  CORPORATE_ACTION_STOP: "Trading is stopped for a corporate action on this stock token.",
+  SIMULATION_REVERTED: "The transaction would revert.",
+  INTENT_EXPIRED: "The intent deadline has passed.",
+  USDG_MODE_CHANGED: "The signing mode changed since this trade was built. Build it again.",
+  SIGNATURE_INVALID: "The signature does not match the intent owner.",
+  RELAY_DISABLED: "Relaying is not available now. Send the transaction directly.",
+  RELAY_ACCOUNT_CAP: "This account has used today's relayed trades.",
+  RELAY_GLOBAL_CAP: "Today's relay budget is used up. Send the transaction directly.",
+  RELAY_DUPLICATE: "This intent was already relayed.",
+  RELAY_OWNER_CONTRACT:
+    "This account holds code (a contract or a delegated account), so it is not relayed. Send the transaction directly.",
+  RELAY_GAS_LIMIT:
+    "This trade needs more gas than the relayer allows. Send the transaction directly.",
+  RELAY_FEE_CAP:
+    "Network fees are above the relayer fee cap now. Try again later or send the transaction directly.",
+  STREAM_BACKPRESSURE: "The stream connection fell too far behind and was closed.",
+  UPSTREAM_RPC: "The chain could not be read. Try again.",
+  INDEXER_BEHIND: "The indexer has not reached the requested block yet.",
+  INTERNAL: "Something went wrong on the server.",
+} as const;

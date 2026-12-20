@@ -1,8 +1,25 @@
 {
-  "source": "Pyth core 0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a on chain 4663: wormhole() then getGuardianSet(index); validDataSources(); quorum measured on the Wormhole contract with eth_call state overrides (scripts/guardian-sets.ts)",
-  "wormhole": null,
-  "fetched": null,
-  "dataSources": [],
-  "quorum": null,
-  "sets": {}
+  "source": "Pyth core 0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a on chain 4663: wormhole() then getGuardianSet(index) for the current and every pinned index (keys, count, expirationTime); validDataSources(); quorum measured on the Wormhole contract with eth_call state overrides (scripts/guardian-sets.ts)",
+  "wormhole": "0xb27e5ca259702f209a29225d0eDdC131039C9933",
+  "fetched": "2026-12-20",
+  "dataSources": [
+    {
+      "chain": 26,
+      "emitter": "0x507974686e6574507974686e6574507974686e6574507974686e657450797468"
+    }
+  ],
+  "quorum": "majority",
+  "sets": {
+    "1": {
+      "keys": [
+        "0x41534bB176E461A3fb30479400f210549eCCE638",
+        "0x6502987B62F21Cab7eb5cCd8f0173084b60d5B41",
+        "0x44A3e8F6a382412CF6BB90A3F8106e68977476C9",
+        "0x13Edc776d3063549fdB0702Af182Edc905A539d4",
+        "0x3af088854bB768065f4929e5BbdfA4Cbb04C9aF9"
+      ],
+      "count": 5,
+      "expirationTime": 0
+    }
+  }
 }

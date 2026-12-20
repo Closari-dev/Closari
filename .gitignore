@@ -19,3 +19,5 @@ docs/internal/
 
 # Local-only reports (keeper gas report from the end-to-end test)
 apps/keeper/*.local.json
+infra/indexer.env
+infra/api.env

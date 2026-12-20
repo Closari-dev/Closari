@@ -49,6 +49,61 @@ The keeper (`apps/keeper`, M4) runs the daily cycle against the devnet with `PRI
 
 Gas: the M4 end-to-end run measured the figures in `security/triage.md` ("Gas (M4)"); a day for 12 tokens is about 12 × (`listDay` + `recordOpen` + `submitClose` + `settleMarkets`) + 8 × 12 × (`distribute` or `sweep`) + claims. A hot spare is the same service with its own key and `ACTION_DELAY_SECONDS=20`, installed under its own unit name (for example `closari-keeper-spare.service`) with its own env file. A spare on the same host shares the primary's failure domain (host, network, RPC): prefer separate infrastructure.
 
+### Indexer and API (M5a)
+
+The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + TimescaleDB, keeps derived tables, builds settlement proof bundles and runs the monitor; the API (`apps/api`) serves `/v1` (REST), `/trpc` and `WS /v1/stream` on `127.0.0.1:18620`. Neither is installed by a plain `deploy.sh` run.
+
+1. `WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>` (the deploy user needs Docker access; the script checks and says so) starts the `closari-postgres` container (published on `127.0.0.1:18632` only, 512 MB with no extra swap, explicit worker limits), reading the superuser password from a bind-mounted file, creates the `closari_indexer` and `closari_api` roles with random passwords, writes `/opt/closari/indexer.env` and `/opt/closari/api.env` (mode 600; `FACTORY_ADDRESS`, `START_BLOCK` and, on the devnet, the relayer's anvil test key), places Permit2's code on the devnet and applies the migrations as `closari_indexer`. On a devnet that already runs contracts deployed before M5a, make the first install `REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`: it resets the chain and deploys the same contracts again from the deployer's nonce 0, so every address stays the same, and the env files get a `START_BLOCK` from that deployment. No secret is ever passed as a command argument: passwords live in `/opt/closari/m5a/*.password` and the env files (all mode 600) and reach Postgres through a file and stdin. An existing but stopped `closari-postgres` is started again. It never touches other containers or vhosts.
+2. Dry run before enabling the units, each command in a subshell so the env file stays out of your shell:
+
+       (set -a; . /opt/closari/indexer.env; set +a; bun run db:migrate)           # as closari_indexer: "schema version 2"
+       (set -a; . /opt/closari/indexer.env; set +a; timeout 120 bun run apps/indexer/src/main.ts)  # its first catch-up; timeout stops it
+       (set -a; . /opt/closari/api.env; set +a; NODE_ENV=production timeout 30 bun run apps/api/src/main.ts) &
+       sleep 5; curl -s http://127.0.0.1:18620/v1/status
+
+   `db:migrate` must report the schema version without an error (a permission error means the database or its
+   `public` schema is not owned by `closari_indexer`). The API has no check-only mode: it starts in the foreground and
+   the `timeout` stops it. A start-up failure (configuration, an older schema, an unreachable RPC or database) is one
+   JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 2 and no open
+   critical alert.
+3. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `closari-indexer.service` and `closari-api.service`, install both in `/etc/systemd/system/`, first check that no dry-run process is left (`pgrep -fa 'apps/(indexer|api)/src/main.ts'` prints nothing), then `sudo systemctl enable --now closari-indexer closari-api`. Start the indexer first: it migrates; the API refuses an older schema.
+4. Add the two locations of `infra/shared-host/nginx-closari-api.conf` (and the one-line `map` it names, in the `http` context) to the site's HTTPS server block by hand, copying any server-level `add_header` lines into them, `sudo nginx -t && sudo systemctl reload nginx`. Check: `curl -s https://<domain>/api/v1/status` shows the cursor at the head and no open critical alert.
+5. To reset the devnet (`REDEPLOY=1`), stop the services first: `sudo systemctl stop closari-indexer closari-api`. `deploy.sh` refuses `REDEPLOY=1` while either unit is active. Then run `REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`: the env files get the new factory and start block and the indexer resets its chain tables (`bun run indexer -- --reset`). Afterwards `sudo systemctl start closari-indexer closari-api`.
+6. A reorg deeper than `REORG_WINDOW` stops ingestion with the critical alert `reorgBeyondWindow`; after checking the chain, `set -a; . /opt/closari/indexer.env; set +a; bun run indexer -- --resync-from <block>` rewinds there and lifts the stop.
+7. Relay kill switch: `set -a; . /opt/closari/api.env; set +a; bun run --cwd apps/api relay:pause` (and `relay:resume`), or `RELAY_ENABLED=false` in the env file and a restart. The API also pauses itself after 5 consecutive reverted relays or when the relayer's balance falls below `RELAY_MIN_BALANCE_WEI`, with an alert.
+8. Alerts: JSON log lines with `"level":"error"` and an `alert` key (`journalctl -u closari-indexer -f`, `journalctl -u closari-api -f`), the `alerts` table, and `GET /api/v1/status` (open alerts and those resolved in the last 7 days). Set `ALERT_WEBHOOK_URL` to forward them (once per key per hour).
+
+Memory: Postgres 512 MB plus 384 MB per unit keeps M5a near 1.3 GB at most. On a shared host the footprint stays this small on purpose: the container has a memory limit, `max_connections=30` and explicit worker limits (`max_worker_processes=8`, `timescaledb.max_background_workers=2`), and only `closari-*` containers and units are touched.
+
+#### Proxy headers and trust
+
+- The API reads the client address (`X-Real-IP`) and the country, region and ASN headers only from peers in `TRUSTED_PROXY_CIDRS`; `X-Forwarded-For` is never used. **The proxy must overwrite all four on every request** so a client's copy cannot pass through: `infra/shared-host/nginx-closari-api.conf` sets `X-Real-IP` to `$remote_addr` and the three geo headers to empty, and the Caddyfile does the same with `header_up X-Real-IP {remote_host}` and `header_up -X-Closari-…`. Never replace one of those lines with a pass-through.
+- The default `TRUSTED_PROXY_CIDRS` is loopback (`127.0.0.1/32,::1/128`). On a shared host that makes **every local process a trusted proxy**: any of them can send its own `X-Real-IP` or country header. That is acceptable only while the host runs nothing hostile; otherwise narrow the list to the proxy's own address, and keep the API on loopback. In Compose it is Caddy's fixed address (`172.30.18.10/32`) and the API listens on the private network only.
+- IPv6: the site's HTTPS server block must listen on `[::]:443` as well, and the domain's AAAA record must point at the host. IPv6 clients are rate-limited per `/64`.
+- Do not log `Sec-WebSocket-Protocol` (nor `Authorization`) in any proxy access log: a browser client sends its API key in it. nginx's `combined` format does not log them, and the Caddyfile deletes them from its JSON access log. `/api/v1/stream` is proxied with the WebSocket upgrade headers and a one-hour read timeout.
+- This host has no geo source, so the country header is empty and, in `GEOFENCE_MODE=header`, a missing country passes. The geofence is a mitigation, not a defence. Set the headers from a GeoIP lookup when one exists.
+
+#### Database ownership and roles (production)
+
+- **Who migrates.** The indexer applies the migrations at start (`bun run db:migrate` does the same by hand), under an advisory lock, always as `closari_indexer`. That role owns the database and the `public` schema, so it owns every table and Timescale object it creates, and the migration's `ALTER DEFAULT PRIVILEGES` (which only covers objects created by the migrating role) gives `closari_api` `SELECT` on every later table. Never run migrations as a superuser: the tables would then belong to it and later migrations by the indexer would fail.
+- **Roles and privileges.** Ops create the two roles (`deploy.sh` on the shared host, `postgres-init/10-roles.sh` in Compose); the migration only grants to roles that exist and warns when one is missing. `closari_indexer` writes the chain tables and holds `CREATE` on `public`. `closari_api` reads everything, writes only `api_keys`, `api_key_links`, `trade_intents`, `relays`, `alerts` and `service_state`, and has **no `CREATE` privilege**: it can neither create nor alter tables. Check with `\dp` and `\dn+ public` after the first start.
+- **The extension** is created by a superuser once (`CREATE EXTENSION timescaledb`), by `deploy.sh` or the init script, before the first migration.
+- **A database created before the last `0000_init` change must be reset.** `0000_init.sql` was edited in place while M5a was in review, and migrations are recorded by name, so an older database is not updated. Drop and recreate it (`DROP DATABASE closari`, recreate it, roles and extension as above) and let the indexer re-ingest from `START_BLOCK`. Nothing is deployed to a production chain yet, so no data is lost this way; once one is, schema changes become new numbered migrations only.
+
+#### Devnet clock
+
+On the devnet, anvil mines a block every 5 s and the chain clock is synced to wall time, so the `price_1m` aggregate refreshes normally. After a devnet restart or a long stop the chain's time can fall behind the wall clock, and the aggregate then waits for blocks "from the past". Resync it, then mine one block:
+
+    cast rpc evm_setNextBlockTimestamp "$(date +%s)" --rpc-url http://127.0.0.1:18545 && cast rpc evm_mine --rpc-url http://127.0.0.1:18545
+
+#### Pyth trust anchors (guardian sets)
+
+The offline proof verifier pins the trust that Pyth on chain 4663 uses in `packages/core/src/proof/guardian-sets.json`. It is pinned: Wormhole guardian set 1 (5 keys), the data source read from Pyth's `validDataSources()` (Pythnet, chain 26, emitter `0x5079…`), and the quorum rule measured on the Wormhole contract (majority). The verifier accepts a VAA only from the pinned `dataSources`; the `PYTH_ACCUMULATOR_EMITTER` constant is a fallback for a file without data sources and for the synthetic test fixtures. The script reads all of it from the chain, so it runs on a host that can reach a chain 4663 RPC: `RPC_4663=<rpc url> bun run --cwd packages/core guardians`; review the diff and commit the JSON. **Re-run it whenever Pyth or Wormhole rotates the guardian set or changes its data sources**: until the new set is pinned, bundles signed by it stop at level 2. Before M8, also run the level 3 check on a real accumulator fixture.
+
+#### Docker Compose stack (dedicated VPS)
+
+`docker-compose.yml` also runs `postgres`, `indexer` and `api` next to Caddy, with `/api/*` routed to the API. Put the three passwords in `infra/.env` (random hex), set `RPC_URL` in `indexer.env` and `api.env` to an address the containers can reach (`127.0.0.1` inside a container is the container itself, not the host), run `chmod 600 infra/.env infra/indexer.env infra/api.env`, create `indexer.env` and `api.env` beside it from the shared-host templates (leave out `DATABASE_URL`, `API_HOST`, `API_PORT` and `TRUSTED_PROXY_CIDRS`, which Compose sets), and clone the repository to `/srv/closari/repo` with `bun install --frozen-lockfile` run on the host. `postgres-init/10-roles.sh` runs only on an empty data volume. IPv6: with Docker's default setup, IPv6 clients reach Caddy through the userland proxy and all appear as one address, so they share one rate bucket (and `X-Real-IP` is that address). Enable IPv6 in the Docker daemon (`ipv6` and `ip6tables`) to give them their own addresses, or accept the shared bucket.
+
 ### MCP server (M6)
 
 The MCP server (`apps/mcp`) lets agents read markets, quote, and build and relay trades and claims. It holds no keys and keeps no state: every tool calls the public API, so the API (`CLOSARI_API_URL`, default `http://127.0.0.1:18620`) must be running before it starts. `deploy.sh` does not install it.
@@ -78,4 +133,4 @@ The Compose `mcp` service and the install on the devnet follow the M5a API insta
 
 ## Later milestones
 
-Postgres 16 + TimescaleDB, Redis, indexer, API and MCP are added to `docker-compose.yml` in M5–M6 with images pinned by digest; the M4 keeper needs neither a database nor Redis. Keeper and Hermes secrets live only in the VPS environment, never in the repo (Backend §10).
+The MCP server (M6) is added to `docker-compose.yml` with its image pinned by digest. M5a dropped Redis: `LISTEN/NOTIFY` feeds the stream and rate limits are in-process (a shared store is an M8 item). Keeper, relayer and Hermes secrets live only in the host's environment files, never in the repo (Backend §10).

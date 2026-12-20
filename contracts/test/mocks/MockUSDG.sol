@@ -9,6 +9,7 @@ contract MockUSDG is ERC20 {
     error Paused();
 
     bool public paused;
+    bool public facetRemoved;
     mapping(address => bool) public frozen;
 
     function name() public pure override returns (string memory) {
@@ -28,11 +29,22 @@ contract MockUSDG is ERC20 {
     error AuthorizationExpired();
     error AuthorizationUsed();
     error InvalidSignature();
+    error FacetNotFound();
 
     bytes32 public constant RECEIVE_WITH_AUTHORIZATION_TYPEHASH = keccak256(
         "ReceiveWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)"
     );
-    mapping(address => mapping(bytes32 => bool)) public authorizationState;
+    mapping(address => mapping(bytes32 => bool)) internal _authorizationState;
+
+    /// @notice Devnet switch (M5a D52): with the EIP-3009 facet removed, both EIP-3009 calls revert FacetNotFound().
+    function setFacetRemoved(bool v) external {
+        facetRemoved = v;
+    }
+
+    function authorizationState(address authorizer, bytes32 nonce) external view returns (bool) {
+        if (facetRemoved) revert FacetNotFound();
+        return _authorizationState[authorizer][nonce];
+    }
 
     function receiveWithAuthorization(
         address from,
@@ -45,10 +57,11 @@ contract MockUSDG is ERC20 {
         bytes32 r,
         bytes32 s
     ) external {
+        if (facetRemoved) revert FacetNotFound();
         if (msg.sender != to) revert CallerMustBePayee();
         if (block.timestamp <= validAfter) revert AuthorizationNotYetValid();
         if (block.timestamp >= validBefore) revert AuthorizationExpired();
-        if (authorizationState[from][nonce]) revert AuthorizationUsed();
+        if (_authorizationState[from][nonce]) revert AuthorizationUsed();
         bytes32 digest = keccak256(
             abi.encodePacked(
                 "\x19\x01",
@@ -60,7 +73,7 @@ contract MockUSDG is ERC20 {
         );
         address signer = ecrecover(digest, v, r, s);
         if (signer == address(0) || signer != from) revert InvalidSignature();
-        authorizationState[from][nonce] = true;
+        _authorizationState[from][nonce] = true;
         _transfer(from, to, value);
     }
 

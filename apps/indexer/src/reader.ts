@@ -61,7 +61,14 @@ export type PoolSnap = {
   tradedLive: bigint;
 };
 export type TxRead = { from: Address; to: Address | null; input: Hex; value: bigint };
-export type CallFrame = { from: Address; to?: Address; input: Hex; calls?: CallFrame[] };
+/** `error` is set by the call tracer on a frame that reverted or failed: its state changes (and its subtree) did not happen. */
+export type CallFrame = {
+  from: Address;
+  to?: Address;
+  input: Hex;
+  error?: string;
+  calls?: CallFrame[];
+};
 
 export type Reader = {
   block(n: bigint): Promise<{ hash: Hex; timestamp: number }>;
@@ -90,6 +97,23 @@ export function isStateUnavailable(e: unknown): boolean {
   return (
     e.walk((x) => x instanceof BaseError && STATE_PRUNED.test(`${x.shortMessage} ${x.details}`)) !==
     null
+  );
+}
+
+const TRACE_UNSUPPORTED =
+  /method .*(not (found|supported|available|allowed)|disabled)|does not exist|unsupported method|method not found/i;
+/** An RPC that does not offer debug_traceTransaction (method not found or supported, a disabled namespace, or state
+ *  too old to trace). Anything else (a timeout, a 429, a 5xx, a dropped connection) is transient and must be thrown. */
+export function isTraceUnsupported(e: unknown): boolean {
+  if (isStateUnavailable(e)) return true;
+  if (!(e instanceof BaseError)) return false;
+  return (
+    e.walk((x) => {
+      const o = x as { code?: unknown; status?: unknown };
+      if (o.code === -32601 || o.code === -32004) return true;
+      if (o.status === 404 || o.status === 405 || o.status === 501) return true;
+      return x instanceof BaseError && TRACE_UNSUPPORTED.test(`${x.shortMessage} ${x.details}`);
+    }) !== null
   );
 }
 
@@ -306,8 +330,9 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
           method: "debug_traceTransaction" as never,
           params: [hash, { tracer: "callTracer" }] as never,
         })) as CallFrame;
-      } catch {
-        return null;
+      } catch (e) {
+        if (isTraceUnsupported(e)) return null;
+        throw e;
       }
     },
     updateFee: (updateData, block) =>

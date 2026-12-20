@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { apiCopyHits, copyStrings } from "./check-api-copy.ts";
 import { bannedIn } from "./check-banned-words.ts";
 import { coverageOf } from "./check-coverage.ts";
 import { imageErrors, tsDepErrors } from "./check-deps.ts";
@@ -111,5 +112,37 @@ describe("dependency lock: ts and images", () => {
       "b.yml: timescale (timescale/timescaledb:2.32.3-pg16@sha256:aa) is missing",
       "b.yml: unpinned timescale/timescaledb reference timescale/timescaledb:latest-pg16",
     ]);
+  });
+});
+
+describe("API copy (Overview §14, full list)", () => {
+  test("flags the words the code-wide check leaves out", () => {
+    expect(apiCopyHits("Returns the market and its first trade")).toEqual(["returns", "first"]);
+    expect(apiCopyHits("Built with our partner, available in the US")).toEqual([
+      "partner",
+      "available in the us",
+    ]);
+    expect(apiCopyHits("A void pays every position at the void prices, not at cost.")).toEqual([]);
+    expect(apiCopyHits("the closing-auction print")).toEqual(["closing auction"]);
+  });
+  test("collects copy-file literals and describe() texts only", () => {
+    const src =
+      'const x = 1; // returns\nexport const M = "Market halted";\nz.string().describe("Returns a thing");';
+    expect(copyStrings(src, "apps/api/src/copy/messages.ts")).toEqual([
+      "Market halted",
+      "Returns a thing",
+    ]);
+    expect(copyStrings(src, "apps/api/src/procs/x.ts")).toEqual(["Returns a thing"]);
+  });
+  test("collects procedure descriptions and note strings, so they can fail the check", () => {
+    const src = [
+      'description: "Returns the first trade",',
+      'netPaidNote: "an earning figure",',
+      "note: 'guaranteed',",
+      'const other = "returns";',
+    ].join("\n");
+    const found = copyStrings(src, "apps/api/src/procs/x.ts");
+    expect(found).toEqual(["Returns the first trade", "an earning figure", "guaranteed"]);
+    expect(found.flatMap(apiCopyHits)).toEqual(["returns", "first", "earning", "guaranteed"]);
   });
 });

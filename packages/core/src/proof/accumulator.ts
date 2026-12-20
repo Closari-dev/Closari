@@ -10,7 +10,10 @@ export const ACCUMULATOR_MAJOR = 1;
 /** Wormhole's parseVM accepts only VAA version 1. */
 export const VAA_VERSION = 1;
 export const PYTHNET_CHAIN_ID = 26;
-/** Pythnet's accumulator emitter (spec adjustment 18: confirm against Pyth's validDataSources() on 4663). */
+/** A fallback emitter, used only when guardian-sets.json pins no data source, and by the synthetic test fixtures.
+ *  The verifier checks VAAs against the pinned `dataSources` (PYTH_TRUST), which scripts/guardian-sets.ts reads from
+ *  Pyth's validDataSources() on 4663: there Pythnet (chain 26) emits as 0x5079… (spec P18). Re-run the script when
+ *  Pyth rotates its guardian set or data sources. */
 export const PYTH_ACCUMULATOR_EMITTER: Hex =
   "0xe101faedac5851e32b9b23b5f9411a8c2bac4aae3ed4dd7b811dd1a72ea4aa71";
 

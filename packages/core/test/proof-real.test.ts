@@ -60,7 +60,11 @@ const CHAIN1 = JSON.parse(
 
 describe("a real accumulator update from Pyth on chain 1", () => {
   const sets = { [CHAIN1.guardianSetIndex]: CHAIN1.guardians };
-  const trust: proof.TrustAnchors = { sources: CHAIN1.dataSources, quorum: CHAIN1.quorum };
+  const trust: proof.TrustAnchors = {
+    sources: CHAIN1.dataSources,
+    quorum: CHAIN1.quorum,
+    expiry: { [CHAIN1.guardianSetIndex]: 0 },
+  };
   const u0 = CHAIN1.updateData[0] as Hex;
   const check = (
     e: (typeof CHAIN1.events)[number],

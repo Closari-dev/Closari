@@ -21,6 +21,8 @@ import { coreAddresses, logFilters } from "./events.ts";
 import { ingestPage } from "./ingest.ts";
 import { loadKnown } from "./known.ts";
 import { checkMeta, getCursor, isHalted } from "./meta.ts";
+import { rpcMonitorChain } from "./monitor/data.ts";
+import { monitorJobs, startMonitor } from "./monitor/monitor.ts";
 import { chainReader, type Reader } from "./reader.ts";
 import { assetsConfigPath, loadAssetsConfig, localTickers, TickerBook } from "./tickers.ts";
 
@@ -32,7 +34,13 @@ export type TickReport = {
   events: number;
   halted: boolean;
 };
-export type Indexer = { ctx: IndexerCtx; tick(): Promise<TickReport>; close(): Promise<void> };
+export type Indexer = {
+  ctx: IndexerCtx;
+  tick(): Promise<TickReport>;
+  /** Starts the monitor on its own timer (spec §7); the returned function stops it and waits for a run in flight. */
+  startMonitor(): () => Promise<void>;
+  close(): Promise<void>;
+};
 
 export const MAX_PAGES_PER_TICK = 50;
 export const JOB_FAIL_ALERT = 3;
@@ -135,7 +143,13 @@ export async function openIndexer(
       },
     });
     installDerived(ctx);
-    return buildIndexer(ctx, pager, rc, h.sql, () => h.close());
+    const monitor = monitorJobs(
+      rpcMonitorChain(rc.client, contracts, rc.client2),
+      cfg.monitorEveryMs,
+    );
+    const built = buildIndexer(ctx, pager, rc, h.sql, () => h.close());
+    built.startMonitor = () => startMonitor(ctx, monitor);
+    return built;
   } catch (e) {
     await h.close().catch(() => {});
     throw e;
@@ -183,13 +197,18 @@ export function buildIndexer(
   return {
     ctx,
     close,
+    startMonitor: () => async () => {},
     async tick() {
       // cacheTime 0: viem otherwise serves the head cached for a polling interval, and a tick must see the latest.
       const head = await rc.client.getBlockNumber({ cacheTime: 0 });
       const secondary = rc.client2
         ? await rc.client2.getBlockNumber({ cacheTime: 0 }).catch(() => null)
         : null;
-      ctx.heads = { primary: head, secondary };
+      ctx.heads = {
+        primary: head,
+        secondary,
+        secondaryDown: rc.client2 !== undefined && secondary === null,
+      };
       await setState(sql, "indexer.heads", {
         primary: Number(head),
         secondary: secondary === null ? null : Number(secondary),
@@ -207,7 +226,6 @@ export function buildIndexer(
           halted: true,
         };
       }
-      ctx.recentTrades.clear();
       let skip = false;
       for (const step of ctx.beforeIngest) if ((await step(ctx)) === "skip") skip = true;
       if (await isHalted(sql)) {

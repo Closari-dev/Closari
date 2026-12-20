@@ -76,7 +76,11 @@ export async function reconcile(ix: IndexerCtx): Promise<ReconcileResult> {
   const cur = await getCursor(ix.db);
   if (!cur) return "ok";
   const cursor = Number(cur.block);
-  if ((await hashAt(ix, cursor)) === cur.hash) return "ok";
+  if ((await hashAt(ix, cursor)) === cur.hash) {
+    // A repaired near-window fork is over once the chain agrees with the cursor again.
+    await ix.alerts.clear("reorgNearWindow");
+    return "ok";
+  }
   const start = Number(ix.cfg.startBlock);
   const lo = cursor - ix.cfg.reorgWindow;
   const stored = await ix.db
@@ -109,6 +113,15 @@ export async function reconcile(ix: IndexerCtx): Promise<ReconcileResult> {
     ix.log("warn", "the chain moved while a reorg was repaired: retrying next tick", { fork });
     return "retry";
   }
+  // The fallbacks can repair a fork about twice the window deep: not a halt, but the operator should know.
+  if (fork <= lo)
+    await ix.alerts.raise(
+      "reorgNearWindow",
+      "reorgNearWindow",
+      "warn",
+      "a reorg was repaired at or below the lower edge of REORG_WINDOW",
+      { fork, cursor, window: ix.cfg.reorgWindow },
+    );
   return "rewound";
 }
 
@@ -232,14 +245,33 @@ export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
       ? Math.min(prev.timestamp, since ? Math.floor(since.getTime() / 1_000) : prev.timestamp)
       : 0;
     const touched = await touchedFrom(tx, fork, since);
+    // Retry state and the "bytes permanently unavailable" alert of every bundle this rewind deletes go with it: a
+    // rebuilt bundle starts its retries afresh. (Bundles below: block >= fork, built_block >= fork, touched days.)
+    await tx.execute(dsql`delete from service_state where key in (
+        select 'indexer.bundleRetry:0x' || encode(token, 'hex') || ':' || day_id from proof_bundles
+        where block >= ${fork} or built_block >= ${fork})`);
+    await tx.execute(dsql`update alerts set resolved_at = now() where resolved_at is null
+        and lower(key) in (select 'proofbytesunavailable:0x' || encode(token, 'hex') || ':' || day_id
+          from proof_bundles where block >= ${fork} or built_block >= ${fork})`);
     for (const s of touched.settlements) {
       const [token, day] = s.split("|") as [Address, string];
+      await tx.execute(
+        dsql`delete from service_state where key = ${`indexer.bundleRetry:${token.toLowerCase()}:${day}`}`,
+      );
+      await tx.execute(
+        dsql`update alerts set resolved_at = now() where resolved_at is null
+          and lower(key) = ${`proofbytesunavailable:${token.toLowerCase()}:${day}`}`,
+      );
       await tx
         .delete(schema.proofBundles)
         .where(
           and(eq(schema.proofBundles.token, token), eq(schema.proofBundles.dayId, Number(day))),
         );
     }
+    // A bundle built at or after the fork may hold market states or update rows of the dead branch (its own day
+    // can sit wholly below the fork): it goes too, and bundleJob rebuilds it from the recomputed state. The
+    // submissions' update_* columns die with their rows; pyth_updates and proof_bundles go with REORG_DELETES.
+    await tx.delete(schema.proofBundles).where(gte(schema.proofBundles.builtBlock, fork));
     // Page findings are keyed `<code>:…:<tx>:<logIndex>`: those of orphaned transactions are resolved.
     const orphans = TX_TABLES.map(
       (t) =>
@@ -285,23 +317,16 @@ export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
 export const AGGREGATE_FROM = "indexer.aggregateFrom";
 
 /** After a rewind (each tick, after ingestion): refreshes price_1m from the fork's time, then drops the marker unless
- *  a newer rewind moved it. The background policy may be refreshing at the same moment (Postgres 55P03): a few
- *  retries, then the job fails and the marker stays for the next tick. */
+ *  a newer rewind moved it. A concurrent background refresh is retried inside
+ *  refreshPrice1m, which then leaves the range to the policy. */
 export const aggregateJob: Job = {
   name: "price1m.afterReorg",
   everyMs: 0,
   async run(ix: IndexerCtx) {
     const from = await getState<number>(ix.sql, AGGREGATE_FROM);
     if (from === null) return;
-    for (let i = 0; ; i++) {
-      try {
-        await refreshPrice1m(ix.sql, Number(from) > 0 ? Number(from) : null);
-        break;
-      } catch (e) {
-        if ((e as { code?: string }).code !== "55P03" || i >= 4) throw e;
-        await Bun.sleep(250 * (i + 1));
-      }
-    }
+    // refreshPrice1m retries a concurrent background refresh itself, then leaves the range to the policy.
+    await refreshPrice1m(ix.sql, Number(from) > 0 ? Number(from) : null);
     await ix.sql`delete from service_state where key = ${AGGREGATE_FROM} and value = to_jsonb(${String(from)}::bigint)`;
   },
 };
