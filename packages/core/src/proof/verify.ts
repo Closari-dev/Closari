@@ -292,8 +292,15 @@ export function bundleProblems(b: Bundle): string[] {
   };
   const side = (name: string, s: SideResult) => {
     if (!s || typeof s !== "object") return out.push(`${name}: missing`);
-    // A side that never got a price (voidExpired) carries null prices; any other side must have them.
-    if (!(s.price8 === null && s.conf8 === null && s.dayVoid === "NO_PRICE")) {
+    // A side that never got a price (voidExpired, voidNoOpen) carries null prices: no submissions and tier NONE, or
+    // a NO_PRICE / NO_OPEN void. Any other side must have them.
+    const unpriced =
+      s.price8 === null &&
+      s.conf8 === null &&
+      (s.dayVoid === "NO_PRICE" ||
+        s.dayVoid === "NO_OPEN" ||
+        (s.tier === "NONE" && Array.isArray(s.submissions) && s.submissions.length === 0));
+    if (!unpriced) {
       num(`${name}.price8`, s.price8);
       num(`${name}.conf8`, s.conf8, UINT);
     }

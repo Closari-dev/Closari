@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { settlementOracleAbi } from "@closari/core";
+import { setState } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { encodeFunctionData, type Hex, keccak256, toHex } from "viem";
 import { accumulatorUpdates, priceMessage } from "../../../../packages/core/test/proof-fixture.ts";
@@ -324,5 +325,65 @@ describe.skipIf(noPg())("proof bundles (spec §6.6)", () => {
     const [row] =
       await t.sql`select bundle->'close'->'price8' as p, bundle->'close'->'conf8' as c, bundle->'close'->'submissions' as s, bundle->'close'->>'tier' as tier from proof_bundles`;
     expect([row?.p, row?.c, row?.s, row?.tier]).toEqual([null, null, [], "NONE"]);
+  });
+
+  test("voidNoOpen: a final open with no submissions and null prices verifies and recomputes", async () => {
+    const { t } = await seeded(true, async (db) => {
+      await db.sql`delete from settlement_submissions where kind = 1`;
+      await db.sql`update settlements set tier = 0, price8 = null, conf8 = null, publish_time = null, day_void = 7 where kind = 1`;
+      await db.sql`update markets set state = 2, winner = null, void_reason = 7, settle_price8 = null where slot = 3`;
+    });
+    dbs.push(t);
+    const [row] =
+      await t.sql`select verify_ok, recompute_ok, bundle->'open'->'price8' as p, bundle from proof_bundles`;
+    const b = row?.bundle as {
+      markets: { kind: string; recomputed: { matches: boolean; voidReason: string } }[];
+      verification: { notes: string[] };
+    };
+    expect([row?.recompute_ok, row?.p]).toEqual([true, null]);
+    expect(b.markets.find((m) => m.kind === "UPDOWN")?.recomputed).toMatchObject({
+      matches: true,
+      voidReason: "NO_OPEN",
+    });
+    expect(b.verification.notes.join(" ")).not.toContain("malformed");
+  });
+
+  test("retries of unavailable bytes widen with attempts and stop after seven days with one warn alert", async () => {
+    const { t, ix } = await seeded(false);
+    dbs.push(t);
+    const trace = scenarioReader().state.traces.get(txOf(19));
+    if (!trace) throw new Error("no trace in the scenario");
+    (ix.reader as ReturnType<typeof scenarioReader>).state.traces.set(txOf(19), trace);
+    const key = `indexer.bundleRetry:${S.token.toLowerCase()}:${S.day}`;
+    const now = Math.floor(Date.now() / 1_000);
+    const state = (v: unknown) => setState(t.sql, key, v);
+    const age = (min: number) =>
+      t.sql`update proof_bundles set built_at = now() - make_interval(mins => ${min})`;
+    const unavailable = async () =>
+      (await t.sql`select unavailable from proof_bundles`)[0]?.unavailable;
+    await state({ n: 2, first: now - 60 });
+    await age(10); // the third wait is 1,200 s
+    await bundleJob.run(ix);
+    expect(await unavailable()).toBe(true);
+    await age(25);
+    await bundleJob.run(ix);
+    expect(await unavailable()).toBe(false);
+    expect((await t.sql`select 1 from service_state where key = ${key}`).length).toBe(0);
+    // Seven days of failing: a warn alert once, then no more attempts.
+    await t.sql`update settlement_submissions set update_source = 'unavailable', update_data = null, decoded = null where kind = 1`;
+    await t.sql`update proof_bundles set unavailable = true`;
+    await state({ n: 9, first: now - 8 * 86_400 });
+    await age(60 * 24);
+    await bundleJob.run(ix);
+    expect(await unavailable()).toBe(true);
+    const alerts =
+      await t.sql`select code, severity from alerts where code = 'proofBytesUnavailable'`;
+    expect(alerts.map((a) => [a.code, a.severity])).toEqual([["proofBytesUnavailable", "warn"]]);
+    await age(60 * 24);
+    await bundleJob.run(ix);
+    expect(await unavailable()).toBe(true);
+    expect(
+      (await t.sql`select value->>'gaveUp' as g from service_state where key = ${key}`)[0]?.g,
+    ).toBe("true");
   });
 });

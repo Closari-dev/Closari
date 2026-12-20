@@ -592,8 +592,33 @@ describe("a day nobody priced (voidExpired)", () => {
     const v = await proof.verifyBundle(expired(), OPTS);
     expect([v.recomputeOk, v.markets[0]?.matches]).toEqual([true, true]);
   });
+  test("voidNoOpen: a final open with no submissions and null prices verifies, UPDOWN voids NO_OPEN", async () => {
+    const b = bundle(
+      [sub([mockUpdate(px())])],
+      [
+        market("ABOVE", [18_000_000_000n], "RESOLVED", 1, null),
+        { ...market("UPDOWN", [], "VOIDED", null, "NO_OPEN"), settlePrice8: null },
+      ],
+    );
+    const open: proof.SideResult = {
+      ...b.close,
+      tier: "NONE",
+      price8: null,
+      conf8: null,
+      publishTime: null,
+      dayVoid: "NO_OPEN",
+      submissions: [],
+    };
+    const v = await proof.verifyBundle({ ...b, open }, OPTS);
+    expect([v.recomputeOk, v.markets.map((m) => m.matches), v.ok, v.level]).toEqual([
+      true,
+      [true, true],
+      true,
+      1,
+    ]);
+  });
   test("a null price on a day that is not NO_PRICE is malformed", async () => {
-    const b = expired({ dayVoid: "NONE" });
+    const b = expired({ dayVoid: "NONE", tier: "A" });
     const v = await proof.verifyBundle(b, OPTS);
     expect([v.ok, v.notes.join(" ").includes("price8")]).toEqual([false, true]);
   });
