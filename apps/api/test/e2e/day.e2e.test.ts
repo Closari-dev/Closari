@@ -12,6 +12,7 @@ import {
   settlementOracleAbi,
   stockTokenAllowListAbi,
 } from "@closari/core";
+import { refreshPrice1m } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import {
   type Indexer,
@@ -481,6 +482,10 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
     try {
       await caughtUp(ixB);
       await caughtUp(ixB); // the bundle job runs after the last page
+      // Anvil's clock is weeks behind the wall clock, so every bucket of the day is below price_1m's watermark (set by
+      // indexer A's first refresh): trades after that show in the aggregate only once Timescale's one-minute policy has
+      // refreshed them. Both aggregates are refreshed now (retrying past a concurrent policy run) so they compare.
+      for (const db of [a, b]) await refreshPrice1m(db.sql, null, { attempts: 30, backoffMs: 100 });
       expect(await dump(b.sql)).toEqual(await dump(a.sql));
 
       const sql = b.sql;
