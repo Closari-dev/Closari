@@ -52,7 +52,7 @@ const KINDS: Record<string, ts.ScriptKind> = {
 function hitsIn(text: string): string[] {
   const lower = text.toLowerCase();
   const found: string[] = [];
-  for (const w of lower.split(/[^a-z0-9$-]+/))
+  for (const w of lower.split(/[^a-z0-9]+/))
     if (SITE_WORDS.has(w) && !found.includes(w)) found.push(w);
   const flat = lower.replace(/\s+/g, " ");
   for (const p of SITE_PHRASES) if (flat.includes(p) && !found.includes(p)) found.push(p);
@@ -117,12 +117,18 @@ export function copyHits(fileName: string, source: string): Hit[] {
 if (import.meta.main) {
   const root = join(import.meta.dir, "..", "..");
   let bad = 0;
+  let scanned = 0;
   for (const f of new Glob("apps/site/src/**/*.{js,jsx,ts,tsx}").scanSync(root)) {
+    scanned++;
     for (const h of copyHits(f, readFileSync(join(root, f), "utf8"))) {
       const t = h.text.replace(/\s+/g, " ").trim().slice(0, 60);
       console.error(`${f.replaceAll("\\", "/")}:${h.line}: "${h.hit}" in "${t}"`);
       bad++;
     }
+  }
+  if (scanned === 0) {
+    console.error("site copy: no files scanned under apps/site/src");
+    process.exit(1);
   }
   if (bad) {
     console.error(`site copy (Overview §14): ${bad} hit(s)`);

@@ -59,6 +59,10 @@ export function securityHeaders(live, scriptHashes) {
 /** nginx lines: `add_header Name "value" always;`, one per header, joined with "\n". */
 export function nginxHeaders(headers) {
   return Object.entries(headers)
+    .map(([k, v]) => {
+      if (/["\\$]/.test(v)) throw new Error(`header ${k} has a character unsafe in an nginx string`);
+      return [k, v];
+    })
     .map(([k, v]) => `add_header ${k} "${v}" always;`)
     .join("\n");
 }

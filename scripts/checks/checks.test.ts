@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { nginxHeaders } from "../../apps/site/security-headers.mjs";
 import { bannedIn } from "./check-banned-words.ts";
 import { coverageOf } from "./check-coverage.ts";
 import { imageErrors, tsDepErrors } from "./check-deps.ts";
@@ -135,5 +136,29 @@ describe("site copy check", () => {
   test("skips className values and module specifiers", () => {
     expect(copyHits("a.tsx", 'const i = <i className="bet" />;')).toEqual([]);
     expect(copyHits("a.ts", 'import x from "./earn";')).toEqual([]);
+  });
+});
+
+describe("site copy check, hyphens and attributes", () => {
+  test("hyphenated and prefixed words hit", () => {
+    expect(copyHits("a.ts", 'const a = "high-yield";')[0]?.hit).toBe("yield");
+    expect(copyHits("a.ts", 'const a = "no-odds";')[0]?.hit).toBe("odds");
+    expect(copyHits("a.ts", 'const a = "$earn";')[0]?.hit).toBe("earn");
+    expect(copyHits("a.ts", 'const a = "risk-free";')[0]?.hit).toBe("risk-free");
+  });
+  test("attribute strings are scanned, className is not", () => {
+    expect(copyHits("a.tsx", 'const a = <input placeholder="your odds" />;')).toHaveLength(1);
+    expect(copyHits("a.tsx", 'const a = <b aria-label="guaranteed" />;')).toHaveLength(1);
+  });
+  test("template middle and tail are scanned", () => {
+    const src = ["const t = `a ", "$", "{x} partner ", "$", "{y} wagers`;"].join("");
+    expect(copyHits("a.ts", src).map((h) => h.hit)).toEqual(["partner", "wagers"]);
+  });
+});
+
+describe("nginxHeaders", () => {
+  test("refuses values that are unsafe inside an nginx string", () => {
+    for (const v of ['a"b', "a\\b", "a$b"]) expect(() => nginxHeaders({ X: v })).toThrow();
+    expect(nginxHeaders({ X: "ok 'v'" })).toBe("add_header X \"ok 'v'\" always;");
   });
 });
