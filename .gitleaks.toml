@@ -1,20 +1,31 @@
-# gitleaks configuration: default rules plus an allowlist for public, non-secret values that the
+# gitleaks configuration: default rules plus allowlists for public, non-secret values that the
 # generic-api-key rule mistakes for keys.
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Public on-chain addresses, ABI freeze hashes and the RFC 6455 sample WebSocket key"
+[[allowlists]]
+description = "Public on-chain addresses and ABI freeze hashes"
 regexTarget = "match"
 regexes = [
   # EVM addresses (token, feed and factory addresses are public chain data)
   '''0x[0-9a-fA-F]{40}''',
-  # The sample Sec-WebSocket-Key of RFC 6455 section 1.3 (base64 of "the sample nonce"), used by the stream tests
-  '''dGhlIHNhbXBsZSBub25jZQ==''',
-  # Anvil test account 7, public (the devnet relayer key in infra/shared-host/deploy.sh)
-  '''4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356''',
 ]
 paths = [
   # sha256 hashes of frozen interface ABIs
   '''contracts/interfaces\.lock\.json''',
 ]
+
+[[allowlists]]
+description = "The sample Sec-WebSocket-Key of RFC 6455 section 1.3 (base64 of 'the sample nonce'), in the stream tests"
+condition = "AND"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
+paths = ['''apps/api/test/db/stream\.test\.ts''']
+
+[[allowlists]]
+description = "Anvil test account 7 (public), the devnet relayer key in the shared-host deploy script"
+condition = "AND"
+regexTarget = "match"
+regexes = ['''4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356''']
+paths = ['''infra/shared-host/deploy\.sh''']

@@ -155,10 +155,18 @@ async function caughtUp(ix: Indexer) {
   throw new Error("indexer did not catch up");
 }
 
-/** One run of every monitor job over indexer A (its cheap checks and the invariant sweep). */
+/** Critical alerts of a database: open ones only, or every one ever raised (resolved or not). */
+const criticals = async (db: TestDb, openOnly: boolean) =>
+  (
+    await db.sql`select key from alerts where severity = 'critical' and (resolved_at is null or not ${openOnly})`
+  ).map((r) => r.key as string);
+
+/** One run of every monitor job over indexer A (its cheap checks and the invariant sweep); no critical alert is open
+ *  after it. */
 async function runMonitor() {
   await caughtUp(ixA);
   for (const j of monitor) await j.run(ixA.ctx);
+  expect(await criticals(a, true)).toEqual([]);
 }
 
 beforeAll(async () => {
@@ -235,8 +243,11 @@ beforeAll(async () => {
 afterAll(async () => {
   if (ws)
     await new Promise<void>((r) => {
-      (ws as WebSocket).onclose = () => r();
-      (ws as WebSocket).close();
+      const sock = ws as WebSocket;
+      // Already closed (the server went first): onclose would never fire again.
+      if (sock.readyState === WebSocket.CLOSED) return r();
+      sock.onclose = () => r();
+      sock.close();
     });
   await hub?.stop();
   server?.stop(true);
@@ -485,6 +496,7 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
       // Anvil's clock is weeks behind the wall clock, so every bucket of the day is below price_1m's watermark (set by
       // indexer A's first refresh): trades after that show in the aggregate only once Timescale's one-minute policy has
       // refreshed them. Both aggregates are refreshed now (retrying past a concurrent policy run) so they compare.
+      // The live aggregate's lag below the watermark is accepted (bounded by the policy interval): this refresh compares the aggregate's definition, not its freshness.
       for (const db of [a, b]) await refreshPrice1m(db.sql, null, { attempts: 30, backoffMs: 100 });
       expect(await dump(b.sql)).toEqual(await dump(a.sql));
 
@@ -610,17 +622,14 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
         lp: { owedWithdrawal: string };
       };
       expect(acc.lp.owedWithdrawal).toBe("0");
-      // The monitor ran over the whole day: no check failed and no critical alert is open in either database.
+      // The monitor ran over the whole day: no check failed, and no critical alert was ever raised in either database
+      // (counted whatever its resolved_at, so one raised and later resolved is caught too).
       await runMonitor();
       // Indexer B gets its own monitor (its jobs keep per-database state).
       for (const j of monitorJobs(rpcMonitorChain(chain.client, c))) await j.run(ixB.ctx);
+      expect(await criticals(b, true)).toEqual([]);
       expect(ixErrors).toEqual([]);
-      for (const db of [a, b])
-        expect(
-          (
-            await db.sql`select key from alerts where resolved_at is null and severity = 'critical'`
-          ).map((r) => r.key),
-        ).toEqual([]);
+      for (const db of [a, b]) expect(await criticals(db, false)).toEqual([]);
     } finally {
       await ixB.close();
       await b.drop();
