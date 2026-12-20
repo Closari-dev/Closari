@@ -238,7 +238,7 @@ CI: `bun run lint` and `bun run typecheck` cover `apps/keeper` and `apps/hermes`
 - M1 open decision (e) (VPS deploy user) moves to M8.
 - The indexer (M5) reads `owedWithdrawal(receiver)` rather than summing `WithdrawDeferred`, and reads `Distributed` for fee pulls.
 - Trade gas estimates: a buy or sell estimated against a block in which the market already traded skips the accumulator writes (`_roll` returns early at the same timestamp) and comes out about 9% low; the M5/M6 trade builders must add a margin of at least 20% (the keeper already does).
-- Batch bounty: if the guardian voids a day's last trading market after earlier partial settles, no later call settles anything, so the batch bounty is never paid for that day (consistent with §3.2).
+- Batch bounty: if the guardian voids a day's last trading market after earlier partial settles, no later call settles anything, so the batch bounty is never paid for that day (consistent with §3.2). Corrected in M8a: `guardianVoid` needs `now < haltTs` and cannot follow a settle; the reachable path is anyone's `voidNoOpen` on the UPDOWN market (the day's last) after partial settles, when no open was recorded (`security/triage.md`).
 
 Before the keeper runs on chain 4663 (final M4 review, 2026-12-18):
 

@@ -158,7 +158,8 @@ library MarketSettlement {
     /// @notice Pays `a` what the calling market owes it, by DELEGATECALL, and marks it claimed. Returns the share payout
     ///         and the fee refund paid, or (0, 0) when nothing is owed, `a` already claimed, or the transfer was refused
     ///         (frozen account, paused token): then it emits ClaimDeferred and leaves `a` unclaimed, so one account never
-    ///         blocks claimMany. USDG is a fixed, trusted token. The market moves its own totals.
+    ///         blocks claimMany. USDG is a fixed token, assumed to make no call back during a transfer (security/triage.md,
+    ///         known issue "USDG issuer controls"). The market moves its own totals.
     function claimFor(address a, mapping(address => bool) storage claimed)
         internal
         returns (uint256 owed, uint256 fees)

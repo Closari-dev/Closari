@@ -2,7 +2,8 @@
 pragma solidity 0.8.28;
 
 /// @notice A token transfer that never reverts, for payouts the pool and the router must defer instead of failing
-///         (M7 spec §2, "Refused payouts"). USDG is a fixed, trusted token.
+///         (M7 spec §2, "Refused payouts"). USDG is a fixed token, assumed to make no call back during a transfer:
+///         see security/triage.md, known issue "USDG issuer controls".
 library TryTransfer {
     /// @dev True when `token.transfer(to, amount)` succeeded and returned either nothing (and `token` has code) or a
     ///      first word equal to 1. False for a revert (frozen account, paused token, out of gas) or any other return.

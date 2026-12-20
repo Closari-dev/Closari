@@ -229,8 +229,10 @@ The checklists are written against the candidate commit and re-checked against t
 
 - `triage.md` records D12 (buy gas) and the final sizes; `LMSRMarket` keeps about 1.1 KB of headroom under its
   23,500 B gate, which limits what a review fix can add to the market (§15).
-- The M4 batch-bounty edge (a guardian void of a day's last trading market after partial settles pays no batch
-  bounty) is listed as a known issue, not changed.
+- The M4 batch-bounty edge is listed as a known issue, not changed: after partial `settleMarkets` ranges that leave
+  the UPDOWN market (always the day's last) Trading, anyone can call `voidNoOpen` on it when no open was recorded, and
+  then no call pays the batch bounty (a permissionless grief of at most `MAX_BOUNTY`). `guardianVoid` needs
+  `now < haltTs`, so it cannot follow a settle.
 - Interfaces stay frozen. `abi:check` must pass on every M8 commit.
 
 ## 6. The 30-day settlement replay (M8a)
