@@ -3,6 +3,7 @@
 //                                                         and a CSP whose connect-src is 'self' only
 //   node apps/site/verification/bundle-check.mjs --live   live build: the proof verifier is only in a chunk
 //                                                         loaded on demand, never with the first page
+// Both: no server code (hono, tRPC, zod) in any chunk. The site imports the API's types only (src/live/api/types.ts).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 
@@ -18,6 +19,21 @@ assert.equal(entries.length, 1, `one entry script in index.html, found ${entries
 const entry = entries[0];
 assert.ok(text.has(entry), `the entry ${entry} is in dist/assets`);
 
+// String literals each library carries in its runtime code (minification keeps them).
+const SERVER_MARKERS = [
+  ["hono", "next() called multiple times"],
+  ["hono", "This context has no ExecutionContext"],
+  ["tRPC", "TRPCError"],
+  ["zod", "ZodError"],
+  ["zod", "$ZodType"],
+];
+for (const [f, js] of text) {
+  for (const [lib, marker] of SERVER_MARKERS) {
+    assert.ok(!js.includes(marker), `${f} carries ${lib} code (${marker})`);
+  }
+}
+
+
 if (!live) {
   assert.equal(chunks.length, 1, `the paper build has one JS chunk, found ${chunks.join(", ")}`);
   const js = text.get(entry);
@@ -30,7 +46,7 @@ if (!live) {
     .map((d) => d.trim())
     .find((d) => d.startsWith("connect-src"));
   assert.equal(connect, "connect-src 'self'", "the paper CSP connects to 'self' only");
-  console.log(`paper bundle ok: ${entry}, connect-src 'self'`);
+  console.log(`paper bundle ok: ${entry}, connect-src 'self', no server code`);
 } else {
   // core's verifier id, a string only the proof verifier carries.
   const MARKER = "core-proof-1";
@@ -46,5 +62,7 @@ if (!live) {
   for (const f of holders) {
     assert.ok(!first.has(f), `the verifier chunk ${f} is not loaded with the first page`);
   }
-  console.log(`live bundle ok: verifier in ${holders.join(", ")}, first page ${first.size} chunks`);
+  console.log(
+    `live bundle ok: verifier in ${holders.join(", ")}, first page ${first.size} chunks, no server code`,
+  );
 }
