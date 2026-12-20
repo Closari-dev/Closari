@@ -124,6 +124,34 @@ describe("KeyService without a database", () => {
   });
 });
 
+describe("single flight failures", () => {
+  test("a rejected read reaches every joiner, and the next call reads again", async () => {
+    let selects = 0;
+    let fail = true;
+    const sql = ((strings: TemplateStringsArray, ...v: unknown[]) => {
+      if (!strings[0]?.includes("select k.key_hash")) return Promise.resolve([]);
+      selects++;
+      return new Promise((res, rej) =>
+        setTimeout(
+          () =>
+            fail
+              ? rej(new Error("connection lost"))
+              : res([{ key_hash: v[0], account: null, expires_at: null }]),
+          20,
+        ),
+      );
+    }) as unknown as Sql;
+    const k = new KeyService({ sql, chain: stubChain(), chainId: 31337, now: () => NOW });
+    const key = newKey();
+    const r = await Promise.allSettled(Array.from({ length: 5 }, () => k.lookup(key)));
+    expect(r.every((x) => x.status === "rejected")).toBe(true);
+    expect(selects).toBe(1);
+    fail = false;
+    await k.lookup(key);
+    expect(selects).toBe(2);
+  });
+});
+
 describe("wrapped signature detector", () => {
   const sig = signatureToHex({ r: `0x${"11".repeat(32)}`, s: `0x${"22".repeat(32)}`, yParity: 0 });
   test("a plain signature is not wrapped", () => {

@@ -1,17 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import { calendar } from "@closari/core";
 import { ApiError } from "../../src/errors.ts";
-import { channelsOf, isChannel, StreamHub, type WsData } from "../../src/stream.ts";
+import { channelsOf, isChannel, STREAM_LIMITS, StreamHub, type WsData } from "../../src/stream.ts";
 
 const M = "0x00000000000000000000000000000000000000A0";
 const fakeWs = (data: Partial<WsData> = {}, buffered = 0) => {
   const sent: Record<string, unknown>[] = [];
-  const state = { closed: null as [number, string] | null };
+  const state = { closed: null as [number, string] | null, terminated: 0 };
   const ws = {
     data: { ip: "a", keyHash: null, subs: new Set<string>(), ...data },
     getBufferedAmount: () => buffered,
     send: (s: string) => sent.push(JSON.parse(s)),
     close: (c: number, r: string) => {
       state.closed = [c, r];
+    },
+    terminate: () => {
+      state.terminated++;
     },
   };
   return { ws: ws as never, data: ws.data as WsData, sent, state };
@@ -48,14 +52,47 @@ describe("stream routing and limits (spec §8.5)", () => {
     expect(channelsOf({ type: "reorg", fromBlock: 1 }, date)).toBe("all");
   });
 
-  test("a slow client past 1 MB is sent STREAM_BACKPRESSURE and closed", () => {
-    const hub = new StreamHub({} as never, { backpressureBytes: 10 });
+  test("a slow client is sent STREAM_BACKPRESSURE and terminated; its slot is freed by the close callback", () => {
+    const hub = new StreamHub({} as never, { backpressureBytes: 10, perIp: 1 });
     const w = fakeWs({}, 11);
     hub.open(w.ws);
     hub.send(w.ws, { type: "heartbeat", indexedBlock: 1, headBlock: 1 });
+    hub.send(w.ws, { type: "heartbeat", indexedBlock: 1, headBlock: 1 });
+    expect(w.sent).toHaveLength(1); // the error frame only; nothing after it
     expect(w.sent[0]).toMatchObject({ type: "error", code: "STREAM_BACKPRESSURE" });
-    expect(w.state.closed).toEqual([1013, "STREAM_BACKPRESSURE"]);
+    expect(w.state.terminated).toBe(1);
+    expect(hub.size).toBe(1);
+    expect(hub.admit("a", null)).toBe("RATE_LIMITED"); // still holds the slot
+    hub.websocket().close(w.ws); // Bun's close callback
     expect(hub.size).toBe(0);
+    expect(hub.admit("a", null)).toBeNull();
+  });
+
+  test("limits: 20 per client IP in total, the process total, and the pending-upgrade cap", () => {
+    const hub = new StreamHub({} as never, { maxConnections: 25, maxPending: 3 });
+    for (let i = 0; i < 20; i++) {
+      expect(hub.admit("c", `key${i}`)).toBeNull();
+      hub.open(fakeWs({ ip: "c", keyHash: `key${i}` }).ws);
+    }
+    expect(hub.admit("c", "another")).toBe("RATE_LIMITED");
+    for (let i = 0; i < 5; i++) hub.open(fakeWs({ ip: `d${i}`, keyHash: `d${i}` }).ws);
+    expect(hub.admit("e", null)).toBe("RATE_LIMITED"); // 25 of 25
+    const h2 = new StreamHub({} as never, { maxPending: 3 });
+    const rel = [1, 2, 3].map((i) => h2.reserve(`p${i}`, null));
+    expect(h2.admit("q", null)).toBe("RATE_LIMITED");
+    rel[0]?.();
+    expect(h2.admit("q", null)).toBeNull();
+  });
+
+  test("defaults", () => {
+    expect(STREAM_LIMITS).toMatchObject({
+      perIp: 3,
+      perKey: 10,
+      perClient: 20,
+      maxConnections: 2_000,
+      maxPending: 200,
+      backpressureBytes: 262_144,
+    });
   });
 
   test("3 connections per IP without a key, 10 per key", () => {
@@ -152,5 +189,99 @@ describe("stream routing and limits (spec §8.5)", () => {
     await hub.dispatch({ type: "reorg", fromBlock: 5 });
     expect(a.sent.map((m) => m.type)).toEqual(["pool", "reorg"]);
     expect(b.sent.map((m) => m.type)).toEqual(["reorg"]);
+  });
+
+  test("onNotify ignores garbage, a missing market and an unknown type; a good payload is dispatched", async () => {
+    const hub = new StreamHub({ log() {} } as never);
+    const w = fakeWs({ subs: new Set(["pool"]) });
+    hub.open(w.ws);
+    for (const bad of [
+      "garbage",
+      "null",
+      "42",
+      '{"type":"trade"}',
+      '{"type":"trade","market":"nope"}',
+      '{"type":"mystery","market":"0x00000000000000000000000000000000000000a0"}',
+      '{"type":"reorg"}',
+    ])
+      expect(hub.onNotify(bad)).toBeNull();
+    expect(hub.onNotify('{"type":"ping"}')).toBeNull();
+    await hub.onNotify('{"type":"pool","block":9}');
+    expect(w.sent.map((m) => m.type)).toEqual(["pool"]);
+  });
+
+  test("dispatch keeps the order: a reorg never overtakes an earlier message", async () => {
+    // The market's day is not known yet: its lookup is slow, the reorg that follows is not.
+    const sql = (() => new Promise((r) => setTimeout(() => r([{ day_id: 5 }]), 40))) as never;
+    const hub = new StreamHub({ sql, log() {} } as never);
+    const w = fakeWs({ subs: new Set([`markets:${calendar.isoOf(5)}`]) });
+    hub.open(w.ws);
+    const a = hub.dispatch({ type: "market", market: M, block: 1 } as never);
+    const b = hub.dispatch({ type: "reorg", fromBlock: 1 });
+    await Promise.all([a, b]);
+    expect(w.sent.map((m) => m.type)).toEqual(["market", "reorg"]);
+  });
+
+  test("a connection with 16 messages waiting is refused further ones and closed with 1008", async () => {
+    let gate: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      gate = r;
+    });
+    const hub = new StreamHub({ guards: [() => held], log() {} } as never);
+    const w = fakeWs({ client: { ip: "a", apiKey: null } as never });
+    const all = Array.from({ length: 16 }, () => hub.message(w.ws, "{}"));
+    expect(w.state.closed).toBeNull();
+    await hub.message(w.ws, "{}");
+    expect(w.sent.at(-1)).toMatchObject({ code: "RATE_LIMITED" });
+    expect(w.state.closed?.[0]).toBe(1008);
+    gate();
+    await Promise.all(all);
+  });
+
+  test("20 error replies within a minute close the connection", async () => {
+    const hub = new StreamHub({ guards: [], log() {} } as never);
+    const w = fakeWs();
+    for (let i = 0; i < 19; i++) await hub.message(w.ws, "nope");
+    expect(w.state.closed).toBeNull();
+    await hub.message(w.ws, "nope");
+    expect(w.sent).toHaveLength(20);
+    expect(w.state.closed?.[0]).toBe(1008);
+  });
+
+  test("the watchdog: no ping within the timeout relistens, announces the gap and raises a warning", async () => {
+    let listens = 0;
+    let onlisten: (() => void) | undefined;
+    let unlistens = 0;
+    const raised: string[] = [];
+    const sql = Object.assign(() => Promise.resolve([]), {
+      listen: async (_c: string, _n: unknown, ol: () => void) => {
+        listens++;
+        onlisten = ol;
+        ol();
+        return { unlisten: async () => void unlistens++ };
+      },
+    });
+    const deps = {
+      sql,
+      log() {},
+      alerts: { raise: async (...a: string[]) => void raised.push(a[0] as string) },
+    } as never;
+    const hub = new StreamHub(deps, {
+      pingMs: 20,
+      pingTimeoutMs: 50,
+      heartbeatMs: 10_000,
+      reorgWindow: 64,
+    });
+    await hub.start();
+    const w = fakeWs();
+    hub.open(w.ws);
+    await hub.onNotify('{"type":"pool","block":100}');
+    await Bun.sleep(200);
+    await hub.stop();
+    expect(listens).toBeGreaterThanOrEqual(2);
+    expect(unlistens).toBeGreaterThanOrEqual(1);
+    expect(raised).toContain("streamListen");
+    expect(w.sent).toContainEqual({ type: "reorg", fromBlock: 36 });
+    void onlisten;
   });
 });

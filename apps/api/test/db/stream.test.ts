@@ -162,4 +162,47 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
     expect(last?.status).toBe(429);
     expect(Number(last?.headers.get("retry-after"))).toBeGreaterThan(0);
   });
+
+  test("a key offered as the subprotocol cls.<key> connects and the fixed subprotocol is echoed; a bad one is refused", async () => {
+    const { key } = await keys.create("10.3.3.2");
+    const ok = await new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(url, {
+        protocols: ["closari.v1", `cls.${key}`],
+        headers: { "x-real-ip": "10.3.3.1" },
+      } as never);
+      ws.onopen = () => resolve(ws);
+      ws.onerror = () => reject(new Error("refused"));
+    });
+    expect(ok.protocol).toBe("closari.v1");
+    // Closing and opening in the same tick crashes Bun 1.4.2: wait for the close.
+    await new Promise<void>((r) => {
+      ok.onclose = () => r();
+      ok.close();
+    });
+    await expect(
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(url, {
+          protocols: ["closari.v1", `cls.${"a".repeat(43)}`],
+          headers: { "x-real-ip": "10.3.3.1" },
+        } as never);
+        ws.onopen = resolve;
+        ws.onerror = () => reject(new Error("refused"));
+      }),
+    ).rejects.toThrow("refused");
+  });
+
+  test("after the LISTEN backend is terminated, notifications resume and a gap reorg is sent", async () => {
+    const d = await connect("10.3.4.1");
+    d.ws.send(JSON.stringify({ op: "subscribe", channels: ["pool"] }));
+    await Bun.sleep(100);
+    const killed = await t.sql<{ ok: boolean }[]>`
+      select pg_terminate_backend(pid) as ok from pg_stat_activity
+      where query ilike 'listen %' and pid <> pg_backend_pid() and datname = current_database()`;
+    expect(killed.length).toBeGreaterThan(0);
+    expect(await until(() => d.got.some((m) => m.type === "reorg"), 8_000)).toBe(true);
+    expect(d.got.find((m) => m.type === "reorg")).toMatchObject({ type: "reorg" });
+    await t.sql`select pg_notify('closari', ${JSON.stringify({ type: "pool", block: 7, freeCash: "1", reserved: "0", navInstant: "1", navDeposit: "1", totalSupply: "1" })})`;
+    expect(await until(() => d.got.some((m) => m.type === "pool"), 5_000)).toBe(true);
+    d.ws.close();
+  });
 });
