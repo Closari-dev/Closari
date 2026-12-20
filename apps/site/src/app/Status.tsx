@@ -69,7 +69,7 @@ function serviceRows(s: StatusData): Figure[] {
     ["USDG authorization mode", USDG_MODE_TEXT[s.usdg.mode] ?? s.usdg.mode],
     ["Last USDG probe", s.usdg.probe === "failed" ? `${when(s.usdg.at)}, failed` : when(s.usdg.at)],
     ["Relay", relayStateText(r)],
-    ["Relayed trades today", `${r.today.trades} of ${r.caps.trades}`],
+    ["Relays used today", `${r.today.trades} of ${r.caps.trades}`],
     ["Relay network fees today", `${ethText(r.today.feeWei)} of ${ethText(r.caps.gasWei)}`],
     ["Relayed trades per account per day", String(r.caps.perAccount)],
     ["Gas limit per relayed trade", BigInt(r.caps.maxGasPerTrade).toLocaleString("en-US")],

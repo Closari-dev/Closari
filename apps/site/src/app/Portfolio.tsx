@@ -295,7 +295,7 @@ function Summary({ account }: { account: Account }) {
           ["Pool shares", formatShares(BigInt(account.lp.balance))],
           ["Pool shares at the instant NAV", formatUsdg(BigInt(account.lp.valueAtNavInstant))],
           ["Owed pool payout", formatUsdg(BigInt(account.lp.owedWithdrawal))],
-          ["Relayed orders today", `${account.relaysToday}${cap}`],
+          ["Relays used today", `${account.relaysToday}${cap}`],
         ]}
       />
       <p className="live-note">
