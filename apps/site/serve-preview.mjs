@@ -16,9 +16,13 @@ const mime = {
   ".txt": "text/plain; charset=utf-8",
 };
 await stat(resolve(root, "index.html"));
+// The full header set comes from the build (security-headers.json), written by the Vite plugin.
+const securityHeaders = JSON.parse(
+  await readFile(resolve(root, "security-headers.json"), "utf8"),
+);
 const server = http.createServer(async (req, res) => {
   if (req.method !== "GET" && req.method !== "HEAD") {
-    res.writeHead(405, { Allow: "GET, HEAD" });
+    res.writeHead(405, { ...securityHeaders, Allow: "GET, HEAD" });
     res.end();
     return;
   }
@@ -36,7 +40,7 @@ const server = http.createServer(async (req, res) => {
     const bytes = await readFile(file);
     res.writeHead(200, {
       "Content-Type": mime[extname(file)] || "application/octet-stream",
-      "X-Content-Type-Options": "nosniff",
+      ...securityHeaders,
       "Content-Length": bytes.length,
     });
     res.end(req.method === "HEAD" ? undefined : bytes);
