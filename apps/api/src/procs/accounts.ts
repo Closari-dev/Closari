@@ -2,6 +2,7 @@ import { toAddress } from "@closari/db";
 import { z } from "zod";
 import { tierOf } from "../chain.ts";
 import { enc } from "../envelope.ts";
+import { RELAY_COUNTED } from "../trade/relay.ts";
 import { claimables, encodePosition, positionRows } from "./positions.ts";
 import { ok, proc } from "./registry.ts";
 import { zAddress } from "./schemas.ts";
@@ -56,7 +57,7 @@ export const accountsGet = proc({
     const today = new Date(ctx.deps.now() * 1_000).toISOString().slice(0, 10);
     const [relays] = await sql<{ n: string }[]>`
       select count(*)::text as n from relays
-      where account = ${b(account)} and utc_day = ${today} and status in ('sent', 'mined', 'reverted')`;
+      where account = ${b(account)} and utc_day = ${today} and status in ${sql(RELAY_COUNTED)}`;
     const value = (nav: bigint) =>
       pool.totalSupply > 0n ? (live.lpBalance * nav) / pool.totalSupply : 0n;
     const mark = (marketHex: string) => {

@@ -59,9 +59,10 @@ type Receipt = {
   blockNumber: bigint;
 };
 const b = (h: string) => Buffer.from(h.slice(2), "hex");
-/** Statuses that count against the caps (spec adjustment 21). A `sent` row holds its reservation (gas limit × max
- *  fee) in fee_wei until its receipt replaces it with the fee paid, so the gas cap never undercounts. */
-const COUNTED = ["sent", "mined", "reverted", "superseded"];
+/** The relays that count as used (spec P21), the one definition behind the caps, `/v1/status` and
+ *  `/v1/accounts` `relaysToday`. A `sent` row holds its reservation (gas limit × max fee) in fee_wei until its
+ *  receipt replaces it with the fee paid, so the gas cap never undercounts. */
+export const RELAY_COUNTED: readonly string[] = ["sent", "mined", "reverted", "superseded"];
 /** Statuses that block another relay of the same intent. A `dropped` row was never broadcast (or never reached the
  *  chain), so the intent may be sent again over it. A `reverted` row blocks too: relays.intent_id is unique, and
  *  reusing a reverted row would drop its spent gas and its trade from the caps. */
@@ -219,12 +220,12 @@ export class RelayService {
     const day = new Date(deps.now() * 1_000).toISOString().slice(0, 10);
     const [mine] = await sql<{ n: number }[]>`
       select count(*)::int as n from relays
-      where account = ${b(t.owner)} and utc_day = ${day} and status in ${sql(COUNTED)}`;
+      where account = ${b(t.owner)} and utc_day = ${day} and status in ${sql(RELAY_COUNTED)}`;
     if ((mine?.n ?? 0) >= deps.cfg.relayPerAccountDay)
       throw new ApiError("RELAY_ACCOUNT_CAP", { perDay: deps.cfg.relayPerAccountDay });
     const [all] = await sql<{ n: number; gas: string }[]>`
       select count(*)::int as n, coalesce(sum(fee_wei), 0)::text as gas from relays
-      where utc_day = ${day} and status in ${sql(COUNTED)}`;
+      where utc_day = ${day} and status in ${sql(RELAY_COUNTED)}`;
     const spent = BigInt(all?.gas ?? "0");
     if ((all?.n ?? 0) >= deps.cfg.relayDailyMax || spent >= deps.cfg.relayDailyGasWei)
       throw new ApiError("RELAY_GLOBAL_CAP");

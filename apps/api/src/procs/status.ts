@@ -2,6 +2,7 @@ import { calendar, settlement } from "@closari/core";
 import { getState, schemaVersion, toAddress } from "@closari/db";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
+import { RELAY_COUNTED } from "../trade/relay.ts";
 import { ok, proc } from "./registry.ts";
 
 /** Recently resolved alerts listed at most. */
@@ -70,7 +71,7 @@ export const statusGet = proc({
     const today = new Date(ctx.deps.now() * 1_000).toISOString().slice(0, 10);
     const [use] = await sql<{ n: string; gas: string }[]>`
       select count(*)::text as n, coalesce(sum(fee_wei), 0)::text as gas from relays
-      where utc_day = ${today} and status in ('sent', 'mined', 'reverted', 'superseded')`;
+      where utc_day = ${today} and status in ${sql(RELAY_COUNTED)}`;
     const cfg = ctx.deps.cfg;
     const cursorBlock = cur ? Number(cur.block) : null;
     const map = (a: AlertRow) => ({

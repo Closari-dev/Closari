@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createApp } from "../../src/app.ts";
 import { rpcChain } from "../../src/chain.ts";
 import { proc, runProc } from "../../src/procs/registry.ts";
+import { RELAY_COUNTED } from "../../src/trade/relay.ts";
 import { call, NOW, stubChain, testDeps, trpcGet } from "../support.ts";
 
 const hexOf = (a: string) => `decode('${a.slice(2)}','hex')`;
@@ -249,5 +250,25 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
     };
     expect(await at(2n ** 64n - 1n)).toBeNull();
     expect(await at(BigInt(S.close - 1_800))).toBe(S.close - 1_800);
+  });
+
+  test("relays today count sent, mined, reverted and superseded alike in accounts, status and the caps (M4)", async () => {
+    const day = new Date(NOW * 1_000).toISOString().slice(0, 10);
+    const statuses = ["sent", "mined", "reverted", "superseded", "dropped"];
+    for (const [i, st] of statuses.entries())
+      await t.sql.unsafe(
+        `insert into relays (intent_id, account, market, mode, utc_day, status, fee_wei)
+         values ('\\x0${i + 1}', ${hexOf(S.alice)}, ${hexOf(S.m0)}, 'eip3009', '${day}', '${st}', 1)`,
+      );
+    try {
+      const app = createApp(testDeps(t.sql));
+      const acct = (await json(call(app, `/v1/accounts/${S.alice}`))).data;
+      expect(acct.relaysToday).toBe(4);
+      const st = (await json(call(app, "/v1/status"))).data;
+      expect(st.relay.today).toEqual({ trades: 4, feeWei: "4" });
+      expect([...RELAY_COUNTED].sort()).toEqual(["mined", "reverted", "sent", "superseded"]);
+    } finally {
+      await t.sql`delete from relays`;
+    }
   });
 });

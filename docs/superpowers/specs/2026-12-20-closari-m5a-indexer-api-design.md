@@ -121,7 +121,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | P18 | Guardian sets | Pinned by a script from Pyth core on 4663; the Pythnet emitter constant is confirmed with the real fixture before M8 | D24 | planning |
 | P19 | Keeper test exports | `./config`, `./mock`, `./anvil` and `placePermit2` | D3, D52 | planning |
 | P20 | Alert rows | One row per key; a recurrence after resolution reopens it | D27 | planning |
-| P21 | Keys and caps | A valid key spends the key's bucket; relay caps count `sent`, `mined` and `reverted` | D43, D38 | planning |
+| P21 | Keys and caps | A valid key spends the key's bucket; a relay `sent`, `mined`, `reverted` or `superseded` counts as used, one definition (`RELAY_COUNTED`) for the caps, `/v1/status` and `/v1/accounts` `relaysToday` | D43, D38 | planning |
 | P22 | Settlement actions | `settleMarkets` gives one row per transaction; a final in the same transaction as a tier A submission adds none | D6 | planning |
 | P23 | Services e2e | One trading day for two tokens; a tier B close and a tie-zone void forced with `MockSource.plan` | §12 | planning |
 | P24 | Build deadline | Head time + 120 s, capped at `haltTs − 1` | §8.4 | planning |
