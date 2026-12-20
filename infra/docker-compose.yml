@@ -47,6 +47,7 @@ services:
     command: ["bun", "run", "apps/indexer/src/main.ts"]
     env_file: [./indexer.env]
     environment:
+      NODE_ENV: production
       DATABASE_URL: postgres://closari_indexer:${INDEXER_DB_PASSWORD}@postgres:5432/closari
     volumes:
       - /srv/closari/repo:/repo:ro
@@ -61,6 +62,7 @@ services:
     command: ["bun", "run", "apps/api/src/main.ts"]
     env_file: [./api.env]
     environment:
+      NODE_ENV: production
       DATABASE_URL: postgres://closari_api:${API_DB_PASSWORD}@postgres:5432/closari
       API_HOST: 0.0.0.0
       API_PORT: "18620"

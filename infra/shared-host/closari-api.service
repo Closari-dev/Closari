@@ -9,6 +9,7 @@ Wants=closari-indexer.service
 [Service]
 User=__USER__
 WorkingDirectory=__REPO__
+Environment=NODE_ENV=production
 EnvironmentFile=__ENV__
 ExecStart=__BUN__ run apps/api/src/main.ts
 Restart=always

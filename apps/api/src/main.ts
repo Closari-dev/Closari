@@ -1,8 +1,8 @@
 import { jsonLogger, safeErrorText } from "@closari/service";
-import { createApp } from "./app.ts";
 import { type ApiConfig, loadApiConfig } from "./config.ts";
 import { type ApiDeps, openApi, SchemaTooOldError } from "./deps.ts";
-import { StreamHub, streamUpgrade } from "./stream.ts";
+import { serveApi } from "./serve.ts";
+import { StreamHub } from "./stream.ts";
 
 const log = jsonLogger();
 
@@ -27,21 +27,9 @@ let server: ReturnType<typeof Bun.serve>;
 try {
   cfg = loadApiConfig(process.env);
   deps = await openApi(cfg, { log });
-  const app = createApp(deps);
   hub = new StreamHub(deps);
   await hub.start();
-  const d = deps;
-  const h = hub;
-  server = Bun.serve({
-    hostname: cfg.host,
-    port: cfg.port,
-    async fetch(req, srv) {
-      const ws = await streamUpgrade(req, srv, d, h);
-      if (ws !== null) return ws;
-      return app.fetch(req, { peer: srv.requestIP(req)?.address ?? "" });
-    },
-    websocket: h.websocket(),
-  });
+  server = serveApi(deps, hub, { hostname: cfg.host, port: cfg.port });
 } catch (e) {
   refuse(e);
 }
