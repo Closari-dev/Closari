@@ -63,7 +63,7 @@ export const poolGet = proc({
         estimate: enc.big(p.queuedAssetsEstimate),
         owedTotal: enc.big(p.owedTotal),
       },
-      depositFreezeFrom: p.freezeFrom || null,
+      depositFreezeFrom: p.freezeFrom,
       changes: {
         days7: await at("7 days"),
         days30: await at("30 days"),

@@ -14,7 +14,8 @@ export type PoolLiveRead = {
   queueTail: bigint;
   queuedAssetsEstimate: bigint;
   owedTotal: bigint;
-  freezeFrom: number;
+  /** When deposits freeze (unix seconds), or null when no freeze is set. */
+  freezeFrom: number | null;
   limits: { maxBudgetBps: number; maxReservedBps: number; exitFeeBps: number };
 };
 export type AccountLiveRead = {
@@ -25,6 +26,9 @@ export type AccountLiveRead = {
   pendingSince: number;
   discountBps: number;
 };
+
+/** HousePool's freezeFrom when no freeze is set (no market traded since tradedLive was last 0). */
+export const NO_FREEZE = 2n ** 64n - 1n;
 
 export type ApiChain = {
   head(): Promise<{ number: bigint; timestamp: number }>;
@@ -114,7 +118,7 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         queueTail,
         queuedAssetsEstimate,
         owedTotal,
-        freezeFrom: Number(freezeFrom),
+        freezeFrom: freezeFrom === NO_FREEZE ? null : Number(freezeFrom),
         limits: {
           maxBudgetBps: Number(limits[0]),
           maxReservedBps: Number(limits[1]),
