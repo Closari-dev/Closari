@@ -8,7 +8,9 @@ contracts/out/
 contracts/cache/
 contracts/broadcast/
 contracts/lcov.info
-contracts/aderyn.json
+contracts/slither.json
+contracts/.wake/
+contracts/wake-detections.sarif
 coverage/
 .env
 .env.*

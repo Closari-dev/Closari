@@ -1,0 +1,21 @@
+# Wake 5.0.0 static analysis (M8 spec D3). Run from contracts/: wake detect --export json all --min-impact medium
+[compiler.solc]
+target_version = "0.8.28"
+evm_version = "cancun"
+allow_paths = ["../node_modules"]
+remappings = [
+  "forge-std/=lib/forge-std/src/",
+  "solady/=../node_modules/solady/src/",
+  "@pythnetwork/pyth-sdk-solidity/=../node_modules/@pythnetwork/pyth-sdk-solidity/",
+  "@chainlink/=src/vendor/chainlink/",
+  "permit2/=src/vendor/permit2/",
+]
+exclude_paths = ["node_modules", "lib", "script", "test", "out", "cache", "broadcast"]
+
+[compiler.solc.optimizer]
+enabled = true
+runs = 10000
+
+[detectors]
+exclude_paths = ["node_modules", "../node_modules", "lib", "script", "src/vendor"]
+ignore_paths = ["test", "script", "lib", "src/vendor"]

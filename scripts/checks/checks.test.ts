@@ -6,6 +6,14 @@ import { coverageOf } from "./check-coverage.ts";
 import { imageErrors, tsDepErrors } from "./check-deps.ts";
 import { multiplierViolations } from "./check-multiplier.ts";
 import { copyHits } from "./check-site-copy.ts";
+import {
+  disablePointerErrors,
+  enclosingFunction,
+  parseTriage,
+  slitherFindings,
+  untriaged,
+  wakeFindings,
+} from "./check-static.ts";
 
 describe("multiplier rule (I11)", () => {
   test("flags multiplier arithmetic outside PriceMath", () => {
@@ -193,5 +201,159 @@ describe("API copy (Overview §14, full list)", () => {
     const found = copyStrings(src, "apps/api/src/procs/x.ts");
     expect(found).toEqual(["Returns the first trade", "an earning figure", "guaranteed"]);
     expect(found.flatMap(apiCopyHits)).toEqual(["returns", "first", "earning", "guaranteed"]);
+  });
+});
+
+const TRIAGE = [
+  "| Tool | Detector / title | Location | Decision | Reason |",
+  "|---|---|---|---|---|",
+  "| Slither 0.11.6 | `reentrancy-eth` (T1) | `MarketFactory.listDay` | False positive | guarded |",
+  "| Wake 5.0.0 | `reentrancy` (T11) | `HousePool.processQueue` | False positive | guarded |",
+].join("\n");
+
+const fn = (name: string, contract: string) => ({
+  type: "function",
+  name,
+  type_specific_fields: { parent: { type: "contract", name: contract } },
+});
+
+describe("static analysis gate", () => {
+  test("parses triage rows: tool, T id, detectors and Contract.function locations", () => {
+    expect(parseTriage(TRIAGE)).toEqual([
+      {
+        id: "T1",
+        tool: "Slither",
+        detectors: ["reentrancy-eth"],
+        locations: ["MarketFactory.listDay"],
+      },
+      { id: "T11", tool: "Wake", detectors: ["reentrancy"], locations: ["HousePool.processQueue"] },
+    ]);
+  });
+
+  test("a triaged Slither medium passes; an untriaged one fails; a moved one fails", () => {
+    const report = {
+      success: true,
+      error: null,
+      results: {
+        detectors: [
+          { check: "reentrancy-eth", impact: "High", elements: [fn("listDay", "MarketFactory")] },
+          {
+            check: "divide-before-multiply",
+            impact: "Medium",
+            elements: [fn("_open", "MarketFactory")],
+          },
+          {
+            check: "reentrancy-eth",
+            impact: "High",
+            elements: [fn("listDay", "SettlementOracle")],
+          },
+          { check: "naming-convention", impact: "Informational", elements: [fn("x", "A")] },
+        ],
+      },
+    };
+    const open = untriaged(slitherFindings(report), parseTriage(TRIAGE));
+    expect(open.map((f) => `${f.detector}@${f.location}`)).toEqual([
+      "divide-before-multiply@MarketFactory._open",
+      "reentrancy-eth@SettlementOracle.listDay",
+    ]);
+  });
+
+  test("a Slither node or variable finding is located at its enclosing function", () => {
+    const report = {
+      success: true,
+      results: {
+        detectors: [
+          {
+            check: "uninitialized-local",
+            impact: "Medium",
+            elements: [
+              {
+                type: "variable",
+                name: "settled",
+                type_specific_fields: { parent: fn("settleMarkets", "SettlementOracle") },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    expect(slitherFindings(report)[0]?.location).toBe("SettlementOracle.settleMarkets");
+  });
+
+  test("a failed Slither run is an error, not an empty report", () => {
+    expect(() => slitherFindings({ success: false, error: "compile failed", results: {} })).toThrow(
+      "compile failed",
+    );
+  });
+
+  test("Wake detections become Contract.function from the source; low impact is ignored", () => {
+    const src = [
+      "contract HousePool {",
+      "    function processQueue(uint256 n) external {",
+      "        uint256 a = 1;",
+      "        _pay(a);",
+      "    }",
+      "}",
+    ].join("\n");
+    const report = [
+      {
+        detector_name: "reentrancy",
+        impact: "medium",
+        confidence: "low",
+        detection: {
+          message: "m",
+          location: { relative_path: "src/HousePool.sol", contract: "HousePool", start_line: 4 },
+        },
+        suppressed: false,
+      },
+      {
+        detector_name: "unused-import",
+        impact: "info",
+        confidence: "high",
+        detection: {
+          message: "m",
+          location: { relative_path: "src/HousePool.sol", contract: "HousePool", start_line: 1 },
+        },
+        suppressed: false,
+      },
+    ];
+    const found = wakeFindings(report, () => src);
+    expect(found).toEqual([
+      {
+        tool: "Wake",
+        detector: "reentrancy",
+        impact: "medium",
+        location: "HousePool.processQueue",
+        where: "src/HousePool.sol:4",
+      },
+    ]);
+    expect(untriaged(found, parseTriage(TRIAGE))).toEqual([]);
+  });
+
+  test("enclosingFunction stops at the contract line", () => {
+    const src = "contract A {\n    uint256 x;\n    constructor() {\n        x = 1;\n    }\n}";
+    expect(enclosingFunction(src, 4)).toBe("constructor");
+    expect(enclosingFunction(src, 2)).toBeNull();
+  });
+
+  test("every disable comment points at a T row of the same detector", () => {
+    const rows = parseTriage(TRIAGE);
+    const files = [
+      {
+        path: "src/MarketFactory.sol",
+        text: [
+          "// slither-disable-next-line reentrancy-eth -- triaged, security/triage.md T1",
+          "// slither-disable-next-line low-level-calls",
+          "// slither-disable-next-line unused-return -- triaged, security/triage.md T1",
+          "// slither-disable-next-line incorrect-equality",
+          "// wake-disable-next-line reentrancy -- triaged, security/triage.md T9",
+        ].join("\n"),
+      },
+    ];
+    expect(disablePointerErrors(files, rows)).toEqual([
+      "src/MarketFactory.sol:3: T1 does not triage unused-return",
+      "src/MarketFactory.sol:4: incorrect-equality is disabled without a triage pointer",
+      "src/MarketFactory.sol:5: T9 is not a row in security/triage.md",
+    ]);
   });
 });
