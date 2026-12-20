@@ -4,4 +4,4 @@ Drizzle schema and SQL migrations for Postgres 16 + TimescaleDB (M5a spec §5). 
 
 `migrate()` applies pending migrations under an advisory lock; the indexer calls it at start and the API refuses an older schema. Roles: `closari_indexer` writes chain tables, `closari_api` reads them and writes `api_keys`, `api_key_links`, `trade_intents`, `relays`, `alerts` and `service_state`.
 
-Tests: `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:18632/postgres bun test packages/db/test` (each file creates and drops its own database).
+Tests: `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:18632/postgres bun test packages/db/test --timeout 600000` (each file creates and drops its own database).

@@ -1,6 +1,6 @@
 {
-  "id": "3ce3265e-9528-4b06-8e60-2be9cafa32aa",
-  "prevId": "b42c84d1-848c-4cbc-afd8-6f557efae3de",
+  "id": "a99f56ba-e6f8-462a-b7b6-070dde2bd390",
+  "prevId": "dbe5eee2-b057-4d74-9592-8814a4ce73bd",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -498,6 +498,21 @@
         }
       },
       "indexes": {
+        "claim_events_block": {
+          "name": "claim_events_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "claim_events_ma": {
           "name": "claim_events_ma",
           "columns": [
@@ -663,6 +678,21 @@
         }
       },
       "indexes": {
+        "config_events_block": {
+          "name": "config_events_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "config_events_kind": {
           "name": "config_events_kind",
           "columns": [
@@ -779,6 +809,21 @@
         }
       },
       "indexes": {
+        "cross_checks_block": {
+          "name": "cross_checks_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "cross_checks_day": {
           "name": "cross_checks_day",
           "columns": [
@@ -894,7 +939,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "fee_distributions_block": {
+          "name": "fee_distributions_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
@@ -993,7 +1054,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "indexer_meta_single_row": {
+          "name": "indexer_meta_single_row",
+          "value": "id = 1"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.listings": {
@@ -1097,7 +1163,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "listings_block": {
+          "name": "listings_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "listings_token_day_id_pk": {
@@ -1176,6 +1258,21 @@
         }
       },
       "indexes": {
+        "market_events_block": {
+          "name": "market_events_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "market_events_market": {
           "name": "market_events_market",
           "columns": [
@@ -1274,6 +1371,21 @@
         }
       },
       "indexes": {
+        "market_skips_block": {
+          "name": "market_skips_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "market_skips_day": {
           "name": "market_skips_day",
           "columns": [
@@ -1506,6 +1618,21 @@
         }
       },
       "indexes": {
+        "markets_block": {
+          "name": "markets_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "markets_day_state": {
           "name": "markets_day_state",
           "columns": [
@@ -1741,6 +1868,21 @@
         }
       },
       "indexes": {
+        "pool_events_block": {
+          "name": "pool_events_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "pool_events_kind": {
           "name": "pool_events_kind",
           "columns": [
@@ -1883,7 +2025,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "pool_snapshots_read_block": {
+          "name": "pool_snapshots_read_block",
+          "columns": [
+            {
+              "expression": "read_block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "pool_snapshots_ts_read_block_trigger_pk": {
@@ -2160,7 +2318,23 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "proof_bundles_block": {
+          "name": "proof_bundles_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "proof_bundles_token_day_id_pk": {
@@ -2255,6 +2429,21 @@
         }
       },
       "indexes": {
+        "pyth_updates_block": {
+          "name": "pyth_updates_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "pyth_updates_feed_time": {
           "name": "pyth_updates_feed_time",
           "columns": [
@@ -2491,6 +2680,21 @@
         }
       },
       "indexes": {
+        "router_events_block": {
+          "name": "router_events_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "router_events_kind": {
           "name": "router_events_kind",
           "columns": [
@@ -2633,6 +2837,21 @@
         }
       },
       "indexes": {
+        "settlement_actions_block": {
+          "name": "settlement_actions_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "settlement_actions_day": {
           "name": "settlement_actions_day",
           "columns": [
@@ -2737,6 +2956,21 @@
         }
       },
       "indexes": {
+        "settlement_finals_block": {
+          "name": "settlement_finals_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "settlement_finals_day": {
           "name": "settlement_finals_day",
           "columns": [
@@ -2883,6 +3117,21 @@
         }
       },
       "indexes": {
+        "settlement_submissions_block": {
+          "name": "settlement_submissions_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "settlement_submissions_day": {
           "name": "settlement_submissions_day",
           "columns": [
@@ -3139,7 +3388,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "staking_events_block": {
+          "name": "staking_events_block",
+          "columns": [
+            {
+              "expression": "block",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {

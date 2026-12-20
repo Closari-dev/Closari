@@ -60,6 +60,7 @@ export type StreamMessage = TradeMsg | PricesMsg | MarketMsg | SettlementMsg | P
 /** Postgres caps a NOTIFY payload at 8,000 bytes; the largest message (a trade on 8 outcomes) is about 900. */
 export function encodeNotify(m: StreamMessage): string {
   const s = JSON.stringify(m);
-  if (Buffer.byteLength(s) > 7_900) throw new RangeError(`notify payload of ${s.length} bytes`);
+  if (Buffer.byteLength(s) > 7_900)
+    throw new RangeError(`notify payload of ${Buffer.byteLength(s)} bytes (limit 7900)`);
   return s;
 }

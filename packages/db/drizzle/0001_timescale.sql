@@ -1,4 +1,6 @@
--- Timescale objects and role grants (spec §5.3, D48). Hand-written; applied after 0000_init in one transaction.
+-- Timescale objects (spec §5.3). Hand-written; applied after 0000_init in one transaction. Role grants live in grants.sql.
+-- price_1m: open and close follow (block, log_index), not ts, because several trades share a block (log_index < 1e6).
+-- The refresh policy has start_offset NULL so invalidations from backfilled or resynced history are processed.
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 --> statement-breakpoint
 SELECT create_hypertable('trades', by_range('ts', INTERVAL '7 days'));
@@ -21,26 +23,10 @@ SELECT add_compression_policy('pool_snapshots', compress_after => INTERVAL '30 d
 --> statement-breakpoint
 CREATE MATERIALIZED VIEW price_1m WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
 SELECT time_bucket(INTERVAL '1 minute', ts) AS bucket, market, outcome,
-       first(price_wad, ts) AS open, max(price_wad) AS high, min(price_wad) AS low,
-       last(price_wad, ts) AS close, count(*) AS points
+       first(price_wad, block * 1000000 + log_index) AS open, max(price_wad) AS high, min(price_wad) AS low,
+       last(price_wad, block * 1000000 + log_index) AS close, count(*) AS points
 FROM price_points
 GROUP BY bucket, market, outcome
 WITH NO DATA;
 --> statement-breakpoint
-SELECT add_continuous_aggregate_policy('price_1m', start_offset => INTERVAL '1 hour', end_offset => INTERVAL '1 minute', schedule_interval => INTERVAL '1 minute');
---> statement-breakpoint
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_api') THEN
-    GRANT USAGE ON SCHEMA public TO closari_api;
-    GRANT SELECT ON ALL TABLES IN SCHEMA public TO closari_api;
-    GRANT INSERT, UPDATE, DELETE ON api_keys, api_key_links, trade_intents, relays TO closari_api;
-    GRANT INSERT, UPDATE ON alerts, service_state TO closari_api;
-    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO closari_api;
-  END IF;
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_indexer') THEN
-    GRANT USAGE, CREATE ON SCHEMA public TO closari_indexer;
-    GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public TO closari_indexer;
-    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO closari_indexer;
-  END IF;
-END $$;
+SELECT add_continuous_aggregate_policy('price_1m', start_offset => NULL, end_offset => INTERVAL '1 minute', schedule_interval => INTERVAL '1 minute');

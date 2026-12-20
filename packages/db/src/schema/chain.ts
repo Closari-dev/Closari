@@ -3,6 +3,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -28,15 +29,19 @@ const evt = () => ({
 });
 type Json = Record<string, unknown>;
 
-export const indexerMeta = pgTable("indexer_meta", {
-  id: smallint("id").primaryKey(),
-  chainId: integer("chain_id").notNull(),
-  factory: address("factory").notNull(),
-  startBlock: num("start_block").notNull(),
-  schemaVersion: integer("schema_version").notNull(),
-  contracts: jsonb("contracts").$type<Record<string, string>>().notNull(),
-  createdAt: tz("created_at").notNull().defaultNow(),
-});
+export const indexerMeta = pgTable(
+  "indexer_meta",
+  {
+    id: smallint("id").primaryKey(),
+    chainId: integer("chain_id").notNull(),
+    factory: address("factory").notNull(),
+    startBlock: num("start_block").notNull(),
+    schemaVersion: integer("schema_version").notNull(),
+    contracts: jsonb("contracts").$type<Record<string, string>>().notNull(),
+    createdAt: tz("created_at").notNull().defaultNow(),
+  },
+  () => [check("indexer_meta_single_row", sql`id = 1`)],
+);
 
 export const indexerCursor = pgTable("indexer_cursor", {
   stream: text("stream").primaryKey(),
@@ -61,6 +66,7 @@ export const configEvents = pgTable(
     args: jsonb("args").$type<Json>().notNull(),
   },
   (t) => [
+    index("config_events_block").on(t.block),
     unique("config_events_tx_log").on(t.tx, t.logIndex),
     index("config_events_kind").on(t.kind, t.block),
   ],
@@ -108,6 +114,7 @@ export const listings = pgTable(
     skipped: jsonb("skipped").$type<{ slot: number; reason: number; label: string }[]>().notNull(),
   },
   (t) => [
+    index("listings_block").on(t.block),
     primaryKey({ columns: [t.token, t.dayId] }),
     unique("listings_tx_log").on(t.tx, t.logIndex),
   ],
@@ -124,6 +131,7 @@ export const marketSkips = pgTable(
     label: text("label").notNull(),
   },
   (t) => [
+    index("market_skips_block").on(t.block),
     unique("market_skips_tx_log").on(t.tx, t.logIndex),
     index("market_skips_day").on(t.token, t.dayId),
   ],
@@ -161,6 +169,7 @@ export const markets = pgTable(
     feesPulled: uint("fees_pulled"),
   },
   (t) => [
+    index("markets_block").on(t.block),
     index("markets_day_state").on(t.dayId, t.state),
     index("markets_token_day").on(t.token, t.dayId),
     unique("markets_tx_log_slot").on(t.tx, t.logIndex, t.slot),
@@ -177,6 +186,7 @@ export const marketEvents = pgTable(
     args: jsonb("args").$type<Json>().notNull(),
   },
   (t) => [
+    index("market_events_block").on(t.block),
     unique("market_events_tx_log").on(t.tx, t.logIndex),
     index("market_events_market").on(t.market),
   ],
@@ -279,6 +289,7 @@ export const claimEvents = pgTable(
     amount: uint("amount").notNull(),
   },
   (t) => [
+    index("claim_events_block").on(t.block),
     unique("claim_events_tx_log").on(t.tx, t.logIndex),
     index("claim_events_ma").on(t.market, t.account),
   ],
@@ -331,6 +342,7 @@ export const settlementSubmissions = pgTable(
     updateFeeWei: uint("update_fee_wei"),
   },
   (t) => [
+    index("settlement_submissions_block").on(t.block),
     unique("settlement_submissions_tx_log").on(t.tx, t.logIndex),
     index("settlement_submissions_day").on(t.token, t.dayId, t.kind),
   ],
@@ -349,6 +361,7 @@ export const crossChecks = pgTable(
     diffBps: integer("diff_bps").notNull(),
   },
   (t) => [
+    index("cross_checks_block").on(t.block),
     unique("cross_checks_tx_log").on(t.tx, t.logIndex),
     index("cross_checks_day").on(t.token, t.dayId),
   ],
@@ -365,6 +378,7 @@ export const settlementFinals = pgTable(
     dayVoid: smallint("day_void").notNull(),
   },
   (t) => [
+    index("settlement_finals_block").on(t.block),
     unique("settlement_finals_tx_log").on(t.tx, t.logIndex),
     index("settlement_finals_day").on(t.token, t.dayId),
   ],
@@ -382,6 +396,7 @@ export const settlementActions = pgTable(
     gasUsed: num("gas_used").notNull(),
   },
   (t) => [
+    index("settlement_actions_block").on(t.block),
     unique("settlement_actions_tx_log").on(t.tx, t.logIndex),
     index("settlement_actions_day").on(t.token, t.dayId),
   ],
@@ -404,6 +419,7 @@ export const pythUpdates = pgTable(
     block: num("block").notNull(),
   },
   (t) => [
+    index("pyth_updates_block").on(t.block),
     unique("pyth_updates_tx_feed_time").on(t.tx, t.pythId, t.publishTime),
     index("pyth_updates_feed_time").on(t.pythId, t.publishTime),
   ],
@@ -423,7 +439,7 @@ export const proofBundles = pgTable(
     builtBlock: num("built_block").notNull(),
     builtAt: tz("built_at").notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.token, t.dayId] })],
+  (t) => [index("proof_bundles_block").on(t.block), primaryKey({ columns: [t.token, t.dayId] })],
 );
 
 export const poolEvents = pgTable(
@@ -442,6 +458,7 @@ export const poolEvents = pgTable(
     requestedAt: tz("requested_at"),
   },
   (t) => [
+    index("pool_events_block").on(t.block),
     unique("pool_events_tx_log").on(t.tx, t.logIndex),
     index("pool_events_kind").on(t.kind, t.block),
     index("pool_events_request").on(t.requestId),
@@ -466,7 +483,10 @@ export const poolSnapshots = pgTable(
     tradedLive: uint("traded_live"),
     missing: boolean("missing").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.ts, t.readBlock, t.trigger] })],
+  (t) => [
+    primaryKey({ columns: [t.ts, t.readBlock, t.trigger] }),
+    index("pool_snapshots_read_block").on(t.readBlock),
+  ],
 );
 
 export const withdrawRequests = pgTable("withdraw_requests", {
@@ -481,16 +501,20 @@ export const withdrawRequests = pgTable("withdraw_requests", {
   block: num("block").notNull(),
 });
 
-export const feeDistributions = pgTable("fee_distributions", {
-  market: address("market").primaryKey(),
-  ...evt(),
-  total: uint("total").notNull(),
-  toPool: uint("to_pool").notNull(),
-  toTreasury: uint("to_treasury").notNull(),
-  toBounty: uint("to_bounty").notNull(),
-  toBuilders: uint("to_builders").notNull(),
-  builderlessToPool: uint("builderless_to_pool").notNull(),
-});
+export const feeDistributions = pgTable(
+  "fee_distributions",
+  {
+    market: address("market").primaryKey(),
+    ...evt(),
+    total: uint("total").notNull(),
+    toPool: uint("to_pool").notNull(),
+    toTreasury: uint("to_treasury").notNull(),
+    toBounty: uint("to_bounty").notNull(),
+    toBuilders: uint("to_builders").notNull(),
+    builderlessToPool: uint("builderless_to_pool").notNull(),
+  },
+  (t) => [index("fee_distributions_block").on(t.block)],
+);
 
 export const builderAccruals = pgTable(
   "builder_accruals",
@@ -515,6 +539,7 @@ export const routerEvents = pgTable(
     args: jsonb("args").$type<Json>().notNull(),
   },
   (t) => [
+    index("router_events_block").on(t.block),
     unique("router_events_tx_log").on(t.tx, t.logIndex),
     index("router_events_kind").on(t.kind, t.account),
   ],
@@ -529,7 +554,10 @@ export const stakingEvents = pgTable(
     amount: uint("amount"),
     args: jsonb("args").$type<Json>().notNull(),
   },
-  (t) => [unique("staking_events_tx_log").on(t.tx, t.logIndex)],
+  (t) => [
+    index("staking_events_block").on(t.block),
+    unique("staking_events_tx_log").on(t.tx, t.logIndex),
+  ],
 );
 
 export const alerts = pgTable(

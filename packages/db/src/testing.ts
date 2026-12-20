@@ -27,18 +27,41 @@ export async function freshDatabase(opts: { migrate?: boolean } = {}): Promise<T
   u.pathname = `/${name}`;
   const url = u.toString();
   const h = openDb(url, { max: 6, app: "closari-test" });
-  await h.sql`create extension if not exists timescaledb`;
-  if (opts.migrate !== false) await migrate(h.sql);
-  return {
-    url,
-    sql: h.sql,
-    db: h.db,
-    drop: async () => {
-      await h.close();
-      await admin.unsafe(`drop database if exists ${name} with (force)`);
-      await admin.end({ timeout: 5 });
-    },
+  const drop = async () => {
+    await h.close().catch(() => {});
+    await admin.unsafe(`drop database if exists ${name} with (force)`).catch(() => {});
+    await admin.end({ timeout: 5 }).catch(() => {});
   };
+  try {
+    await h.sql`create extension if not exists timescaledb`;
+    if (opts.migrate !== false) await migrate(h.sql);
+  } catch (e) {
+    await drop();
+    throw e;
+  }
+  return { url, sql: h.sql, db: h.db, drop };
+}
+
+/** Drops test databases (`closari_t_*`) left behind by crashed runs, when older than `maxAgeMs` (default 1 h);
+ *  the creation time is in the name. Returns the names dropped. */
+export async function cleanupTestDatabases(maxAgeMs = 3_600_000): Promise<string[]> {
+  if (!TEST_PG) throw new Error("TEST_DATABASE_URL is not set");
+  const admin = postgres(TEST_PG, { max: 1, onnotice: () => {} });
+  const dropped: string[] = [];
+  try {
+    const rows = await admin<
+      { datname: string }[]
+    >`select datname from pg_database where datname like 'closari\\_t\\_%'`;
+    for (const { datname } of rows) {
+      const created = Number.parseInt(datname.split("_")[2] ?? "", 36);
+      if (!Number.isFinite(created) || Date.now() - created < maxAgeMs) continue;
+      await admin.unsafe(`drop database if exists ${datname} with (force)`);
+      dropped.push(datname);
+    }
+  } finally {
+    await admin.end({ timeout: 5 });
+  }
+  return dropped;
 }
 
 /** The two service roles (cluster-wide, NOLOGIN in tests). */

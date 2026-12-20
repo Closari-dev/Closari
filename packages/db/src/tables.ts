@@ -39,3 +39,8 @@ export const CHAIN_TABLES = [
   "indexer_meta",
 ] as const;
 export const API_TABLES = ["api_keys", "api_key_links", "trade_intents", "relays"] as const;
+/** What a reorg deletes from the fork block: every event table by `block`, and `pool_snapshots` by `read_block`. */
+export const REORG_DELETES: readonly { table: string; column: string }[] = [
+  ...EVENT_TABLES.map((table) => ({ table, column: "block" })),
+  { table: "pool_snapshots", column: "read_block" },
+];

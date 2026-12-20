@@ -148,7 +148,8 @@ CREATE TABLE "indexer_meta" (
 	"start_block" bigint NOT NULL,
 	"schema_version" integer NOT NULL,
 	"contracts" jsonb NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "indexer_meta_single_row" CHECK (id = 1)
 );
 --> statement-breakpoint
 CREATE TABLE "listings" (
@@ -499,28 +500,45 @@ CREATE TABLE "withdraw_requests" (
 --> statement-breakpoint
 CREATE INDEX "alerts_open" ON "alerts" USING btree ("resolved_at","severity");--> statement-breakpoint
 CREATE INDEX "api_key_links_account" ON "api_key_links" USING btree ("account");--> statement-breakpoint
+CREATE INDEX "claim_events_block" ON "claim_events" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "claim_events_ma" ON "claim_events" USING btree ("market","account");--> statement-breakpoint
 CREATE INDEX "claims_account" ON "claims" USING btree ("account");--> statement-breakpoint
+CREATE INDEX "config_events_block" ON "config_events" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "config_events_kind" ON "config_events" USING btree ("kind","block");--> statement-breakpoint
+CREATE INDEX "cross_checks_block" ON "cross_checks" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "cross_checks_day" ON "cross_checks" USING btree ("token","day_id");--> statement-breakpoint
+CREATE INDEX "fee_distributions_block" ON "fee_distributions" USING btree ("block");--> statement-breakpoint
+CREATE INDEX "listings_block" ON "listings" USING btree ("block");--> statement-breakpoint
+CREATE INDEX "market_events_block" ON "market_events" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "market_events_market" ON "market_events" USING btree ("market");--> statement-breakpoint
+CREATE INDEX "market_skips_block" ON "market_skips" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "market_skips_day" ON "market_skips" USING btree ("token","day_id");--> statement-breakpoint
+CREATE INDEX "markets_block" ON "markets" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "markets_day_state" ON "markets" USING btree ("day_id","state");--> statement-breakpoint
 CREATE INDEX "markets_token_day" ON "markets" USING btree ("token","day_id");--> statement-breakpoint
 CREATE INDEX "pnl_account" ON "pnl" USING btree ("account");--> statement-breakpoint
+CREATE INDEX "pool_events_block" ON "pool_events" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "pool_events_kind" ON "pool_events" USING btree ("kind","block");--> statement-breakpoint
 CREATE INDEX "pool_events_request" ON "pool_events" USING btree ("request_id");--> statement-breakpoint
+CREATE INDEX "pool_snapshots_read_block" ON "pool_snapshots" USING btree ("read_block");--> statement-breakpoint
 CREATE INDEX "positions_owner" ON "positions" USING btree ("owner");--> statement-breakpoint
 CREATE INDEX "price_points_market" ON "price_points" USING btree ("market","outcome","ts");--> statement-breakpoint
 CREATE INDEX "price_points_block" ON "price_points" USING btree ("block");--> statement-breakpoint
+CREATE INDEX "proof_bundles_block" ON "proof_bundles" USING btree ("block");--> statement-breakpoint
+CREATE INDEX "pyth_updates_block" ON "pyth_updates" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "pyth_updates_feed_time" ON "pyth_updates" USING btree ("pyth_id","publish_time");--> statement-breakpoint
 CREATE INDEX "relays_account_day" ON "relays" USING btree ("account","utc_day");--> statement-breakpoint
 CREATE INDEX "relays_day" ON "relays" USING btree ("utc_day");--> statement-breakpoint
+CREATE INDEX "router_events_block" ON "router_events" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "router_events_kind" ON "router_events" USING btree ("kind","account");--> statement-breakpoint
+CREATE INDEX "settlement_actions_block" ON "settlement_actions" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "settlement_actions_day" ON "settlement_actions" USING btree ("token","day_id");--> statement-breakpoint
+CREATE INDEX "settlement_finals_block" ON "settlement_finals" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "settlement_finals_day" ON "settlement_finals" USING btree ("token","day_id");--> statement-breakpoint
+CREATE INDEX "settlement_submissions_block" ON "settlement_submissions" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "settlement_submissions_day" ON "settlement_submissions" USING btree ("token","day_id","kind");--> statement-breakpoint
 CREATE INDEX "settlements_day" ON "settlements" USING btree ("day_id");--> statement-breakpoint
+CREATE INDEX "staking_events_block" ON "staking_events" USING btree ("block");--> statement-breakpoint
 CREATE INDEX "trade_intents_expiry" ON "trade_intents" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "trades_market_ts" ON "trades" USING btree ("market","ts" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX "trades_owner_ts" ON "trades" USING btree ("owner","ts" DESC NULLS LAST);--> statement-breakpoint
