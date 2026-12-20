@@ -7,28 +7,66 @@ import type { HeaderNames } from "../config.ts";
 import {
   type ApiKeyResult,
   type BuildResult,
+  type Account,
   type ClaimsBuild,
   type Geo,
+  type IntentRecord,
   type Market,
   type MarketDetail,
   type Meta,
+  type PoolCall,
   type Positions,
   type Quote,
   type RelayResult,
   type Settlement,
+  type Status,
+  zAccount,
   zAny,
   zApiKey,
   zBuildResult,
   zClaimsBuild,
   zGeo,
+  zIntentRecord,
   zMarket,
   zMarketDetail,
   zMeta,
+  zPoolCall,
   zPositions,
   zQuote,
   zRelayResult,
   zSettlement,
+  zStatus,
 } from "./types.ts";
+
+/** The M5a §8.7 catalogue plus the relay codes of M5a Task 10 (D28). Unknown codes still pass through. */
+export const API_CODES = [
+  "BAD_REQUEST",
+  "NOT_FOUND",
+  "API_KEY_INVALID",
+  "STAKE_LINK_INVALID",
+  "GEO_BLOCKED",
+  "RATE_LIMITED",
+  "MARKET_NOT_TRADING",
+  "MARKET_HALTED",
+  "AWAITING_OPEN",
+  "CORPORATE_ACTION_STOP",
+  "SIMULATION_REVERTED",
+  "INTENT_EXPIRED",
+  "USDG_MODE_CHANGED",
+  "SIGNATURE_INVALID",
+  "RELAY_DISABLED",
+  "RELAY_ACCOUNT_CAP",
+  "RELAY_GLOBAL_CAP",
+  "RELAY_DUPLICATE",
+  "RELAY_OWNER_CONTRACT",
+  "RELAY_GAS_LIMIT",
+  "RELAY_FEE_CAP",
+  "STREAM_BACKPRESSURE",
+  "UPSTREAM_RPC",
+  "INDEXER_BEHIND",
+  "INTERNAL",
+] as const;
+export type ApiCode = (typeof API_CODES)[number];
 
 export const MCP_CODES = [
   "API_UNREACHABLE",
@@ -162,8 +200,21 @@ export class ApiClient {
   positions(account: Address): Promise<Res<Positions>> {
     return this.one("GET", `/v1/positions/${enc(account)}`, { schema: zPositions, write: false });
   }
-  account(account: Address): Promise<Res<unknown>> {
-    return this.one("GET", `/v1/accounts/${enc(account)}`, { schema: zAny, write: false });
+  account(account: Address): Promise<Res<Account>> {
+    return this.one("GET", `/v1/accounts/${enc(account)}`, { schema: zAccount, write: false });
+  }
+  intent(intentId: Hex): Promise<Res<IntentRecord>> {
+    return this.one("GET", `/v1/intents/${enc(intentId)}`, {
+      schema: zIntentRecord,
+      write: false,
+    });
+  }
+  buildPoolClaim(receiver: Address): Promise<Res<PoolCall>> {
+    return this.one("POST", "/v1/pool/build", {
+      body: { kind: "claimWithdrawal", receiver },
+      schema: zPoolCall,
+      write: true,
+    });
   }
   buildClaims(account: Address): Promise<Res<ClaimsBuild>> {
     return this.one("POST", "/v1/claims/build", {
@@ -184,8 +235,8 @@ export class ApiClient {
   pool(): Promise<Res<unknown>> {
     return this.one("GET", "/v1/pool", { schema: zAny, write: false });
   }
-  status(): Promise<Res<unknown>> {
-    return this.one("GET", "/v1/status", { schema: zAny, write: false });
+  status(): Promise<Res<Status>> {
+    return this.one("GET", "/v1/status", { schema: zStatus, write: false });
   }
   stats(): Promise<Res<unknown>> {
     return this.one("GET", "/v1/stats", { schema: zAny, write: false });

@@ -161,4 +161,52 @@ export const zApiKey = z.looseObject({
   prefix: z.string(),
 });
 export type ApiKeyResult = z.infer<typeof zApiKey>;
+export const zIntentRecord = z.looseObject({
+  intentId: zHash,
+  owner: zAddr,
+  market: zAddr,
+  mode: z.enum(["eip3009", "permit2", "direct"]),
+  deadline: z.number().int(),
+  stored: z.boolean(),
+  modeCurrent: z.boolean().nullable(),
+  executed: z.boolean().nullable(),
+  relay: z
+    .looseObject({
+      relayId: z.number().int(),
+      txHash: zHash.nullable(),
+      status: z.enum(["sent", "mined", "reverted", "dropped", "superseded"]),
+      errorCode: z.string().nullable(),
+      createdAt: z.number().int(),
+    })
+    .nullable(),
+});
+export type IntentRecord = z.infer<typeof zIntentRecord>;
+
+export const zPoolCall = z.looseObject({
+  kind: z.literal("claimWithdrawal"),
+  call: z.looseObject({ to: zAddr, data: zHex, value: z.literal("0") }),
+});
+export type PoolCall = z.infer<typeof zPoolCall>;
+
+export const zAccount = z.looseObject({
+  lp: z.looseObject({ owedWithdrawal: zUintStr }),
+  queuedRequests: z.array(z.unknown()),
+});
+export type Account = z.infer<typeof zAccount>;
+
+export const zStatus = z.looseObject({
+  relay: z
+    .looseObject({
+      enabled: z.boolean(),
+      paused: z.boolean(),
+      caps: z.looseObject({
+        perAccount: z.number().int().optional(),
+        trades: z.number().int().optional(),
+        gasWei: z.string().nullable().optional(),
+        maxGasPerTrade: z.string().nullable().optional(),
+      }),
+    })
+    .optional(),
+});
+export type Status = z.infer<typeof zStatus>;
 export const zAny = z.unknown();

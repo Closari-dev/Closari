@@ -1,11 +1,12 @@
 import { z } from "zod";
-import type { BuildBody } from "../api/client.ts";
+import { ApiFailure, type BuildBody } from "../api/client.ts";
 import type { BuildResult } from "../api/types.ts";
 import { FIELD, NEXT_STEPS, plural } from "../copy.ts";
 import { ToolInputError } from "../errors.ts";
 import { fromBase, isoTime, toBase, usdg } from "../units.ts";
 import {
   defineTool,
+  nowOf,
   WRITE,
   zAddress,
   zAmount,
@@ -15,6 +16,7 @@ import {
   zSignature,
 } from "./define.ts";
 import { quoteDisplay } from "./markets.ts";
+import { intentOutput, intentStatusOf } from "./recovery.ts";
 
 export function nextStepsFor(b: BuildResult): string[] {
   const steps: string[] = [];
@@ -91,8 +93,31 @@ export const relaySignedTrade = defineTool({
   name: "closari_relay_signed_trade",
   input: z.object({ intentId: zHex32(FIELD.intentId), signature: zSignature }),
   annotations: { ...WRITE, destructiveHint: true, idempotentHint: false },
-  async run({ api }, i) {
-    const r = await api.relay({ intentId: i.intentId, signature: i.signature });
+  async run(deps, i) {
+    const { api } = deps;
+    let r: Awaited<ReturnType<typeof api.relay>>;
+    try {
+      r = await api.relay({ intentId: i.intentId, signature: i.signature });
+    } catch (e) {
+      if (!(e instanceof ApiFailure && e.code === "RELAY_DUPLICATE")) throw e;
+      // D27: an intent executes at most once, so a duplicate is reported as its status. Lookup failure: the original error.
+      let rec: Awaited<ReturnType<typeof api.intent>>;
+      try {
+        rec = await api.intent(i.intentId);
+      } catch {
+        throw e;
+      }
+      const status = intentStatusOf(rec.data, nowOf(deps));
+      return {
+        ...intentOutput(
+          rec.data,
+          status,
+          `Already relayed: intent ${rec.data.intentId} is ${status}.${rec.data.relay?.txHash ? ` Transaction ${rec.data.relay.txHash}.` : ""}`,
+          { alreadyRelayed: true },
+        ),
+        meta: rec.meta,
+      };
+    }
     return {
       summary: `Relayed as relay ${r.data.relayId}: transaction ${r.data.txHash}.`,
       data: r.data,

@@ -1,6 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import type { ApiClient, ApiFailure } from "../../src/api/client.ts";
-import { BUILD_EIP3009, MARKET, MARKET_DETAIL, OWNER, QUOTE, RELAY } from "../fixtures.ts";
+import { API_CODES } from "../../src/api/client.ts";
+import {
+  ACCOUNT_LP,
+  BUILD_EIP3009,
+  INTENT_RECORD,
+  MARKET,
+  MARKET_DETAIL,
+  OWNER,
+  POOL_CLAIM,
+  QUOTE,
+  RELAY,
+  RELAY_REFUSALS,
+  relayRow,
+  STATUS,
+} from "../fixtures.ts";
 import { apiWith, env } from "../support.ts";
 
 const KEY = `cls_${"k".repeat(43)}`;
@@ -248,6 +262,49 @@ describe("ApiClient failures (spec D7, D16, D19)", () => {
     ]);
     expect((await fail(r2.api.status())).code).toBe("INDEXER_BEHIND");
     expect(r2.calls.length).toBe(2);
+  });
+  test("the code catalogue lists the M5a codes and the new relay codes (D28)", () => {
+    expect(API_CODES.length).toBe(25);
+    for (const c of ["RELAY_OWNER_CONTRACT", "RELAY_GAS_LIMIT", "RELAY_FEE_CAP", "INTERNAL"])
+      expect(API_CODES as readonly string[]).toContain(c);
+  });
+  test("the new relay refusals keep code and status; the relay is never retried", async () => {
+    for (const [code, status, message] of RELAY_REFUSALS) {
+      const w = apiWith([
+        { method: "POST", path: "/v1/trades/relay", status, body: { error: { code, message } } },
+      ]);
+      const f = await fail(w.api.relay({ intentId: ID, signature: SIG }));
+      expect([f.code, f.status]).toEqual([code, status]);
+      expect(w.calls.length).toBe(1);
+    }
+    const r = apiWith([
+      {
+        method: "GET",
+        path: "/v1/pool",
+        status: 503,
+        body: { error: { code: "RELAY_FEE_CAP", message: "m" } },
+      },
+    ]);
+    expect((await fail(r.api.pool())).code).toBe("RELAY_FEE_CAP");
+    expect(r.calls.length).toBe(2);
+  });
+  test("intent, buildPoolClaim, account and status parse their shapes", async () => {
+    const rec = { ...INTENT_RECORD, relay: relayRow("superseded"), extra: 1 };
+    const w = apiWith([
+      { method: "GET", path: `/v1/intents/${ID}`, body: env(rec) },
+      { method: "POST", path: "/v1/pool/build", body: env(POOL_CLAIM) },
+      { method: "GET", path: `/v1/accounts/${OWNER}`, body: env(ACCOUNT_LP("5")) },
+      { method: "GET", path: "/v1/status", body: env(STATUS) },
+    ]);
+    expect((await w.api.intent(ID)).data.relay?.status).toBe("superseded");
+    expect((await w.api.buildPoolClaim(OWNER)).data.call.value).toBe("0");
+    expect(w.calls[1]?.body).toEqual({ kind: "claimWithdrawal", receiver: OWNER });
+    expect((await w.api.account(OWNER)).data.lp.owedWithdrawal).toBe("5");
+    expect((await w.api.status()).data.relay?.caps.maxGasPerTrade).toBe("900000");
+    const bad = apiWith([
+      { method: "GET", path: `/v1/accounts/${OWNER}`, body: env({ lp: {}, queuedRequests: [] }) },
+    ]);
+    expect((await fail(bad.api.account(OWNER))).code).toBe("API_BAD_RESPONSE");
   });
   test("writes never retry", async () => {
     const runs: ((a: ApiClient) => Promise<unknown>)[] = [

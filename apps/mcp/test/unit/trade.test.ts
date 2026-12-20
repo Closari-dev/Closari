@@ -7,9 +7,13 @@ import {
   BUILD_SELL,
   CLAIMS,
   INTENT,
+  INTENT_RECORD,
   MARKET,
   OWNER,
   RELAY,
+  RELAY_REFUSALS,
+  relayRow,
+  TX_HASH,
 } from "../fixtures.ts";
 import { connect, env, structured, textOf } from "../support.ts";
 
@@ -23,6 +27,8 @@ const build = (body: unknown, status = 200) => ({
   status,
   body,
 });
+const DIRECT =
+  "Build the trade again with mode direct and send its approve (when present) and then direct from the owner.";
 const GEO = {
   error: {
     code: "GEO_BLOCKED",
@@ -202,8 +208,20 @@ describe("closari_relay_signed_trade", () => {
   });
   test("caps, disabled relay and expiry carry their hints", async () => {
     const cases = [
-      ["RELAY_DISABLED", 503, "direct transaction"],
-      ["RELAY_ACCOUNT_CAP", 429, "direct transaction"],
+      ["RELAY_DISABLED", 503, DIRECT],
+      ["RELAY_ACCOUNT_CAP", 429, DIRECT],
+      ["RELAY_GLOBAL_CAP", 429, DIRECT],
+      [
+        "RELAY_OWNER_CONTRACT",
+        422,
+        `has code (a contract or an EIP-7702 wallet), so the relayer refuses it. ${DIRECT}`,
+      ],
+      ["RELAY_GAS_LIMIT", 422, `needs more gas than the relayer allows. ${DIRECT}`],
+      [
+        "RELAY_FEE_CAP",
+        503,
+        "The network fee is above the relayer's cap now. Try again later, or build the trade again with mode direct and send it from the owner.",
+      ],
       ["INTENT_EXPIRED", 410, "Build the trade again."],
       ["USDG_MODE_CHANGED", 409, "Build the trade again."],
     ] as const;
@@ -227,6 +245,83 @@ describe("closari_relay_signed_trade", () => {
       expect(textOf(r)).toContain(hint);
       await s.close();
     }
+  });
+});
+
+describe("relay refusals and idempotent resend (D27, D28)", () => {
+  const ARGS = { intentId: BUILD_EIP3009.intentId, signature: `0x${"11".repeat(65)}` };
+  const relayErr = (code: string, status: number) => ({
+    method: "POST" as const,
+    path: "/v1/trades/relay",
+    status,
+    body: { error: { code, message: "m" } },
+  });
+  const intentGet = (data: unknown, status = 200) => ({
+    method: "GET" as const,
+    path: `/v1/intents/${BUILD_EIP3009.intentId.toLowerCase()}`,
+    status,
+    body: status === 200 ? env(data) : data,
+  });
+  test("the new relay codes arrive with their code and message", async () => {
+    for (const [code, status, message] of RELAY_REFUSALS) {
+      const s = await connect(
+        [{ method: "POST", path: "/v1/trades/relay", status, body: { error: { code, message } } }],
+        { tools },
+      );
+      const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toContain(`${code}: ${message}`);
+      expect(s.calls.length).toBe(1);
+      await s.close();
+    }
+  });
+  test("a duplicate that resolves to MINED is a success with alreadyRelayed", async () => {
+    const rec = { ...INTENT_RECORD, relay: relayRow("mined") };
+    const s = await connect([relayErr("RELAY_DUPLICATE", 409), intentGet(rec)], { tools });
+    const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
+    expect(r.isError).toBeFalsy();
+    const t = textOf(r);
+    expect(t.startsWith(`Already relayed: intent ${INTENT_RECORD.intentId} is MINED.`)).toBe(true);
+    expect(t).toContain(TX_HASH);
+    const sc = structured<{
+      data: { intentId: string };
+      status: string;
+      alreadyRelayed: boolean;
+      nextSteps: string[];
+    }>(r);
+    expect(sc.status).toBe("MINED");
+    expect(sc.alreadyRelayed).toBe(true);
+    expect(sc.data.intentId).toBe(INTENT_RECORD.intentId);
+    expect(sc.nextSteps.length).toBe(1);
+    expect(s.calls.filter((c) => c.method === "POST").length).toBe(1);
+    await s.close();
+  });
+  test("a duplicate whose lookup gives NOT_FOUND returns the RELAY_DUPLICATE error", async () => {
+    const s = await connect(
+      [
+        relayErr("RELAY_DUPLICATE", 409),
+        intentGet({ error: { code: "NOT_FOUND", message: "m" } }, 404),
+      ],
+      { tools },
+    );
+    const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("RELAY_DUPLICATE");
+    expect(textOf(r)).toContain("Check closari_get_intent_status for this intent.");
+    await s.close();
+  });
+  test("a timeout on relay says to check the intent status before sending again", async () => {
+    const s = await connect([{ method: "POST", path: "/v1/trades/relay", throws: "timeout" }], {
+      tools,
+    });
+    const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("API_TIMEOUT");
+    expect(textOf(r)).toContain(
+      "If this was a relay, check closari_get_intent_status before sending it again; a signed intent executes at most once.",
+    );
+    expect(s.calls.length).toBe(1);
+    await s.close();
   });
 });
 

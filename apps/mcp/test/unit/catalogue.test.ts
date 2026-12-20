@@ -6,11 +6,12 @@ const WRITERS = [
   "closari_build_trade",
   "closari_relay_signed_trade",
   "closari_build_claim",
+  "closari_build_lp_claim",
   "closari_create_api_key",
 ];
 
 describe("the tool catalogue (spec §4, §7)", () => {
-  test("17 tools, in order, each with the rule text, a title, an object schema and annotations", async () => {
+  test("19 tools, in order, each with the rule text, a title, an object schema and annotations", async () => {
     const s = await connect([]);
     const { tools } = await s.client.listTools();
     expect(tools.map((t) => t.name)).toEqual([...TOOL_NAMES]);
@@ -30,6 +31,13 @@ describe("the tool catalogue (spec §4, §7)", () => {
     ).toBe(true);
     await s.close();
   });
+  test("the recovery tools sit after closari_build_claim", () => {
+    const i = TOOL_NAMES.indexOf("closari_build_claim");
+    expect(TOOL_NAMES.slice(i + 1, i + 3)).toEqual([
+      "closari_get_intent_status",
+      "closari_build_lp_claim",
+    ]);
+  });
   test("schemas require only the fields without defaults", async () => {
     const s = await connect([]);
     const { tools } = await s.client.listTools();
@@ -39,6 +47,8 @@ describe("the tool catalogue (spec §4, §7)", () => {
     expect(req("closari_relay_signed_trade")).toEqual(["intentId", "signature"]);
     expect(req("closari_quote")).toEqual(["address", "outcome", "shares"]);
     expect(req("closari_get_settlement")).toEqual(["date", "ticker"]);
+    expect(req("closari_get_intent_status")).toEqual(["intentId"]);
+    expect(req("closari_build_lp_claim")).toEqual(["receiver"]);
     await s.close();
   });
 });

@@ -42,7 +42,7 @@ describe("stdio transport (spec D10, D11)", () => {
         stderr: "pipe",
       }),
     );
-    expect((await client.listTools()).tools.length).toBe(17);
+    expect((await client.listTools()).tools.length).toBe(19);
     expect(
       (await client.callTool({ name: "closari_list_markets", arguments: {} })).isError,
     ).toBeFalsy();

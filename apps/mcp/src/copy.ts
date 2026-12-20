@@ -1,5 +1,5 @@
 // Every fixed user-facing string of the MCP server (spec §7, §8). Checked by scripts/checks/check-mcp-copy.ts.
-import type { McpCode } from "./api/client.ts";
+import type { ApiCode, McpCode } from "./api/client.ts";
 
 /** Ends every tool description (spec §7; Backend §11 M6: the halt and void wording on every tool). */
 export const RULE_TEXT =
@@ -18,13 +18,17 @@ export const MCP_MESSAGES: Record<McpCode, string> = {
 
 export const GEO_OPEN_NOTE =
   "Reading, selling, claiming and LP withdrawals stay open. The contracts cannot be geofenced; this is a policy of this API.";
-const DIRECT_INSTEAD =
-  "The owner can send the direct transaction from closari_build_trade instead.";
+// One fallback for every relay refusal (D28); NEXT_STEPS.directAlt shares its tail.
+const DIRECT_TAIL = "with mode direct and send its approve (when present) and then direct from the owner.";
+const DIRECT_INSTEAD = `Build the trade again ${DIRECT_TAIL}`;
 
 const APIKEY_USE =
   "Set the key as CLOSARI_API_KEY in the MCP client's config (stdio), or send it as Authorization: Bearer <key> to a hosted endpoint.";
 
-export const ERROR_HINTS: Partial<Record<string, string>> = {
+const RELAY_CHECK =
+  "If this was a relay, check closari_get_intent_status before sending it again; a signed intent executes at most once.";
+
+export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   GEO_BLOCKED: `This applies to buys, relays and pool deposits from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
   RATE_LIMITED: `A free API key raises the limit: create one with closari_create_api_key. ${APIKEY_USE}`,
   RELAY_DISABLED: DIRECT_INSTEAD,
@@ -32,7 +36,41 @@ export const ERROR_HINTS: Partial<Record<string, string>> = {
   RELAY_GLOBAL_CAP: DIRECT_INSTEAD,
   USDG_MODE_CHANGED: "Build the trade again.",
   INTENT_EXPIRED: "Build the trade again.",
-  RELAY_DUPLICATE: "This intent was already sent; check closari_get_positions for the owner.",
+  RELAY_OWNER_CONTRACT: `The owner address has code (a contract or an EIP-7702 wallet), so the relayer refuses it. ${DIRECT_INSTEAD}`,
+  RELAY_GAS_LIMIT: `This trade needs more gas than the relayer allows. ${DIRECT_INSTEAD}`,
+  RELAY_FEE_CAP:
+    "The network fee is above the relayer's cap now. Try again later, or build the trade again with mode direct and send it from the owner.",
+  RELAY_DUPLICATE: "Check closari_get_intent_status for this intent.",
+  API_TIMEOUT: RELAY_CHECK,
+  API_UNREACHABLE: RELAY_CHECK,
+};
+
+export type IntentStatus =
+  | "BUILT"
+  | "SENT"
+  | "MINED"
+  | "REVERTED"
+  | "DROPPED"
+  | "SUPERSEDED"
+  | "MODE_CHANGED"
+  | "EXPIRED"
+  | "UNKNOWN";
+
+/** The next step of each intent status (spec �8a). */
+export const INTENT_NEXT: Record<IntentStatus, string> = {
+  MINED: "Nothing to do; closari_get_positions shows the shares.",
+  SENT: "Wait and check again; do not build a new trade for the same purpose yet.",
+  REVERTED:
+    "Nothing was traded and the owner paid no gas. Check the market with closari_get_market and build again if it still trades.",
+  SUPERSEDED:
+    "This intent's nonce was used elsewhere (by another sender or a cancellation); do not send it again. Check closari_get_positions for the owner.",
+  DROPPED:
+    "Send the same intent and signature again, or build again with mode direct.",
+  MODE_CHANGED: "Build the trade again; the signing mode changed.",
+  EXPIRED: "Build the trade again; the old signature can never execute.",
+  BUILT: "Sign and relay it, or send direct from the owner.",
+  UNKNOWN:
+    "Never built here, or purged after its deadline. Check closari_get_positions; build again if needed.",
 };
 
 export const TOOL_NAMES = [
@@ -46,6 +84,8 @@ export const TOOL_NAMES = [
   "closari_get_positions",
   "closari_get_account",
   "closari_build_claim",
+  "closari_get_intent_status",
+  "closari_build_lp_claim",
   "closari_get_settlement",
   "closari_get_builder",
   "closari_get_pool",
@@ -105,7 +145,17 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_build_claim: {
     title: "Build claims",
     description:
-      "One claim transaction per market where the account has USDG to claim now. Anyone may send them; the payout always goes to the account.",
+      "One claim transaction per market where the account has USDG to claim now, deferred claims (claims a frozen wallet could not take earlier) included. Anyone may send them; the payout always goes to the account.",
+  },
+  closari_get_intent_status: {
+    title: "Intent status",
+    description:
+      "The status of a trade intent by its id: built, sent, mined, reverted, dropped, superseded, mode changed, expired or unknown, with the safe next step. Use it before sending a signed intent again.",
+  },
+  closari_build_lp_claim: {
+    title: "Build an LP payout claim",
+    description:
+      "The claimWithdrawal call that pays an LP payout the pool owes to a receiver (owedWithdrawal), for example after a refused payout. Anyone may send it; the payout always goes to the receiver.",
   },
   closari_get_settlement: {
     title: "Settlement proof",
@@ -183,7 +233,7 @@ export const NEXT_STEPS = {
   permit2Approve:
     "Permit2 needs a USDG allowance: send approve from the owner and wait for it to be mined before relaying.",
   directAlt:
-    "Or call closari_build_trade again with mode direct and send its approve (when present) and direct from the owner.",
+    `Or call closari_build_trade again ${DIRECT_TAIL}`,
   directSell: "Send direct from the owner with the gas limit given. Sells are never relayed.",
   directBuy: "Send approve from the owner when present, then direct, with the gas limit given.",
   fundsUnchecked:

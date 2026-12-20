@@ -6,7 +6,7 @@ import {
   getStats,
   getStatus,
 } from "../../src/tools/protocol.ts";
-import { GEO_OPEN } from "../fixtures.ts";
+import { GEO_OPEN, STATUS } from "../fixtures.ts";
 import { connect, env, structured, textOf } from "../support.ts";
 
 const tools = [getPool, getStatus, getStats, checkAccess, createApiKey];
@@ -25,6 +25,21 @@ describe("protocol tools", () => {
     for (const name of ["closari_get_pool", "closari_get_status", "closari_get_stats"])
       expect((await s.client.callTool({ name, arguments: {} })).isError).toBeFalsy();
     await s.close();
+  });
+  test("closari_get_status adds the relay state to its summary", async () => {
+    const run = async (body: unknown) => {
+      const s = await connect([{ method: "GET", path: "/v1/status", body: env(body) }], { tools });
+      const r = await s.client.callTool({ name: "closari_get_status", arguments: {} });
+      await s.close();
+      return textOf(r);
+    };
+    expect(await run(STATUS)).toStartWith(
+      "Closari status. Relay enabled; max gas per trade 900000.",
+    );
+    expect(
+      await run({ relay: { enabled: false, paused: true, caps: { gasWei: null } } }),
+    ).toStartWith("Closari status. Relay disabled, paused; max gas per trade not set.");
+    expect(await run({ indexer: {} })).toStartWith("Closari status.\n");
   });
   test("closari_check_access says plainly whether new positions are refused", async () => {
     const s = await connect([{ method: "GET", path: "/v1/geo", body: env(GEO_OPEN) }], { tools });

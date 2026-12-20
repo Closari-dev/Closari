@@ -85,14 +85,17 @@ export const TEST_CFG: McpConfig = loadMcpConfig({}, "stdio");
 export async function connect(
   routes: Route[],
   // biome-ignore lint/suspicious/noExplicitAny: each tool has its own input schema
-  o: { cfg?: Partial<McpConfig>; tools?: ToolDef<any>[] } = {},
+  o: { cfg?: Partial<McpConfig>; tools?: ToolDef<any>[]; now?: () => number } = {},
 ) {
   const { api, calls } = apiWith(routes);
   const logs: string[] = [];
   const log = (level: string, msg: string, f: Record<string, unknown> = {}) => {
     logs.push(JSON.stringify({ level, msg, ...f }));
   };
-  const server = createServer({ api, cfg: { ...TEST_CFG, ...o.cfg }, log }, o.tools);
+  const server = createServer(
+    { api, cfg: { ...TEST_CFG, ...o.cfg }, log, ...(o.now ? { now: o.now } : {}) },
+    o.tools,
+  );
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(b);
   const client = new Client({ name: "test", version: "0" });

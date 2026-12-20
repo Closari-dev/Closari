@@ -9,7 +9,14 @@ import { DISPLAY_NOTE, FIELD, RULE_TEXT, TOOL_TEXT, type ToolName } from "../cop
 import { toolError } from "../errors.ts";
 import { AMOUNT_RE } from "../units.ts";
 
-export type ToolDeps = { api: ApiClient; cfg: McpConfig; log: Logger };
+export type ToolDeps = {
+  api: ApiClient;
+  cfg: McpConfig;
+  log: Logger;
+  /** Unix seconds; injectable so tests can pin the clock. */
+  now?: () => number;
+};
+export const nowOf = (d: ToolDeps) => (d.now ?? (() => Math.floor(Date.now() / 1000)))();
 export type ToolOutput = {
   summary: string;
   data: unknown;

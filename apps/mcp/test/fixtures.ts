@@ -5,8 +5,10 @@ import type {
   BuildResult,
   ClaimsBuild,
   Geo,
+  IntentRecord,
   Market,
   MarketDetail,
+  PoolCall,
   Positions,
   Quote,
   RelayResult,
@@ -241,3 +243,47 @@ export const GEO_OPEN: Geo = {
   reason: null,
   mode: "header",
 };
+
+export const INTENT_DEADLINE = Number(INTENT.deadline);
+export const INTENT_RECORD: IntentRecord = {
+  intentId: INTENT_ID,
+  owner: OWNER,
+  market: MARKET_ADDR,
+  mode: "eip3009",
+  deadline: INTENT_DEADLINE,
+  stored: true,
+  modeCurrent: true,
+  executed: false,
+  relay: null,
+};
+export const TX_HASH: Hex = `0x${"cd".repeat(32)}`;
+export const relayRow = (
+  status: "sent" | "mined" | "reverted" | "dropped" | "superseded",
+  txHash: Hex | null = TX_HASH,
+) => ({ relayId: 7, txHash, status, errorCode: null, createdAt: INTENT_DEADLINE - 100 });
+
+/** The three M5a Task 10 relay refusals. */
+export const RELAY_REFUSALS = [
+  ["RELAY_OWNER_CONTRACT", 422, "The owner address has code, so the relayer refuses it."],
+  ["RELAY_GAS_LIMIT", 422, "The estimated gas is above the relay gas ceiling."],
+  ["RELAY_FEE_CAP", 503, "The network fee is above the relayer's cap."],
+] as const;
+
+export const STATUS = {
+  indexer: { cursor: 120 },
+  relay: {
+    enabled: true,
+    paused: false,
+    caps: { perAccount: 20, trades: 500, gasWei: null, maxGasPerTrade: "900000" },
+  },
+};
+
+export const POOL_CLAIM: PoolCall = {
+  kind: "claimWithdrawal",
+  call: { to: "0x00000000000000000000000000000000000000F6", data: "0x1234abcd", value: "0" },
+};
+export const ACCOUNT_LP = (owed: string, queued: unknown[] = []) => ({
+  account: OWNER,
+  lp: { owedWithdrawal: owed, shares: "0" },
+  queuedRequests: queued,
+});

@@ -4,6 +4,8 @@ import { getAccount, getBuilder, getPositions } from "../../src/tools/account.ts
 import { OWNER, POSITIONS } from "../fixtures.ts";
 import { connect, env, structured, textOf } from "../support.ts";
 
+// closari_get_account needs only lp.owedWithdrawal and queuedRequests; every other field passes through.
+const ACCT = { account: OWNER, pnl: [], lp: { owedWithdrawal: "0" }, queuedRequests: [] };
 const tools = [getPositions, getAccount, getBuilder];
 
 describe("account tools", () => {
@@ -31,7 +33,7 @@ describe("account tools", () => {
     const B = getAddress("0x00000000000000000000000000000000000000bb"); // checksum form: the tool normalises the address
     const s = await connect(
       [
-        { method: "GET", path: `/v1/accounts/${OWNER}`, body: env({ account: OWNER, pnl: [] }) },
+        { method: "GET", path: `/v1/accounts/${OWNER}`, body: env(ACCT) },
         { method: "GET", path: `/v1/builders/${B}`, body: env({ builder: B, accruals: [] }) },
       ],
       { tools },
@@ -40,7 +42,7 @@ describe("account tools", () => {
       name: "closari_get_account",
       arguments: { account: OWNER },
     });
-    expect(structured<{ data: unknown }>(a).data).toEqual({ account: OWNER, pnl: [] });
+    expect(structured<{ data: unknown }>(a).data).toEqual(ACCT);
     expect(
       (
         await s.client.callTool({
