@@ -178,9 +178,16 @@ describe("api client", () => {
     const t = (code: ConstructorParameters<typeof ApiError>[0], d?: Record<string, unknown>) =>
       errorText(new ApiError(code, 400, "server words", d));
     expect(t("MARKET_HALTED")).toBe("Trading has halted for this market.");
+    // The server's error name is never shown raw: a known name gets its fixed sentence.
     expect(t("SIMULATION_REVERTED", { error: "Slippage" })).toBe(
-      "The transaction would fail: Slippage",
+      "The price moved past your limit. Review the new quote.",
     );
+    expect(t("SIMULATION_REVERTED", { error: "NotResolved" })).toBe(
+      "The transaction would fail (NotResolved).",
+    );
+    for (const error of ["<b>Halted</b>", "Visit evil.example", 42, undefined]) {
+      expect(t("SIMULATION_REVERTED", { error })).toBe("The transaction would fail.");
+    }
     expect(t("INTERNAL")).toBe("The request could not be completed.");
     expect(errorText(new Error("x"))).toBe("The request could not be completed.");
   });

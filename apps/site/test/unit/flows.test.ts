@@ -490,13 +490,68 @@ describe("buy", () => {
     });
     const r = await buy(h.d, buyInput, h.onStep);
     expect(r).toEqual({ path: "direct", hash: TX });
-    expect(h.log.filter((x) => x === "getBlock")).toHaveLength(2);
+    // Quote, after the build round trip, and after the approval.
+    expect(h.log.filter((x) => x === "getBlock")).toHaveLength(3);
     expect(h.builds[0]?.deadline).toBe(Number(DEADLINE));
     expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
       [contracts.usdg, "approve", [MARKET, MAX_TOTAL]],
       [MARKET, "buy", [1, 100_000_000n, MAX_TOTAL, deadlineFor(BLOCK_TS + 30, HALT), BUILDER]],
     ]);
     expect(h.writes[1]?.gas).toBe(100_000n);
+  });
+
+  test("the direct deadline is recomputed from chain time after an approval (M5)", async () => {
+    const h = harness({ blockTs: [BLOCK_TS, BLOCK_TS + 50] });
+    await buy(h.d, { ...buyInput, relayAllowed: false }, h.onStep);
+    expect(h.log.indexOf("write:approve")).toBeLessThan(h.log.lastIndexOf("getBlock"));
+    expect(h.writes.at(-1)?.args).toEqual([
+      1,
+      100_000_000n,
+      MAX_TOTAL,
+      deadlineFor(BLOCK_TS + 50, HALT),
+      BUILDER,
+    ]);
+  });
+
+  test("the recomputed direct deadline stays capped at haltTs - 1", async () => {
+    const h = harness({ blockTs: [BLOCK_TS, HALT - 30] });
+    await buy(h.d, { ...buyInput, relayAllowed: false }, h.onStep);
+    expect(h.writes.at(-1)?.args[3]).toBe(BigInt(HALT - 1));
+  });
+
+  test("with enough allowance no approval is sent and chain time is read once", async () => {
+    const h = harness({ answers: { allowance: MAX_TOTAL }, blockTs: [BLOCK_TS, BLOCK_TS + 50] });
+    await buy(h.d, { ...buyInput, relayAllowed: false }, h.onStep);
+    expect(h.log.filter((x) => x === "getBlock")).toHaveLength(1);
+    expect(h.writes.map((w) => w.functionName)).toEqual(["buy"]);
+    expect(h.writes[0]?.args[3]).toBe(DEADLINE);
+  });
+
+  test("a Permit2 approval before signing rebuilds the order with a fresh deadline (M5)", async () => {
+    const h = harness({
+      build: async (req) => buildFor(req, "permit2"),
+      blockTs: [BLOCK_TS, BLOCK_TS + 40],
+    });
+    const r = await buy(h.d, buyInput, h.onStep);
+    expect(r.path).toBe("relay");
+    expect(h.builds.map((b) => [b.deadline, b.mode])).toEqual([
+      [Number(DEADLINE), "auto"],
+      [Number(deadlineFor(BLOCK_TS + 40, HALT)), "permit2"],
+    ]);
+    const signed = (h.signs[0] as { message: { deadline: bigint } }).message;
+    expect(signed.deadline).toBe(deadlineFor(BLOCK_TS + 40, HALT));
+    expect(h.log.indexOf("write:approve")).toBeLessThan(h.log.lastIndexOf("build"));
+    expect(h.log.lastIndexOf("build")).toBeLessThan(h.log.indexOf("signTypedData"));
+  });
+
+  test("a Permit2 order with the allowance in place is signed as first built", async () => {
+    const h = harness({
+      build: async (req) => buildFor(req, "permit2"),
+      answers: { allowance: MAX_TOTAL },
+    });
+    await buy(h.d, buyInput, h.onStep);
+    expect(h.builds).toHaveLength(1);
+    expect(h.writes).toEqual([]);
   });
 
   test("a Permit2 build when the market reports no PERMIT2 is refused before signing", async () => {

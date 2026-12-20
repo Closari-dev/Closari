@@ -145,3 +145,8 @@ export function plainUnits(base: bigint, decimals: number): string {
 export function shortAddress(a: string): string {
   return a.length <= 12 ? a : `${a.slice(0, 6)}…${a.slice(-4)}`;
 }
+
+/** A transaction hash fit for an explorer link: 0x and 32 bytes of hex. Anything else renders as text. */
+export function isTxHash(h: string | null | undefined): h is `0x${string}` {
+  return typeof h === "string" && /^0x[0-9a-fA-F]{64}$/.test(h);
+}

@@ -104,3 +104,13 @@ describe("shared-host nginx snapshot", () => {
     expect(new Set(found)).toEqual(new Set(want));
   });
 });
+
+describe("infra/Caddyfile", () => {
+  test("serves the paper build's headers verbatim (M10)", () => {
+    const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+    const caddy = readFileSync(new URL("../../../../infra/Caddyfile", import.meta.url), "utf8");
+    const headers = securityHeaders(null, inlineScriptHashes(html));
+    for (const [k, v] of Object.entries(headers)) expect(caddy).toContain(`${k} "${v}"`);
+    expect(caddy).toContain("dist/security-headers.conf");
+  });
+});

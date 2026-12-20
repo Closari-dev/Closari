@@ -7,7 +7,7 @@
     "site:build": "bun run --cwd apps/site build",
     "site:build:live": "bun run --cwd apps/site build:live",
     "site:preview": "node apps/site/serve-preview.mjs",
-    "site:check": "node apps/site/verification/domain-check.mjs && node apps/site/verification/daily-market-check.mjs",
+    "site:check": "node apps/site/verification/domain-check.mjs && node apps/site/verification/daily-market-check.mjs && node apps/site/verification/bundle-check.mjs",
     "site:e2e": "bun run site:build:live && node node_modules/@playwright/test/cli.js test -c apps/site/test/e2e/playwright.config.ts",
     "lint": "biome check packages scripts apps/hermes apps/keeper apps/indexer apps/api apps/site/src/live apps/site/src/app apps/site/test apps/site/vite.config.ts",
     "typecheck": "bun run --cwd packages/core typecheck && bun run --cwd apps/hermes typecheck && bun run --cwd apps/keeper typecheck && bun run --cwd packages/service typecheck && bun run --cwd packages/db typecheck && bun run --cwd apps/indexer typecheck && bun run --cwd apps/site typecheck",

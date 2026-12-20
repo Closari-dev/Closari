@@ -79,3 +79,8 @@ export function createMarketCheck(
     return hit;
   };
 }
+
+/** The wait before discovery attempt `failures + 1`: 2 s, doubling, at most 30 s. */
+export function discoveryRetryMs(failures: number): number {
+  return Math.min(2_000 * 2 ** Math.max(0, failures), 30_000);
+}

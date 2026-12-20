@@ -12,7 +12,7 @@ import {
   parseClsr,
   plainUnits,
 } from "../live/format.ts";
-import { geoBlockedText } from "../live/geo.ts";
+import { geoBlockedText, requireAllowed } from "../live/geo.ts";
 import {
   apiKeyHash,
   restakeWarning,
@@ -204,6 +204,7 @@ function StakeForm({ mine, reload }: { mine: Mine | null; reload(): void }) {
         onSubmit={() => {
           if (amount === null) return;
           void act.run(async (d, onStep) => {
+            requireAllowed(geo, "stake");
             await stake(d, amount, onStep);
             setRaw("");
             return `Staked ${formatClsr(amount)}. It counts after the 7-day warm-up.`;

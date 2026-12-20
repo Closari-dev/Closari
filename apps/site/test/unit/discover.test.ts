@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { clsrStakingAbi, housePoolAbi, lMSRMarketAbi, marketFactoryAbi } from "@closari/core";
 import { type Address, custom, decodeFunctionData, encodeFunctionResult, getAddress } from "viem";
 import { createReader } from "../../src/live/chain/client.ts";
-import { createMarketCheck, discover, withMarketFacts } from "../../src/live/chain/discover.ts";
+import {
+  createMarketCheck,
+  discover,
+  discoveryRetryMs,
+  withMarketFacts,
+} from "../../src/live/chain/discover.ts";
 import type { LiveConfig } from "../../src/live/config.ts";
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
@@ -95,5 +100,13 @@ describe("discover", () => {
     await expect(check(MARKET)).rejects.toBeDefined();
     expect(await check(MARKET)).toBe(true);
     expect(n).toBe(2);
+  });
+});
+
+describe("discoveryRetryMs", () => {
+  test("2 s, doubling, capped at 30 s", () => {
+    expect([0, 1, 2, 3, 4, 5, 20].map(discoveryRetryMs)).toEqual([
+      2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000,
+    ]);
   });
 });

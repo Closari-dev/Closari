@@ -20,6 +20,7 @@ import {
   marketsOfDay,
   mergeTrades,
   type Period,
+  paperPath,
   parseSelection,
   railTickers,
   referenceMarket,
@@ -42,6 +43,7 @@ import {
   pickMarket,
   toMarketView,
 } from "../live/markets.ts";
+import { settlementPath } from "../live/records.ts";
 import { pctOffset, universe } from "../markets.js";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
@@ -100,9 +102,7 @@ function Pinned({ address }: { address: Address }) {
         ))}
       </ul>
       <p>
-        <a href={`/settlements/${v.ticker.toLowerCase()}/${v.date}`}>
-          Settlement record and proof ↗
-        </a>
+        <a href={settlementPath(v.ticker, v.date)}>Settlement record and proof ↗</a>
       </p>
     </section>
   );
@@ -164,7 +164,7 @@ function Footer({ ticker, block }: { ticker: string; block: number | null }) {
         {networkLabel(cfg)} · Prices from the Closari API
         {block !== null ? ` at block ${block}` : ""}
       </span>
-      <a href={`/paper/${ticker.toLowerCase()}`}>Paper terminal ↗</a>
+      <a href={paperPath(ticker)}>Paper terminal ↗</a>
     </div>
   );
 }
@@ -279,7 +279,7 @@ export default function LiveDesk({ route }: { route: string }) {
             <h1>The Closari API could not be reached.</h1>
             <p>
               Live markets need the API. The paper terminal works without it.{" "}
-              <a href={`/paper/${ticker.toLowerCase()}`}>Paper terminal ↗</a>
+              <a href={paperPath(ticker)}>Paper terminal ↗</a>
             </p>
           </section>
         ) : (

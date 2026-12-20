@@ -120,6 +120,17 @@ const ALL_ERRORS = errorsOf(
 );
 
 const textFor = (name: string) => ERROR_TEXT[name] ?? `The transaction would fail (${name}).`;
+const ERROR_NAMES = new Set(ALL_ERRORS.map((e) => e.name));
+
+/**
+ * A revert name from elsewhere (the API's SIMULATION_REVERTED details) as a fixed sentence: its own
+ * sentence, the name when the core ABIs declare it, else one fixed sentence. Never the raw text.
+ */
+export function revertNameText(name: unknown): string {
+  if (typeof name !== "string") return "The transaction would fail.";
+  if (Object.hasOwn(ERROR_TEXT, name)) return ERROR_TEXT[name] as string;
+  return ERROR_NAMES.has(name) ? textFor(name) : "The transaction would fail.";
+}
 
 function findRevert(e: unknown): ContractFunctionRevertedError | null {
   if (e instanceof ContractFunctionRevertedError) return e;

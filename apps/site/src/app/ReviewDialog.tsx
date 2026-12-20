@@ -11,6 +11,7 @@ import {
   intentAnswer,
   priceAfter,
   refusalText,
+  relayPathText,
   type SignedBuy,
   type SignedState,
   sellInput,
@@ -19,7 +20,8 @@ import {
   signedPolls,
   signedText,
 } from "../live/desk.ts";
-import { etTime, formatShares, formatUsdg, wadToCents } from "../live/format.ts";
+import { etTime, formatShares, formatUsdg, isTxHash, wadToCents } from "../live/format.ts";
+import { requireAllowed } from "../live/geo.ts";
 import type { MarketView } from "../live/markets.ts";
 import { buy, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
 import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
@@ -32,7 +34,6 @@ const WIN_SENTENCE = "A winning share pays 1 USDG. A losing share pays 0. ";
 const VOID_SENTENCE =
   "On a void, shares redeem at their time-weighted price and fees are refunded. The standard window is the final 60 minutes of trading. A guardian void uses the market’s full trading life.";
 
-const RELAY_PATH = "Signed order, sent by the Closari relayer: no gas from you";
 const WALLET_PATH = "Sent from your wallet. Your wallet shows the network fee.";
 const FALLBACK_PATH = "Send from your wallet: your wallet shows the network fee.";
 
@@ -72,7 +73,8 @@ function stepText(s: TxStep): string {
 }
 
 function TxHash({ hash, explorerUrl }: { hash: Hex; explorerUrl: string | null }) {
-  if (!explorerUrl) return <code className="live-mono live-hash">{hash}</code>;
+  // The relay hash comes from the API: only a well-formed hash becomes a link.
+  if (!explorerUrl || !isTxHash(hash)) return <code className="live-mono live-hash">{hash}</code>;
   return (
     <a
       className="live-mono live-hash"
@@ -104,7 +106,7 @@ export default function ReviewDialog({
   /** Fetch a new quote. */
   onStale(): void;
 }) {
-  const { api, cfg, contracts, flowDeps, pushStep, reader, status } = useLive();
+  const { api, cfg, contracts, flowDeps, geo, pushStep, reader, status } = useLive();
   const modal = useRef<HTMLDialogElement | null>(null);
   const inFlight = useRef(false);
   const [running, setRunning] = useState(false);
@@ -288,6 +290,8 @@ export default function ReviewDialog({
     }
     void run(async () => {
       if (buying) {
+        // The ticket gated on the region; check again at the action (defence in depth).
+        requireAllowed(geo, "buy");
         // r.outcome is the on-chain index the ticket picked (ABOVE 1 = Yes, UPDOWN 1 = Up).
         const res = await buy(deps, buyInput(view, r, relayAllowed), onStep);
         const path =
@@ -306,6 +310,7 @@ export default function ReviewDialog({
       return;
     }
     void run(async () => {
+      requireAllowed(geo, "buy");
       await sendSignedBuy(deps, signed, onStep);
       return `Bought ${count} ${label} shares. Sent from your wallet.`;
     }, signed);
@@ -328,7 +333,7 @@ export default function ReviewDialog({
     phase.kind === "signed"
       ? FALLBACK_PATH
       : buying && relayAllowed && phase.kind === "idle"
-        ? RELAY_PATH
+        ? relayPathText(status?.usdg.mode ?? null)
         : WALLET_PATH;
 
   const endButtons = (

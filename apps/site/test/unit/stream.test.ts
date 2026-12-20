@@ -4,6 +4,7 @@ import {
   createStream,
   HEARTBEAT_TIMEOUT_MS,
   POLICY_CLOSE_DELAY_MS,
+  reopenWatch,
   streamUrl,
 } from "../../src/live/api/stream.ts";
 import type { StreamMessage } from "../../src/live/api/types.ts";
@@ -427,5 +428,24 @@ describe("stream", () => {
     advance(120_000);
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(last().readyState).toBe(3);
+  });
+});
+
+describe("reopenWatch", () => {
+  test("true only when the socket opens again after it was open and dropped", () => {
+    const w = reopenWatch();
+    const seen = (
+      ["connecting", "open", "open", "closed", "connecting", "open", "open"] as const
+    ).map(w);
+    expect(seen).toEqual([false, false, false, false, false, true, false]);
+  });
+  test("a first open after failed attempts is not a reopen", () => {
+    const w = reopenWatch();
+    expect((["connecting", "closed", "connecting", "open"] as const).map(w)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });

@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem";
+import { revertNameText } from "../tx/send.ts";
 import type {
   Account,
   ApiMarket,
@@ -222,7 +223,7 @@ export function errorText(e: unknown): string {
     case "UPSTREAM_RPC":
       return "The Closari API could not be reached.";
     case "SIMULATION_REVERTED":
-      return `The transaction would fail: ${String(e.details?.error ?? "")}`;
+      return revertNameText(e.details?.error);
     default:
       return "The request could not be completed.";
   }

@@ -4,6 +4,7 @@ import type { BuildResponse, TradeIntent, TypedDataJson } from "../../src/live/a
 import {
   checkBuild,
   checkQuoteBound,
+  EXPECTED_WITNESS_TYPE_STRING,
   GuardError,
   type GuardFacts,
   intentFromApi,
@@ -432,6 +433,29 @@ describe("checkBuild: Permit2", () => {
   });
   test("a null permit2 address fails typed.domain", () => {
     expectCheck(permit2Build(), { ...facts, permit2: null }, "typed.domain");
+  });
+  test("the expected type string is LMSRMarket.WITNESS_TYPE_STRING", () => {
+    expect(EXPECTED_WITNESS_TYPE_STRING).toBe(WITNESS_TYPE_STRING);
+  });
+  test("a crafted ClosariTrade whose rendering hides inside the type string fails typed.witnessType", () => {
+    // One field name carrying ")" renders to a substring of WITNESS_TYPE_STRING while the struct
+    // signed is not ClosariTrade: the fields are compared with the constant list, not the string.
+    const b = permit2Build();
+    td(b).types.ClosariTrade = [
+      {
+        type: "address",
+        name: "market,address owner,uint8 outcome,uint256 shares,uint256 maxTotal,uint64 deadline,address builder,bytes32 salt)TokenPermissions(address token",
+      },
+      { type: "uint256", name: "amount" },
+    ];
+    expectCheck(b, facts, "typed.witnessType");
+  });
+  test("a market type string other than ClosariTrade's fails typed.witnessType", () => {
+    expectCheck(
+      permit2Build(),
+      { ...facts, witnessTypeString: `${WITNESS_TYPE_STRING}Extra(uint256 x)` },
+      "typed.witnessType",
+    );
   });
   test("a null witness type string fails typed.witnessType", () => {
     expectCheck(permit2Build(), { ...facts, witnessTypeString: null }, "typed.witnessType");

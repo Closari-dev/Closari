@@ -9,6 +9,7 @@ import {
   formatShares,
   formatUnits6,
   formatUsdg,
+  isTxHash,
   MINUS,
   parseAmount,
   parseClsr,
@@ -97,5 +98,16 @@ describe("format", () => {
     expect(parseClsr(plainUnits(123_456_789_000_000_000_001n, 18))).toBe(
       123_456_789_000_000_000_001n,
     );
+  });
+});
+
+describe("isTxHash", () => {
+  test("only a 32-byte 0x hash links to the explorer", () => {
+    expect(isTxHash(`0x${"ab".repeat(32)}`)).toBe(true);
+    expect(isTxHash(`0x${"AB".repeat(32)}`)).toBe(true);
+    expect(isTxHash(`0x${"ab".repeat(31)}`)).toBe(false);
+    expect(isTxHash(`0x${"ab".repeat(32)}/../x`)).toBe(false);
+    expect(isTxHash("javascript:alert(1)")).toBe(false);
+    expect(isTxHash(null)).toBe(false);
   });
 });

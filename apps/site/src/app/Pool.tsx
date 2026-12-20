@@ -12,7 +12,7 @@ import {
   parseUsdg,
   plainUnits,
 } from "../live/format.ts";
-import { geoBlockedText } from "../live/geo.ts";
+import { geoBlockedText, requireAllowed } from "../live/geo.ts";
 import {
   changeLines,
   depositGate,
@@ -158,6 +158,7 @@ function Deposit({ pool, reload }: { pool: PoolData | null; reload(): void }) {
         onSubmit={() => {
           if (assets === null) return;
           void act.run(async (d, onStep) => {
+            requireAllowed(geo, "deposit");
             await deposit(d, assets, SLIP, onStep);
             setRaw("");
             return `Deposited ${formatUsdg(assets)}.`;

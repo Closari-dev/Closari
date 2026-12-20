@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { getAddress } from "viem";
 import type { AlertRow, StatusSettlement } from "../live/api/types.ts";
+import { isTxHash } from "../live/format.ts";
 import { proofCell, recomputeCell, tierText, voidText } from "../live/proof.ts";
 import { SEVERITY_TEXT, settlementPath } from "../live/records.ts";
 import { useLive } from "./context.ts";
@@ -10,7 +11,9 @@ import "./records.css";
 export function TxLink({ hash }: { hash: string | null }) {
   const { cfg } = useLive();
   if (!hash) return <span>—</span>;
-  if (!cfg.explorerUrl) return <code className="live-mono live-hash">{hash}</code>;
+  // API data: only a well-formed hash becomes a link; anything else is shown as text.
+  if (!cfg.explorerUrl || !isTxHash(hash))
+    return <code className="live-mono live-hash">{hash}</code>;
   return (
     <a
       className="live-mono live-hash"

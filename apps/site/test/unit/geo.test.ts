@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { Geo } from "../../src/live/api/types.ts";
+import { flowErrorText } from "../../src/live/desk.ts";
 import {
   type Action,
   allows,
+  GeoRefused,
   geoBlockedText,
   geoState,
   REGION_UNKNOWN,
+  requireAllowed,
 } from "../../src/live/geo.ts";
 
 const all: Action[] = [
@@ -66,5 +69,23 @@ describe("geoBlockedText", () => {
     );
     expect(geoBlockedText(blocked, "stake")).toBe("New stakes are not available from your region.");
     expect(geoBlockedText(unknown, "deposit")).toBe(REGION_UNKNOWN);
+  });
+});
+
+describe("requireAllowed (re-checked at the action)", () => {
+  test("throws GeoRefused with the region sentence for a gated action, passes otherwise", () => {
+    const blocked = { kind: "blocked", country: "FR" } as const;
+    expect(() => requireAllowed(blocked, "buy")).toThrow(GeoRefused);
+    expect(() => requireAllowed(blocked, "deposit")).toThrow(
+      "New positions are not available from your region.",
+    );
+    expect(() => requireAllowed({ kind: "unknown" }, "stake")).toThrow(REGION_UNKNOWN);
+    expect(() => requireAllowed(blocked, "sell")).not.toThrow();
+    expect(() => requireAllowed({ kind: "open" }, "buy")).not.toThrow();
+  });
+  test("the flows' error text shows the region sentence", () => {
+    expect(flowErrorText(new GeoRefused("New stakes are not available from your region."))).toBe(
+      "New stakes are not available from your region.",
+    );
   });
 });

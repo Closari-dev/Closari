@@ -288,3 +288,22 @@ export function createStream(apiUrl: string, opts: Opts = {}): Stream {
     },
   };
 }
+
+/**
+ * Watches the socket's status: true when it opens again after it had been open and dropped. Messages
+ * sent while it was down (a reorg among them) are lost, so the caller reloads as on a reorg.
+ */
+export function reopenWatch(): (s: StreamStatus) => boolean {
+  let wasOpen = false;
+  let dropped = false;
+  return (s) => {
+    if (s !== "open") {
+      if (wasOpen) dropped = true;
+      return false;
+    }
+    const reopened = dropped;
+    wasOpen = true;
+    dropped = false;
+    return reopened;
+  };
+}

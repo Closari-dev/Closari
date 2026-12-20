@@ -101,6 +101,21 @@ const TOKEN_PERMISSIONS: Field[] = [
   { name: "token", type: "address" },
   { name: "amount", type: "uint256" },
 ];
+/** LMSRMarket's ClosariTrade, field by field (TRADE_TYPEHASH's type). */
+const CLOSARI_TRADE: Field[] = [
+  { name: "market", type: "address" },
+  { name: "owner", type: "address" },
+  { name: "outcome", type: "uint8" },
+  { name: "shares", type: "uint256" },
+  { name: "maxTotal", type: "uint256" },
+  { name: "deadline", type: "uint64" },
+  { name: "builder", type: "address" },
+  { name: "salt", type: "bytes32" },
+];
+const render = (name: string, fields: Field[]) =>
+  `${name}(${fields.map((f) => `${f.type} ${f.name}`).join(",")})`;
+/** LMSRMarket.WITNESS_TYPE_STRING as the constants above render it (Permit2's witness type string). */
+export const EXPECTED_WITNESS_TYPE_STRING = `ClosariTrade witness)${render("ClosariTrade", CLOSARI_TRADE)}${render("TokenPermissions", TOKEN_PERMISSIONS)}`;
 
 export function intentFromApi(i: TradeIntent): Intent {
   return {
@@ -283,13 +298,12 @@ function checkPermit2(s: Signable, intent: Intent, facts: GuardFacts): void {
       lower(w.salt) === lower(intent.salt),
     "typed.witness",
   );
-  // Permit2 hashes the witness under the market's WITNESS_TYPE_STRING, so the signed type must match it.
-  const trade = types.ClosariTrade;
-  const rendered = trade
-    ? `ClosariTrade(${trade.map((f) => `${f.type} ${f.name}`).join(",")})`
-    : null;
+  // Permit2 hashes the witness under the market's WITNESS_TYPE_STRING, so the struct signed must be
+  // ClosariTrade field for field, and the market's type string must be exactly the one those fields
+  // render. Comparing strings alone would let a crafted field name (one holding ")") pass.
   need(
-    rendered !== null && facts.witnessTypeString?.includes(rendered) === true,
+    sameFields(types.ClosariTrade, CLOSARI_TRADE) &&
+      facts.witnessTypeString === EXPECTED_WITNESS_TYPE_STRING,
     "typed.witnessType",
   );
 }

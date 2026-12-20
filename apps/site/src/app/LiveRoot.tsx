@@ -1,9 +1,14 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { createApiClient } from "../live/api/client.ts";
-import { createStream, type StreamStatus } from "../live/api/stream.ts";
+import { createStream, reopenWatch, type StreamStatus } from "../live/api/stream.ts";
 import type { Status } from "../live/api/types.ts";
 import { createReader } from "../live/chain/client.ts";
-import { type Contracts, createMarketCheck, discover } from "../live/chain/discover.ts";
+import {
+  type Contracts,
+  createMarketCheck,
+  discover,
+  discoveryRetryMs,
+} from "../live/chain/discover.ts";
 import type { LiveConfig } from "../live/config.ts";
 import { type GeoState, geoState } from "../live/geo.ts";
 import type { FlowDeps } from "../live/tx/flows.ts";
@@ -43,19 +48,29 @@ export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children:
   const [steps, setSteps] = useState<TxStep[]>([]);
   const [connectOpen, setConnectOpen] = useState(false);
 
-  // Contract discovery runs once per session (discover itself does not cache).
+  // Contract discovery runs once per session (discover itself does not cache). A failure is shown
+  // and retried with backoff (2 s doubling to 30 s) until it succeeds, which clears the error.
   useEffect(() => {
     let alive = true;
-    discover(reader, cfg.factory).then(
-      (c) => {
-        if (alive) setContracts(c);
-      },
-      () => {
-        if (alive) setContractsError(true);
-      },
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = (failures: number) => {
+      discover(reader, cfg.factory).then(
+        (c) => {
+          if (!alive) return;
+          setContracts(c);
+          setContractsError(false);
+        },
+        () => {
+          if (!alive) return;
+          setContractsError(true);
+          timer = setTimeout(() => attempt(failures + 1), discoveryRetryMs(failures));
+        },
+      );
+    };
+    attempt(0);
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, [reader, cfg.factory]);
 
@@ -110,7 +125,12 @@ export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children:
 
   useEffect(() => {
     // Registered before the first subscribe, which opens the socket and reports "connecting".
-    const offSocket = stream.onStatus(setStreamStatus);
+    // A reopen after a drop may have missed a reorg message: reload as on a reorg.
+    const reopened = reopenWatch();
+    const offSocket = stream.onStatus((s) => {
+      setStreamStatus(s);
+      if (reopened(s)) setReorgEpoch((e) => e + 1);
+    });
     const offStatus = stream.subscribe("status", (m) => {
       if (m.type === "heartbeat")
         setHeartbeat({ indexedBlock: m.indexedBlock, headBlock: m.headBlock });

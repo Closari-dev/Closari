@@ -38,3 +38,17 @@ export function geoBlockedText(state: GeoState, a: Action): string | null {
   if (a === "buy" || a === "deposit") return "New positions are not available from your region.";
   return "This action is not available from your region.";
 }
+
+/** An action the region policy refuses, re-checked where the action starts (defence in depth). */
+export class GeoRefused extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GeoRefused";
+  }
+}
+
+/** Throws GeoRefused with the region sentence when `allows` refuses the action. */
+export function requireAllowed(state: GeoState, a: Action): void {
+  const text = geoBlockedText(state, a);
+  if (text !== null) throw new GeoRefused(text);
+}

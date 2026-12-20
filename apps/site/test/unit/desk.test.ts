@@ -30,6 +30,7 @@ import {
   NOT_FILLED_TEXT,
   NOT_TRADING,
   POSITIONS_LOADING,
+  paperPath,
   parseSelection,
   positionLabel,
   positionMark,
@@ -41,6 +42,7 @@ import {
   referenceMarket,
   referencePrice,
   refusalText,
+  relayPathText,
   type SignedBuy,
   type SignedInput,
   SLIPPAGE_KEY,
@@ -685,3 +687,25 @@ describe("signedNext", () => {
   });
 });
 const hash2 = `0x${"33".repeat(32)}` as const;
+
+describe("relayPathText", () => {
+  test("no gas from the user only when USDG signs with EIP-3009 (no approval)", () => {
+    expect(relayPathText("eip3009")).toBe(
+      "Signed order, sent by the Closari relayer: no gas from you",
+    );
+    for (const mode of ["permit2", "unknown", null] as const) {
+      const t = relayPathText(mode);
+      expect(t).toStartWith("Signed order, sent by the Closari relayer.");
+      expect(t).not.toContain("no gas from you");
+      expect(t).toContain("Permit2 approval");
+    }
+  });
+});
+
+describe("paths from API data", () => {
+  test("ticker segments are encoded", () => {
+    expect(terminalPath("A/B?x")).toBe("/terminal/a%2Fb%3Fx");
+    expect(paperPath("NVDA")).toBe("/paper/nvda");
+    expect(paperPath("a/../b")).toBe("/paper/a%2F..%2Fb");
+  });
+});

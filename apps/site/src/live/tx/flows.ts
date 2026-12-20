@@ -153,27 +153,29 @@ function approveLabel(d: FlowDeps, token: Address): string {
   return "Approve";
 }
 
-/** Sends an exact approve(spender, amount) only when the allowance is short. Never an unlimited one. */
+/** Sends an exact approve(spender, amount) only when the allowance is short. Never an unlimited one.
+ *  True when an approval was sent (time passed in the wallet: callers re-read chain time). */
 export async function ensureAllowance(
   d: FlowDeps,
   token: Address,
   spender: Address,
   amount: bigint,
   onStep: OnStep,
-): Promise<void> {
+): Promise<boolean> {
   const allowance = await d.reader.readContract({
     address: token,
     abi: erc20Abi,
     functionName: "allowance",
     args: [d.account, spender],
   });
-  if (allowance >= amount) return;
+  if (allowance >= amount) return false;
   await sendCall(
     d,
     { address: token, abi: erc20Abi as Abi, functionName: "approve", args: [spender, amount] },
     approveLabel(d, token),
     onStep,
   );
+  return true;
 }
 
 /** An order the user signed, with what is needed to send it from the wallet (B39). */
@@ -277,9 +279,10 @@ function signedFrom(b: BuildResponse, s: Signable, signature: Hex): SignedBuy {
 
 async function relayBuy(
   d: FlowDeps,
-  b: BuildResponse,
-  order: Order,
+  first: BuildResponse,
+  firstOrder: Order,
   isMarket: boolean,
+  rebuild: (deadline: bigint) => Promise<BuildResponse>,
   onStep: OnStep,
 ): Promise<{ path: "relay"; hash: Hex }> {
   const usdgDomainSeparator = await d.reader.readContract({
@@ -287,24 +290,36 @@ async function relayBuy(
     abi: domainSeparatorAbi,
     functionName: "DOMAIN_SEPARATOR",
   });
-  const facts = await withMarketFacts(d.reader, d.contracts, order.market);
-  const typed = checkBuild(order, b, {
+  const facts = await withMarketFacts(d.reader, d.contracts, firstOrder.market);
+  const guardFacts = {
     chainId: d.cfg.chainId,
     usdg: d.contracts.usdg,
     usdgDomainSeparator,
     permit2: facts.permit2,
     witnessTypeString: facts.witnessTypeString,
     isMarket,
-  });
+  };
+  let b = first;
+  let order = firstOrder;
+  let typed = checkBuild(order, b, guardFacts);
   if (typed === null) throw new GuardError("typed.present", "The order has nothing to sign.");
   if (b.mode === "permit2") {
-    await ensureAllowance(
+    const approved = await ensureAllowance(
       d,
       d.contracts.usdg,
       facts.permit2 as Address,
       BigInt(b.intent.maxTotal),
       onStep,
     );
+    // The approval took wallet time and the signed deadline is fixed in the typed data: nothing is
+    // signed yet, so build again from the latest block time (capped at haltTs - 1) and check it again.
+    if (approved) {
+      const deadline = deadlineAt((await latest(d)).ts, order.haltTs);
+      order = { ...order, deadline };
+      b = await rebuild(deadline);
+      typed = checkBuild(order, b, guardFacts);
+      if (typed === null) throw new GuardError("typed.present", "The order has nothing to sign.");
+    }
   }
   const base = { id: stepId("Sign the order"), label: "Sign the order", hash: null };
   onStep({ ...base, status: "wallet", block: null, error: null });
@@ -389,33 +404,37 @@ export async function buy(
   }
 
   if (relay) {
+    const request = (dl: bigint, mode: "auto" | "permit2") =>
+      d.api.build({
+        market: i.market,
+        owner: d.account,
+        outcome: i.outcome,
+        side: "buy",
+        shares: i.shares.toString(),
+        maxTotal: maxTotal.toString(),
+        deadline: Number(dl),
+        builder: d.cfg.builder,
+        mode,
+      });
     let b: BuildResponse | null = null;
     try {
-      b = (
-        await d.api.build({
-          market: i.market,
-          owner: d.account,
-          outcome: i.outcome,
-          side: "buy",
-          shares: i.shares.toString(),
-          maxTotal: maxTotal.toString(),
-          deadline: Number(deadline),
-          builder: d.cfg.builder,
-          mode: "auto",
-        })
-      ).data;
+      b = (await request(deadline, "auto")).data;
     } catch (e) {
       // Build-time answers only: nothing is signed yet, so the direct path is safe.
       if (!(e instanceof ApiError && FALLBACK.has(e.code))) throw e;
     }
     if (b !== null && (b.mode === "eip3009" || b.mode === "permit2")) {
-      return relayBuy(d, b, order, isMarket, onStep);
+      const rebuild = async (dl: bigint) => (await request(dl, "permit2")).data;
+      return relayBuy(d, b, order, isMarket, rebuild, onStep);
     }
     // Falling back after a round trip to the API: re-read chain time for the direct deadline.
     deadline = deadlineAt((await latest(d)).ts, i.haltTs);
   }
 
-  await ensureAllowance(d, d.contracts.usdg, i.market, maxTotal, onStep);
+  // An approval takes wallet time: the deadline is recomputed from the latest block (capped at haltTs - 1).
+  if (await ensureAllowance(d, d.contracts.usdg, i.market, maxTotal, onStep)) {
+    deadline = deadlineAt((await latest(d)).ts, i.haltTs);
+  }
   const hash = await send(
     d,
     {

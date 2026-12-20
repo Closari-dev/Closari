@@ -21,6 +21,7 @@ import {
   wadToPct,
 } from "../live/format.ts";
 import { FORMAT_OF, type MarketView, outcomeButtons, toMarketView } from "../live/markets.ts";
+import { settlementPath } from "../live/records.ts";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
 import { useApi } from "./hooks.ts";
@@ -108,7 +109,7 @@ function Settlement({
         ))}
       </dl>
       <Rule rule={m.rule} />
-      <a href={`/settlements/${m.ticker.toLowerCase()}/${m.date}`}>Settlement record and proof ↗</a>
+      <a href={settlementPath(m.ticker, m.date)}>Settlement record and proof ↗</a>
     </div>
   );
 }

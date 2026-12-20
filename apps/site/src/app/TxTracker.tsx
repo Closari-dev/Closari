@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isTxHash } from "../live/format.ts";
 import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
 import { useLive } from "./context.ts";
 
@@ -23,7 +24,8 @@ function sentence(s: TxStep): string {
 }
 
 function Hash({ hash, explorerUrl }: { hash: string; explorerUrl: string | null }) {
-  if (!explorerUrl) return <code className="live-mono live-hash">{hash}</code>;
+  // Only a well-formed hash becomes a link; anything else is shown as text.
+  if (!explorerUrl || !isTxHash(hash)) return <code className="live-mono live-hash">{hash}</code>;
   return (
     <a
       className="live-mono live-hash"

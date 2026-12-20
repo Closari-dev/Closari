@@ -13,6 +13,7 @@ import {
   type StreamMessage,
 } from "./api/types.ts";
 import { formatShares, formatUsdg, MINUS, WAD } from "./format.ts";
+import { GeoRefused } from "./geo.ts";
 import { type Format, LEVELS, outcomeName, pickMarket } from "./markets.ts";
 import { type BuyInput, RelayRefused, type SellInput, type SignedBuy } from "./tx/flows.ts";
 import { GuardError } from "./tx/guard.ts";
@@ -59,7 +60,12 @@ export function terminalPath(
   }
   if (q.market) p.set("market", q.market);
   const s = p.toString();
-  return `/terminal/${ticker.toLowerCase()}${s ? `?${s}` : ""}`;
+  return `/terminal/${encodeURIComponent(ticker.toLowerCase())}${s ? `?${s}` : ""}`;
+}
+
+/** The paper terminal for a ticker (an API string: encoded as a path segment). */
+export function paperPath(ticker: string): string {
+  return `/paper/${encodeURIComponent(ticker.toLowerCase())}`;
 }
 
 /** One trading date: the earliest in a TRADING list, the latest in a full list. */
@@ -349,6 +355,15 @@ export function saveSlippage(storage: Pick<Storage, "setItem"> | null, bps: numb
   }
 }
 
+/**
+ * The review's path line for a relayed buy. Gas-free only when USDG signs with EIP-3009: in Permit2
+ * mode (or before the API has probed USDG) an exact Permit2 approval may be sent from the wallet first.
+ */
+export function relayPathText(usdgMode: "eip3009" | "permit2" | "unknown" | null): string {
+  if (usdgMode === "eip3009") return "Signed order, sent by the Closari relayer: no gas from you";
+  return "Signed order, sent by the Closari relayer. If USDG first needs a Permit2 approval, your wallet sends it and shows its network fee.";
+}
+
 export const UNCONFIRMED_TEXT =
   "The relay's transaction is not confirmed yet. Check it before trying again.";
 export const NOT_FILLED_TEXT = "The relay's transaction did not fill this order.";
@@ -376,6 +391,7 @@ export function guardText(e: GuardError): string {
 
 /** Any failure from buy, sell or sendSignedBuy (other than RelayRefused) → one sentence. */
 export function flowErrorText(e: unknown): string {
+  if (e instanceof GeoRefused) return e.message;
   if (e instanceof GuardError) return guardText(e);
   if (e instanceof TxError) return e.kind === "cancelled" ? "Cancelled in the wallet" : e.message;
   if (e instanceof ApiError) return errorText(e);
