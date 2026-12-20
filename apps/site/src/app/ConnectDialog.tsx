@@ -81,11 +81,16 @@ function Row({
         <span>{name}</span>
       </span>
       <span className="live-wallet-links">
-        <a href={entry.installUrl} target="_blank" rel="noopener noreferrer">
+        <a
+          href={entry.installUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Install ${name}`}
+        >
           Install
         </a>
         {deep && (
-          <a href={deep} target="_blank" rel="noopener noreferrer">
+          <a href={deep} target="_blank" rel="noopener noreferrer" aria-label={`Open in ${name}`}>
             Open in {name}
           </a>
         )}

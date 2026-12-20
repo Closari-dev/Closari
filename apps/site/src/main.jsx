@@ -90,7 +90,8 @@ function App() {
   );
   if (!live) return tree;
   // While the live chunk loads, show the page without live extras (no provider yet, so nothing
-  // that reads it): the header and the editorial or paper body stay on screen.
+  // that reads it): the header and the editorial or paper body stay on screen. This plain body
+  // must stay free of side effects: it mounts once more when LiveRoot loads.
   const plain = (
     <>
       <Header route={route} desk={DESK_THEME.test(path)} extra={null} />

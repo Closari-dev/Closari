@@ -40,7 +40,7 @@ export const WALLET_CATALOG: readonly CatalogEntry[] = [
   {
     id: "coinbase",
     name: "Coinbase Wallet",
-    rdns: [],
+    rdns: ["com.coinbase"],
     installUrl: "https://www.coinbase.com/wallet",
     mobileDeepLink: (u) => `https://go.cb-w.com/dapp?cb_url=${enc(u)}`,
   },

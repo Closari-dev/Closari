@@ -73,6 +73,11 @@ describe("wallet catalog", () => {
     expect(l.others).toEqual([]);
   });
 
+  test("Coinbase is detected by its registry rdns", () => {
+    const l = walletList([found("c", "com.coinbase")], off);
+    expect(l.rows[0]?.kind === "catalog" && l.rows[0].entry.id).toBe("coinbase");
+  });
+
   test("an unknown rdns lands in others", () => {
     const l = walletList([found("z", "xyz.unknown", "Zed")], off);
     expect(l.others.map((r) => r.detected?.info.name)).toEqual(["Zed"]);
