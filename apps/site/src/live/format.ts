@@ -1,0 +1,116 @@
+export const WAD = 10n ** 18n;
+export const UNIT = 10n ** 6n; // USDG and shares, 6 decimals
+export const MINUS = "−";
+
+function group(digits: string): string {
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/** Round abs / 10^scale to dp places, half away from zero; returns [whole, fraction]. */
+function fixed(abs: bigint, scale: number, dp: number): [string, string] {
+  const drop = scale - dp;
+  let q = abs;
+  if (drop > 0) {
+    const div = 10n ** BigInt(drop);
+    q = abs / div;
+    if (abs % div >= div / 2n) q += 1n;
+  } else if (drop < 0) {
+    q = abs * 10n ** BigInt(-drop);
+  }
+  const s = q.toString().padStart(dp + 1, "0");
+  return [s.slice(0, s.length - dp), s.slice(s.length - dp)];
+}
+
+function decimal(value: bigint, scale: number, dp: number): string {
+  const neg = value < 0n;
+  const [whole, frac] = fixed(neg ? -value : value, scale, dp);
+  const body = group(whole) + (dp > 0 ? `.${frac}` : "");
+  const zero = /^[0.,]*$/.test(body);
+  return (neg && !zero ? MINUS : "") + body;
+}
+
+export function formatUnits6(base: bigint, dp = 2): string {
+  return decimal(base, 6, dp);
+}
+
+export function formatUsdg(base: bigint, dp = 2): string {
+  return `${formatUnits6(base, dp)} USDG`;
+}
+
+export function formatShares(base: bigint): string {
+  const neg = base < 0n;
+  const abs = neg ? -base : base;
+  const whole = (abs / UNIT).toString();
+  const frac = (abs % UNIT).toString().padStart(6, "0").replace(/0+$/, "");
+  return (neg ? MINUS : "") + group(whole) + (frac ? `.${frac}` : "");
+}
+
+export function wadToCents(wad: bigint, dp = 1): string {
+  return `${decimal(wad * 100n, 18, dp)}¢`;
+}
+
+export function wadToPct(wad: bigint, dp = 1): string {
+  return `${decimal(wad * 100n, 18, dp)}%`;
+}
+
+export function price8ToUsd(p8: bigint): string {
+  return `$${decimal(p8, 8, 2)}`;
+}
+
+export function bpsToPct(bps: number | bigint, dp = 2): string {
+  return `${decimal(BigInt(bps), 2, dp)}%`;
+}
+
+export function changePct(fromWad: bigint, toWad: bigint, dp = 2): string {
+  if (fromWad === 0n) return `${decimal(0n, 0, dp)}%`;
+  const percentWad = ((toWad - fromWad) * WAD * 100n) / fromWad;
+  const text = decimal(percentWad, 18, dp);
+  if (/^[0.]*$/.test(text)) return `${text}%`;
+  return `${text.startsWith(MINUS) ? "" : "+"}${text}%`;
+}
+
+const etFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function etFields(ts: number): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of etFormat.formatToParts(new Date(ts * 1000))) out[p.type] = p.value;
+  return out;
+}
+
+export function etTime(ts: number): string {
+  const f = etFields(ts);
+  return `${f.hour}:${f.minute} ET`;
+}
+
+export function etDateTime(ts: number): string {
+  const f = etFields(ts);
+  return `${f.year}-${f.month}-${f.day} ${f.hour}:${f.minute} ET`;
+}
+
+export function parseWholeShares(input: string): bigint | null {
+  if (!/^[0-9]+$/.test(input)) return null;
+  const n = BigInt(input);
+  if (n < 1n || n > 1_000_000n) return null;
+  return n * UNIT;
+}
+
+export function parseUsdg(input: string): bigint | null {
+  if (!/^[0-9]*\.?[0-9]*$/.test(input)) return null;
+  const [whole = "", frac = ""] = input.split(".");
+  if (whole === "" && frac === "") return null;
+  if (frac.length > 6) return null;
+  const v = BigInt(whole || "0") * UNIT + BigInt(frac.padEnd(6, "0") || "0");
+  return v > 0n ? v : null;
+}
+
+export function shortAddress(a: string): string {
+  return a.length <= 12 ? a : `${a.slice(0, 6)}…${a.slice(-4)}`;
+}
