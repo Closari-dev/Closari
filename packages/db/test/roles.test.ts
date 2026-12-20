@@ -113,7 +113,7 @@ describe.skipIf(noPg())(
       const hts = await t.sql<{ name: string; compressed: boolean }[]>`
         select hypertable_name as name, compression_enabled as compressed
         from timescaledb_information.hypertables where hypertable_schema = 'public' order by 1`;
-      expect(hts).toEqual([
+      expect([...hts]).toEqual([
         { name: "pool_snapshots", compressed: true },
         { name: "price_points", compressed: true },
         { name: "trades", compressed: true },
