@@ -1,0 +1,5 @@
+import type { ToolDef } from "./define.ts";
+
+/** In TOOL_NAMES order (spec §4). Tasks 4–6 fill it. */
+// biome-ignore lint/suspicious/noExplicitAny: each tool has its own input schema
+export const ALL_TOOLS: ToolDef<any>[] = [];

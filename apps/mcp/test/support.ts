@@ -1,6 +1,9 @@
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { ApiClient, type ClientOptions } from "../src/api/client.ts";
 import type { Meta } from "../src/api/types.ts";
-import { DEFAULT_HEADERS } from "../src/config.ts";
+import { DEFAULT_HEADERS, loadMcpConfig, type McpConfig } from "../src/config.ts";
+import { createServer } from "../src/server.ts";
+import type { ToolDef } from "../src/tools/define.ts";
 
 export const META: Meta = { apiVersion: "1", chainId: 31337, indexedBlock: 120, headBlock: 121 };
 export const env = <T>(data: T, extra: Record<string, unknown> = {}) => ({
@@ -75,3 +78,41 @@ export function apiWith(routes: Route[], opts: Partial<ClientOptions> = {}) {
   });
   return { api, calls: m.calls };
 }
+
+export const TEST_CFG: McpConfig = loadMcpConfig({}, "stdio");
+
+/** An official client talking to createServer over an in-memory pair, with the API mocked. */
+export async function connect(
+  routes: Route[],
+  // biome-ignore lint/suspicious/noExplicitAny: each tool has its own input schema
+  o: { cfg?: Partial<McpConfig>; tools?: ToolDef<any>[] } = {},
+) {
+  const { api, calls } = apiWith(routes);
+  const logs: string[] = [];
+  const log = (level: string, msg: string, f: Record<string, unknown> = {}) => {
+    logs.push(JSON.stringify({ level, msg, ...f }));
+  };
+  const server = createServer({ api, cfg: { ...TEST_CFG, ...o.cfg }, log }, o.tools);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(b);
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(a);
+  return {
+    client,
+    calls,
+    logs,
+    close: async () => {
+      await client.close();
+      await server.close();
+    },
+  };
+}
+
+type ToolCall = {
+  content: { type: string; text?: string }[];
+  structuredContent?: unknown;
+  isError?: boolean;
+};
+export const textOf = (r: unknown) => (r as ToolCall).content[0]?.text ?? "";
+export const structured = <T = Record<string, unknown>>(r: unknown) =>
+  (r as ToolCall).structuredContent as T;

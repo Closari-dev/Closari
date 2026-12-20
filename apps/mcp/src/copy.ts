@@ -1,0 +1,199 @@
+// Every fixed user-facing string of the MCP server (spec §7, §8). Checked by scripts/checks/check-mcp-copy.ts.
+import type { McpCode } from "./api/client.ts";
+
+/** Ends every tool description (spec §7; Backend §11 M6: the halt and void wording on every tool). */
+export const RULE_TEXT =
+  "Close means Closari's settlement price: Pyth's price in the session's close second, in stock-token terms, cross-checked against Chainlink; it is not an exchange print. Trading halts at each market's haltTs, 10 minutes before the session close (15:50 ET on a full day). If no valid price arrives in time or the price is within its confidence band of an edge or of the open, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.";
+
+export const SERVER_INSTRUCTIONS =
+  "Closari lists daily yes/no and range markets on where Robinhood Chain stock tokens close, priced by an automated market maker and settled in USDG. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. Amounts in tool inputs are whole units (shares or USDG, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
+
+export const MCP_MESSAGES: Record<McpCode, string> = {
+  API_UNREACHABLE: "The Closari API could not be reached.",
+  API_TIMEOUT: "The Closari API did not answer in time.",
+  API_BAD_RESPONSE: "The Closari API sent a response this server does not understand.",
+  BAD_INPUT: "The tool input is not valid.",
+  INTERNAL: "Something went wrong in the MCP server.",
+};
+
+export const GEO_OPEN_NOTE =
+  "Reading, selling, claiming and LP withdrawals stay open. The contracts cannot be geofenced; this is a policy of this API.";
+const DIRECT_INSTEAD =
+  "The owner can send the direct transaction from closari_build_trade instead.";
+
+export const ERROR_HINTS: Partial<Record<string, string>> = {
+  GEO_BLOCKED: `This applies to buys, relays and pool deposits from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
+  RATE_LIMITED:
+    "A free API key raises the limit: create one with closari_create_api_key and set it as CLOSARI_API_KEY in the MCP client's config.",
+  RELAY_DISABLED: DIRECT_INSTEAD,
+  RELAY_ACCOUNT_CAP: DIRECT_INSTEAD,
+  RELAY_GLOBAL_CAP: DIRECT_INSTEAD,
+  USDG_MODE_CHANGED: "Build the trade again.",
+  INTENT_EXPIRED: "Build the trade again.",
+  RELAY_DUPLICATE: "This intent was already sent; check closari_get_positions for the owner.",
+};
+
+export const TOOL_NAMES = [
+  "closari_get_calendar",
+  "closari_list_markets",
+  "closari_get_market",
+  "closari_quote",
+  "closari_get_history",
+  "closari_build_trade",
+  "closari_relay_signed_trade",
+  "closari_get_positions",
+  "closari_get_account",
+  "closari_build_claim",
+  "closari_get_settlement",
+  "closari_get_builder",
+  "closari_get_pool",
+  "closari_get_status",
+  "closari_get_stats",
+  "closari_check_access",
+  "closari_create_api_key",
+] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
+
+export const TOOL_TEXT: Record<ToolName, { title: string; description: string }> = {
+  closari_get_calendar: {
+    title: "Trading calendar",
+    description:
+      "Trading sessions between two dates: the on-chain session and the reference table, early closes, skipped tokens and whether the day is listed.",
+  },
+  closari_list_markets: {
+    title: "List markets",
+    description:
+      "Markets with their edges, latest prices (implied chances), volume, state, halt time and the settlement rule. Filter by date, ticker, format or state; page with cursor.",
+  },
+  closari_get_market: {
+    title: "Market details",
+    description:
+      "One market: its full configuration, live prices at the chain head, final information and the settlement rule in plain words.",
+  },
+  closari_quote: {
+    title: "Quote a trade",
+    description:
+      "The contract's own quote for buying or selling shares of one outcome at one pinned block: cost or proceeds, fee, average price and the prices before and after. Read only; nothing is sent.",
+  },
+  closari_get_history: {
+    title: "Price history",
+    description:
+      "Price series per outcome for one market: every trade, or 1m, 5m, 15m, 1h or 1d buckets, at most 2,000 points.",
+  },
+  closari_build_trade: {
+    title: "Build a trade",
+    description:
+      "Builds a buy or sell for the owner and gives an intent id, EIP-712 typed data for the owner's wallet to sign (EIP-3009 or Permit2) and a direct transaction the owner can send instead. Sells are direct only. This server signs nothing and holds no key.",
+  },
+  closari_relay_signed_trade: {
+    title: "Relay a signed buy",
+    description:
+      "Sends a buy that the owner signed from closari_build_trade. The relayer pays the gas and cannot change any field of the trade. Daily relay caps apply.",
+  },
+  closari_get_positions: {
+    title: "Positions",
+    description:
+      "An account's open positions, the USDG it can claim now (read live from the chain) and deferred claims.",
+  },
+  closari_get_account: {
+    title: "Account",
+    description:
+      "An account's positions, claimable amounts, profit and loss per market (estimates before final), staking, LP balance, queued withdrawals and relays used today.",
+  },
+  closari_build_claim: {
+    title: "Build claims",
+    description:
+      "One claim transaction per market where the account has USDG to claim now. Anyone may send them; the payout always goes to the account.",
+  },
+  closari_get_settlement: {
+    title: "Settlement proof",
+    description:
+      "The settlement proof of one stock and day: the Pyth update bytes, tier, publish time, Chainlink cross-check, void reason and every market's outcome, re-verified here with the offline verifier.",
+  },
+  closari_get_builder: {
+    title: "Builder rebates",
+    description:
+      "A builder address's fee rebates per market, the markets it can claim and the claim calldata.",
+  },
+  closari_get_pool: {
+    title: "House pool",
+    description:
+      "The house pool: free and reserved USDG, both NAVs, NAV per share, limits, the withdrawal queue and past changes in NAV per share over stated windows. The pool can lose; no rate of growth is promised.",
+  },
+  closari_get_status: {
+    title: "Status",
+    description:
+      "Indexer progress, open and recent alerts, settlement of the last 5 trading days, the USDG signing mode, relay state and the geofence mode.",
+  },
+  closari_get_stats: {
+    title: "Stats",
+    description:
+      "Launch metrics by trading day against their published thresholds: unique trading wallets, volume, active markets and safety stops.",
+  },
+  closari_check_access: {
+    title: "Check access",
+    description:
+      "Whether this API refuses new positions for the caller's jurisdiction, the geofence mode and what stays open.",
+  },
+  closari_create_api_key: {
+    title: "Create an API key",
+    description:
+      "Creates an anonymous API key for higher rate limits. It is shown once and only its hash is kept. No email or identity.",
+  },
+};
+
+export const FIELD = {
+  address: "Market address (0x + 40 hex characters, any casing)",
+  account: "Account address (0x + 40 hex characters)",
+  owner: "The account that signs and owns the trade",
+  builder: "Builder address for the builder rebate; it does not change what the trader pays",
+  date: "ET trading date as YYYY-MM-DD, or a dayId",
+  from: "Start: ET trading date as YYYY-MM-DD, or a dayId",
+  to: "End: ET trading date as YYYY-MM-DD, or a dayId, at most 400 days after from",
+  ticker: "Stock ticker, for example NVDA",
+  kind: "Market format: ABOVE, RANGE or UPDOWN",
+  state: "Market state: TRADING, RESOLVED or VOIDED",
+  limit: "Markets per page, 1 to 100 (default 20)",
+  cursor: "nextCursor from the previous page",
+  outcome: "Outcome index; read the market's rule to see what each index means",
+  shares:
+    "Number of shares in whole shares, for example 100 or 2.5 (up to 6 decimals). A winning share pays 1 USDG",
+  side: "buy or sell (default buy)",
+  maxTotal: "Buys only: the most USDG to pay including the fee, in whole USDG (for example 62.80)",
+  minNet: "Sells only: the least USDG to receive after the fee, in whole USDG",
+  slippageBps: "Allowed price move in basis points when no limit is given, 0 to 500 (default 50)",
+  deadline:
+    "Unix seconds after which the trade cannot execute; never after the halt (default 120 s from now)",
+  mode: "auto, eip3009, permit2 or direct (default auto)",
+  intentId: "intentId from closari_build_trade",
+  signature: "The owner's 65-byte EIP-712 signature of typedData (0x + 130 hex characters)",
+  markets: "Only these markets (optional)",
+  interval: "trade, 1m, 5m, 15m, 1h or 1d (default 1h)",
+  fromTs: "Start, unix seconds (optional)",
+  toTs: "End, unix seconds (optional)",
+  verify: "Re-run the offline verifier on the bundle (default true)",
+} as const;
+
+export const NEXT_STEPS = {
+  sign: "Sign typedData with the owner's wallet as EIP-712 typed data (eth_signTypedData_v4).",
+  relay:
+    "Call closari_relay_signed_trade with intentId and the signature. The relayer pays the gas.",
+  permit2Approve:
+    "Permit2 needs a USDG allowance: send approve from the owner and wait for it to be mined before relaying.",
+  directAlt:
+    "Or send the owner's own transactions: approve when present, then direct, with the gas limit given.",
+  directSell: "Send direct from the owner with the gas limit given. Sells are never relayed.",
+  directBuy: "Send approve from the owner when present, then direct, with the gas limit given.",
+  fundsUnchecked:
+    "The owner's USDG balance or allowance was short when this was simulated; the trade fails until it is enough.",
+  afterRelay:
+    "When the transaction is mined, closari_get_positions shows the shares; closari_get_account shows the relay status.",
+  claim:
+    "Send each transaction from any account; the payout goes to the account named in the claim.",
+  nothingToClaim: "Nothing is claimable now for this account.",
+  apiKey:
+    "Set the key as CLOSARI_API_KEY in the MCP client's config (stdio), or send it as Authorization: Bearer <key> to a hosted endpoint.",
+} as const;
+
+export const DISPLAY_NOTE = "Display values only; the base-unit strings in data are authoritative.";
+export const VERIFY_FAILED = "The bundle could not be re-verified here.";

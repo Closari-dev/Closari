@@ -1,5 +1,5 @@
 // The M5a REST client (spec §5): envelope checks, typed parsing (D16), retries for reads only (D19), and the
-// caller's key and identity (D9–D11). From an API error, only its code (shape-checked), its fixed message (capped)
+// caller's key and identity (D9–D11). From an API error, only its code (shape-checked), the API's message (capped)
 // and its details (capped) pass through (D7). Network and transport texts never do; they map to fixed client texts.
 import type { Address, Hex } from "viem";
 import type { z } from "zod";
