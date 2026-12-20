@@ -397,7 +397,23 @@ describe("level 1 (MockPyth) and level 0", () => {
       OPTS,
     );
     expect([v.level, v.recomputeOk, v.checks["close.eventWindow"]]).toEqual([0, true, true]);
+    expect([v.ok, v.checks["close.updateBytes"]]).toEqual([false, false]);
     expect(v.notes.join(" ")).toContain("unverified");
+  });
+
+  test("open bytes unavailable also fail ok (the open has no event window check)", async () => {
+    const b = bundle([sub([mockUpdate(px())])], []);
+    const open: proof.SideResult = {
+      ...b.close,
+      price8: "18800000000",
+      submissions: [sub(null, { price8: "18800000000", publishTime: null, reason: "no trace" })],
+    };
+    const v = await proof.verifyBundle({ ...b, open }, OPTS);
+    expect([v.ok, v.checks["open.updateBytes"], v.checks["close.updateBytes"]]).toEqual([
+      false,
+      false,
+      undefined,
+    ]);
   });
 
   test("a GUARDIAN void is taken from the chain", async () => {
@@ -553,6 +569,33 @@ describe("window anchors come from the calendar", () => {
       OPTS,
     );
     expect([v.checks["bundle.anchors"], v.ok]).toEqual([false, false]);
+  });
+});
+
+describe("a day nobody priced (voidExpired)", () => {
+  const expired = (o: Partial<proof.SideResult> = {}) => {
+    const b = bundle([], [market("ABOVE", [P], "VOIDED", null, "NO_PRICE")]);
+    return {
+      ...b,
+      close: {
+        ...b.close,
+        tier: "NONE" as const,
+        price8: null,
+        conf8: null,
+        dayVoid: "NO_PRICE" as const,
+        publishTime: null,
+        ...o,
+      },
+    };
+  };
+  test("null prices verify and recompute: the day is void", async () => {
+    const v = await proof.verifyBundle(expired(), OPTS);
+    expect([v.recomputeOk, v.markets[0]?.matches]).toEqual([true, true]);
+  });
+  test("a null price on a day that is not NO_PRICE is malformed", async () => {
+    const b = expired({ dayVoid: "NONE" });
+    const v = await proof.verifyBundle(b, OPTS);
+    expect([v.ok, v.notes.join(" ").includes("price8")]).toEqual([false, true]);
   });
 });
 

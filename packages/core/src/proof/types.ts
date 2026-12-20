@@ -28,8 +28,9 @@ export type Submission = {
 export type SideResult = {
   final: boolean;
   tier: TierName;
-  price8: string;
-  conf8: string;
+  /** null only when no price was ever submitted (dayVoid NO_PRICE, tier NONE): no zero stands in for it. */
+  price8: string | null;
+  conf8: string | null;
   publishTime: number | null;
   firstSubmitTs: number | null;
   dayVoid: VoidReasonName;

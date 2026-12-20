@@ -201,6 +201,8 @@ export async function verifySubmission(
   if (!sub.updateData || sub.source === "unavailable") {
     if (sub.publishTime !== null)
       checks[`${p}.eventWindow`] = sub.publishTime >= win.lo && sub.publishTime <= win.hi;
+    // Nothing was verified: the check fails, so `ok` is false for a bundle whose bytes are unavailable.
+    checks[`${p}.updateBytes`] = false;
     notes.push(`${p}: update bytes unavailable${sub.reason ? ` (${sub.reason})` : ""}; unverified`);
     return level0();
   }
@@ -290,8 +292,11 @@ export function bundleProblems(b: Bundle): string[] {
   };
   const side = (name: string, s: SideResult) => {
     if (!s || typeof s !== "object") return out.push(`${name}: missing`);
-    num(`${name}.price8`, s.price8);
-    num(`${name}.conf8`, s.conf8, UINT);
+    // A side that never got a price (voidExpired) carries null prices; any other side must have them.
+    if (!(s.price8 === null && s.conf8 === null && s.dayVoid === "NO_PRICE")) {
+      num(`${name}.price8`, s.price8);
+      num(`${name}.conf8`, s.conf8, UINT);
+    }
     if (!isIn(TIERS, s.tier)) out.push(`${name}.tier: unknown ${JSON.stringify(s.tier)}`);
     if (!isIn(VOID_REASONS, s.dayVoid))
       out.push(`${name}.dayVoid: unknown ${JSON.stringify(s.dayVoid)}`);
@@ -429,7 +434,8 @@ async function verifyWellFormed(b: Bundle, opts: VerifyOpts): Promise<BundleChec
   checks["close.recompute"] =
     closeR.dayVoid === chainVoid &&
     (chainVoid === VoidReason.NO_PRICE ||
-      (closeR.price8 === BigInt(b.close.price8) && closeR.conf8 === BigInt(b.close.conf8)));
+      (closeR.price8 === BigInt(b.close.price8 ?? 0) &&
+        closeR.conf8 === BigInt(b.close.conf8 ?? 0)));
   let openR: OpenResult | null = null;
   let ov: SubmissionCheck | null = null;
   if (b.open) {
@@ -450,8 +456,9 @@ async function verifyWellFormed(b: Bundle, opts: VerifyOpts): Promise<BundleChec
     openR = {
       final: b.open.final,
       dayVoid: voidIndex(b.open.dayVoid),
-      price8: fromUpdate ? toTokenTerms(fromUpdate.price8, wad) : BigInt(b.open.price8),
-      conf8: fromUpdate ? toTokenTermsConf(fromUpdate.conf8, wad) : BigInt(b.open.conf8),
+      // A null price (NO_PRICE) is void whatever its value; marketOutcome never reads it.
+      price8: fromUpdate ? toTokenTerms(fromUpdate.price8, wad) : BigInt(b.open.price8 ?? 0),
+      conf8: fromUpdate ? toTokenTermsConf(fromUpdate.conf8, wad) : BigInt(b.open.conf8 ?? 0),
     };
   }
   const markets: Recomputed[] = b.markets.map((m) => {

@@ -89,6 +89,9 @@ describe.skipIf(noPg())("proof bundles (spec §6.6)", () => {
     const [row] =
       await t.sql`select level, unavailable, recompute_ok, bundle->'open'->'submissions'->0->>'reason' as reason from proof_bundles`;
     expect([row?.level, row?.unavailable, row?.recompute_ok]).toEqual([0, true, true]);
+    expect(
+      (await t.sql`select verify_ok, bundle->'verification'->>'ok' as ok from proof_bundles`)[0],
+    ).toEqual({ verify_ok: false, ok: "false" });
     expect(row?.reason).toContain("no trace");
   });
 
@@ -102,7 +105,7 @@ describe.skipIf(noPg())("proof bundles (spec §6.6)", () => {
     expect([row?.level, row?.verify_ok, row?.recompute_ok, row?.unavailable]).toEqual([
       0,
       false,
-      false,
+      null,
       true,
     ]);
     const b = row?.bundle as Record<string, unknown> & {
@@ -183,5 +186,143 @@ describe.skipIf(noPg())("proof bundles (spec §6.6)", () => {
     expect(
       (await t.sql`select source from pyth_updates order by source`).map((r) => r.source),
     ).toEqual(["calldata", "trace"]);
+  });
+
+  test("a final close with no listing row is stored incomplete with a reason; 25 such days all clear", async () => {
+    const { t, ix } = await seeded(true);
+    dbs.push(t);
+    await t.sql`insert into settlements (token, day_id, kind, tier, final, day_void)
+      select token, day_id + 100 + g, 0, 3, true, 0 from settlements, generate_series(1, 25) g where kind = 0 and day_id = ${S.day}`;
+    await bundleJob.run(ix);
+    await bundleJob.run(ix);
+    const rows =
+      await t.sql`select recompute_ok, unavailable, bundle->>'reason' as reason from proof_bundles where day_id > ${S.day} order by day_id`;
+    expect(rows.length).toBe(25);
+    expect(
+      rows.every(
+        (r) =>
+          r.recompute_ok === null &&
+          r.unavailable === true &&
+          String(r.reason).includes("DayListed"),
+      ),
+    ).toBe(true);
+  });
+
+  test("21 days failing on an RPC error back off and do not starve a later day", async () => {
+    const { t, ix } = await seeded(true);
+    dbs.push(t);
+    const bad = txOf(22);
+    const readTx = ix.reader.tx;
+    ix.reader.tx = async (h) => {
+      if (h === bad) throw new Error("rpc timeout");
+      return readTx(h);
+    };
+    const clone = async (offset: number, txHex: string | null) => {
+      await t.sql`insert into listings (block, block_hash, tx, log_index, ts, token, day_id, ref_price8, multiplier, pyth_id, cl_feed, created_ts, open_ts, close_ts, reads_unavailable, markets, skipped)
+        select block, block_hash, tx, log_index + ${offset}, ts, token, day_id + ${offset}, ref_price8, multiplier, pyth_id, cl_feed, created_ts, open_ts, close_ts, reads_unavailable, '[]'::jsonb, skipped from listings where day_id = ${S.day}`;
+      await t.sql`insert into settlement_finals (block, block_hash, tx, log_index, ts, token, day_id, kind, price8, day_void)
+        select block, block_hash, tx, log_index + ${offset}, ts, token, day_id + ${offset}, kind, price8, day_void from settlement_finals where kind = 0 and day_id = ${S.day}`;
+      await t.sql`insert into settlements (token, day_id, kind, tier, price8, conf8, publish_time, day_void, final, final_kind, final_block)
+        select token, day_id + ${offset}, kind, tier, price8, conf8, publish_time, day_void, final, final_kind, final_block from settlements where kind = 0 and day_id = ${S.day}`;
+      await t.sql`insert into settlement_submissions (block, block_hash, tx, log_index, ts, token, day_id, kind, tier, price8, conf8, publish_time, sender)
+        select block, block_hash, case when ${txHex}::text is null then tx else decode(${txHex}::text, 'hex') end, log_index + ${offset}, ts, token, day_id + ${offset}, kind, tier, price8, conf8, publish_time, sender from settlement_submissions where kind = 0 and day_id = ${S.day}`;
+    };
+    for (let i = 1; i <= 21; i++) await clone(i, null);
+    await clone(100, txOf(30).slice(2));
+    for (let i = 0; i < 2; i++) await bundleJob.run(ix).catch(() => {});
+    expect(
+      (await t.sql`select count(*)::int as n from proof_bundles where day_id = ${S.day + 100}`)[0]
+        ?.n,
+    ).toBe(1);
+    expect(
+      (
+        await t.sql`select count(*)::int as n from proof_bundles where day_id between ${S.day + 1} and ${S.day + 21}`
+      )[0]?.n,
+    ).toBe(0);
+  });
+
+  test("a bundle with unavailable bytes is retried after the retry age, once a trace is on offer", async () => {
+    const { t, ix } = await seeded(false);
+    dbs.push(t);
+    expect((await t.sql`select unavailable from proof_bundles`)[0]?.unavailable).toBe(true);
+    const trace = scenarioReader().state.traces.get(txOf(19));
+    if (!trace) throw new Error("no trace in the scenario");
+    (ix.reader as ReturnType<typeof scenarioReader>).state.traces.set(txOf(19), trace);
+    await bundleJob.run(ix); // too young: nothing happens
+    expect((await t.sql`select unavailable from proof_bundles`)[0]?.unavailable).toBe(true);
+    await t.sql`update proof_bundles set built_at = now() - interval '10 minutes'`;
+    await bundleJob.run(ix);
+    const [row] = await t.sql`select level, verify_ok, unavailable from proof_bundles`;
+    expect([row?.level, row?.verify_ok, row?.unavailable]).toEqual([1, true, false]);
+  });
+
+  test("an update fee that could not be read is read again by the retry", async () => {
+    const t = await freshDatabase();
+    dbs.push(t);
+    const reader = scenarioReader();
+    let fail = true;
+    reader.updateFee = async (u) => {
+      if (fail) throw new Error("rpc timeout");
+      return BigInt(u.length);
+    };
+    const ix = await testCtx(t, reader);
+    installDerived(ix);
+    await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+    await bundleJob.run(ix);
+    expect(
+      (
+        await t.sql`select count(*)::int as n from settlement_submissions where update_fee_wei is null`
+      )[0]?.n,
+    ).toBe(2);
+    fail = false;
+    await t.sql`update proof_bundles set built_at = now() - interval '10 minutes'`;
+    await bundleJob.run(ix);
+    expect(
+      (await t.sql`select update_fee_wei::text as f from settlement_submissions order by kind`).map(
+        (r) => r.f,
+      ),
+    ).toEqual(["1", "1"]);
+  });
+
+  test("a rewind above the close and below settleMarkets rebuilds the bundle with the markets back at TRADING", async () => {
+    const { t, ix } = await seeded(true);
+    dbs.push(t);
+    await rewind(ix, 23);
+    expect((await t.sql`select count(*)::int as n from proof_bundles`)[0]?.n).toBe(0);
+    await bundleJob.run(ix);
+    const [row] = await t.sql`select bundle, built_block from proof_bundles`;
+    const b = row?.bundle as {
+      markets: { state: string; recomputed: { matches: boolean | null } }[];
+    };
+    expect(b.markets.map((m) => [m.state, m.recomputed.matches])).toEqual([
+      ["TRADING", null],
+      ["TRADING", null],
+      ["TRADING", null],
+    ]);
+    expect(Number(row?.built_block)).toBe(22);
+    await ingestPage(ix, {
+      from: 23n,
+      to: BigInt(S.lastBlock),
+      logs: scenarioLogs().filter((l) => Number(l.blockNumber) >= 23),
+    });
+    await bundleJob.run(ix);
+    const [after] = await t.sql`select bundle from proof_bundles`;
+    const a = after?.bundle as { markets: { state: string; recomputed: { matches: boolean } }[] };
+    expect(a.markets.map((m) => [m.state, m.recomputed.matches])).toEqual([
+      ["RESOLVED", true],
+      ["VOIDED", true],
+      ["RESOLVED", true],
+    ]);
+  });
+
+  test("a day nobody priced stores null prices, not zeros", async () => {
+    const { t } = await seeded(true, async (db) => {
+      await db.sql`delete from settlement_submissions where kind = 0`;
+      await db.sql`update settlements set tier = 0, price8 = null, conf8 = null, publish_time = null, day_void = 6 where kind = 0`;
+    });
+    dbs.push(t);
+    const [row] =
+      await t.sql`select bundle->'close'->'price8' as p, bundle->'close'->'conf8' as c, bundle->'close'->'submissions' as s, bundle->'close'->>'tier' as tier from proof_bundles`;
+    expect([row?.p, row?.c, row?.s, row?.tier]).toEqual([null, null, [], "NONE"]);
   });
 });

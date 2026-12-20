@@ -1,6 +1,14 @@
 import { settlementOracleAbi } from "@closari/core";
-import { type Address, decodeFunctionData, getAddress, type Hex, toFunctionSelector } from "viem";
-import type { CallFrame, Reader } from "../reader.ts";
+import {
+  type Address,
+  BaseError,
+  decodeFunctionData,
+  getAddress,
+  type Hex,
+  TransactionNotFoundError,
+  toFunctionSelector,
+} from "viem";
+import type { CallFrame, Reader, TxRead } from "../reader.ts";
 
 const SUBMIT = toFunctionSelector("submitClose(address,uint32,uint8,bytes[],uint80)");
 const RECORD = toFunctionSelector("recordOpen(address,uint32,uint8,bytes[])");
@@ -31,7 +39,9 @@ function matchCall(input: Hex, w: Want): Hex[] | null {
   return null;
 }
 
-const frames = (f: CallFrame): CallFrame[] => [f, ...(f.calls ?? []).flatMap(frames)];
+/** The frames whose calls took effect: a frame the tracer marks as errored, and everything under it, did not. */
+const frames = (f: CallFrame): CallFrame[] =>
+  f.error ? [] : [f, ...(f.calls ?? []).flatMap(frames)];
 
 /** Spec §6.6: calldata when the transaction calls the oracle directly; else the call tracer's inner call; else
  *  unavailable with the reason (verification then stops at level 0). */
@@ -40,7 +50,19 @@ export async function fetchSubmissionUpdate(
   oracle: Address,
   w: Want,
 ): Promise<FetchedUpdate> {
-  const tx = await reader.tx(w.tx);
+  let tx: TxRead;
+  try {
+    tx = await reader.tx(w.tx);
+  } catch (e) {
+    // A node that does not have the transaction (yet, or any more) cannot give its bytes; other errors are transient.
+    if (e instanceof BaseError && e.walk((x) => x instanceof TransactionNotFoundError) !== null)
+      return {
+        source: "unavailable",
+        updateData: null,
+        reason: "the RPC does not have the transaction",
+      };
+    throw e;
+  }
   if (tx.to && getAddress(tx.to) === getAddress(oracle)) {
     const u = matchCall(tx.input, w);
     if (u) return { source: "calldata", updateData: u };
