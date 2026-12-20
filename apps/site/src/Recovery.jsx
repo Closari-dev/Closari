@@ -47,10 +47,10 @@ const exits = [
         // LMSRMarket.sell -> _trade -> _guard, _caVoidVisible
         want: "Sell shares before the halt",
         contract: "Market",
-        fn: "sell(outcome, shares, minNet, deadline, builder)",
+        fn: "sell(outcome, sh, minNet, deadline, builder)",
         file: "LMSRMarket.sol",
         who: "The share owner. It sells the caller’s own shares and pays the caller.",
-        when: "While the market trades, before its halt (`haltTs`, 10 minutes before the session close) and no later than `deadline`. It reverts while the stock token’s multiplier differs from the one fixed at listing, while a multiplier change is set to take effect between the listing and an hour after the close, while the token’s oracle is paused, and on an up/down market from the open time until the open price is recorded. It reverts if the amount after the fee is below `minNet`, or if the sale would push a price past the contract’s bounds (split a very large sale). `builder` can be the zero address.",
+        when: "While the market trades, before its halt (`haltTs`, 10 minutes before the session close) and no later than `deadline`. It reverts while the stock token’s multiplier differs from the one fixed at listing, while a multiplier change is set to take effect between the listing and an hour after the close, while the token’s oracle is paused, and on an up/down market from the open time until the open price is recorded. `sh` is the number of shares to sell, in base units. It reverts if the amount after the fee is below `minNet`, or if the sale would push a price past the contract’s bounds (split a very large sale). `builder` can be the zero address.",
       },
     ],
   },
@@ -114,7 +114,7 @@ const exits = [
         fn: "submitClose(token, dayId, tier, pythUpdate, clRoundId)",
         file: "SettlementOracle.sol",
         who: "Anyone with a signed Pyth price update. The call pays Pyth’s update fee in ETH; any excess is refunded.",
-        when: "From the session close (`closeTs`) until 2 hours (7,200 s) after it, for the first price. A higher tier can replace it within 30 minutes (1,800 s) of the first submission. The update must be published in the close second (tier A), the 5 seconds before it (tier B) or the 60 seconds before it (tier C). A tier A price is final at once. `clRoundId` names the last Chainlink round at or before the close (0 when the feed’s current phase has none).",
+        when: "From the session close (`closeTs`) until 2 hours (7,200 s) after it, for the first price. A higher tier can replace it within 30 minutes (1,800 s) of the first submission. `tier` is a number: C is 1, B is 2 and A is 3 (0 means none), and a higher tier is a higher number. The update must be published in the close second (tier A), the 5 seconds before it (tier B) or the 60 seconds before it (tier C). A tier A price is final at once. `clRoundId` names the last Chainlink round at or before the close (0 when the feed’s current phase has none).",
       },
       {
         // SettlementOracle.finalizeClose
@@ -141,7 +141,7 @@ const exits = [
         fn: "recordOpen(token, dayId, tier, pythUpdate)",
         file: "SettlementOracle.sol",
         who: "Anyone with a signed Pyth price update. The call pays Pyth’s update fee in ETH; any excess is refunded.",
-        when: "Days with an up/down market only. From the session open (`openTs`) until 2 hours (7,200 s) after it, for the first price; a higher tier within 30 minutes (1,800 s) of the first. The update must be published in the open second (tier A), or within 5 seconds (tier B) or 60 seconds (tier C) after it. A tier A price is final at once.",
+        when: "Days with an up/down market only. From the session open (`openTs`) until 2 hours (7,200 s) after it, for the first price; a higher tier within 30 minutes (1,800 s) of the first. `tier` is a number: C is 1, B is 2 and A is 3 (0 means none), and a higher tier is a higher number. The update must be published in the open second (tier A), or within 5 seconds (tier B) or 60 seconds (tier C) after it. A tier A price is final at once. An update with a bad price or too wide a confidence band reverts (`BadOpen`): the open stays unset and a higher tier can still land.",
       },
       {
         // SettlementOracle.finalizeOpen
@@ -368,6 +368,12 @@ function IfClosariStops() {
             of an above-strike market is Yes, outcome 1 of an up/down market is
             Up, and range intervals are numbered from 0, lowest first.
           </p>
+          <p>
+            In the oracle calls, <code>token</code> is the stock token’s address
+            and <code>dayId</code> is the trading date’s day number, counted in
+            UTC days from 1970-01-01: 2026-11-23 is day 20780. A market’s own{" "}
+            <code>config()</code> gives both.
+          </p>
         </section>
       </div>
       <h2 className="recovery-head">The exits</h2>
@@ -389,8 +395,14 @@ function IfClosariStops() {
           <p>
             The Closari repository also includes an MCP server with a recovery
             mode. It reads the contracts through any Robinhood Chain RPC and
-            prepares unsigned transactions for the exits above; your own wallet
-            signs and sends them. From the repository root, run{" "}
+            prepares unsigned transactions for claims, pool withdrawals (
+            <code>withdrawInstant</code>, <code>requestWithdraw</code> and{" "}
+            <code>claimWithdrawal</code>), sells and unstaking; your own wallet
+            signs and sends them. It describes the settlement steps,{" "}
+            <code>distribute</code>, <code>sweep</code> and{" "}
+            <code>processQueue</code> but does not build them: call those
+            through a block explorer or another tool. From the repository root,
+            run{" "}
             <code>bun run mcp:recovery</code>. As an MCP client entry:
           </p>
           <pre className="recovery-code">
@@ -403,7 +415,8 @@ function IfClosariStops() {
             block, which makes the scan faster. <code>--recovery</code> is the
             same as <code>CLOSARI_MODE=recovery</code>. The default{" "}
             <code>auto</code> mode switches to the chain on its own when the
-            API cannot be reached.
+            API cannot be reached, provided <code>CLOSARI_RPC_URL</code> and{" "}
+            <code>CLOSARI_FACTORY</code> are also set.
           </p>
           <p>
             The repository guide <code>docs/keep-access-to-your-funds.md</code>{" "}
