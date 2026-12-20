@@ -16,7 +16,8 @@ export function intentStatusOf(r: IntentRecord, now: number): IntentStatus {
   if (s === "superseded" || r.executed === true) return "SUPERSEDED";
   if (s === "dropped") return "DROPPED";
   if (r.modeCurrent === false) return "MODE_CHANGED";
-  if (r.deadline <= now) return "EXPIRED";
+  // A purged record (deadline null) is past its deadline: the API purges only after it.
+  if (r.deadline === null || r.deadline <= now) return "EXPIRED";
   return "BUILT";
 }
 

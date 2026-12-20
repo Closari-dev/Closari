@@ -86,7 +86,7 @@ export const INTENT_NEXT: Record<IntentStatus, string> = {
   MINED: "Nothing to do; closari_get_positions shows the shares.",
   SENT: "Wait and check again; do not build a new trade for the same purpose yet.",
   REVERTED:
-    "Nothing was traded and the owner paid no gas. Check the market with closari_get_market and build again if it still trades.",
+    "Nothing was traded and the owner paid no gas. Never send this intent again: build a new trade (a new intent) if the market still trades.",
   SUPERSEDED:
     "This intent's nonce was used elsewhere (by another sender or a cancellation); do not send it again. Check closari_get_positions for the owner.",
   DROPPED: "Send the same intent and signature again, or build again with mode direct.",

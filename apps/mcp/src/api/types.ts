@@ -166,7 +166,8 @@ export const zIntentRecord = z.looseObject({
   owner: zAddr,
   market: zAddr,
   mode: z.enum(["eip3009", "permit2", "direct"]),
-  deadline: z.number().int(),
+  /** Null once the stored intent is purged (stored: false). */
+  deadline: z.number().int().nullable(),
   stored: z.boolean(),
   modeCurrent: z.boolean().nullable(),
   executed: z.boolean().nullable(),

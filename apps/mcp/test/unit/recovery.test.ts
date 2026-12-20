@@ -49,6 +49,29 @@ describe("intentStatusOf (spec §8a, first match wins)", () => {
     expect(intentStatusOf(rec({}), INTENT_DEADLINE + 1)).toBe("EXPIRED");
     expect(intentStatusOf(rec({}), INTENT_DEADLINE - 1)).toBe("BUILT");
   });
+  test("a purged record (deadline null, stored false): EXPIRED with no relay row; the relay row decides first", () => {
+    const purged = { deadline: null, stored: false };
+    expect(intentStatusOf(rec(purged), NOW)).toBe("EXPIRED");
+    expect(intentStatusOf(rec({ ...purged, relay: relayRow("mined") }), NOW)).toBe("MINED");
+    expect(intentStatusOf(rec({ ...purged, executed: true }), NOW)).toBe("SUPERSEDED");
+    expect(intentStatusOf(rec({ ...purged, modeCurrent: false }), NOW)).toBe("MODE_CHANGED");
+  });
+  test("the purged record parses through the client schema", async () => {
+    const s = await connect([
+      {
+        method: "GET",
+        path: `/v1/intents/${INTENT_ID}`,
+        body: env({ ...INTENT_RECORD, deadline: null, stored: false, relay: relayRow("mined") }),
+      },
+    ]);
+    const r = await s.client.callTool({
+      name: "closari_get_intent_status",
+      arguments: { intentId: INTENT_ID },
+    });
+    expect(r.isError).toBeFalsy();
+    expect(structured(r).status).toBe("MINED");
+    await s.close();
+  });
   test("every status has a next step", () => {
     for (const s of [
       "BUILT",
@@ -66,6 +89,9 @@ describe("intentStatusOf (spec §8a, first match wins)", () => {
       "This intent's nonce was used elsewhere (by another sender or a cancellation); do not send it again. Check closari_get_positions for the owner.",
     );
     expect(INTENT_NEXT.MODE_CHANGED).toBe("Build the trade again; the signing mode changed.");
+    expect(INTENT_NEXT.REVERTED).toBe(
+      "Nothing was traded and the owner paid no gas. Never send this intent again: build a new trade (a new intent) if the market still trades.",
+    );
   });
 });
 
