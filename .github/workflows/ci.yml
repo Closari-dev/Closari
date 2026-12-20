@@ -111,7 +111,33 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version-file: .nvmrc }
       - run: bun install --frozen-lockfile
+      # The live build first: site:build then leaves the paper build in dist for site:check.
+      - run: bun run site:build:live
       - run: bun run site:build
       - run: bun run site:check
       - name: no private docs in the web root
         run: "! grep -rilE 'CLOSARI_(Backend|Overview)|Dashboard-Audit' apps/site/dist"
+
+  site-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { submodules: recursive }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with: { bun-version-file: .bun-version }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version-file: .nvmrc }
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with: { version: v1.8.1 }
+      - run: bun install --frozen-lockfile
+      - run: forge build
+        working-directory: contracts
+      - run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+      - run: bun run site:e2e
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-e2e-traces
+          path: apps/site/test-results
+          retention-days: 7

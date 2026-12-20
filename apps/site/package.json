@@ -17,6 +17,8 @@
     "viem": "2.58.4"
   },
   "devDependencies": {
+    "@closari/keeper": "workspace:*",
+    "@closari/service": "workspace:*",
     "@playwright/test": "1.66.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

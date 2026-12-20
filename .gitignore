@@ -2,6 +2,8 @@
 node_modules/
 apps/site/dist/
 apps/site/.vite/
+apps/site/test-results/
+apps/site/playwright-report/
 contracts/out/
 contracts/cache/
 contracts/broadcast/
