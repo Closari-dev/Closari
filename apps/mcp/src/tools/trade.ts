@@ -9,8 +9,10 @@ import {
   FIELD,
   MCP_MESSAGES,
   NEXT_STEPS,
+  outcomeLabel,
   plural,
   RECOVERY_TEXT,
+  RELAY_IN_PROGRESS,
   RELAY_UNCERTAIN,
 } from "../copy.ts";
 import { ToolInputError } from "../errors.ts";
@@ -123,6 +125,7 @@ async function sellFromChain(deps: ToolDeps, i: TradeInput): Promise<ToolOutput>
     gas = GAS_FALLBACK;
   }
   gas = (gas * GAS_MARGIN_BPS + BPS - 1n) / BPS; // rounded up: never under 1.25 × the estimate
+  const label = outcomeLabel(m.kindName, i.outcome);
   const quote = {
     block: Number(head.number),
     blockTs: head.timestamp,
@@ -158,9 +161,10 @@ async function sellFromChain(deps: ToolDeps, i: TradeInput): Promise<ToolOutput>
     gasSource,
   };
   return {
-    summary: `Built a sell of ${fromBase(shares)} shares of outcome ${i.outcome} (direct) from the chain at block ${head.number}.`,
+    summary: `Built a sell of ${fromBase(shares)} shares of outcome ${i.outcome} (${label}, direct) from the chain at block ${head.number}.`,
     data,
     display: {
+      outcomeLabel: label,
       shares: fromBase(shares),
       gross: usdg(gross),
       fee: usdg(fee),
@@ -200,9 +204,12 @@ export const buildTrade = defineTool({
       throw new ToolInputError("maxTotal", "is for buys; use minNet for a sell");
     if (i.side === "buy" && i.minNet !== undefined)
       throw new ToolInputError("minNet", "is for sells; use maxTotal for a buy");
+    // A buy ignores the breaker (D32): it always asks the API and is refused with RECOVERY_EXITS_ONLY only when this
+    // call finds the API down. Sells and the other exits keep the breaker.
     return withModeOutput(deps, {
       api: () => tradeFromApi(deps, i),
       chain: () => sellFromChain(deps, i),
+      ignoreBreaker: i.side === "buy",
     });
   },
 });
@@ -272,8 +279,12 @@ export const relaySignedTrade = defineTool({
       const summary = executed
         ? `Already relayed: intent ${rec.data.intentId} is ${status}.${tx}`
         : `Intent ${rec.data.intentId} is ${status}; it was not executed by this relay.${tx}`;
+      const out = intentOutput(rec.data, status, summary, { duplicate: true, executed });
+      // D26: a relay row is written only after broadcast, so a relay still in flight reads as BUILT here; a direct
+      // trade now could execute alongside it.
       return {
-        ...intentOutput(rec.data, status, summary, { alreadyRelayed: true }),
+        ...out,
+        ...(status === "BUILT" ? { nextSteps: [RELAY_IN_PROGRESS] } : {}),
         meta: rec.meta,
       };
     }

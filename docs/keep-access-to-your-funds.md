@@ -18,7 +18,7 @@ Closari runs on Robinhood Chain (chain id 4663). Use an RPC for that chain.
 
 **The guardian** (`MarketFactory`, `onlyGuardian`):
 
-- `guardianVoid(market, reasonHash)` voids one market, and only before that market's halt time (`haltTs`, 10 minutes before the session close). After the halt it reverts. A guardian void exists for an unscheduled closure. Positions in a voided market are paid at the market's void prices, not at 1 USDG per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. If an up/down market is voided after its open time and no open price was recorded, the window ends at the open time instead. If a window has zero length (a void in the block of the listing), every outcome pays its opening price. The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
+- `guardianVoid(market, reasonHash)` voids one market, and only before that market's halt time (`haltTs`, 10 minutes before the session close). After the halt it reverts. A guardian void exists for an unscheduled closure. Positions in a voided market are paid at the market's void prices, not at 1 USDG per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. If an up/down market is voided after its open time and no open price was recorded, the window ends at the open time instead. If a window has zero length (a void in the block of the listing), every outcome pays the outcome's starting price when the market was listed (its prior). The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
 - `setListingPaused(bool)` stops new listings. Markets already listed keep trading and settling.
 - `setSkip(tokens, dayIds, skip)` skips the listing of a chosen stock token on a chosen day.
 
@@ -83,6 +83,8 @@ The keeper normally lists days, records opens, submits the closing price and set
 
 | Contract | Function | Who may call | When |
 |---|---|---|---|
+| Settlement oracle | `recordOpen(token, dayId, tier, pythUpdate)` | Anyone, with a signed Pyth update and its update fee as value (any excess is refunded) | Up/down days: from the session open until 2 hours after it, or, once an open price is stored, a higher tier within 30 minutes of the earliest. A top-tier price is final at once. A price that would void the market is refused |
+| Settlement oracle | `submitClose(token, dayId, tier, pythUpdate, clRoundId)` | Anyone, with a signed Pyth update, the Chainlink round at the close (`clRoundId`, for the cross-check) and the Pyth update fee as value (any excess is refunded) | From the session close until 2 hours after it, or, once a close price is stored, a higher tier within 30 minutes of the earliest. A top-tier price is final at once |
 | Settlement oracle | `finalizeClose(token, dayId)` | Anyone | 30 minutes (1,800 s) after the earliest close price submitted for that day. A top-tier price is final at once, so this is for the lower tiers |
 | Settlement oracle | `finalizeOpen(token, dayId)` | Anyone | Up/down days: 30 minutes after the earliest open price submitted |
 | Settlement oracle | `voidExpired(token, dayId)` | Anyone | When no close price was submitted and more than 2 hours (7,200 s) have passed since the session close. The day is then final as a void |
@@ -150,7 +152,7 @@ Recovery mode reads the contracts through any RPC and gives you **unsigned** tra
 
 5. Each build tool gives a transaction with `to`, `data` and `value`. Review it, then send it from your own wallet (use a wallet or tool that can send a transaction with custom data, or sign it with your own script). Nothing is sent until you do it.
 
-If you set `CLOSARI_MODE` to `auto` (the default) and also give the RPC and the factory, the server uses the Closari API while it answers and moves to the chain when it does not. `recovery` never calls the API. `api` never reads the chain, except for the two chain-only tools.
+If you set `CLOSARI_MODE` to `auto` (the default) and also give the RPC and the factory, the server uses the Closari API while it answers and moves to the chain when it does not. `recovery` never calls the API. `api` uses the API for every tool that has an API path; it reads the chain only for the two chain-only tools and, when the chain is configured, for the pool's share decimals in an LP withdrawal.
 
 ## Do the same with a wallet or a block explorer, without the MCP
 

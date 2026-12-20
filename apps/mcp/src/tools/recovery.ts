@@ -40,7 +40,8 @@ import {
 
 export type { IntentStatus } from "../copy.ts";
 
-/** Spec §8a: the first rule that matches wins. `executed` means only that the nonce is used. */
+/** Spec §8a: the rules are checked in this order and the earliest that matches decides. `executed` means only that
+ *  the nonce is used. */
 export function intentStatusOf(r: IntentRecord, now: number): IntentStatus {
   const s = r.relay?.status;
   if (s === "mined") return "MINED";
@@ -346,23 +347,40 @@ function defaultMinFromApi(pd: Record<string, unknown>, shares: bigint): bigint 
   return floorOf(gross - fee);
 }
 
+/** The longest wait for the pool's decimals() in API mode; past it the API's value is used. */
+export const LP_DECIMALS_TIMEOUT_MS = 2_000;
+
 /** LP share decimals in API mode: read on chain when the chain is configured, else the API's pool response, else
- *  the contract's fixed 6. A chain that cannot be read here does not fail the API path. */
+ *  the contract's fixed 6. A chain that cannot be read, or does not answer within LP_DECIMALS_TIMEOUT_MS, does not
+ *  fail or hold up the API path. */
 async function lpDecimals(
   chain: ChainReader | null,
   pd: Record<string, unknown>,
 ): Promise<{ decimals: number; decimalsNote: string }> {
-  if (chain)
-    try {
+  if (chain) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = (async () => {
       const { pool } = await chain.contracts();
-      const d = await chain.read<number>(
+      return chain.read<number>(
         { address: pool, abi: housePoolAbi, functionName: "decimals" },
         await chain.head(),
       );
+    })();
+    read.catch(() => {}); // a late failure after the timeout is dropped
+    try {
+      const d = await Promise.race([
+        read,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timeout")), LP_DECIMALS_TIMEOUT_MS);
+        }),
+      ]);
       return { decimals: Number(d), decimalsNote: RECOVERY_TEXT.lpDecimalsChain };
     } catch {
       // fall through to the API's value
+    } finally {
+      clearTimeout(timer);
     }
+  }
   const d = pd.decimals;
   if (typeof d === "number" && Number.isInteger(d) && d >= 0 && d <= 36)
     return { decimals: d, decimalsNote: RECOVERY_TEXT.lpDecimalsApi };

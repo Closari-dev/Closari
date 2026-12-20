@@ -1,8 +1,15 @@
 // Recovery mode's view of the chain (spec D31, D33): everything is found from the factory, the market set comes from
 // the factory's DayListed logs, an account's markets from Trade logs by owner topic, and state is read live at one
 // pinned block. Errors leave as fixed codes only (chainFailure); logs never carry an error text or the RPC URL.
-// Bounds: at most `maxInFlight` reads at once, a deadline per log scan, and a scan gives up after 3 timeouts in a row.
-import { clsrStakingAbi, housePoolAbi, iLMSRMarketAbi, marketFactoryAbi } from "@closari/core";
+// Bounds: at most `maxInFlight` reads at once, a deadline per log scan, a scan gives up after 3 timeouts in a row, and
+// no caller waits longer than `waitMs` for the scan lock or for a read slot.
+import {
+  clsrStakingAbi,
+  housePoolAbi,
+  iLMSRMarketAbi,
+  marketFactoryAbi,
+  settlement,
+} from "@closari/core";
 import { type LogFilter, type Logger, LogPager } from "@closari/service";
 import {
   type Abi,
@@ -33,8 +40,9 @@ import {
   viemPort,
 } from "./port.ts";
 
-export const MARKET_STATES = ["TRADING", "RESOLVED", "VOIDED"] as const;
-export const MARKET_KINDS = ["ABOVE", "RANGE", "UPDOWN"] as const;
+/** The Solidity enum orders, from core (ILMSRMarket.State, IMarketFactory.Kind). */
+export const MARKET_STATES = settlement.STATES;
+export const MARKET_KINDS = settlement.KINDS;
 export type MarketStateName = (typeof MARKET_STATES)[number] | "UNKNOWN";
 export type MarketKindName = (typeof MARKET_KINDS)[number] | "UNKNOWN";
 /** The market's Config struct (ILMSRMarket.config()): token, dayId, kind, n, edges, createdTs, openTs, haltTs,
@@ -102,6 +110,9 @@ export type ReaderOptions = {
   scanDeadlineMs?: number;
   /** Reads in flight at once, across every caller of this reader. Default 8. */
   maxInFlight?: number;
+  /** The longest wait for the scan lock or for a read slot; past it the call fails with CHAIN_UNAVAILABLE, so one
+   *  slow scan cannot hold every other caller. Default 30 s. */
+  waitMs?: number;
   /** The pager's wait before it gives up on a single block. */
   sleep?: (ms: number) => Promise<void>;
   /** Accounts whose Trade scan is cached (the oldest is dropped past this). */
@@ -109,6 +120,8 @@ export type ReaderOptions = {
 };
 
 export const MAX_TIMEOUTS = 3;
+/** ReaderOptions.waitMs's default. */
+export const WAIT_MS = 30_000;
 const BPS = 10_000n;
 const DAY_LISTED = getAbiItem({ abi: marketFactoryAbi, name: "DayListed" });
 const TRADE = getAbiItem({ abi: iLMSRMarketAbi, name: "Trade" });
@@ -130,14 +143,31 @@ export function instantWithdrawQuote(p: PoolView, shares: bigint): InstantQuote 
   return { gross, fee, assets, fits: assets <= p.instantAvailable };
 }
 
-/** A small semaphore: at most `max` calls of `run` in flight. */
+/** A small semaphore: at most `max` calls of `run` in flight. A caller that waits longer than `waitMs` for a slot leaves
+ *  the queue and fails with CHAIN_UNAVAILABLE; a slot is handed only to a caller still waiting. */
 class Limiter {
   private active = 0;
   private readonly waiting: (() => void)[] = [];
-  constructor(private readonly max: number) {}
+  constructor(
+    private readonly max: number,
+    private readonly waitMs: number,
+  ) {}
   async run<T>(f: () => Promise<T>): Promise<T> {
-    if (this.active >= this.max) await new Promise<void>((r) => this.waiting.push(r));
-    else this.active += 1;
+    if (this.active >= this.max) {
+      const got = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          const i = this.waiting.indexOf(take);
+          if (i >= 0) this.waiting.splice(i, 1);
+          resolve(false);
+        }, this.waitMs);
+        const take = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        this.waiting.push(take);
+      });
+      if (!got) throw unavailable();
+    } else this.active += 1;
     try {
       return await f();
     } finally {
@@ -170,7 +200,7 @@ export class ChainReader {
   private daySpan: bigint | undefined;
   private tradeSpan: bigint | undefined;
   private readonly accounts = new Map<Address, AccountScan>();
-  private lock: Promise<unknown> = Promise.resolve();
+  private lock: Promise<void> = Promise.resolve();
   private readonly pagerLog: Logger;
   private readonly limiter: Limiter;
   /** The port with reads limited: every read of this reader, discovery included, goes through it. */
@@ -184,7 +214,7 @@ export class ChainReader {
     private readonly o: ReaderOptions = {},
   ) {
     this.factory = getAddress(factory);
-    this.limiter = new Limiter(o.maxInFlight ?? 8);
+    this.limiter = new Limiter(o.maxInFlight ?? 8, o.waitMs ?? WAIT_MS);
     this.p = {
       getBlock: () => port.getBlock(),
       read: <T>(c: ReadCall) => this.limiter.run(() => port.read<T>(c)),
@@ -601,11 +631,33 @@ export class ChainReader {
     return scan.seen;
   }
 
-  /** One scan at a time: the caches are shared by every request. */
-  private serial<T>(f: () => Promise<T>): Promise<T> {
-    const run = this.lock.then(f, f);
-    this.lock = run.catch(() => {});
-    return run;
+  /** One scan at a time: the caches are shared by every request. A caller waits at most `waitMs` for the scan before
+   *  it, then fails with CHAIN_UNAVAILABLE without running; the queue stays in order, since the next caller still waits
+   *  for the scan that is running. `lock` never rejects. */
+  private async serial<T>(f: () => Promise<T>): Promise<T> {
+    const before = this.lock;
+    let release = () => {};
+    const done = new Promise<void>((r) => {
+      release = r;
+    });
+    this.lock = before.then(() => done);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const turn = await Promise.race([
+      before.then(() => true),
+      new Promise<false>((r) => {
+        timer = setTimeout(() => r(false), this.o.waitMs ?? WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!turn) {
+      release(); // this caller never runs: its turn passes as soon as the scan before it ends
+      throw unavailable();
+    }
+    try {
+      return await f();
+    } finally {
+      release();
+    }
   }
 
   private async guard<T>(op: string, f: () => Promise<T>): Promise<T> {

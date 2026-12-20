@@ -2,7 +2,7 @@ import { calendar } from "@closari/core";
 import { z } from "zod";
 import type { Positions } from "../api/types.ts";
 import type { ChainReader } from "../chain/reader.ts";
-import { FIELD, plural, RECOVERY_TEXT } from "../copy.ts";
+import { FIELD, outcomeLabel, plural, RECOVERY_TEXT } from "../copy.ts";
 import { withModeOutput } from "../mode.ts";
 import { fromBase, fromUnits, isoTime, usdg } from "../units.ts";
 import { defineTool, READ, type ToolOutput, zAddress } from "./define.ts";
@@ -75,15 +75,34 @@ async function positionsFromChain(chain: ChainReader, account: `0x${string}`): P
     },
   };
   const v = positionsView(data);
-  // Shares in a resolved or voided market are not open positions: they are paid through claim.
+  // Shares in a resolved or voided market are not open positions: they are paid through claim. shares() is never
+  // cleared by a claim, so a settled market with nothing claimable was claimed already or lost: it is labelled, and
+  // only settled holdings with something to claim are counted.
+  const claimableIn = new Set(data.claimable.map((c) => c.market));
   const open = data.positions.filter((p) => p.state === "TRADING").length;
-  const settled = data.positions.length - open;
+  const settled = data.positions.filter(
+    (p) => p.state !== "TRADING" && claimableIn.has(p.market),
+  ).length;
   const total = positions.reduce((s, p) => s + p.claimable, 0n);
   return {
     summary: `${plural(open, "open position", "open positions")}, ${plural(settled, "holding", "holdings")} in settled markets; ${usdg(total)} claimable now in ${plural(data.claimable.length, "market", "markets")}.`,
     data,
     display: {
       ...v.display,
+      positions: v.display.positions.map((x, i) => {
+        const p = data.positions[i] as (typeof data.positions)[number];
+        return {
+          ...x,
+          outcomeLabel: outcomeLabel(p.kind, p.outcome),
+          ...(p.state === "TRADING"
+            ? {}
+            : {
+                claim: claimableIn.has(p.market)
+                  ? RECOVERY_TEXT.settledToClaim
+                  : RECOVERY_TEXT.settledNothing,
+              }),
+        };
+      }),
       lp: {
         balance: `${fromUnits(pool.balance, pool.decimals)} LP shares`,
         owedWithdrawal: usdg(pool.owedWithdrawal),

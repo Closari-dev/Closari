@@ -92,6 +92,7 @@ export async function connect(
     tools?: ToolDef<any>[];
     now?: () => number;
     chain?: ChainReader | null;
+    breaker?: ApiBreaker;
   } = {},
 ) {
   const { api, calls } = apiWith(routes);
@@ -105,7 +106,7 @@ export async function connect(
       cfg: { ...TEST_CFG, ...o.cfg },
       log,
       chain: o.chain ?? null,
-      breaker: new ApiBreaker(),
+      breaker: o.breaker ?? new ApiBreaker(),
       ...(o.now ? { now: o.now } : {}),
     },
     o.tools,

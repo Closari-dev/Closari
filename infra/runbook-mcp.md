@@ -2,7 +2,9 @@
 
 For the operator of the hosted MCP endpoint (`apps/mcp`, `closari-mcp.service`). Install steps are in `infra/README.md`, "MCP server (M6)". Agent-side recovery is in `apps/mcp/README.md`. User-side recovery, with no Closari service, is in `docs/keep-access-to-your-funds.md`.
 
-The server is stateless and holds no keys and no funds. It calls the Closari API (`CLOSARI_API_URL`, default `http://127.0.0.1:18620`) for every tool, and it reads the chain directly only in recovery mode. Every command below uses placeholders where a value is yours to fill in.
+The server is stateless and holds no keys and no funds. It calls the Closari API (`CLOSARI_API_URL`, default `http://127.0.0.1:18620`) for every tool that has an API path. It reads the chain only when `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` are set: for the chain-only tools (`closari_build_unstake`, `closari_recovery_info`) in every mode, for the pool's LP share decimals in `closari_build_lp_withdraw`, and for the exits in recovery mode or after an `auto` fallback.
+
+A hosted endpoint should normally leave `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` unset. Recovery mode is meant to run locally, for the user, on their own computer and against their own RPC (`docs/keep-access-to-your-funds.md`). If an operator sets them on a hosted endpoint, its RPC quota is shared by all callers, and one caller's long scan can make others wait (each waits at most 30 seconds, then gets `CHAIN_UNAVAILABLE`). Every command below uses placeholders where a value is yours to fill in.
 
 ## Facts to know
 
@@ -75,10 +77,10 @@ Begin by finding out which side is failing. A tool result is an error with `isEr
 | `API_TIMEOUT` | The API did not answer within `CLOSARI_API_TIMEOUT_MS` (default 15000) | Same checks. A timeout is not retried |
 | `API_BAD_RESPONSE` | The answer was not the API's envelope, or `meta.apiVersion` is not "1" | A proxy error page is the usual cause. Also check that the API and this release are the same version |
 | `RATE_LIMITED` | The API's limit for this caller | See below |
-| `CHAIN_UNAVAILABLE` | The RPC could not be read (recovery mode, or a chain-only tool) | Use another RPC (below) |
+| `CHAIN_UNAVAILABLE` | The RPC could not be read (recovery mode, or a chain-only tool), or a call waited more than 30 seconds behind another caller's chain scan | Use another RPC (below), or leave the chain unset on a hosted endpoint |
 | `INDEXER_BEHIND`, `UPSTREAM_RPC` | The API's own codes, passed through | Look at the API and its indexer |
 
-**API down, chain configured.** With `CLOSARI_MODE=auto` (the default) and both `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` set in the env file, the server falls back to the chain when the API is unreachable, times out, or a gateway answers for it with 502, 503 or 504. After a fallback it skips the API for 60 seconds. Exits then keep working from the chain: positions, claims, LP payout claims, LP withdrawals, unstaking, sells on a market that still trades, and `closari_recovery_info`. A buy gives `RECOVERY_EXITS_ONLY`. A tool with no chain path (for example `closari_get_market`) still calls the API in `auto` mode, so it gives `API_UNREACHABLE` or `API_TIMEOUT`. `RECOVERY_UNSUPPORTED` appears only when `CLOSARI_MODE` is `recovery`. Chain-built results then start with "[recovery mode]" and carry `mode: "recovery"`. Without the chain settings, `auto` has nothing to fall back to and the API errors pass through.
+**API down, chain configured.** With `CLOSARI_MODE=auto` (the default) and both `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` set in the env file, the server falls back to the chain when the API is unreachable, times out, or a gateway answers for it with 502, 503 or 504. After a fallback it skips the API for 60 seconds, for every caller of the process. Buys ignore that skip: a buy always tries the API and gives `RECOVERY_EXITS_ONLY` only when its own attempt finds the API down. Exits then keep working from the chain: positions, claims, LP payout claims, LP withdrawals, unstaking, sells on a market that still trades, and `closari_recovery_info`. A tool with no chain path (for example `closari_get_market`) still calls the API in `auto` mode, so it gives `API_UNREACHABLE` or `API_TIMEOUT`. `RECOVERY_UNSUPPORTED` appears only when `CLOSARI_MODE` is `recovery`. Chain-built results then start with "[recovery mode]" and carry `mode: "recovery"`. Without the chain settings, `auto` has nothing to fall back to and the API errors pass through.
 
 Tell users that they do not depend on this endpoint. They can run recovery mode on their own computer against any RPC, as `docs/keep-access-to-your-funds.md` explains. Say so in any status notice.
 

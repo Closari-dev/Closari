@@ -93,6 +93,16 @@ describe("intentStatusOf (spec §8a, first match wins)", () => {
       "Nothing was traded and the owner paid no gas. Never send this intent again: build a new trade (a new intent) if the market still trades.",
     );
   });
+  test("I1: BUILT never suggests a direct send: it says to resend the same intent, never a direct trade", () => {
+    expect(INTENT_NEXT.BUILT).toBe(
+      "Sign and relay it. If it may already have been sent to the relay, send the same intent and signature again (it executes at most once), never a direct trade.",
+    );
+    const t = INTENT_NEXT.BUILT.toLowerCase();
+    expect(t).not.toContain("send direct");
+    expect(t).not.toContain("mode direct");
+    expect(t).not.toContain("from the owner");
+    expect(t.replace("never a direct trade", "")).not.toContain("direct");
+  });
 });
 
 describe("closari_get_intent_status", () => {

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
 
-const WORDS = new Set([
+export const WORDS = new Set([
   "bet",
   "bets",
   "betting",
@@ -18,7 +18,7 @@ const WORDS = new Set([
   "earn",
   "guaranteed",
 ]);
-const PHRASES = ["risk-free", "binary option", "passive income"];
+export const PHRASES = ["risk-free", "binary option", "passive income"];
 
 function words(token: string): string[] {
   return token

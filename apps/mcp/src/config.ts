@@ -4,7 +4,8 @@ import { type Cidr, parseCidr } from "./http/cidr.ts";
 
 export type Transport = "stdio" | "http";
 export type HeaderNames = { country: string; region: string; asn: string };
-/** D32: `auto` tries the API and falls back to the chain; `api` never reads the chain; `recovery` never calls the API. */
+/** D32: `auto` tries the API and falls back to the chain; `api` reads the chain only for the chain-only tools and, when
+ *  the chain is configured, the LP share decimals of an LP withdrawal; `recovery` never calls the API. */
 export type ModeSetting = "auto" | "api" | "recovery";
 export const MODE_SETTINGS: readonly ModeSetting[] = ["auto", "api", "recovery"];
 export type McpConfig = {

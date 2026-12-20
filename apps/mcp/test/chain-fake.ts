@@ -120,6 +120,8 @@ export class FakeChain implements ChainPort {
   maxInFlight = 0;
   /** getLogs never answers (a hung RPC). */
   hangLogs = false;
+  /** While set, getLogs waits for it (holdLogs()). */
+  private logGate: Promise<void> | null = null;
   readonly reads = new Map<string, ReadAnswer>();
   readonly readCalls: ReadCall[] = [];
   readonly logCalls: ChainLogQuery[] = [];
@@ -186,9 +188,22 @@ export class FakeChain implements ChainPort {
     return (typeof a === "function" ? a(call.args ?? [], call.blockNumber) : a) as T;
   }
 
+  /** getLogs waits until the returned function is called: a scan that does not finish until the test says so. */
+  holdLogs(): () => void {
+    let open = () => {};
+    this.logGate = new Promise<void>((r) => {
+      open = r;
+    });
+    return () => {
+      this.logGate = null;
+      open();
+    };
+  }
+
   async getLogs(q: ChainLogQuery): Promise<Log[]> {
     this.logCalls.push(q);
     if (this.hangLogs) return new Promise<Log[]>(() => {});
+    if (this.logGate) await this.logGate;
     this.check();
     if (this.maxSpan !== null && q.toBlock - q.fromBlock + 1n > this.maxSpan) throw limitError();
     this.okLogCalls.push(q);

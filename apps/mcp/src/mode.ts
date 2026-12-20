@@ -1,12 +1,19 @@
 // Mode selection (spec D32) and its reporting (D35). `api`: the API only. `recovery`: the chain only; the API is never
 // called. `auto`: the API, then the chain when the API is down (unreachable, timed out after the client's read retry,
 // or a gateway answering for it) and the chain is configured; after such a fallback the API is skipped for a while.
+// A run can ignore that skip (`ignoreBreaker`): a buy always asks the API, so one caller's outage never refuses
+// another caller's buy.
 import { type ApiClient, ApiFailure } from "./api/client.ts";
 import { MCP_MESSAGES, MODE_REASON_API_DOWN, MODE_REASON_API_DOWN_RECENT } from "./copy.ts";
 import type { ToolDeps, ToolOutput } from "./tools/define.ts";
 
 export type Mode = "api" | "recovery";
-export type ModeRun<T> = { api?: () => Promise<T>; chain?: () => Promise<T> };
+export type ModeRun<T> = {
+  api?: () => Promise<T>;
+  chain?: () => Promise<T>;
+  /** Auto mode: try the API even while the breaker is open; the chain runs only when this call finds the API down. */
+  ignoreBreaker?: boolean;
+};
 export type ModeResult<T> = { mode: Mode; value: T; reason?: string };
 export type ModeTag = { mode: Mode; reason?: string };
 export type ModeDeps = Pick<ToolDeps, "cfg" | "chain" | "breaker" | "now">;
@@ -77,7 +84,7 @@ export async function withMode<T>(deps: ModeDeps, run: ModeRun<T>): Promise<Mode
   if (deps.cfg.mode === "api") return runIn({ mode: "api" }, run.api);
   const canFallBack = run.chain !== undefined && deps.chain !== null;
   const now = deps.now ? deps.now() : Math.floor(Date.now() / 1000);
-  if (canFallBack && deps.breaker.isOpen(now))
+  if (canFallBack && !run.ignoreBreaker && deps.breaker.isOpen(now))
     return onChain(run.chain as () => Promise<T>, MODE_REASON_API_DOWN_RECENT);
   try {
     return { mode: "api", value: await run.api() };

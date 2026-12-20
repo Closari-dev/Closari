@@ -610,3 +610,63 @@ describe("fix round 1: bounded hangs (item 6)", () => {
     expect(reader.scanned().toBlock).toBe(1_000n);
   });
 });
+
+describe("final review I2: bounded waits for the scan lock and for a read slot", () => {
+  test("a scan that does not finish: a second call fails within the bound; a later call works once it ends", async () => {
+    const { port, reader } = setup(10n, {
+      waitMs: 100,
+      pageTimeoutMs: 60_000,
+      scanDeadlineMs: 60_000,
+    });
+    port.logs.push(dayListedLog(20n, [M1]), tradeLog(M1, 30n, OWNER));
+    market(port, M1);
+    const release = port.holdLogs();
+    const first = reader.markets();
+    await Bun.sleep(10); // the first scan holds the lock
+    const started = Date.now();
+    const second = await failure(reader.accountMarkets(OWNER));
+    expect(second.code).toBe("CHAIN_UNAVAILABLE");
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(90);
+    // A third caller queued behind the given-up one still waits for the running scan, never beside it.
+    const third = reader.accountMarkets(OWNER);
+    await Bun.sleep(20);
+    expect(port.okLogCalls.length).toBe(0);
+    release();
+    expect([...(await first)]).toEqual([M1]);
+    expect(await third).toEqual([M1]);
+    // And later calls run normally.
+    expect(await reader.accountMarkets(OWNER)).toEqual([M1]);
+    expect((await reader.positions(OWNER)).positions.map((p) => p.market)).toEqual([M1]);
+  });
+
+  test("the default bound is 30 s", async () => {
+    const { WAIT_MS } = await import("../../src/chain/reader.ts");
+    expect(WAIT_MS).toBe(30_000);
+  });
+
+  test("a read that waits past the bound for a slot fails; the slot queue stays consistent", async () => {
+    const { port, reader } = setup(10n, { maxInFlight: 1, waitMs: 50 });
+    market(port, M1);
+    port.readDelayMs = 300;
+    const head = await reader.head();
+    const slow = reader.read<bigint>(
+      { address: M1, abi: iLMSRMarketAbi, functionName: "claimable", args: [OWNER] },
+      head,
+    );
+    const started = Date.now();
+    const waited = await failure(
+      reader.read<number>({ address: M1, abi: iLMSRMarketAbi, functionName: "state" }, head),
+    );
+    expect(waited.code).toBe("CHAIN_UNAVAILABLE");
+    expect(Date.now() - started).toBeLessThan(250);
+    expect(await slow).toBe(0n);
+    port.readDelayMs = 0;
+    // The given-up caller left the queue: the next reads get the slot at once, one at a time.
+    expect(
+      await reader.read<number>({ address: M1, abi: iLMSRMarketAbi, functionName: "state" }, head),
+    ).toBe(0);
+    await Promise.all([reader.position(OWNER, M1, head), reader.position(OWNER, M1, head)]);
+    expect(port.maxInFlight).toBe(1);
+  });
+});

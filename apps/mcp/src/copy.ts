@@ -54,7 +54,12 @@ const APIKEY_USE =
   "Set the key as CLOSARI_API_KEY in the MCP client's config (stdio), or send it as Authorization: Bearer <key> to a hosted endpoint.";
 
 export const RELAY_UNCERTAIN =
-  "If this was a relay, check closari_get_intent_status before sending it again; a signed intent executes at most once.";
+  "If this was a relay, check closari_get_intent_status before sending it again; a signed intent executes at most once. The relay may still land, so send the same intent and signature again if needed, never a direct trade for the same purpose.";
+
+/** D26: M5a writes a relay row only after broadcast, so right after RELAY_DUPLICATE a relay still in flight reads as
+ *  BUILT. The duplicate-relay path gives this step for BUILT instead of INTENT_NEXT.BUILT. */
+export const RELAY_IN_PROGRESS =
+  "A relay of this intent may be in progress; check closari_get_intent_status again shortly; do not send a direct trade.";
 
 export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   GEO_BLOCKED: `This applies to buys, relays and pool deposits from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
@@ -68,7 +73,8 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   RELAY_GAS_LIMIT: `This trade needs more gas than the relayer allows. ${DIRECT_INSTEAD}`,
   RELAY_FEE_CAP:
     "The network fee is above the relayer's cap now. Try again later, or build the trade again with mode direct and send it from the owner.",
-  RELAY_DUPLICATE: "Check closari_get_intent_status for this intent.",
+  RELAY_DUPLICATE:
+    "Check closari_get_intent_status for this intent; do not send a direct trade for the same purpose.",
   RECOVERY_UNSUPPORTED: `The tools that work in recovery mode: ${RECOVERY_TOOLS.join(", ")}.`,
 };
 
@@ -94,7 +100,8 @@ export const INTENT_NEXT: Record<IntentStatus, string> = {
   DROPPED: "Send the same intent and signature again, or build again with mode direct.",
   MODE_CHANGED: "Build the trade again; the signing mode changed.",
   EXPIRED: "Build the trade again; the old signature can never execute.",
-  BUILT: "Sign and relay it, or send direct from the owner.",
+  BUILT:
+    "Sign and relay it. If it may already have been sent to the relay, send the same intent and signature again (it executes at most once), never a direct trade.",
   UNKNOWN:
     "Never built here, or purged after its deadline. Check closari_get_positions; build again if needed.",
 };
@@ -251,7 +258,8 @@ export const FIELD = {
   state: "Market state: TRADING, RESOLVED or VOIDED",
   limit: "Markets per page, 1 to 100 (default 20)",
   cursor: "nextCursor from the previous page",
-  outcome: "Outcome index; read the market's rule to see what each index means",
+  outcome:
+    "Outcome index, a number (never a name). ABOVE: 1 = the settlement price is strictly above the strike, 0 = not above (a tie within the confidence band voids the market). UPDOWN: 1 = up (above the recorded open), 0 = down. RANGE: buckets ascend from 0; the index is the number of edges below the price",
   shares:
     "Number of shares in whole shares, for example 100 or 2.5 (up to 6 decimals). A winning share pays 1 USDG",
   side: "buy or sell (default buy)",
@@ -317,12 +325,31 @@ export const RECOVERY_TEXT = {
     "The chain could not be read through the configured RPC; try again or use another RPC.",
   apiSkipped: "Not checked: recovery mode never calls the Closari API.",
   modeRecovery: "CLOSARI_MODE is recovery, so the Closari API is never called",
-  modeApi: "CLOSARI_MODE is api, so only the chain-only tools use the chain",
+  modeApi:
+    "CLOSARI_MODE is api, so the chain is used only by the chain-only tools and, when it is configured, for the LP share decimals",
   modeAutoUp: "the Closari API answers",
   modeAutoDownNoChain: "the Closari API could not be reached and the chain is not configured",
+  settledToClaim: "to claim",
+  settledNothing: "nothing to claim (claimed or lost)",
   claimMany:
     "claimMany(accounts) on a market claims for several accounts at once; this server lists it but does not build it.",
 } as const;
+
+/** Display labels of an outcome index by market kind (FIELD.outcome's convention, SettlementOracle._settle). */
+export const OUTCOME_LABELS = {
+  ABOVE: ["no", "yes, above the strike"],
+  UPDOWN: ["down", "up"],
+  bucket: "bucket",
+  unknown: "outcome",
+} as const;
+
+/** The display label of `outcome` in a market of `kind` (a name from core's KINDS). */
+export function outcomeLabel(kind: string, outcome: number): string {
+  if (kind === "ABOVE" || kind === "UPDOWN")
+    return OUTCOME_LABELS[kind][outcome] ?? `${OUTCOME_LABELS.unknown} ${outcome}`;
+  if (kind === "RANGE") return `${OUTCOME_LABELS.bucket} ${outcome}`;
+  return `${OUTCOME_LABELS.unknown} ${outcome}`;
+}
 
 /** §8b: every permissionless exit, with who may call it and when. */
 export const EXIT_TABLE = [
@@ -381,9 +408,10 @@ export const EXIT_TABLE = [
 export const SAFETY_NETS = [
   {
     contract: "Settlement oracle",
-    function: "finalizeClose(token, dayId)",
-    whoMayCall: "Anyone",
-    when: "30 minutes after the day's earliest valid close price was submitted",
+    function: "recordOpen(token, dayId, tier, pythUpdate)",
+    whoMayCall:
+      "Anyone, with a signed Pyth update from Pyth's public service and its update fee sent as value (any excess is refunded)",
+    when: "UPDOWN days: from the session open until 2 hours after it, or, once an open price is stored, a higher tier within 30 minutes of the earliest; a top-tier price is final at once",
   },
   {
     contract: "Settlement oracle",
@@ -393,15 +421,28 @@ export const SAFETY_NETS = [
   },
   {
     contract: "Settlement oracle",
-    function: "voidExpired(token, dayId)",
+    function: "voidNoOpen(token, dayId)",
     whoMayCall: "Anyone",
-    when: "When no valid close price was submitted within 2 hours after the close; the day's markets are voided",
+    when: "UPDOWN days: when no open price was submitted within 2 hours after the open; it voids the up/down market",
   },
   {
     contract: "Settlement oracle",
-    function: "voidNoOpen(token, dayId)",
+    function: "submitClose(token, dayId, tier, pythUpdate, clRoundId)",
+    whoMayCall:
+      "Anyone, with a signed Pyth update from Pyth's public service, the Chainlink round at the close for the cross-check, and the Pyth update fee sent as value (any excess is refunded)",
+    when: "From the session close until 2 hours after it, or, once a close price is stored, a higher tier within 30 minutes of the earliest; a top-tier price is final at once",
+  },
+  {
+    contract: "Settlement oracle",
+    function: "finalizeClose(token, dayId)",
     whoMayCall: "Anyone",
-    when: "UPDOWN days: when no valid open price was submitted within 2 hours after the open",
+    when: "30 minutes after the day's earliest valid close price was submitted",
+  },
+  {
+    contract: "Settlement oracle",
+    function: "voidExpired(token, dayId)",
+    whoMayCall: "Anyone",
+    when: "When no close price was submitted and more than 2 hours have passed since the session close; the day is then final as a void, and settleMarkets voids its markets",
   },
   {
     contract: "Settlement oracle",

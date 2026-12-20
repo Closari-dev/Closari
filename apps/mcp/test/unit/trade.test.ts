@@ -1,4 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import {
+  FIELD,
+  INTENT_NEXT,
+  outcomeLabel,
+  RELAY_IN_PROGRESS,
+  RELAY_UNCERTAIN,
+} from "../../src/copy.ts";
+import { ALL_TOOLS } from "../../src/tools/index.ts";
 import { getPool } from "../../src/tools/protocol.ts";
 import { buildClaim, buildTrade, nextStepsFor, relaySignedTrade } from "../../src/tools/trade.ts";
 import { isoTime } from "../../src/units.ts";
@@ -276,7 +284,7 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
       await s.close();
     }
   });
-  test("a duplicate that resolves to MINED is a success with alreadyRelayed", async () => {
+  test("a duplicate that resolves to MINED is a success with duplicate and executed", async () => {
     const rec = { ...INTENT_RECORD, relay: relayRow("mined") };
     const s = await connect([relayErr("RELAY_DUPLICATE", 409), intentGet(rec)], { tools });
     const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
@@ -287,14 +295,54 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
     const sc = structured<{
       data: { intentId: string };
       status: string;
-      alreadyRelayed: boolean;
+      duplicate: boolean;
+      executed: boolean;
       nextSteps: string[];
     }>(r);
     expect(sc.status).toBe("MINED");
-    expect(sc.alreadyRelayed).toBe(true);
+    expect([sc.duplicate, sc.executed]).toEqual([true, true]);
+    expect("alreadyRelayed" in sc).toBe(false);
     expect(sc.data.intentId).toBe(INTENT_RECORD.intentId);
     expect(sc.nextSteps.length).toBe(1);
     expect(s.calls.filter((c) => c.method === "POST").length).toBe(1);
+    await s.close();
+  });
+  test("executed is true only for SENT, MINED and SUPERSEDED", async () => {
+    for (const [o, want, executed] of [
+      [{ relay: relayRow("sent") }, "SENT", true],
+      [{ relay: relayRow("mined") }, "MINED", true],
+      [{ relay: relayRow("superseded") }, "SUPERSEDED", true],
+      [{ executed: true }, "SUPERSEDED", true],
+      [{ relay: relayRow("reverted") }, "REVERTED", false],
+      [{ relay: relayRow("dropped") }, "DROPPED", false],
+      [{ modeCurrent: false }, "MODE_CHANGED", false],
+      [{ deadline: null }, "EXPIRED", false],
+      [{}, "BUILT", false],
+    ] as const) {
+      const s = await connect(
+        [relayErr("RELAY_DUPLICATE", 409), intentGet({ ...INTENT_RECORD, ...o })],
+        { tools, now: () => Number(INTENT.deadline) - 50 },
+      );
+      const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
+      expect(r.isError).toBeFalsy();
+      const sc = structured<{ status: string; duplicate: boolean; executed: boolean }>(r);
+      expect([sc.status, sc.duplicate, sc.executed]).toEqual([want, true, executed]);
+      await s.close();
+    }
+  });
+  test("I1: a duplicate that gives BUILT says a relay may be in progress and never to send a direct trade", async () => {
+    const s = await connect([relayErr("RELAY_DUPLICATE", 409), intentGet(INTENT_RECORD)], {
+      tools,
+      now: () => Number(INTENT.deadline) - 50,
+    });
+    const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
+    expect(r.isError).toBeFalsy();
+    const sc = structured<{ status: string; nextSteps: string[] }>(r);
+    expect(sc.status).toBe("BUILT");
+    expect(sc.nextSteps).toEqual([RELAY_IN_PROGRESS]);
+    expect(sc.nextSteps[0]).toContain("do not send a direct trade");
+    expect(sc.nextSteps[0]).toContain("closari_get_intent_status");
+    expect(sc.nextSteps).not.toContain(INTENT_NEXT.BUILT);
     await s.close();
   });
   test("a duplicate that did not execute is not reported as already relayed", async () => {
@@ -315,8 +363,18 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
         ),
       ).toBe(true);
       expect(t).not.toContain("Already relayed");
-      const sc = structured<{ status: string; alreadyRelayed: boolean; nextSteps: string[] }>(r);
-      expect([sc.status, sc.alreadyRelayed, sc.nextSteps.length]).toEqual([want, true, 1]);
+      const sc = structured<{
+        status: string;
+        duplicate: boolean;
+        executed: boolean;
+        nextSteps: string[];
+      }>(r);
+      expect([sc.status, sc.duplicate, sc.executed, sc.nextSteps.length]).toEqual([
+        want,
+        true,
+        false,
+        1,
+      ]);
       await s.close();
     }
   });
@@ -331,7 +389,9 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
     const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
     expect(r.isError).toBe(true);
     expect(textOf(r)).toContain("RELAY_DUPLICATE");
-    expect(textOf(r)).toContain("Check closari_get_intent_status for this intent.");
+    expect(textOf(r)).toContain(
+      "Check closari_get_intent_status for this intent; do not send a direct trade for the same purpose.",
+    );
     await s.close();
   });
   test("a timeout on relay says to check the intent status before sending again", async () => {
@@ -344,6 +404,8 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
     expect(textOf(r)).toContain(
       "If this was a relay, check closari_get_intent_status before sending it again; a signed intent executes at most once.",
     );
+    expect(textOf(r)).toContain(RELAY_UNCERTAIN);
+    expect(RELAY_UNCERTAIN).toContain("never a direct trade");
     expect(s.calls.length).toBe(1);
     await s.close();
   });
@@ -389,5 +451,49 @@ describe("closari_build_claim", () => {
     });
     expect(textOf(r).startsWith("Nothing is claimable now for this account.")).toBe(true);
     await s.close();
+  });
+});
+
+describe("outcome indexes, never names (queued item: outcome labels)", () => {
+  const buy = (outcome: unknown) => ({
+    name: "closari_build_trade",
+    arguments: { address: M, owner: OWNER, outcome, shares: "10" },
+  });
+  test("the field states the convention: ABOVE 1 is above the strike, UPDOWN 1 is up, RANGE by edges below", () => {
+    expect(FIELD.outcome).toContain("ABOVE: 1 = the settlement price is strictly above the strike");
+    expect(FIELD.outcome).toContain("0 = not above");
+    expect(FIELD.outcome).toContain("UPDOWN: 1 = up (above the recorded open), 0 = down");
+    expect(FIELD.outcome).toContain("the index is the number of edges below the price");
+    expect(FIELD.outcome).toContain("never a name");
+  });
+  for (const [kind, meant, word] of [
+    ["ABOVE", "yes", "yes, above the strike"],
+    ["UPDOWN", "up", "up"],
+  ] as const) {
+    test(`${kind}: "${meant}" is outcome 1 in the build, and the name "${meant}" is refused by the schema`, async () => {
+      expect(outcomeLabel(kind, 1)).toBe(word);
+      const s = await connect([build(env(BUILD_EIP3009))], { tools });
+      const r = await s.client.callTool(buy(1));
+      expect(r.isError).toBeFalsy();
+      expect(s.calls[0]?.body).toMatchObject({ outcome: 1, side: "buy" });
+      for (const name of [meant, meant.toUpperCase(), "1"]) {
+        const bad = await s.client.callTool(buy(name));
+        expect(bad.isError).toBe(true);
+        expect(textOf(bad)).toContain("Input validation error");
+      }
+      expect(s.calls.length).toBe(1);
+      await s.close();
+    });
+  }
+  test("no tool input that takes an outcome accepts a name", () => {
+    type Field = { safeParse: (v: unknown) => { success: boolean } };
+    const withOutcome = ALL_TOOLS.filter((t) => "outcome" in (t.input.shape as object));
+    expect(withOutcome.map((t) => t.name).sort()).toEqual(["closari_build_trade", "closari_quote"]);
+    for (const t of withOutcome) {
+      const f = (t.input.shape as Record<string, Field>).outcome as Field;
+      for (const name of ["yes", "no", "up", "down", "bucket 1", "1"])
+        expect(f.safeParse(name).success).toBe(false);
+      expect(f.safeParse(1).success).toBe(true);
+    }
   });
 });

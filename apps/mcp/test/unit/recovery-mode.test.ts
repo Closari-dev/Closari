@@ -17,15 +17,18 @@ import {
   EXIT_TABLE,
   MCP_MESSAGES,
   MODE_REASON_API_DOWN,
+  MODE_REASON_API_DOWN_RECENT,
   NEXT_STEPS,
   RECOVERY_TEXT,
   SAFETY_NETS,
 } from "../../src/copy.ts";
+import { ApiBreaker } from "../../src/mode.ts";
 import { getPositions } from "../../src/tools/account.ts";
 import {
   buildLpClaim,
   buildLpWithdraw,
   buildUnstake,
+  LP_DECIMALS_TIMEOUT_MS,
   recoveryInfo,
 } from "../../src/tools/recovery.ts";
 import { buildClaim, buildTrade } from "../../src/tools/trade.ts";
@@ -40,6 +43,7 @@ import {
   SECRET_RPC,
   tradeLog,
 } from "../chain-fake.ts";
+import { BUILD_EIP3009 } from "../fixtures.ts";
 import { connect, env, type Route, structured, textOf } from "../support.ts";
 
 const OWNER = addr(0xa1);
@@ -62,11 +66,15 @@ const tools = [
   recoveryInfo,
 ];
 
-function market(p: FakeChain, m: Address, o: { state: number; claim: bigint; shares: bigint[] }) {
+function market(
+  p: FakeChain,
+  m: Address,
+  o: { state: number; claim: bigint; shares: bigint[]; kind?: number },
+) {
   p.on(m, "config", {
     token: addr(0x70),
     dayId: 20_000,
-    kind: 0,
+    kind: o.kind ?? 0,
     n: o.shares.length,
     edges: [],
     createdTs: 1n,
@@ -234,11 +242,20 @@ describe("closari_get_positions from the chain (D34)", () => {
     expect(x.deferredNote).toBe(RECOVERY_TEXT.deferredNote);
     expect(x.display).toMatchObject({
       positions: [
-        { market: M1, ticker: null, outcome: 0, shares: "25", state: "RESOLVED" },
+        {
+          market: M1,
+          ticker: null,
+          outcome: 0,
+          outcomeLabel: "no",
+          shares: "25",
+          state: "RESOLVED",
+          claim: RECOVERY_TEXT.settledToClaim,
+        },
         {
           market: M2,
           ticker: null,
           outcome: 1,
+          outcomeLabel: "yes, above the strike",
           shares: "7",
           state: "TRADING",
           haltTime: isoTime(HALT),
@@ -400,7 +417,9 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     });
     expect(x.nextSteps).toEqual([NEXT_STEPS.directSell]);
     expect(
-      textOf(r).startsWith("[recovery mode] Built a sell of 2 shares of outcome 1 (direct)"),
+      textOf(r).startsWith(
+        "[recovery mode] Built a sell of 2 shares of outcome 1 (yes, above the strike, direct)",
+      ),
     ).toBe(true);
     expect(s.calls.length).toBe(0);
     await s.close();
@@ -853,10 +872,12 @@ describe("closari_recovery_info (D34, §8b)", () => {
       "unstake",
     ]);
     expect(SAFETY_NETS.map((e) => e.function.split("(")[0])).toEqual([
-      "finalizeClose",
+      "recordOpen",
       "finalizeOpen",
-      "voidExpired",
       "voidNoOpen",
+      "submitClose",
+      "finalizeClose",
+      "voidExpired",
       "settleMarkets",
       "distribute",
       "sweep",
@@ -1160,6 +1181,177 @@ describe("Task 11 fix round 1", () => {
         "[recovery mode] 1 open position, 0 holdings in settled markets; 25.00 USDG claimable now in 1 market.",
       ),
     ).toBe(true);
+    await s.close();
+  });
+});
+
+describe("final review fixes", () => {
+  test("item 9: a settled market with nothing claimable is labelled and not counted as a holding", async () => {
+    const { s, port } = await recovery();
+    // Claimed already: shares() is never cleared, claimable is 0.
+    market(port, M1, { state: 1, claim: 0n, shares: [25_000_000n, 0n] });
+    const r = await run(s, "closari_get_positions", { account: OWNER });
+    const x = sc(r);
+    expect((x.data.positions as unknown[]).length).toBe(2); // the data shape is kept
+    expect(x.display?.positions).toMatchObject([
+      { market: M1, state: "RESOLVED", claim: RECOVERY_TEXT.settledNothing },
+      { market: M2, state: "TRADING" },
+    ]);
+    const shown = x.display?.positions as Record<string, unknown>[] | undefined;
+    expect(shown?.[1]).not.toHaveProperty("claim");
+    expect(RECOVERY_TEXT.settledNothing).toBe("nothing to claim (claimed or lost)");
+    expect(
+      textOf(r).startsWith(
+        "[recovery mode] 1 open position, 0 holdings in settled markets; 0.00 USDG claimable now in 0 markets.",
+      ),
+    ).toBe(true);
+    await s.close();
+  });
+
+  test("outcome labels: ABOVE, UPDOWN and RANGE positions from the market's kind", async () => {
+    const { s, port } = await recovery();
+    market(port, M1, { state: 0, claim: 0n, shares: [1_000_000n, 2_000_000n], kind: 2 }); // UPDOWN
+    market(port, M2, {
+      state: 0,
+      claim: 0n,
+      shares: [0n, 3_000_000n, 0n, 4_000_000n],
+      kind: 1, // RANGE
+    });
+    port.logs.push(tradeLog(M3, 50n, OWNER));
+    market(port, M3, { state: 0, claim: 0n, shares: [5_000_000n, 6_000_000n], kind: 0 }); // ABOVE
+    const r = await run(s, "closari_get_positions", { account: OWNER });
+    const shown = sc(r).display?.positions as Record<string, unknown>[] | undefined;
+    const rows = (shown ?? []).map((p) => [p.market, p.outcome, p.outcomeLabel]);
+    expect(rows).toEqual([
+      [M1, 0, "down"],
+      [M1, 1, "up"],
+      [M2, 1, "bucket 1"],
+      [M2, 3, "bucket 3"],
+      [M3, 0, "no"],
+      [M3, 1, "yes, above the strike"],
+    ]);
+    expect((sc(r).data.positions as { kind: string }[]).map((p) => p.kind)).toEqual([
+      "UPDOWN",
+      "UPDOWN",
+      "RANGE",
+      "RANGE",
+      "ABOVE",
+      "ABOVE",
+    ]);
+    await s.close();
+  });
+
+  test("an UPDOWN sell from the chain shows the outcome label", async () => {
+    const { s, port } = await recovery();
+    market(port, M2, { state: 0, claim: 0n, shares: [0n, 7_000_000n], kind: 2 });
+    const r = await run(s, "closari_build_trade", {
+      address: M2,
+      owner: OWNER,
+      outcome: 1,
+      shares: "1",
+      side: "sell",
+    });
+    expect(sc(r).display?.outcomeLabel).toBe("up");
+    expect(textOf(r)).toContain("of outcome 1 (up, direct)");
+    await s.close();
+  });
+
+  test("item 8: a pool decimals() read that never answers falls back to the API's value within about 2 s", async () => {
+    const c = chainSetup();
+    c.port.on(CONTRACTS.pool, "decimals", () => new Promise(() => {}));
+    const s = await connect(
+      [
+        {
+          method: "GET",
+          path: "/v1/pool",
+          body: env({
+            decimals: 6,
+            navInstant: "1000000000",
+            totalSupply: (1_000n * LP).toString(),
+            limits: [200, 5_000, 50],
+          }),
+        },
+        {
+          method: "POST",
+          path: "/v1/pool/build",
+          body: env({
+            kind: "withdrawInstant",
+            call: { to: CONTRACTS.pool, data: "0xabcdef01", value: "0" },
+          }),
+        },
+      ],
+      { tools, cfg: { mode: "api" }, chain: c.reader },
+    );
+    const started = Date.now();
+    const r = await run(s, "closari_build_lp_withdraw", {
+      owner: OWNER,
+      shares: "1.5",
+      kind: "instant",
+    });
+    const ms = Date.now() - started;
+    expect(r.isError).toBeFalsy();
+    expect(sc(r).display?.decimals).toBe(RECOVERY_TEXT.lpDecimalsApi);
+    expect(s.calls[1]?.body).toMatchObject({ shares: "1500000" });
+    expect(ms).toBeGreaterThanOrEqual(LP_DECIMALS_TIMEOUT_MS - 100);
+    expect(ms).toBeLessThan(LP_DECIMALS_TIMEOUT_MS + 1_500);
+    await s.close();
+  });
+
+  test("I2: a buy while the breaker is open still asks the API and succeeds; a sell keeps the breaker", async () => {
+    const c = chainSetup();
+    const breaker = new ApiBreaker();
+    const now = 1_800_000_000;
+    breaker.open(now);
+    const s = await connect(
+      [
+        { method: "POST", path: "/v1/trades/build", body: env(BUILD_EIP3009) },
+        { method: "GET", path: `/v1/positions/${OWNER}`, throws: "network" },
+      ],
+      { tools, chain: c.reader, breaker, now: () => now + 10 },
+    );
+    const buy = await run(s, "closari_build_trade", {
+      address: M2,
+      owner: OWNER,
+      outcome: 1,
+      shares: "1",
+    });
+    expect(buy.isError).toBeFalsy();
+    expect(sc(buy).mode).toBe("api");
+    expect(s.calls.map((x) => `${x.method} ${x.url.pathname}`)).toEqual(["POST /v1/trades/build"]);
+    const sell = await run(s, "closari_build_trade", {
+      address: M2,
+      owner: OWNER,
+      outcome: 1,
+      shares: "1",
+      side: "sell",
+    });
+    expect([sell.isError ?? false, sc(sell).mode, sc(sell).modeReason]).toEqual([
+      false,
+      "recovery",
+      MODE_REASON_API_DOWN_RECENT,
+    ]);
+    expect(s.calls.length).toBe(1); // the sell skipped the API
+    await s.close();
+  });
+
+  test("I2: a buy whose own API attempt is down is RECOVERY_EXITS_ONLY, breaker open or not", async () => {
+    const c = chainSetup();
+    const breaker = new ApiBreaker();
+    const now = 1_800_000_000;
+    breaker.open(now);
+    const s = await connect(DOWN, { tools, chain: c.reader, breaker, now: () => now + 10 });
+    const buy = await run(s, "closari_build_trade", {
+      address: M2,
+      owner: OWNER,
+      outcome: 1,
+      shares: "1",
+    });
+    expect([sc(buy).error?.code, sc(buy).mode, sc(buy).modeReason]).toEqual([
+      "RECOVERY_EXITS_ONLY",
+      "recovery",
+      MODE_REASON_API_DOWN,
+    ]);
+    expect(s.calls.map((x) => x.url.pathname)).toEqual(["/v1/trades/build"]);
     await s.close();
   });
 });
