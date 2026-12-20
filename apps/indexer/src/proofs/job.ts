@@ -18,7 +18,6 @@ const RETRIES = 5;
 type RetryState = { n: number; first: number; gaveUp?: boolean };
 const retryKey = (token: string, day: number) =>
   `indexer.bundleRetry:${token.toLowerCase()}:${day}`;
-const retryWait = (n: number) => Math.min(RETRY_MAX_S, RETRY_AFTER_S * 2 ** n);
 const BACKOFF_BASE_MS = 30_000;
 const BACKOFF_MAX_MS = 900_000;
 
@@ -42,17 +41,24 @@ export const bundleJob: Job = {
           select 1 from markets m where m.token = s.token and m.day_id = s.day_id
           and m.final_block is not null and m.final_block > b.built_block))
       order by s.day_id, s.token limit ${WINDOW}`)) as unknown as Row[];
+    // Next due time = built_at + the wait for the attempts so far (state n): the most overdue come first, so bundles
+    // still waiting out a long interval cannot crowd out newer ones whose wait has passed.
     const candidates = (await ix.db.execute(dsql`
-      select b.token, b.day_id, extract(epoch from b.built_at)::bigint as built from proof_bundles b
+      select b.token, b.day_id from proof_bundles b
+      left join service_state ss
+        on ss.key = 'indexer.bundleRetry:0x' || encode(b.token, 'hex') || ':' || b.day_id
       where b.bundle->>'incomplete' is null
-        and b.built_at < now() - make_interval(secs => ${RETRY_AFTER_S})
-        and not coalesce((select (value->>'gaveUp')::boolean from service_state
-          where key = 'indexer.bundleRetry:0x' || encode(b.token, 'hex') || ':' || b.day_id), false)
+        and not coalesce((ss.value->>'gaveUp')::boolean, false)
         and (b.unavailable or exists (
           select 1 from settlement_submissions u
           where u.token = b.token and u.day_id = b.day_id
             and u.update_data is not null and u.update_fee_wei is null))
-      order by b.built_at limit 50`)) as unknown as (Row & { built: string })[];
+        and b.built_at + make_interval(secs => least(${RETRY_MAX_S}::double precision,
+              ${RETRY_AFTER_S}::double precision * power(2, least(coalesce((ss.value->>'n')::int, 0), 20))))
+            <= now()
+      order by b.built_at + make_interval(secs => least(${RETRY_MAX_S}::double precision,
+              ${RETRY_AFTER_S}::double precision * power(2, least(coalesce((ss.value->>'n')::int, 0), 20))))
+      limit 50`)) as unknown as Row[];
     const retry: Row[] = [];
     const nowS = Math.floor(Date.now() / 1_000);
     for (const c of candidates) {
@@ -71,7 +77,6 @@ export const bundleJob: Job = {
         );
         continue;
       }
-      if (nowS - Number(c.built) < retryWait(st.n)) continue;
       retry.push(c);
     }
     const now = Date.now();
@@ -90,17 +95,22 @@ export const bundleJob: Job = {
       try {
         const res = await buildBundle(ix, toAddress(r.token), r.day_id);
         book.delete(key);
-        if (retry.includes(r)) {
-          const rk = retryKey(toAddress(r.token), r.day_id);
-          const st = (await getState<RetryState>(ix.sql, rk)) ?? { n: 0, first: nowS };
-          const [feeGap] =
-            (await ix.db.execute(dsql`select count(*)::int as n from settlement_submissions
-            where token = ${r.token} and day_id = ${r.day_id} and update_data is not null and update_fee_wei is null`)) as unknown as {
-              n: number;
-            }[];
-          if (res?.unavailable || (feeGap?.n ?? 0) > 0)
+        const token = toAddress(r.token);
+        const rk = retryKey(token, r.day_id);
+        const [feeGap] =
+          (await ix.db.execute(dsql`select count(*)::int as n from settlement_submissions
+          where token = ${r.token} and day_id = ${r.day_id} and update_data is not null and update_fee_wei is null`)) as unknown as {
+            n: number;
+          }[];
+        if (res?.unavailable || (feeGap?.n ?? 0) > 0) {
+          if (retry.includes(r)) {
+            const st = (await getState<RetryState>(ix.sql, rk)) ?? { n: 0, first: nowS };
             await setState(ix.sql, rk, { ...st, n: st.n + 1 });
-          else await ix.sql`delete from service_state where key = ${rk}`;
+          }
+        } else if (res) {
+          // Any successful build (due or retry) ends the day's retries and resolves its permanent-failure alert.
+          await ix.sql`delete from service_state where key = ${rk}`;
+          await ix.alerts.clear(`proofBytesUnavailable:${token}:${r.day_id}`);
         }
       } catch (e) {
         const n = (book.get(key)?.n ?? 0) + 1;

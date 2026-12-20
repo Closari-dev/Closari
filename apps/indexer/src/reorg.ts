@@ -232,8 +232,23 @@ export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
       ? Math.min(prev.timestamp, since ? Math.floor(since.getTime() / 1_000) : prev.timestamp)
       : 0;
     const touched = await touchedFrom(tx, fork, since);
+    // Retry state and the "bytes permanently unavailable" alert of every bundle this rewind deletes go with it: a
+    // rebuilt bundle starts its retries afresh. (Bundles below: block >= fork, built_block >= fork, touched days.)
+    await tx.execute(dsql`delete from service_state where key in (
+        select 'indexer.bundleRetry:0x' || encode(token, 'hex') || ':' || day_id from proof_bundles
+        where block >= ${fork} or built_block >= ${fork})`);
+    await tx.execute(dsql`update alerts set resolved_at = now() where resolved_at is null
+        and lower(key) in (select 'proofbytesunavailable:0x' || encode(token, 'hex') || ':' || day_id
+          from proof_bundles where block >= ${fork} or built_block >= ${fork})`);
     for (const s of touched.settlements) {
       const [token, day] = s.split("|") as [Address, string];
+      await tx.execute(
+        dsql`delete from service_state where key = ${`indexer.bundleRetry:${token.toLowerCase()}:${day}`}`,
+      );
+      await tx.execute(
+        dsql`update alerts set resolved_at = now() where resolved_at is null
+          and lower(key) = ${`proofbytesunavailable:${token.toLowerCase()}:${day}`}`,
+      );
       await tx
         .delete(schema.proofBundles)
         .where(

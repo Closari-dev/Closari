@@ -386,4 +386,75 @@ describe.skipIf(noPg())("proof bundles (spec §6.6)", () => {
       (await t.sql`select value->>'gaveUp' as g from service_state where key = ${key}`)[0]?.g,
     ).toBe("true");
   });
+
+  test("a rewind clears the retry state and alert of the bundle it deletes; the rebuilt bundle recovers", async () => {
+    const { t, ix } = await seeded(false);
+    dbs.push(t);
+    const reader = ix.reader as ReturnType<typeof scenarioReader>;
+    const trace = scenarioReader().state.traces.get(txOf(19));
+    if (!trace) throw new Error("no trace in the scenario");
+    const key = `indexer.bundleRetry:${S.token.toLowerCase()}:${S.day}`;
+    const alertKey = `proofBytesUnavailable:${S.token}:${S.day}`;
+    await setState(t.sql, key, {
+      n: 9,
+      first: Math.floor(Date.now() / 1_000) - 8 * 86_400,
+      gaveUp: true,
+    });
+    await ix.alerts.raise("proofBytesUnavailable", alertKey, "warn", "gave up", {});
+    await rewind(ix, 19);
+    expect((await t.sql`select 1 from service_state where key = ${key}`).length).toBe(0);
+    expect(
+      (await t.sql`select resolved_at from alerts where key = ${alertKey}`)[0]?.resolved_at,
+    ).not.toBeNull();
+    await ingestPage(ix, {
+      from: 19n,
+      to: BigInt(S.lastBlock),
+      logs: scenarioLogs().filter((l) => Number(l.blockNumber) >= 19),
+    });
+    await bundleJob.run(ix);
+    expect((await t.sql`select unavailable from proof_bundles`)[0]?.unavailable).toBe(true);
+    reader.state.traces.set(txOf(19), trace);
+    await t.sql`update proof_bundles set built_at = now() - interval '7 hours'`;
+    await bundleJob.run(ix);
+    expect((await t.sql`select unavailable, verify_ok from proof_bundles`)[0]).toEqual({
+      unavailable: false,
+      verify_ok: true,
+    });
+  });
+
+  test("any successful build, not only a retry, clears a stale gave-up state and its alert", async () => {
+    const { t, ix } = await seeded(false);
+    dbs.push(t);
+    const trace = scenarioReader().state.traces.get(txOf(19));
+    if (!trace) throw new Error("no trace in the scenario");
+    const key = `indexer.bundleRetry:${S.token.toLowerCase()}:${S.day}`;
+    const alertKey = `proofBytesUnavailable:${S.token}:${S.day}`;
+    await setState(t.sql, key, { n: 9, first: 1, gaveUp: true });
+    await ix.alerts.raise("proofBytesUnavailable", alertKey, "warn", "gave up", {});
+    (ix.reader as ReturnType<typeof scenarioReader>).state.traces.set(txOf(19), trace);
+    await t.sql`delete from proof_bundles`; // rebuilt by the due path
+    await bundleJob.run(ix);
+    expect((await t.sql`select unavailable from proof_bundles`)[0]?.unavailable).toBe(false);
+    expect((await t.sql`select 1 from service_state where key = ${key}`).length).toBe(0);
+    expect(
+      (await t.sql`select resolved_at from alerts where key = ${alertKey}`)[0]?.resolved_at,
+    ).not.toBeNull();
+  });
+
+  test("55 bundles waiting out long intervals do not crowd out one whose wait has passed", async () => {
+    const { t, ix } = await seeded(false);
+    dbs.push(t);
+    const trace = scenarioReader().state.traces.get(txOf(19));
+    if (!trace) throw new Error("no trace in the scenario");
+    await t.sql`insert into proof_bundles (token, day_id, block, bundle, level, verify_ok, recompute_ok, unavailable, built_block, built_at)
+      select token, day_id + g, block, bundle, level, verify_ok, recompute_ok, unavailable, built_block, now() - interval '2 hours' from proof_bundles, generate_series(1, 55) g`;
+    await t.sql`insert into service_state (key, value, updated_at)
+      select 'indexer.bundleRetry:0x' || encode(token, 'hex') || ':' || day_id, '{"n": 9, "first": 4102444800}'::jsonb, now() from proof_bundles where day_id > ${S.day}`;
+    (ix.reader as ReturnType<typeof scenarioReader>).state.traces.set(txOf(19), trace);
+    await t.sql`update proof_bundles set built_at = now() - interval '10 minutes' where day_id = ${S.day}`;
+    await bundleJob.run(ix);
+    expect(
+      (await t.sql`select unavailable from proof_bundles where day_id = ${S.day}`)[0]?.unavailable,
+    ).toBe(false);
+  });
 });
