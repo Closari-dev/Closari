@@ -70,7 +70,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | D21 | Market config | Read once per market with `config()` (immutable, I9), at any block | none | controller default |
 | D22 | Tickers | From `contracts/config/assets.<chainId>.json` when present, else the token's `symbol()` | Asset struct has no ticker | controller default |
 | D23 | Proof bundles | Per token-day from oracle events and the `submitClose`/`recordOpen` calldata (`getTransaction`). Calls made through another contract use `debug_traceTransaction` when the RPC offers it, else the bytes are marked unavailable | none | controller default |
-| D24 | Proof verification | Three levels (§6.7): mock updates are decoded and matched; Pyth accumulator updates get Merkle proofs and a guardian quorum against a pinned guardian set. A real Hermes fixture test is written and skipped until a fixture exists | No real Pyth fixture is committed (§14) | controller default |
+| D24 | Proof verification | Three levels (§6.7): mock updates are decoded and matched; Pyth accumulator updates get Merkle proofs and a guardian quorum against a pinned guardian set. A real Hermes fixture test is written and skipped until a fixture exists. Level 3 is the same check the chain runs and nothing stronger: the quorum rule, data sources and guardian-set expiries are those of the on-chain Pyth receiver, measured per chain (amended 2026-12-20, Task 6 review) | No real Pyth fixture is committed (§14) | controller default |
 | D25 | Settlement recompute | The core reference recomputes every final close and market outcome from its bundle; corporate-action and `oraclePaused` voids are taken from the chain, not recomputed | Backend §12 safety stop | controller default |
 | D26 | Monitor | A module of the indexer process with the §7 checks. Day voids: warn above 10% over 7 days rolling, and the Backend §12 safety stop above 10% on 3 consecutive trading days | Controller 7-day rule vs Backend §12 3-day rule: both run | controller default |
 | D27 | Alerts | `alerts` table plus the keeper's webhook pattern (one send per key per hour); a condition that clears marks the row resolved. `/v1/status` serves open and recent alerts | Backend §5 `alerts` | controller default |
@@ -338,6 +338,11 @@ The verifier takes a bundle and a guardian-set file and needs no network. The ch
 - Guardian sets are public addresses read once from the Wormhole contract that Pyth on 4663 uses
   (`getGuardianSet(index)`), committed as JSON in `packages/core/src/proof/guardian-sets/`.
 - A bundle whose VAA names an unknown guardian-set index stops at level 2 and says so.
+- Level 3 is the same check the chain runs and nothing stronger: the signatures meet the quorum rule that the
+  on-chain Pyth receiver enforces, measured per chain by `scripts/guardian-sets.ts` (Pyth's receiver on chain 1
+  takes a majority, `floor(n/2) + 1`), against its pinned guardian set, which must not have expired before the
+  message's publish time; the emitter is checked against that receiver's `validDataSources()` (amended 2026-12-20,
+  Task 6 review).
 - The settlement reference then recomputes the close (confidence void, divergence when the round is fresh,
   corporate-action and `oraclePaused` voids taken from `DayFinal`) and each market's outcome. For ABOVE and RANGE:
   a tie zone when any edge is within `conf8` of the price, else the edge count below the price. For UPDOWN: no
