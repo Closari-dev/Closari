@@ -20,6 +20,7 @@
       "dependencies": {
         "@closari/core": "workspace:*",
         "@closari/hermes": "workspace:*",
+        "@closari/service": "workspace:*",
         "viem": "2.58.4",
       },
     },
@@ -47,6 +48,14 @@
       "version": "0.0.0",
       "dependencies": {
         "decimal.js": "10.6.0",
+        "viem": "2.58.4",
+      },
+    },
+    "packages/service": {
+      "name": "@closari/service",
+      "version": "0.0.0",
+      "dependencies": {
+        "@closari/core": "workspace:*",
         "viem": "2.58.4",
       },
     },
@@ -83,6 +92,8 @@
     "@closari/hermes": ["@closari/hermes@workspace:apps/hermes"],
 
     "@closari/keeper": ["@closari/keeper@workspace:apps/keeper"],
+
+    "@closari/service": ["@closari/service@workspace:packages/service"],
 
     "@closari/site": ["@closari/site@workspace:apps/site"],
 

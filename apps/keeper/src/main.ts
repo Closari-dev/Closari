@@ -1,8 +1,7 @@
-import { createAlerts } from "./alerts.ts";
+import { createAlerts, jsonLogger } from "@closari/service";
 import { loadConfig } from "./config.ts";
 import { safeErrorText, tickHealth } from "./errors.ts";
 import { createKeeper } from "./keeper.ts";
-import { jsonLogger } from "./log.ts";
 
 const log = jsonLogger();
 const cfg = loadConfig(process.env);

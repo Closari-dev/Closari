@@ -30,6 +30,8 @@ export const CONTRACTS = [
   "HousePool",
   "FeeRouter",
   "SettlementOracle",
+  "LMSRMarket",
+  "ClsrStaking",
 ] as const;
 
 type AbiItem = { type: string; name?: string; inputs?: { type: string }[] };

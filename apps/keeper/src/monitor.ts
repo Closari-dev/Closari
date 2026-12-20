@@ -1,5 +1,5 @@
 import { calendar } from "@closari/core";
-import type { AlertSink } from "./alerts.ts";
+import type { AlertSink } from "@closari/service";
 import type { KeeperConfig } from "./config.ts";
 import type { TradeSeen } from "./discovery.ts";
 import type { Action } from "./planner.ts";

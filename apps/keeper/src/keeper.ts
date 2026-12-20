@@ -1,12 +1,18 @@
 import { HermesClient } from "@closari/hermes";
+import {
+  type AlertSink,
+  type Contracts,
+  connect,
+  createAlerts,
+  discoverContracts,
+  jsonLogger,
+  type Logger,
+} from "@closari/service";
 import type { Address } from "viem";
-import { type AlertSink, createAlerts } from "./alerts.ts";
 import { type Backoff, claimBackoffs, nextBackoff, pruneQueueBackoff } from "./backoff.ts";
-import { type Contracts, connect, discoverContracts } from "./chain.ts";
 import type { KeeperConfig } from "./config.ts";
 import { Discovery } from "./discovery.ts";
 import { type ExecResult, Executor } from "./executor.ts";
-import { jsonLogger, type Logger } from "./log.ts";
 import { runMonitor } from "./monitor.ts";
 import {
   type Action,

@@ -1,6 +1,6 @@
+import type { Contracts } from "@closari/service";
 import { type Address, getAbiItem, getAddress, type PublicClient } from "viem";
 import { housePoolAbi, iLMSRMarketAbi, marketFactoryAbi, stockTokenAllowListAbi } from "./abis.ts";
-import type { Contracts } from "./chain.ts";
 
 export const DISCOVERY_EVENTS = [
   getAbiItem({ abi: marketFactoryAbi, name: "DayListed" }),

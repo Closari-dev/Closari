@@ -1,4 +1,5 @@
-import { type Address, getAddress, type Hex, isAddress } from "viem";
+import { envReader } from "@closari/service";
+import type { Address, Hex } from "viem";
 
 export type KeeperConfig = {
   rpcUrl: string;
@@ -39,48 +40,7 @@ export class ConfigError extends Error {
 
 /** Reads the keeper's settings from the environment (M4 spec §7). Secrets never appear in error messages. */
 export function loadConfig(env: Record<string, string | undefined>): KeeperConfig {
-  const problems: string[] = [];
-  const str = (k: string) => {
-    const v = env[k]?.trim();
-    return v ? v : undefined;
-  };
-  const req = (k: string) => {
-    const v = str(k);
-    if (!v) problems.push(`${k} is required`);
-    return v ?? "";
-  };
-  const int = (k: string, def: number, min = 0) => {
-    const v = str(k);
-    if (v === undefined) return def;
-    const n = Number(v);
-    if (!Number.isInteger(n) || n < min) {
-      problems.push(`${k} must be an integer ≥ ${min}`);
-      return def;
-    }
-    return n;
-  };
-  const big = (k: string, def?: bigint) => {
-    const v = str(k);
-    if (v === undefined) return def;
-    if (!/^\d+$/.test(v)) {
-      problems.push(`${k} must be a whole number`);
-      return def;
-    }
-    return BigInt(v);
-  };
-  const bool = (k: string, def: boolean) => {
-    const v = str(k)?.toLowerCase();
-    if (v === undefined) return def;
-    if (v !== "true" && v !== "false") problems.push(`${k} must be true or false`);
-    return v === "true";
-  };
-  const addr = (k: string, v: string) => {
-    if (!isAddress(v, { strict: false })) {
-      problems.push(`${k} must be an address`);
-      return "0x0000000000000000000000000000000000000000" as Address;
-    }
-    return getAddress(v);
-  };
+  const { problems, str, req, int, big, bool, addr } = envReader(env);
 
   const rpcUrl = req("RPC_URL");
   const key = req("KEEPER_PRIVATE_KEY");

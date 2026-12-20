@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createAlerts, jsonLogger } from "@closari/service";
 import {
   type Address,
   BaseError,
@@ -9,9 +10,7 @@ import {
   type Hex,
 } from "viem";
 import { ERROR_ABI, housePoolAbi } from "../../src/abis.ts";
-import { createAlerts } from "../../src/alerts.ts";
 import { Executor } from "../../src/executor.ts";
-import { jsonLogger } from "../../src/log.ts";
 import type { Action } from "../../src/planner.ts";
 import { addr, snap } from "./fixtures.ts";
 

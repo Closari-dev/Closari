@@ -9,6 +9,7 @@ import {
   settlementOracleAbi,
   stockTokenAllowListAbi,
 } from "@closari/core";
+import { type Contracts, discoverContracts, jsonLogger } from "@closari/service";
 import {
   type Address,
   createWalletClient,
@@ -19,11 +20,9 @@ import {
   toBytes,
 } from "viem";
 import { foundry } from "viem/chains";
-import { type Contracts, discoverContracts } from "../../src/chain.ts";
 import { type KeeperConfig, loadConfig } from "../../src/config.ts";
 import type { ExecResult } from "../../src/executor.ts";
 import { createKeeper, type Keeper } from "../../src/keeper.ts";
-import { jsonLogger } from "../../src/log.ts";
 import { MockSource } from "../../src/prices/mock.ts";
 import { acct, type Chain, deployLocal, keyOf, startAnvil } from "./anvil.ts";
 

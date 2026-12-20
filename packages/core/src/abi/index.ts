@@ -16,3 +16,5 @@ export { marketFactoryAbi } from "./MarketFactory.ts";
 export { housePoolAbi } from "./HousePool.ts";
 export { feeRouterAbi } from "./FeeRouter.ts";
 export { settlementOracleAbi } from "./SettlementOracle.ts";
+export { lMSRMarketAbi } from "./LMSRMarket.ts";
+export { clsrStakingAbi } from "./ClsrStaking.ts";

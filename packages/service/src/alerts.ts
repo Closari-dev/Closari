@@ -57,3 +57,60 @@ export function createAlerts(opts: {
     },
   };
 }
+
+export type Severity = "info" | "warn" | "critical";
+export type AlertSource = "indexer" | "monitor" | "api";
+export type AlertRow = {
+  key: string;
+  code: string;
+  severity: Severity;
+  source: AlertSource;
+  msg: string;
+  detail: Record<string, unknown>;
+};
+/** Persistence for alerts (the `alerts` table, spec D27). */
+export type AlertStore = {
+  upsert(a: AlertRow): Promise<void>;
+  resolve(key: string): Promise<void>;
+  open(source: AlertSource): Promise<string[]>;
+};
+
+/** The sink (log line, webhook at most once per key per hour) plus the optional store. A store failure is logged by
+ *  name and never stops the alert from reaching the log. */
+export class AlertBook {
+  constructor(
+    readonly sink: AlertSink,
+    readonly store: AlertStore | null,
+    readonly source: AlertSource,
+    private readonly log: Logger,
+  ) {}
+
+  async raise(
+    code: string,
+    key: string,
+    severity: Severity,
+    msg: string,
+    detail: Record<string, unknown> = {},
+  ): Promise<void> {
+    try {
+      await this.store?.upsert({ key, code, severity, source: this.source, msg, detail });
+    } catch (e) {
+      this.log("warn", "alert store failed", {
+        alert: key,
+        error: e instanceof Error ? e.name : "unknown",
+      });
+    }
+    this.sink.raise(key, msg, { code, severity, ...detail });
+  }
+
+  async clear(key: string): Promise<void> {
+    await this.store?.resolve(key);
+  }
+
+  /** Resolves this source's open alerts whose key starts with `prefix` and is not in `active`. */
+  async settle(prefix: string, active: ReadonlySet<string>): Promise<void> {
+    if (!this.store) return;
+    for (const k of await this.store.open(this.source))
+      if (k.startsWith(prefix) && !active.has(k)) await this.store.resolve(k);
+  }
+}

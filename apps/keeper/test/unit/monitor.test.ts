@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createAlerts } from "../../src/alerts.ts";
+import { createAlerts } from "@closari/service";
 import { calendarMismatches, runMonitor } from "../../src/monitor.ts";
 import { addr, CLOSE, D, day, finishedDay, market, OPEN, snap, T1, T2 } from "./fixtures.ts";
 

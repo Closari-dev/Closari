@@ -1,0 +1,16 @@
+{
+  "name": "@closari/service",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@closari/core": "workspace:*",
+    "viem": "2.58.4"
+  }
+}

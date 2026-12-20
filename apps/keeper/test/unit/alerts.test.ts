@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createAlerts } from "../../src/alerts.ts";
-import { jsonLogger } from "../../src/log.ts";
+import { createAlerts, jsonLogger } from "@closari/service";
 
 describe("alerts", () => {
   test("logs at error, posts to the webhook, and rate limits a key to once an hour", async () => {

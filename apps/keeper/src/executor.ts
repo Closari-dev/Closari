@@ -1,4 +1,5 @@
 import { HermesAuthError, HermesError } from "@closari/hermes";
+import type { AlertSink, Clients, Contracts, Logger } from "@closari/service";
 import { type Abi, type Address, type Hex, parseEventLogs } from "viem";
 import {
   feeRouterAbi,
@@ -11,12 +12,9 @@ import {
   stockTokenAllowListAbi,
   withErrors,
 } from "./abis.ts";
-import type { AlertSink } from "./alerts.ts";
-import type { Clients, Contracts } from "./chain.ts";
 import { findRound, latestRound } from "./chainlink.ts";
 import type { KeeperConfig } from "./config.ts";
 import { BENIGN, classify, revertName } from "./errors.ts";
-import type { Logger } from "./log.ts";
 import type { Action } from "./planner.ts";
 import type { PriceSource } from "./prices/source.ts";
 import type { DaySnap, Snapshot } from "./snapshot.ts";

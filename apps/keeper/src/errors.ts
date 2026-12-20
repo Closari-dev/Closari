@@ -1,14 +1,20 @@
 import { HermesAuthError, HermesError } from "@closari/hermes";
 import {
+  isInsufficientFunds,
+  revertName,
+  safeErrorText,
+  TICK_FAIL_ALERT,
+  tickHealth,
+} from "@closari/service";
+import {
   BaseError,
   ContractFunctionRevertedError,
-  decodeErrorResult,
   HttpRequestError,
-  InsufficientFundsError,
   RpcRequestError,
   TimeoutError,
 } from "viem";
-import { ERROR_ABI } from "./abis.ts";
+
+export { revertName, safeErrorText, TICK_FAIL_ALERT, tickHealth };
 
 export type ErrorClass = "benign" | "retry" | "alert";
 
@@ -36,22 +42,6 @@ export const RETRY: ReadonlySet<string> = new Set([
   "PreviousDayNotFinal",
 ]);
 
-export function revertName(err: unknown): string | undefined {
-  if (!(err instanceof BaseError)) return undefined;
-  const r = err.walk((e) => e instanceof ContractFunctionRevertedError);
-  if (!(r instanceof ContractFunctionRevertedError)) return undefined;
-  if (r.data?.errorName) return r.data.errorName;
-  if (r.raw) {
-    try {
-      return decodeErrorResult({ abi: ERROR_ABI, data: r.raw }).errorName;
-    } catch {
-      // fall through
-    }
-  }
-  if (r.reason) return `Error(${r.reason})`;
-  return r.signature;
-}
-
 export function classify(err: unknown): { cls: ErrorClass; name?: string; message: string } {
   const message = err instanceof BaseError ? err.shortMessage : String(err);
   if (err instanceof HermesAuthError)
@@ -76,35 +66,4 @@ export function classify(err: unknown): { cls: ErrorClass; name?: string; messag
     if (net) return { cls: "retry", name: (net as Error).name, message };
   }
   return { cls: "alert", message };
-}
-
-const FUNDS = /insufficient funds|exceeds transaction sender account balance/i;
-
-/** The signer cannot pay for gas: retrying will not help, someone has to top it up. */
-function isInsufficientFunds(err: unknown): boolean {
-  if (!(err instanceof BaseError)) return false;
-  return (
-    err.walk(
-      (e) =>
-        e instanceof InsufficientFundsError ||
-        (e instanceof BaseError && FUNDS.test(`${e.shortMessage} ${e.details}`)),
-    ) !== null
-  );
-}
-
-/** Safe to log or post: viem's short message (its full message can hold the RPC URL, and with it a provider key), or
- *  else only the error's name (a fetch error can hold a webhook URL). Never String(e). */
-export function safeErrorText(e: unknown): string {
-  if (e instanceof BaseError) return e.shortMessage;
-  if (e instanceof Error) return e.name;
-  return "unknown";
-}
-
-/** Consecutive tick failures at which the keeper raises the `tickFailed` alert. */
-export const TICK_FAIL_ALERT = 3;
-
-/** The consecutive-failure count after a tick, and whether to raise `tickFailed` (the alert sink rate limits it). */
-export function tickHealth(prev: number, ok: boolean): { failures: number; alert: boolean } {
-  const failures = ok ? 0 : prev + 1;
-  return { failures, alert: failures >= TICK_FAIL_ALERT };
 }

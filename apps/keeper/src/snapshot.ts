@@ -1,3 +1,4 @@
+import type { Contracts } from "@closari/service";
 import type { Address, Hex, PublicClient } from "viem";
 import {
   exchangeCalendarAbi,
@@ -8,7 +9,6 @@ import {
   settlementOracleAbi,
   stockTokenAllowListAbi,
 } from "./abis.ts";
-import type { Contracts } from "./chain.ts";
 import type { KeeperConfig } from "./config.ts";
 import type { Discovery } from "./discovery.ts";
 import { LIST_CUTOFF, State, utcDay } from "./time.ts";
