@@ -380,6 +380,7 @@ export async function buildBundle(
     recomputeOk: v.recomputeOk,
     verifier: v.verifier,
     verifiedAtBlock: v.verifiedAtBlock,
+    trust: proof.trustFingerprint(),
   };
   bundle.markets.forEach((m, i) => {
     m.recomputed = v.markets[i] ?? null;

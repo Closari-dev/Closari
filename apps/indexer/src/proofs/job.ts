@@ -1,3 +1,4 @@
+import { proof } from "@closari/core";
 import { getState, setState, toAddress } from "@closari/db";
 import { safeErrorText } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
@@ -31,13 +32,18 @@ export const bundleJob: Job = {
   name: "bundles",
   everyMs: 0,
   async run(ix: IndexerCtx) {
+    const fp = proof.trustFingerprint();
     const book = failing.get(ix) ?? new Map<string, { until: number; n: number }>();
     failing.set(ix, book);
     const due = (await ix.db.execute(dsql`
       select s.token, s.day_id from settlements s
       left join proof_bundles b on b.token = s.token and b.day_id = s.day_id
       where s.kind = 0 and s.final and (
-        b.token is null or exists (
+        b.token is null
+        -- verified under other pinned trust (guardian sets, sources, quorum, verifier): verify again
+        or (b.bundle->>'incomplete' is null
+            and coalesce(b.bundle->'verification'->>'trust', '') <> ${fp})
+        or exists (
           select 1 from markets m where m.token = s.token and m.day_id = s.day_id
           and m.final_block is not null and m.final_block > b.built_block))
       order by s.day_id, s.token limit ${WINDOW}`)) as unknown as Row[];

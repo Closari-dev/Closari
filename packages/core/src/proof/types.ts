@@ -69,9 +69,12 @@ export type Verification = {
   ok: boolean;
   checks: Record<string, boolean>;
   notes: string[];
-  recomputeOk: boolean;
+  /** null: no recompute ran (a malformed bundle). */
+  recomputeOk: boolean | null;
   verifier: string;
   verifiedAtBlock: number;
+  /** trustFingerprint() when verified: a bundle verified under other pinned trust is re-verified. */
+  trust?: string;
 };
 export type Bundle = {
   token: Address;

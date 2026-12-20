@@ -688,7 +688,7 @@ describe("malformed bundles fail, never throw", () => {
   for (const [name, edit, reason] of cases)
     test(name, async () => {
       const v = await proof.verifyBundle(edit(bundle([sub([mockUpdate(px())])], [])), OPTS);
-      expect([v.ok, v.recomputeOk]).toEqual([false, false]);
+      expect([v.ok, v.recomputeOk]).toEqual([false, null]);
       expect(v.notes.join(" ")).toContain(reason);
     });
 });
@@ -700,4 +700,23 @@ test("a date beyond the calendar tables fails the anchors, with the reason", asy
   );
   expect([v.checks["bundle.anchors"], v.ok]).toEqual([false, false]);
   expect(v.notes.join(" ")).toContain("beyond");
+});
+
+describe("malformed bundles and the trust fingerprint", () => {
+  test("a malformed bundle is not ok and has recomputeOk null (nothing was recomputed)", async () => {
+    const v = await proof.verifyBundle({} as never, OPTS);
+    expect([v.ok, v.level, v.recomputeOk]).toEqual([false, 0, null]);
+  });
+
+  test("the fingerprint changes with the guardian sets, sources, quorum and expiry, and not with key case", () => {
+    const f = (s: Record<number, Address[]> = SETS, t = TRUST) => proof.trustFingerprint(s, t);
+    expect(f()).toBe(f());
+    expect(f({ 4: GUARDIANS.map((a) => a.toLowerCase() as Address) })).toBe(f());
+    expect(f({ ...SETS, 5: GUARDIANS })).not.toBe(f());
+    expect(
+      f(SETS, { ...TRUST, quorum: TRUST.quorum === "majority" ? "two-thirds" : "majority" }),
+    ).not.toBe(f());
+    expect(f(SETS, { ...TRUST, expiry: { 4: 99 } })).not.toBe(f());
+    expect(f(SETS, { ...TRUST, sources: [] })).not.toBe(f());
+  });
 });

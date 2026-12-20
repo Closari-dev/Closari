@@ -1,6 +1,6 @@
 // Offline proof verifier (spec §6.7): re-checks a settlement's decisive Pyth update and recomputes the day.
 // Browser-safe: crypto comes from viem only.
-import { type Hex, recoverAddress } from "viem";
+import { type Hex, keccak256, recoverAddress, toHex } from "viem";
 import { sessionFor } from "../calendar/nyse.ts";
 import {
   KINDS,
@@ -360,6 +360,25 @@ export function bundleProblems(b: Bundle): string[] {
   return out;
 }
 
+/** A short fingerprint of everything a verdict depends on besides the bundle: the verifier version, the pinned
+ *  guardian sets, expiries, data sources and quorum rule. A stored bundle whose fingerprint differs is re-verified. */
+export function trustFingerprint(
+  sets: GuardianSets = GUARDIAN_SETS,
+  trust: TrustAnchors = PYTH_TRUST,
+): string {
+  const canon = JSON.stringify({
+    v: VERIFIER_VERSION,
+    sets: Object.keys(sets)
+      .map(Number)
+      .sort((a, b) => a - b)
+      .map((k) => [k, (sets[k] ?? []).map((a) => a.toLowerCase())]),
+    expiry: Object.entries(trust.expiry ?? {}).sort((a, b) => Number(a[0]) - Number(b[0])),
+    sources: trust.sources.map((s) => [s.chain, s.emitter.toLowerCase()]),
+    quorum: trust.quorum,
+  });
+  return keccak256(toHex(canon)).slice(2, 18);
+}
+
 /** The result for a bundle the verifier cannot read: level 0, not ok, with the reasons. Never a throw. */
 function failed(reasons: string[], opts: VerifyOpts): BundleCheck {
   return {
@@ -367,7 +386,7 @@ function failed(reasons: string[], opts: VerifyOpts): BundleCheck {
     ok: false,
     checks: { "bundle.wellFormed": false },
     notes: reasons.map((r) => `bundle: ${r}`),
-    recomputeOk: false,
+    recomputeOk: null, // nothing was recomputed: not a mismatch
     verifier: VERIFIER_VERSION,
     verifiedAtBlock: opts.block ?? 0,
     close: { price8: 0n, conf8: 0n, dayVoid: VoidReason.NO_PRICE },

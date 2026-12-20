@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { settlementOracleAbi } from "@closari/core";
+import { proof, settlementOracleAbi } from "@closari/core";
 import { setState } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { encodeFunctionData, type Hex, keccak256, toHex } from "viem";
@@ -456,5 +456,29 @@ describe.skipIf(noPg())("proof bundles (spec §6.6)", () => {
     expect(
       (await t.sql`select unavailable from proof_bundles where day_id = ${S.day}`)[0]?.unavailable,
     ).toBe(false);
+  });
+});
+
+describe.skipIf(noPg())("bundles under changed trust", () => {
+  test("a bundle verified under other pinned trust is verified again; an incomplete one is left alone", async () => {
+    const { t, ix } = await seeded(true);
+    try {
+      const fp = proof.trustFingerprint();
+      const trustOf = async () =>
+        (await t.sql`select bundle->'verification'->>'trust' as tr from proof_bundles`)[0]?.tr;
+      expect(await trustOf()).toBe(fp);
+      await t.sql`update proof_bundles set bundle = jsonb_set(bundle, '{verification,trust}', '"old"')`;
+      await t.sql`update proof_bundles set verify_ok = false`;
+      await bundleJob.run(ix);
+      expect(await trustOf()).toBe(fp);
+      const [row] = await t.sql`select verify_ok from proof_bundles`;
+      expect(row?.verify_ok).toBe(true);
+      // Same trust: nothing is rebuilt.
+      await t.sql`update proof_bundles set verify_ok = false`;
+      await bundleJob.run(ix);
+      expect((await t.sql`select verify_ok from proof_bundles`)[0]?.verify_ok).toBe(false);
+    } finally {
+      await t.drop();
+    }
   });
 });
