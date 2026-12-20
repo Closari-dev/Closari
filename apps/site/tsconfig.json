@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["bun", "vite/client"],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/live", "src/app", "src/vite-env.d.ts", "test", "vite.config.ts", "security-headers.d.mts"]
+}

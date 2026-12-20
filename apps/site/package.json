@@ -4,15 +4,23 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "typecheck": "tsc --noEmit -p .",
     "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "build:live": "vite build --mode devnet",
+    "dev": "vite --host 127.0.0.1 --port 18704",
+    "preview": "vite preview --host 127.0.0.1 --port 18703 --strictPort"
   },
   "dependencies": {
+    "@closari/core": "workspace:*",
     "react": "19.2.0",
-    "react-dom": "19.2.0"
+    "react-dom": "19.2.0",
+    "viem": "2.58.4"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3",
     "vite": "7.2.2"
   }
 }

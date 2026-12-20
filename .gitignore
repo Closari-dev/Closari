@@ -11,6 +11,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!apps/site/env/devnet/.env.devnet
 __pycache__/
 .DS_Store
 

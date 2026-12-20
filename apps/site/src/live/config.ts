@@ -1,0 +1,76 @@
+import { type Address, getAddress, zeroAddress } from "viem";
+
+export type ChainId = 4663 | 31337;
+export type LiveConfig = {
+  mode: "live";
+  apiUrl: string;
+  chainId: ChainId;
+  rpcUrl: string;
+  factory: Address;
+  explorerUrl: string | null;
+  builder: Address;
+  walletConnectProjectId: string | null;
+};
+export type PaperConfig = { mode: "paper"; missing: string[] };
+export type SiteConfig = LiveConfig | PaperConfig;
+export type EnvLike = Record<string, string | undefined>;
+
+export const REQUIRED_KEYS = [
+  "VITE_CLOSARI_API_URL",
+  "VITE_CLOSARI_CHAIN_ID",
+  "VITE_CLOSARI_RPC_URL",
+  "VITE_CLOSARI_FACTORY",
+] as const;
+
+function httpUrl(v: string | undefined): string | null {
+  if (!v) return null;
+  try {
+    const u = new URL(v.trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return u.href.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+function address(v: string | undefined): Address | null {
+  if (!v) return null;
+  try {
+    return getAddress(v.trim());
+  } catch {
+    return null;
+  }
+}
+
+function chainId(v: string | undefined): ChainId | null {
+  const t = v?.trim();
+  return t === "4663" ? 4663 : t === "31337" ? 31337 : null;
+}
+
+export function parseConfig(env: EnvLike): SiteConfig {
+  const apiUrl = httpUrl(env.VITE_CLOSARI_API_URL);
+  const id = chainId(env.VITE_CLOSARI_CHAIN_ID);
+  const rpcUrl = httpUrl(env.VITE_CLOSARI_RPC_URL);
+  const factoryRaw = address(env.VITE_CLOSARI_FACTORY);
+  const factory = factoryRaw === zeroAddress ? null : factoryRaw;
+  const ok: Record<(typeof REQUIRED_KEYS)[number], boolean> = {
+    VITE_CLOSARI_API_URL: apiUrl !== null,
+    VITE_CLOSARI_CHAIN_ID: id !== null,
+    VITE_CLOSARI_RPC_URL: rpcUrl !== null,
+    VITE_CLOSARI_FACTORY: factory !== null,
+  };
+  const missing = REQUIRED_KEYS.filter((k) => !ok[k]);
+  if (missing.length > 0 || !apiUrl || id === null || !rpcUrl || !factory) {
+    return { mode: "paper", missing: [...missing] };
+  }
+  return {
+    mode: "live",
+    apiUrl,
+    chainId: id,
+    rpcUrl,
+    factory,
+    explorerUrl: httpUrl(env.VITE_CLOSARI_EXPLORER_URL),
+    builder: address(env.VITE_CLOSARI_BUILDER) ?? zeroAddress,
+    walletConnectProjectId: env.VITE_CLOSARI_WALLETCONNECT_PROJECT_ID?.trim() || null,
+  };
+}
