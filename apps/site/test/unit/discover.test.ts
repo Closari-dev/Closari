@@ -78,4 +78,22 @@ describe("discover", () => {
     expect(await check(MARKET.toUpperCase().replace("0X", "0x") as Address)).toBe(true);
     expect(calls.filter((n) => n === "isMarket")).toHaveLength(1);
   });
+  test("a transient isMarket failure is retried", async () => {
+    let n = 0;
+    const request = async ({ method, params }: { method: string; params?: unknown }) => {
+      if (method === "eth_chainId") return "0x7a69";
+      n++;
+      if (n === 1) throw new Error("boom");
+      const [{ data }] = params as [{ data: `0x${string}` }];
+      const { functionName } = decodeFunctionData({ abi, data });
+      return encodeFunctionResult({ abi, functionName, result: true } as never);
+    };
+    const check = createMarketCheck(
+      createReader(cfg, custom({ request } as never, { retryCount: 0 })),
+      FACTORY,
+    );
+    await expect(check(MARKET)).rejects.toBeDefined();
+    expect(await check(MARKET)).toBe(true);
+    expect(n).toBe(2);
+  });
 });

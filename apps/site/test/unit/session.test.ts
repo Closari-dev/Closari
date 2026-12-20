@@ -153,4 +153,114 @@ describe("session", () => {
     );
     expect(walletErrorText(new Error("x"))).toBe("The wallet could not complete the request");
   });
+
+  const deferred = () => {
+    let resolve!: (v: unknown) => void;
+    const promise = new Promise((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+
+  test("disconnect during a pending connect stays disconnected", async () => {
+    const d = deferred();
+    const f = fakeProvider({ ...happy(), eth_requestAccounts: () => d.promise });
+    const store = memStore();
+    const s = createSession(cfg, fakeDiscovery([wallet(f.provider)]), store);
+    const p = s.connect("io.test");
+    s.disconnect();
+    d.resolve([LOWER]);
+    await p;
+    expect(s.state().status).toBe("disconnected");
+    expect(store.m.has(STORAGE_KEY)).toBe(false);
+    expect(f.listenerCount("chainChanged")).toBe(0);
+  });
+  test("connect while connecting is refused", async () => {
+    const d = deferred();
+    const f = fakeProvider({ ...happy(), eth_requestAccounts: () => d.promise });
+    const g = fakeProvider(happy());
+    const other: Discovered = {
+      info: { uuid: "v", name: "Other", icon: null, rdns: "io.other" },
+      provider: g.provider,
+    };
+    const s = createSession(cfg, fakeDiscovery([wallet(f.provider), other]), memStore());
+    const a = s.connect("io.test");
+    await s.connect("io.other");
+    expect(g.calls).toHaveLength(0);
+    d.resolve([LOWER]);
+    await a;
+    expect(s.state().walletName).toBe("Test");
+  });
+  test("reconnect overtaken by connect does not clobber it", async () => {
+    const d = deferred();
+    const f = fakeProvider({ ...happy(), eth_accounts: () => d.promise });
+    const g = fakeProvider(happy());
+    const other: Discovered = {
+      info: { uuid: "v", name: "Other", icon: null, rdns: "io.other" },
+      provider: g.provider,
+    };
+    const store = memStore();
+    store.m.set(STORAGE_KEY, "io.test");
+    const s = createSession(cfg, fakeDiscovery([wallet(f.provider), other]), store);
+    const r = s.reconnect();
+    await s.connect("io.other");
+    d.resolve([LOWER]);
+    await r;
+    expect(s.state().walletName).toBe("Other");
+    expect(store.m.get(STORAGE_KEY)).toBe("io.other");
+    expect(f.listenerCount("chainChanged")).toBe(0);
+  });
+  test("disconnect removes listeners; a second wallet detaches the first", async () => {
+    const f = fakeProvider(happy());
+    const g = fakeProvider(happy());
+    const other: Discovered = {
+      info: { uuid: "v", name: "Other", icon: null, rdns: "io.other" },
+      provider: g.provider,
+    };
+    const s = createSession(cfg, fakeDiscovery([wallet(f.provider), other]), memStore());
+    await s.connect("io.test");
+    expect(f.listenerCount("accountsChanged")).toBe(1);
+    await s.connect("io.other");
+    expect(f.listenerCount("accountsChanged")).toBe(0);
+    expect(g.listenerCount("accountsChanged")).toBe(1);
+    s.disconnect();
+    expect(g.listenerCount("accountsChanged")).toBe(0);
+  });
+  test("stale provider events and malformed values are ignored", async () => {
+    const f = fakeProvider(happy());
+    const s = createSession(cfg, fakeDiscovery([wallet(f.provider)]), memStore());
+    await s.connect("io.test");
+    f.emit("chainChanged", "garbage");
+    f.emit("accountsChanged", ["nope"]);
+    expect(s.state().chainId).toBe(31337);
+    expect(s.state().account).toBe(CHECKSUM as Address);
+    // a provider that cannot remove listeners must not drive a later session
+    const stuck = fakeProvider(happy());
+    stuck.provider.removeListener = undefined;
+    const g = fakeProvider(happy());
+    const second: Discovered = {
+      info: { uuid: "v", name: "Other", icon: null, rdns: "io.other" },
+      provider: g.provider,
+    };
+    const s2 = createSession(cfg, fakeDiscovery([wallet(stuck.provider), second]), memStore());
+    await s2.connect("io.test");
+    await s2.connect("io.other");
+    stuck.emit("accountsChanged", []);
+    stuck.emit("chainChanged", "0x1");
+    expect(s2.state().status).toBe("connected");
+    expect(s2.state().chainId).toBe(31337);
+  });
+  test("a failed connect clears storage", async () => {
+    const f = fakeProvider({
+      ...happy(),
+      eth_requestAccounts: () => {
+        throw { code: 4001 };
+      },
+    });
+    const store = memStore();
+    store.m.set(STORAGE_KEY, "io.test");
+    const s = createSession(cfg, fakeDiscovery([wallet(f.provider)]), store);
+    await s.connect("io.test");
+    expect(store.m.has(STORAGE_KEY)).toBe(false);
+  });
 });

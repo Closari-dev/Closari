@@ -74,25 +74,40 @@ export function createSession(
     }
   };
 
+  let gen = 0;
   const detach = () => {
     active?.detach();
     active = null;
   };
   const drop = (error: string | null = null) => {
+    gen++;
     detach();
     safe(() => storage.removeItem(STORAGE_KEY));
     set({ ...IDLE, error });
   };
 
   function attach(provider: Eip1193) {
+    const live = () => active?.provider === provider;
     const onAccounts = (list: unknown) => {
-      if (!Array.isArray(list) || list.length === 0 || typeof list[0] !== "string") return drop();
-      set({ account: getAddress(list[0]) });
+      if (!live() || !Array.isArray(list)) return;
+      if (list.length === 0) return drop();
+      try {
+        set({ account: getAddress(list[0] as string) });
+      } catch {
+        // malformed account, ignore
+      }
     };
     const onChain = (hex: unknown) => {
-      if (typeof hex === "string") set({ chainId: Number(BigInt(hex)) });
+      if (!live() || typeof hex !== "string") return;
+      try {
+        set({ chainId: Number(BigInt(hex)) });
+      } catch {
+        // malformed chain id, ignore
+      }
     };
-    const onDisconnect = () => drop();
+    const onDisconnect = () => {
+      if (live()) drop();
+    };
     provider.on?.("accountsChanged", onAccounts);
     provider.on?.("chainChanged", onChain);
     provider.on?.("disconnect", onDisconnect);
@@ -106,18 +121,24 @@ export function createSession(
     };
   }
 
-  async function establish(w: Discovered, method: "eth_requestAccounts" | "eth_accounts") {
+  async function establish(
+    w: Discovered,
+    method: "eth_requestAccounts" | "eth_accounts",
+    my: number,
+  ): Promise<"ok" | "empty" | "stale"> {
     const accounts = (await w.provider.request({ method })) as unknown;
+    if (my !== gen) return "stale";
     if (!Array.isArray(accounts) || accounts.length === 0 || typeof accounts[0] !== "string") {
-      return false;
+      return "empty";
     }
     const account = getAddress(accounts[0]);
     const chainId = Number(BigInt((await w.provider.request({ method: "eth_chainId" })) as string));
+    if (my !== gen) return "stale";
     detach();
     attach(w.provider);
     safe(() => storage.setItem(STORAGE_KEY, w.info.rdns));
     set({ status: "connected", account, chainId, walletName: w.info.name, error: null });
-    return true;
+    return "ok";
   }
 
   const find = (rdns: string) => discovery.list().find((w) => w.info.rdns === rdns);
@@ -129,16 +150,16 @@ export function createSession(
       return () => void subs.delete(fn);
     },
     async connect(rdns) {
+      if (st.status === "connecting") return;
+      const my = ++gen;
       const w = find(rdns);
-      if (!w) return set({ ...IDLE, error: "The wallet could not complete the request" });
+      if (!w) return drop("The wallet could not complete the request");
       set({ status: "connecting", error: null });
       try {
-        if (!(await establish(w, "eth_requestAccounts"))) {
-          set({ ...IDLE, error: "The wallet could not complete the request" });
-        }
+        const r = await establish(w, "eth_requestAccounts", my);
+        if (r === "empty" && my === gen) drop("The wallet could not complete the request");
       } catch (e) {
-        detach();
-        set({ ...IDLE, error: walletErrorText(e) });
+        if (my === gen) drop(walletErrorText(e));
       }
     },
     async reconnect() {
@@ -147,6 +168,7 @@ export function createSession(
         rdns = storage.getItem(STORAGE_KEY);
       });
       if (!rdns || st.status !== "disconnected") return;
+      const my = ++gen;
       if (discovery.list().length === 0) {
         await new Promise<void>((resolve) => {
           const off = discovery.subscribe(() => {
@@ -159,11 +181,12 @@ export function createSession(
             resolve();
           }, 500);
         });
+        if (my !== gen) return;
       }
       const w = find(rdns);
       if (!w) return;
       try {
-        await establish(w, "eth_accounts");
+        await establish(w, "eth_accounts", my);
       } catch {
         // stay disconnected; reconnect never prompts
       }

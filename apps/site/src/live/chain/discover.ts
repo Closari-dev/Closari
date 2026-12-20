@@ -64,14 +64,17 @@ export function createMarketCheck(
     const key = market.toLowerCase();
     let hit = cache.get(key);
     if (!hit) {
-      hit = reader.readContract({
+      const p: Promise<boolean> = reader.readContract({
         address: factory,
         abi: marketFactoryAbi,
         functionName: "isMarket",
         args: [market],
       });
-      hit.catch(() => cache.delete(key));
-      cache.set(key, hit);
+      p.catch(() => {
+        if (cache.get(key) === p) cache.delete(key);
+      });
+      cache.set(key, p);
+      hit = p;
     }
     return hit;
   };
