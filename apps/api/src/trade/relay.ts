@@ -1,10 +1,11 @@
 import { lMSRMarketAbi } from "@closari/core";
-import { jsonb, numeric, toAddress, toHex, tsParam } from "@closari/db";
+import { fromTs, jsonb, numeric, type Sql, toAddress, toHex, tsParam } from "@closari/db";
 import { isInsufficientFunds, safeErrorText } from "@closari/service";
 import {
   type Abi,
   type Address,
   type Hex,
+  isAddressEqual,
   parseSignature,
   recoverTypedDataAddress,
   TransactionNotFoundError,
@@ -26,8 +27,10 @@ import { bumpReverts, pauseRelay, relayPaused, resetReverts } from "./relay-stat
 import { maybeBroadcast, nodeSawIt, revertOf } from "./revert.ts";
 import { type Call, FeeCapError, GasCeilingError, type Prepared, type TxSender } from "./sender.ts";
 import {
+  callsIntent,
   isIntentExecution,
   nonceUsed,
+  SUPERSEDE_CLOCK_SKEW_SECONDS,
   SUPERSEDE_LOOKBACK_BLOCKS,
   TRADE_EVENT,
 } from "./supersede.ts";
@@ -41,7 +44,14 @@ export type RelayInput =
   | { intentId: Hex; signature: Hex }
   | { intent: IntentJson; mode: "eip3009" | "permit2"; signature: Hex };
 export type RelayOutcome = "mined" | "reverted" | "superseded";
-type SentRow = { id: number; account: Address; market: Address; mode: string; intentId: Hex };
+type SentRow = {
+  id: number;
+  account: Address;
+  market: Address;
+  mode: string;
+  intentId: Hex;
+  createdAt: number;
+};
 type Receipt = {
   status: "success" | "reverted";
   gasUsed: bigint;
@@ -122,13 +132,8 @@ export class RelayService {
       mode = input.mode;
     }
     const { t, id } = parsed;
-    if (!("intentId" in input))
-      await sql`insert into trade_intents (intent_id, owner, market, mode, intent, typed_data, expires_at)
-        values (${b(id)}, ${b(t.owner)}, ${b(t.market)}, ${mode}, ${jsonb(sql, intentJson(t))}, null,
-                ${tsParam(sql, Number(t.deadline > 4_102_444_800n ? 4_102_444_800n : t.deadline))})
-        on conflict (intent_id) do nothing`;
     // Only a market the indexer knows: the relayer never pays gas for a call into an arbitrary contract.
-    await marketMeta(sql, t.market);
+    const meta = await marketMeta(sql, t.market);
     const head = await deps.chain.head();
     if (BigInt(head.timestamp) >= t.deadline) throw new ApiError("INTENT_EXPIRED");
     const usdg = this.usdg;
@@ -183,7 +188,11 @@ export class RelayService {
     } catch {
       throw new ApiError("SIGNATURE_INVALID");
     }
-    return this.exclusive(() => this.gateAndSend(t, id, mode, call));
+    // A raw intent is stored only once every check has passed, inside the lock (see gateAndSend); it is kept until
+    // its deadline, or the market's halt if that is sooner (after which it cannot trade), plus the purge grace.
+    const store =
+      "intentId" in input ? null : { expiresAt: Math.min(Number(t.deadline), meta.haltTs) };
+    return this.exclusive(() => this.gateAndSend(t, id, mode, call, store));
   }
 
   /** RELAY_OWNER_CONTRACT when the owner holds code (a contract wallet or an EIP-7702 delegation). */
@@ -197,6 +206,7 @@ export class RelayService {
     id: Hex,
     mode: "eip3009" | "permit2",
     call: Call,
+    store: { expiresAt: number } | null,
   ): Promise<{ relayId: number; txHash: Hex }> {
     const deps = this.deps;
     const sql = deps.sql;
@@ -236,6 +246,11 @@ export class RelayService {
     await deps.alerts.clear("relayFeeCap");
     // The worst case of this transaction must fit too.
     if (spent + p.reserveWei > deps.cfg.relayDailyGasWei) throw new ApiError("RELAY_GLOBAL_CAP");
+    if (store)
+      await sql`insert into trade_intents (intent_id, owner, market, mode, intent, typed_data, expires_at)
+        values (${b(id)}, ${b(t.owner)}, ${b(t.market)}, ${mode}, ${jsonb(sql, intentJson(t))}, null,
+                ${tsParam(sql, store.expiresAt)})
+        on conflict (intent_id) do nothing`;
     // A dropped row of the same intent is reused for the resend (it held nothing against the caps).
     const [row] = await sql<{ id: number }[]>`
       insert into relays (intent_id, account, market, mode, utc_day, status, tx, fee_wei)
@@ -325,29 +340,32 @@ export class RelayService {
     }
   }
 
-  /** Mined, reverted, or superseded (reverted because the same intent was traded in another transaction). */
+  /** Mined, reverted, or superseded (reverted because this very intent was traded in another transaction). */
   async settleReceipt(relayId: number, r: Receipt): Promise<RelayOutcome | null> {
-    let outcome: RelayOutcome = r.status === "success" ? "mined" : "reverted";
-    let by: Hex | null = null;
-    if (outcome === "reverted") {
+    const fee = r.gasUsed * r.effectiveGasPrice;
+    if (r.status === "reverted") {
       const row = await this.sentRow(relayId);
-      by = row ? await this.executedElsewhere(row, r.blockNumber) : null;
-      if (by) outcome = "superseded";
+      for (const hash of row ? await this.executions(row, r.blockNumber) : []) {
+        const claim = await this.claimSuperseded(relayId, hash, r.gasUsed, fee);
+        if (claim === "claimed") return "superseded";
+        if (claim === "gone") return null;
+      }
     }
-    const done = await this.recordOutcome(
-      relayId,
-      outcome,
-      r.gasUsed,
-      r.gasUsed * r.effectiveGasPrice,
-      by ? `SUPERSEDED_BY:${by}` : null,
-    );
-    return done ? outcome : null;
+    const outcome: RelayOutcome = r.status === "success" ? "mined" : "reverted";
+    return (await this.recordOutcome(relayId, outcome, r.gasUsed, fee)) ? outcome : null;
   }
 
   private async sentRow(relayId: number): Promise<SentRow | null> {
     const [row] = await this.deps.sql<
-      { id: number; account: Buffer; market: Buffer; mode: string; intent_id: Buffer }[]
-    >`select id, account, market, mode, intent_id from relays where id = ${relayId}`;
+      {
+        id: number;
+        account: Buffer;
+        market: Buffer;
+        mode: string;
+        intent_id: Buffer;
+        created_at: string;
+      }[]
+    >`select id, account, market, mode, intent_id, created_at from relays where id = ${relayId}`;
     return row
       ? {
           id: Number(row.id),
@@ -355,31 +373,34 @@ export class RelayService {
           market: toAddress(row.market),
           mode: row.mode,
           intentId: toHex(row.intent_id),
+          createdAt: Math.floor(fromTs(row.created_at).getTime() / 1_000),
         }
       : null;
   }
 
-  /** The transaction that traded this intent before the relayer's reverted one, or null. A spent nonce is not
+  /** Transactions that traded this very intent before the relayer's reverted one, oldest first. A spent nonce is not
    *  enough (an owner can cancel or invalidate it without trading, which would hide their reverts from the
-   *  auto-pause): a successful transaction in the SUPERSEDE_LOOKBACK_BLOCKS up to the revert must carry the market's
-   *  Trade for this intent and USDG's pull of exactly maxTotal from the owner to the market, and no other superseded
-   *  row may already have claimed that transaction. */
-  async executedElsewhere(row: SentRow, atBlock: bigint): Promise<Hex | null> {
+   *  auto-pause). Each candidate, within SUPERSEDE_LOOKBACK_BLOCKS up to the revert and mined no earlier than the
+   *  relay row (less SUPERSEDE_CLOCK_SKEW_SECONDS), must:
+   *  - be a direct call of the market's buyWithAuthorization or buyWithPermit2 whose intent hashes to this row's id
+   *    (not a sibling intent with another salt, not a direct buy; a call through another contract does not count);
+   *  - have succeeded, with the market's Trade for the intent and USDG's pull of exactly maxTotal to the market. */
+  async executions(row: SentRow, atBlock: bigint): Promise<Hex[]> {
     const client = this.deps.client;
     const sql = this.deps.sql;
-    if (!client || (row.mode !== "eip3009" && row.mode !== "permit2")) return null;
+    if (!client || (row.mode !== "eip3009" && row.mode !== "permit2")) return [];
     try {
       const spent = await nonceUsed(client, this.deps.contracts.usdg, {
         mode: row.mode,
         owner: row.account,
         intentId: row.intentId,
       });
-      if (!spent) return null;
+      if (!spent) return [];
       const [ti] = await sql<{ intent: IntentJson }[]>`
         select intent from trade_intents where intent_id = ${b(row.intentId)}`;
-      if (!ti) return null;
+      if (!ti) return [];
       const t = intentFromJson(ti.intent);
-      if (t.owner !== row.account || t.market !== row.market) return null;
+      if (t.owner !== row.account || t.market !== row.market) return [];
       const logs = await client.getLogs({
         address: t.market,
         event: TRADE_EVENT,
@@ -387,24 +408,52 @@ export class RelayService {
         fromBlock: atBlock > SUPERSEDE_LOOKBACK_BLOCKS ? atBlock - SUPERSEDE_LOOKBACK_BLOCKS : 0n,
         toBlock: atBlock,
       });
+      const found: Hex[] = [];
       for (const l of logs) {
         const hash = l.transactionHash;
-        if (!hash || l.args.shares !== t.shares || !l.args.isBuy) continue;
-        const r = await client.getTransactionReceipt({ hash });
-        if (r.status !== "success" || !isIntentExecution(t, this.deps.contracts.usdg, r.logs))
+        if (!hash || l.blockNumber === null || l.args.shares !== t.shares || !l.args.isBuy)
           continue;
-        const [claimed] =
-          await sql`select id from relays where error_code = ${`SUPERSEDED_BY:${hash}`}`;
-        if (!claimed) return hash;
+        const tx = await client.getTransaction({ hash });
+        if (!tx.to || !isAddressEqual(tx.to, t.market) || !callsIntent(tx.input, row.intentId))
+          continue;
+        const block = await client.getBlock({ blockNumber: l.blockNumber });
+        if (Number(block.timestamp) < row.createdAt - SUPERSEDE_CLOCK_SKEW_SECONDS) continue;
+        const r = await client.getTransactionReceipt({ hash });
+        if (r.status === "success" && isIntentExecution(t, this.deps.contracts.usdg, r.logs))
+          found.push(hash);
       }
-      return null;
+      return found;
     } catch (e) {
       this.deps.log("warn", "relay execution check failed", {
         relayId: row.id,
         error: safeErrorText(e),
       });
-      return null;
+      return [];
     }
+  }
+
+  /** Marks the row superseded by `hash` unless another row already claimed that transaction. One transaction, under
+   *  an advisory lock on the claim, so the tracker and the sweep (or two rows) cannot both win it. */
+  private claimSuperseded(
+    relayId: number,
+    hash: Hex,
+    gasUsed: bigint,
+    feeWei: bigint,
+  ): Promise<"claimed" | "taken" | "gone"> {
+    const code = `SUPERSEDED_BY:${hash}`;
+    return this.deps.sql.begin(async (tx) => {
+      const q = tx as unknown as Sql;
+      await q`select pg_advisory_xact_lock(hashtext(${code})::bigint)`;
+      const [won] = await q<{ id: number }[]>`
+        update relays set status = 'superseded', gas_used = ${Number(gasUsed)},
+          fee_wei = ${numeric(q, feeWei)}, error_code = ${code}
+        where id = ${relayId} and status = 'sent'
+          and not exists (select 1 from relays where error_code = ${code})
+        returning id`;
+      if (won) return "claimed";
+      const [now] = await q<{ status: string }[]>`select status from relays where id = ${relayId}`;
+      return now?.status === "sent" ? "taken" : "gone";
+    }) as Promise<"claimed" | "taken" | "gone">;
   }
 
   /** Records a `sent` row's outcome once (a second call for the same row changes nothing and returns false).
@@ -414,12 +463,10 @@ export class RelayService {
     status: RelayOutcome,
     gasUsed: bigint,
     feeWei: bigint,
-    errorCode: string | null = null,
   ): Promise<boolean> {
     const sql = this.deps.sql;
     const [row] = await sql<{ id: number }[]>`
-      update relays set status = ${status}, gas_used = ${Number(gasUsed)}, fee_wei = ${numeric(sql, feeWei)},
-        error_code = ${errorCode}
+      update relays set status = ${status}, gas_used = ${Number(gasUsed)}, fee_wei = ${numeric(sql, feeWei)}
       where id = ${relayId} and status = 'sent' returning id`;
     if (!row) return false;
     if (status === "mined") await resetReverts(sql);

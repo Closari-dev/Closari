@@ -10,6 +10,8 @@ const zHex = (bytes?: number) =>
     .string()
     .regex(bytes ? new RegExp(`^0x[0-9a-fA-F]{${bytes * 2}}$`) : /^0x(?:[0-9a-fA-F]{2}){1,256}$/)
     .transform((h) => h.toLowerCase() as `0x${string}`);
+/** 2^40 unix seconds (year 36812): every deadline the API stores or returns is exact as a number. */
+export const MAX_INTENT_DEADLINE = 2n ** 40n;
 const zDigits = (max: bigint) =>
   z
     .string()
@@ -71,7 +73,8 @@ export const tradesRelay = proc({
         outcome: z.number().int().min(0).max(7),
         shares: zDigits(2n ** 256n - 1n),
         maxTotal: zDigits(2n ** 256n - 1n),
-        deadline: zDigits(2n ** 64n - 1n),
+        // Bounded so a stored deadline is an exact JS number (and far beyond any halt).
+        deadline: zDigits(MAX_INTENT_DEADLINE),
         builder: zAddress,
         salt: zHex(32),
       }),

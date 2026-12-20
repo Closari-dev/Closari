@@ -1,6 +1,7 @@
-import { iLMSRMarketAbi } from "@closari/core";
+import { iLMSRMarketAbi, lMSRMarketAbi } from "@closari/core";
 import {
   type Address,
+  decodeFunctionData,
   getAbiItem,
   type Hex,
   isAddressEqual,
@@ -9,7 +10,7 @@ import {
   parseAbi,
   parseEventLogs,
 } from "viem";
-import { type Intent, PERMIT2 } from "./intent.ts";
+import { type Intent, intentHash, PERMIT2 } from "./intent.ts";
 
 /** The market's Trade event (owner, outcome and builder are indexed). */
 export const TRADE_EVENT = getAbiItem({ abi: iLMSRMarketAbi, name: "Trade" });
@@ -76,4 +77,22 @@ export async function nonceUsed(
     blockNumber,
   });
   return ((bitmap >> (nonce & 255n)) & 1n) === 1n;
+}
+
+/** Block timestamps are whole seconds set by the sequencer, and the relay row is written just after the relayer's
+ *  simulation: a match may sit this many seconds before relays.created_at. */
+export const SUPERSEDE_CLOCK_SKEW_SECONDS = 15;
+
+/** The transaction input is a direct call of the market's buyWithAuthorization or buyWithPermit2 for the intent with
+ *  this hash. A call through another contract cannot be decoded here and does not count. */
+export function callsIntent(input: Hex, intentId: Hex): boolean {
+  try {
+    const d = decodeFunctionData({ abi: lMSRMarketAbi, data: input });
+    if (d.functionName !== "buyWithAuthorization" && d.functionName !== "buyWithPermit2")
+      return false;
+    const t = d.args[0] as Intent;
+    return intentHash(t).toLowerCase() === intentId.toLowerCase();
+  } catch {
+    return false;
+  }
 }

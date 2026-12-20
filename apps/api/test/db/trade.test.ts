@@ -21,8 +21,11 @@ import { loadApiConfig } from "../../src/config.ts";
 import { type ApiDeps, openApi } from "../../src/deps.ts";
 import { FALLBACK_GAS } from "../../src/trade/build.ts";
 import {
+  eip3009TypedData,
   type IntentJson,
   intentFromJson,
+  intentHash,
+  permit2TypedData,
   RECEIVE_WITH_AUTHORIZATION,
 } from "../../src/trade/intent.ts";
 import { RelayService } from "../../src/trade/relay.ts";
@@ -492,11 +495,19 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
   });
 
   const blockNow = async () => (await s.chain.client.getBlock()).number;
-  const relayRow = async (intentId: string, owner: Address, mode: "eip3009" | "permit2") => {
+  /** A `sent` relay row created at chain time `createdAt` (anvil's clock is behind the database's). */
+  const relayRow = async (
+    intentId: string,
+    owner: Address,
+    mode: "eip3009" | "permit2",
+    createdAt?: number,
+  ) => {
+    const at = createdAt ?? Number((await s.chain.client.getBlock()).timestamp) - 1;
     const [r] = await s.t.sql`
-      insert into relays (intent_id, account, market, mode, utc_day, status)
+      insert into relays (intent_id, account, market, mode, utc_day, status, created_at)
       values (${Buffer.from(intentId.slice(2), "hex")}, ${Buffer.from(owner.slice(2), "hex")},
-              ${Buffer.from(m0.slice(2), "hex")}, ${mode}, '2000-01-01', 'sent') returning id`;
+              ${Buffer.from(m0.slice(2), "hex")}, ${mode}, '2000-01-01', 'sent', to_timestamp(${at}))
+      returning id`;
     return Number(r?.id);
   };
   const reverted = async (blockNumber: bigint) => ({
@@ -512,6 +523,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     const { build, signature } = await signedBuy(acct(9));
     const t = intentFromJson(build.intent as IntentJson);
     const sig = parseSignature(signature);
+    const start = Number((await s.chain.client.getBlock()).timestamp);
     // Someone else sends the same signed buy directly.
     const done = await send(s.chain, acct(0), m0, lMSRMarketAbi, "buyWithAuthorization", [
       t,
@@ -521,7 +533,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       sig.r,
       sig.s,
     ]);
-    const id = await relayRow(build.intentId as string, t.owner, "eip3009");
+    const id = await relayRow(build.intentId as string, t.owner, "eip3009", start);
     expect(await relay.settleReceipt(id, await reverted(await blockNow()))).toBe("superseded");
     expect(await reverts()).toBe(0);
     const [row] = await s.t.sql`select error_code from relays where id = ${id}`;
@@ -583,6 +595,217 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(await relay.settleReceipt(eid, await reverted(await blockNow()))).toBe("reverted");
     expect(await reverts()).toBe(2);
     await resetReverts(s.t.sql);
+  });
+
+  /** Spends an EIP-3009 nonce without a trade: an authorisation the owner pays to themself. */
+  const spendNonce = async (owner: ReturnType<typeof acct>, nonce: Hex) => {
+    const domain = (s.deps.services.usdg as UsdgService).domain;
+    const validBefore = 2n ** 62n;
+    const sig = parseSignature(
+      await owner.signTypedData({
+        domain,
+        types: { ReceiveWithAuthorization: RECEIVE_WITH_AUTHORIZATION },
+        primaryType: "ReceiveWithAuthorization",
+        message: {
+          from: owner.address,
+          to: owner.address,
+          value: 1n,
+          validAfter: 0n,
+          validBefore,
+          nonce,
+        },
+      } as never),
+    );
+    await send(s.chain, owner, s.usdg, receiveAbi, "receiveWithAuthorization", [
+      owner.address,
+      owner.address,
+      1n,
+      0n,
+      validBefore,
+      nonce,
+      Number(sig.v),
+      sig.r,
+      sig.s,
+    ]);
+  };
+  /** An eip3009 build with fixed fields and the given salt (siblings differ only in salt). */
+  const fixedBuild = async (owner: ReturnType<typeof acct>, salt: string, deadline: number) => {
+    const b = await data(
+      post(s, "/v1/trades/build", {
+        market: m0,
+        owner: owner.address,
+        outcome: 1,
+        side: "buy",
+        shares: 1_000_000n,
+        maxTotal: 2_000_000n,
+        deadline,
+        salt,
+        mode: "eip3009",
+      }),
+    );
+    const signature = await owner.signTypedData(b.typedData as never);
+    return { build: b, signature, t: intentFromJson(b.intent as IntentJson) };
+  };
+
+  test("superseded is bound to this intent: a sibling intent (another salt) and a direct buy of the same size stay reverted", async () => {
+    await resetReverts(s.t.sql);
+    const relay = s.deps.services.relay as RelayService;
+    const owner = acct(9);
+    const start = Number((await s.chain.client.getBlock()).timestamp);
+    const deadline = start + 600;
+    const a = await fixedBuild(owner, `0x${"a1".repeat(32)}`, deadline);
+    const sib = await fixedBuild(owner, `0x${"a2".repeat(32)}`, deadline);
+    // Intent A is executed by a third party; the sibling's nonce is spent without a trade.
+    const sa = parseSignature(a.signature);
+    await send(s.chain, acct(0), m0, lMSRMarketAbi, "buyWithAuthorization", [
+      a.t,
+      0n,
+      a.t.deadline,
+      Number(sa.v),
+      sa.r,
+      sa.s,
+    ]);
+    await spendNonce(owner, sib.build.intentId as Hex);
+    const sid = await relayRow(sib.build.intentId as string, owner.address, "eip3009", start);
+    expect(await relay.settleReceipt(sid, await reverted(await blockNow()))).toBe("reverted");
+    // A direct buy of the same outcome and size, with the intent's nonce spent.
+    const c = await fixedBuild(owner, `0x${"a3".repeat(32)}`, deadline);
+    await spendNonce(owner, c.build.intentId as Hex);
+    await send(s.chain, owner, s.usdg, usdgAbi, "approve", [m0, 2n ** 255n]);
+    await send(s.chain, owner, m0, iLMSRMarketAbi, "buy", [
+      1,
+      1_000_000n,
+      2_000_000n,
+      2n ** 63n,
+      ZERO,
+    ]);
+    const cid = await relayRow(c.build.intentId as string, owner.address, "eip3009", start);
+    expect(await relay.settleReceipt(cid, await reverted(await blockNow()))).toBe("reverted");
+    expect(await reverts()).toBe(2);
+    // A's own row is superseded by A's execution; a second row cannot claim the same transaction.
+    const aid = await relayRow(a.build.intentId as string, owner.address, "eip3009", start);
+    expect(await relay.settleReceipt(aid, await reverted(await blockNow()))).toBe("superseded");
+    // An execution mined before the relay row was written does not count.
+    const late = await fixedBuild(owner, `0x${"a4".repeat(32)}`, deadline);
+    const sl = parseSignature(late.signature);
+    await send(s.chain, acct(0), m0, lMSRMarketAbi, "buyWithAuthorization", [
+      late.t,
+      0n,
+      late.t.deadline,
+      Number(sl.v),
+      sl.r,
+      sl.s,
+    ]);
+    const now = Number((await s.chain.client.getBlock()).timestamp);
+    const lid = await relayRow(
+      late.build.intentId as string,
+      owner.address,
+      "eip3009",
+      now + 3_600,
+    );
+    expect(await relay.settleReceipt(lid, await reverted(await blockNow()))).toBe("reverted");
+    await resetReverts(s.t.sql);
+  });
+
+  test("the superseded claim is atomic: two concurrent settlements of one row record it once", async () => {
+    const relay = s.deps.services.relay as RelayService;
+    const owner = acct(9);
+    const start = Number((await s.chain.client.getBlock()).timestamp);
+    const x = await fixedBuild(owner, `0x${"b1".repeat(32)}`, start + 600);
+    const sx = parseSignature(x.signature);
+    const done = await send(s.chain, acct(0), m0, lMSRMarketAbi, "buyWithAuthorization", [
+      x.t,
+      0n,
+      x.t.deadline,
+      Number(sx.v),
+      sx.r,
+      sx.s,
+    ]);
+    const id = await relayRow(x.build.intentId as string, owner.address, "eip3009", start);
+    const r = await reverted(await blockNow());
+    const outcomes = await Promise.all([relay.settleReceipt(id, r), relay.settleReceipt(id, r)]);
+    expect(outcomes.filter((o) => o === "superseded")).toHaveLength(1);
+    expect(outcomes.filter((o) => o === null)).toHaveLength(1);
+    const claims = await s.t
+      .sql`select id from relays where error_code = ${`SUPERSEDED_BY:${done.transactionHash}`}`;
+    expect(claims).toHaveLength(1);
+  });
+
+  test("a raw intent is stored only after every check: a bad signature or an unknown market leaves no row, and a squat cannot block the owner", async () => {
+    const owner = acct(9);
+    const domain = (s.deps.services.usdg as UsdgService).domain;
+    const head = Number((await s.chain.client.getBlock()).timestamp);
+    const raw = {
+      market: m0,
+      owner: owner.address,
+      outcome: 1,
+      shares: "1000000",
+      maxTotal: "2000000",
+      deadline: String(head + 300),
+      builder: ZERO,
+      salt: `0x${"c1".repeat(32)}`,
+    };
+    const idOf = (j: typeof raw) => intentHash(intentFromJson(j as IntentJson));
+    const stored = async (id: Hex) =>
+      (
+        await s.t
+          .sql`select 1 from trade_intents where intent_id = ${Buffer.from(id.slice(2), "hex")}`
+      ).length;
+    // A signature by someone else, in the other mode: refused and not stored (no squat).
+    const squatSig = await acct(7).signTypedData(
+      permit2TypedData(31337, s.usdg, intentFromJson(raw as IntentJson)) as never,
+    );
+    expect(
+      await err(post(s, "/v1/trades/relay", { intent: raw, mode: "permit2", signature: squatSig })),
+    ).toMatchObject({ code: "USDG_MODE_CHANGED" });
+    const badSig = await acct(7).signTypedData(
+      eip3009TypedData(domain as never, intentFromJson(raw as IntentJson)) as never,
+    );
+    expect(
+      await err(post(s, "/v1/trades/relay", { intent: raw, mode: "eip3009", signature: badSig })),
+    ).toMatchObject({ code: "SIGNATURE_INVALID" });
+    expect(await stored(idOf(raw))).toBe(0);
+    const elsewhere = { ...raw, market: s.usdg };
+    expect(
+      await err(
+        post(s, "/v1/trades/relay", { intent: elsewhere, mode: "eip3009", signature: badSig }),
+      ),
+    ).toMatchObject({ code: "NOT_FOUND" });
+    expect(await stored(idOf(elsewhere))).toBe(0);
+    // The owner's own build of the same fields is not blocked.
+    const built = await data(
+      post(s, "/v1/trades/build", {
+        ...raw,
+        side: "buy",
+        shares: 1_000_000n,
+        maxTotal: 2_000_000n,
+        deadline: head + 300,
+        mode: "eip3009",
+      }),
+    );
+    expect(built.intentId).toBe(idOf(raw));
+    // A valid raw relay is stored, kept until its deadline.
+    const own = { ...raw, salt: `0x${"c2".repeat(32)}`, owner: acct(6).address };
+    const ownSig = await acct(6).signTypedData(
+      eip3009TypedData(domain as never, intentFromJson(own as IntentJson)) as never,
+    );
+    const r = await data(
+      post(s, "/v1/trades/relay", { intent: own, mode: "eip3009", signature: ownSig }),
+    );
+    expect(await waitMined(r.relayId as number)).toBe("mined");
+    const [row] = await s.t
+      .sql`select extract(epoch from expires_at)::bigint::text as e from trade_intents where intent_id = ${Buffer.from(idOf(own).slice(2), "hex")}`;
+    expect(row?.e).toBe(own.deadline);
+    // Deadlines above 2^40 are refused, so a stored deadline is always an exact number.
+    expect(
+      await err(
+        post(s, "/v1/trades/relay", {
+          intent: { ...raw, deadline: (2n ** 40n + 1n).toString() },
+          mode: "eip3009",
+          signature: badSig,
+        }),
+      ),
+    ).toMatchObject({ code: "BAD_REQUEST" });
   });
 
   test("an owner with code is refused; an estimate above RELAY_MAX_GAS is refused; a fee cap below the base fee is refused", async () => {
