@@ -45,7 +45,7 @@ Every row is a controller default.
 | D14 | Claims | `closari_build_claim` takes `account` and an optional `markets` filter. It returns the API's `claim(account)` call per market. Backend §4.6's `claimMany` calldata does not exist in the API; one call per market is what `claims.build` gives | Backend §4.6 vs M5a §8.2 | controller default |
 | D15 | Relay input | `closari_relay_signed_trade` takes `{intentId, signature}` only (M5a D37). The stateless full-intent form of the API is not exposed | M5a §9 | controller default |
 | D16 | Response checks | The envelope of every response is checked. The responses the server acts on or reshapes (quote, build, relay, positions, claims, market, settlement bundle) are parsed with zod. A response that fails parsing gives `API_BAD_RESPONSE` and is never forwarded to the agent half-read | none | controller default |
-| D17 | HTTP serving | `createMcpHandler` from the SDK (web-standard `Request` → `Response`) on `Bun.serve`, stateless (one server instance per request), at `POST /mcp`, with 2025-era clients served by the SDK's stateless legacy path. `GET /healthz` reports liveness. The SDK's Host and Origin validation is on; allowed hosts and origins come from config, with loopback names by default (DNS-rebinding protection). Request bodies are capped at 256 KiB | Backend §4.6 "streamable HTTP" | controller default |
+| D17 | HTTP serving | `createMcpHandler` from the SDK (web-standard `Request` → `Response`) on `Bun.serve`, stateless (one server instance per request), at `POST /mcp`, with 2025-era clients served by the SDK's stateless legacy path. `GET /healthz` reports liveness. The SDK's Host and Origin validation is on and refuses with 403; the Host header is always checked, the Origin header only when the request carries one. Allowed hosts and origins come from config, with loopback names by default (DNS-rebinding protection). Request bodies are capped at 256 KiB | Backend §4.6 "streamable HTTP" | controller default |
 | D18 | Ports | `MCP_HOST` 127.0.0.1, `MCP_PORT` 18640 in production config. Tests on this PC use 18800–18849 only | M5a D29 (API 18620, Postgres 18632) | controller default |
 | D19 | Timeouts and retries | 15 s per API call (`CLOSARI_API_TIMEOUT_MS`). One retry for reads on a network error or a 502/503. Never a retry for build, relay, claim or key creation: a relay retried after a lost response could be a duplicate (the API also refuses with `RELAY_DUPLICATE`) | none | controller default |
 | D20 | Rate limiting in the MCP | None of its own. The API limits per forwarded IP and per key (D9, D11). A shared store and MCP-side limits are M8 items with the API's | M5a D5, D43 | controller default |
@@ -53,6 +53,19 @@ Every row is a controller default.
 | D22 | Packaging | `@closari/mcp` stays a private workspace with a `bin` entry. Publishing it to npm is a team item (§11) | Backend §4.6 "stdio (npm package)" | controller default |
 | D23 | Ops | New run files only: a systemd unit, an env example and an nginx location, documented in `infra/README.md`. The Compose service and the devnet install wait until M5a's API is installed there (§10) | M5a §10.3 | controller default |
 | D24 | Integration test | It runs on the M5a anvil stack (`apps/api/test/stack.ts`): list → get → quote → build → sign locally → relay → positions → claim build, then settlement and status reads. It runs over both transports with the official client. Until M5a's API is on the branch, it skips with a message that names the missing module. Backend §11's "on the fork" is met on the local devnet, as the M5a end-to-end test does | Backend §11 M6 row | controller default |
+
+## 2a. Planning adjustments
+
+Readings of this spec where it was silent, or where the SDK did not match it, made while planning and building.
+
+| # | Topic | Adjustment | Basis |
+|---|---|---|---|
+| P1 | Schema errors | `McpServer` validates tool input against the zod schema before the handler runs. An invalid input gives an `isError` result whose text starts "Input validation error"; that is the refusal "before any API call" in §12. `BAD_INPUT` covers what a schema cannot express: zero amounts, `maxTotal` on a sell, `minNet` on a buy | planning |
+| P2 | Caller identity on HTTP | `createMcpHandler` hands the factory a copy of the request, so a `WeakMap` keyed by the request cannot carry the peer address. `createHttpApp` deletes any incoming `x-closari-mcp-caller` header and sets its own: base64url JSON of `{ ip, country, region, asn, apiKey }`, which the factory reads from `ctx.requestInfo` | planning |
+| P3 | Era | The SDK serves both 2026-07-28 ("modern") and 2025 ("legacy") clients. The 2.6.0 client still opens with the 2025 handshake by default. Both paths call the same factory | planning |
+| P4 | Bun idle timeout | `Bun.serve` closes idle connections after 10 s by default, shorter than the SDK's 15 s SSE keep-alive. The HTTP entry sets `idleTimeout: 120` | planning |
+| P5 | Tool page size | `closari_list_markets` caps `limit` at 100 (default 20), below the API's 500, to keep agent context small. `nextCursor` pages through the rest | planning |
+| P6 | Integration test interface | M5a's `apps/api/test/stack.ts` is not on this branch. The test is written against its planned interface, `startStack(port, env?)` giving `{ c, app, markets, stop() }`, and skips while the file is missing. After the M5a merge the parent session runs it and fixes any drift | planning |
 
 ## 3. Package
 
@@ -79,7 +92,7 @@ every tool sets `openWorldHint: true` (it reads a live chain).
 | Tool | Input | API | Output (structured) | Annotations |
 |---|---|---|---|---|
 | `closari_get_calendar` | `from`, `to` (dates or dayIds, at most 400 days apart) | `GET /v1/calendar` | Days: on-chain session, reference session, skips, listing state | ro |
-| `closari_list_markets` | `date?`, `ticker?`, `kind?`, `state?`, `limit?` (default 50), `cursor?` | `GET /v1/markets` | Markets with edges, last prices, volume, state, `haltTs`, the rule; `display.impliedChance` per outcome; `nextCursor` | ro |
+| `closari_list_markets` | `date?`, `ticker?`, `kind?`, `state?`, `limit?` (1–100, default 20), `cursor?` | `GET /v1/markets` | Markets with edges, last prices, volume, state, `haltTs`, the rule; `display.impliedChance` per outcome; `nextCursor` | ro |
 | `closari_get_market` | `address` | `GET /v1/markets/:address` | Full config, live prices at the head, final info, the rule; `display` | ro |
 | `closari_quote` | `address`, `outcome`, `shares`, `side` (default `buy`), `account?` | `GET /v1/markets/:address/quote` | The contract's quote at a pinned block (gross, fee, total, average price, prices before and after); `display` | ro |
 | `closari_get_history` | `address`, `interval` (default `1h`), `from?`, `to?` | `GET /v1/markets/:address/history` | Price series, at most 2,000 points | ro |
@@ -248,7 +261,7 @@ Example client config for stdio (placeholders only):
 | Tools (mocked API, typed fixtures) | Each tool against fixture responses typed with the mirrored types: the API call made, the result's structure and `display`; base-unit conversion of `shares`, `maxTotal` and `minNet`; the default builder and its override; the claim `markets` filter; `GEO_BLOCKED`, `RATE_LIMITED`, `RELAY_DISABLED` and `INTENT_EXPIRED` texts; `direct.gas` passed through unchanged |
 | Signing | The build fixture's EIP-3009 and Permit2 typed data, signed with a test key through viem, recover to the owner. The JSON-safe typed data converts back to viem's types without loss |
 | Settlement | A served bundle re-verified with `verifyBundle`: matches the server; a tampered bundle reported as a mismatch; `verify: false` skips the local check |
-| Transports | The official client over stdio (the real entry, spawned) and over Streamable HTTP (`createHttpApp` on a test port): initialize, list tools, call a read tool against a stub API on a test port. HTTP: a foreign Origin or Host is refused; the body cap; `/healthz`; caller IP and geo headers forwarded only from a trusted peer; the caller's key forwarded and a malformed one dropped |
+| Transports | The official client over stdio (the real entry, spawned) and over Streamable HTTP (`createHttpApp` on a test port): initialize, list tools, call a read tool against a stub API on a test port. HTTP: a foreign Origin (when sent) or Host is refused with 403; the body cap; `/healthz`; caller IP and geo headers forwarded only from a trusted peer; the caller's key forwarded and a malformed one dropped |
 | Copy | `check-mcp-copy.ts` passes. A planted banned word in a description fails it (unit test of the checker) |
 | Integration (D24) | On M5a's stack: list → get → quote → build (EIP-3009) → sign with the owner's test key → relay → wait for the receipt → positions show the shares → claim build; `direct.gas` ≥ `eth_estimateGas × 1.2`; settlement and status reads; `GEO_BLOCKED` surfaced for a blocked country header through the HTTP transport. Skips with a clear message until `apps/api/test/stack.ts` exists |
 

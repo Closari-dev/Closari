@@ -139,7 +139,7 @@ with their own keys.
 | **M3** | `SettlementOracle`: Pyth tiers, Chainlink cross-check, voids, claims | ✅ built and merged |
 | **M4** | Keeper and Hermes client | built, in review |
 | M5 | Indexer and public API | |
-| M6 | MCP server for agents | |
+| **M6** | MCP server for agents: 17 tools over stdio and Streamable HTTP | built, in review |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
 | M8 | Security pass, 30-day settlement replay, external review, mainnet | |
 
@@ -168,7 +168,7 @@ Open design decisions are tracked in the
 | `apps/site` | The paper-trading website (React/Vite) |
 | `contracts` | Foundry project (`@closari/contracts`) |
 | `packages/core` | Generated ABIs, calendar and strike references (`@closari/core`) |
-| `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `indexer`, `api`, `mcp`, `calendar` later |
+| `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `mcp` from M6; `indexer`, `api`, `calendar` later |
 | `infra` | OVH VPS stack (Caddy now, services later); see `infra/README.md` |
 | `docs/superpowers/specs` | Design spec, interface change log, cross-milestone obligations, open decisions |
 
