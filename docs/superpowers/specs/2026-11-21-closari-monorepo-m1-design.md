@@ -315,3 +315,8 @@ Found in the M1 final review. Each later milestone must honour these; the M1 fac
 - Change: adds `setTiers(uint256[3])` (onlyTimelock, `0 < t1 < t2 < t3`), `pendingOf(address) returns (uint256 amount, uint64 since)`, event `TiersSet`, and errors `NotTimelock`, `BadTiers`, `InsufficientStake`, `ZeroAmount`. No existing signature changes.
 - Why: tier thresholds are timelocked values; the app shows the lot still warming up (M7 spec §6).
 - Affects: M5 app (staking screen), M8 deploy (tiers through the timelock).
+
+### 2026-12-20 — M5b: no interface change
+- Change: none. The wallet-connected site (`apps/site`) reads the frozen interfaces and generated ABIs from `@closari/core` and calls only existing functions; no contract, interface or ABI file is edited, and `abi:check` is unchanged.
+- Why: M5b is a client of the contracts and of the M5a API. The two recovery pages list existing exits only (market `claim`, pool `withdrawInstant`, `requestWithdraw`, `processQueue`, `claimWithdrawal(receiver)`, staking `unstake`, the oracle's permissionless fallbacks).
+- Affects: nothing in M1 to M4 or M7. M5a: the site relies on its API shapes (quote, build, relay, status, keys); M8: deploy steps set the live build variables and use the nginx header file the build writes.

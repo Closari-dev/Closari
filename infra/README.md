@@ -49,6 +49,24 @@ The keeper (`apps/keeper`, M4) runs the daily cycle against the devnet with `PRI
 
 Gas: the M4 end-to-end run measured the figures in `security/triage.md` ("Gas (M4)"); a day for 12 tokens is about 12 × (`listDay` + `recordOpen` + `submitClose` + `settleMarkets`) + 8 × 12 × (`distribute` or `sweep`) + claims. A hot spare is the same service with its own key and `ACTION_DELAY_SECONDS=20`, installed under its own unit name (for example `closari-keeper-spare.service`) with its own env file. A spare on the same host shares the primary's failure domain (host, network, RPC): prefer separate infrastructure.
 
+### Site security headers and live build variables
+
+Every `apps/site` build writes `dist/security-headers.conf`: nginx `add_header ... always;` lines for the Content-Security-Policy and the other headers, produced by `apps/site/security-headers.mjs` (the same builder serves the dev and preview servers). A paper build gets `connect-src 'self'`. A live build adds exactly its API origin, the matching websocket origin and its RPC origin, so the file is specific to that build: include it in the vhost in place of the paper lines in `infra/shared-host/nginx-closari.conf` (an `add_header` inside a location replaces the server-level set, so repeat it in every location). The inline theme script is allowed by its SHA-256 hash, which changes if that script changes, so always use the file from the build you publish.
+
+A live build reads these at build time (`VITE_` values are public, never put a secret in them):
+
+| Variable | Meaning |
+|---|---|
+| `VITE_CLOSARI_API_URL` | `https://<api-host>` of the public API |
+| `VITE_CLOSARI_CHAIN_ID` | `4663`, or `31337` for the devnet |
+| `VITE_CLOSARI_RPC_URL` | `https://<rpc-host>` |
+| `VITE_CLOSARI_FACTORY` | `MarketFactory` address |
+| `VITE_CLOSARI_EXPLORER_URL` | Optional explorer base URL |
+| `VITE_CLOSARI_BUILDER` | Optional builder address |
+| `VITE_WALLETCONNECT_PROJECT_ID` | Reserved, unused in M5b |
+
+Without the four required values the build is a paper build. The `deploy-site` workflow and `deploy.sh` still build the paper site; publishing a live build is a separate, deliberate step that needs the M5a API running.
+
 ## Later milestones
 
 Postgres 16 + TimescaleDB, Redis, indexer, API and MCP are added to `docker-compose.yml` in M5–M6 with images pinned by digest; the M4 keeper needs neither a database nor Redis. Keeper and Hermes secrets live only in the VPS environment, never in the repo (Backend §10).

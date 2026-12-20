@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml"><img src="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-M1--M3%2C%20M7%20built%2C%20M4%20in%20review-6c7bd9" alt="Status: M1 to M3 and M7 built, M4 in review">
+  <img src="https://img.shields.io/badge/status-M1--M4%2C%20M5b%2C%20M7%20built%2C%20M5a%20in%20progress-6c7bd9" alt="Status: M1 to M4, M5b and M7 built, M5a in progress">
   <img src="https://img.shields.io/badge/deployed-no-lightgrey" alt="Not deployed">
   <img src="https://img.shields.io/badge/chain-Robinhood%20Chain%204663-23375a" alt="Robinhood Chain 4663">
 </p>
@@ -19,7 +19,8 @@
 > [!IMPORTANT]
 > Closari is in development. **Nothing is deployed**, no contract has had an external security review, and the
 > figures below are design proposals that will change after the 30-day settlement replay. The website in this repo
-> is a paper-trading preview with illustrative prices.
+> is a paper-trading preview with illustrative prices by default. A separate build can connect a wallet to a local
+> devnet; it is not published.
 
 ---
 
@@ -130,6 +131,42 @@ open, settling, claiming) is permissionless. The keeper is a convenience, not a 
 users: a public API and an MCP server let them read markets, quote, build and relay trades, and claim, while signing
 with their own keys.
 
+## The website
+
+`apps/site` is one codebase with two modes, chosen when it is built.
+
+**Paper mode (default).** `bun run site:build` produces the paper-trading preview. Prices and fills are
+illustrative and labelled as such, and the build makes no API or RPC request.
+
+**Live mode.** A build with network config adds a wallet-connected app on top of the same site: the terminal reads
+markets and quotes from the public API, checks the quote on chain at send time, and sends trades from the user's own
+wallet (injected wallets discovered through EIP-6963). Signed orders can be relayed or sent from the wallet, never
+both. The config is read at build time:
+
+| Variable | Meaning |
+|---|---|
+| `VITE_CLOSARI_API_URL` | Base URL of the public API (M5a) |
+| `VITE_CLOSARI_CHAIN_ID` | Chain id: `31337` for a local devnet, `4663` for Robinhood Chain |
+| `VITE_CLOSARI_RPC_URL` | JSON-RPC URL used for chain reads |
+| `VITE_CLOSARI_FACTORY` | `MarketFactory` address |
+| `VITE_CLOSARI_EXPLORER_URL` | Optional. Block explorer base URL; without it a transaction hash is shown as text |
+| `VITE_CLOSARI_BUILDER` | Optional. Builder address recorded on trades |
+| `VITE_WALLETCONNECT_PROJECT_ID` | Reserved. WalletConnect is not wired in this milestone |
+
+If any required value is missing or invalid the build is a paper build. `apps/site/env/devnet/.env.devnet` holds
+loopback values for a local devnet; `bun run site:build:live` builds with it.
+
+Pages in a live build: the terminal, **portfolio** (positions, fills, estimated and final P&L), **pool** (deposit,
+withdraw, queue), **staking** ($CLSR tiers and API keys), **settlements** (per-market settlement detail), **status**
+(service state, halts and relay), and **stats**. Two pages are in every build, paper or live: **recovery** (keep
+access to your funds: Closari never holds keys and cannot restore a lost one) and **if Closari stops** (each exit
+that lives in the contracts, with the contract, function and who may call it). The network is shown in the header
+("Local devnet · test tokens" or "Robinhood Chain"). The site sends a Content-Security-Policy built from the same
+config; see `infra/README.md`.
+
+    bun run site:build:live      # live build against the devnet config
+    bun run site:e2e             # Playwright smoke on anvil with a stub of the M5a API (ports 18701-18703)
+
 ## Roadmap
 
 | Milestone | Scope | Status |
@@ -137,8 +174,9 @@ with their own keys.
 | **M1** | Monorepo, CI, `ExchangeCalendar`, `StockTokenAllowList`, `MarketFactory`, frozen interfaces, generated ABIs | ✅ built and reviewed |
 | **M2** | `LMSRMarket` trading: math, rounding, fees and ramp, halt, gasless entry (EIP-3009, Permit2) | ✅ built and merged |
 | **M3** | `SettlementOracle`: Pyth tiers, Chainlink cross-check, voids, claims | ✅ built and merged |
-| **M4** | Keeper and Hermes client | built, in review |
-| M5 | Indexer and public API | |
+| **M4** | Keeper and Hermes client | ✅ built and merged |
+| **M5a** | Indexer and public API | in progress |
+| **M5b** | Wallet-connected website: live mode on a devnet, paper fallback, recovery pages | built on its branch, not merged; needs the M5a API |
 | M6 | MCP server for agents | |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
 | M8 | Security pass, 30-day settlement replay, external review, mainnet | |
@@ -165,7 +203,7 @@ Open design decisions are tracked in the
 
 | Path | What |
 |---|---|
-| `apps/site` | The paper-trading website (React/Vite) |
+| `apps/site` | The website (React/Vite): paper trading by default, live mode with network config |
 | `contracts` | Foundry project (`@closari/contracts`) |
 | `packages/core` | Generated ABIs, calendar and strike references (`@closari/core`) |
 | `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `indexer`, `api`, `mcp`, `calendar` later |
