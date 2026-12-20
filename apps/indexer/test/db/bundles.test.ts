@@ -120,7 +120,7 @@ describe.skipIf(noPg())("proof bundles (spec §6.6)", () => {
     expect((await t.sql`select count(*)::int as n from pyth_updates`)[0]?.n).toBe(0);
   });
 
-  test("an accumulator update has ok=false until its guardian set is pinned", async () => {
+  test("an accumulator update from an unpinned emitter or guardian set has ok=false", async () => {
     // A signed accumulator update (throwaway guardian keys) for the close, sent to the oracle directly. The set index
     // is one no pinned file holds (the chain's set is pinned in Task 14), so the close stops at level 2 (the bundle takes the lower level of its two sides: the MockPyth open gives 1).
     const update = (
@@ -161,12 +161,10 @@ describe.skipIf(noPg())("proof bundles (spec §6.6)", () => {
     dbs.push(t);
     const [row] =
       await t.sql`select level, verify_ok, bundle->'verification'->'checks'->>'close.guardianSet' as set_known, bundle->'close'->'submissions'->0->'decoded'->>'format' as format from proof_bundles`;
-    expect([row?.level, row?.verify_ok, row?.set_known, row?.format]).toEqual([
-      1,
-      false,
-      "false",
-      "accumulator",
-    ]);
+    // With the 4663 trust pinned, an update from an unpinned emitter or guardian set stops before or at the
+    // guardian-set check: never verified, never a known set.
+    expect([row?.level, row?.verify_ok, row?.format]).toEqual([1, false, "accumulator"]);
+    expect(row?.set_known).not.toBe("true");
   });
 
   test("a rewind drops the bundle and archived updates above the fork; the job rebuilds them", async () => {
