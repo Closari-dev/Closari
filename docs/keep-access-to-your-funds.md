@@ -12,11 +12,13 @@ No contract on this chain has been deployed yet, so addresses below are placehol
 
 ## What the guardian and the timelock can do
 
-Two roles are set in the factory when it is deployed: the timelock (a 48-hour timelock held by a multisig, as the README describes) and the guardian. This is everything they can do, from the contract code.
+Two roles can act on the contracts: the timelock (a 48-hour timelock held by a multisig, as the README describes) and the guardian. Each contract has its own immutable timelock address, set when it is deployed. Only the factory has a guardian. This is everything they can do, from the contract code.
+
+Closari runs on Robinhood Chain (chain id 4663). Use an RPC for that chain.
 
 **The guardian** (`MarketFactory`, `onlyGuardian`):
 
-- `guardianVoid(market, reasonHash)` voids one market, and only before that market's halt time (`haltTs`, 10 minutes before the session close). After the halt it reverts. A guardian void exists for an unscheduled closure. Positions in a voided market are paid at the market's void prices, not at 1 USDG per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
+- `guardianVoid(market, reasonHash)` voids one market, and only before that market's halt time (`haltTs`, 10 minutes before the session close). After the halt it reverts. A guardian void exists for an unscheduled closure. Positions in a voided market are paid at the market's void prices, not at 1 USDG per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. If an up/down market is voided after its open time and no open price was recorded, the window ends at the open time instead. If a window has zero length (a void in the block of the listing), every outcome pays its opening price. The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
 - `setListingPaused(bool)` stops new listings. Markets already listed keep trading and settling.
 - `setSkip(tokens, dayIds, skip)` skips the listing of a chosen stock token on a chosen day.
 
@@ -27,16 +29,16 @@ Two roles are set in the factory when it is deployed: the timelock (a 48-hour ti
 - the house pool's limits: the per-market budget and reserve caps, and the exit fee on instant withdrawals (at most 1.00%; queued withdrawals pay none);
 - the staking tiers, the fee router's treasury address, the trading calendar (not for a day that already has markets) and the stock-token allow-list.
 
-**Neither role can move your funds or block a claim.** Neither can transfer your shares, take your USDG, take your pool shares or your stake, change a market that is already listed (fees are copied into a market when it is listed), or stop `claim`, `sell` (before the halt), `withdrawInstant`, `requestWithdraw`, `claimWithdrawal` or `unstake`. The one effect on a position is the guardian's void, described above, and it is possible only before the halt.
+**Neither role can move your funds or block a claim.** Neither can transfer your shares, take your USDG, take your pool shares or your stake, change the fee schedule of a market that is already listed (fees are copied into a market when it is listed; the one live setting is the timelock's staking tiers, which change the staking fee discount within each market's base fee), or stop `claim`, `sell` (before the halt), `withdrawInstant`, `requestWithdraw`, `claimWithdrawal` or `unstake`. The one effect on a position is the guardian's void, described above, and it is possible only before the halt.
 
 ## If USDG freezes your wallet
 
-USDG's issuer can freeze wallets and pause the token (this is in the README's "Honest boundaries"). If your wallet is frozen:
+USDG's issuer can freeze wallets and pause the token (this is in the README's "Honest boundaries"). A freeze limits one wallet. A pause stops USDG transfers for every account: while it lasts, `sell` and `withdrawInstant` revert and claims are deferred, and all of it works again when the pause lifts. If your wallet is frozen:
 
 - A market claim that USDG refuses is **deferred, not lost**. The market emits `ClaimDeferred`, leaves your account unclaimed and keeps the USDG. Call `claim` again when the freeze ends.
 - A queued pool payout that USDG refuses stays owed to you in `owedWithdrawal(receiver)`. Call `claimWithdrawal(receiver)` when the freeze ends. Anyone may call it, and the payout goes to the receiver.
 - `sell` reverts while the seller's wallet is frozen, and `withdrawInstant` reverts while the receiver's wallet is frozen. Nothing is deferred in either case. Repeat the call after the freeze, or for `withdrawInstant` name a different receiver.
-- Nobody else is affected. One frozen wallet never blocks another account's claim.
+- A frozen wallet affects nobody else. One frozen wallet never blocks another account's claim.
 
 ## The exits
 
@@ -46,7 +48,7 @@ Every function below is on a contract you can call from any wallet. None needs C
 |---|---|---|---|
 | Market | `claim(account)` | Anyone. The payout goes to `account` | After the market resolved or voided, while `claimable(account)` is above zero. A resolved market pays 1 USDG per winning share. A voided market pays your shares at the void prices and refunds the fees you paid. Deferred claims are included |
 | Market | `claimMany(accounts)` | Anyone | The same, for several accounts of one market in one call |
-| Market | `sell(outcome, shares, minNet, deadline, builder)` | The share owner | While the market trades and before `haltTs`. It reverts while the token's multiplier or oracle state shows a pending corporate action, and, for an up/down market after its open time, until the open price is recorded or the market voids. `builder` can be the zero address |
+| Market | `sell(outcome, shares, minNet, deadline, builder)` | The share owner | While the market trades and before `haltTs`. It reverts while the token's multiplier or oracle state shows a pending corporate action, and, for an up/down market after its open time, until the open price is recorded or the market voids. A very large sell that would push an outcome's price below the floor reverts `PriceOutOfBounds`: split it into smaller sells. `builder` can be the zero address |
 | House pool | `withdrawInstant(shares, receiver, minAssets)` | The pool share owner | When free cash, after the queued requests that rank ahead, covers the amount. It pays at once, less the exit fee. `minAssets` is your floor |
 | House pool | `requestWithdraw(shares, receiver)` | The pool share owner | Any time. The shares move into the pool and the request cannot be cancelled. It is paid in queue order, with no exit fee, once it has matured (see "Safety nets") |
 | House pool | `claimWithdrawal(receiver)` | Anyone. The payout goes to `receiver` | While `owedWithdrawal(receiver)` is above zero |
@@ -86,8 +88,9 @@ The keeper normally lists days, records opens, submits the closing price and set
 | Settlement oracle | `voidExpired(token, dayId)` | Anyone | When no close price was submitted and more than 2 hours (7,200 s) have passed since the session close. The day is then final as a void |
 | Settlement oracle | `voidNoOpen(token, dayId)` | Anyone | Up/down days: when no open price was submitted and more than 2 hours have passed since the session open. It voids the up/down market |
 | Settlement oracle | `settleMarkets(token, dayId, from, to)` | Anyone | Once the day's close is final. It resolves or voids the day's markets in the index range `from` to `to` (exclusive), skipping markets that are already final |
-| Market | `sweep()` | Anyone | Once per market, after it resolved or voided. It sends the cash that claims do not need back to the house pool. Claims do not wait for it |
-| House pool | `processQueue(maxItems)` | Anyone | While no market that has traded is still live (`tradedLiveMarkets()` is 0). It pays matured queued requests, starting with the oldest, while free cash covers each, and stops at the request it cannot cover. A request matures after the next traded market is swept, or 24 hours after it was made |
+| Fee router (`router()` on the factory) | `distribute(market)` | Anyone | On a market that has resolved, before its `sweep`. It pulls the market's fee escrow and splits it. A voided market has no distribution: its fees are refunded in `claim`. A second call does nothing |
+| Market | `sweep()` | Anyone | Once per market, after it resolved or voided. On a resolved market it reverts `FeesFirst` until `distribute(market)` has run. It sends the cash that claims do not need back to the house pool. Claims do not wait for it |
+| House pool | `processQueue(maxItems)` | Anyone | While no market that has traded is still live (`tradedLiveMarkets()` is 0). It pays matured queued requests, starting with the oldest, while free cash covers each, and stops at the request it cannot cover. A request matures when the last traded market of the current window is swept (the pool's `windowOpenedAt` is reset when the count of live traded markets reaches 0), or 24 hours after it was made. Every market that traded must be swept before `processQueue` can run |
 
 If nobody submits a closing price within 2 hours of the close, `voidExpired` and `settleMarkets` void the day and every position is paid at the void prices. An oracle void uses the 60-minute time-weighted average before the halt (an up/down market with no recorded open uses the 60 minutes before the session open). Submitting a price needs a signed Pyth update, which anyone can fetch from Pyth's public service.
 
@@ -123,7 +126,7 @@ Recovery mode reads the contracts through any RPC and gives you **unsigned** tra
    }
    ```
 
-   Or run it from the repository root with the same three variables in the environment, and point an MCP client at the process:
+   A stdio server cannot be attached to: the MCP client starts it. If your client can set a working directory, you can use `"command": "bun"`, `"args": ["run", "mcp:recovery"]` with the working directory set to `<repo>` and the same `env`. To check that the server starts, run it from the repository root with the three variables in the environment (it waits for a client on stdin; stop it with Ctrl+C):
 
    ```
    CLOSARI_RPC_URL=<rpc url> CLOSARI_FACTORY=<factory address> CLOSARI_START_BLOCK=<factory deployment block> bun run mcp:recovery
@@ -143,7 +146,7 @@ Recovery mode reads the contracts through any RPC and gives you **unsigned** tra
    | `closari_build_trade` | A sell on a market that still trades (side `sell`). Buys are refused in recovery mode |
    | `closari_build_unstake` | `unstake(amount)` on the staking contract |
 
-   Every other tool answers `RECOVERY_UNSUPPORTED`. A tool result that was built from the chain starts with "[recovery mode]".
+   With `CLOSARI_MODE=recovery`, every other tool answers `RECOVERY_UNSUPPORTED`. A tool result that was built from the chain starts with "[recovery mode]".
 
 5. Each build tool gives a transaction with `to`, `data` and `value`. Review it, then send it from your own wallet (use a wallet or tool that can send a transaction with custom data, or sign it with your own script). Nothing is sent until you do it.
 
@@ -158,6 +161,6 @@ Every exit is a normal contract call. On a block explorer's "Write contract" pag
 3. **Sell before the halt.** On a market that still trades, read `shares(<your address>, outcome)`, read `quoteSell(outcome, shares, <your address>)` for the gross amount and the fee, then write `sell(outcome, shares, minNet, deadline, 0x0000000000000000000000000000000000000000)`. Set `minNet` below the quote's gross less its fee, and `deadline` to a Unix time before the halt.
 4. **Pool shares.** On the pool, read `balanceOf(<your address>)`. For an instant exit, check `freeCash()` and `queuedAssetsEstimate()` and write `withdrawInstant(shares, receiver, minAssets)`. Otherwise write `requestWithdraw(shares, receiver)`. When the pool owes you, read `owedWithdrawal(<receiver>)` and write `claimWithdrawal(<receiver>)`.
 5. **Stake.** On the staking contract, read `matureOf(<your address>)` and `pendingOf(<your address>)`, then write `unstake(amount)`.
-6. **Finish a day nobody settled.** Use the safety-net table above on the settlement oracle (`oracle()` on the factory), then `settleMarkets`.
+6. **Finish a day nobody settled.** Use the safety-net table above, in this order: on the settlement oracle (`oracle()` on the factory) finalize or void the day and call `settleMarkets`; then on the fee router (`router()` on the factory) call `distribute(market)` for each resolved market; then call `sweep()` on each market; then call `processQueue(maxItems)` on the pool. Every market that traded must be swept before `processQueue` runs, and a resolved market cannot be swept before its `distribute`.
 
 A transaction that the contract refuses fails with a named error. The error name tells you what the contract needs (for example `NotFinal` for a claim before the market is final, or `Halted` for a sell after the halt).

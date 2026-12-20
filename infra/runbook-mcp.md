@@ -78,7 +78,7 @@ Begin by finding out which side is failing. A tool result is an error with `isEr
 | `CHAIN_UNAVAILABLE` | The RPC could not be read (recovery mode, or a chain-only tool) | Use another RPC (below) |
 | `INDEXER_BEHIND`, `UPSTREAM_RPC` | The API's own codes, passed through | Look at the API and its indexer |
 
-**API down, chain configured.** With `CLOSARI_MODE=auto` (the default) and both `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` set in the env file, the server falls back to the chain when the API is unreachable, times out, or a gateway answers for it with 502, 503 or 504. After a fallback it skips the API for 60 seconds. Exits then keep working from the chain: positions, claims, LP payout claims, LP withdrawals, unstaking, sells on a market that still trades, and `closari_recovery_info`. Buys and every other tool give `RECOVERY_EXITS_ONLY` or `RECOVERY_UNSUPPORTED`. Results then start with "[recovery mode]" and carry `mode: "recovery"`. Without the chain settings, `auto` has nothing to fall back to and the API errors pass through.
+**API down, chain configured.** With `CLOSARI_MODE=auto` (the default) and both `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` set in the env file, the server falls back to the chain when the API is unreachable, times out, or a gateway answers for it with 502, 503 or 504. After a fallback it skips the API for 60 seconds. Exits then keep working from the chain: positions, claims, LP payout claims, LP withdrawals, unstaking, sells on a market that still trades, and `closari_recovery_info`. A buy gives `RECOVERY_EXITS_ONLY`. A tool with no chain path (for example `closari_get_market`) still calls the API in `auto` mode, so it gives `API_UNREACHABLE` or `API_TIMEOUT`. `RECOVERY_UNSUPPORTED` appears only when `CLOSARI_MODE` is `recovery`. Chain-built results then start with "[recovery mode]" and carry `mode: "recovery"`. Without the chain settings, `auto` has nothing to fall back to and the API errors pass through.
 
 Tell users that they do not depend on this endpoint. They can run recovery mode on their own computer against any RPC, as `docs/keep-access-to-your-funds.md` explains. Say so in any status notice.
 
@@ -117,7 +117,12 @@ Then check:
 2. `tools/list` through any MCP client lists the tools of that commit.
 3. A read tool such as `closari_get_status` answers, and its `meta.apiVersion` is `"1"`. The server refuses any other API version.
 
-The server is stateless and has no schema or database, so a rollback needs no migration. Match the notes in `infra/README.md` ("Shared host"): update with `git pull` and the deploy script, and roll back by checking out an earlier commit. A code change alone never authorizes a deploy: install or redeploy only on the owner's go-ahead.
+The server is stateless and has no schema or database, so a rollback needs no migration. `infra/README.md` ("Shared host") describes updating with `git pull` and the deploy script. Two cautions:
+
+- The MCP and keeper units share the repository directory, so a checkout also changes the keeper's code at its next restart. Restart the keeper only on purpose, or check out the commit knowing it applies to both.
+- After a detached checkout, run `git checkout main` before a later `git pull`.
+
+A code change alone never authorizes a deploy: install or redeploy only on the owner's go-ahead.
 
 ## 6. After an incident
 

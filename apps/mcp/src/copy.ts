@@ -410,16 +410,22 @@ export const SAFETY_NETS = [
     when: "Once the day's close is final; resolves or voids the day's markets in batches",
   },
   {
+    contract: "Fee router",
+    function: "distribute(market)",
+    whoMayCall: "Anyone",
+    when: "On a resolved market, before its sweep: the pool refuses the sweep of a resolved market until its fees are distributed",
+  },
+  {
     contract: "Market",
     function: "sweep()",
     whoMayCall: "Anyone",
-    when: "Once per market after it resolved or voided; moves the cash above what claims need to the house pool",
+    when: "Once per market after it resolved or voided (a resolved market after distribute); moves the cash above what claims need to the house pool",
   },
   {
     contract: "House pool",
     function: "processQueue(maxItems)",
     whoMayCall: "Anyone",
-    when: "While no traded market is live; pays matured queued requests in order while free cash covers them",
+    when: "While no traded market is live, so every traded market must be swept before it runs; pays matured queued requests in order while free cash covers them",
   },
 ] as const;
 

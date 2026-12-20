@@ -858,6 +858,7 @@ describe("closari_recovery_info (D34, §8b)", () => {
       "voidExpired",
       "voidNoOpen",
       "settleMarkets",
+      "distribute",
       "sweep",
       "processQueue",
     ]);
