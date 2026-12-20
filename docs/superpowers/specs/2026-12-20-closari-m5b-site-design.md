@@ -69,7 +69,7 @@ Every row is a controller default.
 | B7 | Trust model | The API is a convenience and the chain is the authority. Before any signature or transaction, the site checks the API's data against the chain and against the order on screen (§6.4). It never sends calldata it did not encode itself | controller default |
 | B8 | Direct sends | The site encodes every direct call itself from the core ABIs: buy, sell, approve, claim, pool, staking and builder claims. It simulates through the configured RPC, estimates gas and adds the margin. The API's `direct` calldata is not used | controller default |
 | B9 | Gas margin | `GAS_MARGIN_BPS = 2,500`, applied to every gas estimate. A unit test fails if it drops below 2,000. Fees are left to the wallet (EIP-1559 defaults) | M4 spec §10 |
-| B10 | Buy path | 1. Quote from the API. 2. Re-quote on chain at send time. 3. `POST /v1/trades/build` with `mode: auto`. 4. If the mode is `eip3009` or `permit2` and `/v1/status` shows relay enabled and not paused: check the typed data (§6.4), sign it, then `POST /v1/trades/relay {intentId, signature}`. 5. Otherwise, or after `RELAY_DISABLED`, `RELAY_*_CAP` or `USDG_MODE_CHANGED`, send `buy` directly | M5a §8.4 |
+| B10 | Buy path | 1. Quote from the API. 2. Re-quote on chain at send time. 3. `POST /v1/trades/build` with `mode: auto`. 4. If the mode is `eip3009` or `permit2` and `/v1/status` shows relay enabled and not paused: check the typed data (§6.4), sign it, then `POST /v1/trades/relay {intentId, signature}`. 5. Otherwise send `buy` directly. A build that answers `RELAY_DISABLED`, `RELAY_*_CAP` or `USDG_MODE_CHANGED`, or mode `direct`, also goes direct, because nothing was signed. After a signature exists, see B39 | M5a §8.4 |
 | B11 | Sell path | Always direct: `sell(outcome, shares, minNet, deadline, builder)`. Never built or relayed through the API | M5a D39 |
 | B12 | Approvals | Exact amounts, never unlimited: `maxTotal` for a direct buy (spender: the market) and for a Permit2 buy (spender: Permit2); the deposit amount for the pool; the stake amount for staking. Every approval is a separate transaction the user sends | controller default |
 | B13 | Order bounds | Slippage default 50 bps, settable from 10 to 500. `maxTotal = ceil(total × (10,000 + slip) / 10,000)` for buys; `minNet = floor(total × (10,000 − slip) / 10,000)` for sells. Deadline = latest block time + 120 s, capped at `haltTs − 1`. Shares are whole shares, entered as integers and sent as `n × 10^6` base units | M5a §8.4 defaults |
@@ -98,6 +98,7 @@ Every row is a controller default.
 | B36 | Ports | anvil 18701, stub API 18702, preview 18703, dev 18704. All are on loopback and inside the 18700–18749 block | Task |
 | B37 | Labels | Live builds show the network in the header: "Local devnet · test tokens" on 31337, "Robinhood Chain" on 4663. P&L marks before final are labelled estimates. Paper surfaces keep their paper labels | AGENTS.md |
 | B38 | Explorer | Transaction links only when `VITE_CLOSARI_EXPLORER_URL` is set; otherwise the hash is shown as text | controller default |
+| B39 | No second fill after signing | Once the user has signed an order, the site never falls back to a direct buy on its own. A relay that refuses the signed order could still submit it before its deadline, so a fallback could fill twice. The site shows the refusal and offers "Send from your wallet" only after the latest block time passes the signed deadline (at most 120 s), with a fresh quote and deadline | controller default |
 
 ## 3. Layout
 
@@ -205,10 +206,14 @@ apps/site/
    - The typed data is checked (§6.4), then signed with `signTypedData`.
    - `POST /v1/trades/relay {intentId, signature}` returns `{relayId, txHash}`.
    - The site waits for the receipt on its own RPC.
-6. **Direct path**, used otherwise, or when relay answers `RELAY_DISABLED`, `RELAY_ACCOUNT_CAP`,
-   `RELAY_GLOBAL_CAP` or `USDG_MODE_CHANGED`:
+6. **Direct path**, used otherwise, including when the build answers `RELAY_DISABLED`, `RELAY_ACCOUNT_CAP`,
+   `RELAY_GLOBAL_CAP` or `USDG_MODE_CHANGED`, or mode `direct`:
    - an exact approval to the market if the allowance is short;
    - then `buy(outcome, shares, maxTotal, deadline, builder)`, simulated, estimated and sent with the margin.
+
+   When the relay refuses an order the user has already signed, the buy stops there (B39). The review dialog shows
+   the refusal and the signed order's deadline. "Send from your wallet" becomes available once the latest block
+   time passes that deadline, and it starts again from a fresh quote and deadline.
 7. **Result.** The tracker shows sent, confirmed in block N, or reverted with the decoded error name. Account data
    and quotes refetch.
 
