@@ -62,5 +62,6 @@ TEST_DATABASE_URL=postgres://postgres@127.0.0.1:<port>/postgres bun run site:e2e
 Every scenario runs in both modes. The real run differs in two places, each noted in the spec: the settlement
 page and the status row read the settled day (2026-11-24), and the indexer may lag a block or two. The real run
 is not in CI (it needs Postgres, Foundry and a few minutes of chain setup); `site:e2e` stays the CI path.
-On Windows Playwright ends the stack with a hard kill, so its database can outlive the run; the next run drops
-test databases older than an hour (`cleanupTestDatabases`).
+On Windows Playwright ends the stack with a hard kill, so its database can outlive the run. The stack records the
+name of the database it created in a state file in the OS temp folder, and the next start drops exactly that one;
+it never drops other test databases.

@@ -5,15 +5,18 @@
 //   18702  a loopback proxy standing in for the production nginx: it sets X-Real-IP, and the trusted country
 //          header while geo blocking is switched on, and forwards HTTP and the stream to 18706. It also answers
 //          POST /__control with the real mechanisms behind each switch: `geoBlocked` (the country header),
-//          `relayEnabled` (the relay's database pause flag, as `relay:pause` sets it) and `relayRefuse`
+//          `relayEnabled` (the relay's database pause flag, through relay-state.ts's pauseRelay and resumeRelay
+//          as `relay:pause` and `relay:resume` call them) and `relayRefuse`
 //          ("RELAY_FEE_CAP" restarts the API with MAX_FEE_GWEI=0, so the relayer's fee cap is below any base fee).
 // The indexer runs continuously on a fresh database in the TimescaleDB test container (TEST_DATABASE_URL, as M5a's
-// services tests). Prints READY; SIGINT or SIGTERM stops everything and drops the database.
-import { readFileSync } from "node:fs";
+// services tests). Prints READY; SIGINT or SIGTERM stops everything and drops the database. The database's name is
+// kept in a state file in the OS temp folder until it is dropped: Playwright ends this process with a hard kill on
+// Windows, so the next start drops that one database (and only it).
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadApiConfig, openApi } from "@closari/api";
-import { setState } from "@closari/db";
-import { cleanupTestDatabases, freshDatabase, type TestDb } from "@closari/db/testing";
+import { freshDatabase, type TestDb } from "@closari/db/testing";
 import { type Indexer, loadIndexerConfig, openIndexer } from "@closari/indexer";
 import { keyOf } from "@closari/keeper/anvil";
 import type { Server, ServerWebSocket } from "bun";
@@ -21,7 +24,7 @@ import { getAddress } from "viem";
 import type { ApiDeps } from "../../../api/src/deps.ts";
 import { serveApi } from "../../../api/src/serve.ts";
 import { StreamHub } from "../../../api/src/stream.ts";
-import { RELAY_PAUSED, resumeRelay } from "../../../api/src/trade/relay-state.ts";
+import { pauseRelay, resumeRelay } from "../../../api/src/trade/relay-state.ts";
 import { setupChain } from "./chain-setup.ts";
 
 export const ANVIL_PORT = 18701;
@@ -32,6 +35,19 @@ const SITE = join(import.meta.dir, "..", "..");
 /** The country the proxy reports while geo blocking is on: in core's block list. */
 const BLOCKED_COUNTRY = "FR";
 const COUNTRY_HEADER = "x-closari-country";
+/** The database this stack created and has not dropped yet. */
+const DB_STATE = join(tmpdir(), "closari-site-real-stack-db.json");
+const TEST_DB_NAME = /^closari_t_[a-z0-9_]+$/;
+
+function recordedDb(): string | null {
+  try {
+    const name = (JSON.parse(readFileSync(DB_STATE, "utf8")) as { name?: unknown }).name;
+    return typeof name === "string" && TEST_DB_NAME.test(name) ? name : null;
+  } catch {
+    return null;
+  }
+}
+const forgetDb = () => rmSync(DB_STATE, { force: true });
 
 function envFactory(): string {
   const env = readFileSync(join(SITE, "env", "devnet", ".env.devnet"), "utf8");
@@ -75,7 +91,10 @@ async function stop(code: number): Promise<never> {
     if (api) await stopApi(api).catch(() => {});
     await stopMonitor?.().catch(() => {});
     await ix?.close().catch(() => {});
-    await db?.drop().catch(() => {});
+    if (db) {
+      await db.drop().catch(() => {});
+      forgetDb();
+    }
     await anvil?.stop();
   }
   process.exit(code);
@@ -87,10 +106,12 @@ type Up = { up: WebSocket | null; queue: (string | Buffer)[] };
 
 try {
   if (!process.env.TEST_DATABASE_URL) throw new Error("TEST_DATABASE_URL is not set");
-  // Playwright ends this process with a hard kill on Windows, so the database is not always dropped: an earlier
-  // run's (over an hour old, M5a's rule for crashed runs) goes here.
-  await cleanupTestDatabases();
-
+  // Another stack on these ports would still be using the recorded database: refuse before touching it.
+  const busy = await fetch(`http://${HOST}:${API_PORT}/v1/geo`).then(
+    () => true,
+    () => false,
+  );
+  if (busy) throw new Error(`port ${API_PORT} already answers: another stack is running`);
   const chain = await setupChain(
     ANVIL_PORT,
     (a) => {
@@ -107,6 +128,11 @@ try {
 
   db = await freshDatabase();
   const t = db;
+  // The previous run's database, if its process was killed before dropping it; then this run's is recorded.
+  const stale = recordedDb();
+  const name = new URL(t.url).pathname.slice(1);
+  if (stale && stale !== name) await t.sql.unsafe(`drop database if exists ${stale} with (force)`);
+  writeFileSync(DB_STATE, JSON.stringify({ name }));
   ix = await openIndexer(
     loadIndexerConfig({
       DATABASE_URL: t.url,
@@ -151,7 +177,7 @@ try {
     if (typeof body.geoBlocked === "boolean") state.geoBlocked = body.geoBlocked;
     if (typeof body.relayEnabled === "boolean") {
       if (body.relayEnabled) await resumeRelay(t.sql);
-      else await setState(t.sql, RELAY_PAUSED, true);
+      else await pauseRelay(t.sql);
     }
     if ("relayRefuse" in body) {
       const want = body.relayRefuse === "RELAY_FEE_CAP" ? "RELAY_FEE_CAP" : null;
