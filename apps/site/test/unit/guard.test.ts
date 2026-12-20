@@ -49,6 +49,7 @@ const order: Order = {
   outcome: 1,
   shares: 100_000_000n,
   maxTotal: 62_720_000n,
+  deadline: 1_795_640_000n,
   haltTs: HALT,
   builder: ZERO,
 };
@@ -172,9 +173,9 @@ const msg = (b: BuildResponse) => td(b).message as Record<string, unknown>;
 const field = (b: BuildResponse, type: string, i: number) =>
   (td(b).types[type] as { name: string; type: string }[])[i] as { name: string; type: string };
 
-function expectCheck(b: BuildResponse, f: GuardFacts, check: string) {
+function expectCheck(b: BuildResponse, f: GuardFacts, check: string, o: Order = order) {
   try {
-    checkBuild(order, b, f);
+    checkBuild(o, b, f);
   } catch (e) {
     expect(e).toBeInstanceOf(GuardError);
     expect((e as GuardError).check).toBe(check);
@@ -206,6 +207,22 @@ describe("intent hash", () => {
 describe("checkBuild: EIP-3009", () => {
   test("a good build passes", () => {
     expect(() => checkBuild(order, eip3009Build(), facts)).not.toThrow();
+  });
+  test("returns the checked typed data in signing form", () => {
+    const b = eip3009Build();
+    const s = checkBuild(order, b, facts);
+    expect(s).toEqual(typedDataForSigning(td(b)));
+    expect(s?.message.value).toBe(62_720_000n);
+  });
+  test("a deadline past the requested deadline fails intent.deadline (B39)", () => {
+    const b = eip3009Build();
+    b.intent.deadline = 1795640001; // still before haltTs
+    expectCheck(b, facts, "intent.deadline");
+  });
+  test("a deadline past haltTs fails intent.deadline even with a later requested deadline", () => {
+    const b = eip3009Build();
+    b.intent.deadline = HALT + 1;
+    expectCheck(b, facts, "intent.deadline", { ...order, deadline: BigInt(HALT + 50) });
   });
   test("isMarket false gives market.known", () => {
     expectCheck(eip3009Build(), { ...facts, isMarket: false }, "market.known");
@@ -529,7 +546,7 @@ describe("checkBuild: direct", () => {
     const b = eip3009Build();
     b.mode = "direct";
     b.typedData = null;
-    expect(() => checkBuild(order, b, facts)).not.toThrow();
+    expect(checkBuild(order, b, facts)).toBeNull();
     b.intent.maxTotal = "62720001";
     expectCheck(b, facts, "intent.maxTotal");
   });

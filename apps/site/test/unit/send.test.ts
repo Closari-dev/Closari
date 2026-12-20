@@ -4,9 +4,11 @@ import {
   type Address,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
+  EstimateGasExecutionError,
   encodeErrorResult,
   getAddress,
   type Hex,
+  InsufficientFundsError,
   type PublicClient,
   UserRejectedRequestError,
   type WalletClient,
@@ -16,10 +18,12 @@ import {
   decodeRevert,
   ERROR_TEXT,
   GAS_MARGIN_BPS,
+  NO_GAS_TEXT,
   sendCall,
   TxError,
   type TxStep,
   toTxError,
+  UNKNOWN_TEXT,
   waitForHash,
   withMargin,
 } from "../../src/live/tx/send.ts";
@@ -143,6 +147,7 @@ function stubs(
   o: {
     simulate?: () => Promise<unknown>;
     status?: "success" | "reverted";
+    waitFails?: boolean;
     write?: () => Promise<Hex>;
   } = {},
 ) {
@@ -162,6 +167,7 @@ function stubs(
     waitForTransactionReceipt: async (a: { hash: Hex }) => {
       log.push("wait");
       expect(a.hash).toBe(HASH);
+      if (o.waitFails) throw new Error("timed out");
       return { status: o.status ?? "success", blockNumber: 7n, transactionHash: HASH, to: MARKET };
     },
   } as unknown as PublicClient;
@@ -175,6 +181,34 @@ function stubs(
   } as unknown as WalletClient;
   return { log, writes, d: { reader, wallet, account: ACCOUNT as Address } };
 }
+
+describe("preparation failures", () => {
+  test("insufficient funds reads as a network fee shortfall", async () => {
+    const funds = new EstimateGasExecutionError(new InsufficientFundsError(), {
+      account: undefined,
+    });
+    const s = stubs({ simulate: () => Promise.reject(funds) });
+    const steps: TxStep[] = [];
+    await expect(
+      sendCall(s.d, call, "Buy shares", (x) => steps.push({ ...x })),
+    ).rejects.toMatchObject({
+      kind: "wallet",
+      message: NO_GAS_TEXT,
+    });
+    expect(steps.at(-1)).toMatchObject({ status: "failed", error: NO_GAS_TEXT });
+    expect(
+      toTxError({ message: "insufficient funds for gas * price + value" }, "wallet").message,
+    ).toBe(NO_GAS_TEXT);
+  });
+  test("any other non-revert failure reads as could not be prepared", async () => {
+    const s = stubs({ simulate: () => Promise.reject(new Error("socket hang up")) });
+    await expect(sendCall(s.d, call, "Buy shares", () => {})).rejects.toMatchObject({
+      kind: "network",
+      message: "The transaction could not be prepared.",
+    });
+    expect(s.log).toEqual(["simulate"]);
+  });
+});
 
 describe("sendCall", () => {
   test("simulates, estimates, sends with the margin and waits", async () => {
@@ -232,6 +266,41 @@ describe("sendCall", () => {
 });
 
 describe("waitForHash", () => {
+  test("a wait that times out is unknown, keeps the hash and is never failed", async () => {
+    const s = stubs({ waitFails: true });
+    const steps: TxStep[] = [];
+    const err = await waitForHash(s.d, HASH, "Deposit", (x) => steps.push({ ...x })).catch(
+      (e) => e,
+    );
+    expect(err).toBeInstanceOf(TxError);
+    expect((err as TxError).hash).toBe(HASH);
+    expect((err as TxError).message).toBe(UNKNOWN_TEXT);
+    expect(steps.map((x) => x.status)).toEqual(["sent", "unknown"]);
+    expect(steps[1]).toMatchObject({ hash: HASH, error: UNKNOWN_TEXT });
+  });
+  test("sendCall shows a lost receipt as unknown", async () => {
+    const s = stubs({ waitFails: true });
+    const steps: TxStep[] = [];
+    await expect(
+      sendCall(s.d, call, "Buy shares", (x) => steps.push({ ...x })),
+    ).rejects.toBeInstanceOf(TxError);
+    expect(steps.map((x) => x.status)).toEqual(["wallet", "sent", "unknown"]);
+  });
+  test("a verify rejection with a TxError is failed; a verify read error is unknown", async () => {
+    const s = stubs();
+    const steps: TxStep[] = [];
+    const bad = () => Promise.reject(new TxError("revert", null, "not filled."));
+    await expect(
+      waitForHash(s.d, HASH, "Buy shares", (x) => steps.push({ ...x }), { verify: bad }),
+    ).rejects.toMatchObject({ message: "not filled." });
+    expect(steps.at(-1)?.status).toBe("failed");
+    const lost = () => Promise.reject(new Error("rpc down"));
+    const err = await waitForHash(s.d, HASH, "Buy shares", (x) => steps.push({ ...x }), {
+      verify: lost,
+    }).catch((e) => e);
+    expect((err as TxError).hash).toBe(HASH);
+    expect(steps.at(-1)?.status).toBe("unknown");
+  });
   test("refuses a receipt sent to another contract when `to` is given", async () => {
     const s = stubs();
     const steps: TxStep[] = [];

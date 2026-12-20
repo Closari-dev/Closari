@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { lMSRMarketAbi } from "@closari/core";
 import {
   type Address,
+  encodeAbiParameters,
+  encodeEventTopics,
   getAddress,
   type Hex,
   hashDomain,
   type PublicClient,
+  parseSignature,
   type WalletClient,
 } from "viem";
 import { type ApiClient, ApiError } from "../../src/live/api/client.ts";
@@ -19,14 +23,18 @@ import {
   claimWithdrawal,
   deposit,
   type FlowDeps,
+  RelayRefused,
+  requestWithdraw,
   sell,
+  sendSignedBuy,
   signApiKeyLink,
   stake,
+  unstake,
   withdrawInstant,
 } from "../../src/live/tx/flows.ts";
 import { GuardError, intentFromApi, intentHash } from "../../src/live/tx/guard.ts";
 import { deadlineFor, maxTotalFor, minNetFor, minOut } from "../../src/live/tx/order.ts";
-import type { TxStep } from "../../src/live/tx/send.ts";
+import { TxError, type TxStep, UNKNOWN_TEXT } from "../../src/live/tx/send.ts";
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
 const ACCOUNT = getAddress("0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
@@ -36,7 +44,7 @@ const BUILDER = A(0x9);
 const SALT: Hex = `0x${"01".repeat(32)}`;
 const TX: Hex = `0x${"aa".repeat(32)}`;
 const RELAY_TX: Hex = `0x${"bb".repeat(32)}`;
-const SIG: Hex = `0x${"cc".repeat(65)}`;
+const SIG: Hex = `0x${"cc".repeat(32)}${"0d".repeat(32)}1b`;
 const WITNESS_TYPE_STRING =
   "ClosariTrade witness)ClosariTrade(address market,address owner,uint8 outcome,uint256 shares,uint256 maxTotal,uint64 deadline,address builder,bytes32 salt)TokenPermissions(address token,uint256 amount)";
 
@@ -184,7 +192,31 @@ type Opts = {
   build?: (req: BuildRequest) => Promise<BuildResponse>;
   relay?: () => Promise<{ relayId: number; txHash: Hex }>;
   receiptTo?: Address;
+  receiptLogs?: unknown[];
+  receiptFails?: boolean;
+  blockTs?: number[];
 };
+
+function tradeLog(o: { market?: Address; owner?: Address; isBuy?: boolean; shares?: bigint } = {}) {
+  return {
+    address: o.market ?? MARKET,
+    topics: encodeEventTopics({
+      abi: lMSRMarketAbi,
+      eventName: "Trade",
+      args: { owner: o.owner ?? ACCOUNT, outcome: 1, builder: BUILDER },
+    }),
+    data: encodeAbiParameters(
+      [
+        { type: "bool" },
+        { type: "uint256" },
+        { type: "uint256" },
+        { type: "uint256" },
+        { type: "uint256[]" },
+      ],
+      [o.isBuy ?? true, o.shares ?? 100_000_000n, 60_000_000n, 2_400_000n, [1n, 2n]],
+    ),
+  };
+}
 type Write = { address: Address; functionName: string; args: readonly unknown[]; gas: bigint };
 
 function harness(o: Opts = {}) {
@@ -200,6 +232,7 @@ function harness(o: Opts = {}) {
     PERMIT2,
     WITNESS_TYPE_STRING,
     allowance: 0n,
+    authorizationState: true,
     ...o.answers,
   };
   const reader = {
@@ -217,7 +250,9 @@ function harness(o: Opts = {}) {
     },
     getBlock: async () => {
       log.push("getBlock");
-      return { number: 10n, timestamp: BigInt(BLOCK_TS) };
+      const n = log.filter((x) => x === "getBlock").length - 1;
+      const ts = o.blockTs?.[Math.min(n, o.blockTs.length - 1)] ?? BLOCK_TS;
+      return { number: 10n, timestamp: BigInt(ts) };
     },
     simulateContract: async () => {
       log.push("simulateContract");
@@ -229,11 +264,13 @@ function harness(o: Opts = {}) {
     },
     waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => {
       log.push("waitForTransactionReceipt");
+      if (o.receiptFails) throw new Error("timed out");
       return {
         status: "success",
         blockNumber: 9n,
         transactionHash: hash,
         to: o.receiptTo ?? (hash === RELAY_TX ? MARKET : writes.at(-1)?.address),
+        logs: o.receiptLogs ?? (hash === RELAY_TX ? [tradeLog()] : []),
       };
     },
   } as unknown as PublicClient;
@@ -299,7 +336,9 @@ describe("buy", () => {
       "signTypedData",
       "relay",
       "waitForTransactionReceipt",
+      "authorizationState",
     ]);
+    expect(h.reads.find((x) => x.functionName === "authorizationState")?.blockNumber).toBe(9n);
     expect(h.writes).toEqual([]);
     expect(h.reads.find((x) => x.functionName === "quoteBuy")?.blockNumber).toBe(10n);
     expect(h.builds[0]).toEqual({
@@ -333,21 +372,111 @@ describe("buy", () => {
     expect((h.signs[0] as Record<string, unknown>).primaryType).toBe("PermitWitnessTransferFrom");
   });
 
-  test("RELAY_DISABLED from relay falls back to a direct buy with an exact approval", async () => {
-    const h = harness({ relay: relayed("RELAY_DISABLED") });
+  test.each(["RELAY_DISABLED", "RELAY_ACCOUNT_CAP", "GEO_BLOCKED", "SIGNATURE_INVALID"])(
+    "%s from relay after signing throws RelayRefused and never sends a direct buy (B39)",
+    async (code) => {
+      const h = harness({ relay: relayed(code) });
+      const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);
+      expect(err).toBeInstanceOf(RelayRefused);
+      const r = err as RelayRefused;
+      expect(r.code).toBe(code);
+      expect(r.txHash).toBeNull();
+      expect(r.signed.mode).toBe("eip3009");
+      expect(r.signed.signature).toBe(SIG);
+      expect(r.signed.deadline).toBe(DEADLINE);
+      expect(r.signed.intent.maxTotal).toBe(MAX_TOTAL);
+      expect(r.signed.intentId).toBe(intentHash(r.signed.intent));
+      expect(h.writes).toEqual([]);
+      expect(h.log.filter((x) => x.startsWith("write:"))).toEqual([]);
+      expect(h.steps.at(-1)).toMatchObject({ status: "failed", label: "Sign the order" });
+    },
+  );
+
+  test("a relay timeout after signing is unknown, not failed", async () => {
+    const h = harness({ relay: relayed("TIMEOUT") });
+    const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);
+    expect(err).toBeInstanceOf(RelayRefused);
+    expect(h.steps.at(-1)).toMatchObject({ status: "unknown", error: UNKNOWN_TEXT });
+    expect(h.writes).toEqual([]);
+  });
+
+  test("a receipt wait that fails after relay keeps the hash and is unknown", async () => {
+    const h = harness({ receiptFails: true });
+    const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);
+    expect(err).toBeInstanceOf(RelayRefused);
+    expect((err as RelayRefused).code).toBe("UNCONFIRMED");
+    expect((err as RelayRefused).txHash).toBe(RELAY_TX);
+    expect(h.steps.at(-1)).toMatchObject({ status: "unknown", hash: RELAY_TX });
+    expect(h.writes).toEqual([]);
+  });
+
+  test("a relay receipt without this owner's Trade log is not shown as filled", async () => {
+    for (const logs of [
+      [],
+      [tradeLog({ owner: A(0x55) })],
+      [tradeLog({ market: A(0x56) })],
+      [tradeLog({ isBuy: false })],
+    ]) {
+      const h = harness({ receiptLogs: logs });
+      const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);
+      expect(err).toBeInstanceOf(TxError);
+      expect((err as TxError).message).toBe(
+        "The relay's transaction does not show this order filled.",
+      );
+      expect(h.steps.at(-1)?.status).toBe("failed");
+    }
+  });
+
+  test("an EIP-3009 relay with an unused authorization is not shown as filled", async () => {
+    const h = harness({ answers: { authorizationState: false } });
+    const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);
+    expect(err).toBeInstanceOf(TxError);
+    expect((err as TxError).message).toBe(
+      "The relay's transaction does not show this order filled.",
+    );
+    expect(h.steps.at(-1)?.status).toBe("failed");
+  });
+
+  test("a build-time fallback re-reads chain time for the direct deadline", async () => {
+    const h = harness({
+      build: relayed("RELAY_DISABLED") as never,
+      blockTs: [BLOCK_TS, BLOCK_TS + 30],
+    });
     const r = await buy(h.d, buyInput, h.onStep);
     expect(r).toEqual({ path: "direct", hash: TX });
-    const afterRelay = h.log.slice(h.log.indexOf("relay") + 1);
-    expect(afterRelay.filter((x) => x === "allowance" || x.startsWith("write:"))).toEqual([
-      "allowance",
-      "write:approve",
-      "write:buy",
-    ]);
+    expect(h.log.filter((x) => x === "getBlock")).toHaveLength(2);
+    expect(h.builds[0]?.deadline).toBe(Number(DEADLINE));
     expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
       [contracts.usdg, "approve", [MARKET, MAX_TOTAL]],
-      [MARKET, "buy", [1, 100_000_000n, MAX_TOTAL, DEADLINE, BUILDER]],
+      [MARKET, "buy", [1, 100_000_000n, MAX_TOTAL, deadlineFor(BLOCK_TS + 30, HALT), BUILDER]],
     ]);
     expect(h.writes[1]?.gas).toBe(100_000n);
+  });
+
+  test("a Permit2 build when the market reports no PERMIT2 is refused before signing", async () => {
+    const h = harness({
+      build: async (req) => buildFor(req, "permit2"),
+      answers: { PERMIT2: null },
+    });
+    await expect(buy(h.d, buyInput, h.onStep)).rejects.toMatchObject({ check: "typed.domain" });
+    expect(h.log).not.toContain("signTypedData");
+    expect(h.writes).toEqual([]);
+  });
+
+  test("a build whose deadline is past the requested one is refused (B39)", async () => {
+    const h = harness({
+      build: async (req) => buildFor({ ...req, deadline: (req.deadline as number) + 1 }, "eip3009"),
+    });
+    await expect(buy(h.d, buyInput, h.onStep)).rejects.toMatchObject({ check: "intent.deadline" });
+    expect(h.log).not.toContain("signTypedData");
+  });
+
+  test.each([5, 501, 50.5, Number.NaN])("slippage %p is refused, never clamped", async (bps) => {
+    const h = harness();
+    await expect(buy(h.d, { ...buyInput, slippageBps: bps }, h.onStep)).rejects.toBeInstanceOf(
+      RangeError,
+    );
+    expect(h.log).toEqual([]);
   });
 
   test.each(["RELAY_DISABLED", "RELAY_ACCOUNT_CAP", "RELAY_GLOBAL_CAP", "USDG_MODE_CHANGED"])(
@@ -428,7 +557,91 @@ describe("buy", () => {
   });
 });
 
+async function refusedOrder(mode: "eip3009" | "permit2"): Promise<RelayRefused> {
+  const h = harness({
+    relay: relayed("RELAY_DISABLED"),
+    build: async (req) => buildFor(req, mode),
+  });
+  return (await buy(h.d, buyInput, h.onStep).catch((e) => e)) as RelayRefused;
+}
+
+describe("sendSignedBuy", () => {
+  const tuple = {
+    market: MARKET,
+    owner: ACCOUNT,
+    outcome: 1,
+    shares: 100_000_000n,
+    maxTotal: MAX_TOTAL,
+    deadline: DEADLINE,
+    builder: BUILDER,
+    salt: SALT,
+  };
+  test("encodes buyWithAuthorization with the exact signed intent and split signature", async () => {
+    const refused = await refusedOrder("eip3009");
+    const h = harness();
+    const hash = await sendSignedBuy(h.d, refused.signed, h.onStep);
+    expect(hash).toBe(TX);
+    const { r, s: sv } = parseSignature(SIG);
+    expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
+      [MARKET, "buyWithAuthorization", [tuple, 0n, DEADLINE, 27, r, sv]],
+    ]);
+    expect(h.writes[0]?.gas).toBe(100_000n);
+    expect(h.log.slice(0, 2)).toEqual(["isMarket", "getBlock"]);
+    expect(h.log).toContain("simulateContract");
+  });
+  test("encodes buyWithPermit2 with the signed permit and signature", async () => {
+    const refused = await refusedOrder("permit2");
+    expect(refused.signed.mode).toBe("permit2");
+    const h = harness();
+    await sendSignedBuy(h.d, refused.signed, h.onStep);
+    expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
+      [
+        MARKET,
+        "buyWithPermit2",
+        [
+          tuple,
+          {
+            permitted: { token: contracts.usdg, amount: MAX_TOTAL },
+            nonce: 5n,
+            deadline: DEADLINE,
+          },
+          SIG,
+        ],
+      ],
+    ]);
+  });
+  test("an expired signed order is refused and never sent", async () => {
+    const refused = await refusedOrder("eip3009");
+    for (const ts of [Number(DEADLINE), Number(DEADLINE) + 1]) {
+      const h = harness({ blockTs: [ts] });
+      await expect(sendSignedBuy(h.d, refused.signed, h.onStep)).rejects.toMatchObject({
+        check: "intent.deadline",
+      });
+      expect(h.writes).toEqual([]);
+    }
+  });
+  test("an unknown market is refused", async () => {
+    const refused = await refusedOrder("eip3009");
+    const h = harness({ isMarket: false });
+    await expect(sendSignedBuy(h.d, refused.signed, h.onStep)).rejects.toMatchObject({
+      check: "market.known",
+    });
+    expect(h.writes).toEqual([]);
+  });
+});
+
 describe("sell", () => {
+  test("refuses a market the factory does not know", async () => {
+    const h = harness({ isMarket: false });
+    await expect(
+      sell(
+        h.d,
+        { market: MARKET, outcome: 1, shares: 5n, quotedNet: 1n, slippageBps: 50, haltTs: HALT },
+        h.onStep,
+      ),
+    ).rejects.toMatchObject({ check: "market.known" });
+    expect(h.log).toEqual(["isMarket"]);
+  });
   test("re-quotes on chain and sends with minNet", async () => {
     const h = harness();
     const minNet = minNetFor(49_100_000n, 50);
@@ -530,6 +743,19 @@ describe("pool", () => {
     // gross = floor(333 × 1_000_001 / 1_000_000) = 333, fee = ceil(9.99) = 1, assets = 332
     expect(h.writes[0]?.args[2]).toBe(minOut(332n, 10));
   });
+  test("deposit refuses out-of-range slippage", async () => {
+    const h = harness({ answers: { navDeposit: 2n, totalSupply: 1n } });
+    await expect(deposit(h.d, 1_000_000n, 1000, h.onStep)).rejects.toBeInstanceOf(RangeError);
+    expect(h.writes).toEqual([]);
+  });
+  test("requestWithdraw sends requestWithdraw(shares, account)", async () => {
+    const h = harness();
+    expect(await requestWithdraw(h.d, 42n, h.onStep)).toBe(TX);
+    expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
+      [contracts.pool, "requestWithdraw", [42n, ACCOUNT]],
+    ]);
+    expect(h.steps[0]?.label).toBe("Request withdrawal");
+  });
   test("claimWithdrawal returns null when nothing is owed", async () => {
     const h = harness({ answers: { owedWithdrawal: 0n } });
     expect(await claimWithdrawal(h.d, h.onStep)).toBeNull();
@@ -553,6 +779,14 @@ describe("staking and builder", () => {
       [contracts.staking, "stake", [500n]],
     ]);
     expect(h.steps.find((s) => s.status === "wallet")?.label).toBe("Approve CLSR");
+  });
+  test("unstake sends unstake(amount) with no approval", async () => {
+    const h = harness();
+    expect(await unstake(h.d, 300n, h.onStep)).toBe(TX);
+    expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
+      [contracts.staking, "unstake", [300n]],
+    ]);
+    expect(h.steps[0]?.label).toBe("Unstake");
   });
   test("claimBuilder sends claimBuilder(account, markets) to the router", async () => {
     const h = harness();

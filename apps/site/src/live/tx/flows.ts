@@ -1,5 +1,13 @@
-import { clsrStakingAbi, feeRouterAbi, housePoolAbi, lMSRMarketAbi } from "@closari/core";
-import type { Abi, Address, Hex, WalletClient } from "viem";
+import { clsrStakingAbi, feeRouterAbi, housePoolAbi, iUSDGAbi, lMSRMarketAbi } from "@closari/core";
+import {
+  type Abi,
+  type Address,
+  decodeEventLog,
+  type Hex,
+  parseSignature,
+  type TransactionReceipt,
+  type WalletClient,
+} from "viem";
 import { type ApiClient, ApiError } from "../api/client.ts";
 import type { BuildResponse } from "../api/types.ts";
 import { type Contracts, withMarketFacts } from "../chain/discover.ts";
@@ -8,10 +16,19 @@ import {
   checkBuild,
   checkQuoteBound,
   GuardError,
+  type Intent,
+  intentFromApi,
   type Order,
-  typedDataForSigning,
+  type Signable,
 } from "./guard.ts";
-import { clampSlippage, deadlineFor, maxTotalFor, minNetFor, minOut } from "./order.ts";
+import {
+  deadlineFor,
+  maxTotalFor,
+  minNetFor,
+  minOut,
+  SLIPPAGE_MAX_BPS,
+  SLIPPAGE_MIN_BPS,
+} from "./order.ts";
 import {
   type Call,
   failStep,
@@ -21,6 +38,7 @@ import {
   TxError,
   type TxStep,
   toTxError,
+  UNKNOWN_TEXT,
   waitForHash,
 } from "./send.ts";
 
@@ -98,10 +116,19 @@ async function send(d: FlowDeps, call: Call, label: string, onStep: OnStep): Pro
   return (await sendCall(d, call, label, onStep)).transactionHash;
 }
 
-async function requireMarket(d: FlowDeps, market: Address): Promise<void> {
-  if (!(await d.isMarket(market))) {
-    throw new GuardError("market.known", "This is not a Closari market.");
+/** Returns the factory's answer (always true: false throws), for GuardFacts.isMarket. */
+async function requireMarket(d: FlowDeps, market: Address): Promise<boolean> {
+  const known = await d.isMarket(market);
+  if (known !== true) throw new GuardError("market.known", "This is not a Closari market.");
+  return known;
+}
+
+/** The UI clamps slippage on input; an out-of-range value reaching a flow is a bug, never clamped here. */
+function requireSlippage(bps: number): number {
+  if (!Number.isInteger(bps) || bps < SLIPPAGE_MIN_BPS || bps > SLIPPAGE_MAX_BPS) {
+    throw new RangeError("slippage out of range");
   }
+  return bps;
 }
 
 async function latest(d: FlowDeps): Promise<{ number: bigint; ts: number }> {
@@ -148,10 +175,110 @@ export async function ensureAllowance(
   );
 }
 
+/** An order the user signed, with what is needed to send it from the wallet (B39). */
+export type SignedBuy = {
+  mode: "eip3009" | "permit2";
+  intent: Intent;
+  intentId: Hex;
+  signature: Hex;
+  deadline: bigint;
+  permit: {
+    permitted: { token: Address; amount: bigint };
+    nonce: bigint;
+    deadline: bigint;
+  } | null;
+};
+
+/**
+ * The relay refused or failed an order the user already signed. The site never sends a separate
+ * direct buy for it (B39); the UI may offer sendSignedBuy until `signed.deadline`.
+ */
+export class RelayRefused extends Error {
+  constructor(
+    readonly signed: SignedBuy,
+    readonly code: string,
+    readonly txHash: Hex | null,
+  ) {
+    super(
+      "The relay did not confirm this signed order. You can send it from your wallet until it expires.",
+    );
+    this.name = "RelayRefused";
+  }
+}
+
+const NOT_FILLED = "The relay's transaction does not show this order filled.";
+// Relay answers after which the API may still have submitted: shown as unknown, not failed.
+const MAYBE_SUBMITTED = new Set(["NETWORK", "TIMEOUT", "BAD_RESPONSE", "INTERNAL", "UPSTREAM_RPC"]);
+
+const sameAddr = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** The receipt must hold the market's Trade log for this owner's buy; for EIP-3009 the nonce must be used. */
+function proveFill(d: FlowDeps, signed: SignedBuy) {
+  return async (receipt: TransactionReceipt): Promise<void> => {
+    const t = signed.intent;
+    const traded = receipt.logs.some((log) => {
+      if (!sameAddr(log.address, t.market)) return false;
+      try {
+        const ev = decodeEventLog({
+          abi: lMSRMarketAbi,
+          eventName: "Trade",
+          data: log.data,
+          topics: log.topics,
+        });
+        return (
+          sameAddr(ev.args.owner, t.owner) &&
+          ev.args.isBuy &&
+          ev.args.outcome === t.outcome &&
+          ev.args.shares === t.shares
+        );
+      } catch {
+        return false;
+      }
+    });
+    if (!traded) throw new TxError("revert", null, NOT_FILLED);
+    if (signed.mode === "eip3009") {
+      const used = await d.reader.readContract({
+        address: d.contracts.usdg,
+        abi: iUSDGAbi,
+        functionName: "authorizationState",
+        args: [t.owner, signed.intentId],
+        blockNumber: receipt.blockNumber,
+      });
+      if (used !== true) throw new TxError("revert", null, NOT_FILLED);
+    }
+  };
+}
+
+function signedFrom(b: BuildResponse, s: Signable, signature: Hex): SignedBuy {
+  const intent = intentFromApi(b.intent);
+  let permit: SignedBuy["permit"] = null;
+  if (b.mode === "permit2") {
+    const m = s.message as {
+      permitted: { token: Address; amount: bigint };
+      nonce: bigint;
+      deadline: bigint;
+    };
+    permit = {
+      permitted: { token: m.permitted.token, amount: m.permitted.amount },
+      nonce: m.nonce,
+      deadline: m.deadline,
+    };
+  }
+  return {
+    mode: b.mode as SignedBuy["mode"],
+    intent,
+    intentId: b.intentId.toLowerCase() as Hex,
+    signature,
+    deadline: intent.deadline,
+    permit,
+  };
+}
+
 async function relayBuy(
   d: FlowDeps,
   b: BuildResponse,
   order: Order,
+  isMarket: boolean,
   onStep: OnStep,
 ): Promise<{ path: "relay"; hash: Hex }> {
   const usdgDomainSeparator = await d.reader.readContract({
@@ -160,14 +287,15 @@ async function relayBuy(
     functionName: "DOMAIN_SEPARATOR",
   });
   const facts = await withMarketFacts(d.reader, d.contracts, order.market);
-  checkBuild(order, b, {
+  const typed = checkBuild(order, b, {
     chainId: d.cfg.chainId,
     usdg: d.contracts.usdg,
     usdgDomainSeparator,
     permit2: facts.permit2,
     witnessTypeString: facts.witnessTypeString,
-    isMarket: true, // requireMarket passed before the build
+    isMarket,
   });
+  if (typed === null) throw new GuardError("typed.present", "The order has nothing to sign.");
   if (b.mode === "permit2") {
     await ensureAllowance(
       d,
@@ -181,26 +309,40 @@ async function relayBuy(
   onStep({ ...base, status: "wallet", block: null, error: null });
   let signature: Hex;
   try {
-    // checkBuild ran on typedDataForSigning's output, so what is signed is what was checked.
-    signature = await d.wallet.signTypedData({
-      account: d.account,
-      ...typedDataForSigning(b.typedData as NonNullable<BuildResponse["typedData"]>),
-    } as never);
+    // Exactly the object checkBuild checked.
+    signature = await d.wallet.signTypedData({ account: d.account, ...typed } as never);
   } catch (e) {
     throw failStep(onStep, base, toTxError(e, "wallet"));
   }
+  const signed = signedFrom(b, typed, signature);
+
+  // From here on a signature exists: never a separate direct buy (B39).
   let txHash: Hex;
   try {
     txHash = (await d.api.relay({ intentId: b.intentId, signature })).data.txHash;
   } catch (e) {
-    const text =
-      e instanceof ApiError && FALLBACK.has(e.code)
-        ? "The relay is not available, so the buy is sent directly."
-        : "The relay could not send the order.";
-    onStep({ ...base, status: "failed", block: null, error: text });
+    const code = e instanceof ApiError ? e.code : "UNKNOWN";
+    const maybe = !(e instanceof ApiError) || MAYBE_SUBMITTED.has(e.code);
+    onStep({
+      ...base,
+      status: maybe ? "unknown" : "failed",
+      block: null,
+      error: maybe ? UNKNOWN_TEXT : "The relay refused this order.",
+    });
+    throw new RelayRefused(signed, code, null);
+  }
+  try {
+    await waitForHash(d, txHash, "Buy shares", onStep, {
+      id: base.id,
+      to: order.market,
+      verify: proveFill(d, signed),
+    });
+  } catch (e) {
+    // Not seen on chain yet: the same single-use authorization can still be sent, at most one fill.
+    if (e instanceof TxError && e.hash !== null)
+      throw new RelayRefused(signed, "UNCONFIRMED", txHash);
     throw e;
   }
-  await waitForHash(d, txHash, "Buy shares", onStep, { id: base.id, to: order.market });
   return { path: "relay", hash: txHash };
 }
 
@@ -210,7 +352,8 @@ export async function buy(
   i: BuyInput,
   onStep: OnStep,
 ): Promise<{ path: "relay" | "direct"; hash: Hex }> {
-  await requireMarket(d, i.market);
+  const slippage = requireSlippage(i.slippageBps);
+  const isMarket = await requireMarket(d, i.market);
   const block = await latest(d);
   const [gross, fee] = await d.reader.readContract({
     address: i.market,
@@ -219,22 +362,24 @@ export async function buy(
     args: [i.outcome, i.shares, d.account],
     blockNumber: block.number,
   });
-  const maxTotal = maxTotalFor(i.quotedTotal, clampSlippage(i.slippageBps));
+  const maxTotal = maxTotalFor(i.quotedTotal, slippage);
   checkQuoteBound("buy", gross + fee, maxTotal);
-  const deadline = deadlineAt(block.ts, i.haltTs);
+  let deadline = deadlineAt(block.ts, i.haltTs);
   const order: Order = {
     market: i.market,
     owner: d.account,
     outcome: i.outcome,
     shares: i.shares,
     maxTotal,
+    deadline,
     haltTs: i.haltTs,
     builder: d.cfg.builder,
   };
 
   if (i.relayAllowed) {
+    let b: BuildResponse | null = null;
     try {
-      const b = (
+      b = (
         await d.api.build({
           market: i.market,
           owner: d.account,
@@ -247,10 +392,15 @@ export async function buy(
           mode: "auto",
         })
       ).data;
-      if (b.mode === "eip3009" || b.mode === "permit2") return await relayBuy(d, b, order, onStep);
     } catch (e) {
+      // Build-time answers only: nothing is signed yet, so the direct path is safe.
       if (!(e instanceof ApiError && FALLBACK.has(e.code))) throw e;
     }
+    if (b !== null && (b.mode === "eip3009" || b.mode === "permit2")) {
+      return relayBuy(d, b, order, isMarket, onStep);
+    }
+    // Falling back after a round trip to the API: re-read chain time for the direct deadline.
+    deadline = deadlineAt((await latest(d)).ts, i.haltTs);
   }
 
   await ensureAllowance(d, d.contracts.usdg, i.market, maxTotal, onStep);
@@ -268,6 +418,53 @@ export async function buy(
   return { path: "direct", hash };
 }
 
+/**
+ * B39: sends an order the user already signed, from the user's wallet, on the user's explicit action.
+ * The authorization is single-use, so whoever submits it, it fills at most once.
+ */
+export async function sendSignedBuy(d: FlowDeps, signed: SignedBuy, onStep: OnStep): Promise<Hex> {
+  const t = signed.intent;
+  await requireMarket(d, t.market);
+  const block = await latest(d);
+  if (BigInt(block.ts) >= signed.deadline) {
+    throw new GuardError(
+      "intent.deadline",
+      "This signed order has expired. Start again from a fresh quote.",
+    );
+  }
+  const tuple = {
+    market: t.market,
+    owner: t.owner,
+    outcome: t.outcome,
+    shares: t.shares,
+    maxTotal: t.maxTotal,
+    deadline: t.deadline,
+    builder: t.builder,
+    salt: t.salt,
+  };
+  let call: Call;
+  if (signed.mode === "eip3009") {
+    const sig = parseSignature(signed.signature);
+    const v = sig.v !== undefined ? Number(sig.v) : 27 + sig.yParity;
+    call = {
+      address: t.market,
+      abi: lMSRMarketAbi,
+      functionName: "buyWithAuthorization",
+      args: [tuple, 0n, signed.deadline, v, sig.r, sig.s],
+    };
+  } else {
+    if (signed.permit === null)
+      throw new GuardError("typed.present", "The Permit2 data is missing.");
+    call = {
+      address: t.market,
+      abi: lMSRMarketAbi,
+      functionName: "buyWithPermit2",
+      args: [tuple, signed.permit, signed.signature],
+    };
+  }
+  return send(d, call, "Buy shares", onStep);
+}
+
 /** Spec §6.3: on-chain re-quote, minNet, then a direct sell. */
 export async function sell(d: FlowDeps, i: SellInput, onStep: OnStep): Promise<Hex> {
   await requireMarket(d, i.market);
@@ -279,7 +476,7 @@ export async function sell(d: FlowDeps, i: SellInput, onStep: OnStep): Promise<H
     args: [i.outcome, i.shares, d.account],
     blockNumber: block.number,
   });
-  const minNet = minNetFor(i.quotedNet, clampSlippage(i.slippageBps));
+  const minNet = minNetFor(i.quotedNet, requireSlippage(i.slippageBps));
   checkQuoteBound("sell", gross - fee, minNet);
   const deadline = deadlineAt(block.ts, i.haltTs);
   return send(
@@ -352,7 +549,7 @@ export async function deposit(
     if (nav === 0n) throw new TxError("revert", "PoolInsolvent", "The pool cannot take deposits.");
     expected = (assets * supply) / nav;
   }
-  const minShares = minOut(expected, clampSlippage(slippageBps));
+  const minShares = minOut(expected, requireSlippage(slippageBps));
   await ensureAllowance(d, d.contracts.usdg, pool, assets, onStep);
   return send(
     d,
@@ -400,7 +597,7 @@ export async function withdrawInstant(
   const gross = supply === 0n ? 0n : (shares * nav) / supply;
   const fee = (gross * exitFeeBps + BPS - 1n) / BPS;
   const expected = gross - fee;
-  const minAssets = minOut(expected, clampSlippage(slippageBps));
+  const minAssets = minOut(expected, requireSlippage(slippageBps));
   return send(
     d,
     {

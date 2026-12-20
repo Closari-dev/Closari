@@ -37,6 +37,8 @@ export type Order = {
   outcome: number;
   shares: bigint;
   maxTotal: bigint;
+  /** The deadline the site asked the API for (latest block time + 120 s, before haltTs). */
+  deadline: bigint;
   haltTs: number;
   builder: Address;
 };
@@ -61,7 +63,7 @@ export class GuardError extends Error {
 }
 
 type Field = { name: string; type: string };
-type Signable = {
+export type Signable = {
   domain: TypedDataDomain;
   types: Record<string, TypedDataParameter[]>;
   primaryType: string;
@@ -292,8 +294,11 @@ function checkPermit2(s: Signable, intent: Intent, facts: GuardFacts): void {
   );
 }
 
-/** Throws GuardError naming the first failed check (spec §6.4, in the brief's order). */
-export function checkBuild(order: Order, build: BuildResponse, facts: GuardFacts): void {
+/**
+ * Throws GuardError naming the first failed check (spec §6.4, in the brief's order). Returns the
+ * checked typed data in signing form (null in direct mode): the caller signs exactly this object.
+ */
+export function checkBuild(order: Order, build: BuildResponse, facts: GuardFacts): Signable | null {
   need(facts.isMarket, "market.known");
 
   let intent: Intent;
@@ -310,10 +315,11 @@ export function checkBuild(order: Order, build: BuildResponse, facts: GuardFacts
   need(intent.shares === order.shares, "intent.shares");
   need(intent.maxTotal <= order.maxTotal, "intent.maxTotal");
   need(intent.deadline <= BigInt(order.haltTs), "intent.deadline");
+  need(intent.deadline <= order.deadline, "intent.deadline"); // B39: never past the requested deadline
   need(sameAddr(intent.builder, order.builder), "intent.builder");
   need(lower(build.intentId) === id, "intentId");
 
-  if (build.mode === "direct") return; // the site never uses the API's direct calldata
+  if (build.mode === "direct") return null; // the site never uses the API's direct calldata
   if (build.mode !== "eip3009" && build.mode !== "permit2") refuse("mode");
   need(build.typedData !== null && build.typedData !== undefined, "typed.present");
 
@@ -325,6 +331,7 @@ export function checkBuild(order: Order, build: BuildResponse, facts: GuardFacts
   }
   if (build.mode === "eip3009") checkEip3009(s, intent, id, facts);
   else checkPermit2(s, intent, facts);
+  return s;
 }
 
 /** buy: on-chain gross + fee must not exceed the bound; sell: on-chain gross − fee must reach it. */

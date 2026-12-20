@@ -37,7 +37,7 @@ export type TxStep = {
   id: string;
   label: string;
   hash: Hex | null;
-  status: "wallet" | "sent" | "confirmed" | "reverted" | "cancelled" | "failed";
+  status: "wallet" | "sent" | "confirmed" | "reverted" | "cancelled" | "failed" | "unknown";
   block: number | null;
   error: string | null;
 };
@@ -49,6 +49,8 @@ export class TxError extends Error {
     readonly kind: "revert" | "cancelled" | "wallet" | "network",
     readonly errorName: string | null,
     message: string,
+    /** Set when a transaction was sent but its outcome is not known yet. */
+    readonly hash: Hex | null = null,
   ) {
     super(message);
     this.name = "TxError";
@@ -160,8 +162,27 @@ function findCode(e: unknown, codes: number[]): unknown {
   return null;
 }
 
-/** Maps any failure to a TxError; `stage` is the kind used when nothing more specific is found. */
-export function toTxError(e: unknown, stage: "wallet" | "network"): TxError {
+export const UNKNOWN_TEXT = "Not confirmed yet. Check the transaction before trying again.";
+export const NO_GAS_TEXT = "Not enough ETH for the network fee.";
+
+function isInsufficientFunds(e: unknown): boolean {
+  let cur: unknown = e;
+  for (let depth = 0; depth < 16 && typeof cur === "object" && cur !== null; depth++) {
+    const x = cur as { name?: unknown; message?: unknown; details?: unknown; cause?: unknown };
+    if (x.name === "InsufficientFundsError") return true;
+    for (const t of [x.message, x.details]) {
+      if (typeof t === "string" && /insufficient funds/i.test(t)) return true;
+    }
+    cur = x.cause;
+  }
+  return false;
+}
+
+/**
+ * Maps any failure to a TxError. `stage` picks the fallback when nothing more specific is found:
+ * "prepare" for simulate/estimate, "wallet" for wallet calls, "network" for reads and waits.
+ */
+export function toTxError(e: unknown, stage: "prepare" | "wallet" | "network"): TxError {
   if (e instanceof TxError) return e;
   const rejected = findCode(e, [4001]);
   if (rejected) return new TxError("cancelled", null, walletErrorText({ code: 4001 }));
@@ -173,6 +194,9 @@ export function toTxError(e: unknown, stage: "wallet" | "network"): TxError {
   if (walletCoded) {
     return new TxError("wallet", null, walletErrorText({ code: (walletCoded as Coded).code }));
   }
+  if (isInsufficientFunds(e)) return new TxError("wallet", null, NO_GAS_TEXT);
+  if (stage === "prepare")
+    return new TxError("network", null, "The transaction could not be prepared.");
   if (stage === "wallet") return new TxError("wallet", null, walletErrorText(e));
   return new TxError("network", null, "The network could not be reached. Try again.");
 }
@@ -197,21 +221,30 @@ export function failStep(
   return err;
 }
 
-/** Waits on the site's own RPC. A reverted receipt, or one sent to another contract than `to`, throws. */
+/**
+ * Waits on the site's own RPC. A reverted receipt, one sent to another contract than `to`, or one
+ * `verify` rejects, throws. A wait that times out or loses the network is "unknown", never "failed":
+ * the transaction may still be mined.
+ */
 export async function waitForHash(
   d: Pick<SendDeps, "reader">,
   hash: Hex,
   label: string,
   onStep: (s: TxStep) => void,
-  opts: { id?: string; to?: Address } = {},
+  opts: {
+    id?: string;
+    to?: Address;
+    verify?: (receipt: TransactionReceipt) => Promise<void>;
+  } = {},
 ): Promise<TransactionReceipt> {
   const base = { id: opts.id ?? stepId(label), label, hash };
   onStep({ ...base, status: "sent", block: null, error: null });
   let receipt: TransactionReceipt;
   try {
     receipt = await d.reader.waitForTransactionReceipt({ hash });
-  } catch (e) {
-    throw failStep(onStep, base, toTxError(e, "network"));
+  } catch {
+    onStep({ ...base, status: "unknown", block: null, error: UNKNOWN_TEXT });
+    throw new TxError("network", null, UNKNOWN_TEXT, hash);
   }
   const block = Number(receipt.blockNumber);
   if (receipt.status !== "success") {
@@ -225,6 +258,21 @@ export async function waitForHash(
       base,
       new TxError("revert", null, "The transaction was not sent to this market."),
     );
+  }
+  if (opts.verify) {
+    try {
+      await opts.verify(receipt);
+    } catch (e) {
+      const err =
+        e instanceof TxError
+          ? e
+          : new TxError("network", null, "The transaction could not be checked.", hash);
+      if (err.hash !== null) {
+        onStep({ ...base, status: "unknown", block, error: UNKNOWN_TEXT });
+        throw err;
+      }
+      throw failStep(onStep, base, err);
+    }
   }
   onStep({ ...base, status: "confirmed", block, error: null });
   return receipt;
@@ -249,7 +297,7 @@ export async function sendCall(
     await d.reader.simulateContract({ account: d.account, ...req } as never);
     estimate = await d.reader.estimateContractGas({ account: d.account, ...req } as never);
   } catch (e) {
-    throw failStep(onStep, base, toTxError(e, "network"));
+    throw failStep(onStep, base, toTxError(e, "prepare"));
   }
   onStep({ ...base, status: "wallet", block: null, error: null });
   let hash: Hex;
