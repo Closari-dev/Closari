@@ -44,7 +44,9 @@ describe.skipIf(noPg())("grants.sql sequences", () => {
     const owned = rows.map((r) => r.seq).sort();
     expect(owned.length).toBeGreaterThan(0);
     const granted = list(grants.match(/GRANT USAGE, SELECT ON SEQUENCE ([^;]+?) TO closari_api;/));
-    const revoked = list(grants.match(/REVOKE USAGE ON SEQUENCE ([^;]+?) FROM closari_indexer;/));
+    const revoked = list(
+      grants.match(/REVOKE USAGE, UPDATE ON SEQUENCE ([^;]+?) FROM closari_indexer;/),
+    );
     expect(granted).toEqual(owned);
     expect(revoked).toEqual(owned);
   });
