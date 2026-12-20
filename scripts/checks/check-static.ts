@@ -290,7 +290,11 @@ export const WAKE_CONFIG = {
   },
 };
 
-/** The command lines `bun run static` runs in contracts/, exactly. Wake's minimum impact and confidence are explicit. */
+/**
+ * The command lines `bun run static` runs in contracts/. run-static.ts builds them from these constants and takes no
+ * arguments, so a changed flag is a change to this file (tests/checks.test.ts pins the literal values).
+ * Wake's minimum impact and confidence are explicit.
+ */
 export const SLITHER_ARGS = [
   ".",
   "--config-file",
@@ -309,6 +313,66 @@ export const WAKE_ARGS = [
   "--min-confidence",
   "low",
 ] as const;
+
+/**
+ * Slither gets its file list from Foundry: crytic-compile runs `forge config --json` and `forge build --skip …` in
+ * contracts/. Both honour every FOUNDRY_* variable (FOUNDRY_SRC, FOUNDRY_SKIP, FOUNDRY_PROFILE, FOUNDRY_LIBS, ...), so a
+ * variable could drop a file from the build with no trace in the report. All of them are dropped for Slither; the
+ * foundry.toml keys that decide the file list are pinned below, and Slither's own count line is checked.
+ */
+export function slitherEnv(env: Record<string, string | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env))
+    if (v !== undefined && !/^FOUNDRY_/i.test(k)) out[k] = v;
+  out.PYTHONIOENCODING = "utf-8";
+  return out;
+}
+
+/** contracts/foundry.toml [profile.default]: the keys that decide which files Foundry builds, exactly. */
+export const FOUNDRY_BUILD = {
+  src: "src",
+  test: "test",
+  script: "script",
+  libs: ["lib", "../node_modules"],
+};
+
+/** Slither's "analyzed (N contracts with M detectors)": N is what the build gave it, pinned. */
+export const SLITHER_CONTRACTS = 41;
+
+export function foundryConfigErrors(text: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = Bun.TOML.parse(text);
+  } catch (e) {
+    return [`contracts/foundry.toml: not TOML (${(e as Error).message})`];
+  }
+  const def = (parsed as { profile?: { default?: Record<string, unknown> } }).profile?.default;
+  const errors: string[] = [];
+  const bad = (k: string, why: string) =>
+    errors.push(
+      `contracts/foundry.toml: [profile.default] ${k} ${why}; it decides which files Slither analyses (pinned in scripts/checks/check-static.ts)`,
+    );
+  if (!def) return ["contracts/foundry.toml: [profile.default] is missing"];
+  for (const [k, v] of Object.entries(FOUNDRY_BUILD))
+    if (def[k] === undefined) bad(k, "is missing");
+    else if (!Bun.deepEquals(def[k], v, true)) bad(k, "differs from the pinned value");
+  if (def.skip !== undefined) bad("skip", "is not allowed (it drops files from the build)");
+  return errors;
+}
+
+export function slitherCountErrors(output: string): string[] {
+  const counts = [...output.matchAll(/analyzed \((\d+) contracts? with (\d+) detectors?\)/g)];
+  if (counts.length !== 1)
+    return [
+      `slither printed ${counts.length} "analyzed (N contracts with M detectors)" lines, expected 1`,
+    ];
+  const n = Number(counts[0]?.[1]);
+  return n === SLITHER_CONTRACTS
+    ? []
+    : [
+        `slither analysed ${n} contracts, expected ${SLITHER_CONTRACTS}: a file dropped out of (or joined) the build; update SLITHER_CONTRACTS in scripts/checks/check-static.ts if that is intended`,
+      ];
+}
 
 const WHY: Record<string, string> = {
   detectors_to_exclude: "it drops detectors",
@@ -373,17 +437,6 @@ export function wakeConfigErrors(text: string): string[] {
   return pinErrors("contracts/wake.toml", parsed, WAKE_CONFIG);
 }
 
-/** A command line other than the pinned one: any added, dropped or changed flag fails. */
-export function argsErrors(tool: "slither" | "wake", args: readonly string[]): string[] {
-  const pinned: readonly string[] = tool === "slither" ? SLITHER_ARGS : WAKE_ARGS;
-  if (Bun.deepEquals([...args], [...pinned], true)) return [];
-  const extra = args.filter((a) => !pinned.includes(a));
-  return [
-    `${tool} must run as \`${tool} ${pinned.join(" ")}\`, not \`${tool} ${args.join(" ")}\`` +
-      (extra.length ? ` (not allowed: ${extra.join(" ")})` : ""),
-  ];
-}
-
 /**
  * The environment Wake runs in. Wake reads every option from a variable as well (WAKE_DETECT_EXCLUDE, WAKE_DETECT_ONLY,
  * WAKE_DETECT_IGNORE_PATHS, WAKE_DETECTOR_ALL_MIN_*, WAKE_CONFIG, ...) and a global config.toml under XDG_CONFIG_HOME,
@@ -414,10 +467,14 @@ export function triageFileErrors(contractsDir: string): string[] {
   );
 }
 
-/** A committed file Slither could read as a triage database: a JSON list of objects with an `id` or `description`. */
+/**
+ * A committed file under contracts/ (Slither runs there and reads nothing else) it could read as a triage database: a
+ * JSON list of objects with an `id` or `description`. Files elsewhere, such as API or MCP fixtures, are not scanned.
+ */
 export function triageDatabaseErrors(files: { path: string; text: string }[]): string[] {
   const errors: string[] = [];
   for (const f of files) {
+    if (!f.path.startsWith("contracts/")) continue;
     const name = f.path.split("/").pop() ?? "";
     if (/\.(sarif|sarifexplorer)$/i.test(name) || /^slither\.db\.json$/i.test(name)) {
       errors.push(
@@ -449,9 +506,9 @@ export function triageDatabaseErrors(files: { path: string; text: string }[]): s
   return errors;
 }
 
-/** Every file git tracks, read as text (directories and submodule links are skipped). */
+/** Every file git tracks under contracts/, read as text (directories and submodule links are skipped). */
 function trackedFiles(root: string): { path: string; text: string }[] {
-  const r = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root });
+  const r = Bun.spawnSync(["git", "ls-files", "-z", "contracts"], { cwd: root });
   if (r.exitCode !== 0) throw new Error(`git ls-files failed: ${r.stderr.toString()}`);
   return r.stdout
     .toString()
@@ -485,6 +542,7 @@ if (import.meta.main) {
     ...files.map((f) => join(contracts, f.path)),
     join(contracts, "slither.config.json"),
     join(contracts, "wake.toml"),
+    join(contracts, "foundry.toml"),
   ];
   const newest = Math.max(...inputs.map((p) => statSync(p).mtimeMs));
   for (const p of [slitherPath, wakePath])
@@ -495,6 +553,7 @@ if (import.meta.main) {
   errors.push(
     ...slitherConfigErrors(readFileSync(join(contracts, "slither.config.json"), "utf8")),
     ...wakeConfigErrors(readFileSync(join(contracts, "wake.toml"), "utf8")),
+    ...foundryConfigErrors(readFileSync(join(contracts, "foundry.toml"), "utf8")),
     ...triageFileErrors(contracts),
     ...triageDatabaseErrors(trackedFiles(root)),
   );

@@ -10,12 +10,15 @@ import { imageErrors, tsDepErrors } from "./check-deps.ts";
 import { multiplierViolations } from "./check-multiplier.ts";
 import { copyHits } from "./check-site-copy.ts";
 import {
-  argsErrors,
   disableCommentErrors,
   enclosingFunction,
+  foundryConfigErrors,
   parseTriage,
   SLITHER_ARGS,
+  SLITHER_CONTRACTS,
   slitherConfigErrors,
+  slitherCountErrors,
+  slitherEnv,
   slitherFindings,
   staleRows,
   triageDatabaseErrors,
@@ -489,6 +492,7 @@ describe("static analysis gate: pinned analyser settings", () => {
   const contracts = join(import.meta.dir, "..", "..", "contracts");
   const slitherConfig = readFileSync(join(contracts, "slither.config.json"), "utf8");
   const wakeToml = readFileSync(join(contracts, "wake.toml"), "utf8");
+  const foundryToml = readFileSync(join(contracts, "foundry.toml"), "utf8");
   const withSlither = (extra: Record<string, unknown>) =>
     JSON.stringify({ ...JSON.parse(slitherConfig), ...extra });
   const swap = (text: string, from: string, to: string) => {
@@ -499,9 +503,13 @@ describe("static analysis gate: pinned analyser settings", () => {
   test("the committed configs and the runner's command lines pass", () => {
     expect(slitherConfigErrors(slitherConfig)).toEqual([]);
     expect(wakeConfigErrors(wakeToml)).toEqual([]);
-    expect(argsErrors("slither", SLITHER_ARGS)).toEqual([]);
-    expect(argsErrors("wake", WAKE_ARGS)).toEqual([]);
-    expect(WAKE_ARGS.join(" ")).toContain("--min-impact medium --min-confidence low");
+    expect(foundryConfigErrors(foundryToml)).toEqual([]);
+    expect(SLITHER_ARGS.join(" ")).toBe(
+      ". --config-file slither.config.json --json slither.json --fail-none",
+    );
+    expect(WAKE_ARGS.join(" ")).toBe(
+      "detect --export json all --min-impact medium --min-confidence low",
+    );
   });
 
   test("a Slither detector excluded fails", () => {
@@ -538,33 +546,75 @@ describe("static analysis gate: pinned analyser settings", () => {
     expect(
       triageDatabaseErrors([
         { path: "contracts/notes.json", text: JSON.stringify([{ id }]) },
-        { path: "docs/old.json", text: JSON.stringify([{ description: "Reentrancy in X.f" }]) },
+        {
+          path: "contracts/deep/old.json",
+          text: JSON.stringify([{ description: "Reentrancy in X.f" }]),
+        },
         { path: "contracts/findings.sarif", text: "{}" },
         { path: "package.json", text: "{}" },
-        { path: "vectors.json", text: JSON.stringify([[1, 2], { kind: "ABOVE" }]) },
+        { path: "contracts/vectors.json", text: JSON.stringify([[1, 2], { kind: "ABOVE" }]) },
+        // outside contracts/: Slither never reads these, so an ordinary fixture is fine
+        {
+          path: "apps/api/test/fixtures/markets.json",
+          text: JSON.stringify([{ id: 1, description: "x" }]),
+        },
+        { path: "docs/export.sarif", text: "{}" },
       ]),
     ).toEqual([
       "contracts/notes.json: Slither could read this as a triage database (a list of objects with an id or description); triage lives only in security/triage.md",
-      "docs/old.json: Slither could read this as a triage database (a list of objects with an id or description); triage lives only in security/triage.md",
+      "contracts/deep/old.json: Slither could read this as a triage database (a list of objects with an id or description); triage lives only in security/triage.md",
       "contracts/findings.sarif: a Slither triage file is committed; triage lives only in security/triage.md",
     ]);
   });
 
-  test("Slither CLI flags that change detectors fail", () => {
-    expect(argsErrors("slither", [...SLITHER_ARGS, "--exclude", "reentrancy-eth"])).toEqual([
-      "slither must run as `slither . --config-file slither.config.json --json slither.json --fail-none`, not `slither . --config-file slither.config.json --json slither.json --fail-none --exclude reentrancy-eth` (not allowed: --exclude reentrancy-eth)",
+  test("Slither gets no FOUNDRY_ variable, whatever its case", () => {
+    expect(
+      slitherEnv({
+        PATH: "/bin",
+        FOUNDRY_SKIP: "src/MarketFactory.sol",
+        foundry_src: "x",
+        FOUNDRY_PROFILE: "lite",
+        FOUNDRY_LIBS: "[]",
+        MY_FOUNDRY_X: "kept",
+        UNSET: undefined,
+      }),
+    ).toEqual({ PATH: "/bin", MY_FOUNDRY_X: "kept", PYTHONIOENCODING: "utf-8" });
+  });
+
+  test("foundry.toml keys that decide the file list are pinned", () => {
+    const swapKey = (from: string, to: string) => foundryConfigErrors(swap(foundryToml, from, to));
+    expect(swapKey('src = "src"', 'src = "src/lib"')).toEqual([
+      "contracts/foundry.toml: [profile.default] src differs from the pinned value; it decides which files Slither analyses (pinned in scripts/checks/check-static.ts)",
     ]);
-    for (const extra of [
-      ["--detect", "unused-return"],
-      ["--triage-database", "x.json"],
-      ["--exclude-medium"],
-    ])
-      expect(argsErrors("slither", [...SLITHER_ARGS, ...extra])).toHaveLength(1);
-    const otherConfig = SLITHER_ARGS.map((a) => (a === "slither.config.json" ? "other.json" : a));
-    expect(argsErrors("slither", otherConfig)).toHaveLength(1);
-    const highOnly = WAKE_ARGS.map((a) => (a === "low" ? "high" : a));
-    expect(argsErrors("wake", highOnly)).toHaveLength(1);
-    expect(argsErrors("wake", WAKE_ARGS.slice(0, 6))).toHaveLength(1);
+    expect(swapKey('test = "test"', 'test = "src"')[0]).toContain(
+      "test differs from the pinned value",
+    );
+    expect(swapKey('script = "script"', 'script = "src"')[0]).toContain(
+      "script differs from the pinned value",
+    );
+    expect(swapKey('libs = ["lib", "../node_modules"]', 'libs = ["lib"]')[0]).toContain(
+      "libs differs from the pinned value",
+    );
+    expect(swapKey('src = "src"\n', "")[0]).toContain("src is missing");
+    expect(swapKey('out = "out"', 'out = "out"\nskip = ["src/MarketFactory.sol"]')).toEqual([
+      "contracts/foundry.toml: [profile.default] skip is not allowed (it drops files from the build); it decides which files Slither analyses (pinned in scripts/checks/check-static.ts)",
+    ]);
+    expect(foundryConfigErrors("[profile.lite.fuzz]\nruns = 1\n")).toEqual([
+      "contracts/foundry.toml: [profile.default] is missing",
+    ]);
+    expect(foundryConfigErrors("= not toml")[0]).toContain("not TOML");
+  });
+
+  test("Slither's own contract count must match", () => {
+    const line = (n: number) => `. analyzed (${n} contracts with 64 detectors), 40 result(s) found`;
+    expect(slitherCountErrors(`noise\n${line(SLITHER_CONTRACTS)}\n`)).toEqual([]);
+    expect(slitherCountErrors(line(SLITHER_CONTRACTS - 1))[0]).toContain(
+      `slither analysed ${SLITHER_CONTRACTS - 1} contracts, expected ${SLITHER_CONTRACTS}`,
+    );
+    expect(slitherCountErrors(line(SLITHER_CONTRACTS + 1))).toHaveLength(1);
+    expect(slitherCountErrors("no count line")).toEqual([
+      'slither printed 0 "analyzed (N contracts with M detectors)" lines, expected 1',
+    ]);
   });
 
   test("a Wake detector excluded (or an only list) fails", () => {
