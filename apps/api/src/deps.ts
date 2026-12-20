@@ -8,12 +8,21 @@ import {
   jsonLogger,
   type Logger,
   type ServiceContracts,
+  safeErrorText,
 } from "@closari/service";
-import type { PublicClient } from "viem";
+import type { Address, PublicClient } from "viem";
+import { privateKeyToAddress } from "viem/accounts";
 import { type ApiChain, rpcChain } from "./chain.ts";
 import type { ApiConfig } from "./config.ts";
 import { API_VERSION, type Meta } from "./envelope.ts";
 import type { Guard } from "./procs/registry.ts";
+import { RelayService } from "./trade/relay.ts";
+import { TxSender } from "./trade/sender.ts";
+import { UsdgService } from "./trade/usdg.ts";
+
+const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+/** D37: an intent is kept until its deadline and purged an hour after it. */
+const PURGE_EVERY_MS = 600_000;
 
 export type ApiDeps = {
   cfg: ApiConfig;
@@ -31,6 +40,8 @@ export type ApiDeps = {
   build: string;
   /** Services added by later tasks (USDG state, relay, keys, stream), keyed by name. */
   services: Record<string, unknown>;
+  /** Stops the background timers (USDG probe, intent purge). The database pool is closed separately. */
+  stop(): void;
 };
 
 export class SchemaTooOldError extends Error {
@@ -75,7 +86,8 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   const contracts = await discoverAll(rc.client, cfg.factory);
   const chain = rpcChain(rc.client, contracts);
   const sink = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
-  return {
+  const timers: ReturnType<typeof setInterval>[] = [];
+  const deps: ApiDeps = {
     cfg,
     sql: h.sql,
     chainId: rc.chainId,
@@ -89,5 +101,42 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
     now: () => Math.floor(Date.now() / 1_000),
     build: buildId(),
     services: {},
+    stop() {
+      (deps.services.usdg as UsdgService | undefined)?.stop();
+      for (const t of timers) clearInterval(t);
+    },
   };
+  const usdg = new UsdgService({
+    client: rc.client,
+    usdg: contracts.usdg,
+    chainId: rc.chainId,
+    sql: h.sql,
+    alerts: deps.alerts,
+    log,
+    // The probe reads authorizationState(relayer, 0x0): the address only, the key stays in the config.
+    probe: cfg.relayerPrivateKey ? privateKeyToAddress(cfg.relayerPrivateKey) : ZERO,
+    override: { name: cfg.usdgEip712Name, version: cfg.usdgEip712Version },
+  });
+  await usdg.init();
+  usdg.start();
+  deps.services.usdg = usdg;
+  if (cfg.relayerPrivateKey)
+    deps.services.relay = new RelayService(
+      deps,
+      new TxSender({
+        client: rc.client,
+        rpcUrl: cfg.rpcUrl,
+        key: cfg.relayerPrivateKey,
+        gasMarginBps: cfg.gasMarginBps,
+        maxFeeGwei: cfg.maxFeeGwei,
+      }),
+    );
+  const purge = setInterval(() => {
+    h.sql`delete from trade_intents where expires_at < now() - interval '1 hour'`.catch((e) =>
+      log("warn", "intent purge failed", { error: safeErrorText(e) }),
+    );
+  }, PURGE_EVERY_MS);
+  purge.unref?.();
+  timers.push(purge);
+  return deps;
 }

@@ -48,3 +48,7 @@ export const zUint = z
   .describe("A whole number in base units, as a decimal string");
 export const zKind = z.enum(["ABOVE", "RANGE", "UPDOWN"]).describe("Market format");
 export const zState = z.enum(["TRADING", "RESOLVED", "VOIDED"]).describe("Market state");
+/** A uint256: zUint below 2^256, so ABI encoding cannot fail on it. */
+export const zUint256 = zUint
+  .refine((v) => v < 2n ** 256n, "at most 2^256 - 1")
+  .describe("A whole number in base units, as a decimal string, below 2^256");

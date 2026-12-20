@@ -8,11 +8,14 @@ import { claimsBuild } from "./procs/claims.ts";
 import { marketsHistory } from "./procs/history.ts";
 import { marketsGet, marketsList, marketsTrades } from "./procs/markets.ts";
 import { poolGet } from "./procs/pool.ts";
+import { poolBuild } from "./procs/poolbuild.ts";
 import { positionsGet } from "./procs/positions.ts";
+import { marketsQuote } from "./procs/quote.ts";
 import { type AnyProc, type Ctx, type ProcDef, runProc } from "./procs/registry.ts";
 import { settlementsGet } from "./procs/settlements.ts";
 import { statsGet } from "./procs/stats.ts";
 import { statusGet } from "./procs/status.ts";
+import { tradesBuild, tradesRelay } from "./procs/trades.ts";
 
 const t = initTRPC.context<Ctx>().create({
   isDev: false,
@@ -71,11 +74,13 @@ export const appRouter = t.router({
     get: q(marketsGet),
     history: q(marketsHistory),
     trades: q(marketsTrades),
+    quote: q(marketsQuote),
   }),
+  trades: t.router({ build: m(tradesBuild), relay: m(tradesRelay) }),
   positions: t.router({ get: q(positionsGet) }),
   accounts: t.router({ get: q(accountsGet) }),
   claims: t.router({ build: m(claimsBuild) }),
-  pool: t.router({ get: q(poolGet) }),
+  pool: t.router({ get: q(poolGet), build: m(poolBuild) }),
   builders: t.router({ get: q(buildersGet) }),
   settlements: t.router({ get: q(settlementsGet) }),
   status: t.router({ get: q(statusGet) }),
@@ -89,11 +94,15 @@ export const ALL_PROCS: AnyProc[] = [
   marketsList,
   marketsHistory,
   marketsTrades,
+  marketsQuote,
+  tradesBuild,
+  tradesRelay,
   marketsGet,
   positionsGet,
   accountsGet,
   claimsBuild,
   poolGet,
+  poolBuild,
   buildersGet,
   settlementsGet,
   statusGet,

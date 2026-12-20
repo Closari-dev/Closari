@@ -71,6 +71,7 @@ export function testDeps(
     now: () => NOW,
     build: "test",
     services: {},
+    stop: () => {},
     ...over,
   };
 }

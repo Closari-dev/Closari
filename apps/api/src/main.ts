@@ -17,5 +17,6 @@ for (const sig of ["SIGINT", "SIGTERM"] as const)
   process.on(sig, () => {
     log("info", "api stopping", { signal: sig });
     server.stop();
+    deps.stop();
     process.exit(0);
   });
