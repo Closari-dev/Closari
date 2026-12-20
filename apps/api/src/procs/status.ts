@@ -4,6 +4,9 @@ import { z } from "zod";
 import { enc } from "../envelope.ts";
 import { ok, proc } from "./registry.ts";
 
+/** Recently resolved alerts listed at most. */
+export const RESOLVED_MAX = 200;
+
 export const statusGet = proc({
   name: "status.get",
   kind: "query",
@@ -22,20 +25,24 @@ export const statusGet = proc({
       sql,
       "indexer.heads",
     );
-    const alerts = await sql<
-      {
-        key: string;
-        code: string;
-        severity: string;
-        source: string;
-        first_seen: string;
-        last_seen: string;
-        count: number;
-        resolved_at: string | null;
-      }[]
-    >`
+    type AlertRow = {
+      key: string;
+      code: string;
+      severity: string;
+      source: string;
+      first_seen: string;
+      last_seen: string;
+      count: number;
+      resolved_at: string | null;
+    };
+    // Open alerts are never cut: one row per key bounds them. Only the recently resolved ones are limited.
+    const open = await sql<AlertRow[]>`
       select key, code, severity, source, first_seen, last_seen, count, resolved_at from alerts
-      where resolved_at is null or resolved_at > now() - interval '7 days' order by first_seen desc, key limit 200`;
+      where resolved_at is null order by first_seen desc, key`;
+    const resolved = await sql<AlertRow[]>`
+      select key, code, severity, source, first_seen, last_seen, count, resolved_at from alerts
+      where resolved_at is not null and resolved_at > now() - interval '7 days'
+      order by resolved_at desc, key limit ${RESOLVED_MAX}`;
     const days = await sql<
       { day_id: number }[]
     >`select distinct day_id from settlements where kind = 0 order by day_id desc limit 5`;
@@ -49,10 +56,11 @@ export const statusGet = proc({
             final: boolean;
             day_void: number;
             level: number | null;
+            verify_ok: boolean | null;
             recompute_ok: boolean | null;
           }[]
         >`
-          select s.token, a.ticker, s.day_id, s.tier, s.final, s.day_void, pb.level, pb.recompute_ok
+          select s.token, a.ticker, s.day_id, s.tier, s.final, s.day_void, pb.level, pb.verify_ok, pb.recompute_ok
           from settlements s left join assets a on a.token = s.token
           left join proof_bundles pb on pb.token = s.token and pb.day_id = s.day_id
           where s.kind = 0 and s.day_id in ${sql(days.map((d) => d.day_id))} order by s.day_id desc, a.ticker`
@@ -65,7 +73,7 @@ export const statusGet = proc({
       where utc_day = ${today} and status in ('sent', 'mined', 'reverted', 'superseded')`;
     const cfg = ctx.deps.cfg;
     const cursorBlock = cur ? Number(cur.block) : null;
-    const map = (a: (typeof alerts)[number]) => ({
+    const map = (a: AlertRow) => ({
       key: a.key,
       code: a.code,
       severity: a.severity,
@@ -88,8 +96,8 @@ export const statusGet = proc({
         halted: await getState(sql, "indexer.halted"),
       },
       alerts: {
-        open: alerts.filter((a) => !a.resolved_at).map(map),
-        resolved7d: alerts.filter((a) => a.resolved_at).map(map),
+        open: open.map(map),
+        resolved7d: resolved.map(map),
       },
       settlement: settle.map((s) => ({
         token: toAddress(s.token),
@@ -99,6 +107,7 @@ export const statusGet = proc({
         final: s.final,
         dayVoid: settlement.voidReasonName(s.day_void),
         proofLevel: s.level,
+        verifyOk: s.verify_ok,
         recomputeMatches: s.recompute_ok,
       })),
       usdg: usdg ?? { mode: "unknown", at: null },

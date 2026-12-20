@@ -661,9 +661,9 @@ code-wide check cannot hold it; user-facing API copy has no such constraint.
 ### 8.9 Status data (`/v1/status`)
 
 - Indexer: cursor, head per RPC, lag in blocks and seconds, last reconcile, last monitor run, schema version.
-- Open alerts (code, severity, since, count) and alerts resolved in the last 7 days.
-- Settlement for the last 5 trading days, per token: tier, final, day void, bundle verification level, recompute
-  match.
+- Open alerts (code, severity, since, count), every one of them, and up to 200 alerts resolved in the last 7 days.
+- Settlement for the last 5 trading days, per token: tier, final, day void, bundle verification level, whether the
+  bundle verified (`verifyOk`), recompute match.
 - USDG mode and last probe; relay state (`enabled`, `paused`, today's use against the caps); geofence mode.
 - Build ids (git commit) of the indexer and the API.
 

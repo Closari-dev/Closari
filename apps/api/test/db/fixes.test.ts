@@ -193,4 +193,42 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
       );
     });
   });
+
+  test("status: an old open alert is listed however many newer alerts were resolved (M1)", async () => {
+    await t.sql`insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count)
+      values ('m1.open', 'monitorX', 'critical', 'indexer', 'm', '{}', now() - interval '6 days',
+              now() - interval '6 days', 1)`;
+    await t.sql.unsafe(`
+      insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count, resolved_at)
+      select 'm1.resolved.' || i, 'monitorY', 'warn', 'indexer', 'm', '{}', now() - interval '1 hour',
+             now() - interval '1 hour', 1, now() - interval '30 minutes'
+      from generate_series(1, 200) i`);
+    try {
+      const app = createApp(testDeps(t.sql));
+      const st = (await json(call(app, "/v1/status"))).data;
+      const open = st.alerts.open.find((a: { key: string }) => a.key === "m1.open");
+      expect(open).toMatchObject({ severity: "critical", resolvedAt: null });
+      expect(st.alerts.resolved7d.length).toBe(200);
+    } finally {
+      await t.sql`delete from alerts where key like 'm1.%'`;
+    }
+  });
+
+  test("status: settlement rows carry verifyOk from the stored bundle (M2)", async () => {
+    const app = createApp(testDeps(t.sql));
+    type Row = { proofLevel: number | null; verifyOk: boolean | null };
+    const rows = async () => (await json(call(app, "/v1/status"))).data.settlement as Row[];
+    const all = await rows();
+    for (const r of all) expect("verifyOk" in r).toBe(true);
+    const withBundle = all.filter((r) => r.proofLevel !== null);
+    expect(withBundle.length).toBeGreaterThan(0);
+    for (const r of withBundle) expect(r.verifyOk).toBe(true);
+    await t.sql`update proof_bundles set verify_ok = false`;
+    try {
+      for (const r of (await rows()).filter((x) => x.proofLevel !== null))
+        expect(r.verifyOk).toBe(false);
+    } finally {
+      await t.sql`update proof_bundles set verify_ok = true`;
+    }
+  });
 });
