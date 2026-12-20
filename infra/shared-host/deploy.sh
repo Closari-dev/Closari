@@ -7,6 +7,7 @@
 # Usage, from the repository checkout on the host, as a user with sudo:
 #   infra/shared-host/deploy.sh <domain>
 #   REDEPLOY=1 infra/shared-host/deploy.sh <domain>   # wipe the devnet chain state, then deploy the contracts again
+#   WITH_M5A=1 infra/shared-host/deploy.sh <domain>   # also: loopback Postgres, roles, env files, migrations (M5a)
 # Re-running is safe: it rebuilds and republishes, and leaves an existing vhost and devnet deployment in place.
 # anvil persists its chain in $STATE/state.json, so after a contract change the deployer nonce is already above 0
 # and a plain re-run skips the deploy: REDEPLOY=1 resets the devnet and deploys the current contracts.
@@ -22,6 +23,11 @@ FOUNDRY_BIN=$BASE/toolchain/foundry/bin
 STATE=$BASE/devnet
 DEPLOYER=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 # anvil test account 0 (public key)
 REDEPLOY=${REDEPLOY:-0}
+WITH_M5A=${WITH_M5A:-0}
+PG_PORT=${CLOSARI_PG_PORT:-18632}
+PG_IMAGE=timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521fac46652da6b6f21de634ab081114a8f7b
+PERMIT2=0x000000000022D473030F116dDEE9F6B43aC78BA3
+RELAYER_KEY_DEVNET=0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356 # anvil test account 7 (public)
 export PATH=$FOUNDRY_BIN:$HOME/.bun/bin:$PATH
 
 log() { printf '\n== %s\n' "$*"; }
@@ -89,6 +95,62 @@ if [ "$(cast nonce "$DEPLOYER" --rpc-url "$RPC")" = "0" ]; then
     tee "$STATE/deploy.log"
 else
   echo "devnet already deployed (deployer nonce > 0); see $STATE/deploy.log. REDEPLOY=1 resets it and deploys again."
+fi
+
+setenv() { # setenv <file> <KEY> <value>: replace or append KEY=value
+  if grep -q "^$2=" "$1"; then sed -i "s|^$2=.*|$2=$3|" "$1"; else printf '%s=%s\n' "$2" "$3" >>"$1"; fi
+}
+
+if [ "$WITH_M5A" = "1" ]; then
+  log "M5a: Permit2 code on the devnet (D52)"
+  cast rpc anvil_setCode "$PERMIT2" "0x$(tr -d '\n' <"$REPO/contracts/test/fixtures/permit2.runtime.hex" | sed 's/^0x//')" --rpc-url "$RPC" >/dev/null
+
+  log "M5a: Postgres 16 + TimescaleDB on 127.0.0.1:$PG_PORT"
+  M5A=$BASE/m5a
+  install -d -m 700 "$M5A"
+  for f in postgres indexer api; do
+    [ -f "$M5A/$f.password" ] || (umask 077 && openssl rand -hex 24 >"$M5A/$f.password")
+  done
+  if ! docker ps -a --format '{{.Names}}' | grep -qx closari-postgres; then
+    docker run -d --name closari-postgres --restart unless-stopped -p "127.0.0.1:$PG_PORT:5432" --memory 512m \
+      -e POSTGRES_PASSWORD="$(cat "$M5A/postgres.password")" -e POSTGRES_DB=closari -e TIMESCALEDB_TELEMETRY=off \
+      -v "$M5A/pgdata:/var/lib/postgresql/data" "$PG_IMAGE" postgres \
+      -c shared_buffers=128MB -c work_mem=4MB -c max_connections=30 -c max_worker_processes=8 \
+      -c timescaledb.max_background_workers=2 -c timescaledb.enable_job_execution_logging=off -c timescaledb.telemetry_level=off
+  fi
+  for _ in $(seq 60); do docker exec closari-postgres pg_isready -U postgres -d closari >/dev/null 2>&1 && break; sleep 1; done
+  docker exec -i closari-postgres psql -v ON_ERROR_STOP=1 -U postgres -d closari >/dev/null <<SQL
+CREATE EXTENSION IF NOT EXISTS timescaledb;
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_indexer') THEN CREATE ROLE closari_indexer LOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_api') THEN CREATE ROLE closari_api LOGIN; END IF;
+END \$\$;
+ALTER ROLE closari_indexer PASSWORD '$(cat "$M5A/indexer.password")';
+ALTER ROLE closari_api PASSWORD '$(cat "$M5A/api.password")';
+ALTER DATABASE closari OWNER TO closari_indexer;
+ALTER SCHEMA public OWNER TO closari_indexer;
+SQL
+
+  log "M5a: env files (mode 600, outside the repository)"
+  FACTORY=$(grep -oE 'factory +0x[0-9a-fA-F]{40}' "$STATE/deploy.log" | awk '{print $2}' | tail -1)
+  START=$(bun run "$REPO/infra/shared-host/start-block.ts" "$REPO/contracts/broadcast/DeployLocal.s.sol/31337/run-latest.json")
+  for svc in indexer api; do
+    f=$BASE/$svc.env
+    [ -f "$f" ] || (umask 077 && cp "$REPO/infra/shared-host/$svc.env.example" "$f")
+    chmod 600 "$f"
+    setenv "$f" DATABASE_URL "postgres://closari_$svc:$(cat "$M5A/$svc.password")@127.0.0.1:$PG_PORT/closari"
+    setenv "$f" FACTORY_ADDRESS "$FACTORY"
+  done
+  setenv "$BASE/indexer.env" START_BLOCK "$START"
+  grep -q '^RELAYER_PRIVATE_KEY=0x' "$BASE/api.env" || setenv "$BASE/api.env" RELAYER_PRIVATE_KEY "$RELAYER_KEY_DEVNET"
+
+  log "M5a: migrations"
+  (set -a && . "$BASE/indexer.env" && set +a && bun run db:migrate)
+  if [ "$REDEPLOY" = "1" ]; then
+    log "M5a: REDEPLOY=1: reset the indexer's chain tables for the new deployment"
+    (set -a && . "$BASE/indexer.env" && set +a && bun run indexer -- --reset)
+  fi
+  echo "M5a files ready: $BASE/indexer.env, $BASE/api.env; install the units by hand (infra/README.md, \"Indexer and API\")"
 fi
 
 log "done: https://$DOMAIN  devnet $RPC"

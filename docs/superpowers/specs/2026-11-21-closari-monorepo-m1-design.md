@@ -315,3 +315,7 @@ Found in the M1 final review. Each later milestone must honour these; the M1 fac
 - Change: adds `setTiers(uint256[3])` (onlyTimelock, `0 < t1 < t2 < t3`), `pendingOf(address) returns (uint256 amount, uint64 since)`, event `TiersSet`, and errors `NotTimelock`, `BadTiers`, `InsufficientStake`, `ZeroAmount`. No existing signature changes.
 - Why: tier thresholds are timelocked values; the app shows the lot still warming up (M7 spec §6).
 - Affects: M5 app (staking screen), M8 deploy (tiers through the timelock).
+
+### 2026-12-20 — M5a: no interface change
+
+The indexer, API and monitor (M5a) read the frozen interfaces and the full contract ABIs as they are. No `I*.sol` file changed; `contracts/interfaces.lock.json` is untouched. Test-only devnet tooling changed: `MockUSDG` gained `setFacetRemoved(bool)` and `FacetNotFound()` (both EIP-3009 calls revert while removed) and `MockERC1271` was added.

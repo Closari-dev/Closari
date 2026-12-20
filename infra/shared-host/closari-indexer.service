@@ -1,0 +1,22 @@
+# Closari indexer against the local devnet (M5a). Install by hand, after review, with __USER__, __REPO__, __BUN__ and
+# __ENV__ filled in (see infra/README.md, "Indexer and API"). The env file lives outside the repository (mode 600).
+[Unit]
+Description=Closari indexer (devnet)
+After=network.target docker.service closari-devnet.service
+Wants=closari-devnet.service
+
+[Service]
+User=__USER__
+WorkingDirectory=__REPO__
+EnvironmentFile=__ENV__
+ExecStart=__BUN__ run apps/indexer/src/main.ts
+Restart=always
+RestartSec=10
+MemoryMax=384M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

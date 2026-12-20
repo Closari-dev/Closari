@@ -14,12 +14,71 @@ services:
       - /srv/closari/site:/srv/site:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks:
+      closari:
+        ipv4_address: 172.30.18.10
 
-  # M5: postgres (16 + TimescaleDB), redis, @closari/indexer, @closari/api
-  # M4: @closari/keeper, @closari/hermes (+ hot spare on separate infrastructure)
-  # M6: @closari/mcp (streamable HTTP)
-  # Each is added in its milestone with an image pinned by digest; none run in M1.
+  # M5a: Postgres 16 + TimescaleDB (no published port), the indexer and the API. The repository is mounted read-only
+  # after `bun install --frozen-lockfile` on the host; the API listens on 0.0.0.0 inside the network and trusts only
+  # Caddy's address for client IP and country headers (TRUSTED_PROXY_CIDRS). Create ./indexer.env and ./api.env from
+  # shared-host/indexer.env.example and api.env.example, leaving out the keys set below (DATABASE_URL, API_HOST,
+  # API_PORT, TRUSTED_PROXY_CIDRS).
+  postgres:
+    image: timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521fac46652da6b6f21de634ab081114a8f7b
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
+      POSTGRES_DB: closari
+      TIMESCALEDB_TELEMETRY: "off"
+      INDEXER_DB_PASSWORD: ${INDEXER_DB_PASSWORD:?set INDEXER_DB_PASSWORD in infra/.env}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?set API_DB_PASSWORD in infra/.env}
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "work_mem=4MB", "-c", "max_connections=30", "-c", "max_worker_processes=8", "-c", "timescaledb.max_background_workers=2", "-c", "timescaledb.enable_job_execution_logging=off", "-c", "timescaledb.telemetry_level=off"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    mem_limit: 512m
+    networks: [closari]
+
+  indexer:
+    image: oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61
+    restart: unless-stopped
+    working_dir: /repo
+    command: ["bun", "run", "apps/indexer/src/main.ts"]
+    env_file: [./indexer.env]
+    environment:
+      DATABASE_URL: postgres://closari_indexer:${INDEXER_DB_PASSWORD}@postgres:5432/closari
+    volumes:
+      - /srv/closari/repo:/repo:ro
+    depends_on: [postgres]
+    mem_limit: 384m
+    networks: [closari]
+
+  api:
+    image: oven/bun:1.4.2-slim@sha256:cb3bbbb08e13a4a2ff400f24c7a2a1d5efa83f6ef8544d52d95a519631e2fc61
+    restart: unless-stopped
+    working_dir: /repo
+    command: ["bun", "run", "apps/api/src/main.ts"]
+    env_file: [./api.env]
+    environment:
+      DATABASE_URL: postgres://closari_api:${API_DB_PASSWORD}@postgres:5432/closari
+      API_HOST: 0.0.0.0
+      API_PORT: "18620"
+      TRUSTED_PROXY_CIDRS: 172.30.18.10/32
+    volumes:
+      - /srv/closari/repo:/repo:ro
+    depends_on: [postgres, indexer]
+    mem_limit: 384m
+    networks: [closari]
+
+  # M6: @closari/mcp (streamable HTTP), added with its image pinned by digest.
 
 volumes:
   caddy_data: {}
   caddy_config: {}
+  pgdata: {}
+
+networks:
+  closari:
+    ipam:
+      config:
+        - subnet: 172.30.18.0/24

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml"><img src="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-M1--M3%2C%20M7%20built%2C%20M4%20in%20review-6c7bd9" alt="Status: M1 to M3 and M7 built, M4 in review">
+  <img src="https://img.shields.io/badge/status-M1--M4%2C%20M7%20built%2C%20M5a%20in%20review-6c7bd9" alt="Status: M1 to M4 and M7 built, M5a in review">
   <img src="https://img.shields.io/badge/deployed-no-lightgrey" alt="Not deployed">
   <img src="https://img.shields.io/badge/chain-Robinhood%20Chain%204663-23375a" alt="Robinhood Chain 4663">
 </p>
@@ -130,6 +130,8 @@ open, settling, claiming) is permissionless. The keeper is a convenience, not a 
 users: a public API and an MCP server let them read markets, quote, build and relay trades, and claim, while signing
 with their own keys.
 
+Official links: [x.com/closari_rh](https://x.com/closari_rh)
+
 ## Roadmap
 
 | Milestone | Scope | Status |
@@ -137,11 +139,12 @@ with their own keys.
 | **M1** | Monorepo, CI, `ExchangeCalendar`, `StockTokenAllowList`, `MarketFactory`, frozen interfaces, generated ABIs | ✅ built and reviewed |
 | **M2** | `LMSRMarket` trading: math, rounding, fees and ramp, halt, gasless entry (EIP-3009, Permit2) | ✅ built and merged |
 | **M3** | `SettlementOracle`: Pyth tiers, Chainlink cross-check, voids, claims | ✅ built and merged |
-| **M4** | Keeper and Hermes client | built, in review |
-| M5 | Indexer and public API | |
-| M6 | MCP server for agents | |
+| **M4** | Keeper and Hermes client | ✅ built and merged |
+| **M5a** | Indexer, public API and monitor | built, in review |
+| M5b | Wallet-connected site on the public API | built on its branch, not merged |
+| M6 | MCP server for agents | built on its branch, not merged |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
-| M8 | Security pass, 30-day settlement replay, external review, mainnet | |
+| M8 | Security pass, 30-day settlement replay, external review, mainnet | next |
 
 Open design decisions are tracked in the
 [M1 design spec](docs/superpowers/specs/2026-11-21-closari-monorepo-m1-design.md) under "Open decisions before M2/M7".
@@ -168,8 +171,9 @@ Open design decisions are tracked in the
 | `apps/site` | The paper-trading website (React/Vite) |
 | `contracts` | Foundry project (`@closari/contracts`) |
 | `packages/core` | Generated ABIs, calendar and strike references (`@closari/core`) |
-| `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `indexer`, `api`, `mcp`, `calendar` later |
-| `infra` | OVH VPS stack (Caddy now, services later); see `infra/README.md` |
+| `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `indexer` and `api` from M5a; `mcp` and `calendar` later |
+| `packages/{service,db}` | Shared service code (logging, alerts, discovery, the log pager) and the Postgres schema and migrations (M5a) |
+| `infra` | OVH VPS stack (Caddy, Postgres, indexer, API) and shared-host run files; see `infra/README.md` |
 | `docs/superpowers/specs` | Design spec, interface change log, cross-milestone obligations, open decisions |
 
 Setup: Bun 1.4.2 (`.bun-version`), Foundry 1.8.1 (`.foundry-version`), Node 24.

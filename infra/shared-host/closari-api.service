@@ -1,0 +1,23 @@
+# Closari API on 127.0.0.1:18620 (M5a), behind the host's nginx (nginx-closari-api.conf). Install by hand, after
+# review, with __USER__, __REPO__, __BUN__ and __ENV__ filled in. The env file holds the relayer key on the devnet
+# (an anvil test key with no role) and lives outside the repository (mode 600).
+[Unit]
+Description=Closari API (devnet)
+After=network.target docker.service closari-indexer.service
+Wants=closari-indexer.service
+
+[Service]
+User=__USER__
+WorkingDirectory=__REPO__
+EnvironmentFile=__ENV__
+ExecStart=__BUN__ run apps/api/src/main.ts
+Restart=always
+RestartSec=10
+MemoryMax=384M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

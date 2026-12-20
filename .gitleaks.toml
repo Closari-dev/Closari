@@ -11,6 +11,8 @@ regexes = [
   '''0x[0-9a-fA-F]{40}''',
   # The sample Sec-WebSocket-Key of RFC 6455 section 1.3 (base64 of "the sample nonce"), used by the stream tests
   '''dGhlIHNhbXBsZSBub25jZQ==''',
+  # Anvil test account 7, public (the devnet relayer key in infra/shared-host/deploy.sh)
+  '''4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356''',
 ]
 paths = [
   # sha256 hashes of frozen interface ABIs
