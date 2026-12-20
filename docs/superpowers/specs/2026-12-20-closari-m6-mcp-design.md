@@ -53,6 +53,12 @@ Every row is a controller default.
 | D22 | Packaging | `@closari/mcp` stays a private workspace with a `bin` entry. Publishing it to npm is a team item (§11) | Backend §4.6 "stdio (npm package)" | controller default |
 | D23 | Ops | New run files only: a systemd unit, an env example and an nginx location, documented in `infra/README.md`. The Compose service and the devnet install wait until M5a's API is installed there (§10) | M5a §10.3 | controller default |
 | D24 | Integration test | It runs on the M5a anvil stack (`apps/api/test/stack.ts`): list → get → quote → build → sign locally → relay → positions → claim build, then settlement and status reads. It runs over both transports with the official client. Until M5a's API is on the branch, it skips with a message that names the missing module. Backend §11's "on the fork" is met on the local devnet, as the M5a end-to-end test does | Backend §11 M6 row | controller default |
+| D25 | Recovery procedure | Recovery is covered on both sides. Operators: the runbook `infra/runbook-mcp.md` (crash or hang, dropped transports, upstream API or RPC trouble, API key rotation, rollback). Agents: two tools (D26, D29) plus documented flows in §8a and `apps/mcp/README.md` "Recovery" | Parent request after the M6 build ("the recovery procedure for MCP") | controller default |
+| D26 | Intent status | `closari_get_intent_status(intentId)` reads `GET /v1/intents/:intentId`, an additive `/v1` read proposed to M5a, and maps the reply to `BUILT`, `SUPERSEDED`, `EXPIRED`, `SENT`, `MINED`, `REVERTED` or `DROPPED`, each with a fixed next step (§8a). `RELAYED` and `SENT` are one state: M5a writes a relay row only after broadcast. Until the endpoint exists, or after the intent is purged, `NOT_FOUND` is reported as `UNKNOWN`: never built here, or purged after its deadline | M5a §8.2 has no per-intent read; the MCP has no chain access (D3) | controller default |
+| D27 | Idempotent resend | Resending the same `intentId` and signature is safe: on chain the intent hash is the EIP-3009 nonce or the Permit2 witness nonce, so it executes at most once. When the relay answers `RELAY_DUPLICATE`, `closari_relay_signed_trade` reads the intent status and returns it as a success ("already relayed"), not as an error. After `API_UNREACHABLE` or `API_TIMEOUT` on a relay, the hint says to check the status before resending. The client still never retries a relay by itself (D19) | Backend §3.10 | controller default |
+| D28 | Relay refusals | M5a Task 10 adds `RELAY_OWNER_CONTRACT` (422: the owner has code, either a contract or an EIP-7702 wallet), `RELAY_GAS_LIMIT` (422: the estimate is above the relay gas ceiling) and `RELAY_FEE_CAP` (503: the network fee is above the relayer's cap; retry later). These, plus `RELAY_DISABLED`, `RELAY_ACCOUNT_CAP` and `RELAY_GLOBAL_CAP`, give one fallback: build again with mode `direct` and send its `approve` (when present) and `direct` from the owner. The client lists the whole M5a code catalogue as `API_CODES`. `/v1/status` `relay.caps.maxGasPerTrade` is typed and shown | M5a Task 10 (parent session) | controller default |
+| D29 | LP payout recovery | `closari_build_lp_claim(receiver)` reads `owedWithdrawal` from `GET /v1/accounts/:receiver` and, when it is above zero, gives the `claimWithdrawal(receiver)` call from `POST /v1/pool/build` (`kind: "claimWithdrawal"`). Anyone may send it, and the payout goes to the receiver. It is never geofenced: exits stay open. Deferred market payouts need no new tool, because `closari_build_claim` already includes deferred claims (M5a `claims.build`) | Overrides §14's "withdrawal builds stay on the site" for this one exit | controller default |
+| D30 | Tool count | 19 tools: the 17 of D4 plus `closari_get_intent_status` and `closari_build_lp_claim` | D4 | controller default |
 
 ## 2a. Planning adjustments
 
@@ -79,7 +85,7 @@ Readings of this spec where it was silent, or where the SDK did not match it, ma
 | `src/copy.ts` | Every fixed string: the shared rule text, tool descriptions, field descriptions, MCP-side error messages, next-step texts |
 | `src/errors.ts` | `ToolFailure`, `toToolError(e)`: API and MCP-side errors as tool results (D7) |
 | `src/tools/*.ts` | One file per tool group: `markets.ts`, `trade.ts`, `account.ts`, `settlement.ts`, `protocol.ts` (pool, status, stats, geo, keys) |
-| `src/server.ts` | `createServer(deps)`: an `McpServer` with all 17 tools registered; `deps` = `{ api, cfg, log }` |
+| `src/server.ts` | `createServer(deps)`: an `McpServer` with all 19 tools registered; `deps` = `{ api, cfg, log }` |
 | `src/stdio.ts` | stdio entry |
 | `src/http.ts` | `createHttpApp(cfg)`: `fetch` handler with `/mcp` and `/healthz`, caller identity (D9) |
 | `src/main-http.ts` | HTTP entry (`Bun.serve`) |
@@ -108,6 +114,8 @@ every tool sets `openWorldHint: true` (it reads a live chain).
 | `closari_get_stats` | none | `GET /v1/stats` | Launch metrics against their thresholds | ro |
 | `closari_check_access` | none | `GET /v1/geo` | Whether new positions are refused for the caller, the mode, the scope and what stays open | ro |
 | `closari_create_api_key` | none | `POST /v1/keys` | A new anonymous key, shown once, and how to configure it (§9) | — |
+| `closari_get_intent_status` | `intentId` | `GET /v1/intents/:intentId` (D26) | `status` (§8a), the relay row when there is one, `nextSteps` | ro |
+| `closari_build_lp_claim` | `receiver` | `GET /v1/accounts/:receiver`, then `POST /v1/pool/build` | `owedWithdrawal`, the `claimWithdrawal(receiver)` call or nothing to claim, `nextSteps` | — |
 
 Input rules (zod):
 
@@ -178,7 +186,7 @@ Every tool description ends with:
 > confidence band of an edge or of the open, the market is voided and every position is paid at the market's void
 > prices (its 60-minute average before the halt), not at cost.
 
-- **Checks.** A unit test asserts the text on all 17 tools. `check-mcp-copy.ts` scans `apps/mcp/src/copy.ts`, every
+- **Checks.** A unit test asserts the text on all 19 tools. `check-mcp-copy.ts` scans `apps/mcp/src/copy.ts`, every
   `.describe(...)` text in `apps/mcp/src`, and the registered descriptions, against the full Overview §14 list.
 - **The list.** That is the code-wide banned words, plus: returns, regulated, licensed, CFTC, partner, endorse,
   first, "available in the US", "closing auction", "share of fees" and "revenue share".
@@ -192,13 +200,39 @@ Every tool description ends with:
 | Any API error | `<CODE>: <API message>`, plus `details` as JSON when present |
 | `GEO_BLOCKED` | Adds: "This applies to buys, relays and pool deposits from the caller's jurisdiction. Reading, selling, claiming and LP withdrawals stay open. The contracts cannot be geofenced; this is a policy of this API." |
 | `RATE_LIMITED` | Adds the `Retry-After` seconds, and that a free API key in `CLOSARI_API_KEY` raises the limit |
-| `RELAY_DISABLED`, `RELAY_*_CAP` | Adds that the `direct` transaction from the build can be sent by the owner instead |
+| `RELAY_DISABLED`, `RELAY_ACCOUNT_CAP`, `RELAY_GLOBAL_CAP`, `RELAY_OWNER_CONTRACT`, `RELAY_GAS_LIMIT` | Adds: build again with mode `direct` and send its `approve` (when present) and `direct` from the owner (D28) |
+| `RELAY_FEE_CAP` | Adds: retry later, or build again with mode `direct` and send it from the owner |
+| `RELAY_DUPLICATE` | Not an error from `closari_relay_signed_trade`: the intent status is returned instead (D27) |
+| `API_UNREACHABLE` / `API_TIMEOUT` after a relay | Adds: check `closari_get_intent_status` before resending; a signed intent executes at most once |
 | `USDG_MODE_CHANGED`, `INTENT_EXPIRED` | Adds: "Build the trade again." |
 | `API_UNREACHABLE` / `API_TIMEOUT` | "The Closari API could not be reached." / "The Closari API did not answer in time." |
 | `API_BAD_RESPONSE` | "The Closari API sent a response this server does not understand." |
 | `BAD_INPUT` | Field and issue from the local schema or the unit conversion |
 
 Tool results never contain an upstream error message, a stack, the API URL or a header value.
+
+## 8a. Recovery for agents (D25–D29)
+
+`closari_get_intent_status` maps the `GET /v1/intents/:intentId` reply. The first rule that matches wins.
+
+| Status | When | Next step |
+|---|---|---|
+| `MINED` | The relay row is `mined`, or `executed` is true with no relay row (someone sent it directly) | Nothing to do; `closari_get_positions` shows the shares |
+| `SENT` | The relay row is `sent` (broadcast, no receipt yet) | Wait and check again; do not build a new trade for the same purpose yet |
+| `REVERTED` | The relay row is `reverted` | Nothing was traded and the owner paid no gas. Check the market (`closari_get_market`) and build again if it still trades |
+| `DROPPED` | The relay row is `dropped` (never broadcast) | Resend the same `intentId` and signature, or build again with mode `direct` |
+| `SUPERSEDED` | No relay row, not executed, and `modeCurrent` is false | Build the trade again (the signing mode changed) |
+| `EXPIRED` | No relay row, not executed, and the deadline has passed | Build the trade again; the old signature can never execute |
+| `BUILT` | No relay row, not executed, before the deadline | Sign and relay it, or send `direct` from the owner |
+| `UNKNOWN` | The API answers `NOT_FOUND` | Never built here, or purged after its deadline. Check `closari_get_positions`; build again if needed |
+
+Flows, which are also in `apps/mcp/README.md` "Recovery":
+
+1. **Interrupted after signing.** Check `closari_get_intent_status`. Resend the same `intentId` and signature only when the status is `BUILT` or `DROPPED`. A resend never executes twice (D27).
+2. **Relay refused.** For every `RELAY_*` refusal, build again with mode `direct` and send `approve` (when present) and then `direct` from the owner. For `RELAY_FEE_CAP`, retrying later is also fine (D28).
+3. **Trade reverted or deadline passed.** Nothing executed. Re-read the market, quote again and build a new trade. Never reuse an expired intent.
+4. **Market payouts.** `closari_build_claim(account)` gives one `claim(account)` per market with something claimable, deferred claims included. Anyone may send them.
+5. **LP payouts.** `closari_build_lp_claim(receiver)` gives `claimWithdrawal(receiver)` when `owedWithdrawal` is above zero (D29).
 
 ## 9. Configuration
 
@@ -257,7 +291,7 @@ Example client config for stdio (placeholders only):
 | Units | Decimal ↔ base units (6 decimals): rounding refused, negative and malformed refused, the largest values; WAD → implied chance; USDG display |
 | Config | Defaults; a malformed key, URL, CIDR or port refused; the HTTP header names |
 | API client (mocked `fetch`) | Paths, query strings, bodies and headers per endpoint; envelope and `apiVersion` check; every error code mapped; non-JSON body; timeout; one retry for reads only, none for build, relay, claim or keys; no URL or upstream text in any error |
-| Tool schemas | All 17 tools listed with their input JSON Schema; each description ends with the rule text (§7); annotations as in §4; invalid inputs refused with `BAD_INPUT` before any API call |
+| Tool schemas | All 19 tools listed with their input JSON Schema; each description ends with the rule text (§7); annotations as in §4; invalid inputs refused with `BAD_INPUT` before any API call |
 | Tools (mocked API, typed fixtures) | Each tool against fixture responses typed with the mirrored types: the API call made, the result's structure and `display`; base-unit conversion of `shares`, `maxTotal` and `minNet`; the default builder and its override; the claim `markets` filter; `GEO_BLOCKED`, `RATE_LIMITED`, `RELAY_DISABLED` and `INTENT_EXPIRED` texts; `direct.gas` passed through unchanged |
 | Signing | The build fixture's EIP-3009 and Permit2 typed data, signed with a test key through viem, recover to the owner. The JSON-safe typed data converts back to viem's types without loss |
 | Settlement | A served bundle re-verified with `verifyBundle`: matches the server; a tampered bundle reported as a mismatch; `verify: false` skips the local check |
@@ -283,13 +317,13 @@ Example client config for stdio (placeholders only):
 
 - Hosting the endpoint and publishing the npm package: team items.
 - MCP resources, prompts and subscriptions. The stream stays an API feature; agents poll the read tools.
-- Pool deposit and withdrawal builds, stake links, and staking actions. They stay on the site (M5b) and the API.
+- Pool deposit and withdrawal builds, stake links, and staking actions. They stay on the site (M5b) and the API. The one exception is the LP payout claim (D29).
 - Any signing or key storage in the server.
 - Any change to contracts, interfaces, the API or the indexer.
 
 ## 15. Definition of done
 
-1. `@closari/mcp` exists with both transports and the 17 tools.
+1. `@closari/mcp` exists with both transports and the 19 tools (D30), the operator runbook and the agent recovery flows (D25).
 2. The §12 tests pass. The integration test is written and skips until M5a's API is on the branch.
 3. `bun run lint`, `bun run typecheck`, `bun run test:ts` and `bun run checks` pass.
 4. The run files and runbook exist, with placeholders only.
