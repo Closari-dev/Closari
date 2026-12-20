@@ -115,7 +115,7 @@ CREATE TABLE "cross_checks" (
 	"answer" numeric(78, 0) NOT NULL,
 	"updated_at" timestamp with time zone,
 	"fresh" boolean NOT NULL,
-	"diff_bps" integer NOT NULL,
+	"diff_bps" numeric(78, 0) NOT NULL,
 	CONSTRAINT "cross_checks_tx_log" UNIQUE("tx","log_index")
 );
 --> statement-breakpoint
@@ -162,13 +162,14 @@ CREATE TABLE "listings" (
 	"day_id" integer NOT NULL,
 	"ref_price8" bigint NOT NULL,
 	"multiplier" numeric(78, 0) NOT NULL,
-	"pyth_id" "bytea" NOT NULL,
-	"cl_feed" "bytea" NOT NULL,
-	"created_ts" timestamp with time zone NOT NULL,
-	"open_ts" timestamp with time zone NOT NULL,
-	"close_ts" timestamp with time zone NOT NULL,
+	"pyth_id" "bytea",
+	"cl_feed" "bytea",
+	"created_ts" timestamp with time zone,
+	"open_ts" timestamp with time zone,
+	"close_ts" timestamp with time zone,
 	"markets" jsonb NOT NULL,
 	"skipped" jsonb NOT NULL,
+	"reads_unavailable" boolean DEFAULT false NOT NULL,
 	CONSTRAINT "listings_token_day_id_pk" PRIMARY KEY("token","day_id"),
 	CONSTRAINT "listings_tx_log" UNIQUE("tx","log_index")
 );
@@ -261,6 +262,7 @@ CREATE TABLE "pool_events" (
 	"budget" numeric(78, 0),
 	"request_id" numeric(78, 0),
 	"requested_at" timestamp with time zone,
+	"reads_unavailable" boolean DEFAULT false NOT NULL,
 	CONSTRAINT "pool_events_tx_log" UNIQUE("tx","log_index")
 );
 --> statement-breakpoint
@@ -434,7 +436,7 @@ CREATE TABLE "settlements" (
 	"cl_answer8" numeric(78, 0),
 	"cl_updated_at" timestamp with time zone,
 	"cl_fresh" boolean,
-	"diff_bps" integer,
+	"diff_bps" numeric(78, 0),
 	"day_void" smallint DEFAULT 0 NOT NULL,
 	"final" boolean NOT NULL,
 	"final_kind" text,

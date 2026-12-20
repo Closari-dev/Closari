@@ -803,7 +803,7 @@
         },
         "diff_bps": {
           "name": "diff_bps",
-          "type": "integer",
+          "type": "numeric(78, 0)",
           "primaryKey": false,
           "notNull": true
         }
@@ -1124,31 +1124,31 @@
           "name": "pyth_id",
           "type": "bytea",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "cl_feed": {
           "name": "cl_feed",
           "type": "bytea",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "created_ts": {
           "name": "created_ts",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "open_ts": {
           "name": "open_ts",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "close_ts": {
           "name": "close_ts",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "markets": {
           "name": "markets",
@@ -1161,6 +1161,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "reads_unavailable": {
+          "name": "reads_unavailable",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -1865,6 +1872,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "reads_unavailable": {
+          "name": "reads_unavailable",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -3254,7 +3268,7 @@
         },
         "diff_bps": {
           "name": "diff_bps",
-          "type": "integer",
+          "type": "numeric(78, 0)",
           "primaryKey": false,
           "notNull": false
         },

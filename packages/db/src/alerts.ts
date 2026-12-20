@@ -1,5 +1,6 @@
-import type { AlertStore } from "@closari/service";
-import type { Sql } from "./client.ts";
+import type { AlertRow, AlertStore } from "@closari/service";
+import { sql as dsql } from "drizzle-orm";
+import type { Sql, Tx } from "./client.ts";
 import { jsonSafe } from "./codec.ts";
 
 /** The `alerts` table (spec D27): one row per key; a raise bumps count and last_seen; a raise after resolution
@@ -27,4 +28,18 @@ export function alertStore(sql: Sql): AlertStore {
       return rows.map((r) => r.key);
     },
   };
+}
+
+/** The same upsert as `alertStore(sql).upsert`, inside a drizzle transaction: the indexer writes a page's findings
+ *  in the page transaction, so a crash after the commit cannot lose them. */
+export async function upsertAlertIn(tx: Tx, a: AlertRow): Promise<void> {
+  const detail = JSON.stringify(jsonSafe(a.detail));
+  await tx.execute(dsql`insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count)
+    values (${a.key}, ${a.code}, ${a.severity}, ${a.source}, ${a.msg}, ${detail}::jsonb, now(), now(), 1)
+    on conflict (key) do update set
+      code = excluded.code, severity = excluded.severity, msg = excluded.msg, detail = excluded.detail,
+      last_seen = now(),
+      count = case when alerts.resolved_at is null then alerts.count + 1 else 1 end,
+      first_seen = case when alerts.resolved_at is null then alerts.first_seen else now() end,
+      resolved_at = null`);
 }
