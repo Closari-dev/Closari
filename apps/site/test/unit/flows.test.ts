@@ -34,7 +34,7 @@ import {
 } from "../../src/live/tx/flows.ts";
 import { GuardError, intentFromApi, intentHash } from "../../src/live/tx/guard.ts";
 import { deadlineFor, maxTotalFor, minNetFor, minOut } from "../../src/live/tx/order.ts";
-import { TxError, type TxStep, UNKNOWN_TEXT } from "../../src/live/tx/send.ts";
+import { type TxStep, UNKNOWN_TEXT } from "../../src/live/tx/send.ts";
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
 const ACCOUNT = getAddress("0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
@@ -194,6 +194,7 @@ type Opts = {
   receiptTo?: Address;
   receiptLogs?: unknown[];
   receiptFails?: boolean;
+  receiptStatus?: "success" | "reverted";
   blockTs?: number[];
 };
 
@@ -266,7 +267,7 @@ function harness(o: Opts = {}) {
       log.push("waitForTransactionReceipt");
       if (o.receiptFails) throw new Error("timed out");
       return {
-        status: "success",
+        status: o.receiptStatus ?? "success",
         blockNumber: 9n,
         transactionHash: hash,
         to: o.receiptTo ?? (hash === RELAY_TX ? MARKET : writes.at(-1)?.address),
@@ -316,6 +317,22 @@ function harness(o: Opts = {}) {
   const steps: TxStep[] = [];
   const onStep = (s: TxStep) => steps.push({ ...s });
   return { d, log, writes, signs, builds, reads, steps, onStep };
+}
+
+/** A mined relay tx without this order's fill: RelayRefused so the UI can offer sendSignedBuy (B39). */
+async function expectNotFilled(h: ReturnType<typeof harness>, stepText: string) {
+  const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);
+  expect(err).toBeInstanceOf(RelayRefused);
+  const r = err as RelayRefused;
+  expect(r.code).toBe("NOT_FILLED");
+  expect(r.txHash).toBe(RELAY_TX);
+  expect(r.signed.signature).toBe(SIG);
+  expect(h.steps.at(-1)).toMatchObject({
+    status: "failed",
+    label: "Relay the order",
+    error: stepText,
+  });
+  expect(h.writes).toEqual([]);
 }
 
 const relayed = (code: string) => () => Promise.reject(new ApiError(code as never, 503, "x"));
@@ -388,7 +405,10 @@ describe("buy", () => {
       expect(r.signed.intentId).toBe(intentHash(r.signed.intent));
       expect(h.writes).toEqual([]);
       expect(h.log.filter((x) => x.startsWith("write:"))).toEqual([]);
-      expect(h.steps.at(-1)).toMatchObject({ status: "failed", label: "Sign the order" });
+      expect(h.steps.at(-1)).toMatchObject({ status: "failed", label: "Relay the order" });
+      expect(
+        h.steps.find((x) => x.label === "Sign the order" && x.status === "confirmed"),
+      ).toBeDefined();
     },
   );
 
@@ -396,7 +416,11 @@ describe("buy", () => {
     const h = harness({ relay: relayed("TIMEOUT") });
     const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);
     expect(err).toBeInstanceOf(RelayRefused);
-    expect(h.steps.at(-1)).toMatchObject({ status: "unknown", error: UNKNOWN_TEXT });
+    expect(h.steps.at(-1)).toMatchObject({
+      status: "unknown",
+      error: UNKNOWN_TEXT,
+      label: "Relay the order",
+    });
     expect(h.writes).toEqual([]);
   });
 
@@ -406,7 +430,11 @@ describe("buy", () => {
     expect(err).toBeInstanceOf(RelayRefused);
     expect((err as RelayRefused).code).toBe("UNCONFIRMED");
     expect((err as RelayRefused).txHash).toBe(RELAY_TX);
-    expect(h.steps.at(-1)).toMatchObject({ status: "unknown", hash: RELAY_TX });
+    expect(h.steps.at(-1)).toMatchObject({
+      status: "unknown",
+      hash: RELAY_TX,
+      label: "Relay the order",
+    });
     expect(h.writes).toEqual([]);
   });
 
@@ -418,23 +446,22 @@ describe("buy", () => {
       [tradeLog({ isBuy: false })],
     ]) {
       const h = harness({ receiptLogs: logs });
-      const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);
-      expect(err).toBeInstanceOf(TxError);
-      expect((err as TxError).message).toBe(
-        "The relay's transaction does not show this order filled.",
-      );
-      expect(h.steps.at(-1)?.status).toBe("failed");
+      await expectNotFilled(h, "The relay's transaction does not show this order filled.");
     }
   });
 
   test("an EIP-3009 relay with an unused authorization is not shown as filled", async () => {
     const h = harness({ answers: { authorizationState: false } });
+    await expectNotFilled(h, "The relay's transaction does not show this order filled.");
+  });
+
+  test("a reverted relay receipt throws RelayRefused NOT_FILLED", async () => {
+    const h = harness({ receiptStatus: "reverted" });
     const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);
-    expect(err).toBeInstanceOf(TxError);
-    expect((err as TxError).message).toBe(
-      "The relay's transaction does not show this order filled.",
-    );
-    expect(h.steps.at(-1)?.status).toBe("failed");
+    expect(err).toBeInstanceOf(RelayRefused);
+    expect((err as RelayRefused).code).toBe("NOT_FILLED");
+    expect(h.steps.at(-1)).toMatchObject({ status: "reverted", label: "Relay the order" });
+    expect(h.writes).toEqual([]);
   });
 
   test("a build-time fallback re-reads chain time for the direct deadline", async () => {
@@ -539,9 +566,9 @@ describe("buy", () => {
     expect(h.writes).toEqual([]);
   });
 
-  test("a relay receipt to another contract fails", async () => {
+  test("a relay receipt to another contract throws RelayRefused NOT_FILLED", async () => {
     const h = harness({ receiptTo: A(0x777) });
-    await expect(buy(h.d, buyInput, h.onStep)).rejects.toMatchObject({ kind: "revert" });
+    await expectNotFilled(h, "The transaction was not sent to this market.");
   });
 
   test("a cancelled signature is reported as cancelled", async () => {
@@ -619,6 +646,16 @@ describe("sendSignedBuy", () => {
       });
       expect(h.writes).toEqual([]);
     }
+  });
+  test("an order signed by another account is refused", async () => {
+    const refused = await refusedOrder("eip3009");
+    const h = harness();
+    const other = { ...refused.signed, intent: { ...refused.signed.intent, owner: A(0x57) } };
+    await expect(sendSignedBuy(h.d, other, h.onStep)).rejects.toMatchObject({
+      check: "intent.owner",
+    });
+    expect(h.log).toEqual([]);
+    expect(h.writes).toEqual([]);
   });
   test("an unknown market is refused", async () => {
     const refused = await refusedOrder("eip3009");

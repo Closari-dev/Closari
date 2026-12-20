@@ -315,8 +315,11 @@ async function relayBuy(
     throw failStep(onStep, base, toTxError(e, "wallet"));
   }
   const signed = signedFrom(b, typed, signature);
+  onStep({ ...base, status: "confirmed", block: null, error: null });
 
-  // From here on a signature exists: never a separate direct buy (B39).
+  // From here on a signature exists: never a separate direct buy (B39). Every refusal or failure
+  // throws RelayRefused so the UI can offer sendSignedBuy; the single-use nonce allows one fill.
+  const relay = { id: stepId("Relay the order"), label: "Relay the order", hash: null };
   let txHash: Hex;
   try {
     txHash = (await d.api.relay({ intentId: b.intentId, signature })).data.txHash;
@@ -324,7 +327,7 @@ async function relayBuy(
     const code = e instanceof ApiError ? e.code : "UNKNOWN";
     const maybe = !(e instanceof ApiError) || MAYBE_SUBMITTED.has(e.code);
     onStep({
-      ...base,
+      ...relay,
       status: maybe ? "unknown" : "failed",
       block: null,
       error: maybe ? UNKNOWN_TEXT : "The relay refused this order.",
@@ -332,16 +335,16 @@ async function relayBuy(
     throw new RelayRefused(signed, code, null);
   }
   try {
-    await waitForHash(d, txHash, "Buy shares", onStep, {
-      id: base.id,
+    await waitForHash(d, txHash, relay.label, onStep, {
+      id: relay.id,
       to: order.market,
       verify: proveFill(d, signed),
     });
   } catch (e) {
-    // Not seen on chain yet: the same single-use authorization can still be sent, at most one fill.
-    if (e instanceof TxError && e.hash !== null)
-      throw new RelayRefused(signed, "UNCONFIRMED", txHash);
-    throw e;
+    if (!(e instanceof TxError)) throw e;
+    // Not seen on chain yet (hash kept), or mined without this order's fill: reverted, wrong `to`,
+    // no owner Trade log, or the authorization unused. sendSignedBuy's simulation refuses if used.
+    throw new RelayRefused(signed, e.hash !== null ? "UNCONFIRMED" : "NOT_FILLED", txHash);
   }
   return { path: "relay", hash: txHash };
 }
@@ -424,6 +427,9 @@ export async function buy(
  */
 export async function sendSignedBuy(d: FlowDeps, signed: SignedBuy, onStep: OnStep): Promise<Hex> {
   const t = signed.intent;
+  if (t.owner.toLowerCase() !== d.account.toLowerCase()) {
+    throw new GuardError("intent.owner", "This signed order belongs to another account.");
+  }
   await requireMarket(d, t.market);
   const block = await latest(d);
   if (BigInt(block.ts) >= signed.deadline) {
