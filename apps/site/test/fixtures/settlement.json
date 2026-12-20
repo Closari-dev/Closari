@@ -106,6 +106,7 @@
     "level": 1,
     "ok": true,
     "checks": {
+      "bundle.anchors": true,
       "close.feedId": true,
       "close.price8": true,
       "close.conf8": true,

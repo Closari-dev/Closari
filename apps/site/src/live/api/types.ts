@@ -1,21 +1,50 @@
-// The M5a API's wire shapes, as its code returns them (apps/api/src on the m5a branch: procs/*.ts, envelope.ts,
-// trade/*.ts, stream.ts and packages/db/src/notify.ts). Where the M5a spec and its code differ, the code governs.
+// The M5a API's wire shapes, derived from its exported router type (`AppRouter`, apps/api/src/router.ts). Every
+// import here is type-only: no server code enters the browser bundle (bundle-check.mjs greps the build for it).
+// The REST bodies at /v1 are the procedures' outputs exactly ({data, meta}, plus nextCursor on a page: rest.ts
+// returns runProc's result as JSON), so the REST client uses the tRPC output types as they are.
+//
+// Three refinements, each with its reason beside it:
+// - `Narrow`: the server's inferred type is wider than what its code can send (a ternary of string literals infers
+//   `string`; enc.ts encoders return `| null` even for a not-null input). A narrowed field must stay assignable to
+//   the server's type, so a server change that contradicts it fails the site's typecheck.
+// - `Widen`: the site accepts more than the server's type (a sparse array serialises its holes as null; a nullable
+//   column read as not-null). The server's type must stay assignable to the widened one.
+// - `Wire`: the server's type is another shape than the value it sends (a jsonb state read under another type).
 // Integers wider than 32 bits are decimal strings and timestamps are unix seconds (D30).
+import type { AppRouter } from "@closari/api";
 import type { proof } from "@closari/core";
+import type { StreamMessage as DbStreamMessage } from "@closari/db";
+import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import type { Address, Hex } from "viem";
-export type Kind = "ABOVE" | "RANGE" | "UPDOWN";
-export type MarketState = "TRADING" | "RESOLVED" | "VOIDED";
-export type Tier = "NONE" | "C" | "B" | "A";
+
+type Out = inferRouterOutputs<AppRouter>;
+type In = inferRouterInputs<AppRouter>;
+type Data<T> = T extends { data: infer D } ? D : never;
+type Item<T> = T extends readonly (infer I)[] ? I : never;
+type Flat<T> = { [K in keyof T]: T[K] } & {};
+/** T with the fields of N in place of its own; each must be assignable to the server's type of that field. */
+type Narrow<T, N extends { [K in keyof N]: K extends keyof T ? T[K] : never }> = Flat<
+  Omit<T, keyof N> & N
+>;
+/** T with the fields of W in place of its own; the server's type of each field must be assignable to W's. */
+type Widen<
+  T,
+  W extends { [K in keyof W]: K extends keyof T ? (T[K] extends W[K] ? unknown : never) : never },
+> = Flat<Omit<T, keyof W> & W>;
+/** T with the fields of W in place of its own, unchecked: the server's type is not the shape it sends. */
+type Wire<T, W extends { [K in keyof W]: K extends keyof T ? unknown : never }> = Flat<
+  Omit<T, keyof W> & W
+>;
+
+export type Kind = ApiMarket["kind"];
+export type MarketState = ApiMarket["state"];
+export type Tier = StatusSettlement["tier"];
 /** envelope.ts Meta: the blocks are null before the indexer has a cursor or the head is read. */
-export type Meta = {
-  apiVersion: "1";
-  chainId: number;
-  indexedBlock: number | null;
-  headBlock: number | null;
-};
+export type Meta = Out["status"]["get"]["meta"];
 export type Envelope<T> = { data: T; meta: Meta };
 /** envelope.ts PageOf. */
 export type Paged<T> = { data: T[]; nextCursor: string | null; meta: Meta };
+// errors.ts STATUS's keys (ApiCode is not exported from the package): the site checks codes at run time.
 export const ERROR_CODES = [
   "BAD_REQUEST",
   "NOT_FOUND",
@@ -48,136 +77,70 @@ export type ErrorBody = {
   error: { code: ErrorCode; message: string; details?: Record<string, unknown> };
 };
 
-/** procs/encode.ts encodeMarket: the settlement rule in plain words (copy/rules.ts). */
-export type MarketRule = { settlement: string; outcome: string; halt: string; void: string };
-/** procs/encode.ts encodeMarket: a market as every endpoint shows it. */
-export type ApiMarket = {
-  address: Address;
-  token: Address;
-  /** The asset's ticker, or the token address when the asset row is missing. */
-  ticker: string;
-  date: string;
-  dayId: number;
-  /** The index in the factory's dayInfo markets: for ABOVE markets the strike template's position. */
-  slot: number;
-  kind: Kind;
-  /** The number of outcomes. */
-  outcomes: number;
-  edges8: string[];
-  /** Display only, one per edge (`shareEquivalentNote`). */
-  edgesShareEquivalent8: string[];
-  shareEquivalentNote: string;
-  bWad: string;
-  budget: string;
-  multiplierSnapshot: string;
-  priorWad: string[];
-  baseFeeBps: number;
-  rampMaxBps: number;
-  /** The indexer's state; markets.get also sends the state read at the head (`live.state`). */
-  state: MarketState;
-  winner: number | null;
-  voidReason: string | null;
-  voidPricesWad: string[];
-  settlePrice8: string | null;
-  // The markets table holds these as not-null columns.
-  createdTs: number;
-  openTs: number;
-  haltTs: number;
-  closeTs: number;
-  /** The prices after the last indexed trade, else the prior. */
-  lastPricesWad: string[];
-  volume: string;
-  trades: number;
-  rule: MarketRule;
-};
+type RawMarket = Item<Data<Out["markets"]["list"]>>;
+/** procs/encode.ts encodeMarket: a market as every endpoint shows it. The timestamps are not-null columns (the
+ *  encoder's enc.ts types them nullable). `ticker` is the token address when the asset row is missing; `slot` is
+ *  the index in the factory's dayInfo markets; `edgesShareEquivalent8` is display only. */
+export type ApiMarket = Narrow<RawMarket, { createdTs: number; openTs: number; closeTs: number }>;
+/** procs/encode.ts: the settlement rule in plain words (copy/rules.ts). */
+export type MarketRule = ApiMarket["rule"];
 /** procs/markets.ts markets.get: the market plus its state and prices read at the head block. */
-export type ApiMarketDetail = ApiMarket & {
-  live: { block: number; state: MarketState; pricesWad: string[] };
-};
-/** trade/quote.ts Quote. */
-export type Quote = {
-  block: number;
-  blockTs: number;
-  side: "buy" | "sell";
-  outcome: number;
-  shares: string;
-  gross: string;
-  fee: string;
-  total: string;
-  avgPriceWad: string;
-  pricesWad: string[];
-  /** Every outcome's price after the trade, computed off-chain. */
-  priceAfterWad: string[];
-  priceAfterSource: "offchain";
-  discountBps: number;
-  rampActive: boolean;
-  haltTs: number;
-};
-export type HistoryInterval = "trade" | "1m" | "5m" | "15m" | "1h" | "1d";
-/** procs/history.ts, interval "trade": one point per trade. */
-export type HistoryTradePoint = {
-  ts: number;
-  block: number;
-  tx: Hex;
-  logIndex: number;
-  pricesWad: string[];
-};
-/** procs/history.ts, bucketed intervals: per outcome, by index. An outcome with no row in a bucket is null. */
-export type HistoryBucket = {
-  ts: number;
-  open: (string | null)[];
-  high: (string | null)[];
-  low: (string | null)[];
-  close: (string | null)[];
-};
-export type History = {
-  interval: HistoryInterval;
-  outcomes: number;
-  from: number;
-  to: number;
-  truncated: boolean;
-  points: (HistoryTradePoint | HistoryBucket)[];
-};
-/** procs/markets.ts markets.trades. */
-export type ApiTrade = {
-  block: number;
-  ts: number;
-  tx: Hex;
-  logIndex: number;
-  owner: Address;
-  outcome: number;
-  side: "BUY" | "SELL";
-  shares: string;
-  gross: string;
-  fee: string;
-  builder: Address | null;
-  pricesWad: string[];
-};
+export type ApiMarketDetail = Narrow<
+  Data<Out["markets"]["get"]>,
+  { createdTs: number; openTs: number; closeTs: number }
+>;
+/** trade/quote.ts Quote. `priceAfterWad`: every outcome's price after the trade, computed off-chain. */
+export type Quote = Data<Out["markets"]["quote"]>;
+export type HistoryInterval = History["interval"];
+type RawHistory = Data<Out["markets"]["history"]>;
+type RawTradeHistory = Extract<RawHistory, { interval: "trade" }>;
+type RawBucketHistory = Exclude<RawHistory, { interval: "trade" }>;
+/** procs/history.ts, interval "trade": one point per trade. `pricesWad` is filled by outcome index from the
+ *  price points, so an outcome with no row is a hole, which JSON sends as null. */
+export type HistoryTradePoint = Widen<
+  Narrow<Item<RawTradeHistory["points"]>, { tx: Hex }>,
+  { pricesWad: (string | null)[] }
+>;
+/** procs/history.ts, bucketed intervals: per outcome, by index. An outcome with no row in a bucket is a hole,
+ *  sent as null. */
+export type HistoryBucket = Widen<
+  Item<RawBucketHistory["points"]>,
+  {
+    open: (string | null)[];
+    high: (string | null)[];
+    low: (string | null)[];
+    close: (string | null)[];
+  }
+>;
+// The points are checked one by one above (a trade point is both narrowed and widened, so the array is set here).
+export type History =
+  | Wire<RawTradeHistory, { points: HistoryTradePoint[] }>
+  | Widen<RawBucketHistory, { points: HistoryBucket[] }>;
+/** procs/markets.ts markets.trades. `ts` is a not-null column. */
+export type ApiTrade = Narrow<
+  Item<Data<Out["markets"]["trades"]>>,
+  { ts: number; tx: Hex; side: "BUY" | "SELL" }
+>;
+type RawBuild = Data<Out["trades"]["build"]>;
 /** trade/intent.ts IntentJson: every uint as a decimal string. */
-export type TradeIntent = {
-  market: Address;
-  owner: Address;
-  outcome: number;
-  shares: string;
-  maxTotal: string;
-  deadline: string;
-  builder: Address;
-  salt: Hex;
-};
-export type BuildRequest = {
-  market: Address;
-  owner: Address;
-  outcome: number;
-  side: "buy" | "sell";
-  shares: string;
-  maxTotal?: string;
-  minNet?: string;
-  slippageBps?: number;
-  deadline?: number;
-  builder?: Address;
-  salt?: Hex;
-  mode?: "auto" | "eip3009" | "permit2" | "direct";
-};
+export type TradeIntent = Narrow<
+  RawBuild["intent"],
+  { market: Address; owner: Address; builder: Address; salt: Hex }
+>;
+/** trades.build's input as the site sends it. */
+export type BuildRequest = Narrow<
+  In["trades"]["build"],
+  {
+    market: Address;
+    owner: Address;
+    shares: string;
+    maxTotal?: string;
+    minNet?: string;
+    builder?: Address;
+    salt?: Hex;
+  }
+>;
+/** trade/build.ts toTypedJson: the EIP-712 request, every bigint as a decimal string. */
 export type TypedDataJson = {
   domain: Record<string, unknown>;
   types: Record<string, { name: string; type: string }[]>;
@@ -185,315 +148,150 @@ export type TypedDataJson = {
   message: Record<string, unknown>;
 };
 /** trade/build.ts BuildResult. The site never sends `direct` or `approve`: it encodes its own calls. */
-export type BuildResponse = {
-  intentId: Hex;
-  mode: "eip3009" | "permit2" | "direct";
-  intent: TradeIntent;
-  quote: Quote;
-  typedData: TypedDataJson | null;
-  witnessTypeString: string | null;
-  direct: { to: Address; data: Hex; value: "0"; gas: string };
-  approve: { to: Address; data: Hex; spender: Address; amount: string } | null;
-  fundsChecked: boolean;
-  gasSource: "estimate" | "fallback";
-};
-export type RelayResponse = { relayId: number; txHash: Hex };
-export type RelayStatus = "sent" | "mined" | "reverted" | "dropped" | "superseded";
+export type BuildResponse = Narrow<
+  RawBuild,
+  { intent: TradeIntent; typedData: TypedDataJson | null }
+>;
+export type RelayResponse = Data<Out["trades"]["relay"]>;
+type RawIntent = Data<Out["trades"]["intent"]>;
+export type RelayStatus = NonNullable<RawIntent["relay"]>["status"];
 /** procs/intents.ts: what the API knows about one built intent and its relay. */
-export type IntentStatus = {
-  intentId: Hex;
-  owner: Address;
-  market: Address;
-  mode: "eip3009" | "permit2" | "direct";
-  deadline: number | null;
-  stored: boolean;
-  modeCurrent: boolean | null;
-  executed: boolean | null;
-  relay: {
-    relayId: number;
-    txHash: Hex | null;
-    status: RelayStatus;
-    errorCode: string | null;
-    createdAt: number;
-  } | null;
-};
+export type IntentStatus = RawIntent;
+type RawPositions = Data<Out["positions"]["get"]>;
 /** procs/positions.ts encodePosition. */
-export type Position = {
-  market: Address;
-  ticker: string | null;
-  date: string;
-  kind: Kind;
-  state: MarketState;
-  winner: number | null;
-  voidReason: string | null;
-  haltTs: number;
-  outcome: number;
-  shares: string;
-  feesPaid: string;
-  netPaid: string;
-  netPaidNote: string;
-};
+export type Position = Item<RawPositions["positions"]>;
 /** procs/positions.ts claimables: read live, only amounts above 0. */
-export type ClaimableEntry = { market: Address; amount: string };
-export type DeferredClaim = { market: Address; amount: string; block: number };
+export type ClaimableEntry = Item<RawPositions["claimable"]>;
+export type DeferredClaim = Item<RawPositions["deferred"]>;
 /** procs/positions.ts positions.get: positions with shares above 0. */
-export type Positions = {
-  account: Address;
-  positions: Position[];
-  claimable: ClaimableEntry[];
-  deferred: DeferredClaim[];
-};
+export type Positions = RawPositions;
+type RawAccount = Data<Out["accounts"]["get"]>;
 /** procs/accounts.ts: `result` is final for final markets, else an estimate at the latest prices. */
-export type PnlRow = {
-  market: Address;
-  paid: string;
-  received: string;
-  claimed: string;
-  claimStatus: string | null;
-  result: string | null;
-  basis: "FINAL" | "ESTIMATE";
-};
+export type PnlRow = Narrow<Item<RawAccount["pnl"]>, { basis: "FINAL" | "ESTIMATE" }>;
 /** procs/accounts.ts queuedRequests: unprocessed requests the account owns or receives. */
-export type LpRequest = {
-  id: string;
-  owner: Address;
-  receiver: Address | null;
-  shares: string;
-  requestedAt: number | null;
-  detailsUnavailable: boolean;
+export type LpRequest = Item<RawAccount["queuedRequests"]>;
+/** procs/accounts.ts accounts.get. `positions` includes rows whose shares are 0. The staking and LP amounts are
+ *  read on chain as bigints, so enc.big never gives null for them. `relaysToday` counts sent, mined, reverted and
+ *  superseded relays (RELAY_COUNTED); the cap is in Status.relay.caps.perAccount. */
+export type Account = Narrow<
+  RawAccount,
+  {
+    pnl: PnlRow[];
+    staking: Narrow<
+      RawAccount["staking"],
+      {
+        matureOf: string;
+        pendingOf: Narrow<RawAccount["staking"]["pendingOf"], { amount: string }>;
+      }
+    >;
+    lp: {
+      balance: string;
+      valueAtNavInstant: string;
+      valueAtNavDeposit: string;
+      owedWithdrawal: string;
+    };
+  }
+>;
+type RawPool = Data<Out["pool"]["get"]>;
+/** procs/pool.ts change: `since` is a pool_snapshots ts, a not-null column. */
+export type PoolChange = Narrow<NonNullable<RawPool["changes"]["days7"]>, { since: number }>;
+/** procs/pool.ts. The amounts are read on chain as bigints (never null); NAV per share is NAV x 1e6 / totalSupply,
+ *  null when the supply is 0. `depositFreezeFrom` is null when no freeze is set. `changes.note` is the API's fixed
+ *  sentence: past changes, not annualised, not a forecast. */
+export type Pool = Narrow<
+  RawPool,
+  {
+    freeCash: string;
+    reserved: string;
+    navInstant: string;
+    navDeposit: string;
+    totalSupply: string;
+    queue: {
+      head: string;
+      length: string;
+      queuedShares: string;
+      estimate: string;
+      owedTotal: string;
+    };
+    changes: Narrow<
+      RawPool["changes"],
+      { days7: PoolChange | null; days30: PoolChange | null; sinceStart: PoolChange | null }
+    >;
+  }
+>;
+/** procs/builders.ts. `claimable`: the markets FeeRouter.claimBuilder can pay now. */
+export type BuilderInfo = Data<Out["builders"]["get"]>;
+/** core's Verification as served: `recomputeOk` is null when no recompute ran. */
+export type Verification = proof.Verification;
+type RawSettlement = Data<Out["settlements"]["get"]>;
+/** procs/settlements.ts: the stored bundle (core's proof.Bundle, which the procedure spreads from jsonb, so the
+ *  router types it as unknown fields) plus the indexer's summary row. proof_bundles.recompute_ok is a nullable
+ *  column (null when no recompute ran), though the procedure's row type says boolean. */
+export type Settlement = proof.Bundle & {
+  summary: Widen<
+    Narrow<RawSettlement["summary"], { level: 0 | 1 | 2 | 3 }>,
+    { recomputeOk: boolean | null }
+  >;
 };
-/** procs/accounts.ts accounts.get. `positions` includes rows whose shares are 0. */
-export type Account = {
-  account: Address;
-  positions: Position[];
-  claimable: ClaimableEntry[];
-  pnl: PnlRow[];
-  staking: {
-    matureOf: string;
-    pendingOf: { amount: string; since: number };
-    discountBps: number;
-    tier: number;
-  };
-  lp: {
-    balance: string;
-    valueAtNavInstant: string;
-    valueAtNavDeposit: string;
-    owedWithdrawal: string;
-  };
-  queuedRequests: LpRequest[];
-  /** Relays counted today (UTC) for this account; the cap is in Status.relay.caps.perAccount. */
-  relaysToday: number;
-};
-export type PoolChange = {
-  since: number;
-  navPerShareInstant: { before: string; now: string; changeBps: number | null };
-  navPerShareDeposit: { before: string; now: string; changeBps: number | null };
-};
-/** procs/pool.ts. */
-export type Pool = {
-  block: number;
-  freeCash: string;
-  reserved: string;
-  navInstant: string;
-  navDeposit: string;
-  totalSupply: string;
-  navPerShareInstant: string | null; // NAV x 1e6 / totalSupply; null when supply is 0
-  navPerShareDeposit: string | null;
-  limits: { maxBudgetBps: number; maxReservedBps: number; exitFeeBps: number };
-  queue: {
-    head: string;
-    length: string;
-    queuedShares: string;
-    estimate: string;
-    owedTotal: string;
-  };
-  depositFreezeFrom: number | null;
-  changes: {
-    days7: PoolChange | null;
-    days30: PoolChange | null;
-    sinceStart: PoolChange | null;
-    note: string; // the API's fixed sentence: past changes, not annualised, not a forecast
-  };
-};
-/** procs/builders.ts. */
-export type BuilderInfo = {
-  builder: Address;
-  accruals: {
-    market: Address;
-    fees: string;
-    amount: string;
-    claimed: boolean;
-    distributed: boolean;
-  }[];
-  /** Markets FeeRouter.claimBuilder can pay now. */
-  claimable: Address[];
-  call: { to: Address; data: Hex; value: "0" } | null;
-};
-// The bundle as M5a's core serves it (packages/core/src/proof/types.ts on m5a): a price is null only when none was
-// ever submitted, diffBps is a decimal string and recomputeOk is null when no recompute ran.
-type WireSide = Omit<proof.SideResult, "price8" | "conf8"> & {
-  price8: string | null;
-  conf8: string | null;
-};
-export type Verification = Omit<proof.Verification, "recomputeOk"> & {
-  recomputeOk: boolean | null;
-  trust?: string;
-};
-/** procs/settlements.ts: the stored bundle plus the indexer's summary row. */
-export type Settlement = Omit<proof.Bundle, "close" | "open" | "crossCheck" | "verification"> & {
-  close: WireSide;
-  open: WireSide | null;
-  crossCheck: Omit<proof.CrossCheckInfo, "diffBps"> & { diffBps: string | null };
-  verification: Verification | null;
-  summary: {
-    level: number;
-    verifyOk: boolean;
-    recomputeOk: boolean;
-    bytesUnavailable: boolean;
-    builtBlock: number;
-  };
-};
-/** procs/status.ts alerts. */
-export type AlertRow = {
-  key: string;
-  code: string;
-  severity: "info" | "warn" | "critical";
-  source: string;
-  since: number;
-  lastSeen: number;
-  count: number;
-  resolvedAt: number | null;
-};
-export type StatusSettlement = {
-  token: Address;
-  ticker: string | null;
-  date: string;
-  tier: Tier;
-  final: boolean;
-  dayVoid: string;
-  proofLevel: 0 | 1 | 2 | 3 | null;
-  recomputeMatches: boolean | null; // null: not recomputed, or the proof is unverifiable
-};
-/** procs/status.ts. */
-export type Status = {
-  indexer: {
-    cursor: number | null;
-    heads: { primary: number | null; secondary: number | null };
-    lagBlocks: number | null;
-    lagSeconds: number | null;
-    lastReconcile: number | null;
-    lastMonitor: number | null;
-    schemaVersion: number;
-    halted: unknown;
-  };
-  alerts: { open: AlertRow[]; resolved7d: AlertRow[] };
-  settlement: StatusSettlement[];
-  /** trade/usdg.ts state "usdg.mode": "unknown" until the first probe. */
-  usdg: {
-    mode: "eip3009" | "permit2" | "unknown";
-    at: number | null;
-    domain?: boolean;
-    probe?: "ok" | "failed";
-  };
-  relay: {
-    enabled: boolean;
-    paused: boolean;
-    today: { trades: number; feeWei: string };
-    // config.ts holds both as bigints, so enc.big never gives null here.
-    caps: { perAccount: number; trades: number; gasWei: string; maxGasPerTrade: string };
-  };
-  geofence: { mode: "off" | "header" | "strict" };
-  builds: { indexer: string | null; api: string | null };
-};
-export type ThresholdMetric = "uniqueWallets" | "cumulativeVolume" | "activeMarkets7dAvg";
+type RawStatus = Data<Out["status"]["get"]>;
+/** procs/status.ts alerts. first_seen and last_seen are not-null columns. */
+export type AlertRow = Narrow<
+  Item<RawStatus["alerts"]["open"]>,
+  { since: number; lastSeen: number }
+>;
+/** procs/status.ts settlement rows. `proofLevel` and `verifyOk` are null when no bundle is stored yet;
+ *  `recomputeMatches` is null when not recomputed, or the proof is unverifiable. */
+export type StatusSettlement = Narrow<
+  Item<RawStatus["settlement"]>,
+  { proofLevel: 0 | 1 | 2 | 3 | null }
+>;
+/** procs/status.ts. `usdg` is the "usdg.mode" state trade/usdg.ts writes ({mode, at, domain, probe}; "unknown"
+ *  with `at` null before the first probe), which the procedure reads as another shape. The relay caps are bigints
+ *  in config.ts, so enc.big never gives null for them; `today` counts RELAY_COUNTED relays (superseded included). */
+export type Status = Wire<
+  Narrow<
+    RawStatus,
+    {
+      alerts: { open: AlertRow[]; resolved7d: AlertRow[] };
+      settlement: StatusSettlement[];
+      relay: Narrow<
+        RawStatus["relay"],
+        { caps: Narrow<RawStatus["relay"]["caps"], { gasWei: string; maxGasPerTrade: string }> }
+      >;
+    }
+  >,
+  {
+    usdg: {
+      mode: "eip3009" | "permit2" | "unknown";
+      at: number | null;
+      domain?: boolean;
+      probe?: "ok" | "failed";
+    };
+  }
+>;
+type RawStats = Data<Out["stats"]["get"]>;
 /** procs/stats.ts THRESHOLDS with their state. */
-export type Threshold = {
-  metric: ThresholdMetric;
-  offsetDays: number;
-  threshold: number | string;
-  date: string | null;
-  status: "PRE_LAUNCH" | "PENDING" | "PASS" | "MISS";
-  valueAtDate: string | null;
-};
+export type Threshold = Item<RawStats["thresholds"]>;
+export type ThresholdMetric = Threshold["metric"];
 /** procs/stats.ts. */
-export type Stats = {
-  phase: "pre-launch" | "launched";
-  from: string;
-  value: { uniqueWallets: number; cumulativeVolume: string; activeMarkets7dAvg: number };
-  thresholds: Threshold[];
-  activeMarketsByDay: { date: string; active: number }[];
-  safety: {
-    dayVoidRate: { date: string; rate: number }[];
-    threeDayRule: boolean;
-    voidLossWindows: { from: string; budget: string; loss: string; over25: boolean }[];
-    alerts: Record<string, number>;
-    recomputeMismatches: number;
-  };
-};
-/** procs/geo.ts. */
-export type Geo = {
-  country: string | null;
-  region: string | null;
-  blocked: boolean;
-  reason: "country" | "region" | "asn" | "noCountry" | null;
-  mode: "off" | "header" | "strict";
-  scope: string[];
-  open: string;
-  note: string;
-};
+export type Stats = Narrow<RawStats, { phase: "pre-launch" | "launched" }>;
+/** procs/geo.ts. The site shows `scope` as data, so any list of strings is accepted. */
+export type Geo = Widen<Data<Out["geo"]["get"]>, { scope: readonly string[] }>;
 /** procs/keys.ts keys.create. */
-export type KeyCreated = { key: string; prefix: string; note: string };
+export type KeyCreated = Data<Out["keys"]["create"]>;
 /** keys.ts link: the linked account, its tier and the link's expiry. */
-export type KeyLinked = { account: Address; tier: number; expiresAt: number };
-/** packages/db/src/notify.ts StreamMessage, plus stream.ts's heartbeat and error. */
+export type KeyLinked = Data<Out["keys"]["link"]>;
+
+type Msg<T extends DbStreamMessage["type"]> = Extract<DbStreamMessage, { type: T }>;
+/** packages/db/src/notify.ts StreamMessage (the NOTIFY payloads, exactly the stream's server messages), plus
+ *  stream.ts's heartbeat and error. Addresses and hashes are the indexer's checksummed hex; the tier and void
+ *  names are core's (settlement.tierName, voidReasonName). An error naming an unknown channel carries it. */
 export type StreamMessage =
-  | {
-      type: "trade";
-      market: Address;
-      block: number;
-      ts: number;
-      tx: Hex;
-      logIndex: number;
-      owner: Address;
-      outcome: number;
-      isBuy: boolean;
-      shares: string;
-      gross: string;
-      fee: string;
-      builder: Address | null;
-      pricesWad: string[];
-    }
-  | { type: "prices"; market: Address; block: number; ts: number; pricesWad: string[] }
-  | {
-      type: "market";
-      market: Address;
-      block: number;
-      state: MarketState;
-      winner: number | null;
-      voidReason: string | null;
-      voidPricesWad: string[];
-    }
-  | {
-      type: "settlement";
-      token: Address;
-      ticker: string;
-      dayId: number;
-      kind: "close" | "open";
-      tier: Tier;
-      final: boolean;
-      dayVoid: string;
-      price8: string;
-      block: number;
-    }
-  | {
-      type: "pool";
-      block: number;
-      freeCash: string;
-      reserved: string;
-      navInstant: string;
-      navDeposit: string;
-      totalSupply: string;
-    }
-  | { type: "reorg"; fromBlock: number }
+  | Narrow<Msg<"trade">, { market: Address; tx: Hex; owner: Address; builder: Address | null }>
+  | Narrow<Msg<"prices">, { market: Address }>
+  | Narrow<Msg<"market">, { market: Address; voidReason: ApiMarket["voidReason"] }>
+  | Narrow<Msg<"settlement">, { token: Address; tier: Tier; dayVoid: StatusSettlement["dayVoid"] }>
+  | Msg<"pool">
+  | Msg<"reorg">
   | { type: "heartbeat"; indexedBlock: number | null; headBlock: number | null }
-  | { type: "error"; code: ErrorCode; message: string };
+  | { type: "error"; code: ErrorCode; message: string; channel?: string };

@@ -107,7 +107,7 @@ export type MarketPatch = {
   block?: number;
   state?: ApiMarket["state"];
   winner?: number | null;
-  voidReason?: string | null;
+  voidReason?: ApiMarket["voidReason"];
 };
 
 /**

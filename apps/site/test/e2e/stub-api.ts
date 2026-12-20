@@ -319,7 +319,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
     ]);
     const marketState = STATES[st] as MarketState;
     let winner: number | null = null;
-    let voidReason: string | null = null;
+    let voidReason: ApiMarket["voidReason"] = null;
     let voidPricesWad: string[] = [];
     if (marketState !== "TRADING") {
       const [w, reason, vp] = await read<readonly [number, number, readonly bigint[]]>(
@@ -762,8 +762,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         estimate: s(estimate),
         owedTotal: s(owedTotal),
       },
-      // M5a pool.get: `freezeFrom || null`, so the unset type(uint64).max passes through as a number.
-      depositFreezeFrom: Number(freezeFrom) || null,
+      // M5a chain.ts pool(): HousePool's unset freezeFrom (type(uint64).max, NO_FREEZE) is sent as null.
+      depositFreezeFrom: freezeFrom === 2n ** 64n - 1n ? null : Number(freezeFrom),
       changes: {
         days7: null,
         days30: null,
@@ -786,6 +786,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       final: true,
       dayVoid: "NONE",
       proofLevel: 1,
+      verifyOk: true,
       recomputeMatches: true,
     };
     const res: Status = {
@@ -828,7 +829,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         },
       },
       geofence: { mode: "header" },
-      builds: { indexer: null, api: null },
+      builds: { indexer: null, api: "stub" },
     };
     return res;
   }

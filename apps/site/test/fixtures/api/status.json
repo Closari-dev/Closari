@@ -37,6 +37,7 @@
         "final": true,
         "dayVoid": "NONE",
         "proofLevel": 0,
+        "verifyOk": true,
         "recomputeMatches": true
       }
     ],
@@ -65,7 +66,7 @@
     },
     "builds": {
       "indexer": null,
-      "api": null
+      "api": "0.0.0+fixture"
     }
   },
   "meta": {

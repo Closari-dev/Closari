@@ -1,6 +1,6 @@
 // Writes settlement.json: a level-1 MockPyth proof bundle for NVDA on 2026-11-25 (one ABOVE and one RANGE
-// market, a tier-A close, a stale Chainlink cross-check), with `verification` from core's verifyBundle, in M5a's
-// wire form (settlements.get: diffBps as a decimal string, plus the indexer's `summary`).
+// market, a tier-A close, a stale Chainlink cross-check), with `verification` from core's verifyBundle, as
+// settlements.get serves it: core's Bundle plus the indexer's `summary`.
 // Run: bun apps/site/test/fixtures/make-settlement.ts
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -107,7 +107,7 @@ const bundle: proof.Bundle = {
     answer8: "19012000000",
     updatedAt: CLOSE - 1_500,
     fresh: false,
-    diffBps: 1,
+    diffBps: "1",
   },
   open: null,
   markets: [
@@ -134,10 +134,6 @@ bundle.verification = {
 
 const wire: Settlement = {
   ...bundle,
-  crossCheck: {
-    ...bundle.crossCheck,
-    diffBps: bundle.crossCheck.diffBps === null ? null : String(bundle.crossCheck.diffBps),
-  },
   summary: {
     level: v.level,
     verifyOk: v.ok,

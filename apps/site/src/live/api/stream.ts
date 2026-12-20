@@ -235,7 +235,8 @@ export function createStream(apiUrl: string, opts: Opts = {}): Stream {
   return {
     subscribe(channel, onMessage) {
       if (closed) return () => {};
-      // The API refuses a whole subscribe message that names one unknown channel.
+      // The API answers each unknown channel with its own BAD_REQUEST error (naming it) and applies the rest of the
+      // message; each such message counts towards the error burst that closes the socket (1008). Never sent.
       if (!isChannel(channel)) {
         console.warn("stream: unknown channel refused");
         return () => {};
