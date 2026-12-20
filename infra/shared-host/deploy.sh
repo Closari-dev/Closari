@@ -32,13 +32,20 @@ export PATH=$FOUNDRY_BIN:$HOME/.bun/bin:$PATH
 
 if [ "$REDEPLOY" = "1" ]; then
   for u in closari-indexer closari-api; do
-    if systemctl is-active --quiet "$u" 2>/dev/null; then
-      echo "REDEPLOY=1 resets the devnet chain, and $u is running against it. Stop the M5a units first:"
+    st=$(systemctl show -p ActiveState --value "$u" 2>/dev/null || echo inactive)
+    if [ -n "$st" ] && [ "$st" != "inactive" ] && [ "$st" != "failed" ]; then
+      echo "REDEPLOY=1 resets the devnet chain, and $u is $st against it. Stop the M5a units first:"
       echo "  sudo systemctl stop closari-indexer closari-api"
       echo "then run this again, and start them once it has finished."
       exit 1
     fi
   done
+fi
+
+# Docker is checked before anything is changed, so a host without Docker access never gets a wiped devnet.
+if [ "$WITH_M5A" = "1" ]; then
+  command -v docker >/dev/null 2>&1 || { echo "WITH_M5A=1 needs Docker: docker is not installed"; exit 1; }
+  docker info >/dev/null 2>&1 || { echo "WITH_M5A=1 needs Docker access: the deploy user ($(id -un)) must be in the docker group and the daemon running"; exit 1; }
 fi
 
 log() { printf '\n== %s\n' "$*"; }
@@ -119,10 +126,6 @@ setenv() {
 }
 
 if [ "$WITH_M5A" = "1" ]; then
-  log "M5a: Docker access"
-  command -v docker >/dev/null 2>&1 || { echo "WITH_M5A=1 needs Docker: docker is not installed"; exit 1; }
-  docker info >/dev/null 2>&1 || { echo "WITH_M5A=1 needs Docker access: the deploy user ($(id -un)) must be in the docker group and the daemon running"; exit 1; }
-
   log "M5a: Permit2 code on the devnet (D52)"
   cast rpc anvil_setCode "$PERMIT2" "0x$(tr -d '\n' <"$REPO/contracts/test/fixtures/permit2.runtime.hex" | sed 's/^0x//')" --rpc-url "$RPC" >/dev/null
 
@@ -133,7 +136,7 @@ if [ "$WITH_M5A" = "1" ]; then
     [ -f "$M5A/$f.password" ] || (umask 077 && openssl rand -hex 24 >"$M5A/$f.password")
     chmod 600 "$M5A/$f.password"
   done
-  if ! docker inspect closari-postgres >/dev/null 2>&1; then
+  if ! docker container inspect closari-postgres >/dev/null 2>&1; then
     # The superuser password is read from a bind-mounted file (the image's entrypoint reads it as root), so no secret
     # appears in the container's or this script's argument list.
     docker run -d --name closari-postgres --restart unless-stopped -p "127.0.0.1:$PG_PORT:5432" \
