@@ -361,6 +361,79 @@ a.live-hash {
   text-underline-offset: 3px;
 }
 
+/* Live terminal: the paper desk's classes do the layout; these cover what only the live desk has. */
+.live-desk-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  font: 600 9px var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg);
+  border: 1px solid var(--outline);
+  border-radius: 4px;
+  vertical-align: 1px;
+}
+.plot text.live-plot-empty {
+  font-size: 12px;
+  fill: var(--muted);
+}
+.ticket .live-desk-note {
+  margin: 2px 0 6px;
+  font: 9px var(--mono);
+  color: var(--muted);
+}
+.ticket .live-guard {
+  width: 100%;
+  margin-top: 6px;
+}
+.review-modal > p.live-desk-path,
+.review-modal > p.live-desk-step {
+  margin: 0 0 12px;
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+.live-desk-refusal {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.live-desk-refusal > p:first-child {
+  color: var(--error);
+}
+.live-desk-refusal .bracket {
+  justify-self: start;
+}
+.live-desk-missing {
+  padding: clamp(18px, 2vw, 28px);
+}
+.live-desk-missing h1 {
+  margin: 0 0 10px;
+  font-size: clamp(24px, 2.4vw, 34px);
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+.live-desk-missing p {
+  color: var(--muted);
+  font-size: 14px;
+}
+.live-desk-missing ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font: 12px var(--mono);
+}
+.terminal .live-desk-missing a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 @media (max-width: 809px) {
   .live-head-extras {
     gap: 10px;

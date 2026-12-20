@@ -1,0 +1,341 @@
+import { describe, expect, test } from "bun:test";
+import { ApiError } from "../../src/live/api/client.ts";
+import type { ApiMarket, ApiTrade, HistoryPoint } from "../../src/live/api/types.ts";
+import {
+  AWAITING_OPEN,
+  BAD_SHARES,
+  bAsShares,
+  CONTRACTS_ERROR,
+  CONTRACTS_LOADING,
+  defaultOutcome,
+  feeShare,
+  flowErrorText,
+  GEO_BUY,
+  guardText,
+  HALTED,
+  historyQuery,
+  marketsOfDay,
+  markValue,
+  mergeTrades,
+  NETWORK,
+  NOT_FILLED_TEXT,
+  NOT_TRADING,
+  POSITIONS_LOADING,
+  parseSelection,
+  type ReasonInput,
+  railTickers,
+  readSlippage,
+  referenceMarket,
+  referencePrice,
+  refusalText,
+  SLIPPAGE_KEY,
+  saveSlippage,
+  sessionProgress,
+  signedOrderOpen,
+  slippageFromInput,
+  stateBadge,
+  terminalPath,
+  ticketReason,
+  toPoints,
+  tradeCash,
+  UNCONFIRMED_TEXT,
+  withLive,
+} from "../../src/live/desk.ts";
+import { GuardError } from "../../src/live/tx/guard.ts";
+import { TxError } from "../../src/live/tx/send.ts";
+import marketsFixture from "../fixtures/api/markets.json" with { type: "json" };
+import tradesFixture from "../fixtures/api/trades.json" with { type: "json" };
+
+const LIST = marketsFixture.data as ApiMarket[];
+const TRADES = tradesFixture.data as ApiTrade[];
+const withDate = (m: ApiMarket, date: string): ApiMarket => ({ ...m, date });
+const first = LIST[0] as ApiMarket;
+
+describe("parseSelection", () => {
+  test("reads ticker, format, level, market and outcome", () => {
+    const a = "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74";
+    expect(parseSelection(`/terminal/tsla?format=Strike&level=-200&market=${a}&outcome=1`)).toEqual(
+      { ticker: "TSLA", format: "Strike", level: -200, address: a, outcome: 1 },
+    );
+  });
+  test("defaults and bad values", () => {
+    expect(parseSelection("/terminal")).toEqual({
+      ticker: "NVDA",
+      format: "Strike",
+      level: null,
+      address: null,
+      outcome: null,
+    });
+    const s = parseSelection("/terminal/nvda?format=Range&level=100&market=0x12&outcome=-1");
+    expect(s.format).toBe("Range");
+    expect(s.level).toBeNull(); // levels apply to Strike only
+    expect(s.address).toBeNull();
+    expect(s.outcome).toBeNull();
+    expect(parseSelection("/terminal/nvda?format=Up%2Fdown").format).toBe("Up/down");
+    expect(parseSelection("/terminal/nvda?format=Nope&level=300").level).toBeNull();
+  });
+});
+
+describe("terminalPath", () => {
+  test("omits defaults, keeps the rest", () => {
+    expect(terminalPath("NVDA", { format: "Strike", level: 100 })).toBe("/terminal/nvda");
+    expect(terminalPath("NVDA", { format: "Strike", level: -500 })).toBe(
+      "/terminal/nvda?level=-500",
+    );
+    expect(terminalPath("TSLA", { format: "Up/down", level: 200 })).toBe(
+      "/terminal/tsla?format=Up%2Fdown",
+    );
+    expect(parseSelection(terminalPath("TSLA", { format: "Range" })).format).toBe("Range");
+  });
+});
+
+describe("marketsOfDay", () => {
+  const mixed = [withDate(first, "2026-11-26"), ...LIST.slice(1, 3), withDate(first, "2026-11-24")];
+  test("earliest for the TRADING list, latest for the full list", () => {
+    expect(marketsOfDay(mixed, "earliest").map((m) => m.date)).toEqual(["2026-11-24"]);
+    expect(marketsOfDay(mixed, "latest").map((m) => m.date)).toEqual(["2026-11-26"]);
+    expect(marketsOfDay([], "latest")).toEqual([]);
+  });
+});
+
+describe("rail", () => {
+  test("tickers in the known order, unknown ones last", () => {
+    const extra = { ...first, ticker: "ZZZ" };
+    expect(railTickers([extra, ...LIST], ["TSLA", "NVDA"])).toEqual(["TSLA", "NVDA", "ZZZ"]);
+  });
+  test("reference prices: +1% Yes, Range middle bucket, Up", () => {
+    const strike = referenceMarket(LIST, "NVDA", "Strike") as ApiMarket;
+    expect(strike.address).toBe("0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74");
+    expect(referencePrice(strike)).toBe(BigInt(strike.pricesWad[0] as string));
+    const range = referenceMarket(LIST, "NVDA", "Range") as ApiMarket;
+    expect(referencePrice(range)).toBe(BigInt(range.pricesWad[1] as string));
+    const up = referenceMarket(LIST, "NVDA", "Up/down") as ApiMarket;
+    expect(referencePrice(up)).toBe(BigInt(up.pricesWad[0] as string));
+    expect(referenceMarket(LIST, "AAPL", "Strike")).toBeNull();
+  });
+  test("default outcome", () => {
+    expect(defaultOutcome("RANGE", 5)).toBe(2);
+    expect(defaultOutcome("RANGE", 3)).toBe(1);
+    expect(defaultOutcome("ABOVE", 2)).toBe(0);
+  });
+});
+
+describe("chart data", () => {
+  test("history windows", () => {
+    expect(historyQuery("1H", 10_000, 1_000)).toEqual({ interval: "1m", from: 6_400 });
+    expect(historyQuery("3H", 20_000, 1_000)).toEqual({ interval: "1m", from: 9_200 });
+    expect(historyQuery("Session", 20_000, 1_000)).toEqual({ interval: "5m", from: 1_000 });
+    expect(historyQuery("1H", null, 1_000)).toEqual({ interval: "1m", from: 1_000 });
+  });
+  test("points for one outcome, oldest first, live point appended", () => {
+    const h: HistoryPoint[] = [
+      { ts: 20, pricesWad: ["250000000000000000", "750000000000000000"] },
+      { ts: 10, pricesWad: ["500000000000000000", "500000000000000000"] },
+    ];
+    const pts = toPoints(h, 1);
+    expect(pts).toEqual([
+      { ts: 10, value: 0.5 },
+      { ts: 20, value: 0.75 },
+    ]);
+    expect(toPoints(h, 2)).toEqual([]);
+    expect(withLive(pts, { ts: 30, value: 0.8 })).toHaveLength(3);
+    expect(withLive(pts, { ts: 20, value: 0.8 })).toBe(pts);
+    expect(withLive([], { ts: 30, value: 0.8 })).toEqual([]);
+  });
+});
+
+describe("ticketReason", () => {
+  const ok: ReasonInput = {
+    side: "buy",
+    walletReady: true,
+    contracts: "ready",
+    geoAllowsBuy: true,
+    state: "TRADING",
+    blockTs: 100,
+    haltTs: 200,
+    awaitingOpen: false,
+    shares: 100_000_000n,
+    quoteError: null,
+    held: null,
+  };
+  test("no reason when everything is in order", () => {
+    expect(ticketReason(ok)).toBeNull();
+    expect(ticketReason({ ...ok, side: "sell", held: 100_000_000n })).toBeNull();
+  });
+  test("each reason in order", () => {
+    // Every condition fails at once; peel them off one at a time.
+    let i: ReasonInput = {
+      ...ok,
+      walletReady: false,
+      contracts: "error",
+      geoAllowsBuy: false,
+      state: "VOIDED",
+      blockTs: 300,
+      awaitingOpen: true,
+      shares: null,
+      quoteError: new ApiError("RATE_LIMITED", 429, ""),
+    };
+    expect(ticketReason(i)).toBe(NETWORK);
+    i = { ...i, walletReady: true };
+    expect(ticketReason(i)).toBe(CONTRACTS_ERROR);
+    expect(ticketReason({ ...i, contracts: "loading" })).toBe(CONTRACTS_LOADING);
+    i = { ...i, contracts: "ready" };
+    expect(ticketReason(i)).toBe(GEO_BUY);
+    expect(ticketReason({ ...i, side: "sell" })).toBe(NOT_TRADING); // geo never blocks a sell
+    i = { ...i, geoAllowsBuy: true };
+    expect(ticketReason(i)).toBe(NOT_TRADING);
+    i = { ...i, state: "TRADING" };
+    expect(ticketReason(i)).toBe(HALTED);
+    expect(ticketReason({ ...i, blockTs: 200 })).toBe(HALTED);
+    i = { ...i, blockTs: null };
+    expect(ticketReason(i)).toBe(AWAITING_OPEN);
+    i = { ...i, awaitingOpen: false };
+    expect(ticketReason(i)).toBe(BAD_SHARES);
+    i = { ...i, shares: 5_000_000n };
+    expect(ticketReason(i)).toBe("Too many requests. Try again shortly.");
+    i = { ...i, quoteError: null, side: "sell" };
+    expect(ticketReason(i)).toBe(POSITIONS_LOADING);
+    expect(ticketReason({ ...i, held: 4_500_000n })).toBe("You hold 4.5 shares of this outcome.");
+    expect(ticketReason({ ...i, held: 5_000_000n })).toBeNull();
+  });
+});
+
+describe("numbers", () => {
+  test("fee share of gross", () => {
+    expect(feeShare(418_000n, 41_800_000n)).toBe("1.00%");
+    expect(feeShare(1n, 3n)).toBe("33.33%");
+    expect(feeShare(5n, 1_000n)).toBe("0.50%");
+    expect(feeShare(0n, 0n)).toBe("0.00%");
+  });
+  test("mark value, b, trade cash", () => {
+    expect(markValue(100_000_000n, 580_000_000_000_000_000n)).toBe(58_000_000n);
+    expect(bAsShares("50000000000000000000")).toBe("50");
+    expect(tradeCash({ isBuy: true, gross: "41800000", fee: "418000" })).toBe("−42.22 USDG");
+    expect(tradeCash({ isBuy: false, gross: "41200000", fee: "418000" })).toBe("+40.78 USDG");
+  });
+  test("session progress", () => {
+    expect(sessionProgress(null, 0, 100)).toBe(0);
+    expect(sessionProgress(50, 0, 100)).toBe(0.5);
+    expect(sessionProgress(500, 0, 100)).toBe(1);
+    expect(sessionProgress(-5, 0, 100)).toBe(0);
+  });
+});
+
+describe("trades", () => {
+  test("merge: newest first, deduplicated, limited", () => {
+    const newest = { ...(TRADES[0] as ApiTrade), block: 9_999, logIndex: 0, tx: "0xabc" as const };
+    const merged = mergeTrades([newest, TRADES[0] as ApiTrade], TRADES, 3);
+    expect(merged).toHaveLength(3);
+    expect(merged[0]).toBe(newest);
+    expect(merged[1]?.tx).toBe((TRADES[0] as ApiTrade).tx);
+    expect(new Set(mergeTrades(TRADES, TRADES).map((t) => t.tx)).size).toBe(TRADES.length);
+  });
+});
+
+describe("stateBadge", () => {
+  const v = {
+    state: "TRADING" as const,
+    winner: null,
+    voidReason: null,
+    haltTs: 200,
+    labels: ["Yes", "No"],
+  };
+  test("halted, resolved, voided", () => {
+    expect(stateBadge(v, 100)).toBeNull();
+    expect(stateBadge(v, null)).toBeNull();
+    expect(stateBadge(v, 200)).toBe("Halted");
+    expect(stateBadge({ ...v, state: "RESOLVED", winner: 1 }, 300)).toBe("Resolved: No");
+    expect(stateBadge({ ...v, state: "VOIDED", voidReason: "ORACLE_STALE" }, 300)).toBe(
+      "Voided: ORACLE_STALE",
+    );
+  });
+});
+
+describe("slippage storage", () => {
+  const store = (v: string | null) => ({ getItem: () => v });
+  test("reads, clamps and falls back to 50", () => {
+    expect(readSlippage(store(null))).toBe(50);
+    expect(readSlippage(store(""))).toBe(50);
+    expect(readSlippage(store("abc"))).toBe(50);
+    expect(readSlippage(store("5"))).toBe(10);
+    expect(readSlippage(store("900"))).toBe(500);
+    expect(readSlippage(store("120.6"))).toBe(121);
+    expect(readSlippage(null)).toBe(50);
+    expect(
+      readSlippage({
+        getItem: () => {
+          throw new Error("denied");
+        },
+      }),
+    ).toBe(50);
+  });
+  test("input is clamped to an integer", () => {
+    expect(slippageFromInput("")).toBe(50);
+    expect(slippageFromInput("0")).toBe(10);
+    expect(slippageFromInput("75.4")).toBe(75);
+    expect(slippageFromInput("1e9")).toBe(500);
+    expect(Number.isInteger(slippageFromInput("33.3"))).toBe(true);
+  });
+  test("saves the clamped value under the key", () => {
+    const saved: Record<string, string> = {};
+    saveSlippage(
+      {
+        setItem: (k, v) => {
+          saved[k] = v;
+        },
+      },
+      9_000,
+    );
+    expect(saved[SLIPPAGE_KEY]).toBe("500");
+    expect(() =>
+      saveSlippage(
+        {
+          setItem: () => {
+            throw new Error("full");
+          },
+        },
+        50,
+      ),
+    ).not.toThrow();
+  });
+});
+
+describe("refusals and errors", () => {
+  test("relay refusal sentences", () => {
+    expect(refusalText("UNCONFIRMED")).toBe(UNCONFIRMED_TEXT);
+    expect(refusalText("NOT_FILLED")).toBe(NOT_FILLED_TEXT);
+    expect(refusalText("RELAY_FEE_CAP")).toBe(
+      "Network fees are above the relay's limit right now. Try again later, or send from your wallet.",
+    );
+    expect(refusalText("UNKNOWN")).toBe("The request could not be completed.");
+  });
+  test("signed order window is chain time, strictly before the deadline", () => {
+    expect(signedOrderOpen(99, 100n)).toBe(true);
+    expect(signedOrderOpen(100, 100n)).toBe(false);
+    expect(signedOrderOpen(null, 100n)).toBe(false);
+  });
+  test("guard errors: API mismatches get the fixed sentence, flow checks their own", () => {
+    const api = new GuardError(
+      "eip3009.value",
+      "Refused: the order from the API failed the x check.",
+    );
+    expect(guardText(api)).toBe(
+      "The order did not match the API's data (check: eip3009.value). Nothing was signed or sent.",
+    );
+    expect(guardText(new GuardError("typed.present", "The order has nothing to sign."))).toContain(
+      "(check: typed.present)",
+    );
+    const bound = new GuardError("quote.bound", "The on-chain price moved past your limit.");
+    expect(guardText(bound)).toBe("The on-chain price moved past your limit.");
+  });
+  test("flow errors", () => {
+    expect(flowErrorText(new TxError("cancelled", null, "whatever"))).toBe(
+      "Cancelled in the wallet",
+    );
+    expect(
+      flowErrorText(new TxError("revert", "Halted", "Trading has halted for this market.")),
+    ).toBe("Trading has halted for this market.");
+    expect(flowErrorText(new ApiError("GEO_BLOCKED", 451, ""))).toBe(GEO_BUY);
+    expect(flowErrorText(new Error("x"))).toBe("The request could not be completed.");
+  });
+});

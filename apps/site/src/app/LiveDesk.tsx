@@ -1,11 +1,546 @@
+import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
+import { InstrumentIcon } from "../InstrumentIcon.jsx";
+import type { ApiMarket, ApiMarketDetail, ApiTrade, MarketState } from "../live/api/types.ts";
+import { networkLabel } from "../live/chains.ts";
+import {
+  defaultOutcome,
+  FORMATS,
+  historyQuery,
+  marketsOfDay,
+  mergeTrades,
+  type Period,
+  parseSelection,
+  railTickers,
+  referenceMarket,
+  referencePrice,
+  type Selection,
+  sessionProgress,
+  stateBadge,
+  terminalPath,
+  toPoints,
+  tradeFromMessage,
+  wadToFraction,
+  withLive,
+} from "../live/desk.ts";
+import { etTime, price8ToUsd, wadToCents } from "../live/format.ts";
+import { type Format, LEVELS, levelOf, pickMarket, toMarketView } from "../live/markets.ts";
+import { pctOffset, universe } from "../markets.js";
+import { Icon } from "../shared.jsx";
+import { useLive } from "./context.ts";
 import GeoBanner from "./GeoBanner.tsx";
+import { useApi, useBlockTime, useStreamChannel } from "./hooks.ts";
+import LiveChart from "./LiveChart.tsx";
+import LiveLedger, { type Tab } from "./LiveLedger.tsx";
+import LiveTicket, { type Review } from "./LiveTicket.tsx";
+import ReviewDialog from "./ReviewDialog.tsx";
+import "../terminal.css";
 
-// Placeholder until this view is built later in M5b.
-export default function LiveDesk(_props: { route: string }) {
+const POLL_MS = 10_000;
+const NEUTRAL = "#8b8b93";
+
+// markets.js is untyped JS: its rows are read through this shape.
+type Asset = {
+  ticker: string;
+  issuer: string;
+  sector: string;
+  color: string;
+  art: string;
+  logo: string;
+};
+const ASSETS = universe as unknown as readonly Asset[];
+const assetOf = (ticker: string): Asset | null => ASSETS.find((a) => a.ticker === ticker) ?? null;
+const KNOWN = ASSETS.map((a) => a.ticker);
+
+/** True while the stream is open: then prices arrive by message, else they are polled. */
+function useStreamUp(): boolean {
+  const { stream, heartbeat } = useLive();
+  const [up, setUp] = useState(heartbeat !== null);
+  useEffect(() => stream.onStatus((s) => setUp(s === "open")), [stream]);
+  useEffect(() => {
+    if (heartbeat) setUp(true);
+  }, [heartbeat]);
+  return up;
+}
+
+/** Chain time; before the first block read, the API's block time. */
+function useDeskTime(fallback: number | null): number | null {
+  return useBlockTime() ?? fallback;
+}
+
+function Rail({ day, sel, current }: { day: ApiMarket[]; sel: Selection; current: string }) {
+  const tickers = railTickers(day, KNOWN);
+  const trading = day.some((m) => m.state === "TRADING");
+  const date = day[0]?.date;
   return (
-    <main className="terminal">
+    <section className="ticker-rack" aria-label="Market selector">
+      <div className="rack-top">
+        <p className="eyebrow">
+          Live markets{date ? ` · ${date}` : ""}
+          {date && !trading ? " · not trading" : ""}
+        </p>
+      </div>
+      <div className="ticker-list">
+        {tickers.map((t) => {
+          const a = assetOf(t);
+          const m = referenceMarket(day, t, sel.format);
+          const p = m ? referencePrice(m) : null;
+          const small =
+            m === null
+              ? "—"
+              : m.state !== "TRADING"
+                ? m.state === "RESOLVED"
+                  ? "Resolved"
+                  : "Voided"
+                : p === null
+                  ? "—"
+                  : wadToCents(p);
+          return (
+            <a
+              className={`ticker-chip ${t === current ? "selected" : ""}`}
+              href={terminalPath(t, { format: sel.format, level: sel.level })}
+              key={t}
+              aria-current={t === current ? "true" : undefined}
+            >
+              {a ? <img className="stock-logo" alt={a.issuer} src={a.logo} /> : null}
+              <span>
+                <b>{t}</b>
+                <small>{small}</small>
+              </span>
+            </a>
+          );
+        })}
+        {!tickers.length && <p className="rack-empty">No markets are listed yet.</p>}
+      </div>
+    </section>
+  );
+}
+
+function Footer({ ticker, block }: { ticker: string; block: number | null }) {
+  const { cfg } = useLive();
+  return (
+    <div className="desk-footer">
+      <span>
+        {networkLabel(cfg)} · Prices from the Closari API
+        {block !== null ? ` at block ${block}` : ""}
+      </span>
+      <a href={`/paper/${ticker.toLowerCase()}`}>Paper terminal ↗</a>
+    </div>
+  );
+}
+
+function Missing({ day, sel }: { day: ApiMarket[]; sel: Selection }) {
+  const formats = FORMATS.filter((f) => referenceMarket(day, sel.ticker, f) !== null);
+  const levels = LEVELS.filter((lv) =>
+    day.some((m) => m.ticker === sel.ticker && m.kind === "ABOVE" && levelOf(m, day) === lv),
+  );
+  const others = railTickers(day, KNOWN).filter((t) => t !== sel.ticker);
+  return (
+    <section className="analysis-panel live-desk-missing">
+      <h1>No live market for this selection today</h1>
+      {formats.length > 0 ? (
+        <>
+          <p>Available for {sel.ticker}:</p>
+          <ul>
+            {formats.map((f) => (
+              <li key={f}>
+                <a href={terminalPath(sel.ticker, { format: f })}>{f} ↗</a>
+              </li>
+            ))}
+            {sel.format === "Strike" &&
+              levels.map((lv) => (
+                <li key={lv}>
+                  <a href={terminalPath(sel.ticker, { format: "Strike", level: lv })}>
+                    Strike {pctOffset(lv)} ↗
+                  </a>
+                </li>
+              ))}
+          </ul>
+        </>
+      ) : (
+        others.length > 0 && (
+          <>
+            <p>Listed today:</p>
+            <ul>
+              {others.map((t) => (
+                <li key={t}>
+                  <a href={terminalPath(t)}>{t} ↗</a>
+                </li>
+              ))}
+            </ul>
+          </>
+        )
+      )}
+    </section>
+  );
+}
+
+export default function LiveDesk({ route }: { route: string }) {
+  const { api, reorgEpoch } = useLive();
+  const sel = useMemo(() => parseSelection(route), [route]);
+  const markets = useApi(async () => {
+    const trading = (await api.markets({ state: "TRADING" })).data;
+    if (trading.length) return marketsOfDay(trading, "earliest");
+    return marketsOfDay((await api.markets({})).data, "latest");
+  }, [api, reorgEpoch]);
+  const day = markets.data ?? [];
+  const date = day[0]?.date ?? null;
+  const reloadMarkets = markets.reload;
+  useStreamChannel(date ? `markets:${date}` : null, () => reloadMarkets());
+  const picked = useMemo(() => pickMarket(day, sel), [day, sel]);
+  const ticker = picked?.ticker ?? sel.ticker;
+  const asset = assetOf(ticker);
+  const style = { "--asset": asset?.color ?? NEUTRAL } as CSSProperties;
+
+  if (!markets.data) {
+    return (
+      <main className="terminal live-loading" style={style}>
+        <GeoBanner />
+        {markets.error ? (
+          <section className="analysis-panel live-desk-missing" role="alert">
+            <h1>The Closari API could not be reached.</h1>
+            <p>
+              Live markets need the API. The paper terminal works without it.{" "}
+              <a href={`/paper/${ticker.toLowerCase()}`}>Paper terminal ↗</a>
+            </p>
+          </section>
+        ) : (
+          <p className="ledger-empty">Loading…</p>
+        )}
+      </main>
+    );
+  }
+
+  return (
+    <main className="terminal" style={style}>
       <GeoBanner />
-      <h1>Coming in this milestone</h1>
+      <Rail day={day} sel={sel} current={ticker} />
+      {picked ? (
+        <Desk key={`${picked.address}:${reorgEpoch}`} base={picked} day={day} sel={sel} />
+      ) : (
+        <>
+          <div className="workspace-grid">
+            <div className="market-column">
+              <Missing day={day} sel={sel} />
+            </div>
+          </div>
+          <Footer ticker={ticker} block={null} />
+        </>
+      )}
     </main>
+  );
+}
+
+type Patch = {
+  pricesWad?: string[];
+  block?: number;
+  state?: MarketState;
+  winner?: number | null;
+  voidReason?: string | null;
+};
+
+function Desk({ base, day, sel }: { base: ApiMarket; day: ApiMarket[]; sel: Selection }) {
+  const { api, wallet } = useLive();
+  const address = base.address;
+  const detail = useApi<ApiMarketDetail>(
+    async () => (await api.market(address)).data,
+    [api, address],
+  );
+  const [patch, setPatch] = useState<Patch>({});
+  const [refresh, setRefresh] = useState(0);
+  // A fresh read replaces what the stream patched; either way the quote follows the prices.
+  useEffect(() => {
+    if (detail.data) {
+      setPatch({});
+      setRefresh((n) => n + 1);
+    }
+  }, [detail.data]);
+
+  const src: ApiMarket = useMemo(
+    () => ({ ...base, ...(detail.data ?? {}), ...patch }),
+    [base, detail.data, patch],
+  );
+  const view = useMemo(() => toMarketView(src, day), [src, day]);
+  const blockTs = useDeskTime(detail.data?.blockTs ?? null);
+  const block = patch.block ?? detail.data?.block ?? null;
+
+  const reloadDetail = detail.reload;
+  const streamUp = useStreamUp();
+  useEffect(() => {
+    if (streamUp) return;
+    const timer = setInterval(reloadDetail, POLL_MS);
+    return () => clearInterval(timer);
+  }, [streamUp, reloadDetail]);
+
+  const [liveTrades, setLiveTrades] = useState<ApiTrade[]>([]);
+  const trades = useApi(
+    async () => (await api.trades(address, { limit: 50 })).data,
+    [api, address],
+  );
+  const shownTrades = useMemo(
+    () => mergeTrades(liveTrades, trades.data ?? []),
+    [liveTrades, trades.data],
+  );
+
+  const [period, setPeriod] = useState<Period>("Session");
+  const history = useApi(
+    async () => (await api.history(address, historyQuery(period, blockTs, base.openTs))).data,
+    // blockTs is read when the window changes, not on every block.
+    [api, address, period],
+  );
+  const reloadHistory = history.reload;
+
+  useStreamChannel(`prices:${address}`, (m) => {
+    if (m.type !== "prices") return;
+    setPatch((p) => ({ ...p, pricesWad: m.pricesWad, block: m.block }));
+    setRefresh((n) => n + 1);
+  });
+  useStreamChannel(`trades:${address}`, (m) => {
+    if (m.type !== "trade") return;
+    setLiveTrades((l) => mergeTrades([tradeFromMessage(m)], l));
+    reloadHistory();
+  });
+  useStreamChannel(`market:${address}`, (m) => {
+    if (m.type !== "market") return;
+    setPatch((p) => ({ ...p, state: m.state, winner: m.winner, voidReason: m.voidReason }));
+  });
+
+  const account = wallet.status === "connected" ? wallet.account : null;
+  const acct = useApi(
+    async () => (account ? (await api.account(account)).data : null),
+    [api, account],
+  );
+
+  const [selected, setSelected] = useState(() => {
+    const n = base.pricesWad.length;
+    return sel.outcome !== null && sel.outcome < n ? sel.outcome : defaultOutcome(base.kind, n);
+  });
+  const outcome = Math.min(selected, view.labels.length - 1);
+  const [tab, setTab] = useState<Tab>("Outcomes");
+  const [notice, setNotice] = useState("");
+  const [review, setReview] = useState<Review | null>(null);
+
+  const held = useMemo(() => {
+    if (!account || !acct.data) return null;
+    let sum = 0n;
+    for (const p of acct.data.positions) {
+      if (p.market.toLowerCase() === address.toLowerCase() && p.outcome === outcome) {
+        sum += BigInt(p.shares);
+      }
+    }
+    return sum;
+  }, [account, acct.data, address, outcome]);
+
+  const current = view.pricesWad[outcome];
+  const points = useMemo(() => {
+    const raw = toPoints(history.data ?? [], outcome);
+    const live = current !== undefined && blockTs !== null;
+    return withLive(raw, live ? { ts: blockTs, value: wadToFraction(current) } : null);
+  }, [history.data, outcome, current, blockTs]);
+  const win = historyQuery(period, blockTs, base.openTs);
+
+  const reloadAcct = acct.reload;
+  const reloadTrades = trades.reload;
+  const onFilled = useCallback(
+    (text: string) => {
+      setReview(null);
+      setNotice(text);
+      setTab("Positions");
+      reloadAcct();
+      reloadDetail();
+      reloadTrades();
+      setRefresh((n) => n + 1);
+    },
+    [reloadAcct, reloadDetail, reloadTrades],
+  );
+
+  const asset = assetOf(view.ticker);
+  const badge = stateBadge(view, blockTs);
+  const formatLabel: Record<Format, string> = {
+    Strike: "Token strike",
+    Range: "Ladder reference",
+    "Up/down": "Opening reference",
+  };
+  const reference = view.kind === "ABOVE" ? (view.strike8 ?? 0n) : view.refPrice8;
+  const label = view.labels[outcome] ?? "";
+  const strikes = LEVELS.map((lv) => ({
+    lv,
+    m: day.find((x) => x.ticker === view.ticker && x.kind === "ABOVE" && levelOf(x, day) === lv),
+  }));
+  const progress = sessionProgress(blockTs, view.openTs, view.closeTs);
+
+  return (
+    <>
+      <div className="workspace-grid">
+        <div className="market-column">
+          <section className="analysis-panel">
+            <div className="instrument-head">
+              {asset && (
+                <div className="instrument-art">
+                  <img src={asset.art} alt="" />
+                  <img className="instrument-logo stock-logo" src={asset.logo} alt={asset.issuer} />
+                </div>
+              )}
+              <div>
+                <p className="eyebrow">
+                  {view.ticker} / {asset ? asset.sector : view.ticker}
+                  {badge && <span className="live-desk-badge">{badge}</span>}
+                </p>
+                <h1>{view.question}</h1>
+                <button
+                  type="button"
+                  className="jump-ticket"
+                  onClick={() => {
+                    const el = document.getElementById("live-order");
+                    el?.focus({ preventScroll: true });
+                    el?.scrollIntoView({ block: "start" });
+                  }}
+                >
+                  Order ticket ↓
+                </button>
+              </div>
+            </div>
+            <div className="format-bar">
+              <div className="format-tabs">
+                {FORMATS.map((f) => (
+                  <a
+                    key={f}
+                    href={terminalPath(view.ticker, { format: f })}
+                    aria-current={view.format === f ? "page" : undefined}
+                  >
+                    {f}
+                  </a>
+                ))}
+              </div>
+              <span>
+                {formatLabel[view.format]} <b>{price8ToUsd(reference)}</b>
+                {view.shareEquivalent8 !== null && (
+                  <small>≈ {price8ToUsd(view.shareEquivalent8)} / share (display only)</small>
+                )}
+              </span>
+            </div>
+            {view.format === "Strike" && (
+              <nav className="strike-board" aria-label="Daily strike markets">
+                <div className="instrument-label">
+                  <span>Strike ladder</span>
+                  <span>Reference {price8ToUsd(view.refPrice8)}</span>
+                </div>
+                <div className="strike-keys">
+                  {strikes.map(({ lv, m }) => {
+                    if (!m) return null;
+                    const edge = BigInt(m.edges8[0] ?? "0");
+                    const eq = m.shareEquivalents8[0];
+                    const yes =
+                      m.address === address ? view.pricesWad[0] : BigInt(m.pricesWad[0] ?? "0");
+                    return (
+                      <a
+                        key={lv}
+                        href={terminalPath(view.ticker, { format: "Strike", level: lv })}
+                        aria-current={m.address === address ? "page" : undefined}
+                        aria-label={`${pctOffset(lv)} strike, ${price8ToUsd(edge)} per token${eq ? `, approximately ${price8ToUsd(BigInt(eq))} per share` : ""}`}
+                      >
+                        <span className="strike-offset">{pctOffset(lv)}</span>
+                        <strong>{price8ToUsd(edge)}</strong>
+                        <small>{eq ? `≈ ${price8ToUsd(BigInt(eq))}/sh` : " "}</small>
+                        <i aria-hidden="true">
+                          <b style={{ width: `${wadToFraction(yes ?? 0n) * 100}%` }} />
+                        </i>
+                      </a>
+                    );
+                  })}
+                </div>
+              </nav>
+            )}
+            <LiveChart
+              label={label}
+              points={points}
+              current={current !== undefined ? wadToFraction(current) : null}
+              period={period}
+              onPeriod={setPeriod}
+              from={win.from}
+              to={blockTs}
+              status={history.data ? "ok" : history.error ? "error" : "loading"}
+            />
+          </section>
+          <LiveLedger
+            tab={tab}
+            setTab={setTab}
+            market={src}
+            view={view}
+            outcome={outcome}
+            onChoose={setSelected}
+            positions={account ? (acct.data?.positions ?? null) : null}
+            connected={account !== null}
+            trades={shownTrades}
+            tradesLoading={trades.loading}
+            day={day}
+            blockTs={blockTs}
+          />
+        </div>
+        <div className="order-column">
+          <LiveTicket
+            view={view}
+            awaitingOpen={detail.data?.awaitingOpen ?? false}
+            blockTs={blockTs}
+            outcome={outcome}
+            setOutcome={setSelected}
+            held={held}
+            refresh={refresh}
+            notice={notice}
+            onReview={(r) => {
+              setNotice("");
+              setReview(r);
+            }}
+          />
+          <section className="session-card">
+            <div className="session-card-top">
+              <p className="eyebrow">
+                <InstrumentIcon name="clock" size={21} />
+                Session clock
+              </p>
+              <span>ET</span>
+            </div>
+            <div className="session-line">
+              <i style={{ width: `${progress * 100}%` }} />
+            </div>
+            <div className="clock-points">
+              <span>
+                <b>{etTime(view.openTs).replace(" ET", "")}</b>Open
+              </span>
+              <span>
+                <b>{etTime(view.haltTs).replace(" ET", "")}</b>Halt
+              </span>
+              <span>
+                <b>{etTime(view.closeTs).replace(" ET", "")}</b>Bell
+              </span>
+            </div>
+            <p className="settlement-caption">
+              Closari uses the Pyth token-equivalent price at the bell. The exchange’s
+              closing-auction print may differ.
+            </p>
+            <button
+              type="button"
+              className="proof-link"
+              onClick={() => {
+                setTab("Settlement");
+                requestAnimationFrame(() =>
+                  document.querySelector(".ledger")?.scrollIntoView({ block: "nearest" }),
+                );
+              }}
+            >
+              Settlement details <Icon name="diagonal" size={13} />
+            </button>
+          </section>
+        </div>
+      </div>
+      <Footer ticker={view.ticker} block={block} />
+      <ReviewDialog
+        review={review}
+        view={view}
+        blockTs={blockTs}
+        onClose={() => setReview(null)}
+        onFilled={onFilled}
+        onStale={() => setRefresh((n) => n + 1)}
+      />
+    </>
   );
 }
