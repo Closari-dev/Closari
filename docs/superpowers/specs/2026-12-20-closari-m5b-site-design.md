@@ -104,7 +104,8 @@ Every row is a controller default.
 ```
 apps/site/
   security-headers.mjs     CSP and header builder (plain JS; used by vite.config, serve-preview, build output)
-  vite.config.mjs          React-free Vite config: header middleware, CSP meta, dist/security-headers.conf
+  vite.config.ts           Vite config: devnet env dir, header middleware, CSP meta, dist/security-headers.conf
+  env/devnet/.env.devnet   loopback devnet values for the live build and the smoke test
   tsconfig.json
   src/
     live/                  TypeScript, no React, unit tested
@@ -467,7 +468,7 @@ Where the headers apply:
 - `lint` adds `apps/site/src/live apps/site/src/app apps/site/test`. Biome's includes gain these paths only; the
   existing JSX is left to its current formatting.
 - New: `site:e2e` (Playwright smoke).
-- New `site:build:live` builds with `apps/site/.env.devnet.example`, which holds only loopback devnet values and
+- New `site:build:live` builds with `apps/site/env/devnet/.env.devnet`, which holds only loopback devnet values and
   the deterministic DeployLocal factory address.
 - CI:
   - the `site` job adds a live build;
