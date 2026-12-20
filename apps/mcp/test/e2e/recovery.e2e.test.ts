@@ -42,10 +42,11 @@ import { createServer } from "../../src/server.ts";
 import { structured } from "../support.ts";
 
 const HAVE = Bun.which("anvil") !== null && process.env.SKIP_ANVIL !== "1";
-if (!HAVE)
-  console.warn(
-    "mcp recovery e2e skipped: it needs Foundry's anvil on PATH (and SKIP_ANVIL unset) (spec D37)",
-  );
+const WHY_SKIPPED =
+  "mcp recovery e2e skipped: it needs Foundry's anvil on PATH (and SKIP_ANVIL unset) (spec D37)";
+// CI runs this suite on purpose: there a skip would hide a broken setup, so it fails instead.
+if (!HAVE && process.env.CI) throw new Error(`${WHY_SKIPPED}; CI is set, so this is a failure`);
+if (!HAVE) console.warn(WHY_SKIPPED);
 
 const PORT = 18845; // anvil; never 8545
 const API_PORT = 18846; // the API URL: a listener that only counts requests

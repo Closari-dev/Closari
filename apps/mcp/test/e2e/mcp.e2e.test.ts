@@ -13,10 +13,11 @@ import { type JsonTypedData, toViemTypedData } from "../../src/signing.ts";
 
 const STACK = join(import.meta.dir, "..", "..", "..", "api", "test", "stack.ts");
 const HAVE = existsSync(STACK) && !!process.env.TEST_DATABASE_URL;
-if (!HAVE)
-  console.warn(
-    "mcp e2e skipped: it needs M5a's apps/api/test/stack.ts on this branch and TEST_DATABASE_URL (spec D24)",
-  );
+const WHY_SKIPPED =
+  "mcp e2e skipped: it needs M5a's apps/api/test/stack.ts on this branch and TEST_DATABASE_URL (spec D24)";
+// CI runs this suite on purpose: there a skip would hide a broken setup, so it fails instead.
+if (!HAVE && process.env.CI) throw new Error(`${WHY_SKIPPED}; CI is set, so this is a failure`);
+if (!HAVE) console.warn(WHY_SKIPPED);
 const owner = mnemonicToAccount("test test test test test test test test test test test junk", {
   addressIndex: 6,
 });
