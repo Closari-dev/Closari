@@ -179,7 +179,7 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 | **M4** | Keeper and Hermes client | ✅ built and merged |
 | **M5a** | Indexer, public API and monitor | ✅ built and merged |
 | M5b | Wallet-connected site on the public API | built, merging next |
-| M6 | MCP server for agents | built, merging next |
+| **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | built, merging next |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
 | M8 | Security pass, 30-day settlement replay, external review, mainnet | next |
 
@@ -193,6 +193,7 @@ Open design decisions are tracked in the
   update only on 0.5% moves, so at 16:00 the cross-check is often stale and Pyth alone governs.
 - **The house pool can lose**, up to the full budget of every market on a given day.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
+- **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).
 - **Access is restricted.** The front end, API, MCP server and relayer block the United States, Canada, the United
   Kingdom, the EU/EEA and other restricted or sanctioned jurisdictions. Contracts cannot be geofenced, and legal risk
   is real.
@@ -208,7 +209,7 @@ Open design decisions are tracked in the
 | `apps/site` | The website (React/Vite): paper trading by default, live mode with network config |
 | `contracts` | Foundry project (`@closari/contracts`) |
 | `packages/core` | Generated ABIs, calendar and strike references (`@closari/core`) |
-| `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `indexer` and `api` from M5a; `mcp` and `calendar` later |
+| `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `indexer` and `api` from M5a; `mcp` from M6; `calendar` later |
 | `packages/{service,db}` | Shared service code (logging, alerts, discovery, the log pager) and the Postgres schema and migrations (M5a) |
 | `infra` | OVH VPS stack (Caddy, Postgres, indexer, API) and shared-host run files; see `infra/README.md` |
 | `docs/superpowers/specs` | Design spec, interface change log, cross-milestone obligations, open decisions |

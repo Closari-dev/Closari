@@ -78,7 +78,10 @@ export function pinDrift(
   return { errors, warnings };
 }
 
-const client = createPublicClient({ transport: http(RPC, { batch: true, retryCount: 3 }) });
+// The public 4663 RPC answers 429 to bursts: small JSON-RPC batches, a pause between groups and long backoff retries.
+const client = createPublicClient({
+  transport: http(RPC, { batch: { batchSize: 8 }, retryCount: 8, retryDelay: 1_000 }),
+});
 const symbolAbi = parseAbi(["function symbol() view returns (string)"]);
 const beaconAbi = parseAbi(["function implementation() view returns (address)"]);
 
@@ -105,6 +108,7 @@ async function main(check: boolean): Promise<void> {
   const bySymbol: Record<string, Address> = {};
   let genuine = 0;
   for (let i = 0; i < tokens.length; i += 12) {
+    if (i > 0) await Bun.sleep(500);
     const batch = tokens.slice(i, i + 12);
     const rows = await Promise.all(
       batch.map(async (address) => {

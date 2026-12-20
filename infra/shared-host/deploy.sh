@@ -109,8 +109,16 @@ fi
 
 if [ "$(cast nonce "$DEPLOYER" --rpc-url "$RPC")" = "0" ]; then
   log "deploy contracts (DeployLocal: real market, oracle, pool, router, token and staking; mock Pyth and stock token)"
+  # The devnet mines a block every 5 s (closari-devnet.service), but DeployLocal builds Pyth updates in its simulation:
+  # with interval mining the broadcast lands at a later block time and listDay refuses the update
+  # (PriceFeedNotFoundWithinRange). Mine on demand while deploying, then restore the 5 s interval.
+  cast rpc evm_setIntervalMining 0 --rpc-url "$RPC" >/dev/null
+  cast rpc evm_setAutomine true --rpc-url "$RPC" >/dev/null
+  deployed=0
   (cd contracts && CLOSARI_LOCAL_DEPLOY=true forge script script/DeployLocal.s.sol --rpc-url "$RPC" --broadcast --sender "$DEPLOYER" --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80) |
-    tee "$STATE/deploy.log"
+    tee "$STATE/deploy.log" && deployed=1
+  cast rpc evm_setIntervalMining 5 --rpc-url "$RPC" >/dev/null
+  [ "$deployed" = "1" ] || { echo "DeployLocal failed; see $STATE/deploy.log"; exit 1; }
 else
   echo "devnet already deployed (deployer nonce > 0); see $STATE/deploy.log. REDEPLOY=1 resets it and deploys again."
 fi

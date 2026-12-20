@@ -18,6 +18,7 @@ export const STRICT_WORKSPACES = [
   "apps/indexer",
   "apps/api",
   "apps/site",
+  "apps/mcp",
 ];
 
 export type PkgDeps = { path: string; deps: Record<string, string>; strict: boolean };

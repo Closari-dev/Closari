@@ -33,6 +33,9 @@
     "@pythnetwork/pyth-sdk-solidity": "4.3.1"
   },
   "ts": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "zod": "4.6.7",
     "viem": "2.58.4",
     "drizzle-orm": "0.45.4",
     "drizzle-kit": "0.31.11",
@@ -46,8 +49,7 @@
     "typescript": "5.9.3",
     "hono": "4.13.27",
     "@hono/trpc-server": "0.4.2",
-    "@trpc/server": "11.37.2",
-    "zod": "4.6.7"
+    "@trpc/server": "11.37.2"
   },
   "images": {
     "timescaledb": {
