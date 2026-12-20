@@ -559,7 +559,7 @@ Kill switch and safety:
 {"type":"pool","block","freeCash","reserved","navInstant","navDeposit","totalSupply"}
 {"type":"reorg","fromBlock"}
 {"type":"heartbeat","indexedBlock","headBlock"}        every 15 s
-{"type":"error","code","message"}
+{"type":"error","code","message","channel"?}
 ```
 
 - The API holds one `LISTEN closari` connection; the indexer's `NOTIFY` payloads are these messages (each well
@@ -567,6 +567,9 @@ Kill switch and safety:
 - After `reorg`, clients refetch from `fromBlock`. A slow client whose send buffer passes 1 MB is closed with
   `error` `STREAM_BACKPRESSURE`.
 - Limits: 3 connections per IP, 10 per key, 50 subscriptions per connection.
+- An unknown channel draws one `error` (`BAD_REQUEST`, with `"channel"` naming it); the known channels of the same
+  message still apply. The 50-subscription cap is all or nothing: a message that would pass it, or names more than
+  50 channels, changes nothing and draws one `RATE_LIMITED`.
 
 ### 8.6 Rate limits, keys and stake links
 

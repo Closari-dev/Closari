@@ -79,7 +79,7 @@ const DATES_MAX = 10_000;
 type Out =
   | StreamMessage
   | { type: "heartbeat"; indexedBlock: number | null; headBlock: number | null }
-  | { type: "error"; code: ApiCode; message: string };
+  | { type: "error"; code: ApiCode; message: string; channel?: string };
 
 const CHANNEL_RE =
   /^(trades|prices):0x[0-9a-fA-F]{40}$|^markets:\d{4}-\d{2}-\d{2}$|^(settlements|pool|status)$/;
@@ -532,30 +532,44 @@ export class StreamHub {
       return this.error(ws, "BAD_REQUEST");
     }
     if (typeof req !== "object" || req === null) return this.error(ws, "BAD_REQUEST");
-    const channels = Array.isArray(req.channels)
-      ? (req.channels as unknown[]).filter((c): c is string => typeof c === "string")
-      : [];
+    const listed: unknown[] = Array.isArray(req.channels) ? req.channels : [];
     if (
       (req.op !== "subscribe" && req.op !== "unsubscribe") ||
-      channels.length === 0 ||
-      channels.length !== (req.channels as unknown[]).length ||
-      channels.some((c) => !isChannel(c))
+      listed.length === 0 ||
+      listed.some((c) => typeof c !== "string")
     )
       return this.error(ws, "BAD_REQUEST");
-    const wanted = channels.map(norm);
+    // A message can never name more channels than a connection may hold: refused whole, nothing changes.
+    if (listed.length > this.opts.subsPerConn) return this.error(ws, "RATE_LIMITED");
+    const channels = listed as string[];
+    // Each unknown channel draws its own error (BAD_REQUEST naming it); the known channels of the message still
+    // apply. The message counts once towards the error burst.
+    const unknown = [...new Set(channels.filter((c) => !isChannel(c)))];
+    unknown.forEach((channel, i) => {
+      this.error(ws, "BAD_REQUEST", { channel }, i === 0);
+    });
+    const wanted = channels.filter(isChannel).map(norm);
+    if (wanted.length === 0) return;
     if (req.op === "unsubscribe") {
       for (const c of wanted) ws.data.subs.delete(c);
       return;
     }
-    // All or nothing: a subscribe that would pass the limit changes nothing.
+    // All or nothing: a subscribe whose known channels would pass the limit changes nothing.
     const after = new Set([...ws.data.subs, ...wanted]);
     if (after.size > this.opts.subsPerConn) return this.error(ws, "RATE_LIMITED");
     for (const c of wanted) ws.data.subs.add(c);
   }
 
-  /** An error reply; a connection that draws `errorBurst` of them within `errorWindowMs` is closed. */
-  private error(ws: ServerWebSocket<WsData>, code: ApiCode): void {
-    this.send(ws, { type: "error", code, message: ERROR_MESSAGES[code] });
+  /** An error reply; a connection that draws `errorBurst` of them within `errorWindowMs` is closed. `count`
+   *  false sends the reply without counting it (the further replies to one message). */
+  private error(
+    ws: ServerWebSocket<WsData>,
+    code: ApiCode,
+    extra: { channel?: string } = {},
+    count = true,
+  ): void {
+    this.send(ws, { type: "error", code, message: ERROR_MESSAGES[code], ...extra });
+    if (!count) return;
     const now = Date.now();
     const at = ws.data.errAt ?? [];
     ws.data.errAt = at;

@@ -164,6 +164,64 @@ describe("stream routing and limits (spec §8.5)", () => {
     }
   });
 
+  test("a subscribe applies its known channels and answers one error per unknown channel", async () => {
+    const hub = new StreamHub({ guards: [], log() {} } as never, { errorBurst: 3 });
+    const w = fakeWs();
+    await hub.message(
+      w.ws,
+      JSON.stringify({
+        op: "subscribe",
+        channels: ["pool", "everything", `trades:${M}`, "markets:yesterday", "everything"],
+      }),
+    );
+    expect([...w.data.subs].sort()).toEqual(["pool", `trades:${M.toLowerCase()}`]);
+    expect(w.sent).toEqual([
+      { type: "error", code: "BAD_REQUEST", message: expect.any(String), channel: "everything" },
+      {
+        type: "error",
+        code: "BAD_REQUEST",
+        message: expect.any(String),
+        channel: "markets:yesterday",
+      },
+    ]);
+    // Only unknown channels: nothing changes. Each message counts once towards the error burst (3 here).
+    await hub.message(w.ws, JSON.stringify({ op: "subscribe", channels: ["a", "b", "c", "d"] }));
+    expect(w.sent).toHaveLength(6);
+    expect(w.data.subs.size).toBe(2);
+    expect(w.state.closed).toBeNull();
+    // Unsubscribe the same way: the known ones go, the unknown ones are named.
+    await hub.message(w.ws, JSON.stringify({ op: "unsubscribe", channels: ["pool", "x"] }));
+    expect([...w.data.subs]).toEqual([`trades:${M.toLowerCase()}`]);
+    expect(w.sent.at(-1)).toMatchObject({ code: "BAD_REQUEST", channel: "x" });
+    expect(w.state.closed?.[0]).toBe(1008); // the third counted error
+  });
+
+  test("the 50-channel cap stays all or nothing, unknown channels or not", async () => {
+    const hub = new StreamHub({ guards: [], log() {} } as never);
+    const w = fakeWs();
+    const subs = (n: number, from = 0) =>
+      Array.from({ length: n }, (_, i) => `trades:0x${(i + from).toString(16).padStart(40, "0")}`);
+    await hub.message(w.ws, JSON.stringify({ op: "subscribe", channels: subs(40) }));
+    // 11 known (51 in all) and one unknown: the known ones are refused together.
+    await hub.message(
+      w.ws,
+      JSON.stringify({ op: "subscribe", channels: [...subs(11, 100), "nope"] }),
+    );
+    expect(w.data.subs.size).toBe(40);
+    expect(w.sent.map((m) => [m.code, m.channel])).toEqual([
+      ["BAD_REQUEST", "nope"],
+      ["RATE_LIMITED", undefined],
+    ]);
+    // A message naming more than 50 channels is refused whole, with no reply per channel.
+    await hub.message(
+      w.ws,
+      JSON.stringify({ op: "subscribe", channels: [...subs(9, 200), ...Array(42).fill("x")] }),
+    );
+    expect(w.data.subs.size).toBe(40);
+    expect(w.sent.at(-1)).toMatchObject({ code: "RATE_LIMITED" });
+    expect(w.sent).toHaveLength(3);
+  });
+
   test("each subscribe message runs the guards; a refusal answers with its code and changes nothing", async () => {
     let calls = 0;
     const guard = async () => {
