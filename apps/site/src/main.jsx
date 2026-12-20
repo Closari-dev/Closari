@@ -6,6 +6,7 @@ import Gallery from "./Gallery";
 import Terminal from "./Terminal";
 import Editorial from "./Editorial";
 import { chapters } from "./stories";
+import { RECOVERY_TITLES } from "./Recovery";
 import { siteConfig } from "./live/env.ts";
 import "./edition.css";
 import "./desk.css";
@@ -42,6 +43,7 @@ function App() {
       .replace(/^./, (s) => s.toUpperCase());
     const title =
       chapters.find((c) => c.href === path)?.name ||
+      RECOVERY_TITLES[path.replace(/\/$/, "")] ||
       (app ? segment : desk ? "Paper terminal" : segment);
     document.title = import.meta.env.DEV
       ? "LIVE preview"

@@ -1,3 +1,4 @@
+import { OFFICIAL_X } from "../links.js";
 import { errorText } from "../live/api/client.ts";
 import type { AlertRow, Status as StatusData } from "../live/api/types.ts";
 import { etDateTime } from "../live/format.ts";
@@ -18,9 +19,12 @@ const REFRESH_MS = 15_000;
 
 const when = (ts: number | null): string => (ts === null ? "Not yet" : etDateTime(ts));
 
-/** Links at the foot of the status page, shown even when the API cannot be reached. More groups
- *  (recovery pages, the official account) join this list. */
-type LinkGroup = { title: string; links: readonly { href: string; label: string }[] };
+/** Links at the foot of the status page, shown even when the API cannot be reached. An external
+ *  link opens in a new tab with no opener and no referrer. */
+type LinkGroup = {
+  title: string;
+  links: readonly { href: string; label: string; external?: boolean }[];
+};
 const LINK_GROUPS: readonly LinkGroup[] = [
   {
     title: "Records",
@@ -28,6 +32,17 @@ const LINK_GROUPS: readonly LinkGroup[] = [
       { href: "/settlements", label: "Settlements and proof checks" },
       { href: "/stats", label: "Stats and safety stops" },
     ],
+  },
+  {
+    title: "If the service stops",
+    links: [
+      { href: "/if-closari-stops", label: "What happens if the Closari service stops" },
+      { href: "/recovery", label: "Keep access to your funds" },
+    ],
+  },
+  {
+    title: "Follow",
+    links: [{ href: OFFICIAL_X.href, label: OFFICIAL_X.label, external: true }],
   },
 ];
 
@@ -123,7 +138,13 @@ function Links() {
           <ul>
             {g.links.map((l) => (
               <li key={l.href}>
-                <a href={l.href}>{l.label}</a>
+                {l.external ? (
+                  <a href={l.href} rel="noopener noreferrer" target="_blank">
+                    {l.label}
+                  </a>
+                ) : (
+                  <a href={l.href}>{l.label}</a>
+                )}
               </li>
             ))}
           </ul>

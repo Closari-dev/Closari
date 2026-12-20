@@ -4,6 +4,7 @@ import { universe, formats, price, contract, defaultLevel } from "./markets";
 import { chapters, articles } from "./stories";
 import Chapter, { Questions } from "./Chapters";
 import { Icon, Bracket } from "./shared";
+import RecoveryPage from "./Recovery";
 import "./editorial.css";
 const marketURL = (a, f) =>
   "/terminal/" +
@@ -450,6 +451,8 @@ export default function Editorial({ route }) {
   if (section === "protocol") return <Protocol />;
   if (section === "docs" && (!slug || documents[slug]))
     return <Docs slug={slug} />;
+  if ((section === "recovery" || section === "if-closari-stops") && !slug)
+    return <RecoveryPage slug={section} />;
   return (
     <main className="inner">
       <h1>Page unavailable.</h1>
