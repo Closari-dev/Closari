@@ -1,5 +1,5 @@
 {
-  "filter_paths": "(lib/|node_modules/|test/|script/|src/vendor/)",
+  "include_paths": "contracts/src/(?!vendor/)",
   "exclude_informational": true,
   "exclude_low": true,
   "foundry_out_directory": "out"
