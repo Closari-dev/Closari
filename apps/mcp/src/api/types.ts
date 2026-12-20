@@ -1,0 +1,162 @@
+// A local mirror of the M5a §8 responses the MCP acts on (spec D3, D16). Loose objects: /v1 changes are additive.
+import type { Address, Hex } from "viem";
+import { z } from "zod";
+
+const zHex = z.string().regex(/^0x[0-9a-fA-F]*$/);
+// Typed as viem's Address so the parsed values feed the client's typed inputs directly.
+const zAddr = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{40}$/)
+  .transform((s) => s as Address);
+const zUintStr = z.string().regex(/^\d+$/);
+const zState = z.enum(["TRADING", "RESOLVED", "VOIDED"]);
+
+export const zMeta = z.looseObject({
+  apiVersion: z.literal("1"),
+  chainId: z.number().int(),
+  indexedBlock: z.number().int().nullable(),
+  headBlock: z.number().int().nullable(),
+});
+export type Meta = z.infer<typeof zMeta>;
+
+export const zQuote = z.looseObject({
+  block: z.number().int(),
+  blockTs: z.number().int(),
+  side: z.enum(["buy", "sell"]),
+  outcome: z.number().int(),
+  shares: zUintStr,
+  gross: zUintStr,
+  fee: zUintStr,
+  total: zUintStr,
+  avgPriceWad: zUintStr,
+  pricesWad: z.array(zUintStr),
+  priceAfterWad: z.array(zUintStr),
+  priceAfterSource: z.literal("offchain"),
+  discountBps: z.number().int(),
+  rampActive: z.boolean(),
+  haltTs: z.number().int(),
+});
+export type Quote = z.infer<typeof zQuote>;
+
+const zIntent = z.looseObject({
+  market: zAddr,
+  owner: zAddr,
+  outcome: z.number().int(),
+  shares: zUintStr,
+  maxTotal: zUintStr,
+  deadline: zUintStr,
+  builder: zAddr,
+  salt: zHex,
+});
+const zTx = z.looseObject({ to: zAddr, data: zHex, value: z.literal("0"), gas: zUintStr });
+export const zTypedData = z.looseObject({
+  domain: z.record(z.string(), z.unknown()),
+  types: z.record(z.string(), z.array(z.looseObject({ name: z.string(), type: z.string() }))),
+  primaryType: z.string(),
+  message: z.record(z.string(), z.unknown()),
+});
+export const zBuildResult = z.looseObject({
+  intentId: zHex.length(66),
+  mode: z.enum(["eip3009", "permit2", "direct"]),
+  intent: zIntent,
+  quote: zQuote,
+  typedData: zTypedData.nullable(),
+  witnessTypeString: z.string().nullable(),
+  direct: zTx,
+  approve: z.looseObject({ to: zAddr, data: zHex, spender: zAddr, amount: zUintStr }).nullable(),
+  fundsChecked: z.boolean(),
+  gasSource: z.enum(["estimate", "fallback"]),
+});
+export type BuildResult = z.infer<typeof zBuildResult>;
+
+export const zRelayResult = z.looseObject({ relayId: z.number().int(), txHash: zHex.length(66) });
+export type RelayResult = { relayId: number; txHash: Hex } & Record<string, unknown>;
+
+export const zMarket = z.looseObject({
+  address: zAddr,
+  token: zAddr,
+  ticker: z.string(),
+  date: z.string(),
+  dayId: z.number().int(),
+  kind: z.enum(["ABOVE", "RANGE", "UPDOWN"]),
+  outcomes: z.number().int(),
+  edges8: z.array(zUintStr),
+  state: zState,
+  winner: z.number().int().nullable(),
+  voidReason: z.string().nullable(),
+  haltTs: z.number().int(),
+  lastPricesWad: z.array(zUintStr),
+  volume: zUintStr,
+  rule: z.looseObject({
+    settlement: z.string(),
+    outcome: z.string(),
+    halt: z.string(),
+    void: z.string(),
+  }),
+});
+export type Market = z.infer<typeof zMarket>;
+export const zMarketDetail = zMarket.extend({
+  live: z.looseObject({ block: z.number().int(), state: zState, pricesWad: z.array(zUintStr) }),
+});
+export type MarketDetail = z.infer<typeof zMarketDetail>;
+
+export const zPositions = z.looseObject({
+  account: zAddr,
+  positions: z.array(
+    z.looseObject({
+      market: zAddr,
+      ticker: z.string().nullable(),
+      date: z.string(),
+      kind: z.string(),
+      state: z.string(),
+      haltTs: z.number().int(),
+      outcome: z.number().int(),
+      shares: zUintStr,
+    }),
+  ),
+  claimable: z.array(z.looseObject({ market: zAddr, amount: zUintStr })),
+  deferred: z.array(z.looseObject({ market: zAddr, amount: zUintStr, block: z.number().int() })),
+});
+export type Positions = z.infer<typeof zPositions>;
+
+export const zClaimsBuild = z.looseObject({
+  account: zAddr,
+  calls: z.array(
+    z.looseObject({
+      market: zAddr,
+      amount: zUintStr,
+      to: zAddr,
+      data: zHex,
+      value: z.literal("0"),
+    }),
+  ),
+});
+export type ClaimsBuild = z.infer<typeof zClaimsBuild>;
+
+/** The proof bundle (core proof.Bundle) plus the server's summary. The verifier reads the rest itself. */
+export const zSettlement = z.looseObject({
+  token: zAddr,
+  ticker: z.string(),
+  dayId: z.number().int(),
+  date: z.string(),
+  pythId: zHex,
+  multiplierSnapshot: zUintStr,
+  close: z.looseObject({ submissions: z.array(z.unknown()) }),
+  markets: z.array(z.unknown()),
+  verification: z
+    .looseObject({ level: z.number().int(), ok: z.boolean(), recomputeOk: z.boolean() })
+    .nullable(),
+  summary: z
+    .looseObject({ level: z.number().int(), verifyOk: z.boolean(), recomputeOk: z.boolean() })
+    .optional(),
+});
+export type Settlement = z.infer<typeof zSettlement>;
+
+export const zGeo = z.looseObject({ blocked: z.boolean(), mode: z.string() });
+export type Geo = z.infer<typeof zGeo>;
+export const zApiKey = z.looseObject({
+  key: z.string().regex(/^cls_[A-Za-z0-9_-]{43}$/),
+  prefix: z.string(),
+});
+export type ApiKeyResult = z.infer<typeof zApiKey>;
+export const zAny = z.unknown();
