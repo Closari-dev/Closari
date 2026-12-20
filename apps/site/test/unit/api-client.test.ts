@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Hex } from "viem";
-import { ApiError, createApiClient, errorText } from "../../src/live/api/client.ts";
+import { ApiError, createApiClient, errorText, listMarkets } from "../../src/live/api/client.ts";
 import errorGeo from "../fixtures/api/error-geo.json" with { type: "json" };
 import errorRelayFeeCap from "../fixtures/api/error-relay-fee-cap.json" with { type: "json" };
 import intent from "../fixtures/api/intent.json" with { type: "json" };
@@ -190,5 +190,33 @@ describe("api client", () => {
     }
     expect(t("INTERNAL")).toBe("The request could not be completed.");
     expect(errorText(new Error("x"))).toBe("The request could not be completed.");
+  });
+});
+
+describe("listMarkets", () => {
+  test("follows the cursor at the page limit, and stops at the page cap", async () => {
+    const page = (n: number, nextCursor: string | null) => ({
+      data: markets.data.slice(n, n + 2),
+      nextCursor,
+      meta: markets.meta,
+    });
+    const pages = [page(0, "c1"), page(2, "c2"), page(4, null)];
+    let i = 0;
+    const s = stub(() => json(pages[i++]));
+    const c = createApiClient("http://x", { fetch: s.fetchFn });
+    const all = await listMarkets(c, { state: "TRADING" });
+    expect(all.map((m) => m.address as string)).toEqual(
+      markets.data.slice(0, 6).map((m) => m.address),
+    );
+    expect(s.calls.map((x) => x.url)).toEqual([
+      "http://x/v1/markets?state=TRADING&limit=500",
+      "http://x/v1/markets?state=TRADING&limit=500&cursor=c1",
+      "http://x/v1/markets?state=TRADING&limit=500&cursor=c2",
+    ]);
+    i = 0;
+    const capped = stub(() => json(page(0, "again")));
+    const few = await listMarkets(createApiClient("http://x", { fetch: capped.fetchFn }), {}, 3);
+    expect(few).toHaveLength(6);
+    expect(capped.calls).toHaveLength(3);
   });
 });

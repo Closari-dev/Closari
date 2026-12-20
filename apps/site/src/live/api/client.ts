@@ -49,7 +49,9 @@ export type ApiClient = {
     ticker?: string;
     kind?: Kind;
     state?: MarketState;
-  }): Promise<Envelope<ApiMarket[]>>;
+    limit?: number;
+    cursor?: string;
+  }): Promise<Paged<ApiMarket>>;
   market(address: Address): Promise<Envelope<ApiMarketDetail>>;
   quote(
     address: Address,
@@ -196,7 +198,31 @@ export function createApiClient(
   };
 }
 
+/** The most markets one markets.list page holds (the API's own default is 50). */
+export const MARKETS_PAGE = 500;
+
+/**
+ * Every market matching `q`, following markets.list's cursor (newest day first), at most `maxPages` pages: the
+ * API cuts a page at its limit, so one request can miss markets of a busy day.
+ */
+export async function listMarkets(
+  api: Pick<ApiClient, "markets">,
+  q: { date?: string; ticker?: string; kind?: Kind; state?: MarketState },
+  maxPages = 10,
+): Promise<ApiMarket[]> {
+  const out: ApiMarket[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < maxPages; i++) {
+    const page = await api.markets({ ...q, limit: MARKETS_PAGE, cursor });
+    out.push(...page.data);
+    if (!page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  return out;
+}
+
 // Fixed copy per code. The server's message is never shown: API copy may change.
+
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiError)) return "The request could not be completed.";
   switch (e.code) {

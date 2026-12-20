@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { Address } from "viem";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
+import { listMarkets, MARKETS_PAGE } from "../live/api/client.ts";
 import type { ApiMarket, ApiMarketDetail, ApiTrade } from "../live/api/types.ts";
 import { networkLabel } from "../live/chains.ts";
 import {
@@ -219,9 +220,11 @@ export default function LiveDesk({ route }: { route: string }) {
   const { api, reorgEpoch } = useLive();
   const sel = useMemo(() => parseSelection(route), [route]);
   const markets = useApi(async () => {
-    const trading = (await api.markets({ state: "TRADING" })).data;
+    // Every page of the trading list: its earliest day can sit past the first page when later days are listed.
+    const trading = await listMarkets(api, { state: "TRADING" });
     if (trading.length) return marketsOfDay(trading, "earliest");
-    return marketsOfDay((await api.markets({})).data, "latest");
+    // Newest day first: the first page holds the latest day.
+    return marketsOfDay((await api.markets({ limit: MARKETS_PAGE })).data, "latest");
   }, [api, reorgEpoch]);
   // A refetch (reorg) keeps the last list on screen instead of dropping to "Loading…".
   const lastDay = useRef<ApiMarket[] | null>(null);
