@@ -21,15 +21,17 @@ const owner = mnemonicToAccount("test test test test test test test test test te
   addressIndex: 6,
 });
 
-// P6 drift: `rpcUrl` is not in M5a's Stack type as far as this branch knows; the stack must expose its anvil RPC URL.
+/** The fields of M5a's `Stack` (apps/api/test/stack.ts) this test reads. The module is imported only at run time,
+ *  through STACK, so this file typechecks on a branch without it. */
 type Stack = {
-  c: PublicClient;
-  rpcUrl: string;
-  app: { fetch(req: Request, env?: unknown): Response | Promise<Response> };
+  chain: { rpc: string; client: PublicClient };
+  ix: { tick(): Promise<unknown> };
+  app: { fetch(req: Request, env?: { peer?: string }): Response | Promise<Response> };
   markets: Address[];
   stop(): Promise<void>;
 };
 type Sc = { data: unknown };
+type Mk = { address: Address; ticker: string; date: string };
 const ENTRY = join(import.meta.dir, "..", "..", "src", "stdio.ts");
 /** The minimum a child Bun needs; nothing else of this process's environment (as in unit/stdio.test.ts). */
 const base = () => {
@@ -70,7 +72,8 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
     apiServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 18831,
-      fetch: (r) => stack.app.fetch(r, { peer: "127.0.0.1" }),
+      // As the API's main.ts: the socket peer, which TRUSTED_PROXY_CIDRS (loopback by default) checks.
+      fetch: (r, srv) => stack.app.fetch(r, { peer: srv.requestIP(r)?.address ?? "" }),
     });
     app = createHttpApp(loadMcpConfig({ CLOSARI_API_URL: "http://127.0.0.1:18831" }, "http"), {
       log: () => {},
@@ -94,12 +97,8 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
   });
 
   test("list → get → quote → build → sign → relay → positions → claim", async () => {
-    const markets = (await call("closari_list_markets", { state: "TRADING" })).data as {
-      address: Address;
-      ticker: string;
-      date: string;
-    }[];
-    const m = markets[0] as { address: Address; ticker: string; date: string };
+    const markets = (await call("closari_list_markets", { state: "TRADING" })).data as Mk[];
+    const m = markets[0] as Mk;
     expect(m).toBeDefined();
     await call("closari_get_market", { address: m.address });
     const q = (
@@ -141,15 +140,15 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
       direct: { to: Address; data: Hex; gas: string };
     };
     if (direct.approve) {
-      const wallet = createWalletClient({ account: owner, transport: http(stack.rpcUrl) });
+      const wallet = createWalletClient({ account: owner, transport: http(stack.chain.rpc) });
       const hash = await wallet.sendTransaction({
         chain: undefined,
         to: direct.approve.to,
         data: direct.approve.data,
       });
-      expect((await stack.c.waitForTransactionReceipt({ hash })).status).toBe("success");
+      expect((await stack.chain.client.waitForTransactionReceipt({ hash })).status).toBe("success");
     }
-    const est = await stack.c
+    const est = await stack.chain.client
       .estimateGas({ account: owner.address, to: direct.direct.to, data: direct.direct.data })
       .catch(() => null);
     expect(est).not.toBeNull();
@@ -158,11 +157,13 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
     const relayed = (
       await call("closari_relay_signed_trade", { intentId: built.intentId, signature })
     ).data as { txHash: Hex };
-    expect((await stack.c.waitForTransactionReceipt({ hash: relayed.txHash })).status).toBe(
-      "success",
-    );
+    expect(
+      (await stack.chain.client.waitForTransactionReceipt({ hash: relayed.txHash })).status,
+    ).toBe("success");
     let shares = 0n;
+    // Positions come from the indexer, which nothing runs in the stack: tick it before each read.
     for (let i = 0; i < 60 && shares === 0n; i++) {
+      await stack.ix.tick();
       const p = (await call("closari_get_positions", { account: owner.address })).data as {
         positions: { market: string; outcome: number; shares: string }[];
       };
@@ -178,13 +179,19 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
     expect(Array.isArray(claim.calls)).toBe(true);
     await call("closari_get_status");
     await call("closari_check_access");
-    // The stack may not settle a day, so a settlement read gives either a bundle or NOT_FOUND.
-    const sr = await client.callTool({
-      name: "closari_get_settlement",
-      arguments: { ticker: m.ticker, date: m.date },
-    });
-    if (sr.isError) expect(JSON.stringify(sr.content)).toContain("NOT_FOUND");
-    else expect((sr.structuredContent as Sc).data).toBeDefined();
+    // Today's markets are not settled; the stack settles its first day (DAY − 8), so that day's settlement is a
+    // real proof bundle.
+    const settled = [
+      ...((await call("closari_list_markets", { state: "RESOLVED" })).data as Mk[]),
+      ...((await call("closari_list_markets", { state: "VOIDED" })).data as Mk[]),
+    ][0];
+    expect(settled).toBeDefined();
+    const s = settled as Mk;
+    const bundle = (await call("closari_get_settlement", { ticker: s.ticker, date: s.date }))
+      .data as { ticker: string; date: string; markets: unknown[] };
+    expect(bundle.ticker).toBe(s.ticker);
+    expect(bundle.date).toBe(s.date);
+    expect(bundle.markets.length).toBeGreaterThan(0);
   }, 600_000);
 
   test("GEO_BLOCKED reaches the agent through the HTTP transport", async () => {
