@@ -1,5 +1,6 @@
 import type { ToolDef } from "./define.ts";
+import { getCalendar, getHistory, getMarket, listMarkets, quote } from "./markets.ts";
 
-/** In TOOL_NAMES order (spec §4). Tasks 4–6 fill it. */
+/** In TOOL_NAMES order (spec §4). Tasks 5–6 fill it. */
 // biome-ignore lint/suspicious/noExplicitAny: each tool has its own input schema
-export const ALL_TOOLS: ToolDef<any>[] = [];
+export const ALL_TOOLS: ToolDef<any>[] = [getCalendar, listMarkets, getMarket, quote, getHistory];
