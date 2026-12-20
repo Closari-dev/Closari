@@ -1,6 +1,8 @@
 import {
   CHANNEL,
+  EVENT_TABLES,
   encodeNotify,
+  getState,
   HYPERTABLES,
   REORG_DELETES,
   refreshPrice1m,
@@ -9,17 +11,32 @@ import {
   type Tx,
 } from "@closari/db";
 import { mapLimit } from "@closari/service";
-import { and, desc, sql as dsql, eq, gte } from "drizzle-orm";
+import { and, desc, sql as dsql, eq, gte, lt, lte } from "drizzle-orm";
 import { type Address, BaseError, BlockNotFoundError, getAddress, type Hex } from "viem";
-import { type IndexerCtx, newTouched, type Touched } from "./context.ts";
+import { type IndexerCtx, type Job, newTouched, type Touched } from "./context.ts";
 import { refreshTouched } from "./derived/refresh.ts";
 import { reloadKnownState } from "./known.ts";
 import { getCursor, setCursor, setHalted } from "./meta.ts";
 
-export type ReconcileResult = "ok" | "rewound" | "halted";
+export type ReconcileResult = "ok" | "rewound" | "halted" | "retry";
 const addr = (b: Uint8Array) => getAddress(`0x${Buffer.from(b).toString("hex")}`);
 const k = (...p: (string | number)[]) => p.join("|");
 const HYPER = new Set<string>(HYPERTABLES);
+/** Event tables with a `tx` column: a page finding keyed to one of their transactions dies with the row. */
+const TX_TABLES = EVENT_TABLES.filter((t) => t !== "price_points" && t !== "proof_bundles");
+
+/** The chain no longer has the stored hash just below the fork: a rewind there would keep rows of a dead branch. */
+export class ForkBelowError extends Error {
+  constructor(
+    readonly fork: number,
+    readonly anchor: number,
+  ) {
+    super(
+      `the fork is below ${fork}: the stored hash of block ${anchor} is not the chain's; resync from an earlier block`,
+    );
+    this.name = "ForkBelowError";
+  }
+}
 
 const notFound = (e: unknown) =>
   e instanceof BaseError && e.walk((x) => x instanceof BlockNotFoundError) !== null;
@@ -35,15 +52,33 @@ async function hashAt(ix: IndexerCtx, n: number): Promise<Hex | null> {
   }
 }
 
+async function halt(ix: IndexerCtx, cursor: number, oldest: number): Promise<"halted"> {
+  await setHalted(ix.sql, { block: oldest, reason: "reorgBeyondWindow" });
+  await ix.alerts.raise(
+    "reorgBeyondWindow",
+    "reorgBeyondWindow",
+    "critical",
+    "a reorg deeper than REORG_WINDOW: ingestion stopped until --resync-from",
+    { cursor, oldestChecked: oldest, window: ix.cfg.reorgWindow },
+  );
+  return "halted";
+}
+
 /** Spec §6.4. The cursor block's hash commits to every block below it, so a match there means no reorg; on a
- *  mismatch the stored hashes in the window find the fork. A mismatch at the oldest stored block in the window is
- *  deeper than the window: ingestion halts until `--resync-from`. */
+ *  mismatch the stored hashes in the window (ingest always stores the window's lower edge) find the fork. A
+ *  mismatch at the window's lower edge is deeper than the window: ingestion halts until `--resync-from`. When the
+ *  window has no stored hash at its edge (a database from before the edge rows, or pruned history), the newest
+ *  stored block below it is checked before halting; when the window reaches below START_BLOCK, everything indexed
+ *  is inside it and the rewind goes to START_BLOCK. If the chain moves again while the rewind is prepared, nothing is
+ *  written and the next tick tries again ("retry"). */
 export async function reconcile(ix: IndexerCtx): Promise<ReconcileResult> {
   await setState(ix.sql, "indexer.lastReconcile", Math.floor(Date.now() / 1_000));
   const cur = await getCursor(ix.db);
   if (!cur) return "ok";
-  if ((await hashAt(ix, Number(cur.block))) === cur.hash) return "ok";
-  const lo = Number(cur.block) - ix.cfg.reorgWindow;
+  const cursor = Number(cur.block);
+  if ((await hashAt(ix, cursor)) === cur.hash) return "ok";
+  const start = Number(ix.cfg.startBlock);
+  const lo = cursor - ix.cfg.reorgWindow;
   const stored = await ix.db
     .select()
     .from(schema.blockHashes)
@@ -51,26 +86,38 @@ export async function reconcile(ix: IndexerCtx): Promise<ReconcileResult> {
     .orderBy(desc(schema.blockHashes.number));
   const now = await mapLimit(stored, ix.cfg.rpcConcurrency, (s) => hashAt(ix, s.number));
   const i = stored.findIndex((s, j) => now[j] === s.hash);
-  if (i === -1) {
-    const oldest = stored.at(-1)?.number ?? Number(cur.block);
-    await setHalted(ix.sql, { block: oldest, reason: "reorgBeyondWindow" });
-    await ix.alerts.raise(
-      "reorgBeyondWindow",
-      "reorgBeyondWindow",
-      "critical",
-      "a reorg deeper than REORG_WINDOW: ingestion stopped until --resync-from",
-      { cursor: Number(cur.block), oldestChecked: oldest, window: ix.cfg.reorgWindow },
-    );
-    return "halted";
+  let fork: number | null = i === -1 ? null : (stored[i] as { number: number }).number + 1;
+  const oldest = stored.at(-1)?.number ?? cursor;
+  if (fork === null) {
+    if (lo < start) fork = start;
+    else if (oldest > lo) {
+      const [below] = await ix.db
+        .select()
+        .from(schema.blockHashes)
+        .where(lt(schema.blockHashes.number, lo))
+        .orderBy(desc(schema.blockHashes.number))
+        .limit(1);
+      if (below && (await hashAt(ix, below.number)) === below.hash) fork = below.number + 1;
+    }
   }
-  const fork = (stored[i] as { number: number }).number + 1;
-  ix.log("warn", "reorg", { fork, cursor: Number(cur.block) });
-  await rewind(ix, fork);
+  if (fork === null) return halt(ix, cursor, oldest);
+  ix.log("warn", "reorg", { fork, cursor });
+  try {
+    await rewind(ix, fork);
+  } catch (e) {
+    if (!(e instanceof ForkBelowError)) throw e;
+    ix.log("warn", "the chain moved while a reorg was repaired: retrying next tick", { fork });
+    return "retry";
+  }
   return "rewound";
 }
 
-/** The state keys of every event row at or above the fork. */
-export async function touchedFrom(tx: Tx, fork: number): Promise<Touched> {
+/** The state keys of every event row at or above the fork (`since`: the hypertable time bound, when usable). */
+export async function touchedFrom(
+  tx: Tx,
+  fork: number,
+  since: Date | null = null,
+): Promise<Touched> {
   const t = newTouched();
   const q = async <T>(s: ReturnType<typeof dsql>) => (await tx.execute(s)) as unknown as T[];
   for (const r of await q<{ kind: string; args: Record<string, unknown> }>(
@@ -91,7 +138,7 @@ export async function touchedFrom(tx: Tx, fork: number): Promise<Touched> {
     t.pnlMarkets.add(addr(r.m));
   }
   for (const r of await q<{ m: Buffer; o: Buffer; b: Buffer | null }>(
-    dsql`select distinct market as m, owner as o, builder as b from trades where block >= ${fork}`,
+    dsql`select distinct market as m, owner as o, builder as b from trades where block >= ${fork}${tsBound(since)}`,
   )) {
     t.positions.add(k(addr(r.m), addr(r.o)));
     t.pnl.add(k(addr(r.m), addr(r.o)));
@@ -130,25 +177,61 @@ export async function touchedFrom(tx: Tx, fork: number): Promise<Touched> {
   return t;
 }
 
-/** The earliest stored block time at or above the fork. Every event row's block (and every snapshot's read block,
- *  the cursor's included) has a block_hashes row with the same time, so no row at or above the fork is older. */
+/** ` and ts >= '<iso>'` for a hypertable query, or nothing. The ISO text comes from a Date, so it is safe to inline;
+ *  a constant lets the planner exclude older chunks. */
+const tsBound = (since: Date | null) =>
+  dsql.raw(since ? ` and ts >= '${since.toISOString()}'::timestamptz` : "");
+
+/** The hypertable time bound for a rewind to `fork`: the earliest stored block time at or above the fork. Every
+ *  event row's block (and every snapshot's read block, the cursor's included) has a block_hashes row with the same
+ *  time, unless pruning (spec §5.1) removed it. So the bound is used only when a stored block below the fork shows
+ *  that nothing at or above it was pruned; otherwise (and at or below START_BLOCK) the deletes use the block alone. */
 async function forkTime(tx: Tx, fork: number): Promise<Date | null> {
   const [r] = (await tx.execute(
-    dsql`select extract(epoch from min(ts))::text as s from block_hashes where number >= ${fork}`,
-  )) as unknown as { s: string | null }[];
-  return r?.s ? new Date(Number(r.s) * 1_000) : null;
+    dsql`select (select extract(epoch from min(ts))::text from block_hashes where number >= ${fork}) as s,
+                exists (select 1 from block_hashes where number < ${fork}) as below`,
+  )) as unknown as { s: string | null; below: boolean }[];
+  return r?.below && r.s ? new Date(Number(r.s) * 1_000) : null;
 }
 
-/** One transaction: delete every chain row from the fork (on the hypertables also bounded by the fork's block
- *  time), recompute the touched state from the event rows that remain, move the cursor to fork − 1 and send
- *  `reorg`. Then the in-memory market set and ticker book are rebuilt from the database, and price_1m is refreshed
- *  from the fork's time. */
+/** The current chain's header just below the fork, after checking that the newest stored hash at or below fork − 1
+ *  is still the chain's (else ForkBelowError: the fork is deeper than asked). Null when fork − 1 is before
+ *  START_BLOCK. */
+async function anchorAt(
+  ix: IndexerCtx,
+  fork: number,
+): Promise<{ hash: Hex; timestamp: number } | null> {
+  const start = Number(ix.cfg.startBlock);
+  if (fork - 1 < start) return null;
+  const prev = await ix.reader.block(BigInt(fork - 1));
+  const [a] = await ix.db
+    .select()
+    .from(schema.blockHashes)
+    .where(and(lte(schema.blockHashes.number, fork - 1), gte(schema.blockHashes.number, start)))
+    .orderBy(desc(schema.blockHashes.number))
+    .limit(1);
+  if (a) {
+    const now = a.number === fork - 1 ? prev.hash : await hashAt(ix, a.number);
+    if (now !== a.hash) throw new ForkBelowError(fork, a.number);
+  }
+  return prev;
+}
+
+/** One transaction: resolve the page findings of the orphaned transactions, delete every chain row from the fork
+ *  (on the hypertables also bounded by the fork's block time when that is safe), recompute the touched state from
+ *  the event rows that remain, move the cursor to fork − 1 and send `reorg`. Then the in-memory market set and
+ *  ticker book are rebuilt from the database; price_1m is refreshed by aggregateJob after the re-ingestion. Throws
+ *  ForkBelowError, writing nothing, when the stored hash below the fork is no longer the chain's. */
 export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
-  const prev =
-    fork - 1 >= Number(ix.cfg.startBlock) ? await ix.reader.block(BigInt(fork - 1)) : null;
-  const from = await ix.db.transaction(async (tx) => {
+  const prev = await anchorAt(ix, fork);
+  await ix.db.transaction(async (tx) => {
     const since = await forkTime(tx, fork);
-    const touched = await touchedFrom(tx, fork);
+    // price_1m from the common ancestor's time: no row of either branch at or above the fork is older (and the
+    // whole history when the fork is at START_BLOCK).
+    const refreshFrom = prev
+      ? Math.min(prev.timestamp, since ? Math.floor(since.getTime() / 1_000) : prev.timestamp)
+      : 0;
+    const touched = await touchedFrom(tx, fork, since);
     for (const s of touched.settlements) {
       const [token, day] = s.split("|") as [Address, string];
       await tx
@@ -157,10 +240,21 @@ export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
           and(eq(schema.proofBundles.token, token), eq(schema.proofBundles.dayId, Number(day))),
         );
     }
+    // Page findings are keyed `<code>:…:<tx>:<logIndex>`: those of orphaned transactions are resolved.
+    const orphans = TX_TABLES.map(
+      (t) =>
+        `select '0x' || encode(tx, 'hex') as t from ${t} where block >= ${fork}${HYPER.has(t) && since ? ` and ts >= '${since.toISOString()}'::timestamptz` : ""}`,
+    ).join(" union ");
+    await tx.execute(
+      dsql.raw(`update alerts a set resolved_at = now()
+        where a.resolved_at is null and a.source = 'indexer'
+          and exists (select 1 from (${orphans}) o where a.key like '%:' || o.t || ':%')`),
+    );
     for (const { table, column } of REORG_DELETES) {
-      const bound =
-        HYPER.has(table) && since ? ` and ts >= '${since.toISOString()}'::timestamptz` : "";
-      await tx.execute(dsql.raw(`delete from ${table} where ${column} >= ${fork}${bound}`));
+      const bound = HYPER.has(table) ? tsBound(since) : dsql.raw("");
+      await tx.execute(
+        dsql`delete from ${dsql.identifier(table)} where ${dsql.identifier(column)} >= ${fork}${bound}`,
+      );
     }
     await tx.execute(dsql`delete from block_hashes where number >= ${fork}`);
     await refreshTouched(tx, touched);
@@ -176,32 +270,41 @@ export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
     await tx.execute(
       dsql`select pg_notify(${CHANNEL}, ${encodeNotify({ type: "reorg", fromBlock: fork })})`,
     );
-    return since;
+    // price_1m is rebuilt from the fork's time by aggregateJob after the tick has re-ingested (CALL cannot run in a
+    // transaction, and rows re-inserted below the aggregate's watermark show only after a refresh). The marker is
+    // committed with the rewind, so a crash cannot lose it.
+    await tx.execute(dsql`insert into service_state (key, value, updated_at)
+        values (${AGGREGATE_FROM}, to_jsonb(${String(refreshFrom)}::bigint), now())
+        on conflict (key) do update set updated_at = now(),
+          value = to_jsonb(least((service_state.value #>> '{}')::bigint, (excluded.value #>> '{}')::bigint))`);
   });
   await reloadKnownState(ix);
-  // CALL cannot run in a transaction: the aggregate is rebuilt from the fork's time after the commit.
-  if (from) await refreshAggregate(ix, from);
 }
 
-/** The background policy may be refreshing at the same moment (Postgres 55P03): retry a few times, then leave the
- *  deleted range to that policy, which reads the same invalidations (its start_offset is NULL). */
-async function refreshAggregate(ix: IndexerCtx, from: Date): Promise<void> {
-  for (let i = 0; ; i++) {
-    try {
-      await refreshPrice1m(ix.sql, from);
-      return;
-    } catch (e) {
-      if ((e as { code?: string }).code !== "55P03") throw e;
-      if (i >= 4) {
-        ix.log("warn", "price_1m refresh after a reorg left to the background policy", {
-          from: Math.floor(from.getTime() / 1_000),
-        });
-        return;
+/** service_state key: the unix time from which price_1m must be refreshed after a rewind. */
+export const AGGREGATE_FROM = "indexer.aggregateFrom";
+
+/** After a rewind (each tick, after ingestion): refreshes price_1m from the fork's time, then drops the marker unless
+ *  a newer rewind moved it. The background policy may be refreshing at the same moment (Postgres 55P03): a few
+ *  retries, then the job fails and the marker stays for the next tick. */
+export const aggregateJob: Job = {
+  name: "price1m.afterReorg",
+  everyMs: 0,
+  async run(ix: IndexerCtx) {
+    const from = await getState<number>(ix.sql, AGGREGATE_FROM);
+    if (from === null) return;
+    for (let i = 0; ; i++) {
+      try {
+        await refreshPrice1m(ix.sql, Number(from) > 0 ? Number(from) : null);
+        break;
+      } catch (e) {
+        if ((e as { code?: string }).code !== "55P03" || i >= 4) throw e;
+        await Bun.sleep(250 * (i + 1));
       }
-      await Bun.sleep(250 * (i + 1));
     }
-  }
-}
+    await ix.sql`delete from service_state where key = ${AGGREGATE_FROM} and value = to_jsonb(${String(from)}::bigint)`;
+  },
+};
 
 /** `--resync-from <block>`: rewind there and lift the halt. The block must be at or after START_BLOCK and no later
  *  than the block after the cursor: a resync never skips a block. */

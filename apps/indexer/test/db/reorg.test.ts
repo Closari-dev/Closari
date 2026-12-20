@@ -5,7 +5,7 @@ import { acct, type Chain, deployLocal, startAnvil } from "@closari/keeper/anvil
 import type { Address } from "viem";
 import { loadIndexerConfig } from "../../src/config.ts";
 import { openIndexer } from "../../src/indexer.ts";
-import { buy, dump, send, T0, usdgAbi } from "../support/index.ts";
+import { buy, dump, send, T0, usdgAbi, waitFor } from "../support/index.ts";
 
 const PORT = Number(process.env.REORG_TEST_RPC_PORT ?? 18601);
 const log = () => {};
@@ -70,8 +70,7 @@ describe.skipIf(noPg())("reorg on anvil (spec §12)", () => {
     const got: string[] = [];
     const sub = await t.sql.listen(CHANNEL, (p) => got.push(p));
     await ix.tick();
-    await Bun.sleep(150);
-    expect(got.some((p) => JSON.parse(p).type === "reorg")).toBe(true);
+    await waitFor(() => got.some((p) => JSON.parse(p).type === "reorg"), "the reorg notification");
     await sub.unlisten();
     expect(await tradesOf(t, 6)).toBe(0);
     expect(await tradesOf(t, 7)).toBe(2);

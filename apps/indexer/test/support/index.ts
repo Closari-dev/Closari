@@ -4,3 +4,4 @@ export * from "./dump.ts";
 export * from "./logs.ts";
 export * from "./reader.ts";
 export * from "./scenario.ts";
+export * from "./wait.ts";

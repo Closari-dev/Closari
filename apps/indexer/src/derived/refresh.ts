@@ -371,7 +371,7 @@ export async function refreshSettlement(
 
 /** A queued withdrawal from its WithdrawQueued row and, once processed, its WithdrawProcessed row. In processQueue
  *  a refused payout emits WithdrawDeferred(receiver, assets) just before WithdrawProcessed(id, assets), so the
- *  request was deferred when the pool row right before its WithdrawProcessed (same transaction) is a
+ *  request was deferred when the log right before its WithdrawProcessed (log index − 1, same transaction) is a
  *  WithdrawDeferred of the same amount. That row also names the receiver when the WithdrawQueued row could not
  *  (requests(id) already deleted when it was read). The amount still owed is owedWithdrawal(receiver) on the pool,
  *  never a sum of these rows. */
@@ -403,7 +403,9 @@ export async function refreshRequest(tx: Tx, id: bigint): Promise<void> {
     : [];
   const deferredRow =
     before?.kind === "withdrawDeferred" &&
-    before.assets === done?.assets &&
+    done !== undefined &&
+    before.logIndex === done.logIndex - 1 &&
+    before.assets === done.assets &&
     (q.receiver === null || before.receiver === q.receiver)
       ? before
       : undefined;

@@ -9,6 +9,9 @@ import { reloadKnownState } from "./known.ts";
 import { setCursor } from "./meta.ts";
 import { memoReader } from "./reader.ts";
 
+/** block_hashes keeps this many reorg windows below the cursor (spec §5.1). */
+export const PRUNE_WINDOWS = 10;
+
 export type IngestResult = {
   from: bigint;
   to: bigint;
@@ -43,7 +46,10 @@ async function ingest(ix: IndexerCtx, page: Page): Promise<IngestResult> {
       to: page.to,
     });
   const reader = memoReader(ix.reader);
-  const blocks = [...new Set([...events.map((e) => e.block), Number(page.to)])].sort(
+  // Besides the event blocks and the page end, the header at the reorg window's lower edge: the window then always
+  // holds a stored hash below the tip, so a shallow reorg after a quiet stretch is repaired, not taken for a deep one.
+  const edge = Math.max(Number(page.from), Number(page.to) - ix.cfg.reorgWindow);
+  const blocks = [...new Set([...events.map((e) => e.block), edge, Number(page.to)])].sort(
     (a, b) => a - b,
   );
   const headers = new Map(
@@ -85,6 +91,10 @@ async function ingest(ix: IndexerCtx, page: Page): Promise<IngestResult> {
           target: schema.blockHashes.number,
           set: { hash: dsql`excluded.hash`, ts: dsql`excluded.ts` },
         });
+    // Spec §5.1: block hashes are kept for 10 × REORG_WINDOW below the cursor.
+    await tx.execute(
+      dsql`delete from block_hashes where number < ${Number(page.to) - PRUNE_WINDOWS * ix.cfg.reorgWindow}`,
+    );
     for (const e of events) await handlerFor(e).apply(e, pc, tx);
     for (const step of ix.derive) await step.apply(tx, pc, events);
     // Findings are committed with the page: a crash after the commit cannot lose them.

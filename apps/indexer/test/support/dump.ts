@@ -10,8 +10,14 @@ const VOLATILE = [
   "id",
 ];
 /** Every chain table except the per-process ones. block_hashes also holds each page's end block, and page
- *  boundaries depend on when ticks ran, so it is compared through the event rows' own block hashes instead. */
-export const DUMP_TABLES = CHAIN_TABLES.filter((t) => t !== "indexer_meta" && t !== "block_hashes");
+ *  boundaries depend on when ticks ran, so it is compared through the event rows' own block hashes instead. The
+ *  dropped `id` column is pyth_updates' serial id, which legitimately differs (withdraw_requests.id, the same name, is
+ *  dropped with it and is checked by the derived tests). */
+export const DUMP_TABLES: readonly string[] = [
+  ...CHAIN_TABLES.filter((t) => t !== "indexer_meta" && t !== "block_hashes"),
+  // The continuous aggregate (real time: the materialised part plus the rows past its watermark).
+  "price_1m",
+];
 
 /** Sorted JSON rows of each table without the columns that depend on when a process ran. */
 export async function dump(

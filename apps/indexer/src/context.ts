@@ -63,8 +63,9 @@ export type IndexerCtx = {
   alerts: AlertBook;
   /** Derived-data steps run after the handlers in the page transaction (Task 5 onwards). */
   derive: DeriveStep[];
-  /** Runs before ingestion each tick (Task 5: the reconciler). */
-  beforeIngest: ((ix: IndexerCtx) => Promise<void>)[];
+  /** Runs before ingestion each tick (Task 5: the reconciler). "skip": ingest nothing this tick (try again next). */
+  // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing (an async function) is a plain hook
+  beforeIngest: ((ix: IndexerCtx) => Promise<void | "skip">)[];
   jobs: Job[];
   /** Markets traded in the latest page (the monitor checks them at once). */
   recentTrades: Set<Address>;

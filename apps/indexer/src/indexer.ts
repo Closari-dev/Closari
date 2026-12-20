@@ -208,7 +208,8 @@ export function buildIndexer(
         };
       }
       ctx.recentTrades.clear();
-      for (const step of ctx.beforeIngest) await step(ctx);
+      let skip = false;
+      for (const step of ctx.beforeIngest) if ((await step(ctx)) === "skip") skip = true;
       if (await isHalted(sql)) {
         const c = await getCursor(ctx.db);
         return {
@@ -221,6 +222,7 @@ export function buildIndexer(
         };
       }
       let cursor = (await getCursor(ctx.db))?.block ?? ctx.cfg.startBlock - 1n;
+      if (skip) return { head, target, cursor, pages: 0, events: 0, halted: false };
       let pages = 0;
       let events = 0;
       while (cursor < target && pages < MAX_PAGES_PER_TICK) {

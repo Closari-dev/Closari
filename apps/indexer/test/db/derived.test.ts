@@ -250,4 +250,18 @@ describe.skipIf(noPg())("a withdrawal request whose WithdrawQueued row is flagge
       await t.drop();
     }
   });
+
+  test("an earlier WithdrawDeferred in the same transaction that is not adjacent (claimWithdrawal) does not count", async () => {
+    // claimWithdrawal re-defers the same receiver and amount, then a payout succeeds (a USDG Transfer log between).
+    const logs = scenarioLogs().map((l) =>
+      Number(l.blockNumber) === 28 && l.logIndex === 1 ? { ...l, logIndex: 2 } : l,
+    );
+    const t = await run(logs);
+    try {
+      const [w] = await t.sql`select deferred, encode(receiver,'hex') as r from withdraw_requests`;
+      expect(w).toEqual({ deferred: false, r: null }); // neither deferred nor its receiver taken
+    } finally {
+      await t.drop();
+    }
+  });
 });
