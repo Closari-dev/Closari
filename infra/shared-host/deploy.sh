@@ -30,6 +30,17 @@ PERMIT2=0x000000000022D473030F116dDEE9F6B43aC78BA3
 RELAYER_KEY_DEVNET=0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356 # anvil test account 7 (public)
 export PATH=$FOUNDRY_BIN:$HOME/.bun/bin:$PATH
 
+if [ "$REDEPLOY" = "1" ]; then
+  for u in closari-indexer closari-api; do
+    if systemctl is-active --quiet "$u" 2>/dev/null; then
+      echo "REDEPLOY=1 resets the devnet chain, and $u is running against it. Stop the M5a units first:"
+      echo "  sudo systemctl stop closari-indexer closari-api"
+      echo "then run this again, and start them once it has finished."
+      exit 1
+    fi
+  done
+fi
+
 log() { printf '\n== %s\n' "$*"; }
 wait_rpc() {
   for _ in $(seq 30); do cast block-number --rpc-url "$1" >/dev/null 2>&1 && break; sleep 1; done
@@ -97,11 +108,21 @@ else
   echo "devnet already deployed (deployer nonce > 0); see $STATE/deploy.log. REDEPLOY=1 resets it and deploys again."
 fi
 
-setenv() { # setenv <file> <KEY> <value>: replace or append KEY=value
-  if grep -q "^$2=" "$1"; then sed -i "s|^$2=.*|$2=$3|" "$1"; else printf '%s=%s\n' "$2" "$3" >>"$1"; fi
+# setenv <file> <KEY> <value>: replace or append KEY=value. The value only ever passes through shell builtins
+# (never an external command's argument list), and the file is rewritten through a mode-600 temporary file.
+setenv() {
+  local t
+  t=$(umask 077 && mktemp "$1.XXXXXX")
+  { grep -v "^$2=" "$1" || true; printf '%s=%s\n' "$2" "$3"; } >"$t"
+  chmod 600 "$t"
+  mv "$t" "$1"
 }
 
 if [ "$WITH_M5A" = "1" ]; then
+  log "M5a: Docker access"
+  command -v docker >/dev/null 2>&1 || { echo "WITH_M5A=1 needs Docker: docker is not installed"; exit 1; }
+  docker info >/dev/null 2>&1 || { echo "WITH_M5A=1 needs Docker access: the deploy user ($(id -un)) must be in the docker group and the daemon running"; exit 1; }
+
   log "M5a: Permit2 code on the devnet (D52)"
   cast rpc anvil_setCode "$PERMIT2" "0x$(tr -d '\n' <"$REPO/contracts/test/fixtures/permit2.runtime.hex" | sed 's/^0x//')" --rpc-url "$RPC" >/dev/null
 
@@ -110,15 +131,30 @@ if [ "$WITH_M5A" = "1" ]; then
   install -d -m 700 "$M5A"
   for f in postgres indexer api; do
     [ -f "$M5A/$f.password" ] || (umask 077 && openssl rand -hex 24 >"$M5A/$f.password")
+    chmod 600 "$M5A/$f.password"
   done
-  if ! docker ps -a --format '{{.Names}}' | grep -qx closari-postgres; then
-    docker run -d --name closari-postgres --restart unless-stopped -p "127.0.0.1:$PG_PORT:5432" --memory 512m \
-      -e POSTGRES_PASSWORD="$(cat "$M5A/postgres.password")" -e POSTGRES_DB=closari -e TIMESCALEDB_TELEMETRY=off \
+  if ! docker inspect closari-postgres >/dev/null 2>&1; then
+    # The superuser password is read from a bind-mounted file (the image's entrypoint reads it as root), so no secret
+    # appears in the container's or this script's argument list.
+    docker run -d --name closari-postgres --restart unless-stopped -p "127.0.0.1:$PG_PORT:5432" \
+      --memory 512m --memory-swap 512m \
+      -e POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password -e POSTGRES_DB=closari -e TIMESCALEDB_TELEMETRY=off \
+      -v "$M5A/postgres.password:/run/secrets/postgres_password:ro" \
       -v "$M5A/pgdata:/var/lib/postgresql/data" "$PG_IMAGE" postgres \
       -c shared_buffers=128MB -c work_mem=4MB -c max_connections=30 -c max_worker_processes=8 \
       -c timescaledb.max_background_workers=2 -c timescaledb.enable_job_execution_logging=off -c timescaledb.telemetry_level=off
+  elif [ "$(docker inspect -f '{{.State.Running}}' closari-postgres)" != "true" ]; then
+    echo "closari-postgres exists but is stopped; starting it"
+    docker start closari-postgres >/dev/null
   fi
-  for _ in $(seq 60); do docker exec closari-postgres pg_isready -U postgres -d closari >/dev/null 2>&1 && break; sleep 1; done
+  # -h 127.0.0.1: the image's temporary init server listens on a socket only, so only the real server answers.
+  ready=0
+  for _ in $(seq 90); do
+    if docker exec closari-postgres pg_isready -h 127.0.0.1 -U postgres -d closari >/dev/null 2>&1; then ready=1; break; fi
+    sleep 1
+  done
+  [ "$ready" = "1" ] || { echo "closari-postgres did not become ready (docker logs closari-postgres)"; exit 1; }
+  # The SQL (with the role passwords) travels on stdin, never as an argument.
   docker exec -i closari-postgres psql -v ON_ERROR_STOP=1 -U postgres -d closari >/dev/null <<SQL
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 DO \$\$ BEGIN
@@ -132,11 +168,12 @@ ALTER SCHEMA public OWNER TO closari_indexer;
 SQL
 
   log "M5a: env files (mode 600, outside the repository)"
-  FACTORY=$(grep -oE 'factory +0x[0-9a-fA-F]{40}' "$STATE/deploy.log" | awk '{print $2}' | tail -1)
+  FACTORY=$(grep -oE 'factory +0x[0-9a-fA-F]{40}' "$STATE/deploy.log" 2>/dev/null | awk '{print $2}' | tail -1 || true)
+  [ -n "$FACTORY" ] || { echo "no 'factory 0x...' line in $STATE/deploy.log: deploy the contracts first (REDEPLOY=1 resets the devnet and deploys again)"; exit 1; }
   START=$(bun run "$REPO/infra/shared-host/start-block.ts" "$REPO/contracts/broadcast/DeployLocal.s.sol/31337/run-latest.json")
   for svc in indexer api; do
     f=$BASE/$svc.env
-    [ -f "$f" ] || (umask 077 && cp "$REPO/infra/shared-host/$svc.env.example" "$f")
+    [ -f "$f" ] || install -m 600 "$REPO/infra/shared-host/$svc.env.example" "$f"
     chmod 600 "$f"
     setenv "$f" DATABASE_URL "postgres://closari_$svc:$(cat "$M5A/$svc.password")@127.0.0.1:$PG_PORT/closari"
     setenv "$f" FACTORY_ADDRESS "$FACTORY"

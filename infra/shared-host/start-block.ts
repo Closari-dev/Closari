@@ -6,6 +6,11 @@ if (!existsSync(path)) {
   console.error(`no broadcast file at ${path}; using START_BLOCK=1 (the devnet starts at block 0)`);
   console.log(1);
 } else {
-  const run = JSON.parse(readFileSync(path, "utf8")) as { receipts: { blockNumber: string }[] };
-  console.log(Math.min(...run.receipts.map((r) => Number(BigInt(r.blockNumber)))));
+  const run = JSON.parse(readFileSync(path, "utf8")) as { receipts?: { blockNumber: string }[] };
+  const blocks = (run.receipts ?? []).map((r) => Number(BigInt(r.blockNumber)));
+  if (blocks.length === 0) {
+    console.error(`${path} has no receipts: cannot tell the deployment block`);
+    process.exit(1);
+  }
+  console.log(Math.min(...blocks));
 }

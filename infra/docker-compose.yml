@@ -22,7 +22,8 @@ services:
   # after `bun install --frozen-lockfile` on the host; the API listens on 0.0.0.0 inside the network and trusts only
   # Caddy's address for client IP and country headers (TRUSTED_PROXY_CIDRS). Create ./indexer.env and ./api.env from
   # shared-host/indexer.env.example and api.env.example, leaving out the keys set below (DATABASE_URL, API_HOST,
-  # API_PORT, TRUSTED_PROXY_CIDRS).
+  # API_PORT, TRUSTED_PROXY_CIDRS). RPC_URL must name an address the containers can reach: 127.0.0.1 is the container
+  # itself. chmod 600 infra/.env, indexer.env and api.env.
   postgres:
     image: timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521fac46652da6b6f21de634ab081114a8f7b
     restart: unless-stopped
