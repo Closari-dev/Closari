@@ -255,6 +255,7 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
       gen: number;
       resubscribing: boolean;
       pinger: ReturnType<typeof setInterval>;
+      retryTimer: ReturnType<typeof setTimeout> | undefined;
     };
     try {
       const got: Record<string, unknown>[] = [];
@@ -271,6 +272,7 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
       expect(await until(() => hub.gen >= gen0 + 3, 10_000)).toBe(true); // several watchdog re-listens
       clearInterval(hub.pinger);
       expect(await until(() => !hub.resubscribing, 5_000)).toBe(true);
+      clearTimeout(hub.retryTimer);
       expect(await until(() => got.some((m) => m.type === "reorg"), 5_000)).toBe(true);
       // The block-7 notification, then a block-8 marker: one connection delivers in order, so once the marker is
       // here a duplicate of the first would be too.
@@ -281,6 +283,7 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
       );
       expect(got.filter((m) => m.type === "pool" && m.block === 7)).toHaveLength(1);
       expect(got.filter((m) => m.type === "pool" && m.block === 8)).toHaveLength(1);
+      // Later gaps wait for the interval's end (merging is covered by the unit tests): one is here now.
       expect(got.filter((m) => m.type === "reorg")).toHaveLength(1);
       await new Promise<void>((r) => {
         ws.onclose = () => r();
@@ -410,11 +413,11 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
       await t.sql`select pg_notify('closari', ${JSON.stringify({ ...POOL, block: 1 })})`;
       expect(await until(() => pools().includes(1), 5_000)).toBe(true);
       proxy.stop(); // the LISTEN connection is cut and Postgres cannot be reached
-      // The watchdog misses its pings and listens again while Postgres is away (postgres.js either rejects the LISTEN,
-      // and the hub retries after pingTimeoutMs / 4, or holds it until it can reconnect).
-      const relistens = () => logs.filter((l) => l.includes("listening again")).length;
-      expect(await until(() => relistens() >= 1, 10_000)).toBe(true);
-      await Bun.sleep(1_000); // Postgres stays away a while longer
+      // The watchdog misses its pings and listens again while Postgres is away. Each LISTEN fails (postgres.js rejects
+      // it, or holds it until it times out after pingTimeoutMs and the listen connection is discarded), and the next
+      // attempt comes pingTimeoutMs / 4 later, not after another whole timeout.
+      const failed = () => logs.filter((l) => l === "stream re-listen failed").length;
+      expect(await until(() => failed() >= 3, 15_000)).toBe(true);
       proxy.start();
       // Notifications sent from the test's own (direct) connection until one arrives through the hub.
       let block = 100;

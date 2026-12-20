@@ -65,6 +65,8 @@ let app: ReturnType<typeof createApp>;
 let hub: StreamHub;
 let server: ReturnType<typeof Bun.serve>;
 let monitor: ReturnType<typeof monitorJobs>;
+/** Market reads made by the monitor's invariant checks (I1/I2): proof that they ran. */
+let monitorMarketReads = 0;
 let m0: Address;
 let intentId = "";
 const noop = () => {};
@@ -198,7 +200,14 @@ beforeAll(async () => {
     }),
     { log: ixLog },
   );
-  monitor = monitorJobs(rpcMonitorChain(chain.client, c));
+  const mc = rpcMonitorChain(chain.client, c);
+  monitor = monitorJobs({
+    ...mc,
+    markets: (addresses, block) => {
+      monitorMarketReads += addresses.length;
+      return mc.markets(addresses, block);
+    },
+  });
   deps = await openApi(
     loadApiConfig({
       DATABASE_URL: a.url,
@@ -344,7 +353,7 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
       relay: { status: "mined", errorCode: null, txHash: relayed.txHash },
     });
     // The indexer commits the trade; its NOTIFY reaches the subscriber.
-    await ixA.tick();
+    await caughtUp(ixA);
     const mine = () =>
       streamed.find(
         (m) =>
@@ -381,6 +390,8 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
         ).tier,
       ).toBe(3);
     await runMonitor();
+    // The invariant checks (I1/I2) read the live markets: the monitor is in sync and did run them.
+    expect(monitorMarketReads).toBeGreaterThan(0);
   }, 300_000);
 
   test("the bell: NVDA closes on an ABOVE strike (tie zone), TSLA at tier B; settlement, distribution, sweeps, claims", async () => {
@@ -465,7 +476,7 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
         FACTORY_ADDRESS: c.factory,
         START_BLOCK: "1",
       }),
-      { log: noop },
+      { log: ixLog },
     );
     try {
       await caughtUp(ixB);
@@ -596,7 +607,8 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
       expect(acc.lp.owedWithdrawal).toBe("0");
       // The monitor ran over the whole day: no check failed and no critical alert is open in either database.
       await runMonitor();
-      for (const j of monitor) await j.run(ixB.ctx);
+      // Indexer B gets its own monitor (its jobs keep per-database state).
+      for (const j of monitorJobs(rpcMonitorChain(chain.client, c))) await j.run(ixB.ctx);
       expect(ixErrors).toEqual([]);
       for (const db of [a, b])
         expect(

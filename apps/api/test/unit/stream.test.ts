@@ -394,6 +394,54 @@ describe("stream routing and limits (spec §8.5)", () => {
     await hub.stop();
   });
 
+  test("a re-listen stuck behind a dead connection times out: the listen client is discarded and the next attempt succeeds", async () => {
+    let hang = false;
+    let ended = 0;
+    let listens = 0;
+    const late: (() => void)[] = [];
+    const listen = Object.assign(
+      async (_c: string, _n: unknown, ol: () => void) => {
+        listens++;
+        if (hang) {
+          // Never settles until the old client is ended.
+          await new Promise<void>((_, reject) => late.push(() => reject(new Error("ended"))));
+        }
+        ol();
+        return { unlisten: async () => {} };
+      },
+      {
+        sql: {
+          end: async () => {
+            ended++;
+            for (const f of late.splice(0)) f();
+          },
+        },
+        channels: { closari: {} } as Record<string, unknown>,
+      },
+    );
+    const sql = Object.assign(() => Promise.resolve([]), { listen });
+    const logs: string[] = [];
+    const deps = {
+      sql,
+      log: (_l: string, m: string) => logs.push(m),
+      alerts: { raise: async () => {}, clear: async () => {} },
+    } as never;
+    const hub = new StreamHub(deps, { pingMs: 10_000, pingTimeoutMs: 80, heartbeatMs: 10_000 });
+    await hub.start();
+    hang = true;
+    (hub as unknown as { lastPing: number }).lastPing = 0;
+    await hub.watchdog(); // times out after 80 ms
+    expect(logs).toContain("stream re-listen failed");
+    expect(ended).toBe(1);
+    expect((listen as { sql?: unknown }).sql).toBeUndefined();
+    expect(listen.channels).toEqual({});
+    hang = false;
+    const t0 = Date.now();
+    while (listens < 3 && Date.now() - t0 < 2_000) await Bun.sleep(5);
+    expect(listens).toBe(3); // the retry, 20 ms later
+    await hub.stop();
+  });
+
   test("a capacity warning above 80 % of the connections, resolved below 70 %", () => {
     const calls: string[] = [];
     const alerts = {

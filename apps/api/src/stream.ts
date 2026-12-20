@@ -113,6 +113,23 @@ export function channelsOf(
   }
 }
 
+/** The parts of postgres.js's `sql.listen` the hub reaches into (its listen client and channel table). */
+type ListenRegistry = {
+  sql?: { end(o: { timeout: number }): Promise<void> };
+  channels?: Record<string, unknown>;
+};
+
+/**
+ * Discards postgres.js's listen connection: the next listen() opens a new one. The channel table is replaced by an
+ * empty object, never removed, because the old client's close handler still walks it.
+ */
+function resetListenClient(reg: ListenRegistry): void {
+  const old = reg.sql;
+  delete reg.sql;
+  reg.channels = {};
+  old?.end({ timeout: 0 }).catch(() => {});
+}
+
 /** The guards see a subscribe message as a cheap read. */
 const STREAM_PROC = {
   name: "stream",
@@ -182,13 +199,15 @@ export class StreamHub {
   private lastGapAt = Number.NEGATIVE_INFINITY;
   /** The lowest fromBlock of the gaps waiting for the end of the interval, and the timer that sends them. */
   private gapFrom: number | null = null;
-  private gapWhy = "";
+  private readonly gapWhy = new Set<string>();
   private gapTimer: ReturnType<typeof setTimeout> | undefined;
   /** A re-listen that failed is tried again after pingTimeoutMs / 4. */
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private capAlert = false;
   private lastPing = Date.now();
   private resubscribing = false;
+  /** streamListen was raised: the next ping that comes back clears it. */
+  private listenAlerted = false;
   private stopped = false;
 
   constructor(
@@ -216,30 +235,59 @@ export class StreamHub {
     this.pinger.unref?.();
   }
 
-  private async subscribe(): Promise<void> {
+  /**
+   * LISTEN on the notification channel. With `timeoutMs`, a LISTEN still pending after it fails: postgres.js queues it
+   * behind whatever its listen connection is stuck on (a silently dead socket can hold it for minutes), so that
+   * connection is discarded and the next attempt opens a new one.
+   */
+  private async subscribe(timeoutMs?: number): Promise<void> {
     // postgres.js re-creates its listener objects when it reconnects by itself, so the unlisten of an earlier listen
     // may no longer remove the live one: every listen is a generation, and only the newest one is heard.
     const gen = ++this.gen;
+    const reg = this.deps.sql.listen as unknown as ListenRegistry;
+    const pending = this.deps.sql.listen(
+      CHANNEL,
+      (p) => {
+        if (gen === this.gen) void this.onNotify(p);
+      },
+      // Called when the LISTEN is established, and again after every reconnect: notifications of the gap are lost.
+      () => {
+        if (gen !== this.gen) return;
+        if (++this.listens > 1) this.announceGap("the LISTEN connection was re-established");
+      },
+    );
+    // postgres.js creates (or joins) the channel's entry before its first await: remember which one this is.
+    const entry = reg.channels?.[CHANNEL];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     let sub: { unlisten(): Promise<void> };
     try {
-      sub = await this.deps.sql.listen(
-        CHANNEL,
-        (p) => {
-          if (gen === this.gen) void this.onNotify(p);
-        },
-        // Called when the LISTEN is established, and again after every reconnect: notifications of the gap are lost.
-        () => {
-          if (gen !== this.gen) return;
-          if (++this.listens > 1) this.announceGap("the LISTEN connection was re-established");
-        },
-      );
+      sub =
+        timeoutMs === undefined
+          ? await pending
+          : await Promise.race([
+              pending,
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                  timedOut = true;
+                  reject(new Error("LISTEN timed out"));
+                }, timeoutMs);
+              }),
+            ]);
     } catch (e) {
+      // A LISTEN that completes late belongs to no generation: it is not heard, and it is undone.
+      if (this.gen === gen) this.gen++;
+      pending.then(
+        (late) => late.unlisten().catch(() => {}),
+        () => {},
+      );
       // postgres.js keeps a channel whose LISTEN failed, and every later listen() of it awaits that same rejection,
-      // so it could never recover: the stale entry is dropped and the next listen starts afresh.
-      const channels = (this.deps.sql.listen as unknown as { channels?: Record<string, unknown> })
-        .channels;
-      if (channels) delete channels[CHANNEL];
+      // so it could never recover: the entry is dropped (only if it is still the one this listen joined).
+      if (reg.channels && reg.channels[CHANNEL] === entry) delete reg.channels[CHANNEL];
+      if (timedOut) resetListenClient(reg);
       throw e;
+    } finally {
+      clearTimeout(timer);
     }
     this.unlisten = () => sub.unlisten();
   }
@@ -250,12 +298,13 @@ export class StreamHub {
    * when it ends.
    */
   private announceGap(why: string, block?: number): void {
+    if (this.stopped) return;
     const from = Math.max(
       0,
       Math.min(this.lastBlock - this.opts.reorgWindow, block ?? Number.POSITIVE_INFINITY),
     );
     this.gapFrom = this.gapFrom === null ? from : Math.min(this.gapFrom, from);
-    this.gapWhy = why;
+    this.gapWhy.add(why);
     if (this.gapTimer) return; // a trailing announcement is already due
     const wait = this.lastGapAt + this.opts.gapEveryMs - Date.now();
     if (wait <= 0) {
@@ -272,11 +321,11 @@ export class StreamHub {
   private flushGap(): void {
     if (this.gapFrom === null || this.stopped) return;
     const fromBlock = this.gapFrom;
+    const why = [...this.gapWhy].join("; ");
     this.gapFrom = null;
+    this.gapWhy.clear();
     this.lastGapAt = Date.now();
-    this.deps.log("warn", `stream notifications may have been missed: ${this.gapWhy}`, {
-      fromBlock,
-    });
+    this.deps.log("warn", `stream notifications may have been missed: ${why}`, { fromBlock });
     this.dispatch({ type: "reorg", fromBlock }).catch(() => {});
   }
 
@@ -286,6 +335,12 @@ export class StreamHub {
     if (!m) return null;
     if (m.type === "ping") {
       this.lastPing = Date.now();
+      if (this.listenAlerted) {
+        this.listenAlerted = false;
+        Promise.resolve()
+          .then(() => this.deps.alerts.clear("streamListen"))
+          .catch((e) => this.deps.log("warn", "alert failed", { error: safeErrorText(e) }));
+      }
       return null;
     }
     if ("block" in m && typeof m.block === "number")
@@ -303,12 +358,14 @@ export class StreamHub {
       try {
         const msg = "the stream's LISTEN connection received no ping: listening again";
         this.deps.log("warn", msg);
+        this.listenAlerted = true;
         this.deps.alerts
           .raise("streamListen", "streamListen", "warn", msg)
           .catch((e) => this.deps.log("warn", "alert failed", { error: safeErrorText(e) }));
         await this.stopListening();
         this.lastPing = Date.now();
-        await this.subscribe(); // its onlisten announces the gap
+        await this.subscribe(this.opts.pingTimeoutMs); // its onlisten announces the gap
+        this.lastPing = Date.now(); // the timeout counts from a LISTEN that is in place
       } catch (e) {
         // Still not listening (the database may be down): try again soon rather than after a whole timeout.
         this.deps.log("warn", "stream re-listen failed", { error: safeErrorText(e) });
