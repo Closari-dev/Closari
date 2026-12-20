@@ -5,7 +5,18 @@ import { join } from "node:path";
 import { nginxHeaders } from "../../apps/site/security-headers.mjs";
 import { apiCopyHits, copyStrings } from "./check-api-copy.ts";
 import { bannedIn } from "./check-banned-words.ts";
-import { coverageByFile, coverageOf, parseExceptions, perFileFailures } from "./check-coverage.ts";
+import {
+  COVERAGE_COMMAND,
+  coverageByFile,
+  coverageCommandErrors,
+  coverageOf,
+  exceptionErrors,
+  expectedSources,
+  gate,
+  parseExceptions,
+  perFileFailures,
+  sourceErrors,
+} from "./check-coverage.ts";
 import { imageErrors, tsDepErrors } from "./check-deps.ts";
 import { multiplierViolations } from "./check-multiplier.ts";
 import { copyHits } from "./check-site-copy.ts";
@@ -111,19 +122,24 @@ describe("coverage", () => {
     ]);
   });
 
-  test("a triaged exception lowers that file's floor only", () => {
-    const md = [
+  const table = (...rows: string[]) =>
+    [
       "## Coverage per-file exceptions",
       "",
-      "| File | Lines floor (%) | Branches floor (%) | Reason |",
-      "|---|---|---|---|",
-      "| `src/lib/PriorMath.sol` | 90 | 77 | clamps |",
+      "| File | Lines floor (%) | Branches floor (%) | Lines hit/found | Branches hit/found | Reason |",
+      "|---|---|---|---|---|---|",
+      ...rows,
       "",
       "## Gas",
-      "| `src/Other.sol` | 10 | 10 | not in the table |",
+      "| `src/Other.sol` | 10 | 10 | 1/1 | 1/1 | not in the table |",
     ].join("\n");
-    const ex = parseExceptions(md);
-    expect(ex).toEqual({ "src/lib/PriorMath.sol": { lines: 0.9, branches: 0.77 } });
+  const PRIOR = "| `src/lib/PriorMath.sol` | 90 | 77 | 49/50 | 7/9 | clamps |";
+
+  test("a triaged exception lowers that file's floor only", () => {
+    const ex = parseExceptions(table(PRIOR));
+    expect(ex).toEqual({
+      "src/lib/PriorMath.sol": { lines: 0.9, branches: 0.77, lh: 49, lf: 50, brh: 7, brf: 9 },
+    });
     const lcov = [
       rec("src/lib/PriorMath.sol", 50, 49, 9, 7),
       rec("src/Other.sol", 10, 10, 9, 7),
@@ -131,6 +147,142 @@ describe("coverage", () => {
     expect(perFileFailures(coverageByFile(lcov), ex)).toEqual([
       "src/Other.sol: branches 77.78% below 90.00%",
     ]);
+    expect(exceptionErrors(coverageByFile(lcov), ex)).toEqual([]);
+  });
+
+  test("the floor is 90% inclusive; a row lowers branches only; 6/9 fails under PriorMath's row", () => {
+    const at = coverageByFile(rec("src/A.sol", 10, 9, 10, 9));
+    expect(perFileFailures(at, {})).toEqual([]);
+    const under = coverageByFile(rec("src/A.sol", 100, 89, 10, 9));
+    expect(perFileFailures(under, {})).toEqual(["src/A.sol: lines 89.00% below 90.00%"]);
+    // the row lowers branches only: the lines floor stays 90
+    const ex = parseExceptions(table("| `src/A.sol` | 90 | 50 | 89/100 | 9/10 | x |"));
+    expect(perFileFailures(under, ex)).toEqual(["src/A.sol: lines 89.00% below 90.00%"]);
+    const six = coverageByFile(rec("src/lib/PriorMath.sol", 50, 49, 9, 6));
+    expect(perFileFailures(six, parseExceptions(table(PRIOR)))).toEqual([
+      "src/lib/PriorMath.sol: branches 66.67% below 77.00%",
+    ]);
+  });
+
+  test("a malformed exception floor throws instead of switching the floor off", () => {
+    for (const row of [
+      "| `src/A.sol` | 90 |  | 1/2 | 1/2 | x |",
+      "| `src/A.sol` | 90 | NaN | 1/2 | 1/2 | x |",
+      "| `src/A.sol` | 90 | abc | 1/2 | 1/2 | x |",
+      "| `src/A.sol` | 90 | 101 | 1/2 | 1/2 | x |",
+      "| `src/A.sol` | 90 | -5 | 1/2 | 1/2 | x |",
+      "| `src/A.sol` | 90 | 50 | | 1/2 | x |",
+      "| `src/A.sol` | 90 | 50 | 3/2 | 1/2 | x |",
+    ])
+      expect(() => parseExceptions(table(row))).toThrow("triage.md coverage exceptions");
+  });
+
+  test("a row for a missing file, a stale row, or changed counts fails", () => {
+    const files = coverageByFile(
+      [rec("src/A.sol", 10, 10, 10, 10), rec("src/lib/PriorMath.sol", 50, 49, 9, 7)].join("\n"),
+    );
+    const ex = parseExceptions(
+      table(
+        PRIOR,
+        "| `src/Gone.sol` | 90 | 50 | 1/1 | 1/2 | x |",
+        "| `src/A.sol` | 90 | 50 | 10/10 | 10/10 | x |",
+      ),
+    );
+    expect(exceptionErrors(files, ex)).toEqual([
+      "src/Gone.sol: exception row for a file that is not in the lcov",
+      "src/A.sol: stale exception row, the file is at or above 90.00% on both",
+    ]);
+    // more uncovered branches than the row pins (8/10 instead of 7/9) fail even above the floor
+    const grown = coverageByFile(rec("src/lib/PriorMath.sol", 50, 49, 10, 8));
+    expect(exceptionErrors(grown, parseExceptions(table(PRIOR)))).toEqual([
+      "src/lib/PriorMath.sol: branches are 8/10, the exception row pins 7/9",
+    ]);
+  });
+
+  test("an empty or unmatched lcov fails; a tracked source missing from it fails", () => {
+    const tracked = [
+      "contracts/src/A.sol",
+      "contracts/src/lib/B.sol",
+      "contracts/src/lib/Constants.sol",
+      "contracts/src/interfaces/IA.sol",
+      "contracts/src/interfaces/external/IX.sol",
+      "contracts/src/vendor/chainlink/V.sol",
+      "contracts/src/attest/C.sol",
+      "contracts/test/T.t.sol",
+    ];
+    expect(expectedSources(tracked)).toEqual(["src/A.sol", "src/lib/B.sol", "src/attest/C.sol"]);
+    expect(sourceErrors([], ["src/A.sol"])).toEqual([
+      "the lcov lists no contracts/src file: an empty report passes nothing",
+    ]);
+    const files = coverageByFile(rec("src/A.sol", 4, 4, 0, 0));
+    expect(sourceErrors(files, expectedSources(tracked))).toEqual([
+      "src/lib/B.sol is missing from the lcov: no coverage was measured for it",
+      "src/attest/C.sol is missing from the lcov: no coverage was measured for it",
+    ]);
+    // an lcov of other paths only (everything filtered out) is empty
+    expect(coverageByFile(rec("test/T.t.sol", 4, 0, 0, 0))).toEqual([]);
+  });
+
+  test("the coverage command is pinned, with anchored exclusions", () => {
+    const pkg = readFileSync(
+      join(import.meta.dir, "..", "..", "contracts", "package.json"),
+      "utf8",
+    );
+    expect(coverageCommandErrors(pkg)).toEqual([]);
+    expect(COVERAGE_COMMAND).toContain("--no-match-coverage '^(test/|script/|src/vendor/)'");
+    const loose = JSON.stringify({
+      scripts: {
+        coverage: COVERAGE_COMMAND.replace(
+          "'^(test/|script/|src/vendor/)'",
+          "'(test|script|vendor)/'",
+        ),
+      },
+    });
+    expect(coverageCommandErrors(loose)).toHaveLength(1);
+    expect(coverageCommandErrors("{}")).toHaveLength(1);
+  });
+
+  describe("the gate as run", () => {
+    const pkg = JSON.stringify({ scripts: { coverage: COVERAGE_COMMAND } });
+    const base = { triage: table(PRIOR), tracked: ["contracts/src/A.sol"], packageJson: pkg };
+
+    test("overall below 95% fails first, and a triaged file is marked", () => {
+      const lcov = [
+        rec("src/A.sol", 100, 94, 10, 10),
+        rec("src/lib/PriorMath.sol", 50, 49, 9, 7),
+      ].join("\n");
+      const r = gate({
+        ...base,
+        lcov,
+        tracked: [...base.tracked, "contracts/src/lib/PriorMath.sol"],
+      });
+      expect(r.errors[0]).toBe("overall coverage below 95% (Backend §10)");
+      expect(
+        r.lines.some((l) => l.startsWith("src/lib/PriorMath.sol") && l.endsWith("[triaged floor]")),
+      ).toBe(true);
+      expect(r.lines.some((l) => l.startsWith("src/A.sol") && !l.includes("triaged"))).toBe(true);
+      expect(r.lines.at(-1)).toContain("total: lines");
+    });
+
+    test("a clean report passes", () => {
+      const r = gate({ ...base, lcov: rec("src/A.sol", 100, 100, 10, 10), triage: "" });
+      expect(r.errors).toEqual([]);
+    });
+
+    test("the script exits 1 on an empty lcov and prints why", () => {
+      const dir = mkdtempSync(join(tmpdir(), "closari-cov-"));
+      try {
+        writeFileSync(join(dir, "lcov.info"), "");
+        const r = Bun.spawnSync(
+          ["bun", "run", join(import.meta.dir, "check-coverage.ts"), join(dir, "lcov.info")],
+          { cwd: join(import.meta.dir, "..", "..") },
+        );
+        expect(r.exitCode).toBe(1);
+        expect(r.stderr.toString()).toContain("the lcov lists no contracts/src file");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   test("absolute SF paths are reported relative to contracts/", () => {

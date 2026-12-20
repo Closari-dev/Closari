@@ -11,7 +11,7 @@
     "fmt:check": "forge fmt --check",
     "snapshot": "forge snapshot --no-match-path 'test/{fork,ffi}/*' --no-match-test 'testFuzz|invariant'",
     "snapshot:check": "forge snapshot --check --tolerance 5 --no-match-path 'test/{fork,ffi}/*' --no-match-test 'testFuzz|invariant'",
-    "coverage": "FOUNDRY_PROFILE=coverage forge coverage --ir-minimum --report lcov --no-match-path 'test/{fork,ffi}/*' --no-match-coverage '(test|script|vendor)/'"
+    "coverage": "FOUNDRY_PROFILE=coverage forge coverage --ir-minimum --report lcov --no-match-path 'test/{fork,ffi}/*' --no-match-coverage '^(test/|script/|src/vendor/)'"
   },
   "devDependencies": {
     "@pythnetwork/pyth-sdk-solidity": "4.3.1",

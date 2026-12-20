@@ -40,9 +40,12 @@ contract ClsrTokenTest is Test {
         assertEq(t.balanceOf(distributor), SUPPLY);
     }
 
-    function test_constructorRejectsZero() public {
+    function test_constructorRejectsZeroSupply() public {
         vm.expectRevert(ClsrToken.ZeroAmount.selector);
         new ClsrToken(0, distributor);
+    }
+
+    function test_constructorRejectsZeroRecipient() public {
         vm.expectRevert(ClsrToken.ZeroAddress.selector);
         new ClsrToken(SUPPLY, address(0));
     }

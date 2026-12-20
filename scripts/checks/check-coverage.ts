@@ -47,11 +47,71 @@ export function coverageOf(lcov: string): { lines: number; branches: number; fil
   };
 }
 
-/** Rows of the "Coverage per-file exceptions" table: file → floors (fractions). */
-export function parseExceptions(md: string): Record<string, Floors> {
+export type Exception = Floors & { lh: number; lf: number; brh: number; brf: number };
+
+/** Files with no executable code: forge lists nothing for them. Anything else missing from the lcov fails. */
+export const NO_CODE = ["src/lib/Constants.sol"];
+
+/** The coverage command, exactly. Its regex is anchored so it drops only contracts/test, /script and src/vendor. */
+export const COVERAGE_COMMAND =
+  "FOUNDRY_PROFILE=coverage forge coverage --ir-minimum --report lcov --no-match-path 'test/{fork,ffi}/*' --no-match-coverage '^(test/|script/|src/vendor/)'";
+
+export function coverageCommandErrors(packageJson: string): string[] {
+  const cmd = (JSON.parse(packageJson) as { scripts?: Record<string, string> }).scripts?.coverage;
+  return cmd === COVERAGE_COMMAND
+    ? []
+    : [
+        `contracts/package.json "coverage" must be exactly \`${COVERAGE_COMMAND}\` (pinned in scripts/checks/check-coverage.ts), not \`${cmd}\``,
+      ];
+}
+
+/** The files lcov must list: tracked contracts/src sources, without vendor, interfaces and NO_CODE. */
+export function expectedSources(tracked: string[]): string[] {
+  return tracked
+    .filter((p) => p.startsWith("contracts/src/") && p.endsWith(".sol"))
+    .map((p) => p.slice("contracts/".length))
+    .filter((p) => !p.startsWith("src/vendor/") && !p.startsWith("src/interfaces/"))
+    .filter((p) => !NO_CODE.includes(p));
+}
+
+export function sourceErrors(files: FileCov[], expected: string[]): string[] {
+  if (files.length === 0)
+    return ["the lcov lists no contracts/src file: an empty report passes nothing"];
+  const have = new Set(files.map((f) => f.file));
+  return expected
+    .filter((f) => !have.has(f))
+    .map((f) => `${f} is missing from the lcov: no coverage was measured for it`);
+}
+
+const num = (
+  cell: string | undefined,
+  what: string,
+  file: string,
+  max = Number.POSITIVE_INFINITY,
+) => {
+  if (!/^\d+(\.\d+)?$/.test(cell ?? "") || Number(cell) > max)
+    throw new Error(
+      `triage.md coverage exceptions: ${file}: ${what} "${cell ?? ""}" is not a number in range`,
+    );
+  return Number(cell);
+};
+const pair = (cell: string | undefined, what: string, file: string): [number, number] => {
+  const m = /^(\d+)\/(\d+)$/.exec(cell ?? "");
+  if (!m || Number(m[1]) > Number(m[2]))
+    throw new Error(
+      `triage.md coverage exceptions: ${file}: ${what} "${cell ?? ""}" is not hit/found`,
+    );
+  return [Number(m[1]), Number(m[2])];
+};
+
+/**
+ * Rows of the "Coverage per-file exceptions" table: file, lines floor %, branches floor %, lines hit/found, branches
+ * hit/found. A malformed cell throws: a floor read as 0 or NaN would switch the check off.
+ */
+export function parseExceptions(md: string): Record<string, Exception> {
   const start = md.indexOf("## Coverage per-file exceptions");
   if (start < 0) return {};
-  const out: Record<string, Floors> = {};
+  const out: Record<string, Exception> = {};
   for (const line of md.slice(start).split("\n").slice(1)) {
     if (line.startsWith("## ")) break;
     const cells = line
@@ -60,7 +120,16 @@ export function parseExceptions(md: string): Record<string, Floors> {
       .map((c) => c.trim());
     const file = /`([^`]+\.sol)`/.exec(cells[0] ?? "")?.[1];
     if (!file) continue;
-    out[file] = { lines: Number(cells[1]) / 100, branches: Number(cells[2]) / 100 };
+    const [lh, lf] = pair(cells[3], "lines hit/found", file);
+    const [brh, brf] = pair(cells[4], "branches hit/found", file);
+    out[file] = {
+      lines: num(cells[1], "lines floor", file, 100) / 100,
+      branches: num(cells[2], "branches floor", file, 100) / 100,
+      lh,
+      lf,
+      brh,
+      brf,
+    };
   }
   return out;
 }
@@ -77,24 +146,65 @@ export function perFileFailures(files: FileCov[], exceptions: Record<string, Flo
   return out;
 }
 
-if (import.meta.main) {
-  const lcov = readFileSync(process.argv[2] ?? "contracts/lcov.info", "utf8");
-  const triage = readFileSync(join(import.meta.dir, "..", "..", "security", "triage.md"), "utf8");
-  const files = coverageByFile(lcov);
-  const ex = parseExceptions(triage);
-  for (const f of files)
-    console.log(
+/** A row must name a measured file, still be needed (below the default floor) and pin the measured counts exactly. */
+export function exceptionErrors(files: FileCov[], exceptions: Record<string, Exception>): string[] {
+  const out: string[] = [];
+  for (const [file, e] of Object.entries(exceptions)) {
+    const f = files.find((x) => x.file === file);
+    if (!f) {
+      out.push(`${file}: exception row for a file that is not in the lcov`);
+      continue;
+    }
+    if (ratio(f.lh, f.lf) >= FILE_FLOOR && ratio(f.brh, f.brf) >= FILE_FLOOR)
+      out.push(`${file}: stale exception row, the file is at or above ${pct(FILE_FLOOR)} on both`);
+    if (f.lh !== e.lh || f.lf !== e.lf)
+      out.push(`${file}: lines are ${f.lh}/${f.lf}, the exception row pins ${e.lh}/${e.lf}`);
+    if (f.brh !== e.brh || f.brf !== e.brf)
+      out.push(`${file}: branches are ${f.brh}/${f.brf}, the exception row pins ${e.brh}/${e.brf}`);
+  }
+  return out;
+}
+
+export function gate(input: {
+  lcov: string;
+  triage: string;
+  tracked: string[];
+  packageJson: string;
+}): { lines: string[]; errors: string[] } {
+  const files = coverageByFile(input.lcov);
+  const ex = parseExceptions(input.triage);
+  const lines = files.map(
+    (f) =>
       `${f.file.padEnd(34)} lines ${pct(ratio(f.lh, f.lf)).padStart(8)} (${f.lh}/${f.lf})  branches ${pct(ratio(f.brh, f.brf)).padStart(8)} (${f.brh}/${f.brf})${ex[f.file] ? "  [triaged floor]" : ""}`,
-    );
-  const c = coverageOf(lcov);
-  console.log(
+  );
+  const c = coverageOf(input.lcov);
+  lines.push(
     `total: lines ${pct(c.lines)}  branches ${pct(c.branches)}  over ${files.length} files`,
   );
-  const errors = perFileFailures(files, ex);
+  const errors = [
+    ...coverageCommandErrors(input.packageJson),
+    ...sourceErrors(files, expectedSources(input.tracked)),
+    ...exceptionErrors(files, ex),
+    ...perFileFailures(files, ex),
+  ];
   if (c.lines < OVERALL_FLOOR || c.branches < OVERALL_FLOOR)
     errors.unshift("overall coverage below 95% (Backend §10)");
-  if (errors.length) {
-    console.error(errors.join("\n"));
+  return { lines, errors };
+}
+
+if (import.meta.main) {
+  const root = join(import.meta.dir, "..", "..");
+  const tracked = Bun.spawnSync(["git", "ls-files", "-z", "contracts/src"], { cwd: root });
+  if (tracked.exitCode !== 0) throw new Error(`git ls-files failed: ${tracked.stderr.toString()}`);
+  const r = gate({
+    lcov: readFileSync(process.argv[2] ?? "contracts/lcov.info", "utf8"),
+    triage: readFileSync(join(root, "security", "triage.md"), "utf8"),
+    tracked: tracked.stdout.toString().split("\0").filter(Boolean),
+    packageJson: readFileSync(join(root, "contracts", "package.json"), "utf8"),
+  });
+  for (const l of r.lines) console.log(l);
+  if (r.errors.length) {
+    console.error(r.errors.join("\n"));
     process.exit(1);
   }
 }
