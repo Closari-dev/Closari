@@ -109,13 +109,37 @@ export function parseWholeShares(input: string): bigint | null {
   return n * UNIT;
 }
 
-export function parseUsdg(input: string): bigint | null {
+/** A positive decimal amount with at most `decimals` places, in base units; null otherwise. */
+export function parseAmount(input: string, decimals: number): bigint | null {
   if (!/^[0-9]*\.?[0-9]*$/.test(input)) return null;
   const [whole = "", frac = ""] = input.split(".");
   if (whole === "" && frac === "") return null;
-  if (frac.length > 6) return null;
-  const v = BigInt(whole || "0") * UNIT + BigInt(frac.padEnd(6, "0") || "0");
+  if (frac.length > decimals) return null;
+  const v =
+    BigInt(whole || "0") * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, "0") || "0");
   return v > 0n ? v : null;
+}
+
+export function parseUsdg(input: string): bigint | null {
+  return parseAmount(input, 6);
+}
+
+/** $CLSR has 18 decimals. */
+export const CLSR_DECIMALS = 18;
+
+export function parseClsr(input: string): bigint | null {
+  return parseAmount(input, CLSR_DECIMALS);
+}
+
+export function formatClsr(base: bigint, dp = 2): string {
+  return `${decimal(base, CLSR_DECIMALS, dp)} CLSR`;
+}
+
+/** The exact amount, trailing zeros dropped: for filling an input with a balance. */
+export function plainUnits(base: bigint, decimals: number): string {
+  const one = 10n ** BigInt(decimals);
+  const frac = (base % one).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return `${base / one}${frac ? `.${frac}` : ""}`;
 }
 
 export function shortAddress(a: string): string {

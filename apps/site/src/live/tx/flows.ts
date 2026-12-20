@@ -12,6 +12,7 @@ import { type ApiClient, ApiError } from "../api/client.ts";
 import type { BuildResponse } from "../api/types.ts";
 import { type Contracts, withMarketFacts } from "../chain/discover.ts";
 import type { LiveConfig } from "../config.ts";
+import { previewDeposit, previewInstant } from "../lp.ts";
 import {
   checkBuild,
   checkQuoteBound,
@@ -102,9 +103,6 @@ const erc20Abi = [
   },
 ] as const;
 
-/** HousePool.DEAD_SHARES, a constant in the contract. */
-const DEAD_SHARES = 1_000n;
-const BPS = 10_000n;
 const FALLBACK = new Set([
   "RELAY_DISABLED",
   "RELAY_ACCOUNT_CAP",
@@ -556,17 +554,15 @@ export async function deposit(
       blockNumber: block.number,
     }),
   ]);
-  let expected: bigint;
-  if (supply === 0n) {
-    if (assets <= DEAD_SHARES) {
-      throw new TxError("revert", "FirstDepositTooSmall", "The first deposit is too small.");
-    }
-    expected = assets - DEAD_SHARES;
-  } else {
-    if (nav === 0n) throw new TxError("revert", "PoolInsolvent", "The pool cannot take deposits.");
-    expected = (assets * supply) / nav;
+  const preview = previewDeposit(assets, nav, supply);
+  if ("error" in preview) {
+    const text =
+      preview.error === "FirstDepositTooSmall"
+        ? "The first deposit is too small."
+        : "The pool cannot take deposits.";
+    throw new TxError("revert", preview.error, text);
   }
-  const minShares = minOut(expected, requireSlippage(slippageBps));
+  const minShares = minOut(preview.shares, requireSlippage(slippageBps));
   await ensureAllowance(d, d.contracts.usdg, pool, assets, onStep);
   return send(
     d,
@@ -610,10 +606,7 @@ export async function withdrawInstant(
       blockNumber: block.number,
     }),
   ]);
-  const exitFeeBps = BigInt(limits[2]);
-  const gross = supply === 0n ? 0n : (shares * nav) / supply;
-  const fee = (gross * exitFeeBps + BPS - 1n) / BPS;
-  const expected = gross - fee;
+  const expected = previewInstant(shares, nav, supply, limits[2]).net;
   const minAssets = minOut(expected, requireSlippage(slippageBps));
   return send(
     d,

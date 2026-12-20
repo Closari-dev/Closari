@@ -5,12 +5,16 @@ import {
   changePct,
   etDateTime,
   etTime,
+  formatClsr,
   formatShares,
   formatUnits6,
   formatUsdg,
   MINUS,
+  parseAmount,
+  parseClsr,
   parseUsdg,
   parseWholeShares,
+  plainUnits,
   price8ToUsd,
   shortAddress,
   wadToCents,
@@ -69,5 +73,29 @@ describe("format", () => {
   });
   test("shortAddress", () => {
     expect(shortAddress("0x1234567890abcdef1234567890abcdef12345678")).toBe("0x1234…5678");
+  });
+  test("parseAmount, parseClsr", () => {
+    expect(parseAmount("1.5", 2)).toBe(150n);
+    expect(parseAmount("1.555", 2)).toBeNull();
+    expect(parseAmount(".5", 6)).toBe(500_000n);
+    expect(parseClsr("1000")).toBe(1000n * 10n ** 18n);
+    expect(parseClsr("0.000000000000000001")).toBe(1n);
+    for (const s of ["", "0", "0.0", "-1", "1e3", "1,000", "0.0000000000000000001"]) {
+      expect(parseClsr(s)).toBeNull();
+    }
+  });
+
+  test("formatClsr", () => {
+    expect(formatClsr(1234n * 10n ** 18n + 5n * 10n ** 15n)).toBe("1,234.01 CLSR");
+    expect(formatClsr(0n)).toBe("0.00 CLSR");
+  });
+
+  test("plainUnits round-trips through parseAmount", () => {
+    expect(plainUnits(1_500_000n, 6)).toBe("1.5");
+    expect(plainUnits(2_000_000n, 6)).toBe("2");
+    expect(plainUnits(1n, 18)).toBe("0.000000000000000001");
+    expect(parseClsr(plainUnits(123_456_789_000_000_000_001n, 18))).toBe(
+      123_456_789_000_000_000_001n,
+    );
   });
 });
