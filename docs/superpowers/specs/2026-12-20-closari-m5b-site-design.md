@@ -25,7 +25,7 @@ the paper site, byte for byte in behaviour.
 
 In scope:
 
-- **Wallet.** viem with EIP-6963 injected-wallet discovery. Chain switching to Robinhood Chain (4663) or the local
+- **Wallet.** viem with EIP-6963 injected-wallet discovery, presented as a curated list of popular wallets (B40). Chain switching to Robinhood Chain (4663) or the local
   devnet (31337), chosen by config.
 - **Live terminal.** Live quotes from the API. Buys go through the API build plus an EIP-3009 or Permit2 signature,
   then relay when relay is enabled; otherwise they are sent directly. Sells are always sent directly. Gas margin is
@@ -99,6 +99,7 @@ Every row is a controller default.
 | B37 | Labels | Live builds show the network in the header: "Local devnet · test tokens" on 31337, "Robinhood Chain" on 4663. P&L marks before final are labelled estimates. Paper surfaces keep their paper labels | AGENTS.md |
 | B38 | Explorer | Transaction links only when `VITE_CLOSARI_EXPLORER_URL` is set; otherwise the hash is shown as text | controller default |
 | B39 | No second fill after signing | Once the user has signed an order, the site never sends a separate direct `buy` for it. When the relay refuses or fails, the review dialog offers "Send this signed order from your wallet": the site encodes `buyWithAuthorization(intent, 0, deadline, v, r, s)` or `buyWithPermit2(intent, permit, signature)` itself, so the same single-use authorization can fill at most once whoever submits it. After the signed deadline passes, the user starts again from a fresh quote. The signed deadline must not exceed the deadline the site asked for (latest block time + 120 s) | controller default |
+| B40 | Wallet list | The connect dialog shows a fixed list of popular wallets, in this order: Robinhood Wallet, MetaMask, Coinbase Wallet, Rabby, Rainbow, Trust Wallet, OKX Wallet, Phantom, then "Other wallet (WalletConnect)". Each entry matches an EIP-6963 provider by `rdns`; matched entries show "Detected" and come first. Detected wallets that are not on the list appear under "Other detected wallets". Entries that are not installed show an "Install" link to the wallet's official download page, plus a mobile deep link where the wallet publishes one. Names, `rdns` values and URLs live in one config file (`src/live/wallet/catalog.ts`). The WalletConnect entry appears only when a project id is configured and a WalletConnect source is present; in M5b it is always hidden (B16). Names only: a neutral generic icon, no third-party logos, no endorsement wording | user request via the parent session, 2026-12-20 |
 
 ## 3. Layout
 
