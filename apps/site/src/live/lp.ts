@@ -73,3 +73,16 @@ export function changeLines(changes: Pool["changes"]): { label: string; value: s
 export function navPerShareText(v: string | null): string {
   return v === null ? "—" : `${formatUnits6(BigInt(v), 6)} USDG`;
 }
+
+/**
+ * The pool shares a withdrawal may use: the on-chain balanceOf when it has been read (the chain is
+ * the authority, and exits must not wait on the API), else the API's figure, else null (unknown).
+ */
+export function heldShares(
+  apiShares: string | null | undefined,
+  chainShares: bigint | null | undefined,
+): bigint | null {
+  if (chainShares !== null && chainShares !== undefined) return chainShares;
+  if (apiShares !== null && apiShares !== undefined) return BigInt(apiShares);
+  return null;
+}

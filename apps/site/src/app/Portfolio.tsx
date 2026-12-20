@@ -3,7 +3,7 @@ import { errorText } from "../live/api/client.ts";
 import type { Account, BuilderInfo } from "../live/api/types.ts";
 import { markValue, terminalPath } from "../live/desk.ts";
 import { etDateTime, formatShares, formatUsdg, wadToCents } from "../live/format.ts";
-import { allows } from "../live/geo.ts";
+import { allows, geoBlockedText } from "../live/geo.ts";
 import { FORMAT_OF } from "../live/markets.ts";
 import {
   builderMarkets,
@@ -89,6 +89,7 @@ function Claims({ account, reload }: { account: Account; reload(): void }) {
   const act = useAction(reload);
   const entries = account.claimable.filter((c) => BigInt(c.amount) > 0n);
   const markets = claimMarkets(entries);
+  const blocked = geoBlockedText(geo, "claim");
   const ready = wallet.status === "connected" && onRightChain && allows(geo, "claim");
   const send = (list: Address[], what: string) =>
     void act.run(async (d, onStep) => {
@@ -129,16 +130,22 @@ function Claims({ account, reload }: { account: Account; reload(): void }) {
             })}
           </ul>
           <div className="live-panel-actions">
-            <NetworkGuard>
-              <button
-                type="button"
-                className="ticket-cta"
-                disabled={act.busy || markets.length === 0}
-                onClick={() => send(markets, markets.length === 1 ? "1 market" : "all markets")}
-              >
-                <span>{act.busy ? "Waiting for the wallet…" : "Claim all"}</span>
-              </button>
-            </NetworkGuard>
+            {blocked ? (
+              <p className="ticket-error" role="status">
+                {blocked}
+              </p>
+            ) : (
+              <NetworkGuard>
+                <button
+                  type="button"
+                  className="ticket-cta"
+                  disabled={act.busy || markets.length === 0}
+                  onClick={() => send(markets, markets.length === 1 ? "1 market" : "all markets")}
+                >
+                  <span>{act.busy ? "Waiting for the wallet…" : "Claim all"}</span>
+                </button>
+              </NetworkGuard>
+            )}
             <p className="live-note">
               Each claim is its own transaction. Before each one the site reads the market's
               claimable amount on chain and skips markets with nothing to claim.

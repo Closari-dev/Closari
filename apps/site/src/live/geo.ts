@@ -26,3 +26,15 @@ const NEEDS_OPEN: ReadonlySet<Action> = new Set<Action>(["buy", "deposit", "stak
 export function allows(state: GeoState, a: Action): boolean {
   return state.kind === "open" || !NEEDS_OPEN.has(a);
 }
+
+export const REGION_UNKNOWN =
+  "Region check unavailable. New positions are paused until it can be read.";
+
+/** The sentence shown in place of an action the policy refuses; null when `allows` lets it through. */
+export function geoBlockedText(state: GeoState, a: Action): string | null {
+  if (allows(state, a)) return null;
+  if (state.kind === "unknown") return REGION_UNKNOWN;
+  if (a === "stake") return "New stakes are not available from your region.";
+  if (a === "buy" || a === "deposit") return "New positions are not available from your region.";
+  return "This action is not available from your region.";
+}

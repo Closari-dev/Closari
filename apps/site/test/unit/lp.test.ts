@@ -4,6 +4,7 @@ import {
   changeLines,
   DEAD_SHARES,
   depositGate,
+  heldShares,
   instantRoom,
   NO_HISTORY,
   navPerShareText,
@@ -78,5 +79,12 @@ describe("lp", () => {
   test("navPerShareText", () => {
     expect(navPerShareText("1025510")).toBe("1.025510 USDG");
     expect(navPerShareText(null)).toBe("—");
+  });
+  test("heldShares prefers the chain, then the API, else unknown", () => {
+    expect(heldShares("500000000", 499_000_000n)).toBe(499_000_000n);
+    expect(heldShares("500000000", 0n)).toBe(0n);
+    expect(heldShares(null, 7n)).toBe(7n);
+    expect(heldShares("500000000", null)).toBe(500_000_000n);
+    expect(heldShares(undefined, undefined)).toBeNull();
   });
 });

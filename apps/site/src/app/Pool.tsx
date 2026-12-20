@@ -12,10 +12,11 @@ import {
   parseUsdg,
   plainUnits,
 } from "../live/format.ts";
-import { allows, type GeoState } from "../live/geo.ts";
+import { geoBlockedText } from "../live/geo.ts";
 import {
   changeLines,
   depositGate,
+  heldShares,
   instantRoom,
   NO_HISTORY,
   navPerShareText,
@@ -37,12 +38,6 @@ const REFRESH_MS = 30_000;
 const SLIP = SLIPPAGE_DEFAULT_BPS;
 const NO_FREE_CASH =
   "The pool does not have enough free cash for this instant withdrawal: queued withdrawals are paid first. A queued withdrawal has no exit fee.";
-
-function geoBlockText(geo: GeoState): string {
-  return geo.kind === "unknown"
-    ? "Region check unavailable. New positions are paused until it can be read."
-    : "New positions are not available from your region.";
-}
 
 function poolFigures(p: PoolData): Figure[] {
   const rows: Figure[] = [
@@ -104,10 +99,13 @@ function Deposit({ pool, reload }: { pool: PoolData | null; reload(): void }) {
       ? previewDeposit(assets, BigInt(pool.navDeposit), BigInt(pool.totalSupply))
       : null;
 
-  let blocked: string | null = null;
-  if (!allows(geo, "deposit")) blocked = geoBlockText(geo);
-  else if (gate.kind === "frozen") blocked = "Deposits are paused while today's markets trade.";
-  else if (gate.kind === "unknown") blocked = "Reading the latest block…";
+  // The region sentence first, then the freeze.
+  let blocked = geoBlockedText(geo, "deposit");
+  if (blocked === null && gate.kind === "frozen") {
+    blocked = "Deposits are paused while today's markets trade.";
+  } else if (blocked === null && gate.kind === "unknown") {
+    blocked = "Reading the latest block…";
+  }
 
   let reason: string | null = null;
   if (contractsError) reason = "Contract addresses could not be read from the network.";
@@ -184,7 +182,7 @@ function Withdraw({
   held: bigint | null;
   reload(): void;
 }) {
-  const { contracts } = useLive();
+  const { contracts, geo } = useLive();
   const [instantRaw, setInstantRaw] = useState("");
   const [queuedRaw, setQueuedRaw] = useState("");
   const instant = useAction(reload, instantError);
@@ -250,7 +248,7 @@ function Withdraw({
               </p>
             ) : null
           }
-          blocked={null}
+          blocked={geoBlockedText(geo, "withdrawInstant")}
           reason={reasonFor(instantShares, instantRaw)}
           action="Withdraw now"
           busy={instant.busy}
@@ -288,7 +286,7 @@ function Withdraw({
               request cannot be cancelled.
             </p>
           }
-          blocked={null}
+          blocked={geoBlockedText(geo, "requestWithdraw")}
           reason={reasonFor(queuedShares, queuedRaw)}
           action="Request withdrawal"
           busy={queued.busy}
@@ -309,7 +307,9 @@ function Withdraw({
 }
 
 function Owed({ owed, reload }: { owed: bigint; reload(): void }) {
+  const { geo } = useLive();
   const act = useAction(reload);
+  const blocked = geoBlockedText(geo, "claimWithdrawal");
   return (
     <Panel title="Owed payout">
       <Figures rows={[["Owed to this account", formatUsdg(owed)]]} />
@@ -317,21 +317,27 @@ function Owed({ owed, reload }: { owed: bigint; reload(): void }) {
         A queued payout whose USDG transfer was refused. Collect sends it to this account; if the
         transfer is refused again, it stays owed.
       </p>
-      <NetworkGuard>
-        <button
-          type="button"
-          className="ticket-cta"
-          disabled={act.busy}
-          onClick={() =>
-            void act.run(async (d, onStep) => {
-              const hash = await claimWithdrawal(d, onStep);
-              return hash === null ? "Nothing is owed on chain now." : "Collect sent.";
-            })
-          }
-        >
-          <span>{act.busy ? "Waiting for the wallet…" : "Collect"}</span>
-        </button>
-      </NetworkGuard>
+      {blocked ? (
+        <p className="ticket-error" role="status">
+          {blocked}
+        </p>
+      ) : (
+        <NetworkGuard>
+          <button
+            type="button"
+            className="ticket-cta"
+            disabled={act.busy}
+            onClick={() =>
+              void act.run(async (d, onStep) => {
+                const hash = await claimWithdrawal(d, onStep);
+                return hash === null ? "Nothing is owed on chain now." : "Collect sent.";
+              })
+            }
+          >
+            <span>{act.busy ? "Waiting for the wallet…" : "Collect"}</span>
+          </button>
+        </NetworkGuard>
+      )}
       <OutcomeLine outcome={act.outcome} />
     </Panel>
   );
@@ -392,9 +398,25 @@ export default function Pool(_props: { route: string }) {
   useStreamChannel("pool", (m) => {
     if (m.type === "pool") pool.reload();
   });
+  // Account details from the API; refreshed so a failed or slow read recovers.
   const acct = useApi(
     async () => (account ? (await api.account(account)).data : null),
     [api, account, reorgEpoch],
+    { refreshMs: REFRESH_MS },
+  );
+  // Exits never wait on the API: the share balance and any owed payout are read on chain.
+  const lpChain = useApi(
+    async () =>
+      account && contracts
+        ? await reader.readContract({
+            address: contracts.pool,
+            abi: housePoolAbi,
+            functionName: "balanceOf",
+            args: [account],
+          })
+        : null,
+    [reader, contracts, account, reorgEpoch],
+    { refreshMs: REFRESH_MS },
   );
   const owed = useApi(
     async () =>
@@ -407,14 +429,16 @@ export default function Pool(_props: { route: string }) {
           })
         : null,
     [reader, contracts, account, reorgEpoch],
+    { refreshMs: REFRESH_MS },
   );
   const reloadAll = () => {
     pool.reload();
     acct.reload();
+    lpChain.reload();
     owed.reload();
   };
   const p = pool.data;
-  const held = acct.data ? BigInt(acct.data.lp.shares) : null;
+  const held = heldShares(acct.data?.lp.shares, lpChain.data);
 
   return (
     <Page
@@ -441,7 +465,14 @@ export default function Pool(_props: { route: string }) {
               <Position account={acct.data} />
             ) : (
               <Panel title="Your pool shares">
-                <Empty>{acct.error ? errorText(acct.error) : "Loading…"}</Empty>
+                {lpChain.data !== null && lpChain.data !== undefined && (
+                  <Figures rows={[["Pool shares, read on chain", formatShares(lpChain.data)]]} />
+                )}
+                <Empty>
+                  {acct.error
+                    ? `Account details: ${errorText(acct.error)}`
+                    : "Loading account details…"}
+                </Empty>
               </Panel>
             )
           ) : (

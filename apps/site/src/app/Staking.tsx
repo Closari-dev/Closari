@@ -12,7 +12,7 @@ import {
   parseClsr,
   plainUnits,
 } from "../live/format.ts";
-import { allows, type GeoState } from "../live/geo.ts";
+import { geoBlockedText } from "../live/geo.ts";
 import {
   apiKeyHash,
   restakeWarning,
@@ -44,12 +44,6 @@ type Mine = {
   discountBps: number;
 };
 type Reads = { tiers: readonly bigint[]; mine: Mine | null };
-
-function geoBlockText(geo: GeoState): string {
-  return geo.kind === "unknown"
-    ? "Region check unavailable. New positions are paused until it can be read."
-    : "New stakes are not available from your region.";
-}
 
 /** B29: everything on this page comes from the chain through the configured RPC. */
 function useStakingReads(account: Address | null) {
@@ -201,7 +195,7 @@ function StakeForm({ mine, reload }: { mine: Mine | null; reload(): void }) {
             : []
         }
         note={warn && <p className="live-warn">{warn}</p>}
-        blocked={allows(geo, "stake") ? null : geoBlockText(geo)}
+        blocked={geoBlockedText(geo, "stake")}
         reason={reason}
         action="Stake"
         busy={act.busy}
@@ -221,6 +215,8 @@ function StakeForm({ mine, reload }: { mine: Mine | null; reload(): void }) {
 }
 
 function UnstakeForm({ mine, reload }: { mine: Mine | null; reload(): void }) {
+  const { geo } = useLive();
+  const blocked = geoBlockedText(geo, "unstake");
   const [raw, setRaw] = useState("");
   const act = useAction(reload);
   const amount = parseClsr(raw);
@@ -256,10 +252,12 @@ function UnstakeForm({ mine, reload }: { mine: Mine | null; reload(): void }) {
                 {warn}
               </p>
             )}
-            <p className="live-note">Unstaking is always available, from any region.</p>
+            {blocked === null && (
+              <p className="live-note">Unstaking stays available when new stakes are paused.</p>
+            )}
           </>
         }
-        blocked={null}
+        blocked={blocked}
         reason={reason}
         action="Unstake"
         busy={act.busy}
