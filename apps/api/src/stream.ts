@@ -62,7 +62,14 @@ export const STREAM_LIMITS = {
   pingMs: 30_000,
   pingTimeoutMs: 60_000,
   stopTimeoutMs: 2_000,
+  /** A market's day is read from the database; past this the message is dropped rather than stall the chain. */
+  dateTimeoutMs: 3_000,
+  /** A gap is announced at most this often. */
+  gapEveryMs: 5_000,
 };
+/** The capacity warning rises above this share of maxConnections and clears below the lower one. */
+const CAP_HIGH = 0.8;
+const CAP_LOW = 0.7;
 /** Retry-After of a refused connection. */
 export const REFUSED_RETRY_S = 30;
 /** A client message is a short JSON object: 50 channel names are under 3 KB. */
@@ -170,6 +177,10 @@ export class StreamHub {
   private chain: Promise<void> = Promise.resolve();
   private lastBlock = 0;
   private listens = 0;
+  /** The current LISTEN generation: callbacks of an older one (postgres.js keeps them after a re-listen) are ignored. */
+  private gen = 0;
+  private lastGapAt = Number.NEGATIVE_INFINITY;
+  private capAlert = false;
   private lastPing = Date.now();
   private resubscribing = false;
   private stopped = false;
@@ -200,11 +211,17 @@ export class StreamHub {
   }
 
   private async subscribe(): Promise<void> {
+    // postgres.js re-creates its listener objects when it reconnects by itself, so the unlisten of an earlier listen
+    // may no longer remove the live one: every listen is a generation, and only the newest one is heard.
+    const gen = ++this.gen;
     const sub = await this.deps.sql.listen(
       CHANNEL,
-      (p) => void this.onNotify(p),
+      (p) => {
+        if (gen === this.gen) void this.onNotify(p);
+      },
       // Called when the LISTEN is established, and again after every reconnect: notifications of the gap are lost.
       () => {
+        if (gen !== this.gen) return;
         if (++this.listens > 1) this.announceGap("the LISTEN connection was re-established");
       },
     );
@@ -213,6 +230,9 @@ export class StreamHub {
 
   /** A reorg from `lastBlock - reorgWindow`: every client refetches what it holds past that block. */
   private announceGap(why: string): void {
+    const now = Date.now();
+    if (now - this.lastGapAt < this.opts.gapEveryMs) return;
+    this.lastGapAt = now;
     const fromBlock = Math.max(0, this.lastBlock - this.opts.reorgWindow);
     this.deps.log("warn", `stream notifications may have been missed: ${why}`, { fromBlock });
     this.dispatch({ type: "reorg", fromBlock }).catch(() => {});
@@ -302,6 +322,7 @@ export class StreamHub {
     inc(map, k);
     inc(this.pendingClient, id);
     this.pending++;
+    this.checkCapacity();
     let held = true;
     return () => {
       if (!held) return;
@@ -309,7 +330,25 @@ export class StreamHub {
       dec(map, k);
       dec(this.pendingClient, id);
       this.pending--;
+      this.checkCapacity();
     };
+  }
+
+  /** A warning above 80 % of maxConnections (open and pending), resolved below 70 %. */
+  private checkCapacity(): void {
+    const used = this.conns.size + this.pending;
+    const max = this.opts.maxConnections;
+    const log = (e: unknown) =>
+      this.deps.log?.("warn", "alert failed", { error: safeErrorText(e) });
+    if (!this.capAlert && used > max * CAP_HIGH) {
+      this.capAlert = true;
+      const msg = `stream connections at ${used} of ${max}`;
+      this.deps.log?.("warn", msg);
+      this.deps.alerts?.raise("streamCapacity", "streamCapacity", "warn", msg).catch(log);
+    } else if (this.capAlert && used < max * CAP_LOW) {
+      this.capAlert = false;
+      this.deps.alerts?.clear("streamCapacity").catch(log);
+    }
   }
 
   open(ws: ServerWebSocket<WsData>): void {
@@ -321,6 +360,7 @@ export class StreamHub {
     if (keyHash) inc(this.perKey, keyHash);
     else inc(this.perIp, id);
     inc(this.perClient, id);
+    this.checkCapacity();
   }
 
   /** From Bun's close callback only: the slot of a terminated slow client is freed when the socket is gone. */
@@ -331,6 +371,7 @@ export class StreamHub {
     if (keyHash) dec(this.perKey, keyHash);
     else dec(this.perIp, id);
     dec(this.perClient, id);
+    this.checkCapacity();
   }
 
   /** One client message; messages of a connection run one after another, at most `queueDepth` waiting. */
@@ -417,10 +458,26 @@ export class StreamHub {
   private async dispatchNow(m: StreamMessage): Promise<void> {
     const key = m.type === "market" ? m.market.toLowerCase() : null;
     if (key && !this.dates.get(key)) {
-      const [r] = await this.deps.sql<
+      const q = this.deps.sql<
         { day_id: number }[]
-      >`select day_id from markets where address = ${Buffer.from(key.slice(2), "hex")}`;
-      if (r) this.dates.set(key, calendar.isoOf(r.day_id));
+      >`select day_id from markets where address = ${Buffer.from(key.slice(2), "hex")}`.then(
+        ([r]) => {
+          if (r) this.dates.set(key, calendar.isoOf(r.day_id));
+        },
+      );
+      q.catch(() => {}); // a failure after the timeout is not reported twice
+      let t: ReturnType<typeof setTimeout> | undefined;
+      try {
+        // On timeout the message has no known day and is dropped (channelsOf gives none): the chain moves on.
+        await Promise.race([
+          q,
+          new Promise<void>((r) => {
+            t = setTimeout(r, this.opts.dateTimeoutMs);
+          }),
+        ]);
+      } finally {
+        clearTimeout(t);
+      }
     }
     const chans = channelsOf(m, (a) => this.dates.peek(a.toLowerCase()) ?? null);
     const s = JSON.stringify(m);

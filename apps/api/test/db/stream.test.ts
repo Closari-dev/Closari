@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import net from "node:net";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { type IndexerCtx, ingestPage, installDerived, rewind } from "@closari/indexer";
 import { SCENARIO as S, scenarioLogs, scenarioReader, testCtx } from "@closari/indexer/testing";
@@ -204,5 +205,105 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
     await t.sql`select pg_notify('closari', ${JSON.stringify({ type: "pool", block: 7, freeCash: "1", reserved: "0", navInstant: "1", navDeposit: "1", totalSupply: "1" })})`;
     expect(await until(() => d.got.some((m) => m.type === "pool"), 5_000)).toBe(true);
     d.ws.close();
+  });
+
+  /** A second hub and server over the same database, for tests that change the hub's options. */
+  async function other(opts: ConstructorParameters<typeof StreamHub>[1], start = true) {
+    const deps = testDeps(t.sql);
+    installAccess(deps);
+    const h = new StreamHub(deps, opts);
+    if (start) await h.start();
+    const srv = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req, s2) {
+        const r = await streamUpgrade(req, s2, deps, h);
+        return r === null ? new Response("no", { status: 404 }) : r;
+      },
+      websocket: h.websocket(),
+    });
+    return { h, srv, u: `ws://127.0.0.1:${srv.port}/v1/stream` };
+  }
+
+  test("after forced re-listens every notification is delivered once, with one gap reorg", async () => {
+    const o = await other({ pingMs: 300, pingTimeoutMs: 1, heartbeatMs: 60_000 });
+    try {
+      const got: Record<string, unknown>[] = [];
+      const ws = new WebSocket(o.u, { headers: { "x-real-ip": "10.6.0.1" } } as never);
+      ws.onmessage = (e) => got.push(JSON.parse(String(e.data)));
+      await new Promise((r) => {
+        ws.onopen = r;
+      });
+      ws.send(JSON.stringify({ op: "subscribe", channels: ["pool"] }));
+      await Bun.sleep(50);
+      await t.sql`select pg_terminate_backend(pid) from pg_stat_activity
+        where query ilike 'listen %' and pid <> pg_backend_pid() and datname = current_database()`;
+      await Bun.sleep(1_500); // several watchdog re-listens
+      clearInterval((o.h as unknown as { pinger: ReturnType<typeof setInterval> }).pinger);
+      await Bun.sleep(300);
+      const pool = {
+        type: "pool",
+        block: 7,
+        freeCash: "1",
+        reserved: "0",
+        navInstant: "1",
+        navDeposit: "1",
+        totalSupply: "1",
+      };
+      await t.sql`select pg_notify('closari', ${JSON.stringify(pool)})`;
+      await Bun.sleep(600);
+      expect(got.filter((m) => m.type === "pool")).toHaveLength(1);
+      expect(got.filter((m) => m.type === "reorg")).toHaveLength(1);
+      await new Promise<void>((r) => {
+        ws.onclose = () => r();
+        ws.close();
+      });
+    } finally {
+      await o.h.stop();
+      o.srv.stop(true);
+    }
+  });
+
+  test("a client that never reads is terminated for backpressure and its slot is freed by Bun's close callback", async () => {
+    const o = await other({ backpressureBytes: 65_536 }, false);
+    const sock = net.connect(o.srv.port as number, "127.0.0.1");
+    try {
+      await new Promise<void>((resolve, reject) => {
+        sock.once("error", reject);
+        sock.once("data", (d) =>
+          String(d).includes("101") ? resolve() : reject(new Error("no upgrade")),
+        );
+        sock.write(
+          "GET /v1/stream HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nX-Real-IP: 10.6.1.1\r\n\r\n",
+        );
+      });
+      const payload = Buffer.from(JSON.stringify({ op: "subscribe", channels: ["pool"] }));
+      // A masked text frame (all-zero mask key).
+      sock.write(Buffer.concat([Buffer.from([0x81, 0x80 | payload.length, 0, 0, 0, 0]), payload]));
+      sock.pause(); // from here on the client reads nothing
+      expect(await until(() => o.h.size === 1)).toBe(true);
+      await Bun.sleep(100);
+      const big = {
+        type: "pool",
+        block: 1,
+        freeCash: "x".repeat(60_000),
+        reserved: "0",
+        navInstant: "0",
+        navDeposit: "0",
+        totalSupply: "0",
+      };
+      // Flood until the connection is terminated for backpressure (its slot goes with Bun's close callback).
+      for (let i = 0; i < 20_000; i++) {
+        await o.h.dispatch(big as never);
+        if (i % 50 === 0) await Bun.sleep(1);
+        if (i > 100 && i % 50 === 0 && (await until(() => o.h.size !== 1, 20))) break;
+      }
+      expect(await until(() => o.h.size === 0, 5_000)).toBe(true);
+      expect(o.h.admit("10.6.1.1", null)).toBeNull();
+    } finally {
+      sock.destroy();
+      o.srv.stop(true);
+    }
   });
 });

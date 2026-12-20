@@ -284,4 +284,37 @@ describe("stream routing and limits (spec §8.5)", () => {
     expect(w.sent).toContainEqual({ type: "reorg", fromBlock: 36 });
     void onlisten;
   });
+
+  test("a market whose day read hangs is dropped after the timeout and the chain moves on", async () => {
+    const sql = (() => new Promise(() => {})) as never;
+    const hub = new StreamHub({ sql, log() {} } as never, { dateTimeoutMs: 30 });
+    const w = fakeWs({ subs: new Set(["markets:2026-01-02"]) });
+    hub.open(w.ws);
+    const a = hub.dispatch({ type: "market", market: M, block: 1 } as never);
+    const b = hub.dispatch({ type: "reorg", fromBlock: 3 });
+    await Promise.all([a, b]);
+    expect(w.sent.map((m) => m.type)).toEqual(["reorg"]);
+  });
+
+  test("a capacity warning above 80 % of the connections, resolved below 70 %", () => {
+    const calls: string[] = [];
+    const alerts = {
+      raise: async (k: string) => void calls.push(`raise:${k}`),
+      clear: async (k: string) => void calls.push(`clear:${k}`),
+    };
+    const hub = new StreamHub({ alerts, log() {} } as never, {
+      maxConnections: 10,
+      perIp: 99,
+      perClient: 99,
+    });
+    const all = Array.from({ length: 9 }, (_, i) => fakeWs({ ip: `i${i}` }));
+    for (const c of all.slice(0, 8)) hub.open(c.ws);
+    expect(calls).toEqual([]);
+    hub.open(all[8]?.ws as never); // 9 > 8
+    expect(calls).toEqual(["raise:streamCapacity"]);
+    for (const c of all.slice(0, 2)) hub.close(c.ws); // 7: not below 70 % yet
+    expect(calls).toHaveLength(1);
+    hub.close(all[2]?.ws as never); // 6 < 7
+    expect(calls).toEqual(["raise:streamCapacity", "clear:streamCapacity"]);
+  });
 });
