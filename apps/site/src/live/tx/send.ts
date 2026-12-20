@@ -1,0 +1,267 @@
+import {
+  clsrStakingAbi,
+  exchangeCalendarAbi,
+  feeRouterAbi,
+  housePoolAbi,
+  iUSDGAbi,
+  lMSRMarketAbi,
+  marketFactoryAbi,
+  settlementOracleAbi,
+  stockTokenAllowListAbi,
+} from "@closari/core";
+import {
+  type Abi,
+  type Address,
+  BaseError,
+  ContractFunctionRevertedError,
+  decodeErrorResult,
+  type Hex,
+  type PublicClient,
+  type TransactionReceipt,
+  type WalletClient,
+} from "viem";
+import { walletErrorText } from "../wallet/session.ts";
+
+export const GAS_MARGIN_BPS = 2500;
+const GAS_MARGIN_MIN_BPS = 2000;
+
+/** ceil(estimate × (10000 + bps) / 10000). A margin below 20% is refused. */
+export function withMargin(estimate: bigint, bps: number = GAS_MARGIN_BPS): bigint {
+  if (!Number.isInteger(bps) || bps < GAS_MARGIN_MIN_BPS)
+    throw new RangeError("gas margin too low");
+  const num = estimate * BigInt(10_000 + bps);
+  return (num + 9_999n) / 10_000n;
+}
+
+export type TxStep = {
+  id: string;
+  label: string;
+  hash: Hex | null;
+  status: "wallet" | "sent" | "confirmed" | "reverted" | "cancelled" | "failed";
+  block: number | null;
+  error: string | null;
+};
+export type SendDeps = { reader: PublicClient; wallet: WalletClient; account: Address };
+export type Call = { address: Address; abi: Abi; functionName: string; args: readonly unknown[] };
+
+export class TxError extends Error {
+  constructor(
+    readonly kind: "revert" | "cancelled" | "wallet" | "network",
+    readonly errorName: string | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = "TxError";
+  }
+}
+
+// One fixed sentence per known contract error (spec §6.5). Copy rules apply.
+export const ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
+  Halted: "Trading has halted for this market.",
+  Expired: "The order expired before it was mined. Try again.",
+  Slippage: "The price moved past your limit. Review the new quote.",
+  AwaitingOpen: "This up/down market opens once its opening price is recorded.",
+  CorporateActionVisible: "Trading is stopped for a corporate action on this token.",
+  LateHourCap: "This trade is larger than the late-session limit allows.",
+  PriceOutOfBounds: "This trade would move the price outside the allowed range.",
+  TradeTooLarge: "This trade is larger than the market allows.",
+  NotTrading: "This market is not trading.",
+  BadOutcome: "That outcome does not exist in this market.",
+  ZeroShares: "Enter a number of shares above zero.",
+  InsufficientShares: "You do not hold enough shares for this sale.",
+  WrongMarket: "The order names a different market.",
+  WrongToken: "The order names a different token.",
+  DepositsFrozen: "Deposits are paused until the day's markets settle.",
+  InsufficientFreeCash: "The pool does not have enough free cash for this instant withdrawal.",
+  FirstDepositTooSmall: "The first deposit must be larger than 1,000 base units.",
+  PoolInsolvent: "The pool cannot take deposits right now.",
+  ReserveCapExceeded: "The pool has reached its reserve limit.",
+  InsufficientStake: "You do not have that much stake.",
+  ZeroAmount: "Enter an amount above zero.",
+  ZeroAddress: "The address is missing.",
+  UnknownMarket: "This is not a Closari market.",
+  InsufficientBalance: "Your balance is too low for this.",
+  InsufficientAllowance: "The token approval is too low for this.",
+  TransferFailed: "The token transfer was refused.",
+  TooEarly: "This action is not available yet.",
+  Reentrancy: "The transaction was refused.",
+});
+
+type AbiError = Extract<Abi[number], { type: "error" }>;
+
+function errorsOf(...abis: Abi[]): AbiError[] {
+  const seen = new Set<string>();
+  const out: AbiError[] = [];
+  for (const abi of abis) {
+    for (const item of abi) {
+      if (item.type !== "error") continue;
+      const key = `${item.name}(${item.inputs.map((i) => i.type).join(",")})`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+// The union of the core ABIs' errors: a nested call can revert with another contract's error.
+const ALL_ERRORS = errorsOf(
+  lMSRMarketAbi,
+  housePoolAbi,
+  clsrStakingAbi,
+  feeRouterAbi,
+  marketFactoryAbi,
+  settlementOracleAbi,
+  exchangeCalendarAbi,
+  stockTokenAllowListAbi,
+  iUSDGAbi,
+);
+
+const textFor = (name: string) => ERROR_TEXT[name] ?? `The transaction would fail (${name}).`;
+
+function findRevert(e: unknown): ContractFunctionRevertedError | null {
+  if (e instanceof ContractFunctionRevertedError) return e;
+  if (e instanceof BaseError) {
+    const r = e.walk((x) => x instanceof ContractFunctionRevertedError);
+    return r instanceof ContractFunctionRevertedError ? r : null;
+  }
+  return null;
+}
+
+export function decodeRevert(e: unknown): { name: string | null; text: string } {
+  const r = findRevert(e);
+  if (!r) return { name: null, text: "The transaction would fail." };
+  const own = r.data?.errorName;
+  if (own && own !== "Error" && own !== "Panic") return { name: own, text: textFor(own) };
+  if (r.raw && r.raw.length >= 10) {
+    try {
+      const d = decodeErrorResult({ abi: ALL_ERRORS, data: r.raw });
+      return { name: d.errorName, text: textFor(d.errorName) };
+    } catch {
+      // unknown selector: shown below
+    }
+  }
+  const selector = r.signature ?? (r.raw ? r.raw.slice(0, 10) : null);
+  if (selector) return { name: null, text: `The transaction would fail (error ${selector}).` };
+  return { name: null, text: "The transaction would fail." };
+}
+
+type Coded = { code?: unknown; cause?: unknown; data?: { originalError?: { code?: unknown } } };
+
+/** The first error in the cause chain carrying one of the codes, or null. */
+function findCode(e: unknown, codes: number[]): unknown {
+  let cur: unknown = e;
+  for (let depth = 0; depth < 16 && typeof cur === "object" && cur !== null; depth++) {
+    const x = cur as Coded;
+    if (codes.includes(x.code as number)) return cur;
+    if (codes.includes(x.data?.originalError?.code as number)) return cur;
+    cur = x.cause;
+  }
+  return null;
+}
+
+/** Maps any failure to a TxError; `stage` is the kind used when nothing more specific is found. */
+export function toTxError(e: unknown, stage: "wallet" | "network"): TxError {
+  if (e instanceof TxError) return e;
+  const rejected = findCode(e, [4001]);
+  if (rejected) return new TxError("cancelled", null, walletErrorText({ code: 4001 }));
+  if (findRevert(e)) {
+    const r = decodeRevert(e);
+    return new TxError("revert", r.name, r.text);
+  }
+  const walletCoded = findCode(e, [4100, -32002]);
+  if (walletCoded) {
+    return new TxError("wallet", null, walletErrorText({ code: (walletCoded as Coded).code }));
+  }
+  if (stage === "wallet") return new TxError("wallet", null, walletErrorText(e));
+  return new TxError("network", null, "The network could not be reached. Try again.");
+}
+
+let seq = 0;
+export function stepId(label: string): string {
+  seq += 1;
+  return `${label.toLowerCase().replace(/\s+/g, "-")}-${seq}`;
+}
+
+export function failStep(
+  onStep: (s: TxStep) => void,
+  base: Pick<TxStep, "id" | "label" | "hash">,
+  err: TxError,
+): TxError {
+  onStep({
+    ...base,
+    status: err.kind === "cancelled" ? "cancelled" : "failed",
+    block: null,
+    error: err.message,
+  });
+  return err;
+}
+
+/** Waits on the site's own RPC. A reverted receipt, or one sent to another contract than `to`, throws. */
+export async function waitForHash(
+  d: Pick<SendDeps, "reader">,
+  hash: Hex,
+  label: string,
+  onStep: (s: TxStep) => void,
+  opts: { id?: string; to?: Address } = {},
+): Promise<TransactionReceipt> {
+  const base = { id: opts.id ?? stepId(label), label, hash };
+  onStep({ ...base, status: "sent", block: null, error: null });
+  let receipt: TransactionReceipt;
+  try {
+    receipt = await d.reader.waitForTransactionReceipt({ hash });
+  } catch (e) {
+    throw failStep(onStep, base, toTxError(e, "network"));
+  }
+  const block = Number(receipt.blockNumber);
+  if (receipt.status !== "success") {
+    const text = "The transaction reverted on chain.";
+    onStep({ ...base, status: "reverted", block, error: text });
+    throw new TxError("revert", null, text);
+  }
+  if (opts.to !== undefined && receipt.to?.toLowerCase() !== opts.to.toLowerCase()) {
+    throw failStep(
+      onStep,
+      base,
+      new TxError("revert", null, "The transaction was not sent to this market."),
+    );
+  }
+  onStep({ ...base, status: "confirmed", block, error: null });
+  return receipt;
+}
+
+/** simulate → estimate → write with the gas margin → wait on the site's RPC (spec §6.5). */
+export async function sendCall(
+  d: SendDeps,
+  call: Call,
+  label: string,
+  onStep: (s: TxStep) => void,
+): Promise<TransactionReceipt> {
+  const base = { id: stepId(label), label, hash: null };
+  const req = {
+    address: call.address,
+    abi: call.abi,
+    functionName: call.functionName,
+    args: call.args,
+  } as const;
+  let estimate: bigint;
+  try {
+    await d.reader.simulateContract({ account: d.account, ...req } as never);
+    estimate = await d.reader.estimateContractGas({ account: d.account, ...req } as never);
+  } catch (e) {
+    throw failStep(onStep, base, toTxError(e, "network"));
+  }
+  onStep({ ...base, status: "wallet", block: null, error: null });
+  let hash: Hex;
+  try {
+    hash = await d.wallet.writeContract({
+      ...req,
+      gas: withMargin(estimate),
+      account: d.account,
+      chain: d.wallet.chain,
+    } as never);
+  } catch (e) {
+    throw failStep(onStep, base, toTxError(e, "wallet"));
+  }
+  return waitForHash(d, hash, label, onStep, { id: base.id });
+}
