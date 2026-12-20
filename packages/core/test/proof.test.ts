@@ -23,6 +23,7 @@ const SETS = { 4: GUARDIANS };
 const TRUST: proof.TrustAnchors = {
   sources: [{ chain: proof.PYTHNET_CHAIN_ID, emitter: proof.PYTH_ACCUMULATOR_EMITTER }],
   quorum: "two-thirds",
+  expiry: { 4: 0 },
 };
 const OPTS = { sets: SETS, trust: TRUST };
 const A = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
@@ -464,6 +465,19 @@ describe("guardian-set expiry", () => {
   });
 });
 
+describe("trust anchors without an expiry map", () => {
+  test("fall back to the pinned expiries; a set with no entry fails and stops at level 2", async () => {
+    const [u0] = await signed();
+    const { expiry: _e, ...noExpiry } = TRUST;
+    const v = await proof.verifyBundle(bundle([sub([u0 as Hex])], []), {
+      sets: SETS,
+      trust: noExpiry,
+    });
+    expect([v.level, v.ok, v.checks["close.guardianSetExpiry"]]).toEqual([2, false, false]);
+    expect(v.notes.join(" ")).toContain("no expiry pinned");
+  });
+});
+
 describe("more signature tampering", () => {
   const SIG0 = 16;
   test("a signature index outside the set breaks the signatures", async () => {
@@ -480,7 +494,7 @@ describe("more signature tampering", () => {
     const switched = setByte(u0 as Hex, 10 + 4, 3); // VAA guardian-set index 4 → 3 (not signed)
     const v = await proof.verifyBundle(bundle([sub([switched])], []), {
       sets: { 3: others, 4: GUARDIANS },
-      trust: TRUST,
+      trust: { ...TRUST, expiry: { 3: 0, 4: 0 } },
     });
     expect([v.checks["close.guardianSet"], v.checks["close.signatures"], v.level]).toEqual([
       true,
@@ -588,6 +602,20 @@ describe("malformed bundles fail, never throw", () => {
       "updateData",
     ],
     ["a missing close", (b) => ({ ...b, close: undefined as never }), "close"],
+    [
+      "a null submission",
+      (b) => ({ ...b, close: { ...b.close, submissions: [null as never] } }),
+      "submissions[0]",
+    ],
+    [
+      "a null open submission",
+      (b) => ({
+        ...b,
+        open: { ...b.close, submissions: [null as never] },
+      }),
+      "submissions[0]",
+    ],
+    ["a null market", (b) => ({ ...b, markets: [null as never] }), "markets[0]"],
   ];
   for (const [name, edit, reason] of cases)
     test(name, async () => {

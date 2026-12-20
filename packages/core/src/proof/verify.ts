@@ -34,6 +34,7 @@ import {
   vaaDigest,
 } from "./accumulator.ts";
 import {
+  GUARDIAN_EXPIRY,
   GUARDIAN_SETS,
   type GuardianSets,
   PYTH_TRUST,
@@ -245,11 +246,15 @@ export async function verifySubmission(
     notes.push(`${p}: unknown guardian set ${vaa.guardianSetIndex}; stops at level 2`);
     return { level: 2, checks, notes, decoded: d, update: raw };
   }
-  const expiry = trust.expiry?.[vaa.guardianSetIndex] ?? 0;
-  checks[`${p}.guardianSetExpiry`] = expiry === 0 || expiry >= d.publishTime;
+  // Anchors without an expiry map use the pinned expiries; a set with no entry is unknown and fails.
+  const expiry = (trust.expiry ?? GUARDIAN_EXPIRY)[vaa.guardianSetIndex];
+  checks[`${p}.guardianSetExpiry`] =
+    expiry !== undefined && (expiry === 0 || expiry >= d.publishTime);
   if (!checks[`${p}.guardianSetExpiry`]) {
     notes.push(
-      `${p}: guardian set ${vaa.guardianSetIndex} expired at ${expiry}, before the publish time ${d.publishTime}; stops at level 2`,
+      expiry === undefined
+        ? `${p}: no expiry pinned for guardian set ${vaa.guardianSetIndex}; stops at level 2`
+        : `${p}: guardian set ${vaa.guardianSetIndex} expired at ${expiry}, before the publish time ${d.publishTime}; stops at level 2`,
     );
     return { level: 2, checks, notes, decoded: d, update: raw };
   }
@@ -293,6 +298,10 @@ export function bundleProblems(b: Bundle): string[] {
     if (!Array.isArray(s.submissions)) return out.push(`${name}.submissions: missing`);
     s.submissions.forEach((x, i) => {
       const at = `${name}.submissions[${i}]`;
+      if (!x || typeof x !== "object") {
+        out.push(`${at}: missing`);
+        return;
+      }
       num(`${at}.price8`, x.price8);
       num(`${at}.conf8`, x.conf8, UINT);
       if (!isIn(TIERS, x.tier)) out.push(`${at}.tier: unknown ${JSON.stringify(x.tier)}`);
@@ -321,6 +330,10 @@ export function bundleProblems(b: Bundle): string[] {
   if (!Array.isArray(b.markets)) out.push("markets: missing");
   else
     b.markets.forEach((m, i) => {
+      if (!m || typeof m !== "object") {
+        out.push(`markets[${i}]: missing`);
+        return;
+      }
       if (!isIn(KINDS, m.kind)) out.push(`markets[${i}].kind: unknown ${JSON.stringify(m.kind)}`);
       if (!isIn(STATES, m.state))
         out.push(`markets[${i}].state: unknown ${JSON.stringify(m.state)}`);
@@ -356,9 +369,9 @@ function failed(reasons: string[], opts: VerifyOpts): BundleCheck {
  *  `openTs`/`closeTs`; a disagreement fails `bundle.anchors`. Consumers must read `ok`, not only `level` (see
  *  verifySubmission). */
 export async function verifyBundle(b: Bundle, opts: VerifyOpts = {}): Promise<BundleCheck> {
-  const problems = bundleProblems(b);
-  if (problems.length) return failed(problems, opts);
   try {
+    const problems = bundleProblems(b);
+    if (problems.length) return failed(problems, opts);
     return await verifyWellFormed(b, opts);
   } catch (e) {
     return failed([e instanceof Error ? e.message : String(e)], opts);
