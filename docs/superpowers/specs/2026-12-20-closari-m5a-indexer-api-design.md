@@ -118,7 +118,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | P15 | Stream `status` | Accepted; adds nothing in M5a (heartbeat and reorg reach every connection) | §8.5 | planning |
 | P16 | Recompute | `GUARDIAN` voids are taken from the chain, like corporate-action and `oraclePaused` | D25 | planning |
 | P17 | API copy check | The rest of Overview §14 over `apps/api/src/copy/` literals and `.describe()` texts | D40 | planning |
-| P18 | Guardian sets | Pinned by a script from Pyth core on 4663; the Pythnet emitter constant is confirmed with the real fixture before M8 | D24 | planning |
+| P18 | Guardian sets | Pinned by a script from Pyth core on 4663 (`guardian-sets.json`): guardian set 1 (5 keys), the data source from `validDataSources()` (Pythnet, chain 26, emitter `0x5079…`) and the majority quorum measured on chain. The verifier uses the pinned `dataSources`; the script is re-run whenever Pyth rotates; level 3 on a real fixture is checked before M8 | D24 | planning |
 | P19 | Keeper test exports | `./config`, `./mock`, `./anvil` and `placePermit2` | D3, D52 | planning |
 | P20 | Alert rows | One row per key; a recurrence after resolution reopens it | D27 | planning |
 | P21 | Keys and caps | A valid key spends the key's bucket; a relay `sent`, `mined`, `reverted` or `superseded` counts as used, one definition (`RELAY_COUNTED`) for the caps, `/v1/status` and `/v1/accounts` `relaysToday` | D43, D38 | planning |
@@ -357,11 +357,12 @@ The verifier takes a bundle and a guardian-set file and needs no network. The ch
 |---|---|---|
 | 0 | Bytes unavailable | Event fields only: the tier window from the event's publish time, and the outcome recomputed from the event prices; marked unverified |
 | 1 | `MockPyth` encoding (devnet and tests: `abi.encode(PriceFeed, uint64 prevPublishTime)`) | Decode; feed id equals `pythId`; `price`, `conf`, `expo` and `publishTime` give the event's `price8` and `conf8` after `PriceMath.to8` and the token-terms conversion with `multiplierSnapshot`; the tier's window holds `publishTime` and `prevPublishTime` is before the window start (the Unique parse); outcome recomputed. No signature exists in this format, so none is checked |
-| 2 | Pyth accumulator (`PNAU`, Wormhole Merkle) | Level 1 checks on the price message, plus: header magic and version; the VAA's emitter chain and address equal Pythnet's Pyth accumulator emitter; the VAA payload root; the message's Merkle proof (keccak-160 with leaf and node prefixes) against that root |
+| 2 | Pyth accumulator (`PNAU`, Wormhole Merkle) | Level 1 checks on the price message, plus: header magic and version; the VAA's emitter chain and address are one of the pinned data sources (Pyth's `validDataSources()` on 4663: Pythnet, chain 26, emitter `0x5079…`); the VAA payload root; the message's Merkle proof (keccak-160 with leaf and node prefixes) against that root |
 | 3 | Accumulator with a known guardian set | Level 2, plus the VAA guardian signatures: each recovered address equals the pinned guardian at its index, indexes ascending and unique, and at least the quorum the on-chain Pyth receiver enforces (measured per chain: a majority, `floor(n/2) + 1`, on chain 1; see the amendment bullet below) of valid signatures over the double-keccak of the VAA body, from a set that had not expired at the message's publish time |
 
 - Guardian sets are public addresses read once from the Wormhole contract that Pyth on 4663 uses
-  (`getGuardianSet(index)`), committed as JSON in `packages/core/src/proof/guardian-sets.json` (written by `bun run --cwd packages/core guardians` with `RPC_4663`, run on a host that can reach chain 4663).
+  (`getGuardianSet(index)`), committed as JSON in `packages/core/src/proof/guardian-sets.json` (written by `bun run --cwd packages/core guardians` with `RPC_4663`, run on a host that can reach chain 4663). Pinned on 2026-12-20: guardian set 1 (5 keys), the data sources and the
+  majority quorum measured on 4663. The script is re-run whenever Pyth rotates its guardian set or data sources.
 - A bundle whose VAA names an unknown guardian-set index stops at level 2 and says so.
 - Level 3 is the same check the chain runs and nothing stronger: the signatures meet the quorum rule that the
   on-chain Pyth receiver enforces, measured per chain by `scripts/guardian-sets.ts` (Pyth's receiver on chain 1

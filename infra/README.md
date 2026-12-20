@@ -84,9 +84,9 @@ On the devnet, anvil mines a block every 5 s and the chain clock is synced to wa
 
     cast rpc evm_setNextBlockTimestamp "$(date +%s)" --rpc-url http://127.0.0.1:18545 && cast rpc evm_mine --rpc-url http://127.0.0.1:18545
 
-#### Before mainnet: guardian sets
+#### Pyth trust anchors (guardian sets)
 
-The offline proof verifier pins the Wormhole guardian sets that Pyth on chain 4663 uses (`packages/core/src/proof/guardian-sets.json`). The script reads them from the chain, so it must run on a host that can reach a chain 4663 RPC: `RPC_4663=<rpc url> bun run --cwd packages/core guardians`. Run it there, review the diff and commit the JSON before M8. Until then the file is empty: no bundle can reach level 3 against that chain's set. Also confirm the Pythnet emitter constant against Pyth's `validDataSources()` on 4663 with a real accumulator fixture.
+The offline proof verifier pins the trust that Pyth on chain 4663 uses in `packages/core/src/proof/guardian-sets.json`. It is pinned: Wormhole guardian set 1 (5 keys), the data source read from Pyth's `validDataSources()` (Pythnet, chain 26, emitter `0x5079…`), and the quorum rule measured on the Wormhole contract (majority). The verifier accepts a VAA only from the pinned `dataSources`; the `PYTH_ACCUMULATOR_EMITTER` constant is a fallback for a file without data sources and for the synthetic test fixtures. The script reads all of it from the chain, so it runs on a host that can reach a chain 4663 RPC: `RPC_4663=<rpc url> bun run --cwd packages/core guardians`; review the diff and commit the JSON. **Re-run it whenever Pyth or Wormhole rotates the guardian set or changes its data sources**: until the new set is pinned, bundles signed by it stop at level 2. Before M8, also run the level 3 check on a real accumulator fixture.
 
 #### Docker Compose stack (dedicated VPS)
 
