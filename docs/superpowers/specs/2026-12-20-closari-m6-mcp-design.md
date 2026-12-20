@@ -58,7 +58,15 @@ Every row is a controller default.
 | D27 | Idempotent resend | Resending the same `intentId` and signature is safe: on chain the intent hash is the EIP-3009 nonce or the Permit2 witness nonce, so it executes at most once. When the relay answers `RELAY_DUPLICATE`, `closari_relay_signed_trade` reads the intent status and returns it as a success ("already relayed"), not as an error. After `API_UNREACHABLE` or `API_TIMEOUT` on a relay, the hint says to check the status before resending. The client still never retries a relay by itself (D19) | Backend §3.10 | controller default |
 | D28 | Relay refusals | M5a Task 10 adds `RELAY_OWNER_CONTRACT` (422: the owner has code, either a contract or an EIP-7702 wallet), `RELAY_GAS_LIMIT` (422: the estimate is above the relay gas ceiling) and `RELAY_FEE_CAP` (503: the network fee is above the relayer's cap; retry later). These, plus `RELAY_DISABLED`, `RELAY_ACCOUNT_CAP` and `RELAY_GLOBAL_CAP`, give one fallback: build again with mode `direct` and send its `approve` (when present) and `direct` from the owner. The client lists the whole M5a code catalogue as `API_CODES`. `/v1/status` `relay.caps.maxGasPerTrade` is typed and shown | M5a Task 10 (parent session) | controller default |
 | D29 | LP payout recovery | `closari_build_lp_claim(receiver)` reads `owedWithdrawal` from `GET /v1/accounts/:receiver` and, when it is above zero, gives the `claimWithdrawal(receiver)` call from `POST /v1/pool/build` (`kind: "claimWithdrawal"`). Anyone may send it, and the payout goes to the receiver. It is never geofenced: exits stay open. Deferred market payouts need no new tool, because `closari_build_claim` already includes deferred claims (M5a `claims.build`) | Overrides §14's "withdrawal builds stay on the site" for this one exit | controller default |
-| D30 | Tool count | 19 tools: the 17 of D4 plus `closari_get_intent_status` and `closari_build_lp_claim` | D4 | controller default |
+| D30 | Tool count | 22 tools: the 17 of D4, plus `closari_get_intent_status` and `closari_build_lp_claim` (D26, D29), plus `closari_build_lp_withdraw`, `closari_build_unstake` and `closari_recovery_info` (D34) | D4 | controller default |
+| D31 | Recovery principle | Closari holds no recovery power. A user reaches their funds without any Closari service: with an RPC URL, the factory address and their own wallet. The MCP server's recovery mode reads state from the contracts and gives **unsigned** transactions for every permissionless exit. It signs nothing, holds no key, and has no exit the user could not make with any wallet | Parent request ("the operator holds no recovery power; users can always reach their funds without the operator's services") | controller default |
+| D32 | Recovery mode config | `CLOSARI_MODE` = `auto` (default), `api` or `recovery`; `CLOSARI_RPC_URL` (http or https; never logged, as it can hold a provider key); `CLOSARI_FACTORY` (address); `CLOSARI_START_BLOCK` (default 0; the factory's deployment block makes scans faster). `auto`: the API is tried first, and the chain is used when the API is unreachable or times out (after the read retry) and the chain is configured. `recovery`: the API is never called, and the RPC URL and factory are required. `api`: the chain is never used. stdio also takes `--recovery`, which sets the mode. Root script: `bun run mcp:recovery` | none | controller default |
+| D33 | Chain reader | The reader works from the factory alone. `discoverAll(factory)` (`@closari/service`) gives the pool, oracle, staking and USDG. The market set comes from the factory's `DayListed` logs, read with the adaptive pager from `CLOSARI_START_BLOCK`. It is cached in the process and extended on each use. An account's markets come from `Trade` logs filtered by the indexed `owner` topic, and are kept only when the log's address is in the market set (spoofed logs are dropped, M5a D10). State is read live at one pinned head block: `shares(account, i)`, `state()`, `claimable(account)`, `config()`, the pool's `balanceOf`, `owedWithdrawal` and `navInstant`, and staking's `matureOf` and `pendingOf`. RPC errors give the fixed code `CHAIN_UNAVAILABLE` and never their text | M5a D9, D10 | controller default |
+| D34 | Recovery tools | In recovery mode, these tools run from the chain: `closari_get_positions`; `closari_build_claim` (one `claim(account)` per market with `claimable > 0`); `closari_build_lp_claim` (`claimWithdrawal(receiver)` when `owedWithdrawal > 0`); `closari_build_trade` for **sells only** (`quoteSell` at the head, `minNet` from `slippageBps`, the deadline capped at `haltTs − 1`, gas = estimate × 1.25 with a fallback of 500,000 × 1.25). New tools: `closari_build_lp_withdraw` (`withdrawInstant` or `requestWithdraw`; the API's `pool.build` in API mode, local encoding in recovery mode), `closari_build_unstake` (`unstake(amount)`, always local, needs the chain config) and `closari_recovery_info` (the mode in effect and why, the discovered contracts, the scanned range, and the permissionless safety nets, §8b). Buys are refused in recovery mode (`RECOVERY_EXITS_ONLY`), so recovery never opens new exposure outside the API's geofence. Every other tool in recovery mode gives `RECOVERY_UNSUPPORTED` with the list of exit tools. `claimMany(accounts)` (one market, many accounts) is listed in `closari_recovery_info` and the funds document, not built | D31 | controller default |
+| D35 | Mode reporting | Every tool result carries `mode: "api" \| "recovery"` in `structuredContent`. A recovery-mode summary starts with "[recovery mode]" and, under `auto`, says why ("the Closari API could not be reached") | Parent request | controller default |
+| D36 | Funds document | `docs/keep-access-to-your-funds.md` (public, copy rules apply). It covers: Closari holds no recovery power and cannot restore lost wallet keys; what the guardian and timelock can and cannot do; every exit function by contract, with who may call it and when; the permissionless settlement safety nets; and how to run the MCP locally in recovery mode against any RPC, or to call the functions from any wallet without it. The M5b site's `/if-closari-stops` page links to it | Parent request | controller default |
+| D37 | Recovery tests | Unit tests run with the API mocked as unreachable and a fake chain port. The anvil integration test (`apps/mcp/test/e2e/recovery.e2e.test.ts`) uses the keeper's harness (`@closari/keeper/anvil`) and no API: list a day, the user buys directly, the keeper settles, then through recovery mode the user claims, sells on a trading market, and withdraws LP shares, all sent with the user's own key. It needs Foundry's `anvil` and skips with a clear message without it. It does not wait for M5a | Parent request | controller default |
+| D38 | Intent status (M5a final contract) | M5a adds `relay.status = "superseded"` (a third party executed the same intent) and `executed` = "the nonce is used" (by a trade or a cancellation). Both map to `SUPERSEDED`: do not send it again, and check positions. The signing-mode change is `MODE_CHANGED`. A `dropped` row no longer blocks a resend | M5a Task 10 fix round 2 | controller default |
 
 ## 2a. Planning adjustments
 
@@ -217,13 +225,14 @@ Tool results never contain an upstream error message, a stack, the API URL or a 
 
 | Status | When | Next step |
 |---|---|---|
-| `MINED` | The relay row is `mined`, or `executed` is true with no relay row (someone sent it directly) | Nothing to do; `closari_get_positions` shows the shares |
+| `MINED` | The relay row is `mined` | Nothing to do; `closari_get_positions` shows the shares |
 | `SENT` | The relay row is `sent` (broadcast, no receipt yet) | Wait and check again; do not build a new trade for the same purpose yet |
 | `REVERTED` | The relay row is `reverted` | Nothing was traded and the owner paid no gas. Check the market (`closari_get_market`) and build again if it still trades |
-| `DROPPED` | The relay row is `dropped` (never broadcast) | Resend the same `intentId` and signature, or build again with mode `direct` |
-| `SUPERSEDED` | No relay row, not executed, and `modeCurrent` is false | Build the trade again (the signing mode changed) |
-| `EXPIRED` | No relay row, not executed, and the deadline has passed | Build the trade again; the old signature can never execute |
-| `BUILT` | No relay row, not executed, before the deadline | Sign and relay it, or send `direct` from the owner |
+| `SUPERSEDED` | The relay row is `superseded`, or `executed` is true (the nonce was used by another sender or a cancellation) | Do not send it again; check `closari_get_positions` for the owner (D38) |
+| `DROPPED` | The relay row is `dropped` (never broadcast) | Send the same `intentId` and signature again, or build again with mode `direct` |
+| `MODE_CHANGED` | `modeCurrent` is false | Build the trade again; the signing mode changed |
+| `EXPIRED` | The deadline has passed | Build the trade again; the old signature can never execute |
+| `BUILT` | Anything else | Sign and relay it, or send `direct` from the owner |
 | `UNKNOWN` | The API answers `NOT_FOUND` | Never built here, or purged after its deadline. Check `closari_get_positions`; build again if needed |
 
 Flows, which are also in `apps/mcp/README.md` "Recovery":
@@ -233,6 +242,25 @@ Flows, which are also in `apps/mcp/README.md` "Recovery":
 3. **Trade reverted or deadline passed.** Nothing executed. Re-read the market, quote again and build a new trade. Never reuse an expired intent.
 4. **Market payouts.** `closari_build_claim(account)` gives one `claim(account)` per market with something claimable, deferred claims included. Anyone may send them.
 5. **LP payouts.** `closari_build_lp_claim(receiver)` gives `claimWithdrawal(receiver)` when `owedWithdrawal` is above zero (D29).
+
+## 8b. Recovery mode and the chain-side safety nets (D31–D37)
+
+In recovery mode the server needs only `CLOSARI_RPC_URL`, `CLOSARI_FACTORY` and the user's address. It gives unsigned transactions for these exits. All of them are permissionless, and none needs a Closari service:
+
+| Contract | Function | Who may call | When |
+|---|---|---|---|
+| Market | `claim(account)` | Anyone; the payout goes to `account` | After the market resolved or voided, while `claimable(account) > 0` (deferred claims included) |
+| Market | `claimMany(accounts)` | Anyone | The same, for several accounts in one market |
+| Market | `sell(outcome, shares, minNet, deadline, builder)` | The share owner | While the market trades, before `haltTs` |
+| House pool | `withdrawInstant(shares, receiver, minAssets)` | The LP share owner | When free cash allows |
+| House pool | `requestWithdraw(shares, receiver)` | The LP share owner | Any time; served in queue order |
+| House pool | `claimWithdrawal(receiver)` | Anyone; the payout goes to `receiver` | While `owedWithdrawal(receiver) > 0` |
+| Staking | `unstake(amount)` | The staker | Any time; pending stake is taken before mature stake |
+
+Safety nets that need no operator, explained by `closari_recovery_info`. Anyone may call each of these once its condition holds:
+- Settlement oracle: `finalizeClose`, `finalizeOpen`, `voidExpired` (no valid price within the window), `voidNoOpen` and `settleMarkets(token, dayId, from, to)`.
+- Market: `sweep()`.
+- House pool: `processQueue(maxItems)`.
 
 ## 9. Configuration
 
