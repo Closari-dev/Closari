@@ -186,29 +186,71 @@ export function staleRows(findings: Finding[], rows: TriageRow[]): string[] {
 }
 
 // Every form Slither 0.11.6 or Wake 5.0.0 honours, in a `//` or `/*` comment. Slither reads -next-line, -start and
-// -end (and `all`); Wake reads -next-line, -line, and a bare wake-disable ... wake-enable range (no list = every
-// detector). slither-disable-line is not a Slither form today but is accepted here so it cannot slip through later.
+// -end with a list matching [a-zA-Z0-9_,-]* split on commas, empty items dropped, `all` = every detector
+// (slither_core.parse_ignore_comments). Wake reads -next-line, -line, and a bare wake-disable ... wake-enable range,
+// with a comma list where no list means every detector (regex_parser/solidity_parser.py). slither-disable-line is not
+// a Slither form today but is read here so it cannot slip through later. Anything else that names a marker fails.
 const MARKER = /(slither|wake)-(disable|enable)/;
-const FORM =
-  /(?:\/\/|\/\*)\s*(slither|wake)-(disable-next-line|disable-line|disable-start|disable-end|disable|enable)(?![\w-])\s*([A-Za-z][\w-]*(?:\s*,\s*[A-Za-z][\w-]*)*)?\s*(?:--\s*triaged,\s*security\/triage\.md\s+(T\d+(?:\s*,\s*T\d+)*))?/;
+const TOKEN =
+  /(?:\/\/|\/\*)\s*(slither|wake)-(disable-next-line|disable-line|disable-start|disable-end|disable|enable)(?![\w-])/;
+const SLITHER_LIST = /^\s*([a-zA-Z0-9_,-]*)/;
+const WAKE_LIST = /^\s*([a-zA-Z0-9_-]*(?:\s*,\s*[a-zA-Z0-9_-]+)*)/;
+const TAIL =
+  /^\s*(?:--\s*triaged,\s*security\/triage\.md\s+(T\d+(?:\s*,\s*T\d+)*))?\s*(?:\*\/\s*)?$/;
+const DETECTOR = /^[a-z][a-z0-9-]*$/;
 
-/** Lines (0-based) a disable comment at index `i` covers, or an error when a range has no end. */
-function covered(
-  lines: string[],
-  i: number,
-  tool: string,
-  form: string,
-): { lines: number[]; open: boolean } {
-  if (form === "disable-next-line") return { lines: [i + 1], open: false };
-  if (form === "disable-line") return { lines: [i], open: false };
-  const close = tool === "slither" ? "slither-disable-end" : "wake-enable";
-  const out: number[] = [];
-  for (let j = i + 1; j < lines.length; j++) {
-    if ((lines[j] ?? "").includes(close)) return { lines: out, open: false };
-    out.push(j);
-  }
-  return { lines: out, open: true };
+type Marker = {
+  i: number;
+  tool: "slither" | "wake";
+  form: string;
+  items: string[];
+  ids: string[];
+  errors: string[];
+};
+
+/** Parses one line's disable comment exactly as the tool reads its list; null when the line names no marker. */
+export function parseDisable(line: string, i: number): Marker | null {
+  if (!MARKER.test(line)) return null;
+  const m = TOKEN.exec(line);
+  if (!m)
+    return {
+      i,
+      tool: "slither",
+      form: "",
+      items: [],
+      ids: [],
+      errors: ["unrecognised disable comment"],
+    };
+  const tool = m[1] === "wake" ? "wake" : "slither";
+  const form = m[2] ?? "";
+  const rest = line.slice(m.index + m[0].length);
+  const list = (tool === "slither" ? SLITHER_LIST : WAKE_LIST).exec(rest);
+  const raw = list?.[1] ?? "";
+  const parts = raw.split(",").map((d) => d.trim());
+  const items = parts.filter(Boolean);
+  const errors: string[] = [];
+  if (items.length !== 0 && parts.length !== items.length)
+    errors.push("the detector list has an empty item");
+  for (const d of items) if (!DETECTOR.test(d)) errors.push(`"${d}" is not a detector name`);
+  const tail = TAIL.exec(rest.slice(list?.[0].length ?? 0));
+  if (!tail) errors.push("unexpected text after the detector list");
+  const ids = (tail?.[1] ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return { i, tool, form, items, ids, errors };
 }
+
+const isCode = (line: string): boolean => {
+  const t = line.trim();
+  return !(
+    t === "" ||
+    t.startsWith("//") ||
+    t.startsWith("/*") ||
+    t.startsWith("*") ||
+    /^[{}]+;?$/.test(t)
+  );
+};
 
 export function disablePointerErrors(
   files: { path: string; text: string }[],
@@ -217,49 +259,48 @@ export function disablePointerErrors(
   const errors: string[] = [];
   for (const f of files) {
     const lines = f.text.split("\n");
-    lines.forEach((line, i) => {
-      if (!MARKER.test(line)) return;
-      const at = `${f.path}:${i + 1}`;
-      const m = FORM.exec(line);
-      if (!m) {
-        errors.push(`${at}: unrecognised disable comment`);
-        return;
+    const markers = lines.map((l, i) => parseDisable(l, i)).filter((m) => m !== null);
+    for (const mk of markers) {
+      const at = `${f.path}:${mk.i + 1}`;
+      const name = `${mk.tool}-${mk.form}`;
+      for (const e of mk.errors) errors.push(`${at}: ${e}`);
+      if (!mk.form || mk.form === "disable-end" || mk.form === "enable") continue; // ends silence nothing
+      const detectors = mk.items.filter((d) => DETECTOR.test(d));
+      if (mk.items.length === 0 || mk.items.includes("all")) {
+        errors.push(`${at}: ${name} disables every detector`);
+        continue;
       }
-      const [, tool = "", form = "", list, ids] = m;
-      if (form === "disable-end" || form === "enable") return; // closes a range; silences nothing itself
-      const detectors = (list ?? "")
-        .split(",")
-        .map((d) => d.trim())
-        .filter(Boolean);
-      if (detectors.length === 0 || detectors.includes("all")) {
-        errors.push(`${at}: ${tool}-${form} disables every detector`);
-        return;
-      }
-      const span = covered(lines, i, tool, form);
-      if (span.open) errors.push(`${at}: ${tool}-${form} has no matching end`);
-      const locations = [
-        ...new Set(
-          span.lines.map((l) => enclosingLocation(f.text, l + 1)).filter((l) => l !== null),
-        ),
-      ];
-      const pointed = (ids ?? "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      for (const id of pointed)
+      for (const id of mk.ids)
         if (!rows.some((r) => r.id === id))
           errors.push(`${at}: ${id} is not a row in security/triage.md`);
-      const toolName = tool === "slither" ? "Slither" : "Wake";
-      const targets = rows.filter((r) => r.id !== null && pointed.includes(r.id));
+      const toolName = mk.tool === "slither" ? "Slither" : "Wake";
+      const targets = rows.filter((r) => r.id !== null && mk.ids.includes(r.id));
       for (const det of detectors) {
-        if (tool === "slither" && POINTER_FREE.has(det)) continue;
-        if (pointed.length === 0) {
+        // The lines this detector is silenced on: a range ends only at an end marker that names the same detector.
+        let span: number[];
+        if (mk.form === "disable-next-line") span = [mk.i + 1];
+        else if (mk.form === "disable-line") span = [mk.i];
+        else {
+          const end = markers.find(
+            (e) =>
+              e.i > mk.i &&
+              e.tool === mk.tool &&
+              (mk.tool === "slither"
+                ? e.form === "disable-end" && e.items.includes(det)
+                : e.form === "enable" && (e.items.length === 0 || e.items.includes(det))),
+          );
+          if (!end) errors.push(`${at}: ${name} ${det} has no matching end`);
+          span = [];
+          for (let j = mk.i + 1; j < (end ? end.i : lines.length); j++) span.push(j);
+        }
+        if (mk.tool === "slither" && POINTER_FREE.has(det)) continue;
+        if (mk.ids.length === 0) {
           errors.push(`${at}: ${det} is disabled without a triage pointer`);
           continue;
         }
         const own = targets.filter((r) => r.detectors.includes(det));
         if (own.length === 0) {
-          if (targets.length) errors.push(`${at}: ${pointed.join(", ")} does not triage ${det}`);
+          if (targets.length) errors.push(`${at}: ${mk.ids.join(", ")} does not triage ${det}`);
           continue;
         }
         const valid = own.filter((r) => r.tool === toolName && isVerdict(r));
@@ -269,12 +310,15 @@ export function disablePointerErrors(
           );
           continue;
         }
-        if (locations.length === 0) errors.push(`${at}: ${det} is disabled outside a function`);
-        for (const loc of locations)
+        const covered = span.filter((l) => isCode(lines[l] ?? ""));
+        const locs = covered.map((l) => enclosingLocation(f.text, l + 1));
+        if (covered.length === 0 || locs.some((l) => l === null))
+          errors.push(`${at}: ${det} is disabled outside a function`);
+        for (const loc of new Set(locs.filter((l) => l !== null)))
           if (!valid.some((r) => r.locations.includes(loc)))
-            errors.push(`${at}: ${pointed.join(", ")} does not triage ${det} at ${loc}`);
+            errors.push(`${at}: ${mk.ids.join(", ")} does not triage ${det} at ${loc}`);
       }
-    });
+    }
   }
   return errors;
 }

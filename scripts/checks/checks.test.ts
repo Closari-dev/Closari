@@ -406,7 +406,7 @@ describe("static analysis gate", () => {
       "src/MarketFactory.sol:22: T1 does not triage reentrancy-eth at MarketFactory._open",
       "src/MarketFactory.sol:24: T1 does not triage reentrancy",
       "src/MarketFactory.sol:26: T11 is not a Slither false-positive or accepted row",
-      "src/MarketFactory.sol:28: slither-disable-start has no matching end",
+      "src/MarketFactory.sol:28: slither-disable-start incorrect-equality has no matching end",
     ]);
   });
 
@@ -448,7 +448,7 @@ describe("static analysis gate", () => {
       "src/M.sol:3: incorrect-equality is disabled without a triage pointer",
     ]);
     expect(ok("        // slither-disable-start incorrect-equality")).toEqual([
-      "src/M.sol:3: slither-disable-start has no matching end",
+      "src/M.sol:3: slither-disable-start incorrect-equality has no matching end",
       "src/M.sol:3: incorrect-equality is disabled without a triage pointer",
     ]);
     expect(ok("        /* wake-disable-next-line reentrancy */")).toEqual([
@@ -466,6 +466,109 @@ describe("static analysis gate", () => {
     ]);
     expect(ok("        // slither-disable-nextline incorrect-equality")).toEqual([
       "src/M.sol:3: unrecognised disable comment",
+    ]);
+  });
+
+  test("lists are read as Slither reads them: empty, odd and trailing items fail", () => {
+    const at = (line: string) =>
+      disablePointerErrors(
+        [
+          {
+            path: "src/A.sol",
+            text: `contract MarketFactory {\n    function listDay() external {\n${line}\n        a();\n    }\n}`,
+          },
+        ],
+        parseTriage(TRIAGE),
+      );
+    const L = "        // slither-disable-next-line ";
+    expect(at(`${L}low-level-calls,,reentrancy-eth`)).toEqual([
+      "src/A.sol:3: the detector list has an empty item",
+      "src/A.sol:3: reentrancy-eth is disabled without a triage pointer",
+    ]);
+    expect(at(`${L}low-level-calls,-,reentrancy-eth`)).toEqual([
+      'src/A.sol:3: "-" is not a detector name',
+      "src/A.sol:3: reentrancy-eth is disabled without a triage pointer",
+    ]);
+    expect(at(`${L}low-level-calls,_x,reentrancy-eth`)).toEqual([
+      'src/A.sol:3: "_x" is not a detector name',
+      "src/A.sol:3: reentrancy-eth is disabled without a triage pointer",
+    ]);
+    expect(at(`${L},reentrancy-eth -- triaged, security/triage.md T1`)).toEqual([
+      "src/A.sol:3: the detector list has an empty item",
+    ]);
+    // Slither stops the list at the space: `unused-return` is left over, the trailing comma is an empty item,
+    // and a pointer after unparsed text is not trusted.
+    expect(at(`${L}reentrancy-eth, unused-return -- triaged, security/triage.md T1`)).toEqual([
+      "src/A.sol:3: the detector list has an empty item",
+      "src/A.sol:3: unexpected text after the detector list",
+      "src/A.sol:3: reentrancy-eth is disabled without a triage pointer",
+    ]);
+    expect(at(`${L}reentrancy-eth because -- triaged, security/triage.md T1`)).toEqual([
+      "src/A.sol:3: unexpected text after the detector list",
+      "src/A.sol:3: reentrancy-eth is disabled without a triage pointer",
+    ]);
+    expect(at(`${L}reentrancy-eth -- triaged, security/triage.md T1`)).toEqual([]);
+  });
+
+  test("a range ends only at an end that names its detector, and binds every function it covers", () => {
+    const rows = parseTriage(TRIAGE);
+    const src = (body: string) => ({
+      path: "src/MarketFactory.sol",
+      text: [
+        "contract MarketFactory {",
+        "    uint256 public x;",
+        "    function listDay() external {",
+        body,
+        "    }",
+        "    function newThing() external {",
+        "        z.call();",
+        "    }",
+        "}",
+      ].join("\n"),
+    });
+    // The reviewer's nested example: the low-level-calls end does not close the reentrancy-eth range.
+    const nested = [
+      "        // slither-disable-start reentrancy-eth -- triaged, security/triage.md T1",
+      "        // slither-disable-start low-level-calls",
+      "        a();",
+      "        // slither-disable-end low-level-calls",
+    ].join("\n");
+    expect(disablePointerErrors([src(nested)], rows)).toEqual([
+      "src/MarketFactory.sol:4: slither-disable-start reentrancy-eth has no matching end",
+      "src/MarketFactory.sol:4: T1 does not triage reentrancy-eth at MarketFactory.newThing",
+    ]);
+    const closed = [
+      "        // slither-disable-start reentrancy-eth -- triaged, security/triage.md T1",
+      "        a();",
+      "        // slither-disable-end reentrancy-eth",
+    ].join("\n");
+    expect(disablePointerErrors([src(closed)], rows)).toEqual([]);
+    const wake = [
+      "        // wake-disable reentrancy -- triaged, security/triage.md T11",
+      "        a();",
+      "        // wake-enable unused-return",
+    ].join("\n");
+    expect(disablePointerErrors([src(wake)], parseTriage(POINTER_ROWS))).toEqual([
+      "src/MarketFactory.sol:4: wake-disable reentrancy has no matching end",
+      "src/MarketFactory.sol:4: T11 does not triage reentrancy at MarketFactory.listDay",
+      "src/MarketFactory.sol:4: T11 does not triage reentrancy at MarketFactory.newThing",
+    ]);
+    // A range over contract-level code is refused.
+    const top = {
+      path: "src/B.sol",
+      text: [
+        "contract MarketFactory {",
+        "    // slither-disable-start reentrancy-eth -- triaged, security/triage.md T1",
+        "    uint256 public x;",
+        "    function listDay() external {",
+        "        a();",
+        "    }",
+        "    // slither-disable-end reentrancy-eth",
+        "}",
+      ].join("\n"),
+    };
+    expect(disablePointerErrors([top], rows)).toEqual([
+      "src/B.sol:2: reentrancy-eth is disabled outside a function",
     ]);
   });
 
