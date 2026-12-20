@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { proof } from "@closari/core";
-import type { Settlement } from "../../src/live/api/types.ts";
+import type { Envelope, Settlement, Status } from "../../src/live/api/types.ts";
 import {
   type BrowserCheck,
   CHAIN_VOID_NOTE,
@@ -17,6 +17,7 @@ import {
   voidPricesText,
   winnerLabel,
 } from "../../src/live/proof.ts";
+import statusFixture from "../fixtures/api/status.json" with { type: "json" };
 import fixture from "../fixtures/settlement.json" with { type: "json" };
 
 const clone = (): Settlement => structuredClone(fixture) as Settlement;
@@ -118,16 +119,25 @@ describe("wording", () => {
     expect(proofCell(1, true)).toBe("Level 1, checks passed");
     expect(proofCell(2, true)).toBe("Verified level 2");
     expect(proofCell(3, true)).toBe("Verified level 3");
-    expect(proofCell(2)).toBe("Level 2, checks not reported");
     expect(proofCell(2, false)).toBe("Level 2, checks did not pass");
-    expect(proofCell(1, null)).toBe("Level 1, checks not reported");
-    expect(proofCell(1, undefined)).toBe("Level 1, checks not reported");
+    expect(proofCell(1, false)).toBe("Level 1, checks did not pass");
+    // Not served together (a stored bundle has verify_ok), and never "Verified" or "not reported".
+    expect(proofCell(2, null)).toBe("Level 2");
     expect(proofCell(0, true)).toBe("Level 0, not verified");
     expect(proofCell(0, false)).toBe("Level 0, checks did not pass");
     expect(proofCell(null, null)).toBe("Not verified yet");
     expect(recomputeCell(true)).toBe(RECOMPUTE_CELL.match);
     expect(recomputeCell(false)).toBe(RECOMPUTE_CELL.differ);
     expect(recomputeCell(null)).toBe("Not recomputed");
+  });
+
+  test("a status settlement row's proof cell reads its verifyOk", () => {
+    const rows = (statusFixture as Envelope<Status>).data.settlement;
+    expect(rows.map((s) => proofCell(s.proofLevel, s.verifyOk))).toEqual(["Level 0, not verified"]);
+    const [row] = rows;
+    if (!row) throw new Error("fixture row");
+    expect(proofCell(1, row.verifyOk)).toBe("Level 1, checks passed");
+    expect(proofCell(1, false)).toBe("Level 1, checks did not pass");
   });
 
   test("winner labels follow the contract's outcome order", () => {

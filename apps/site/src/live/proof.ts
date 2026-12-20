@@ -1,5 +1,4 @@
 // The settlement page's proof wording (spec §7.2, B25) and the in-browser check on core's verifier.
-import type { proof } from "@closari/core";
 import type { Address } from "viem";
 import type { Kind, Settlement, Verification } from "./api/types.ts";
 import { price8ToUsd, wadToCents } from "./format.ts";
@@ -54,14 +53,15 @@ export function recomputeText(ok: boolean | null): string {
   return `Outcome recomputed from the price: ${ok ? "matches" : "differs from"} the on-chain result`;
 }
 
-/** A settlement row's proof cell: "Verified" only beside a signed level (2 or 3) whose checks all passed;
- *  level 1 carries no signature. */
-export function proofCell(level: Level | null, ok?: boolean | null): string {
+/** A settlement row's proof cell from the row's `proofLevel` and `verifyOk` (both null until a bundle is stored):
+ *  "Verified" only beside a signed level (2 or 3) whose checks all passed; level 1 carries no signature. */
+export function proofCell(level: Level | null, ok: boolean | null): string {
   if (level === null) return "Not verified yet";
   if (ok === false) return `Level ${level}, checks did not pass`;
   if (level === 0) return "Level 0, not verified";
   if (ok === true) return level === 1 ? "Level 1, checks passed" : `Verified level ${level}`;
-  return `Level ${level}, checks not reported`;
+  // A stored bundle always has verify_ok: a level without it is shown bare, never as verified.
+  return `Level ${level}`;
 }
 
 export const RECOMPUTE_CELL = {
@@ -145,8 +145,8 @@ export type BrowserCheck = {
 /** Runs core's verifier on the served bundle. The dynamic import keeps the verifier in its own chunk. */
 export async function checkInBrowser(bundle: Settlement): Promise<BrowserCheck> {
   const { proof } = await import("@closari/core");
-  // The wire bundle is M5a core's Bundle (nullable prices, a string diffBps); the verifier reads it as served.
-  const v = await proof.verifyBundle(bundle as unknown as proof.Bundle);
+  // The served bundle is core's Bundle (plus the indexer's summary, which the verifier ignores).
+  const v = await proof.verifyBundle(bundle);
   return {
     level: v.level,
     ok: v.ok,

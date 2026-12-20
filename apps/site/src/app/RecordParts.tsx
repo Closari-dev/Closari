@@ -129,7 +129,7 @@ export function SettlementTable({ rows, caption }: { rows: StatusSettlement[]; c
               <td>{tierText(s.tier)}</td>
               <td>{s.final ? "Final" : "Not final"}</td>
               <td>{voidText(s.dayVoid)}</td>
-              <td>{proofCell(s.proofLevel)}</td>
+              <td>{proofCell(s.proofLevel, s.verifyOk)}</td>
               <td>{recomputeCell(s.recomputeMatches)}</td>
             </tr>
           ))}
