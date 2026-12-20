@@ -14,6 +14,35 @@ export const LEVEL_TEXT: Readonly<Record<Level, string>> = {
   3: "Decoded, matched, Merkle-checked and signed. The Wormhole message carries a quorum of valid signatures from the guardian set pinned in this site's code.",
 };
 
+const LEVEL_2_BASE =
+  "Decoded, matched and Merkle-checked. The price message is included under the root in a Wormhole message from Pyth's data source.";
+/** Level 2 when the set is pinned and its signatures were counted but fell short of the quorum. */
+export const LEVEL_2_PINNED_SHORT = `${LEVEL_2_BASE} The guardian signatures were checked against the guardian set pinned in this site's code and did not meet the quorum.`;
+/** Level 2 when the set is pinned but failed its expiry check (M5a core), so no signature was counted. */
+export const LEVEL_2_PINNED_EXPIRY = `${LEVEL_2_BASE} The guardian set is pinned in this site's code, but its expiry check did not pass, so its signatures were not counted.`;
+
+const anyCheck = (checks: Record<string, boolean>, suffix: string, value: boolean) =>
+  Object.entries(checks).some(([k, v]) => k.endsWith(suffix) && v === value);
+
+/**
+ * The level sentence for a result. Level 2 reads its checks: the fixed sentence says the set is not
+ * pinned, which is false when every submission's set was pinned (`*.guardianSet` true) and the
+ * signatures or the set's expiry failed instead.
+ */
+export function levelText(level: Level, checks: Record<string, boolean>): string {
+  if (level !== 2) return LEVEL_TEXT[level];
+  if (anyCheck(checks, ".guardianSet", false) || !anyCheck(checks, ".guardianSet", true)) {
+    return LEVEL_TEXT[2];
+  }
+  if (anyCheck(checks, ".guardianSetExpiry", false)) return LEVEL_2_PINNED_EXPIRY;
+  return LEVEL_2_PINNED_SHORT;
+}
+
+/** "Level N" when every check passed, "Reached level N" when one did not. */
+export function levelHeading(level: Level, ok: boolean): string {
+  return ok ? `Level ${level}` : `Reached level ${level}`;
+}
+
 export const SCOPE_NOTE =
   "This check runs on the bundle the API served and the guardian sets shipped with this site. It does not read the chain, so it cannot show that these transactions were mined. Use the transaction links for that.";
 
@@ -25,12 +54,13 @@ export function recomputeText(ok: boolean | null): string {
   return `Outcome recomputed from the price: ${ok ? "matches" : "differs from"} the on-chain result`;
 }
 
-/** A settlement row's proof cell: "Verified" only beside a level whose checks all passed. */
+/** A settlement row's proof cell: "Verified" only beside a signed level (2 or 3) whose checks all passed;
+ *  level 1 carries no signature. */
 export function proofCell(level: Level | null, ok?: boolean | null): string {
   if (level === null) return "Not verified yet";
   if (ok === false) return `Level ${level}, checks did not pass`;
   if (level === 0) return "Level 0, not verified";
-  if (ok === true) return `Verified level ${level}`;
+  if (ok === true) return level === 1 ? "Level 1, checks passed" : `Verified level ${level}`;
   return `Level ${level}, checks not reported`;
 }
 

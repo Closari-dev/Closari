@@ -15,6 +15,7 @@ import {
   CONTRACTS_LOADING,
   defaultOutcome,
   feeShare,
+  fillToProve,
   flowErrorText,
   GEO_BUY,
   guardText,
@@ -520,6 +521,7 @@ describe("signedNext", () => {
     timedOut: false,
     blockTs: 500,
     deadline: 1_000n,
+    proof: "pending",
     ...over,
   });
   test("before the first answer, and when the API cannot be read", () => {
@@ -530,10 +532,39 @@ describe("signedNext", () => {
     expect(signedNext(input({}))).toBe("waiting");
     expect(signedPolls("waiting")).toBe(true);
   });
-  test("relay mined: done", () => {
-    expect(signedNext(input({ status: st({ executed: true }, { status: "mined" }) }))).toBe(
-      "filled",
+  test("relay mined: filled only once the fill is proven on chain (B7, §6.4)", () => {
+    const mined = st({ executed: true }, { status: "mined" });
+    // The API's word alone is not enough: wait for the site's own receipt check.
+    expect(signedNext(input({ status: mined }))).toBe("waiting");
+    expect(signedNext(input({ status: st({}, { status: "mined" }) }))).toBe("waiting");
+    expect(signedNext(input({ status: mined, proof: "proven" }))).toBe("filled");
+    // A failed proof is never offered again and never shown as filled.
+    expect(signedNext(input({ status: mined, proof: "failed" }))).toBe("unknown");
+    expect(
+      signedNext(input({ status: st({ executed: false }, { status: "mined" }), proof: "failed" })),
+    ).toBe("unknown");
+    // Still unproven when the polling budget is spent: unknown, no resend.
+    expect(signedNext(input({ status: mined, timedOut: true }))).toBe("unknown");
+    // A proof that lands after the budget still shows the fill.
+    expect(signedNext(input({ status: mined, timedOut: true, proof: "proven" }))).toBe("filled");
+  });
+  test("relay mined without a transaction hash cannot be proven: unknown", () => {
+    expect(signedNext(input({ status: st({}, { status: "mined", txHash: null }) }))).toBe(
+      "unknown",
     );
+  });
+  test("fillToProve names the relay's hash only for a mined relay order", () => {
+    const hash = relay.txHash as `0x${string}`;
+    expect(fillToProve(input({ status: st({}, { status: "mined" }) }))).toBe(hash);
+    expect(fillToProve(input({ status: st({}, { status: "sent" }) }))).toBeNull();
+    expect(
+      fillToProve(input({ status: st({}, { status: "mined" }), code: "NOT_FILLED" })),
+    ).toBeNull();
+    expect(
+      fillToProve(input({ status: st({}, { status: "mined" }), source: "wallet" })),
+    ).toBeNull();
+    expect(fillToProve(input({ status: st({}, { status: "mined", txHash: null }) }))).toBeNull();
+    expect(fillToProve(input({ status: null }))).toBeNull();
   });
   test("mined without the fill (checked on chain): new quote only", () => {
     expect(signedNext(input({ code: "NOT_FILLED", status: st({}, { status: "mined" }) }))).toBe(

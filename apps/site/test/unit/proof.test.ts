@@ -7,6 +7,8 @@ import {
   checkInBrowser,
   disagreement,
   LEVEL_TEXT,
+  levelHeading,
+  levelText,
   proofCell,
   RECOMPUTE_CELL,
   recomputeCell,
@@ -70,6 +72,37 @@ describe("wording", () => {
     );
   });
 
+  test("a failed check reads 'reached level N'", () => {
+    expect(levelHeading(2, true)).toBe("Level 2");
+    expect(levelHeading(2, false)).toBe("Reached level 2");
+  });
+
+  test("level 2 after a pinned set's signatures fell short does not call the set unpinned", () => {
+    const pinnedFailed = {
+      "close.0.guardianSet": true,
+      "close.0.signatures": true,
+      "close.0.quorum": false,
+    };
+    const t = levelText(2, pinnedFailed);
+    expect(t).not.toContain("not in the site's pinned list");
+    expect(t).toContain(
+      "The guardian signatures were checked against the guardian set pinned in this site's code and did not meet the quorum.",
+    );
+    expect(t).not.toMatch(/proven|guarantee|trustless|secure/i);
+    // An unpinned set anywhere keeps the fixed level-2 sentence.
+    expect(levelText(2, { ...pinnedFailed, "open.0.guardianSet": false })).toBe(LEVEL_TEXT[2]);
+    expect(levelText(2, { "close.0.guardianSet": false })).toBe(LEVEL_TEXT[2]);
+    // A pinned set that fails its expiry check (M5a core) is said so, not called a quorum failure.
+    const expired = levelText(2, {
+      "close.0.guardianSet": true,
+      "close.0.guardianSetExpiry": false,
+    });
+    expect(expired).toContain("its expiry check did not pass");
+    expect(expired).not.toContain("did not meet the quorum");
+    // Other levels keep their fixed sentences.
+    for (const l of [0, 1, 3] as const) expect(levelText(l, pinnedFailed)).toBe(LEVEL_TEXT[l]);
+  });
+
   test("recompute lines", () => {
     expect(recomputeText(true)).toBe(
       "Outcome recomputed from the price: matches the on-chain result",
@@ -81,7 +114,11 @@ describe("wording", () => {
   });
 
   test("table cells say verified only when every check passed", () => {
-    expect(proofCell(1, true)).toBe("Verified level 1");
+    // Level 1 carries no signature: never "Verified".
+    expect(proofCell(1, true)).toBe("Level 1, checks passed");
+    expect(proofCell(2, true)).toBe("Verified level 2");
+    expect(proofCell(3, true)).toBe("Verified level 3");
+    expect(proofCell(2)).toBe("Level 2, checks not reported");
     expect(proofCell(2, false)).toBe("Level 2, checks did not pass");
     expect(proofCell(1, null)).toBe("Level 1, checks not reported");
     expect(proofCell(1, undefined)).toBe("Level 1, checks not reported");

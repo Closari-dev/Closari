@@ -9,7 +9,8 @@ import {
   CHAIN_VOID_NOTE,
   checkInBrowser,
   disagreement,
-  LEVEL_TEXT,
+  levelHeading,
+  levelText,
   RECOMPUTE_CELL,
   recomputeCell,
   recomputeText,
@@ -170,12 +171,23 @@ function Markets({ b, browser }: { b: Bundle; browser: BrowserCheck | null }) {
   );
 }
 
-function LevelBlock({ level, ok, who }: { level: 0 | 1 | 2 | 3; ok: boolean; who: string }) {
+function LevelBlock({
+  level,
+  ok,
+  checks,
+  who,
+}: {
+  level: 0 | 1 | 2 | 3;
+  ok: boolean;
+  checks: Record<string, boolean>;
+  who: string;
+}) {
+  // A failed check comes first, so the level is read as how far the checks reached.
   return (
     <div className="live-level">
-      <p className="live-level-num">Level {level}</p>
-      <p>{LEVEL_TEXT[level]}</p>
       {!ok && <p className="live-warn">Not every check passed {who}.</p>}
+      <p className="live-level-num">{levelHeading(level, ok)}</p>
+      <p>{levelText(level, checks)}</p>
     </div>
   );
 }
@@ -185,7 +197,7 @@ function ApiVerification({ v }: { v: Bundle["verification"] }) {
     <Panel title="API verification">
       {v ? (
         <>
-          <LevelBlock level={v.level} ok={v.ok} who="on the API" />
+          <LevelBlock level={v.level} ok={v.ok} checks={v.checks} who="on the API" />
           <p className="live-proof-line">
             {v.recomputeOk === null ? RECOMPUTE_CELL.none : recomputeText(v.recomputeOk)}
           </p>
@@ -222,7 +234,12 @@ function BrowserPanel({ b, run, onRun }: { b: Bundle; run: Run; onRun(): void })
       )}
       {result ? (
         <>
-          <LevelBlock level={result.level} ok={result.ok} who="in this browser" />
+          <LevelBlock
+            level={result.level}
+            ok={result.ok}
+            checks={Object.fromEntries(result.checks)}
+            who="in this browser"
+          />
           <p className="live-note">{SCOPE_NOTE}</p>
           <CheckList checks={result.checks} />
           <Notes notes={result.notes} />

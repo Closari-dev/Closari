@@ -23,6 +23,7 @@ import {
   claimWithdrawal,
   deposit,
   type FlowDeps,
+  proveRelayFill,
   RelayRefused,
   requestWithdraw,
   sell,
@@ -645,6 +646,30 @@ async function refusedOrder(mode: "eip3009" | "permit2"): Promise<RelayRefused> 
   });
   return (await buy(h.d, buyInput, h.onStep).catch((e) => e)) as RelayRefused;
 }
+
+describe("proveRelayFill (a relay order the API reports mined)", () => {
+  test("proven when the receipt to the market holds the owner's Trade log and the nonce is used", async () => {
+    const refused = await refusedOrder("eip3009");
+    const h = harness();
+    expect(await proveRelayFill(h.d, refused.signed, RELAY_TX, h.onStep)).toBe("proven");
+    expect(h.log).toEqual(["waitForTransactionReceipt", "authorizationState"]);
+    expect(h.writes).toEqual([]);
+  });
+  test("failed when the receipt lacks the fill, goes elsewhere, reverted, or the nonce is unused", async () => {
+    const refused = await refusedOrder("eip3009");
+    for (const o of [
+      { receiptLogs: [tradeLog({ owner: MARKET2 })] },
+      { receiptTo: MARKET2 },
+      { receiptStatus: "reverted" as const },
+      { answers: { authorizationState: false } },
+      { receiptFails: true },
+    ]) {
+      const h = harness(o);
+      expect(await proveRelayFill(h.d, refused.signed, RELAY_TX, h.onStep)).toBe("failed");
+      expect(h.writes).toEqual([]);
+    }
+  });
+});
 
 describe("sendSignedBuy", () => {
   const tuple = {

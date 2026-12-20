@@ -71,7 +71,8 @@ export const WALLET_CATALOG: readonly CatalogEntry[] = [
   {
     id: "okx",
     name: "OKX Wallet",
-    rdnsNamespaces: ["com.okx"],
+    // okex.com is OKX's former brand domain; its extension announces com.okex.wallet.
+    rdnsNamespaces: ["com.okx", "com.okex"],
     installUrl: "https://web3.okx.com/download",
     mobileDeepLink: null,
   },

@@ -214,7 +214,7 @@ const MAYBE_SUBMITTED = new Set(["NETWORK", "TIMEOUT", "BAD_RESPONSE", "INTERNAL
 const sameAddr = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** The receipt must hold the market's Trade log for this owner's buy; for EIP-3009 the nonce must be used. */
-function proveFill(d: FlowDeps, signed: SignedBuy) {
+function proveFill(d: Pick<FlowDeps, "reader" | "contracts">, signed: SignedBuy) {
   return async (receipt: TransactionReceipt): Promise<void> => {
     const t = signed.intent;
     const traded = receipt.logs.some((log) => {
@@ -428,6 +428,30 @@ export async function buy(
     onStep,
   );
   return { path: "direct", hash };
+}
+
+/**
+ * The relay order the API reports mined, checked on the site's own RPC before it is shown as filled
+ * (B7, §6.4 relay receipt): the receipt goes to the market, succeeded, holds the market's Trade log
+ * for the owner and, for EIP-3009, the authorization reads used at that block. Any failure, an
+ * unreadable receipt included, is "failed": the dialog then shows the order as unknown and never
+ * offers it again.
+ */
+export async function proveRelayFill(
+  d: Pick<FlowDeps, "reader" | "contracts">,
+  signed: SignedBuy,
+  txHash: Hex,
+  onStep: OnStep,
+): Promise<"proven" | "failed"> {
+  try {
+    await waitForHash(d, txHash, "Relay the order", onStep, {
+      to: signed.intent.market,
+      verify: proveFill(d, signed),
+    });
+    return "proven";
+  } catch {
+    return "failed";
+  }
 }
 
 /**

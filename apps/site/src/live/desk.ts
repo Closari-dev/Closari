@@ -476,8 +476,8 @@ function refusedOutright(code: string): boolean {
 
 export type SignedState =
   | "checking" // no answer from /v1/intents yet
-  | "waiting" // the relay broadcast it; wait for it to be mined
-  | "filled" // the relay's transaction was mined: done
+  | "waiting" // the relay broadcast it, or the API says mined and the site is still checking the receipt
+  | "filled" // the site proved the fill on its own RPC (§6.4 relay receipt): done
   | "used" // the authorization was used or replaced: never resend
   | "offer" // nothing was broadcast and it is still valid: "Send this signed order from your wallet"
   | "expired" // nothing was broadcast and the deadline passed: new quote
@@ -497,7 +497,20 @@ export type SignedInput = {
   timedOut: boolean;
   blockTs: number | null;
   deadline: bigint;
+  /**
+   * The site's own check of the relay's receipt (flows.proveRelayFill) once the API says "mined":
+   * the API is a convenience, so "mined" alone never shows a fill (B7).
+   */
+  proof: FillProof;
 };
+export type FillProof = "pending" | "proven" | "failed";
+
+/** A mined relay order whose fill the site must prove on chain: the relay's hash, else null. */
+export function fillToProve(i: Pick<SignedInput, "source" | "code" | "status">): Hex | null {
+  if (i.source !== "relay" || i.code === "NOT_FILLED") return null;
+  const relay = i.status?.relay;
+  return relay?.status === "mined" && relay.txHash ? relay.txHash : null;
+}
 
 /** The next step for a signed order (B39 with /v1/intents). Never offers a resend when in doubt. */
 export function signedNext(i: SignedInput): SignedState {
@@ -509,7 +522,12 @@ function decide(i: SignedInput): SignedState {
   if (i.status === null) return i.apiFailed ? "unknown" : "checking";
   const s = i.status;
   const relay = s.relay?.status ?? null;
-  if (i.source === "relay" && relay === "mined" && i.code !== "NOT_FILLED") return "filled";
+  if (i.source === "relay" && relay === "mined" && i.code !== "NOT_FILLED") {
+    // Shown as filled only after the receipt check on the site's RPC; a failed check is unknown.
+    if (!s.relay?.txHash) return "unknown";
+    if (i.proof === "proven") return "filled";
+    return i.proof === "failed" ? "unknown" : "waiting";
+  }
   if (s.executed === true || relay === "superseded") return "used";
   // The user's own transaction may still be pending: wait for `executed`, never resend.
   if (i.source === "wallet") return "unknown";

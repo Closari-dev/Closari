@@ -82,6 +82,10 @@ describe("wallet catalog", () => {
     expect(id("io.metamask.flask")).toBe("metamask");
     expect(id("com.trustwallet.app")).toBe("trust");
     expect(id("app.phantom")).toBe("phantom");
+    // OKX announces com.okex.wallet (okex.com, its former brand domain).
+    expect(id("com.okex.wallet")).toBe("okx");
+    expect(id("com.okx.wallet")).toBe("okx");
+    expect(id("com.okexevil")).toBeNull();
     expect(id("io.metamaskevil")).toBeNull();
     expect(walletList([found("e", "io.metamaskevil")], off).others).toHaveLength(1);
   });

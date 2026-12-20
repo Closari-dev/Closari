@@ -3,6 +3,8 @@ import type { Hex } from "viem";
 import {
   afterError,
   buyInput,
+  type FillProof,
+  fillToProve,
   INTENT_POLL_LIMIT_MS,
   INTENT_POLL_MS,
   type IntentAnswer,
@@ -19,7 +21,7 @@ import {
 } from "../live/desk.ts";
 import { etTime, formatShares, formatUsdg, wadToCents } from "../live/format.ts";
 import type { MarketView } from "../live/markets.ts";
-import { buy, sell, sendSignedBuy } from "../live/tx/flows.ts";
+import { buy, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
 import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
@@ -102,7 +104,7 @@ export default function ReviewDialog({
   /** Fetch a new quote. */
   onStale(): void;
 }) {
-  const { api, cfg, flowDeps, pushStep, status } = useLive();
+  const { api, cfg, contracts, flowDeps, pushStep, reader, status } = useLive();
   const modal = useRef<HTMLDialogElement | null>(null);
   const inFlight = useRef(false);
   const [running, setRunning] = useState(false);
@@ -113,6 +115,9 @@ export default function ReviewDialog({
   const [answer, setAnswer] = useState<IntentAnswer | null>(null);
   // The phase whose polling budget ran out (identity, so a new phase starts fresh).
   const [spent, setSpent] = useState<Phase | null>(null);
+  // The site's own receipt check of a relay order the API reports mined (B7, §6.4): per phase and hash.
+  const [proof, setProof] = useState<{ phase: Phase; hash: Hex; result: FillProof } | null>(null);
+  const proofStarted = useRef<{ phase: Phase; hash: Hex } | null>(null);
   const relayAllowed = !!status?.relay.enabled && !status.relay.paused;
 
   // A new review starts clean; closing (item null) also stops any intent polling below.
@@ -122,6 +127,8 @@ export default function ReviewDialog({
     setPhase(IDLE);
     setAnswer(null);
     setSpent(null);
+    setProof(null);
+    proofStarted.current = null;
     const el = modal.current;
     if (!el) return;
     if (item && !el.open) el.showModal();
@@ -129,6 +136,12 @@ export default function ReviewDialog({
   }, [item]);
 
   const mine = phase.kind === "signed" ? intentAnswer(answer, phase.signed.intentId) : null;
+  const toProve =
+    phase.kind === "signed" && mine
+      ? fillToProve({ source: phase.source, code: phase.code, status: mine.status })
+      : null;
+  const proofResult: FillProof =
+    proof !== null && proof.phase === phase && proof.hash === toProve ? proof.result : "pending";
   const signedState: SignedState | null =
     phase.kind === "signed" && mine
       ? signedNext({
@@ -139,6 +152,7 @@ export default function ReviewDialog({
           timedOut: spent === phase,
           blockTs,
           deadline: phase.signed.deadline,
+          proof: proofResult,
         })
       : null;
   const stateRef = useRef(signedState);
@@ -182,6 +196,25 @@ export default function ReviewDialog({
       clearInterval(timer);
     };
   }, [phase, api]);
+
+  // "mined" from the API starts the receipt check on the site's RPC; until it passes the order shows
+  // as waiting, and a failed check shows it as unknown (never resent).
+  useEffect(() => {
+    if (phase.kind !== "signed" || toProve === null || !contracts) return;
+    const started = proofStarted.current;
+    if (started && started.phase === phase && started.hash === toProve) return;
+    const current = phase;
+    const hash = toProve;
+    proofStarted.current = { phase: current, hash };
+    setProof({ phase: current, hash, result: "pending" });
+    const report = (s: TxStep) => {
+      pushStep(s);
+      setStep(s);
+    };
+    void proveRelayFill({ reader, contracts }, current.signed, hash, report).then((result) =>
+      setProof((p) => (p && p.phase === current && p.hash === hash ? { ...p, result } : p)),
+    );
+  }, [phase, toProve, contracts, reader, pushStep]);
 
   // Terminal answers act once per signed phase.
   const acted = useRef<Phase | null>(null);
