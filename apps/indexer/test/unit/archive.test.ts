@@ -49,6 +49,25 @@ describe("decideArchive", () => {
     }
   });
 
+  test("a probe that answers 'not archive' refuses to start on 4663 unless RPC_ARCHIVE=false; elsewhere it is used", async () => {
+    const pruned = async () => false;
+    const refused = decideArchive({ override: undefined, chainId: 4663, probe: pruned, log });
+    await expect(refused).rejects.toThrow(StartupError);
+    await expect(refused).rejects.toThrow(/RPC_ARCHIVE=false/);
+    await expect(refused).rejects.not.toThrow(/https?:/);
+    expect(await decideArchive({ override: false, chainId: 4663, probe: never, log })).toBe(false);
+    expect(
+      await decideArchive({ override: undefined, chainId: 4663, probe: async () => true, log }),
+    ).toBe(true);
+    logs.length = 0;
+    expect(await decideArchive({ override: undefined, chainId: 31337, probe: pruned, log })).toBe(
+      false,
+    );
+    expect(logs).toEqual([
+      ["info", "archive RPC decided", { archive: false, source: "probe", attempt: 1 }],
+    ]);
+  });
+
   test("a transient probe error is retried; the answer is logged with its source", async () => {
     logs.length = 0;
     let n = 0;

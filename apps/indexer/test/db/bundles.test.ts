@@ -6,7 +6,7 @@ import type { IndexerCtx } from "../../src/context.ts";
 import { installDerived } from "../../src/derived/install.ts";
 import { ingestPage } from "../../src/ingest.ts";
 import { monitorJobs } from "../../src/monitor/monitor.ts";
-import { bundleJob, shortRetryDelayS } from "../../src/proofs/job.ts";
+import { bundleJob, SHORT_REBUILD_CAP, shortRetryDelayS } from "../../src/proofs/job.ts";
 import { rewind } from "../../src/reorg.ts";
 import {
   fakeLog,
@@ -477,6 +477,95 @@ describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)"
       `proofUnverifiable:${S.token}:${S.day}:warn`,
       `recompute:${S.token}:${S.day}:critical`,
     ]);
+  });
+
+  test("a shortfall that only same-block notes explain is never queued again", async () => {
+    // The token's pause flag changed inside the settlement block: one block earlier it agrees with the record, so the
+    // level-3 token check stays unset with a note. Chain history decides that; a rebuild cannot reach level 3.
+    const evidence = scenarioEvidence(true);
+    let finalBlock = -1n;
+    evidence.tokenState = async (_token, block) => ({
+      uiMultiplier: 10n ** 18n,
+      newUIMultiplier: 10n ** 18n,
+      effectiveAt: 0n,
+      oraclePaused: block !== undefined && block >= finalBlock,
+    });
+    const { t, ix } = await seeded({
+      archive: true,
+      evidence,
+      edit: async (db) => {
+        const [r] = await db.sql`select final_block::text as b from settlements`;
+        finalBlock = BigInt(r?.b as string);
+      },
+    });
+    dbs.push(t);
+    const row = await stored(t);
+    expect([row.level, row.verify_ok, row.recompute_ok, row.rpc]).toEqual([
+      2,
+      true,
+      true,
+      "archive",
+    ]);
+    expect(row.bundle.verification?.checks["archive.token"]).toBeUndefined();
+    expect(row.bundle.verification?.notes.join(" ")).toContain(
+      "changed within the settlement block",
+    );
+    await t.sql`update proof_bundles set built_at = now() - interval '7 hours'`;
+    const before = evidence.state.calls.length;
+    await bundleJob.run(ix);
+    expect(evidence.state.calls.length).toBe(before);
+    expect(
+      (
+        await t.sql`select count(*)::int as n from proof_bundles where built_at > now() - interval '1 hour'`
+      )[0]?.n,
+    ).toBe(0);
+    // The shortfall alert stays (the level is below what the RPC should reach); nothing is stuck in a rebuild loop.
+    await monitorAlerts(ix);
+    expect(await proofAlerts(t)).toEqual([`proofLevel:${S.token}:${S.day}:warn`]);
+    expect(
+      (await t.sql`select count(*)::int as n from alerts where code = 'proofLevelStuck'`)[0]?.n,
+    ).toBe(0);
+  });
+
+  test("a short bundle is rebuilt at most 8 times per day, across restarts; then one proofLevelStuck alert", async () => {
+    // RPC_ARCHIVE=true on a node without archive state: every level-3 read fails, every rebuild stops at level 2.
+    const evidence = scenarioEvidence(true);
+    evidence.tokenState = async () => {
+      throw new Error("missing trie node: state is not available");
+    };
+    const { t, ix } = await seeded({ archive: true, evidence });
+    dbs.push(t);
+    expect([(await stored(t)).level, (await stored(t)).verify_ok]).toEqual([2, true]);
+    const builtAt = async () =>
+      String((await t.sql`select built_at::text as b from proof_bundles`)[0]?.b);
+    let rebuilds = 0;
+    let ctx = ix;
+    for (let i = 0; i < SHORT_REBUILD_CAP + 3; i++) {
+      // Halfway, a restart: a new context with an empty in-memory book.
+      if (i === 4) ctx = await testCtx(t, scenarioReader(), { evidence, archive: true });
+      await t.sql`update proof_bundles set built_at = now() - interval '7 hours'`;
+      const was = await builtAt();
+      await bundleJob.run(ctx);
+      if ((await builtAt()) !== was) rebuilds += 1;
+    }
+    expect(rebuilds).toBe(SHORT_REBUILD_CAP);
+    const stuck =
+      await t.sql`select key, severity, source, count from alerts where code = 'proofLevelStuck'`;
+    expect(stuck.map((a) => [a.key, a.severity, a.source, a.count])).toEqual([
+      [`proofLevelStuck:${S.token}:${S.day}`, "warn", "indexer", 1],
+    ]);
+    // A rebuild for another reason (a new verifier) starts the count again and clears the stuck alert.
+    await t.sql`update proof_bundles set bundle = jsonb_set(bundle, '{verification,verifier}', '"core-proof-1"')`;
+    await bundleJob.run(ctx);
+    expect(
+      (
+        await t.sql`select count(*)::int as n from alerts where code = 'proofLevelStuck' and resolved_at is null`
+      )[0]?.n,
+    ).toBe(0);
+    await t.sql`update proof_bundles set built_at = now() - interval '7 hours'`;
+    const was = await builtAt();
+    await bundleJob.run(ctx);
+    expect(await builtAt()).not.toBe(was);
   });
 
   test("a short bundle backs off from its build time, doubling, at most 6 hours", () => {

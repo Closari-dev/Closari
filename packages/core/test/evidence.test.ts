@@ -487,9 +487,19 @@ describe("levels 2 and 3 (a stub reader)", () => {
       "changed within the settlement block; whether before or after the settlement transaction cannot be told, so it was not checked",
     );
     expect(v.recomputeOk).toBe(true);
+    // Fixed by chain history: rebuilding cannot reach level 3 (the indexer does not queue it again).
+    expect(proof.sameBlockShortfall(v)).toBe(true);
+    // The same note with a failed token read: the next attempt may read it, so it is not fixed.
+    round.tokenState = async () => {
+      throw new Error("HTTP request failed: 429");
+    };
+    const failed = await proof.verifyBundle(b, round);
+    expect([failed.level, failed.ok, failed.checks["archive.token"]]).toEqual([2, true, undefined]);
+    expect(proof.sameBlockShortfall(failed)).toBe(false);
     const paused = stubReader(b, { archive: true, token: { oraclePaused: true }, tokenBefore: {} });
     const p = await proof.verifyBundle(b, paused);
     expect([p.level, p.ok, p.checks["archive.token"]]).toEqual([2, true, undefined]);
+    expect(proof.sameBlockShortfall(p)).toBe(true);
     const always = stubReader(b, { archive: true, token: { oraclePaused: true } });
     const a = await proof.verifyBundle(b, always);
     expect([a.checks["archive.token"], a.recomputeOk]).toEqual([false, false]);
@@ -518,6 +528,7 @@ describe("levels 2 and 3 (a stub reader)", () => {
     const b = settledBundle();
     const v = await proof.verifyBundle(b, stubReader(b, { archive: true, broken: true }));
     expect([v.level, v.ok, v.recomputeOk]).toEqual([1, true, true]);
+    expect(proof.sameBlockShortfall(v)).toBe(false);
   });
 
   test("a reader that throws outside a read leaves no URL in the notes", async () => {

@@ -1,11 +1,19 @@
 import { proof } from "@closari/core";
-import { toAddress } from "@closari/db";
+import { setState, toAddress } from "@closari/db";
 import { safeErrorText } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
 import type { IndexerCtx, Job } from "../context.ts";
 import { buildBundle } from "./bundle.ts";
 
-type Row = { token: Buffer; day_id: number; short: boolean; built: number | null };
+type Row = {
+  token: Buffer;
+  day_id: number;
+  short: boolean;
+  built: number | null;
+  /** Short rebuilds so far (persisted); `tracked`: the day has a stored short-rebuild state. */
+  n: number;
+  tracked: boolean;
+};
 const BATCH = 20;
 /** How many due days one query looks at, so days in backoff cannot fill the whole window. */
 const WINDOW = 1_000;
@@ -16,12 +24,18 @@ const BACKOFF_MAX_MS = 900_000;
  *  void, so level 3 is the only check of the corporate-action and pause voids: a shortfall must not become final. */
 export const SHORT_RETRY_BASE_S = 300;
 export const SHORT_RETRY_MAX_S = 21_600;
+/** Rebuilds of a short bundle per day, at most. The count is stored (service_state) so a restart does not reset it; at
+ *  the cap the day stops being queued and one warn alert, `proofLevelStuck`, is raised. A shortfall that comes only from
+ *  same-block level-3 notes is fixed by chain history and is never queued again (a rebuild would give the same level). */
+export const SHORT_REBUILD_CAP = 8;
+const SHORT_STATE = "indexer.proofShort:";
+type ShortState = { n: number; stop?: "sameBlock" | "cap" };
+const shortKey = (token: Buffer, dayId: number) =>
+  `${SHORT_STATE}0x${token.toString("hex")}:${dayId}`;
 
 type Book = {
   /** Builds that threw (an RPC error while reading the evidence). */
   failing: Map<string, { until: number; n: number }>;
-  /** Rebuilds of a bundle below the expected level, per day. */
-  short: Map<string, number>;
 };
 const books = new WeakMap<IndexerCtx, Book>();
 
@@ -37,7 +51,7 @@ export const bundleJob: Job = {
   name: "bundles",
   everyMs: 0,
   async run(ix: IndexerCtx) {
-    const book = books.get(ix) ?? { failing: new Map(), short: new Map() };
+    const book = books.get(ix) ?? { failing: new Map() };
     books.set(ix, book);
     const expected = ix.archive ? 3 : 2;
     const stale = dsql`(b.bundle->>'incomplete' is null
@@ -47,13 +61,16 @@ export const bundleJob: Job = {
         and m.final_block is not null and m.final_block > b.built_block)`;
     const short = dsql`(b.bundle->>'incomplete' is null and b.verify_ok and b.recompute_ok is not null
         and coalesce(b.bundle->'close'->>'finalKind', '') <> 'expired' and b.level < ${expected}
-        and b.built_at <= now() - make_interval(secs => ${SHORT_RETRY_BASE_S}))`;
+        and b.built_at <= now() - make_interval(secs => ${SHORT_RETRY_BASE_S})
+        and ps.value->>'stop' is null)`;
     const due = (await ix.db.execute(dsql`
       select s.token, s.day_id,
         (b.token is not null and not ${stale} and not ${later}) as short,
-        extract(epoch from b.built_at)::float8 as built
+        extract(epoch from b.built_at)::float8 as built,
+        coalesce((ps.value->>'n')::int, 0) as n, (ps.key is not null) as tracked
       from settlements s
       left join proof_bundles b on b.token = s.token and b.day_id = s.day_id
+      left join service_state ps on ps.key = ${SHORT_STATE} || '0x' || encode(s.token, 'hex') || ':' || s.day_id::text
       where s.kind = 0 and s.final and (b.token is null or ${stale} or ${later} or ${short})
       order by (b.token is not null), b.built_at, s.day_id, s.token
       limit ${WINDOW}`)) as unknown as Row[];
@@ -63,7 +80,7 @@ export const bundleJob: Job = {
         const key = `${toAddress(r.token)}|${r.day_id}`;
         if ((book.failing.get(key)?.until ?? 0) > now) return false;
         if (!r.short || r.built === null) return true;
-        return now / 1_000 >= r.built + shortRetryDelayS(book.short.get(key) ?? 0);
+        return now / 1_000 >= r.built + shortRetryDelayS(r.n);
       })
       .slice(0, BATCH);
     let failure: unknown;
@@ -74,8 +91,7 @@ export const bundleJob: Job = {
         book.failing.delete(key);
         const stillShort =
           res?.verifyOk === true && res.recomputeOk !== null && res.level < expected;
-        if (r.short && stillShort) book.short.set(key, (book.short.get(key) ?? 0) + 1);
-        else if (!stillShort) book.short.delete(key);
+        await recordShort(ix, r, stillShort, res?.sameBlock === true);
       } catch (e) {
         const n = (book.failing.get(key)?.n ?? 0) + 1;
         book.failing.set(key, {
@@ -93,3 +109,40 @@ export const bundleJob: Job = {
     if (failure !== undefined) throw failure;
   },
 };
+
+/** After a build: a short rebuild counts toward the cap; any other build (a new bundle, a new verifier, markets final
+ *  after the build) starts the count again. A day that reached its level, or was rebuilt for another reason, has its
+ *  state and its stuck alert cleared. */
+async function recordShort(
+  ix: IndexerCtx,
+  r: Row,
+  stillShort: boolean,
+  sameBlock: boolean,
+): Promise<void> {
+  const key = shortKey(r.token, r.day_id);
+  const token = toAddress(r.token);
+  const stuck = `proofLevelStuck:${token}:${r.day_id}`;
+  if (r.tracked && (!stillShort || !r.short)) {
+    await ix.sql`delete from service_state where key = ${key}`;
+    await ix.alerts.clear(stuck);
+  }
+  if (!stillShort) return;
+  const n = r.short ? r.n + 1 : 0;
+  if (sameBlock) {
+    await setState(ix.sql, key, { n, stop: "sameBlock" } satisfies ShortState);
+    return;
+  }
+  if (!r.short) return;
+  if (n < SHORT_REBUILD_CAP) {
+    await setState(ix.sql, key, { n } satisfies ShortState);
+    return;
+  }
+  await setState(ix.sql, key, { n, stop: "cap" } satisfies ShortState);
+  await ix.alerts.raise(
+    "proofLevelStuck",
+    stuck,
+    "warn",
+    "a day's settlement record stayed below the expected verification level after every rebuild; it is no longer rebuilt",
+    { token, dayId: r.day_id, rebuilds: n, expected: ix.archive ? 3 : 2 },
+  );
+}

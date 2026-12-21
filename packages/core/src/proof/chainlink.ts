@@ -527,6 +527,22 @@ async function chainChecks(
 
 const SAME_BLOCK =
   "changed within the settlement block; whether before or after the settlement transaction cannot be told, so it was not checked.";
+/** The note each level-3 check gets when the settlement block itself explains a difference (the check stays unset). */
+const SAME_BLOCK_NOTE: Readonly<Record<string, string>> = {
+  "archive.latest": `The feed's latest round ${SAME_BLOCK}`,
+  "archive.token": `The token's state ${SAME_BLOCK}`,
+};
+
+/** True when a result stopped at level 2 under an archive reader only because of same-block notes: every level-3
+ *  check left unset carries its note, and nothing failed. That depends on chain history alone, so verifying the record
+ *  again gives the same level (a failed read, by contrast, is a different note and may pass next time). */
+export function sameBlockShortfall(
+  v: Pick<Verification, "level" | "ok" | "rpc" | "checks" | "notes">,
+): boolean {
+  if (v.level !== 2 || !v.ok || v.rpc !== "archive") return false;
+  const unset = LEVEL3.filter((n) => v.checks[n] === undefined);
+  return unset.length > 0 && unset.every((n) => v.notes.includes(SAME_BLOCK_NOTE[n] as string));
+}
 
 /** Level 3: the oracle's view at the settlement block, and the corporate-action and pause voids recomputed. An archive
  *  read gives the state at the end of that block: a difference that the block itself explains (the state one block
@@ -558,7 +574,7 @@ async function archiveChecks(
       const prev = await latestAt(before);
       if (prev === null) checks["archive.latest"] = false;
       else if (prev !== undefined) {
-        if (prev.roundId <= stored) notes.push(`The feed's latest round ${SAME_BLOCK}`);
+        if (prev.roundId <= stored) notes.push(SAME_BLOCK_NOTE["archive.latest"] as string);
         else checks["archive.latest"] = false;
       }
     } else checks["archive.latest"] = false;
@@ -588,6 +604,6 @@ async function archiveChecks(
   }
   const prev = await tokenAt(before);
   if (prev === undefined || prev === null) return;
-  if (agrees(prev)) notes.push(`The token's state ${SAME_BLOCK}`);
+  if (agrees(prev)) notes.push(SAME_BLOCK_NOTE["archive.token"] as string);
   else checks["archive.token"] = false;
 }

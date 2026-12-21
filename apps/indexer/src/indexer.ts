@@ -55,8 +55,9 @@ export class StartupError extends Error {
 }
 
 /** Whether the primary RPC serves historical state (bundles verified at level 3, M8 D32): RPC_ARCHIVE when set, else
- *  the probe, retried with backoff (a probe that throws could not tell). On chain 4663 an undecided probe refuses to
- *  start, since running without level 3 there would go unnoticed; elsewhere it falls back to false with a warning.
+ *  the probe, retried with backoff (a probe that throws could not tell). On chain 4663 an undecided probe, or a probe
+ *  that answers "not archive", refuses to start unless RPC_ARCHIVE=false is set, since running without level 3 there
+ *  would go unnoticed; elsewhere an undecided probe falls back to false with a warning.
  *  The decision and its source are logged. */
 export async function decideArchive(o: {
   override: boolean | undefined;
@@ -73,15 +74,23 @@ export async function decideArchive(o: {
   const attempts = o.attempts ?? 5;
   let last: unknown;
   for (let i = 0; i < attempts; i++) {
+    let archive: boolean;
     try {
-      const archive = await o.probe();
-      o.log("info", "archive RPC decided", { archive, source: "probe", attempt: i + 1 });
-      return archive;
+      archive = await o.probe();
     } catch (e) {
       last = e;
       o.log("warn", "archive probe failed", { attempt: i + 1, error: safeErrorText(e) });
       if (i + 1 < attempts) await Bun.sleep((o.delayMs ?? 1_000) * 2 ** i);
+      continue;
     }
+    o.log("info", "archive RPC decided", { archive, source: "probe", attempt: i + 1 });
+    // M8 D32: chain 4663 is verified at level 3, which needs historical state. Running without it is the operator's
+    // explicit choice (RPC_ARCHIVE=false), never a silent default.
+    if (!archive && o.chainId === 4663)
+      throw new StartupError(
+        "the RPC does not serve historical state, which chain 4663 needs for level-3 settlement checks; use an archive RPC, or set RPC_ARCHIVE=false to run at level 2",
+      );
+    return archive;
   }
   if (o.chainId === 4663)
     throw new StartupError(

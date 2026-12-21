@@ -44,6 +44,8 @@ export type BuildResult = {
   /** null: no recompute ran (an incomplete bundle). */
   recomputeOk: boolean | null;
   rpc: proof.Verification["rpc"];
+  /** The level stopped at 2 only on same-block level-3 notes: fixed by chain history (proof.sameBlockShortfall). */
+  sameBlock?: boolean;
 };
 
 /** answer / refPrice8 with 4 decimals, toward zero (spec adjustment 18): core's definition, which level 1 compares. */
@@ -390,5 +392,11 @@ export async function buildBundle(
     builtAt: new Date(),
   };
   await store(ix, rounds, row);
-  return { level: v.level, verifyOk: v.ok, recomputeOk: v.recomputeOk, rpc: v.rpc };
+  return {
+    level: v.level,
+    verifyOk: v.ok,
+    recomputeOk: v.recomputeOk,
+    rpc: v.rpc,
+    sameBlock: proof.sameBlockShortfall(v),
+  };
 }
