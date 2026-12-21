@@ -34,7 +34,7 @@ export const CORE_EVENT_NAMES: Record<CoreName, readonly string[]> = {
     "FeesSet",
     "GuardianVoided",
   ],
-  oracle: ["CloseSubmitted", "CrossCheck", "DayFinal", "OpenRecorded", "OpenFinal", "BountiesSet"],
+  oracle: ["CloseSettled", "DayFinal", "BountiesSet"],
   pool: [
     "Deposit",
     "WithdrawInstant",

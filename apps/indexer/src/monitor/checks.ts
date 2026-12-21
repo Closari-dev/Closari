@@ -1,3 +1,4 @@
+import { calendar } from "@closari/core";
 import type { Address } from "viem";
 import type { Finding } from "../context.ts";
 
@@ -203,19 +204,24 @@ export function lateSettlement(
     }));
 }
 
-/** One stored bundle. `ok` is the verifier's verdict (false whenever the bytes are unavailable, or an accumulator
- *  check fails: the level alone is not a verdict). `recomputeOk` is null for an incomplete bundle: nothing was
- *  recomputed, so it is never a mismatch, only an unverifiable proof. */
+/** One stored bundle. `ok` is the verifier's verdict; `recomputeOk` is null for an incomplete bundle (nothing was
+ *  recomputed, so it is never a mismatch). `expired`: the day ended with voidExpired, so it has no round and level 1
+ *  is its ceiling. */
 export type BundleRow = {
   token: Address;
   dayId: number;
   level: number;
   ok: boolean;
   recomputeOk: boolean | null;
-  unavailable: boolean;
+  expired: boolean;
 };
 
-export function bundleFindings(rows: BundleRow[]): Finding[] {
+/** C22: every final day is recomputed at level 2, at level 3 when the primary RPC serves historical state. Three
+ *  separate alerts: a recompute that differs from the chain (critical, the Backend §12 safety stop); a rule check that
+ *  failed or a bundle that could not be built (`proofUnverifiable`, warn); and a bundle whose checks all passed but
+ *  stopped below the expected level (`proofLevelShortfall`, warn), which is what an RPC read failure gives (the
+ *  verifier leaves those checks unset). A shortfall never raises the critical alert. */
+export function bundleFindings(rows: BundleRow[], minLevel: 2 | 3): Finding[] {
   const out: Finding[] = [];
   for (const r of rows) {
     if (r.recomputeOk === false)
@@ -226,14 +232,157 @@ export function bundleFindings(rows: BundleRow[]): Finding[] {
         msg: "a final close or market outcome differs from the reference recompute",
         detail: { token: r.token, dayId: r.dayId },
       });
-    if (!r.ok || r.recomputeOk === null || r.unavailable)
+    if (!r.ok || r.recomputeOk === null)
       out.push({
         code: "proofUnverifiable",
         key: `proofUnverifiable:${r.token}:${r.dayId}`,
         severity: "warn",
-        msg: "the settlement proof of a day cannot be verified",
+        msg: "the settlement record of a day failed a check or could not be built",
         detail: { token: r.token, dayId: r.dayId, level: r.level },
+      });
+    else if (!r.expired && r.level < minLevel)
+      out.push({
+        code: "proofLevelShortfall",
+        key: `proofLevel:${r.token}:${r.dayId}`,
+        severity: "warn",
+        msg: "a day's settlement passed every check run but was not verified to the level the indexer's RPC should reach (a read failed)",
+        detail: { token: r.token, dayId: r.dayId, level: r.level, minLevel },
       });
   }
   return out;
+}
+
+/** Spec §11.6. */
+export const FEED_STALE_S = 72_000;
+export const PHASE_ALERT_S = 86_400;
+/** The median step sits just above the deviation threshold by construction (50 to 54 bps on 50 bps feeds, spec §2):
+ *  the alert fires when it is more than 25% above the band, which a doubled threshold (100 bps) always passes. */
+export const STEP_TOLERANCE_PCT = 125;
+
+export type FeedRow = { token: Address; ticker: string; feed: Address; tieBandBps: number };
+export type FeedState = FeedRow & {
+  /** The latest round's updatedAt; null when the proxy did not answer. */
+  updatedAt: number | null;
+  phase: number | null;
+  accessController: Address | null;
+  medianStepBps: number | null;
+  /** The phase as last stored; changedAt 0 is the value first seen (no change yet). */
+  lastPhase: { phase: number; changedAt: number } | null;
+  /** When the asset's latest settlement landed, if its evidence shows an aggregator switch since the previous
+   *  settled day or between its close round and its settlement (spec §16): seen from the chain records, so a switch
+   *  inside a settle window alerts even when the live poll missed it (monitor down, state reset). */
+  settledPhaseChangeAt: number | null;
+};
+
+export function feedFindings(rows: FeedState[], now: number, inSession: boolean): Finding[] {
+  const out: Finding[] = [];
+  for (const r of rows) {
+    const detail = { token: r.token, ticker: r.ticker, feed: r.feed };
+    if (inSession && r.updatedAt !== null && now - r.updatedAt > FEED_STALE_S)
+      out.push({
+        code: "feedStale",
+        key: `feedStale:${r.feed}`,
+        severity: "warn",
+        msg: "a listed asset's Chainlink feed has not written a round for 20 hours",
+        detail: { ...detail, updatedAt: r.updatedAt },
+      });
+    if (r.accessController !== null && BigInt(r.accessController) !== 0n)
+      out.push({
+        code: "feedAccessController",
+        key: `feedAccessController:${r.feed}`,
+        severity: "critical",
+        msg: "a Chainlink proxy has an access controller: the oracle may no longer read it",
+        detail: { ...detail, accessController: r.accessController },
+      });
+    const live =
+      r.lastPhase !== null &&
+      r.lastPhase.changedAt > 0 &&
+      now - r.lastPhase.changedAt < PHASE_ALERT_S;
+    const settled = r.settledPhaseChangeAt !== null && now - r.settledPhaseChangeAt < PHASE_ALERT_S;
+    if (live || settled)
+      out.push({
+        code: "feedPhaseChange",
+        key: `feedPhaseChange:${r.feed}`,
+        severity: "warn",
+        msg: "a Chainlink proxy moved to a new aggregator phase: check its earliest rounds",
+        detail: {
+          ...detail,
+          phase: r.lastPhase?.phase ?? r.phase,
+          seen: live ? "proxy" : "settlement",
+          ...(settled ? { settledAt: r.settledPhaseChangeAt } : {}),
+        },
+      });
+    if (r.medianStepBps !== null && r.medianStepBps * 100 > r.tieBandBps * STEP_TOLERANCE_PCT)
+      out.push({
+        code: "feedStepAboveBand",
+        key: `feedStepAboveBand:${r.feed}`,
+        severity: "warn",
+        msg: "a feed's median step over the last 5 trading days is above its tie band",
+        detail: { ...detail, medianStepBps: r.medianStepBps, tieBandBps: r.tieBandBps },
+      });
+  }
+  return out;
+}
+
+/** The median of |aᵢ − aᵢ₋₁| / aᵢ₋₁ in bps, each step floored to 0.01 bp; null with fewer than two answers. */
+export function medianStepBps(answers: readonly bigint[]): number | null {
+  const steps: number[] = [];
+  for (let i = 1; i < answers.length; i++) {
+    const prev = answers[i - 1] as bigint;
+    const cur = answers[i] as bigint;
+    if (prev <= 0n) continue;
+    const d = cur > prev ? cur - prev : prev - cur;
+    steps.push(Number((d * 1_000_000n) / prev) / 100);
+  }
+  if (!steps.length) return null;
+  steps.sort((a, b) => a - b);
+  const m = steps.length >> 1;
+  return steps.length % 2
+    ? (steps[m] as number)
+    : ((steps[m - 1] as number) + (steps[m] as number)) / 2;
+}
+
+/** Inside a session's [open, close] (the NYSE calendar; a regular session is the same UTC date as its ET date). */
+export function inTradingWindow(now: number): boolean {
+  try {
+    const s = calendar.sessionFor(new Date(now * 1_000).toISOString().slice(0, 10));
+    return s !== null && now >= s.openTs && now <= s.closeTs;
+  } catch {
+    return false;
+  }
+}
+
+/** The open of the earliest of the last 5 sessions that opened at or before `now` (7 days back when the calendar
+ *  cannot say). */
+export function stepWindowStart(now: number): number {
+  let start = now - 7 * 86_400;
+  let found = 0;
+  for (let d = Math.floor(now / 86_400), i = 0; i < 15 && found < 5; i++, d--) {
+    try {
+      const s = calendar.sessionFor(calendar.isoOf(d));
+      if (s && s.openTs <= now) {
+        found += 1;
+        start = s.openTs;
+      }
+    } catch {
+      break;
+    }
+  }
+  return start;
+}
+
+/** One settled day of an asset, read through its current feed. */
+export type SettledRound = { roundId: bigint; latestRoundId: bigint; settledAt: number };
+
+/** Spec §16: an aggregator switch inside a settle window shows in the settlement records. Given the asset's latest
+ *  settled days (newest first), the time the newest one settled when its close round and the latest round at its
+ *  settlement are in different phases, or when the phase at its settlement differs from the phase at the previous
+ *  settlement (the switch happened in between, possibly inside the previous day's settle window). Else null. */
+export function settledPhaseChangeAt(rows: readonly SettledRound[]): number | null {
+  const [last, prev] = rows;
+  if (!last) return null;
+  const phase = (id: bigint) => id >> 64n;
+  if (phase(last.roundId) !== phase(last.latestRoundId)) return last.settledAt;
+  if (prev && phase(prev.latestRoundId) !== phase(last.latestRoundId)) return last.settledAt;
+  return null;
 }

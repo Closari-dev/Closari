@@ -12,7 +12,6 @@ export * from "./monitor/checks.ts";
 export * from "./monitor/data.ts";
 export * from "./monitor/monitor.ts";
 export * from "./proofs/bundle.ts";
-export * from "./proofs/updates.ts";
 export * from "./reader.ts";
 export * from "./reorg.ts";
 export * from "./tickers.ts";

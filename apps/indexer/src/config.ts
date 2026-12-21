@@ -21,6 +21,9 @@ export type IndexerConfig = {
   /** The monitor's own timer (spec §7), default 15 s. */
   monitorEveryMs: number;
   assetsConfig?: string;
+  /** The primary RPC serves historical state (M8 D32): settlement bundles are then checked at level 3. Unset: probed
+   *  at start-up. */
+  rpcArchive?: boolean;
 };
 
 /** Spec §10.1. Secrets (DATABASE_URL, ALERT_WEBHOOK_URL, RPC URLs with keys) never appear in messages. */
@@ -35,6 +38,9 @@ export function loadIndexerConfig(env: Record<string, string | undefined>): Inde
   const launchDate = r.str("LAUNCH_DATE");
   if (launchDate && !/^\d{4}-\d{2}-\d{2}$/.test(launchDate))
     r.problems.push("LAUNCH_DATE must be YYYY-MM-DD");
+  const archive = r.str("RPC_ARCHIVE");
+  if (archive !== undefined && archive !== "true" && archive !== "false")
+    r.problems.push("RPC_ARCHIVE must be true or false");
   const cfg: IndexerConfig = {
     databaseUrl,
     rpcUrl,
@@ -54,6 +60,7 @@ export function loadIndexerConfig(env: Record<string, string | undefined>): Inde
     reservedAlertBps: r.int("RESERVED_ALERT_BPS", 3_500),
     monitorEveryMs: r.int("MONITOR_INTERVAL_MS", 15_000, 1_000),
     assetsConfig: r.str("ASSETS_CONFIG"),
+    rpcArchive: archive === "true" ? true : archive === "false" ? false : undefined,
   };
   if (cfg.logSpanInitial < 1n || cfg.logSpanInitial > cfg.logSpanMax)
     r.problems.push("LOG_SPAN_INITIAL must be between 1 and LOG_SPAN_MAX");

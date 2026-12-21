@@ -43,4 +43,12 @@ describe("loadIndexerConfig", () => {
     expect(msg).toContain("REORG_WINDOW");
     expect(msg).not.toContain("s3cret");
   });
+  test("RPC_ARCHIVE: unset probes the RPC; true or false forces it; anything else is refused", () => {
+    expect(loadIndexerConfig(base).rpcArchive).toBeUndefined();
+    expect(loadIndexerConfig({ ...base, RPC_ARCHIVE: "true" }).rpcArchive).toBe(true);
+    expect(loadIndexerConfig({ ...base, RPC_ARCHIVE: "false" }).rpcArchive).toBe(false);
+    expect(() => loadIndexerConfig({ ...base, RPC_ARCHIVE: "yes" })).toThrow(
+      /RPC_ARCHIVE must be true or false/,
+    );
+  });
 });

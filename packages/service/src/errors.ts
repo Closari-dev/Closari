@@ -74,13 +74,10 @@ export function isInsufficientFunds(err: unknown): boolean {
   );
 }
 
-/** Safe to log or post: viem's short message (its full message can hold the RPC URL, and with it a provider key), or
- *  else only the error's name (a fetch error can hold a webhook URL). Never String(e). */
-export function safeErrorText(e: unknown): string {
-  if (e instanceof BaseError) return e.shortMessage;
-  if (e instanceof Error) return e.name;
-  return "unknown";
-}
+/** Safe to log or post: viem's short message with anything that looks like a URL blanked (its full message can hold
+ *  the RPC URL, and with it a provider key), or else only the error's name (a fetch error can hold a webhook URL).
+ *  Never String(e). One definition for every service: core's. */
+export { safeErrorText } from "@closari/core";
 
 /** Consecutive tick failures at which a service raises its `tickFailed` alert. */
 export const TICK_FAIL_ALERT = 3;

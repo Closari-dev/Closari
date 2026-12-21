@@ -1,11 +1,9 @@
 import { schema, type Tx, toBytes } from "@closari/db";
 import { and, asc, desc, sql as dsql, eq, inArray, isNotNull, lt, notInArray } from "drizzle-orm";
-import type { Address, Hex } from "viem";
+import type { Address } from "viem";
 import { getAddress } from "viem";
 import type { DeriveStep, Touched } from "../context.ts";
 
-const NO_PRICE = 6;
-const NO_OPEN = 7;
 const rows = async <T>(tx: Tx, q: ReturnType<typeof dsql>) =>
   (await tx.execute(q)) as unknown as T[];
 
@@ -34,12 +32,11 @@ export async function refreshAsset(tx: Tx, token: Address): Promise<void> {
     token,
     ticker: a.ticker,
     tickerSource: a.tickerSource,
-    pythId: a.asset.pythId as Hex,
     clFeed: getAddress(a.asset.clFeed as string),
+    tieBandBps: Number(a.asset.tieBandBps),
     tickPrice8: BigInt(a.asset.tickPrice8 as string | number),
     budgetAbove: BigInt(a.asset.budgetAbove as string),
     budgetRange: BigInt(a.asset.budgetRange as string),
-    budgetUpDown: BigInt(a.asset.budgetUpDown as string),
     volBps: Number(a.asset.volBps),
     listed: Boolean(a.asset.listed),
     assetBlock: ev.block,
@@ -285,80 +282,47 @@ export async function refreshClaim(tx: Tx, market: Address, account: Address): P
     .onConflictDoUpdate({ target: [schema.claims.market, schema.claims.account], set: v });
 }
 
-export async function refreshSettlement(
-  tx: Tx,
-  token: Address,
-  dayId: number,
-  kind: 0 | 1,
-): Promise<void> {
-  const s = schema.settlementSubmissions;
-  const subs = await tx
+/** The day's close from its CloseSettled (absent for a day that expired) and its DayFinal (spec §4.3). */
+export async function refreshSettlement(tx: Tx, token: Address, dayId: number): Promise<void> {
+  const c = schema.closeSettlements;
+  const [cs] = await tx
     .select()
-    .from(s)
-    .where(and(eq(s.token, token), eq(s.dayId, dayId), eq(s.kind, kind)))
-    .orderBy(asc(s.block), asc(s.logIndex));
+    .from(c)
+    .where(and(eq(c.token, token), eq(c.dayId, dayId)))
+    .orderBy(desc(c.block), desc(c.logIndex))
+    .limit(1);
   const f = schema.settlementFinals;
   const [fin] = await tx
     .select()
     .from(f)
-    .where(and(eq(f.token, token), eq(f.dayId, dayId), eq(f.kind, kind)))
+    .where(and(eq(f.token, token), eq(f.dayId, dayId), eq(f.kind, 0)))
     .orderBy(desc(f.block), desc(f.logIndex))
     .limit(1);
   const key = and(
     eq(schema.settlements.token, token),
     eq(schema.settlements.dayId, dayId),
-    eq(schema.settlements.kind, kind),
+    eq(schema.settlements.kind, 0),
   );
-  if (!subs.length && !fin) {
+  if (!cs && !fin) {
     await tx.delete(schema.settlements).where(key);
     return;
   }
-  const cc =
-    kind === 0
-      ? (
-          await tx
-            .select()
-            .from(schema.crossChecks)
-            .where(and(eq(schema.crossChecks.token, token), eq(schema.crossChecks.dayId, dayId)))
-            .orderBy(asc(schema.crossChecks.block), asc(schema.crossChecks.logIndex))
-            .limit(1)
-        )[0]
-      : undefined;
-  const last = subs.at(-1);
-  const tierA = subs.find((x) => x.tier === 3 && fin && x.tx === fin.tx);
-  const finalKind = !fin
-    ? null
-    : kind === 0
-      ? fin.dayVoid === NO_PRICE && !subs.length
-        ? "voidExpired"
-        : tierA
-          ? "tierA"
-          : "finalize"
-      : fin.dayVoid === NO_OPEN
-        ? "voidNoOpen"
-        : tierA
-          ? "tierA"
-          : "finalize";
   const v = {
     token,
     dayId,
-    kind,
-    tier: subs.reduce((m, x) => Math.max(m, x.tier), 0),
-    price8: last?.price8 ?? null,
-    conf8: last?.conf8 ?? null,
-    publishTime: last?.publishTime ?? null,
-    firstSubmitTs: subs[0]?.ts ?? null,
-    clRoundId: cc?.roundId ?? null,
-    clAnswer8: cc?.answer ?? null,
-    clUpdatedAt: cc?.updatedAt ?? null,
-    clFresh: cc ? cc.fresh : null,
-    diffBps: cc?.diffBps ?? null,
-    dayVoid: fin?.dayVoid ?? 0,
+    kind: 0,
+    // An expired day has no price: null, never a zero standing in for one.
+    price8: fin && cs ? fin.price8 : null,
+    roundId: cs?.roundId ?? null,
+    answer: cs?.answer ?? null,
+    updatedAt: cs?.updatedAt ?? null,
+    latestRoundId: cs?.latestRoundId ?? null,
+    settler: cs?.sender ?? null,
+    dayVoid: fin?.dayVoid ?? cs?.dayVoid ?? 0,
     final: Boolean(fin),
-    finalKind,
+    finalKind: !fin ? null : cs ? "settled" : "expired",
     finalTx: fin?.tx ?? null,
     finalBlock: fin?.block ?? null,
-    tx: last?.tx ?? null,
   };
   await tx
     .insert(schema.settlements)
@@ -497,8 +461,8 @@ export async function refreshTouched(tx: Tx, t: Touched): Promise<void> {
     if (!t.pnlMarkets.has(m as Address)) await refreshPnl(tx, m as Address, a as Address);
   }
   for (const k of t.settlements) {
-    const [token, day, kind] = split(k);
-    await refreshSettlement(tx, token as Address, Number(day), Number(kind) as 0 | 1);
+    const [token, day] = split(k);
+    await refreshSettlement(tx, token as Address, Number(day));
   }
   for (const id of t.requests) await refreshRequest(tx, id);
   for (const m of t.builderMarkets) await refreshBuilderMarket(tx, m);

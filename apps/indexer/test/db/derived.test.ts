@@ -5,7 +5,13 @@ import { installDerived } from "../../src/derived/install.ts";
 import { poolTickJob } from "../../src/derived/pool.ts";
 import { positionCheckJob } from "../../src/derived/positions-check.ts";
 import { ingestPage } from "../../src/ingest.ts";
-import { SCENARIO as S, scenarioLogs, scenarioReader, testCtx } from "../support/index.ts";
+import {
+  SCENARIO as S,
+  scenarioExpiredLogs,
+  scenarioLogs,
+  scenarioReader,
+  testCtx,
+} from "../support/index.ts";
 
 const b = (a: string) => Buffer.from(a.slice(2), "hex");
 const name = (hex: string) =>
@@ -96,35 +102,28 @@ describe.skipIf(noPg())("derived data from the scenario day", () => {
     expect(ba).toEqual({ fees: "200000", amount: "10000", claimed: true });
   });
 
-  test("settlements: tiers, cross-check, final kinds", async () => {
-    const rows =
-      await t.sql`select kind, tier, price8::text as p, final, final_kind, cl_fresh, day_void from settlements order by kind`;
+  test("settlements: the settled close with its round, settler and final kind", async () => {
+    const rows = await t.sql`select kind, price8::text as p, round_id::text as r, answer::text as a,
+        latest_round_id::text as l, encode(settler, 'hex') as s, final, final_kind, day_void from settlements`;
     expect([...rows]).toEqual([
       {
         kind: 0,
-        tier: 3,
         p: "19000000000",
+        r: S.closeRound.toString(),
+        a: "19000000000",
+        l: S.nextRound.toString(),
+        s: S.keeper.slice(2).toLowerCase(),
         final: true,
-        final_kind: "tierA",
-        cl_fresh: true,
-        day_void: 0,
-      },
-      {
-        kind: 1,
-        tier: 3,
-        p: "18800000000",
-        final: true,
-        final_kind: "tierA",
-        cl_fresh: null,
+        final_kind: "settled",
         day_void: 0,
       },
     ]);
   });
 
   test("assets and calendar days", async () => {
-    expect([...(await t.sql`select ticker, ticker_source, listed from assets`)]).toEqual([
-      { ticker: "NVDA", ticker_source: "local", listed: true },
-    ]);
+    expect([
+      ...(await t.sql`select ticker, ticker_source, listed, tie_band_bps from assets`),
+    ]).toEqual([{ ticker: "NVDA", ticker_source: "local", listed: true, tie_band_bps: 50 }]);
     expect([
       ...(await t.sql`select day_id, onchain, early_close, listed, skipped from calendar_days order by day_id`),
     ]).toEqual([
@@ -136,12 +135,7 @@ describe.skipIf(noPg())("derived data from the scenario day", () => {
   test("settlement actions: one row per action, with the sender and gas from the receipt", async () => {
     const rows =
       await t.sql`select action, gas_used from settlement_actions order by block, log_index`;
-    expect(rows.map((r) => r.action)).toEqual([
-      "listDay",
-      "recordOpen",
-      "submitClose",
-      "settleMarkets",
-    ]);
+    expect(rows.map((r) => r.action)).toEqual(["listDay", "settleClose", "settleMarkets"]);
     expect(rows.every((r) => Number(r.gas_used) === 100_000)).toBe(true);
   });
 
@@ -260,6 +254,33 @@ describe.skipIf(noPg())("a withdrawal request whose WithdrawQueued row is flagge
     try {
       const [w] = await t.sql`select deferred, encode(receiver,'hex') as r from withdraw_requests`;
       expect(w).toEqual({ deferred: false, r: null }); // neither deferred nor its receiver taken
+    } finally {
+      await t.drop();
+    }
+  });
+});
+
+describe.skipIf(noPg())("an expired day", () => {
+  test("voidExpired: final kind expired, no round, no price", async () => {
+    const t = await freshDatabase();
+    try {
+      const ix = await testCtx(t, scenarioReader());
+      installDerived(ix);
+      await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioExpiredLogs() });
+      const rows =
+        await t.sql`select price8, round_id, settler, final, final_kind, day_void from settlements`;
+      expect([...rows]).toEqual([
+        {
+          price8: null,
+          round_id: null,
+          settler: null,
+          final: true,
+          final_kind: "expired",
+          day_void: 6,
+        },
+      ]);
+      const acts = await t.sql`select action from settlement_actions order by block, log_index`;
+      expect(acts.map((r) => r.action)).toEqual(["listDay", "voidExpired", "settleMarkets"]);
     } finally {
       await t.drop();
     }

@@ -1,16 +1,17 @@
 import { calendar, proof, settlement } from "@closari/core";
 import { type Db, schema } from "@closari/db";
-import { safeErrorText } from "@closari/service";
-import { and, asc, eq } from "drizzle-orm";
-import type { Address, Hex } from "viem";
+import { and, asc, desc, eq } from "drizzle-orm";
+import type { Address } from "viem";
 import type { IndexerCtx } from "../context.ts";
 import { getCursor } from "../meta.ts";
-import { fetchSubmissionUpdate } from "./updates.ts";
 
 const unix = (d: Date | null) => (d ? Math.floor(d.getTime() / 1_000) : null);
+const date = (s: number) => (s === 0 ? null : new Date(s * 1_000));
+/** Constants.CA_AFTER: a scheduled multiplier change up to an hour after the bell voids the day. */
+const CA_AFTER = 3_600n;
 
-/** What is stored when a day cannot be built (reads unavailable, no listing, no final row): no zeros stand in. `incomplete` carries
- *  the reason; level 0, `ok` false. Consumers check `isIncomplete` before reading bundle fields. */
+/** What is stored when a day cannot be built (reads unavailable, no listing, no final row): no zeros stand in.
+ *  `incomplete` carries the reason; level 0, `ok` false. Consumers check `isIncomplete` before reading bundle fields. */
 export type IncompleteBundle = {
   incomplete: true;
   reason: string;
@@ -24,161 +25,6 @@ export type IncompleteBundle = {
 export type StoredBundle = proof.Bundle | IncompleteBundle;
 export const isIncomplete = (b: StoredBundle): b is IncompleteBundle =>
   (b as IncompleteBundle).incomplete === true;
-
-/** The publish-time window the verifier will use for a submission (calendar anchors), to pick the same update from
- *  a multi-feed batch; null when the date has no session. */
-function windowFor(
-  dayId: number,
-  kind: 0 | 1,
-  tier: number,
-): { lo: number; hi: number } | undefined {
-  try {
-    const s = calendar.sessionFor(calendar.isoOf(dayId));
-    if (!s) return undefined;
-    return kind === 0
-      ? settlement.tierWindow("close", s.closeTs, tier)
-      : settlement.tierWindow("open", s.openTs, tier);
-  } catch {
-    return undefined;
-  }
-}
-
-/** The update fee at the submission's block; null (logged, retried by the job) when the RPC cannot serve it. */
-async function readFee(
-  ix: IndexerCtx,
-  updateData: Hex[],
-  block: number,
-  tx: Hex,
-): Promise<bigint | null> {
-  try {
-    return await ix.reader.updateFee(updateData, BigInt(block));
-  } catch (e) {
-    ix.log("warn", "update fee unavailable", { tx, error: safeErrorText(e) });
-    return null;
-  }
-}
-
-/** Fetches and archives the update bytes of every submission not fetched yet (and retries the unavailable ones:
- *  a rebuild is rare and a trace may be on offer by now). RPC reads happen here, never inside a transaction. */
-async function ensureUpdates(
-  ix: IndexerCtx,
-  token: Address,
-  dayId: number,
-  pythId: Hex,
-): Promise<void> {
-  const s = schema.settlementSubmissions;
-  const subs = await ix.db
-    .select()
-    .from(s)
-    .where(and(eq(s.token, token), eq(s.dayId, dayId)));
-  for (const sub of subs) {
-    if (sub.updateSource && sub.updateSource !== "unavailable") {
-      // Bytes are archived; an update fee that could not be read then is read again now.
-      if (sub.updateData && sub.updateFeeWei === null) {
-        const fee = await readFee(ix, sub.updateData as Hex[], sub.block, sub.tx);
-        if (fee !== null)
-          await ix.db
-            .update(s)
-            .set({ updateFeeWei: fee })
-            .where(and(eq(s.tx, sub.tx), eq(s.logIndex, sub.logIndex)));
-      }
-      continue;
-    }
-    const kind = sub.kind as 0 | 1;
-    const f = await fetchSubmissionUpdate(ix.reader, ix.contracts.oracle, {
-      tx: sub.tx,
-      token,
-      dayId,
-      kind,
-      tier: sub.tier,
-    });
-    const found = f.updateData
-      ? proof.decodeUpdateFor(f.updateData, pythId, windowFor(dayId, kind, sub.tier))
-      : null;
-    const fee = f.updateData ? await readFee(ix, f.updateData, sub.block, sub.tx) : null;
-    await ix.db.transaction(async (tx) => {
-      await tx
-        .update(s)
-        // `decoded` holds the decoded fields, or { reason } when the bytes are unavailable.
-        .set({
-          updateSource: f.source,
-          updateData: f.updateData,
-          decoded: found ? found.decoded : f.reason ? { reason: f.reason } : null,
-          updateFeeWei: fee,
-        })
-        .where(and(eq(s.tx, sub.tx), eq(s.logIndex, sub.logIndex)));
-      if (found)
-        await tx
-          .insert(schema.pythUpdates)
-          .values({
-            pythId: found.decoded.feedId,
-            publishTime: new Date(found.decoded.publishTime * 1_000),
-            prevPublishTime: new Date(found.decoded.prevPublishTime * 1_000),
-            price: BigInt(found.decoded.price),
-            conf: BigInt(found.decoded.conf),
-            expo: found.decoded.expo,
-            raw: found.raw,
-            source: f.source,
-            tx: sub.tx,
-            block: sub.block,
-          })
-          .onConflictDoNothing();
-    });
-  }
-}
-
-async function side(
-  db: Db,
-  token: Address,
-  dayId: number,
-  kind: 0 | 1,
-): Promise<proof.SideResult | null> {
-  const [st] = await db
-    .select()
-    .from(schema.settlements)
-    .where(
-      and(
-        eq(schema.settlements.token, token),
-        eq(schema.settlements.dayId, dayId),
-        eq(schema.settlements.kind, kind),
-      ),
-    );
-  if (!st) return null;
-  const s = schema.settlementSubmissions;
-  const subs = await db
-    .select()
-    .from(s)
-    .where(and(eq(s.token, token), eq(s.dayId, dayId), eq(s.kind, kind)))
-    .orderBy(asc(s.block), asc(s.logIndex));
-  return {
-    final: st.final,
-    tier: settlement.tierName(st.tier),
-    price8: st.price8?.toString() ?? null,
-    conf8: st.conf8?.toString() ?? null,
-    publishTime: unix(st.publishTime),
-    firstSubmitTs: unix(st.firstSubmitTs),
-    dayVoid: settlement.voidReasonName(st.dayVoid),
-    finalKind: st.finalKind,
-    finalTx: st.finalTx,
-    submissions: subs.map((x) => {
-      const dec = x.decoded as proof.DecodedPrice | { reason: string } | null;
-      return {
-        tx: x.tx,
-        block: x.block,
-        sender: x.sender,
-        tier: settlement.tierName(x.tier),
-        price8: x.price8.toString(),
-        conf8: x.conf8.toString(),
-        publishTime: unix(x.publishTime),
-        updateFeeWei: x.updateFeeWei?.toString() ?? null,
-        updateData: (x.updateData as Hex[] | null) ?? null,
-        decoded: dec && "feedId" in dec ? dec : null,
-        source: (x.updateSource ?? "unavailable") as proof.Submission["source"],
-        ...(dec && !("feedId" in dec) && dec.reason ? { reason: dec.reason } : {}),
-      };
-    }),
-  };
-}
 
 /** The bundle as stored (null before the close is final); an `IncompleteBundle` when the day's reads were
  *  unavailable. */
@@ -199,12 +45,24 @@ export type BuildResult = {
   verifyOk: boolean;
   /** null: no recompute ran (an incomplete bundle). */
   recomputeOk: boolean | null;
-  unavailable: boolean;
+  rpc: proof.Verification["rpc"];
 };
 
-/** Stores a bundle that says it is incomplete, and why: level 0, not ok, `recompute_ok` null (nothing was
- *  recomputed, so the monitor cannot read it as a mismatch), `unavailable` true (it belongs under "proof
- *  unverifiable"). */
+/** SettlementOracle's corporate-action guard (spec §4.4, guard 1) on the token's state at the settling block. */
+export function corpActionOf(
+  s: proof.TokenState,
+  snapshot: bigint,
+  createdTs: number,
+  closeTs: number,
+): boolean {
+  if (s.uiMultiplier !== snapshot) return true;
+  if (s.newUIMultiplier === snapshot) return false;
+  return s.effectiveAt >= BigInt(createdTs) && s.effectiveAt <= BigInt(closeTs) + CA_AFTER;
+}
+
+/** answer / refPrice8 with 4 decimals, toward zero (spec adjustment 18): core's definition, which level 1 compares. */
+export const jumpRatio = proof.jumpRatio;
+
 async function storeIncomplete(
   ix: IndexerCtx,
   o: { token: Address; dayId: number; block: number; cursor: number; reason: string },
@@ -223,6 +81,7 @@ async function storeIncomplete(
       notes: [`bundle: incomplete, ${o.reason}`],
       recomputeOk: null,
       verifier: proof.VERIFIER_VERSION,
+      rpc: "none",
       verifiedAtBlock: o.cursor,
     },
   };
@@ -234,10 +93,13 @@ async function storeIncomplete(
     level: 0,
     verifyOk: false,
     recomputeOk: null,
-    unavailable: true,
+    rpc: "none",
     builtBlock: o.cursor,
     builtAt: new Date(),
   };
+  await ix.db
+    .delete(schema.closeRounds)
+    .where(and(eq(schema.closeRounds.token, o.token), eq(schema.closeRounds.dayId, o.dayId)));
   await ix.db
     .insert(schema.proofBundles)
     .values(row)
@@ -245,12 +107,99 @@ async function storeIncomplete(
       target: [schema.proofBundles.token, schema.proofBundles.dayId],
       set: row,
     });
-  return { level: 0, verifyOk: false, recomputeOk: null, unavailable: true };
+  return { level: 0, verifyOk: false, recomputeOk: null, rpc: "none" };
 }
 
-/** Spec §6.6 for one (token, day): built once its close is final, rebuilt after a reorg or a later market final.
+type Role = "close" | "next" | "latest" | "phaseFirst";
+const written = (r: proof.RoundData | null): r is proof.RoundData =>
+  r !== null && r.updatedAt !== 0;
+
+/** The evidence rounds through the proxy, at current state (a written round never changes), stored in close_rounds:
+ *  the close round, the latest round at settlement, and the round after the close round (same phase) or the next
+ *  phase's earliest round (spec §4.2 step 3). */
+async function evidence(
+  ix: IndexerCtx,
+  o: {
+    token: Address;
+    dayId: number;
+    block: number;
+    feed: Address;
+    roundId: bigint;
+    latestRoundId: bigint;
+  },
+): Promise<{ round: proof.RoundData | null; after: proof.AfterEvidence | null }> {
+  const r = ix.evidence;
+  const rows: [Role, proof.RoundData][] = [];
+  const round = await r.getRoundData(o.feed, o.roundId);
+  const latest = await r.getRoundData(o.feed, o.latestRoundId);
+  if (written(round)) rows.push(["close", round]);
+  if (written(latest)) rows.push(["latest", latest]);
+  const p = o.roundId >> 64n;
+  const P = o.latestRoundId >> 64n;
+  let after: proof.AfterEvidence | null = null;
+  if (p === P && o.roundId === o.latestRoundId) after = { kind: "latest" };
+  else if (p === P) {
+    const next = await r.getRoundData(o.feed, o.roundId + 1n);
+    if (written(next)) {
+      after = { kind: "next", roundId: next.roundId.toString(), updatedAt: next.updatedAt };
+      rows.push(["next", next]);
+    }
+  } else if (p + 1n === P) {
+    const first = await r.getRoundData(o.feed, (P << 64n) | 1n);
+    after = {
+      kind: "phaseEnd",
+      nextPhaseFirst: written(first)
+        ? { roundId: first.roundId.toString(), updatedAt: first.updatedAt }
+        : null,
+    };
+    if (written(first)) rows.push(["phaseFirst", first]);
+  }
+  const t = schema.closeRounds;
+  await ix.db.delete(t).where(and(eq(t.token, o.token), eq(t.dayId, o.dayId)));
+  if (rows.length)
+    await ix.db.insert(t).values(
+      rows.map(([role, x]) => ({
+        token: o.token,
+        dayId: o.dayId,
+        role,
+        roundId: x.roundId,
+        answer: x.answer,
+        startedAt: date(x.startedAt),
+        updatedAt: date(x.updatedAt),
+        block: o.block,
+      })),
+    );
+  return { round: written(round) ? round : null, after };
+}
+
+/** §11.4 guards. The corporate-action and pause flags are what the oracle decided, read from the day's void (the
+ *  guard order makes that exact: a CORP_ACTION day fired guard 1, an ORACLE_PAUSED day guard 2, any other day neither).
+ *  On a CORP_ACTION day the oracle never reads the pause, so `oraclePaused` is null: unverified at every level. Level 3
+ *  (an archive RPC) then reads the token's state at the settling block and checks both against it; the builder does
+ *  not take them from that state, so a change later in the settling block stays a note instead of a mismatch. */
+function guardsOf(i: {
+  closeTs: number;
+  dayVoid: number;
+  answer: bigint;
+  updatedAt: number;
+  ref8: bigint;
+}): proof.Guards {
+  const corpAction = i.dayVoid === settlement.VoidReason.CORP_ACTION;
+  return {
+    corpAction,
+    oraclePaused: corpAction ? null : i.dayVoid === settlement.VoidReason.ORACLE_PAUSED,
+    answerOk: i.answer > 0n && i.answer <= settlement.INT64_MAX,
+    ageSec: i.closeTs - i.updatedAt,
+    staleMaxSec: settlement.CL_STALE_MAX,
+    jumpRatio: jumpRatio(i.answer, i.ref8),
+    refPrice8: i.ref8.toString(),
+  };
+}
+
+/** Spec §11.4 for one (token, day): built once its close is final, rebuilt after a reorg or a later market final.
  *  A final close that cannot be built (no listing, no DayFinal row, unreadable listing) is stored as an incomplete
- *  bundle with the reason, so it never waits in the job's queue. Null only while the close is not final. */
+ *  bundle with the reason, so it never waits in the job's queue. Null only while the close is not final. An RPC
+ *  error while reading the evidence throws (the job backs off and tries again). */
 export async function buildBundle(
   ix: IndexerCtx,
   token: Address,
@@ -275,10 +224,19 @@ export async function buildBundle(
   const [fin] = await ix.db
     .select()
     .from(f)
-    .where(and(eq(f.token, token), eq(f.dayId, dayId), eq(f.kind, 0)));
+    .where(and(eq(f.token, token), eq(f.dayId, dayId), eq(f.kind, 0)))
+    .orderBy(desc(f.block), desc(f.logIndex))
+    .limit(1);
+  const c = schema.closeSettlements;
+  const [cs] = await ix.db
+    .select()
+    .from(c)
+    .where(and(eq(c.token, token), eq(c.dayId, dayId)))
+    .orderBy(desc(c.block), desc(c.logIndex))
+    .limit(1);
   const cursor = Number((await getCursor(ix.db))?.block ?? 0n);
   const ticker = ix.tickers.get(token) ?? token;
-  const date = calendar.isoOf(dayId);
+  const day = calendar.isoOf(dayId);
   const block = fin?.block ?? st?.finalBlock ?? cursor;
   const missing = !st
     ? "no close settlement is indexed for the day"
@@ -288,17 +246,26 @@ export async function buildBundle(
         ? "no DayFinal row is indexed for the day"
         : listing.readsUnavailable
           ? "the day's on-chain reads (dayInfo) were unavailable when it was listed"
-          : listing.pythId === null ||
-              listing.clFeed === null ||
-              listing.openTs === null ||
+          : listing.clFeed === null ||
+              listing.tieBandBps === null ||
+              listing.createdTs === null ||
               listing.closeTs === null
-            ? "the listing lacks its feed ids or session times"
+            ? "the listing lacks its feed, band or session times"
             : null;
-  const pythId = listing?.pythId;
   const clFeed = listing?.clFeed;
-  const openTs = unix(listing?.openTs ?? null);
+  const band = listing?.tieBandBps;
+  const createdTs = unix(listing?.createdTs ?? null);
   const closeTs = unix(listing?.closeTs ?? null);
-  if (missing || !listing || !pythId || !clFeed || openTs === null || closeTs === null)
+  if (
+    missing ||
+    !listing ||
+    !fin ||
+    !clFeed ||
+    band === null ||
+    band === undefined ||
+    createdTs === null ||
+    closeTs === null
+  )
     return storeIncomplete(ix, {
       token,
       dayId,
@@ -306,23 +273,64 @@ export async function buildBundle(
       cursor,
       reason: missing ?? "the listing is incomplete",
     });
-  await ensureUpdates(ix, token, dayId, pythId);
-  const close = await side(ix.db, token, dayId, 0);
-  if (!close)
-    return storeIncomplete(ix, {
+
+  let close: proof.CloseEvidence;
+  if (!cs) {
+    await ix.db
+      .delete(schema.closeRounds)
+      .where(and(eq(schema.closeRounds.token, token), eq(schema.closeRounds.dayId, dayId)));
+    close = {
+      final: true,
+      dayVoid: settlement.voidReasonName(fin.dayVoid),
+      price8: "0",
+      finalKind: "expired",
+      finalTx: fin.tx,
+      finalBlock: fin.block,
+      settler: null,
+      round: null,
+      after: null,
+      latestRoundIdAtSettle: null,
+      guards: null,
+    };
+  } else {
+    const ev = await evidence(ix, {
       token,
       dayId,
-      block,
-      cursor,
-      reason: "no close settlement is indexed for the day",
+      block: fin.block,
+      feed: clFeed,
+      roundId: cs.roundId,
+      latestRoundId: cs.latestRoundId,
     });
-  const open = await side(ix.db, token, dayId, 1);
-  const [cc] = await ix.db
-    .select()
-    .from(schema.crossChecks)
-    .where(and(eq(schema.crossChecks.token, token), eq(schema.crossChecks.dayId, dayId)))
-    .orderBy(asc(schema.crossChecks.block), asc(schema.crossChecks.logIndex))
-    .limit(1);
+    const updatedAt = ev.round?.updatedAt ?? unix(cs.updatedAt) ?? 0;
+    close = {
+      final: true,
+      dayVoid: settlement.voidReasonName(fin.dayVoid),
+      price8: fin.price8.toString(),
+      finalKind: "settled",
+      finalTx: fin.tx,
+      finalBlock: fin.block,
+      settler: cs.sender,
+      round: ev.round
+        ? {
+            roundId: cs.roundId.toString(),
+            phase: Number(cs.roundId >> 64n),
+            answer: ev.round.answer.toString(),
+            startedAt: ev.round.startedAt,
+            updatedAt: ev.round.updatedAt,
+            ageAtBellSec: closeTs - ev.round.updatedAt,
+          }
+        : null,
+      after: ev.after,
+      latestRoundIdAtSettle: cs.latestRoundId.toString(),
+      guards: guardsOf({
+        closeTs,
+        dayVoid: fin.dayVoid,
+        answer: cs.answer,
+        updatedAt,
+        ref8: listing.refPrice8,
+      }),
+    };
+  }
   const ms = await ix.db
     .select()
     .from(schema.markets)
@@ -332,36 +340,22 @@ export async function buildBundle(
     token,
     ticker,
     dayId,
-    date,
-    pythId,
+    date: day,
+    createdTs,
     clFeed,
     multiplierSnapshot: listing.multiplier.toString(),
     refPrice8: listing.refPrice8.toString(),
-    openTs,
+    refRoundId: listing.refRoundId.toString(),
+    tieBandBps: band,
     closeTs,
     close,
-    crossCheck: cc
-      ? {
-          available: true,
-          roundId: cc.roundId.toString(),
-          answer8: cc.answer.toString(),
-          updatedAt: unix(cc.updatedAt),
-          fresh: cc.fresh,
-          diffBps: cc.diffBps.toString(),
-        }
-      : {
-          available: false,
-          roundId: null,
-          answer8: null,
-          updatedAt: null,
-          fresh: false,
-          diffBps: null,
-        },
-    open,
     markets: ms.map((m) => ({
       address: m.address,
       kind: settlement.kindName(m.kind),
       edges8: m.edgesPrice8,
+      tieZones8: m.edgesPrice8.map(
+        (e) => settlement.tieZoneBounds(BigInt(e), band).map(String) as [string, string],
+      ),
       state: settlement.stateName(m.state),
       winner: m.winner,
       voidReason: m.voidReason === null ? null : settlement.voidReasonName(m.voidReason),
@@ -371,7 +365,7 @@ export async function buildBundle(
     })),
     verification: null,
   };
-  const v = await proof.verifyBundle(bundle, { block: cursor });
+  const v = await proof.verifyBundle(bundle, ix.evidence);
   bundle.verification = {
     level: v.level,
     ok: v.ok,
@@ -379,24 +373,21 @@ export async function buildBundle(
     notes: v.notes,
     recomputeOk: v.recomputeOk,
     verifier: v.verifier,
+    rpc: v.rpc,
     verifiedAtBlock: v.verifiedAtBlock,
-    trust: proof.trustFingerprint(),
   };
   bundle.markets.forEach((m, i) => {
     m.recomputed = v.markets[i] ?? null;
   });
-  const unavailable = [...close.submissions, ...(open?.submissions ?? [])].some(
-    (x) => x.source === "unavailable",
-  );
   const row = {
     token,
     dayId,
-    block: block,
+    block,
     bundle: bundle as unknown as Record<string, unknown>,
     level: v.level,
     verifyOk: v.ok,
     recomputeOk: v.recomputeOk,
-    unavailable,
+    rpc: v.rpc,
     builtBlock: cursor,
     builtAt: new Date(),
   };
@@ -407,5 +398,5 @@ export async function buildBundle(
       target: [schema.proofBundles.token, schema.proofBundles.dayId],
       set: row,
     });
-  return { level: v.level, verifyOk: v.ok, recomputeOk: v.recomputeOk, unavailable };
+  return { level: v.level, verifyOk: v.ok, recomputeOk: v.recomputeOk, rpc: v.rpc };
 }

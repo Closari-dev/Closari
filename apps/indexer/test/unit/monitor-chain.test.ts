@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import type { PublicClient } from "viem";
+import {
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  HttpRequestError,
+  type PublicClient,
+} from "viem";
 import { poolReserve, secondaryDown, voidLossStop } from "../../src/monitor/checks.ts";
-import { rpcMonitorChain } from "../../src/monitor/data.ts";
+import { rpcFeedChain, rpcMonitorChain } from "../../src/monitor/data.ts";
 import { A, CONTRACTS } from "../support/index.ts";
 
 describe("monitor reads", () => {
@@ -19,6 +24,51 @@ describe("monitor reads", () => {
     expect(calls.length).toBe(7 + 2 * 6);
     expect(calls.slice(0, 7).every((x) => x.blockNumber === 7n)).toBe(true);
     expect(calls.slice(7).every((x) => x.blockNumber === 9n)).toBe(true);
+  });
+});
+
+describe("feed reads (spec §11.6)", () => {
+  const client = (answer: (c: { functionName: string; args?: bigint[] }) => unknown) =>
+    ({
+      readContract: async (c: { functionName: string; args?: bigint[] }) => {
+        const v = answer(c);
+        if (v instanceof Error) throw v;
+        return v;
+      },
+    }) as unknown as PublicClient;
+  const id = (n: bigint) => (1n << 64n) | n;
+  test("a revert or empty data is null; a transport error, a 429 or a timeout is thrown", async () => {
+    const rev = new ContractFunctionRevertedError({ abi: [], functionName: "x", message: "no" });
+    const f = rpcFeedChain(client(() => rev));
+    expect(await f.latest(A(1))).toBeNull();
+    expect(await f.accessController(A(1))).toBeNull();
+    const zero = rpcFeedChain(
+      client(() => new ContractFunctionZeroDataError({ functionName: "x" })),
+    );
+    expect(await zero.accessController(A(1))).toBeNull();
+    for (const e of [
+      new HttpRequestError({ url: "https://rpc.example/key", status: 429 }),
+      new Error("The request took too long to respond."),
+    ]) {
+      const down = rpcFeedChain(client(() => e));
+      await expect(down.latest(A(1))).rejects.toThrow();
+      await expect(down.accessController(A(1))).rejects.toThrow();
+      await expect(down.answersSince(A(1), 0, 10)).rejects.toThrow();
+    }
+  });
+  test("answersSince walks the current phase back to the window start, oldest first", async () => {
+    const rounds = new Map([
+      [id(5n), [id(5n), 105n, 0n, 1_050n, id(5n)]],
+      [id(4n), [id(4n), 104n, 0n, 1_040n, id(4n)]],
+      [id(3n), [id(3n), 103n, 0n, 990n, id(3n)]],
+    ]);
+    const f = rpcFeedChain(
+      client((c) =>
+        c.functionName === "latestRoundData" ? rounds.get(id(5n)) : rounds.get(c.args?.[0] ?? 0n),
+      ),
+    );
+    expect(await f.answersSince(A(1), 1_000, 10)).toEqual([104n, 105n]);
+    expect(await f.answersSince(A(1), 0, 2)).toEqual([104n, 105n]);
   });
 });
 

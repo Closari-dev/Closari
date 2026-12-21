@@ -39,9 +39,9 @@ function roleAssertions(layout: () => Layout): void {
   });
   test("the API role cannot write closari_migrations, and has no other sequence", async () => {
     await expect(asApi("delete from closari_migrations")).rejects.toThrow(/permission denied/);
-    await expect(asApi("select nextval('pyth_updates_id_seq')")).rejects.toThrow(
-      /permission denied/,
-    );
+    // pyth_updates_id_seq was the other sequence; a sequence the owner creates now stands in for it.
+    await layout().createAsOwner("create sequence if not exists roles_probe_seq");
+    await expect(asApi("select nextval('roles_probe_seq')")).rejects.toThrow(/permission denied/);
   });
   test("the indexer writes chain tables but not the API-owned tables", async () => {
     await asIndexer("insert into block_hashes values (1, '\\x01', now())");

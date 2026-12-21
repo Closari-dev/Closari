@@ -253,11 +253,11 @@ describe.skipIf(noPg())("monitor review fixes", () => {
       await s`update y set token = ${bytes(S.token2)}, log_index = log_index + 1`;
       await s`insert into listings select * from y`;
     });
-    await t.sql`insert into settlements (token, day_id, kind, tier, day_void, final) values (${bytes(S.token)}, ${S.day + 50}, 0, 3, 6, true)`;
+    await t.sql`insert into settlements (token, day_id, kind, day_void, final) values (${bytes(S.token)}, ${S.day + 50}, 0, 6, true)`;
     const days = async (now: number) => (await dayVoidData(ix, now)).map((d) => d.dayId);
     expect(await days(closeTs + 100)).not.toContain(S.day + 50);
     expect(await days(closeTs + 1_801)).toContain(S.day + 50);
-    await t.sql`insert into settlements (token, day_id, kind, tier, day_void, final) values (${bytes(S.token2)}, ${S.day + 50}, 0, 3, 0, true)`;
+    await t.sql`insert into settlements (token, day_id, kind, day_void, final) values (${bytes(S.token2)}, ${S.day + 50}, 0, 0, true)`;
     expect(await days(closeTs + 100)).toContain(S.day + 50);
     await t.sql`delete from settlements where day_id = ${S.day + 50}`;
     await t.sql`delete from listings where day_id = ${S.day + 50}`;

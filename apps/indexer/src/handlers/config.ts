@@ -1,5 +1,5 @@
 import { schema } from "@closari/db";
-import type { Hex } from "viem";
+import type { Address } from "viem";
 import type { PageCtx } from "../context.ts";
 import type { Decoded } from "../decode.ts";
 import type { Handler } from "./index.ts";
@@ -15,10 +15,10 @@ const configEvent = (kind: string, after?: (ev: Decoded, pc: PageCtx) => void): 
   },
 });
 
-/** D22: the ticker is resolved once (config, symbol(), local rule, address) and stored on the AssetSet row. */
+/** D22: the ticker is resolved once (config, symbol(), local feed name, address) and stored on the AssetSet row. */
 const ticker = (ev: Decoded, pc: PageCtx) => {
   const a = argsOf(ev);
-  return pc.ix.tickers.resolve(a.addr("token"), (a.raw("asset") as { pythId: Hex }).pythId);
+  return pc.ix.tickers.resolve(a.addr("token"), (a.raw("asset") as { clFeed: Address }).clFeed);
 };
 
 export const CONFIG_HANDLERS: Record<string, Handler> = {

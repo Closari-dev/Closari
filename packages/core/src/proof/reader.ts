@@ -23,10 +23,24 @@ const row = (r: readonly [bigint, bigint, bigint, bigint, bigint]): RoundData =>
   updatedAt: Number(r[3]),
 });
 
-/** A contract revert or an empty return: the round is absent. A transport error, a rate limit or pruned state is not. */
+/** Out of gas or a gas cap: viem files "gas required exceeds allowance" under ExecutionRevertedError, and some nodes
+ *  answer an eth_call that hit their gas cap with an internal error, which viem reads as a contract revert. Neither is
+ *  the contract's answer. */
+const GAS =
+  /gas required exceeds|out of gas|gas limit|exceeds (the )?(block )?gas|intrinsic gas|gas cap|insufficient gas/i;
+const textOf = (x: unknown): string =>
+  x instanceof BaseError
+    ? `${x.shortMessage} ${x.details ?? ""}`
+    : x instanceof Error
+      ? x.message
+      : "";
+
+/** A contract revert or an empty return: the round is absent. A transport error, a rate limit, pruned state, or a
+ *  call that ran out of gas (or hit the node's gas cap) is not. */
 export function isRevert(e: unknown): boolean {
+  if (!(e instanceof BaseError)) return false;
+  if (e.walk((x) => GAS.test(textOf(x))) !== null) return false;
   return (
-    e instanceof BaseError &&
     e.walk(
       (x) =>
         x instanceof ContractFunctionRevertedError ||

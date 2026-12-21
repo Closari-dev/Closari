@@ -7,6 +7,7 @@ import { coreAddresses } from "../../src/events.ts";
 import { loadKnown } from "../../src/known.ts";
 import type { Reader } from "../../src/reader.ts";
 import { TickerBook } from "../../src/tickers.ts";
+import { scenarioEvidence } from "./evidence.ts";
 import { A } from "./logs.ts";
 
 export const CONTRACTS: ServiceContracts = {
@@ -16,7 +17,6 @@ export const CONTRACTS: ServiceContracts = {
   pool: A(0xf4),
   oracle: A(0xf5),
   router: A(0xf6),
-  pyth: A(0xf7),
   staking: A(0xf8),
   usdg: A(0xf9),
   clsr: A(0xfa),
@@ -57,8 +57,8 @@ export async function testCtx(
     tickers: await TickerBook.load(t.db, {
       chainId: 31337,
       config: new Map(),
-      local: ["NVDA", "TSLA"],
       symbol: (x) => reader.symbol(x),
+      description: (f) => reader.description(f),
     }),
     log,
     alerts: new AlertBook(createAlerts({ log }), alertStore(t.sql), "indexer", log),
@@ -67,6 +67,8 @@ export async function testCtx(
     jobs: [],
     recentTrades: new Set(),
     heads: { primary: 0n, secondary: null },
+    evidence: scenarioEvidence(),
+    archive: false,
     ...over,
   };
 }

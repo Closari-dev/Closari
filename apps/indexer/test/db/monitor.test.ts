@@ -144,22 +144,26 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
     expect(await open()).toEqual([]);
   });
 
-  test("an incomplete bundle (recompute null) and a failed verification are warn, never a mismatch", async () => {
-    const [orig] = await t.sql`select recompute_ok, verify_ok, unavailable from proof_bundles`;
-    await t.sql`update proof_bundles set recompute_ok = null, verify_ok = false, unavailable = true`;
+  test("an incomplete bundle and a failed verification are warn; a settled day below level 2 is a separate warn; none is a mismatch", async () => {
+    const [orig] = await t.sql`select recompute_ok, verify_ok, level from proof_bundles`;
+    expect(orig?.level).toBe(2);
+    await t.sql`update proof_bundles set recompute_ok = null, verify_ok = false, level = 0`;
     await cheap.run(ix);
     expect(await open()).toEqual([`proofUnverifiable:${S.token}:${S.day}:warn`]);
-    await t.sql`update proof_bundles set recompute_ok = ${orig?.recompute_ok}, verify_ok = false, unavailable = false`;
+    await t.sql`update proof_bundles set recompute_ok = ${orig?.recompute_ok}, verify_ok = false, level = 2`;
     await cheap.run(ix);
-    expect(await open()).toEqual([`proofUnverifiable:${S.token}:${S.day}:warn`]); // ok = false at level 1
-    await t.sql`update proof_bundles set verify_ok = ${orig?.verify_ok}, unavailable = ${orig?.unavailable}`;
+    expect(await open()).toEqual([`proofUnverifiable:${S.token}:${S.day}:warn`]); // ok = false at level 2
+    await t.sql`update proof_bundles set verify_ok = true, level = 1`;
+    await cheap.run(ix);
+    expect(await open()).toEqual([`proofLevel:${S.token}:${S.day}:warn`]); // rule-checked only: a shortfall
+    await t.sql`update proof_bundles set level = ${orig?.level}`;
     await cheap.run(ix);
     expect(await open()).toEqual([]);
   });
 
   test("void rates and the safety stops from settled days", async () => {
-    await t.sql`insert into settlements (token, day_id, kind, tier, day_void, final)
-      select ${bytes(S.token)}, d, 0, 3, case when d >= ${S.day + 3}::int then 6 else 0 end, true
+    await t.sql`insert into settlements (token, day_id, kind, day_void, final)
+      select ${bytes(S.token)}, d, 0, case when d >= ${S.day + 3}::int then 6 else 0 end, true
       from generate_series(${S.day + 1}::int, ${S.day + 5}::int) d`;
     await cheap.run(ix);
     expect(await open()).toEqual(["dayVoidStop:critical", "dayVoids7d:warn"]);
@@ -200,6 +204,7 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
             token: S.token,
             dayId: S.day + 7,
             refPrice8: 1n,
+            refRoundId: 0n,
             multiplier: 10n ** 18n,
             markets: [A(0xa200)],
           },

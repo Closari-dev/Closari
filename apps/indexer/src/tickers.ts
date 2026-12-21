@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Db, schema } from "@closari/db";
-import { type Address, getAddress, type Hex, keccak256, toBytes } from "viem";
+import { type Address, getAddress } from "viem";
 
 export type TickerSource = "config" | "symbol" | "local" | "address";
 type Entry = { ticker: string; source: TickerSource };
@@ -22,20 +22,18 @@ export function loadAssetsConfig(path: string): Map<string, string> {
   return out;
 }
 
-/** The ticker list DeployLocal draws local tickers from. */
-export function localTickers(): string[] {
-  const p = assetsConfigPath(4663);
-  return existsSync(p)
-    ? ((JSON.parse(readFileSync(p, "utf8")) as { tickers?: string[] }).tickers ?? [])
-    : [];
-}
-
 const clean = (s: string | null): string | null => {
   const t = s?.trim().toUpperCase() ?? "";
   return /^[A-Z0-9.]{1,12}$/.test(t) ? t : null;
 };
 
-/** D22 with spec adjustment 2: config, then symbol(), then (31337) DeployLocal's pythId rule, then the address. */
+/** DeployLocal names each mock feed "RH<T> / USD" (Chainlink settlement spec §11.3): the ticker of a local token. */
+export function tickerOfDescription(d: string | null): string | null {
+  const m = /^RH([A-Z0-9.]{1,12}) \/ USD$/.exec(d?.trim() ?? "");
+  return m?.[1] ?? null;
+}
+
+/** D22 with spec §11.3: config, then symbol(), then (31337) the feed's description, then the address. */
 export class TickerBook {
   private readonly byToken = new Map<Address, Entry>();
   private readonly owner = new Map<string, Address>();
@@ -44,8 +42,8 @@ export class TickerBook {
     private readonly o: {
       chainId: number;
       config: Map<string, string>;
-      local: readonly string[];
       symbol: (token: Address) => Promise<string | null>;
+      description: (feed: Address) => Promise<string | null>;
     },
   ) {}
 
@@ -77,7 +75,7 @@ export class TickerBook {
     this.owner.set(e.ticker, getAddress(token));
   }
 
-  async resolve(token: Address, pythId: Hex): Promise<Entry> {
+  async resolve(token: Address, clFeed: Address): Promise<Entry> {
     const t = getAddress(token);
     const hit = this.byToken.get(t);
     if (hit) return hit;
@@ -86,14 +84,11 @@ export class TickerBook {
       const o = this.owner.get(ticker);
       return o === undefined || o === t ? { ticker, source } : null;
     };
-    const local = () =>
-      this.o.chainId === 31337
-        ? (this.o.local.find((x) => keccak256(toBytes(`local:${x}`)) === pythId.toLowerCase()) ??
-          null)
-        : null;
+    const local = async () =>
+      this.o.chainId === 31337 ? tickerOfDescription(await this.o.description(clFeed)) : null;
     const e = free(this.o.config.get(t.toLowerCase()) ?? null, "config") ??
       free(clean(await this.o.symbol(t)), "symbol") ??
-      free(local(), "local") ?? {
+      free(await local(), "local") ?? {
         ticker: `T${t.slice(2, 10).toUpperCase()}`,
         source: "address" as const,
       };

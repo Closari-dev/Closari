@@ -1,3 +1,4 @@
+import type { proof } from "@closari/core";
 import type { Db, Sql, StreamMessage, Tx } from "@closari/db";
 import type { AlertBook, Logger, ServiceContracts, Severity } from "@closari/service";
 import type { Address, Hex } from "viem";
@@ -57,6 +58,10 @@ export type IndexerCtx = {
   chainId: number;
   contracts: ServiceContracts;
   reader: Reader;
+  /** Feed and token reads for the round evidence and its verification (spec §11.4, §11.5). */
+  evidence: proof.ChainReader;
+  /** The primary RPC serves historical state: bundles are verified at level 3, else level 2. */
+  archive: boolean;
   known: Known;
   tickers: TickerBook;
   log: Logger;

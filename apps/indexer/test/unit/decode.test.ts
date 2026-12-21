@@ -30,7 +30,14 @@ describe("decodeLogs", () => {
         fakeLog(
           marketFactoryAbi,
           "DayListed",
-          { token: S.token, dayId: S.day, refPrice8: 1n, multiplier: 1n, markets: [S.m0, A(0)] },
+          {
+            token: S.token,
+            dayId: S.day,
+            refPrice8: 1n,
+            refRoundId: 0n,
+            multiplier: 1n,
+            markets: [S.m0, A(0)],
+          },
           { address: S.c.factory, block: 8, logIndex: 3 },
         ),
         trade(A(0xbad), 9, 1),

@@ -1,3 +1,4 @@
+import { proof } from "@closari/core";
 import { alertStore, migrate, openDb, refreshPrice1m, type Sql, setState } from "@closari/db";
 import {
   AlertBook,
@@ -23,8 +24,8 @@ import { loadKnown } from "./known.ts";
 import { checkMeta, getCursor, isHalted } from "./meta.ts";
 import { rpcMonitorChain } from "./monitor/data.ts";
 import { monitorJobs, startMonitor } from "./monitor/monitor.ts";
-import { chainReader, type Reader } from "./reader.ts";
-import { assetsConfigPath, loadAssetsConfig, localTickers, TickerBook } from "./tickers.ts";
+import { chainReader, probeArchive, type Reader } from "./reader.ts";
+import { assetsConfigPath, loadAssetsConfig, TickerBook } from "./tickers.ts";
 
 export type TickReport = {
   head: bigint;
@@ -84,7 +85,13 @@ export async function migrateOrRefuse(sql: Sql): Promise<void> {
 
 export async function openIndexer(
   cfg: IndexerConfig,
-  deps: { log?: Logger; fetch?: typeof fetch; reader?: Reader; clients?: ReadClients } = {},
+  deps: {
+    log?: Logger;
+    fetch?: typeof fetch;
+    reader?: Reader;
+    clients?: ReadClients;
+    evidence?: proof.ChainReader;
+  } = {},
 ): Promise<Indexer> {
   const log = deps.log ?? jsonLogger();
   const h = openDb(cfg.databaseUrl, { max: 8, app: "closari-indexer" });
@@ -103,6 +110,7 @@ export async function openIndexer(
     const sink = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl, fetch: deps.fetch });
     const alerts = new AlertBook(sink, alertStore(h.sql), "indexer", log);
     const reader = deps.reader ?? chainReader(rc.client, contracts, log);
+    const archive = cfg.rpcArchive ?? (await probeArchive(rc.client));
     const ctx: IndexerCtx = {
       cfg,
       db: h.db,
@@ -110,12 +118,14 @@ export async function openIndexer(
       chainId: rc.chainId,
       contracts,
       reader,
+      evidence: deps.evidence ?? proof.viemChainReader(rc.client, archive),
+      archive,
       known: await loadKnown(h.db, coreAddresses(contracts)),
       tickers: await TickerBook.load(h.db, {
         chainId: rc.chainId,
         config: loadAssetsConfig(cfg.assetsConfig ?? assetsConfigPath(rc.chainId)),
-        local: localTickers(),
         symbol: (t) => reader.symbol(t),
+        description: (f) => reader.description(f),
       }),
       log,
       alerts,

@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
-  bigserial,
   boolean,
   check,
   index,
@@ -76,12 +75,11 @@ export const assets = pgTable("assets", {
   token: address("token").primaryKey(),
   ticker: text("ticker").notNull().unique(),
   tickerSource: text("ticker_source").notNull(),
-  pythId: hex("pyth_id").notNull(),
   clFeed: address("cl_feed").notNull(),
+  tieBandBps: integer("tie_band_bps").notNull(),
   tickPrice8: i64("tick_price8").notNull(),
   budgetAbove: uint("budget_above").notNull(),
   budgetRange: uint("budget_range").notNull(),
-  budgetUpDown: uint("budget_up_down").notNull(),
   volBps: integer("vol_bps").notNull(),
   listed: boolean("listed").notNull(),
   assetBlock: num("asset_block").notNull(),
@@ -105,12 +103,15 @@ export const listings = pgTable(
     dayId: integer("day_id").notNull(),
     refPrice8: i64("ref_price8").notNull(),
     multiplier: uint("multiplier").notNull(),
-    pythId: hex("pyth_id"),
+    /** The day's tie band (DayInfo.tieBandBps); null when dayInfo could not be read. */
+    tieBandBps: integer("tie_band_bps"),
+    /** The bootstrap reference round (DayListed.refRoundId); 0 on the previous-close path. */
+    refRoundId: uint("ref_round_id").notNull(),
     clFeed: address("cl_feed"),
     createdTs: tz("created_ts"),
     openTs: tz("open_ts"),
     closeTs: tz("close_ts"),
-    /** True when dayInfo could not be read (state gone, or a zero struct): the five columns above are null. */
+    /** True when dayInfo could not be read (state gone, or a zero struct): the factory's columns above are null. */
     readsUnavailable: boolean("reads_unavailable").notNull().default(false),
     markets: jsonb("markets").$type<string[]>().notNull(),
     skipped: jsonb("skipped").$type<{ slot: number; reason: number; label: string }[]>().notNull(),
@@ -302,70 +303,23 @@ export const settlements = pgTable(
   {
     token: address("token").notNull(),
     dayId: integer("day_id").notNull(),
-    kind: smallint("kind").notNull(), // 0 close, 1 open
-    tier: smallint("tier").notNull(),
+    kind: smallint("kind").notNull(), // always 0, the close (1 was the retired open)
     price8: i64("price8"),
-    conf8: uint("conf8"),
-    publishTime: tz("publish_time"),
-    firstSubmitTs: tz("first_submit_ts"),
-    clRoundId: uint("cl_round_id"),
-    clAnswer8: big("cl_answer8"),
-    clUpdatedAt: tz("cl_updated_at"),
-    clFresh: boolean("cl_fresh"),
-    diffBps: uint("diff_bps"),
+    /** From the day's CloseSettled (null for a day that expired): the close round and what the oracle saw. */
+    roundId: uint("round_id"),
+    answer: big("answer"),
+    updatedAt: tz("updated_at"),
+    latestRoundId: uint("latest_round_id"),
+    settler: address("settler"),
     dayVoid: smallint("day_void").notNull().default(0),
     final: boolean("final").notNull(),
     finalKind: text("final_kind"),
     finalTx: hex("final_tx"),
     finalBlock: num("final_block"),
-    tx: hex("tx"),
   },
   (t) => [
     primaryKey({ columns: [t.token, t.dayId, t.kind] }),
     index("settlements_day").on(t.dayId),
-  ],
-);
-
-export const settlementSubmissions = pgTable(
-  "settlement_submissions",
-  {
-    ...evt(),
-    token: address("token").notNull(),
-    dayId: integer("day_id").notNull(),
-    kind: smallint("kind").notNull(),
-    tier: smallint("tier").notNull(),
-    price8: i64("price8").notNull(),
-    conf8: uint("conf8").notNull(),
-    publishTime: tz("publish_time"),
-    sender: address("sender").notNull(),
-    updateSource: text("update_source"),
-    updateData: jsonb("update_data").$type<string[]>(),
-    decoded: jsonb("decoded").$type<Json>(),
-    updateFeeWei: uint("update_fee_wei"),
-  },
-  (t) => [
-    index("settlement_submissions_block").on(t.block),
-    unique("settlement_submissions_tx_log").on(t.tx, t.logIndex),
-    index("settlement_submissions_day").on(t.token, t.dayId, t.kind),
-  ],
-);
-
-export const crossChecks = pgTable(
-  "cross_checks",
-  {
-    ...evt(),
-    token: address("token").notNull(),
-    dayId: integer("day_id").notNull(),
-    roundId: uint("round_id").notNull(),
-    answer: big("answer").notNull(),
-    updatedAt: tz("updated_at"),
-    fresh: boolean("fresh").notNull(),
-    diffBps: uint("diff_bps").notNull(),
-  },
-  (t) => [
-    index("cross_checks_block").on(t.block),
-    unique("cross_checks_tx_log").on(t.tx, t.logIndex),
-    index("cross_checks_day").on(t.token, t.dayId),
   ],
 );
 
@@ -383,6 +337,50 @@ export const settlementFinals = pgTable(
     index("settlement_finals_block").on(t.block),
     unique("settlement_finals_tx_log").on(t.tx, t.logIndex),
     index("settlement_finals_day").on(t.token, t.dayId),
+  ],
+);
+
+/** CloseSettled (Chainlink settlement spec §10.1): one row per settled day; `sender` is the settler (tx.from). */
+export const closeSettlements = pgTable(
+  "close_settlements",
+  {
+    ...evt(),
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    roundId: uint("round_id").notNull(),
+    answer: big("answer").notNull(),
+    updatedAt: tz("updated_at"),
+    latestRoundId: uint("latest_round_id").notNull(),
+    dayVoid: smallint("day_void").notNull(),
+    sender: address("sender").notNull(),
+  },
+  (t) => [
+    index("close_settlements_block").on(t.block),
+    unique("close_settlements_tx_log").on(t.tx, t.logIndex),
+    index("close_settlements_day").on(t.token, t.dayId),
+  ],
+);
+
+/** The evidence rounds of a final day (spec §11.4), read through the proxy when its bundle is built: the close round,
+ *  the round after it, the latest round at settlement and the next phase's earliest round. `block` is the DayFinal
+ *  block, so a reorg from there deletes them with the bundle. */
+export const closeRounds = pgTable(
+  "close_rounds",
+  {
+    token: address("token").notNull(),
+    dayId: integer("day_id").notNull(),
+    role: text("role").notNull(),
+    roundId: uint("round_id").notNull(),
+    answer: big("answer").notNull(),
+    startedAt: tz("started_at"),
+    updatedAt: tz("updated_at"),
+    block: num("block").notNull(),
+    fetchedAt: tz("fetched_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.token, t.dayId, t.role] }),
+    index("close_rounds_block").on(t.block),
+    check("close_rounds_role", sql`role in ('close', 'next', 'latest', 'phaseFirst')`),
   ],
 );
 
@@ -404,29 +402,6 @@ export const settlementActions = pgTable(
   ],
 );
 
-export const pythUpdates = pgTable(
-  "pyth_updates",
-  {
-    id: bigserial("id", { mode: "number" }).primaryKey(),
-    pythId: hex("pyth_id").notNull(),
-    publishTime: tz("publish_time").notNull(),
-    prevPublishTime: tz("prev_publish_time"),
-    price: i64("price").notNull(),
-    conf: uint("conf").notNull(),
-    expo: integer("expo").notNull(),
-    raw: hex("raw").notNull(),
-    fetchedAt: tz("fetched_at").notNull().defaultNow(),
-    source: text("source").notNull(),
-    tx: hex("tx").notNull(),
-    block: num("block").notNull(),
-  },
-  (t) => [
-    index("pyth_updates_block").on(t.block),
-    unique("pyth_updates_tx_feed_time").on(t.tx, t.pythId, t.publishTime),
-    index("pyth_updates_feed_time").on(t.pythId, t.publishTime),
-  ],
-);
-
 export const proofBundles = pgTable(
   "proof_bundles",
   {
@@ -438,7 +413,9 @@ export const proofBundles = pgTable(
     verifyOk: boolean("verify_ok").notNull(),
     /** null: no recompute ran (an incomplete bundle); false is a recompute that differs from the chain. */
     recomputeOk: boolean("recompute_ok"),
-    unavailable: boolean("unavailable").notNull(),
+    /** Which reads verified it: "none" (the record alone), "current" (rounds at current state), "archive" (also the
+     *  settlement block). */
+    rpc: text("rpc").notNull().default("none"),
     builtBlock: num("built_block").notNull(),
     builtAt: tz("built_at").notNull().defaultNow(),
   },

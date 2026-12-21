@@ -100,10 +100,9 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
       (await a.t.sql`select count(*)::int as n from pnl where result_at_final is not null`)[0]?.n,
     ).toBe(0);
     expect((await a.t.sql`select count(*)::int as n from claims`)[0]?.n).toBe(0);
-    expect([...(await a.t.sql`select kind, final from settlements order by kind`)]).toEqual([
-      { kind: 0, final: true },
-      { kind: 1, final: true },
-    ]);
+    expect([
+      ...(await a.t.sql`select kind, final, final_kind from settlements order by kind`),
+    ]).toEqual([{ kind: 0, final: true, final_kind: "settled" }]);
     expect(await dump(a.t.sql)).toEqual(await dump((await indexed(22)).t.sql));
   });
 
@@ -222,7 +221,7 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
     };
     expect(await reconcile(a.ix)).toBe("retry");
     expect(await cursorOf(a.t)).toBe(S.lastBlock);
-    expect((await a.t.sql`select count(*)::int as n from settlement_actions`)[0]?.n).toBe(4);
+    expect((await a.t.sql`select count(*)::int as n from settlement_actions`)[0]?.n).toBe(3);
     reads29 = -100;
     expect(
       await (a.ix.beforeIngest[0] as (ix: typeof a.ix) => Promise<unknown>)(a.ix),

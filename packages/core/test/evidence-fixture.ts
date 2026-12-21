@@ -213,3 +213,12 @@ export function stubReader(b: proof.Bundle, o: StubOptions = {}): proof.ChainRea
     },
   };
 }
+
+/** The same day voided CORP_ACTION: the price is still stored, every market voids, and the pause was never read. */
+export function corpActionBundle(): proof.Bundle {
+  const b = settledBundle();
+  b.close.dayVoid = "CORP_ACTION";
+  b.close.guards = { ...(b.close.guards as proof.Guards), corpAction: true, oraclePaused: null };
+  b.markets = marketsFor({ price8: PRICE8, dayVoid: settlement.VoidReason.CORP_ACTION });
+  return b;
+}

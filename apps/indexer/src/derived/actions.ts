@@ -7,9 +7,7 @@ import { argsOf, base } from "../handlers/util.ts";
 const SETTLE = toFunctionSelector("settleMarkets(address,uint32,uint256,uint256)");
 const MARKS = new Set([
   "factory.DayListed",
-  "oracle.OpenRecorded",
-  "oracle.OpenFinal",
-  "oracle.CloseSubmitted",
+  "oracle.CloseSettled",
   "oracle.DayFinal",
   "market.Resolved",
   "market.Voided",
@@ -27,29 +25,15 @@ function actionOf(
   oracle: Address,
 ): Action | null {
   const a = argsOf(e);
-  const sameTxTierA = (name: string) =>
-    page.some((x) => x.tx === e.tx && x.name === name && Number(x.args.tier) === 3);
   switch (`${e.contract}.${e.name}`) {
     case "factory.DayListed":
       return { action: "listDay", token: a.addr("token"), dayId: a.num("dayId") };
-    case "oracle.OpenRecorded":
-      return { action: "recordOpen", token: a.addr("token"), dayId: a.num("dayId") };
-    case "oracle.CloseSubmitted":
-      return { action: "submitClose", token: a.addr("token"), dayId: a.num("dayId") };
-    case "oracle.OpenFinal":
-      if (sameTxTierA("OpenRecorded")) return null;
-      return {
-        action: a.num("dayVoid") === 7 ? "voidNoOpen" : "finalizeOpen",
-        token: a.addr("token"),
-        dayId: a.num("dayId"),
-      };
+    case "oracle.CloseSettled":
+      return { action: "settleClose", token: a.addr("token"), dayId: a.num("dayId") };
     case "oracle.DayFinal":
-      if (sameTxTierA("CloseSubmitted")) return null;
-      return {
-        action: a.num("dayVoid") === 6 ? "voidExpired" : "finalizeClose",
-        token: a.addr("token"),
-        dayId: a.num("dayId"),
-      };
+      // settleClose's DayFinal is counted with its CloseSettled; a DayFinal alone is voidExpired.
+      if (page.some((x) => x.tx === e.tx && x.name === "CloseSettled")) return null;
+      return { action: "voidExpired", token: a.addr("token"), dayId: a.num("dayId") };
     default:
       if (seen.has(e.tx) || !to || getAddress(to) !== oracle || !input.startsWith(SETTLE))
         return null;

@@ -1,10 +1,18 @@
-import { housePoolAbi, iUSDGAbi, lMSRMarketAbi } from "@closari/core";
+import { housePoolAbi, iUSDGAbi, lMSRMarketAbi, proof } from "@closari/core";
 import { toAddress } from "@closari/db";
 import { mapLimit, type ServiceContracts } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
-import type { Address, PublicClient } from "viem";
+import { type Address, type PublicClient, parseAbi } from "viem";
 import type { IndexerCtx } from "../context.ts";
-import type { BundleRow, DayVoids, MarketLive, PoolLive, VoidLoss } from "./checks.ts";
+import type {
+  BundleRow,
+  DayVoids,
+  FeedRow,
+  MarketLive,
+  PoolLive,
+  SettledRound,
+  VoidLoss,
+} from "./checks.ts";
 
 /** Every read is pinned to `block` (the indexer's cursor): one block's state, the one the database holds. */
 export type MonitorChain = {
@@ -12,7 +20,72 @@ export type MonitorChain = {
   markets(addresses: Address[], block: bigint): Promise<Omit<MarketLive, "returned">[]>;
   /** Both RPC heads; absent in stubs (the indexer's last tick is used). */
   heads?(): Promise<{ primary: bigint; secondary: bigint | null; secondaryDown: boolean }>;
+  /** The Chainlink proxies, at the head (spec §11.6); absent in stubs, which then skip the feed checks. */
+  feeds?: FeedChain;
 };
+
+export type FeedRead = { roundId: bigint; answer: bigint; updatedAt: number };
+/** Answers null only for a contract revert or an empty return (proof.isRevert); a transport error, a rate limit or a
+ *  timeout is thrown, so an RPC outage fails the job (and raises jobFailed) instead of reading as "no data". */
+export type FeedChain = {
+  /** latestRoundData through the proxy; null when it reverts. */
+  latest(feed: Address): Promise<FeedRead | null>;
+  /** accessController(); null when the proxy has no such function or reverts. */
+  accessController(feed: Address): Promise<Address | null>;
+  /** The answers of the current phase's rounds written at or after `since`, oldest first (at most `max` reads). */
+  answersSince(feed: Address, since: number, max: number): Promise<bigint[]>;
+};
+
+const feedAbi = parseAbi([
+  "function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)",
+  "function getRoundData(uint80) view returns (uint80, int256, uint256, uint256, uint80)",
+  "function accessController() view returns (address)",
+]);
+const MASK64 = (1n << 64n) - 1n;
+
+export function rpcFeedChain(client: PublicClient): FeedChain {
+  const round = async (feed: Address, functionName: string, args: unknown[]) => {
+    try {
+      const r = (await client.readContract({
+        address: feed,
+        abi: feedAbi,
+        functionName,
+        args,
+      } as never)) as readonly [bigint, bigint, bigint, bigint, bigint];
+      return { roundId: r[0], answer: r[1], updatedAt: Number(r[3]) };
+    } catch (e) {
+      if (proof.isRevert(e)) return null;
+      throw e;
+    }
+  };
+  return {
+    latest: (feed) => round(feed, "latestRoundData", []),
+    async accessController(feed) {
+      try {
+        return (await client.readContract({
+          address: feed,
+          abi: feedAbi,
+          functionName: "accessController",
+        } as never)) as Address;
+      } catch (e) {
+        if (proof.isRevert(e)) return null;
+        throw e;
+      }
+    },
+    async answersSince(feed, since, max) {
+      const last = await round(feed, "latestRoundData", []);
+      if (!last) return [];
+      const phase = last.roundId >> 64n;
+      const out: bigint[] = [];
+      for (let n = last.roundId & MASK64, i = 0; n >= 1n && i < max; n--, i++) {
+        const r = await round(feed, "getRoundData", [(phase << 64n) | n]);
+        if (!r || r.updatedAt === 0 || r.updatedAt < since) break;
+        out.push(r.answer);
+      }
+      return out.reverse();
+    },
+  };
+}
 
 export function rpcMonitorChain(
   client: PublicClient,
@@ -28,6 +101,7 @@ export function rpcMonitorChain(
   ) =>
     client.readContract({ address, abi, functionName, args, blockNumber } as never) as Promise<T>;
   return {
+    feeds: rpcFeedChain(client),
     async heads() {
       const primary = await client.getBlockNumber({ cacheTime: 0 });
       const secondary = client2
@@ -132,10 +206,11 @@ export async function bundleData(ix: IndexerCtx): Promise<BundleRow[]> {
     level: number;
     verify_ok: boolean;
     recompute_ok: boolean | null;
-    unavailable: boolean;
+    expired: boolean;
   }>(
     ix,
-    dsql`select token, day_id, level, verify_ok, recompute_ok, unavailable from proof_bundles`,
+    dsql`select token, day_id, level, verify_ok, recompute_ok,
+           coalesce(bundle->'close'->>'finalKind' = 'expired', false) as expired from proof_bundles`,
   );
   return rows.map((r) => ({
     token: toAddress(r.token),
@@ -143,7 +218,42 @@ export async function bundleData(ix: IndexerCtx): Promise<BundleRow[]> {
     level: r.level,
     ok: r.verify_ok,
     recomputeOk: r.recompute_ok,
-    unavailable: r.unavailable,
+    expired: r.expired,
+  }));
+}
+
+/** The listed assets' feeds and bands. */
+export async function feedRows(ix: IndexerCtx): Promise<FeedRow[]> {
+  const rows = await q<{ token: Buffer; ticker: string; cl_feed: Buffer; tie_band_bps: number }>(
+    ix,
+    dsql`select token, ticker, cl_feed, tie_band_bps from assets where listed order by ticker`,
+  );
+  return rows.map((r) => ({
+    token: toAddress(r.token),
+    ticker: r.ticker,
+    feed: toAddress(r.cl_feed),
+    tieBandBps: r.tie_band_bps,
+  }));
+}
+
+/** The asset's latest two settled days read through `feed` (newest first): their close round, the latest round at
+ *  settlement and when they settled (spec §16: an aggregator switch shows in these phases). */
+export async function settledRounds(
+  ix: IndexerCtx,
+  token: Address,
+  feed: Address,
+): Promise<SettledRound[]> {
+  const rows = await q<{ r: string; l: string; at: string }>(
+    ix,
+    dsql`select c.round_id::text as r, c.latest_round_id::text as l, extract(epoch from c.ts)::bigint::text as at
+         from close_settlements c join listings li on li.token = c.token and li.day_id = c.day_id
+         where c.token = ${Buffer.from(token.slice(2), "hex")} and li.cl_feed = ${Buffer.from(feed.slice(2), "hex")}
+         order by c.day_id desc, c.block desc, c.log_index desc limit 2`,
+  );
+  return rows.map((r) => ({
+    roundId: BigInt(r.r),
+    latestRoundId: BigInt(r.l),
+    settledAt: Number(r.at),
   }));
 }
 

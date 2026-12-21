@@ -27,7 +27,7 @@ import {
   tieZoneBounds,
 } from "../settlement/rules.ts";
 
-export const VERIFIER_VERSION = "core-chainlink-1";
+export const VERIFIER_VERSION = "core-chainlink-2";
 
 export type EvidenceRound = {
   roundId: string;
@@ -43,7 +43,9 @@ export type AfterEvidence =
   | { kind: "phaseEnd"; nextPhaseFirst: { roundId: string; updatedAt: number } | null };
 export type Guards = {
   corpAction: boolean;
-  oraclePaused: boolean;
+  /** null on a corporate-action day: the oracle stops at the corporate-action guard and never reads the pause, so
+   *  the record cannot say what it was (unverified at every level). */
+  oraclePaused: boolean | null;
   answerOk: boolean;
   ageSec: number;
   staleMaxSec: number;
@@ -139,8 +141,9 @@ const LEVEL1 = [
   "close.recompute",
   "markets.tieZones",
   "markets.recompute",
+  "markets.settlePrice",
 ];
-const EXPIRED = ["close.expired", "close.recompute", "markets.recompute"];
+const EXPIRED = ["close.expired", "close.recompute", "markets.recompute", "markets.settlePrice"];
 const LEVEL2 = ["chain.round", "chain.after", "chain.phase"];
 const LEVEL3 = ["archive.latest", "archive.token"];
 
@@ -219,7 +222,10 @@ export function bundleProblems(b: Bundle): string[] {
       want(UINT.test(c.latestRoundIdAtSettle), "close.latestRoundIdAtSettle");
     if (c.guards)
       want(
-        isInt(c.guards.ageSec) &&
+        typeof c.guards.corpAction === "boolean" &&
+          (typeof c.guards.oraclePaused === "boolean" ||
+            (c.guards.oraclePaused === null && c.guards.corpAction)) &&
+          isInt(c.guards.ageSec) &&
           isInt(c.guards.staleMaxSec) &&
           UINT.test(c.guards.refPrice8) &&
           RATIO.test(c.guards.jumpRatio),
@@ -243,6 +249,7 @@ export function bundleProblems(b: Bundle): string[] {
         `${at}.voidReason`,
       );
       want(m.winner === null || isInt(m.winner), `${at}.winner`);
+      want(m.settlePrice8 === null || INT.test(m.settlePrice8), `${at}.settlePrice8`);
     });
   } catch (e) {
     out.push(`unreadable bundle: ${e instanceof Error ? e.message : String(e)}`);
@@ -309,6 +316,14 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
   }
   const markets = recomputeMarkets(b, close, notes);
   checks["markets.recompute"] = markets.every((m) => m.matches !== false);
+  // Each market's on-chain settle price (Resolved.settlePrice8) is the day's close: the oracle passes it through.
+  checks["markets.settlePrice"] = b.markets.every(
+    (m) => m.settlePrice8 === null || BigInt(m.settlePrice8) === BigInt(c.price8),
+  );
+  if (c.guards?.corpAction)
+    notes.push(
+      "On a corporate-action day the oracle does not read the pause flag: guards.oraclePaused was not checked.",
+    );
 
   const all = (names: string[]) => names.every((n) => checks[n] === true);
   let level: 0 | 1 | 2 | 3 = 0;
@@ -339,7 +354,13 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
     ok: Object.values(checks).every(Boolean),
     checks,
     notes,
-    recomputeOk: (checks["close.recompute"] ?? true) && checks["markets.recompute"] === true,
+    // Level 3 recomputes the corporate-action and pause voids from the token's state: a definite disagreement there
+    // (never a failed read, which leaves the check unset) is a recompute mismatch too.
+    recomputeOk:
+      (checks["close.recompute"] ?? true) &&
+      checks["markets.recompute"] === true &&
+      checks["markets.settlePrice"] === true &&
+      checks["archive.token"] !== false,
     verifier: VERIFIER_VERSION,
     rpc,
     verifiedAtBlock,
@@ -387,7 +408,8 @@ function ruleChecks(
   const ref = BigInt(b.refPrice8);
   const dayVoid = closeGuards({
     corpAction: g.corpAction,
-    oraclePaused: g.oraclePaused,
+    // Never read on a corporate-action day (bundleProblems allows null only then).
+    oraclePaused: g.oraclePaused ?? false,
     answer,
     updatedAt: r.updatedAt,
     closeTs: C,
@@ -497,7 +519,7 @@ async function chainChecks(
 }
 
 const SAME_BLOCK =
-  "changed later in the settlement block, so the end-of-block state is not necessarily what the settlement saw; it was not checked.";
+  "changed within the settlement block; whether before or after the settlement transaction cannot be told, so it was not checked.";
 
 /** Level 3: the oracle's view at the settlement block, and the corporate-action and pause voids recomputed. An archive
  *  read gives the state at the end of that block: a difference that the block itself explains (the state one block
@@ -520,6 +542,9 @@ async function archiveChecks(
   if (latest === null) checks["archive.latest"] = false;
   else if (latest !== undefined) {
     if (latest.roundId === stored) checks["archive.latest"] = true;
+    // The proxy's phase cannot change between the settlement and the end of its block without an aggregator switch
+    // in that block, which the record cannot account for: a failure, never a note.
+    else if (phaseOf(latest.roundId) !== phaseOf(stored)) checks["archive.latest"] = false;
     else if (latest.roundId > stored && before !== null) {
       // A round written in the settlement block after the settling transaction: one block earlier the feed's latest
       // round is at or before the stored one.

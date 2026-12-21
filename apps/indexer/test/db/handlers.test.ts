@@ -25,8 +25,7 @@ const counts = async (t: TestDb) => {
     "trades",
     "price_points",
     "claim_events",
-    "settlement_submissions",
-    "cross_checks",
+    "close_settlements",
     "settlement_finals",
     "pool_events",
     "fee_distributions",
@@ -47,9 +46,8 @@ const EXPECTED = {
   trades: 4,
   price_points: 9,
   claim_events: 2,
-  settlement_submissions: 2,
-  cross_checks: 1,
-  settlement_finals: 2,
+  close_settlements: 1,
+  settlement_finals: 1,
   pool_events: 10,
   fee_distributions: 1,
   router_events: 5,
@@ -80,14 +78,20 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
         count("trade") >= 4 &&
         count("prices") >= 4 &&
         count("market") >= 3 &&
-        count("settlement") >= 4,
+        count("settlement") >= 1,
       "the notifications",
     );
     const types = got.map((p) => JSON.parse(p).type);
     expect(types.filter((x) => x === "trade").length).toBe(4);
     expect(types.filter((x) => x === "prices").length).toBe(4);
     expect(types.filter((x) => x === "market").length).toBe(3);
-    expect(types.filter((x) => x === "settlement").length).toBe(4);
+    expect(types.filter((x) => x === "settlement").length).toBe(1);
+    expect(got.map((p) => JSON.parse(p)).find((m) => m.type === "settlement")).toMatchObject({
+      final: true,
+      dayVoid: "NONE",
+      price8: S.closePrice8.toString(),
+      roundId: S.closeRound.toString(),
+    });
     await sub.unlisten();
   });
 
@@ -97,11 +101,13 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
     expect(await counts(t)).toEqual(EXPECTED);
   });
 
-  test("row details: skip reason 5 labelled, listing snapshot, trade columns, stored reads", async () => {
+  test("row details: skip reason 1 labelled, listing snapshot, trade columns, stored reads", async () => {
     const [skip] = await t.sql`select slot, reason, label from market_skips`;
-    expect(skip).toEqual({ slot: 1, reason: 5, label: "UPDOWN_AFTER_OPEN" });
-    const [l] = await t.sql`select skipped, markets from listings`;
-    expect(l?.skipped).toEqual([{ slot: 1, reason: 5, label: "UPDOWN_AFTER_OPEN" }]);
+    expect(skip).toEqual({ slot: 1, reason: 1, label: "STRIKE_COLLAPSED" });
+    const [l] =
+      await t.sql`select skipped, markets, tie_band_bps, ref_round_id::text as r from listings`;
+    expect(l?.skipped).toEqual([{ slot: 1, reason: 1, label: "STRIKE_COLLAPSED" }]);
+    expect([l?.tie_band_bps, l?.r]).toEqual([50, S.refRound.toString()]);
     expect(((l?.markets ?? []) as string[])[1]).toBe(A(0));
     const [asset] =
       await t.sql`select args->>'ticker' as ticker, args->>'tickerSource' as src from config_events where kind = 'AssetSet'`;
@@ -203,6 +209,7 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
             token: S.token2,
             dayId: S.day,
             refPrice8: 1n,
+            refRoundId: 0n,
             multiplier: 10n ** 18n,
             markets: [A(0xa100)],
           },
@@ -213,33 +220,34 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
     expect(r.findings.map((f) => f.key)).toEqual([`startBlockAfterAssets:${S.token2}`]);
   });
 
-  test("a huge diffBps and an out-of-range updatedAt do not stop ingestion", async () => {
+  test("a huge answer and an out-of-range updatedAt in CloseSettled do not stop ingestion", async () => {
     const d = await freshDatabase();
     try {
       const ix = await testCtx(d, scenarioReader());
-      const huge = 2n ** 70n;
+      const huge = -(2n ** 200n);
       await ingestPage(ix, {
         from: 1n,
         to: 9n,
         logs: [
           fakeLog(
             settlementOracleAbi,
-            "CrossCheck",
+            "CloseSettled",
             {
               token: S.token,
               dayId: S.day,
-              roundId: 1n,
-              clAnswer: 1n,
+              roundId: 2n ** 79n,
+              answer: huge,
               updatedAt: 2n ** 60n,
-              fresh: false,
-              diffBps: huge,
+              latestRoundId: 1n,
+              dayVoid: 8,
             },
             { address: S.c.oracle, block: 8, logIndex: 0 },
           ),
         ],
       });
-      const [r] = await d.sql`select diff_bps::text as d, updated_at from cross_checks`;
-      expect(r).toEqual({ d: huge.toString(), updated_at: null });
+      const [r] =
+        await d.sql`select answer::text as a, updated_at, round_id::text as id from close_settlements`;
+      expect(r).toEqual({ a: huge.toString(), updated_at: null, id: (2n ** 79n).toString() });
     } finally {
       await d.drop();
     }
@@ -261,7 +269,8 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
         createdTs: null,
         openTs: null,
         closeTs: null,
-        pythId: null,
+        tieBandBps: null,
+        refRoundId: null,
         clFeed: null,
         multiplierSnapshot: null,
         refPrice8: null,
@@ -273,7 +282,7 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
         await d.sql`select receiver is null as r, requested_at is null as t, reads_unavailable as f from pool_events where kind = 'withdrawQueued'`;
       expect(q).toEqual({ r: true, t: true, f: true });
       const [l] =
-        await d.sql`select pyth_id is null as p, created_ts is null as c, reads_unavailable as f from listings`;
+        await d.sql`select tie_band_bps is null as p, created_ts is null as c, reads_unavailable as f from listings`;
       expect(l).toEqual({ p: true, c: true, f: true });
       const al =
         await d.sql`select severity from alerts where code = 'readUnavailable' order by key`;

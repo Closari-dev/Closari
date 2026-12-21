@@ -1,14 +1,6 @@
-import { feeRouterAbi, housePoolAbi, iLMSRMarketAbi, marketFactoryAbi } from "@closari/core";
+import { feeRouterAbi, housePoolAbi, iLMSRMarketAbi, marketFactoryAbi, proof } from "@closari/core";
 import { type Logger, type ServiceContracts, safeErrorText } from "@closari/service";
-import {
-  type Address,
-  BaseError,
-  ContractFunctionRevertedError,
-  ContractFunctionZeroDataError,
-  type Hex,
-  type PublicClient,
-  parseAbi,
-} from "viem";
+import { type Address, BaseError, type Hex, type PublicClient, parseAbi } from "viem";
 
 /** `available: false`: the factory's dayInfo could not be read (a zero struct for a listed day); every field except
  *  `markets` is then null and the row is stored flagged, not as zeros. */
@@ -17,8 +9,9 @@ export type DayInfoRead = {
   createdTs: number | null;
   openTs: number | null;
   closeTs: number | null;
-  pythId: Hex | null;
   clFeed: Address | null;
+  tieBandBps: number | null;
+  refRoundId: bigint | null;
   multiplierSnapshot: bigint | null;
   refPrice8: bigint | null;
   markets: Address[];
@@ -61,20 +54,13 @@ export type PoolSnap = {
   tradedLive: bigint;
 };
 export type TxRead = { from: Address; to: Address | null; input: Hex; value: bigint };
-/** `error` is set by the call tracer on a frame that reverted or failed: its state changes (and its subtree) did not happen. */
-export type CallFrame = {
-  from: Address;
-  to?: Address;
-  input: Hex;
-  error?: string;
-  calls?: CallFrame[];
-};
-
 export type Reader = {
   block(n: bigint): Promise<{ hash: Hex; timestamp: number }>;
   dayInfo(token: Address, dayId: number, block: bigint): Promise<DayInfoRead>;
   marketConfig(market: Address, block: bigint): Promise<MarketConfigRead>;
   symbol(token: Address): Promise<string | null>;
+  /** The Chainlink proxy's description(); null when it has none (a revert or empty data). */
+  description(feed: Address): Promise<string | null>;
   request(id: bigint, block: bigint): Promise<RequestRead>;
   builderClaimed(builder: Address, market: Address, block: bigint): Promise<boolean>;
   claimable(market: Address, account: Address, block: bigint): Promise<bigint>;
@@ -83,9 +69,6 @@ export type Reader = {
   poolSnapshot(block: bigint): Promise<PoolSnap | null>;
   tx(hash: Hex): Promise<TxRead>;
   receipt(hash: Hex): Promise<{ gasUsed: bigint }>;
-  /** debug_traceTransaction with the call tracer; null when the RPC does not offer it. */
-  trace(hash: Hex): Promise<CallFrame | null>;
-  updateFee(updateData: readonly Hex[], block: bigint): Promise<bigint>;
 };
 
 /** The node no longer keeps state that old: only then may a read be answered from the head. */
@@ -100,31 +83,8 @@ export function isStateUnavailable(e: unknown): boolean {
   );
 }
 
-const TRACE_UNSUPPORTED =
-  /method .*(not (found|supported|available|allowed)|disabled)|does not exist|unsupported method|method not found/i;
-/** An RPC that does not offer debug_traceTransaction (method not found or supported, a disabled namespace, or state
- *  too old to trace). Anything else (a timeout, a 429, a 5xx, a dropped connection) is transient and must be thrown. */
-export function isTraceUnsupported(e: unknown): boolean {
-  if (isStateUnavailable(e)) return true;
-  if (!(e instanceof BaseError)) return false;
-  return (
-    e.walk((x) => {
-      const o = x as { code?: unknown; status?: unknown };
-      if (o.code === -32601 || o.code === -32004) return true;
-      if (o.status === 404 || o.status === 405 || o.status === 501) return true;
-      return x instanceof BaseError && TRACE_UNSUPPORTED.test(`${x.shortMessage} ${x.details}`);
-    }) !== null
-  );
-}
-
-const isRevert = (e: unknown): boolean =>
-  e instanceof BaseError &&
-  e.walk(
-    (x) => x instanceof ContractFunctionRevertedError || x instanceof ContractFunctionZeroDataError,
-  ) !== null;
-
 const symbolAbi = parseAbi(["function symbol() view returns (string)"]);
-const pythFeeAbi = parseAbi(["function getUpdateFee(bytes[] updateData) view returns (uint256)"]);
+const descriptionAbi = parseAbi(["function description() view returns (string)"]);
 
 export function chainReader(client: PublicClient, c: ServiceContracts, log: Logger): Reader {
   /** Reads at `block`. Only a node that has pruned that state answers at the head instead (logged); a node that has
@@ -158,8 +118,9 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
           createdTs: bigint;
           openTs: bigint;
           closeTs: bigint;
-          pythId: Hex;
           clFeed: Address;
+          tieBandBps: number;
+          refRoundId: bigint;
           multiplierSnapshot: bigint;
           refPrice8: bigint;
           markets: readonly Address[];
@@ -172,8 +133,9 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
           createdTs: null,
           openTs: null,
           closeTs: null,
-          pythId: null,
           clFeed: null,
+          tieBandBps: null,
+          refRoundId: null,
           multiplierSnapshot: null,
           refPrice8: null,
           markets,
@@ -183,8 +145,9 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
         createdTs: Number(d.createdTs),
         openTs: Number(d.openTs),
         closeTs: Number(d.closeTs),
-        pythId: d.pythId,
         clFeed: d.clFeed,
+        tieBandBps: Number(d.tieBandBps),
+        refRoundId: BigInt(d.refRoundId),
         multiplierSnapshot: d.multiplierSnapshot,
         refPrice8: d.refPrice8,
         markets,
@@ -233,7 +196,15 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
         return await read<string>(token, symbolAbi, "symbol", []);
       } catch (e) {
         // A token with no symbol() (a revert, or empty return data) has none; a network or node error is not that.
-        if (isRevert(e)) return null;
+        if (proof.isRevert(e)) return null;
+        throw e;
+      }
+    },
+    async description(feed) {
+      try {
+        return await read<string>(feed, descriptionAbi, "description", []);
+      } catch (e) {
+        if (proof.isRevert(e)) return null;
         throw e;
       }
     },
@@ -324,21 +295,6 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
       const r = await client.getTransactionReceipt({ hash });
       return { gasUsed: r.gasUsed };
     },
-    async trace(hash) {
-      try {
-        return (await client.request({
-          method: "debug_traceTransaction" as never,
-          params: [hash, { tracer: "callTracer" }] as never,
-        })) as CallFrame;
-      } catch (e) {
-        if (isTraceUnsupported(e)) return null;
-        throw e;
-      }
-    },
-    updateFee: (updateData, block) =>
-      at("getUpdateFee", block, (b) =>
-        read<bigint>(c.pyth, pythFeeAbi, "getUpdateFee", [updateData], b),
-      ),
   };
 }
 
@@ -362,6 +318,7 @@ export function memoReader(r: Reader): Reader {
     dayInfo: wrap("dayInfo", r.dayInfo),
     marketConfig: wrap("marketConfig", r.marketConfig),
     symbol: wrap("symbol", r.symbol),
+    description: wrap("description", r.description),
     request: wrap("request", r.request),
     builderClaimed: wrap("builderClaimed", r.builderClaimed),
     claimable: wrap("claimable", r.claimable),
@@ -369,7 +326,20 @@ export function memoReader(r: Reader): Reader {
     poolSnapshot: wrap("poolSnapshot", r.poolSnapshot),
     tx: wrap("tx", r.tx),
     receipt: wrap("receipt", r.receipt),
-    trace: wrap("trace", r.trace),
-    updateFee: wrap("updateFee", r.updateFee),
   };
+}
+
+/** C22: does the RPC serve historical state? An eth_getBalance 10,000 blocks back (block 1 on a young chain). */
+export async function probeArchive(client: PublicClient): Promise<boolean> {
+  try {
+    const head = await client.getBlockNumber({ cacheTime: 0 });
+    const old = head > 10_000n ? head - 10_000n : 1n;
+    await client.getBalance({
+      address: "0x0000000000000000000000000000000000000000",
+      blockNumber: old,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }

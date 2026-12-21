@@ -15,6 +15,13 @@
       "when": 1797732960462,
       "tag": "0001_timescale",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797872543824,
+      "tag": "0002_chainlink",
+      "breakpoints": true
     }
   ]
 }

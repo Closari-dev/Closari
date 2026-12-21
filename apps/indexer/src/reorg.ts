@@ -23,7 +23,9 @@ const addr = (b: Uint8Array) => getAddress(`0x${Buffer.from(b).toString("hex")}`
 const k = (...p: (string | number)[]) => p.join("|");
 const HYPER = new Set<string>(HYPERTABLES);
 /** Event tables with a `tx` column: a page finding keyed to one of their transactions dies with the row. */
-const TX_TABLES = EVENT_TABLES.filter((t) => t !== "price_points" && t !== "proof_bundles");
+const TX_TABLES = EVENT_TABLES.filter(
+  (t) => t !== "price_points" && t !== "proof_bundles" && t !== "close_rounds",
+);
 
 /** The chain no longer has the stored hash just below the fork: a rewind there would keep rows of a dead branch. */
 export class ForkBelowError extends Error {
@@ -164,11 +166,10 @@ export async function touchedFrom(
     t.claims.add(k(addr(r.m), addr(r.a)));
     t.pnl.add(k(addr(r.m), addr(r.a)));
   }
-  for (const r of await q<{ t: Buffer; d: number; k: number }>(dsql`
-      select token as t, day_id as d, kind as k from settlement_submissions where block >= ${fork}
-      union select token, day_id, kind from settlement_finals where block >= ${fork}
-      union select token, day_id, 0 from cross_checks where block >= ${fork}`))
-    t.settlements.add(k(addr(r.t), Number(r.d), Number(r.k)));
+  for (const r of await q<{ t: Buffer; d: number }>(dsql`
+      select token as t, day_id as d from close_settlements where block >= ${fork}
+      union select token, day_id from settlement_finals where block >= ${fork}`))
+    t.settlements.add(k(addr(r.t), Number(r.d)));
   for (const r of await q<{ id: string | null; m: Buffer | null }>(
     dsql`select request_id::text as id, market as m from pool_events where block >= ${fork}`,
   )) {
@@ -245,32 +246,22 @@ export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
       ? Math.min(prev.timestamp, since ? Math.floor(since.getTime() / 1_000) : prev.timestamp)
       : 0;
     const touched = await touchedFrom(tx, fork, since);
-    // Retry state and the "bytes permanently unavailable" alert of every bundle this rewind deletes go with it: a
-    // rebuilt bundle starts its retries afresh. (Bundles below: block >= fork, built_block >= fork, touched days.)
-    await tx.execute(dsql`delete from service_state where key in (
-        select 'indexer.bundleRetry:0x' || encode(token, 'hex') || ':' || day_id from proof_bundles
-        where block >= ${fork} or built_block >= ${fork})`);
-    await tx.execute(dsql`update alerts set resolved_at = now() where resolved_at is null
-        and lower(key) in (select 'proofbytesunavailable:0x' || encode(token, 'hex') || ':' || day_id
-          from proof_bundles where block >= ${fork} or built_block >= ${fork})`);
+    // A day whose settlement rows change loses its bundle and evidence rounds; bundleJob rebuilds both.
     for (const s of touched.settlements) {
       const [token, day] = s.split("|") as [Address, string];
-      await tx.execute(
-        dsql`delete from service_state where key = ${`indexer.bundleRetry:${token.toLowerCase()}:${day}`}`,
-      );
-      await tx.execute(
-        dsql`update alerts set resolved_at = now() where resolved_at is null
-          and lower(key) = ${`proofbytesunavailable:${token.toLowerCase()}:${day}`}`,
-      );
       await tx
         .delete(schema.proofBundles)
         .where(
           and(eq(schema.proofBundles.token, token), eq(schema.proofBundles.dayId, Number(day))),
         );
+      await tx
+        .delete(schema.closeRounds)
+        .where(and(eq(schema.closeRounds.token, token), eq(schema.closeRounds.dayId, Number(day))));
     }
-    // A bundle built at or after the fork may hold market states or update rows of the dead branch (its own day
-    // can sit wholly below the fork): it goes too, and bundleJob rebuilds it from the recomputed state. The
-    // submissions' update_* columns die with their rows; pyth_updates and proof_bundles go with REORG_DELETES.
+    // A bundle built at or after the fork may hold market states of the dead branch (its own day can sit wholly
+    // below the fork): it goes too, with its evidence rounds, and bundleJob rebuilds both from the recomputed state.
+    await tx.execute(dsql`delete from close_rounds r using proof_bundles b
+      where b.token = r.token and b.day_id = r.day_id and b.built_block >= ${fork}`);
     await tx.delete(schema.proofBundles).where(gte(schema.proofBundles.builtBlock, fork));
     // Page findings are keyed `<code>:…:<tx>:<logIndex>`: those of orphaned transactions are resolved.
     const orphans = TX_TABLES.map(

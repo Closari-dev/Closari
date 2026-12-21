@@ -1,128 +1,71 @@
 import { settlement } from "@closari/core";
-import { schema, type Tx } from "@closari/db";
-import { and, eq, max } from "drizzle-orm";
-import type { Address } from "viem";
-import type { PageCtx } from "../context.ts";
-import type { Decoded } from "../decode.ts";
+import { schema } from "@closari/db";
+import { and, desc, eq } from "drizzle-orm";
 import type { Handler } from "./index.ts";
 import { argsOf, base, key, tsOrNull } from "./util.ts";
 
-const note = (
-  pc: PageCtx,
-  ev: Decoded,
-  token: Address,
-  dayId: number,
-  kind: 0 | 1,
-  tier: number,
-  final: boolean,
-  dayVoid: number,
-  price8: bigint,
-) =>
-  pc.notes.push({
-    type: "settlement",
-    token,
-    ticker: pc.ix.tickers.get(token) ?? token,
-    dayId,
-    kind: kind === 0 ? "close" : "open",
-    tier: settlement.tierName(tier),
-    final,
-    dayVoid: settlement.voidReasonName(dayVoid),
-    price8: price8.toString(),
-    block: ev.block,
-  });
-
-const submission = (kind: 0 | 1): Handler => ({
-  async prefetch(ev, pc) {
-    await pc.reader.tx(ev.tx);
-  },
-  async apply(ev, pc, tx) {
-    const a = argsOf(ev);
-    const token = a.addr("token");
-    const dayId = a.num("dayId");
-    const sender = (await pc.reader.tx(ev.tx)).from;
-    await tx
-      .insert(schema.settlementSubmissions)
-      .values({
-        ...base(ev, pc),
-        token,
-        dayId,
-        kind,
-        tier: a.num("tier"),
-        price8: a.big("price8"),
-        conf8: a.big("conf8"),
-        publishTime: kind === 0 ? tsOrNull(a.big("publishTime")) : null,
-        sender,
-      })
-      .onConflictDoNothing();
-    pc.touched.settlements.add(key(token, dayId, kind));
-    note(pc, ev, token, dayId, kind, a.num("tier"), false, 0, a.big("price8"));
-  },
-});
-
-async function maxTier(tx: Tx, token: Address, dayId: number, kind: 0 | 1): Promise<number> {
-  const s = schema.settlementSubmissions;
-  const [r] = await tx
-    .select({ t: max(s.tier) })
-    .from(s)
-    .where(and(eq(s.token, token), eq(s.dayId, dayId), eq(s.kind, kind)));
-  return Number(r?.t ?? 0);
-}
-
-const finalEvent = (kind: 0 | 1): Handler => ({
-  async apply(ev, pc, tx) {
-    const a = argsOf(ev);
-    const token = a.addr("token");
-    const dayId = a.num("dayId");
-    await tx
-      .insert(schema.settlementFinals)
-      .values({
-        ...base(ev, pc),
-        token,
-        dayId,
-        kind,
-        price8: a.big("price8"),
-        dayVoid: a.num("dayVoid"),
-      })
-      .onConflictDoNothing();
-    pc.touched.settlements.add(key(token, dayId, kind));
-    note(
-      pc,
-      ev,
-      token,
-      dayId,
-      kind,
-      await maxTier(tx, token, dayId, kind),
-      true,
-      a.num("dayVoid"),
-      a.big("price8"),
-    );
-  },
-});
-
+/** Chainlink settlement spec §10.1: settleClose emits CloseSettled then DayFinal; voidExpired emits DayFinal alone. */
 export const ORACLE_HANDLERS: Record<string, Handler> = {
-  "oracle.CloseSubmitted": submission(0),
-  "oracle.OpenRecorded": submission(1),
-  "oracle.DayFinal": finalEvent(0),
-  "oracle.OpenFinal": finalEvent(1),
-  "oracle.CrossCheck": {
+  "oracle.CloseSettled": {
+    async prefetch(ev, pc) {
+      await pc.reader.tx(ev.tx);
+    },
     async apply(ev, pc, tx) {
       const a = argsOf(ev);
       const token = a.addr("token");
       const dayId = a.num("dayId");
       await tx
-        .insert(schema.crossChecks)
+        .insert(schema.closeSettlements)
         .values({
           ...base(ev, pc),
           token,
           dayId,
           roundId: a.big("roundId"),
-          answer: a.big("clAnswer"),
+          answer: a.big("answer"),
           updatedAt: tsOrNull(a.big("updatedAt")),
-          fresh: a.bool("fresh"),
-          diffBps: a.big("diffBps"),
+          latestRoundId: a.big("latestRoundId"),
+          dayVoid: a.num("dayVoid"),
+          sender: (await pc.reader.tx(ev.tx)).from,
         })
         .onConflictDoNothing();
-      pc.touched.settlements.add(key(token, dayId, 0));
+      pc.touched.settlements.add(key(token, dayId));
+    },
+  },
+  "oracle.DayFinal": {
+    async apply(ev, pc, tx) {
+      const a = argsOf(ev);
+      const token = a.addr("token");
+      const dayId = a.num("dayId");
+      await tx
+        .insert(schema.settlementFinals)
+        .values({
+          ...base(ev, pc),
+          token,
+          dayId,
+          kind: 0,
+          price8: a.big("price8"),
+          dayVoid: a.num("dayVoid"),
+        })
+        .onConflictDoNothing();
+      pc.touched.settlements.add(key(token, dayId));
+      const c = schema.closeSettlements;
+      const [settled] = await tx
+        .select({ roundId: c.roundId })
+        .from(c)
+        .where(and(eq(c.token, token), eq(c.dayId, dayId), eq(c.tx, ev.tx)))
+        .orderBy(desc(c.logIndex))
+        .limit(1);
+      pc.notes.push({
+        type: "settlement",
+        token,
+        ticker: pc.ix.tickers.get(token) ?? token,
+        dayId,
+        final: true,
+        dayVoid: settlement.voidReasonName(a.num("dayVoid")),
+        price8: a.big("price8").toString(),
+        roundId: settled ? settled.roundId.toString() : null,
+        block: ev.block,
+      });
     },
   },
 };

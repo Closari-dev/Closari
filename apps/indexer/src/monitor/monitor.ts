@@ -1,4 +1,4 @@
-import { alertStore, setState } from "@closari/db";
+import { alertStore, getState, setState } from "@closari/db";
 import { type AlertStore, safeErrorText } from "@closari/service";
 import type { Address } from "viem";
 import type { Finding, IndexerCtx, Job } from "../context.ts";
@@ -7,20 +7,28 @@ import {
   bundleFindings,
   dayVoidRolling,
   dayVoidStop,
+  type FeedState,
+  feedFindings,
   headGap,
+  inTradingWindow,
   LagTracker,
   lateSettlement,
   marketInvariants,
+  medianStepBps,
   poolReserve,
   poolSolvency,
   secondaryDown,
+  settledPhaseChangeAt,
+  stepWindowStart,
   voidLossStop,
 } from "./checks.ts";
 import {
   bundleData,
   dayVoidData,
+  feedRows,
   lateSettlementData,
   type MonitorChain,
+  settledRounds,
   sweptReturns,
   unsweptMarkets,
   voidLossData,
@@ -125,6 +133,27 @@ export async function inSync(ix: IndexerCtx, cursor: bigint, head: bigint): Prom
   return head > 0n && target - cursor <= gate && !(await isHalted(ix.sql));
 }
 
+const phaseKey = (feed: Address) => `indexer.feedPhase:${feed.toLowerCase()}`;
+/** The proxy's phase as last stored; a change is stamped with `now` (changedAt 0: the value first seen). */
+async function trackPhase(
+  ix: IndexerCtx,
+  feed: Address,
+  phase: number,
+  now: number,
+): Promise<{ phase: number; changedAt: number }> {
+  const prev = await getState<{ phase: number; changedAt: number }>(ix.sql, phaseKey(feed));
+  const next = !prev
+    ? { phase, changedAt: 0 }
+    : prev.phase === phase
+      ? prev
+      : { phase, changedAt: now };
+  if (next !== prev) await setState(ix.sql, phaseKey(feed), next);
+  return next;
+}
+/** Median steps are measured at most hourly: walking 5 trading days of rounds costs up to 2,000 reads per feed. */
+const STEP_EVERY_S = 3_600;
+const STEP_MAX_READS = 2_000;
+
 export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
   const lag = new LagTracker();
   const fails = new Map<string, number>();
@@ -186,7 +215,7 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
         run.raiseAndSettle("lateSettlement:", lateSettlement(await lateSettlementData(ix), now)),
       );
       await check("bundles", async () => {
-        const bf = bundleFindings(await bundleData(ix));
+        const bf = bundleFindings(await bundleData(ix), ix.archive ? 3 : 2);
         await run.raiseAndSettle(
           "recompute:",
           bf.filter((f) => f.code === "recomputeMismatch"),
@@ -194,6 +223,10 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
         await run.raiseAndSettle(
           "proofUnverifiable:",
           bf.filter((f) => f.code === "proofUnverifiable"),
+        );
+        await run.raiseAndSettle(
+          "proofLevel:",
+          bf.filter((f) => f.code === "proofLevelShortfall"),
         );
       });
       const synced = await inSync(ix, cur.block, heads.primary);
@@ -239,7 +272,55 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
       );
     },
   };
-  return [cheap, sweep];
+  let stepsAt = 0;
+  const steps = new Map<Address, number | null>();
+  /** Spec §11.6. Runs every 5 minutes at any hour (only the feed-age alert is limited to the trading window), so an
+   *  aggregator switch during a day's settle window, (C, C + 2 h], is seen within minutes and stays raised for a day;
+   *  the settlement records catch a switch the poll missed (spec §16). */
+  const feeds: Job = {
+    name: "monitor.feeds",
+    everyMs: 300_000,
+    async run(ix) {
+      const fc = chain.feeds;
+      if (!fc) return;
+      const cur = await getCursor(ix.db);
+      if (!cur) return;
+      const now = (await ix.reader.block(cur.block)).timestamp;
+      const run = new MonitorRun(ix);
+      await run.load();
+      const measure = now - stepsAt >= STEP_EVERY_S;
+      const since = stepWindowStart(now);
+      const states: FeedState[] = [];
+      for (const r of await feedRows(ix)) {
+        const latest = await fc.latest(r.feed);
+        const phase = latest ? Number(latest.roundId >> 64n) : null;
+        if (measure)
+          steps.set(r.feed, medianStepBps(await fc.answersSince(r.feed, since, STEP_MAX_READS)));
+        states.push({
+          ...r,
+          updatedAt: latest?.updatedAt ?? null,
+          phase,
+          accessController: await fc.accessController(r.feed),
+          medianStepBps: steps.get(r.feed) ?? null,
+          lastPhase: phase === null ? null : await trackPhase(ix, r.feed, phase, now),
+          settledPhaseChangeAt: settledPhaseChangeAt(await settledRounds(ix, r.token, r.feed)),
+        });
+      }
+      if (measure) stepsAt = now;
+      const fs = feedFindings(states, now, inTradingWindow(now));
+      for (const p of [
+        "feedStale:",
+        "feedAccessController:",
+        "feedPhaseChange:",
+        "feedStepAboveBand:",
+      ])
+        await run.raiseAndSettle(
+          p,
+          fs.filter((f) => f.key.startsWith(p)),
+        );
+    },
+  };
+  return [cheap, sweep, feeds];
 }
 
 /** Spec §7: the monitor runs on its own timer, apart from the ingest loop, so it keeps watching while ingestion is

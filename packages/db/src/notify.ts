@@ -38,11 +38,11 @@ export type SettlementMsg = {
   token: string;
   ticker: string;
   dayId: number;
-  kind: "close" | "open";
-  tier: string;
   final: boolean;
   dayVoid: string;
   price8: string;
+  /** The close round (CloseSettled.roundId); null for a day that expired without one. */
+  roundId: string | null;
   block: number;
 };
 export type PoolMsg = {

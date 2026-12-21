@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test";
 import {
   ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
+  ExecutionRevertedError,
   HttpRequestError,
   type PublicClient,
 } from "viem";
 import { proof, settlement } from "../src/index.ts";
 import {
   CLOSE_TS,
+  corpActionBundle,
   expiredBundle,
   FEED,
   NEXT_ID,
@@ -28,6 +30,7 @@ const LEVEL1 = [
   "close.recompute",
   "markets.tieZones",
   "markets.recompute",
+  "markets.settlePrice",
 ];
 type B = proof.Bundle;
 const edit = (f: (b: B) => void): B => {
@@ -117,6 +120,13 @@ describe("round evidence, level 1 (offline)", () => {
         (b.markets[0] as proof.BundleMarket).winner = 0;
       },
     ],
+    [
+      "market settle price",
+      "markets.settlePrice",
+      (b) => {
+        (b.markets[0] as proof.BundleMarket).settlePrice8 = (PRICE8 - 1n).toString();
+      },
+    ],
   ];
   for (const [what, check, f] of tampered)
     test(`a tampered ${what} fails ${check}`, async () => {
@@ -125,6 +135,51 @@ describe("round evidence, level 1 (offline)", () => {
       expect(v.ok).toBe(false);
       expect(v.level).toBe(0);
     });
+
+  test("a market settle price that is not the close is a recompute mismatch; a market with none is fine", async () => {
+    const off = await proof.verifyBundle(
+      edit((b) => {
+        (b.markets[0] as proof.BundleMarket).settlePrice8 = (PRICE8 + 1n).toString();
+      }),
+    );
+    expect([off.level, off.ok, off.recomputeOk]).toEqual([0, false, false]);
+    const none = await proof.verifyBundle(
+      edit((b) => {
+        for (const m of b.markets) m.settlePrice8 = null;
+      }),
+    );
+    expect([none.level, none.ok, none.checks["markets.settlePrice"]]).toEqual([1, true, true]);
+    expect(
+      (
+        await proof.verifyBundle(
+          edit((b) => {
+            (b.markets[0] as proof.BundleMarket).settlePrice8 = "1.5";
+          }),
+        )
+      ).checks["bundle.shape"],
+    ).toBe(false);
+  });
+
+  test("a corporate-action day: the pause is unverified (null), never presented as checked", async () => {
+    const b = corpActionBundle();
+    const v = await proof.verifyBundle(b);
+    expect([v.level, v.ok, v.recomputeOk]).toEqual([1, true, true]);
+    expect(v.close.dayVoid).toBe(settlement.VoidReason.CORP_ACTION);
+    expect(v.notes.join(" ")).toContain("oraclePaused was not checked");
+    // null is only allowed when the corporate-action guard fired.
+    const bad = structuredClone(settledBundle());
+    (bad.close.guards as proof.Guards).oraclePaused = null;
+    expect((await proof.verifyBundle(bad)).checks["bundle.shape"]).toBe(false);
+    // Level 3 recomputes the corporate action and leaves the pause alone, whatever the token says.
+    const ca = { uiMultiplier: 2n * 10n ** 18n, oraclePaused: true };
+    const v3 = await proof.verifyBundle(b, stubReader(b, { archive: true, token: ca }));
+    expect([v3.level, v3.ok, v3.checks["archive.token"], v3.recomputeOk]).toEqual([
+      3,
+      true,
+      true,
+      true,
+    ]);
+  });
 
   test("startedAt is not checked against updatedAt (the contract does not)", async () => {
     const b = edit((x) => {
@@ -375,6 +430,8 @@ describe("levels 2 and 3 (a stub reader)", () => {
       stubReader(b, { archive: true, token: { uiMultiplier: 2n * 10n ** 18n } }),
     );
     expect([ca.level, ca.checks["archive.token"]]).toEqual([2, false]);
+    // Level 3 recomputes the corporate-action void: a definite disagreement is a recompute mismatch.
+    expect(ca.recomputeOk).toBe(false);
     const moved = stubReader(b, {
       archive: true,
       latest: {
@@ -412,12 +469,41 @@ describe("levels 2 and 3 (a stub reader)", () => {
       undefined,
       true,
     ]);
-    expect(v.notes.join(" ")).toContain("settlement block");
+    expect(v.notes.join(" ")).toContain(
+      "changed within the settlement block; whether before or after the settlement transaction cannot be told, so it was not checked",
+    );
+    expect(v.recomputeOk).toBe(true);
     const paused = stubReader(b, { archive: true, token: { oraclePaused: true }, tokenBefore: {} });
     const p = await proof.verifyBundle(b, paused);
     expect([p.level, p.ok, p.checks["archive.token"]]).toEqual([2, true, undefined]);
     const always = stubReader(b, { archive: true, token: { oraclePaused: true } });
-    expect((await proof.verifyBundle(b, always)).checks["archive.token"]).toBe(false);
+    const a = await proof.verifyBundle(b, always);
+    expect([a.checks["archive.token"], a.recomputeOk]).toEqual([false, false]);
+  });
+
+  test("level 3: a different phase at the end of the settlement block fails; it is never a same-block note", async () => {
+    const b = settledBundle();
+    const r = stubReader(b, {
+      archive: true,
+      latest: {
+        roundId: settlement.roundIdOf(2n, 1n),
+        answer: PRICE8,
+        startedAt: CLOSE_TS + 90,
+        updatedAt: CLOSE_TS + 90,
+      },
+      latestBefore: { roundId: NEXT_ID, answer: PRICE8, startedAt: 0, updatedAt: CLOSE_TS + 40 },
+    });
+    const v = await proof.verifyBundle(b, r);
+    expect([v.level, v.ok, v.checks["archive.latest"]]).toEqual([2, false, false]);
+    expect(v.notes.join(" ")).not.toContain("settlement block");
+    // Not a recompute mismatch: the round evidence is a level-3 check, the outcomes still recompute.
+    expect(v.recomputeOk).toBe(true);
+  });
+
+  test("a broken archive RPC is never a recompute mismatch", async () => {
+    const b = settledBundle();
+    const v = await proof.verifyBundle(b, stubReader(b, { archive: true, broken: true }));
+    expect([v.level, v.ok, v.recomputeOk]).toEqual([1, true, true]);
   });
 
   test("a reader that throws outside a read leaves no URL in the notes", async () => {
@@ -465,6 +551,15 @@ describe("helpers", () => {
         if (id === 98n) throw new ContractFunctionZeroDataError({ functionName: "getRoundData" });
         if (id === 97n) throw new HttpRequestError({ url: "https://rpc.example/key", status: 429 });
         if (id === 96n) throw new Error("socket hang up");
+        if (id === 95n)
+          throw new ExecutionRevertedError({ message: "gas required exceeds allowance (0)" });
+        if (id === 94n)
+          throw new ContractFunctionRevertedError({
+            abi: [],
+            functionName: "getRoundData",
+            message: "out of gas",
+          });
+        if (id === 93n) throw new ExecutionRevertedError({ message: "execution reverted" });
         if (p.functionName === "uiMultiplier" || p.functionName === "newUIMultiplier")
           return 10n ** 18n;
         if (p.functionName === "effectiveAt") return 0n;
@@ -485,6 +580,16 @@ describe("helpers", () => {
     expect(await r.getRoundData(FEED, 98n)).toBeNull();
     await expect(r.getRoundData(FEED, 97n)).rejects.toThrow(HttpRequestError);
     await expect(r.getRoundData(FEED, 96n)).rejects.toThrow("socket hang up");
+    // Out of gas or a gas cap is not the contract's answer: rethrown, never "absent".
+    await expect(r.getRoundData(FEED, 95n)).rejects.toThrow(ExecutionRevertedError);
+    await expect(r.getRoundData(FEED, 94n)).rejects.toThrow(ContractFunctionRevertedError);
+    expect(await r.getRoundData(FEED, 93n)).toBeNull();
+    expect(proof.isRevert(new ExecutionRevertedError({ message: "execution reverted" }))).toBe(
+      true,
+    );
+    expect(
+      proof.isRevert(new ExecutionRevertedError({ message: "gas required exceeds allowance (0)" })),
+    ).toBe(false);
     expect((await r.tokenState(FEED, 5n)).oraclePaused).toBe(false);
     expect(await r.blockNumber()).toBe(77n);
     expect(r.archive).toBe(true);

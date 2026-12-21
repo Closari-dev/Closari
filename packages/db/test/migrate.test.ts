@@ -6,6 +6,7 @@ import {
   refreshPrice1m,
   SCHEMA_VERSION,
   schemaVersion,
+  statements,
 } from "../src/index.ts";
 import { freshDatabase, noPg, type TestDb } from "../src/testing.ts";
 
@@ -26,7 +27,8 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
     ]);
     expect(await migrate(t.sql)).toBe(SCHEMA_VERSION);
     const rows = await t.sql<{ tag: string }[]>`select tag from closari_migrations order by id`;
-    expect(rows.map((r) => r.tag)).toEqual(["0000_init", "0001_timescale"]);
+    expect(rows.map((r) => r.tag)).toEqual(["0000_init", "0001_timescale", "0002_chainlink"]);
+    expect(SCHEMA_VERSION).toBe(3);
   });
 
   test("three hypertables, their compression policies and the 1-minute aggregate", async () => {
@@ -143,5 +145,90 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
       holder.release();
     }
     expect(await migrate(t.sql)).toBe(SCHEMA_VERSION);
+  });
+
+  test("a database at 0001 holding M5a rows migrates up: chain rows emptied, Pyth tables gone, new columns there", async () => {
+    const d = await freshDatabase({ migrate: false });
+    try {
+      await d.sql`create table closari_migrations (
+        id integer primary key, tag text not null, applied_at timestamptz not null default now())`;
+      for (const [id, tag] of [
+        [0, "0000_init"],
+        [1, "0001_timescale"],
+      ] as const)
+        await d.sql.begin(async (tx) => {
+          for (const s of statements(tag)) await tx.unsafe(s);
+          await tx`insert into closari_migrations (id, tag) values (${id}, ${tag})`;
+        });
+      const tok = Buffer.alloc(20, 7);
+      await d.sql`insert into assets (token, ticker, ticker_source, pyth_id, cl_feed, tick_price8, budget_above,
+          budget_range, budget_up_down, vol_bps, listed, asset_block)
+        values (${tok}, 'NVDA', 'config', ${Buffer.alloc(32, 1)}, ${Buffer.alloc(20, 2)}, 50000000, 1, 1, 1, 300, true, 1)`;
+      await d.sql`insert into pyth_updates (pyth_id, publish_time, price, conf, expo, raw, source, tx, block)
+        values (${Buffer.alloc(32, 1)}, now(), 1, 1, -8, ${Buffer.alloc(1)}, 'calldata', ${Buffer.alloc(32, 3)}, 5)`;
+      await d.sql`insert into indexer_cursor (stream, block, hash) values ('main', 5, ${Buffer.alloc(32, 4)})`;
+      await d.sql`insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count)
+        values ('noTierA:x', 'noTierA', 'warn', 'indexer', 'm', '{}'::jsonb, now(), now(), 1),
+               ('apiKey:x', 'apiKey', 'warn', 'api', 'm', '{}'::jsonb, now(), now(), 1)`;
+      await d.sql`insert into service_state (key, value) values ('indexer.lastMonitor', '1'::jsonb), ('usdg.mode', '"x"'::jsonb)`;
+
+      expect(await migrate(d.sql)).toBe(SCHEMA_VERSION);
+
+      for (const tbl of ["assets", "indexer_cursor"])
+        expect((await d.sql.unsafe(`select count(*)::int as n from ${tbl}`))[0]?.n).toBe(0);
+      const gone = await d.sql<{ t: string | null }[]>`
+        select to_regclass('pyth_updates')::text as t union all select to_regclass('cross_checks')::text
+        union all select to_regclass('settlement_submissions')::text`;
+      expect(gone.map((r) => r.t)).toEqual([null, null, null]);
+      const cols = async (tbl: string) =>
+        (
+          await d.sql<{ c: string }[]>`select column_name as c from information_schema.columns
+            where table_schema = 'public' and table_name = ${tbl} order by column_name`
+        ).map((r) => r.c);
+      expect(await cols("assets")).toContain("tie_band_bps");
+      expect(await cols("assets")).not.toContain("pyth_id");
+      expect(await cols("assets")).not.toContain("budget_up_down");
+      expect(await cols("listings")).toEqual(
+        expect.arrayContaining(["tie_band_bps", "ref_round_id"]),
+      );
+      expect(await cols("listings")).not.toContain("pyth_id");
+      expect(await cols("settlements")).toEqual(
+        expect.arrayContaining(["round_id", "answer", "updated_at", "latest_round_id", "settler"]),
+      );
+      for (const old of [
+        "tier",
+        "conf8",
+        "publish_time",
+        "first_submit_ts",
+        "cl_round_id",
+        "diff_bps",
+        "tx",
+      ])
+        expect(await cols("settlements")).not.toContain(old);
+      expect(await cols("proof_bundles")).toContain("rpc");
+      expect(await cols("proof_bundles")).not.toContain("unavailable");
+      expect(await cols("close_settlements")).toEqual(
+        expect.arrayContaining([
+          "round_id",
+          "answer",
+          "updated_at",
+          "latest_round_id",
+          "day_void",
+          "sender",
+        ]),
+      );
+      expect(await cols("close_rounds")).toEqual(
+        expect.arrayContaining(["role", "round_id", "answer", "started_at", "updated_at", "block"]),
+      );
+      // The indexer's alerts and state go, as `indexer --reset` does; the API's stay.
+      expect((await d.sql`select key from alerts order by key`).map((r) => r.key)).toEqual([
+        "apiKey:x",
+      ]);
+      expect((await d.sql`select key from service_state order by key`).map((r) => r.key)).toEqual([
+        "usdg.mode",
+      ]);
+    } finally {
+      await d.drop();
+    }
   });
 });

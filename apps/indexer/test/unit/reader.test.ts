@@ -28,8 +28,9 @@ const day = (createdTs: bigint) => ({
   createdTs,
   openTs: 2n,
   closeTs: 3n,
-  pythId: `0x${"11".repeat(32)}`,
   clFeed: A(9),
+  tieBandBps: 50,
+  refRoundId: (1n << 64n) | 1n,
   multiplierSnapshot: 10n ** 18n,
   refPrice8: 5n,
   markets: [A(1)],
@@ -74,13 +75,20 @@ describe("chainReader historical reads", () => {
   });
   test("a zero dayInfo struct for a listed day is unavailable, keeping the market list", async () => {
     const gone = await reader(() => day(0n)).r.dayInfo(A(4), 20782, 5n);
-    expect([gone.available, gone.pythId, gone.openTs, gone.markets]).toEqual([
+    expect([gone.available, gone.tieBandBps, gone.refRoundId, gone.openTs, gone.markets]).toEqual([
       false,
+      null,
       null,
       null,
       [A(1)],
     ]);
-    expect((await reader(() => day(1n)).r.dayInfo(A(4), 20782, 5n)).available).toBe(true);
+    const ok = await reader(() => day(1n)).r.dayInfo(A(4), 20782, 5n);
+    expect([ok.available, ok.tieBandBps, ok.refRoundId, ok.clFeed]).toEqual([
+      true,
+      50,
+      (1n << 64n) | 1n,
+      A(9),
+    ]);
   });
 });
 
@@ -100,5 +108,25 @@ describe("chainReader symbol()", () => {
   });
   test("a symbol is returned", async () => {
     expect(await reader(() => "NVDA").r.symbol(A(1))).toBe("NVDA");
+  });
+});
+
+describe("chainReader description()", () => {
+  const abi = [
+    { type: "function", name: "description", inputs: [], outputs: [], stateMutability: "view" },
+  ] as never;
+  test("the feed's description, or null for a revert or empty return data", async () => {
+    expect(await reader(() => "RHNVDA / USD").r.description(A(9))).toBe("RHNVDA / USD");
+    const rev = new ContractFunctionRevertedError({
+      abi,
+      functionName: "description",
+      message: "x",
+    });
+    expect(await reader(() => rev).r.description(A(9))).toBeNull();
+    const zero = new ContractFunctionZeroDataError({ functionName: "description" });
+    expect(await reader(() => zero).r.description(A(9))).toBeNull();
+  });
+  test("a network error is not 'no description'", async () => {
+    await expect(reader(() => new BaseError("fetch failed")).r.description(A(9))).rejects.toThrow();
   });
 });

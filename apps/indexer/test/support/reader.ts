@@ -1,6 +1,5 @@
 import type { Address, Hex } from "viem";
 import type {
-  CallFrame,
   DayInfoRead,
   MarketConfigRead,
   PoolSnap,
@@ -20,7 +19,7 @@ export type StubState = {
   shares: Map<string, bigint>;
   pool: PoolSnap | null;
   txs: Map<Hex, TxRead>;
-  traces: Map<Hex, CallFrame>;
+  descriptions: Map<Address, string>;
   symbols: Map<Address, string>;
   hashes: Map<number, Hex>;
   calls: string[];
@@ -36,7 +35,7 @@ export function stubReader(over: Partial<StubState> = {}): Reader & { state: Stu
     shares: new Map(),
     pool: null,
     txs: new Map(),
-    traces: new Map(),
+    descriptions: new Map(),
     symbols: new Map(),
     hashes: new Map(),
     calls: [],
@@ -65,7 +64,6 @@ export function stubReader(over: Partial<StubState> = {}): Reader & { state: Stu
     },
     tx: async (h) => s.txs.get(h) ?? { from: SENDER, to: null, input: "0x", value: 0n },
     receipt: async () => ({ gasUsed: 100_000n }),
-    trace: async (h) => s.traces.get(h) ?? null,
-    updateFee: async (u) => BigInt(u.length),
+    description: async (f) => s.descriptions.get(f) ?? null,
   };
 }
