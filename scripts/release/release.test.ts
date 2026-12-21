@@ -147,6 +147,16 @@ describe("matrix completeness (I3, C1)", () => {
     const pool = matrix.filter((e) => e.path === "test/PoolInvariant.t.sol");
     expect(pool.reduce((a, e) => a + e.runs, 0)).toBeGreaterThanOrEqual(INVARIANT_RUNS);
   });
+  test("the oracle property suites run at release strength (M8s)", () => {
+    const inv = matrix.filter((e) => e.path === "test/SettlementOracleInvariant.t.sol");
+    expect(inv.map((e) => e.name)).toEqual(
+      [1, 2, 3, 4, 5].map((k) => `inv-SettlementOracleInvariant-${k}`),
+    );
+    expect(new Set(inv.map((e) => `${e.runs} x ${e.depth}`))).toEqual(new Set(["10000 x 200"]));
+    expect(matrix.filter((e) => e.path === "test/SettlementOracleProps.t.sol")).toMatchObject([
+      { name: "fuzz-SettlementOracleProps", runs: FUZZ_RUNS, matchTest: "^testFuzz" },
+    ]);
+  });
 });
 
 describe("forge report check (C1)", () => {

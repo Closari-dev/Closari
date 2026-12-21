@@ -118,6 +118,31 @@ contract SettlementOracleSettleTest is SettlementFixture {
         _assertBand(0, [int64(17_939_698_492), 17_939_698_493, 17_761_194_030, 17_761_194_029]);
     }
 
+    /// An exact tie end to end: the template [-50] at a $100.00 reference lists one ABOVE strike at 99.50, and
+    /// S = 100.00 gives |S − K| × 10,000 = 5e11 = 50 × S, so the market voids TIE_ZONE (the band is inclusive). One
+    /// unit above, 5.0000001e11 > 5.0000000005e11, and the market resolves YES.
+    function test_settle_exactTie_endToEnd_voidsTieZone() public {
+        int16[] memory strikes = new int16[](1);
+        strikes[0] = -50;
+        vm.prank(timelock);
+        factory.setTemplate(strikes, new int16[](0));
+        vm.warp(FRI_OPEN - 3 hours);
+        mk = _fund(_listAt(FRI, 10_000_000_000));
+        assertEq(mk.length, 1);
+        assertEq(_m(0).config().edges[0], 9_950_000_000);
+        uint256 snap = vm.snapshotState();
+        _closeAt(10_000_000_000);
+        _settleAll();
+        assertEq(uint8(_close().dayVoid), uint8(ISettlementOracle.VoidReason.NONE), "no day void");
+        assertEq(uint8(_m(0).state()), uint8(ILMSRMarket.State.Voided));
+        assertEq(_reason(0), TIE, "an exact tie voids TIE_ZONE");
+        vm.revertToState(snap);
+        _closeAt(10_000_000_001);
+        _settleAll();
+        assertEq(uint8(_m(0).state()), uint8(ILMSRMarket.State.Resolved));
+        assertEq(_winner(0), 1);
+    }
+
     function test_tie_isRelativeToTheSettlementPrice_andInclusive() public {
         SettlementOracleHarness h = new SettlementOracleHarness();
         assertTrue(h.tie(20_000_000_000, 19_900_000_000, 50)); // |S − E| = 0.5% of S exactly

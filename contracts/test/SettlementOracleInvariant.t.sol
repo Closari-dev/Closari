@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity 0.8.28;
+
+import {LMSRMarket} from "../src/LMSRMarket.sol";
+import {SettlementOracle} from "../src/SettlementOracle.sol";
+import {ILMSRMarket} from "../src/interfaces/ILMSRMarket.sol";
+import {ISettlementOracle} from "../src/interfaces/ISettlementOracle.sol";
+import {MockProxy} from "./mocks/MockProxy.sol";
+import {SettlementFixture} from "./utils/SettlementFixture.sol";
+import {Test} from "forge-std/Test.sol";
+
+/// @notice An adversarial settler on a live feed: any caller names any round id at any time; the feed keeps writing
+///         rounds (before, exactly at and after the bell; the old aggregator also after a switch), changes aggregator
+///         (sometimes with an earliest round exactly at the bell, sometimes after the old one wrote past the bell) and
+///         its proxy may revert; anyone calls voidExpired and settleMarkets in any order. The handler records every
+///         round, so it knows the close round (spec §4.1). The expected round is computed in the same call as the
+///         settlement, from the feed as it stands at that block: I18 is a function of chain state at the settling
+///         block, so a switch inside the window may change the close round (spec §16, a known issue) and the model
+///         follows it.
+contract OracleHandler is Test {
+    struct Rnd {
+        uint16 phase;
+        uint64 n;
+        uint64 updatedAt;
+    }
+
+    address internal constant OTHER = address(0xC105E);
+    bytes32 internal constant PROXY_DOWN = keccak256(abi.encodeWithSignature("Error(string)", "proxy disabled"));
+
+    SettlementOracle internal so;
+    MockProxy internal feed;
+    address internal token;
+    uint32 internal day;
+    uint64 internal bell;
+    uint64 internal window;
+    Rnd[] internal rounds;
+
+    bool public panicked;
+    bool public unexpected; // a revert outside the oracle's interface (or the proxy's own, while it is down)
+    bool public changed; // I8
+    bool public wrongRound; // I18: a settlement stored a round other than the close round
+    bool public callerDependent; // I18: two callers from the same state got different outcomes
+    bool public closeRoundRefused; // I18 and I14: the close round, in the window, not final, proxy up, reverted
+    bool internal sawFinal;
+    bytes32 internal finalHash;
+    uint256 public settled;
+    // Boundary coverage, logged with LOG_ORACLE=true and asserted reachable by the suite's example test.
+    uint256 public roundsAtBell;
+    uint256 public switchesAtBell;
+    uint256 public switchesAfterOldWroteAfterBell;
+    uint256 public settledFromOldPhase;
+
+    constructor(SettlementOracle so_, MockProxy feed_, address token_, uint32 day_, uint64 bell_) {
+        (so, feed, token, day, bell) = (so_, feed_, token_, day_, bell_);
+        window = so_.SETTLE_WINDOW();
+        (uint80 latest,,,,) = feed_.latestRoundData();
+        uint16 p = uint16(latest >> 64);
+        for (uint64 n = 1; n <= uint64(latest); ++n) {
+            (,,, uint256 at,) = feed_.getRoundData(_id(p, n));
+            rounds.push(Rnd(p, n, uint64(at)));
+        }
+    }
+
+    function _id(uint16 p, uint64 n) internal pure returns (uint80) {
+        return uint80((uint256(p) << 64) | n);
+    }
+
+    // ------------------------------------------------------------ the feed
+
+    /// @dev A round of the current phase, written now.
+    function write(uint256 dt, int256 answer) external {
+        vm.warp(block.timestamp + bound(dt, 1, 45 minutes));
+        _push(answer, block.timestamp);
+    }
+
+    /// @dev A round of the current phase written exactly at the bell, when the clock has not passed it.
+    function writeAtBell(int256 answer) external {
+        if (block.timestamp > bell) return;
+        vm.warp(bell);
+        _push(answer, bell);
+        ++roundsAtBell;
+    }
+
+    /// @dev The aggregator of the phase before keeps writing after the switch.
+    function writeOld(uint256 dt, int256 answer) external {
+        uint16 cur = feed.phaseId();
+        if (cur < 2) return;
+        vm.warp(block.timestamp + bound(dt, 1, 45 minutes));
+        uint64 n = feed.phaseAggregators(cur - 1).latestRound() + 1;
+        feed.setRound(_id(cur - 1, n), bound(answer, -1e9, 1e13), block.timestamp);
+        rounds.push(Rnd(cur - 1, n, uint64(block.timestamp)));
+    }
+
+    /// @dev A new, empty aggregator.
+    function newAggregator() external {
+        if (feed.phaseId() >= 4) return;
+        _countSwitch();
+        feed.addPhase();
+    }
+
+    /// @dev A new aggregator whose earliest round is written at one of: a minute before the bell, exactly at the bell,
+    ///      one second after it, or now (an aggregator that ran before it was confirmed, so its earliest round can be
+    ///      older than the switch).
+    function switchAt(uint256 sel, int256 answer) external {
+        if (feed.phaseId() >= 4) return;
+        uint256 now_ = block.timestamp;
+        uint256[4] memory at = [uint256(bell) - 60, bell, uint256(bell) + 1, now_];
+        uint256 t = at[bound(sel, 0, 3)];
+        if (t > now_) vm.warp(t);
+        _countSwitch();
+        feed.addPhase();
+        _push(answer, t);
+        if (t == bell) {
+            ++roundsAtBell;
+            ++switchesAtBell;
+        }
+    }
+
+    /// @dev Reads through the proxy revert (one call in four) or work again.
+    function proxyDown(uint256 x) external {
+        feed.setRevertAll(x % 4 == 0);
+    }
+
+    function warp(uint256 dt) external {
+        vm.warp(block.timestamp + bound(dt, 0, 2 hours));
+    }
+
+    function _push(int256 answer, uint256 at) internal {
+        uint80 id = feed.push(bound(answer, -1e9, 1e13), at);
+        rounds.push(Rnd(uint16(id >> 64), uint64(id), uint64(at)));
+    }
+
+    function _countSwitch() internal {
+        uint16 cur = feed.phaseId();
+        for (uint256 i = rounds.length; i > 0; --i) {
+            Rnd memory r = rounds[i - 1];
+            if (r.phase == cur) {
+                if (r.updatedAt > bell) ++switchesAfterOldWroteAfterBell;
+                return;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ the settler
+
+    /// @dev Any round id of phases 0 to the current one plus one, by two callers from the same state.
+    function settle(uint256 who, uint256 phase, uint256 n) external {
+        uint16 p = uint16(bound(phase, 0, uint256(feed.phaseId()) + 1));
+        uint64 r = uint64(bound(n, 0, rounds.length + 1));
+        _tryAsTwo(_caller(who), _id(p, r));
+    }
+
+    /// @dev The close round as the model computes it now, by two callers from the same state.
+    function settleTheCloseRound(uint256 who) external {
+        _tryAsTwo(_caller(who), _expected());
+    }
+
+    /// @dev Every round the feed holds, plus round 0 and the next phase's opening round.
+    function settleEvery(uint256 who) external {
+        address caller = _caller(who);
+        uint80 want = _expected();
+        uint256 len = rounds.length;
+        for (uint256 i; i < len; ++i) {
+            _try(caller, _id(rounds[i].phase, rounds[i].n), want);
+        }
+        _try(caller, _id(feed.phaseId(), 0), want);
+        _try(caller, _id(feed.phaseId() + 1, 1), want);
+    }
+
+    function expire() external {
+        try so.voidExpired(token, day) {}
+        catch (bytes memory e) {
+            _check(e);
+        }
+        _snapshot();
+    }
+
+    function settleMarkets(uint256 from, uint256 to) external {
+        try so.settleMarkets(token, day, bound(from, 0, 7), bound(to, 0, 7)) {}
+        catch (bytes memory e) {
+            _check(e);
+        }
+        _snapshot();
+    }
+
+    function _caller(uint256 who) internal pure returns (address a) {
+        a = address(uint160(bound(who, 1, type(uint160).max)));
+        if (a == VM_ADDRESS) a = OTHER;
+    }
+
+    /// @dev I18 at one block: the same hint from OTHER and from `caller`, each from the state before the call, ends the
+    ///      same way (the same stored result, or the same revert).
+    function _tryAsTwo(address caller, uint80 hint) internal {
+        uint80 want = _expected();
+        uint256 snap = vm.snapshotState();
+        (bool okA, bytes32 a) = _try(OTHER, hint, want);
+        vm.revertToStateAndDelete(snap);
+        (bool okB, bytes32 b) = _try(caller, hint, want);
+        if (okA != okB || a != b) callerDependent = true;
+    }
+
+    /// @dev One settleClose; `want` is the model's close round at this block.
+    function _try(address caller, uint80 hint, uint80 want) internal returns (bool ok, bytes32 outcome) {
+        bool wasFinal = so.closeResult(token, day).final_;
+        bool open = !wasFinal && !feed.revertAll() && block.timestamp > bell && block.timestamp <= bell + window;
+        vm.prank(caller);
+        try so.settleClose(token, day, hint) {
+            ok = true;
+            ++settled;
+            ISettlementOracle.CloseResult memory r = so.closeResult(token, day);
+            if (wasFinal || want == 0 || hint != want || r.roundId != want) wrongRound = true;
+            if (uint16(hint >> 64) != feed.phaseId()) ++settledFromOldPhase;
+            outcome = keccak256(abi.encode(r));
+        } catch (bytes memory e) {
+            _check(e);
+            if (open && want != 0 && hint == want) closeRoundRefused = true;
+            outcome = keccak256(e);
+        }
+        _snapshot();
+    }
+
+    /// @dev Spec §4.1 from the handler's record: in the newest phase p ∈ {P, P − 1} that holds a round written at or
+    ///      before the bell, the last such round; 0 when none qualifies.
+    function _expected() internal view returns (uint80 id) {
+        uint16 cur = feed.phaseId();
+        id = _lastAtOrBefore(cur);
+        if (id == 0 && cur > 1) id = _lastAtOrBefore(cur - 1);
+    }
+
+    function _lastAtOrBefore(uint16 p) internal view returns (uint80 id) {
+        for (uint256 i; i < rounds.length; ++i) {
+            Rnd memory r = rounds[i];
+            if (r.phase == p && r.updatedAt <= bell) id = _id(p, r.n);
+        }
+    }
+
+    function _check(bytes memory e) internal {
+        bytes4 sel;
+        if (e.length >= 4) {
+            assembly {
+                sel := mload(add(e, 32))
+            }
+        }
+        if (sel == 0x4e487b71) panicked = true; // Panic(uint256)
+        if (!_expectedError(sel) && !(feed.revertAll() && keccak256(e) == PROXY_DOWN)) unexpected = true;
+    }
+
+    function _expectedError(bytes4 sel) internal pure returns (bool) {
+        return sel == ISettlementOracle.TooEarly.selector || sel == ISettlementOracle.TooLate.selector
+            || sel == ISettlementOracle.AlreadyFinal.selector || sel == ISettlementOracle.NotFinal.selector
+            || sel == ISettlementOracle.BadRound.selector || sel == ISettlementOracle.PhaseMismatch.selector;
+    }
+
+    function _snapshot() internal {
+        ISettlementOracle.CloseResult memory r = so.closeResult(token, day);
+        if (!r.final_) return;
+        bytes32 h = keccak256(abi.encode(r));
+        if (!sawFinal) (sawFinal, finalHash) = (true, h);
+        else if (h != finalHash) changed = true;
+    }
+}
+
+contract SettlementOracleInvariantTest is SettlementFixture {
+    OracleHandler internal h;
+    address[] internal mk;
+
+    function setUp() public override {
+        super.setUp();
+        mk = _listAndFund();
+        vm.warp(FC - 2 hours);
+        h = new OracleHandler(so, feed, address(nvda), FRI, FC);
+        targetContract(address(h));
+    }
+
+    /// forge-config: default.invariant.runs = 64
+    /// forge-config: default.invariant.depth = 64
+    /// forge-config: nightly.invariant.runs = 2000
+    /// forge-config: nightly.invariant.depth = 200
+    /// forge-config: release.invariant.runs = 10000
+    /// forge-config: release.invariant.depth = 200
+    function invariant_I8_finalNeverChanges() public view {
+        assertFalse(h.changed(), "a final close result changed");
+    }
+
+    /// forge-config: default.invariant.runs = 64
+    /// forge-config: default.invariant.depth = 64
+    /// forge-config: nightly.invariant.runs = 2000
+    /// forge-config: nightly.invariant.depth = 200
+    /// forge-config: release.invariant.runs = 10000
+    /// forge-config: release.invariant.depth = 200
+    function invariant_I18_onlyTheCloseRoundSettles() public view {
+        assertFalse(h.wrongRound(), "a settlement stored a round other than the close round");
+        assertFalse(h.callerDependent(), "two callers from the same state got different outcomes");
+        assertFalse(h.closeRoundRefused(), "the close round reverted inside the window");
+    }
+
+    /// forge-config: default.invariant.runs = 64
+    /// forge-config: default.invariant.depth = 64
+    /// forge-config: nightly.invariant.runs = 2000
+    /// forge-config: nightly.invariant.depth = 200
+    /// forge-config: release.invariant.runs = 10000
+    /// forge-config: release.invariant.depth = 200
+    function invariant_noPanic() public view {
+        assertFalse(h.panicked(), "panic in an oracle call");
+        assertFalse(h.unexpected(), "an oracle call reverted with an error outside its interface");
+    }
+
+    /// @dev I14: whatever happened, any caller can make every market final by closeTs + SETTLE_WINDOW plus one block.
+    function afterInvariant() public {
+        if (vm.envOr("LOG_ORACLE", false)) _log();
+        uint64 deadline = FC + so.SETTLE_WINDOW() + 1;
+        if (block.timestamp < deadline) vm.warp(deadline);
+        if (!so.closeResult(address(nvda), FRI).final_) so.voidExpired(address(nvda), FRI);
+        assertTrue(so.closeResult(address(nvda), FRI).final_, "the day is not final");
+        so.settleMarkets(address(nvda), FRI, 0, mk.length);
+        for (uint256 i; i < mk.length; ++i) {
+            if (mk[i] != address(0)) {
+                assertTrue(LMSRMarket(mk[i]).state() != ILMSRMarket.State.Trading, "a market is still trading");
+            }
+        }
+    }
+
+    function _log() internal {
+        emit log_named_uint("settled", h.settled());
+        emit log_named_uint("roundsAtBell", h.roundsAtBell());
+        emit log_named_uint("switchesAtBell", h.switchesAtBell());
+        emit log_named_uint("switchesAfterOldWroteAfterBell", h.switchesAfterOldWroteAfterBell());
+        emit log_named_uint("settledFromOldPhase", h.settledFromOldPhase());
+    }
+
+    // ------------------------------------------------------------ the handler reaches the boundaries
+
+    function _id(uint256 phase, uint256 n) internal pure returns (uint80) {
+        return uint80((phase << 64) | n);
+    }
+
+    function _assertClean() internal view {
+        assertFalse(h.changed() || h.wrongRound() || h.callerDependent() || h.closeRoundRefused());
+        assertFalse(h.panicked() || h.unexpected());
+        assertEq(h.settled(), 1);
+    }
+
+    /// The three boundaries the random walk must be able to produce, each driven through the handler and settled by
+    /// its exhaustive settler: a round exactly at the bell; an old phase that writes after the bell, then a switch
+    /// whose earliest round is exactly at the bell; an old phase that writes after the bell, then an empty switch (the
+    /// close round stays in the old phase).
+    function test_handler_reachesTheBoundaries() public {
+        uint256 snap = vm.snapshotState();
+        h.writeAtBell(1e10);
+        h.warp(60);
+        h.settleEvery(1);
+        _assertClean();
+        assertEq(h.roundsAtBell(), 1);
+        assertEq(so.closeResult(address(nvda), FRI).roundId, _id(1, 3));
+        assertEq(so.closeResult(address(nvda), FRI).updatedAt, FC);
+        vm.revertToState(snap);
+
+        snap = vm.snapshotState();
+        h.warp(2 hours - 90);
+        h.write(60, 1e10); // FC − 30
+        h.write(60, 1e10); // FC + 30, after the bell
+        h.switchAt(1, 2e10); // phase 2's earliest round, exactly at the bell
+        h.settleEvery(2);
+        _assertClean();
+        assertEq(h.switchesAtBell(), 1);
+        assertEq(h.switchesAfterOldWroteAfterBell(), 1);
+        assertEq(so.closeResult(address(nvda), FRI).roundId, _id(2, 1));
+        vm.revertToState(snap);
+
+        h.warp(2 hours - 90);
+        h.write(60, 1e10); // FC − 30
+        h.write(60, 1e10); // FC + 30
+        h.newAggregator();
+        h.write(60, 2e10); // phase 2 starts after the bell
+        h.settleEvery(3);
+        _assertClean();
+        assertEq(h.settledFromOldPhase(), 1);
+        assertEq(so.closeResult(address(nvda), FRI).roundId, _id(1, 3));
+    }
+}
