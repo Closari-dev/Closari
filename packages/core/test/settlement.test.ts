@@ -187,11 +187,16 @@ describe("copy (spec §11.9, §11.5)", () => {
     );
     expect(S.CLOSE_RULE_TEXT.toLowerCase()).not.toContain("official close");
   });
-  test("level sentences", () => {
-    expect(S.LEVEL_TEXT[0]).toStartWith("Not checked.");
-    expect(S.LEVEL_TEXT[1]).toStartWith("Rule-checked.");
-    expect(S.LEVEL_TEXT[2]).toStartWith("Rule-checked against the chain.");
-    expect(S.LEVEL_TEXT[3]).toStartWith("Checked at the settlement block.");
+  test("level sentences and the feed-step note, exactly as the spec words them", () => {
+    expect(S.LEVEL_TEXT).toEqual({
+      0: "Not checked. Only the settlement event was read; which Chainlink round was used is not checked.",
+      1: "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone.",
+      2: "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed through this site's network connection.",
+      3: "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled.",
+    });
+    expect(S.FEED_STEP_NOTE).toBe(
+      "The feed writes a new round when the price moves 0.5%, or once a day. Between rounds the market can move up to that much, which is why a market whose strike is that close is voided instead of decided.",
+    );
   });
   test("the launch template (C13)", () => {
     expect(strikes.LAUNCH_STRIKE_BPS).toEqual([-500, -300, -150, 150, 300, 500]);

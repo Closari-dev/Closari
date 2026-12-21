@@ -1,5 +1,13 @@
 // A ChainReader over a viem public client: proxy reads for levels 2 and 3, token state for level 3 (archive RPC).
-import { type Address, type PublicClient, parseAbi } from "viem";
+import {
+  type Address,
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  ExecutionRevertedError,
+  type PublicClient,
+  parseAbi,
+} from "viem";
 import { iStockTokenAbi } from "../abi/index.ts";
 import type { ChainReader, RoundData } from "./chainlink.ts";
 
@@ -15,6 +23,20 @@ const row = (r: readonly [bigint, bigint, bigint, bigint, bigint]): RoundData =>
   updatedAt: Number(r[3]),
 });
 
+/** A contract revert or an empty return: the round is absent. A transport error, a rate limit or pruned state is not. */
+export function isRevert(e: unknown): boolean {
+  return (
+    e instanceof BaseError &&
+    e.walk(
+      (x) =>
+        x instanceof ContractFunctionRevertedError ||
+        x instanceof ContractFunctionZeroDataError ||
+        x instanceof ExecutionRevertedError,
+    ) !== null
+  );
+}
+
+/** Feed reads answer null only for a revert and rethrow every other error (the ChainReader contract). */
 export function viemChainReader(client: PublicClient, archive: boolean): ChainReader {
   const token = <T>(address: Address, functionName: string, blockNumber: bigint) =>
     client.readContract({
@@ -36,8 +58,9 @@ export function viemChainReader(client: PublicClient, archive: boolean): ChainRe
             blockNumber: block,
           }),
         );
-      } catch {
-        return null;
+      } catch (e) {
+        if (isRevert(e)) return null;
+        throw e;
       }
     },
     async latestRoundData(feed, block) {
@@ -50,8 +73,9 @@ export function viemChainReader(client: PublicClient, archive: boolean): ChainRe
             blockNumber: block,
           }),
         );
-      } catch {
-        return null;
+      } catch (e) {
+        if (isRevert(e)) return null;
+        throw e;
       }
     },
     async tokenState(address, block) {

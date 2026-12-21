@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { PublicClient } from "viem";
+import {
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  HttpRequestError,
+  type PublicClient,
+} from "viem";
 import { proof, settlement } from "../src/index.ts";
 import {
   CLOSE_TS,
@@ -121,6 +126,13 @@ describe("round evidence, level 1 (offline)", () => {
       expect(v.level).toBe(0);
     });
 
+  test("startedAt is not checked against updatedAt (the contract does not)", async () => {
+    const b = edit((x) => {
+      (x.close.round as proof.EvidenceRound).startedAt = CLOSE_TS - 50;
+    });
+    expect((await proof.verifyBundle(b)).level).toBe(1);
+  });
+
   test("the round is the latest at settlement", async () => {
     const b = edit((x) => {
       x.close.after = { kind: "latest" };
@@ -241,6 +253,81 @@ describe("levels 2 and 3 (a stub reader)", () => {
     expect((await proof.verifyBundle(b, reverts)).level).toBe(2);
   });
 
+  describe("the old phase's next round (SettlementOracle._closeRound)", () => {
+    const b = edit((x) => {
+      x.close.after = {
+        kind: "phaseEnd",
+        nextPhaseFirst: {
+          roundId: settlement.roundIdOf(2n, 1n).toString(),
+          updatedAt: CLOSE_TS + 10,
+        },
+      };
+      x.close.latestRoundIdAtSettle = settlement.roundIdOf(2n, 1n).toString();
+    });
+    const oldNext = (updatedAt: number) =>
+      stubReader(b, {
+        rounds: {
+          [NEXT_ID.toString()]: {
+            roundId: NEXT_ID,
+            answer: PRICE8,
+            startedAt: updatedAt,
+            updatedAt,
+          },
+        },
+      });
+    test("the old aggregator keeps writing after a switch: a next round after the bell is allowed", async () => {
+      const v = await proof.verifyBundle(b, oldNext(CLOSE_TS + 300));
+      expect([v.level, v.ok, v.checks["chain.after"]]).toEqual([2, true, true]);
+    });
+    test("an old-phase next round at or before the bell fails", async () => {
+      for (const at of [CLOSE_TS, CLOSE_TS - 1]) {
+        const v = await proof.verifyBundle(b, oldNext(at));
+        expect([v.level, v.ok, v.checks["chain.after"]]).toEqual([1, false, false]);
+      }
+    });
+  });
+
+  describe("a failed read is unchecked, never absent and never a rule failure", () => {
+    const latestKind = () =>
+      edit((x) => {
+        x.close.after = { kind: "latest" };
+        x.close.latestRoundIdAtSettle = ROUND_ID.toString();
+      });
+    test("the next round's read throws: level 1 with a note, never level 2", async () => {
+      for (const b of [settledBundle(), latestKind()]) {
+        const v = await proof.verifyBundle(b, stubReader(b, { throwing: [NEXT_ID.toString()] }));
+        expect([v.level, v.ok, v.checks["chain.after"]]).toEqual([1, true, undefined]);
+        expect(v.checks["chain.round"]).toBe(true);
+        expect(v.notes.join(" ")).toContain(`Round ${NEXT_ID}`);
+      }
+    });
+    test("the round's own read throws: level 1 with a note, ok from the level-1 checks", async () => {
+      const b = settledBundle();
+      const v = await proof.verifyBundle(b, stubReader(b, { throwing: [ROUND_ID.toString()] }));
+      expect([v.level, v.ok, v.checks["chain.round"]]).toEqual([1, true, undefined]);
+      expect(v.notes.join(" ")).toContain("not run");
+    });
+    test("a reverting read still means absent", async () => {
+      const b = latestKind();
+      const v = await proof.verifyBundle(
+        b,
+        stubReader(b, { rounds: { [NEXT_ID.toString()]: null } }),
+      );
+      expect([v.level, v.ok, v.checks["chain.after"]]).toEqual([2, true, true]);
+    });
+    test("the note carries no URL", async () => {
+      const b = settledBundle();
+      const r = stubReader(b);
+      r.latestRoundData = async () => {
+        throw new HttpRequestError({ url: "https://rpc.example/v2/secret-key", status: 429 });
+      };
+      const v = await proof.verifyBundle(b, r);
+      expect([v.level, v.ok]).toEqual([1, true]);
+      expect(v.notes.join(" ")).toContain("HTTP request failed");
+      expect(v.notes.join(" ")).not.toContain("secret-key");
+    });
+  });
+
   describe("an aggregator switch after settlement (spec §16): the phase comes from the record", () => {
     const today = (p: bigint) => ({
       roundId: settlement.roundIdOf(p, 3n),
@@ -300,6 +387,39 @@ describe("levels 2 and 3 (a stub reader)", () => {
     expect((await proof.verifyBundle(b, moved)).checks["archive.latest"]).toBe(false);
   });
 
+  test("level 3 reads end-of-block state: a change later in the settlement block is a note, not a failure", async () => {
+    const b = settledBundle();
+    const later = settlement.roundIdOf(1n, 12n);
+    const round = stubReader(b, {
+      archive: true,
+      latest: {
+        roundId: later,
+        answer: PRICE8,
+        startedAt: CLOSE_TS + 90,
+        updatedAt: CLOSE_TS + 90,
+      },
+      latestBefore: {
+        roundId: NEXT_ID,
+        answer: PRICE8,
+        startedAt: CLOSE_TS + 40,
+        updatedAt: CLOSE_TS + 40,
+      },
+    });
+    const v = await proof.verifyBundle(b, round);
+    expect([v.level, v.ok, v.checks["archive.latest"], v.checks["archive.token"]]).toEqual([
+      2,
+      true,
+      undefined,
+      true,
+    ]);
+    expect(v.notes.join(" ")).toContain("settlement block");
+    const paused = stubReader(b, { archive: true, token: { oraclePaused: true }, tokenBefore: {} });
+    const p = await proof.verifyBundle(b, paused);
+    expect([p.level, p.ok, p.checks["archive.token"]]).toEqual([2, true, undefined]);
+    const always = stubReader(b, { archive: true, token: { oraclePaused: true } });
+    expect((await proof.verifyBundle(b, always)).checks["archive.token"]).toBe(false);
+  });
+
   test("a reader that throws outside a read leaves no URL in the notes", async () => {
     const r = stubReader(settledBundle());
     r.blockNumber = () => {
@@ -311,12 +431,14 @@ describe("levels 2 and 3 (a stub reader)", () => {
     expect(v.notes.join(" ")).toContain("<url>");
   });
 
-  test("a broken RPC never throws: level 1 with a note", async () => {
+  test("a broken RPC never throws: level 1 with notes, nothing counted as failed", async () => {
     const v = await proof.verifyBundle(
       settledBundle(),
       stubReader(settledBundle(), { broken: true }),
     );
-    expect([v.level, v.ok]).toEqual([1, false]);
+    expect([v.level, v.ok]).toEqual([1, true]);
+    for (const k of ["chain.round", "chain.after", "chain.phase"])
+      expect(v.checks[k]).toBeUndefined();
     expect(v.notes.length).toBeGreaterThan(0);
   });
 });
@@ -328,13 +450,21 @@ describe("helpers", () => {
     expect(proof.jumpRatio(0n, REF8)).toBe("0.0000");
   });
 
-  test("viemChainReader parses rounds and turns a revert into null", async () => {
+  test("viemChainReader parses rounds, turns a revert into null and rethrows anything else", async () => {
     const calls: Record<string, unknown>[] = [];
     const client = {
       readContract: async (p: Record<string, unknown>) => {
         calls.push(p);
-        if (p.functionName === "getRoundData" && (p.args as bigint[])[0] === 99n)
-          throw new Error("revert");
+        const id = (p.args as bigint[] | undefined)?.[0];
+        if (id === 99n)
+          throw new ContractFunctionRevertedError({
+            abi: [],
+            functionName: "getRoundData",
+            message: "No data present",
+          });
+        if (id === 98n) throw new ContractFunctionZeroDataError({ functionName: "getRoundData" });
+        if (id === 97n) throw new HttpRequestError({ url: "https://rpc.example/key", status: 429 });
+        if (id === 96n) throw new Error("socket hang up");
         if (p.functionName === "uiMultiplier" || p.functionName === "newUIMultiplier")
           return 10n ** 18n;
         if (p.functionName === "effectiveAt") return 0n;
@@ -352,6 +482,9 @@ describe("helpers", () => {
     });
     expect(calls[0]?.blockNumber).toBe(5n);
     expect(await r.getRoundData(FEED, 99n)).toBeNull();
+    expect(await r.getRoundData(FEED, 98n)).toBeNull();
+    await expect(r.getRoundData(FEED, 97n)).rejects.toThrow(HttpRequestError);
+    await expect(r.getRoundData(FEED, 96n)).rejects.toThrow("socket hang up");
     expect((await r.tokenState(FEED, 5n)).oraclePaused).toBe(false);
     expect(await r.blockNumber()).toBe(77n);
     expect(r.archive).toBe(true);

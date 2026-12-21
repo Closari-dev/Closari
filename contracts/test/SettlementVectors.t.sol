@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
+import {MarketFactoryHarness} from "./harness/MarketFactoryHarness.sol";
 import {SettlementOracleHarness} from "./harness/SettlementOracleHarness.sol";
 import {MockAggregator} from "./mocks/MockAggregator.sol";
 import {MockProxy} from "./mocks/MockProxy.sol";
@@ -9,13 +10,16 @@ import {MockStockToken} from "./mocks/MockStockToken.sol";
 import {Test} from "forge-std/Test.sol";
 
 /// @notice The TypeScript reference's vectors (packages/core/scripts/gen-vectors.ts) run against the oracle's own
-///         close-round check, guards and tie band (Chainlink settlement spec §11.2).
+///         close-round check, guards and tie band, and the factory's bootstrap reference guards and skip reason 6
+///         (Chainlink settlement spec §11.2).
 contract SettlementVectorsTest is Test {
     SettlementOracleHarness internal h;
+    MarketFactoryHarness internal fh;
     string internal json;
 
     function setUp() public {
         h = new SettlementOracleHarness();
+        fh = new MarketFactoryHarness();
         json = vm.readFile(string.concat(vm.projectRoot(), "/test/vectors/settlement.json"));
     }
 
@@ -58,9 +62,7 @@ contract SettlementVectorsTest is Test {
         string memory name = vm.parseJsonString(json, _k("closeRule", i, "name"));
         for (uint256 j; j < m; ++j) {
             if (ids[j] == want) {
-                (int256 answer, uint256 at,) = h.closeRound(address(feed), want, c);
-                assertLe(at, c, name);
-                assertGt(answer, 0, name);
+                _checkWanted(feed, i, j, c, name);
             } else {
                 vm.expectRevert();
                 h.closeRound(address(feed), ids[j], c);
@@ -68,6 +70,16 @@ contract SettlementVectorsTest is Test {
         }
         vm.expectRevert();
         h.closeRound(address(feed), 0, c);
+    }
+
+    /// @dev The expected round passes closeRound with the vector's own answer and updatedAt.
+    function _checkWanted(MockProxy feed, uint256 i, uint256 j, uint64 c, string memory name) internal view {
+        string memory p = string.concat(_k("closeRule", i, "rounds"), "[", vm.toString(j), "]");
+        (int256 answer, uint256 at,) =
+            h.closeRound(address(feed), uint80(vm.parseJsonUint(json, string.concat(p, ".roundId"))), c);
+        assertEq(answer, vm.parseJsonInt(json, string.concat(p, ".answer")), name);
+        assertEq(at, vm.parseJsonUint(json, string.concat(p, ".updatedAt")), name);
+        assertLe(at, c, name);
     }
 
     function test_guard_vectors() public {
@@ -107,5 +119,57 @@ contract SettlementVectorsTest is Test {
                 got, vm.parseJsonBool(json, _k("tie", i, "expected")), vm.parseJsonString(json, _k("tie", i, "name"))
             );
         }
+    }
+
+    function test_narrow_vectors() public view {
+        uint256 n = vm.parseJsonUint(json, ".narrowCount");
+        for (uint256 i; i < n; ++i) {
+            int256[] memory raw = vm.parseJsonIntArray(json, _k("narrow", i, "edges"));
+            int64[] memory e = new int64[](raw.length);
+            for (uint256 j; j < raw.length; ++j) {
+                e[j] = int64(raw[j]);
+            }
+            assertEq(
+                fh.narrowBucket(e, uint16(vm.parseJsonUint(json, _k("narrow", i, "band")))),
+                vm.parseJsonBool(json, _k("narrow", i, "expected")),
+                vm.parseJsonString(json, _k("narrow", i, "name"))
+            );
+        }
+    }
+
+    function test_bootstrap_vectors() public {
+        uint256 n = vm.parseJsonUint(json, ".bootstrapCount");
+        for (uint256 i; i < n; ++i) {
+            _bootstrapCase(i);
+        }
+    }
+
+    /// @dev The proxy's latest round is the vector's answer and updatedAt at time `now`; the factory's reference check
+    ///      passes ("ok") or reverts with the named error.
+    function _bootstrapCase(uint256 i) internal {
+        MockProxy feed = new MockProxy(8, "VECTOR / USD");
+        feed.setRound(
+            uint80((uint256(1) << 64) | 1),
+            vm.parseJsonInt(json, _k("bootstrap", i, "answer")),
+            vm.parseJsonUint(json, _k("bootstrap", i, "updatedAt"))
+        );
+        vm.warp(vm.parseJsonUint(json, _k("bootstrap", i, "now")));
+        uint32 tick = uint32(vm.parseJsonUint(json, _k("bootstrap", i, "tickPrice8")));
+        string memory got = "ok";
+        try fh.referenceFromFeed(address(feed), tick) {}
+        catch (bytes memory err) {
+            got = _errorName(bytes4(err));
+        }
+        assertEq(
+            got,
+            vm.parseJsonString(json, _k("bootstrap", i, "expected")),
+            vm.parseJsonString(json, _k("bootstrap", i, "name"))
+        );
+    }
+
+    function _errorName(bytes4 sel) internal pure returns (string memory) {
+        if (sel == IMarketFactory.BadReferencePrice.selector) return "BadReferencePrice";
+        if (sel == IMarketFactory.ReferenceStale.selector) return "ReferenceStale";
+        return "unexpected error";
     }
 }

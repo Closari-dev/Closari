@@ -2,6 +2,7 @@
 // no Node API; levels 2 and 3 read the chain only through the injected ChainReader.
 import type { Address, Hex } from "viem";
 import { isoOf, sessionFor } from "../calendar/nyse.ts";
+import { safeErrorText } from "../safe-error.ts";
 import {
   type KindName,
   STATES,
@@ -114,11 +115,16 @@ export type TokenState = {
   effectiveAt: bigint;
   oraclePaused: boolean;
 };
+/** Reads through the proxy (never the aggregator). `block` undefined = latest state.
+ *
+ *  Feed reads resolve to null only when the contract reverted (or returned no data): that is an answer, "absent", as
+ *  the oracle's try/catch reads it. Every other failure (transport, rate limit, pruned state) must throw: the verifier
+ *  then leaves the checks that needed the read unchecked, with a note, and never counts the round as absent. */
 export type ChainReader = {
   archive: boolean;
-  /** getRoundData through the proxy; `block` undefined = latest. null when the read reverts. */
   getRoundData(feed: Address, roundId: bigint, block?: bigint): Promise<RoundData | null>;
   latestRoundData(feed: Address, block?: bigint): Promise<RoundData | null>;
+  /** Throws when the state cannot be read. */
   tokenState(token: Address, block: bigint): Promise<TokenState>;
   blockNumber(): Promise<bigint>;
 };
@@ -362,7 +368,6 @@ function ruleChecks(
     BigInt(r.phase) === phaseOf(rid) &&
     r.updatedAt > 0 &&
     r.updatedAt <= C &&
-    r.startedAt <= r.updatedAt &&
     r.ageAtBellSec === C - r.updatedAt;
   if (after.kind === "next") {
     const next = BigInt(after.roundId);
@@ -424,7 +429,27 @@ function recomputeMarkets(b: Bundle, close: CloseResult, notes: string[]): Recom
   return out;
 }
 
-/** Level 2: rounds never change once written, so current state shows the same round and its successor. */
+/** A read's result: the data, null for a revert (absent), or undefined when the read itself failed (unchecked). */
+type Got<T> = T | null | undefined;
+
+async function attempt<T>(
+  notes: string[],
+  what: string,
+  f: () => Promise<T | null>,
+): Promise<Got<T>> {
+  try {
+    return await f();
+  } catch (e) {
+    notes.push(
+      `${what} could not be read (${safeErrorText(e)}); the checks that need it were not run.`,
+    );
+    return undefined;
+  }
+}
+
+/** Level 2: rounds never change once written, so current state shows the same round and its successor. The phases
+ *  come from the record (the round id and latestRoundIdAtSettle), never from today's phaseId: an aggregator switch
+ *  after settlement changes nothing here. A check whose read failed stays unset, so the level stops at 1. */
 async function chainChecks(
   b: Bundle,
   reader: ChainReader,
@@ -436,47 +461,47 @@ async function chainChecks(
   const after = c.after as AfterEvidence;
   const C = b.closeTs;
   const rid = BigInt(r.roundId);
-  const read = async (id: bigint): Promise<RoundData | null> => {
-    try {
-      return await reader.getRoundData(b.clFeed, id);
-    } catch {
-      notes.push(`The read of round ${id} failed.`);
-      return null;
-    }
-  };
+  const read = (id: bigint) =>
+    attempt(notes, `Round ${id}`, () => reader.getRoundData(b.clFeed, id));
   const got = await read(rid);
-  checks["chain.round"] =
-    got !== null &&
-    got.answer === BigInt(r.answer) &&
-    got.startedAt === r.startedAt &&
-    got.updatedAt === r.updatedAt;
+  if (got !== undefined)
+    checks["chain.round"] =
+      got !== null &&
+      got.answer === BigInt(r.answer) &&
+      got.startedAt === r.startedAt &&
+      got.updatedAt === r.updatedAt;
   const next = await read(rid + 1n);
-  if (after.kind === "next")
+  if (next !== undefined)
+    // SettlementOracle._closeRound: the next round of the round's phase is absent (zeros, or a revert in an old
+    // phase) or written after the bell. An old aggregator may keep writing after a switch; that is allowed.
     checks["chain.after"] =
-      next !== null && next.updatedAt === after.updatedAt && next.updatedAt > C;
-  else if (after.kind === "latest")
-    checks["chain.after"] = next === null || next.updatedAt === 0 || next.updatedAt > C;
-  else checks["chain.after"] = next === null || next.updatedAt === 0;
+      after.kind === "next"
+        ? next !== null && next.updatedAt === after.updatedAt && next.updatedAt > C
+        : next === null || next.updatedAt === 0 || next.updatedAt > C;
   if (after.kind === "phaseEnd") {
     const P = phaseOf(BigInt(c.latestRoundIdAtSettle as string));
     const opening = await read(roundIdOf(P, 1n));
     const f = after.nextPhaseFirst;
-    checks["chain.phase"] =
-      f === null
-        ? opening === null || opening.updatedAt === 0 || opening.updatedAt > C
-        : opening !== null && opening.updatedAt === f.updatedAt;
+    if (opening !== undefined)
+      checks["chain.phase"] =
+        f === null
+          ? opening === null || opening.updatedAt === 0 || opening.updatedAt > C
+          : opening !== null && opening.updatedAt === f.updatedAt;
   } else {
-    let now: RoundData | null = null;
-    try {
-      now = await reader.latestRoundData(b.clFeed);
-    } catch {
-      notes.push("The feed's latest round could not be read.");
-    }
-    checks["chain.phase"] = now !== null && phaseOf(now.roundId) >= phaseOf(rid);
+    const now = await attempt(notes, "The feed's latest round", () =>
+      reader.latestRoundData(b.clFeed),
+    );
+    if (now !== undefined)
+      checks["chain.phase"] = now !== null && phaseOf(now.roundId) >= phaseOf(rid);
   }
 }
 
-/** Level 3: the oracle's view at the settlement block, and the corporate-action and pause voids recomputed. */
+const SAME_BLOCK =
+  "changed later in the settlement block, so the end-of-block state is not necessarily what the settlement saw; it was not checked.";
+
+/** Level 3: the oracle's view at the settlement block, and the corporate-action and pause voids recomputed. An archive
+ *  read gives the state at the end of that block: a difference that the block itself explains (the state one block
+ *  earlier agrees with the record) is a note and leaves the check unset; any other difference fails. */
 async function archiveChecks(
   b: Bundle,
   reader: ChainReader,
@@ -486,25 +511,51 @@ async function archiveChecks(
   const c = b.close;
   const g = c.guards as Guards;
   const block = BigInt(c.finalBlock as number);
-  let latest: RoundData | null = null;
-  try {
-    latest = await reader.latestRoundData(b.clFeed, block);
-  } catch {
-    notes.push("The feed could not be read at the settlement block.");
+  const before = block > 0n ? block - 1n : null;
+  const stored = BigInt(c.latestRoundIdAtSettle as string);
+
+  const latestAt = (n: bigint) =>
+    attempt(notes, `The feed at block ${n}`, () => reader.latestRoundData(b.clFeed, n));
+  const latest = await latestAt(block);
+  if (latest === null) checks["archive.latest"] = false;
+  else if (latest !== undefined) {
+    if (latest.roundId === stored) checks["archive.latest"] = true;
+    else if (latest.roundId > stored && before !== null) {
+      // A round written in the settlement block after the settling transaction: one block earlier the feed's latest
+      // round is at or before the stored one.
+      const prev = await latestAt(before);
+      if (prev === null) checks["archive.latest"] = false;
+      else if (prev !== undefined) {
+        if (prev.roundId <= stored) notes.push(`The feed's latest round ${SAME_BLOCK}`);
+        else checks["archive.latest"] = false;
+      }
+    } else checks["archive.latest"] = false;
   }
-  checks["archive.latest"] =
-    latest !== null && latest.roundId === BigInt(c.latestRoundIdAtSettle as string);
-  try {
-    const t = await reader.tokenState(b.token, block);
-    const snap = BigInt(b.multiplierSnapshot);
+
+  const snap = BigInt(b.multiplierSnapshot);
+  const agrees = (t: TokenState): boolean => {
     const scheduled =
       t.newUIMultiplier !== snap &&
       t.effectiveAt >= BigInt(b.createdTs) &&
       t.effectiveAt <= BigInt(b.closeTs + CA_AFTER);
     const corp = t.uiMultiplier !== snap || scheduled;
-    checks["archive.token"] = corp === g.corpAction && t.oraclePaused === g.oraclePaused;
-  } catch {
-    checks["archive.token"] = false;
-    notes.push("The token's state at the settlement block could not be read.");
+    // The oracle reads the pause only when there is no corporate action.
+    return corp === g.corpAction && (corp || t.oraclePaused === g.oraclePaused);
+  };
+  const tokenAt = (n: bigint) =>
+    attempt(notes, `The token's state at block ${n}`, () => reader.tokenState(b.token, n));
+  const t = await tokenAt(block);
+  if (t === undefined || t === null) return;
+  if (agrees(t)) {
+    checks["archive.token"] = true;
+    return;
   }
+  if (before === null) {
+    checks["archive.token"] = false;
+    return;
+  }
+  const prev = await tokenAt(before);
+  if (prev === undefined || prev === null) return;
+  if (agrees(prev)) notes.push(`The token's state ${SAME_BLOCK}`);
+  else checks["archive.token"] = false;
 }

@@ -128,11 +128,17 @@ export function expiredBundle(): proof.Bundle {
 
 export type StubOptions = {
   archive?: boolean;
-  /** Overrides by decimal round id; null makes that read revert. */
+  /** Overrides by decimal round id; null makes that read revert (absent). */
   rounds?: Record<string, proof.RoundData | null>;
+  /** Decimal round ids whose read throws (a failed RPC call, not a revert). */
+  throwing?: string[];
   /** latestRoundData (current and at the settlement block). */
   latest?: proof.RoundData;
+  /** latestRoundData at blocks before the settlement block (default: as `latest`). */
+  latestBefore?: proof.RoundData;
   token?: Partial<proof.TokenState>;
+  /** Token state at blocks before the settlement block (default: as `token`). */
+  tokenBefore?: Partial<proof.TokenState>;
   block?: bigint;
   /** Every read throws (a broken RPC). */
   broken?: boolean;
@@ -176,18 +182,21 @@ export function stubReader(b: proof.Bundle, o: StubOptions = {}): proof.ChainRea
   const fail = () => {
     if (o.broken) throw new Error("rpc down");
   };
+  const earlier = (block?: bigint) =>
+    block !== undefined && b.close.finalBlock !== null && block < BigInt(b.close.finalBlock);
   return {
     archive: o.archive ?? false,
     async getRoundData(_feed, roundId) {
       fail();
       const k = roundId.toString();
+      if (o.throwing?.includes(k)) throw new Error("HTTP request failed: 429");
       return rounds.has(k) ? (rounds.get(k) ?? null) : zero(roundId);
     },
-    async latestRoundData() {
+    async latestRoundData(_feed, block) {
       fail();
-      return latest;
+      return earlier(block) ? (o.latestBefore ?? latest) : latest;
     },
-    async tokenState() {
+    async tokenState(_token, block) {
       fail();
       const s = BigInt(b.multiplierSnapshot);
       return {
@@ -195,7 +204,7 @@ export function stubReader(b: proof.Bundle, o: StubOptions = {}): proof.ChainRea
         newUIMultiplier: s,
         effectiveAt: 0n,
         oraclePaused: false,
-        ...o.token,
+        ...(earlier(block) ? (o.tokenBefore ?? o.token) : o.token),
       };
     },
     async blockNumber() {
