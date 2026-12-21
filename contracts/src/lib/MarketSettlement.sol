@@ -69,8 +69,7 @@ library MarketSettlement {
     }
 
     /// @notice Void prices and the reserve for the calling market (M3 spec §5). Runs by DELEGATECALL, so
-    ///         address(this) is the market and its public views are read by self-call. Window: an UPDOWN market with no
-    ///         open at or after openTs uses [checkpoint 1, openTs] whatever the reason; a guardian void uses
+    ///         address(this) is the market and its public views are read by self-call. Window: a guardian void uses
     ///         [createdTs, now] with c0 = 0; every other void uses [checkpoint 0, haltTs]. w == 0 gives the prior.
     function voidOutcome(bool guardian, uint256[] memory t) public view returns (uint256[] memory v, uint256 reserve) {
         ILMSRMarket m = ILMSRMarket(address(this));
@@ -78,10 +77,7 @@ library MarketSettlement {
         uint256[] memory c0;
         uint256[] memory c1;
         uint256 w;
-        if (c.kind == IMarketFactory.Kind.UPDOWN && c.edges.length == 0 && block.timestamp >= c.openTs) {
-            (uint64[2] memory ts, uint256[][2] memory cp) = m.checkpoints();
-            (c0, c1, w) = (cp[1], m.cumulativeAt(c.openTs), c.openTs - ts[1]);
-        } else if (guardian) {
+        if (guardian) {
             c0 = new uint256[](c.n);
             (c1, w) = (m.cumulativeAt(uint64(block.timestamp)), block.timestamp - c.createdTs);
         } else {
@@ -231,39 +227,29 @@ library MarketSettlement {
         }
     }
 
-    /// @notice Who may void, and when (M3 spec §4). GUARDIAN only from the factory before the halt; NO_OPEN only for an
-    ///         UPDOWN market with no open, from openTs; every other reason only from the oracle at or after haltTs.
+    /// @notice Who may void, and when (M3 spec §4, Chainlink settlement spec §9). GUARDIAN (9) only from the factory
+    ///         before the halt; TIE_ZONE, CORP_ACTION, ORACLE_PAUSED, NO_PRICE, BAD_PRICE and STALE (3–6, 8, 10) only
+    ///         from the oracle at or after haltTs; 0, the retired CONF_WIDE, DIVERGENCE and NO_OPEN (1, 2, 7) and
+    ///         anything above 10 revert BadReason.
     function checkVoid(uint8 reason, address caller) internal view {
         ILMSRMarket m = ILMSRMarket(address(this));
-        ILMSRMarket.Config memory c = m.config();
-        (uint64 openTs, uint64 haltTs) = (c.openTs, c.haltTs);
-        bool upDown = c.kind == IMarketFactory.Kind.UPDOWN;
-        bool openRecorded = c.edges.length != 0;
+        uint64 haltTs = m.config().haltTs;
         if (reason == 9) {
             if (caller != IMarketSelf(address(m)).factory()) revert ILMSRMarket.NotFactory();
-        } else if (caller != IMarketSelf(address(m)).oracle()) {
-            revert ILMSRMarket.NotOracle();
-        }
-        if (reason == 9) {
             if (block.timestamp >= haltTs) revert ILMSRMarket.Halted();
-        } else if (reason == 0 || reason > 10) {
-            revert ILMSRMarket.BadReason();
-        } else if (reason == 7) {
-            if (!upDown || openRecorded) revert ILMSRMarket.BadReason();
-            if (block.timestamp < openTs) revert ILMSRMarket.TooEarly();
-        } else if (block.timestamp < haltTs) {
-            revert ILMSRMarket.TooEarly();
+            return;
         }
+        if (caller != IMarketSelf(address(m)).oracle()) revert ILMSRMarket.NotOracle();
+        if (reason < 3 || reason == 7 || reason > 10) revert ILMSRMarket.BadReason();
+        if (block.timestamp < haltTs) revert ILMSRMarket.TooEarly();
     }
 
     function _checkEdges(ILMSRMarket.Config calldata c, uint256 n) private pure {
         uint256 len = c.edges.length;
         if (c.kind == IMarketFactory.Kind.ABOVE) {
             if (n != 2 || len != 1) revert ILMSRMarket.BadConfig();
-        } else if (c.kind == IMarketFactory.Kind.RANGE) {
-            if (len != n - 1) revert ILMSRMarket.BadConfig();
-        } else if (n != 2 || len != 0 || c.openTs <= c.createdTs || c.openTs >= c.haltTs) {
-            revert ILMSRMarket.BadConfig();
+        } else if (c.kind != IMarketFactory.Kind.RANGE || len != n - 1) {
+            revert ILMSRMarket.BadConfig(); // UPDOWN is reserved (Chainlink settlement spec C11)
         }
         for (uint256 i; i < len; ++i) {
             if (c.edges[i] <= 0 || (i != 0 && c.edges[i] <= c.edges[i - 1])) revert ILMSRMarket.BadConfig();

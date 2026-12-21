@@ -10,7 +10,6 @@ import {MarketFixture} from "./utils/MarketFixture.sol";
 /// @notice Backend §3.6 void tests, by name. Fees are on (base 50 bps) and refunded on a void.
 contract LMSRMarketVoidPropsTest is MarketFixture {
     uint8 internal constant TIE = 3;
-    uint8 internal constant NO_OPEN = 7;
     uint8 internal constant GUARDIAN = 9;
     uint256 internal constant FUNDS = 10_000_000e6;
 
@@ -166,23 +165,6 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
         assertLt(v[1], 52e16, "a 60 s push moves the 60 min TWAP by about 1/60");
         _claimAll(m, s);
         assertLt(_balances(s), start, "the push loses money");
-    }
-
-    function test_voidNoOpen_noAtomicPush() public {
-        LMSRMarket u = _market(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
-        vm.warp(OPEN - 1800);
-        _buy(u, alice, 1, 300e6);
-        vm.warp(OPEN + 7_201);
-        vm.prank(bob);
-        vm.expectRevert(ILMSRMarket.AwaitingOpen.selector); // nobody can push before voidNoOpen
-        u.buy(1, 1e6, type(uint256).max, type(uint64).max, address(0));
-        (uint64[2] memory ts, uint256[][2] memory cp) = u.checkpoints();
-        assertEq(ts[1], OPEN - 3600);
-        uint256[] memory c1 = u.cumulativeAt(OPEN);
-        vm.prank(oracle);
-        u.voidMarket(NO_OPEN);
-        (,, uint256[] memory v) = u.finalInfo();
-        assertEq(v[1], (c1[1] - cp[1][1]) / 3600, "void price = the 08:30-09:30 TWAP");
     }
 
     function test_guardianVoid_lifetimeTWAP() public {

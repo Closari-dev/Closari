@@ -9,16 +9,13 @@ import {MarketFixture} from "./utils/MarketFixture.sol";
 /// @dev In MarketFixture the test contract calls initialize, so it is the market's `factory` (guardian path).
 contract LMSRMarketSettleTest is MarketFixture {
     uint8 internal constant TIE = 3;
-    uint8 internal constant NO_OPEN = 7;
     uint8 internal constant GUARDIAN = 9;
 
     LMSRMarket internal m; // ABOVE, uniform prior
-    LMSRMarket internal u; // UPDOWN
 
     function setUp() public override {
         super.setUp();
         m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
-        u = _market(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
     }
 
     function _vOf(LMSRMarket x) internal view returns (uint256[] memory v) {
@@ -57,21 +54,16 @@ contract LMSRMarketSettleTest is MarketFixture {
         vm.expectRevert(ILMSRMarket.NotOracle.selector);
         m.voidMarket(TIE); // the factory (this contract) may only use GUARDIAN
         vm.startPrank(oracle);
-        vm.expectRevert(ILMSRMarket.BadReason.selector);
-        m.voidMarket(0);
-        vm.expectRevert(ILMSRMarket.BadReason.selector);
-        m.voidMarket(11);
-        vm.expectRevert(ILMSRMarket.BadReason.selector);
-        m.voidMarket(NO_OPEN); // ABOVE has no open
+        uint8[5] memory refused = [uint8(0), 1, 2, 7, 11]; // none, the three retired reasons (C10), out of range
+        for (uint256 i; i < refused.length; ++i) {
+            vm.expectRevert(ILMSRMarket.BadReason.selector);
+            m.voidMarket(refused[i]);
+        }
         vm.stopPrank();
         vm.warp(HALT - 1);
         vm.prank(oracle);
         vm.expectRevert(ILMSRMarket.TooEarly.selector);
         m.voidMarket(TIE);
-        vm.warp(OPEN - 1);
-        vm.prank(oracle);
-        vm.expectRevert(ILMSRMarket.TooEarly.selector);
-        u.voidMarket(NO_OPEN);
         vm.warp(HALT);
         vm.expectRevert(ILMSRMarket.Halted.selector);
         m.voidMarket(GUARDIAN);
@@ -85,14 +77,22 @@ contract LMSRMarketSettleTest is MarketFixture {
         assertEq(r, 10);
     }
 
-    function test_noOpen_rejectedOnceOpenRecorded() public {
-        vm.warp(OPEN);
-        vm.prank(oracle);
-        u.setOpenReference(18_800_000_000, 1e6);
-        vm.warp(HALT);
-        vm.prank(oracle);
-        vm.expectRevert(ILMSRMarket.BadReason.selector);
-        u.voidMarket(NO_OPEN);
+    /// Every reason the oracle may use, at the halt, uses the halt window (spec §9 `checkVoid`).
+    function test_voidMarket_acceptsEveryOracleReason_atTheHalt() public {
+        uint8[6] memory ok = [uint8(3), 4, 5, 6, 8, 10];
+        for (uint256 i; i < ok.length; ++i) {
+            LMSRMarket x = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
+            vm.warp(HALT - 1);
+            vm.prank(oracle);
+            vm.expectRevert(ILMSRMarket.TooEarly.selector);
+            x.voidMarket(ok[i]);
+            vm.warp(HALT);
+            vm.prank(oracle);
+            x.voidMarket(ok[i]);
+            (, uint8 r,) = x.finalInfo();
+            assertEq(r, ok[i]);
+            vm.warp(CREATED); // the next market is created at CREATED
+        }
     }
 
     // ------------------------------------------------------------ resolve state
@@ -131,20 +131,6 @@ contract LMSRMarketSettleTest is MarketFixture {
         assertEq(m.liability(), (500e6 * v[1] + 1e18 - 1) / 1e18); // ceil(t·v)
     }
 
-    function test_void_upDownWithoutOpen_usesOpenWindow_anyReason() public {
-        vm.warp(OPEN - 1800);
-        _buy(u, alice, 1, 300e6);
-        vm.warp(HALT);
-        (uint64[2] memory ts, uint256[][2] memory cp) = u.checkpoints();
-        uint256[] memory c1 = u.cumulativeAt(OPEN);
-        uint256 w = OPEN - ts[1];
-        vm.prank(oracle);
-        u.voidMarket(TIE); // a day-level reason, but the market has no open: window ends at openTs
-        uint256[] memory v = _vOf(u);
-        assertEq(v[1], (c1[1] - cp[1][1]) / w);
-        assertEq(v[0], (c1[0] - cp[1][0]) / w);
-    }
-
     function test_guardian_lifetimeWindow() public {
         vm.warp(CREATED + 1000);
         _buy(m, alice, 1, 500e6);
@@ -167,17 +153,6 @@ contract LMSRMarketSettleTest is MarketFixture {
         uint256[] memory v = _vOf(p);
         assertEq(v[0], 3e17);
         assertEq(v[1], 7e17);
-    }
-
-    function test_guardian_upDownAfterOpenWithoutOpen_usesOpenWindow() public {
-        vm.warp(OPEN - 600);
-        _buy(u, alice, 0, 200e6);
-        vm.warp(OPEN + 900);
-        (uint64[2] memory ts, uint256[][2] memory cp) = u.checkpoints();
-        uint256[] memory c1 = u.cumulativeAt(OPEN);
-        u.voidMarket(GUARDIAN);
-        uint256[] memory v = _vOf(u);
-        assertEq(v[0], (c1[0] - cp[1][0]) / (OPEN - ts[1]));
     }
 
     function testFuzz_voidPrices_sumAtMostOne(uint256 s1, uint256 s2, uint256 dt) public {

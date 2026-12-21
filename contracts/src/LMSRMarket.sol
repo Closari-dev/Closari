@@ -40,7 +40,6 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
         uint8 n;
         State state;
         bool initialized;
-        bool openRecorded;
     }
 
     struct Times {
@@ -124,7 +123,7 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
             _prior.push(c.priorWad[i]);
         }
 
-        _core = Core(c.token, c.dayId, c.kind, c.n, State.Trading, true, false);
+        _core = Core(c.token, c.dayId, c.kind, c.n, State.Trading, true);
         _t = Times(c.createdTs, c.openTs, c.haltTs, c.closeTs);
         _m = Money(uint128(c.bWad), c.budget, c.baseFeeBps, c.rampMaxBps);
         _snapshot = c.multiplierSnapshot;
@@ -144,9 +143,6 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
         _lastTs = c.createdTs;
         uint64 w = Constants.VOID_TWAP_WINDOW;
         _cpTs[0] = c.haltTs - w > c.createdTs ? c.haltTs - w : c.createdTs;
-        if (c.kind == IMarketFactory.Kind.UPDOWN) {
-            _cpTs[1] = c.openTs > c.createdTs + w ? c.openTs - w : c.createdTs;
-        }
     }
 
     // ------------------------------------------------------------------ views
@@ -277,20 +273,6 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
 
     // ------------------------------------------------------------------ settlement hooks
 
-    function setOpenReference(int64 openPrice8, uint64) external {
-        if (msg.sender != oracle) revert NotOracle();
-        if (_core.kind != IMarketFactory.Kind.UPDOWN) revert NotUpDown();
-        if (_core.openRecorded) revert OpenAlreadySet();
-        if (_core.state != State.Trading) revert NotTrading();
-        if (block.timestamp < _t.openTs) revert TooEarly();
-        // After the halt the accumulator must stay at or before haltTs, so a later void can read cumulativeAt(haltTs).
-        if (block.timestamp >= _t.haltTs) revert Halted();
-        if (openPrice8 <= 0) revert BadConfig();
-        _roll(prices(), _core.n);
-        _edges.push(openPrice8);
-        _core.openRecorded = true;
-    }
-
     function resolve(uint8 winner, int64 settlePrice8) external {
         if (msg.sender != oracle) revert NotOracle();
         if (_core.state != State.Trading) revert NotTrading();
@@ -302,8 +284,8 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
         emit Resolved(winner, settlePrice8);
     }
 
-    /// @dev GUARDIAN only from the factory, before the halt. Every other reason only from the oracle: NO_OPEN for an
-    ///      UPDOWN market with no open at or after openTs, the rest at or after haltTs (M3 spec §4).
+    /// @dev Who may void and when: MarketSettlement.checkVoid (GUARDIAN from the factory before the halt; the oracle's
+    ///      reasons at or after it).
     function voidMarket(uint8 reason) external {
         if (_core.state != State.Trading) revert NotTrading();
         _reserve = MarketSettlement.voidFinal(reason, _x, _x0, _v);
@@ -437,9 +419,6 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
         if (block.timestamp >= _t.haltTs) revert Halted();
         if (block.timestamp > deadline) revert Expired();
         if (_caVoidVisible()) revert CorporateActionVisible();
-        if (_core.kind == IMarketFactory.Kind.UPDOWN && block.timestamp >= _t.openTs && !_core.openRecorded) {
-            revert AwaitingOpen();
-        }
     }
 
     /// @dev The settlement-time CA void condition (Backend §3.4 audit fix), evaluated before every trade (I16).

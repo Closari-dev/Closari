@@ -99,30 +99,21 @@ contract LMSRMarketPropsTest is MarketFixture {
 
     /// Cumulatives equal a reference integration of the piecewise-constant floored prices.
     function test_twap_checkpoint_exact() public {
-        LMSRMarket m = _market(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
-        uint64[6] memory at = [CREATED + 50, OPEN - 3_600, OPEN - 10, OPEN - 1, HALT - 7_200, HALT - 3_600];
+        LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
+        uint64[5] memory at = [CREATED + 50, OPEN - 10, OPEN + 60, HALT - 7_200, HALT - 3_600];
         uint256[2] memory ref;
         uint64 last = CREATED;
         uint256[] memory p = m.prices();
-        uint256[2] memory refAtOpenCp;
         uint256[2] memory refAtHaltCp;
         for (uint256 i; i < at.length; ++i) {
             vm.warp(at[i]);
-            if (at[i] >= OPEN && i > 0 && at[i - 1] < OPEN) {
-                vm.prank(oracle);
-                m.setOpenReference(18_800_000_000, 0);
-            }
-            // reference: integrate up to the checkpoint times exactly
-            if (last < OPEN - 3_600 && at[i] >= OPEN - 3_600) {
-                refAtOpenCp = [ref[0] + p[0] * (OPEN - 3_600 - last), ref[1] + p[1] * (OPEN - 3_600 - last)];
-            }
             if (last < HALT - 3_600 && at[i] >= HALT - 3_600) {
                 refAtHaltCp = [ref[0] + p[0] * (HALT - 3_600 - last), ref[1] + p[1] * (HALT - 3_600 - last)];
             }
             ref[0] += p[0] * (at[i] - last);
             ref[1] += p[1] * (at[i] - last);
             last = at[i];
-            if (at[i] < OPEN) _buy(m, i % 2 == 0 ? alice : bob, uint8(i % 2), 50e6);
+            if (at[i] < HALT - 3_600) _buy(m, i % 2 == 0 ? alice : bob, uint8(i % 2), 50e6);
             p = m.prices();
         }
         uint256[] memory c = m.cumulativeAt(uint64(block.timestamp));
@@ -130,8 +121,8 @@ contract LMSRMarketPropsTest is MarketFixture {
         assertEq(c[0] + c[1], uint256(block.timestamp - CREATED) * 1e18);
         (uint64[2] memory ts, uint256[][2] memory cp) = m.checkpoints();
         assertEq(ts[0], HALT - 3_600);
-        assertEq(ts[1], OPEN - 3_600);
-        assertEq(cp[1][0], refAtOpenCp[0]);
+        assertEq(ts[1], 0, "no open checkpoint");
+        assertEq(cp[1].length, 0);
         assertEq(cp[0][0], refAtHaltCp[0]);
         // no trade after the halt checkpoint in another market: extrapolated exactly
         LMSRMarket q = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);

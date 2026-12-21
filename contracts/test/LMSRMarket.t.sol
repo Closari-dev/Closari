@@ -260,27 +260,6 @@ contract LMSRMarketTest is MarketFixture {
         m.sell(0, 1e6, 0, type(uint64).max, address(0));
     }
 
-    function test_upDown_pausedUntilOpen() public {
-        LMSRMarket u = _market(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
-        _buy(u, alice, 0, 10e6); // before the open: fine
-        vm.warp(OPEN);
-        vm.prank(alice);
-        vm.expectRevert(ILMSRMarket.AwaitingOpen.selector);
-        u.buy(0, 1e6, type(uint256).max, type(uint64).max, address(0));
-        vm.expectRevert(ILMSRMarket.NotOracle.selector);
-        u.setOpenReference(18_800_000_000, 1e6);
-        vm.prank(oracle);
-        u.setOpenReference(18_800_000_000, 1e6);
-        assertEq(u.config().edges[0], 18_800_000_000);
-        _buy(u, alice, 0, 1e6);
-        vm.prank(oracle);
-        vm.expectRevert(ILMSRMarket.OpenAlreadySet.selector);
-        u.setOpenReference(1, 1);
-        vm.prank(oracle);
-        vm.expectRevert(ILMSRMarket.NotUpDown.selector);
-        m.setOpenReference(1, 1);
-    }
-
     function test_lateHourCap() public {
         uint256 b = m.config().bWad / 1e12;
         vm.warp(CLOSE - 3_600);
@@ -317,12 +296,18 @@ contract LMSRMarketTest is MarketFixture {
         c2.initialize(c, address(pool), oracle, router, address(0));
     }
 
-    function test_setOpenReference_rejectsNonPositivePrice() public {
-        LMSRMarket u = _market(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
-        vm.warp(OPEN);
-        vm.prank(oracle);
+    function test_init_rejectsUpDown() public {
+        LMSRMarket c2 = LMSRMarket(_clone());
+        ILMSRMarket.Config memory c = _config(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
         vm.expectRevert(ILMSRMarket.BadConfig.selector);
-        u.setOpenReference(0, 1e6);
+        c2.initialize(c, address(pool), oracle, router, address(0));
+    }
+
+    /// No open pause any more: an ABOVE market trades through the open until the halt.
+    function test_tradesThroughTheOpen() public {
+        vm.warp(OPEN + 60);
+        _buy(m, alice, 1, 1e6);
+        assertEq(m.shares(alice, 1), 1e6);
     }
 
     function test_zeroFee_noEscrow() public {
@@ -370,7 +355,7 @@ contract LMSRMarketTest is MarketFixture {
     function test_checkpoints_beforeAndAfterTrades() public {
         (uint64[2] memory ts, uint256[][2] memory cum) = m.checkpoints();
         assertEq(ts[0], HALT - Constants.VOID_TWAP_WINDOW);
-        assertEq(ts[1], 0); // not an UPDOWN market
+        assertEq(ts[1], 0); // no open checkpoint: ts[1] is always 0
         assertEq(cum[1].length, 0);
         assertEq(cum[0].length, 2);
         // a trade after the checkpoint timestamp freezes it
@@ -380,10 +365,6 @@ contract LMSRMarketTest is MarketFixture {
         assertEq(cum2[0].length, 2);
         assertEq(cum2[0][0], uint256(ts[0] - CREATED) * 5e17); // flat uniform prior: exact
         assertEq(cum2[0][1], uint256(ts[0] - CREATED) * 5e17);
-
-        LMSRMarket u = _market(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
-        (uint64[2] memory uts,) = u.checkpoints();
-        assertGt(uts[1], 0);
     }
 
     function test_checkpoint_excludesCrossingTradePrice() public {
@@ -405,22 +386,6 @@ contract LMSRMarketTest is MarketFixture {
         // the crossing trade's own price must not leak in
         assertLt(cum[0][0], expected0 + pCross); // sanity: differs from any leaked value
         assertTrue(cum[0][0] != expected0 + (pCross - pAfter) * 10);
-    }
-
-    function test_checkpoints_singleRollCrossesBoth_updown() public {
-        LMSRMarket u = _market(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
-        (uint64[2] memory ts,) = u.checkpoints();
-        assertEq(ts[1], OPEN - Constants.VOID_TWAP_WINDOW);
-        assertLt(ts[1], ts[0]);
-        vm.warp(ts[0] + 10); // after both checkpoints, before the halt, no trade so far
-        vm.prank(oracle);
-        u.setOpenReference(18_800_000_000, 1e6); // the first roll crosses both
-        _buy(u, alice, 0, 1e6);
-        (, uint256[][2] memory cum) = u.checkpoints();
-        for (uint256 j; j < 2; ++j) {
-            assertEq(cum[j][0], uint256(ts[j] - CREATED) * 5e17);
-            assertEq(cum[j][1], uint256(ts[j] - CREATED) * 5e17);
-        }
     }
 
     // ---------------------------------------------------------------- initialize: every BadConfig condition
@@ -574,13 +539,11 @@ contract LMSRMarketTest is MarketFixture {
     // ---------------------------------------------------------------- NotTrading (M3 moves the state)
 
     /// M2 never leaves `Trading`; M3's resolve/void will. Write the state byte directly (slot 0, byte 26 of the packed
-    /// `Core`) to pin that every trading entry point and `setOpenReference` refuse a non-trading market.
+    /// `Core`) to pin that every trading entry point refuses a non-trading market.
     function test_notTrading_guards() public {
-        LMSRMarket u = _market(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
         _buy(m, alice, 0, 1e6);
         for (uint256 st = 1; st <= 2; ++st) {
             _setState(address(m), st);
-            _setState(address(u), st);
             assertEq(uint256(m.state()), st);
             vm.startPrank(alice);
             vm.expectRevert(ILMSRMarket.NotTrading.selector);
@@ -588,9 +551,6 @@ contract LMSRMarketTest is MarketFixture {
             vm.expectRevert(ILMSRMarket.NotTrading.selector);
             m.sell(0, 1e6, 0, type(uint64).max, address(0));
             vm.stopPrank();
-            vm.prank(oracle);
-            vm.expectRevert(ILMSRMarket.NotTrading.selector);
-            u.setOpenReference(18_800_000_000, 1e6);
         }
     }
 

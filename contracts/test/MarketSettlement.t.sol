@@ -24,10 +24,18 @@ contract MarketSettlementTest is MarketFixture {
         _fresh().initialize(c, address(pool), oracle, router, address(stakingMock));
     }
 
-    function test_validate_acceptsEachKind() public {
+    function test_validate_acceptsAboveAndRange() public {
         _ok(_config(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET));
         _ok(_config(IMarketFactory.Kind.RANGE, _uniform(5), BUDGET));
-        _ok(_config(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET));
+    }
+
+    /// UPDOWN is a reserved kind (Chainlink settlement spec C11): no market of that kind can exist.
+    function test_validate_rejectsUpDown() public {
+        _bad(_config(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET));
+        ILMSRMarket.Config memory c = _config(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
+        c.edges = new int64[](1);
+        c.edges[0] = 18_800_000_000;
+        _bad(c); // not even with an edge
     }
 
     function test_validate_tokenZero() public {
@@ -69,20 +77,6 @@ contract MarketSettlementTest is MarketFixture {
         c = _config(IMarketFactory.Kind.RANGE, _uniform(4), BUDGET);
         c.edges[2] = c.edges[1];
         _bad(c); // strictly increasing
-        c = _config(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
-        c.edges = new int64[](1);
-        c.edges[0] = 1;
-        _bad(c); // UPDOWN has no edge before the open
-        c = _config(IMarketFactory.Kind.UPDOWN, _uniform(3), BUDGET);
-        _bad(c); // UPDOWN needs n == 2
-    }
-
-    function test_validate_upDownTimes() public {
-        ILMSRMarket.Config memory c = _config(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET);
-        c.openTs = c.createdTs;
-        _bad(c);
-        c.openTs = c.haltTs;
-        _bad(c);
     }
 
     function test_validate_haltAfterRampWindow() public {
@@ -137,26 +131,5 @@ contract MarketSettlementTest is MarketFixture {
         uint256 reserve = MarketSettlement.voidReserve(t, v);
         assertLe(MarketSettlement.voidOwed(a, v) + MarketSettlement.voidOwed(b, v), reserve);
         assertLe(reserve, hi + 4); // Σ ceil(t_i v_i) ≤ max t · Σ v + n
-    }
-
-    function test_setOpenReference_timing() public {
-        LMSRMarket u = _fresh();
-        u.initialize(
-            _config(IMarketFactory.Kind.UPDOWN, _uniform(2), BUDGET),
-            address(pool),
-            oracle,
-            router,
-            address(stakingMock)
-        );
-        vm.prank(oracle);
-        vm.expectRevert(ILMSRMarket.TooEarly.selector);
-        u.setOpenReference(18_800_000_000, 1e6);
-        vm.warp(HALT);
-        vm.prank(oracle);
-        vm.expectRevert(ILMSRMarket.Halted.selector);
-        u.setOpenReference(18_800_000_000, 1e6);
-        vm.warp(OPEN);
-        vm.prank(oracle);
-        u.setOpenReference(18_800_000_000, 1e6);
     }
 }

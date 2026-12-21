@@ -20,9 +20,6 @@ interface ILMSRMarket {
     error Halted();
     error Expired();
     error CorporateActionVisible();
-    error AwaitingOpen();
-    error OpenAlreadySet();
-    error NotUpDown();
     error BadOutcome();
     error ZeroShares();
     error TradeTooLarge();
@@ -46,7 +43,7 @@ interface ILMSRMarket {
         uint32 dayId;
         IMarketFactory.Kind kind;
         uint8 n;
-        int64[] edges; // token-terms price8, strictly increasing; ABOVE: 1, RANGE: n-1, UPDOWN: set by oracle
+        int64[] edges; // token-terms price8, strictly increasing; ABOVE: 1, RANGE: n-1 (UPDOWN is reserved: BadConfig)
         uint64 createdTs;
         uint64 openTs;
         uint64 haltTs;
@@ -120,8 +117,10 @@ interface ILMSRMarket {
         external
         returns (uint256 net);
 
-    function setOpenReference(int64 openPrice8, uint64 openConf8) external;
     function resolve(uint8 winner, int64 settlePrice8) external;
+    /// @notice GUARDIAN (9) only from the factory, before haltTs. TIE_ZONE, CORP_ACTION, ORACLE_PAUSED, NO_PRICE,
+    ///         BAD_PRICE and STALE (3, 4, 5, 6, 8, 10) only from the oracle, at or after haltTs. 0, the retired
+    ///         CONF_WIDE, DIVERGENCE and NO_OPEN (1, 2, 7) and anything above 10 revert BadReason.
     function voidMarket(uint8 reason) external;
 
     function claim(address account) external returns (uint256 paid);
@@ -149,7 +148,7 @@ interface ILMSRMarket {
     /// @notice Cumulative floored price × seconds per outcome at `ts` (≥ the last trade time), n entries. The last
     ///         entry is implied: (ts − createdTs) × 1e18 − Σ others. Prices are constant between trades, so it is exact.
     function cumulativeAt(uint64 ts) external view returns (uint256[] memory cum);
-    /// @notice Void-TWAP checkpoints. ts[0] = max(haltTs − 3600, createdTs); ts[1] = max(openTs − 3600, createdTs) for
-    ///         UPDOWN, 0 otherwise. cum[j] has n entries (as cumulativeAt) and is empty when ts[j] == 0.
+    /// @notice Void-TWAP checkpoints. ts[0] = max(haltTs − 3600, createdTs); ts[1] is always 0 (the open checkpoint is
+    ///         retired with UP/DOWN). cum[0] has n entries (as cumulativeAt); cum[1] is empty.
     function checkpoints() external view returns (uint64[2] memory ts, uint256[][2] memory cum);
 }

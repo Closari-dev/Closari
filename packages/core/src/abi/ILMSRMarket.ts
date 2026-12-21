@@ -779,24 +779,6 @@ export const iLMSRMarketAbi = [
   },
   {
     "type": "function",
-    "name": "setOpenReference",
-    "inputs": [
-      {
-        "name": "openPrice8",
-        "type": "int64",
-        "internalType": "int64"
-      },
-      {
-        "name": "openConf8",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "shares",
     "inputs": [
       {
@@ -1014,11 +996,6 @@ export const iLMSRMarketAbi = [
   },
   {
     "type": "error",
-    "name": "AwaitingOpen",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "BadConfig",
     "inputs": []
   },
@@ -1094,17 +1071,7 @@ export const iLMSRMarketAbi = [
   },
   {
     "type": "error",
-    "name": "NotUpDown",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "NotYetImplemented",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "OpenAlreadySet",
     "inputs": []
   },
   {
