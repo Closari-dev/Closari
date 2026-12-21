@@ -28,11 +28,12 @@ const row = (r: readonly [bigint, bigint, bigint, bigint, bigint]): RoundData =>
  *  the contract's answer. */
 const GAS =
   /gas required exceeds|out of gas|gas limit|exceeds (the )?(block )?gas|intrinsic gas|gas cap|insufficient gas/i;
-/** Node-state and node-health failures. viem files every JSON-RPC internal error (-32603) of an eth_call as a
- *  ContractFunctionRevertedError carrying the node's message as its reason, so "header not found" on a pruned or
- *  lagging node would otherwise read as the contract's answer, an absent round. */
+/** Node-state and node-health failures: a second guard behind the positive rule below. viem files every JSON-RPC
+ *  internal error (-32603) of an eth_call as a ContractFunctionRevertedError carrying the node's message as its
+ *  reason, so these must never read as the contract's answer (an absent round). */
 const NODE =
-  /header not found|missing trie node|unknown block|block not found|historical state|state (is )?(not available|unavailable)|pruned|timed? ?out|rate limit|too many requests|try again later/i;
+  /header .*not found|missing trie node|unknown block|block .*not found|historical state|no state|state (is )?(not available|unavailable)|pruned|deadline exceeded|proof window|timed? ?out|rate limit|too many requests|try again later/i;
+const REVERT = /revert/i;
 const textOf = (x: unknown): string =>
   x instanceof BaseError
     ? `${x.shortMessage} ${x.details ?? ""}`
@@ -40,13 +41,19 @@ const textOf = (x: unknown): string =>
       ? x.message
       : "";
 
-/** The contract's own revert: revert data, or a reason the node passed on that names no node failure. */
+/** The contract's own revert, positively: non-empty revert data (raw or decoded), or a reason that says it reverted
+ *  ("execution reverted", as a node answers a revert without data). The error's own message is not read: viem writes
+ *  "reverted" into every ContractFunctionRevertedError, node failures included. */
 const contractAnswer = (x: ContractFunctionRevertedError): boolean =>
-  (x.raw !== undefined && x.raw !== "0x") || (x.reason !== undefined && x.reason.trim() !== "");
+  (x.raw !== undefined && x.raw !== "0x" && x.raw.length > 2) ||
+  x.data !== undefined ||
+  (x.reason !== undefined && REVERT.test(x.reason));
 
-/** A contract revert or an empty return: the round is absent. A transport error, a rate limit, a node-state failure
- *  (header not found, missing trie node, unknown block, state not available or pruned, historical state, block not
- *  found), or a call that ran out of gas (or hit the node's gas cap) is not: the caller rethrows it. */
+/** A contract revert or an empty return: the round is absent. Only a ContractFunctionZeroDataError, an
+ *  ExecutionRevertedError anywhere in the cause chain, or a ContractFunctionRevertedError with revert data or a revert
+ *  reason counts. Anything else (a transport error, a rate limit, any other node message such as "header not found",
+ *  a call that ran out of gas or hit the node's gas cap) is not: the caller rethrows it. The GAS and NODE patterns are
+ *  a second guard over the whole chain. */
 export function isRevert(e: unknown): boolean {
   if (!(e instanceof BaseError)) return false;
   if (e.walk((x) => GAS.test(textOf(x)) || NODE.test(textOf(x))) !== null) return false;

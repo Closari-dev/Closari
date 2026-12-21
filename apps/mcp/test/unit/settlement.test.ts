@@ -345,7 +345,10 @@ describe("proofReader over the port's fixed error codes", () => {
   test("a genuine revert, through chainFailure, is an absent round: level 2", async () => {
     // What viem throws for an aggregator's "No data present" revert, as the real port sees it.
     const revert = new ContractFunctionExecutionError(
-      new ContractFunctionRevertedError({ ...call, message: "No data present" }),
+      new ContractFunctionRevertedError({
+        ...call,
+        message: "execution reverted: No data present",
+      }),
       { ...call, contractAddress: FEED },
     );
     const f = chainFailure(revert);
@@ -380,6 +383,26 @@ describe("proofReader over the port's fixed error codes", () => {
     );
     expect([v.level, v.checks["chain.after"]]).toEqual([1, undefined]);
     expect(v.notes.join(" ")).toContain("could not be read");
+  });
+  test("a node-state failure, which viem also reports as a revert with a reason, is a failed read", async () => {
+    const rpc = new RpcRequestError({
+      body: { method: "eth_call" },
+      error: { code: -32603, message: "header for hash not found" },
+      url: "http://127.0.0.1:1",
+    });
+    const node = getContractError(new CallExecutionError(new InternalRpcError(rpc), {}), {
+      ...call,
+      address: FEED,
+    });
+    const f = chainFailure(node);
+    expect(f.details?.absent).toBe(false);
+    const v = await proof.verifyBundle(
+      latestBundle(),
+      port(() => {
+        throw f;
+      }),
+    );
+    expect([v.level, v.checks["chain.after"]]).toEqual([1, undefined]);
   });
   test("any other failure leaves the check unrun, with a note and no endpoint text", async () => {
     const r = port(() => {

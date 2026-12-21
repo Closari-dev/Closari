@@ -559,6 +559,10 @@ describe("levels 2 and 3 (a stub reader)", () => {
   });
 });
 
+// Error("No data present"), ABI-encoded: what an older Chainlink aggregator reverts with for a round it never wrote.
+const NO_DATA =
+  "0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000f4e6f20646174612070726573656e740000000000000000000000000000000000";
+
 describe("helpers", () => {
   test("jumpRatio: answer / reference to 4 decimals, toward zero", () => {
     expect(proof.jumpRatio(PRICE8, REF8)).toBe("1.0179");
@@ -576,7 +580,7 @@ describe("helpers", () => {
           throw new ContractFunctionRevertedError({
             abi: [],
             functionName: "getRoundData",
-            message: "No data present",
+            data: NO_DATA,
           });
         if (id === 98n) throw new ContractFunctionZeroDataError({ functionName: "getRoundData" });
         if (id === 97n) throw new HttpRequestError({ url: "https://rpc.example/key", status: 429 });
@@ -645,15 +649,44 @@ describe("helpers", () => {
       args: [1n],
     });
   };
-  // Error("No data present"), ABI-encoded.
-  const NO_DATA =
-    "0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000f4e6f20646174612070726573656e740000000000000000000000000000000000";
 
   test("isRevert: the contract's own revert, with or without revert data, is absent", () => {
     expect(proof.isRevert(rpcError(3, "execution reverted: No data present", NO_DATA))).toBe(true);
     expect(proof.isRevert(rpcError(3, "execution reverted", "0x"))).toBe(true);
     expect(proof.isRevert(rpcError(-32603, "execution reverted"))).toBe(true);
     expect(proof.isRevert(rpcError(-32000, "execution reverted"))).toBe(true);
+  });
+
+  test("isRevert: only a positive revert counts (data, a revert reason, an empty return, ExecutionRevertedError)", () => {
+    const cf = { abi: [], functionName: "getRoundData" } as const;
+    // A Chainlink-style revert: Error("No data present") as revert data.
+    const chainlink = new ContractFunctionRevertedError({ ...cf, data: NO_DATA });
+    expect(chainlink.reason).toBe("No data present");
+    expect(proof.isRevert(chainlink)).toBe(true);
+    // "execution reverted" with empty data (anvil's revert() and the MCP's absent-round shim).
+    expect(
+      proof.isRevert(
+        new ContractFunctionRevertedError({ ...cf, data: "0x", message: "execution reverted" }),
+      ),
+    ).toBe(true);
+    expect(
+      proof.isRevert(new ContractFunctionRevertedError({ ...cf, message: "execution reverted" })),
+    ).toBe(true);
+    // An empty return.
+    expect(
+      proof.isRevert(new ContractFunctionZeroDataError({ functionName: "getRoundData" })),
+    ).toBe(true);
+    // A revert with data the ABI does not know (a custom error).
+    expect(proof.isRevert(new ContractFunctionRevertedError({ ...cf, data: "0xdeadbeef" }))).toBe(
+      true,
+    );
+    expect(proof.isRevert(rpcError(3, "execution reverted", "0xdeadbeef"))).toBe(true);
+    // No data and a reason that does not say it reverted: not the contract's answer, whatever the node wrote.
+    expect(
+      proof.isRevert(new ContractFunctionRevertedError({ ...cf, message: "No data present" })),
+    ).toBe(false);
+    expect(proof.isRevert(new ContractFunctionRevertedError({ ...cf }))).toBe(false);
+    expect(proof.isRevert(rpcError(-32603, "something unexpected happened"))).toBe(false);
   });
 
   test.each([
@@ -669,6 +702,11 @@ describe("helpers", () => {
     "state has been pruned",
     "request timed out",
     "rate limit exceeded",
+    "header for hash not found",
+    "block #123 not found",
+    "no state available for block 0x7b",
+    "context deadline exceeded",
+    "distance to target block exceeds maximum proof window",
   ])(
     "isRevert: a node failure (-32603 %p) is not a revert, so it is never an absent round",
     (msg) => {

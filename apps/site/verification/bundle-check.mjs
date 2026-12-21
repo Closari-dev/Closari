@@ -47,8 +47,9 @@ if (!live) {
   assert.equal(connect, "connect-src 'self'", "the paper CSP connects to 'self' only");
   console.log(`paper bundle ok: ${entry}, connect-src 'self', no server code`);
 } else {
-  // core's verifier id, a string only the proof verifier carries.
-  const MARKER = "core-proof-1";
+  // The prefix of core's verifier id (VERIFIER_VERSION in packages/core/src/proof/chainlink.ts, "core-chainlink-<n>"),
+  // a string only the proof verifier carries; the prefix survives a version bump.
+  const MARKER = "core-chainlink-";
   // Static imports only (`from"./x.js"`, `import"./x.js"`); `import("./x.js")` loads on demand.
   const staticDeps = (f) =>
     [...(text.get(f) ?? "").matchAll(/(?:from|import)\s*"\.\/([^"]+\.js)"/g)].map((m) => m[1]);

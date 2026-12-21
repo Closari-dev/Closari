@@ -38,7 +38,11 @@ describe("feed reads (spec §11.6)", () => {
     }) as unknown as PublicClient;
   const id = (n: bigint) => (1n << 64n) | n;
   test("a revert or empty data is null; a transport error, a 429 or a timeout is thrown", async () => {
-    const rev = new ContractFunctionRevertedError({ abi: [], functionName: "x", message: "no" });
+    const rev = new ContractFunctionRevertedError({
+      abi: [],
+      functionName: "x",
+      message: "execution reverted",
+    });
     const f = rpcFeedChain(client(() => rev));
     expect(await f.latest(A(1))).toBeNull();
     expect(await f.accessController(A(1))).toBeNull();

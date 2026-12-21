@@ -97,7 +97,11 @@ describe("chainReader symbol()", () => {
     { type: "function", name: "symbol", inputs: [], outputs: [], stateMutability: "view" },
   ] as never;
   test("null for a revert or empty return data", async () => {
-    const rev = new ContractFunctionRevertedError({ abi, functionName: "symbol", message: "x" });
+    const rev = new ContractFunctionRevertedError({
+      abi,
+      functionName: "symbol",
+      message: "execution reverted",
+    });
     expect(await reader(() => rev).r.symbol(A(1))).toBeNull();
     const zero = new ContractFunctionZeroDataError({ functionName: "symbol" });
     expect(await reader(() => zero).r.symbol(A(1))).toBeNull();
@@ -120,7 +124,7 @@ describe("chainReader description()", () => {
     const rev = new ContractFunctionRevertedError({
       abi,
       functionName: "description",
-      message: "x",
+      message: "execution reverted",
     });
     expect(await reader(() => rev).r.description(A(9))).toBeNull();
     const zero = new ContractFunctionZeroDataError({ functionName: "description" });

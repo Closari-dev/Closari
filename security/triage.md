@@ -122,7 +122,7 @@ The keeper's anvil end-to-end run on the M8s tree (three tokens, seven markets e
 
 Historical: measured on the settlement oracle before M8s (the tiered close with opens). The M8s measurements are recorded in this file's M8s gas section.
 
-Measured by the keeper's anvil end-to-end run (three tokens, eight markets each; `bun run keeper:e2e`, then `apps/keeper/gas-report.local.json`). Max / mean gas per action. The settlement and listing rows of this run (`listDay`, `recordOpen`, `submitClose`, `settle`, `finalizeClose`, `voidExpired`, `voidNoOpen`) were the Pyth path and are replaced by "Gas and sizes (M8s)"; the keeper's end-to-end run measures the round path again once the keeper settles from Chainlink rounds.
+Measured by the keeper's anvil end-to-end run (three tokens, eight markets each; `bun run keeper:e2e`, then `apps/keeper/gas-report.local.json`). Max / mean gas per action. The settlement and listing rows of this run (`listDay`, `recordOpen`, `submitClose`, `settle`, `finalizeClose`, `voidExpired`, `voidNoOpen`) were the Pyth path and are replaced by "Gas and sizes (M8s)", which also records the keeper's M8s end-to-end figures for the round path (`listDay`, `settleClose`, `settleMarkets`, `voidExpired`).
 
 | Action | Max | Mean |
 |---|---|---|
