@@ -16,7 +16,7 @@ interface IEACProxy {
 
 /// @notice Chain 4663: the close-round check on the real SPY and NVDA proxies, and on every launch proxy the gated
 ///         aggregator, round times and old-phase reads (Chainlink settlement spec §4.1, §4.2, §9 "Fork
-///         tests"). Runs whenever RPC_4663 is set; skips otherwise.
+///         tests"). Runs whenever RPC_4663 is set (FORK_BLOCK pins the block); skips otherwise.
 contract OracleForkTest is Test {
     uint64 internal constant CLOSE_20261117 = 1_794_949_200; // Tue 2026-11-17 16:00 ET (21:00 UTC)
 
@@ -28,7 +28,9 @@ contract OracleForkTest is Test {
         string memory rpc = vm.envOr("RPC_4663", string(""));
         enabled = bytes(rpc).length != 0;
         if (!enabled) return;
-        vm.createSelectFork(rpc);
+        uint256 blk = vm.envOr("FORK_BLOCK", uint256(0));
+        if (blk == 0) vm.createSelectFork(rpc);
+        else vm.createSelectFork(rpc, blk);
         cfg = vm.readFile(string.concat(vm.projectRoot(), "/config/assets.4663.json"));
         h = new SettlementOracleHarness();
     }
@@ -96,6 +98,7 @@ contract OracleForkTest is Test {
             (, int256 answer,,,) = AggregatorV3Interface(feed).latestRoundData();
             assertGt(answer, 0, tickers[i]);
             address agg = IEACProxy(feed).aggregator();
+            assertGt(agg.code.length, 0, tickers[i]); // an empty account would make the expected revert below vacuous
             vm.expectRevert();
             AggregatorV3Interface(agg).latestRoundData();
         }

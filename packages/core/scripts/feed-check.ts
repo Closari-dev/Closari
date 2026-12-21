@@ -1,6 +1,7 @@
 // D10 (Chainlink settlement spec §13.2): for each launch asset, the proxy has 8 decimals, its description names the
-// ticker, no access controller is set, its current aggregator is gated (a direct read reverts), its latest answer is
-// positive and, when a closes file from the replay dataset is given, within a factor of 2 of that last close.
+// ticker, no access controller is set, its current aggregator is gated (a direct read from a contract reverts), its
+// latest answer is positive, fits int64 and passes the listing scale guard (20 to 1,000,000 ticks, spec §8) and, when
+// a closes file from the replay dataset is given, lies within a factor of 2 of that last close.
 // Failing any check blocks launch. Usage: RPC_4663=<url> bun run --cwd packages/core feed-check [--closes <file>]
 // where the file maps tickers to their last close in token terms, 8 decimals: { "NVDA": "18812000000", ... }.
 //
@@ -15,11 +16,25 @@ import {
   BaseError,
   ContractFunctionRevertedError,
   createPublicClient,
+  encodeFunctionData,
   http,
   type PublicClient,
   parseAbi,
   parseAbiItem,
 } from "viem";
+import { safeErrorText } from "./safe-error.ts";
+
+/** Multicall3, the canonical deployment (present on 4663; `probe` checks its code). */
+export const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11" as Address;
+
+export const MULTICALL3_ABI = parseAbi([
+  "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)",
+]);
+
+/** The launch tick ($0.50) from `contracts/config/assets.4663.json`, the default for the scale guard. */
+export const LAUNCH_TICK_PRICE8 = 50_000_000n;
+
+const INT64_MAX = (1n << 63n) - 1n;
 
 export const PROXY_ABI = parseAbi([
   "function decimals() view returns (uint8)",
@@ -40,7 +55,7 @@ export type FeedFacts = {
   description: string;
   accessController: Address;
   aggregator: Address;
-  /** True when a direct latestRoundData() on the current aggregator reverted. */
+  /** True when a direct latestRoundData() on the current aggregator, from a contract (Multicall3), failed. */
   aggregatorGated: boolean;
   answer: bigint;
   updatedAt: number;
@@ -55,7 +70,13 @@ export type FeedCheck = {
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 
-export function checkFeed(ticker: string, feed: Address, f: FeedFacts, close8?: bigint): FeedCheck {
+export function checkFeed(
+  ticker: string,
+  feed: Address,
+  f: FeedFacts,
+  close8?: bigint,
+  tickPrice8: bigint = LAUNCH_TICK_PRICE8,
+): FeedCheck {
   const problems: string[] = [];
   const notMeasured: string[] = [];
   if (f.decimals !== 8) problems.push(`decimals ${f.decimals}, expected 8`);
@@ -66,6 +87,11 @@ export function checkFeed(ticker: string, feed: Address, f: FeedFacts, close8?: 
   if (!f.aggregatorGated)
     problems.push(`aggregator ${f.aggregator} answers a direct read (expected gated)`);
   if (f.answer <= 0n) problems.push(`latest answer ${f.answer} is not positive`);
+  if (f.answer > INT64_MAX) problems.push(`latest answer ${f.answer} does not fit int64`);
+  if (f.answer < 20n * tickPrice8 || f.answer > 1_000_000n * tickPrice8)
+    problems.push(
+      `latest answer ${f.answer} is outside the scale guard [20, 1,000,000] × tick ${tickPrice8}`,
+    );
   if (close8 === undefined)
     notMeasured.push("latest answer against the replay dataset's last close (no --closes file)");
   else if (close8 <= 0n || f.answer * 2n < close8 || f.answer > close8 * 2n)
@@ -97,17 +123,26 @@ export async function readFacts(
     read("aggregator"),
     read("latestRoundData"),
   ])) as [number, string, Address, Address, readonly [bigint, bigint, bigint, bigint, bigint]];
-  let aggregatorGated = false;
-  try {
-    await client.readContract({
-      address: aggregator,
-      abi: PROXY_ABI,
-      functionName: "latestRoundData",
-    });
-  } catch (e) {
-    if (!reverted(e)) throw e;
-    aggregatorGated = true;
-  }
+  // The direct read goes through Multicall3, so the aggregator sees a contract caller (msg.sender != tx.origin). An
+  // eth_call from no account has msg.sender == tx.origin, which a SimpleReadAccessController lets through: on 4663
+  // an EOA can read an aggregator directly, a contract cannot. Gated = the inner call failed. A failing outer call
+  // (network, no Multicall3 code) is thrown, never taken for gating.
+  const [direct] = (await client.readContract({
+    address: MULTICALL3,
+    abi: MULTICALL3_ABI,
+    functionName: "aggregate3",
+    args: [
+      [
+        {
+          target: aggregator,
+          allowFailure: true,
+          callData: encodeFunctionData({ abi: PROXY_ABI, functionName: "latestRoundData" }),
+        },
+      ],
+    ],
+  })) as readonly { success: boolean; returnData: `0x${string}` }[];
+  if (direct === undefined) throw new Error("Multicall3 aggregate3 answered no result");
+  const aggregatorGated = !direct.success;
   return {
     decimals: Number(decimals),
     description,
@@ -278,12 +313,7 @@ export async function checkRounds(
   return { phase: Number(phase), problems, notMeasured, notes };
 }
 
-if (import.meta.main) {
-  const rpc = process.env.RPC_4663;
-  if (!rpc) {
-    console.error("RPC_4663 is not set");
-    process.exit(1);
-  }
+async function main(rpc: string): Promise<number> {
   const at = process.argv.indexOf("--closes");
   const closesPath = at === -1 ? undefined : process.argv[at + 1];
   const cfgPath = join(
@@ -297,8 +327,10 @@ if (import.meta.main) {
   );
   const cfg = JSON.parse(readFileSync(cfgPath, "utf8")) as {
     tickers: string[];
+    tickPrice8: number;
     assets: Record<string, { clFeed?: Address }>;
   };
+  const tick = BigInt(cfg.tickPrice8);
   const closes = closesPath
     ? (JSON.parse(readFileSync(closesPath, "utf8")) as Record<string, string>)
     : undefined;
@@ -313,7 +345,7 @@ if (import.meta.main) {
     }
     const close = closes?.[t];
     const facts = await readFacts(client, feed);
-    const r = checkFeed(t, feed, facts, close === undefined ? undefined : BigInt(close));
+    const r = checkFeed(t, feed, facts, close === undefined ? undefined : BigInt(close), tick);
     const rounds = await checkRounds(client, feed, facts.aggregator);
     const problems = [...r.problems, ...rounds.problems];
     const notMeasured = [...r.notMeasured, ...rounds.notMeasured];
@@ -324,5 +356,20 @@ if (import.meta.main) {
     for (const n of rounds.notes) console.log(`       ${n}`);
     if (problems.length) failed++;
   }
-  process.exit(failed ? 1 : 0);
+  return failed ? 1 : 0;
+}
+
+if (import.meta.main) {
+  const rpc = process.env.RPC_4663;
+  if (!rpc) {
+    console.error("RPC_4663 is not set");
+    process.exit(1);
+  }
+  try {
+    process.exit(await main(rpc));
+  } catch (e) {
+    // Never the message or the cause: viem errors carry the RPC URL, which may hold an API key.
+    console.error(`feed-check failed: ${safeErrorText(e)}`);
+    process.exit(1);
+  }
 }

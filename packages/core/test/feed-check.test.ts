@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { type Address, ContractFunctionRevertedError } from "viem";
+import { join } from "node:path";
+import { type Address, ContractFunctionRevertedError, HttpRequestError } from "viem";
 import {
   checkFeed,
   checkRounds,
   type FeedFacts,
+  MULTICALL3,
   PROXY_ABI,
   readFacts,
 } from "../scripts/feed-check.ts";
+import { safeErrorText } from "../scripts/safe-error.ts";
 
 const FEED = "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15" as Address;
 const AGG = "0x00000000000000000000000000000000000a6600" as Address;
@@ -60,60 +63,124 @@ describe("D10 feed check", () => {
     expect(checkFeed("NVDA", FEED, good(), close).notMeasured).toEqual([]);
   });
 
-  test("readFacts reads the proxy and treats a reverting direct aggregator read as gated", async () => {
-    const values: Record<string, unknown> = {
-      decimals: 8,
-      description: "RHNVDA / USD",
-      accessController: ZERO,
-      aggregator: AGG,
-      latestRoundData: [7n, 18_812_000_000n, 1_795_000_000n, 1_795_000_012n, 7n],
-    };
-    const client = {
-      readContract: async ({
-        address,
-        functionName,
-      }: {
-        address: Address;
-        functionName: string;
-      }) => {
-        if (address === AGG)
-          throw new ContractFunctionRevertedError({
-            abi: PROXY_ABI,
-            functionName,
-            message: "No access",
-          });
-        return values[functionName];
-      },
-    } as unknown as Parameters<typeof readFacts>[0];
-    const f = await readFacts(client, FEED);
-    expect(f).toEqual(good({ updatedAt: 1_795_000_012 }));
-    const open = {
-      readContract: async ({ functionName }: { functionName: string }) => values[functionName],
-    } as unknown as Parameters<typeof readFacts>[0];
-    expect((await readFacts(open, FEED)).aggregatorGated).toBe(false);
+  test("the answer must fit int64 and pass the listing scale guard, 20 to 1,000,000 ticks inclusive", () => {
+    const tick = 50_000_000n; // $0.50: $10 to $500,000
+    expect(
+      checkFeed("NVDA", FEED, good({ answer: 1_000_000_000n }), undefined, tick).problems,
+    ).toEqual([]);
+    expect(checkFeed("NVDA", FEED, good({ answer: 50_000_000_000_000n })).problems).toEqual([]);
+    expect(
+      checkFeed("NVDA", FEED, good({ answer: 999_999_999n }), undefined, tick).problems[0],
+    ).toContain("scale guard");
+    expect(checkFeed("NVDA", FEED, good({ answer: 50_000_000_000_001n })).problems[0]).toContain(
+      "scale guard",
+    );
+    const huge = checkFeed("NVDA", FEED, good({ answer: 1n << 63n })).problems;
+    expect(huge[0]).toContain("does not fit int64");
+    expect(huge[1]).toContain("scale guard");
+    // The guard follows the configured tick: $188.12 is above 1,000,000 ticks of $0.0001.
+    expect(checkFeed("NVDA", FEED, good(), undefined, 10_000n).problems[0]).toContain(
+      "scale guard",
+    );
   });
 
-  test("a network failure on the aggregator read is not taken for gating", async () => {
-    const client = {
-      readContract: async ({
-        address,
-        functionName,
-      }: {
-        address: Address;
-        functionName: string;
-      }) => {
-        if (address === AGG) throw new Error("fetch failed");
-        return {
-          decimals: 8,
-          description: "x",
-          accessController: ZERO,
-          aggregator: AGG,
-          latestRoundData: [1n, 1n, 1n, 1n, 1n],
-        }[functionName];
+  // The direct aggregator read goes through Multicall3's aggregate3 (allowFailure), so the aggregator sees a contract
+  // caller: an eth_call from no account has msg.sender == tx.origin, which a SimpleReadAccessController admits.
+  const proxyValues: Record<string, unknown> = {
+    decimals: 8,
+    description: "RHNVDA / USD",
+    accessController: ZERO,
+    aggregator: AGG,
+    latestRoundData: [7n, 18_812_000_000n, 1_795_000_000n, 1_795_000_012n, 7n],
+  };
+  type Call = { address: Address; functionName: string; args?: readonly unknown[] };
+  const viaMulticall = (
+    inner: { success: boolean; returnData: `0x${string}` },
+    seen: Call[] = [],
+  ) =>
+    ({
+      readContract: async (c: Call) => {
+        seen.push(c);
+        if (c.address === MULTICALL3) return [inner];
+        if (c.address !== FEED) throw new Error(`unexpected read of ${c.address}`);
+        return proxyValues[c.functionName];
       },
-    } as unknown as Parameters<typeof readFacts>[0];
-    await expect(readFacts(client, FEED)).rejects.toThrow("fetch failed");
+    }) as unknown as Parameters<typeof readFacts>[0];
+
+  test("readFacts reads the proxy; a direct aggregator read from a contract that fails means gated", async () => {
+    const seen: Call[] = [];
+    const f = await readFacts(viaMulticall({ success: false, returnData: "0x" }, seen), FEED);
+    expect(f).toEqual(good({ updatedAt: 1_795_000_012 }));
+    const mc = seen.find((c) => c.address === MULTICALL3);
+    expect(mc?.functionName).toBe("aggregate3");
+    const [calls] = (mc?.args ?? []) as [
+      { target: Address; allowFailure: boolean; callData: string }[],
+    ];
+    expect(calls).toEqual([{ target: AGG, allowFailure: true, callData: "0xfeaf968c" }]);
+    expect(seen.some((c) => c.address === AGG)).toBe(false);
   });
+
+  test("an inner success from the contract caller means the aggregator is not gated, and the check fails", async () => {
+    const f = await readFacts(
+      viaMulticall({ success: true, returnData: `0x${"00".repeat(160)}` }),
+      FEED,
+    );
+    expect(f.aggregatorGated).toBe(false);
+    expect(checkFeed("NVDA", FEED, f).problems[0]).toContain("expected gated");
+  });
+
+  test("a failing outer call (network, or no Multicall3 code) is thrown, not taken for gating", async () => {
+    for (const err of [
+      new Error("fetch failed"),
+      new ContractFunctionRevertedError({ abi: PROXY_ABI, functionName: "latestRoundData" }),
+    ]) {
+      const client = {
+        readContract: async (c: Call) => {
+          if (c.address === MULTICALL3) throw err;
+          return proxyValues[c.functionName];
+        },
+      } as unknown as Parameters<typeof readFacts>[0];
+      await expect(readFacts(client, FEED)).rejects.toBe(err);
+    }
+  });
+});
+
+describe("errors print without the RPC URL", () => {
+  const URL_WITH_KEY = "https://rpc.example.invalid/v2/k3yS3cr3tValue";
+
+  test("a viem HTTP error prints its short message; a plain error its name; a URL left over is blanked", () => {
+    const e = new HttpRequestError({
+      url: URL_WITH_KEY,
+      body: { method: "eth_call" },
+      details: "refused",
+    });
+    expect(e.message).toContain("k3yS3cr3tValue");
+    expect(safeErrorText(e)).toBe("HTTP request failed.");
+    expect(safeErrorText(new Error(`request to ${URL_WITH_KEY} failed`))).toBe("Error");
+    expect(safeErrorText({ shortMessage: `bad ${URL_WITH_KEY} here` })).toBe("bad <url> here");
+    expect(safeErrorText("x")).toBe("unknown error");
+  });
+
+  test("feed-check, failing on an RPC URL that holds a key, exits 1 and never prints the URL", async () => {
+    const key = "k3yS3cr3tValue";
+    const proc = Bun.spawn(
+      ["bun", "run", join(import.meta.dir, "..", "scripts", "feed-check.ts")],
+      {
+        env: { ...process.env, RPC_4663: `http://127.0.0.1:1/v2/${key}` },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [out, err, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    expect(code).toBe(1);
+    expect(err).toContain("feed-check failed: HTTP request failed.");
+    expect(out + err).not.toContain(key);
+    expect(out + err).not.toContain("127.0.0.1:1");
+  }, 60_000);
 });
 
 // A fake chain for checkRounds: block n is stamped T0 + floor(n / 4) (four blocks a second); rounds per phase as
