@@ -6,6 +6,8 @@ on:
     inputs:
       label:
         description: "candidate (the M8a review candidate) or deploy"
+        type: choice
+        options: [candidate, deploy]
         required: true
         default: candidate
 permissions:
@@ -39,12 +41,16 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with: { version: v1.8.1 }
       - run: bun install --frozen-lockfile
-      - run: bun run scripts/release/run-suite.ts --name "${{ matrix.name }}" --label "${{ inputs.label }}" --out release-result.json
+      - run: bun run scripts/release/run-suite.ts --name "$NAME" --label "$LABEL" --out release-result.json
+        env:
+          NAME: ${{ matrix.name }}
+          LABEL: ${{ inputs.label }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: result-${{ matrix.name }}
           path: release-result.json
+          if-no-files-found: error
 
   summary:
     needs: run
@@ -59,9 +65,13 @@ jobs:
         with:
           pattern: result-*
           path: results
-      - run: bun run scripts/release/summarize.ts results | tee release-runs-rows.md >> "$GITHUB_STEP_SUMMARY"
+      - shell: bash
+        run: |
+          set -o pipefail
+          bun run scripts/release/summarize.ts results | tee release-runs-rows.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: release-runs
           path: release-runs-rows.md
+          if-no-files-found: error

@@ -604,6 +604,8 @@ contract PoolInvariantTest is PoolFixture {
     /// forge-config: default.invariant.depth = 100
     /// forge-config: nightly.invariant.runs = 1000
     /// forge-config: nightly.invariant.depth = 200
+    /// forge-config: release.invariant.runs = 5000
+    /// forge-config: release.invariant.depth = 200
     function invariant_poolLedgerMarksAndSolvency() public view {
         assertEq(
             int256(hp.freeCash() + hp.reserved()),

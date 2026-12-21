@@ -110,6 +110,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
     }
 
     /// forge-config: default.fuzz.runs = 200
+    /// forge-config: release.fuzz.runs = 100000
     function testFuzz_void_bounded(uint256 seed) public {
         LMSRMarket m = _market(IMarketFactory.Kind.RANGE, _uniform(4), BUDGET);
         address[] memory a = _actors(m, 16, "fz");
@@ -125,6 +126,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
     }
 
     /// forge-config: default.fuzz.runs = 200
+    /// forge-config: release.fuzz.runs = 100000
     function testFuzz_void_bounded_arbitrarySimplex(uint256 seed, uint256[3] memory vr) public {
         LMSRMarket m = _market(IMarketFactory.Kind.RANGE, _uniform(4), BUDGET);
         address[] memory a = _actors(m, 16, "sx");
