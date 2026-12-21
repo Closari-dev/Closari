@@ -141,7 +141,7 @@ After M1, changing an interface needs an "Interface change" entry appended to th
   - `guardianVoid` (`onlyGuardian`): requires `isMarket(m)` and `block.timestamp < haltTs`, then calls `market.voidMarket(GUARDIAN)`.
 - **Bounty:** `router.creditBounty(msg.sender, LISTING_BOUNTY)` once per (token, dayId).
 - **`hasMarkets(dayId)`:** set on the first listing of that day. The calendar reads it.
-- **Launch template:** `strikeBps = [-500,-200,-100,100,200,500]`, `edgeBps = [-200,-50,50,200]`, `upDown = true`. That is 8 markets per token per day.
+- **Launch template:** `strikeBps = [-500,-200,-100,100,200,500]`, `edgeBps = [-200,-50,50,200]`, `upDown = true`. That is 8 markets per token per day. Superseded by the Chainlink settlement design C13: `strikeBps = [-500,-300,-150,150,300,500]`, `edgeBps = [-150,150]`, no UP/DOWN, 7 markets per token per day.
 
 ### 4.5 Mocks (`test/mocks/`, never deployed to 4663)
 
@@ -324,7 +324,6 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
 - Change: none. The wallet-connected site (`apps/site`) reads the frozen interfaces and generated ABIs from `@closari/core` and calls only existing functions; no contract, interface or ABI file is edited, and `abi:check` is unchanged.
 - Why: M5b is a client of the contracts and of the M5a API. The two recovery pages list existing exits only (market `claim`, pool `withdrawInstant`, `requestWithdraw`, `processQueue`, `claimWithdrawal(receiver)`, staking `unstake`, the oracle's permissionless fallbacks).
 - Affects: nothing in M1 to M4 or M7. M5a: the site relies on its API shapes (quote, build, relay, status, keys); M8: deploy steps set the live build variables and use the nginx header file the build writes.
-
 
 ### 2026-12-21 — ISettlementOracle: Chainlink close round, no Pyth, no tiers, no opens
 

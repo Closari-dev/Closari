@@ -19,11 +19,11 @@ deploy anything to chain 4663. Broadcasting to mainnet is irreversible and stays
 In scope:
 
 1. **Contract security pass.** A second static analyser, release-strength fuzz and invariant runs, per-file
-   coverage gates, a self-audit checklist per contract, the outcome-label audit across every surface, the real-Pyth
-   release gates, the Pyth feed-id confirmation and a fresh pin of the 4663 stock-token list.
+   coverage gates, a self-audit checklist per contract, the outcome-label audit across every surface, the Chainlink
+   feed checks (D10 as amended by the Chainlink settlement design) and a fresh pin of the 4663 stock-token list.
 2. **The 30-day settlement replay** (Backend §9, the M8 acceptance item). The tooling, the dataset format, the
    Solidity and TypeScript replays, the trading simulation and the report, all built and tested. The real run needs
-   team items (a Hermes key, an archive RPC); without them every step skips with a message that names what is
+   a team item (an archive RPC); without it the steps that need it skip with a message that names what is
    missing.
 3. **External review package.** An audit-ready folder with a commit pin, scope, threat model, known issues,
    invariants, test instructions and the deployment diff. The review itself is a team item.
@@ -40,7 +40,9 @@ In scope:
 Not in scope: anything only the team can do (§14), any broadcast to chain 4663, publishing anything, and installing
 anything on a server without the user's go-ahead (AGENTS.md).
 
-**Interface changes:** none expected. If a review finding needs one, the M1 change-log rule applies unchanged.
+**Interface changes:** the Chainlink settlement change (`2026-12-21-closari-chainlink-settlement-design.md`, §10),
+logged in the M1 spec's change log by M8s. Any other interface change a review finding needs follows the M1
+change-log rule unchanged.
 
 ## 2. Starting point
 
@@ -57,9 +59,9 @@ anything on a server without the user's go-ahead (AGENTS.md).
 - `security/triage.md` lists ten Slither false positives (T1 to T10), the retired Aderyn, the accepted coverage
   artefacts, accepted risk (d) (the listing reference), the M3 release gates, the M7 fee-capture fix and the gas
   records for M1 to M7.
-- Open release gates: the real-Pyth fixture tests (`test_pythUnique_realFixture`, `test_soxx_multiplierAppliedOnce`)
-  skip without fixtures; the M5a level 3 proof check on a real accumulator fixture; the Pyth regular-session feed
-  ids marked "confirm before M8"; the M4 fork-and-warp day for 12 tokens with real Hermes updates.
+- Open release gates: none from Pyth. The real-Pyth fixture tests, the M5a level 3 accumulator check, the Pyth
+  feed ids and the M4 fork-and-warp day with Hermes updates are void since the Chainlink settlement change (M8s);
+  the Chainlink gates of §12 replace them.
 - The token pin (`contracts/deployments/4663-assets.json`) counts 213 genuine tokens; the nightly scan now sees 224.
 
 ## 3. Decisions taken
@@ -75,25 +77,25 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D5 | Release strength | A `release` Foundry profile: fuzz 100,000 runs, every invariant suite at 50,000 × depth 200 (overriding the suites' inline settings), ffi differential fuzz 10,000. Run by a manual workflow, one matrix job per suite, on the review commit and again on the deploy commit; seeds, durations and results recorded in `security/release-runs.md` | Backend §9 (50,000 nightly); M7 suites run 1,000 or 2,000 nightly |
 | D6 | Coverage | Keep ≥ 95% lines and branches overall; add a per-file floor of 90% lines and 90% branches for every file in `contracts/src` (vendor excluded). Exceptions only with a triage entry | Backend §10 item 5 |
 | D7 | Self-audit | One checklist per contract (9) and one for the libraries, from the fixed template in §5.4, in `security/self-audit/` | none |
-| D8 | Outcome labels | One mapping, `outcomeLabel(kind, index, edges?)`, in `@closari/core`. The site, the API copy and the MCP tools import it; a shared vector file is asserted in each surface's tests | M5b found a reversed label; each surface had its own map |
+| D8 | Outcome labels | One mapping, `outcomeLabel(kind, index, edges?)`, in `@closari/core`, for ABOVE and RANGE only. The site, the API copy and the MCP tools import it; a shared vector file (no UP/DOWN case) is asserted in each surface's tests | M5b found a reversed label; each surface had its own map; amended by the Chainlink settlement design |
 | D9 | Token pin | Re-run the beacon scan where 4663 is reachable and commit the new pin (224 or whatever the scan then finds). `scan --check` keeps warning on new tokens and failing on a changed launch token | M1 pin of 213 |
-| D10 | Pyth feed ids | A check script compares `config/assets.4663.json` with Hermes feed metadata (regular-session equity feeds, symbol per ticker). Failing it blocks launch | M3 "confirm before M8" |
-| D11 | Real Pyth fixtures | Once fetched with a Hermes key, the update bytes are committed as public data. The gate tests then run in CI without a key | M3 kept fixtures in env vars only |
+| D10 | Chainlink feed check | For each asset, the proxy's `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the proxy shape (`phaseAggregators(phaseId()) == aggregator()`, both non-zero), the aggregator's latest round and answer equal to the proxy's (phase prefix removed; open direct reads are reported, not a failure), the latest answer passes the listing scale guard and fits `int64`, and lies within a factor of 2 of the replay dataset's last close; failing it blocks launch (`bun run --cwd packages/core feed-check`) | M3 "confirm before M8"; Pyth feed ids retired by the Chainlink settlement design |
+| D11 | Real Pyth fixtures | Retired. Fork tests read the real proxies; a small committed round dump (public data) backs the offline core tests | Chainlink settlement design §13.2 |
 | D12 | Buy gas | 262k against the 180k target is accepted. The four cold calls of the corporate-action stop are the T13 defence; the cost at 4663 gas prices is small. Recorded in `triage.md` | M2 and M3 "M8 decides" |
-| D13 | Replay definition | Four layers on one dataset: the TypeScript reference, a logic replay in Solidity on committed data, a fork replay that verifies the real Pyth bytes on a 4663 fork, and a trading simulation (§6) | Backend §9 "fork with real bytes, and/or the TS reference" |
-| D14 | Replay sources | Pyth: Hermes historical updates with a key, or Pyth's benchmarks service if keyless access is confirmed. Chainlink: round walk with `getRoundData` at current state (no archive needed). Stock-token corporate-action state: archive RPC reads at each close; without one, the token-day is flagged and left out of the corporate-action metrics | Backend §9 data line |
+| D13 | Replay definition | Four layers on one dataset (§6.4): the TypeScript reference, a logic replay in Solidity with `MockProxy` fed the dataset's rounds, a fork replay against the real proxies and tokens on a 4663 archive fork, and a field-by-field comparison; plus a trading simulation (§6.5) | Backend §9 "fork with real bytes, and/or the TS reference"; amended by the Chainlink settlement design |
+| D14 | Replay sources | Chainlink rounds through the proxy with any 4663 RPC; an archive RPC for token state and the fork replay; no Hermes | Backend §9 data line; amended by the Chainlink settlement design |
 | D15 | Missing data | Every collector and replay test skips with a message naming the missing item. The report marks those metrics "not measured", and the launch check refuses a report with any unmeasured gate metric | none |
 | D16 | Replay window | The 30 trading days ending 7 days before the launch date. A rehearsal runs on the latest 30 days as soon as data allows | Backend §9 |
-| D17 | Halt time | The report computes the "decided by 15:50" rates (§6.6) and recommends 15:50 or 15:30. The team signs it off. The external review proceeds at 15:50; a later change of `HALT_BEFORE_CLOSE` is a one-constant delta review | Backend §13 item 13; halt is a code constant |
+| D17 | Halt time | The report computes the "decided by 15:50" rates (§6.6) for the ±1.5% ABOVE strikes and for RANGE markets, and recommends 15:50 or 15:30. The team signs it off. The external review proceeds at 15:50; a later change of `HALT_BEFORE_CLOSE` is a one-constant delta review | Backend §13 item 13; halt is a code constant |
 | D18 | Replay home | A new Bun workspace, `@closari/replay` (`apps/replay`); data in `replay/datasets/<id>/`, reports in `replay/reports/` | none |
 | D19 | Address method | A fresh deployer EOA at nonce 0 and plain `CREATE` at fixed nonces, libraries included. Every address is predicted from the deployer address before broadcast and committed | Backend §10 asks for CREATE2 salts; M1 §4.2 shows the calendar-factory cycle cannot use CREATE2 |
 | D20 | Roles at deploy | The timelock is initialised in the deploy itself: 48 h delay, no admin, proposer the owner multisig, executor open to anyone, cancellers the owner and guardian multisigs. Guardian, treasury and token recipient are constructor values. The deployer never holds a role, so there is nothing to renounce; the post-deploy check still proves it | Backend §8 "deploy, wire, renounce"; M1 obligation 7 |
-| D21 | Launch configuration | Calendar, assets, template, fees, bounties, tiers, pool limits and listing bounty go through the timelock as one generated multisig batch, executable 48 h after it is proposed | DeployLocal uses a 0-delay timelock |
+| D21 | Launch configuration | Calendar, assets (each with its `tieBandBps`), the template (no UP/DOWN), fees, bounties (close and batch), staking tiers, pool limits and listing bounty go through the timelock as one generated multisig batch, executable 48 h after it is proposed | DeployLocal uses a 0-delay timelock; amended by the Chainlink settlement design |
 | D22 | Parameters | All deploy and launch values come from a launch manifest kept outside the repository; the repository holds its schema and a placeholder example (§8.1). Code constants (fee split, halt, caps, windows) are asserted against the manifest's sign-off, never set | none |
 | D23 | Fresh multisigs | The deploy refuses unless each multisig has code, nonce 0, the manifest's owners and threshold (proposal 3-of-5 owner, 2-of-4 guardian) and no owner shared with the other | Backend §8 "fails if either multisig has been used" |
 | D24 | Pool seed | Not part of the deploy. The seed multisig deposits after the configuration executes, starting with canary budgets | DeployLocal seeds from the deployer |
 | D25 | Dry runs | CI: a 4663 fork at `latest` on the public RPC, the example manifest, stub multisigs, no broadcast to 4663, then the post-deploy and post-config checks. Before the real broadcast: the same run with the real manifest on a host that reaches 4663 | none |
-| D26 | Canary day | The Backend §11 one-day dry run is a mainnet day with 50 USDG budgets after the real deploy; budgets rise through the timelock only after it settles at tier A with no alert above warn | Backend §11 M8 acceptance |
+| D26 | Canary day | The Backend §11 one-day dry run is a mainnet day with 50 USDG budgets after the real deploy; budgets rise through the timelock only after every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn | Backend §11 M8 acceptance; amended by the Chainlink settlement design |
 | D27 | Production host | Production services run on a dedicated host, not the shared devnet host, under a non-sudo service user with systemd hardening. Signed container images are deferred after launch; a deploy is a pinned commit with a frozen lockfile | Backend §10 containers |
 | D28 | Deploy user (M1 (e)) | The site deploy key gets an `rrsync` forced command limited to the web root; the `deploy` user leaves the `docker` group; required reviewers on the `production` environment (a GitHub UI step for the team) | M1 open decision (e), carried by M4 |
 | D29 | Backend upgrade | Hono 5 and postgres.js 4. The stream gets its own single-connection LISTEN client, so it no longer reaches into postgres.js internals on any version. If postgres.js 4 blocks this, stay on 3.4.x and record why | M5a P8 |
@@ -108,7 +110,7 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D38 | Trusted proxy | On 4663 the API and MCP refuse to start without an explicit `TRUSTED_PROXY_CIDRS`; the loopback default stays for local chains only | M5a D42 |
 | D39 | Rate-limit scale-out | Launch with one API instance and in-process buckets. The scale-out design (a shared store) is documented, not built; triggers are named | M5a D5, D43; M6 D20 |
 | D40 | Backups | Nightly encrypted logical dump of the API-owned tables, weekly full dump, 14-day retention, off-host target (team item); a restore drill runs in CI. Chain tables are rebuildable from `START_BLOCK` | none |
-| D41 | Keeper pre-4663 list | Every item of M4 §10's pre-4663 list is done in M8b, with the switch to the shared adaptive pager | M4 §10; M5a §15 |
+| D41 | Keeper pre-4663 list | Every item of M4 §10's pre-4663 list is done in M8b, with the switch to the shared adaptive pager. The Hermes items are void (Chainlink settlement design) | M4 §10; M5a §15 |
 | D42 | Launch check | `bun run launch:check` reads the manifest (path from env) and refuses, listing every missing or placeholder item. `--offline` checks completeness; `--live` also checks chain, network and service facts | none |
 | D43 | Kill criteria | One `KILL_CRITERIA` table in `@closari/core` (Backend §12 thresholds and dates); `/v1/stats` and the site's stats page read it. The live launch check asserts that `LAUNCH_DATE` equals the manifest's go date | M5a §8.10 had the numbers inline |
 | D44 | Review scope | Primary: `contracts/src` and `DeployMainnet`. Secondary, at the reviewer's choice: the TypeScript verifier and settlement reference, the keeper and the relayer | Backend §11 "external review" |
@@ -118,10 +120,10 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D48 | Dependency audit | `bun audit` at high severity in CI; findings fixed or triaged in `triage.md` | none |
 | D49 | Copy word list | One Overview §14 list in `scripts/checks/`, shared by the API, site and MCP copy checks | M5b §13 item 3; M6 §11 |
 | D50 | Licence | The launch check verifies that every SPDX header matches the chosen licence; the switch is a mechanical edit | Backend §13 item 12 |
-| D51 | Chainlink cross-check | Kept at launch (the allow-list requires a feed per asset). Whether to contact the feed operator is a team choice and does not block launch | Backend §13 item 7 |
+| D51 | Chainlink cross-check | Retired: Chainlink is the settlement source (Chainlink settlement design C1). Whether to contact the feed operator is a team choice and does not block launch | Backend §13 item 7 |
 | D52 | Fork block | CI pins `FORK_BLOCK` once an archive RPC secret exists; until then fork tests run at `latest` | M1 §7.1 |
-| D53 | Nightly replay | The nightly job replays the newest trading day when the Hermes key secret exists, and skips with a message otherwise | Backend §10 item 10 |
-| D54 | Listing after a void streak | Accepted: after three voided or unlisted days the factory needs a Pyth reference within 120 s, which the regular-session feed only gives during the session, so that day lists after the open and its UP/DOWN market is skipped (reason 5). The replay counts how often this happens | M4 §10 Hermes-mode item |
+| D53 | Nightly replay | The nightly job replays the newest trading day with the public RPC; it adds token state when the archive RPC secret exists | Backend §10 item 10; amended by the Chainlink settlement design |
+| D54 | Listing after a void streak | Retired: the listing reference falls back to the proxy's latest round behind staleness and scale guards, so no listing waits for the session (Chainlink settlement design §8) | M4 §10 Hermes-mode item |
 
 ## 4. Sub-milestones and order
 
@@ -189,37 +191,37 @@ answers the same headings, with file and line references:
 8. **Bounded work.** Every loop and its bound; anything a third party can make unbounded.
 9. **Roles and immutables.** Every immutable and who set it at deploy; every timelock or guardian setter with its
    code cap.
-10. **External trust.** Pyth, Chainlink, USDG, Permit2, the stock-token beacon and staking: what is trusted and what
+10. **External trust.** The Chainlink proxies, USDG, Permit2, the stock-token beacon and staking: what is trusted and what
     is checked.
 11. **Deploy values.** Which constructor or timelock values the manifest supplies, and the check that proves them.
 12. **Known issues.** Residual risks that touch this contract, linked to the review package's known-issues list.
 
 The checklists are written against the candidate commit and re-checked against the review commit.
 
-### 5.5 Real-Pyth gates, feed ids and the token pin
+### 5.5 Chainlink feed checks and the token pin
 
-- **Fixtures (D11).** A collector in `@closari/replay` fetches, with a Hermes key, the updates the gate tests need
-  (NVDA and SPY at a past bell second, SOXX on a day after its split) and the M5a level 3 accumulator fixture. The
-  bytes go to `contracts/test/fixtures/pyth/` and `packages/core/test/fixtures/`. The tests read files first and
-  env vars second, and skip only when neither exists. With the files committed, the fork job runs them on every
-  push: `parsePriceFeedUpdatesUnique` semantics on the deployed Pyth, the chain-id mapping, the SOXX single
-  multiplier application (I11) and proof level 3.
-- **Feed ids (D10).** `bun run --cwd packages/core pyth-feeds -- --check` compares every `pythId` with Hermes
-  metadata: asset type equity, the ticker's US symbol, the regular-session feed (not pre-market, after-hours or
-  overnight). The `pythIdNote` in the config is replaced by the confirmation date.
+Amended by the Chainlink settlement design (§13.3): the Pyth fixtures, feed ids and the Hermes fork day are void.
+
+- **Feed checks (D10).** `bun run --cwd packages/core feed-check` reads `config/assets.4663.json` and checks, for
+  each asset's proxy: `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the proxy
+  shape (`phaseId()` and `aggregator()` non-zero, `phaseAggregators(phaseId()) == aggregator()`), the aggregator
+  agreeing with its proxy (the same latest round, phase prefix removed, and answer), and a latest answer that is
+  positive, fits `int64` and passes the listing scale guard. The 4663 aggregators are not access-gated: open direct
+  reads are reported, not a failure, since Closari reads only through the proxy. With `--closes <file>` (the replay
+  dataset's last closes) it also checks that the latest answer lies within a factor of 2 of that close; without the
+  file that item is reported as not measured. It runs in CI's fork job. Failing it blocks launch.
 - **Token pin (D9).** `scan` runs on a host that reaches 4663 (the shared host, or a `workflow_dispatch` job that
   uploads the file as an artefact). The new `4663-assets.json` is committed from the maintainer's machine. The
   launch symbols, the beacon, its implementation and the proxy codehash must be unchanged; any change stops M8 and
   is reported, since the allow-list takes the codehash as an immutable (T7).
-- **The M4 fork-and-warp day** for all 12 tokens with real Hermes updates becomes the fork replay of §6.4, run on one
-  day; it needs the same key.
+- **The fork-and-warp day** for all 12 tokens is the fork replay of §6.4 run on one day; it needs an archive RPC.
 
 ### 5.6 Outcome-label audit
 
 - `@closari/core` gains `outcomeLabel(kind, index, edges?)`: ABOVE 1 is Yes (settlement price strictly above the
-  strike) and 0 is No; UPDOWN 1 is Up (above the recorded open) and 0 is Down; RANGE index i is bucket i in edge
-  order, with the bucket text built from the edges. It follows `SettlementOracle._settle` and core's
-  `marketOutcome`.
+  strike) and 0 is No; RANGE index i is bucket i in edge order, with the bucket text built from the edges. UP/DOWN
+  markets no longer exist (Chainlink settlement design C11), so the vector file has no UP/DOWN case. It follows
+  `SettlementOracle._settle` and core's `marketOutcome`.
 - A vector file (`packages/core/test/vectors/outcomes.json`) lists kind, index, edges and the expected label. The
   core, site, API copy and MCP test suites each assert it, so a surface that keeps its own map fails.
 - The site's live views, the paper terminal's illustrative markets, the settlement page, the portfolio, the API's
@@ -229,40 +231,37 @@ The checklists are written against the candidate commit and re-checked against t
 
 ### 5.7 Other contract carry-overs
 
-- `triage.md` records D12 (buy gas) and the final sizes; `LMSRMarket` keeps about 1.1 KB of headroom under its
+- `triage.md` records D12 (buy gas) and the final sizes; `LMSRMarket` keeps the headroom recorded there under its
   23,500 B gate, which limits what a review fix can add to the market (§15).
-- The M4 batch-bounty edge is listed as a known issue, not changed: after partial `settleMarkets` ranges that leave
-  the UPDOWN market (always the day's last) Trading, anyone can call `voidNoOpen` on it when no open was recorded, and
-  then no call pays the batch bounty (a permissionless grief of at most `MAX_BOUNTY`). `guardianVoid` needs
-  `now < haltTs`, so it cannot follow a settle.
-- Interfaces stay frozen. `abi:check` must pass on every M8 commit.
+- The M4 batch-bounty edge is gone: `voidNoOpen` no longer exists (Chainlink settlement design §5).
+- Interfaces stay frozen apart from the logged Chainlink settlement change. `abi:check` must pass on every M8
+  commit.
 
 ## 6. The 30-day settlement replay (M8a)
 
 ### 6.1 What it is
 
-The replay answers two questions before launch, on real data from chain 4663 and Pyth:
+Rewritten by the Chainlink settlement design (§13.1). The replay answers two questions before launch, on real data
+from chain 4663:
 
-1. **Does the code settle the way the published formula says?** Every token-day in the window is settled by the
-   TypeScript reference and by the Solidity contracts, and the two must agree on every close, tier, day void and
-   market outcome. Zero mismatches is a hard gate.
-2. **Are the parameters right?** Tier A hit rate, void rates, tie-zone rates, how often the 15:50 price already
-   decides the outcome, and how pool P&L is distributed against budgets under simulated trading. These are the
-   Backend §9 proposals, and missing them changes parameters before deploy.
+1. **Does the code settle the way the published rule says?** The TypeScript reference and the Solidity contracts
+   agree on every close round, guard, day void and market outcome. Zero mismatches is a hard gate.
+2. **Are the parameters right?** Void rates per kind under the band, guard voids, how often the 15:50 price already
+   decides, and pool P&L under simulated trading.
 
 ### 6.2 Data and where it comes from
 
+All free:
+
 | Item | Per | Source | Needs |
 |---|---|---|---|
-| Sessions | day | `@closari/core` calendar tables | nothing |
-| Pyth close updates for tiers A, B and C (publish-time windows `[closeTs − w, closeTs]`, w = 0, 5, 60 s) | token-day | Hermes `/v2/updates/price/{t}` | Hermes key (team) |
-| Pyth open updates for the same tiers (`[openTs, openTs + w]`) | token-day | Hermes | Hermes key |
-| Pyth price at `haltTs` and a 1-minute path from listing to `closeTs` | token-day | Pyth benchmarks history, else Hermes samples | key, unless the benchmarks service is keyless (U) |
-| A listing reference for the window's opening day | token | Hermes | Hermes key |
-| Chainlink rounds: the last round at or before `closeTs`, the next round, and the day's rounds | token-day | `getRoundData` on the proxy at current state | any 4663 RPC (no archive) |
-| Chainlink phase boundaries in the window | feed | proxy round ids | any 4663 RPC |
-| Stock-token `uiMultiplier`, `newUIMultiplier`, `effectiveAt`, `oraclePaused` at listing and at `closeTs` | token-day | `eth_call` at a historical block | archive RPC (team) |
+| Sessions | day | `@closari/core` calendar | nothing |
+| Every Chainlink round in the window and 3 days before it: id, answer, `startedAt`, `updatedAt` | feed | `getRoundData` through the proxy, batched with Multicall3 (proxy reads are open) | any 4663 RPC |
+| Phase ids and boundaries | feed | proxy round ids | any 4663 RPC |
+| Token `uiMultiplier`, `newUIMultiplier`, `effectiveAt`, `oraclePaused` at listing and at the bell | token-day | `eth_call` at a historical block | archive RPC |
 | Block for each timestamp | day | binary search on headers | any 4663 RPC |
+| Price path for the trading simulation | token-day | the round series itself (a step path; between rounds the price is within one step) | nothing extra |
+| Share closes, for the residual metric only | token-day | a team-supplied file | optional |
 
 Hosts: this PC cannot resolve 4663 RPC names, so collectors run on the shared host or in CI; GitHub runners reach
 the public RPC, as the fork job already shows. The collectors use the scan's small batches, pauses and backoff
@@ -271,91 +270,81 @@ the public RPC, as the fork job already shows. The collectors use the scan's sma
 ### 6.3 Dataset
 
 - `replay/datasets/<window-end>/`: `manifest.json` (window, tickers, sources, collector version, RPC kind, sha256 of
-  every file), `sessions.json`, `pyth/<ticker>.jsonl` (raw update hex plus decoded price, conf, expo, publish time
-  and previous publish time), `chainlink/<ticker>.jsonl`, `tokens/<ticker>.jsonl`, `paths/<ticker>.jsonl`.
-- Everything in a dataset is public data and is committed, so anyone can re-run the replay. If the paths exceed
-  20 MB they move to a release artefact whose hash the manifest pins.
-- A synthetic generator writes a dataset in the same format from MockPyth-encoded updates and mock rounds, with
-  planted cases: a tier B close, a missing tier A, a confidence void, a divergence void, a tie at each kind's edge,
-  a corporate-action day, a missing open, a phase change. CI uses it to test every layer without network access.
+  every file), `sessions.json`, `chainlink/<ticker>.jsonl`, `tokens/<ticker>.jsonl`, `blocks.json`. No `pyth/` and
+  no `paths/` directories.
+- Everything in a dataset is public data and is committed, so anyone can re-run the replay.
+- The synthetic generator plants: a close round written seconds before the bell, one written seconds after it, a
+  stale feed, a mis-scaled opening round of a new phase, a phase change after the bell (previous-phase close), a
+  phase change before it, a tie at each edge of both kinds and at the band's inclusive boundary, a
+  corporate-action day, a day with no round before the bell. CI uses it to test every layer without network access.
 
 ### 6.4 Layers
 
-1. **TypeScript reference** (`apps/replay`, using `@closari/core`). For each token-day in order: the tier choice
-   from the available updates (the first valid update per window, with the uniqueness rule that the previous
-   publish time lies before the window), `closeFromUpdate` with the Chainlink cross-check, the corporate-action
-   void from the token state, strikes and edges from the previous settlement through core's strike reference, and
-   every template market's outcome or void reason. Core gains a Chainlink freshness helper and models the unique
-   publish rule and the SafeCast bounds (carried M5a minors).
-2. **Logic replay** (`contracts/test/ReplayLogic.t.sol`, no RPC). Reads the committed dataset, deploys the real
-   system with `MockPythUnique` fed the decoded values and `MockAggregator` fed the rounds, lists each day, warps
-   to the close, submits the chosen tiers, settles, and writes every result to `replay/out/` (a new write-only
-   `fs_permissions` entry). It runs in the ordinary contracts job on the synthetic dataset and on any committed real
-   one.
-3. **Fork replay** (`contracts/test/fork/ReplayFork.t.sol`). Forks 4663 at `latest`, deploys the system against the
-   real Pyth contract, the real Chainlink proxies and the real stock tokens, with `MockUSDG` for collateral, and
-   warps to each historical day. The real update bytes go through `parsePriceFeedUpdatesUnique`, so signatures,
-   windows and feed ids are verified as on launch day. Stock-token state reads are set with `vm.mockCall` to the
-   dataset's archived values. It skips without `RPC_4663` or without Pyth bytes.
-4. **Comparison.** `bun run replay compare` diffs layers 1 to 3 field by field: close price and confidence (token
-   terms), tier, cross-check freshness and difference, day void reason, per-market outcome, void price inputs.
-   Any difference fails the gate and is written into the report with the token-day.
+1. **TypeScript reference** (`apps/replay` on `@closari/core`): per token-day in order, the close round by rule,
+   the guards, strikes from the previous settlement through core's strike reference, each market's outcome or void.
+2. **Logic replay** (`contracts/test/ReplayLogic.t.sol`, no RPC): the real system with `MockProxy` fed the
+   dataset's rounds and phases; lists each day, warps past the bell, settles with the hint the keeper's
+   `findCloseRound` would give, writes every result to `replay/out/`.
+3. **Fork replay** (`contracts/test/fork/ReplayFork.t.sol`, archive RPC): deploys the system once on a 4663 fork,
+   marks it persistent, and for each day rolls the fork to a block before the session to list against the real
+   proxy and real token, then to the block after the bell to settle against the real proxy. It reproduces the
+   chain state the oracle would have seen, token state included, with no mocked calls. Skips without
+   `RPC_4663_ARCHIVE`.
+4. **Comparison** (`bun run replay compare`): layers 1 to 3 field by field (round id, price, guards, day void,
+   per-market outcome, void price inputs). Any difference fails.
 
-Two limits are stated in the report: the fork replay depends on the signing guardian set still being accepted by
-Pyth on 4663 (older updates fail after a rotation; U in Backend §9), and Chainlink rounds older than the current
-phase are rejected by design (I17), as they would be on launch day.
+One limit is stated in the report: a round older than the previous phase cannot settle a day, by design (C3), as on
+launch day.
 
 ### 6.5 Trading simulation
 
-- For each token-day with a price path, `apps/replay` simulates the day's 8 markets with core's LMSR and prior
-  references at each fee setting and budget in the manifest grid (proposal: base 25, 50 and 100 bps; ramp 250 bps;
-  budgets 500, 1,000 and 2,000 USDG).
+- For each token-day, `apps/replay` simulates the day's 7 markets (the round series is the price path, §6.2) with
+  core's LMSR and prior references at each fee setting and budget in the manifest grid (proposal: base 25, 50 and
+  100 bps; ramp 250 bps; budgets 500, 1,000 and 2,000 USDG).
 - Trader types (Backend §9): noise traders, delayed-informed traders who see the path with a lag, late-flow traders
-  in the ramp, and a manipulator who pushes the price before a foreseeable void (T13). Seeds are fixed and listed.
+  in the ramp, and a manipulator who pushes the price before a foreseeable void (T13), measured against M3's
+  `test_void_lastMinutePush_unprofitable`.
 - Output per market: pool P&L against budget, fees by destination (80/10/5/5), bounty and gas cost per day (gas from
-  the M4 report). The bound "loss ≤ budget" holds by construction (I5); the simulation reports the distribution,
-  and a breach fails the run as a bug.
+  the keeper's report). The bound "loss ≤ budget" holds by construction (I5); the simulation reports the
+  distribution, and a breach fails the run as a bug.
 
 ### 6.6 Report and thresholds
 
 `bun run replay report` writes `replay/reports/<window-end>.md` and `.json`:
 
-| Metric | Gate (Backend §9 proposals) |
+| Metric | Gate |
 |---|---|
-| Tier A hit rate, token-days | ≥ 95% |
-| Day-void rate excluding corporate actions, by reason | ≤ 3% |
-| Tie-zone voids, share of markets, per kind | ≤ 8% |
+| Token-days closed from a round (not `NO_PRICE`, `STALE` or `BAD_PRICE`) | ≥ 99% (the window measured 100%) |
+| Day-void rate excluding corporate actions and tie zones, by reason | ≤ 3% |
+| Tie-zone voids, ABOVE, share of markets | ≤ 8% (the launch template measured 6.3%) |
+| Tie-zone voids, RANGE, share of markets | ≤ 30% (measured 25%) |
 | Solidity and TypeScript mismatches | 0 |
 | Simulated pool loss above budget | none |
-| Pyth and fresh Chainlink difference, distribution | reported |
-| Chainlink freshness at the bell, distribution | reported |
-| Decided by 15:50, per kind (below) | reported, drives D17 |
-| Pool P&L per market against budget, by fee and budget setting | reported |
-| Bounty and gas cost per day | reported |
-| Days listed after the open because of a void streak (D54) | reported |
+| Close round age at the bell, step sizes against the band, phase changes | reported |
+| Residual against share × multiplier, when a share file is supplied | reported |
+| Decided by 15:50 (ABOVE ±1.5% and RANGE) | reported, drives D17 |
+| Pool P&L per market by fee and budget; bounty and gas cost per day | reported |
 
-"Decided by 15:50": for a market, the 15:50 price is outside every tie zone and gives the same outcome as the
-settlement price. The report gives the rate for UP/DOWN markets and for the ±1% ABOVE strikes. Recommendation
-rule: if both rates exceed 95%, the report recommends moving the halt to 15:30; the team decides (D17). The report
-states each metric's sample size and which token-days lacked data.
+"Decided by 15:50": for a market, the last round at or before 15:50 lies outside every tie zone of the market and
+gives the same outcome as the settlement price. The report gives the rate for the ±1.5% ABOVE strikes and for RANGE
+markets. Recommendation rule: if both rates exceed 95%, the report recommends moving the halt to 15:30; the team
+decides (D17). The report states each metric's sample size and which token-days lacked data.
 
 ### 6.7 When data is missing
 
-- Without a Hermes key: the Chainlink and token collectors still run; Pyth collection prints "HERMES_API_KEY is not
-  set: Pyth updates for N token-days were not collected; tier, void and outcome metrics need them" and exits 0.
-- Without an archive RPC: token state is flagged `unknown`; those token-days are left out of the corporate-action
-  metrics and listed.
+- Without an archive RPC: token state is `unknown`, those token-days leave the corporate-action metrics and are
+  listed, and the fork replay skips. Rounds are always collectable through the proxy with any RPC.
 - The report marks every metric without data "not measured". `launch:check` refuses a report with an unmeasured
   gate metric, a window that does not end 7 days before the manifest's launch date, or a dataset hash that does not
   match.
 
 ### 6.8 Replay tests
 
-- Unit: tier selection and uniqueness on recorded updates; each void reason; strikes chained across days; the
-  15:50 metric; report rendering; the skip messages.
+- Unit: the close round by rule on recorded rounds (current phase, previous phase, none before the bell); each guard
+  and void reason; strikes chained across days; the 15:50 metric; report rendering; the skip messages.
 - Synthetic end to end in CI: generate, run layers 1 and 2, compare with zero mismatches, and a deliberately
   altered reference output that the comparison must catch.
-- The fork replay of one real day runs in the fork job once that day's fixture is committed.
+- The fork replay of one real day runs in the fork job when `RPC_4663_ARCHIVE` is set; it skips otherwise.
 
 ## 7. Services hardening (M8b)
 
@@ -425,10 +414,9 @@ From M4 §10, all done in M8b (D41):
 - snapshot reads with a concurrency limit, claim and deferred reads that fail on their own, all pinned to the head
   block;
 - a stuck transaction stops further sends for the tick and is replaced at the same nonce with a fee bump;
-- Hermes timeouts, network errors and non-JSON bodies become `HermesError` (retry class);
+
 - a throwing monitor run keeps that tick's new trades;
-- the in-memory maps are pruned by finished days;
-- the Hermes-mode listing reference after a voided day (D54) gets a test with a real fixture when one exists.
+- the in-memory maps are pruned by finished days.
 
 ### 7.7 Backups
 
@@ -457,23 +445,23 @@ From M4 §10, all done in M8b (D41):
   names environment variables, and the live check reads them.
 - Sections: chain (id 4663, RPC variable names, explorer); deployer address; multisigs (owner, guardian, treasury,
   $CLSR distribution, seed) with owners and thresholds; timelock delay (172,800 s, refused if lower); token supply;
-  staking tiers; fees (base, ramp, and the launch-period base fee with its end date); bounties (close, batch, open,
-  listing); pool limits, seed amount and bounty-fund amount; template (strike and edge bps, UP/DOWN on or off);
-  assets per ticker (token, feed, `pythId`, tick, three budgets, `volBps`); calendar quarters; canary budgets;
+  staking tiers; fees (base, ramp, and the launch-period base fee with its end date); bounties (close, batch,
+  listing); pool limits, seed amount and bounty-fund amount; template (strike and edge bps); assets per ticker
+  (token, `clFeed`, tick, `tieBandBps`, two budgets, `volBps`); calendar quarters; canary budgets;
   sign-offs (fee split, halt seconds, licence, legal and geofence source, external review report hash, replay
   report hash, `volBps` and fee launch values, real-wallet test run); service settings (domains, RPC providers,
   WalletConnect project id variable, alert routes, backup target, relayer caps and funding, keeper funding);
-  launch date.
+  launch date. Amended by the Chainlink settlement design (§13.3).
 
 ### 8.2 `DeployMainnet.s.sol`
 
 - Refuses unless: chain id is 4663; `LAUNCH_MANIFEST` parses against the schema; the sender equals the manifest's
   deployer and its nonce is 0; every multisig passes D23; the stock-token proxy codehash read from NVDA equals the
-  pinned one; Pyth, USDG, Permit2 and the beacon have the expected code; each Chainlink feed has 8 decimals.
+  pinned one; USDG, Permit2 and the beacon have the expected code; each Chainlink proxy passes the D10 checks.
 - Deploys at fixed nonces: the two linked libraries (`PriorMath`, `MarketSettlement`), the `LMSRMarket`
   implementation, the timelock (initialised in the same run, D20), `ClsrToken` (supply to the distribution
   multisig), `ClsrStaking`, `ExchangeCalendar`, `StockTokenAllowList`, `HousePool`, `FeeRouter` (treasury
-  multisig), `SettlementOracle` (real Pyth), `MarketFactory` (guardian multisig). Address order and prediction follow
+  multisig), `SettlementOracle`, `MarketFactory` (guardian multisig). Address order and prediction follow
   M7 §8 and `DeployLocal`.
 - Before any broadcast, `--predict` writes `contracts/deployments/4663.predicted.json` from the deployer address
   alone; it is committed and reviewed. After the broadcast, `4663.json` must equal it.
@@ -498,7 +486,7 @@ From M4 §10, all done in M8b (D41):
   (the `_checkWiring` list of `DeployLocal`, extended); the timelock's delay, roles (no admin, proposer, open
   executor, cancellers) and that the deployer holds none; guardian, treasury, token supply and recipient; every code
   constant against the manifest's sign-offs (fee split 8,000 / 1,000 / 500 / 500, `HALT_BEFORE_CLOSE`, the caps,
-  `CONF_MAX_BPS`, `CL_DIVERGE_BPS`, the windows); runtime code hashes equal to a reproducible local build
+  `CL_STALE_MAX`, `JUMP_FACTOR`, the band bounds `MIN_TIE_BAND_BPS` and `MAX_TIE_BAND_BPS`, `SETTLE_WINDOW`); runtime code hashes equal to a reproducible local build
   (`bytecode_hash = "none"`); no asset listed and no session set before the batch.
 - `test/fork/PostConfig.t.sol` asserts, after the batch executes, that every configured value equals the manifest.
 - Both run in the dry runs and against the real deployment, and are the Backend §11 acceptance "post-deploy test
@@ -509,8 +497,8 @@ From M4 §10, all done in M8b (D41):
 - CI job `deploy-dry-run` (D25): anvil forks 4663 at `latest` from the public RPC; the example manifest's multisigs
   are etched with a minimal Safe-like stub at fresh addresses (owners, threshold, nonce 0); `DeployMainnet` runs
   against the fork node without `--broadcast` and then with broadcast to the local fork only; `PostDeploy` runs; the
-  launch batch is proposed and executed after a 48 h warp; `PostConfig` runs; a day is listed with a real Pyth
-  reference when a fixture exists, otherwise that step skips.
+  launch batch is proposed and executed after a 48 h warp; `PostConfig` runs; a day is listed against a real proxy
+  at `latest` (no fixture needed).
 - Before the real broadcast, the operator repeats the run on a host that reaches 4663 with the real manifest. The
   runbook gives the commands; the output and the predicted file are attached to the go decision.
 
@@ -532,8 +520,8 @@ team item. The live launch check confirms that every address shows verified sour
    later anyone executes; `PostConfig`; the treasury funds the bounty balance; the seed multisig deposits.
 4. **Services.** Indexer from the deploy block, API, keeper and hot spare on separate infrastructure, MCP; status
    page shows the cursor at the head; `launch:check --live` passes.
-5. **Canary day.** One trading day at canary budgets. Pass: every token-day settles at tier A and no alert above
-   warn. Then the owner multisig proposes the real budgets (48 h).
+5. **Canary day.** One trading day at canary budgets. Pass: every token-day settles from a round with no void other
+   than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn. Then the owner multisig proposes the real budgets (48 h).
 6. **Launch day D.** `LAUNCH_DATE` set; the launch-period base fee in force; its end proposed 48 h ahead of D+14.
 
 `infra/runbook-incidents.md`:
@@ -567,7 +555,7 @@ team item.
 | `README.md` | What Closari is, the commit pin and tag, how to build and run every suite, toolchain versions |
 | `scope.md` | In-scope files with line counts and sha256 (D44); out of scope: vendored interfaces, mocks, `DeployLocal`, services unless chosen |
 | `threat-model.md` | Actors, trust assumptions and T1 to T13 restated for the code as built (a public paraphrase of Backend §7 and §8) |
-| `known-issues.md` | Every accepted residual: the `triage.md` rows (listing reference within 120 s, coverage artefacts, buy gas, `CL_GAS` stipend), the batch-bounty edge, LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, Pyth and Chainlink upgradeability, sequencer timestamps, USDG issuer controls, the indexer owner's privileges, D54 |
+| `known-issues.md` | Every accepted residual: the `triage.md` rows (coverage artefacts, buy gas, `CL_GAS` stipend, an aggregator switch inside the settle window, delisting needing a live feed), LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, the ±0.5% precision of the Chainlink price at the bell, the higher void rates (Chainlink settlement design §6.3), a single source with no cross-check, the proxy owner's power over the feed (aggregator changes, an access controller, the deviation threshold), the `updatedAt` rule excluding rounds observed before the bell but written after it, an aggregator address registered as a feed (rejected by the proxy-shape check), sequencer timestamps, USDG issuer controls, the indexer owner's privileges |
 | `invariants.md` | I1 to I17: statement, where asserted, which suite and handler |
 | `outcome-labels.md` | The §5.6 audit table |
 | `deployment-diff.md` | `DeployLocal` against `DeployMainnet`: mocks replaced, timelock delay and roles, seed moved out, supply and parameters from the manifest, predicted addresses |
@@ -586,10 +574,10 @@ sign-off are team items.
 - `scripts/launch/check.ts`, root script `launch:check`. Exit 0 only when every blocking item passes. Every failure
   is printed with its item, what is missing, and who supplies it.
 - `--offline`: manifest present, valid, and with no placeholder; sign-offs present with hashes; replay report gates
-  met and matching its dataset hash and window; SPDX headers match the licence (D50); real Pyth fixtures and feed-id
-  confirmation present; review package manifest matches the tagged commit.
+  met and matching its dataset hash and window; SPDX headers match the licence (D50); the D10 feed-check output
+  present; review package manifest matches the tagged commit.
 - `--live` adds: multisig facts (D23); deployed and configured state equal to the manifest (the PostDeploy and
-  PostConfig checks); verified sources; Hermes answers with the key for each feed; both RPCs answer and agree; the
+  PostConfig checks); verified sources; each proxy passes the D10 checks live; both RPCs answer and agree; the
   indexer's primary serves historical state; domains resolve with valid TLS and the CSP is served; WalletConnect id
   set; alert webhooks reachable; last backup younger than 26 h; keeper, spare and relayer balances above their
   thresholds; the MCP host inside the API's trusted proxies; `LAUNCH_DATE` equal to the manifest (D43).
@@ -600,7 +588,6 @@ sign-off are team items.
 
 | Item | Owner | Blocking |
 |---|---|---|
-| Hermes API key with terms that allow this use | team | yes |
 | Pool seed amount, source and the seeding multisig | team | yes |
 | $CLSR supply and distribution plan; staking tier thresholds | team | yes |
 | Fee split sign-off (80/10/5/5 as a fee split, Backend §13 item 15) | team | yes |
@@ -708,7 +695,7 @@ merge row are what it added.
 | Static | `check-static.ts` unit tests on sample Slither and Wake reports: a triaged finding passes, an untriaged medium fails, a changed location fails |
 | Coverage | Per-file floor on a sample lcov: one file under 90% fails even when the total passes |
 | Outcome labels | The vector file in core, site, API and MCP suites |
-| Pyth gates | Fixture tests from committed files; feed-id check on recorded metadata (unit) and live (skips without Hermes) |
+| Chainlink gates | Fork round location on the real SPY and NVDA proxies; the proxy shape and the aggregator agreeing with its proxy on every launch proxy; a bootstrap listing against a real proxy at `latest`; the D10 feed check on recorded answers (unit) and live in the fork job |
 | Replay | §6.8 |
 | Services | Upgrade suites; RLS role tests (the API cannot write indexer rows or keys); snapshot consistency under a concurrent indexer commit; index presence; alert-code literal check; config refusals on 4663; keeper pre-4663 items each with a unit or e2e test; restore drill |
 | Deploy | `DeployMainnet` refusals (wrong chain, nonce not 0, used multisig, shared owner, wrong threshold, codehash mismatch, delay under 48 h); prediction equals deployment; `PostDeploy` and `PostConfig` on the CI dry run; a planted wrong value in each manifest section fails `PostConfig` |
@@ -719,8 +706,8 @@ merge row are what it added.
 
 **M8a.** Wake and the triage gate in CI with no untriaged high or medium finding; per-file coverage gate green;
 release-strength runs green on the candidate commit and recorded; ten self-audit files; one outcome-label function
-used by every surface; token pin refreshed; the feed-id check and fixture collectors built (and passing where a key
-exists); the replay tooling complete with the synthetic end-to-end green in CI and a rehearsal report committed if
+used by every surface; token pin refreshed; the D10 feed check passing in CI's fork job; the replay tooling and its
+collectors complete with the synthetic end-to-end green in CI and a rehearsal report committed if
 data allows; `triage.md` updated.
 
 **M8b.** Every §7 item built and tested; services suites and e2e green on the upgraded stack; the 4663 measurement
@@ -736,7 +723,6 @@ user broadcast.
 
 ## 14. Out of scope: team items
 
-- Obtaining the Hermes key and confirming its terms (Backend §13 item 1).
 - The pool seed funds and source; the $CLSR supply and distribution; staking tiers; fee split sign-off; licence;
   halt-time sign-off; launch `volBps` and fees.
 - Choosing multisig signers, creating the multisigs on 4663, and holding their keys.
@@ -752,13 +738,8 @@ user broadcast.
 
 ## 15. Risks
 
-- **Hermes access.** If a key cannot be obtained on usable terms, the real fixtures, the replay's Pyth metrics, the
-  fork replay and production settlement are all blocked; settlement would rely on Closari's own key plus voids,
-  which must be disclosed (Backend §14). This is the critical path.
-- **Guardian-set rotation.** Updates signed by an older set may stop verifying on 4663, which limits how far back
-  the fork replay can go; the logic replay still runs on decoded values.
 - **Late parameter changes.** A halt-time or edge change after the review means a code change and a delta review;
-  a large review fix in `LMSRMarket` may not fit its 1.1 KB headroom and would need code moved to a library.
+  a large review fix in `LMSRMarket` may not fit its headroom (see `triage.md`) and would need code moved to a library.
 - **Reachability.** This PC cannot reach 4663, so data collection, the token pin, measurement and the real dry run
   depend on the shared host or CI; the public RPC rate-limits.
 - **Second analyser.** A young or noisy tool adds triage work; the fallback rule (D3) bounds the choice.
@@ -770,11 +751,39 @@ user broadcast.
   team deploys them, and D23's checks still apply.
 - **Timelock delay.** Configuration lands at least 48 h after deploy, and every later change also waits 48 h; the
   launch date must allow for the canary day and the budget change.
-- **Void streaks.** D54 can cost a day's UP/DOWN markets; the replay measures how often.
 - **WalletConnect** widens the CSP when enabled; D47 limits it to that build.
 - **Legal risk** stays real and is not removed by the access list (Overview §10).
+- **Settlement precision** (Chainlink settlement design §16). The price is accurate to about ±0.5% of the market at
+  the bell, not the official close. On 2.5% of token-days (SPY excluded) the gap to the official close exceeded
+  0.5%, at most 0.76%; a market can then resolve differently from the official close when its strike lies between
+  the two. Disclosed in the copy; precise settlement needs a new contract.
+- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the launch template. Voids pay void prices, not
+  cost, and a likely void becomes visible before the halt, which raises the value of pushing the void-window price
+  (T13). The replay's manipulator trader measures this.
+- **Single source.** With no cross-check, a wrong but plausible answer within a factor of 2 settles. The guards catch
+  outages, zero answers and scaling errors only. The monitor cannot compare against a second on-chain source.
+- **Feed operator control.** The proxy owner can switch aggregators (a new phase, possibly mis-scaled at the start:
+  covered by the jump and scale guards and the phase alert), set an access controller (reads would revert, every
+  day would end `NO_PRICE`: a critical alert, and listings pause), or change the deviation threshold (the step-size
+  alert and a timelocked band change, 48 h behind).
+- **Aggregator switch inside the settle window.** If the proxy owner switches aggregator after the bell and before
+  the day settles, and the new aggregator already holds rounds at or before the bell, the stored price depends on
+  whether the settlement lands before or after the switch. I18 holds (chain state at the settling block, never the
+  caller); the keeper settles within seconds of the bell and the phase-change alert fires. A known issue in
+  `triage.md`.
+- **An aggregator registered as a feed.** The 4663 aggregators answer direct reads, so an aggregator address answers
+  like its proxy but carries no phase; `setAsset` rejects it by the proxy shape (C16), and the D10 check repeats the
+  test. A decommissioned proxy can be delisted only by pointing the asset at another live proxy in the same call
+  (`triage.md`, "Delisting needs a live feed").
+- **Heartbeat and schedule.** A feed that stops for more than about 24 h voids the day `STALE`. Feeds do not write
+  from Friday 20:00 to Sunday 20:00 ET; no close falls in that gap, but a bootstrap listing can wait for Sunday.
+- **Write delay.** A round observed before the bell and written after it does not count. One step at most.
+- **Template and gates.** The template and void gates are controller defaults fitted to one 117-day window; the
+  replay on the launch window can move them through the timelock before launch.
 
 ## 16. Interface change log
 
-No interface change is planned in M8. If a review fix needs one, an entry goes into the M1 spec's change log before
-the edit, then `abi:write`, `abi:freeze` and `abi:check`, as AGENTS.md requires.
+The Chainlink settlement change (`2026-12-21-closari-chainlink-settlement-design.md`, §10) is the one interface
+change in M8: its four entries are in the M1 spec's change log, written by M8s before the interface edits. If a
+review fix needs another, an entry goes into the M1 spec's change log before the edit, then `abi:write`,
+`abi:freeze` and `abi:check`, as AGENTS.md requires.

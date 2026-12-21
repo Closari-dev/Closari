@@ -15,6 +15,8 @@ M3 makes every listed market end, and pays everyone out:
 
 ## 2. Decisions taken
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): the rows "Hermes key", "Open finality" and "Bounties" (the open bounty).
+
 | Topic | Decision |
 |---|---|
 | Market size | `LMSRMarket` is 20,169 B of the 24,576 B limit. The settlement logic goes into a linked library, `MarketSettlement` (§3), like `PriorMath`. Lowering the optimizer runs (trade gas) and a delegate settlement contract (shared storage layout) were rejected |
@@ -118,6 +120,8 @@ The sweep and fee-pull logic runs in `MarketSettlement` by DELEGATECALL from the
 
 ## 9. SettlementOracle
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): the close is one Chainlink round checked from a hint (§4); no Pyth, tiers, opens or cross-check.
+
 ### 9.1 Constants (code, no setters)
 
 `CONF_MAX_BPS = 50`, `CL_FRESH = 900`, `CL_DIVERGE_BPS = 100`, `SETTLE_WINDOW = 7200`, `IMPROVE_WINDOW = 1800`, `OPEN_WINDOW = 7200`, `MAX_BOUNTY = 5e6` (5 USDG). `CA_AFTER` comes from `Constants.sol` (M1 obligation 5).
@@ -181,6 +185,8 @@ When a close result becomes final (tier A on submit, `finalizeClose`, or `voidEx
 - Days with some or no markets created still reach a final close (M1 obligation 1). Every market can be final by `closeTs + SETTLE_WINDOW + IMPROVE_WINDOW` whatever the caller (I14).
 
 ## 10. Interface changes (approved 2026-11-22; logged in the M1 spec's change log by the implementing task)
+
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`), §10.
 
 | Interface | Change |
 |---|---|

@@ -261,6 +261,8 @@ Gate (wallet, chain, trading, before halt, shares held), review, then an on-chai
 
 ## 7. Settlement page
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`), §11.8.
+
 ### 7.1 Content
 
 `GET /v1/settlements/:ticker/:date` gives the bundle (M5a §6.6). The page shows:

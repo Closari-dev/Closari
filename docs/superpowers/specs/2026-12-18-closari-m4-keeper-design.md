@@ -17,6 +17,8 @@ M4 makes the daily cycle run without a human:
 
 ## 2. Decisions taken
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): the price-source rows "Price sources", "Mock updates (planning)", "Mock Chainlink rounds (planning)" and "Hermes key header (planning)".
+
 | Topic | Decision |
 |---|---|
 | Reverting Chainlink proxy (M3 deferred) | Pyth alone governs. A reverting `latestRoundData()` makes the cross-check unavailable, as a stale round already does. A gas-stipend guard stops a caller from starving the call to dodge the check (§3.1). Decided 2026-12-18 |
@@ -50,6 +52,8 @@ M4 makes the daily cycle run without a human:
 
 ### 3.1 Chainlink revert
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): a reverting proxy now reverts `settleClose`; only the old-phase next-round read keeps the stipend (§4.2).
+
 - `_locate` calls `latestRoundData()` with a fixed stipend `CL_GAS` (a contract constant, sized in the plan from a measured proxy read with a wide margin).
 - Before the call, `gasleft()` must cover `CL_GAS` plus the 1/64 that EIP-150 keeps back, plus a margin; otherwise `submitClose` reverts with a contract-level error `ClGasTooLow()` (not in `ISettlementOracle`, like the pool's `FeesFirst`). The stipend is therefore always forwarded in full.
 - If the call then reverts, the cross-check is unavailable: `ok = false`, `fresh = false`, `CrossCheck` is emitted with round 0, and Pyth alone governs. Divergence never applies.
@@ -73,6 +77,8 @@ M4 makes the daily cycle run without a human:
 ## 4. Keeper architecture
 
 ### 4.1 Packages
+
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): `@closari/hermes` is deleted.
 
 | Package | Contents |
 |---|---|
@@ -100,6 +106,8 @@ The planner's `memory` holds only retry backoffs and per-day flags such as "trea
 
 ### 4.3 Prices
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): the keeper finds the close round with `findCloseRound` (§11.1).
+
 - **Tier windows** come from the oracle (M3 §9.3–§9.4): close A `[closeTs, closeTs]`, B `[closeTs − 5, closeTs]`, C `[closeTs − 60, closeTs]`; open A `[openTs, openTs]`, B `[openTs, openTs + 5]`, C `[openTs, openTs + 60]`.
 - **Hermes:** for each tier from A down, fetch the first update at or after the window start and accept it only if `publishTime ≤` the window end and `prevPublishTime <` the window start (what `parsePriceFeedUpdatesUnique` enforces). The first tier that passes is used. A tier above a stored one is tried again on later ticks inside the improvement window (Backend §3.5: the rule holds only if someone submits the higher tier).
 - **Listing reference:** the latest update, used only when `listDay` reverts `ReferenceUpdateRequired`.
@@ -112,12 +120,16 @@ Each tick covers, per token, the trading days whose close is within the last 5 t
 
 ### 5.1 Open (UPDOWN only, while that market is `Trading`)
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): UP/DOWN markets and opens are removed (§5).
+
 - `now ≥ openTs`, nothing stored, `now ≤ openTs + OPEN_WINDOW`: `recordOpen` with the best available tier.
 - Tier B or C stored, inside the improvement window, a higher tier now available: `recordOpen` with it.
 - Tier B or C stored, `now ≥ firstSubmitTs + IMPROVE_WINDOW`: `finalizeOpen`.
 - Nothing stored, `now > openTs + OPEN_WINDOW`: `voidNoOpen`.
 
 ### 5.2 Close
+
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): one `settleClose` with a round hint, final at once (§11.1).
 
 - `now ≥ closeTs`, nothing stored, `now ≤ closeTs + SETTLE_WINDOW`: `submitClose` with the best available tier and `findRound`'s round.
 - Tier B or C stored, inside the improvement window, a higher tier available: `submitClose` with it.
@@ -172,6 +184,8 @@ The first attempt sends an empty reference update; on `ReferenceUpdateRequired` 
 
 ### 6.2 Alerts (Backend §4.1)
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): the tier and Hermes alerts (§11.1).
+
 - No tier A close by `closeTs + 60 s`.
 - Any day void, with its reason; a `TIE_ZONE` share above 10% of a day's markets.
 - A `Trade` in a block whose timestamp is at or after the market's `haltTs` (I7).
@@ -186,6 +200,8 @@ The first attempt sends an empty reference update; on `ReferenceUpdateRequired` 
 Each alert is a JSON log line at level `error`, and is POSTed to `ALERT_WEBHOOK_URL` when set. A repeated alert is sent at most once per hour per key.
 
 ## 7. Configuration and running
+
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): the price variables `PRICE_SOURCE`, `HERMES_*` and `MOCK_DEFAULT_PRICE8` (replaced by `MOCK_ROUNDS`).
 
 | Variable | Meaning |
 |---|---|
@@ -229,6 +245,8 @@ CI: `bun run lint` and `bun run typecheck` cover `apps/keeper` and `apps/hermes`
 6. The merge into `main` is put to the user.
 
 ## 10. Open points carried forward
+
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): the Hermes items.
 
 - The Pyth regular-session feed IDs, the Hermes key terms and the Hermes behaviour at 13:00 on early-close days are confirmed before M8; until then early-close days are not listed by the keeper.
 - A fork-and-warp day for all 12 tokens with real Hermes updates (Backend §11 M4 acceptance) needs a Hermes key and an archive RPC; it joins the M3 fixture gate before M8.

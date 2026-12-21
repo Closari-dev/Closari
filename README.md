@@ -27,32 +27,28 @@
 ## What it is
 
 Every trading day Closari lists a fresh set of markets on where the most liquid Robinhood Chain stock tokens will
-close. Each market asks whether the token will close above or below a strike, inside a price range, or up or down on
-the day. An always-on market maker quotes every market, so there is no order book to wait on. At the bell a
-published formula settles each market from Pyth's public price feed, cross-checked against Chainlink's public feed.
+close. Each market asks whether the token will close above or below a strike, or inside a price range. An
+always-on market maker quotes every market, so there is no order book to wait on. At the bell a published formula
+settles each market from the token's Chainlink price feed: the Chainlink price at the bell, accurate to ±0.5%.
 Each winning share pays **1 USDG**.
 
 | | |
 |---|---|
 | **Underlying** | Robinhood Chain stock tokens. Launch set: SPY, QQQ, NVDA, TSLA, AAPL, META, AMZN, MSFT, GOOGL, AMD, PLTR, MU |
-| **Markets per day** | 8 per token (96 at launch): six strikes at ±1/2/5%, one five-bucket range ladder, one up/down |
+| **Markets per day** | 7 per token (84 at launch): six strikes at ±1.5/3/5%, one three-bucket range ladder |
 | **Trading** | Around the clock from listing until **15:50 ET**, then a halt, then settlement at the **16:00 ET** bell |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
 | **Collateral** | USDG in, USDG out. Payouts are claim-based, so one frozen wallet never blocks anyone else |
 
-## <img src="apps/site/public/chapter-icons/how-it-works.webp" width="36" align="center"> Three market formats
+## <img src="apps/site/public/chapter-icons/how-it-works.webp" width="36" align="center"> Two market formats
 
-**Close above a strike.** _"Will NVDA close above $190.00 today?"_ YES shows 0.62, so the market puts about a 62%
+**Close above a strike.** _"Will NVDA close above $191.00 today?"_ YES shows 0.62, so the market puts about a 62%
 chance on YES. Buying 100 YES costs 62.41 USDG plus a 0.50% fee (62.72 USDG in total). If NVDA settles above
-$190.00, the shares pay 100.00 USDG.
+$191.00, the shares pay 100.00 USDG.
 
-**A range ladder.** _"Where will TSLA close today?"_ Five buckets around the previous settlement price,
-**under $392 · $392–$398 · $398–$402 · $402–$408 · $408 and over**, each opening at 0.20. The bucket the
-settlement price lands in pays 1 USDG per share.
-
-**Up or down on the day.** _"Will SPY close above its 09:30 ET price?"_ The opening reference is the first Pyth
-regular-session price at 09:30:00 ET, recorded on-chain by anyone.
+**A range ladder.** _"Where will TSLA close today?"_ Three buckets around the previous settlement price,
+**under $394 · $394–$406 · $406 and over**. The bucket the settlement price lands in pays 1 USDG per share.
 
 Strikes are quoted per **token**, which is what the chain's price feeds track. Tokens fold in dividends through a
 multiplier, so they sit within about 0.2% of the share price, and the app shows the share-price equivalent next to
@@ -62,22 +58,25 @@ every strike.
 
 | Day D (Eastern Time) | What happens |
 |---|---|
-| After D−1 closes | Anyone can list day D: 8 markets per token, strikes centred on the last settlement price |
+| After D−1 closes | Anyone can list day D: 7 markets per token, strikes centred on the last settlement price |
 | Until 15:20 | Trading around the clock at the 0.50% base fee |
 | 15:20 – 15:50 | The fee ramps up linearly, by up to an extra 2.50% |
 | **15:50** | Trading halts |
-| **16:00:00** | Pyth's signed price for the bell second is submitted (by the keeper, or by anyone for a bounty), followed by the Chainlink cross-check and the corporate-action check |
+| **After 16:00:00** | Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
 | Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDG each |
 
-**What "close" means here.** Closari's close is **its own settlement price**: the first Pyth regular-session price
-published in the bell second, converted once into token terms. It is _not_ the exchange's closing-auction print,
-and it can differ from the number quoted in the news, usually by a few basis points.
+**What "close" means here.** Closari's close is **its own settlement price**: the Chainlink price at the bell,
+accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on
+early-close days), in token terms. It is _not_ the exchange's closing print, and it can differ from the number
+quoted in the news by up to about 0.5%, because the feed writes a new round only when the price moves 0.5%, or once
+a day.
 
-**When a market voids.** A market voids if the feed's confidence band is too wide, if a fresh Chainlink round
-disagrees by more than 1%, if the price lands within the confidence band of a strike, if a corporate action touches
-the token, or if no valid price arrives within two hours. On a void, every share redeems at its outcome's
-**time-weighted price over the last 60 minutes of trading**, and **every fee paid in that market comes back**. This
-is not "your cost back". It is the rule that can never cost the pool more than the budget it set aside.
+**When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
+corporate action touches the token, if the token's oracle is paused, if the feed's round is older than about a day
+or jumps by a factor of 2 from the reference, or if nobody settles within two hours. On a void, every share redeems
+at its outcome's **time-weighted price over the last 60 minutes of trading**, and **every fee paid in that market
+comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
+set aside.
 
 ## <img src="apps/site/public/chapter-icons/liquidity.webp" width="36" align="center"> The house pool and fees
 
@@ -110,13 +109,12 @@ flowchart LR
         TL --> MF[MarketFactory]
         AL -- "codehash + beacon" --> ST[(Stock tokens)]
         CAL --> MF
-        MF -- "8 clones / token / day" --> MK[LMSRMarket]
+        MF -- "7 clones / token / day" --> MK[LMSRMarket]
         MF -- allocate budget --> HP[HousePool]
         MK -- fees --> FR["FeeRouter 80/10/5/5"]
         FR --> HP
         SO[SettlementOracle] --> MK
-        SO -- signed update --> PY[Pyth]
-        SO -- cross-check --> CL[Chainlink]
+        SO -- "round at the bell" --> CL[Chainlink proxy]
     end
     subgraph svc["Services (Bun)"]
         K[keeper] --> MF
@@ -126,8 +124,8 @@ flowchart LR
     API --> APP["Web app · agents"]
 ```
 
-Design rules: no upgradeable contracts, no admin path to user funds, and every state change (listing, recording the
-open, settling, claiming) is permissionless. The keeper is a convenience, not a dependency. Agents are first-class
+Design rules: no upgradeable contracts, no admin path to user funds, and every state change (listing, settling,
+claiming) is permissionless. The keeper is a convenience, not a dependency. Agents are first-class
 users: a public API and an MCP server let them read markets, quote, build and relay trades, and claim, while signing
 with their own keys.
 
@@ -175,12 +173,13 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 |---|---|---|
 | **M1** | Monorepo, CI, `ExchangeCalendar`, `StockTokenAllowList`, `MarketFactory`, frozen interfaces, generated ABIs | ✅ built and reviewed |
 | **M2** | `LMSRMarket` trading: math, rounding, fees and ramp, halt, gasless entry (EIP-3009, Permit2) | ✅ built and merged |
-| **M3** | `SettlementOracle`: Pyth tiers, Chainlink cross-check, voids, claims | ✅ built and merged |
-| **M4** | Keeper and Hermes client | ✅ built and merged |
+| **M3** | `SettlementOracle`: settlement, voids, claims (its price source was replaced in M8s) | ✅ built and merged |
+| **M4** | Keeper | ✅ built and merged |
 | **M5a** | Indexer, public API and monitor | ✅ built and merged |
 | M5b | Wallet-connected site on the public API | built, merging next |
 | **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | built, merging next |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
+| M8s | Settlement source: Chainlink only (the price at the bell, accurate to ±0.5%), no UP/DOWN markets | built on `m8` |
 | M8 | Security pass, 30-day settlement replay, external review, mainnet | next |
 
 Open design decisions are tracked in the
@@ -188,17 +187,18 @@ Open design decisions are tracked in the
 
 ## Honest boundaries
 
-- **Settlement is not the closing auction.** It is Pyth's price in the bell second, in token terms.
-- **Closari depends on Pyth.** If Pyth publishes nothing usable near the bell, markets void. Chainlink's stock feeds
-  update only on 0.5% moves, so at 16:00 the cross-check is often stale and Pyth alone governs.
+- **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, accurate to ±0.5%, in
+  token terms. On a few days a month it lands on the other side of a strike from the exchange's closing print.
+- **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,
+  the day voids. The feed's operator can change its aggregator or its update threshold.
 - **The house pool can lose**, up to the full budget of every market on a given day.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
 - **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).
 - **Access is restricted.** The front end, API, MCP server and relayer block the United States, Canada, the United
   Kingdom, the EU/EEA and other restricted or sanctioned jurisdictions. Contracts cannot be geofenced, and legal risk
   is real.
-- Closari is built on Pyth's and Chainlink's public price feeds. It has no partnership with, or endorsement from,
-  Robinhood, Pyth, Chainlink or the USDG issuer.
+- Closari is built on Chainlink's public price feeds. It is not affiliated with Robinhood, Chainlink or the USDG
+  issuer.
 
 ---
 
@@ -209,7 +209,7 @@ Open design decisions are tracked in the
 | `apps/site` | The website (React/Vite): paper trading by default, live mode with network config |
 | `contracts` | Foundry project (`@closari/contracts`) |
 | `packages/core` | Generated ABIs, calendar and strike references (`@closari/core`) |
-| `apps/{keeper,indexer,api,mcp,calendar,hermes}` | Services: `keeper` and `hermes` from M4; `indexer` and `api` from M5a; `mcp` from M6; `calendar` later |
+| `apps/{keeper,indexer,api,mcp,calendar}` | Services: `keeper` from M4; `indexer` and `api` from M5a; `mcp` from M6; `calendar` later |
 | `packages/{service,db}` | Shared service code (logging, alerts, discovery, the log pager) and the Postgres schema and migrations (M5a) |
 | `infra` | OVH VPS stack (Caddy, Postgres, indexer, API) and shared-host run files; see `infra/README.md` |
 | `docs/superpowers/specs` | Design spec, interface change log, cross-milestone obligations, open decisions |

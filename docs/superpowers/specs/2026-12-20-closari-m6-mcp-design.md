@@ -25,6 +25,8 @@ build trades and claims, and relay a signed trade. Every tool is a thin wrapper 
 
 ## 2. Decisions taken
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): D13 (the verifier levels, §11.5).
+
 Every row is a controller default.
 
 | # | Topic | Decision | Reconciles | Basis |
@@ -185,6 +187,8 @@ order. Examples:
 The texts never suggest a price or a position.
 
 ## 7. Shared rule text
+
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): the rule text is §11.9's.
 
 Every tool description ends with:
 

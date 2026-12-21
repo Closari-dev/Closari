@@ -35,19 +35,19 @@ On a host where another web server already owns ports 80/443, skip the Caddy sta
 2. `sudo install -d -o $USER /opt/closari && git clone --recurse-submodules https://github.com/Panda-Dev-WEB3/Closari.git /opt/closari/repo`
 3. Point the domain at the host, then `/opt/closari/repo/infra/shared-host/deploy.sh <domain>`.
 
-The script installs Foundry v1.8.1 under `/opt/closari/toolchain`, builds, publishes `apps/site/dist` to `/var/www/closari`, adds an nginx vhost (certbot adds TLS on first install), and runs `closari-devnet.service`: anvil on `127.0.0.1:18545` (never exposed), with the contracts deployed once by `DeployLocal.s.sol` (the real pool, fee router, token, staking, oracle, factory and `LMSRMarket`; the pool is seeded with 300,000 test USDG; the up and down markets are skipped when it is deployed after the session has opened; addresses in `/opt/closari/devnet/deploy.log`). To update, `git pull` and run the script again.
+The script installs Foundry v1.8.1 under `/opt/closari/toolchain`, builds, publishes `apps/site/dist` to `/var/www/closari`, adds an nginx vhost (certbot adds TLS on first install), and runs `closari-devnet.service`: anvil on `127.0.0.1:18545` (never exposed), with the contracts deployed once by `DeployLocal.s.sol` (the real pool, fee router, token, staking, oracle, factory and `LMSRMarket`; the pool is seeded with 300,000 test USDG; each token gets a mock Chainlink proxy with one round at deploy time; addresses in `/opt/closari/devnet/deploy.log`). To update, `git pull` and run the script again.
 
 anvil persists the chain in `/opt/closari/devnet/state.json`, so a plain re-run keeps the existing deployment: the deployer nonce is already above 0 and the deploy step is skipped. After a contract change, run `REDEPLOY=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`. It stops `closari-devnet`, deletes `state.json`, starts the service again, waits for the RPC and deploys the current contracts. Every devnet address and balance is reset.
 
 ### Keeper on the devnet
 
-The keeper (`apps/keeper`, M4) runs the daily cycle against the devnet with `PRICE_SOURCE=mock`: it builds MockPyth updates from each day's listing price and posts mock Chainlink rounds, so no Hermes key is needed. `deploy.sh` does not install it.
+The keeper (`apps/keeper`) runs the daily cycle against the devnet with `MOCK_ROUNDS=true`: it writes mock Chainlink rounds to each token's `MockProxy` (a walk within 2% of the day's reference, with a round 30 s before the bell) and settles each day with `settleClose(token, dayId, roundId)`. `deploy.sh` does not install it. `MOCK_ROUNDS` works on the anvil devnet (chain 31337) only; the keeper refuses it on any other chain. `PRICE_SOURCE` and `HERMES_URL` are retired: the keeper ignores them and logs a warning when an env file still sets them.
 
 1. Copy `infra/shared-host/keeper.env.example` to a file outside the repository (mode 600) and fill in `KEEPER_PRIVATE_KEY` (an anvil test key with no role) and `FACTORY_ADDRESS` (from `devnet/deploy.log`). For several tokens, redeploy the devnet with `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY` in the environment of `deploy.sh`.
 2. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `infra/shared-host/closari-keeper.service`, install it in `/etc/systemd/system/`, then `sudo systemctl enable --now closari-keeper`.
 3. Logs are JSON lines: `journalctl -u closari-keeper -f`. Alert lines have `"level":"error"` and an `alert` key; set `ALERT_WEBHOOK_URL` to forward them.
 
-Gas: the M4 end-to-end run measured the figures in `security/triage.md` ("Gas (M4)"); a day for 12 tokens is about 12 × (`listDay` + `recordOpen` + `submitClose` + `settleMarkets`) + 8 × 12 × (`distribute` or `sweep`) + claims. A hot spare is the same service with its own key and `ACTION_DELAY_SECONDS=20`, installed under its own unit name (for example `closari-keeper-spare.service`) with its own env file. A spare on the same host shares the primary's failure domain (host, network, RPC): prefer separate infrastructure.
+Gas: the keeper's end-to-end run writes its figures to `apps/keeper/gas-report.local.json`, and `security/triage.md` records the measured `settleClose` and `listDay` gas; a day for 12 tokens is about 12 × (`listDay` + `settleClose` + `settleMarkets`) + 7 × 12 × (`distribute` or `sweep`) + claims. A hot spare is the same service with its own key and `ACTION_DELAY_SECONDS=20`, installed under its own unit name (for example `closari-keeper-spare.service`) with its own env file. A spare on the same host shares the primary's failure domain (host, network, RPC): prefer separate infrastructure.
 
 ### Indexer and API (M5a)
 
@@ -56,7 +56,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
 1. `WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>` (the deploy user needs Docker access; the script checks and says so) starts the `closari-postgres` container (published on `127.0.0.1:18632` only, 512 MB with no extra swap, explicit worker limits), reading the superuser password from a bind-mounted file, creates the `closari_indexer` and `closari_api` roles with random passwords, writes `/opt/closari/indexer.env` and `/opt/closari/api.env` (mode 600; `FACTORY_ADDRESS`, `START_BLOCK` and, on the devnet, the relayer's anvil test key), places Permit2's code on the devnet and applies the migrations as `closari_indexer`. On a devnet that already runs contracts deployed before M5a, make the first install `REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`: it resets the chain and deploys the same contracts again from the deployer's nonce 0, so every address stays the same, and the env files get a `START_BLOCK` from that deployment. No secret is ever passed as a command argument: passwords live in `/opt/closari/m5a/*.password` and the env files (all mode 600) and reach Postgres through a file and stdin. An existing but stopped `closari-postgres` is started again. It never touches other containers or vhosts.
 2. Dry run before enabling the units, each command in a subshell so the env file stays out of your shell:
 
-       (set -a; . /opt/closari/indexer.env; set +a; bun run db:migrate)           # as closari_indexer: "schema version 2"
+       (set -a; . /opt/closari/indexer.env; set +a; bun run db:migrate)           # as closari_indexer: "schema version 3"
        (set -a; . /opt/closari/indexer.env; set +a; timeout 120 bun run apps/indexer/src/main.ts)  # its first catch-up; timeout stops it
        (set -a; . /opt/closari/api.env; set +a; NODE_ENV=production timeout 30 bun run apps/api/src/main.ts) &
        sleep 5; curl -s http://127.0.0.1:18620/v1/status
@@ -64,14 +64,33 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
    `db:migrate` must report the schema version without an error (a permission error means the database or its
    `public` schema is not owned by `closari_indexer`). The API has no check-only mode: it starts in the foreground and
    the `timeout` stops it. A start-up failure (configuration, an older schema, an unreachable RPC or database) is one
-   JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 2 and no open
+   JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 3 and no open
    critical alert.
+
+   `RPC_ARCHIVE` (in `indexer.env`, see `infra/shared-host/indexer.env.example` and `apps/indexer/README.md`) says
+   whether the primary RPC serves historical state, which settlement records need for level 3. Unset, the indexer
+   probes it at start; `true` or `false` overrides the probe. On chain 4663 a non-archive RPC refuses to start
+   unless `RPC_ARCHIVE=false` is set explicitly.
 3. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `closari-indexer.service` and `closari-api.service`, install both in `/etc/systemd/system/`, first check that no dry-run process is left (`pgrep -fa 'apps/(indexer|api)/src/main.ts'` prints nothing), then `sudo systemctl enable --now closari-indexer closari-api`. Start the indexer first: it migrates; the API refuses an older schema.
 4. Add the two locations of `infra/shared-host/nginx-closari-api.conf` (and the one-line `map` it names, in the `http` context) to the site's HTTPS server block by hand, copying any server-level `add_header` lines into them, `sudo nginx -t && sudo systemctl reload nginx`. Check: `curl -s https://<domain>/api/v1/status` shows the cursor at the head and no open critical alert.
 5. To reset the devnet (`REDEPLOY=1`), stop the services first: `sudo systemctl stop closari-indexer closari-api`. `deploy.sh` refuses `REDEPLOY=1` while either unit is active. Then run `REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`: the env files get the new factory and start block and the indexer resets its chain tables (`bun run indexer -- --reset`). Afterwards `sudo systemctl start closari-indexer closari-api`.
 6. A reorg deeper than `REORG_WINDOW` stops ingestion with the critical alert `reorgBeyondWindow`; after checking the chain, `set -a; . /opt/closari/indexer.env; set +a; bun run indexer -- --resync-from <block>` rewinds there and lifts the stop.
 7. Relay kill switch: `set -a; . /opt/closari/api.env; set +a; bun run --cwd apps/api relay:pause` (and `relay:resume`), or `RELAY_ENABLED=false` in the env file and a restart. The API also pauses itself after 5 consecutive reverted relays or when the relayer's balance falls below `RELAY_MIN_BALANCE_WEI`, with an alert.
-8. Alerts: JSON log lines with `"level":"error"` and an `alert` key (`journalctl -u closari-indexer -f`, `journalctl -u closari-api -f`), the `alerts` table, and `GET /api/v1/status` (open alerts and those resolved in the last 7 days). Set `ALERT_WEBHOOK_URL` to forward them (once per key per hour).
+8. Alerts: JSON log lines with `"level":"error"` and an `alert` key (`journalctl -u closari-indexer -f`, `journalctl -u closari-api -f`), the `alerts` table, and `GET /api/v1/status` (open alerts and those resolved in the last 7 days). Set `ALERT_WEBHOOK_URL` to forward them (once per key per hour). The settlement-record and feed alerts (`proofLevelShortfall`, `proofLevelSameBlock`, `proofLevelStuck`, `feedUnreadable`, `feedStale`, `feedPhaseChange`, `feedAccessController`, `feedStepAboveBand`) are described in `apps/indexer/README.md`, which also gives the SQL that re-queues a record stopped by `proofLevelStuck`.
+
+#### Devnet redeploy after the Chainlink settlement change (M8s)
+
+M8s changed the contracts (`DeployLocal` deploys `MockProxy` feeds and no Pyth, so every devnet address changes) and the database (migration `0002` empties the indexer's chain tables; schema version 3). A code change never authorises a deploy: run this only on the user's go-ahead, after the branch is merged. As the deploy user:
+
+1. Update the checkout: `cd /opt/closari/repo && git fetch origin && git checkout main && git pull --ff-only && bun install --frozen-lockfile`.
+2. Stop every Closari service: `sudo systemctl stop closari-keeper closari-mcp closari-api closari-indexer`.
+3. Redeploy the contracts: `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`, then read the new factory with `grep -E "^factory" /opt/closari/devnet/deploy.log`. The script resets the chain, deploys with on-demand mining, writes the new `FACTORY_ADDRESS` and `START_BLOCK` into `indexer.env` and `api.env`, applies the migrations (`0002` included) as `closari_indexer` and resets the indexer's chain tables.
+4. Edit the keeper's env file (outside the repository): delete `PRICE_SOURCE` (and any `HERMES_*` line), add `MOCK_ROUNDS=true`, and set `FACTORY_ADDRESS` to the new factory.
+5. In the MCP env file, set `CLOSARI_FACTORY` (and `CLOSARI_START_BLOCK`) to the new deployment if recovery mode is configured there.
+6. In `indexer.env`, set `RPC_ARCHIVE` explicitly: `true` when the devnet RPC serves historical state for every block since the new `START_BLOCK`, `false` otherwise (on chain 4663 an RPC without historical state refuses to start without `RPC_ARCHIVE=false`).
+7. Rebuild the indexer database from `START_BLOCK` before the new API serves: start the indexer alone (`sudo systemctl start closari-indexer`) and wait until its log shows the catch-up near the head (`journalctl -u closari-indexer -f`). A database that still holds a row of the retired UP/DOWN kind (kind 2) from the old deployment breaks `markets.list`, so the API must never serve the old tables; step 3's reset and migration `0002` empty them.
+8. Start the rest: `sudo systemctl start closari-api closari-keeper closari-mcp`, then `journalctl -u closari-keeper -n 50 --no-pager` and `curl -s http://127.0.0.1:18620/v1/status | head -c 600`.
+9. Check: `schemaVersion` is 3, the cursor is near the head, and no critical alert is open. After the next bell the keeper log shows `settleClose` for each token, and `/v1/settlements/NVDA/<date>` serves a record at level 1 or above. A live site build must point at the new factory (`VITE_CLOSARI_FACTORY`); publishing it stays a separate step.
 
 Memory: Postgres 512 MB plus 384 MB per unit keeps M5a near 1.3 GB at most. On a shared host the footprint stays this small on purpose: the container has a memory limit, `max_connections=30` and explicit worker limits (`max_worker_processes=8`, `timescaledb.max_background_workers=2`), and only `closari-*` containers and units are touched.
 
@@ -96,9 +115,9 @@ On the devnet, anvil mines a block every 5 s and the chain clock is synced to wa
 
     cast rpc evm_setNextBlockTimestamp "$(date +%s)" --rpc-url http://127.0.0.1:18545 && cast rpc evm_mine --rpc-url http://127.0.0.1:18545
 
-#### Pyth trust anchors (guardian sets)
+#### Settlement evidence
 
-The offline proof verifier pins the trust that Pyth on chain 4663 uses in `packages/core/src/proof/guardian-sets.json`. It is pinned: Wormhole guardian set 1 (5 keys), the data source read from Pyth's `validDataSources()` (Pythnet, chain 26, emitter `0x5079…`), and the quorum rule measured on the Wormhole contract (majority). The verifier accepts a VAA only from the pinned `dataSources`; the `PYTH_ACCUMULATOR_EMITTER` constant is a fallback for a file without data sources and for the synthetic test fixtures. The script reads all of it from the chain, so it runs on a host that can reach a chain 4663 RPC: `RPC_4663=<rpc url> bun run --cwd packages/core guardians`; review the diff and commit the JSON. **Re-run it whenever Pyth or Wormhole rotates the guardian set or changes its data sources**: until the new set is pinned, bundles signed by it stop at level 2. Before M8, also run the level 3 check on a real accumulator fixture.
+The offline verifier needs no trust anchors. A settlement bundle is Chainlink round evidence (the close round, the round after it or the phase evidence, the latest round at settlement, the guard values and the markets), all public chain data. Level 1 checks the rule on the bundle alone, level 2 re-reads the rounds through any RPC, and level 3 reads the feed and the token at the settlement block, which needs the indexer's primary RPC to serve historical state.
 
 #### Docker Compose stack (dedicated VPS)
 
@@ -151,4 +170,4 @@ Without the four required values the build is a paper build. The `deploy-site` w
 
 ## Later milestones
 
-The MCP server (M6) is added to `docker-compose.yml` with its image pinned by digest. M5a dropped Redis: `LISTEN/NOTIFY` feeds the stream and rate limits are in-process (a shared store is an M8 item). Keeper, relayer and Hermes secrets live only in the host's environment files, never in the repo (Backend §10).
+The MCP server (M6) is added to `docker-compose.yml` with its image pinned by digest. M5a dropped Redis: `LISTEN/NOTIFY` feeds the stream and rate limits are in-process (a shared store is an M8 item). Keeper and relayer secrets live only in the host's environment files, never in the repo (Backend §10).

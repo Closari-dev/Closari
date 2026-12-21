@@ -43,6 +43,8 @@ end-to-end suites must pass unmodified apart from import paths.
 
 ## 2. Decisions taken
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): D23 to D25, P2's `pythId` rule and P18.
+
 Every row is a controller default. Where it overrides or reconciles a source, the last column says how.
 
 | # | Topic | Decision | Reconciles | Basis |
@@ -323,6 +325,8 @@ three consecutive failures and never blocks ingestion.
 
 ### 6.6 Proof bundles
 
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): bundles are Chainlink round evidence (§11.4).
+
 Built for a (token, day) when its close is final, and rebuilt after a reorg touching it. Sources:
 
 - `DayListed` and `dayInfo`: `pythId`, `clFeed`, `openTs`, `closeTs`, `multiplierSnapshot`, `refPrice8`.
@@ -350,6 +354,8 @@ Bundle JSON, served by `/v1/settlements/:ticker/:date`:
 ```
 
 ### 6.7 Offline verification (`@closari/core/proof`)
+
+> Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): verifier levels 0 to 3 are redefined (§11.5).
 
 The verifier takes a bundle and a guardian-set file and needs no network. The checks by update format:
 

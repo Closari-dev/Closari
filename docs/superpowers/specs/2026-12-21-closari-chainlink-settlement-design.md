@@ -1,6 +1,6 @@
 # Closari: Chainlink as the only settlement source, design
 
-Date: 2026-12-21. Status: written on branch `m8`; approved in substance by the user's decision below. Builds on M1
+Date: 2026-12-21. Status: approved by the user's decision below; implemented on branch `m8` as M8s. Builds on M1
 (`2026-11-21-closari-monorepo-m1-design.md`), M2, M3 (`2026-11-22-closari-m3-settlement-design.md`), M4
 (`2026-12-18-closari-m4-keeper-design.md`), M7, M5a (`2026-12-20-closari-m5a-indexer-api-design.md`), M5b, M6 and
 M8 (`2026-12-21-closari-m8-security-launch-design.md`). The M1 spec's "Cross-milestone obligations" and "Interface
@@ -873,3 +873,30 @@ commit is pinned (M8 D2, D45).
 4. The keeper settles every anvil day from a mock round; the indexer builds level 1 bundles and level 2 against
    anvil; the site and MCP show the new settlement record and the §11.9 copy.
 5. The M8 spec carries §13's amendments and the M8a plan is re-planned from Task 5 on.
+
+## 19. Planning rows (M8s)
+
+Readings made while planning M8s, where this spec was silent or did not match the code. Rows P5, P8 and P10 carry
+the corrections made while building (the 4663 aggregators answer direct reads, §2; the keeper's mock mode is
+anvil-only).
+
+| # | Topic | Adjustment |
+|---|---|---|
+| P1 | One switch task | Oracle, allow-list and factory interfaces change in one task: `DayInfo.pythId`, `PriceResult` and `Asset.pythId` couple them, so separate commits would not compile; the property suites and the market follow in their own tasks |
+| P2 | TypeScript red window | The ABIs change with the contracts; each service surface is green again after its own task, and the last task runs the whole repository |
+| P3 | `settleClose` order | `NotListed`, `TooEarly` (`now ≤ C`), `TooLate` (`now > C + SETTLE_WINDOW`), `AlreadyFinal`, then the hint (`BadRound`, `PhaseMismatch`, `ClGasTooLow`) |
+| P4 | Current-phase next round | A hint `r < a` passes only when round `r + 1` has `updatedAt > C`; an absent next round inside the current phase is `BadRound` |
+| P5 | `setAsset` live answer | `latestRoundData()` in `try`; a revert or `answer ≤ 0` reverts `BadAsset()`; so does a feed without the proxy shape (C16 as corrected); a band outside [25, 200] also reverts `BadAsset()` |
+| P6 | Default template | The factory constructor sets the C13 template; `_setTemplate` requires a non-empty strike or edge list |
+| P7 | Skip reason 6 | Checked after the RANGE edges are compacted and before the market opens; only the RANGE market is skipped |
+| P8 | `MockProxy` | Round ids `(phase << 64) \| aggregatorRound`; one `MockAggregator` per phase (open to direct reads, like the 4663 aggregators); a write to the next phase starts it; `push` appends a round; switches for a reverting proxy and an aggregator that reverts on unknown rounds |
+| P9 | `refRoundId` | 0 on the previous-close path; the proxy's latest round id on the bootstrap path |
+| P10 | Keeper mock mode | `MOCK_ROUNDS=true` replaces `PRICE_SOURCE=mock` and runs on chain 31337 only (the keeper warns on the deprecated `PRICE_SOURCE` and `HERMES_URL`); `MockRounds` replaces `MockSource`; tests force `NO_PRICE` with a reverting proxy, because a stale feed settles `STALE` instead of expiring |
+| P11 | Database | `close_settlements` (event rows) beside `close_rounds` (evidence); `settlements` keeps `kind` (always 0) and drops the cross-check columns, `first_submit_ts` and `tx`; `assets` drops `budget_up_down`; `0002` empties the chain tables and the cursor so the indexer resyncs from `START_BLOCK`; schema version 3 |
+| P12 | Shared copy | The §11.9 text, the settlement-page note and the four level sentences live once in `@closari/core`; the API, MCP and site import them |
+| P13 | Expired days | A `voidExpired` day carries no round and is checked at level 1 at most |
+| P14 | D10 feed check | `bun run --cwd packages/core feed-check`, run in CI's fork job; the factor-of-2 item needs `--closes <file>` and is reported as not measured without it |
+| P15 | Asset config | `config/assets.4663.json` drops `pythId` and `pythIdNote` and gains `"tieBandBps": 50` |
+| P16 | Pyth fork tests and fixtures | Deleted with their `DEPENDENCIES.lock` entries (D11 retired); the chain probe no longer probes the Pyth contract |
+| P17 | Anvil bounties and feeds | `DeployLocal` sets bounties 2 and 1 USDG and gives each mock feed one round at deploy time (NVDA $188.12, other tickers $100.00) |
+| P18 | `jumpRatio` | `answer / refPrice8` as a decimal string with 4 decimals, display only; the check recomputes from the integers |

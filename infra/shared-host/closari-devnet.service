@@ -1,5 +1,5 @@
 # Closari local devnet: anvil on loopback only, chain id 31337, deployed with contracts/script/DeployLocal.s.sol
-# (real markets, pool, router, oracle and token; MockPyth prices). It uses anvil's PUBLIC test keys and is never
+# (real markets, pool, router, oracle and token; mock Chainlink feeds). It uses anvil's PUBLIC test keys and is never
 # reachable from outside. A block every 5 seconds keeps block time in step with the clock: the keeper reads time
 # from the latest block, so a chain that mines only on transactions would never reach the next open or close.
 # Installed by infra/shared-host/deploy.sh with __USER__, __ANVIL__, __PORT__ and __STATE__ filled in.

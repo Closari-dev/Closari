@@ -12,3 +12,18 @@ Every final day gets a settlement record (Chainlink round evidence), verified at
 - A record that passed every check it ran but stopped below the expected level is built again with a backoff (5 minutes, doubling, at most every 6 hours), at most 8 times per day. The count is kept in `service_state` (`indexer.proofShort:<token>:<day>`), so a restart does not reset it. At the cap the day is no longer rebuilt and one warn alert, `proofLevelStuck:<token>:<day>`, is raised.
 - The way back from the cap: a start on an archive RPC (`RPC_ARCHIVE=true`, or a probe that finds historical state) queues every capped day again and resolves their stuck alerts. To queue every short day again by hand, run `delete from service_state where key like 'indexer.proofShort:%'`.
 - A day that stopped at level 2 only because the settlement block itself changed the feed's latest round or the token's state is final at level 2 with a note and is not rebuilt: the monitor raises `proofLevelSameBlock` (info for the feed, warn for the token state, whose void at the bell was not confirmed at level 3) instead of `proofLevelShortfall`.
+
+## Feed and settlement-record alerts
+
+The monitor reads each listed asset's Chainlink proxy on its own loop and checks every settlement record. Alert lines carry the code below; `GET /v1/status` lists the open ones.
+
+| Code                   | Severity     | Raised when                                                                                                                                 |
+| ---------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feedUnreadable`       | warn         | The proxy reverts on `latestRoundData`                                                                                                      |
+| `feedStale`            | warn         | In the trading window, the feed has written no round for 20 hours                                                                           |
+| `feedPhaseChange`      | warn         | The proxy moved to a new aggregator phase (seen on the proxy or in a settlement): check its earliest rounds                                 |
+| `feedAccessController` | critical     | The proxy has an access controller, so the oracle may no longer read it                                                                     |
+| `feedStepAboveBand`    | warn         | The feed's median step over the last 5 trading days is above 125% of its tie band (the feed's deviation threshold may have changed)         |
+| `proofLevelShortfall`  | warn         | A record passed every check it ran but stopped below the level the indexer's RPC should reach (a read failed); it is rebuilt with a backoff |
+| `proofLevelSameBlock`  | info or warn | A record stopped at level 2 because the settlement block itself changed the feed's latest round (info) or the token's state (warn)          |
+| `proofLevelStuck`      | warn         | A short record reached the rebuild cap (8); see the SQL above to queue it again                                                             |
