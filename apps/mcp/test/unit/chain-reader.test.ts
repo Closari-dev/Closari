@@ -89,7 +89,7 @@ describe("ChainReader: discovery (D33)", () => {
     const { port, reader } = setup();
     expect(await reader.contracts()).toEqual({ ...CONTRACTS });
     const n = port.readCalls.length;
-    expect(n).toBe(9);
+    expect(n).toBe(8); // six factory reads, USDG and CLSR (the oracle has no pyth() since M8s)
     await reader.contracts();
     expect(port.readCalls.length).toBe(n);
   });

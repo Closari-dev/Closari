@@ -1,6 +1,6 @@
-// The smoke's chain: anvil with DeployLocal, Permit2, one listed day with its UP/DOWN open recorded, and a
-// funded trader. With `settledDay` (the real-stack run) the chain starts a day earlier and that day is listed,
-// opened, closed and settled first, so the indexer has a final day and a proof bundle to serve. Every key here is
+// The smoke's chain: anvil with DeployLocal, Permit2, one listed day and a funded trader. With `settledDay` (the
+// real-stack run) the chain starts a day earlier and that day is listed, settled from mock Chainlink rounds and
+// swept beforehand, so the indexer has a final day and a round-evidence bundle to serve. Every key here is
 // one of anvil's public test keys (test-only, never real funds).
 import {
   clsrStakingAbi,
@@ -9,7 +9,6 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
-  stockTokenAllowListAbi,
 } from "@closari/core";
 import { createKeeper, type Keeper } from "@closari/keeper";
 import {
@@ -19,21 +18,12 @@ import {
   keyOf,
   placePermit2,
   startAnvil,
+  tickerTokens,
 } from "@closari/keeper/anvil";
 import { loadConfig } from "@closari/keeper/config";
-import { MockSource } from "@closari/keeper/mock";
+import { MockRounds } from "@closari/keeper/mock";
 import { discoverContracts, jsonLogger } from "@closari/service";
-import {
-  type Address,
-  createWalletClient,
-  erc20Abi,
-  getAbiItem,
-  http,
-  keccak256,
-  parseAbi,
-  toBytes,
-  zeroAddress,
-} from "viem";
+import { type Address, createWalletClient, erc20Abi, http, parseAbi, zeroAddress } from "viem";
 import { foundry } from "viem/chains";
 
 /** Wed 2026-11-25 12:00 UTC = 07:00 ET (the keeper e2e's T0). */
@@ -130,7 +120,7 @@ export type SetupOptions = {
 
 /**
  * SETTLED_DAY_ID from its morning (DeployLocal listed NVDA and traded on it): the keeper lists the other tokens,
- * records the opens, then, from the close, settles, distributes and sweeps every market. Leaves the chain at T0.
+ * then, from the close, settles, distributes and sweeps every market. Leaves the chain at T0.
  */
 async function settleDay(
   chain: Chain,
@@ -149,8 +139,6 @@ async function settleDay(
     "session",
     [SETTLED_DAY_ID],
   );
-  await chain.at(Number(s.openTs) + 5);
-  await idle(chain, k, lines);
   await chain.at(Number(s.closeTs) + 1);
   const markets: Address[] = [];
   for (const t of TICKERS) {
@@ -161,8 +149,8 @@ async function settleDay(
     markets.push(...list.filter((m) => m !== zeroAddress));
   }
   if (markets.length === 0) throw new Error("no market listed on the settled day");
-  // Final and swept: a traded market that is not swept keeps pool deposits frozen. The keeper's tier waits raise
-  // alerts on the way, so this loop does not stop at them (as the M5a stack's first day).
+  // Final and swept: a traded market that is not swept keeps pool deposits frozen. This loop ticks through any
+  // retry on the way, as the M5a stack does for its earliest day.
   for (let i = 0; i < 300; i++) {
     await k.tick();
     await chain.test.increaseTime({ seconds: 30 });
@@ -208,36 +196,29 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
   const staking = await read<Address>(factory, marketFactoryAbi, "staking");
   const clsr = await read<Address>(staking, clsrStakingAbi, "token");
 
+  const all = await tickerTokens(chain.client, c.allowList);
   const tokens: Record<string, Address> = {};
-  const logs = await chain.client.getLogs({
-    address: c.allowList,
-    event: getAbiItem({ abi: stockTokenAllowListAbi, name: "AssetSet" }),
-    fromBlock: 0n,
-  });
-  for (const l of logs) {
-    const t = TICKERS.find((x) => keccak256(toBytes(`local:${x}`)) === l.args.asset?.pythId);
-    if (t && l.args.token) tokens[t] = l.args.token;
-  }
+  for (const t of TICKERS) if (all[t]) tokens[t] = all[t];
   if (Object.keys(tokens).length !== TICKERS.length) throw new Error("tokens not found");
 
-  // The keeper pays listing and open bounties from the router: fund them as the keeper e2e does.
+  // The keeper's listing and close bounties come from the router: fund them as the keeper e2e does.
   await write(chain, acct(0), usdg, usdgAbi, "mint", [FUNDER.address, 1_000_000_000n]);
   await write(chain, FUNDER, usdg, usdgAbi, "approve", [c.router, 100_000_000n]);
   await write(chain, FUNDER, c.router, feeRouterAbi, "fundBounty", [100_000_000n]);
 
-  // List the day for the tokens DeployLocal did not, then record every open at 09:30:05 ET.
+  // List the day for the tokens DeployLocal did not.
   const lines: string[] = [];
   const keeper = await createKeeper(
     loadConfig({
       RPC_URL: chain.rpc,
       KEEPER_PRIVATE_KEY: keyOf(KEEPER),
       FACTORY_ADDRESS: factory,
-      PRICE_SOURCE: "mock",
+      MOCK_ROUNDS: "true",
       BOUNTY_CLAIM_MIN: "1",
       LOG_CHUNK_BLOCKS: "5000",
     }),
     {
-      prices: new MockSource({ defaultPrice8: 10_000_000_000n }),
+      rounds: new MockRounds(),
       log: jsonLogger((l) => lines.push(l), "debug"),
     },
   );
@@ -249,10 +230,7 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
     "session",
     [DAY_ID],
   );
-  const openTs = Number(session.openTs);
-  await chain.at(openTs + 5);
-  await idle(chain, keeper, lines);
-  await chain.at(openTs + 1_800); // 10:00 ET
+  await chain.at(Number(session.openTs) + 1_800); // 10:00 ET
 
   const markets: Address[] = [];
   for (const t of TICKERS) {
@@ -261,7 +239,7 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
       DAY_ID,
     ]);
     const listed = list.filter((m) => m !== zeroAddress);
-    if (listed.length !== 8) throw new Error(`${t}: ${listed.length} markets listed, expected 8`);
+    if (listed.length !== 7) throw new Error(`${t}: ${listed.length} markets listed, expected 7`);
     markets.push(...listed);
   }
 

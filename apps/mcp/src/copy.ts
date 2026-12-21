@@ -1,9 +1,9 @@
 // Every fixed user-facing string of the MCP server (spec §7, §8). Checked by scripts/checks/check-mcp-copy.ts.
+import { settlement } from "@closari/core";
 import type { ApiCode, McpCode } from "./api/client.ts";
 
 /** Ends every tool description (spec §7; Backend §11 M6: the halt and void wording on every tool). */
-export const RULE_TEXT =
-  "Close means Closari's settlement price: Pyth's price in the session's close second, in stock-token terms, cross-checked against Chainlink; it is not an exchange print. Trading halts at each market's haltTs, 10 minutes before the session close (15:50 ET on a full day). If no valid price arrives in time or the price is within its confidence band of an edge or of the open, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.";
+export const RULE_TEXT: string = settlement.CLOSE_RULE_TEXT;
 
 export const SERVER_INSTRUCTIONS =
   "Closari lists daily yes/no and range markets on where Robinhood Chain stock tokens close, priced by an automated market maker and settled in USDG. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. Amounts in tool inputs are whole units (shares or USDG, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
@@ -209,9 +209,9 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
       "How to reach funds without Closari's services: the mode in effect and why, whether the Closari API answers, the contracts found from the factory, the scanned blocks, every permissionless exit with who may call it and when, and the settlement safety nets. With an account, what it can exit now. Works without the Closari API. Read only.",
   },
   closari_get_settlement: {
-    title: "Settlement proof",
+    title: "Settlement record",
     description:
-      "The settlement proof of one stock and day: the Pyth update bytes, tier, publish time, Chainlink cross-check, void reason and every market's outcome, re-verified here with the offline verifier.",
+      "The settlement record of one stock and day as Chainlink round evidence: the close round, the round after it, the guard values, the tie band, the void reason and every market's outcome, re-checked here with core's verifier on the record alone, or against the Chainlink feed when CLOSARI_RPC_URL is set.",
   },
   closari_get_builder: {
     title: "Builder rebates",
@@ -254,12 +254,12 @@ export const FIELD = {
   from: "Start: ET trading date as YYYY-MM-DD, or a dayId",
   to: "End: ET trading date as YYYY-MM-DD, or a dayId, at most 400 days after from",
   ticker: "Stock ticker, for example NVDA",
-  kind: "Market format: ABOVE, RANGE or UPDOWN",
+  kind: "Market format: ABOVE or RANGE",
   state: "Market state: TRADING, RESOLVED or VOIDED",
   limit: "Markets per page, 1 to 100 (default 20)",
   cursor: "nextCursor from the previous page",
   outcome:
-    "Outcome index, a number (never a name). ABOVE: 1 = the settlement price is strictly above the strike, 0 = not above (a tie within the confidence band voids the market). UPDOWN: 1 = up (above the recorded open), 0 = down. RANGE: buckets ascend from 0; the index is the number of edges below the price",
+    "Outcome index, a number (never a name). ABOVE: 1 = the settlement price is strictly above the strike, 0 = not above (a settlement price within 0.5% of the strike voids the market). RANGE: buckets ascend from 0; the index is the number of edges below the price",
   shares:
     "Number of shares in whole shares, for example 100 or 2.5 (up to 6 decimals). A winning share pays 1 USDG",
   side: "buy or sell (default buy)",
@@ -275,7 +275,8 @@ export const FIELD = {
   interval: "trade, 1m, 5m, 15m, 1h or 1d (default 1h)",
   fromTs: "Start, unix seconds (optional)",
   toTs: "End, unix seconds (optional)",
-  verify: "Re-run the offline verifier on the bundle (default true)",
+  verify:
+    "Re-check the record here with core's verifier: on the record alone, or against the Chainlink feed when a chain is configured (default true)",
   lpOwner: "The account that holds the LP shares and sends the withdrawal",
   lpShares: "LP shares in whole shares, for example 10 or 2.5; converted with the pool's decimals",
   lpKind:
@@ -338,15 +339,14 @@ export const RECOVERY_TEXT = {
 /** Display labels of an outcome index by market kind (FIELD.outcome's convention, SettlementOracle._settle). */
 export const OUTCOME_LABELS = {
   ABOVE: ["no", "yes, above the strike"],
-  UPDOWN: ["down", "up"],
   bucket: "bucket",
   unknown: "outcome",
 } as const;
 
 /** The display label of `outcome` in a market of `kind` (a name from core's KINDS). */
 export function outcomeLabel(kind: string, outcome: number): string {
-  if (kind === "ABOVE" || kind === "UPDOWN")
-    return OUTCOME_LABELS[kind][outcome] ?? `${OUTCOME_LABELS.unknown} ${outcome}`;
+  if (kind === "ABOVE")
+    return OUTCOME_LABELS.ABOVE[outcome] ?? `${OUTCOME_LABELS.unknown} ${outcome}`;
   if (kind === "RANGE") return `${OUTCOME_LABELS.bucket} ${outcome}`;
   return `${OUTCOME_LABELS.unknown} ${outcome}`;
 }
@@ -408,41 +408,16 @@ export const EXIT_TABLE = [
 export const SAFETY_NETS = [
   {
     contract: "Settlement oracle",
-    function: "recordOpen(token, dayId, tier, pythUpdate)",
+    function: "settleClose(token, dayId, roundId)",
     whoMayCall:
-      "Anyone, with a signed Pyth update from Pyth's public service and its update fee sent as value (any excess is refunded)",
-    when: "UPDOWN days: from the session open until 2 hours after it, or, once an open price is stored, a higher tier within 30 minutes of the earliest; a top-tier price is final at once",
-  },
-  {
-    contract: "Settlement oracle",
-    function: "finalizeOpen(token, dayId)",
-    whoMayCall: "Anyone",
-    when: "UPDOWN days: 30 minutes after the earliest valid open price was submitted",
-  },
-  {
-    contract: "Settlement oracle",
-    function: "voidNoOpen(token, dayId)",
-    whoMayCall: "Anyone",
-    when: "UPDOWN days: when no open price was submitted within 2 hours after the open; it voids the up/down market",
-  },
-  {
-    contract: "Settlement oracle",
-    function: "submitClose(token, dayId, tier, pythUpdate, clRoundId)",
-    whoMayCall:
-      "Anyone, with a signed Pyth update from Pyth's public service, the Chainlink round at the close for the cross-check, and the Pyth update fee sent as value (any excess is refunded)",
-    when: "From the session close until 2 hours after it, or, once a close price is stored, a higher tier within 30 minutes of the earliest; a top-tier price is final at once",
-  },
-  {
-    contract: "Settlement oracle",
-    function: "finalizeClose(token, dayId)",
-    whoMayCall: "Anyone",
-    when: "30 minutes after the day's earliest valid close price was submitted",
+      "Anyone, with no fee and no price data. roundId is the last round of the token's Chainlink proxy (clFeed in the factory's dayInfo) written at or before the session close (its updatedAt at or before closeTs), in the proxy's current phase or, when that phase has no round by then, the phase before it; read it with latestRoundData and getRoundData on the proxy. Any other round id reverts. The caller receives the close bounty",
+    when: "After the session close until 2 hours after it, while the day is not final; the day is final at once",
   },
   {
     contract: "Settlement oracle",
     function: "voidExpired(token, dayId)",
     whoMayCall: "Anyone",
-    when: "When no close price was submitted and more than 2 hours have passed since the session close; the day is then final as a void, and settleMarkets voids its markets",
+    when: "When the day is not final and more than 2 hours have passed since the session close; the day is then final as a void, and settleMarkets voids its markets",
   },
   {
     contract: "Settlement oracle",
@@ -494,6 +469,9 @@ export const VERIFY_FAILED = "The bundle could not be re-verified here.";
 
 export const SETTLEMENT_TEXT = {
   checksPassed: "checks passed",
+  onRecord: "on the record alone",
+  againstChain: "against the chain",
+  noRound: "no close round",
   checkFailed: "check failed",
   checksFailed: "checks failed",
   recomputes: "outcomes recompute",

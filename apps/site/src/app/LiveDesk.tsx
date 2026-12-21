@@ -475,7 +475,7 @@ function Desk({
 
   const asset = assetOf(view.ticker);
   const badge = stateBadge(view, blockTs);
-  // The API sends no reference price: Strike shows its strike, Range its outer edges, Up/down its rule.
+  // The API sends no reference price: Strike shows its strike, Range its outer edges.
   const firstEdge = view.edges8[0];
   const lastEdge = view.edges8[view.edges8.length - 1];
   const formatLine: Record<Format, ReactNode> = {
@@ -492,7 +492,6 @@ function Desk({
       ) : (
         "Ladder edges"
       ),
-    "Up/down": "Settles against the session's recorded open",
   };
   const label = view.labels[outcome] ?? "";
   const strikes = LEVELS.map((lv) => ({
@@ -643,8 +642,8 @@ function Desk({
               </span>
             </div>
             <p className="settlement-caption">
-              Closari uses the Pyth token-equivalent price at the bell. The exchange’s
-              closing-auction print may differ.
+              Closari settles on the Chainlink price at the bell, accurate to ±0.5%. A strike within
+              0.5% of it voids the market. The exchange’s closing print may differ.
             </p>
             <button
               type="button"

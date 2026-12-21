@@ -100,11 +100,9 @@ function Markets({ route }) {
               <span>{format === "All" ? a.sector : format + " market"}</span>
               <span className="directory-strike">
                 {format === "Range"
-                  ? "Five intervals"
-                  : format === "Up/down"
-                    ? "Open / close"
-                    : price(contract(a, "Strike", defaultLevel).strike) +
-                      " token"}
+                  ? "Three intervals"
+                  : price(contract(a, "Strike", defaultLevel).strike) +
+                    " token"}
                 {(format === "All" || format === "Strike") && (
                   <small>
                     ≈ {price(contract(a, "Strike", defaultLevel).equivalent)} /
@@ -162,32 +160,32 @@ const notes = {
   ],
   range: [
     [
-      "The five intervals",
-      "With a $400 TSLA reference, the example edges are $392, $398, $402 and $408 per token. Each bucket includes its lower edge. The upper edge belongs to the next bucket.",
+      "The three intervals",
+      "With a $400 TSLA reference, the example edges are $394 and $406 per token, 1.5% either side. Each bucket includes its lower edge. The upper edge belongs to the next bucket.",
     ],
     [
       "Inside the middle bucket",
-      "All five start at 20¢. Fifty shares of the $398–$402 bucket cost about 10.16 USDG before fees. A $399.40 settlement outside the confidence bands pays 50 USDG. If the price falls inside the confidence band of an edge, the ladder voids.",
+      "All three start at about 33.3¢. Fifty shares of the $394–$406 bucket cost about 16.82 USDG before fees. A $399.40 settlement, more than 0.5% from both edges, pays 50 USDG. A settlement within 0.5% of an edge voids the ladder.",
     ],
   ],
-  open: [
+  bell: [
     [
-      "The opening observation",
-      "The proposed up/down market records a Pyth regular-session opening price for 09:30 ET. Trading pauses at the open until the reference has been recorded.",
+      "The price at the bell",
+      "Closari's proposed price is the last Chainlink round for the stock token written at or before 16:00 ET: the Chainlink price at the bell, accurate to ±0.5%. It is already in token terms. It is not the exchange's closing print.",
     ],
     [
-      "A missing open",
-      "If no valid open is recorded by 11:30 ET, that up/down market voids. Its time-weighted redemption window ends when trading paused at the open. Other market types have their own settlement conditions.",
+      "Why there is a void band",
+      "The feed writes a new round when the price moves 0.5%, or once a day. Between rounds the market can move up to that much, so a market whose strike or edge is within 0.5% of the settlement price voids instead of being decided.",
     ],
   ],
   oracle: [
     [
-      "The primary observation",
-      "The first regular-session Pyth update in the bell second is the preferred price. Closari converts it to token terms using the multiplier fixed at listing.",
+      "The round before the bell",
+      "Anyone can settle a day by naming a Chainlink round. The contract accepts only the last round written at or before the bell, in the feed's current phase or the one before it, and reverts on any other.",
     ],
     [
-      "A conditional second reading",
-      "A Chainlink round at most 15 minutes old can cross-check the primary observation. A divergence above 1% voids the token’s daily markets. With a stale cross-check, Pyth alone governs.",
+      "The round after it",
+      "The proof is the round after it: written after the bell, or not written yet. Both rounds stay readable on the feed, so anyone can check the choice later.",
     ],
   ],
   pool: [
@@ -292,19 +290,19 @@ const documents = {
     sections: [
       [
         "Halt and observation",
-        "The regular-session halt is 15:50 ET. At 16:00 ET the first Pyth regular-session update in the bell second takes priority. Fallback windows use five seconds, then sixty seconds, with a 30-minute improvement window.",
+        "The regular-session halt is 15:50 ET. The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print.",
       ],
       [
-        "Cross-check",
-        "A fresh Chainlink round, at most fifteen minutes old, supplies a comparison. A difference over 1% voids the daily markets for that stock. If the round is stale, Pyth alone governs.",
+        "One source",
+        "The asset's Chainlink feed is the only source. There is no second feed to compare against: fixed guards catch an unusable round instead.",
       ],
       [
-        "Confidence and corporate actions",
-        "A confidence band wider than 0.5% of the token price can void the day. A strike or interval edge inside the band voids that market. Specified multiplier changes or oracle pauses can void the stock’s daily markets.",
+        "Guards and corporate actions",
+        "A specified multiplier change, an oracle pause, a zero or negative answer, a round more than about a day older than the bell, or an answer more than twice or less than half the previous close voids the stock's daily markets. A strike or interval edge within 0.5% of the settlement price voids that market.",
       ],
       [
         "No observation or unscheduled closure",
-        "A missing usable price by close plus two hours voids a day. A missing opening reference by 11:30 ET voids the up/down market. A guardian can void a named market before its halt after an unscheduled exchange closure.",
+        "A day nobody settles within two hours of the bell voids. A guardian can void a named market before its halt after an unscheduled exchange closure.",
       ],
       [
         "Void payment",
@@ -346,7 +344,7 @@ const documents = {
       ],
       [
         "Dependencies",
-        "Production requires verified token mappings, oracle feed identifiers, usable signed Pyth updates, contract deployments and an external review. The preview reads no live prices.",
+        "Production requires verified token mappings, checked Chainlink feeds, contract deployments and an external review. The preview reads no live prices.",
       ],
     ],
   },

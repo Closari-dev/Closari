@@ -2,14 +2,14 @@ import type { Address } from "viem";
 import type { ApiMarket, Kind, MarketRule, MarketState } from "./api/types.ts";
 import { price8ToUsd } from "./format.ts";
 
-export type Format = "Strike" | "Range" | "Up/down";
+export type Format = "Strike" | "Range";
 export const FORMAT_OF: Readonly<Record<Kind, Format>> = {
   ABOVE: "Strike",
   RANGE: "Range",
-  UPDOWN: "Up/down",
 };
-export const LEVELS: readonly number[] = [-500, -200, -100, 100, 200, 500];
-const DEFAULT_LEVEL = 100;
+/** The factory's strike template (Chainlink settlement spec C13), in bps from the reference. */
+export const LEVELS: readonly number[] = [-500, -300, -150, 150, 300, 500];
+const DEFAULT_LEVEL = 150;
 
 export type MarketView = {
   address: Address;
@@ -51,14 +51,12 @@ export function levelOf(m: ApiMarket, siblings: ApiMarket[]): number | null {
 }
 
 /**
- * Outcome names by on-chain index, the order SettlementOracle._settle resolves to (core `marketOutcome`):
- * ABOVE [No, Yes] (1 when the close is above the strike), UPDOWN [Down, Up] (1 when the close is above the
- * open), RANGE ascending buckets (index k when k edges are below the close). Every quote, order, position and
- * winner uses these indexes; only the display order (`displayOrder`) differs.
+ * Outcome names by on-chain index, the order SettlementOracle settles to (core `marketOutcome`):
+ * ABOVE [No, Yes] (1 when the close is above the strike), RANGE ascending buckets (index k when k edges are below
+ * the close). Every quote, order, position and winner uses these indexes; only the display order differs.
  */
 export function outcomeLabels(kind: Kind, edges8: readonly bigint[]): string[] {
   if (kind === "ABOVE") return ["No", "Yes"];
-  if (kind === "UPDOWN") return ["Down", "Up"];
   const p = edges8.map(price8ToUsd);
   if (p.length === 0) return [];
   return [
@@ -68,13 +66,13 @@ export function outcomeLabels(kind: Kind, edges8: readonly bigint[]): string[] {
   ];
 }
 
-/** An outcome's name from the kind alone: Yes/No, Up/Down, or "Bucket N" (Range edges need the market). */
+/** An outcome's name from the kind alone: Yes/No, or "Bucket N" (Range edges need the market). */
 export function outcomeName(kind: Kind, outcome: number): string {
   if (kind === "RANGE") return `Bucket ${outcome + 1}`;
   return outcomeLabels(kind, [])[outcome] ?? `Outcome ${outcome + 1}`;
 }
 
-/** The on-chain indexes in the order shown: Yes before No, Up before Down, Range buckets ascending. */
+/** The on-chain indexes in the order shown: Yes before No, Range buckets ascending. */
 export function displayOrder(kind: Kind, n: number): number[] {
   const asc = Array.from({ length: n }, (_, i) => i);
   return kind === "RANGE" ? asc : asc.reverse();
@@ -119,8 +117,6 @@ export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
   let strike8: bigint | null = null;
   if (m.kind === "RANGE") {
     question = `Where will ${m.ticker} close?`;
-  } else if (m.kind === "UPDOWN") {
-    question = `Will ${m.ticker} close above its open?`;
   } else {
     strike8 = edges8[0] ?? null;
     question = `Will ${m.ticker} close above ${price8ToUsd(strike8 ?? 0n)}?`;

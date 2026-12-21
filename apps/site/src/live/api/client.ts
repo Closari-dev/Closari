@@ -230,8 +230,6 @@ export function errorText(e: unknown): string {
       return "New positions are not available from your region.";
     case "MARKET_HALTED":
       return "Trading has halted for this market.";
-    case "AWAITING_OPEN":
-      return "This up/down market opens once its opening price is recorded.";
     case "MARKET_NOT_TRADING":
       return "This market is not trading.";
     case "CORPORATE_ACTION_STOP":

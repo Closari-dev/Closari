@@ -31,10 +31,16 @@
       "volume": "1000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the NVDA settlement price for 2026-11-25 is above 172.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["17114427861", "17286432160"]],
+        "zonesShare8": [["17114427861", "17286432160"]]
       }
     },
     {
@@ -68,10 +74,16 @@
       "volume": "2000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the NVDA settlement price for 2026-11-25 is above 177.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["17611940299", "17788944723"]],
+        "zonesShare8": [["17611940299", "17788944723"]]
       }
     },
     {
@@ -105,10 +117,16 @@
       "volume": "3000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the NVDA settlement price for 2026-11-25 is above 180.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["17910447762", "18090452261"]],
+        "zonesShare8": [["17910447762", "18090452261"]]
       }
     },
     {
@@ -142,10 +160,16 @@
       "volume": "4000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the NVDA settlement price for 2026-11-25 is above 184.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["18308457712", "18492462311"]],
+        "zonesShare8": [["18308457712", "18492462311"]]
       }
     },
     {
@@ -179,10 +203,16 @@
       "volume": "5000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the NVDA settlement price for 2026-11-25 is above 187.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["18606965175", "18793969849"]],
+        "zonesShare8": [["18606965175", "18793969849"]]
       }
     },
     {
@@ -216,10 +246,16 @@
       "volume": "6000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the NVDA settlement price for 2026-11-25 is above 192.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["19104477612", "19296482412"]],
+        "zonesShare8": [["19104477612", "19296482412"]]
       }
     },
     {
@@ -253,47 +289,16 @@
       "volume": "7000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "The winning outcome is the number of edges (179.00, 185.00) below the NVDA settlement price for 2026-11-25.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
-      }
-    },
-    {
-      "address": "0xD9f0Ff95879Bc157a84CC6d7a8e1411f475178E7",
-      "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
-      "ticker": "NVDA",
-      "date": "2026-11-25",
-      "dayId": 20782,
-      "slot": 7,
-      "kind": "UPDOWN",
-      "outcomes": 2,
-      "edges8": ["18200000000"],
-      "edgesShareEquivalent8": ["18200000000"],
-      "shareEquivalentNote": "display only",
-      "bWad": "50000000000000000000",
-      "budget": "50000000",
-      "multiplierSnapshot": "1000000000000000000",
-      "priorWad": ["500000000000000000", "500000000000000000"],
-      "baseFeeBps": 100,
-      "rampMaxBps": 200,
-      "state": "TRADING",
-      "winner": null,
-      "voidReason": null,
-      "voidPricesWad": [],
-      "settlePrice8": null,
-      "createdTs": 1795527000,
-      "openTs": 1795530600,
-      "haltTs": 1795639800,
-      "closeTs": 1795640400,
-      "lastPricesWad": ["500000000000000000", "500000000000000000"],
-      "volume": "8000000",
-      "trades": 3,
-      "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
-        "outcome": "Outcome 1 if the NVDA settlement price for 2026-11-25 is above the session's recorded open, else outcome 0.",
-        "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["17810945274", "17989949748"], ["18407960200", "18592964824"]],
+        "zonesShare8": [["17810945274", "17989949748"], ["18407960200", "18592964824"]]
       }
     },
     {
@@ -327,10 +332,16 @@
       "volume": "1000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the TSLA settlement price for 2026-11-25 is above 331.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["32935323384", "33266331658"]],
+        "zonesShare8": [["32935323384", "33266331658"]]
       }
     },
     {
@@ -364,10 +375,16 @@
       "volume": "2000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the TSLA settlement price for 2026-11-25 is above 336.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["33432835821", "33768844221"]],
+        "zonesShare8": [["33432835821", "33768844221"]]
       }
     },
     {
@@ -401,10 +418,16 @@
       "volume": "3000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the TSLA settlement price for 2026-11-25 is above 339.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["33731343284", "34070351758"]],
+        "zonesShare8": [["33731343284", "34070351758"]]
       }
     },
     {
@@ -438,10 +461,16 @@
       "volume": "4000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the TSLA settlement price for 2026-11-25 is above 343.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["34129353234", "34472361809"]],
+        "zonesShare8": [["34129353234", "34472361809"]]
       }
     },
     {
@@ -475,10 +504,16 @@
       "volume": "5000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the TSLA settlement price for 2026-11-25 is above 346.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["34427860697", "34773869346"]],
+        "zonesShare8": [["34427860697", "34773869346"]]
       }
     },
     {
@@ -512,10 +547,16 @@
       "volume": "6000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "Outcome 1 if the TSLA settlement price for 2026-11-25 is above 351.00, else outcome 0.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["34925373135", "35276381909"]],
+        "zonesShare8": [["34925373135", "35276381909"]]
       }
     },
     {
@@ -549,47 +590,16 @@
       "volume": "7000000",
       "trades": 3,
       "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+        "text": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+        "settlement": "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.",
         "outcome": "The winning outcome is the number of edges (338.00, 344.00) below the TSLA settlement price for 2026-11-25.",
         "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
-      }
-    },
-    {
-      "address": "0x08Bf9B4c0C3Faea387559E97e78339D05fF5C809",
-      "token": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
-      "ticker": "TSLA",
-      "date": "2026-11-25",
-      "dayId": 20782,
-      "slot": 7,
-      "kind": "UPDOWN",
-      "outcomes": 2,
-      "edges8": ["34100000000"],
-      "edgesShareEquivalent8": ["34100000000"],
-      "shareEquivalentNote": "display only",
-      "bWad": "50000000000000000000",
-      "budget": "50000000",
-      "multiplierSnapshot": "1000000000000000000",
-      "priorWad": ["500000000000000000", "500000000000000000"],
-      "baseFeeBps": 100,
-      "rampMaxBps": 200,
-      "state": "TRADING",
-      "winner": null,
-      "voidReason": null,
-      "voidPricesWad": [],
-      "settlePrice8": null,
-      "createdTs": 1795527000,
-      "openTs": 1795530600,
-      "haltTs": 1795639800,
-      "closeTs": 1795640400,
-      "lastPricesWad": ["500000000000000000", "500000000000000000"],
-      "volume": "8000000",
-      "trades": 3,
-      "rule": {
-        "settlement": "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
-        "outcome": "Outcome 1 if the TSLA settlement price for 2026-11-25 is above the session's recorded open, else outcome 0.",
-        "halt": "Trading halts at 2026-11-25T20:50:00.000Z.",
-        "void": "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+        "void": "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost."
+      },
+      "tieBand": {
+        "bps": 50,
+        "zones8": [["33631840797", "33969849246"], ["34228855722", "34572864321"]],
+        "zonesShare8": [["33631840797", "33969849246"], ["34228855722", "34572864321"]]
       }
     }
   ],

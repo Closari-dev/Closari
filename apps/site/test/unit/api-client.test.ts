@@ -29,7 +29,7 @@ describe("api client", () => {
     expect(s.calls[0]?.init.credentials).toBe("omit");
     expect(s.calls[0]?.init.cache).toBe("no-store");
     expect(s.calls[0]?.init.redirect).toBe("error");
-    expect(r.data).toHaveLength(16);
+    expect(r.data).toHaveLength(14); // 7 per token (C13: six strikes and one range)
   });
 
   test("undefined query values are skipped", async () => {

@@ -872,11 +872,7 @@ describe("closari_recovery_info (D34, §8b)", () => {
       "unstake",
     ]);
     expect(SAFETY_NETS.map((e) => e.function.split("(")[0])).toEqual([
-      "recordOpen",
-      "finalizeOpen",
-      "voidNoOpen",
-      "submitClose",
-      "finalizeClose",
+      "settleClose",
       "voidExpired",
       "settleMarkets",
       "distribute",
@@ -1208,9 +1204,9 @@ describe("final review fixes", () => {
     await s.close();
   });
 
-  test("outcome labels: ABOVE, UPDOWN and RANGE positions from the market's kind", async () => {
+  test("outcome labels: ABOVE and RANGE positions from the market's kind", async () => {
     const { s, port } = await recovery();
-    market(port, M1, { state: 0, claim: 0n, shares: [1_000_000n, 2_000_000n], kind: 2 }); // UPDOWN
+    market(port, M1, { state: 0, claim: 0n, shares: [1_000_000n, 2_000_000n], kind: 0 }); // ABOVE
     market(port, M2, {
       state: 0,
       claim: 0n,
@@ -1223,16 +1219,16 @@ describe("final review fixes", () => {
     const shown = sc(r).display?.positions as Record<string, unknown>[] | undefined;
     const rows = (shown ?? []).map((p) => [p.market, p.outcome, p.outcomeLabel]);
     expect(rows).toEqual([
-      [M1, 0, "down"],
-      [M1, 1, "up"],
+      [M1, 0, "no"],
+      [M1, 1, "yes, above the strike"],
       [M2, 1, "bucket 1"],
       [M2, 3, "bucket 3"],
       [M3, 0, "no"],
       [M3, 1, "yes, above the strike"],
     ]);
     expect((sc(r).data.positions as { kind: string }[]).map((p) => p.kind)).toEqual([
-      "UPDOWN",
-      "UPDOWN",
+      "ABOVE",
+      "ABOVE",
       "RANGE",
       "RANGE",
       "ABOVE",
@@ -1241,9 +1237,9 @@ describe("final review fixes", () => {
     await s.close();
   });
 
-  test("an UPDOWN sell from the chain shows the outcome label", async () => {
+  test("an ABOVE sell from the chain shows the outcome label", async () => {
     const { s, port } = await recovery();
-    market(port, M2, { state: 0, claim: 0n, shares: [0n, 7_000_000n], kind: 2 });
+    market(port, M2, { state: 0, claim: 0n, shares: [0n, 7_000_000n], kind: 0 });
     const r = await run(s, "closari_build_trade", {
       address: M2,
       owner: OWNER,
@@ -1251,8 +1247,8 @@ describe("final review fixes", () => {
       shares: "1",
       side: "sell",
     });
-    expect(sc(r).display?.outcomeLabel).toBe("up");
-    expect(textOf(r)).toContain("of outcome 1 (up, direct)");
+    expect(sc(r).display?.outcomeLabel).toBe("yes, above the strike");
+    expect(textOf(r)).toContain("of outcome 1 (yes, above the strike, direct)");
     await s.close();
   });
 

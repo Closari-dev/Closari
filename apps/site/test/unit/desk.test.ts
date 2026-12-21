@@ -73,7 +73,7 @@ import intentFixture from "../fixtures/api/intent.json" with { type: "json" };
 import marketsFixture from "../fixtures/api/markets.json" with { type: "json" };
 import tradesFixture from "../fixtures/api/trades.json" with { type: "json" };
 
-const LIST = marketsFixture.data as ApiMarket[];
+const LIST = marketsFixture.data as unknown as ApiMarket[];
 const TRADES = tradesFixture.data as ApiTrade[];
 const withDate = (m: ApiMarket, date: string): ApiMarket => ({ ...m, date });
 const first = LIST[0] as ApiMarket;
@@ -81,8 +81,8 @@ const first = LIST[0] as ApiMarket;
 describe("parseSelection", () => {
   test("reads ticker, format, level, market and outcome", () => {
     const a = "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74";
-    expect(parseSelection(`/terminal/tsla?format=Strike&level=-200&market=${a}&outcome=1`)).toEqual(
-      { ticker: "TSLA", format: "Strike", level: -200, address: a, outcome: 1 },
+    expect(parseSelection(`/terminal/tsla?format=Strike&level=-300&market=${a}&outcome=1`)).toEqual(
+      { ticker: "TSLA", format: "Strike", level: -300, address: a, outcome: 1 },
     );
   });
   test("defaults and bad values", () => {
@@ -98,19 +98,19 @@ describe("parseSelection", () => {
     expect(s.level).toBeNull(); // levels apply to Strike only
     expect(s.address).toBeNull();
     expect(s.outcome).toBeNull();
-    expect(parseSelection("/terminal/nvda?format=Up%2Fdown").format).toBe("Up/down");
-    expect(parseSelection("/terminal/nvda?format=Nope&level=300").level).toBeNull();
+    expect(parseSelection("/terminal/nvda?format=Up%2Fdown").format).toBe("Strike"); // no such format any more
+    expect(parseSelection("/terminal/nvda?format=Nope&level=400").level).toBeNull();
   });
 });
 
 describe("terminalPath", () => {
   test("omits defaults, keeps the rest", () => {
-    expect(terminalPath("NVDA", { format: "Strike", level: 100 })).toBe("/terminal/nvda");
+    expect(terminalPath("NVDA", { format: "Strike", level: 150 })).toBe("/terminal/nvda");
     expect(terminalPath("NVDA", { format: "Strike", level: -500 })).toBe(
       "/terminal/nvda?level=-500",
     );
-    expect(terminalPath("TSLA", { format: "Up/down", level: 200 })).toBe(
-      "/terminal/tsla?format=Up%2Fdown",
+    expect(terminalPath("TSLA", { format: "Range", level: 300 })).toBe(
+      "/terminal/tsla?format=Range",
     );
     expect(parseSelection(terminalPath("TSLA", { format: "Range" })).format).toBe("Range");
   });
@@ -130,7 +130,7 @@ describe("rail", () => {
     const extra = { ...first, ticker: "ZZZ" };
     expect(railTickers([extra, ...LIST], ["TSLA", "NVDA"])).toEqual(["TSLA", "NVDA", "ZZZ"]);
   });
-  test("reference prices: +1% Yes, Range middle bucket, Up", () => {
+  test("reference prices: +1.5% Yes, Range middle bucket", () => {
     const strike = referenceMarket(LIST, "NVDA", "Strike") as ApiMarket;
     expect(strike.address).toBe("0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74");
     expect(referencePrice(strike)).toBe(BigInt(strike.lastPricesWad[1] as string));
@@ -138,15 +138,12 @@ describe("rail", () => {
     expect(referencePrice(range)).toBe(
       BigInt(range.lastPricesWad[Math.floor(range.outcomes / 2)] as string),
     );
-    const up = referenceMarket(LIST, "NVDA", "Up/down") as ApiMarket;
-    expect(referencePrice(up)).toBe(BigInt(up.lastPricesWad[1] as string));
     expect(referenceMarket(LIST, "AAPL", "Strike")).toBeNull();
   });
   test("default outcome", () => {
     expect(defaultOutcome("RANGE", 5)).toBe(2);
     expect(defaultOutcome("RANGE", 3)).toBe(1);
     expect(defaultOutcome("ABOVE", 2)).toBe(1);
-    expect(defaultOutcome("UPDOWN", 2)).toBe(1);
   });
 });
 
@@ -340,11 +337,6 @@ describe("ticketReason", () => {
     expect(
       ticketReason({ ...base, blockTs: ticketClock(null, apiBlockTs({ error: halted })) }),
     ).toBe(HALTED);
-  });
-  test("an up/down market awaiting its open is reported by the quote", () => {
-    expect(ticketReason({ ...ok, quoteError: new ApiError("AWAITING_OPEN", 409, "") })).toBe(
-      "This up/down market opens once its opening price is recorded.",
-    );
   });
 });
 
@@ -715,8 +707,6 @@ describe("signedNext", () => {
   test("position labels by kind", () => {
     expect(positionLabel("ABOVE", 1)).toBe("Yes");
     expect(positionLabel("ABOVE", 0)).toBe("No");
-    expect(positionLabel("UPDOWN", 0)).toBe("Down");
-    expect(positionLabel("UPDOWN", 1)).toBe("Up");
     expect(positionLabel("RANGE", 2)).toBe("Bucket 3");
   });
 });

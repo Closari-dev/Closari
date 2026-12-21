@@ -459,17 +459,15 @@ describe("outcome indexes, never names (queued item: outcome labels)", () => {
     name: "closari_build_trade",
     arguments: { address: M, owner: OWNER, outcome, shares: "10" },
   });
-  test("the field states the convention: ABOVE 1 is above the strike, UPDOWN 1 is up, RANGE by edges below", () => {
+  test("the field states the convention: ABOVE 1 is above the strike, RANGE by edges below", () => {
     expect(FIELD.outcome).toContain("ABOVE: 1 = the settlement price is strictly above the strike");
     expect(FIELD.outcome).toContain("0 = not above");
-    expect(FIELD.outcome).toContain("UPDOWN: 1 = up (above the recorded open), 0 = down");
+    expect(FIELD.outcome).not.toContain("UPDOWN");
+    expect(FIELD.outcome).toContain("within 0.5% of the strike voids the market");
     expect(FIELD.outcome).toContain("the index is the number of edges below the price");
     expect(FIELD.outcome).toContain("never a name");
   });
-  for (const [kind, meant, word] of [
-    ["ABOVE", "yes", "yes, above the strike"],
-    ["UPDOWN", "up", "up"],
-  ] as const) {
+  for (const [kind, meant, word] of [["ABOVE", "yes", "yes, above the strike"]] as const) {
     test(`${kind}: "${meant}" is outcome 1 in the build, and the name "${meant}" is refused by the schema`, async () => {
       expect(outcomeLabel(kind, 1)).toBe(word);
       const s = await connect([build(env(BUILD_EIP3009))], { tools });

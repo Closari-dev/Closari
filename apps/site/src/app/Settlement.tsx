@@ -1,21 +1,30 @@
-import { units } from "@closari/core";
+import { settlement, units } from "@closari/core";
 import { useState } from "react";
+import type { PublicClient } from "viem";
 import { ApiError, errorText } from "../live/api/client.ts";
 import type { Settlement as Bundle } from "../live/api/types.ts";
 import { etDateTime, price8ToUsd } from "../live/format.ts";
 import { FORMAT_OF } from "../live/markets.ts";
 import {
+  afterText,
+  ageText,
   type BrowserCheck,
+  CHAIN_NOTE,
+  CHAIN_SKIPPED_TEXT,
   CHAIN_VOID_NOTE,
+  type CheckRun,
   checkInBrowser,
   disagreement,
+  finalKindText,
+  guardRows,
   levelHeading,
   levelText,
+  OFFLINE_NOTE,
   RECOMPUTE_CELL,
   recomputeCell,
   recomputeText,
-  SCOPE_NOTE,
-  tierText,
+  roundIdText,
+  tieZonesText,
   voidPricesText,
   voidText,
   winnerLabel,
@@ -27,105 +36,61 @@ import { Empty, Page, Panel } from "./PageParts.tsx";
 import { AddressText, CheckList, Facts, Notes, TxLink } from "./RecordParts.tsx";
 
 const NO_RECORD = "No settlement record for this token and date.";
+const NO_ROUND_EXPIRED =
+  "No round: nobody settled the close within 2 hours of the bell, so the day expired as a void.";
+const NO_ROUND = "This record carries no close round.";
 const STATE_TEXT = { TRADING: "Trading", RESOLVED: "Resolved", VOIDED: "Voided" } as const;
-
-type Side = Bundle["close"];
-type Sub = Side["submissions"][number];
 
 function timeText(ts: number | null): string {
   return ts === null ? "—" : `${etDateTime(ts)} (unix ${ts})`;
 }
 
-function sourceText(s: Sub): string {
-  if (s.source !== "unavailable") return s.source;
-  return s.reason ? `unavailable: ${s.reason}` : "unavailable";
+/** The share-price equivalent of a token-terms price, display only (C18). */
+function shareText(p8: bigint, wad: bigint): string {
+  if (wad === 0n || p8 <= 0n) return "—";
+  return `${price8ToUsd(units.shareEquivalent(p8, wad))} (${units.DISPLAY_ONLY})`;
 }
 
-function Submissions({ subs, label }: { subs: Sub[]; label: string }) {
-  if (subs.length === 0) return <Empty>No submissions.</Empty>;
-  return (
-    <div className="table-wrap">
-      <table className="live-table" aria-label={label}>
-        <thead>
-          <tr>
-            <th>Tier</th>
-            <th>Price, token terms</th>
-            <th>Confidence</th>
-            <th>Publish time</th>
-            <th>Source</th>
-            <th>Transaction</th>
-          </tr>
-        </thead>
-        <tbody>
-          {subs.map((s, i) => (
-            <tr key={s.tx} aria-current={i === subs.length - 1 ? "true" : undefined}>
-              <td>
-                {tierText(s.tier)}
-                {i === subs.length - 1 ? " · decisive" : ""}
-              </td>
-              <td>{price8ToUsd(BigInt(s.price8))}</td>
-              <td>±{price8ToUsd(BigInt(s.conf8))}</td>
-              <td>{s.publishTime === null ? "—" : etDateTime(s.publishTime)}</td>
-              <td>{sourceText(s)}</td>
-              <td>
-                <TxLink hash={s.tx} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function SideFacts({ side, wad, what }: { side: Side; wad: bigint; what: string }) {
-  // null only when no price was ever submitted (M5a core): shown as such, never as zero.
-  const p8 = side.price8 === null ? null : BigInt(side.price8);
-  const share = p8 === null || wad === 0n || p8 === 0n ? null : units.shareEquivalent(p8, wad);
+function CloseFacts({ b }: { b: Bundle }) {
+  const c = b.close;
+  const expired = c.finalKind === "expired";
+  const p8 = BigInt(c.price8);
   return (
     <Facts
       rows={[
-        ["Tier", tierText(side.tier)],
-        [`${what} price, token terms`, p8 === null ? "No price submitted" : price8ToUsd(p8)],
-        [
-          "Share-price equivalent",
-          share === null ? "—" : `${price8ToUsd(share)} (${units.DISPLAY_ONLY})`,
-        ],
-        ["Confidence", side.conf8 === null ? "—" : `±${price8ToUsd(BigInt(side.conf8))}`],
-        ["Publish time", timeText(side.publishTime)],
-        ["Final", side.final ? "Yes" : "Not yet"],
-        ["Final kind", side.finalKind ?? "—"],
-        ["Final transaction", <TxLink key="tx" hash={side.finalTx} />],
-        ["Day void", voidText(side.dayVoid)],
+        ["Settlement price, token terms", expired ? "None: the day expired" : price8ToUsd(p8)],
+        ["Share-price equivalent", expired ? "—" : shareText(p8, BigInt(b.multiplierSnapshot))],
+        ["Final", c.final ? "Yes" : "Not yet"],
+        ["How it became final", finalKindText(c.finalKind)],
+        ["Final transaction", <TxLink key="tx" hash={c.finalTx} />],
+        ["Settled by", c.settler === null ? "—" : <AddressText key="by" address={c.settler} />],
+        ["Day void", voidText(c.dayVoid)],
       ]}
     />
   );
 }
 
-function crossCheckText(c: Bundle["crossCheck"]): string {
-  if (!c.available) return "No Chainlink round was available, so Pyth alone governs";
-  if (!c.fresh) return "The Chainlink round was stale at the bell, so Pyth alone governs";
-  return `Chainlink round within 15 minutes, difference ${c.diffBps ?? "—"} bps`;
-}
-
-function CrossCheck({ b }: { b: Bundle }) {
-  const c = b.crossCheck;
+function RoundFacts({ b }: { b: Bundle }) {
+  const r = b.close.round;
+  if (!r) return <Empty>{b.close.finalKind === "expired" ? NO_ROUND_EXPIRED : NO_ROUND}</Empty>;
   return (
-    <Panel title="Chainlink cross-check">
-      <p className="live-proof-line">{crossCheckText(c)}</p>
-      <Facts
-        rows={[
-          ["Feed", <AddressText key="feed" address={b.clFeed} />],
-          ["Round", c.roundId ?? "—"],
-          ["Answer", c.answer8 === null ? "—" : price8ToUsd(BigInt(c.answer8))],
-          ["Updated", timeText(c.updatedAt)],
-        ]}
-      />
-    </Panel>
+    <Facts
+      rows={[
+        ["Feed (Chainlink proxy)", <AddressText key="feed" address={b.clFeed} />],
+        ["Round", roundIdText(r.roundId, r.phase)],
+        ["Answer, token terms", price8ToUsd(BigInt(r.answer))],
+        ["Share-price equivalent", shareText(BigInt(r.answer), BigInt(b.multiplierSnapshot))],
+        ["Observed at", timeText(r.startedAt)],
+        ["Written at", timeText(r.updatedAt)],
+        ["Age at the bell", ageText(r.ageAtBellSec)],
+        ["After this round", afterText(b.close.after)],
+        ["Latest round when the day settled", b.close.latestRoundIdAtSettle ?? "—"],
+      ]}
+    />
   );
 }
 
-function Markets({ b, browser }: { b: Bundle; browser: BrowserCheck | null }) {
+function Markets({ b, browser }: { b: Bundle; browser: CheckRun | null }) {
   if (b.markets.length === 0) return <Empty>No markets for this token-day.</Empty>;
   return (
     <div className="table-wrap">
@@ -135,6 +100,7 @@ function Markets({ b, browser }: { b: Bundle; browser: BrowserCheck | null }) {
             <th>Market</th>
             <th>Kind</th>
             <th>Edges, token terms</th>
+            <th>Tie zones, token terms</th>
             <th>State</th>
             <th>Winner or void reason</th>
             <th>Void prices</th>
@@ -150,6 +116,7 @@ function Markets({ b, browser }: { b: Bundle; browser: BrowserCheck | null }) {
               </td>
               <td>{FORMAT_OF[m.kind as keyof typeof FORMAT_OF] ?? m.kind}</td>
               <td>{m.edges8.map((e) => price8ToUsd(BigInt(e))).join(", ")}</td>
+              <td className="live-wrap-cell">{tieZonesText(m.tieZones8)}</td>
               <td>{STATE_TEXT[m.state]}</td>
               <td>
                 {m.state === "VOIDED"
@@ -160,9 +127,18 @@ function Markets({ b, browser }: { b: Bundle; browser: BrowserCheck | null }) {
               </td>
               <td>{voidPricesText(m.kind as keyof typeof FORMAT_OF, m.edges8, m.voidPricesWad)}</td>
               <td className="live-wrap-cell">
-                {m.recomputed === null ? RECOMPUTE_CELL.none : recomputeText(m.recomputed.matches)}
+                {/* The short cell text keeps the table narrow; a market still trading is not final. */}
+                {m.recomputed === null
+                  ? RECOMPUTE_CELL.none
+                  : m.recomputed.matches === null
+                    ? recomputeText(null)
+                    : recomputeCell(m.recomputed.matches)}
               </td>
-              {browser && <td>{recomputeCell(browser.markets[i]?.matches ?? null)}</td>}
+              {browser && (
+                <td className="live-wrap-cell">
+                  {recomputeCell(browser.markets[i]?.matches ?? null)}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -171,23 +147,13 @@ function Markets({ b, browser }: { b: Bundle; browser: BrowserCheck | null }) {
   );
 }
 
-function LevelBlock({
-  level,
-  ok,
-  checks,
-  who,
-}: {
-  level: 0 | 1 | 2 | 3;
-  ok: boolean;
-  checks: Record<string, boolean>;
-  who: string;
-}) {
-  // A failed check comes first, so the level is read as how far the checks reached.
+function LevelBlock({ level, ok, who }: { level: 0 | 1 | 2 | 3; ok: boolean; who: string }) {
+  // A failed check comes before the level, so the level is read as how far the checks reached.
   return (
     <div className="live-level">
       {!ok && <p className="live-warn">Not every check passed {who}.</p>}
       <p className="live-level-num">{levelHeading(level, ok)}</p>
-      <p>{levelText(level, checks)}</p>
+      <p>{levelText(level)}</p>
     </div>
   );
 }
@@ -197,18 +163,19 @@ function ApiVerification({ v }: { v: Bundle["verification"] }) {
     <Panel title="API verification">
       {v ? (
         <>
-          <LevelBlock level={v.level} ok={v.ok} checks={v.checks} who="on the API" />
+          <LevelBlock level={v.level} ok={v.ok} who="on the API" />
           <p className="live-proof-line">
             {v.recomputeOk === null ? RECOMPUTE_CELL.none : recomputeText(v.recomputeOk)}
           </p>
           <CheckList checks={Object.entries(v.checks)} />
           <Notes notes={v.notes} />
           <p className="live-note">
-            Verifier {v.verifier}, at block {v.verifiedAtBlock.toLocaleString("en-US")}.
+            Verifier {v.verifier}, chain reads: {v.rpc}, at block{" "}
+            {v.verifiedAtBlock.toLocaleString("en-US")}.
           </p>
         </>
       ) : (
-        <Empty>The API has not verified this bundle yet.</Empty>
+        <Empty>The API has not verified this record yet.</Empty>
       )}
       <p className="live-note">{CHAIN_VOID_NOTE}</p>
     </Panel>
@@ -220,6 +187,18 @@ type Run =
   | { kind: "running" }
   | { kind: "done"; result: BrowserCheck }
   | { kind: "failed" };
+
+function RunBlock({ r, who, note }: { r: CheckRun; who: string; note: string }) {
+  return (
+    <>
+      <LevelBlock level={r.level} ok={r.ok} who={who} />
+      <p className="live-note">{note}</p>
+      <CheckList checks={r.checks} />
+      <Notes notes={r.notes} />
+      <p className="live-proof-line">{recomputeText(r.recomputeOk)}</p>
+    </>
+  );
+}
 
 function BrowserPanel({ b, run, onRun }: { b: Bundle; run: Run; onRun(): void }) {
   const result = run.kind === "done" ? run.result : null;
@@ -234,24 +213,25 @@ function BrowserPanel({ b, run, onRun }: { b: Bundle; run: Run; onRun(): void })
       )}
       {result ? (
         <>
-          <LevelBlock
-            level={result.level}
-            ok={result.ok}
-            checks={Object.fromEntries(result.checks)}
-            who="in this browser"
-          />
-          <p className="live-note">{SCOPE_NOTE}</p>
-          <CheckList checks={result.checks} />
-          <Notes notes={result.notes} />
-          <p className="live-proof-line">{recomputeText(result.recomputeOk)}</p>
+          <h3 className="live-subhead">On the record alone</h3>
+          <RunBlock r={result.offline} who="on the record" note={OFFLINE_NOTE} />
+          <h3 className="live-subhead">Against the chain</h3>
+          {result.chain ? (
+            <RunBlock r={result.chain} who="against the chain" note={CHAIN_NOTE} />
+          ) : (
+            <p className="live-note">
+              {result.skipped ? CHAIN_SKIPPED_TEXT[result.skipped] : "Not run."}
+            </p>
+          )}
         </>
       ) : (
         <p className="live-note">
-          Runs the verifier shipped with this site on the bundle above, in this browser.
+          Runs the verifier shipped with this site on the record above, in this browser: on the
+          record alone, then against the Chainlink feed through this site's network connection.
         </p>
       )}
       {run.kind === "failed" && (
-        <p className="live-warn">The check could not run on this bundle.</p>
+        <p className="live-warn">The check could not run on this record.</p>
       )}
       <button
         type="button"
@@ -272,37 +252,34 @@ function BrowserPanel({ b, run, onRun }: { b: Bundle; run: Run; onRun(): void })
   );
 }
 
-function Record({ b }: { b: Bundle }) {
+function Record({ b, reader }: { b: Bundle; reader: PublicClient }) {
   const [run, setRun] = useState<Run>({ kind: "idle" });
-  const wad = BigInt(b.multiplierSnapshot);
   const start = () => {
     setRun({ kind: "running" });
-    checkInBrowser(b).then(
+    checkInBrowser(b, reader).then(
       (result) => setRun({ kind: "done", result }),
       () => setRun({ kind: "failed" }),
     );
   };
+  const done = run.kind === "done" ? run.result : null;
   return (
     <div className="live-col">
+      <Panel title="How this price is set">
+        <p>{settlement.SETTLEMENT_RULE}</p>
+        <p>{settlement.VOID_RULE}</p>
+        <p className="live-note">{settlement.FEED_STEP_NOTE}</p>
+      </Panel>
       <Panel title="Close">
-        <SideFacts side={b.close} wad={wad} what="Close" />
+        <CloseFacts b={b} />
       </Panel>
-      <Panel title="Close submissions">
-        <Submissions subs={b.close.submissions} label="Close submissions" />
+      <Panel title="Close round">
+        <RoundFacts b={b} />
       </Panel>
-      <CrossCheck b={b} />
-      {b.open && (
-        <>
-          <Panel title="Open (up/down markets)">
-            <SideFacts side={b.open} wad={wad} what="Open" />
-          </Panel>
-          <Panel title="Open submissions">
-            <Submissions subs={b.open.submissions} label="Open submissions" />
-          </Panel>
-        </>
-      )}
+      <Panel title="Guards and band">
+        <Facts rows={guardRows(b.close.guards, b.tieBandBps)} />
+      </Panel>
       <Panel title="Markets">
-        <Markets b={b} browser={run.kind === "done" ? run.result : null} />
+        <Markets b={b} browser={done ? (done.chain ?? done.offline) : null} />
       </Panel>
       <div className="live-proof-grid">
         <ApiVerification v={b.verification} />
@@ -313,7 +290,7 @@ function Record({ b }: { b: Bundle }) {
 }
 
 export default function Settlement({ route }: { route: string }) {
-  const { api } = useLive();
+  const { api, reader } = useLive();
   const parsed = parseSettlementRoute(route);
   const [ticker, date] = parsed ?? ["", ""];
   const { data, error } = useApi(
@@ -328,16 +305,14 @@ export default function Settlement({ route }: { route: string }) {
       intro={
         data ? (
           <>
-            Close at {etDateTime(data.closeTs)}
-            {data.open ? `; open at ${etDateTime(data.openTs)}` : ""}. Token{" "}
-            <AddressText address={data.token} />, Pyth feed{" "}
-            <code className="live-mono live-hash">{data.pythId}</code>.
+            Bell at {etDateTime(data.closeTs)}. Token <AddressText address={data.token} />,
+            Chainlink feed <AddressText address={data.clFeed} />.
           </>
         ) : undefined
       }
     >
       {data && !missing ? (
-        <Record b={data} />
+        <Record b={data} reader={reader} />
       ) : missing ? (
         <Panel title="Settlement">
           <Empty>{NO_RECORD}</Empty>

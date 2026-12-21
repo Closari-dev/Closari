@@ -1,3 +1,4 @@
+import { settlement } from "@closari/core";
 import type { Address, Hex } from "viem";
 import { encodeAbiParameters, keccak256, toBytes } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -23,11 +24,11 @@ const ZERO: Address = "0x0000000000000000000000000000000000000000";
 const HALT = 1_795_639_800;
 
 export const RULE = {
-  settlement:
-    "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.",
+  text: settlement.CLOSE_RULE_TEXT,
+  settlement: settlement.SETTLEMENT_RULE,
   outcome: "Outcome 1 if the NVDA settlement price for 2026-11-25 is above 190.00, else outcome 0.",
   halt: "Trading halts at 2026-11-25T20:50:00.000Z.",
-  void: "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+  void: settlement.VOID_RULE,
 };
 
 export const MARKET: Market = {

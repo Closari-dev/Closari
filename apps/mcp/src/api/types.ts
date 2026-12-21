@@ -80,7 +80,7 @@ export const zMarket = z.looseObject({
   ticker: z.string(),
   date: z.string(),
   dayId: z.number().int(),
-  kind: z.enum(["ABOVE", "RANGE", "UPDOWN"]),
+  kind: z.enum(["ABOVE", "RANGE"]),
   outcomes: z.number().int(),
   edges8: z.array(zUintStr),
   state: zState,
@@ -135,21 +135,26 @@ export const zClaimsBuild = z.looseObject({
 });
 export type ClaimsBuild = z.infer<typeof zClaimsBuild>;
 
-/** The proof bundle (core proof.Bundle) plus the server's summary. The verifier reads the rest itself. */
+/** The settlement record (core proof.Bundle: Chainlink round evidence) plus the server's summary. The verifier reads
+ *  the rest itself. */
 export const zSettlement = z.looseObject({
   token: zAddr,
   ticker: z.string(),
   dayId: z.number().int(),
   date: z.string(),
-  pythId: zHex,
+  clFeed: zAddr,
   multiplierSnapshot: zUintStr,
-  close: z.looseObject({ submissions: z.array(z.unknown()) }),
+  close: z.looseObject({
+    final: z.boolean(),
+    dayVoid: z.string(),
+    round: z.looseObject({ roundId: zUintStr }).nullable(),
+  }),
   markets: z.array(z.unknown()),
   verification: z
     .looseObject({
       level: z.number().int(),
       ok: z.boolean(),
-      /** M5a: null when no recompute ran (a malformed or incomplete bundle). */
+      /** M5a: null when no recompute ran (a malformed or incomplete record). */
       recomputeOk: z.boolean().nullable(),
     })
     .nullable(),

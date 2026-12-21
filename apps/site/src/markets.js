@@ -32,7 +32,7 @@ export const universe = [
   logo: "/tokens/" + ticker.toLowerCase() + ".png",
 }));
 
-export const formats = ["Strike", "Range", "Up/down"];
+export const formats = ["Strike", "Range"];
 export const sampleTime = "14:42 ET";
 export const price = (value) =>
   new Intl.NumberFormat("en-US", {
@@ -72,9 +72,8 @@ export function contract(asset, format, listing = "example") {
       : format === "Range"
         ? reference
         : asset.strike;
-  const boundaries = [-200, -50, 50, 200].map((level) =>
-    tickPrice(reference, level),
-  );
+  // The launch template's range edges (Chainlink settlement spec C13): three intervals.
+  const boundaries = [-150, 150].map((level) => tickPrice(reference, level));
   const yes =
     offset === null
       ? chance
@@ -86,7 +85,7 @@ export function contract(asset, format, listing = "example") {
   const dailyAlias =
     format === "Strike"
       ? ticker === "NVDA" && (old || offset === defaultLevel)
-      : format === "Up/down" || asset.strike === priorClose;
+      : asset.strike === priorClose;
   const identity =
     old || dailyAlias
       ? ticker + "|" + format
@@ -94,25 +93,16 @@ export function contract(asset, format, listing = "example") {
   const archived = old && !dailyAlias;
   const rangeLabels = [
     "< " + price(boundaries[0]),
-    ...boundaries
-      .slice(0, 3)
-      .map((v, i) => price(v) + " – " + price(boundaries[i + 1])),
-    "≥ " + price(boundaries[3]),
+    price(boundaries[0]) + " – " + price(boundaries[1]),
+    "≥ " + price(boundaries[1]),
   ];
-  const labels =
-    format === "Range"
-      ? rangeLabels
-      : format === "Up/down"
-        ? ["Up", "Down"]
-        : ["Yes", "No"];
+  const labels = format === "Range" ? rangeLabels : ["Yes", "No"];
   const probabilities =
-    format === "Range" ? Array(5).fill(0.2) : [yes, 1 - yes];
+    format === "Range" ? Array(3).fill(1 / 3) : [yes, 1 - yes];
   const question =
     format === "Range"
       ? "Where will " + ticker + " close?"
-      : format === "Up/down"
-        ? "Will " + ticker + " close above its open?"
-        : "Will " + ticker + " close above " + price(strike) + "?";
+      : "Will " + ticker + " close above " + price(strike) + "?";
   return {
     asset,
     format,
@@ -183,7 +173,7 @@ export function quote(market, inventory, outcome, quantity, side) {
   };
 }
 export const bankStart = 10000;
-const storageKey = "closari.paper.v1";
+const storageKey = "closari.paper.v2"; // v2: three-interval ranges, Strike and Range only
 export function accountState(trades) {
   let cash = bankStart;
   const positions = {},

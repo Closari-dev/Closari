@@ -1,5 +1,5 @@
 // Spec D37: recovery mode end to end on anvil with no Closari API. A day is listed (DeployLocal), the user buys
-// directly, an LP deposits, the keeper opens, closes and settles the day, and through recovery mode the user reads
+// directly, an LP deposits, the keeper settles the day from mock Chainlink rounds, and through recovery mode the user reads
 // positions, sells on a trading market, claims, and the LP withdraws (queued, instant and the owed payout); the user
 // also unstakes. Every transaction the MCP builds is sent with the user's own key. Nothing answers as the API: a
 // listener on the API URL counts requests, and none may arrive.
@@ -13,26 +13,22 @@ import {
   iLMSRMarketAbi,
   marketFactoryAbi,
   settlementOracleAbi,
-  stockTokenAllowListAbi,
 } from "@closari/core";
 import { createKeeper, type Keeper } from "@closari/keeper";
-import { acct, type Chain, deployLocal, keyOf, startAnvil } from "@closari/keeper/anvil";
+import {
+  acct,
+  type Chain,
+  deployLocal,
+  keyOf,
+  startAnvil,
+  tickerTokens,
+} from "@closari/keeper/anvil";
 import { loadConfig } from "@closari/keeper/config";
-import { MockSource } from "@closari/keeper/mock";
+import { MockRounds } from "@closari/keeper/mock";
 import { discoverAll, jsonLogger, type ServiceContracts } from "@closari/service";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import {
-  type Address,
-  createWalletClient,
-  erc20Abi,
-  getAbiItem,
-  type Hex,
-  http,
-  keccak256,
-  parseAbi,
-  toBytes,
-} from "viem";
+import { type Address, createWalletClient, erc20Abi, type Hex, http, parseAbi } from "viem";
 import { foundry } from "viem/chains";
 import { ApiClient } from "../../src/api/client.ts";
 import { chainReaderFor } from "../../src/chain/reader.ts";
@@ -106,7 +102,7 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
   const apiFetches: string[] = [];
   const mcpLog: string[] = [];
   const keeperLog: string[] = [];
-  const prices = new MockSource({ defaultPrice8: 10_000_000_000n });
+  const rounds = new MockRounds();
 
   const wallet = (a: Account) =>
     createWalletClient({ account: a, chain: foundry, transport: http(chain.rpc) });
@@ -196,16 +192,10 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     await chain.at(T0 + 1);
     const factory = await deployLocal(chain.rpc, ["NVDA"]);
     c = await discoverAll(chain.client, factory);
-    const logs = await chain.client.getLogs({
-      address: c.allowList,
-      event: getAbiItem({ abi: stockTokenAllowListAbi, name: "AssetSet" }),
-      fromBlock: 0n,
-    });
-    const set = logs.find((l) => l.args.asset?.pythId === keccak256(toBytes("local:NVDA")));
-    nvda = set?.args.token as Address;
+    nvda = (await tickerTokens(chain.client, c.allowList)).NVDA as Address;
     expect(nvda).toBeDefined();
 
-    // Two binary markets of the listed day (UPDOWN left out: it needs the open first).
+    // Two binary (ABOVE) markets of the listed day.
     const day = await read<{ markets: readonly Address[] }>(
       c.factory,
       marketFactoryAbi,
@@ -216,7 +206,7 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     for (const m of day.markets) {
       if (m === "0x0000000000000000000000000000000000000000") continue;
       const cfg = await read<{ kind: number; n: number }>(m, iLMSRMarketAbi, "config");
-      if (Number(cfg.kind) !== 2 && Number(cfg.n) === 2) binary.push(m);
+      if (Number(cfg.n) === 2) binary.push(m);
     }
     expect(binary.length).toBeGreaterThanOrEqual(2);
     [marketA, marketB] = binary as [Address, Address];
@@ -232,12 +222,12 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
         RPC_URL: chain.rpc,
         KEEPER_PRIVATE_KEY: keyOf(4),
         FACTORY_ADDRESS: c.factory,
-        PRICE_SOURCE: "mock",
+        MOCK_ROUNDS: "true",
         BOUNTY_CLAIM_MIN: "1",
         LOG_CHUNK_BLOCKS: "5000",
         CLAIM_TRADERS: "false",
       }),
-      { prices, log: jsonLogger((l) => keeperLog.push(l), "debug") },
+      { rounds, log: jsonLogger((l) => keeperLog.push(l), "debug") },
     );
 
     // The MCP in recovery mode, in-process: the chain reader from the RPC URL and the factory, start block 0.
@@ -412,15 +402,13 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     await write(DEPLOYER, c.usdg, usdgAbi, "setFrozen", [RECEIVER.address, true]);
   }, 120_000);
 
-  test("6: the keeper opens, closes and settles the day; the queue is processed into an owed payout", async () => {
+  test("6: the keeper closes and settles the day; the queue is processed into an owed payout", async () => {
     const s = await read<{ openTs: bigint; closeTs: bigint }>(
       c.calendar,
       exchangeCalendarAbi,
       "session",
       [DAY],
     );
-    await chain.at(Number(s.openTs) + 5);
-    await idle(keeper);
     await chain.at(Number(s.closeTs) + 5);
     await idle(keeper);
     const close = await read<{ final_: boolean }>(c.oracle, settlementOracleAbi, "closeResult", [

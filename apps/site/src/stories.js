@@ -31,26 +31,26 @@ export const chapters = [
     slug: "how-it-works",
     name: "What we do",
     tag: "Market formats",
-    deck: "Trade a price level, a range, or the move from the open.",
+    deck: "Trade a price level or a range.",
     alt: "A mechanical selector slides between three translucent outcome tabs.",
-    heading: "Three ways to read the same close",
+    heading: "Two ways to read the same close",
     intro:
-      "Each trading day, Closari’s design calls for eight markets per stock token. Six ask about individual strikes. The range and up/down markets each ask a different question about the same closing price.",
+      "Each trading day, Closari’s design calls for seven markets per stock token. Six ask about individual strikes. The range market asks a different question about the same closing price.",
     notes: [
       [
         "NVDA",
         "Above a strike",
-        "Will the NVDA token finish above $190.00? Choose Yes or No. The strike is per token, and the desk shows its equivalent per share alongside it. If the feed’s uncertainty reaches the strike, the market voids.",
+        "Will the NVDA token finish above $190.00? Choose Yes or No. The strike is per token, and the desk shows its equivalent per share alongside it. If the settlement price is within 0.5% of the strike, the market voids.",
       ],
       [
         "TSLA",
         "Inside a range",
-        "With a $400 reference, the middle of TSLA’s five intervals runs from $398 up to, but excluding, $402. A clear $399.40 close puts that interval in the money. Each winning share pays 1 USDG.",
+        "With a $400 reference, the middle of TSLA’s three intervals runs from $394 up to, but excluding, $406. A $399.40 close, more than 0.5% from both edges, puts that interval in the money. Each winning share pays 1 USDG.",
       ],
       [
         "SPY",
-        "Up from the open",
-        "Here the reference is set during the session. The market compares SPY’s recorded 09:30 ET opening price with its close, allowing for uncertainty in both readings. A missing valid open by 11:30 ET voids that up/down market.",
+        "Close to a strike",
+        "SPY’s close is read from its Chainlink feed at the bell, accurate to ±0.5%. When a strike or range edge lies within 0.5% of that price, the market voids and every position is paid at its void prices.",
       ],
     ],
     link: ["Browse the 12 instruments", "/markets"],
@@ -68,7 +68,7 @@ export const chapters = [
       [
         "100.00 USDG",
         "A clear close above $190",
-        "Each Yes share pays 1 USDG when the close clears the strike and its confidence band. Receiving 100.00 USDG against the 62.72 USDG entry leaves a gain of 37.28 USDG.",
+        "Each Yes share pays 1 USDG when the close is above the strike by more than 0.5%. Receiving 100.00 USDG against the 62.72 USDG entry leaves a gain of 37.28 USDG.",
       ],
       [
         "0.00 USDG",
@@ -78,7 +78,7 @@ export const chapters = [
       [
         "Variable",
         "A close too near the strike",
-        "If the confidence band reaches $190, the market voids. The 100 shares redeem at the time-weighted Yes price over the final hour of trading, or the shorter trading life. The 0.31 USDG fee comes back as well.",
+        "If the settlement price is within 0.5% of $190, the market voids. The 100 shares redeem at the time-weighted Yes price over the final hour of trading, or the shorter trading life. The 0.31 USDG fee comes back as well.",
       ],
     ],
     link: ["Open this paper ticket", "/terminal/nvda"],
@@ -91,7 +91,7 @@ export const chapters = [
     alt: "A domed exchange bell with a coral plunger.",
     heading: "From the halt to a result",
     intro:
-      "A news ticker may show a different close. Closari’s proposed rule starts with a signed Pyth update and applies the token multiplier recorded at listing. The timetable below follows a regular US trading session, in Eastern time.",
+      "A news ticker may show a different close. Closari’s proposed rule reads the stock token’s Chainlink feed at the bell, in token terms. The timetable below follows a regular US trading session, in Eastern time.",
     notes: [
       [
         "15:50 ET",
@@ -101,17 +101,17 @@ export const chapters = [
       [
         "16:00 ET",
         "Read the price at the bell",
-        "The first regular-session Pyth update in the bell second has priority. If that second has no update, the rule looks back five seconds, then sixty. A submission from a higher-priority window can replace a fallback within 30 minutes. The early-close bell is 13:00 ET.",
+        "The price is the last Chainlink round for the stock token written at or before the bell: the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange’s closing print. The early-close bell is 13:00 ET.",
       ],
       [
-        "Cross-check",
+        "Guards",
         "Decide whether the price is usable",
-        "A Chainlink round from the preceding 15 minutes qualifies for comparison. A difference above 1% voids that stock’s markets for the day. An older round leaves Pyth to govern alone. A Pyth confidence band wider than 0.5% also voids the stock’s markets.",
+        "A corporate action, an oracle pause, a zero answer, a round more than about a day old, or an answer more than twice or less than half the previous close voids that stock’s markets for the day. A strike or range edge within 0.5% of the price voids that market.",
       ],
       [
         "18:00 ET",
         "The submission window closes",
-        "Two hours after the bell, a stock with no usable submitted price voids for the day. Even with a valid price, uncertainty at a strike or a bucket edge can void that particular market. The full rules cover corporate actions and unscheduled closures.",
+        "Two hours after the bell, a stock nobody has settled voids for the day. Even with a valid price, a strike or a bucket edge within 0.5% of it voids that particular market. The full rules cover corporate actions and unscheduled closures.",
       ],
     ],
     link: ["Read all settlement rules", "/docs/settlement"],
@@ -191,7 +191,7 @@ export const faq = [
   ],
   [
     "Which stocks and funds can I explore?",
-    "The desk covers ten companies and two funds. Search NVDA, TSLA, AAPL, AMD, META, MSFT, AMZN, GOOGL, PLTR or MU for a company. SPY and QQQ open the ETF markets. Each instrument has six strikes, one range ladder and one up/down market.",
+    "The desk covers ten companies and two funds. Search NVDA, TSLA, AAPL, AMD, META, MSFT, AMZN, GOOGL, PLTR or MU for a company. SPY and QQQ open the ETF markets. Each instrument has six strikes and one range ladder.",
     "Using the terminal",
   ],
   [
@@ -206,7 +206,7 @@ export const faq = [
   ],
   [
     "What if the closing price lands on a range edge?",
-    "If Pyth’s confidence band touches an edge, the whole five-bucket market voids. Otherwise, one interval wins. Each interval includes its lower bound and excludes its upper bound.",
+    "If the settlement price is within 0.5% of an edge, the whole three-bucket market voids. Otherwise, one interval wins. Each interval includes its lower bound and excludes its upper bound.",
     "Trading and settlement",
   ],
   [
@@ -232,8 +232,8 @@ export const roadmap = [
   [
     "M3",
     "Settlement",
-    "Bind the feed to the market and implement close selection, confidence checks, voids and claims. One submitted update must resolve against the right trading day.",
-    "Replay signed prices at the bell and on either side of a boundary. Verify which markets resolve, which void and how much each holder can claim.",
+    "Bind the feed to the market and implement close-round selection, guards, voids and claims. One close round must resolve against the right trading day.",
+    "Replay Chainlink rounds at the bell and on either side of it. Verify which markets resolve, which void and how much each holder can claim.",
   ],
   [
     "M4",
@@ -277,27 +277,27 @@ export const articles = [
   ],
   [
     "range",
-    "Five ways a stock can close",
+    "Three ways a stock can close",
     "Markets",
-    "Inside the five buckets of a TSLA range market.",
+    "Inside the three buckets of a TSLA range market.",
     "how-it-works",
-    "A row of five compartments represents five possible closing ranges.",
+    "A row of compartments represents possible closing ranges.",
   ],
   [
-    "open",
-    "What counts as the open?",
+    "bell",
+    "What counts as the bell?",
     "Session",
-    "The first valid opening reference determines the up/down comparison.",
+    "The last Chainlink round written at or before 16:00 ET, accurate to ±0.5%.",
     "settlement",
-    "A clock and a bell mark the session open.",
+    "A clock and a bell mark the time of the close.",
   ],
   [
     "oracle",
-    "Two feeds at the bell",
+    "Two rounds at the bell",
     "Settlement",
-    "What happens when a fresh cross-check is available, and when it is stale.",
+    "How the contract tells which Chainlink round was the last one before the bell.",
     "settlement",
-    "Two receivers sit side by side for a price cross-check.",
+    "Two receivers sit side by side.",
   ],
   [
     "pool",

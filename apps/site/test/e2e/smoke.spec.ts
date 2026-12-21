@@ -28,7 +28,7 @@ const GUARDIAN = mnemonicToAccount(MNEMONIC, { addressIndex: 2 });
 const DATE = "2026-11-25";
 const REAL = process.env.CLOSARI_E2E_STACK === "real";
 // The real stack's final day is the one before DATE (chain-setup.ts SETTLED_DATE): the indexer builds its proof
-// bundle from the keeper's MockPyth closes. The stub serves its fixture bundle for DATE.
+// bundle from the keeper's mock Chainlink rounds. The stub serves its fixture bundle for DATE.
 const SETTLED_DATE = REAL ? "2026-11-24" : DATE;
 const SHARE = 1_000_000n; // 6-decimal share base units
 
@@ -46,7 +46,7 @@ const claimableAbi = parseAbi(["function claimable(address account) view returns
 
 type Market = { address: Address; ticker: string; kind: string; edges8: string[]; token: Address };
 
-/** The market /terminal/nvda opens: NVDA's +1% strike (the fourth of six ABOVE strikes, ascending). */
+/** The market /terminal/nvda opens: NVDA's +1.5% strike (the fourth of six ABOVE strikes, ascending). */
 async function nvdaStrike(): Promise<Market> {
   // The real API lists every indexed day (the settled day too): DATE's markets only.
   const res = await fetch(`${API}/v1/markets?ticker=NVDA&kind=ABOVE&date=${DATE}`);
@@ -408,11 +408,24 @@ test("9. guardian void: claim from the portfolio; the claimable row goes and USD
   ).toBe(0n);
 });
 
-test("10. settlement page: the browser check decodes and matches", async ({ page }) => {
+test("10. settlement page: the browser checks the record, and the chain where it can", async ({
+  page,
+}) => {
   await page.goto(`/settlements/NVDA/${SETTLED_DATE}`);
   const check = panel(page, "Browser check");
   await check.getByRole("button", { name: "Check in this browser" }).click();
-  await expect(check).toContainText("Decoded and matched", { timeout: 30_000 });
+  // Level 1 on the record alone, on both stacks (core's LEVEL_TEXT[1]).
+  await expect(check).toContainText(
+    "Rule-checked. The round in this record is the last Chainlink round written at or before the bell",
+    { timeout: 30_000 },
+  );
+  if (REAL) {
+    // The indexer's bundle names the anvil feed: level 2 through the site's RPC (core's LEVEL_TEXT[2]).
+    await expect(check).toContainText("Rule-checked against the chain.");
+  } else {
+    // The stub's fixture names a feed with no contract on the stub's anvil: the chain run is skipped, and says so.
+    await expect(check).toContainText("The chain check did not run");
+  }
 });
 
 test("11. status shows the indexer lag and the relay state; stats the pre-launch banner", async ({
@@ -425,11 +438,16 @@ test("11. status shows the indexer lag and the relay state; stats the pre-launch
     REAL ? /\d+ blocks? \(\d+ s\)/ : "0 blocks (0 s)",
   );
   await expect(page.locator("dt", { hasText: /^Relay$/ }).locator("xpath=..")).toContainText("On");
-  // The settled day's NVDA row: a level-1 bundle whose checks passed (the row's verifyOk), recomputed.
   const nvda = page
     .getByRole("row")
     .filter({ has: page.getByRole("link", { name: `NVDA settlement for ${SETTLED_DATE}` }) });
-  await expect(nvda).toContainText("Level 1, checks passed");
+  // The settled day's NVDA row: a bundle whose checks passed (the row's verifyOk), recomputed. The stub serves its
+  // level-1 fixture; the real indexer's level depends on what its RPC serves (Task 8: 2 or 3 on anvil).
+  await expect(nvda).toContainText(
+    REAL
+      ? /Level [1-3], (rule-checked|checked against the chain|checked at the settlement block)/
+      : "Level 1, rule-checked",
+  );
   await expect(nvda).toContainText("Matches the on-chain result");
   await page.goto("/stats");
   await expect(page.getByText("Notice · Pre-launch")).toBeVisible({ timeout: 30_000 });

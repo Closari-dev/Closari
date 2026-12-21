@@ -7,8 +7,8 @@ M5a indexer and API (see "Against the real indexer and API" below). Nothing here
 ## What runs
 
 - **18701, anvil** (started by `stack.ts`, from `chain-setup.ts`): `DeployLocal` with NVDA, TSLA and SPY,
-  Permit2 code, day 20782 (2026-11-25) listed for every token with its up/down open recorded by the keeper
-  on a mock price source, and the trader (anvil account 1) funded with 10,000 USDG and CLSR. From 10:00 ET
+  Permit2 code, day 20782 (2026-11-25) listed for every token by the keeper
+  with mock Chainlink rounds, and the trader (anvil account 1) funded with 10,000 USDG and CLSR. From 10:00 ET
   on, a block is mined every second, so block time follows the wall clock.
 - **18702, the stub API** (started by `stack.ts`, `stub-api.ts`): the M5a routes the site calls, answered
   from anvil, with the M5a envelope and error codes, the EIP-3009 build, a relayer (anvil account 3, no

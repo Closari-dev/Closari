@@ -66,7 +66,7 @@ function MarketRail({ asset, format, listing, stars, account }) {
         {list.map((a) => {
           const m = contract(a, format, listing),
             p = chances(m, account.inventories[m.id])[
-              format === "Range" ? 2 : 0
+              format === "Range" ? 1 : 0 // the middle of three intervals
             ];
           return (
             <a
@@ -243,8 +243,9 @@ function Ticket({ market, account, outcome, setOutcome, onReview, notice }) {
 }
 function CloseScenario({ market, outcome }) {
   const [move, setMove] = useState(0.75);
+  // The launch tie band (Chainlink settlement spec C12): 0.5%, relative to the close.
   const mark = market.strike * (1 + move / 100),
-    band = market.strike * 0.0005 * (market.format === "Up/down" ? 2 : 1);
+    band = mark * 0.005;
   const edges = market.format === "Range" ? market.boundaries : [market.strike];
   const closeToEdge = edges.some(
     (edge) => Math.abs(mark - edge) <= band + 1e-9,
@@ -280,13 +281,13 @@ function CloseScenario({ market, outcome }) {
         <b>{closeToEdge ? "Void window" : money(payout) + " USDG"}</b>
         <p>
           {closeToEdge
-            ? "The example close is inside the confidence band of an edge. The void payout depends on the time-weighted market price and fees."
+            ? "The example close is within 0.5% of an edge, so the market voids. The void payout depends on the time-weighted market price and fees."
             : market.labels[winning] +
               " wins at this example close. The amount shown is the gross payout."}
         </p>
         <small>
-          Assumes valid feeds and an illustrative comparison band of ±
-          {price(band)}.
+          Assumes a usable Chainlink round and the launch tie band of ±0.5%
+          (±{price(band)} at this close).
         </small>
       </div>
     </div>
@@ -501,7 +502,7 @@ function Desk({ asset, format, listing, requestedOutcome }) {
         validOutcome < market.labels.length
         ? validOutcome
         : format === "Range"
-          ? 2
+          ? 1 // the middle of three intervals
           : 0,
     );
     setNotice("");
@@ -656,11 +657,7 @@ function Desk({ asset, format, listing, requestedOutcome }) {
                 ))}
               </div>
               <span>
-                {format === "Strike"
-                  ? "Token strike"
-                  : format === "Range"
-                    ? "Ladder reference"
-                    : "Opening reference"}{" "}
+                {format === "Strike" ? "Token strike" : "Ladder reference"}{" "}
                 <b>{price(market.strike)}</b>
                 <small>≈ {price(market.equivalent)} / share</small>
               </span>
@@ -728,8 +725,8 @@ function Desk({ asset, format, listing, requestedOutcome }) {
               </span>
             </div>
             <p className="settlement-caption">
-              Closari uses the Pyth token-equivalent price at the bell. The
-              exchange’s closing-auction print may differ.
+              Closari settles on the Chainlink price at the bell, accurate to
+              ±0.5%. The exchange’s closing print may differ.
             </p>
             <button
               className="proof-link"

@@ -1,107 +1,160 @@
 import { describe, expect, test } from "bun:test";
 import type { proof } from "@closari/core";
+import type { PublicClient } from "viem";
 import type { Envelope, Settlement, Status } from "../../src/live/api/types.ts";
 import {
+  afterText,
+  ageText,
   type BrowserCheck,
+  CHAIN_NOTE,
+  CHAIN_SKIPPED_TEXT,
   CHAIN_VOID_NOTE,
+  type CheckRun,
   checkInBrowser,
   disagreement,
+  guardRows,
   LEVEL_TEXT,
   levelHeading,
   levelText,
+  OFFLINE_NOTE,
   proofCell,
   RECOMPUTE_CELL,
   recomputeCell,
   recomputeText,
-  SCOPE_NOTE,
+  roundIdText,
+  tieZonesText,
   voidPricesText,
+  voidText,
   winnerLabel,
 } from "../../src/live/proof.ts";
 import statusFixture from "../fixtures/api/status.json" with { type: "json" };
 import fixture from "../fixtures/settlement.json" with { type: "json" };
 
-const clone = (): Settlement => structuredClone(fixture) as Settlement;
+const clone = (): Settlement => structuredClone(fixture) as unknown as Settlement;
+type Tuple = readonly [bigint, bigint, bigint, bigint, bigint];
+
+/** A client that answers the fixture's feed from a table of rounds, as core's viemChainReader reads it (viem's
+ *  decoded tuples). An unknown round answers zeros, as an OCR aggregator does. */
+function fakeClient(b: Settlement, o: { code?: string; fail?: boolean; nextAt?: number } = {}) {
+  const r = b.close.round;
+  const after = b.close.after;
+  if (!r || after?.kind !== "next")
+    throw new Error("the fixture has a close round and a next round");
+  const nextAt = BigInt(o.nextAt ?? after.updatedAt);
+  const rounds = new Map<bigint, Tuple>([
+    [
+      BigInt(r.roundId),
+      [
+        BigInt(r.roundId),
+        BigInt(r.answer),
+        BigInt(r.startedAt),
+        BigInt(r.updatedAt),
+        BigInt(r.roundId),
+      ],
+    ],
+    [
+      BigInt(after.roundId),
+      [BigInt(after.roundId), BigInt(r.answer), nextAt, nextAt, BigInt(after.roundId)],
+    ],
+  ]);
+  const latest = BigInt(after.roundId);
+  return {
+    getCode: async () => {
+      if (o.fail) throw new Error("network down");
+      return o.code ?? "0x6080";
+    },
+    getBlockNumber: async () => 1_300n,
+    readContract: async (c: { functionName: string; args?: readonly unknown[] }) => {
+      if (c.functionName === "latestRoundData") return rounds.get(latest);
+      const id = c.args?.[0] as bigint;
+      return rounds.get(id) ?? ([id, 0n, 0n, 0n, id] as const);
+    },
+  } as unknown as PublicClient;
+}
 
 describe("checkInBrowser", () => {
-  test("the fixture bundle is level 1 and its outcome recomputes", async () => {
-    const c = await checkInBrowser(clone());
-    expect([c.level, c.ok, c.recomputeOk]).toEqual([1, true, true]);
-    expect(c.markets.map((m) => m.matches)).toEqual([true, true]);
-    expect(c.checks).toContainEqual(["close.price8", true]);
-    expect(c.notes.join(" ")).toContain("MockPyth");
+  test("on the record alone the fixture is level 1 and every outcome recomputes", async () => {
+    const c = await checkInBrowser(clone(), null);
+    expect([c.offline.level, c.offline.ok, c.offline.recomputeOk, c.offline.rpc]).toEqual([
+      1,
+      true,
+      true,
+      "none",
+    ]);
+    expect(c.offline.markets.map((m) => m.matches)).toEqual([true, true]);
+    expect(c.offline.checks).toContainEqual(["close.round", true]);
+    expect([c.chain, c.skipped]).toEqual([null, null]);
   });
 
-  test("a close price one unit off fails the recompute", async () => {
+  test("through the site's client the same record reaches level 2", async () => {
     const b = clone();
-    b.close.price8 = (BigInt(b.close.price8 ?? "0") + 1n).toString();
-    const c = await checkInBrowser(b);
-    expect(c.recomputeOk).toBe(false);
-    expect(c.ok).toBe(false);
-    expect(c.checks).toContainEqual(["close.recompute", false]);
+    const c = await checkInBrowser(b, fakeClient(b));
+    expect(c.offline.level).toBe(1);
+    expect([c.chain?.level, c.chain?.ok, c.chain?.rpc]).toEqual([2, true, "current"]);
+    expect(c.chain?.checks).toContainEqual(["chain.round", true]);
   });
 
-  test("a decisive submission without its bytes is level 0", async () => {
+  test("a feed whose next round is at or before the bell fails the chain check", async () => {
     const b = clone();
-    const last = b.close.submissions.at(-1) as proof.Submission;
-    b.close.submissions[b.close.submissions.length - 1] = {
-      ...last,
-      updateData: null,
-      source: "unavailable",
-    };
-    const c = await checkInBrowser(b);
-    expect(c.level).toBe(0);
-    expect(c.notes.join(" ")).toContain("unavailable");
+    const c = await checkInBrowser(b, fakeClient(b, { nextAt: b.closeTs }));
+    expect(c.chain?.ok).toBe(false);
+    expect(c.chain?.level).toBe(1);
+    expect(c.chain?.checks).toContainEqual(["chain.after", false]);
+  });
+
+  test("no contract at the feed, or no answer: the chain run is skipped and said so", async () => {
+    const b = clone();
+    expect((await checkInBrowser(b, fakeClient(b, { code: "0x" }))).skipped).toBe("noContract");
+    const down = await checkInBrowser(b, fakeClient(b, { fail: true }));
+    expect([down.chain, down.skipped]).toEqual([null, "unreachable"]);
+    expect(down.offline.level).toBe(1);
+  });
+
+  test("a close price one unit off fails the price and the recompute", async () => {
+    const b = clone();
+    b.close.price8 = (BigInt(b.close.price8) + 1n).toString();
+    const c = await checkInBrowser(b, null);
+    expect([c.offline.ok, c.offline.recomputeOk]).toEqual([false, false]);
+    expect(c.offline.checks).toContainEqual(["close.price8", false]);
+  });
+
+  test("a settled record without its round evidence is level 0", async () => {
+    const b = clone();
+    b.close.round = null;
+    expect((await checkInBrowser(b, null)).offline.level).toBe(0);
   });
 });
 
 describe("wording", () => {
-  test("no level sentence claims more than was checked", () => {
-    for (const s of Object.values(LEVEL_TEXT))
-      expect(s).not.toMatch(/proven|guarantee|trustless|secure|safe|verified on-chain/i);
-    for (const s of [SCOPE_NOTE, CHAIN_VOID_NOTE])
-      expect(s).not.toMatch(/proven|guarantee|trustless|secure/i);
-  });
-
-  test("level 0 starts with Not verified; every level is a fixed sentence", () => {
-    expect(LEVEL_TEXT[0].startsWith("Not verified")).toBe(true);
-    expect(LEVEL_TEXT[1]).toContain("This format carries no signature");
-    expect(LEVEL_TEXT[2]).toContain("The guardian signatures were not checked");
-    expect(LEVEL_TEXT[3]).toContain("pinned in this site's code");
-    expect(SCOPE_NOTE).toContain("It does not read the chain");
-    expect(CHAIN_VOID_NOTE).toBe(
-      "Corporate-action and oracle-pause voids are taken from the chain, not recomputed.",
+  const overclaim = /proven|guarantee|trustless|secure|safe|verified on-chain|official close/i;
+  test("the level sentences are core's (spec §11.5) and claim no more than was checked", () => {
+    expect(LEVEL_TEXT[0]).toBe(
+      "Not checked. Only the settlement event was read; which Chainlink round was used is not checked.",
     );
+    expect(LEVEL_TEXT[1]).toBe(
+      "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone.",
+    );
+    expect(LEVEL_TEXT[2]).toBe(
+      "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed through this site's network connection.",
+    );
+    expect(LEVEL_TEXT[3]).toBe(
+      "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled.",
+    );
+    for (const l of [0, 1, 2, 3] as const) expect(levelText(l)).toBe(LEVEL_TEXT[l]);
+    for (const s of [
+      OFFLINE_NOTE,
+      CHAIN_NOTE,
+      CHAIN_VOID_NOTE,
+      ...Object.values(CHAIN_SKIPPED_TEXT),
+    ])
+      expect(s).not.toMatch(overclaim);
+    expect(OFFLINE_NOTE).toContain("It read nothing from the chain");
+    expect(CHAIN_NOTE).toContain("through this site's network connection");
   });
 
   test("a failed check reads 'reached level N'", () => {
     expect(levelHeading(2, true)).toBe("Level 2");
     expect(levelHeading(2, false)).toBe("Reached level 2");
-  });
-
-  test("level 2 after a pinned set's signatures fell short does not call the set unpinned", () => {
-    const pinnedFailed = {
-      "close.0.guardianSet": true,
-      "close.0.signatures": true,
-      "close.0.quorum": false,
-    };
-    const t = levelText(2, pinnedFailed);
-    expect(t).not.toContain("not in the site's pinned list");
-    expect(t).toContain(
-      "The guardian signatures were checked against the guardian set pinned in this site's code and did not meet the quorum.",
-    );
-    expect(t).not.toMatch(/proven|guarantee|trustless|secure/i);
-    // An unpinned set anywhere keeps the fixed level-2 sentence.
-    expect(levelText(2, { ...pinnedFailed, "open.0.guardianSet": false })).toBe(LEVEL_TEXT[2]);
-    expect(levelText(2, { "close.0.guardianSet": false })).toBe(LEVEL_TEXT[2]);
-    // A pinned set that fails its expiry check (M5a core) is said so, not called a quorum failure.
-    const expired = levelText(2, {
-      "close.0.guardianSet": true,
-      "close.0.guardianSetExpiry": false,
-    });
-    expect(expired).toContain("its expiry check did not pass");
-    expect(expired).not.toContain("did not meet the quorum");
-    // Other levels keep their fixed sentences.
-    for (const l of [0, 1, 3] as const) expect(levelText(l, pinnedFailed)).toBe(LEVEL_TEXT[l]);
   });
 
   test("recompute lines", () => {
@@ -114,18 +167,14 @@ describe("wording", () => {
     expect(recomputeText(null)).toBe("Not final yet");
   });
 
-  test("table cells say verified only when every check passed", () => {
-    // Level 1 carries no signature: never "Verified".
-    expect(proofCell(1, true)).toBe("Level 1, checks passed");
-    expect(proofCell(2, true)).toBe("Verified level 2");
-    expect(proofCell(3, true)).toBe("Verified level 3");
+  test("proof cells name the level, and a failure as such", () => {
+    expect(proofCell(0, true)).toBe("Level 0, not checked");
+    expect(proofCell(1, true)).toBe("Level 1, rule-checked");
+    expect(proofCell(2, true)).toBe("Level 2, checked against the chain");
+    expect(proofCell(3, true)).toBe("Level 3, checked at the settlement block");
     expect(proofCell(2, false)).toBe("Level 2, checks did not pass");
-    expect(proofCell(1, false)).toBe("Level 1, checks did not pass");
-    // Not served together (a stored bundle has verify_ok), and never "Verified" or "not reported".
     expect(proofCell(2, null)).toBe("Level 2");
-    expect(proofCell(0, true)).toBe("Level 0, not verified");
-    expect(proofCell(0, false)).toBe("Level 0, checks did not pass");
-    expect(proofCell(null, null)).toBe("Not verified yet");
+    expect(proofCell(null, null)).toBe("Not checked yet");
     expect(recomputeCell(true)).toBe(RECOMPUTE_CELL.match);
     expect(recomputeCell(false)).toBe(RECOMPUTE_CELL.differ);
     expect(recomputeCell(null)).toBe("Not recomputed");
@@ -133,20 +182,56 @@ describe("wording", () => {
 
   test("a status settlement row's proof cell reads its verifyOk", () => {
     const rows = (statusFixture as Envelope<Status>).data.settlement;
-    expect(rows.map((s) => proofCell(s.proofLevel, s.verifyOk))).toEqual(["Level 0, not verified"]);
-    const [row] = rows;
-    if (!row) throw new Error("fixture row");
-    expect(proofCell(1, row.verifyOk)).toBe("Level 1, checks passed");
-    expect(proofCell(1, false)).toBe("Level 1, checks did not pass");
+    expect(rows.map((s) => proofCell(s.proofLevel, s.verifyOk))).toEqual(["Level 0, not checked"]);
+    expect(rows.map((s) => s.roundAgeAtBellSec)).toEqual([600]);
+  });
+
+  test("void reasons: STALE is named, retired reasons say so", () => {
+    expect(voidText("STALE")).toBe("Stale feed");
+    expect(voidText("TIE_ZONE")).toBe("Tie zone");
+    expect(voidText("CONF_WIDE")).toBe("Confidence too wide (retired)");
+    expect(voidText("NO_OPEN")).toBe("No opening price (retired)");
+    expect(voidText(null)).toBe("None");
+  });
+
+  test("round ids, ages and the round after the close round", () => {
+    expect(roundIdText("18446744073709551658", 1)).toBe("18446744073709551658 (phase 1, round 42)");
+    expect(ageText(600)).toBe("600 s (10 min)");
+    expect(ageText(81_877)).toBe("81,877 s (22.7 h)");
+    const b = clone();
+    expect(afterText(b.close.after)).toContain("after the bell");
+    expect(afterText({ kind: "latest" })).toBe(
+      "None yet: the close round was the feed's latest when the day settled",
+    );
+    expect(afterText({ kind: "phaseEnd", nextPhaseFirst: null })).toContain(
+      "the feed moved to a new aggregator",
+    );
+    expect(afterText(null)).toBe("Not in this record");
+  });
+
+  test("guard rows and tie zones come from the record", () => {
+    const b = clone();
+    const rows = guardRows(b.close.guards, b.tieBandBps);
+    expect(rows).toContainEqual(["Tie band", "±0.50% of the settlement price"]);
+    expect(rows).toContainEqual(["Corporate action", "None"]);
+    expect(rows.find(([k]) => k === "Round age at the bell")?.[1]).toContain("87,300 s");
+    expect(guardRows(null, 50)[0]).toEqual(["Guards", "Not in this record"]);
+    // A corporate-action day: the oracle stops there and never reads the pause, so it is never shown as checked.
+    const corp = guardRows(
+      { ...(b.close.guards as proof.Guards), corpAction: true, oraclePaused: null },
+      50,
+    );
+    expect(corp.find(([k]) => k === "Oracle paused")?.[1]).toBe(
+      "Not read: the oracle stops at the corporate action",
+    );
+    expect(tieZonesText([["18706467661", "18894472361"]])).toBe("$187.06 – $188.94");
+    expect(tieZonesText([])).toBe("—");
   });
 
   test("winner labels follow the contract's outcome order", () => {
     expect(winnerLabel("ABOVE", ["18800000000"], 1)).toBe("Yes, above $188.00");
     expect(winnerLabel("ABOVE", ["18800000000"], 0)).toBe("No, below $188.00");
-    expect(winnerLabel("UPDOWN", ["18800000000"], 1)).toBe("Up");
-    expect(winnerLabel("UPDOWN", ["18800000000"], 0)).toBe("Down");
     const edges = ["18600000000", "18900000000", "19200000000"];
-    // Range winners use the terminal's bucket labels (outcomeLabels): one wording everywhere.
     expect(winnerLabel("RANGE", edges, 0)).toBe("< $186.00");
     expect(winnerLabel("RANGE", edges, 2)).toBe("$189.00 – $192.00");
     expect(winnerLabel("RANGE", edges, 3)).toBe("≥ $192.00");
@@ -155,9 +240,7 @@ describe("wording", () => {
 
   test("void prices are labelled and shown in display order", () => {
     const w = (c: number) => (BigInt(c) * 10n ** 16n).toString();
-    // On-chain order [No, Yes]: shown Yes first.
     expect(voidPricesText("ABOVE", ["18800000000"], [w(30), w(70)])).toBe("Yes 70.0¢ · No 30.0¢");
-    expect(voidPricesText("UPDOWN", [], [w(45), w(55)])).toBe("Up 55.0¢ · Down 45.0¢");
     const edges = ["18600000000", "18900000000"];
     expect(voidPricesText("RANGE", edges, [w(20), w(50), w(30)])).toBe(
       "< $186.00 20.0¢ · $186.00 – $189.00 50.0¢ · ≥ $189.00 30.0¢",
@@ -167,14 +250,20 @@ describe("wording", () => {
 });
 
 describe("disagreement", () => {
-  const browser = (o: Partial<BrowserCheck> = {}): BrowserCheck => ({
+  const run = (o: Partial<CheckRun> = {}): CheckRun => ({
     level: 1,
     ok: true,
     checks: [],
     notes: [],
     recomputeOk: true,
+    rpc: "none",
     markets: [],
     ...o,
+  });
+  const browser = (offline: CheckRun, chain: CheckRun | null = null): BrowserCheck => ({
+    offline,
+    chain,
+    skipped: null,
   });
   const server = (o: Partial<proof.Verification> = {}): proof.Verification => ({
     level: 1,
@@ -182,31 +271,42 @@ describe("disagreement", () => {
     checks: {},
     notes: [],
     recomputeOk: true,
-    verifier: "core-proof-1",
+    verifier: "core-chainlink-1",
+    rpc: "none",
     verifiedAtBlock: 1,
     ...o,
   });
 
-  test("different levels", () => {
-    expect(disagreement(server({ level: 2 }), browser())).toBe(
-      "The API reported level 2; this browser found level 1.",
+  test("a browser compares only up to the level it can reach", () => {
+    // Offline only: level 1 is all this browser can reach, so an API at level 2 agrees.
+    expect(disagreement(server({ level: 2, rpc: "current" }), browser(run()))).toBeNull();
+    // A level-3 API against a level-2 browser chain run: level 3 is never run in a browser (C21).
+    const chain = run({ level: 2, rpc: "current" });
+    expect(disagreement(server({ level: 3, rpc: "archive" }), browser(run(), chain))).toBeNull();
+  });
+
+  test("different levels within reach", () => {
+    const chain = run({ level: 2, rpc: "current" });
+    expect(disagreement(server(), browser(run(), chain))).toBe(
+      "The API reported level 1; this browser reached level 2.",
+    );
+    const failed = run({ level: 1, ok: false, rpc: "current" });
+    expect(disagreement(server({ level: 2, rpc: "current" }), browser(run(), failed))).toBe(
+      "The API reported level 2; this browser reached level 1.",
     );
   });
 
-  test("same level, different recompute", () => {
-    expect(disagreement(server({ recomputeOk: false }), browser())).toBe(
+  test("same level, different recompute or overall result", () => {
+    expect(disagreement(server({ recomputeOk: false }), browser(run()))).toBe(
       "The API and this browser disagree on the recomputed outcome.",
     );
-  });
-
-  test("same level and recompute, different overall result", () => {
-    expect(disagreement(server({ ok: false }), browser())).toBe(
+    expect(disagreement(server({ ok: false }), browser(run()))).toBe(
       "The API and this browser disagree on whether every check passed.",
     );
   });
 
   test("agreement, or nothing from the API to compare", () => {
-    expect(disagreement(server(), browser())).toBeNull();
-    expect(disagreement(null, browser())).toBeNull();
+    expect(disagreement(server(), browser(run()))).toBeNull();
+    expect(disagreement(null, browser(run()))).toBeNull();
   });
 });

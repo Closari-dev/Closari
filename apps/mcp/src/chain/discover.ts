@@ -10,6 +10,6 @@ export type ChainContracts = ServiceContracts;
 export const portClient = (port: ChainPort): PublicClient =>
   ({ readContract: (c: ReadCall) => port.read(c) }) as unknown as PublicClient;
 
-/** pool, oracle, router, calendar, allowList and pyth from the factory; staking, USDG and CLSR after them. */
+/** pool, oracle, router, calendar and allowList from the factory; staking, USDG and CLSR after them. */
 export const discoverFromPort = (port: ChainPort, factory: Address): Promise<ChainContracts> =>
   discoverAll(portClient(port), factory);

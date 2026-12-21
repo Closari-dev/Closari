@@ -20,9 +20,9 @@ import { GuardError } from "./tx/guard.ts";
 import { clampSlippage, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
 import { TxError, UNKNOWN_TEXT } from "./tx/send.ts";
 
-export const FORMATS: readonly Format[] = ["Strike", "Range", "Up/down"];
+export const FORMATS: readonly Format[] = ["Strike", "Range"];
 export const DEFAULT_TICKER = "NVDA";
-const DEFAULT_LEVEL = 100;
+const DEFAULT_LEVEL = 150; // the +1.5% strike, LEVELS' default
 
 export type Selection = {
   ticker: string;
@@ -33,7 +33,7 @@ export type Selection = {
 };
 
 /** `/terminal/<ticker>?format=&level=&market=&outcome=` → the selection. Bad values fall back.
- *  `outcome` is the on-chain outcome index (ABOVE 1 = Yes, UPDOWN 1 = Up, RANGE ascending buckets),
+ *  `outcome` is the on-chain outcome index (ABOVE 1 = Yes, RANGE ascending buckets),
  *  not a display position. */
 export function parseSelection(route: string): Selection {
   const url = new URL(route, "http://localhost");
@@ -85,17 +85,17 @@ export function railTickers(list: ApiMarket[], known: readonly string[]): string
   return set.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
-/** The on-chain outcome a fresh view starts on: Yes (1) for Strike, Up (1) for Up/down, the middle Range bucket. */
+/** The on-chain outcome a fresh view starts on: Yes (1) for Strike, the middle Range bucket. */
 export function defaultOutcome(kind: ApiMarket["kind"], n: number): number {
   return kind === "RANGE" ? Math.floor(n / 2) : n > 1 ? 1 : 0;
 }
 
-/** A ticker's reference market for a format: +1% strike, the Range or the Up/down market. */
+/** A ticker's reference market for a format: the +1.5% strike or the Range market. */
 export function referenceMarket(list: ApiMarket[], ticker: string, format: Format) {
   return pickMarket(list, { ticker, format, level: null, address: null });
 }
 
-/** Strike: Yes; Range: the middle bucket; Up/down: Up. */
+/** Strike: Yes; Range: the middle bucket. */
 export function referencePrice(m: ApiMarket): bigint | null {
   const p = m.lastPricesWad[defaultOutcome(m.kind, m.outcomes)];
   return p === undefined ? null : BigInt(p);
@@ -177,7 +177,6 @@ export function withLive(points: Point[], live: Point | null): Point[] {
 export const NETWORK = "network";
 export const NOT_TRADING = "This market is not trading.";
 export const HALTED = "Trading has halted for this market.";
-export const AWAITING_OPEN = "This up/down market opens once its opening price is recorded.";
 export const GEO_BUY = "New positions are not available from your region.";
 export const BAD_SHARES = "Enter 1–1,000,000 whole shares.";
 export const CONTRACTS_LOADING = "Reading contract addresses from the network…";
@@ -202,8 +201,7 @@ export type ReasonInput = {
 
 /**
  * The first reason the order cannot go ahead, or null. NETWORK means "show NetworkGuard".
- * Order (spec §6): wallet and chain, geo (buys), state, halt, input, quote, holding. An up/down
- * market awaiting its open is reported by the quote (AWAITING_OPEN): markets.get carries no flag.
+ * Order (spec §6): wallet and chain, geo (buys), state, halt, input, quote, holding.
  */
 export function ticketReason(i: ReasonInput): string | null {
   if (!i.walletReady) return NETWORK;

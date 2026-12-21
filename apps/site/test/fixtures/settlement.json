@@ -3,76 +3,51 @@
   "ticker": "NVDA",
   "dayId": 20782,
   "date": "2026-11-25",
-  "pythId": "0xf1ed88a5f914ca69dc58d9abf49cdab070f8e6f91b34fe82441b78fd38fb75cb",
+  "createdTs": 1795608000,
   "clFeed": "0x3C5cCa451A5c9042ad5523A7838540D7C7763f80",
   "multiplierSnapshot": "1000775000000000000",
   "refPrice8": "18850000000",
-  "openTs": 1795617000,
+  "refRoundId": "0",
+  "tieBandBps": 50,
   "closeTs": 1795640400,
   "close": {
     "final": true,
-    "tier": "A",
-    "price8": "19014725000",
-    "conf8": "9006975",
-    "publishTime": 1795640400,
-    "firstSubmitTs": 1795640404,
     "dayVoid": "NONE",
-    "finalKind": "tierA",
-    "finalTx": "0x3246c9fea71de59523749aaaa9cba0ea736dbecf5f9cd45a067ab68854ae8d81",
-    "submissions": [
-      {
-        "tx": "0xaf0b691b783904a7f68b6e8377b443d3a0472f21d87f2f942b34c25b2bce4bc2",
-        "block": 1188,
-        "sender": "0x314dB239061c88fBff6B44655Cf46A186f103854",
-        "tier": "C",
-        "price8": "19009721125",
-        "conf8": "9507362",
-        "publishTime": 1795640358,
-        "updateFeeWei": "1",
-        "updateData": null,
-        "decoded": null,
-        "source": "unavailable",
-        "reason": "trace not archived"
-      },
-      {
-        "tx": "0x3246c9fea71de59523749aaaa9cba0ea736dbecf5f9cd45a067ab68854ae8d81",
-        "block": 1190,
-        "sender": "0xB8C9761a5455c1C4fDCa41E0027715c38C6180e3",
-        "tier": "A",
-        "price8": "19014725000",
-        "conf8": "9006975",
-        "publishTime": 1795640400,
-        "updateFeeWei": "1",
-        "updateData": [
-          "0xf1ed88a5f914ca69dc58d9abf49cdab070f8e6f91b34fe82441b78fd38fb75cb000000000000000000000000000000000000000000000000000000046c7cfe000000000000000000000000000000000000000000000000000000000000895440fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff8000000000000000000000000000000000000000000000000000000006b074c50000000000000000000000000000000000000000000000000000000046c7cfe000000000000000000000000000000000000000000000000000000000000895440fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff8000000000000000000000000000000000000000000000000000000006b074c50000000000000000000000000000000000000000000000000000000006b074c4f"
-        ],
-        "decoded": {
-          "format": "mock",
-          "feedId": "0xf1ed88a5f914ca69dc58d9abf49cdab070f8e6f91b34fe82441b78fd38fb75cb",
-          "price": "19000000000",
-          "conf": "9000000",
-          "expo": -8,
-          "publishTime": 1795640400,
-          "prevPublishTime": 1795640399
-        },
-        "source": "calldata"
-      }
-    ]
+    "price8": "19014725000",
+    "finalKind": "settled",
+    "finalTx": "0x75957053e0f085c0c1160c195e6e178e4741b5a9cab93039946e34e2f1a1d886",
+    "finalBlock": 1190,
+    "settler": "0x37D78FD1c9F2e50fD4BA1864A536486D6f0ebdCa",
+    "round": {
+      "roundId": "18446744073709551658",
+      "phase": 1,
+      "answer": "19014725000",
+      "startedAt": 1795639788,
+      "updatedAt": 1795639800,
+      "ageAtBellSec": 600
+    },
+    "after": {
+      "kind": "next",
+      "roundId": "18446744073709551659",
+      "updatedAt": 1795641300
+    },
+    "latestRoundIdAtSettle": "18446744073709551659",
+    "guards": {
+      "corpAction": false,
+      "oraclePaused": false,
+      "answerOk": true,
+      "ageSec": 600,
+      "staleMaxSec": 87300,
+      "jumpRatio": "1.0087",
+      "refPrice8": "18850000000"
+    }
   },
-  "crossCheck": {
-    "available": true,
-    "roundId": "18446744073709552113",
-    "answer8": "19012000000",
-    "updatedAt": 1795638900,
-    "fresh": false,
-    "diffBps": "1"
-  },
-  "open": null,
   "markets": [
     {
       "address": "0x58dbC394a4D4aE88612bBaB0Ec867D31AfFf6CE3",
       "kind": "ABOVE",
       "edges8": ["18800000000"],
+      "tieZones8": [["18706467662", "18894472361"]],
       "state": "RESOLVED",
       "winner": 1,
       "voidReason": null,
@@ -89,6 +64,11 @@
       "address": "0x0CE215de48BF41a2514633BC10154e98D09099C0",
       "kind": "RANGE",
       "edges8": ["18600000000", "18900000000", "19200000000"],
+      "tieZones8": [
+        ["18507462687", "18693467336"],
+        ["18805970150", "18994974874"],
+        ["19104477612", "19296482412"]
+      ],
       "state": "RESOLVED",
       "winner": 2,
       "voidReason": null,
@@ -106,26 +86,28 @@
     "level": 1,
     "ok": true,
     "checks": {
-      "bundle.anchors": true,
-      "close.feedId": true,
+      "bundle.shape": true,
+      "close.round": true,
+      "close.after": true,
+      "close.phase": true,
+      "close.guards": true,
       "close.price8": true,
-      "close.conf8": true,
-      "close.publishTime": true,
-      "close.tierWindow": true,
-      "close.uniqueParse": true,
       "close.recompute": true,
-      "markets.recompute": true
+      "markets.tieZones": true,
+      "markets.recompute": true,
+      "markets.settlePrice": true
     },
-    "notes": ["close: MockPyth update (no signature in this format)"],
+    "notes": [],
     "recomputeOk": true,
-    "verifier": "core-proof-1",
+    "verifier": "core-chainlink-2",
+    "rpc": "none",
     "verifiedAtBlock": 1204
   },
   "summary": {
     "level": 1,
     "verifyOk": true,
     "recomputeOk": true,
-    "bytesUnavailable": false,
-    "builtBlock": 1204
+    "builtBlock": 1204,
+    "rpc": "none"
   }
 }

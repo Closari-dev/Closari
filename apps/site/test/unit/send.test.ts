@@ -85,15 +85,10 @@ describe("decodeRevert", () => {
       expect(v.endsWith(".")).toBe(true);
       expect(v.length).toBeLessThan(140);
     }
-    for (const k of [
-      "Halted",
-      "Slippage",
-      "AwaitingOpen",
-      "CorporateActionVisible",
-      "LateHourCap",
-    ]) {
+    for (const k of ["Halted", "Slippage", "CorporateActionVisible", "LateHourCap"]) {
       expect(ERROR_TEXT[k]).toBeDefined();
     }
+    expect(ERROR_TEXT.AwaitingOpen).toBeUndefined(); // that market kind is gone (Chainlink settlement spec §5)
     for (const k of [
       "PriceOutOfBounds",
       "DepositsFrozen",

@@ -31,6 +31,10 @@
   letter-spacing: -0.02em;
   color: var(--fg);
 }
+.live-subhead {
+  margin: 1rem 0 0.25rem;
+  font-size: 0.95rem;
+}
 .live-level p:not(.live-level-num):not(.live-warn) {
   font-size: 13px;
   line-height: 1.55;

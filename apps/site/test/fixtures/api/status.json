@@ -10,7 +10,7 @@
       "lagSeconds": 0,
       "lastReconcile": 1795530600,
       "lastMonitor": 1795530600,
-      "schemaVersion": 1,
+      "schemaVersion": 3,
       "halted": null
     },
     "alerts": {
@@ -33,12 +33,12 @@
         "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
         "ticker": "NVDA",
         "date": "2026-11-24",
-        "tier": "A",
         "final": true,
         "dayVoid": "NONE",
         "proofLevel": 0,
         "verifyOk": true,
-        "recomputeMatches": true
+        "recomputeMatches": true,
+        "roundAgeAtBellSec": 600
       }
     ],
     "usdg": {

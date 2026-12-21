@@ -9,7 +9,7 @@ for (const a of universe) {
     existsSync(new URL("../public" + a.logo, import.meta.url)),
     a.ticker + " PNG",
   );
-  for (const format of ["Strike", "Range", "Up/down"]) {
+  for (const format of ["Strike", "Range"]) {
     const m = contract(a, format),
       p = chances(m, []);
     assert.ok(Math.abs(p.reduce((sum, n) => sum + n, 0) - 1) < 1e-12);
@@ -32,8 +32,8 @@ const m = contract(universe[0], "Strike"),
   q = quote(m, [], 0, 100, "Buy");
 assert.equal(q.total.toFixed(2), "62.72");
 assert.equal(
-  quote(contract(universe[1], "Range"), [], 2, 50, "Buy").value.toFixed(2),
-  "10.16",
+  quote(contract(universe[1], "Range"), [], 1, 50, "Buy").value.toFixed(2),
+  "16.82",
 );
 assert.equal(quote(m, [], 0, 0, "Buy"), null);
 const trade = {
@@ -75,12 +75,8 @@ for (const fn of [
   "processQueue(",
   "claimWithdrawal(receiver)",
   "unstake(amount)",
-  "submitClose(",
-  "finalizeClose(",
+  "settleClose(",
   "voidExpired(",
-  "recordOpen(",
-  "finalizeOpen(",
-  "voidNoOpen(",
   "settleMarkets(",
   "distribute(market)",
   "sweep()",
@@ -96,5 +92,5 @@ for (const [name, text] of [
   assert.ok(!text.includes(OFFICIAL_X.href), name + " imports the X link, never repeats it");
 }
 console.log(
-  "Pricing, fee, reverse trade, price-history and ledger checks passed for all 36 sample contracts; recovery routes and links present.",
+  "Pricing, fee, reverse trade, price-history and ledger checks passed for all 24 sample contracts; recovery routes and links present.",
 );

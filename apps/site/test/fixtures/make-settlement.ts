@@ -1,65 +1,24 @@
-// Writes settlement.json: a level-1 MockPyth proof bundle for NVDA on 2026-11-25 (one ABOVE and one RANGE
-// market, a tier-A close, a stale Chainlink cross-check), with `verification` from core's verifyBundle, as
-// settlements.get serves it: core's Bundle plus the indexer's `summary`.
+// Writes settlement.json: a level-1 Chainlink round-evidence bundle for NVDA on 2026-11-25 (one ABOVE and one RANGE
+// market; the close round written 10 minutes before the bell and the round after it 15 minutes after), with
+// `verification` from core's verifyBundle, as settlements.get serves it: core's Bundle plus the indexer's summary.
 // Run: bun apps/site/test/fixtures/make-settlement.ts
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { proof, settlement } from "@closari/core";
 import { type Address, getAddress, type Hex, keccak256, toHex } from "viem";
-import { mockUpdate } from "../../../../packages/core/test/proof-fixture.ts";
 import type { Settlement } from "../../src/live/api/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const id = (label: string): Hex => keccak256(toHex(`closari-fixture:${label}`));
 const addr = (label: string): Address => getAddress(`0x${id(label).slice(26)}`);
 
-const FEED = keccak256(toHex("local:NVDA"));
-const OPEN = 1_795_617_000; // 2026-11-25 09:30 ET
 const CLOSE = 1_795_640_400; // 2026-11-25 16:00 ET
+const ROUND = (1n << 64n) | 42n; // phase 1, aggregator round 42
+const ANSWER = 19_014_725_000n; // $190.14725, token terms
+const REF = 18_850_000_000n; // the day's listing reference
 const WAD = 1_000_775_000_000_000_000n; // NVDA's multiplier snapshot
-const RAW_PRICE = 19_000_000_000n; // Pyth share price, expo -8
-const RAW_CONF = 9_000_000n;
-
-const price8 = settlement.toTokenTerms(RAW_PRICE, WAD);
-const conf8 = settlement.toTokenTermsConf(RAW_CONF, WAD);
-const decisiveTx = id("close-tier-a");
-
-const earlier: proof.Submission = {
-  tx: id("close-tier-c"),
-  block: 1188,
-  sender: addr("keeper-1"),
-  tier: "C",
-  price8: settlement.toTokenTerms(18_995_000_000n, WAD).toString(),
-  conf8: settlement.toTokenTermsConf(9_500_000n, WAD).toString(),
-  publishTime: CLOSE - 42,
-  updateFeeWei: "1",
-  updateData: null,
-  decoded: null,
-  source: "unavailable",
-  reason: "trace not archived",
-};
-const update = mockUpdate({
-  feedId: FEED,
-  price: RAW_PRICE,
-  conf: RAW_CONF,
-  expo: -8,
-  publishTime: CLOSE,
-  prevPublishTime: CLOSE - 1,
-});
-const decisive: proof.Submission = {
-  tx: decisiveTx,
-  block: 1190,
-  sender: addr("keeper-2"),
-  tier: "A",
-  price8: price8.toString(),
-  conf8: conf8.toString(),
-  publishTime: CLOSE,
-  updateFeeWei: "1",
-  updateData: [update],
-  decoded: proof.decodeMockUpdate(update),
-  source: "calldata",
-};
+const BAND = 50;
 
 const market = (
   label: string,
@@ -70,11 +29,15 @@ const market = (
   address: addr(label),
   kind,
   edges8: edges.map(String),
+  tieZones8: edges.map((e) => {
+    const [lo, hi] = settlement.tieZoneBounds(e, BAND);
+    return [lo.toString(), hi.toString()] as [string, string];
+  }),
   state: "RESOLVED",
   winner,
   voidReason: null,
   voidPricesWad: [],
-  settlePrice8: price8.toString(),
+  settlePrice8: ANSWER.toString(),
   recomputed: null,
 });
 
@@ -83,44 +46,53 @@ const bundle: proof.Bundle = {
   ticker: "NVDA",
   dayId: 20782,
   date: "2026-11-25",
-  pythId: FEED,
+  createdTs: CLOSE - 32_400,
   clFeed: addr("chainlink-nvda"),
   multiplierSnapshot: WAD.toString(),
-  refPrice8: "18850000000",
-  openTs: OPEN,
+  refPrice8: REF.toString(),
+  refRoundId: "0",
+  tieBandBps: BAND,
   closeTs: CLOSE,
   close: {
     final: true,
-    tier: "A",
-    price8: price8.toString(),
-    conf8: conf8.toString(),
-    publishTime: CLOSE,
-    firstSubmitTs: CLOSE + 4,
     dayVoid: "NONE",
-    finalKind: "tierA",
-    finalTx: decisiveTx,
-    submissions: [earlier, decisive],
+    price8: ANSWER.toString(),
+    finalKind: "settled",
+    finalTx: id("settle-close"),
+    finalBlock: 1190,
+    settler: addr("keeper"),
+    round: {
+      roundId: ROUND.toString(),
+      phase: 1,
+      answer: ANSWER.toString(),
+      startedAt: CLOSE - 612,
+      updatedAt: CLOSE - 600,
+      ageAtBellSec: 600,
+    },
+    after: { kind: "next", roundId: (ROUND + 1n).toString(), updatedAt: CLOSE + 900 },
+    latestRoundIdAtSettle: (ROUND + 1n).toString(),
+    guards: {
+      corpAction: false,
+      oraclePaused: false,
+      answerOk: true,
+      ageSec: 600,
+      staleMaxSec: settlement.CL_STALE_MAX,
+      jumpRatio: "1.0087",
+      refPrice8: REF.toString(),
+    },
   },
-  crossCheck: {
-    available: true,
-    roundId: "18446744073709552113",
-    answer8: "19012000000",
-    updatedAt: CLOSE - 1_500,
-    fresh: false,
-    diffBps: "1",
-  },
-  open: null,
   markets: [
-    // ABOVE: outcome 1 (Yes) when the close is above the strike.
+    // ABOVE: outcome 1 (Yes) when the close is above the strike; $190.15 is 1.1% above $188.00.
     market("market-above", "ABOVE", [18_800_000_000n], 1),
-    // RANGE: the winner is the number of edges below the close (190.15 → bucket 2, 189–192).
+    // RANGE: the winner is the number of edges below the close (190.15 → bucket 2, 189–192), clear of both bands.
     market("market-range", "RANGE", [18_600_000_000n, 18_900_000_000n, 19_200_000_000n], 2),
   ],
   verification: null,
 };
 
-const v = await proof.verifyBundle(bundle, { block: 1204 });
-if (v.level !== 1 || !v.ok || !v.recomputeOk) throw new Error(`unexpected verification ${v.level}`);
+const v = await proof.verifyBundle(bundle);
+if (v.level !== 1 || !v.ok || !v.recomputeOk)
+  throw new Error(`unexpected verification ${v.level}: ${JSON.stringify(v.checks)}`);
 bundle.markets = bundle.markets.map((m, i) => ({ ...m, recomputed: v.markets[i] ?? null }));
 bundle.verification = {
   level: v.level,
@@ -129,7 +101,8 @@ bundle.verification = {
   notes: v.notes,
   recomputeOk: v.recomputeOk,
   verifier: v.verifier,
-  verifiedAtBlock: v.verifiedAtBlock,
+  rpc: v.rpc,
+  verifiedAtBlock: 1204,
 };
 
 const wire: Settlement = {
@@ -138,8 +111,8 @@ const wire: Settlement = {
     level: v.level,
     verifyOk: v.ok,
     recomputeOk: v.recomputeOk,
-    bytesUnavailable: false,
     builtBlock: 1204,
+    rpc: v.rpc,
   },
 };
 const out = join(here, "settlement.json");

@@ -32,7 +32,6 @@ export type Tab = (typeof TABS)[number];
 const KIND_TEXT: Readonly<Record<ApiMarket["kind"], string>> = {
   ABOVE: "Strike (closes above)",
   RANGE: "Range (close buckets)",
-  UPDOWN: "Up/down (close against the open)",
 };
 
 /** The API's rule, sentence by sentence (settlement, outcome, halt, void), as text. */
@@ -54,6 +53,10 @@ function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
     ["Base fee", bpsToPct(m.baseFeeBps)],
     ["Late fee ramp, max", bpsToPct(m.rampMaxBps)],
     ["Trading halts", etTime(m.haltTs)],
+    [
+      "Tie band",
+      m.tieBand ? `±${bpsToPct(m.tieBand.bps)} of the settlement price` : "Not recorded yet",
+    ],
   ];
   const equivalents = m.edgesShareEquivalent8.map((e) => price8ToUsd(BigInt(e)));
   return (
@@ -71,6 +74,15 @@ function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
         {equivalents.length > 0 &&
           ` Equivalent share prices ${equivalents.join(" · ")} (display only).`}
       </p>
+      {m.tieBand && (
+        <p>
+          Void zones, token terms:{" "}
+          {m.tieBand.zones8
+            .map(([lo, hi]) => `${price8ToUsd(BigInt(lo))} – ${price8ToUsd(BigInt(hi))}`)
+            .join(" · ")}
+          . A settlement price inside a zone voids the market.
+        </p>
+      )}
       <Rule rule={m.rule} />
       <a href="/field/liquidity">How the pool funds this market ↗</a>
     </div>

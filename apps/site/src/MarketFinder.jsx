@@ -13,14 +13,11 @@ import { Icon, go } from "./shared";
 const listings = universe.flatMap((asset) => [
   ...strikeLevels.map((level) => contract(asset, "Strike", level)),
   contract(asset, "Range", "daily"),
-  contract(asset, "Up/down", "daily"),
 ]);
 function describe(m) {
   return m.format === "Strike"
     ? pctOffset(m.offset) + " · " + price(m.strike)
-    : m.format === "Range"
-      ? "Five closing ranges"
-      : "Close versus open";
+    : "Three closing ranges";
 }
 export default function MarketFinder({ account }) {
   const ref = useRef(null),
@@ -157,7 +154,7 @@ export default function MarketFinder({ account }) {
           aria-label="Matching contracts"
         >
           {matches.map((m, i) => {
-            const o = m.format === "Range" ? 2 : 0;
+            const o = m.format === "Range" ? 1 : 0; // the middle of three intervals
             const p = chances(m, account.inventories[m.id])[o];
             return (
               <button

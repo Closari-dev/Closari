@@ -35,8 +35,7 @@ export function hasAccruals(info: BuilderInfo | null): boolean {
   return !!info && info.accruals.length > 0;
 }
 
-/** Outcome names without the market's edges, by on-chain index: strike 1 Yes / 0 No, up/down 1 Up / 0 Down,
- *  range buckets by number. */
+/** Outcome names without the market's edges, by on-chain index: strike 1 Yes / 0 No, range buckets by number. */
 export function outcomeLabel(kind: Kind, outcome: number): string {
   return outcomeName(kind, outcome);
 }

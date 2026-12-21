@@ -72,11 +72,9 @@ import type {
 import { intentFromApi, intentHash } from "../../src/live/tx/guard.ts";
 import { withMargin } from "../../src/live/tx/send.ts";
 
-// M5a copy/rules.ts, so the stub's rule reads as the API's does.
-const SETTLEMENT_RULE =
-  "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.";
-const VOID_RULE =
-  "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.";
+// The API's rule text comes from core (Chainlink settlement spec §11.9), so the stub reads as the API does.
+const SETTLEMENT_RULE = settlement.SETTLEMENT_RULE;
+const VOID_RULE = settlement.VOID_RULE;
 const price2 = (p8: bigint) =>
   `${p8 / 100_000_000n}.${(p8 % 100_000_000n).toString().padStart(8, "0").slice(0, 2)}`;
 function ruleOf(
@@ -89,10 +87,9 @@ function ruleOf(
   const outcome =
     kind === "ABOVE"
       ? `Outcome 1 if the ${ticker} settlement price for ${date} is above ${price2(edges[0] ?? 0n)}, else outcome 0.`
-      : kind === "RANGE"
-        ? `The winning outcome is the number of edges (${edges.map(price2).join(", ")}) below the ${ticker} settlement price for ${date}.`
-        : `Outcome 1 if the ${ticker} settlement price for ${date} is above the session's recorded open, else outcome 0.`;
+      : `The winning outcome is the number of edges (${edges.map(price2).join(", ")}) below the ${ticker} settlement price for ${date}.`;
   return {
+    text: settlement.CLOSE_RULE_TEXT,
     settlement: SETTLEMENT_RULE,
     outcome,
     halt: `Trading halts at ${new Date(haltTs * 1_000).toISOString()}.`,
@@ -100,7 +97,7 @@ function ruleOf(
   };
 }
 const CHAIN_ID = 31337;
-const KINDS: readonly Kind[] = ["ABOVE", "RANGE", "UPDOWN"];
+const KINDS: readonly Kind[] = ["ABOVE", "RANGE"]; // Kind 2 is reserved and never listed
 const STATES: readonly MarketState[] = ["TRADING", "RESOLVED", "VOIDED"];
 const WAD = 10n ** 18n;
 const RELAY_CAP = 20;
@@ -176,7 +173,12 @@ type Cfg = {
   baseFeeBps: number;
   rampMaxBps: number;
 };
-type DayRow = { refPrice8: bigint; multiplierSnapshot: bigint; markets: readonly Address[] };
+type DayRow = {
+  refPrice8: bigint;
+  multiplierSnapshot: bigint;
+  tieBandBps: number;
+  markets: readonly Address[];
+};
 type Listed = { address: Address; ticker: string; token: Address; index: number; day: DayRow };
 type TradeLog = {
   address: Address;
@@ -337,6 +339,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
     const volume = mine.reduce((a, x) => a + (x.args.gross ?? 0n), 0n);
     const kind = KINDS[cfg.kind] as Kind;
     // M5a encodeMarket: the prices after the last trade (read here from the chain, which equals them), else the prior.
+    // The API's market view: the day's band and each edge's tie zone, token terms and the share equivalent.
+    const zones = cfg.edges.map((e) => settlement.tieZoneBounds(e, l.day.tieBandBps));
     const m: ApiMarket = {
       address: getAddress(l.address),
       token: getAddress(l.token),
@@ -370,6 +374,17 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       volume: s(volume),
       trades: mine.length,
       rule: ruleOf(kind, l.ticker, date, cfg.edges, Number(cfg.haltTs)),
+      tieBand: {
+        bps: l.day.tieBandBps,
+        zones8: zones.map(([lo, hi]) => [s(lo), s(hi)] as [string, string]),
+        zonesShare8: zones.map(
+          ([lo, hi]) =>
+            [
+              s(units.shareEquivalent(lo, cfg.multiplierSnapshot)),
+              s(units.shareEquivalent(hi, cfg.multiplierSnapshot)),
+            ] as [string, string],
+        ),
+      },
     };
     return m;
   }
@@ -782,7 +797,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       token: getAddress(o.tokens.NVDA ?? zeroAddress),
       ticker: "NVDA",
       date,
-      tier: "A",
+      roundAgeAtBellSec: 600,
       final: true,
       dayVoid: "NONE",
       proofLevel: 1,
@@ -797,7 +812,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         lagSeconds: 0,
         lastReconcile: ts,
         lastMonitor: ts,
-        schemaVersion: 1,
+        schemaVersion: 3,
         halted: null,
       },
       alerts: {

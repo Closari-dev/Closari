@@ -78,8 +78,8 @@ export function Roadmap() {
     </section>
   );
 }
-const examples = ["$190.00", "5 intervals", "09:30 ET"];
-const labels = ["Strike", "Range", "Up/down"];
+const examples = ["$190.00", "3 intervals"];
+const labels = ["Strike", "Range"];
 function Study({ story }) {
   const [setting, setSetting] = useState(0),
     [quantity, setQuantity] = useState(100);
@@ -194,7 +194,6 @@ function Study({ story }) {
               [
                 "Does NVIDIA finish above the token strike?",
                 "Which TSLA interval contains the closing price?",
-                "Does SPY finish above its opening reference?",
               ][setting]
             }
           </p>
@@ -224,7 +223,7 @@ function Study({ story }) {
             {
               [
                 "Buying and selling halt. The market keeps its reserved budget.",
-                "The first Pyth regular-session update in the bell second takes priority.",
+                "The last Chainlink round written at or before the bell sets the price, accurate to ±0.5%.",
                 "If a stock still has no usable submitted price, its markets void for the day.",
               ][setting]
             }

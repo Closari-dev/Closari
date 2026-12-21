@@ -8,6 +8,7 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
+  proof,
   settlement,
 } from "@closari/core";
 import { type LogFilter, type Logger, LogPager } from "@closari/service";
@@ -16,12 +17,14 @@ import {
   type Address,
   BaseError,
   type ContractFunctionReturnType,
+  ContractFunctionRevertedError,
   decodeEventLog,
   erc20Abi,
   getAbiItem,
   getAddress,
   type Hex,
   type Log,
+  type PublicClient,
   pad,
   TimeoutError,
   toEventSelector,
@@ -232,6 +235,26 @@ export class ChainReader {
   /** The latest block. */
   head(): Promise<Head> {
     return this.guard("head", () => this.p.getBlock());
+  }
+
+  /** core's proof.ChainReader over this reader's port (Chainlink settlement spec C21: level 2, the latest block).
+   *  Its reads go through the same limiter as every other read. The port turns every error into a fixed code: a
+   *  decoded revert (SIMULATION_REVERTED) is handed back as a contract revert, which the verifier reads as an absent
+   *  round; every other failure stays a failed read, so the checks that needed it are not run. */
+  proofReader(): proof.ChainReader {
+    const client = {
+      readContract: async (c: ReadCall) => {
+        try {
+          return await this.p.read(c);
+        } catch (e) {
+          if (e instanceof ApiFailure && e.code === "SIMULATION_REVERTED")
+            throw new ContractFunctionRevertedError({ abi: [], functionName: c.functionName });
+          throw e;
+        }
+      },
+      getBlockNumber: async () => (await this.p.getBlock()).number,
+    } as unknown as PublicClient;
+    return proof.viemChainReader(client, false);
   }
 
   chainId(): Promise<number> {

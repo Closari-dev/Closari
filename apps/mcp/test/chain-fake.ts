@@ -28,7 +28,6 @@ export const CONTRACTS = {
   pool: addr(0xc3),
   oracle: addr(0xc4),
   router: addr(0xc5),
-  pyth: addr(0xc6),
   staking: addr(0xc7),
   usdg: addr(0xc8),
   clsr: addr(0xc9),
@@ -61,9 +60,10 @@ export function dayListedLog(
     eventName: "DayListed",
     args: { token: o.token ?? addr(0x70), dayId: o.dayId ?? 20_000 },
   }) as Hex[];
+  // DayListed(token, dayId, int64 refPrice8, uint80 refRoundId, uint256 multiplier, address[] markets)
   const data = encodeAbiParameters(
-    [{ type: "int64" }, { type: "uint256" }, { type: "address[]" }],
-    [100_00000000n, 10n ** 18n, markets],
+    [{ type: "int64" }, { type: "uint80" }, { type: "uint256" }, { type: "address[]" }],
+    [100_00000000n, 0n, 10n ** 18n, markets],
   );
   return baseLog(o.factory ?? FACTORY, block, topics, data);
 }
@@ -140,7 +140,6 @@ export class FakeChain implements ChainPort {
       staking: c.staking,
     }))
       this.on(c.factory, fn, v);
-    this.on(c.oracle, "pyth", c.pyth);
     this.on(c.pool, "USDG", c.usdg);
     this.on(c.staking, "token", c.clsr);
     return this;

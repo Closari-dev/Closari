@@ -50,7 +50,7 @@ const exits = [
         fn: "sell(outcome, sh, minNet, deadline, builder)",
         file: "LMSRMarket.sol",
         who: "The share owner. It sells the caller’s own shares and pays the caller.",
-        when: "While the market trades, before its halt (`haltTs`, 10 minutes before the session close) and no later than `deadline`. It reverts while the stock token’s multiplier differs from the one fixed at listing, while a multiplier change is set to take effect between the listing and an hour after the close, while the token’s oracle is paused, and on an up/down market from the open time until the open price is recorded. `sh` is the number of shares to sell, in base units. It reverts if the amount after the fee is below `minNet`, or if the sale would push a price past the contract’s bounds (split a very large sale). `builder` can be the zero address.",
+        when: "While the market trades, before its halt (`haltTs`, 10 minutes before the session close) and no later than `deadline`. It reverts while the stock token’s multiplier differs from the one fixed at listing, while a multiplier change is set to take effect between the listing and an hour after the close, and while the token’s oracle is paused. `sh` is the number of shares to sell, in base units. It reverts if the amount after the fee is below `minNet`, or if the sale would push a price past the contract’s bounds (split a very large sale). `builder` can be the zero address.",
       },
     ],
   },
@@ -108,67 +108,31 @@ const exits = [
     group: "Settlement steps and void fallbacks",
     rows: [
       {
-        // SettlementOracle.submitClose, _checkSubmit, _width, _price
-        want: "Submit the closing price",
+        // SettlementOracle.settleClose, _closeRound, _guards
+        want: "Settle the day's close",
         contract: "Settlement oracle",
-        fn: "submitClose(token, dayId, tier, pythUpdate, clRoundId)",
+        fn: "settleClose(token, dayId, roundId)",
         file: "SettlementOracle.sol",
-        who: "Anyone with a signed Pyth price update. The call pays Pyth’s update fee in ETH; any excess is refunded.",
-        when: "From the session close (`closeTs`) until 2 hours (7,200 s) after it, for the first price. A higher tier can replace it within 30 minutes (1,800 s) of the first submission. `tier` is a number: C is 1, B is 2 and A is 3 (0 means none), and a higher tier is a higher number. The update must be published in the close second (tier A), the 5 seconds before it (tier B) or the 60 seconds before it (tier C). A tier A price is final at once. `clRoundId` names the last Chainlink round at or before the close (0 when the feed’s current phase has none).",
-      },
-      {
-        // SettlementOracle.finalizeClose
-        want: "Finalize a lower-tier closing price",
-        contract: "Settlement oracle",
-        fn: "finalizeClose(token, dayId)",
-        file: "SettlementOracle.sol",
-        who: "Anyone.",
-        when: "At least 30 minutes (1,800 s) after the first close price for that day was submitted, while the day is not final.",
+        who: "Anyone. No fee and no price data: the call names a Chainlink round and the oracle checks it against the feed. The caller receives the close bounty.",
+        when: "After the session close (`closeTs`) until 2 hours (7,200 s) after it, while the day is not final. The day is final at once. `roundId` must be the last round of the token's Chainlink proxy (`clFeed` in the factory's `dayInfo(token, dayId)`) written at or before `closeTs`; any other id reverts. To find it, read `latestRoundData()` on the proxy and step back with `getRoundData(roundId)` until `updatedAt` is at or before `closeTs`. Round ids are `phase << 64 | n`; if round 1 of the current phase was written after `closeTs`, look in the phase before it. The price is the Chainlink price at the bell, accurate to ±0.5%.",
       },
       {
         // SettlementOracle.voidExpired
-        want: "Void a day that has no closing price",
+        want: "Void a day nobody settled",
         contract: "Settlement oracle",
         fn: "voidExpired(token, dayId)",
         file: "SettlementOracle.sol",
         who: "Anyone.",
-        when: "When no close price was submitted and more than 2 hours (7,200 s) have passed since the session close. The day becomes final as a void, and `settleMarkets` then voids its markets.",
+        when: "When the day is not final and more than 2 hours (7,200 s) have passed since the session close. The day becomes final as a void, and `settleMarkets` then voids its markets.",
       },
       {
-        // SettlementOracle.recordOpen, _checkSubmit, _width, _price
-        want: "Record the opening price of an up/down market",
-        contract: "Settlement oracle",
-        fn: "recordOpen(token, dayId, tier, pythUpdate)",
-        file: "SettlementOracle.sol",
-        who: "Anyone with a signed Pyth price update. The call pays Pyth’s update fee in ETH; any excess is refunded.",
-        when: "Days with an up/down market only. From the session open (`openTs`) until 2 hours (7,200 s) after it, for the first price; a higher tier within 30 minutes (1,800 s) of the first. `tier` is a number: C is 1, B is 2 and A is 3 (0 means none), and a higher tier is a higher number. The update must be published in the open second (tier A), or within 5 seconds (tier B) or 60 seconds (tier C) after it. A tier A price is final at once. An update with a bad price or too wide a confidence band reverts (`BadOpen`): the open stays unset and a higher tier can still land.",
-      },
-      {
-        // SettlementOracle.finalizeOpen
-        want: "Finalize a lower-tier opening price",
-        contract: "Settlement oracle",
-        fn: "finalizeOpen(token, dayId)",
-        file: "SettlementOracle.sol",
-        who: "Anyone.",
-        when: "Days with an up/down market: at least 30 minutes (1,800 s) after the first open price was submitted, while the open is not final.",
-      },
-      {
-        // SettlementOracle.voidNoOpen
-        want: "Void an up/down market that has no opening price",
-        contract: "Settlement oracle",
-        fn: "voidNoOpen(token, dayId)",
-        file: "SettlementOracle.sol",
-        who: "Anyone.",
-        when: "Days with an up/down market: when no open price was submitted and more than 2 hours (7,200 s) have passed since the session open. It voids the up/down market if it still trades.",
-      },
-      {
-        // SettlementOracle.settleMarkets, _settle, _syncOpen
+        // SettlementOracle.settleMarkets, _settle, _tie
         want: "Resolve or void the day’s markets",
         contract: "Settlement oracle",
         fn: "settleMarkets(token, dayId, from, to)",
         file: "SettlementOracle.sol",
         who: "Anyone.",
-        when: "Once the day’s close is final. It settles the markets at index `from` up to, not including, `to`, and skips markets that are already final. A market voids when the day is void, when a strike or interval edge is inside the price’s confidence band, or, for up/down, when there is no usable open or the close and the open are within their combined confidence bands. Otherwise it resolves.",
+        when: "Once the day’s close is final. It settles the markets at index `from` up to, not including, `to`, and skips markets that are already final. A market voids when the day is void, or when a strike or interval edge lies within the day's tie band (0.5% at launch) of the settlement price. Otherwise it resolves.",
       },
     ],
   },
@@ -365,8 +329,8 @@ function IfClosariStops() {
             so 1 USDG is 1000000. A market’s <code>state()</code> is 0 while it
             trades, 1 once resolved and 2 once voided; <code>finalInfo()</code>{" "}
             gives the winning outcome or the void prices. On chain, outcome 1
-            of an above-strike market is Yes, outcome 1 of an up/down market is
-            Up, and range intervals are numbered from 0, lowest first.
+            of an above-strike market is Yes, and range intervals are numbered
+            from 0, the lowest interval at 0.
           </p>
           <p>
             In the oracle calls, <code>token</code> is the stock token’s address

@@ -39,7 +39,6 @@ type Wire<T, W extends { [K in keyof W]: K extends keyof T ? unknown : never }> 
 
 export type Kind = ApiMarket["kind"];
 export type MarketState = ApiMarket["state"];
-export type Tier = StatusSettlement["tier"];
 /** envelope.ts Meta: the blocks are null before the indexer has a cursor or the head is read. */
 export type Meta = Out["status"]["get"]["meta"];
 export type Envelope<T> = { data: T; meta: Meta };
@@ -55,7 +54,6 @@ export const ERROR_CODES = [
   "RATE_LIMITED",
   "MARKET_NOT_TRADING",
   "MARKET_HALTED",
-  "AWAITING_OPEN",
   "CORPORATE_ACTION_STOP",
   "SIMULATION_REVERTED",
   "INTENT_EXPIRED",
@@ -164,13 +162,14 @@ export type RelayStatus = NonNullable<RawIntent["relay"]>["status"];
 /** procs/intents.ts: what the API knows about one built intent and its relay. */
 export type IntentStatus = RawIntent;
 type RawPositions = Data<Out["positions"]["get"]>;
-/** procs/positions.ts encodePosition. */
-export type Position = Item<RawPositions["positions"]>;
+/** procs/positions.ts encodePosition. `kind` is core's kindName of a listed market: ABOVE or RANGE, since kind 2
+ *  is reserved and never listed (Chainlink settlement spec C11; encode.ts marketKind). */
+export type Position = Narrow<Item<RawPositions["positions"]>, { kind: Kind }>;
 /** procs/positions.ts claimables: read live, only amounts above 0. */
 export type ClaimableEntry = Item<RawPositions["claimable"]>;
 export type DeferredClaim = Item<RawPositions["deferred"]>;
 /** procs/positions.ts positions.get: positions with shares above 0. */
-export type Positions = RawPositions;
+export type Positions = Narrow<RawPositions, { positions: Position[] }>;
 type RawAccount = Data<Out["accounts"]["get"]>;
 /** procs/accounts.ts: `result` is final for final markets, else an estimate at the latest prices. */
 export type PnlRow = Narrow<Item<RawAccount["pnl"]>, { basis: "FINAL" | "ESTIMATE" }>;
@@ -183,6 +182,7 @@ export type Account = Narrow<
   RawAccount,
   {
     pnl: PnlRow[];
+    positions: Position[];
     staking: Narrow<
       RawAccount["staking"],
       {
@@ -290,13 +290,13 @@ export type KeyLinked = Data<Out["keys"]["link"]>;
 
 type Msg<T extends DbStreamMessage["type"]> = Extract<DbStreamMessage, { type: T }>;
 /** packages/db/src/notify.ts StreamMessage (the NOTIFY payloads, exactly the stream's server messages), plus
- *  stream.ts's heartbeat and error. Addresses and hashes are the indexer's checksummed hex; the tier and void
- *  names are core's (settlement.tierName, voidReasonName). An error naming an unknown channel carries it. */
+ *  stream.ts's heartbeat and error. Addresses and hashes are the indexer's checksummed hex; the void names are
+ *  core's (settlement.voidReasonName). An error naming an unknown channel carries it. */
 export type StreamMessage =
   | Narrow<Msg<"trade">, { market: Address; tx: Hex; owner: Address; builder: Address | null }>
   | Narrow<Msg<"prices">, { market: Address }>
   | Narrow<Msg<"market">, { market: Address; voidReason: ApiMarket["voidReason"] }>
-  | Narrow<Msg<"settlement">, { token: Address; tier: Tier; dayVoid: StatusSettlement["dayVoid"] }>
+  | Narrow<Msg<"settlement">, { token: Address; dayVoid: StatusSettlement["dayVoid"] }>
   | Msg<"pool">
   | Msg<"reorg">
   | { type: "heartbeat"; indexedBlock: number | null; headBlock: number | null }

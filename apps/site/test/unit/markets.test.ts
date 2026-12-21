@@ -42,7 +42,7 @@ function market(over: Partial<ApiMarket>): ApiMarket {
     ...over,
   } as ApiMarket;
 }
-const pcts = [-500, -200, -100, 100, 200, 500];
+const pcts = [-500, -300, -150, 150, 300, 500]; // the factory's C13 strike template
 const aboves = pcts.map((p) =>
   market({ edges8: [((REF * BigInt(10_000 + p)) / 10_000n).toString()] }),
 );
@@ -59,7 +59,7 @@ describe("markets", () => {
       ...(m as ApiMarket),
       slot: [0, 2, 5][i] as number,
     }));
-    expect(partial.map((m) => levelOf(m, partial))).toEqual([-500, -100, 500]);
+    expect(partial.map((m) => levelOf(m, partial))).toEqual([-500, -150, 500]);
     expect(levelOf({ ...(partial[0] as ApiMarket), slot: 9 }, partial)).toBeNull();
     expect(levelOf(market({ kind: "RANGE" }), [])).toBeNull();
   });
@@ -95,23 +95,14 @@ describe("markets", () => {
     // The API sends no reference price, so a Range market shows no single equivalent.
     expect(v.shareEquivalent8).toBeNull();
   });
-  test("UPDOWN view", () => {
-    const m = market({ kind: "UPDOWN", edges8: [] });
-    const v = toMarketView(m, [m]);
-    expect(v.labels).toEqual(["Down", "Up"]);
-    expect(v.question).toBe("Will NVDA close above its open?");
-    expect(v.level).toBeNull();
-    expect(v.format).toBe("Up/down");
-  });
   test("pickMarket", () => {
     const range = market({ kind: "RANGE", outcomes: 5, edges8: ["1", "2", "3", "4"] });
-    const ud = market({ kind: "UPDOWN", edges8: [] });
-    const list = [...shuffled, range, ud];
-    const q = { ticker: "NVDA", format: "Strike" as const, level: 200, address: null };
+    const list = [...shuffled, range];
+    const q = { ticker: "NVDA", format: "Strike" as const, level: 300, address: null };
     expect(pickMarket(list, q)).toBe(aboves[4] as ApiMarket);
-    expect(pickMarket(list, { ...q, level: null })).toBe(aboves[3] as ApiMarket);
-    expect(pickMarket(list, { ...q, format: "Range", level: 200 })).toBe(range);
-    expect(pickMarket(list, { ...q, address: ud.address })).toBe(ud);
+    expect(pickMarket(list, { ...q, level: null })).toBe(aboves[3] as ApiMarket); // default +1.5%
+    expect(pickMarket(list, { ...q, format: "Range", level: 300 })).toBe(range);
+    expect(pickMarket(list, { ...q, address: range.address })).toBe(range);
     expect(pickMarket(list, { ...q, ticker: "ZZZ" })).toBeNull();
   });
 });

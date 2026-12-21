@@ -158,12 +158,6 @@ export function MarketTerms({ market, account }) {
           .
         </p>
       )}
-      {format === "Up/down" && (
-        <p>
-          The paper opening reference is {price(market.strike)} per token.
-          Up/down uses the sum of the opening and closing confidence bands.
-        </p>
-      )}
       <a href="/field/liquidity">How the pool funds this market ↗</a>
     </div>
   );
@@ -178,8 +172,8 @@ export function SettlementStatus() {
       </div>
       <dl>
         {[
-          ["Pyth update", "Due at 16:00 ET"],
-          ["Chainlink cross-check", "Round pending"],
+          ["Chainlink round at the bell", "Due at 16:00 ET"],
+          ["Round after the bell", "Pending"],
           ["Claimable / deferred", "0.00 / 0.00 USDG"],
         ].map(([k, v]) => (
           <div key={k}>
@@ -189,9 +183,11 @@ export function SettlementStatus() {
         ))}
       </dl>
       <p>
-        The closing proof records the signed Pyth update and any eligible
-        Chainlink round. A round older than 15 minutes is skipped. At this
-        pre-close snapshot, the proof and payout are pending.
+        The closing record names the last Chainlink round written at or
+        before the bell and the round after it. The price is the Chainlink
+        price at the bell, accurate to ±0.5%; a strike or edge within 0.5% of
+        it voids the market. At this pre-close snapshot, the record and payout
+        are pending.
       </p>
       <a href="/docs/settlement">Read the settlement rules ↗</a>
     </div>

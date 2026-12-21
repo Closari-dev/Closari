@@ -41,8 +41,9 @@ import status from "../fixtures/api/status.json" with { type: "json" };
 import trades from "../fixtures/api/trades.json" with { type: "json" };
 
 const typed = {
-  markets: markets as Paged<ApiMarket>,
-  market: market as Envelope<ApiMarketDetail>,
+  // JSON imports type tuples as arrays (tieBand.zones8), hence the casts through unknown.
+  markets: markets as unknown as Paged<ApiMarket>,
+  market: market as unknown as Envelope<ApiMarketDetail>,
   quoteBuy: quoteBuy as Envelope<Quote>,
   quoteSell: quoteSell as Envelope<Quote>,
   history: history as Envelope<History>,
@@ -93,19 +94,33 @@ describe("api fixtures", () => {
     expect(Object.keys(typed)).toHaveLength(19);
   });
 
-  test("markets: 8 NVDA (6 ABOVE, 1 RANGE, 1 UPDOWN) and 8 TSLA", () => {
+  test("markets: 7 NVDA (6 ABOVE, 1 RANGE) and 7 TSLA, each with its tie band", () => {
     const nvda = typed.markets.data.filter((m) => m.ticker === "NVDA");
     const tsla = typed.markets.data.filter((m) => m.ticker === "TSLA");
-    expect(nvda).toHaveLength(8);
-    expect(tsla).toHaveLength(8);
+    expect(nvda).toHaveLength(7);
+    expect(tsla).toHaveLength(7);
     expect(nvda.every((m) => m.date === "2026-11-25")).toBe(true);
     const count = (k: string) => nvda.filter((m) => m.kind === k).length;
-    expect([count("ABOVE"), count("RANGE"), count("UPDOWN")]).toEqual([6, 1, 1]);
+    expect([count("ABOVE"), count("RANGE")]).toEqual([6, 1]);
+    for (const m of typed.markets.data) {
+      expect(m.tieBand?.bps).toBe(50);
+      expect(m.tieBand?.zones8).toHaveLength(m.edges8.length);
+    }
   });
 
   test("status reports the relay gas ceiling and the fee-cap error is typed", () => {
     expect(typed.status.data.relay.caps.maxGasPerTrade).toBe("600000");
     expect(typed.errorRelayFeeCap.error.code).toBe("RELAY_FEE_CAP");
+  });
+
+  test("market rules carry core's settlement and void sentences", async () => {
+    const { settlement } = await import("@closari/core");
+    for (const m of [...typed.markets.data, typed.market.data]) {
+      expect(m.rule.text).toBe(settlement.CLOSE_RULE_TEXT);
+      expect(m.rule.settlement).toBe(settlement.SETTLEMENT_RULE);
+      expect(m.rule.void).toBe(settlement.VOID_RULE);
+    }
+    expect(typed.status.data.indexer.schemaVersion).toBe(3);
   });
 
   test("big integers are decimal strings", () => {
@@ -156,6 +171,7 @@ describe("api fixtures", () => {
       "volume",
       "trades",
       "rule",
+      "tieBand",
     ].sort();
     for (const m of typed.markets.data) expect(keys(m)).toEqual(MARKET);
     expect(keys(typed.market.data)).toEqual([...MARKET, "live"].sort());
@@ -164,8 +180,10 @@ describe("api fixtures", () => {
       "halt",
       "outcome",
       "settlement",
+      "text",
       "void",
     ]);
+    expect(keys(typed.markets.data[0]?.tieBand ?? {})).toEqual(["bps", "zones8", "zonesShare8"]);
     expect(Array.isArray(typed.quoteBuy.data.priceAfterWad)).toBe(true);
     expect(keys(typed.history.data)).toEqual([
       "from",

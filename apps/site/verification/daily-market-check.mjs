@@ -32,21 +32,18 @@ for (const asset of universe) {
     assert.ok(q.priceAfter > m.probabilities[0]);
     assert.ok(q.fee >= q.value * 0.005 && q.fee - q.value * 0.005 < 0.000001);
   }
-  for (const kind of ["Range", "Up/down"]) {
+  for (const kind of ["Range"]) {
     const m = contract(asset, kind, "daily");
     ids.add(m.id);
     links.add(marketPath(m));
-    assert.equal(m.labels.length, kind === "Range" ? 5 : 2);
+    assert.equal(m.labels.length, 3);
   }
 }
-assert.equal(ids.size, 96);
-assert.equal(links.size, 96);
+assert.equal(ids.size, 84);
+assert.equal(links.size, 84);
 const [nvda, tsla] = universe;
 assert.equal(contract(nvda, "Strike", 100).strike, 190);
-assert.deepEqual(
-  contract(tsla, "Range", "daily").boundaries,
-  [392, 398, 402, 408],
-);
+assert.deepEqual(contract(tsla, "Range", "daily").boundaries, [394, 406]);
 const fill = {
   ticker: "NVDA",
   format: "Strike",
@@ -75,5 +72,5 @@ assert.equal(
   true,
 );
 console.log(
-  "96 daily market identities and links, strike rounding, fee precision, quote impact, scope of inventory and earlier paper positions verified.",
+  "84 daily market identities and links, strike rounding, fee precision, quote impact, scope of inventory and earlier paper positions verified.",
 );

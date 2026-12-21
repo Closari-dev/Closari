@@ -50,7 +50,7 @@ export const listMarkets = defineTool({
       .regex(/^[A-Za-z0-9.]{1,12}$/)
       .optional()
       .describe(FIELD.ticker),
-    kind: z.enum(["ABOVE", "RANGE", "UPDOWN"]).optional().describe(FIELD.kind),
+    kind: z.enum(["ABOVE", "RANGE"]).optional().describe(FIELD.kind),
     state: z.enum(["TRADING", "RESOLVED", "VOIDED"]).optional().describe(FIELD.state),
     limit: z.number().int().min(1).max(100).default(20).describe(FIELD.limit),
     cursor: z.string().max(400).optional().describe(FIELD.cursor),

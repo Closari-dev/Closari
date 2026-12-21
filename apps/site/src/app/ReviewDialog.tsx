@@ -292,7 +292,7 @@ export default function ReviewDialog({
       if (buying) {
         // The ticket gated on the region; check again at the action (defence in depth).
         requireAllowed(geo, "buy");
-        // r.outcome is the on-chain index the ticket picked (ABOVE 1 = Yes, UPDOWN 1 = Up).
+        // r.outcome is the on-chain index the ticket picked (ABOVE 1 = Yes, RANGE by bucket).
         const res = await buy(deps, buyInput(view, r, relayAllowed), onStep);
         const path =
           res.path === "relay" ? "Sent by the Closari relayer." : "Sent from your wallet.";
