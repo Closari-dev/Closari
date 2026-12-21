@@ -2,8 +2,10 @@
 pragma solidity 0.8.28;
 
 import {SettlementOracle} from "../src/SettlementOracle.sol";
+import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
 import {ISettlementOracle} from "../src/interfaces/ISettlementOracle.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
+import {SettlementOracleHarness} from "./harness/SettlementOracleHarness.sol";
 import {MockProxy} from "./mocks/MockProxy.sol";
 import {SettlementFixture} from "./utils/SettlementFixture.sol";
 
@@ -157,6 +159,19 @@ contract SettlementOracleCloseTest is SettlementFixture {
         assertEq(_close().updatedAt, FC);
     }
 
+    /// I18 boundary (§4.2 step 2): the next round written exactly at the bell is the close round, so the hint before
+    /// it is not.
+    function test_hint_nextRoundExactlyAtTheBell_makesThePreviousOneBad() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 60);
+        uint80 r4 = _roundAt(P + 1, FC);
+        vm.warp(FC + 1);
+        _expectSettleRevert(r3, ISettlementOracle.BadRound.selector);
+        _settle(r4);
+        assertEq(_close().roundId, r4);
+        assertEq(_close().price8, P + 1);
+    }
+
     /// §4.1: a round observed before the bell but written after it is not the close round.
     function test_hint_observedBeforeTheBell_writtenAfter_doesNotCount() public {
         _listAndFund();
@@ -192,6 +207,33 @@ contract SettlementOracleCloseTest is SettlementFixture {
         assertEq(_close().roundId, r3);
     }
 
+    /// I18 boundary (§4.2 step 3): a new phase whose earliest round is written exactly at the bell holds a round at
+    /// or before it, so the old phase cannot be hinted.
+    function test_hint_newPhaseStartingExactlyAtTheBell_takesPrecedence() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 60);
+        uint80 first2 = _id(2, 1);
+        feed.setRound(first2, P + 2, FC);
+        vm.warp(FC + 1);
+        _expectSettleRevert(r3, ISettlementOracle.PhaseMismatch.selector);
+        _settle(first2);
+        assertEq(_close().roundId, first2);
+        assertEq(_close().price8, P + 2);
+    }
+
+    /// I18 boundary (§4.2 step 3): the old aggregator keeps writing after the bell before the switch; its round after
+    /// the hint exists but is after the bell, so the hint is the close round.
+    function test_hint_oldPhaseWritesAfterTheBell_thenTheSwitch() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 60);
+        _roundAt(P + 5, FC + 50);
+        feed.setRound(_id(2, 1), P + 9, FC + 100);
+        vm.warp(FC + 200);
+        _settle(r3);
+        assertEq(_close().roundId, r3);
+        assertEq(_close().price8, P);
+    }
+
     function test_hint_previousPhase_refusedWhenTheCurrentPhaseHasARoundBeforeTheBell() public {
         _listAndFund();
         uint80 r3 = _roundAt(P, FC - 120);
@@ -225,6 +267,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         vm.warp(FC + 200);
         _settle(r3);
         assertTrue(_close().final_);
+        assertEq(_close().roundId, r3);
     }
 
     /// The same with the old aggregator switched to reverting after the phase change, through its own setter (the
@@ -331,19 +374,21 @@ contract SettlementOracleCloseTest is SettlementFixture {
         }
     }
 
-    function _closeAtAge(int256 answer, uint256 age) internal {
-        uint80 rid = _roundAt(answer, FC - age);
+    /// A consistent feed: FRI is listed from a round written `age` before the bell, and the feed writes nothing more
+    /// before the bell, so that round is also the close round.
+    function _closeFromListingRoundOfAge(uint256 age) internal {
+        uint80 rid = _listAndFundFromRoundAt(P, FC - age);
         vm.warp(FC + 5);
         _settle(rid);
+        assertEq(_close().roundId, rid);
     }
 
     function test_guard_stale_boundary() public {
-        _listAndFund();
         uint256 snap = vm.snapshotState();
-        _closeAtAge(P, 87_300);
+        _closeFromListingRoundOfAge(87_300);
         assertEq(_void(), uint8(NONE), "exactly CL_STALE_MAX old is usable");
         vm.revertToState(snap);
-        _closeAtAge(P, 87_301);
+        _closeFromListingRoundOfAge(87_301);
         assertEq(_void(), uint8(ISettlementOracle.VoidReason.STALE));
         assertEq(_close().price8, P);
     }
@@ -366,25 +411,47 @@ contract SettlementOracleCloseTest is SettlementFixture {
         assertEq(_void(), uint8(ISettlementOracle.VoidReason.BAD_PRICE));
     }
 
-    function test_guard_order() public {
-        _listAndFund();
+    /// Guards 1 and 2 before 4, end to end on a consistent feed (a stale close round that is the listing's round).
+    function test_guard_order_endToEnd() public {
+        uint80 rid = _listAndFundFromRoundAt(P, FC - 87_301);
+        vm.warp(FC + 5);
         uint256 snap = vm.snapshotState();
         nvda.setMultiplier(2e18);
         nvda.setOraclePaused(true);
-        _closeAtAge(0, 90_000);
+        _settle(rid);
         assertEq(_void(), uint8(ISettlementOracle.VoidReason.CORP_ACTION), "1 before 2");
         vm.revertToState(snap);
         snap = vm.snapshotState();
         nvda.setOraclePaused(true);
-        _closeAtAge(0, 90_000);
-        assertEq(_void(), uint8(ISettlementOracle.VoidReason.ORACLE_PAUSED), "2 before 3");
+        _settle(rid);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.ORACLE_PAUSED), "2 before 4");
         vm.revertToState(snap);
-        snap = vm.snapshotState();
-        _closeAtAge(0, 90_000);
-        assertEq(_void(), uint8(ISettlementOracle.VoidReason.BAD_PRICE), "3 before 4");
+        _settle(rid);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.STALE), "4");
+    }
+
+    /// The whole order through the harness, on the listed day's snapshot. Guard 3 or 5 together with 4 cannot be built
+    /// from a consistent one-phase feed: a stale close round is older than the listing, so it is the listing's own
+    /// reference round (positive, on scale, equal to refPrice8).
+    function test_guard_order_allPairs() public {
+        _listAndFund();
+        IMarketFactory.DayInfo memory d = factory.dayInfo(address(nvda), FRI);
+        SettlementOracleHarness h = new SettlementOracleHarness();
+        uint256 old = FC - 90_000;
+        uint256 snap = vm.snapshotState();
+        nvda.setMultiplier(2e18);
+        nvda.setOraclePaused(true);
+        assertEq(h.guards(address(nvda), d, 0, old), uint8(ISettlementOracle.VoidReason.CORP_ACTION), "1 before 2");
         vm.revertToState(snap);
-        _closeAtAge(int256(P) * 3, 90_000);
-        assertEq(_void(), uint8(ISettlementOracle.VoidReason.STALE), "4 before 5");
+        nvda.setOraclePaused(true);
+        assertEq(h.guards(address(nvda), d, 0, old), uint8(ISettlementOracle.VoidReason.ORACLE_PAUSED), "2 before 3");
+        vm.revertToState(snap);
+        assertEq(h.guards(address(nvda), d, 0, old), uint8(ISettlementOracle.VoidReason.BAD_PRICE), "3 before 4");
+        assertEq(
+            h.guards(address(nvda), d, int256(P) * 3, old), uint8(ISettlementOracle.VoidReason.STALE), "4 before 5"
+        );
+        assertEq(h.guards(address(nvda), d, int256(P) * 3, FC - 60), uint8(ISettlementOracle.VoidReason.BAD_PRICE), "5");
+        assertEq(h.guards(address(nvda), d, P, FC - 60), uint8(NONE));
     }
 
     // ------------------------------------------------------------ the listing snapshot (I17) and units (I11)

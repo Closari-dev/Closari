@@ -85,6 +85,39 @@ contract SettlementOracleSettleTest is SettlementFixture {
         assertEq(_winner(6), 1);
     }
 
+    /// `s`: [the highest S that ties above the edge, one unit more, the lowest S that ties below it, one unit less].
+    ///      Inside the band market `i` voids TIE_ZONE; one unit outside it resolves (1 above the edge, 0 below).
+    function _assertBand(uint256 i, int64[4] memory s) internal {
+        for (uint256 k; k < 4; ++k) {
+            uint256 snap = vm.snapshotState();
+            _closeAt(s[k]);
+            _settleAll();
+            if (k % 2 == 0) {
+                assertEq(_reason(i), TIE, "inside the band, inclusive");
+            } else {
+                assertEq(uint8(_m(i).state()), uint8(ILMSRMarket.State.Resolved), "one unit outside the band");
+                assertEq(_winner(i), k == 1 ? 1 : 0);
+            }
+            vm.revertToState(snap);
+        }
+    }
+
+    /// The lower RANGE edge 185.50, which is also ABOVE market 2: 186.43216080 and 184.57711443 tie, one unit further
+    /// out does not (|S − E| × 10,000 ≤ 50 × S).
+    function test_settle_tieBand_lowerRangeEdge_andItsStrike() public {
+        mk = _listAndFund();
+        int64[4] memory s = [int64(18_643_216_080), 18_643_216_081, 18_457_711_443, 18_457_711_442];
+        _assertBand(6, s);
+        _assertBand(2, s);
+    }
+
+    /// An ABOVE strike that is no range edge, 178.50 (market 0): 179.39698492 and 177.61194030 tie, one unit further
+    /// out does not.
+    function test_settle_tieBand_aboveOnlyStrike() public {
+        mk = _listAndFund();
+        _assertBand(0, [int64(17_939_698_492), 17_939_698_493, 17_761_194_030, 17_761_194_029]);
+    }
+
     function test_tie_isRelativeToTheSettlementPrice_andInclusive() public {
         SettlementOracleHarness h = new SettlementOracleHarness();
         assertTrue(h.tie(20_000_000_000, 19_900_000_000, 50)); // |S − E| = 0.5% of S exactly
@@ -124,8 +157,8 @@ contract SettlementOracleSettleTest is SettlementFixture {
     }
 
     function test_settle_staleDay_voidsEveryMarket() public {
-        mk = _listAndFund();
-        uint80 rid = _roundAt(P, FC - 87_301);
+        uint80 rid = _listAndFundFromRoundAt(P, FC - 87_301); // the listing's round stays the last before the bell
+        mk = factory.marketsOf(address(nvda), FRI);
         vm.warp(FC + 5);
         _settle(rid);
         _settleAll();

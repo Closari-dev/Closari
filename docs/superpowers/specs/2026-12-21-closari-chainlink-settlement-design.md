@@ -114,8 +114,11 @@ For a listed (token, day) with snapshot `d = factory.dayInfo(token, dayId)` and 
 
 `updatedAt` is the block time at which Chainlink wrote the round. A round observed before `C` but written after it is
 not the close round; with a 12 s median write delay this happens on a few days a month and moves `S` by one step at
-most. Because `settleClose` needs `block.timestamp > C`, and block times on one chain never go back, no round with
-`updatedAt ≤ C` can appear after the call: the close round is fixed once `C` has passed.
+most. Because `settleClose` needs `block.timestamp > C`, and block times on one chain never go back, no aggregator
+can write a round with `updatedAt ≤ C` after the call, so each phase's last round at or before `C` is fixed once `C`
+has passed. Which phase supplies the close round is not: `P` is read at the settling call, and an aggregator switch
+inside `(C, C + SETTLE_WINDOW]` to an aggregator that already holds rounds at or before `C` moves the close round to
+the new phase for a settlement that lands after the switch (§16, "Aggregator switch inside the settle window").
 
 ### 4.2 The hint and how the contract checks it
 
@@ -826,6 +829,13 @@ commit is pinned (M8 D2, D45).
 - **Heartbeat and schedule.** A feed that stops for more than about 24 h voids the day `STALE`. Feeds do not write
   from Friday 20:00 to Sunday 20:00 ET; no close falls in that gap, but a bootstrap listing can wait for Sunday.
 - **Write delay.** A round observed before the bell and written after it does not count. One step at most.
+- **Aggregator switch inside the settle window.** If the proxy owner switches aggregator inside
+  `(C, C + SETTLE_WINDOW]` and the new aggregator already holds rounds at or before `C`, the close round depends on
+  when the settlement lands: a settlement before the switch stores phase `P − 1`'s round; after the switch, old-phase
+  hints revert `PhaseMismatch` and the stored price is phase `P`'s round. I18 as worded still holds (the result is a
+  function of chain state at the settling block and the snapshot, never of the caller), but two settling blocks can
+  store two different prices. Mitigated by the keeper settling within seconds of the bell and by the phase-change
+  alert (§11.6). Listed in `security/triage.md` as a known issue.
 - **Template and gates.** The new template and void gates are controller defaults fitted to one 117-day window; the
   replay on the launch window can move them through the timelock before launch.
 - **Rework.** Reviewed M3 to M6 code changes shortly before the external review. The task breakdown keeps each

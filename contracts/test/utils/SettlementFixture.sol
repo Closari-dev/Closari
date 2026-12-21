@@ -41,9 +41,22 @@ abstract contract SettlementFixture is Fixture {
         return false;
     }
 
-    /// @dev Lists FRI, mints each budget into its market unless the pool already sent it, funds alice and bob.
+    /// @dev Lists FRI from a round written now (FRI_OPEN − 3 h) and funds it (`_fund`).
     function _listAndFund() internal returns (address[] memory markets) {
-        markets = _listFri();
+        markets = _fund(_listFri());
+    }
+
+    /// @dev A feed whose last round is `answer` written at `at` (before FRI_OPEN − 3 h), then FRI listed from that
+    ///      round (the bootstrap reference) and funded. With no later round, it is also FRI's close round.
+    function _listAndFundFromRoundAt(int256 answer, uint256 at) internal returns (uint80 rid) {
+        vm.warp(at);
+        rid = feed.push(answer, at);
+        vm.warp(FRI_OPEN - 3 hours);
+        _fund(_list(FRI));
+    }
+
+    /// @dev Mints each budget into its market unless the pool already sent it, funds alice and bob.
+    function _fund(address[] memory markets) internal returns (address[] memory) {
         address[2] memory who = [alice, bob];
         for (uint256 j; j < 2; ++j) {
             usdg.mint(who[j], 1_000_000e6);
@@ -57,6 +70,7 @@ abstract contract SettlementFixture is Fixture {
                 usdg.approve(markets[i], type(uint256).max);
             }
         }
+        return markets;
     }
 
     /// @dev The next round of the feed's current phase, written with `updatedAt` (a test may stamp any time).

@@ -303,6 +303,34 @@ contract MarketFactoryListDayTest is Fixture {
         assertTrue(_list(FRI)[6] != address(0), "a bucket of at least three bands lists");
     }
 
+    /// Skip reason 6 at exact equality: at a $100 reference the edges [-150, 0] bps are 98.50 and 100.00, and
+    /// 1.50 × 10,000 = 3 × 50 × 100.00, so the bucket is exactly three bands wide and lists. At 51 bps it is skipped.
+    function test_rangeBucketOfExactlyThreeBands_lists() public {
+        int16[] memory s = new int16[](1);
+        s[0] = -500;
+        int16[] memory e = new int16[](2);
+        (e[0], e[1]) = (-150, 0);
+        vm.prank(timelock);
+        factory.setTemplate(s, e);
+        vm.warp(FRI_OPEN - 3 hours);
+        uint256 snap = vm.snapshotState();
+        address[] memory m = _listAt(FRI, 10_000_000_000);
+        assertTrue(m[1] != address(0), "equality is not narrower than three bands");
+        int64[] memory edges = MockMarket(m[1]).config().edges;
+        assertEq(edges[0], 9_850_000_000);
+        assertEq(edges[1], 10_000_000_000);
+        vm.revertToState(snap);
+        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+        a.tieBandBps = 51;
+        vm.prank(timelock);
+        allowList.setAsset(address(nvda), a);
+        _post(10_000_000_000);
+        vm.expectEmit(true, true, false, true);
+        emit IMarketFactory.MarketSkipped(address(nvda), FRI, 1, 6);
+        m = _list(FRI);
+        assertEq(m[1], address(0));
+    }
+
     // ---------- refusals ----------
 
     function test_refusals_stateAndAsset() public {
