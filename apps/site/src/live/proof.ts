@@ -37,9 +37,10 @@ export const CHAIN_SKIPPED_TEXT = {
 } as const;
 export type ChainSkipped = keyof typeof CHAIN_SKIPPED_TEXT;
 
-/** A chain run in which a feed read failed: the checks that needed it did not run (the notes say which). */
+/** A chain run in which a feed read failed: the checks that needed it did not run (the notes say which). It says
+ *  "part of" because the other reads of the same run may have succeeded. */
 export const CHAIN_UNREAD_NOTE =
-  "This browser could not read the Chainlink feed through this site's network connection, so the chain checks that needed those reads did not run. The level shown is what the record alone supports.";
+  "This browser could not read part of the Chainlink feed through this site's network connection, so the chain checks that needed those reads did not run. The level shown is what the record alone supports.";
 
 export const CHAIN_VOID_NOTE =
   "Below level 3, corporate-action and oracle-pause voids are taken from the record, not recomputed.";

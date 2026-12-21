@@ -3,9 +3,14 @@ import {
   ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
   ExecutionRevertedError,
+  getContractError,
   HttpRequestError,
+  InternalRpcError,
+  InvalidInputRpcError,
   type PublicClient,
+  RpcRequestError,
 } from "viem";
+import { getCallError } from "viem/utils";
 import { proof, settlement } from "../src/index.ts";
 import {
   CLOSE_TS,
@@ -618,5 +623,78 @@ describe("helpers", () => {
     expect((await r.tokenState(FEED, 5n)).oraclePaused).toBe(false);
     expect(await r.blockNumber()).toBe(77n);
     expect(r.archive).toBe(true);
+  });
+
+  // A JSON-RPC error answer turned into the error readContract throws, along viem's own path: the transport's class
+  // by code (buildRequest), then getCallError (node errors), then getContractError.
+  const rpcError = (code: number, message: string, data?: string) => {
+    const req = new RpcRequestError({
+      body: {},
+      error: data === undefined ? { code, message } : { code, message, data },
+      url: "https://rpc.example/key",
+    });
+    const transport =
+      code === InternalRpcError.code
+        ? new InternalRpcError(req)
+        : code === InvalidInputRpcError.code
+          ? new InvalidInputRpcError(req)
+          : req;
+    return getContractError(getCallError(transport, {}), {
+      abi: [],
+      functionName: "getRoundData",
+      args: [1n],
+    });
+  };
+  // Error("No data present"), ABI-encoded.
+  const NO_DATA =
+    "0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000f4e6f20646174612070726573656e740000000000000000000000000000000000";
+
+  test("isRevert: the contract's own revert, with or without revert data, is absent", () => {
+    expect(proof.isRevert(rpcError(3, "execution reverted: No data present", NO_DATA))).toBe(true);
+    expect(proof.isRevert(rpcError(3, "execution reverted", "0x"))).toBe(true);
+    expect(proof.isRevert(rpcError(-32603, "execution reverted"))).toBe(true);
+    expect(proof.isRevert(rpcError(-32000, "execution reverted"))).toBe(true);
+  });
+
+  test.each([
+    "header not found",
+    "missing trie node 6a1b2c (path ) state 0x6a1b2c is not available",
+    "unknown block",
+    "block not found",
+    "state not available",
+    "state is not available",
+    "state unavailable",
+    "required historical state unavailable (reexec=128)",
+    "historical state not available in path scheme yet",
+    "state has been pruned",
+    "request timed out",
+    "rate limit exceeded",
+  ])(
+    "isRevert: a node failure (-32603 %p) is not a revert, so it is never an absent round",
+    (msg) => {
+      const e = rpcError(-32603, msg);
+      // viem files it as a contract revert carrying the node's message as its reason...
+      expect(e.walk((x) => x instanceof ContractFunctionRevertedError)).not.toBeNull();
+      // ...which the reader must not read as the contract's answer.
+      expect(proof.isRevert(e)).toBe(false);
+      expect(proof.isRevert(rpcError(-32000, msg))).toBe(false);
+    },
+  );
+
+  test("isRevert: gas failures stay non-reverts through the RPC path too", () => {
+    expect(proof.isRevert(rpcError(-32603, "out of gas"))).toBe(false);
+    expect(proof.isRevert(rpcError(-32000, "gas required exceeds allowance (0)"))).toBe(false);
+    expect(proof.isRevert(rpcError(-32603, "gas cap exceeded"))).toBe(false);
+  });
+
+  test("viemChainReader rethrows a node failure instead of answering an absent round", async () => {
+    const client = {
+      readContract: async () => {
+        throw rpcError(-32603, "header not found");
+      },
+    } as unknown as PublicClient;
+    const r = proof.viemChainReader(client, false);
+    await expect(r.getRoundData(FEED, ROUND_ID, 5n)).rejects.toThrow(/header not found/);
+    await expect(r.latestRoundData(FEED, 5n)).rejects.toThrow(/header not found/);
   });
 });

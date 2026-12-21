@@ -305,7 +305,7 @@ SettlementOracleCloseTest:test_timing_notListed_tooEarly_lastSecond_tooLate() (g
 SettlementOracleCloseTest:test_voidExpired() (gas: 6804079)
 SettlementOracleCloseTest:test_voidExpired_refusedOnceSettled() (gas: 6680161)
 SettlementOracleCloseTest:test_zeroBounty_creditsNothing() (gas: 6637645)
-SettlementOracleInvariantTest:test_handler_reachesTheBoundaries() (gas: 3760271)
+SettlementOracleInvariantTest:test_handler_reachesTheBoundaries() (gas: 3976572)
 SettlementOracleSettleTest:test_launchTemplate_strikesAndEdges() (gas: 6798312)
 SettlementOracleSettleTest:test_settle_dayVoidVoidsEveryMarket() (gas: 8184087)
 SettlementOracleSettleTest:test_settle_exactTie_endToEnd_voidsTieZone() (gas: 2503394)

@@ -429,7 +429,7 @@ test("10. settlement page: the browser checks the record, and the chain where it
     await expect(check).toContainText("Rule-checked against the chain.");
     // The reads happened, so the note says what was read (never claimed when the feed could not be read).
     await expect(check).toContainText("This check read the close round");
-    await expect(check).not.toContainText("could not read the Chainlink feed");
+    await expect(check).not.toContainText("could not read part of the Chainlink feed");
   } else {
     // The stub's fixture names a feed with no contract on the stub's anvil: the chain run is skipped, and says so.
     await expect(check).toContainText("The chain check did not run");

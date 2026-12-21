@@ -28,6 +28,11 @@ const row = (r: readonly [bigint, bigint, bigint, bigint, bigint]): RoundData =>
  *  the contract's answer. */
 const GAS =
   /gas required exceeds|out of gas|gas limit|exceeds (the )?(block )?gas|intrinsic gas|gas cap|insufficient gas/i;
+/** Node-state and node-health failures. viem files every JSON-RPC internal error (-32603) of an eth_call as a
+ *  ContractFunctionRevertedError carrying the node's message as its reason, so "header not found" on a pruned or
+ *  lagging node would otherwise read as the contract's answer, an absent round. */
+const NODE =
+  /header not found|missing trie node|unknown block|block not found|historical state|state (is )?(not available|unavailable)|pruned|timed? ?out|rate limit|too many requests|try again later/i;
 const textOf = (x: unknown): string =>
   x instanceof BaseError
     ? `${x.shortMessage} ${x.details ?? ""}`
@@ -35,15 +40,20 @@ const textOf = (x: unknown): string =>
       ? x.message
       : "";
 
-/** A contract revert or an empty return: the round is absent. A transport error, a rate limit, pruned state, or a
- *  call that ran out of gas (or hit the node's gas cap) is not. */
+/** The contract's own revert: revert data, or a reason the node passed on that names no node failure. */
+const contractAnswer = (x: ContractFunctionRevertedError): boolean =>
+  (x.raw !== undefined && x.raw !== "0x") || (x.reason !== undefined && x.reason.trim() !== "");
+
+/** A contract revert or an empty return: the round is absent. A transport error, a rate limit, a node-state failure
+ *  (header not found, missing trie node, unknown block, state not available or pruned, historical state, block not
+ *  found), or a call that ran out of gas (or hit the node's gas cap) is not: the caller rethrows it. */
 export function isRevert(e: unknown): boolean {
   if (!(e instanceof BaseError)) return false;
-  if (e.walk((x) => GAS.test(textOf(x))) !== null) return false;
+  if (e.walk((x) => GAS.test(textOf(x)) || NODE.test(textOf(x))) !== null) return false;
   return (
     e.walk(
       (x) =>
-        x instanceof ContractFunctionRevertedError ||
+        (x instanceof ContractFunctionRevertedError && contractAnswer(x)) ||
         x instanceof ContractFunctionZeroDataError ||
         x instanceof ExecutionRevertedError,
     ) !== null

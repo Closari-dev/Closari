@@ -22,6 +22,7 @@ contract OracleHandler is Test {
         uint16 phase;
         uint64 n;
         uint64 updatedAt;
+        int256 answer;
     }
 
     address internal constant OTHER = address(0xC105E);
@@ -39,6 +40,7 @@ contract OracleHandler is Test {
     bool public unexpected; // a revert outside the oracle's interface (or the proxy's own, while it is down)
     bool public changed; // I8
     bool public wrongRound; // I18: a settlement stored a round other than the close round
+    bool public wrongData; // I18: a settlement stored a price8 or updatedAt other than the close round's
     bool public callerDependent; // I18: two callers from the same state got different outcomes
     bool public closeRoundRefused; // I18 and I14: the close round, in the window, not final, proxy up, reverted
     bool internal sawFinal;
@@ -56,8 +58,8 @@ contract OracleHandler is Test {
         (uint80 latest,,,,) = feed_.latestRoundData();
         uint16 p = uint16(latest >> 64);
         for (uint64 n = 1; n <= uint64(latest); ++n) {
-            (,,, uint256 at,) = feed_.getRoundData(_id(p, n));
-            rounds.push(Rnd(p, n, uint64(at)));
+            (, int256 a,, uint256 at,) = feed_.getRoundData(_id(p, n));
+            rounds.push(Rnd(p, n, uint64(at), a));
         }
     }
 
@@ -87,8 +89,9 @@ contract OracleHandler is Test {
         if (cur < 2) return;
         vm.warp(block.timestamp + bound(dt, 1, 45 minutes));
         uint64 n = feed.phaseAggregators(cur - 1).latestRound() + 1;
-        feed.setRound(_id(cur - 1, n), bound(answer, -1e9, 1e13), block.timestamp);
-        rounds.push(Rnd(cur - 1, n, uint64(block.timestamp)));
+        int256 a = bound(answer, -1e9, 1e13);
+        feed.setRound(_id(cur - 1, n), a, block.timestamp);
+        rounds.push(Rnd(cur - 1, n, uint64(block.timestamp), a));
     }
 
     /// @dev A new, empty aggregator.
@@ -126,8 +129,9 @@ contract OracleHandler is Test {
     }
 
     function _push(int256 answer, uint256 at) internal {
-        uint80 id = feed.push(bound(answer, -1e9, 1e13), at);
-        rounds.push(Rnd(uint16(id >> 64), uint64(id), uint64(at)));
+        int256 a = bound(answer, -1e9, 1e13);
+        uint80 id = feed.push(a, at);
+        rounds.push(Rnd(uint16(id >> 64), uint64(id), uint64(at), a));
     }
 
     function _countSwitch() internal {
@@ -209,6 +213,7 @@ contract OracleHandler is Test {
             ++settled;
             ISettlementOracle.CloseResult memory r = so.closeResult(token, day);
             if (wasFinal || want == 0 || hint != want || r.roundId != want) wrongRound = true;
+            else _checkData(r, want);
             if (uint16(hint >> 64) != feed.phaseId()) ++settledFromOldPhase;
             outcome = keccak256(abi.encode(r));
         } catch (bytes memory e) {
@@ -217,6 +222,24 @@ contract OracleHandler is Test {
             outcome = keccak256(e);
         }
         _snapshot();
+    }
+
+    /// @dev The stored price8 and updatedAt are the hinted round's. updatedAt always; price8 is the answer whenever it
+    ///      fits int64, void or not (spec §4.4), else 0 (BAD_PRICE). Checked on every settlement, guard voids included:
+    ///      most random answers fail the jump guard (BAD_PRICE) and still store the answer.
+    function _checkData(ISettlementOracle.CloseResult memory r, uint80 want) internal {
+        Rnd memory w = _round(want);
+        int256 p = w.answer > 0 && w.answer <= type(int64).max ? w.answer : int256(0);
+        if (r.updatedAt != w.updatedAt || int256(r.price8) != p) wrongData = true;
+        if (p == 0 && r.dayVoid == ISettlementOracle.VoidReason.NONE) wrongData = true; // an unusable answer settled
+    }
+
+    /// @dev The recorded round with this proxy id (the newest record, should a round be written twice).
+    function _round(uint80 id) internal view returns (Rnd memory w) {
+        for (uint256 i = rounds.length; i > 0; --i) {
+            Rnd memory r = rounds[i - 1];
+            if (_id(r.phase, r.n) == id) return r;
+        }
     }
 
     /// @dev Spec §4.1 from the handler's record: in the newest phase p ∈ {P, P − 1} that holds a round written at or
@@ -290,6 +313,7 @@ contract SettlementOracleInvariantTest is SettlementFixture {
     /// forge-config: release.invariant.depth = 200
     function invariant_I18_onlyTheCloseRoundSettles() public view {
         assertFalse(h.wrongRound(), "a settlement stored a round other than the close round");
+        assertFalse(h.wrongData(), "a settlement stored a price8 or updatedAt other than the close round's");
         assertFalse(h.callerDependent(), "two callers from the same state got different outcomes");
         assertFalse(h.closeRoundRefused(), "the close round reverted inside the window");
     }
@@ -335,7 +359,7 @@ contract SettlementOracleInvariantTest is SettlementFixture {
     }
 
     function _assertClean() internal view {
-        assertFalse(h.changed() || h.wrongRound() || h.callerDependent() || h.closeRoundRefused());
+        assertFalse(h.changed() || h.wrongRound() || h.wrongData() || h.callerDependent() || h.closeRoundRefused());
         assertFalse(h.panicked() || h.unexpected());
         assertEq(h.settled(), 1);
     }

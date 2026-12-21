@@ -41,7 +41,13 @@ type Tuple = readonly [bigint, bigint, bigint, bigint, bigint];
  *  decoded tuples). An unknown round answers zeros, as an OCR aggregator does. */
 function fakeClient(
   b: Settlement,
-  o: { code?: string; fail?: boolean; nextAt?: number; readsFail?: boolean } = {},
+  o: {
+    code?: string;
+    fail?: boolean;
+    nextAt?: number;
+    readsFail?: boolean;
+    nextFails?: boolean;
+  } = {},
 ) {
   const r = b.close.round;
   const after = b.close.after;
@@ -76,6 +82,8 @@ function fakeClient(
       if (o.readsFail) throw new Error("fetch failed: https://rpc.example.test/key-123");
       if (c.functionName === "latestRoundData") return rounds.get(latest);
       const id = c.args?.[0] as bigint;
+      if (o.nextFails && id === latest)
+        throw new Error("fetch failed: https://rpc.example.test/key-123");
       return rounds.get(id) ?? ([id, 0n, 0n, 0n, id] as const);
     },
   } as unknown as PublicClient;
@@ -131,6 +139,18 @@ describe("checkInBrowser", () => {
       rpc: "current" as const,
     };
     expect(disagreement(api, c)).toBeNull();
+  });
+
+  test("one feed read fails: the note says part of the feed was unread, never that the whole read failed", async () => {
+    const b = clone();
+    const c = await checkInBrowser(b, fakeClient(b, { nextFails: true }));
+    const chain = c.chain as CheckRun;
+    // The close round was read; the round after it was not.
+    expect(chain.checks.some(([k]) => k === "chain.round")).toBe(true);
+    expect(chainChecksRan(chain)).toBe(false);
+    expect(chainNote(chain)).toBe(CHAIN_UNREAD_NOTE);
+    expect(CHAIN_UNREAD_NOTE).toContain("could not read part of the Chainlink feed");
+    expect(browserRun(c)).toBe(c.offline);
   });
 
   test("an expired day: nothing to read, so the chain run is skipped and says why", async () => {

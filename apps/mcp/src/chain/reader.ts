@@ -249,7 +249,11 @@ export class ChainReader {
           return await this.p.read(c);
         } catch (e) {
           if (e instanceof ApiFailure && e.details?.absent === true)
-            throw new ContractFunctionRevertedError({ abi: [], functionName: c.functionName });
+            throw new ContractFunctionRevertedError({
+              abi: [],
+              functionName: c.functionName,
+              message: "execution reverted",
+            });
           throw e;
         }
       },
