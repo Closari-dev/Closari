@@ -6,7 +6,6 @@ import {ClsrToken} from "../../src/ClsrToken.sol";
 import {FeeRouter} from "../../src/FeeRouter.sol";
 import {HousePool} from "../../src/HousePool.sol";
 import {LMSRMarket} from "../../src/LMSRMarket.sol";
-import {ISettlementOracle} from "../../src/interfaces/ISettlementOracle.sol";
 import {SettlementFixture} from "./SettlementFixture.sol";
 
 /// @notice The M3 stack (real factory, markets and oracle) with the real HousePool, FeeRouter, ClsrToken and
@@ -55,17 +54,9 @@ abstract contract PoolFixture is SettlementFixture {
         return true;
     }
 
-    /// @dev A tier-A open at the session open (keeper is the submitter).
-    function _openFri() internal {
-        if (block.timestamp < FO + 2) vm.warp(FO + 2);
-        _recordOpenAs(keeper, ISettlementOracle.Tier.A, FO, NVDA_PRICE, CONF);
-    }
-
-    /// @dev A final tier-A close at `s`, then every FRI market settled. An UPDOWN market without an open is voided.
+    /// @dev A final close at `s` (a round one minute before the bell), then every FRI market settled.
     function _closeAndSettleFri(int64 s) internal {
-        uint80 rid = _round(10, s, FC - 60);
-        if (block.timestamp < FC + 5) vm.warp(FC + 5);
-        _submit(ISettlementOracle.Tier.A, FC, s, CONF, rid);
+        _closeAt(s);
         so.settleMarkets(address(nvda), FRI, 0, type(uint256).max);
     }
 

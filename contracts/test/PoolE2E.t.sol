@@ -5,7 +5,7 @@ import {LMSRMarket} from "../src/LMSRMarket.sol";
 import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
 import {PoolFixture} from "./utils/PoolFixture.sol";
 
-/// @notice The M3 day with the real pool and router: seed, list, trade, open, close, settle, claim, sweep, distribute,
+/// @notice The M3 day with the real pool and router: seed, list, trade, close, settle, claim, sweep, distribute,
 ///         builder and treasury claims, bounty claims, process the queue, list the next day. I6 holds throughout.
 contract PoolE2ETest is PoolFixture {
     address internal builderA = makeAddr("builderA");
@@ -58,23 +58,22 @@ contract PoolE2ETest is PoolFixture {
         assertEq(fr.bountyOwed(lister), 1e6, "listing bounty credited from the fund");
         _ledger();
 
-        LMSRMarket above = LMSRMarket(mk[3]); // +100 bps strike
+        LMSRMarket above = LMSRMarket(mk[3]); // +150 bps strike
         vm.prank(alice);
         above.buy(1, 50e6, type(uint256).max, type(uint64).max, builderA);
         vm.prank(bob);
         above.buy(0, 20e6, type(uint256).max, type(uint64).max, address(0));
-        _openFri();
-        LMSRMarket ud = LMSRMarket(mk[7]);
+        LMSRMarket rg = LMSRMarket(mk[6]); // the three-bucket range
         vm.prank(alice);
-        ud.buy(1, 10e6, type(uint256).max, type(uint64).max, builderA);
+        rg.buy(2, 10e6, type(uint256).max, type(uint64).max, builderA);
         assertEq(hp.tradedLiveMarkets(), 2);
         _ledger();
 
-        int64 s = above.config().edges[0] + 100_000_000; // $1 above the strike, clear of every tie zone
+        int64 s = above.config().edges[0] + 150_000_000; // $1.50 above the strike, outside every tie band
         _closeAndSettleFri(s);
         assertEq(above.claim(alice), 50e6);
         assertEq(above.claim(bob), 0);
-        assertEq(ud.claim(alice), 10e6);
+        assertEq(rg.claim(alice), 10e6);
 
         uint256 tOwed;
         for (uint256 i; i < mk.length; ++i) {
@@ -93,14 +92,14 @@ contract PoolE2ETest is PoolFixture {
         // Keeper order: every resolved market's fees are distributed first; the day's last traded market is swept
         // last, because that sweep opens the queue window.
         for (uint256 i; i < mk.length; ++i) {
-            if (mk[i] == address(above) || mk[i] == address(ud)) continue; // the traded markets come last
+            if (mk[i] == address(above) || mk[i] == address(rg)) continue; // the traded markets come last
             _sweepOne(mk[i]);
         }
         assertEq(hp.tradedLiveMarkets(), 2, "traded markets are still live");
         _sweepOne(address(above));
         assertEq(hp.tradedLiveMarkets(), 1);
         assertFalse(hp.maturedQueuePending(), "the window is still closed: a traded market is live");
-        _sweepOne(address(ud)); // the last traded market
+        _sweepOne(address(rg)); // the last traded market
         assertEq(hp.reserved(), 0);
         assertEq(hp.sumWorst(), 0);
         assertEq(hp.sumBest(), 0);
@@ -108,21 +107,21 @@ contract PoolE2ETest is PoolFixture {
         assertEq(hp.windowOpenedAt(), block.timestamp, "the last traded sweep opened the window");
         _ledger();
 
-        uint256 wantB = above.feesByBuilder(builderA) * 500 / 10_000 + ud.feesByBuilder(builderA) * 500 / 10_000;
+        uint256 wantB = above.feesByBuilder(builderA) * 500 / 10_000 + rg.feesByBuilder(builderA) * 500 / 10_000;
         assertGt(wantB, 0);
         fr.claimBuilder(builderA, mk);
         assertEq(usdg.balanceOf(builderA), wantB);
         fr.claimTreasury();
         assertEq(usdg.balanceOf(treasury), tOwed);
-        assertEq(fr.bountyOwed(keeper), 2e6 + 5e5, "close and open bounties");
+        assertEq(fr.bountyOwed(keeper), 2e6, "the close bounty");
         fr.claimBounty(keeper);
-        assertEq(usdg.balanceOf(keeper), 2e6 + 5e5);
+        assertEq(usdg.balanceOf(keeper), 2e6);
         _ledger();
 
         assertTrue(hp.maturedQueuePending(), "lp2 asked before the window opened");
         vm.prank(lister);
         vm.expectRevert(IMarketFactory.QueuePending.selector);
-        factory.listDay(address(nvda), MON, new bytes[](0));
+        factory.listDay(address(nvda), MON);
         uint256 want = s2 * hp.navInstant() / hp.totalSupply();
         assertEq(hp.queueHead(), 0);
         hp.processQueue(10);
@@ -132,8 +131,8 @@ contract PoolE2ETest is PoolFixture {
         _ledger();
 
         vm.prank(lister);
-        address[] memory mon = factory.listDay(address(nvda), MON, new bytes[](0));
-        assertEq(mon.length, 8);
+        address[] memory mon = factory.listDay(address(nvda), MON);
+        assertEq(mon.length, 7);
         for (uint256 i; i < mon.length; ++i) {
             assertEq(usdg.balanceOf(mon[i]), BUDGET);
         }

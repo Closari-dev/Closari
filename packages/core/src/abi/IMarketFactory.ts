@@ -37,14 +37,19 @@ export const iMarketFactoryAbi = [
             "internalType": "uint64"
           },
           {
-            "name": "pythId",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
             "name": "clFeed",
             "type": "address",
             "internalType": "address"
+          },
+          {
+            "name": "tieBandBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "refRoundId",
+            "type": "uint80",
+            "internalType": "uint80"
           },
           {
             "name": "multiplierSnapshot",
@@ -153,11 +158,6 @@ export const iMarketFactoryAbi = [
         "name": "dayId",
         "type": "uint32",
         "internalType": "uint32"
-      },
-      {
-        "name": "refPythUpdate",
-        "type": "bytes[]",
-        "internalType": "bytes[]"
       }
     ],
     "outputs": [
@@ -167,7 +167,7 @@ export const iMarketFactoryAbi = [
         "internalType": "address[]"
       }
     ],
-    "stateMutability": "payable"
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -315,11 +315,6 @@ export const iMarketFactoryAbi = [
         "name": "edgeBps",
         "type": "int16[]",
         "internalType": "int16[]"
-      },
-      {
-        "name": "upDown",
-        "type": "bool",
-        "internalType": "bool"
       }
     ],
     "outputs": [],
@@ -339,11 +334,6 @@ export const iMarketFactoryAbi = [
         "name": "edgeBps",
         "type": "int16[]",
         "internalType": "int16[]"
-      },
-      {
-        "name": "upDown",
-        "type": "bool",
-        "internalType": "bool"
       }
     ],
     "stateMutability": "view"
@@ -369,6 +359,12 @@ export const iMarketFactoryAbi = [
         "type": "int64",
         "indexed": false,
         "internalType": "int64"
+      },
+      {
+        "name": "refRoundId",
+        "type": "uint80",
+        "indexed": false,
+        "internalType": "uint80"
       },
       {
         "name": "multiplier",
@@ -520,12 +516,6 @@ export const iMarketFactoryAbi = [
         "type": "int16[]",
         "indexed": false,
         "internalType": "int16[]"
-      },
-      {
-        "name": "upDown",
-        "type": "bool",
-        "indexed": false,
-        "internalType": "bool"
       }
     ],
     "anonymous": false
@@ -606,17 +596,6 @@ export const iMarketFactoryAbi = [
         "name": "dayId",
         "type": "uint32",
         "internalType": "uint32"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "InsufficientFee",
-    "inputs": [
-      {
-        "name": "required",
-        "type": "uint256",
-        "internalType": "uint256"
       }
     ]
   },
@@ -712,13 +691,14 @@ export const iMarketFactoryAbi = [
   },
   {
     "type": "error",
-    "name": "ReferenceConfidenceTooWide",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReferenceUpdateRequired",
-    "inputs": []
+    "name": "ReferenceStale",
+    "inputs": [
+      {
+        "name": "updatedAt",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
   },
   {
     "type": "error",
@@ -750,17 +730,6 @@ export const iMarketFactoryAbi = [
         "name": "market",
         "type": "address",
         "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "WrongFeed",
-    "inputs": [
-      {
-        "name": "got",
-        "type": "bytes32",
-        "internalType": "bytes32"
       }
     ]
   }

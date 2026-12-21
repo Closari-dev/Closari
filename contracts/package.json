@@ -14,7 +14,6 @@
     "coverage": "FOUNDRY_PROFILE=coverage forge coverage --ir-minimum --report lcov --no-match-path 'test/{fork,ffi}/*' --no-match-coverage '^(test/|script/|src/vendor/)'"
   },
   "devDependencies": {
-    "@pythnetwork/pyth-sdk-solidity": "4.3.1",
     "solady": "0.1.26"
   }
 }

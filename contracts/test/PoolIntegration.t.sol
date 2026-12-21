@@ -29,8 +29,8 @@ contract PoolIntegrationTest is PoolFixture {
 
     function test_listDay_poolFundsEveryMarket() public {
         address[] memory mk = _listAndFund();
-        assertEq(mk.length, 8);
-        for (uint256 i; i < 8; ++i) {
+        assertEq(mk.length, 7);
+        for (uint256 i; i < 7; ++i) {
             assertEq(usdg.balanceOf(mk[i]), BUDGET);
             assertEq(LMSRMarket(mk[i]).cash(), BUDGET);
             (,, uint128 budget, bool live, bool traded) = hp.marketInfo(mk[i]);
@@ -38,8 +38,8 @@ contract PoolIntegrationTest is PoolFixture {
             assertTrue(live);
             assertFalse(traded);
         }
-        assertEq(hp.reserved(), 8 * uint256(BUDGET));
-        assertEq(hp.freeCash(), SEED - 8 * uint256(BUDGET));
+        assertEq(hp.reserved(), 7 * uint256(BUDGET));
+        assertEq(hp.freeCash(), SEED - 7 * uint256(BUDGET));
         assertEq(hp.navInstant(), SEED);
     }
 
@@ -50,13 +50,12 @@ contract PoolIntegrationTest is PoolFixture {
         allowList.setAsset(
             address(nvda),
             IStockTokenAllowList.Asset({
-                pythId: PYTH_ID,
                 clFeed: address(feed),
                 tickPrice8: TICK,
+                tieBandBps: BAND,
+                volBps: 300,
                 budgetAbove: BUDGET,
                 budgetRange: 3_000e6, // above 0.75% of 300,000 (2,250)
-                budgetUpDown: BUDGET,
-                volBps: 300,
                 listed: true
             })
         );
@@ -65,29 +64,26 @@ contract PoolIntegrationTest is PoolFixture {
         vm.expectRevert(IHousePool.BudgetTooLarge.selector);
         hp.allocate(probe, 3_000e6);
         vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
+        _post(NVDA_PRICE);
         vm.expectEmit(true, true, false, true, address(factory));
         emit IMarketFactory.MarketSkipped(address(nvda), FRI, 6, 3);
-        address[] memory mk = _listWith(FRI, u);
+        address[] memory mk = _list(FRI);
         assertEq(mk[6], address(0));
-        for (uint256 i; i < 8; ++i) {
+        for (uint256 i; i < 7; ++i) {
             if (i != 6) assertTrue(mk[i] != address(0));
         }
-        assertEq(hp.reserved(), 7 * uint256(BUDGET));
+        assertEq(hp.reserved(), 6 * uint256(BUDGET));
     }
 
     function test_reserveCapExceeded_factorySkips() public {
         vm.prank(timelock);
         hp.setLimits(75, 400, 25); // 4% of 300,000 = 12,000: six budgets
         vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
+        _post(NVDA_PRICE);
         vm.expectEmit(true, true, false, true, address(factory));
         emit IMarketFactory.MarketSkipped(address(nvda), FRI, 6, 3);
-        vm.expectEmit(true, true, false, true, address(factory));
-        emit IMarketFactory.MarketSkipped(address(nvda), FRI, 7, 3);
-        address[] memory mk = _listWith(FRI, u);
+        address[] memory mk = _list(FRI);
         assertEq(mk[6], address(0));
-        assertEq(mk[7], address(0));
         assertEq(hp.reserved(), 12_000e6);
         address probe = makeAddr("probe");
         vm.prank(address(factory));
@@ -99,14 +95,11 @@ contract PoolIntegrationTest is PoolFixture {
         vm.warp(FRI_OPEN - 3 hours); // after the pool's deploy time, so the request is not matured
         vm.prank(seeder);
         hp.requestWithdraw(288_000e6, seeder);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
+        _post(NVDA_PRICE);
         vm.expectEmit(true, true, false, true, address(factory));
         emit IMarketFactory.MarketSkipped(address(nvda), FRI, 6, 3);
-        vm.expectEmit(true, true, false, true, address(factory));
-        emit IMarketFactory.MarketSkipped(address(nvda), FRI, 7, 3);
-        address[] memory mk = _listWith(FRI, u);
+        address[] memory mk = _list(FRI);
         assertEq(mk[6], address(0));
-        assertEq(mk[7], address(0));
         assertEq(hp.freeCash(), 288_000e6);
         address probe = makeAddr("probe");
         vm.prank(address(factory));
@@ -117,18 +110,18 @@ contract PoolIntegrationTest is PoolFixture {
     /// M1 obligation 3 end to end: empty revert data from the pool's transfer fails the whole listing.
     function test_emptyTransferRevert_failsTheListing() public {
         vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
+        _post(NVDA_PRICE);
         vm.mockCallRevert(address(usdg), abi.encodeWithSelector(IUSDG.transfer.selector), "");
         vm.expectRevert(IMarketFactory.AllocationFailed.selector);
-        _listWith(FRI, u);
+        _list(FRI);
     }
 
     function test_frozenPool_refusesEveryBudget() public {
         usdg.setFrozen(address(hp), true);
         vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
+        _post(NVDA_PRICE);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.NoMarketsOpened.selector, address(nvda), FRI));
-        _listWith(FRI, u);
+        _list(FRI);
     }
 
     // ------------------------------------------------------------ marks and the freeze
@@ -236,7 +229,7 @@ contract PoolIntegrationTest is PoolFixture {
         assertTrue(hp.maturedQueuePending());
         vm.prank(lister);
         vm.expectRevert(IMarketFactory.QueuePending.selector);
-        factory.listDay(address(nvda), MON, new bytes[](0));
+        factory.listDay(address(nvda), MON);
 
         vm.warp(block.timestamp + 1);
         vm.prank(seeder);
@@ -249,8 +242,8 @@ contract PoolIntegrationTest is PoolFixture {
         assertEq(hp.queueHead(), 1);
         assertFalse(hp.maturedQueuePending());
         vm.prank(lister);
-        address[] memory mon = factory.listDay(address(nvda), MON, new bytes[](0));
-        assertEq(mon.length, 8);
+        address[] memory mon = factory.listDay(address(nvda), MON);
+        assertEq(mon.length, 7);
         for (uint256 i; i < mon.length; ++i) {
             assertEq(usdg.balanceOf(mon[i]), BUDGET);
         }

@@ -64,11 +64,6 @@ export const stockTokenAllowListAbi = [
         "internalType": "struct IStockTokenAllowList.Asset",
         "components": [
           {
-            "name": "pythId",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
             "name": "clFeed",
             "type": "address",
             "internalType": "address"
@@ -79,6 +74,16 @@ export const stockTokenAllowListAbi = [
             "internalType": "uint32"
           },
           {
+            "name": "tieBandBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "volBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
             "name": "budgetAbove",
             "type": "uint96",
             "internalType": "uint96"
@@ -87,16 +92,6 @@ export const stockTokenAllowListAbi = [
             "name": "budgetRange",
             "type": "uint96",
             "internalType": "uint96"
-          },
-          {
-            "name": "budgetUpDown",
-            "type": "uint96",
-            "internalType": "uint96"
-          },
-          {
-            "name": "volBps",
-            "type": "uint16",
-            "internalType": "uint16"
           },
           {
             "name": "listed",
@@ -142,11 +137,6 @@ export const stockTokenAllowListAbi = [
         "internalType": "struct IStockTokenAllowList.Asset",
         "components": [
           {
-            "name": "pythId",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
             "name": "clFeed",
             "type": "address",
             "internalType": "address"
@@ -157,6 +147,16 @@ export const stockTokenAllowListAbi = [
             "internalType": "uint32"
           },
           {
+            "name": "tieBandBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "volBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
             "name": "budgetAbove",
             "type": "uint96",
             "internalType": "uint96"
@@ -165,16 +165,6 @@ export const stockTokenAllowListAbi = [
             "name": "budgetRange",
             "type": "uint96",
             "internalType": "uint96"
-          },
-          {
-            "name": "budgetUpDown",
-            "type": "uint96",
-            "internalType": "uint96"
-          },
-          {
-            "name": "volBps",
-            "type": "uint16",
-            "internalType": "uint16"
           },
           {
             "name": "listed",
@@ -217,11 +207,6 @@ export const stockTokenAllowListAbi = [
         "internalType": "struct IStockTokenAllowList.Asset",
         "components": [
           {
-            "name": "pythId",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
             "name": "clFeed",
             "type": "address",
             "internalType": "address"
@@ -232,6 +217,16 @@ export const stockTokenAllowListAbi = [
             "internalType": "uint32"
           },
           {
+            "name": "tieBandBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "volBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
             "name": "budgetAbove",
             "type": "uint96",
             "internalType": "uint96"
@@ -240,16 +235,6 @@ export const stockTokenAllowListAbi = [
             "name": "budgetRange",
             "type": "uint96",
             "internalType": "uint96"
-          },
-          {
-            "name": "budgetUpDown",
-            "type": "uint96",
-            "internalType": "uint96"
-          },
-          {
-            "name": "volBps",
-            "type": "uint16",
-            "internalType": "uint16"
           },
           {
             "name": "listed",

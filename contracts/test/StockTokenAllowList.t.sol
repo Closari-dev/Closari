@@ -11,6 +11,7 @@ import {
     MockBeaconDirtyReturn,
     MockBeaconShortReturn
 } from "./mocks/MockBeacon.sol";
+import {MockProxy} from "./mocks/MockProxy.sol";
 import {MockStockToken, MockStockTokenLookalike} from "./mocks/MockStockToken.sol";
 import {Test} from "forge-std/Test.sol";
 
@@ -31,18 +32,18 @@ contract StockTokenAllowListTest is Test {
         fake = new MockStockTokenLookalike(1e18);
         feed8 = new MockAggregator(8, "RHNVDA / USD");
         feed18 = new MockAggregator(18, "BAD / USD");
+        feed8.setRound(1, 18_812_000_000, block.timestamp); // a live answer (C16)
         list = new StockTokenAllowList(address(beacon), address(nvda).codehash, timelock);
     }
 
     function _asset(address feed) internal pure returns (IStockTokenAllowList.Asset memory) {
         return IStockTokenAllowList.Asset({
-            pythId: keccak256("test:NVDA"),
             clFeed: feed,
             tickPrice8: 50_000_000,
+            tieBandBps: 50,
+            volBps: 300,
             budgetAbove: 2_000e6,
             budgetRange: 2_000e6,
-            budgetUpDown: 2_000e6,
-            volBps: 300,
             listed: true
         });
     }
@@ -103,12 +104,6 @@ contract StockTokenAllowListTest is Test {
 
     function test_setAsset_rejectsBadFields() public {
         IStockTokenAllowList.Asset memory a = _asset(address(feed8));
-        a.pythId = bytes32(0);
-        vm.prank(timelock);
-        vm.expectRevert(IStockTokenAllowList.BadAsset.selector);
-        list.setAsset(address(nvda), a);
-
-        a = _asset(address(feed8));
         a.tickPrice8 = 0;
         vm.prank(timelock);
         vm.expectRevert(IStockTokenAllowList.BadAsset.selector);
@@ -157,11 +152,57 @@ contract StockTokenAllowListTest is Test {
         vm.prank(timelock);
         list.setAsset(address(nvda), a);
         IStockTokenAllowList.Asset memory got = list.asset(address(nvda));
-        assertEq(got.pythId, a.pythId);
+        assertEq(got.tieBandBps, 50);
         assertEq(got.clFeed, address(feed8));
         assertEq(got.tickPrice8, 50_000_000);
         assertEq(got.budgetRange, 2_000e6);
         assertTrue(got.listed);
-        assertEq(list.asset(address(spy)).pythId, bytes32(0));
+        assertEq(list.asset(address(spy)).clFeed, address(0));
+    }
+
+    function test_setAsset_tieBandBounds() public {
+        IStockTokenAllowList.Asset memory a = _asset(address(feed8));
+        uint16[2] memory bad = [uint16(24), 201];
+        for (uint256 i; i < 2; ++i) {
+            a.tieBandBps = bad[i];
+            vm.prank(timelock);
+            vm.expectRevert(IStockTokenAllowList.BadAsset.selector);
+            list.setAsset(address(nvda), a);
+        }
+        uint16[2] memory good = [uint16(25), 200];
+        for (uint256 i; i < 2; ++i) {
+            a.tieBandBps = good[i];
+            vm.prank(timelock);
+            list.setAsset(address(nvda), a);
+            assertEq(list.asset(address(nvda)).tieBandBps, good[i]);
+        }
+    }
+
+    function test_setAsset_requiresALivePositiveAnswer() public {
+        MockAggregator empty = new MockAggregator(8, "RHNVDA / USD");
+        vm.prank(timelock);
+        vm.expectRevert(IStockTokenAllowList.BadAsset.selector);
+        list.setAsset(address(nvda), _asset(address(empty))); // no round: answer 0
+        empty.setRound(1, -1, block.timestamp);
+        vm.prank(timelock);
+        vm.expectRevert(IStockTokenAllowList.BadAsset.selector);
+        list.setAsset(address(nvda), _asset(address(empty)));
+        empty.setRevertAll(true);
+        vm.prank(timelock);
+        vm.expectRevert(IStockTokenAllowList.BadAsset.selector);
+        list.setAsset(address(nvda), _asset(address(empty))); // a reverting read
+    }
+
+    /// C16: an aggregator address is refused because its direct reads are gated to the proxy.
+    function test_setAsset_rejectsAGatedAggregator_acceptsItsProxy() public {
+        MockProxy p = new MockProxy(8, "RHNVDA / USD");
+        p.push(18_812_000_000, block.timestamp);
+        address agg = p.aggregator(); // read first: prank and expectRevert apply to the next call
+        vm.prank(timelock);
+        vm.expectRevert(IStockTokenAllowList.BadAsset.selector);
+        list.setAsset(address(nvda), _asset(agg));
+        vm.prank(timelock);
+        list.setAsset(address(nvda), _asset(address(p)));
+        assertEq(list.asset(address(nvda)).clFeed, address(p));
     }
 }

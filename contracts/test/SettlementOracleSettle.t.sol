@@ -4,15 +4,16 @@ pragma solidity 0.8.28;
 import {LMSRMarket} from "../src/LMSRMarket.sol";
 import {ILMSRMarket} from "../src/interfaces/ILMSRMarket.sol";
 import {ISettlementOracle} from "../src/interfaces/ISettlementOracle.sol";
+import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
+import {SettlementOracleHarness} from "./harness/SettlementOracleHarness.sol";
 import {SettlementFixture} from "./utils/SettlementFixture.sol";
 
+/// @notice settleMarkets with the tie band (Chainlink settlement spec §6.2). The C13 day for NVDA at $188.12 lists
+///         ABOVE strikes 178.50, 182.50, 185.50, 191.00, 194.00, 197.50 (markets 0–5) and a RANGE with edges
+///         185.50 and 191.00 (market 6, three buckets).
 contract SettlementOracleSettleTest is SettlementFixture {
-    ISettlementOracle.Tier internal constant A = ISettlementOracle.Tier.A;
-    ISettlementOracle.Tier internal constant B = ISettlementOracle.Tier.B;
-    ISettlementOracle.Tier internal constant C = ISettlementOracle.Tier.C;
     int64 internal constant P = NVDA_PRICE;
     uint8 internal constant TIE = 3;
-    uint8 internal constant NO_OPEN = 7;
 
     address[] internal mk;
 
@@ -28,22 +29,23 @@ contract SettlementOracleSettleTest is SettlementFixture {
         (w,,) = _m(i).finalInfo();
     }
 
-    function _openA(int64 o, uint64 conf) internal {
-        vm.warp(FO + 2);
-        _recordOpenAs(keeper, A, FO, o, conf);
-    }
-
-    function _closeA(int64 s, uint64 conf) internal {
-        uint80 rid = _round(10, s, FC - 60);
-        vm.warp(FC + 5);
-        _submit(A, FC, s, conf, rid);
-    }
-
     function _settleAll() internal {
         so.settleMarkets(address(nvda), FRI, 0, type(uint256).max);
     }
 
-    // ------------------------------------------------------------ settleMarkets
+    function test_launchTemplate_strikesAndEdges() public {
+        mk = _listAndFund();
+        assertEq(mk.length, 7);
+        int64[6] memory k =
+            [int64(17_850_000_000), 18_250_000_000, 18_550_000_000, 19_100_000_000, 19_400_000_000, 19_750_000_000];
+        for (uint256 i; i < 6; ++i) {
+            assertEq(_m(i).config().edges[0], k[i]);
+        }
+        int64[] memory e = _m(6).config().edges;
+        assertEq(e.length, 2);
+        assertEq(e[0], 18_550_000_000);
+        assertEq(e[1], 19_100_000_000);
+    }
 
     function test_settle_requiresFinalClose() public {
         mk = _listAndFund();
@@ -51,106 +53,103 @@ contract SettlementOracleSettleTest is SettlementFixture {
         _settleAll();
     }
 
-    function test_settle_aboveTieZoneBoundary() public {
+    /// |S − K| × 10,000 ≤ 50 × S with K = 191.00: S = 191.95979899 ties, one unit more does not.
+    function test_settle_tieBand_inclusiveAboveTheStrike() public {
         mk = _listAndFund();
-        int64 k = _m(0).config().edges[0];
-        _openA(P, CONF);
-        _closeA(k + int64(CONF), CONF); // |S − K| = c: inside the tie zone
+        uint256 snap = vm.snapshotState();
+        _closeAt(19_195_979_899);
         _settleAll();
-        assertEq(uint8(_m(0).state()), uint8(ILMSRMarket.State.Voided));
-        assertEq(_reason(0), TIE);
+        assertEq(_reason(3), TIE);
+        assertEq(_reason(6), TIE, "the RANGE edge at 191.00 ties too");
+        assertEq(_winner(4), 0, "194.00 is outside the band");
+        vm.revertToState(snap);
+        _closeAt(19_195_979_900);
+        _settleAll();
+        assertEq(uint8(_m(3).state()), uint8(ILMSRMarket.State.Resolved));
+        assertEq(_winner(3), 1);
+        assertEq(_winner(6), 2);
     }
 
-    function test_settle_aboveJustOutsideTieZone() public {
+    /// Below K = 191.00: S = 190.04975125 ties, one unit less does not.
+    function test_settle_tieBand_inclusiveBelowTheStrike() public {
         mk = _listAndFund();
-        int64 k = _m(0).config().edges[0];
-        _openA(P, CONF);
-        _closeA(k + int64(CONF) + 1, CONF);
+        uint256 snap = vm.snapshotState();
+        _closeAt(19_004_975_125);
         _settleAll();
-        assertEq(uint8(_m(0).state()), uint8(ILMSRMarket.State.Resolved));
-        assertEq(_winner(0), 1);
-    }
-
-    function test_settle_aboveBelowStrike() public {
-        mk = _listAndFund();
-        int64 k = _m(5).config().edges[0]; // +500 bps strike
-        _openA(P, CONF);
-        _closeA(k - int64(CONF) - 1, CONF);
-        _settleAll();
-        assertEq(_winner(5), 0);
-    }
-
-    function test_settle_rangeBucketAndTie() public {
-        mk = _listAndFund();
-        int64[] memory e = _m(6).config().edges;
-        assertEq(e.length, 4);
-        _openA(P, CONF);
-        _closeA(e[2] + int64(CONF) + 1, CONF); // above E_0, E_1, E_2 and outside every tie zone
-        _settleAll();
-        assertEq(_winner(6), 3);
-    }
-
-    function test_settle_rangeTie() public {
-        mk = _listAndFund();
-        int64[] memory e = _m(6).config().edges;
-        _openA(P, CONF);
-        _closeA(e[1] - int64(CONF), CONF);
-        _settleAll();
+        assertEq(_reason(3), TIE);
         assertEq(_reason(6), TIE);
+        vm.revertToState(snap);
+        _closeAt(19_004_975_124);
+        _settleAll();
+        assertEq(_winner(3), 0);
+        assertEq(_winner(6), 1);
     }
 
-    function test_settle_upDown_tieUpDown() public {
-        mk = _listAndFund();
-        _openA(P, CONF);
-        _closeA(P + 2 * int64(CONF), CONF); // |S − O| = c + c_o
-        _settleAll();
-        assertEq(_reason(7), TIE);
+    function test_tie_isRelativeToTheSettlementPrice_andInclusive() public {
+        SettlementOracleHarness h = new SettlementOracleHarness();
+        assertTrue(h.tie(20_000_000_000, 19_900_000_000, 50)); // |S − E| = 0.5% of S exactly
+        assertFalse(h.tie(20_000_000_000, 19_899_999_999, 50));
+        assertTrue(h.tie(20_000_000_000, 20_100_000_000, 50));
+        assertFalse(h.tie(20_000_000_000, 20_100_000_001, 50));
+        assertTrue(h.tie(20_000_000_000, 20_400_000_000, 200));
+        assertFalse(h.tie(20_000_000_000, 20_400_000_001, 200));
     }
 
-    function test_settle_upDown_up() public {
+    function test_settle_rangeBuckets_andAboveWinners() public {
         mk = _listAndFund();
-        _openA(P, CONF);
-        _closeA(P + 2 * int64(CONF) + 1, CONF);
+        int64[3] memory s = [int64(18_000_000_000), P, 20_000_000_000];
+        for (uint8 b; b < 3; ++b) {
+            uint256 snap = vm.snapshotState();
+            _closeAt(s[b]);
+            _settleAll();
+            assertEq(_winner(6), b, "the number of edges below S");
+            vm.revertToState(snap);
+        }
+        _closeAt(P);
         _settleAll();
-        assertEq(_winner(7), 1);
-    }
-
-    function test_settle_upDown_down() public {
-        mk = _listAndFund();
-        _openA(P, CONF);
-        _closeA(P - 2 * int64(CONF) - 1, CONF);
-        _settleAll();
-        assertEq(uint8(_m(7).state()), uint8(ILMSRMarket.State.Resolved));
-        assertEq(_winner(7), 0);
-    }
-
-    function test_settle_upDown_noOpen() public {
-        mk = _listAndFund();
-        _closeA(P, CONF);
-        vm.expectEmit(true, true, false, true, address(so));
-        emit ISettlementOracle.OpenFinal(address(nvda), FRI, 0, ISettlementOracle.VoidReason.NO_OPEN);
-        _settleAll();
-        assertEq(_reason(7), NO_OPEN);
-        assertTrue(_open().final_);
+        uint8[6] memory want = [uint8(1), 1, 1, 0, 0, 0];
+        for (uint256 i; i < 6; ++i) {
+            assertEq(_winner(i), want[i]);
+        }
     }
 
     function test_settle_dayVoidVoidsEveryMarket() public {
         mk = _listAndFund();
-        _openA(P, CONF);
         nvda.setOraclePaused(true);
-        _closeA(P, CONF);
+        _closeAt(P);
         _settleAll();
         for (uint256 i; i < mk.length; ++i) {
             assertEq(_reason(i), uint8(ISettlementOracle.VoidReason.ORACLE_PAUSED));
         }
     }
 
+    function test_settle_staleDay_voidsEveryMarket() public {
+        mk = _listAndFund();
+        uint80 rid = _roundAt(P, FC - 87_301);
+        vm.warp(FC + 5);
+        _settle(rid);
+        _settleAll();
+        for (uint256 i; i < mk.length; ++i) {
+            assertEq(_reason(i), uint8(ISettlementOracle.VoidReason.STALE));
+        }
+    }
+
+    function test_settle_usesTheListedBand_notTheLiveAllowList() public {
+        mk = _listAndFund();
+        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+        a.tieBandBps = 200;
+        vm.prank(timelock);
+        allowList.setAsset(address(nvda), a);
+        _closeAt(19_195_979_900); // outside a 50 bps band, inside a 200 bps one
+        _settleAll();
+        assertEq(_winner(3), 1, "the day keeps the band it was listed with (I17)");
+    }
+
     function test_settle_whileUsdgPaused_claimsWait() public {
         mk = _listAndFund();
         vm.prank(alice);
-        _m(0).buy(1, 10e6, type(uint256).max, type(uint64).max, address(0)); // YES on the −500 bps strike
-        _openA(P, CONF);
-        _closeA(P, CONF);
+        _m(0).buy(1, 10e6, type(uint256).max, type(uint64).max, address(0)); // YES on the 178.50 strike
+        _closeAt(P);
         usdg.setPaused(true);
         _settleAll(); // settlement moves no tokens, so a USDG pause cannot block it
         for (uint256 i; i < mk.length; ++i) {
@@ -166,10 +165,9 @@ contract SettlementOracleSettleTest is SettlementFixture {
         mk = _listAndFund();
         assertEq(mk[2], address(0));
         vm.prank(guardian);
-        factory.guardianVoid(mk[1], keccak256("closure")); // real market: voided now, GUARDIAN
+        factory.guardianVoid(mk[1], keccak256("closure"));
         assertEq(_reason(1), uint8(ISettlementOracle.VoidReason.GUARDIAN));
-        _openA(P, CONF);
-        _closeA(P, CONF);
+        _closeAt(P);
         vm.prank(alice);
         so.settleMarkets(address(nvda), FRI, 0, 3); // settles 0, skips the voided 1 and the empty 2
         assertEq(router.bounties(alice), 0, "a partial call earns nothing");
@@ -187,8 +185,7 @@ contract SettlementOracleSettleTest is SettlementFixture {
 
     function test_settle_oneMarketCalls_onlyTheLastEarns() public {
         mk = _listAndFund();
-        _openA(P, CONF);
-        _closeA(P, CONF);
+        _closeAt(P);
         uint256 n = mk.length;
         for (uint256 i; i + 1 < n; ++i) {
             vm.prank(alice);
@@ -198,113 +195,5 @@ contract SettlementOracleSettleTest is SettlementFixture {
         vm.prank(bob);
         so.settleMarkets(address(nvda), FRI, n - 1, n);
         assertEq(router.bounties(bob), 1e6);
-    }
-
-    function test_openBounty_notPaidForAGuardianVoidedUpDown() public {
-        mk = _listAndFund();
-        vm.warp(FO - 60);
-        vm.prank(guardian);
-        factory.guardianVoid(mk[7], keccak256("closure"));
-        vm.warp(FO + 2);
-        _recordOpenAs(bob, A, FO, P, CONF);
-        assertTrue(_open().final_, "the open still becomes final");
-        assertEq(router.bounties(bob), 0, "nobody can use this open");
-    }
-
-    function test_openBounty_paidAfterTheHalt_whileTrading() public {
-        mk = _listAndFund();
-        vm.warp(FO + 40);
-        _recordOpenAs(bob, C, FO + 30, P, CONF);
-        vm.warp(FC - 300); // past haltTs: the market never receives the open, but settlement uses it
-        so.finalizeOpen(address(nvda), FRI);
-        assertEq(router.bounties(bob), 5e5);
-    }
-
-    // ------------------------------------------------------------ opens
-
-    function test_recordOpen_tierA_pushes_tradingResumes() public {
-        mk = _listAndFund();
-        LMSRMarket u = _m(7);
-        vm.warp(FO + 1);
-        vm.prank(alice);
-        vm.expectRevert(ILMSRMarket.AwaitingOpen.selector);
-        u.buy(1, 1e6, type(uint256).max, type(uint64).max, address(0));
-        vm.warp(FO + 2);
-        bytes[] memory upd = _upd(FO, FO - 1, P, CONF);
-        vm.expectEmit(true, true, false, true, address(so));
-        emit ISettlementOracle.OpenFinal(address(nvda), FRI, P, ISettlementOracle.VoidReason.NONE);
-        vm.prank(keeper);
-        so.recordOpen{value: 1}(address(nvda), FRI, A, upd);
-        assertEq(u.config().edges[0], P);
-        assertEq(router.bounties(keeper), 5e5);
-        vm.prank(alice);
-        u.buy(1, 1e6, type(uint256).max, type(uint64).max, address(0));
-    }
-
-    function test_recordOpen_tierC_thenFinalizeOpen() public {
-        mk = _listAndFund();
-        vm.warp(FO + 40);
-        _recordOpenAs(bob, C, FO + 30, P, CONF);
-        assertEq(_m(7).config().edges.length, 0, "not passed to the market before final");
-        vm.warp(FO + 40 + 1799);
-        vm.expectRevert(ISettlementOracle.TooEarly.selector);
-        so.finalizeOpen(address(nvda), FRI);
-        vm.warp(FO + 40 + 1800);
-        so.finalizeOpen(address(nvda), FRI);
-        assertEq(_m(7).config().edges[0], P);
-        assertEq(router.bounties(bob), 5e5);
-        vm.expectRevert(ISettlementOracle.AlreadyFinal.selector);
-        so.finalizeOpen(address(nvda), FRI);
-    }
-
-    function test_recordOpen_wideConfReverts_higherTierStillLands() public {
-        mk = _listAndFund();
-        vm.warp(FO + 10);
-        vm.expectRevert(ISettlementOracle.BadOpen.selector);
-        _recordOpenAs(keeper, A, FO, P, uint64(uint256(int256(P)) / 100));
-        _recordOpenAs(keeper, B, FO + 2, P, CONF);
-        assertEq(uint8(_open().tier), uint8(B));
-    }
-
-    function test_recordOpen_tooEarly() public {
-        mk = _listAndFund();
-        vm.warp(FO - 1);
-        vm.expectRevert(ISettlementOracle.TooEarly.selector);
-        _recordOpenAs(keeper, A, FO, P, CONF);
-    }
-
-    function test_recordOpen_noUpDownMarket() public {
-        (int16[] memory s, int16[] memory e,) = factory.template();
-        vm.prank(timelock);
-        factory.setTemplate(s, e, false);
-        mk = _listAndFund();
-        vm.warp(FO + 2);
-        vm.expectRevert(ISettlementOracle.NoUpDownMarket.selector);
-        _recordOpenAs(keeper, A, FO, P, CONF);
-    }
-
-    function test_voidNoOpen() public {
-        mk = _listAndFund();
-        vm.warp(FO + 7_200);
-        vm.expectRevert(ISettlementOracle.TooEarly.selector);
-        so.voidNoOpen(address(nvda), FRI);
-        vm.warp(FO + 7_201);
-        so.voidNoOpen(address(nvda), FRI);
-        assertEq(_reason(7), NO_OPEN);
-        vm.expectRevert(ISettlementOracle.AlreadyFinal.selector);
-        so.voidNoOpen(address(nvda), FRI);
-        vm.expectRevert(ISettlementOracle.AlreadyFinal.selector);
-        _recordOpenAs(keeper, C, FO + 30, P, CONF);
-    }
-
-    function test_missedFinalizeOpen_settlementUsesTheOraclesOpen() public {
-        mk = _listAndFund();
-        vm.warp(FO + 40);
-        _recordOpenAs(keeper, C, FO + 30, P, CONF); // nobody calls finalizeOpen
-        _closeA(P + 2 * int64(CONF) + 1, CONF);
-        _settleAll();
-        assertTrue(_open().final_);
-        assertEq(_m(7).config().edges.length, 0, "never passed to the market after the halt");
-        assertEq(_winner(7), 1);
     }
 }

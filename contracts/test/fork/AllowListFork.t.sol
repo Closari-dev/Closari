@@ -100,13 +100,12 @@ contract AllowListForkTest is Test {
             list.setAsset(
                 vm.parseJsonAddress(config, string.concat(p, ".token")),
                 IStockTokenAllowList.Asset({
-                    pythId: keccak256(bytes(tickers[i])),
                     clFeed: vm.parseJsonAddress(config, string.concat(p, ".clFeed")),
                     tickPrice8: 50_000_000,
+                    tieBandBps: 50,
+                    volBps: 300,
                     budgetAbove: 2_000e6,
                     budgetRange: 2_000e6,
-                    budgetUpDown: 2_000e6,
-                    volBps: 300,
                     listed: true
                 })
             );

@@ -276,7 +276,6 @@ export const WAKE_CONFIG = {
       remappings: [
         "forge-std/=lib/forge-std/src/",
         "solady/=../node_modules/solady/src/",
-        "@pythnetwork/pyth-sdk-solidity/=../node_modules/@pythnetwork/pyth-sdk-solidity/",
         "@chainlink/=src/vendor/chainlink/",
         "permit2/=src/vendor/permit2/",
       ],
@@ -337,7 +336,7 @@ export const FOUNDRY_BUILD = {
 };
 
 /** Slither's "analyzed (N contracts with M detectors)": N is what the build gave it, pinned. */
-export const SLITHER_CONTRACTS = 41;
+export const SLITHER_CONTRACTS = 38;
 
 export function foundryConfigErrors(text: string): string[] {
   let parsed: unknown;

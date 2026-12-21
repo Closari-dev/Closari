@@ -14,7 +14,6 @@ import {MockMarket} from "../mocks/MockMarket.sol";
 import {MockProxy} from "../mocks/MockProxy.sol";
 import {MockSettlementOracle} from "../mocks/MockSettlementOracle.sol";
 import {MockStockToken} from "../mocks/MockStockToken.sol";
-import {MockPyth} from "@pythnetwork/pyth-sdk-solidity/MockPyth.sol";
 import {Test} from "forge-std/Test.sol";
 
 abstract contract Fixture is Test {
@@ -33,9 +32,9 @@ abstract contract Fixture is Test {
     uint64 internal constant TUE_OPEN = 1_795_530_600;
     uint64 internal constant TUE_CLOSE = 1_795_554_000;
 
-    bytes32 internal constant PYTH_ID = keccak256("test:NVDA");
     uint96 internal constant BUDGET = 2_000e6;
     uint32 internal constant TICK = 50_000_000;
+    uint16 internal constant BAND = 50; // the launch tie band (C12)
     int64 internal constant NVDA_PRICE = 18_812_000_000; // $188.12 (Overview example 1)
 
     address internal timelock = makeAddr("timelock");
@@ -46,7 +45,6 @@ abstract contract Fixture is Test {
     MockBeacon internal beacon;
     MockStockToken internal nvda;
     MockProxy internal feed;
-    MockPyth internal pyth;
     MockHousePool internal pool;
     MockSettlementOracle internal oracle;
     MockFeeRouter internal router;
@@ -63,12 +61,11 @@ abstract contract Fixture is Test {
         beacon = new MockBeacon(makeAddr("implementation"));
         nvda = new MockStockToken(1e18);
         feed = new MockProxy(8, "RHNVDA / USD");
-        pyth = new MockPyth(120, 1);
+        feed.push(NVDA_PRICE, block.timestamp); // setAsset needs a live answer (C16): phase 1, round 1
         marketImpl = MockMarket(_impl());
-        _deployCore(_pythFor());
+        _deployCore();
         _seedCalendar();
-        _setNvda(PYTH_ID, true, BUDGET);
-        vm.deal(lister, 1 ether);
+        _setNvda(true, BUDGET);
     }
 
     /// @dev The market implementation the factory clones. M1 tests keep the mock; integration tests override it.
@@ -76,13 +73,8 @@ abstract contract Fixture is Test {
         return address(new MockMarket());
     }
 
-    /// @dev The Pyth address the factory (and the M3 oracle) use. Settlement tests return a uniqueness-checking forwarder.
-    function _pythFor() internal virtual returns (address) {
-        return address(pyth);
-    }
-
     /// @dev Deploys exactly ONE contract (the factory address prediction counts on it). M1/M2 tests keep the mock.
-    function _deployOracle(address, address) internal virtual returns (address) {
+    function _deployOracle(address) internal virtual returns (address) {
         oracle = new MockSettlementOracle();
         return address(oracle);
     }
@@ -98,7 +90,7 @@ abstract contract Fixture is Test {
 
     /// @dev Calendar, allow-list, pool, router, oracle, factory (M7 spec §8). The calendar, pool, router and oracle
     ///      need the factory address and the factory needs theirs: predict by nonce and assert.
-    function _deployCore(address pyth_) internal {
+    function _deployCore() internal {
         uint256 n = vm.getNonce(address(this));
         address predictedOracle = vm.computeCreateAddress(address(this), n + 4);
         address predicted = vm.computeCreateAddress(address(this), n + 5);
@@ -107,7 +99,7 @@ abstract contract Fixture is Test {
         (poolAddr, routerAddr) = _deployPoolAndRouter(predicted, predictedOracle);
         require(poolAddr == vm.computeCreateAddress(address(this), n + 2), "pool address prediction");
         require(routerAddr == vm.computeCreateAddress(address(this), n + 3), "router address prediction");
-        oracleAddr = _deployOracle(pyth_, predicted);
+        oracleAddr = _deployOracle(predicted);
         require(oracleAddr == predictedOracle, "oracle address prediction");
         factory = new MarketFactory(
             MarketFactory.Params({
@@ -117,7 +109,6 @@ abstract contract Fixture is Test {
                 oracle: oracleAddr,
                 router: routerAddr,
                 staking: staking,
-                pyth: pyth_,
                 marketImpl: address(marketImpl),
                 timelock: timelock,
                 guardian: guardian
@@ -137,66 +128,58 @@ abstract contract Fixture is Test {
         calendar.setSessions(d, s);
     }
 
-    function _setNvda(bytes32 pythId, bool listed, uint96 budget) internal {
+    function _asset(bool listed, uint96 budget) internal view returns (IStockTokenAllowList.Asset memory) {
+        return IStockTokenAllowList.Asset({
+            clFeed: address(feed),
+            tickPrice8: TICK,
+            tieBandBps: BAND,
+            volBps: 300,
+            budgetAbove: budget,
+            budgetRange: budget,
+            listed: listed
+        });
+    }
+
+    function _setNvda(bool listed, uint96 budget) internal {
         vm.prank(timelock);
-        allowList.setAsset(
-            address(nvda),
-            IStockTokenAllowList.Asset({
-                pythId: pythId,
-                clFeed: address(feed),
-                tickPrice8: TICK,
-                budgetAbove: budget,
-                budgetRange: budget,
-                budgetUpDown: budget,
-                volBps: 300,
-                listed: listed
-            })
-        );
+        allowList.setAsset(address(nvda), _asset(listed, budget));
     }
 
-    function _pythUpdate(int64 price, uint64 conf, int32 expo, uint64 publishTime)
-        internal
-        view
-        returns (bytes[] memory u)
-    {
-        u = new bytes[](1);
-        u[0] = pyth.createPriceFeedUpdateData(PYTH_ID, price, conf, expo, price, conf, publishTime, publishTime - 1);
+    /// @dev The next round of the feed's current phase, written now: what a bootstrap listing reads.
+    function _post(int256 price8) internal returns (uint80) {
+        return feed.push(price8, block.timestamp);
     }
 
-    /// @dev Confidence 0.1% of price (inside the 0.5% listing bound at any price).
-    function _updateNow(int64 price) internal view returns (bytes[] memory) {
-        uint64 conf = price > 0 ? uint64(price) / 1_000 : 0;
-        return _pythUpdate(price, conf, -8, uint64(block.timestamp));
-    }
-
-    /// @dev Build the update BEFORE any vm.expectEmit: the helper's call to MockPyth would otherwise be "the next call".
-    function _listWith(uint32 dayId, bytes[] memory u) internal returns (address[] memory) {
+    function _list(uint32 dayId) internal returns (address[] memory) {
         vm.prank(lister);
-        return factory.listDay{value: 1}(address(nvda), dayId, u);
+        return factory.listDay(address(nvda), dayId);
     }
 
-    function _listWithPyth(uint32 dayId, int64 price) internal returns (address[] memory) {
-        return _listWith(dayId, _updateNow(price));
+    /// @dev A bootstrap listing at `price8`.
+    function _listAt(uint32 dayId, int256 price8) internal returns (address[] memory) {
+        _post(price8);
+        return _list(dayId);
     }
 
     function _listFri() internal returns (address[] memory) {
         vm.warp(FRI_OPEN - 3 hours);
-        return _listWithPyth(FRI, NVDA_PRICE);
+        return _listAt(FRI, NVDA_PRICE);
+    }
+
+    /// @dev THU listed by bootstrap and final at `close8` (mock oracle), then the clock at FRI_OPEN − 3 h: FRI's
+    ///      reference is THU's close, the previous-close path, which has no scale guard (spec §8).
+    function _thuClosedAt(int64 close8) internal {
+        vm.warp(THU_OPEN - 3 hours);
+        _listAt(THU, NVDA_PRICE);
+        _finalClose(THU, close8, ISettlementOracle.VoidReason.NONE);
+        vm.warp(FRI_OPEN - 3 hours);
     }
 
     function _finalClose(uint32 dayId, int64 price8, ISettlementOracle.VoidReason v) internal {
         oracle.setCloseResult(
             address(nvda),
             dayId,
-            ISettlementOracle.PriceResult({
-                price8: price8,
-                conf8: 0,
-                publishTime: 0,
-                tier: ISettlementOracle.Tier.A,
-                firstSubmitTs: 0,
-                final_: true,
-                dayVoid: v
-            })
+            ISettlementOracle.CloseResult({price8: price8, roundId: 0, updatedAt: 0, final_: true, dayVoid: v})
         );
     }
 }

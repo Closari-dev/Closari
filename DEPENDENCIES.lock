@@ -29,8 +29,7 @@
     }
   },
   "npm": {
-    "solady": "0.1.26",
-    "@pythnetwork/pyth-sdk-solidity": "4.3.1"
+    "solady": "0.1.26"
   },
   "ts": {
     "@modelcontextprotocol/server": "2.6.0",

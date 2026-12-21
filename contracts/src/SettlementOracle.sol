@@ -7,69 +7,39 @@ import {IMarketFactory} from "./interfaces/IMarketFactory.sol";
 import {ISettlementOracle} from "./interfaces/ISettlementOracle.sol";
 import {IStockToken} from "./interfaces/external/IStockToken.sol";
 import {Constants} from "./lib/Constants.sol";
-import {PriceMath} from "./lib/PriceMath.sol";
 import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
-import {IPyth} from "@pythnetwork/pyth-sdk-solidity/IPyth.sol";
-import {PythStructs} from "@pythnetwork/pyth-sdk-solidity/PythStructs.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
-import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
-import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
-/// @notice One close result per (token, dayId) and one open per UPDOWN market (Backend §3.5, M3 spec §9). Every
-///         input that decides a result comes from the factory's listing snapshot (I17), never from the caller.
+/// @notice One close result per (token, dayId): the answer of the asset's last Chainlink round written at or before the
+///         bell, read through the proxy snapshotted at listing (Chainlink settlement spec §4). The caller names the
+///         round and the contract checks that it is the only possible one, so the result never depends on the caller
+///         (I18). Every other input comes from the factory's listing snapshot (I17).
 contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
-    uint256 public constant CONF_MAX_BPS = 50;
-    uint64 public constant CL_FRESH = 900;
-    uint256 public constant CL_DIVERGE_BPS = 100;
     uint64 public constant SETTLE_WINDOW = 7_200;
-    uint64 public constant IMPROVE_WINDOW = 1_800;
-    uint64 public constant OPEN_WINDOW = 7_200;
     uint96 public constant MAX_BOUNTY = 5e6;
-
-    /// @notice Gas forwarded to the Chainlink proxy's latestRoundData (M4 spec §3.1). A live proxy read costs a small
-    ///         fraction of it, so a failure with the full stipend means the proxy itself reverts.
+    /// @notice The answer must lie within this factor of the day's refPrice8 (spec §4.4, guard 5).
+    int256 public constant JUMP_FACTOR = 2;
+    /// @notice Gas forwarded to the one read whose revert means "absent": the round after the hint in an old phase.
     uint256 public constant CL_GAS = 200_000;
 
     /// @notice The caller left too little gas for CL_GAS to be forwarded in full (EIP-150 keeps 1/64 back), so a
-    ///         failing read could be caller-starved rather than a broken proxy. Contract-level, not in the interface.
+    ///         failing read could be caller-starved rather than absent. Contract-level, not in the interface.
     error ClGasTooLow();
 
-    IPyth public immutable pyth;
     IMarketFactory public immutable factory;
     IFeeRouter public immutable router;
     address public immutable timelock;
 
     struct Close {
-        PriceResult r;
-        address submitter; // of the stored result: the close bounty goes here when it becomes final
-        VoidReason frozen; // CORP_ACTION or ORACLE_PAUSED, fixed at the first submission
-        bool checked; // first-submission checks done
-        bool clFresh; // a usable Chainlink round, fresh at the bell
+        CloseResult r;
         bool batchPaid;
-        int256 cl8; // that round's answer: token terms, 8 decimals, never multiplied
-    }
-
-    struct Open {
-        PriceResult r;
-        address submitter;
-    }
-
-    struct Px {
-        int64 p; // token terms
-        uint64 c; // token terms
-        uint64 pt;
-        VoidReason v; // BAD_PRICE or CONF_WIDE, else NONE
-        uint256 fee;
     }
 
     mapping(address => mapping(uint32 => Close)) internal _close;
-    mapping(address => mapping(uint32 => Open)) internal _open;
     uint96 internal _closeBounty;
     uint96 internal _batchBounty;
-    uint96 internal _openBounty;
 
-    constructor(address pyth_, address factory_, address router_, address timelock_) {
-        pyth = IPyth(pyth_);
+    constructor(address factory_, address router_, address timelock_) {
         factory = IMarketFactory(factory_);
         router = IFeeRouter(router_);
         timelock = timelock_;
@@ -81,103 +51,61 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
 
     // ------------------------------------------------------------------ admin and views
 
-    function setBounties(uint96 closeBounty, uint96 batchBounty, uint96 openBounty) external {
+    function setBounties(uint96 closeBounty, uint96 batchBounty) external {
         if (msg.sender != timelock) revert NotTimelock();
-        if (closeBounty > MAX_BOUNTY || batchBounty > MAX_BOUNTY || openBounty > MAX_BOUNTY) revert BountyTooHigh();
-        (_closeBounty, _batchBounty, _openBounty) = (closeBounty, batchBounty, openBounty);
-        emit BountiesSet(closeBounty, batchBounty, openBounty);
+        if (closeBounty > MAX_BOUNTY || batchBounty > MAX_BOUNTY) revert BountyTooHigh();
+        (_closeBounty, _batchBounty) = (closeBounty, batchBounty);
+        emit BountiesSet(closeBounty, batchBounty);
     }
 
-    function bounties() external view returns (uint96, uint96, uint96) {
-        return (_closeBounty, _batchBounty, _openBounty);
+    function bounties() external view returns (uint96, uint96) {
+        return (_closeBounty, _batchBounty);
     }
 
-    function closeResult(address token, uint32 dayId) external view returns (PriceResult memory) {
+    function closeResult(address token, uint32 dayId) external view returns (CloseResult memory) {
         return _close[token][dayId].r;
-    }
-
-    function openResult(address token, uint32 dayId) external view returns (PriceResult memory) {
-        return _open[token][dayId].r;
     }
 
     // ------------------------------------------------------------------ close
 
-    function submitClose(address token, uint32 dayId, Tier tier, bytes[] calldata pythUpdate, uint80 clRoundId)
-        external
-        payable
-        nonReentrant
-    {
+    /// @notice Spec §4.3: after the bell and within SETTLE_WINDOW, the hinted round is checked (§4.2), the guards run
+    ///         (§4.4), and the result is final at once. The caller earns the close bounty, also for a guard void.
+    function settleClose(address token, uint32 dayId, uint80 roundId) external nonReentrant {
         IMarketFactory.DayInfo memory d = _day(token, dayId);
-        Close storage s = _close[token][dayId];
-        _checkSubmit(s.r, tier, d.closeTs, SETTLE_WINDOW);
-        Px memory x = _price(d, pythUpdate, d.closeTs - _width(tier), d.closeTs);
-        if (!s.checked) {
-            s.checked = true;
-            s.frozen = _corporateAction(token, d);
-            _crossCheck(s, token, dayId, d, clRoundId, x.p);
-        }
-        if (x.v == VoidReason.NONE && s.clFresh && _diverges(s.cl8, x.p)) x.v = VoidReason.DIVERGENCE;
-        if (s.frozen != VoidReason.NONE) x.v = s.frozen;
-        _store(s.r, x, tier);
-        s.submitter = msg.sender;
-        emit CloseSubmitted(token, dayId, tier, x.p, x.c, x.pt);
-        if (tier == Tier.A) _finalClose(token, dayId, s);
-        _refund(x.fee);
+        if (block.timestamp <= d.closeTs) revert TooEarly();
+        if (block.timestamp > d.closeTs + SETTLE_WINDOW) revert TooLate();
+        CloseResult storage r = _close[token][dayId].r;
+        if (r.final_) revert AlreadyFinal();
+        (int256 answer, uint256 updatedAt, uint80 latest) = _closeRound(d.clFeed, roundId, d.closeTs);
+        VoidReason v = _guards(token, d, answer, updatedAt);
+        int64 p = _store(r, roundId, answer, updatedAt, v);
+        emit CloseSettled(token, dayId, roundId, answer, uint64(updatedAt), latest, v);
+        emit DayFinal(token, dayId, p, v);
+        _credit(msg.sender, _closeBounty);
     }
 
-    function finalizeClose(address token, uint32 dayId) external nonReentrant {
-        _day(token, dayId);
-        Close storage s = _close[token][dayId];
-        if (s.r.final_) revert AlreadyFinal();
-        if (s.r.tier == Tier.NONE || block.timestamp < s.r.firstSubmitTs + IMPROVE_WINDOW) revert TooEarly();
-        _finalClose(token, dayId, s);
+    /// @dev Writes the final result once (I8). `price8` is the answer whenever it fits int64, void or not, so the
+    ///      record shows what the feed said; the factory reads it only from a day without a void.
+    function _store(CloseResult storage r, uint80 roundId, int256 answer, uint256 updatedAt, VoidReason v)
+        internal
+        returns (int64 p)
+    {
+        p = answer > 0 && answer <= type(int64).max ? int64(answer) : int64(0);
+        r.price8 = p;
+        r.roundId = roundId;
+        r.updatedAt = uint64(updatedAt);
+        r.dayVoid = v;
+        r.final_ = true;
     }
 
     function voidExpired(address token, uint32 dayId) external nonReentrant {
         IMarketFactory.DayInfo memory d = _day(token, dayId);
-        Close storage s = _close[token][dayId];
-        if (s.r.final_) revert AlreadyFinal();
-        if (s.r.tier != Tier.NONE || block.timestamp <= d.closeTs + SETTLE_WINDOW) revert TooEarly();
-        s.r.dayVoid = VoidReason.NO_PRICE;
-        _finalClose(token, dayId, s); // no submitter: no close bounty
-    }
-
-    // ------------------------------------------------------------------ open (UPDOWN)
-
-    function recordOpen(address token, uint32 dayId, Tier tier, bytes[] calldata pythUpdate)
-        external
-        payable
-        nonReentrant
-    {
-        IMarketFactory.DayInfo memory d = _day(token, dayId);
-        ILMSRMarket m = _upDown(d);
-        Open storage o = _open[token][dayId];
-        _checkSubmit(o.r, tier, d.openTs, OPEN_WINDOW);
-        Px memory x = _price(d, pythUpdate, d.openTs, d.openTs + _width(tier));
-        if (x.v != VoidReason.NONE) revert BadOpen(); // the open stays unset: a higher tier can still land
-        _store(o.r, x, tier);
-        o.submitter = msg.sender;
-        emit OpenRecorded(token, dayId, tier, x.p, x.c);
-        if (tier == Tier.A) _finalOpen(token, dayId, o, m);
-        _refund(x.fee);
-    }
-
-    function finalizeOpen(address token, uint32 dayId) external nonReentrant {
-        ILMSRMarket m = _upDown(_day(token, dayId));
-        Open storage o = _open[token][dayId];
-        if (o.r.final_) revert AlreadyFinal();
-        if (o.r.tier == Tier.NONE || block.timestamp < o.r.firstSubmitTs + IMPROVE_WINDOW) revert TooEarly();
-        _finalOpen(token, dayId, o, m);
-    }
-
-    function voidNoOpen(address token, uint32 dayId) external nonReentrant {
-        IMarketFactory.DayInfo memory d = _day(token, dayId);
-        ILMSRMarket m = _upDown(d);
-        Open storage o = _open[token][dayId];
-        if (o.r.final_) revert AlreadyFinal();
-        if (o.r.tier != Tier.NONE || block.timestamp <= d.openTs + OPEN_WINDOW) revert TooEarly();
-        _noOpen(token, dayId, o);
-        if (m.state() == ILMSRMarket.State.Trading) m.voidMarket(uint8(VoidReason.NO_OPEN));
+        CloseResult storage r = _close[token][dayId].r;
+        if (r.final_) revert AlreadyFinal();
+        if (block.timestamp <= d.closeTs + SETTLE_WINDOW) revert TooEarly();
+        r.dayVoid = VoidReason.NO_PRICE;
+        r.final_ = true; // I8; no round, no bounty
+        emit DayFinal(token, dayId, 0, VoidReason.NO_PRICE);
     }
 
     // ------------------------------------------------------------------ settlement
@@ -186,14 +114,14 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
         IMarketFactory.DayInfo memory d = _day(token, dayId);
         Close storage s = _close[token][dayId];
         if (!s.r.final_) revert NotFinal();
-        PriceResult memory r = s.r;
+        CloseResult memory r = s.r;
         if (to > d.markets.length) to = d.markets.length;
         uint256 settled;
         for (uint256 i = from; i < to; ++i) {
             ILMSRMarket m = ILMSRMarket(d.markets[i]);
             // M1 obligation 2: skip empty slots and markets already final (e.g. after guardianVoid).
             if (address(m) == address(0) || m.state() != ILMSRMarket.State.Trading) continue;
-            _settle(token, dayId, d, m, r);
+            _settle(m, r, d.tieBandBps);
             ++settled;
         }
         if (settled != 0 && !s.batchPaid && _noneTrading(d.markets)) {
@@ -211,115 +139,101 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
         return true;
     }
 
-    function _settle(address token, uint32 dayId, IMarketFactory.DayInfo memory d, ILMSRMarket m, PriceResult memory r)
-        internal
-    {
-        ILMSRMarket.Config memory c = m.config();
-        bool upDown = c.kind == IMarketFactory.Kind.UPDOWN;
-        // UPDOWN liveness: every trading session is longer than OPEN_WINDOW + IMPROVE_WINDOW (2.5 h; the shortest
-        // session is 3.5 h), so by settlement time the open is always either final or voidable (see _syncOpen).
-        PriceResult memory o;
-        if (upDown) o = _syncOpen(token, dayId, d, m);
+    /// @dev A day void wins over the edges; then TIE_ZONE when any edge lies within the band (spec §6.2); else the
+    ///      winner is the number of edges below S (ABOVE: 1 if S > K; RANGE: the bucket index).
+    function _settle(ILMSRMarket m, CloseResult memory r, uint16 band) internal {
         if (r.dayVoid != VoidReason.NONE) {
             m.voidMarket(uint8(r.dayVoid));
             return;
         }
-        int256 s = r.price8;
-        if (upDown) {
-            if (!o.final_ || o.dayVoid != VoidReason.NONE) {
-                m.voidMarket(uint8(VoidReason.NO_OPEN));
-            } else if (_absDiff(s, o.price8) <= uint256(r.conf8) + o.conf8) {
-                m.voidMarket(uint8(VoidReason.TIE_ZONE));
-            } else {
-                m.resolve(s > o.price8 ? 1 : 0, r.price8);
-            }
-            return;
-        }
-        uint8 w; // ABOVE: 1 if S > K; RANGE: the number of edges ≤ S (bucket index)
-        for (uint256 j; j < c.edges.length; ++j) {
-            if (_absDiff(s, c.edges[j]) <= r.conf8) {
+        int64[] memory e = m.config().edges;
+        uint8 w;
+        for (uint256 j; j < e.length; ++j) {
+            if (_tie(r.price8, e[j], band)) {
                 m.voidMarket(uint8(VoidReason.TIE_ZONE));
                 return;
             }
-            if (c.edges[j] < s) ++w;
+            if (e[j] < r.price8) ++w;
         }
         m.resolve(w, r.price8);
     }
 
-    /// @dev Brings the open up to date before settling an UPDOWN market (a missed finalizeOpen or voidNoOpen). Both
-    ///      branches are reachable by close time because a session outlasts OPEN_WINDOW + IMPROVE_WINDOW (2.5 h).
-    function _syncOpen(address token, uint32 dayId, IMarketFactory.DayInfo memory d, ILMSRMarket m)
+    /// @dev |S − E| × 10,000 ≤ band × S: inclusive, relative to S, exact integers, no tick rounding (spec §6.2, C12).
+    ///      S > 0 on any day without a void.
+    function _tie(int256 s, int256 e, uint16 band) internal pure returns (bool) {
+        return _absDiff(s, e) * 10_000 <= uint256(band) * uint256(s);
+    }
+
+    // ------------------------------------------------------------------ the close round (spec §4.2)
+
+    /// @dev Checks that `rid` is the close round of `feed` for the bell `c` and returns its answer, its updatedAt and the
+    ///      proxy's latest round id. The current phase P: `rid` is at most the latest round, written at or before `c`,
+    ///      and is the latest round or the next one is written after `c`. The phase before (P > 1): the current phase
+    ///      holds no round at or before `c` (else PhaseMismatch), the hinted round is at or before `c` and the next
+    ///      round of its phase is absent or after `c`. Any other phase reverts PhaseMismatch, any other round BadRound.
+    function _closeRound(address feed, uint80 rid, uint64 c)
         internal
-        returns (PriceResult memory)
+        view
+        returns (int256 answer, uint256 updatedAt, uint80 latest)
     {
-        Open storage o = _open[token][dayId];
-        if (!o.r.final_) {
-            if (o.r.tier != Tier.NONE) {
-                if (block.timestamp >= o.r.firstSubmitTs + IMPROVE_WINDOW) _finalOpen(token, dayId, o, m);
-            } else if (block.timestamp > d.openTs + OPEN_WINDOW) {
-                _noOpen(token, dayId, o);
-            }
+        AggregatorV3Interface f = AggregatorV3Interface(feed);
+        (latest,,,,) = f.latestRoundData();
+        if (uint64(rid) == 0) revert BadRound();
+        uint256 cur = uint256(latest) >> 64;
+        uint256 p = uint256(rid) >> 64;
+        if (p == cur) {
+            if (uint64(rid) > uint64(latest)) revert BadRound();
+            (answer, updatedAt) = _round(f, rid, c);
+            if (rid != latest && _updatedAt(f, rid + 1) <= c) revert BadRound();
+        } else if (cur > 1 && p + 1 == cur) {
+            if (uint64(latest) != 0 && _updatedAt(f, uint80((cur << 64) | 1)) <= c) revert PhaseMismatch();
+            (answer, updatedAt) = _round(f, rid, c);
+            uint256 next = _nextInOldPhase(f, rid + 1);
+            if (next != 0 && next <= c) revert BadRound();
+        } else {
+            revert PhaseMismatch();
         }
-        return o.r;
     }
 
-    // ------------------------------------------------------------------ internals
-
-    function _day(address token, uint32 dayId) internal view returns (IMarketFactory.DayInfo memory d) {
-        d = factory.dayInfo(token, dayId);
-        if (d.createdTs == 0) revert NotListed(token, dayId);
+    /// @dev The hinted round: written (updatedAt != 0) at or before the bell, else BadRound.
+    function _round(AggregatorV3Interface f, uint80 rid, uint64 c) internal view returns (int256 answer, uint256 at) {
+        (, answer,, at,) = f.getRoundData(rid);
+        if (at == 0 || at > c) revert BadRound();
     }
 
-    /// @dev The factory always places the UPDOWN market last.
-    function _upDown(IMarketFactory.DayInfo memory d) internal view returns (ILMSRMarket m) {
-        uint256 len = d.markets.length;
-        if (len != 0) m = ILMSRMarket(d.markets[len - 1]);
-        if (address(m) == address(0) || m.config().kind != IMarketFactory.Kind.UPDOWN) revert NoUpDownMarket();
+    function _updatedAt(AggregatorV3Interface f, uint80 rid) internal view returns (uint256 at) {
+        (,,, at,) = f.getRoundData(rid);
     }
 
-    function _checkSubmit(PriceResult storage r, Tier tier, uint64 anchor, uint64 window) internal view {
-        if (block.timestamp < anchor) revert TooEarly();
-        if (r.final_) revert AlreadyFinal();
-        if (r.tier == Tier.NONE) {
-            if (block.timestamp > anchor + window) revert TooLate();
-        } else if (block.timestamp >= r.firstSubmitTs + IMPROVE_WINDOW) {
-            revert TooLate();
-        }
-        if (uint8(tier) <= uint8(r.tier)) revert TierNotHigher(); // NONE never passes
+    /// @dev The round after the hint in an old phase. An OCR aggregator answers zeros for a round it never wrote and an
+    ///      older one reverts: either means absent (0). The read gets the whole CL_GAS stipend, so a revert cannot be
+    ///      the caller starving it (EIP-150 forwards at most 63/64 of what is left).
+    function _nextInOldPhase(AggregatorV3Interface f, uint80 next) internal view returns (uint256 at) {
+        if (gasleft() < CL_GAS + CL_GAS / 63 + 10_000) revert ClGasTooLow();
+        try f.getRoundData{gas: CL_GAS}(next) returns (uint80, int256, uint256, uint256 u, uint80) {
+            at = u;
+        } catch {}
     }
 
-    /// @dev Tier width in seconds: A 0, B 5, C 60.
-    function _width(Tier tier) internal pure returns (uint64) {
-        if (tier == Tier.A) return 0;
-        return tier == Tier.B ? 5 : 60;
-    }
+    // ------------------------------------------------------------------ guards (spec §4.4)
 
-    /// @dev Parses the first update in [lo, hi] for the snapshotted feed (Unique parse), checks price and confidence
-    ///      in share terms, then converts to token terms once (I11).
-    function _price(IMarketFactory.DayInfo memory d, bytes[] calldata upd, uint64 lo, uint64 hi)
+    /// @dev In order; the earliest that fails is the day void. Final, not retryable: the close round is unique.
+    function _guards(address token, IMarketFactory.DayInfo memory d, int256 answer, uint256 at)
         internal
-        returns (Px memory x)
+        view
+        returns (VoidReason)
     {
-        x.fee = pyth.getUpdateFee(upd);
-        if (msg.value < x.fee) revert InsufficientFee(x.fee);
-        bytes32[] memory ids = new bytes32[](1);
-        ids[0] = d.pythId;
-        PythStructs.PriceFeed[] memory f = pyth.parsePriceFeedUpdatesUnique{value: x.fee}(upd, ids, lo, hi);
-        if (f[0].id != d.pythId) revert WrongFeed(f[0].id);
-        (int256 p8, uint256 c8) = PriceMath.to8(f[0].price.price, f[0].price.conf, f[0].price.expo);
-        if (p8 <= 0) x.v = VoidReason.BAD_PRICE;
-        else if (c8 * 10_000 > uint256(p8) * CONF_MAX_BPS) x.v = VoidReason.CONF_WIDE;
-        x.p = SafeCastLib.toInt64(PriceMath.toTokenTerms(p8, d.multiplierSnapshot));
-        x.c = SafeCastLib.toUint64(PriceMath.toTokenTermsConf(c8, d.multiplierSnapshot));
-        x.pt = uint64(f[0].price.publishTime);
+        VoidReason v = _corporateAction(token, d);
+        if (v != VoidReason.NONE) return v;
+        if (answer <= 0 || answer > type(int64).max) return VoidReason.BAD_PRICE;
+        if (d.closeTs - at > Constants.CL_STALE_MAX) return VoidReason.STALE;
+        int256 ref = d.refPrice8;
+        if (answer * JUMP_FACTOR < ref || answer > ref * JUMP_FACTOR) return VoidReason.BAD_PRICE;
+        return VoidReason.NONE;
     }
 
-    function _store(PriceResult storage r, Px memory x, Tier tier) internal {
-        (r.price8, r.conf8, r.publishTime, r.tier, r.dayVoid) = (x.p, x.c, x.pt, tier, x.v);
-        if (r.firstSubmitTs == 0) r.firstSubmitTs = uint64(block.timestamp);
-    }
-
-    /// @dev Backend §3.5 step 7, evaluated once, at the first submission.
+    /// @dev Guards 1 and 2, read in the settling call: a multiplier change, a change scheduled inside
+    ///      [createdTs, closeTs + CA_AFTER], or a paused oracle on the token.
     function _corporateAction(address token, IMarketFactory.DayInfo memory d) internal view returns (VoidReason) {
         IStockToken t = IStockToken(token);
         uint256 snap = d.multiplierSnapshot;
@@ -332,97 +246,19 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
         return VoidReason.NONE;
     }
 
-    function _crossCheck(
-        Close storage s,
-        address token,
-        uint32 dayId,
-        IMarketFactory.DayInfo memory d,
-        uint80 rid,
-        int64 p
-    ) internal {
-        (bool ok, bool fresh, int256 answer, uint256 updatedAt, uint80 used) = _locate(d.clFeed, rid, d.closeTs);
-        s.clFresh = ok && fresh;
-        s.cl8 = answer;
-        uint256 diff = ok && p > 0 ? _absDiff(answer, p) * 10_000 / uint256(int256(p)) : 0;
-        emit CrossCheck(token, dayId, used, answer, updatedAt, ok && fresh, diff);
-    }
+    // ------------------------------------------------------------------ internals
 
-    /// @dev Phase-safe round location (ISettlementOracle.submitClose natspec). Reverts PhaseMismatch for a round outside
-    ///      the current phase and BadRound for any round that is not the last one at or before the bell, so a caller
-    ///      can never dodge the cross-check. `ok` is false only when the cross-check is unavailable. A reverting
-    ///      `latestRoundData` (with the full `CL_GAS` stipend) makes the cross-check unavailable (M4 spec §3.1); once
-    ///      it answers, a reverting `getRoundData` still reverts the submission.
-    function _locate(address feed, uint80 rid, uint64 closeTs)
-        internal
-        view
-        returns (bool ok, bool fresh, int256 answer, uint256 updatedAt, uint80 used)
-    {
-        AggregatorV3Interface agg = AggregatorV3Interface(feed);
-        // EIP-150: a CALL forwards at most 63/64 of what is left, so require enough for the whole stipend plus the
-        // call's own overhead before trying; a revert then cannot be the caller starving the read.
-        if (gasleft() < CL_GAS + CL_GAS / 63 + 10_000) revert ClGasTooLow();
-        uint80 latest;
-        try agg.latestRoundData{gas: CL_GAS}() returns (uint80 r, int256, uint256, uint256, uint80) {
-            latest = r;
-        } catch {
-            return (false, false, 0, 0, 0); // a reverting proxy: the cross-check is unavailable and Pyth governs
-        }
-        uint80 phase = latest >> 64;
-        if (rid == 0) {
-            (,,, uint256 first,) = agg.getRoundData((phase << 64) | 1);
-            if (first <= closeTs) revert BadRound();
-            return (false, false, 0, 0, 0);
-        }
-        if (rid >> 64 != phase) revert PhaseMismatch();
-        (, answer,, updatedAt,) = agg.getRoundData(rid);
-        if (updatedAt == 0 || updatedAt > closeTs) revert BadRound();
-        try agg.getRoundData(rid + 1) returns (uint80, int256, uint256, uint256 nextAt, uint80) {
-            if (nextAt != 0 && nextAt <= closeTs) revert BadRound();
-        } catch {}
-        used = rid;
-        ok = answer > 0;
-        fresh = closeTs - updatedAt <= CL_FRESH;
-    }
-
-    function _diverges(int256 cl, int64 p) internal pure returns (bool) {
-        return p > 0 && _absDiff(cl, p) * 10_000 > uint256(int256(p)) * CL_DIVERGE_BPS;
+    function _day(address token, uint32 dayId) internal view returns (IMarketFactory.DayInfo memory d) {
+        d = factory.dayInfo(token, dayId);
+        if (d.createdTs == 0) revert NotListed(token, dayId);
     }
 
     function _absDiff(int256 a, int256 b) internal pure returns (uint256) {
         return a > b ? uint256(a - b) : uint256(b - a);
     }
 
-    function _finalClose(address token, uint32 dayId, Close storage s) internal {
-        s.r.final_ = true; // I8: never written again
-        emit DayFinal(token, dayId, s.r.price8, s.r.dayVoid);
-        _credit(s.submitter, _closeBounty);
-    }
-
-    /// @dev Passes the open to the market only while it trades and before its halt (M3 spec §9.4); after the halt
-    ///      settlement uses the oracle's open directly and a void uses the window ending at openTs. The open bounty
-    ///      is paid only while the market trades: an open for a market already final helps nobody (M4 spec §3.3).
-    function _finalOpen(address token, uint32 dayId, Open storage o, ILMSRMarket m) internal {
-        o.r.final_ = true;
-        bool trading = m.state() == ILMSRMarket.State.Trading;
-        if (trading && block.timestamp < m.config().haltTs) {
-            m.setOpenReference(o.r.price8, o.r.conf8);
-        }
-        if (trading) _credit(o.submitter, _openBounty);
-        emit OpenFinal(token, dayId, o.r.price8, VoidReason.NONE);
-    }
-
-    function _noOpen(address token, uint32 dayId, Open storage o) internal {
-        o.r.final_ = true;
-        o.r.dayVoid = VoidReason.NO_OPEN;
-        emit OpenFinal(token, dayId, 0, VoidReason.NO_OPEN);
-    }
-
-    /// @dev The router must never revert here (M1 obligation 4).
+    /// @dev The router must never revert here (M1 obligation 4). `to` is always msg.sender, never zero.
     function _credit(address to, uint96 amount) internal {
-        if (amount != 0 && to != address(0)) router.creditBounty(to, amount);
-    }
-
-    function _refund(uint256 fee) internal {
-        if (msg.value > fee) SafeTransferLib.safeTransferETH(msg.sender, msg.value - fee);
+        if (amount != 0) router.creditBounty(to, amount);
     }
 }

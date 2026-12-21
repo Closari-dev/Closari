@@ -8,13 +8,17 @@ import {Fixture} from "./utils/Fixture.sol";
 
 contract MarketFactoryAdminTest is Fixture {
     function test_constructor_launchTemplateAndBounty() public view {
-        (int16[] memory s, int16[] memory e, bool u) = factory.template();
+        (int16[] memory s, int16[] memory e) = factory.template();
         assertEq(s.length, 6);
         assertEq(s[0], -500);
+        assertEq(s[1], -300);
+        assertEq(s[2], -150);
+        assertEq(s[3], 150);
+        assertEq(s[4], 300);
         assertEq(s[5], 500);
-        assertEq(e.length, 4);
-        assertEq(e[1], -50);
-        assertTrue(u);
+        assertEq(e.length, 2);
+        assertEq(e[0], -150);
+        assertEq(e[1], 150);
         assertEq(factory.listingBounty(), 1e6);
         assertEq(factory.timelock(), timelock);
         assertEq(factory.guardian(), guardian);
@@ -28,7 +32,6 @@ contract MarketFactoryAdminTest is Fixture {
             oracle: address(oracle),
             router: address(router),
             staking: staking,
-            pyth: address(pyth),
             marketImpl: address(0),
             timelock: timelock,
             guardian: guardian
@@ -39,7 +42,7 @@ contract MarketFactoryAdminTest is Fixture {
 
     function test_setTemplate_onlyTimelock() public {
         vm.expectRevert(IMarketFactory.NotTimelock.selector);
-        factory.setTemplate(new int16[](1), new int16[](0), false);
+        factory.setTemplate(new int16[](1), new int16[](0));
     }
 
     function test_setTemplate_validation() public {
@@ -61,19 +64,19 @@ contract MarketFactoryAdminTest is Fixture {
 
         vm.startPrank(timelock);
         vm.expectRevert(IMarketFactory.BadTemplate.selector);
-        factory.setTemplate(nine, none, true);
+        factory.setTemplate(nine, none);
         vm.expectRevert(IMarketFactory.BadTemplate.selector);
-        factory.setTemplate(none, eight, true);
+        factory.setTemplate(none, eight);
         vm.expectRevert(IMarketFactory.BadTemplate.selector);
-        factory.setTemplate(notIncreasing, none, true);
+        factory.setTemplate(notIncreasing, none);
         vm.expectRevert(IMarketFactory.BadTemplate.selector);
-        factory.setTemplate(none, notIncreasing, true);
+        factory.setTemplate(none, notIncreasing);
         vm.expectRevert(IMarketFactory.BadTemplate.selector);
-        factory.setTemplate(tooLow, none, true);
+        factory.setTemplate(tooLow, none);
         vm.expectRevert(IMarketFactory.BadTemplate.selector);
-        factory.setTemplate(tooHigh, none, true);
+        factory.setTemplate(tooHigh, none);
         vm.expectRevert(IMarketFactory.BadTemplate.selector);
-        factory.setTemplate(none, none, false);
+        factory.setTemplate(none, none);
         vm.stopPrank();
     }
 
@@ -81,9 +84,9 @@ contract MarketFactoryAdminTest is Fixture {
         int16[] memory one = new int16[](1);
         one[0] = 100;
         vm.expectEmit(false, false, false, true);
-        emit IMarketFactory.TemplateSet(one, new int16[](0), false);
+        emit IMarketFactory.TemplateSet(one, new int16[](0));
         vm.prank(timelock);
-        factory.setTemplate(one, new int16[](0), false);
+        factory.setTemplate(one, new int16[](0));
         address[] memory m = _listFri();
         assertEq(m.length, 1);
         assertEq(MockMarket(m[0]).config().edges[0], 19_000_000_000);

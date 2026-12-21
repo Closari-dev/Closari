@@ -15,18 +15,16 @@ import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
 import {IUSDG} from "../src/interfaces/external/IUSDG.sol";
 import {MockBeacon} from "../test/mocks/MockBeacon.sol";
 import {MockProxy} from "../test/mocks/MockProxy.sol";
-import {MockPythUnique} from "../test/mocks/MockPythUnique.sol";
 import {MockStockToken} from "../test/mocks/MockStockToken.sol";
 import {MockUSDG} from "../test/mocks/MockUSDG.sol";
-import {MockPyth} from "@pythnetwork/pyth-sdk-solidity/MockPyth.sol";
 import {Script, console2} from "forge-std/Script.sol";
 import {ERC7821} from "solady/accounts/ERC7821.sol";
 import {Timelock} from "solady/accounts/Timelock.sol";
 
 /// @notice End-to-end on anvil (31337) or an anvil fork of 4663. Deploys the real LMSRMarket implementation,
-///         SettlementOracle, HousePool, FeeRouter, ClsrToken and ClsrStaking; mocks only for the stock token, beacon,
-///         Chainlink feed and Pyth (and USDG on 31337; a 4663 fork uses the real USDG and seeds the pool only if the
-///         deployer holds the seed).
+///         SettlementOracle, HousePool, FeeRouter, ClsrToken and ClsrStaking; mocks only for the stock token, beacon
+///         and Chainlink feeds (MockProxy, phased like the 4663 proxies) (and USDG on 31337; a 4663 fork uses the real
+///         USDG and seeds the pool only if the deployer holds the seed).
 ///         An anvil fork and the live chain 4663 share the chain id, so the chain id cannot tell them apart. The
 ///         guards are the CLOSARI_LOCAL_DEPLOY=true flag plus an `anvil_nodeInfo` RPC probe that only anvil answers.
 ///         The hardcoded keys are anvil's PUBLIC test keys: never fund them on a live chain.
@@ -52,8 +50,6 @@ contract DeployLocal is Script {
         HousePool pool;
         FeeRouter router;
         MarketFactory factory;
-        MockPyth pyth;
-        address pythU;
         SettlementOracle oracle;
         address nvda;
         address usdg;
@@ -85,26 +81,14 @@ contract DeployLocal is Script {
         }
 
         uint32 dayId = _nextListableDay(dep.calendar);
-        bytes[] memory u = new bytes[](1);
-        u[0] = dep.pyth
-            .createPriceFeedUpdateData(
-                keccak256("local:NVDA"),
-                18_812_000_000,
-                9_000_000,
-                -8,
-                18_812_000_000,
-                9_000_000,
-                uint64(block.timestamp),
-                uint64(block.timestamp) - 1
-            );
         vm.startBroadcast(DEPLOYER_PK);
-        address[] memory markets = dep.factory.listDay{value: 1}(dep.nvda, dayId, u);
+        address[] memory markets = dep.factory.listDay(dep.nvda, dayId); // bootstrap reference: the feed's round
         vm.stopBroadcast();
 
-        require(markets.length == 8, "8 markets");
+        require(markets.length == 7, "7 markets");
         uint256 funded;
         for (uint256 i; i < markets.length; ++i) {
-            if (markets[i] == address(0)) continue; // skipped by the factory (UP/DOWN once the session has opened)
+            if (markets[i] == address(0)) continue; // skipped by the factory
             require(IUSDG(dep.usdg).balanceOf(markets[i]) == BUDGET, "the pool funded the market");
             ++funded;
         }
@@ -151,8 +135,6 @@ contract DeployLocal is Script {
             codehash = dep.nvda.codehash;
             dep.usdg = address(new MockUSDG());
         }
-        dep.pyth = new MockPyth(120, 1);
-        dep.pythU = address(new MockPythUnique(dep.pyth)); // factory and oracle use the uniqueness-checking forwarder
         address impl = address(new LMSRMarket(dep.usdg, PERMIT2));
         _deployCore(dep, deployer, multisig, beacon, codehash, impl);
     }
@@ -177,7 +159,7 @@ contract DeployLocal is Script {
         dep.pool = new HousePool(dep.usdg, predRouter, predFactory, address(dep.timelock));
         dep.router =
             new FeeRouter(dep.usdg, address(dep.pool), predFactory, predOracle, address(dep.timelock), multisig);
-        dep.oracle = new SettlementOracle(dep.pythU, predFactory, address(dep.router), address(dep.timelock));
+        dep.oracle = new SettlementOracle(predFactory, address(dep.router), address(dep.timelock));
         dep.factory = new MarketFactory(_factoryParams(dep, impl));
         require(address(dep.router) == predRouter, "router address prediction");
         require(address(dep.oracle) == predOracle, "oracle address prediction");
@@ -191,7 +173,6 @@ contract DeployLocal is Script {
         p.oracle = address(dep.oracle);
         p.router = address(dep.router);
         p.staking = address(dep.staking);
-        p.pyth = dep.pythU;
         p.marketImpl = impl;
         p.timelock = address(dep.timelock);
         p.guardian = GUARDIAN;
@@ -222,12 +203,12 @@ contract DeployLocal is Script {
                 );
             }
         } else {
-            _setAsset(dep, dep.nvda, address(new MockProxy(8, "RHNVDA / USD")), "NVDA");
+            _setAsset(dep, dep.nvda, _mockFeed("NVDA", 18_812_000_000), "NVDA");
             _extraLocalTokens(dep);
         }
 
         _viaTimelock(
-            dep.timelock, address(dep.oracle), abi.encodeCall(SettlementOracle.setBounties, (2e6, 1e6, 5e5)), "bounties"
+            dep.timelock, address(dep.oracle), abi.encodeCall(SettlementOracle.setBounties, (2e6, 1e6)), "bounties"
         );
         uint256[3] memory tiers = [uint256(1_000e18), 10_000e18, 100_000e18];
         _viaTimelock(dep.timelock, address(dep.staking), abi.encodeCall(ClsrStaking.setTiers, (tiers)), "tiers");
@@ -273,8 +254,8 @@ contract DeployLocal is Script {
         require(dep.clsr.totalSupply() == CLSR_SUPPLY, "CLSR supply");
         require(dep.clsr.balanceOf(multisig) == CLSR_SUPPLY, "CLSR to the distribution multisig");
         require(dep.staking.tiers()[0] == 1_000e18, "staking tiers");
-        (uint96 cb,,) = dep.oracle.bounties();
-        require(cb == 2e6, "bounties set");
+        (uint96 cb, uint96 bb) = dep.oracle.bounties();
+        require(cb == 2e6 && bb == 1e6, "bounties set");
     }
 
     function _log(Deployed memory dep) internal pure {
@@ -291,13 +272,12 @@ contract DeployLocal is Script {
 
     function _setAsset(Deployed memory dep, address token, address clFeed, string memory ticker) internal {
         IStockTokenAllowList.Asset memory a = IStockTokenAllowList.Asset({
-            pythId: keccak256(bytes(string.concat("local:", ticker))),
             clFeed: clFeed,
             tickPrice8: 50_000_000,
+            tieBandBps: 50,
+            volBps: 300,
             budgetAbove: BUDGET,
             budgetRange: BUDGET,
-            budgetUpDown: BUDGET,
-            volBps: 300,
             listed: true
         });
         _viaTimelock(
@@ -305,7 +285,7 @@ contract DeployLocal is Script {
         );
     }
 
-    /// @dev Local chain only (M4): CLOSARI_LOCAL_TOKENS="NVDA,TSLA,SPY" adds a mock stock token, a mock feed and an
+    /// @dev Local chain only (M4): CLOSARI_LOCAL_TOKENS="NVDA,TSLA,SPY" adds a mock stock token, a mock feed with one round at $100 and an
     ///      allow-list entry for every ticker after NVDA (which is always first and the only one listed here).
     ///      MockStockToken has no immutables, so each copy shares the genuine codehash.
     function _extraLocalTokens(Deployed memory dep) internal {
@@ -313,9 +293,17 @@ contract DeployLocal is Script {
         for (uint256 i; i < tickers.length; ++i) {
             if (keccak256(bytes(tickers[i])) == keccak256("NVDA")) continue;
             address token = address(new MockStockToken(1e18));
-            _setAsset(dep, token, address(new MockProxy(8, string.concat("RH", tickers[i], " / USD"))), tickers[i]);
+            _setAsset(dep, token, _mockFeed(tickers[i], 10_000_000_000), tickers[i]);
             console2.log(string.concat("token    ", tickers[i]), token);
         }
+    }
+
+    /// @dev A local feed named "RH<T> / USD" with one round now, so the allow-list sees a live answer and the bootstrap
+    ///      listing a fresh one (Chainlink settlement spec §8). The keeper writes the later rounds on anvil.
+    function _mockFeed(string memory ticker, int256 price8) internal returns (address) {
+        MockProxy p = new MockProxy(8, string.concat("RH", ticker, " / USD"));
+        p.push(price8, block.timestamp);
+        return address(p);
     }
 
     function _viaTimelock(Timelock tl, address to, bytes memory data, string memory salt) internal {

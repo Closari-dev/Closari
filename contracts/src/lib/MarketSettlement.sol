@@ -246,7 +246,7 @@ library MarketSettlement {
         }
         if (reason == 9) {
             if (block.timestamp >= haltTs) revert ILMSRMarket.Halted();
-        } else if (reason == 0 || reason > 9) {
+        } else if (reason == 0 || reason > 10) {
             revert ILMSRMarket.BadReason();
         } else if (reason == 7) {
             if (!upDown || openRecorded) revert ILMSRMarket.BadReason();

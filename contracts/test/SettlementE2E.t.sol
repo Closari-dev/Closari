@@ -3,30 +3,26 @@ pragma solidity 0.8.28;
 
 import {LMSRMarket} from "../src/LMSRMarket.sol";
 import {ILMSRMarket} from "../src/interfaces/ILMSRMarket.sol";
-import {ISettlementOracle} from "../src/interfaces/ISettlementOracle.sol";
+import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
 import {SettlementFixture} from "./utils/SettlementFixture.sol";
 
 /// @notice One day end to end with the real factory, markets and oracle; then the next day lists from the oracle's
-///         close with no Pyth update (M1 obligation 1).
+///         close with no feed read (M1 obligation 1).
 contract SettlementE2ETest is SettlementFixture {
-    function test_listTradeOpenCloseSettleClaimSweep_thenNextDayLists() public {
+    function test_listTradeCloseSettleClaimSweep_thenNextDayListsFromTheClose() public {
         address[] memory mk = _listAndFund();
-        LMSRMarket above = LMSRMarket(mk[3]); // +100 bps strike
+        assertEq(mk.length, 7);
+        LMSRMarket above = LMSRMarket(mk[3]); // +150 bps strike, 191.00
+        LMSRMarket range = LMSRMarket(mk[6]); // three buckets around ±1.5%
         vm.prank(alice);
         above.buy(1, 50e6, type(uint256).max, type(uint64).max, address(0));
         vm.prank(bob);
         above.buy(0, 20e6, type(uint256).max, type(uint64).max, address(0));
-
-        vm.warp(FO + 2);
-        _recordOpenAs(keeper, ISettlementOracle.Tier.A, FO, NVDA_PRICE, CONF);
-        LMSRMarket ud = LMSRMarket(mk[7]);
         vm.prank(alice);
-        ud.buy(1, 10e6, type(uint256).max, type(uint64).max, address(0));
+        range.buy(2, 10e6, type(uint256).max, type(uint64).max, address(0));
 
-        int64 s = above.config().edges[0] + 100_000_000; // $1 above the strike, clear of every tie zone
-        uint80 rid = _round(10, s, FC - 60);
-        vm.warp(FC + 5);
-        _submit(ISettlementOracle.Tier.A, FC, s, CONF, rid);
+        int64 s = above.config().edges[0] + 150_000_000; // $1.50 above the strike: outside every tie band
+        _closeAt(s);
         so.settleMarkets(address(nvda), FRI, 0, mk.length);
 
         uint256 swept;
@@ -39,11 +35,13 @@ contract SettlementE2ETest is SettlementFixture {
         assertEq(pool.sweepCalls(), swept);
         assertEq(above.claim(alice), 50e6);
         assertEq(above.claim(bob), 0);
-        assertEq(ud.claim(alice), 10e6);
+        assertEq(range.claim(alice), 10e6);
 
         vm.warp(MON_OPEN - 3 hours);
         vm.prank(lister);
-        factory.listDay(address(nvda), MON, new bytes[](0));
-        assertEq(factory.dayInfo(address(nvda), MON).refPrice8, s);
+        factory.listDay(address(nvda), MON);
+        IMarketFactory.DayInfo memory mon = factory.dayInfo(address(nvda), MON);
+        assertEq(mon.refPrice8, s);
+        assertEq(mon.refRoundId, 0, "a previous close carries no round id");
     }
 }

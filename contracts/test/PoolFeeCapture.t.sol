@@ -14,6 +14,7 @@ import {PoolFixture} from "./utils/PoolFixture.sol";
 contract PoolFeeCaptureTest is PoolFixture {
     address internal attacker = makeAddr("attacker");
     uint256 internal constant D = 300_000e6; // the attacker's deposit, the size of the seed
+    int64 internal constant TIE_S = 19_100_000_000; // on the +150 bps strike: market 3 and the range void TIE_ZONE
 
     function setUp() public override {
         super.setUp();
@@ -22,7 +23,7 @@ contract PoolFeeCaptureTest is PoolFixture {
         usdg.approve(address(hp), type(uint256).max);
     }
 
-    /// @dev Lists FRI, trades both sides of every market (the UPDOWN market before the open, so it voids), settles.
+    /// @dev Lists FRI, trades both sides of every market, closes on the +150 bps strike (markets 3 and 6 void), settles.
     function _tradeDay() internal returns (address[] memory mk) {
         mk = _listAndFund();
         for (uint256 i; i < mk.length; ++i) {
@@ -32,7 +33,7 @@ contract PoolFeeCaptureTest is PoolFixture {
             LMSRMarket(mk[i]).buy(0, 40e6, type(uint256).max, type(uint64).max, address(0));
         }
         assertEq(hp.tradedLiveMarkets(), mk.length);
-        _closeAndSettleFri(NVDA_PRICE);
+        _closeAndSettleFri(TIE_S);
         uint256 resolvedWithFees;
         for (uint256 i; i < mk.length; ++i) {
             LMSRMarket m = LMSRMarket(mk[i]);
@@ -91,8 +92,8 @@ contract PoolFeeCaptureTest is PoolFixture {
     /// A voided market keeps its fees for the refunds and sweeps without a distribution; a resolved one waits.
     function test_onSweep_voidedSweepsWithFees_resolvedWaitsForDistribute() public {
         address[] memory mk = _tradeDay();
-        LMSRMarket ud = LMSRMarket(mk[7]);
-        assertEq(uint8(ud.state()), uint8(ILMSRMarket.State.Voided), "no open: the UPDOWN market voided");
+        LMSRMarket ud = LMSRMarket(mk[3]);
+        assertEq(uint8(ud.state()), uint8(ILMSRMarket.State.Voided), "the close sits on its strike: voided");
         assertGt(ud.feeEscrow(), 0);
         ud.sweep();
         (,,, bool live,) = hp.marketInfo(address(ud));

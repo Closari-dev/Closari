@@ -13,12 +13,10 @@ import {Constants} from "./lib/Constants.sol";
 import {PriceMath} from "./lib/PriceMath.sol";
 import {PriorMath} from "./lib/PriorMath.sol";
 import {StrikeMath} from "./lib/StrikeMath.sol";
-import {IPyth} from "@pythnetwork/pyth-sdk-solidity/IPyth.sol";
-import {PythStructs} from "@pythnetwork/pyth-sdk-solidity/PythStructs.sol";
+import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
 import {LibClone} from "solady/utils/LibClone.sol";
 import {ReentrancyGuard} from "solady/utils/ReentrancyGuard.sol";
 import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
-import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
 /// @notice Permissionless daily listing of template markets per stock token (Backend §3.3, audit fixes included).
 contract MarketFactory is IMarketFactory, ReentrancyGuard {
@@ -29,7 +27,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         address oracle;
         address router;
         address staking;
-        address pyth;
         address marketImpl;
         address timelock;
         address guardian;
@@ -51,8 +48,8 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     uint64 internal constant NO_LISTING_BEFORE_HALT = 3_600;
     uint32 internal constant CALENDAR_LOOKBACK = 10;
     uint256 internal constant REF_TRADING_DAYS = 3;
-    uint64 internal constant REF_MAX_AGE = 120;
-    uint256 internal constant REF_CONF_MAX_BPS = 50;
+    uint256 internal constant REF_MIN_TICKS = 20; // bootstrap scale guard: $10 at a $0.50 tick (spec §8)
+    uint256 internal constant REF_MAX_TICKS = 1_000_000; // $500,000 at a $0.50 tick
     uint256 internal constant MAX_STRIKES = 8;
     uint256 internal constant MAX_EDGES = 7;
     uint96 internal constant MAX_LISTING_BOUNTY = 5e6;
@@ -62,7 +59,7 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     uint8 internal constant SKIP_BUDGET = 2;
     uint8 internal constant SKIP_POOL_REFUSED = 3;
     uint8 internal constant SKIP_NO_EDGE = 4;
-    uint8 internal constant SKIP_AFTER_OPEN = 5;
+    uint8 internal constant SKIP_NARROW_BUCKET = 6;
 
     IExchangeCalendar public immutable calendar;
     IStockTokenAllowList public immutable allowList;
@@ -70,7 +67,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     ISettlementOracle public immutable oracle;
     IFeeRouter public immutable router;
     address public immutable staking;
-    IPyth public immutable pyth;
     address public immutable marketImpl;
     address public immutable timelock;
     address public immutable guardian;
@@ -79,7 +75,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     uint96 public listingBounty;
     uint16 internal _baseFeeBps;
     uint16 internal _rampMaxBps;
-    bool internal _upDown;
     int16[] internal _strikeBps;
     int16[] internal _edgeBps;
 
@@ -101,8 +96,8 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     constructor(Params memory p) {
         if (
             p.calendar == address(0) || p.allowList == address(0) || p.pool == address(0) || p.oracle == address(0)
-                || p.router == address(0) || p.staking == address(0) || p.pyth == address(0)
-                || p.marketImpl == address(0) || p.timelock == address(0) || p.guardian == address(0)
+                || p.router == address(0) || p.staking == address(0) || p.marketImpl == address(0)
+                || p.timelock == address(0) || p.guardian == address(0)
         ) revert ZeroAddress();
         calendar = IExchangeCalendar(p.calendar);
         allowList = IStockTokenAllowList(p.allowList);
@@ -110,16 +105,15 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         oracle = ISettlementOracle(p.oracle);
         router = IFeeRouter(p.router);
         staking = p.staking;
-        pyth = IPyth(p.pyth);
         marketImpl = p.marketImpl;
         timelock = p.timelock;
         guardian = p.guardian;
 
         int16[] memory s = new int16[](6);
-        (s[0], s[1], s[2], s[3], s[4], s[5]) = (-500, -200, -100, 100, 200, 500);
-        int16[] memory e = new int16[](4);
-        (e[0], e[1], e[2], e[3]) = (-200, -50, 50, 200);
-        _setTemplate(s, e, true);
+        (s[0], s[1], s[2], s[3], s[4], s[5]) = (-500, -300, -150, 150, 300, 500);
+        int16[] memory e = new int16[](2);
+        (e[0], e[1]) = (-150, 150);
+        _setTemplate(s, e); // C13: six strikes and a three-bucket range
         listingBounty = LAUNCH_LISTING_BOUNTY;
         emit ListingBountySet(LAUNCH_LISTING_BOUNTY);
         _baseFeeBps = 50;
@@ -129,12 +123,7 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
 
     // ------------------------------------------------------------------ listing
 
-    function listDay(address token, uint32 dayId, bytes[] calldata refPythUpdate)
-        external
-        payable
-        nonReentrant
-        returns (address[] memory markets)
-    {
+    function listDay(address token, uint32 dayId) external nonReentrant returns (address[] memory markets) {
         if (listingPaused) revert ListingIsPaused();
         DayInfo storage day = _days[token][dayId];
         if (day.createdTs != 0) revert AlreadyListed(token, dayId);
@@ -148,13 +137,14 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         if (block.timestamp + Constants.HALT_BEFORE_CLOSE + NO_LISTING_BEFORE_HALT >= s.closeTs) revert TooLate(dayId);
         uint256 mult = _checkCorporateActions(token, s.closeTs);
         if (pool.maturedQueuePending()) revert QueuePending();
-        (int256 ref8, uint256 fee) = _reference(token, dayId, a.pythId, mult, refPythUpdate);
+        (int256 ref8, uint80 refRound) = _reference(token, dayId, a, mult);
 
         day.createdTs = uint64(block.timestamp);
         day.openTs = s.openTs;
         day.closeTs = s.closeTs;
-        day.pythId = a.pythId;
         day.clFeed = a.clFeed;
+        day.tieBandBps = a.tieBandBps;
+        day.refRoundId = refRound;
         day.multiplierSnapshot = mult;
         day.refPrice8 = SafeCastLib.toInt64(ref8);
         hasMarkets[dayId] = true;
@@ -163,8 +153,7 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         if (!_anyOpened(markets)) revert NoMarketsOpened(token, dayId);
         day.markets = markets;
         if (listingBounty != 0) router.creditBounty(msg.sender, listingBounty);
-        emit DayListed(token, dayId, day.refPrice8, mult, markets);
-        if (msg.value > fee) SafeTransferLib.safeTransferETH(msg.sender, msg.value - fee);
+        emit DayListed(token, dayId, day.refPrice8, refRound, mult, markets);
     }
 
     function _checkCorporateActions(address token, uint64 closeTs) internal view returns (uint256 mult) {
@@ -177,10 +166,11 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     }
 
     /// @dev Last final, non-void close within 3 trading days (rescaled to today's multiplier); a listed day that is
-    ///      not final blocks; otherwise a fresh Pyth price is required.
-    function _reference(address token, uint32 dayId, bytes32 pythId, uint256 mult, bytes[] calldata upd)
+    ///      not final blocks; otherwise the asset proxy's latest round (Chainlink settlement spec §8).
+    function _reference(address token, uint32 dayId, IStockTokenAllowList.Asset memory a, uint256 mult)
         internal
-        returns (int256 ref8, uint256 fee)
+        view
+        returns (int256 ref8, uint80 refRound)
     {
         uint32 d = dayId;
         for (uint256 i; i < REF_TRADING_DAYS; ++i) {
@@ -188,32 +178,26 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
             if (d == 0) break;
             DayInfo storage prev = _days[token][d];
             if (prev.createdTs == 0) continue;
-            ISettlementOracle.PriceResult memory r = oracle.closeResult(token, d);
+            ISettlementOracle.CloseResult memory r = oracle.closeResult(token, d);
             if (!r.final_) revert PreviousDayNotFinal(token, d);
             if (r.dayVoid == ISettlementOracle.VoidReason.NONE && r.price8 > 0) {
                 return (PriceMath.rescale(r.price8, mult, prev.multiplierSnapshot), 0);
             }
         }
-        return _referenceFromPyth(pythId, mult, upd);
+        return _referenceFromFeed(a.clFeed, a.tickPrice8);
     }
 
-    function _referenceFromPyth(bytes32 pythId, uint256 mult, bytes[] calldata upd)
-        internal
-        returns (int256 ref8, uint256 fee)
-    {
-        if (upd.length == 0) revert ReferenceUpdateRequired();
-        fee = pyth.getUpdateFee(upd);
-        if (msg.value < fee) revert InsufficientFee(fee);
-        bytes32[] memory ids = new bytes32[](1);
-        ids[0] = pythId;
-        uint64 nowTs = uint64(block.timestamp);
-        PythStructs.PriceFeed[] memory feeds =
-            pyth.parsePriceFeedUpdates{value: fee}(upd, ids, nowTs - REF_MAX_AGE, nowTs);
-        if (feeds[0].id != pythId) revert WrongFeed(feeds[0].id);
-        (int256 p8, uint256 c8) = PriceMath.to8(feeds[0].price.price, feeds[0].price.conf, feeds[0].price.expo);
-        if (p8 <= 0) revert BadReferencePrice();
-        if (c8 * 10_000 > uint256(p8) * REF_CONF_MAX_BPS) revert ReferenceConfidenceTooWide();
-        ref8 = PriceMath.toTokenTerms(p8, mult);
+    /// @dev The bootstrap reference: the proxy's latest round, positive and within int64, fresh, and on the asset's price
+    ///      scale (20 to 1,000,000 ticks), which catches a mis-scaled new aggregator that the settlement jump guard,
+    ///      anchored on this reference, could not (spec §8). Token terms already: never multiplied (I11).
+    function _referenceFromFeed(address feed, uint32 tick) internal view returns (int256 ref8, uint80 refRound) {
+        uint256 updatedAt;
+        (refRound, ref8,, updatedAt,) = AggregatorV3Interface(feed).latestRoundData();
+        if (ref8 <= 0 || ref8 > type(int64).max) revert BadReferencePrice();
+        if (updatedAt > block.timestamp || block.timestamp - updatedAt > Constants.CL_STALE_MAX) {
+            revert ReferenceStale(updatedAt);
+        }
+        if (uint256(ref8) < REF_MIN_TICKS * tick || uint256(ref8) > REF_MAX_TICKS * tick) revert BadReferencePrice();
     }
 
     function _createMarkets(address token, uint32 dayId, IStockTokenAllowList.Asset memory a)
@@ -222,9 +206,8 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     {
         int16[] memory sb = _strikeBps;
         int16[] memory eb = _edgeBps;
-        bool upDown = _upDown;
         uint256 nAbove = sb.length;
-        markets = new address[](nAbove + (eb.length != 0 ? 1 : 0) + (upDown ? 1 : 0));
+        markets = new address[](nAbove + (eb.length != 0 ? 1 : 0));
         int256 ref8 = _days[token][dayId].refPrice8;
 
         int64[] memory strikes = StrikeMath.positional(ref8, sb, a.tickPrice8);
@@ -235,20 +218,23 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
             if (strikes[i] == 0) _skipped(sp, SKIP_COLLAPSED);
             else markets[i] = _open(sp);
         }
-        uint256 idx = nAbove;
         if (eb.length != 0) {
             int64[] memory edges = StrikeMath.compact(StrikeMath.positional(ref8, eb, a.tickPrice8));
-            Spec memory sp = Spec(token, dayId, idx, Kind.RANGE, edges, a.budgetRange, a.volBps);
+            Spec memory sp = Spec(token, dayId, nAbove, Kind.RANGE, edges, a.budgetRange, a.volBps);
             if (edges.length == 0) _skipped(sp, SKIP_NO_EDGE);
-            else markets[idx] = _open(sp);
-            ++idx;
+            else if (_narrowBucket(edges, a.tieBandBps)) _skipped(sp, SKIP_NARROW_BUCKET);
+            else markets[nAbove] = _open(sp);
         }
-        if (upDown) {
-            Spec memory sp = Spec(token, dayId, idx, Kind.UPDOWN, new int64[](0), a.budgetUpDown, a.volBps);
-            // An UP/DOWN market prices the move from the open, so it is never listed once the session has opened.
-            if (block.timestamp >= _days[token][dayId].openTs) _skipped(sp, SKIP_AFTER_OPEN);
-            else markets[idx] = _open(sp);
+    }
+
+    /// @dev Skip reason 6 (spec §6.4): an inner bucket [e_j, e_{j+1}] can only win when it is wider than two bands; three
+    ///      are required, (e_{j+1} − e_j) × 10,000 ≥ 3 × band × e_{j+1}, which leaves a winnable core one band wide.
+    function _narrowBucket(int64[] memory e, uint16 band) internal pure returns (bool) {
+        for (uint256 j = 1; j < e.length; ++j) {
+            uint256 width = uint256(int256(e[j]) - int256(e[j - 1]));
+            if (width * 10_000 < 3 * uint256(band) * uint256(int256(e[j]))) return true;
         }
+        return false;
     }
 
     function _anyOpened(address[] memory markets) internal pure returns (bool) {
@@ -304,7 +290,6 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     }
 
     function _prior(Spec memory sp) internal view returns (uint256[] memory) {
-        if (sp.kind == Kind.UPDOWN) return PriorMath.uniform(2);
         return PriorMath.floorNormalize(PriorMath.raw(_days[sp.token][sp.dayId].refPrice8, sp.edges, sp.volBps));
     }
 
@@ -330,14 +315,14 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         return LibClone.predictDeterministicAddress(marketImpl, _salt(token, dayId, index), address(this));
     }
 
-    function template() external view returns (int16[] memory strikeBps, int16[] memory edgeBps, bool upDown) {
-        return (_strikeBps, _edgeBps, _upDown);
+    function template() external view returns (int16[] memory strikeBps, int16[] memory edgeBps) {
+        return (_strikeBps, _edgeBps);
     }
 
     // ------------------------------------------------------------------ roles
 
-    function setTemplate(int16[] calldata strikeBps, int16[] calldata edgeBps, bool upDown) external onlyTimelock {
-        _setTemplate(strikeBps, edgeBps, upDown);
+    function setTemplate(int16[] calldata strikeBps, int16[] calldata edgeBps) external onlyTimelock {
+        _setTemplate(strikeBps, edgeBps);
     }
 
     function setListingBounty(uint96 amount) external onlyTimelock {
@@ -376,15 +361,14 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         emit GuardianVoided(market, reasonHash);
     }
 
-    function _setTemplate(int16[] memory s, int16[] memory e, bool u) internal {
+    function _setTemplate(int16[] memory s, int16[] memory e) internal {
         if (s.length > MAX_STRIKES || e.length > MAX_EDGES) revert BadTemplate();
-        if (s.length == 0 && e.length == 0 && !u) revert BadTemplate();
+        if (s.length == 0 && e.length == 0) revert BadTemplate();
         _checkBps(s);
         _checkBps(e);
         _strikeBps = s;
         _edgeBps = e;
-        _upDown = u;
-        emit TemplateSet(s, e, u);
+        emit TemplateSet(s, e);
     }
 
     function _checkBps(int16[] memory a) internal pure {

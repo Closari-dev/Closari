@@ -8,11 +8,9 @@ import {MarketFactory} from "../src/MarketFactory.sol";
 import {SettlementOracle} from "../src/SettlementOracle.sol";
 import {IHousePool} from "../src/interfaces/IHousePool.sol";
 import {ILMSRMarket} from "../src/interfaces/ILMSRMarket.sol";
-import {ISettlementOracle} from "../src/interfaces/ISettlementOracle.sol";
 import {MockUSDG} from "./mocks/MockUSDG.sol";
 import {isExpectedTradeRevert} from "./utils/ExpectedReverts.sol";
 import {PoolFixture} from "./utils/PoolFixture.sol";
-import {PythStructs} from "@pythnetwork/pyth-sdk-solidity/PythStructs.sol";
 import {Test} from "forge-std/Test.sol";
 
 /// @notice LPs deposit, exit and queue; traders trade several FRI markets; the day settles (or expires), markets are
@@ -27,7 +25,6 @@ contract PoolHandler is Test {
         SettlementOracle so;
         MockUSDG usdg;
         address nvda;
-        bytes32 pythId;
         uint32 fri;
         uint32 mon;
         uint64 fc;
@@ -36,8 +33,6 @@ contract PoolHandler is Test {
         address seeder;
     }
 
-    int64 internal constant PRICE = 18_812_000_000;
-    uint64 internal constant CONF = 9_000_000;
     uint256 internal constant N = 7; // LP and trading accounts; the last one is the seeder (a large LP)
     uint64 internal constant FREEZE = 1_800;
 
@@ -47,7 +42,6 @@ contract PoolHandler is Test {
     SettlementOracle internal so;
     MockUSDG internal usdg;
     address internal nvda;
-    bytes32 internal pythId;
     uint32 internal fri;
     uint32 internal mon;
     uint64 internal fc;
@@ -107,7 +101,6 @@ contract PoolHandler is Test {
         so = w.so;
         usdg = w.usdg;
         nvda = w.nvda;
-        pythId = w.pythId;
         fri = w.fri;
         mon = w.mon;
         fc = w.fc;
@@ -373,7 +366,7 @@ contract PoolHandler is Test {
             vm.warp(fc + 5);
         }
         if (block.timestamp <= fc + 7_200) {
-            try so.submitClose{value: 1}(nvda, fri, ISettlementOracle.Tier.A, _upd(fc, fc - 61), rid) {}
+            try so.settleClose(nvda, fri, rid) {}
             catch (bytes memory e) {
                 _note(e);
             }
@@ -526,13 +519,13 @@ contract PoolHandler is Test {
 
     function _listMonday() internal {
         if (monListed) return;
-        try factory.listDay(nvda, mon, new bytes[](0)) returns (address[] memory m2) {
+        try factory.listDay(nvda, mon) returns (address[] memory m2) {
             monListed = true;
             for (uint256 i; i < m2.length; ++i) {
                 if (m2[i] != address(0)) _register(m2[i]);
             }
         } catch (bytes memory e) {
-            _note(e); // TooEarly, PreviousDayNotFinal, QueuePending, ReferenceUpdateRequired, NoMarketsOpened
+            _note(e); // TooEarly, PreviousDayNotFinal, QueuePending, ReferenceStale, BadReferencePrice, NoMarketsOpened
         }
     }
 
@@ -542,15 +535,6 @@ contract PoolHandler is Test {
         for (uint256 i; i < N; ++i) {
             s += usdg.balanceOf(actors[i]) + hp.owedWithdrawal(actors[i]);
         }
-    }
-
-    function _upd(uint64 pt, uint64 prev) internal view returns (bytes[] memory u) {
-        PythStructs.PriceFeed memory f;
-        f.id = pythId;
-        f.price = PythStructs.Price({price: PRICE, conf: CONF, expo: -8, publishTime: pt});
-        f.emaPrice = f.price;
-        u = new bytes[](1);
-        u[0] = abi.encode(f, prev);
     }
 
     function _sel(bytes memory e) internal pure returns (bytes4 sel) {
@@ -578,8 +562,8 @@ contract PoolInvariantTest is PoolFixture {
 
     function setUp() public override {
         super.setUp();
-        uint80 rid = _round(10, NVDA_PRICE, FC - 60); // the Chainlink round the handler's close cites
         _listFri();
+        uint80 rid = _roundAt(NVDA_PRICE, FC - 60); // the close round the handler's settleClose names
         h = new PoolHandler(
             PoolHandler.Wiring({
                 hp: hp,
@@ -588,7 +572,6 @@ contract PoolInvariantTest is PoolFixture {
                 so: so,
                 usdg: usdg,
                 nvda: address(nvda),
-                pythId: PYTH_ID,
                 fri: FRI,
                 mon: MON,
                 fc: FC,
@@ -728,11 +711,10 @@ contract PoolInvariantTest is PoolFixture {
         assertEq(h.sweeps(), 0, "distribution comes before the sweeps");
         h.processQueue(5); // markets still trading
         assertEq(hp.queueHead(), 0);
-        h.sweep(7);
         for (uint256 i; i < 7; ++i) {
             h.sweep(i);
         }
-        assertEq(h.sweeps(), 8);
+        assertEq(h.sweeps(), 7);
         assertEq(h.windowsOpened(), 1);
         h.processQueue(5);
         assertEq(hp.queueHead(), 1, "the queued exit was paid");
@@ -754,7 +736,7 @@ contract PoolInvariantTest is PoolFixture {
         h.settle(0);
         h.keeperDay();
         assertEq(h.keeperDays(), 1);
-        assertEq(h.sweeps(), 8);
+        assertEq(h.sweeps(), 7);
         assertGt(h.distributions(), 0);
         assertEq(h.windowsOpened(), 1);
         assertEq(hp.queueHead(), 1, "the queued exit was paid");

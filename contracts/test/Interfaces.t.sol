@@ -14,21 +14,19 @@ import {Test} from "forge-std/Test.sol";
 contract InterfacesTest is Test {
     function test_selectorsMatchBrief() public pure {
         assertEq(IMarketFactory.setFees.selector, bytes4(keccak256("setFees(uint16,uint16)")));
-        assertEq(ISettlementOracle.finalizeOpen.selector, bytes4(keccak256("finalizeOpen(address,uint32)")));
-        assertEq(ISettlementOracle.setBounties.selector, bytes4(keccak256("setBounties(uint96,uint96,uint96)")));
+        assertEq(ISettlementOracle.voidExpired.selector, bytes4(keccak256("voidExpired(address,uint32)")));
+        assertEq(ISettlementOracle.setBounties.selector, bytes4(keccak256("setBounties(uint96,uint96)")));
         assertEq(ISettlementOracle.bounties.selector, bytes4(keccak256("bounties()")));
         assertEq(ILMSRMarket.claimable.selector, bytes4(keccak256("claimable(address)")));
         assertEq(ILMSRMarket.finalInfo.selector, bytes4(keccak256("finalInfo()")));
-        assertEq(IMarketFactory.listDay.selector, bytes4(keccak256("listDay(address,uint32,bytes[])")));
+        assertEq(IMarketFactory.listDay.selector, bytes4(keccak256("listDay(address,uint32)")));
         assertEq(IExchangeCalendar.setSessions.selector, bytes4(keccak256("setSessions(uint32[],(uint64,uint64)[])")));
         assertEq(
             IStockTokenAllowList.setAsset.selector,
-            bytes4(keccak256("setAsset(address,(bytes32,address,uint32,uint96,uint96,uint96,uint16,bool))"))
+            bytes4(keccak256("setAsset(address,(address,uint32,uint16,uint16,uint96,uint96,bool))"))
         );
-        assertEq(
-            ISettlementOracle.submitClose.selector,
-            bytes4(keccak256("submitClose(address,uint32,uint8,bytes[],uint80)"))
-        );
+        assertEq(ISettlementOracle.settleClose.selector, bytes4(keccak256("settleClose(address,uint32,uint80)")));
+        assertEq(IMarketFactory.setTemplate.selector, bytes4(keccak256("setTemplate(int16[],int16[])")));
         assertEq(IHousePool.allocate.selector, bytes4(keccak256("allocate(address,uint256)")));
         assertEq(IFeeRouter.creditBounty.selector, bytes4(keccak256("creditBounty(address,uint256)")));
         assertEq(IFeeRouter.fundBounty.selector, bytes4(keccak256("fundBounty(uint256)")));

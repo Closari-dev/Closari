@@ -39,11 +39,6 @@ export const marketFactoryAbi = [
             "internalType": "address"
           },
           {
-            "name": "pyth",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
             "name": "marketImpl",
             "type": "address",
             "internalType": "address"
@@ -126,14 +121,19 @@ export const marketFactoryAbi = [
             "internalType": "uint64"
           },
           {
-            "name": "pythId",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
             "name": "clFeed",
             "type": "address",
             "internalType": "address"
+          },
+          {
+            "name": "tieBandBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "refRoundId",
+            "type": "uint80",
+            "internalType": "uint80"
           },
           {
             "name": "multiplierSnapshot",
@@ -279,11 +279,6 @@ export const marketFactoryAbi = [
         "name": "dayId",
         "type": "uint32",
         "internalType": "uint32"
-      },
-      {
-        "name": "refPythUpdate",
-        "type": "bytes[]",
-        "internalType": "bytes[]"
       }
     ],
     "outputs": [
@@ -293,7 +288,7 @@ export const marketFactoryAbi = [
         "internalType": "address[]"
       }
     ],
-    "stateMutability": "payable"
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -415,19 +410,6 @@ export const marketFactoryAbi = [
   },
   {
     "type": "function",
-    "name": "pyth",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "contract IPyth"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "router",
     "inputs": [],
     "outputs": [
@@ -519,11 +501,6 @@ export const marketFactoryAbi = [
         "name": "edgeBps",
         "type": "int16[]",
         "internalType": "int16[]"
-      },
-      {
-        "name": "upDown",
-        "type": "bool",
-        "internalType": "bool"
       }
     ],
     "outputs": [],
@@ -556,11 +533,6 @@ export const marketFactoryAbi = [
         "name": "edgeBps",
         "type": "int16[]",
         "internalType": "int16[]"
-      },
-      {
-        "name": "upDown",
-        "type": "bool",
-        "internalType": "bool"
       }
     ],
     "stateMutability": "view"
@@ -599,6 +571,12 @@ export const marketFactoryAbi = [
         "type": "int64",
         "indexed": false,
         "internalType": "int64"
+      },
+      {
+        "name": "refRoundId",
+        "type": "uint80",
+        "indexed": false,
+        "internalType": "uint80"
       },
       {
         "name": "multiplier",
@@ -750,12 +728,6 @@ export const marketFactoryAbi = [
         "type": "int16[]",
         "indexed": false,
         "internalType": "int16[]"
-      },
-      {
-        "name": "upDown",
-        "type": "bool",
-        "indexed": false,
-        "internalType": "bool"
       }
     ],
     "anonymous": false
@@ -856,28 +828,6 @@ export const marketFactoryAbi = [
   },
   {
     "type": "error",
-    "name": "ExpoOutOfRange",
-    "inputs": [
-      {
-        "name": "expo",
-        "type": "int32",
-        "internalType": "int32"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "InsufficientFee",
-    "inputs": [
-      {
-        "name": "required",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "LengthMismatch",
     "inputs": []
   },
@@ -973,13 +923,14 @@ export const marketFactoryAbi = [
   },
   {
     "type": "error",
-    "name": "ReferenceConfidenceTooWide",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReferenceUpdateRequired",
-    "inputs": []
+    "name": "ReferenceStale",
+    "inputs": [
+      {
+        "name": "updatedAt",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
   },
   {
     "type": "error",
@@ -1011,17 +962,6 @@ export const marketFactoryAbi = [
         "name": "market",
         "type": "address",
         "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "WrongFeed",
-    "inputs": [
-      {
-        "name": "got",
-        "type": "bytes32",
-        "internalType": "bytes32"
       }
     ]
   },

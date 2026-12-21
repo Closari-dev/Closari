@@ -14,11 +14,6 @@ export const iSettlementOracleAbi = [
         "name": "batchBounty",
         "type": "uint96",
         "internalType": "uint96"
-      },
-      {
-        "name": "openBounty",
-        "type": "uint96",
-        "internalType": "uint96"
       }
     ],
     "stateMutability": "view"
@@ -42,7 +37,7 @@ export const iSettlementOracleAbi = [
       {
         "name": "",
         "type": "tuple",
-        "internalType": "struct ISettlementOracle.PriceResult",
+        "internalType": "struct ISettlementOracle.CloseResult",
         "components": [
           {
             "name": "price8",
@@ -50,22 +45,12 @@ export const iSettlementOracleAbi = [
             "internalType": "int64"
           },
           {
-            "name": "conf8",
-            "type": "uint64",
-            "internalType": "uint64"
+            "name": "roundId",
+            "type": "uint80",
+            "internalType": "uint80"
           },
           {
-            "name": "publishTime",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "tier",
-            "type": "uint8",
-            "internalType": "enum ISettlementOracle.Tier"
-          },
-          {
-            "name": "firstSubmitTs",
+            "name": "updatedAt",
             "type": "uint64",
             "internalType": "uint64"
           },
@@ -83,131 +68,6 @@ export const iSettlementOracleAbi = [
       }
     ],
     "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "finalizeClose",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "dayId",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "finalizeOpen",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "dayId",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "openResult",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "dayId",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "tuple",
-        "internalType": "struct ISettlementOracle.PriceResult",
-        "components": [
-          {
-            "name": "price8",
-            "type": "int64",
-            "internalType": "int64"
-          },
-          {
-            "name": "conf8",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "publishTime",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "tier",
-            "type": "uint8",
-            "internalType": "enum ISettlementOracle.Tier"
-          },
-          {
-            "name": "firstSubmitTs",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "final_",
-            "type": "bool",
-            "internalType": "bool"
-          },
-          {
-            "name": "dayVoid",
-            "type": "uint8",
-            "internalType": "enum ISettlementOracle.VoidReason"
-          }
-        ]
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "recordOpen",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "dayId",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "tier",
-        "type": "uint8",
-        "internalType": "enum ISettlementOracle.Tier"
-      },
-      {
-        "name": "pythUpdate",
-        "type": "bytes[]",
-        "internalType": "bytes[]"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "payable"
   },
   {
     "type": "function",
@@ -222,11 +82,29 @@ export const iSettlementOracleAbi = [
         "name": "batchBounty",
         "type": "uint96",
         "internalType": "uint96"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "settleClose",
+    "inputs": [
+      {
+        "name": "token",
+        "type": "address",
+        "internalType": "address"
       },
       {
-        "name": "openBounty",
-        "type": "uint96",
-        "internalType": "uint96"
+        "name": "dayId",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "roundId",
+        "type": "uint80",
+        "internalType": "uint80"
       }
     ],
     "outputs": [],
@@ -262,58 +140,7 @@ export const iSettlementOracleAbi = [
   },
   {
     "type": "function",
-    "name": "submitClose",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "dayId",
-        "type": "uint32",
-        "internalType": "uint32"
-      },
-      {
-        "name": "tier",
-        "type": "uint8",
-        "internalType": "enum ISettlementOracle.Tier"
-      },
-      {
-        "name": "pythUpdate",
-        "type": "bytes[]",
-        "internalType": "bytes[]"
-      },
-      {
-        "name": "clRoundId",
-        "type": "uint80",
-        "internalType": "uint80"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "payable"
-  },
-  {
-    "type": "function",
     "name": "voidExpired",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "dayId",
-        "type": "uint32",
-        "internalType": "uint32"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "voidNoOpen",
     "inputs": [
       {
         "name": "token",
@@ -344,62 +171,13 @@ export const iSettlementOracleAbi = [
         "type": "uint96",
         "indexed": false,
         "internalType": "uint96"
-      },
-      {
-        "name": "openBounty",
-        "type": "uint96",
-        "indexed": false,
-        "internalType": "uint96"
       }
     ],
     "anonymous": false
   },
   {
     "type": "event",
-    "name": "CloseSubmitted",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "dayId",
-        "type": "uint32",
-        "indexed": true,
-        "internalType": "uint32"
-      },
-      {
-        "name": "tier",
-        "type": "uint8",
-        "indexed": false,
-        "internalType": "enum ISettlementOracle.Tier"
-      },
-      {
-        "name": "price8",
-        "type": "int64",
-        "indexed": false,
-        "internalType": "int64"
-      },
-      {
-        "name": "conf8",
-        "type": "uint64",
-        "indexed": false,
-        "internalType": "uint64"
-      },
-      {
-        "name": "publishTime",
-        "type": "uint64",
-        "indexed": false,
-        "internalType": "uint64"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "CrossCheck",
+    "name": "CloseSettled",
     "inputs": [
       {
         "name": "token",
@@ -420,28 +198,28 @@ export const iSettlementOracleAbi = [
         "internalType": "uint80"
       },
       {
-        "name": "clAnswer",
+        "name": "answer",
         "type": "int256",
         "indexed": false,
         "internalType": "int256"
       },
       {
         "name": "updatedAt",
-        "type": "uint256",
+        "type": "uint64",
         "indexed": false,
-        "internalType": "uint256"
+        "internalType": "uint64"
       },
       {
-        "name": "fresh",
-        "type": "bool",
+        "name": "latestRoundId",
+        "type": "uint80",
         "indexed": false,
-        "internalType": "bool"
+        "internalType": "uint80"
       },
       {
-        "name": "diffBps",
-        "type": "uint256",
+        "name": "dayVoid",
+        "type": "uint8",
         "indexed": false,
-        "internalType": "uint256"
+        "internalType": "enum ISettlementOracle.VoidReason"
       }
     ],
     "anonymous": false
@@ -478,81 +256,8 @@ export const iSettlementOracleAbi = [
     "anonymous": false
   },
   {
-    "type": "event",
-    "name": "OpenFinal",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "dayId",
-        "type": "uint32",
-        "indexed": true,
-        "internalType": "uint32"
-      },
-      {
-        "name": "price8",
-        "type": "int64",
-        "indexed": false,
-        "internalType": "int64"
-      },
-      {
-        "name": "dayVoid",
-        "type": "uint8",
-        "indexed": false,
-        "internalType": "enum ISettlementOracle.VoidReason"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "OpenRecorded",
-    "inputs": [
-      {
-        "name": "token",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "dayId",
-        "type": "uint32",
-        "indexed": true,
-        "internalType": "uint32"
-      },
-      {
-        "name": "tier",
-        "type": "uint8",
-        "indexed": false,
-        "internalType": "enum ISettlementOracle.Tier"
-      },
-      {
-        "name": "price8",
-        "type": "int64",
-        "indexed": false,
-        "internalType": "int64"
-      },
-      {
-        "name": "conf8",
-        "type": "uint64",
-        "indexed": false,
-        "internalType": "uint64"
-      }
-    ],
-    "anonymous": false
-  },
-  {
     "type": "error",
     "name": "AlreadyFinal",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "BadOpen",
     "inputs": []
   },
   {
@@ -563,22 +268,6 @@ export const iSettlementOracleAbi = [
   {
     "type": "error",
     "name": "BountyTooHigh",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "InsufficientFee",
-    "inputs": [
-      {
-        "name": "required",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "NoUpDownMarket",
     "inputs": []
   },
   {
@@ -614,11 +303,6 @@ export const iSettlementOracleAbi = [
   },
   {
     "type": "error",
-    "name": "TierNotHigher",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "TooEarly",
     "inputs": []
   },
@@ -626,16 +310,5 @@ export const iSettlementOracleAbi = [
     "type": "error",
     "name": "TooLate",
     "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "WrongFeed",
-    "inputs": [
-      {
-        "name": "got",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      }
-    ]
   }
 ] as const;

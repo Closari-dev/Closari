@@ -7,8 +7,8 @@ import {Constants} from "./lib/Constants.sol";
 import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
 
 /// @notice Two-part listing check (Backend §3.2): the token is a genuine beacon proxy (codehash; the proxy embeds
-///         the beacon as an immutable), and the timelock maps it to its feeds. The beacon's implementation may be
-///         upgraded by the issuer; Closari pins the beacon, not the implementation.
+///         the beacon as an immutable). The timelock maps each token to its Chainlink proxy and tie band; the
+///         beacon's implementation may be upgraded by the issuer; Closari pins the beacon, not the implementation.
 contract StockTokenAllowList is IStockTokenAllowList {
     address public immutable BEACON;
     bytes32 public immutable PROXY_CODEHASH;
@@ -36,13 +36,24 @@ contract StockTokenAllowList is IStockTokenAllowList {
     function setAsset(address token, Asset calldata a) external {
         if (msg.sender != timelock) revert NotTimelock();
         if (!isGenuine(token)) revert NotGenuine(token);
-        if (a.pythId == bytes32(0) || a.tickPrice8 == 0) revert BadAsset();
-        if (a.clFeed.code.length == 0) revert BadAsset();
+        if (a.tickPrice8 == 0 || a.clFeed.code.length == 0) revert BadAsset();
+        if (a.tieBandBps < Constants.MIN_TIE_BAND_BPS || a.tieBandBps > Constants.MAX_TIE_BAND_BPS) revert BadAsset();
         if (a.listed && (a.volBps < Constants.MIN_VOL_BPS || a.volBps > Constants.MAX_VOL_BPS)) revert BadAsset();
         uint8 d = AggregatorV3Interface(a.clFeed).decimals();
         if (d != 8) revert BadFeedDecimals(d);
+        if (!_answers(a.clFeed)) revert BadAsset();
         _assets[token] = a;
         emit AssetSet(token, a);
+    }
+
+    /// @dev A live proxy answers latestRoundData() with a positive answer. A gated aggregator address reverts for
+    ///      anyone but its proxy (Chainlink settlement spec C16), and a feed with no round answers 0.
+    function _answers(address feed) internal view returns (bool) {
+        try AggregatorV3Interface(feed).latestRoundData() returns (uint80, int256 answer, uint256, uint256, uint80) {
+            return answer > 0;
+        } catch {
+            return false;
+        }
     }
 
     function asset(address token) external view returns (Asset memory) {

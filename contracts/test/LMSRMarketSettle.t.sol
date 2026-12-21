@@ -60,7 +60,7 @@ contract LMSRMarketSettleTest is MarketFixture {
         vm.expectRevert(ILMSRMarket.BadReason.selector);
         m.voidMarket(0);
         vm.expectRevert(ILMSRMarket.BadReason.selector);
-        m.voidMarket(10);
+        m.voidMarket(11);
         vm.expectRevert(ILMSRMarket.BadReason.selector);
         m.voidMarket(NO_OPEN); // ABOVE has no open
         vm.stopPrank();
@@ -75,6 +75,14 @@ contract LMSRMarketSettleTest is MarketFixture {
         vm.warp(HALT);
         vm.expectRevert(ILMSRMarket.Halted.selector);
         m.voidMarket(GUARDIAN);
+    }
+
+    function test_staleVoid_fromTheOracleAtTheHalt() public {
+        vm.warp(HALT);
+        vm.prank(oracle);
+        m.voidMarket(10); // STALE (Chainlink settlement spec C10)
+        (, uint8 r,) = m.finalInfo();
+        assertEq(r, 10);
     }
 
     function test_noOpen_rejectedOnceOpenRecorded() public {

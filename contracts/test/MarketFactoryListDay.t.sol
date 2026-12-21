@@ -1,38 +1,34 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
-import {MarketFactory} from "../src/MarketFactory.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {ILMSRMarket} from "../src/interfaces/ILMSRMarket.sol";
 import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
 import {ISettlementOracle} from "../src/interfaces/ISettlementOracle.sol";
+import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
 import {PriorMath} from "../src/lib/PriorMath.sol";
 import {StrikeMath} from "../src/lib/StrikeMath.sol";
 import {MockMarket} from "./mocks/MockMarket.sol";
-import {MockPythWrongId} from "./mocks/MockPythWrongId.sol";
+import {MockProxy} from "./mocks/MockProxy.sol";
 import {Fixture} from "./utils/Fixture.sol";
-import {PythErrors} from "@pythnetwork/pyth-sdk-solidity/PythErrors.sol";
 import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 
 contract MarketFactoryListDayTest is Fixture {
-    bytes[] internal empty;
-
     // ---------- success ----------
 
-    function test_firstListing_createsEightConfiguredMarkets() public {
+    function test_firstListing_createsSevenConfiguredMarkets() public {
         vm.warp(FRI_OPEN - 3 hours);
-        address[] memory expected = new address[](8);
-        for (uint256 i; i < 8; ++i) {
+        address[] memory expected = new address[](7);
+        for (uint256 i; i < 7; ++i) {
             expected[i] = factory.predictMarket(address(nvda), FRI, i);
         }
-        bytes[] memory u = _pythUpdate(NVDA_PRICE, 9_000_000, -8, uint64(block.timestamp));
+        uint80 rid = _post(NVDA_PRICE);
         vm.expectEmit(true, true, false, true);
-        emit IMarketFactory.DayListed(address(nvda), FRI, NVDA_PRICE, 1e18, expected);
-        vm.prank(lister);
-        address[] memory m = factory.listDay{value: 1 ether}(address(nvda), FRI, u);
+        emit IMarketFactory.DayListed(address(nvda), FRI, NVDA_PRICE, rid, 1e18, expected);
+        address[] memory m = _list(FRI);
 
-        assertEq(m.length, 8);
-        for (uint256 i; i < 8; ++i) {
+        assertEq(m.length, 7);
+        for (uint256 i; i < 7; ++i) {
             assertEq(m[i], expected[i]);
             assertTrue(factory.isMarket(m[i]));
             assertEq(pool.allocated(m[i]), BUDGET);
@@ -40,7 +36,6 @@ contract MarketFactoryListDayTest is Fixture {
             assertEq(MockMarket(m[i]).pool(), address(pool));
             assertEq(MockMarket(m[i]).staking(), staking);
         }
-        assertEq(lister.balance, 1 ether - 1); // only Pyth's 1-wei fee kept
         assertEq(router.bounties(lister), 1e6);
         assertTrue(factory.hasMarkets(FRI));
 
@@ -48,7 +43,7 @@ contract MarketFactoryListDayTest is Fixture {
         assertEq(uint8(above.kind), uint8(IMarketFactory.Kind.ABOVE));
         assertEq(above.n, 2);
         assertEq(above.edges.length, 1);
-        assertEq(above.edges[0], 19_000_000_000); // +1% of $188.12 → $190.00
+        assertEq(above.edges[0], 19_100_000_000); // +1.5% of $188.12 → $191.00
         assertEq(above.openTs, FRI_OPEN);
         assertEq(above.closeTs, FRI_CLOSE);
         assertEq(above.haltTs, FRI_CLOSE - 600);
@@ -59,23 +54,18 @@ contract MarketFactoryListDayTest is Fixture {
 
         ILMSRMarket.Config memory range = MockMarket(m[6]).config();
         assertEq(uint8(range.kind), uint8(IMarketFactory.Kind.RANGE));
-        assertEq(range.n, 5);
-        assertEq(range.edges[0], 18_450_000_000);
-        assertEq(range.edges[1], 18_700_000_000);
-        assertEq(range.edges[2], 18_900_000_000);
-        assertEq(range.edges[3], 19_200_000_000);
+        assertEq(range.n, 3);
+        assertEq(range.edges[0], 18_550_000_000);
+        assertEq(range.edges[1], 19_100_000_000);
         assertEq(range.bWad, PriorMath.liquidity(range.budget, range.priorWad) * 1e12);
 
-        ILMSRMarket.Config memory updown = MockMarket(m[7]).config();
-        assertEq(uint8(updown.kind), uint8(IMarketFactory.Kind.UPDOWN));
-        assertEq(updown.edges.length, 0);
-
         IMarketFactory.DayInfo memory info = factory.dayInfo(address(nvda), FRI);
-        assertEq(info.pythId, PYTH_ID);
         assertEq(info.clFeed, address(feed));
+        assertEq(info.tieBandBps, BAND);
+        assertEq(info.refRoundId, rid);
         assertEq(info.refPrice8, NVDA_PRICE);
-        assertEq(info.markets.length, 8);
-        assertEq(factory.marketsOf(address(nvda), FRI)[7], m[7]);
+        assertEq(info.markets.length, 7);
+        assertEq(factory.marketsOf(address(nvda), FRI)[6], m[6]);
     }
 
     function test_budgetBound_worstCaseLossWithinBudget() public {
@@ -92,11 +82,21 @@ contract MarketFactoryListDayTest is Fixture {
         }
     }
 
-    function test_pythReference_appliesMultiplierOnce() public {
+    /// I11: the feed answers in token terms; the bootstrap reference is never multiplied.
+    function test_bootstrapReference_isNeverMultiplied() public {
         nvda.setMultiplier(1_000_775_159_164_630_595);
         _listFri();
-        assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 18_826_582_294);
+        assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, NVDA_PRICE);
         assertEq(factory.dayInfo(address(nvda), FRI).multiplierSnapshot, 1_000_775_159_164_630_595);
+    }
+
+    function test_bootstrapReference_readsTheCurrentPhase() public {
+        vm.warp(FRI_OPEN - 3 hours);
+        uint80 first2 = uint80((uint256(2) << 64) | 1);
+        feed.setRound(first2, 19_000_000_000, block.timestamp); // a new aggregator took over
+        _list(FRI);
+        assertEq(factory.dayInfo(address(nvda), FRI).refRoundId, first2);
+        assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 19_000_000_000);
     }
 
     function test_previousFinalClose_isRescaledByCurrentMultiplier() public {
@@ -104,41 +104,35 @@ contract MarketFactoryListDayTest is Fixture {
         _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.NONE);
         nvda.setMultiplier(1.01e18); // dividend step after Friday's close
         vm.warp(MON_OPEN - 3 hours);
-        vm.prank(lister);
-        factory.listDay(address(nvda), MON, empty);
+        _list(MON);
         assertEq(factory.dayInfo(address(nvda), MON).refPrice8, 19_000_120_000);
         assertEq(factory.dayInfo(address(nvda), MON).multiplierSnapshot, 1.01e18);
+        assertEq(factory.dayInfo(address(nvda), MON).refRoundId, 0);
     }
 
     function test_walksPastVoidedDayToEarlierFinal() public {
-        vm.warp(THU_OPEN - 3 hours);
-        _listWithPyth(THU, 18_000_000_000);
-        _finalClose(THU, 18_000_000_000, ISettlementOracle.VoidReason.NONE);
-        vm.warp(FRI_OPEN - 3 hours);
-        vm.prank(lister);
-        factory.listDay(address(nvda), FRI, empty); // reference from Thursday
+        _thuClosedAt(18_000_000_000);
+        _list(FRI); // reference from Thursday
         assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 18_000_000_000);
         _finalClose(FRI, 0, ISettlementOracle.VoidReason.NO_PRICE);
         vm.warp(MON_OPEN - 3 hours);
-        vm.prank(lister);
-        factory.listDay(address(nvda), MON, empty); // Friday voided → Thursday again
+        _list(MON); // Friday voided → Thursday again
         assertEq(factory.dayInfo(address(nvda), MON).refPrice8, 18_000_000_000);
     }
 
-    function test_voidedPreviousDay_withoutEarlierFinal_needsPyth() public {
+    function test_voidedPreviousDay_withoutEarlierFinal_usesTheFeed() public {
         _listFri();
-        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.CONF_WIDE);
+        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.STALE);
         vm.warp(MON_OPEN - 3 hours);
-        vm.prank(lister);
-        vm.expectRevert(IMarketFactory.ReferenceUpdateRequired.selector);
-        factory.listDay(address(nvda), MON, empty);
-        _listWithPyth(MON, 19_100_000_000);
+        uint80 rid = _post(19_100_000_000);
+        _list(MON);
         assertEq(factory.dayInfo(address(nvda), MON).refPrice8, 19_100_000_000);
+        assertEq(factory.dayInfo(address(nvda), MON).refRoundId, rid);
     }
 
     function test_listingBoundary_lastAllowedSecond() public {
         vm.warp(FRI_CLOSE - 4201);
-        _listWithPyth(FRI, NVDA_PRICE);
+        _listAt(FRI, NVDA_PRICE);
         assertTrue(factory.hasMarkets(FRI));
     }
 
@@ -148,20 +142,67 @@ contract MarketFactoryListDayTest is Fixture {
         assertTrue(factory.hasMarkets(FRI));
     }
 
+    // ---------- the bootstrap reference guards (spec §8) ----------
+
+    function _expectListRevert(bytes memory err) internal {
+        vm.expectRevert(err);
+        factory.listDay(address(nvda), FRI);
+    }
+
+    function test_bootstrap_badPrice_zeroNegativeAboveInt64() public {
+        vm.warp(FRI_OPEN - 3 hours);
+        int256[3] memory bad = [int256(0), int256(-1), int256(type(int64).max) + 1];
+        for (uint256 i; i < 3; ++i) {
+            feed.push(bad[i], block.timestamp);
+            _expectListRevert(abi.encodeWithSelector(IMarketFactory.BadReferencePrice.selector));
+        }
+    }
+
+    function test_bootstrap_staleOrFromTheFuture() public {
+        vm.warp(FRI_OPEN - 3 hours);
+        uint256 old = block.timestamp - 87_301;
+        feed.push(NVDA_PRICE, old);
+        _expectListRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, old));
+        uint256 ahead = block.timestamp + 1;
+        feed.push(NVDA_PRICE, ahead);
+        _expectListRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, ahead));
+    }
+
+    function test_bootstrap_scaleGuard() public {
+        vm.warp(FRI_OPEN - 3 hours);
+        feed.push(20 * int256(uint256(TICK)) - 1, block.timestamp); // just under $10
+        _expectListRevert(abi.encodeWithSelector(IMarketFactory.BadReferencePrice.selector));
+        feed.push(1_000_000 * int256(uint256(TICK)) + 1, block.timestamp); // just over $500,000
+        _expectListRevert(abi.encodeWithSelector(IMarketFactory.BadReferencePrice.selector));
+    }
+
+    function test_bootstrap_inclusiveBoundariesList() public {
+        vm.warp(FRI_OPEN - 3 hours);
+        int256[3] memory price = [20 * int256(uint256(TICK)), 1_000_000 * int256(uint256(TICK)), int256(NVDA_PRICE)];
+        uint256[3] memory at = [block.timestamp, block.timestamp, block.timestamp - 87_300];
+        for (uint256 i; i < 3; ++i) {
+            uint256 snap = vm.snapshotState();
+            feed.push(price[i], at[i]);
+            _list(FRI);
+            assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, price[i]);
+            vm.revertToState(snap);
+        }
+    }
+
     // ---------- partial listings ----------
 
     function test_poolRefusal_skipsOnlyThatMarket() public {
         address skipped = factory.predictMarket(address(nvda), FRI, 2);
         pool.setRefuseMarket(skipped, true);
         vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
+        _post(NVDA_PRICE);
         vm.expectEmit(true, true, false, true);
         emit IMarketFactory.MarketSkipped(address(nvda), FRI, 2, 3);
-        address[] memory m = _listWith(FRI, u);
+        address[] memory m = _list(FRI);
         assertEq(m[2], address(0));
         assertFalse(factory.isMarket(skipped));
         assertEq(skipped.code.length, 0);
-        for (uint256 i; i < 8; ++i) {
+        for (uint256 i; i < 7; ++i) {
             if (i != 2) assertTrue(m[i] != address(0));
         }
     }
@@ -169,18 +210,18 @@ contract MarketFactoryListDayTest is Fixture {
     function test_poolOutOfGas_revertsInsteadOfSkipping() public {
         pool.setBurnGas(true);
         vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _pythUpdate(NVDA_PRICE, 9_000_000, -8, uint64(block.timestamp));
+        _post(NVDA_PRICE);
         vm.prank(lister);
         vm.expectRevert(IMarketFactory.AllocationFailed.selector);
-        factory.listDay{value: 1, gas: 3_000_000}(address(nvda), FRI, u);
+        factory.listDay{gas: 3_000_000}(address(nvda), FRI);
     }
 
     function test_budgetOutOfRange_revertsNoMarketsOpened() public {
-        _setNvda(PYTH_ID, true, 1e6); // 1 USDG → b ≈ 1.44 shares < 1,000
+        _setNvda(true, 1e6); // 1 USDG → b ≈ 1.44 shares < 1,000
         vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
+        _post(NVDA_PRICE);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.NoMarketsOpened.selector, address(nvda), FRI));
-        _listWith(FRI, u);
+        _list(FRI);
         assertFalse(factory.hasMarkets(FRI));
         assertEq(factory.dayInfo(address(nvda), FRI).createdTs, 0);
         assertEq(pool.allocateCalls(), 0);
@@ -190,42 +231,22 @@ contract MarketFactoryListDayTest is Fixture {
     function test_allPoolRefusals_revertNoMarketsOpened() public {
         pool.setRefuseAll(true);
         vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
+        _post(NVDA_PRICE);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.NoMarketsOpened.selector, address(nvda), FRI));
-        _listWith(FRI, u);
+        _list(FRI);
         assertEq(router.creditCalls(), 0);
         assertFalse(factory.hasMarkets(FRI));
 
         pool.setRefuseAll(false);
-        address[] memory m = _listWith(FRI, u); // the day stays listable
-        assertEq(m.length, 8);
+        address[] memory m = _list(FRI); // the day stays listable
+        assertEq(m.length, 7);
         assertTrue(factory.hasMarkets(FRI));
         assertEq(router.creditCalls(), 1);
     }
 
-    function test_upDown_skippedAtOpen() public {
-        vm.warp(FRI_OPEN);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
-        vm.expectEmit(true, true, false, true);
-        emit IMarketFactory.MarketSkipped(address(nvda), FRI, 7, 5);
-        address[] memory m = _listWith(FRI, u);
-        assertEq(m[7], address(0));
-        assertFalse(factory.isMarket(factory.predictMarket(address(nvda), FRI, 7)));
-        for (uint256 i; i < 7; ++i) {
-            assertTrue(m[i] != address(0));
-        }
-    }
-
-    function test_upDown_listedOneSecondBeforeOpen() public {
-        vm.warp(FRI_OPEN - 1);
-        address[] memory m = _listWithPyth(FRI, NVDA_PRICE);
-        assertTrue(m[7] != address(0));
-        assertEq(uint8(MockMarket(m[7]).config().kind), uint8(IMarketFactory.Kind.UPDOWN));
-    }
-
     function test_collapsedStrikes_andSingleEdgeRange() public {
-        vm.warp(FRI_OPEN - 3 hours);
-        address[] memory m = _listWithPyth(FRI, 100_000_000); // $1.00 at a $0.50 tick
+        _thuClosedAt(100_000_000); // $1.00 at a $0.50 tick, from the previous close (no scale guard there)
+        address[] memory m = _list(FRI);
         assertTrue(m[0] != address(0));
         for (uint256 i = 1; i < 6; ++i) {
             assertEq(m[i], address(0));
@@ -235,26 +256,63 @@ contract MarketFactoryListDayTest is Fixture {
         assertEq(range.edges[0], 100_000_000);
     }
 
-    function test_noEdges_skipsRangeKeepsUpDown() public {
-        vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _updateNow(10_000_000); // $0.10: every strike rounds to 0
+    function test_noEdges_skipsRangeKeepsAbove() public {
+        int16[] memory s = new int16[](1);
+        s[0] = 9_000;
+        int16[] memory e = new int16[](2);
+        (e[0], e[1]) = (-150, 150);
+        vm.prank(timelock);
+        factory.setTemplate(s, e);
+        _thuClosedAt(20_000_000); // $0.20: the +90% strike rounds to $0.50, both edges to 0
         vm.expectEmit(true, true, false, true);
-        emit IMarketFactory.MarketSkipped(address(nvda), FRI, 6, 4);
-        address[] memory m = _listWith(FRI, u);
+        emit IMarketFactory.MarketSkipped(address(nvda), FRI, 1, 4);
+        address[] memory m = _list(FRI);
+        assertEq(MockMarket(m[0]).config().edges[0], 50_000_000);
+        assertEq(m[1], address(0));
+    }
+
+    function test_everyMarketSkipped_revertsNoMarketsOpened() public {
+        _thuClosedAt(10_000_000); // $0.10: every strike and edge rounds to 0
+        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.NoMarketsOpened.selector, address(nvda), FRI));
+        _list(FRI);
+    }
+
+    /// Skip reason 6 (spec §6.4) with the C13 edges 185.50 and 191.00: the bucket is 5.50 wide; three bands of 96 bps
+    /// at 191.00 are 5.5008, of 95 bps 5.4435.
+    function test_rangeBucketNarrowerThanThreeBands_skipsReason6() public {
+        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+        a.tieBandBps = 96;
+        vm.prank(timelock);
+        allowList.setAsset(address(nvda), a);
+        vm.warp(FRI_OPEN - 3 hours);
+        uint256 snap = vm.snapshotState();
+        _post(NVDA_PRICE);
+        vm.expectEmit(true, true, false, true);
+        emit IMarketFactory.MarketSkipped(address(nvda), FRI, 6, 6);
+        address[] memory m = _list(FRI);
         assertEq(m[6], address(0));
-        assertTrue(m[7] != address(0));
+        for (uint256 i; i < 6; ++i) {
+            assertTrue(m[i] != address(0));
+        }
+        assertEq(factory.dayInfo(address(nvda), FRI).tieBandBps, 96);
+        vm.revertToState(snap);
+        a.tieBandBps = 95;
+        vm.prank(timelock);
+        allowList.setAsset(address(nvda), a);
+        _post(NVDA_PRICE);
+        assertTrue(_list(FRI)[6] != address(0), "a bucket of at least three bands lists");
     }
 
     // ---------- refusals ----------
 
     function test_refusals_stateAndAsset() public {
         vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = _pythUpdate(NVDA_PRICE, 9_000_000, -8, uint64(block.timestamp));
+        _post(NVDA_PRICE);
 
         vm.prank(guardian);
         factory.setListingPaused(true);
         vm.expectRevert(IMarketFactory.ListingIsPaused.selector);
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), FRI);
         vm.prank(guardian);
         factory.setListingPaused(false);
 
@@ -265,49 +323,49 @@ contract MarketFactoryListDayTest is Fixture {
         factory.setSkip(t, d, true);
         assertTrue(factory.isSkipped(address(nvda), FRI));
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.DaySkipped.selector, address(nvda), FRI));
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), FRI);
         vm.prank(guardian);
         factory.setSkip(t, d, false);
 
-        _setNvda(PYTH_ID, false, BUDGET);
+        _setNvda(false, BUDGET);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.AssetNotListed.selector, address(nvda)));
-        factory.listDay{value: 1}(address(nvda), FRI, u);
-        _setNvda(PYTH_ID, true, BUDGET);
+        factory.listDay(address(nvda), FRI);
+        _setNvda(true, BUDGET);
 
         beacon.setImplementation(address(0));
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.AssetNotListed.selector, address(nvda)));
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), FRI);
         beacon.setImplementation(makeAddr("implementation"));
 
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.NoSession.selector, SAT));
-        factory.listDay{value: 1}(address(nvda), SAT, u);
+        factory.listDay(address(nvda), SAT);
 
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), FRI);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.AlreadyListed.selector, address(nvda), FRI));
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), FRI);
     }
 
     function test_refusals_timingCorporateActionsQueue() public {
         vm.warp(FRI_CLOSE - 4200);
-        bytes[] memory u = _pythUpdate(NVDA_PRICE, 9_000_000, -8, uint64(block.timestamp));
+        _post(NVDA_PRICE);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.TooLate.selector, FRI));
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), FRI);
 
         vm.warp(FRI_OPEN - 3 hours);
-        u = _pythUpdate(NVDA_PRICE, 9_000_000, -8, uint64(block.timestamp));
+        _post(NVDA_PRICE);
         nvda.setOraclePaused(true);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.OraclePaused.selector, address(nvda)));
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), FRI);
         nvda.setOraclePaused(false);
 
         nvda.schedule(1.01e18, FRI_CLOSE + 3600);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.CorporateActionPending.selector, address(nvda)));
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), FRI);
         nvda.schedule(1e18, 0);
 
         pool.setMaturedQueuePending(true);
         vm.expectRevert(IMarketFactory.QueuePending.selector);
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), FRI);
     }
 
     function test_refusal_tooEarly_beforePreviousClose() public {
@@ -316,69 +374,38 @@ contract MarketFactoryListDayTest is Fixture {
         vm.warp(FRI_CLOSE - 1);
         vm.prank(lister);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.TooEarly.selector, MON));
-        factory.listDay(address(nvda), MON, empty);
+        factory.listDay(address(nvda), MON);
         vm.warp(FRI_CLOSE);
-        vm.prank(lister);
-        factory.listDay(address(nvda), MON, empty);
+        _list(MON);
         assertTrue(factory.hasMarkets(MON));
     }
 
     function test_refusal_tooEarly_farFuture() public {
         vm.warp(THU_OPEN - 3 hours);
-        bytes[] memory u = _updateNow(NVDA_PRICE);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.TooEarly.selector, TUE));
-        factory.listDay{value: 1}(address(nvda), TUE, u);
+        factory.listDay(address(nvda), TUE);
     }
 
     function test_refusal_previousDayNotFinal() public {
         _listFri();
         vm.warp(MON_OPEN - 3 hours);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.PreviousDayNotFinal.selector, address(nvda), FRI));
-        factory.listDay(address(nvda), MON, empty);
-    }
-
-    function test_refusals_pythReference() public {
-        vm.warp(FRI_OPEN - 3 hours);
-        uint64 nowTs = uint64(block.timestamp);
-
-        vm.expectRevert(IMarketFactory.ReferenceUpdateRequired.selector);
-        factory.listDay(address(nvda), FRI, empty);
-
-        bytes[] memory u = _pythUpdate(NVDA_PRICE, 9_000_000, -8, nowTs);
-        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.InsufficientFee.selector, 1));
-        factory.listDay(address(nvda), FRI, u);
-
-        u = _pythUpdate(NVDA_PRICE, 9_000_000, -8, nowTs - 121);
-        vm.expectRevert(PythErrors.PriceFeedNotFoundWithinRange.selector);
-        factory.listDay{value: 1}(address(nvda), FRI, u);
-
-        u = _pythUpdate(NVDA_PRICE, uint64(uint64(NVDA_PRICE) * 51 / 10_000), -8, nowTs);
-        vm.expectRevert(IMarketFactory.ReferenceConfidenceTooWide.selector);
-        factory.listDay{value: 1}(address(nvda), FRI, u);
-
-        u = _pythUpdate(-1, 0, -8, nowTs);
-        vm.expectRevert(IMarketFactory.BadReferencePrice.selector);
-        factory.listDay{value: 1}(address(nvda), FRI, u);
-    }
-
-    function test_refusal_wrongPythFeedId() public {
-        MockPythWrongId wrong = new MockPythWrongId(keccak256("other"));
-        _deployCore(address(wrong));
-        _seedCalendar();
-        _setNvda(PYTH_ID, true, BUDGET);
-        vm.warp(FRI_OPEN - 3 hours);
-        bytes[] memory u = new bytes[](1);
-        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.WrongFeed.selector, keccak256("other")));
-        factory.listDay{value: 1}(address(nvda), FRI, u);
+        factory.listDay(address(nvda), MON);
     }
 
     // ---------- snapshots and locks ----------
 
     function test_snapshot_unaffectedByLaterEdits() public {
         _listFri();
-        _setNvda(keccak256("test:NVDA:v2"), true, BUDGET);
+        MockProxy other = new MockProxy(8, "RHNVDA / USD");
+        other.push(NVDA_PRICE, block.timestamp);
+        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+        (a.clFeed, a.tieBandBps) = (address(other), 100);
+        vm.prank(timelock);
+        allowList.setAsset(address(nvda), a);
         IMarketFactory.DayInfo memory info = factory.dayInfo(address(nvda), FRI);
-        assertEq(info.pythId, PYTH_ID);
+        assertEq(info.clFeed, address(feed));
+        assertEq(info.tieBandBps, BAND);
         assertEq(info.closeTs, FRI_CLOSE);
     }
 
@@ -395,10 +422,10 @@ contract MarketFactoryListDayTest is Fixture {
     // ---------- fuzz ----------
 
     function testFuzz_strikesFollowStrikeMath(int64 price) public {
-        price = int64(bound(price, 1e8, 1e12)); // $1 – $10,000
+        price = int64(bound(price, 1e9, 1e12)); // $10 – $10,000, inside the bootstrap scale guard
         vm.warp(FRI_OPEN - 3 hours);
-        address[] memory m = _listWithPyth(FRI, price);
-        (int16[] memory bps,,) = factory.template();
+        address[] memory m = _listAt(FRI, price);
+        (int16[] memory bps,) = factory.template();
         int64[] memory expected = StrikeMath.positional(price, bps, TICK);
         for (uint256 i; i < bps.length; ++i) {
             if (expected[i] == 0) {

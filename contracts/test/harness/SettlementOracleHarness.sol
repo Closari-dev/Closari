@@ -4,27 +4,27 @@ pragma solidity 0.8.28;
 import {SettlementOracle} from "../../src/SettlementOracle.sol";
 import {IMarketFactory} from "../../src/interfaces/IMarketFactory.sol";
 
-/// @notice Fork-test access to the oracle's Chainlink round location and Pyth parse. Never deployed.
+/// @notice Test and fork access to the oracle's close-round check, guards and tie band. Never deployed.
 contract SettlementOracleHarness is SettlementOracle {
-    constructor(address pyth_) SettlementOracle(pyth_, address(1), address(1), address(1)) {}
+    constructor() SettlementOracle(address(1), address(1), address(1)) {}
 
-    function locate(address feed, uint80 rid, uint64 closeTs)
+    function closeRound(address feed, uint80 roundId, uint64 closeTs)
         external
         view
-        returns (bool ok, bool fresh, int256 answer, uint256 updatedAt, uint80 used)
+        returns (int256 answer, uint256 updatedAt, uint80 latest)
     {
-        return _locate(feed, rid, closeTs);
+        return _closeRound(feed, roundId, closeTs);
     }
 
-    function parseUnique(bytes32 id, uint256 snapshotWad, uint64 lo, uint64 hi, bytes[] calldata upd)
+    function guards(address token, IMarketFactory.DayInfo calldata d, int256 answer, uint256 updatedAt)
         external
-        payable
-        returns (int64 p, uint64 c, uint64 pt, uint8 v)
+        view
+        returns (uint8)
     {
-        IMarketFactory.DayInfo memory d;
-        d.pythId = id;
-        d.multiplierSnapshot = snapshotWad;
-        Px memory x = _price(d, upd, lo, hi);
-        return (x.p, x.c, x.pt, uint8(x.v));
+        return uint8(_guards(token, d, answer, updatedAt));
+    }
+
+    function tie(int256 s, int256 edge, uint16 bandBps) external pure returns (bool) {
+        return _tie(s, edge, bandBps);
     }
 }

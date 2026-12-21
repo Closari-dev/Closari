@@ -26,7 +26,7 @@ contract MarketFactoryLMSRTest is Fixture {
 
     function test_listDay_wiresRealMarkets() public {
         address[] memory markets = _listFri();
-        assertEq(markets.length, 8);
+        assertEq(markets.length, 7);
         for (uint256 i; i < markets.length; ++i) {
             LMSRMarket m = LMSRMarket(markets[i]);
             assertTrue(factory.isMarket(address(m)));

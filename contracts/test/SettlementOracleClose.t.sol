@@ -3,393 +3,410 @@ pragma solidity 0.8.28;
 
 import {SettlementOracle} from "../src/SettlementOracle.sol";
 import {ISettlementOracle} from "../src/interfaces/ISettlementOracle.sol";
+import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
+import {MockProxy} from "./mocks/MockProxy.sol";
 import {SettlementFixture} from "./utils/SettlementFixture.sol";
-import {PythErrors} from "@pythnetwork/pyth-sdk-solidity/PythErrors.sol";
 
+/// @notice settleClose and voidExpired (Chainlink settlement spec §4): the hint rules, the guards and their order,
+///         finality, bounties and the listing snapshot. After `_listAndFund` the feed holds phase-1 rounds 1 and 2.
 contract SettlementOracleCloseTest is SettlementFixture {
-    ISettlementOracle.Tier internal constant A = ISettlementOracle.Tier.A;
-    ISettlementOracle.Tier internal constant B = ISettlementOracle.Tier.B;
-    ISettlementOracle.Tier internal constant C = ISettlementOracle.Tier.C;
     int64 internal constant P = NVDA_PRICE;
+    ISettlementOracle.VoidReason internal constant NONE = ISettlementOracle.VoidReason.NONE;
 
-    function _void() internal view returns (ISettlementOracle.VoidReason) {
-        return _close().dayVoid;
+    function _id(uint256 phase, uint256 n) internal pure returns (uint80) {
+        return uint80((phase << 64) | n);
+    }
+
+    function _void() internal view returns (uint8) {
+        return uint8(_close().dayVoid);
+    }
+
+    function _expectSettleRevert(uint80 rid, bytes4 sel) internal {
+        vm.prank(keeper);
+        vm.expectRevert(sel);
+        so.settleClose(address(nvda), FRI, rid);
     }
 
     // ------------------------------------------------------------ bounties
 
     function test_setBounties() public {
         vm.expectRevert(ISettlementOracle.NotTimelock.selector);
-        so.setBounties(1, 1, 1);
-        vm.prank(timelock);
+        so.setBounties(1, 1);
+        vm.startPrank(timelock);
         vm.expectRevert(ISettlementOracle.BountyTooHigh.selector);
-        so.setBounties(5e6 + 1, 0, 0);
+        so.setBounties(5e6 + 1, 0);
+        vm.expectRevert(ISettlementOracle.BountyTooHigh.selector);
+        so.setBounties(0, 5e6 + 1);
         vm.expectEmit(false, false, false, true, address(so));
-        emit ISettlementOracle.BountiesSet(3e6, 2e6, 1e6);
-        vm.prank(timelock);
-        so.setBounties(3e6, 2e6, 1e6);
-        (uint96 c, uint96 b, uint96 o) = so.bounties();
-        assertEq(c, 3e6);
+        emit ISettlementOracle.BountiesSet(5e6, 2e6);
+        so.setBounties(5e6, 2e6);
+        vm.stopPrank();
+        (uint96 c, uint96 b) = so.bounties();
+        assertEq(c, 5e6);
         assertEq(b, 2e6);
-        assertEq(o, 1e6);
     }
 
-    // ------------------------------------------------------------ timing and tiers
+    function test_zeroBounty_creditsNothing() public {
+        vm.prank(timelock);
+        so.setBounties(0, 0);
+        _listAndFund();
+        uint256 calls = router.creditCalls();
+        _closeAt(P);
+        assertTrue(_close().final_);
+        assertEq(router.creditCalls(), calls);
+    }
 
-    function test_submit_notListed_and_tooEarly() public {
-        bytes[] memory u = _upd(MON_CLOSE, MON_CLOSE - 61, P, CONF);
+    // ------------------------------------------------------------ timing and finality (§4.3)
+
+    function test_timing_notListed_tooEarly_lastSecond_tooLate() public {
         vm.prank(keeper);
         vm.expectRevert(abi.encodeWithSelector(ISettlementOracle.NotListed.selector, address(nvda), MON));
-        so.submitClose{value: 1}(address(nvda), MON, A, u, 0);
+        so.settleClose(address(nvda), MON, _id(1, 1));
         _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC - 1);
-        u = _upd(FC, FC - 61, P, CONF);
-        vm.prank(keeper);
-        vm.expectRevert(ISettlementOracle.TooEarly.selector);
-        so.submitClose{value: 1}(address(nvda), FRI, A, u, rid);
+        uint80 rid = _roundAt(P, FC - 60);
+        vm.warp(FC);
+        _expectSettleRevert(rid, ISettlementOracle.TooEarly.selector); // block.timestamp must exceed closeTs
+        vm.warp(FC + 7_201);
+        _expectSettleRevert(rid, ISettlementOracle.TooLate.selector);
+        vm.warp(FC + 7_200);
+        _settle(rid); // the last second of the window
+        assertTrue(_close().final_);
     }
 
-    function test_tierA_finalAtOnce_bountyAndRefund() public {
+    function test_settle_finalAtOnce_eventsAndBountyToTheCaller() public {
         _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 5);
-        bytes[] memory u = _upd(FC, FC - 61, P, CONF);
-        uint256 before = keeper.balance;
+        uint80 rid = _roundAt(P, FC - 60);
+        vm.warp(FC + 1);
         vm.expectEmit(true, true, false, true, address(so));
-        emit ISettlementOracle.DayFinal(address(nvda), FRI, P, ISettlementOracle.VoidReason.NONE);
-        vm.prank(keeper);
-        so.submitClose{value: 0.5 ether}(address(nvda), FRI, A, u, rid);
-        assertEq(keeper.balance, before - 1, "only the 1 wei Pyth fee is kept");
-        ISettlementOracle.PriceResult memory r = _close();
+        emit ISettlementOracle.CloseSettled(address(nvda), FRI, rid, P, FC - 60, rid, NONE);
+        vm.expectEmit(true, true, false, true, address(so));
+        emit ISettlementOracle.DayFinal(address(nvda), FRI, P, NONE);
+        _settleAs(bob, rid);
+        ISettlementOracle.CloseResult memory r = _close();
         assertTrue(r.final_);
         assertEq(r.price8, P);
-        assertEq(r.conf8, CONF);
-        assertEq(uint8(r.tier), uint8(A));
-        assertEq(router.bounties(keeper), 2e6);
-        vm.expectRevert(ISettlementOracle.AlreadyFinal.selector);
-        _submit(A, FC, P, CONF, rid);
+        assertEq(r.roundId, rid);
+        assertEq(r.updatedAt, FC - 60);
+        assertEq(uint8(r.dayVoid), uint8(NONE));
+        assertEq(router.bounties(bob), 2e6, "the caller that made the day final");
+        _expectSettleRevert(rid, ISettlementOracle.AlreadyFinal.selector);
     }
 
-    function test_insufficientFee() public {
+    function test_voidExpired() public {
+        vm.expectRevert(abi.encodeWithSelector(ISettlementOracle.NotListed.selector, address(nvda), FRI));
+        so.voidExpired(address(nvda), FRI);
         _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 5);
-        bytes[] memory u = _upd(FC, FC - 61, P, CONF);
-        vm.prank(keeper);
-        vm.expectRevert(abi.encodeWithSelector(ISettlementOracle.InsufficientFee.selector, 1));
-        so.submitClose(address(nvda), FRI, A, u, rid);
-    }
-
-    function test_tierPrecedence_improveWindowFromFirstSubmission() public {
-        _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 10);
-        _submitAs(keeper, C, FC - 30, P, CONF, rid);
-        assertFalse(_close().final_);
-        assertEq(_close().firstSubmitTs, FC + 10);
-        vm.expectRevert(ISettlementOracle.TierNotHigher.selector);
-        _submitAs(keeper, C, FC - 30, P, CONF, rid);
-        vm.warp(FC + 100);
-        _submitAs(bob, B, FC - 2, P + 1, CONF, rid);
-        assertEq(_close().firstSubmitTs, FC + 10, "the window never extends");
-        vm.warp(FC + 10 + 1799);
-        vm.expectRevert(ISettlementOracle.TooEarly.selector);
-        so.finalizeClose(address(nvda), FRI);
-        vm.warp(FC + 10 + 1800);
-        vm.expectRevert(ISettlementOracle.TooLate.selector);
-        _submitAs(keeper, A, FC, P, CONF, rid);
-        so.finalizeClose(address(nvda), FRI);
-        ISettlementOracle.PriceResult memory r = _close();
-        assertTrue(r.final_);
-        assertEq(r.price8, P + 1);
-        assertEq(router.bounties(bob), 2e6, "the bounty goes to the submitter of the final result");
-        assertEq(router.bounties(keeper), 0);
-        vm.expectRevert(ISettlementOracle.AlreadyFinal.selector);
-        so.finalizeClose(address(nvda), FRI);
-    }
-
-    function test_tierA_replacesB() public {
-        _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 10);
-        _submit(B, FC - 2, P + 7, CONF, rid);
-        _submit(A, FC, P, CONF, rid);
-        assertTrue(_close().final_);
-        assertEq(_close().price8, P);
-    }
-
-    function test_tooLate_and_voidExpired() public {
-        _listAndFund();
-        uint80 rid = _clOk();
-        uint256 credits = router.creditCalls();
+        uint80 rid = _roundAt(P, FC - 60);
+        uint256 calls = router.creditCalls();
         vm.warp(FC + 7_200);
         vm.expectRevert(ISettlementOracle.TooEarly.selector);
         so.voidExpired(address(nvda), FRI);
         vm.warp(FC + 7_201);
-        vm.expectRevert(ISettlementOracle.TooLate.selector);
-        _submit(A, FC, P, CONF, rid);
+        _expectSettleRevert(rid, ISettlementOracle.TooLate.selector);
+        vm.expectEmit(true, true, false, true, address(so));
+        emit ISettlementOracle.DayFinal(address(nvda), FRI, 0, ISettlementOracle.VoidReason.NO_PRICE);
         so.voidExpired(address(nvda), FRI);
-        assertTrue(_close().final_);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NO_PRICE));
-        assertEq(router.creditCalls(), credits, "voidExpired pays no bounty");
+        ISettlementOracle.CloseResult memory r = _close();
+        assertTrue(r.final_);
+        assertEq(uint8(r.dayVoid), uint8(ISettlementOracle.VoidReason.NO_PRICE));
+        assertEq(r.roundId, 0);
+        assertEq(r.price8, 0);
+        assertEq(router.creditCalls(), calls, "voidExpired pays no bounty");
         vm.expectRevert(ISettlementOracle.AlreadyFinal.selector);
         so.voidExpired(address(nvda), FRI);
     }
 
-    function test_voidExpired_refusedOnceSomethingIsStored() public {
+    function test_voidExpired_refusedOnceSettled() public {
         _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 7_000);
-        _submit(C, FC - 30, P, CONF, rid);
+        _closeAt(P);
         vm.warp(FC + 7_201);
-        vm.expectRevert(ISettlementOracle.TooEarly.selector);
+        vm.expectRevert(ISettlementOracle.AlreadyFinal.selector);
         so.voidExpired(address(nvda), FRI);
     }
 
-    // ------------------------------------------------------------ binding (I17)
+    // ------------------------------------------------------------ the hint, current phase (§4.2 step 2)
 
-    function test_binding_wrongSecond() public {
+    function test_hint_middleRound_roundAfterTheBell_beyondTheLatest() public {
         _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 5);
-        vm.expectRevert(PythErrors.PriceFeedNotFoundWithinRange.selector);
-        _submit(A, FC - 1, P, CONF, rid); // tier A accepts only the bell second
-    }
-
-    function test_binding_notFirstUpdateInWindow() public {
-        _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 5);
-        bytes[] memory u = _upd(FC - 2, FC - 3, P, CONF); // an earlier update exists inside the B window
-        vm.prank(keeper);
-        vm.expectRevert(PythErrors.PriceFeedNotFoundWithinRange.selector);
-        so.submitClose{value: 1}(address(nvda), FRI, B, u, rid);
-    }
-
-    function test_binding_usesListingSnapshot() public {
-        _listAndFund();
-        _setNvda(keccak256("test:other-feed"), true, BUDGET); // the live allow-list changes after listing
-        uint80 rid = _clOk();
-        vm.warp(FC + 5);
-        _submit(A, FC, P, CONF, rid); // still bound to the snapshotted PYTH_ID
-        assertTrue(_close().final_);
-    }
-
-    // ------------------------------------------------------------ per-submission voids
-
-    function test_badPrice() public {
-        _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 5);
-        _submit(A, FC, 0, 0, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.BAD_PRICE));
-    }
-
-    function test_confWide_clearedByHigherTier() public {
-        _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 5);
-        _submit(C, FC - 30, P, uint64(uint256(int256(P)) / 100), rid); // 1% > 0.5%
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.CONF_WIDE));
-        _submit(B, FC - 2, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NONE));
-    }
-
-    // ------------------------------------------------------------ Chainlink
-
-    function test_cl_freshAgree_freshDiverge_stale() public {
-        _listAndFund();
-        uint80 rid = _round(10, P * 1005 / 1000, FC - 60); // 0.5%: agrees
-        vm.warp(FC + 5);
-        vm.expectEmit(true, true, false, true, address(so));
-        emit ISettlementOracle.CrossCheck(address(nvda), FRI, rid, P * 1005 / 1000, FC - 60, true, 50);
-        _submit(C, FC - 30, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NONE));
-        // later tiers are checked against the SAME stored round: a 2% Pyth move now diverges
-        _submit(B, FC - 2, P * 102 / 100, CONF, 0);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.DIVERGENCE));
-    }
-
-    function test_cl_freshDiverges() public {
-        _listAndFund();
-        uint80 rid = _round(10, P * 102 / 100, FC - 900); // fresh at exactly CL_FRESH
-        vm.warp(FC + 5);
-        _submit(A, FC, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.DIVERGENCE));
-    }
-
-    function test_cl_staleRound_pythGoverns() public {
-        _listAndFund();
-        uint80 rid = _round(10, P * 15 / 10, FC - 901);
-        vm.warp(FC + 5);
-        _submit(A, FC, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NONE));
-    }
-
-    function test_cl_oldPhaseRejected() public {
-        _listAndFund();
-        uint80 old = _round(10, P, FC - 60);
-        feed.setRound(uint80((uint256(2) << 64) | 1), P, FC + 100); // phase 2 starts after the bell
-        vm.warp(FC + 200);
-        vm.expectRevert(ISettlementOracle.PhaseMismatch.selector);
-        _submit(A, FC, P, CONF, old);
-        _submit(A, FC, P, CONF, 0); // no phase-2 round at or before the bell: cross-check unavailable
-        assertTrue(_close().final_);
-    }
-
-    function test_cl_zeroRoundRefusedWhenARoundExists() public {
-        _listAndFund();
-        _round(1, P, FC - 3_000);
-        _round(2, P, FC - 60);
-        vm.warp(FC + 5);
-        vm.expectRevert(ISettlementOracle.BadRound.selector);
-        _submit(A, FC, P, CONF, 0);
-    }
-
-    function test_cl_mustBeTheLastRoundAtOrBeforeTheBell() public {
-        _listAndFund();
-        uint80 r10 = _round(10, P, FC - 120);
-        uint80 r11 = _round(11, P, FC - 60);
-        uint80 r12 = _round(12, P, FC + 5);
+        uint80 r3 = _roundAt(P, FC - 120);
+        uint80 r4 = _roundAt(P + 1, FC - 60);
+        uint80 r5 = _roundAt(P + 2, FC + 5); // written after the bell
         vm.warp(FC + 10);
-        vm.expectRevert(ISettlementOracle.BadRound.selector);
-        _submit(A, FC, P, CONF, r10); // r11 is also before the bell
-        vm.expectRevert(ISettlementOracle.BadRound.selector);
-        _submit(A, FC, P, CONF, r12); // after the bell
-        _submit(A, FC, P, CONF, r11);
-        assertTrue(_close().final_);
+        _expectSettleRevert(r3, ISettlementOracle.BadRound.selector); // r4 is also at or before the bell
+        _expectSettleRevert(r5, ISettlementOracle.BadRound.selector); // after the bell
+        _expectSettleRevert(_id(1, 6), ISettlementOracle.BadRound.selector); // beyond the latest round
+        _settle(r4); // its next round, r5, is after the bell
+        assertEq(_close().price8, P + 1);
+        assertEq(_close().roundId, r4);
     }
 
-    function test_cl_nextRoundReverts_isAbsent() public {
+    function test_hint_roundZero_andPhaseZero() public {
         _listAndFund();
-        uint80 rid = _clOk();
-        feed.setRevertOnMissing(true);
+        _roundAt(P, FC - 60);
         vm.warp(FC + 5);
-        _submit(A, FC, P, CONF, rid);
+        _expectSettleRevert(0, ISettlementOracle.BadRound.selector);
+        _expectSettleRevert(_id(1, 0), ISettlementOracle.BadRound.selector);
+        _expectSettleRevert(_id(0, 3), ISettlementOracle.PhaseMismatch.selector);
+    }
+
+    function test_hint_roundWrittenExactlyAtTheBell_counts() public {
+        _listAndFund();
+        uint80 rid = _roundAt(P, FC);
+        vm.warp(FC + 1);
+        _settle(rid);
+        assertEq(_close().updatedAt, FC);
+    }
+
+    /// §4.1: a round observed before the bell but written after it is not the close round.
+    function test_hint_observedBeforeTheBell_writtenAfter_doesNotCount() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 300);
+        uint80 r4 = _id(1, 4);
+        feed.setRoundFull(r4, P + 9, FC - 2, FC + 10);
+        vm.warp(FC + 20);
+        _expectSettleRevert(r4, ISettlementOracle.BadRound.selector);
+        _settle(r3);
+        assertEq(_close().price8, P);
+    }
+
+    // ------------------------------------------------------------ the hint, phases (§4.2 steps 3 and 4)
+
+    function test_hint_previousPhase_whenTheCurrentPhaseIsEmpty() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 60);
+        feed.addPhase(); // a new aggregator with no round yet
+        vm.warp(FC + 5);
+        _expectSettleRevert(_id(1, 2), ISettlementOracle.BadRound.selector); // r3 is later and before the bell
+        _expectSettleRevert(_id(2, 1), ISettlementOracle.BadRound.selector); // the current phase has no round
+        _settle(r3); // round 4 of phase 1 was never written: the old aggregator answers zeros
+        assertEq(_close().roundId, r3);
+    }
+
+    function test_hint_previousPhase_whenTheCurrentPhaseStartsAfterTheBell() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 60);
+        feed.setRound(_id(2, 1), P, FC + 100);
+        vm.warp(FC + 200);
+        _expectSettleRevert(_id(2, 1), ISettlementOracle.BadRound.selector);
+        _settle(r3);
+        assertEq(_close().roundId, r3);
+    }
+
+    function test_hint_previousPhase_refusedWhenTheCurrentPhaseHasARoundBeforeTheBell() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 120);
+        uint80 first2 = _id(2, 1);
+        feed.setRound(first2, P + 3, FC - 30); // the aggregator changed before the bell
+        vm.warp(FC + 5);
+        _expectSettleRevert(r3, ISettlementOracle.PhaseMismatch.selector);
+        _settle(first2);
+        assertEq(_close().price8, P + 3);
+    }
+
+    function test_hint_olderPhase_phaseMismatch_andNothingQualifies_thenTheDayExpires() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 60);
+        feed.setRound(_id(2, 1), P, FC + 100);
+        feed.setRound(_id(3, 1), P, FC + 200); // two aggregator changes after the bell
+        vm.warp(FC + 300);
+        _expectSettleRevert(r3, ISettlementOracle.PhaseMismatch.selector);
+        _expectSettleRevert(_id(2, 1), ISettlementOracle.BadRound.selector);
+        _expectSettleRevert(_id(3, 1), ISettlementOracle.BadRound.selector);
+        vm.warp(FC + 7_201);
+        so.voidExpired(address(nvda), FRI);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.NO_PRICE));
+    }
+
+    function test_hint_oldPhaseNextRound_aRevertingAggregatorMeansAbsent() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 60);
+        feed.setRevertOnMissing(true); // phase 1 behaves like an older aggregator
+        feed.setRound(_id(2, 1), P, FC + 100);
+        vm.warp(FC + 200);
+        _settle(r3);
         assertTrue(_close().final_);
     }
 
-    // ------------------------------------------------------------ Chainlink proxy reverts (M4 spec §3.1)
-
-    function test_cl_revertingProxy_pythGoverns() public {
+    /// The same with the old aggregator switched to reverting after the phase change, through its own setter (the
+    /// proxy's setRevertOnMissing reaches only the current phase); a wrong hint still fails on the round after it.
+    function test_hint_oldPhaseRevertsOnMissing_afterThePhaseChange() public {
         _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 120);
+        uint80 r4 = _roundAt(P, FC - 60);
+        feed.setRound(_id(2, 1), P, FC + 100);
+        feed.phaseAggregators(1).setRevertOnMissing(true);
+        vm.warp(FC + 200);
+        _expectSettleRevert(r3, ISettlementOracle.BadRound.selector); // round 4 exists and is before the bell
+        _settle(r4); // round 5 of phase 1 reverts: absent
+        assertEq(_close().roundId, r4);
+    }
+
+    function test_hint_oldPhaseNextRoundBeforeTheBell_isBadRound() public {
+        _listAndFund();
+        uint80 r3 = _roundAt(P, FC - 120);
+        uint80 r4 = _roundAt(P, FC - 60);
+        feed.setRound(_id(2, 1), P, FC + 100);
+        vm.warp(FC + 200);
+        _expectSettleRevert(r3, ISettlementOracle.BadRound.selector);
+        _settle(r4);
+        assertEq(_close().roundId, r4);
+    }
+
+    function test_revertingProxy_revertsTheCall_thenTheDayExpires() public {
+        _listAndFund();
+        uint80 rid = _roundAt(P, FC - 60);
         feed.setRevertAll(true);
         vm.warp(FC + 5);
-        vm.expectEmit(true, true, false, true, address(so));
-        emit ISettlementOracle.CrossCheck(address(nvda), FRI, 0, 0, 0, false, 0);
-        _submit(A, FC, P, CONF, 0);
-        assertTrue(_close().final_);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NONE), "the cross-check is unavailable");
+        vm.prank(keeper);
+        vm.expectRevert(bytes("proxy disabled"));
+        so.settleClose(address(nvda), FRI, rid);
+        vm.warp(FC + 7_201);
+        so.voidExpired(address(nvda), FRI);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.NO_PRICE));
     }
 
-    function test_cl_revertingProxy_anyRoundIdIgnored_divergenceNeverApplies() public {
+    /// @dev Starving the old-phase read can never fake "absent": across a sweep of gas limits a wrong hint never lands
+    ///      (it reverts ClGasTooLow, BadRound or out of gas); the right hint lands with enough gas.
+    function test_hint_gasStarvation_neverFakesAnAbsentRound() public {
         _listAndFund();
-        uint80 rid = _round(10, P * 15 / 10, FC - 60); // would diverge if the feed answered
-        feed.setRevertAll(true);
-        vm.warp(FC + 5);
-        _submit(C, FC - 30, P, CONF, rid);
-        feed.setRevertAll(false); // a recovery inside the improvement window does not reopen the check
-        _submit(A, FC, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NONE));
-    }
-
-    function test_cl_bogusRoundOnLiveFeed_stillReverts() public {
-        _listAndFund();
-        _clOk();
-        feed.setRevertOnMissing(true);
-        vm.warp(FC + 5);
-        uint80 bogus = uint80((uint256(1) << 64) | 999);
-        vm.expectRevert(bytes("No data present"));
-        _submit(A, FC, P, CONF, bogus);
-    }
-
-    /// @dev Gas starvation can never skip a live cross-check: across a sweep of gas limits, every attempt either
-    ///      reverts (ClGasTooLow or out of gas) or lands with the divergence the live feed demands.
-    function test_cl_gasStarvation_neverDodgesTheCrossCheck() public {
-        _listAndFund();
-        uint80 rid = _round(10, P * 102 / 100, FC - 60); // fresh and 2% away: DIVERGENCE
-        vm.warp(FC + 5);
-        bytes[] memory u = _upd(FC, FC - 61, P, CONF);
+        uint80 wrong = _roundAt(P, FC - 120);
+        uint80 right = _roundAt(P, FC - 60);
+        feed.setRound(_id(2, 1), P, FC + 100);
+        vm.warp(FC + 200);
         bool sawGuard;
-        bool sawSuccess;
-        for (uint256 g = 120_000; g <= 700_000; g += 2_000) {
-            uint256 id = vm.snapshotState();
+        for (uint256 g = 40_000; g <= 700_000; g += 3_000) {
+            uint256 snap = vm.snapshotState();
             vm.prank(keeper);
-            try so.submitClose{value: 1, gas: g}(address(nvda), FRI, A, u, rid) {
-                sawSuccess = true;
-                assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.DIVERGENCE), "dodged at this gas");
+            try so.settleClose{gas: g}(address(nvda), FRI, wrong) {
+                assertTrue(false, "a starved read let a wrong round through");
             } catch (bytes memory err) {
                 if (err.length >= 4 && bytes4(err) == SettlementOracle.ClGasTooLow.selector) sawGuard = true;
             }
-            vm.revertToState(id);
+            vm.revertToState(snap);
         }
         assertTrue(sawGuard, "the guard fires for a starved call");
-        assertTrue(sawSuccess, "enough gas succeeds");
+        _settle(right);
+        assertEq(_close().roundId, right);
     }
 
-    // ------------------------------------------------------------ corporate actions (frozen at the first submission)
+    // ------------------------------------------------------------ guards (§4.4)
 
-    function test_ca_multiplierChanged() public {
+    function test_guard_corporateAction_multiplierChanged_storesTheAnswer() public {
         _listAndFund();
-        uint80 rid = _clOk();
         nvda.setMultiplier(2e18);
-        vm.warp(FC + 5);
-        _submit(A, FC, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.CORP_ACTION));
+        _closeAt(P);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.CORP_ACTION));
+        assertEq(_close().price8, P, "the answer is stored, void or not");
     }
 
-    function test_ca_scheduledInsideAndOutsideWindow() public {
+    function test_guard_corporateAction_scheduledWindow() public {
         _listAndFund();
-        uint80 rid = _clOk();
-        nvda.schedule(2e18, FC + 3_601); // outside [createdTs, closeTs + CA_AFTER]
-        vm.warp(FC + 5);
-        _submit(C, FC - 30, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NONE));
+        uint256 snap = vm.snapshotState();
+        nvda.schedule(2e18, FC + 3_600); // inside [createdTs, closeTs + CA_AFTER]
+        _closeAt(P);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.CORP_ACTION));
+        vm.revertToState(snap);
+        nvda.schedule(2e18, FC + 3_601); // after the window
+        _closeAt(P);
+        assertEq(_void(), uint8(NONE));
     }
 
-    function test_ca_scheduledInsideWindow() public {
+    function test_guard_oraclePaused_atTheSettlingCall_stillPaysTheBounty() public {
         _listAndFund();
-        uint80 rid = _clOk();
-        nvda.schedule(2e18, FC + 3_600);
-        vm.warp(FC + 5);
-        _submit(A, FC, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.CORP_ACTION));
-    }
-
-    function test_ca_frozenAtFirstSubmission() public {
-        _listAndFund();
-        uint80 rid = _clOk();
-        vm.warp(FC + 5);
-        _submit(C, FC - 30, P, CONF, rid);
-        nvda.setOraclePaused(true); // after the first submission: ignored
-        _submit(B, FC - 2, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.NONE));
-    }
-
-    function test_pause_atFirstSubmission_cannotBeCleared() public {
-        _listAndFund();
-        uint80 rid = _clOk();
         nvda.setOraclePaused(true);
-        vm.warp(FC + 5);
-        _submit(C, FC - 30, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.ORACLE_PAUSED));
-        nvda.setOraclePaused(false);
-        _submit(A, FC, P, CONF, rid);
-        assertEq(uint8(_void()), uint8(ISettlementOracle.VoidReason.ORACLE_PAUSED));
+        _closeAt(P);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.ORACLE_PAUSED));
+        assertEq(router.bounties(keeper), 2e6, "a guard void makes the day final too");
     }
 
-    // ------------------------------------------------------------ units (I11)
+    function test_guard_badPrice_zeroNegativeOrAboveInt64() public {
+        _listAndFund();
+        int256[3] memory bad = [int256(0), int256(-1), int256(type(int64).max) + 1];
+        for (uint256 i; i < 3; ++i) {
+            uint256 snap = vm.snapshotState();
+            _closeAt(bad[i]);
+            assertEq(_void(), uint8(ISettlementOracle.VoidReason.BAD_PRICE));
+            assertEq(_close().price8, 0);
+            vm.revertToState(snap);
+        }
+    }
 
-    function test_multiplier_appliedOnce_chainlinkNever() public {
+    function _closeAtAge(int256 answer, uint256 age) internal {
+        uint80 rid = _roundAt(answer, FC - age);
+        vm.warp(FC + 5);
+        _settle(rid);
+    }
+
+    function test_guard_stale_boundary() public {
+        _listAndFund();
+        uint256 snap = vm.snapshotState();
+        _closeAtAge(P, 87_300);
+        assertEq(_void(), uint8(NONE), "exactly CL_STALE_MAX old is usable");
+        vm.revertToState(snap);
+        _closeAtAge(P, 87_301);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.STALE));
+        assertEq(_close().price8, P);
+    }
+
+    function test_guard_jump_inclusiveFactorOfTwo() public {
+        _listAndFund(); // refPrice8 = P
+        int256[4] memory s = [int256(P) * 2, int256(P) * 2 + 1, int256(P) / 2, int256(P) / 2 - 1];
+        uint8[4] memory want = [uint8(0), 8, 0, 8];
+        for (uint256 i; i < 4; ++i) {
+            uint256 snap = vm.snapshotState();
+            _closeAt(s[i]);
+            assertEq(_void(), want[i]);
+            vm.revertToState(snap);
+        }
+    }
+
+    function test_guard_jump_catchesAMisScaledAggregator() public {
+        _listAndFund();
+        _closeAt(int256(P) * 100_000_000); // about 1e8 too large, as at a new aggregator's launch
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.BAD_PRICE));
+    }
+
+    function test_guard_order() public {
+        _listAndFund();
+        uint256 snap = vm.snapshotState();
+        nvda.setMultiplier(2e18);
+        nvda.setOraclePaused(true);
+        _closeAtAge(0, 90_000);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.CORP_ACTION), "1 before 2");
+        vm.revertToState(snap);
+        snap = vm.snapshotState();
+        nvda.setOraclePaused(true);
+        _closeAtAge(0, 90_000);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.ORACLE_PAUSED), "2 before 3");
+        vm.revertToState(snap);
+        snap = vm.snapshotState();
+        _closeAtAge(0, 90_000);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.BAD_PRICE), "3 before 4");
+        vm.revertToState(snap);
+        _closeAtAge(int256(P) * 3, 90_000);
+        assertEq(_void(), uint8(ISettlementOracle.VoidReason.STALE), "4 before 5");
+    }
+
+    // ------------------------------------------------------------ the listing snapshot (I17) and units (I11)
+
+    function test_snapshot_bindsTheListedFeed_notTheLiveAllowList() public {
+        _listAndFund();
+        MockProxy other = new MockProxy(8, "RHNVDA / USD");
+        other.push(int256(P) * 3, block.timestamp);
+        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+        a.clFeed = address(other);
+        vm.prank(timelock);
+        allowList.setAsset(address(nvda), a);
+        _closeAt(P); // the round is written to the snapshotted feed
+        assertEq(_close().price8, P);
+        assertEq(_void(), uint8(NONE));
+    }
+
+    function test_answerIsTokenTerms_neverMultiplied() public {
         nvda.setMultiplier(2e18); // before listing: the snapshot is 2e18
         _listAndFund();
-        uint80 rid = _round(10, 2 * P, FC - 60); // Chainlink is already token terms
-        vm.warp(FC + 5);
-        _submit(A, FC, P, CONF, rid); // Pyth is share terms
-        ISettlementOracle.PriceResult memory r = _close();
-        assertEq(r.price8, 2 * P);
-        assertEq(r.conf8, 2 * CONF);
-        assertEq(uint8(r.dayVoid), uint8(ISettlementOracle.VoidReason.NONE));
+        _closeAt(P + 7);
+        assertEq(_close().price8, P + 7, "I11: the answer is stored as the feed wrote it");
+        assertEq(_void(), uint8(NONE));
     }
 }
