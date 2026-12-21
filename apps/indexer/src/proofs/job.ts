@@ -1,5 +1,5 @@
 import { proof } from "@closari/core";
-import { setState, toAddress } from "@closari/db";
+import { type Sql, setState, toAddress } from "@closari/db";
 import { safeErrorText } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
 import type { IndexerCtx, Job } from "../context.ts";
@@ -20,15 +20,31 @@ const WINDOW = 1_000;
 const BACKOFF_BASE_MS = 30_000;
 const BACKOFF_MAX_MS = 900_000;
 /** A bundle that passed every check it ran but stopped below the expected level (a read failed while it was built)
- *  is built again: 5 minutes after it was built, then doubling, at most every 6 hours. Guards come from the recorded
- *  void, so level 3 is the only check of the corporate-action and pause voids: a shortfall must not become final. */
+ *  is built again: 5 minutes after it was built, then doubling, at most every 6 hours, up to SHORT_REBUILD_CAP times.
+ *  Guards come from the recorded void, so level 3 is the only check of the corporate-action and pause voids: a capped
+ *  day stays visible (proofLevelShortfall and proofLevelStuck stay open) and can be queued again (see REQUEUE_SQL). */
 export const SHORT_RETRY_BASE_S = 300;
 export const SHORT_RETRY_MAX_S = 21_600;
 /** Rebuilds of a short bundle per day, at most. The count is stored (service_state) so a restart does not reset it; at
- *  the cap the day stops being queued and one warn alert, `proofLevelStuck`, is raised. A shortfall that comes only from
- *  same-block level-3 notes is fixed by chain history and is never queued again (a rebuild would give the same level). */
+ *  the cap the day stops being queued and one warn alert, `proofLevelStuck`, is raised. The cap is not final: an
+ *  indexer start whose RPC serves historical state clears every capped day (requeueCapped), and an operator can clear
+ *  every day's count by hand with REQUEUE_SQL. A rebuild for another reason (a new verifier, markets final after the
+ *  build) also starts the count again. A shortfall that comes only from same-block level-3 notes is fixed by chain
+ *  history and is not queued again (a rebuild would give the same level; the monitor raises proofLevelSameBlock). */
 export const SHORT_REBUILD_CAP = 8;
 const SHORT_STATE = "indexer.proofShort:";
+/** Queues every short day again, capped or same-block, with a fresh count (apps/indexer/README.md). */
+export const REQUEUE_SQL = "delete from service_state where key like 'indexer.proofShort:%'";
+
+/** On an indexer start whose RPC serves historical state: capped days are queued again with a fresh count (a recovered
+ *  archive RPC retries them), and their stuck alerts are resolved (raised again if a day reaches the cap again).
+ *  Gives the number of days queued. */
+export async function requeueCapped(sql: Sql): Promise<number> {
+  const gone = await sql<{ key: string }[]>`
+    delete from service_state where key like ${`${SHORT_STATE}%`} and value->>'stop' = 'cap' returning key`;
+  await sql`update alerts set resolved_at = now() where code = 'proofLevelStuck' and resolved_at is null`;
+  return gone.length;
+}
 type ShortState = { n: number; stop?: "sameBlock" | "cap" };
 const shortKey = (token: Buffer, dayId: number) =>
   `${SHORT_STATE}0x${token.toString("hex")}:${dayId}`;
@@ -122,10 +138,10 @@ async function recordShort(
   const key = shortKey(r.token, r.day_id);
   const token = toAddress(r.token);
   const stuck = `proofLevelStuck:${token}:${r.day_id}`;
-  if (r.tracked && (!stillShort || !r.short)) {
+  if (r.tracked && (!stillShort || !r.short))
     await ix.sql`delete from service_state where key = ${key}`;
-    await ix.alerts.clear(stuck);
-  }
+  // Also after a manual REQUEUE_SQL (no state left): a day that reached its level has no stuck alert.
+  if (!stillShort || (r.tracked && !r.short)) await ix.alerts.clear(stuck);
   if (!stillShort) return;
   const n = r.short ? r.n + 1 : 0;
   if (sameBlock) {
@@ -143,6 +159,12 @@ async function recordShort(
     stuck,
     "warn",
     "a day's settlement record stayed below the expected verification level after every rebuild; it is no longer rebuilt",
-    { token, dayId: r.day_id, rebuilds: n, expected: ix.archive ? 3 : 2 },
+    {
+      token,
+      dayId: r.day_id,
+      rebuilds: n,
+      expected: ix.archive ? 3 : 2,
+      requeue: `restart the indexer on an archive RPC, or run: ${REQUEUE_SQL}`,
+    },
   );
 }

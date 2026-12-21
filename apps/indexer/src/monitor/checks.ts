@@ -214,13 +214,20 @@ export type BundleRow = {
   ok: boolean;
   recomputeOk: boolean | null;
   expired: boolean;
+  /** The level stopped at 2 under an archive reader only on same-block notes (proof.sameBlockShortfall): "token" when
+   *  the level-3 token check is among the unset ones (the corporate-action and pause voids were not confirmed at the
+   *  settlement block), "latest" when only the feed's latest round is; null otherwise. */
+  sameBlock: "latest" | "token" | null;
 };
 
 /** C22: every final day is recomputed at level 2, at level 3 when the primary RPC serves historical state. Three
  *  separate alerts: a recompute that differs from the chain (critical, the Backend §12 safety stop); a rule check that
  *  failed or a bundle that could not be built (`proofUnverifiable`, warn); and a bundle whose checks all passed but
  *  stopped below the expected level (`proofLevelShortfall`, warn), which is what an RPC read failure gives (the
- *  verifier leaves those checks unset). A shortfall never raises the critical alert. */
+ *  verifier leaves those checks unset). A shortfall never raises the critical alert. A day that stopped at level 2 only
+ *  because the settlement block itself changed the feed or the token state is final at that level with a note: it is
+ *  not a shortfall but its own alert, `proofLevelSameBlock` (info for the feed's latest round, warn for the token state,
+ *  since then the void at the bell was not confirmed at level 3). */
 export function bundleFindings(rows: BundleRow[], minLevel: 2 | 3): Finding[] {
   const out: Finding[] = [];
   for (const r of rows) {
@@ -239,6 +246,17 @@ export function bundleFindings(rows: BundleRow[], minLevel: 2 | 3): Finding[] {
         severity: "warn",
         msg: "the settlement record of a day failed a check or could not be built",
         detail: { token: r.token, dayId: r.dayId, level: r.level },
+      });
+    else if (!r.expired && r.level < minLevel && r.sameBlock !== null)
+      out.push({
+        code: "proofLevelSameBlock",
+        key: `proofLevelSameBlock:${r.token}:${r.dayId}`,
+        severity: r.sameBlock === "token" ? "warn" : "info",
+        msg:
+          r.sameBlock === "token"
+            ? "the settlement block itself changed the token's corporate-action or pause state: the record is final at level 2 with a note, and the void at the bell is not confirmed at level 3"
+            : "the settlement block itself changed the feed's latest round: the record is final at level 2 with a note",
+        detail: { token: r.token, dayId: r.dayId, level: r.level, unset: r.sameBlock },
       });
     else if (!r.expired && r.level < minLevel)
       out.push({

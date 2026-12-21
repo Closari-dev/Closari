@@ -217,10 +217,13 @@ export async function bundleData(ix: IndexerCtx): Promise<BundleRow[]> {
     verify_ok: boolean;
     recompute_ok: boolean | null;
     expired: boolean;
+    v: proof.Verification | string | null;
   }>(
     ix,
     dsql`select token, day_id, level, verify_ok, recompute_ok,
-           coalesce(bundle->'close'->>'finalKind' = 'expired', false) as expired from proof_bundles`,
+           coalesce(bundle->'close'->>'finalKind' = 'expired', false) as expired,
+           case when level = 2 and rpc = 'archive' then bundle->'verification' end as v
+         from proof_bundles`,
   );
   return rows.map((r) => ({
     token: toAddress(r.token),
@@ -229,7 +232,15 @@ export async function bundleData(ix: IndexerCtx): Promise<BundleRow[]> {
     ok: r.verify_ok,
     recomputeOk: r.recompute_ok,
     expired: r.expired,
+    sameBlock: sameBlockOf(r.v),
   }));
+}
+
+function sameBlockOf(raw: proof.Verification | string | null): BundleRow["sameBlock"] {
+  if (raw === null) return null;
+  const v = (typeof raw === "string" ? JSON.parse(raw) : raw) as proof.Verification;
+  if (!proof.sameBlockShortfall(v)) return null;
+  return v.checks["archive.token"] === undefined ? "token" : "latest";
 }
 
 /** The listed assets' feeds and bands. */

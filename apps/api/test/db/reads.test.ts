@@ -102,6 +102,7 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
     expect((m.rule as { settlement: string }).settlement).toContain(
       "the Chainlink price at the bell, accurate to ±0.5%",
     );
+    expect((m.rule as { text: string }).text).toBe(settlement.CLOSE_RULE_TEXT);
   });
 
   test("pagination: newest trades first, opaque cursor, null at the end", async () => {

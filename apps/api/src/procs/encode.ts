@@ -1,6 +1,12 @@
 import { calendar, settlement, units } from "@closari/core";
 import { toAddress } from "@closari/db";
-import { haltRule, outcomeRule, SETTLEMENT_RULE, VOID_RULE } from "../copy/rules.ts";
+import {
+  CLOSE_RULE_TEXT,
+  haltRule,
+  outcomeRule,
+  SETTLEMENT_RULE,
+  VOID_RULE,
+} from "../copy/rules.ts";
 import { enc } from "../envelope.ts";
 
 /** Timestamps are strings here: raw `sql` returns them unparsed (see @closari/db). */
@@ -58,9 +64,17 @@ export function tieBandOf(edges8: readonly string[], bps: number | null, multipl
   };
 }
 
+/** The market formats a listing can hold: ABOVE (0) and RANGE (1). Kind 2 (UPDOWN) stays in the contracts' enum as a
+ *  reserved value that no contract lists (Chainlink settlement spec C11), so a row with it is a data error. */
+export function marketKind(n: number, market: string): "ABOVE" | "RANGE" {
+  const k = settlement.kindName(n);
+  if (k === "ABOVE" || k === "RANGE") return k;
+  throw new Error(`market ${market} has kind ${n} (${k}), a reserved format that is never listed`);
+}
+
 /** A market as every endpoint shows it (spec §8.1: haltTs, the rule, share-price equivalents labelled display only). */
 export function encodeMarket(r: MarketRow) {
-  const kind = settlement.kindName(r.kind);
+  const kind = marketKind(r.kind, toAddress(r.address));
   const ticker = r.ticker ?? toAddress(r.token);
   const date = calendar.isoOf(r.day_id);
   const haltTs = enc.ts(r.halt_ts) as number;
@@ -98,8 +112,10 @@ export function encodeMarket(r: MarketRow) {
     volume: r.volume,
     trades: Number(r.trades),
     rule: {
+      /** The whole close rule of spec §11.9 in one string (core's CLOSE_RULE_TEXT); the parts follow. */
+      text: CLOSE_RULE_TEXT,
       settlement: SETTLEMENT_RULE,
-      outcome: outcomeRule(kind === "RANGE" ? "RANGE" : "ABOVE", ticker, date, r.edges_price8),
+      outcome: outcomeRule(kind, ticker, date, r.edges_price8),
       halt: haltRule(haltTs),
       void: VOID_RULE,
     },

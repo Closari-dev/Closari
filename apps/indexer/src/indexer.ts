@@ -24,6 +24,7 @@ import { loadKnown } from "./known.ts";
 import { checkMeta, getCursor, isHalted } from "./meta.ts";
 import { rpcMonitorChain } from "./monitor/data.ts";
 import { monitorJobs, startMonitor } from "./monitor/monitor.ts";
+import { requeueCapped } from "./proofs/job.ts";
 import { chainReader, probeArchive, type Reader } from "./reader.ts";
 import { assetsConfigPath, loadAssetsConfig, TickerBook } from "./tickers.ts";
 
@@ -83,13 +84,21 @@ export async function decideArchive(o: {
       if (i + 1 < attempts) await Bun.sleep((o.delayMs ?? 1_000) * 2 ** i);
       continue;
     }
-    o.log("info", "archive RPC decided", { archive, source: "probe", attempt: i + 1 });
     // M8 D32: chain 4663 is verified at level 3, which needs historical state. Running without it is the operator's
     // explicit choice (RPC_ARCHIVE=false), never a silent default.
-    if (!archive && o.chainId === 4663)
+    if (!archive && o.chainId === 4663) {
+      o.log("error", "archive RPC refused", {
+        archive,
+        source: "probe",
+        attempt: i + 1,
+        chainId: o.chainId,
+        fix: "use an archive RPC or set RPC_ARCHIVE=false",
+      });
       throw new StartupError(
         "the RPC does not serve historical state, which chain 4663 needs for level-3 settlement checks; use an archive RPC, or set RPC_ARCHIVE=false to run at level 2",
       );
+    }
+    o.log("info", "archive RPC decided", { archive, source: "probe", attempt: i + 1 });
     return archive;
   }
   if (o.chainId === 4663)
@@ -166,6 +175,11 @@ export async function openIndexer(
       probe: () => probeArchive(rc.client),
       log,
     });
+    // A recovered archive RPC retries the days whose rebuilds were capped (proofs/job.ts).
+    if (archive) {
+      const requeued = await requeueCapped(h.sql);
+      if (requeued > 0) log("info", "capped settlement records queued again", { days: requeued });
+    }
     const ctx: IndexerCtx = {
       cfg,
       db: h.db,

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { settlement } from "@closari/core";
 import { haltRule, outcomeRule, SETTLEMENT_RULE, VOID_RULE } from "../../src/copy/rules.ts";
-import { encodeMarket, type MarketRow, tieBandOf } from "../../src/procs/encode.ts";
+import { encodeMarket, type MarketRow, marketKind, tieBandOf } from "../../src/procs/encode.ts";
 
 const row = (o: Partial<MarketRow> = {}): MarketRow => ({
   address: Buffer.alloc(20, 0xa0),
@@ -58,6 +58,18 @@ describe("market encoding (Chainlink settlement spec §11.7, §11.9)", () => {
       expect(s.toLowerCase()).not.toContain("official close");
     }
     expect(m.rule.halt).toBe(haltRule(m.haltTs));
+    // §11.7: the whole §11.9 text, core's constant, next to the parts.
+    expect(m.rule.text).toBe(settlement.CLOSE_RULE_TEXT);
+    expect(m.rule.text).toContain(settlement.HALT_RULE);
+  });
+
+  test("kind is ABOVE or RANGE; the reserved UPDOWN value is a clear error, never shown", () => {
+    expect([encodeMarket(row({ kind: 0 })).kind, encodeMarket(row()).kind]).toEqual([
+      "ABOVE",
+      "RANGE",
+    ]);
+    expect(() => encodeMarket(row({ kind: 2 }))).toThrow(/kind 2 \(UPDOWN\), a reserved format/);
+    expect(() => marketKind(2, "0xabc")).toThrow("market 0xabc");
   });
 
   test("outcome rules for ABOVE and RANGE", () => {

@@ -51,10 +51,14 @@ describe("decideArchive", () => {
 
   test("a probe that answers 'not archive' refuses to start on 4663 unless RPC_ARCHIVE=false; elsewhere it is used", async () => {
     const pruned = async () => false;
+    logs.length = 0;
     const refused = decideArchive({ override: undefined, chainId: 4663, probe: pruned, log });
     await expect(refused).rejects.toThrow(StartupError);
     await expect(refused).rejects.toThrow(/RPC_ARCHIVE=false/);
     await expect(refused).rejects.not.toThrow(/https?:/);
+    // The refusal is logged as such, never as a decision.
+    expect(logs.map(([level, msg]) => [level, msg])).toEqual([["error", "archive RPC refused"]]);
+    expect(JSON.stringify(logs)).toContain("RPC_ARCHIVE=false");
     expect(await decideArchive({ override: false, chainId: 4663, probe: never, log })).toBe(false);
     expect(
       await decideArchive({ override: undefined, chainId: 4663, probe: async () => true, log }),

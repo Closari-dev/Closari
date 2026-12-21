@@ -129,7 +129,13 @@ describe("monitor rules (spec §7)", () => {
   });
 
   test("bundles: a mismatch is critical; a rule failure is warn; a level below the expected one is its own warn", () => {
-    const row = { level: 2, ok: true, recomputeOk: true as boolean | null, expired: false };
+    const row = {
+      level: 2,
+      ok: true,
+      recomputeOk: true as boolean | null,
+      expired: false,
+      sameBlock: null as "latest" | "token" | null,
+    };
     expect(bundleFindings([{ token: A(1), dayId: 5, ...row }], 2)).toEqual([]);
     const fs = bundleFindings(
       [
@@ -158,6 +164,20 @@ describe("monitor rules (spec §7)", () => {
         (f) => f.code,
       ),
     ).toEqual(["proofUnverifiable"]);
+    // Stopped at level 2 by the settlement block itself: never a shortfall, its own code; warn when the token state
+    // (the void at the bell) is the unset check, info when only the feed's latest round is.
+    const sb = bundleFindings(
+      [
+        { token: A(8), dayId: 5, ...row, sameBlock: "latest" },
+        { token: A(9), dayId: 5, ...row, sameBlock: "token" },
+      ],
+      3,
+    );
+    expect(sb.map((f) => [f.code, f.key, f.severity])).toEqual([
+      ["proofLevelSameBlock", `proofLevelSameBlock:${A(8)}:5`, "info"],
+      ["proofLevelSameBlock", `proofLevelSameBlock:${A(9)}:5`, "warn"],
+    ]);
+    expect(sb.every((f) => !f.msg.includes("read failed"))).toBe(true);
   });
 
   test("feed alerts: stale in the session, access controller, phase change for a day, step above the band", () => {

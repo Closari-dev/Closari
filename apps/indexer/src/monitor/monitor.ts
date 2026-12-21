@@ -228,6 +228,10 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
           "proofLevel:",
           bf.filter((f) => f.code === "proofLevelShortfall"),
         );
+        await run.raiseAndSettle(
+          "proofLevelSameBlock:",
+          bf.filter((f) => f.code === "proofLevelSameBlock"),
+        );
       });
       const synced = await inSync(ix, cur.block, heads.primary);
       if (synced) {

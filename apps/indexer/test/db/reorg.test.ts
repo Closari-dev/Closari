@@ -55,6 +55,38 @@ describe.skipIf(noPg())("reorg on anvil (spec §12)", () => {
       await t.sql`select count(*)::int as n from trades where owner = ${Buffer.from(acct(i).address.slice(2), "hex")}`
     )[0]?.n;
 
+  test("an indexer start on an archive RPC queues capped settlement records again; a non-archive start does not", async () => {
+    const seed = async (t: TestDb) => {
+      await t.sql`insert into service_state (key, value) values
+        ('indexer.proofShort:0xaa:1', '{"n":8,"stop":"cap"}'::jsonb),
+        ('indexer.proofShort:0xaa:2', '{"n":0,"stop":"sameBlock"}'::jsonb),
+        ('indexer.proofShort:0xaa:3', '{"n":3}'::jsonb)`;
+      await t.sql`insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count)
+        values ('proofLevelStuck:0xaa:1', 'proofLevelStuck', 'warn', 'indexer', 'stuck', '{}', now(), now(), 1)`;
+    };
+    const state = async (t: TestDb) =>
+      (
+        await t.sql`select key from service_state where key like 'indexer.proofShort:%' order by key`
+      ).map((r) => r.key as string);
+    const stuckOpen = async (t: TestDb) =>
+      (
+        await t.sql`select count(*)::int as n from alerts where code = 'proofLevelStuck' and resolved_at is null`
+      )[0]?.n;
+    // Anvil serves historical state.
+    const t = await db();
+    await seed(t);
+    const ix = await openIndexer(cfg(t.url, { RPC_ARCHIVE: "true" }), { log });
+    await ix.close();
+    expect(await state(t)).toEqual(["indexer.proofShort:0xaa:2", "indexer.proofShort:0xaa:3"]);
+    expect(await stuckOpen(t)).toBe(0);
+    const n = await db();
+    await seed(n);
+    const ixN = await openIndexer(cfg(n.url, { RPC_ARCHIVE: "false" }), { log });
+    await ixN.close();
+    expect((await state(n)).length).toBe(3);
+    expect(await stuckOpen(n)).toBe(1);
+  }, 300_000);
+
   test("the reconciler finds the fork, deletes and re-ingests; the tables equal a fresh index; the stream gets reorg", async () => {
     const t = await db();
     const ix = await openIndexer(cfg(t.url), { log });

@@ -6,7 +6,12 @@ import type { IndexerCtx } from "../../src/context.ts";
 import { installDerived } from "../../src/derived/install.ts";
 import { ingestPage } from "../../src/ingest.ts";
 import { monitorJobs } from "../../src/monitor/monitor.ts";
-import { bundleJob, SHORT_REBUILD_CAP, shortRetryDelayS } from "../../src/proofs/job.ts";
+import {
+  bundleJob,
+  REQUEUE_SQL,
+  SHORT_REBUILD_CAP,
+  shortRetryDelayS,
+} from "../../src/proofs/job.ts";
 import { rewind } from "../../src/reorg.ts";
 import {
   fakeLog,
@@ -519,9 +524,13 @@ describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)"
         await t.sql`select count(*)::int as n from proof_bundles where built_at > now() - interval '1 hour'`
       )[0]?.n,
     ).toBe(0);
-    // The shortfall alert stays (the level is below what the RPC should reach); nothing is stuck in a rebuild loop.
+    // Not a shortfall ("a read failed" would be false): its own alert, warn because the token state (the void at the
+    // bell) was not confirmed at level 3. Nothing is stuck in a rebuild loop.
     await monitorAlerts(ix);
-    expect(await proofAlerts(t)).toEqual([`proofLevel:${S.token}:${S.day}:warn`]);
+    expect(await proofAlerts(t)).toEqual([`proofLevelSameBlock:${S.token}:${S.day}:warn`]);
+    const [sb] = await t.sql`select msg, detail from alerts where code = 'proofLevelSameBlock'`;
+    expect(String(sb?.msg)).toContain("the settlement block itself changed");
+    expect(sb?.detail).toMatchObject({ unset: "token", level: 2 });
     expect(
       (await t.sql`select count(*)::int as n from alerts where code = 'proofLevelStuck'`)[0]?.n,
     ).toBe(0);
@@ -550,10 +559,12 @@ describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)"
     }
     expect(rebuilds).toBe(SHORT_REBUILD_CAP);
     const stuck =
-      await t.sql`select key, severity, source, count from alerts where code = 'proofLevelStuck'`;
+      await t.sql`select key, severity, source, count, detail from alerts where code = 'proofLevelStuck'`;
     expect(stuck.map((a) => [a.key, a.severity, a.source, a.count])).toEqual([
       [`proofLevelStuck:${S.token}:${S.day}`, "warn", "indexer", 1],
     ]);
+    // The alert names the way back: an archive restart or the manual SQL.
+    expect(String(stuck[0]?.detail.requeue)).toContain(REQUEUE_SQL);
     // A rebuild for another reason (a new verifier) starts the count again and clears the stuck alert.
     await t.sql`update proof_bundles set bundle = jsonb_set(bundle, '{verification,verifier}', '"core-proof-1"')`;
     await bundleJob.run(ctx);

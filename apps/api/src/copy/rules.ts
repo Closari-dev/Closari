@@ -4,6 +4,8 @@ import { settlement } from "@closari/core";
 
 export const SETTLEMENT_RULE: string = settlement.SETTLEMENT_RULE;
 export const VOID_RULE: string = settlement.VOID_RULE;
+/** §11.9 exactly: the settlement rule, the halt and the void rule in one text. */
+export const CLOSE_RULE_TEXT: string = settlement.CLOSE_RULE_TEXT;
 
 const price = (p8: string) => {
   const n = BigInt(p8);

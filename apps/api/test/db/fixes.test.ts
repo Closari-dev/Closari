@@ -243,7 +243,15 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
     const findings = [
       ...bundleFindings(
         [
-          { token: S.token, dayId: S.day, level: 1, ok: true, recomputeOk: true, expired: false },
+          {
+            token: S.token,
+            dayId: S.day,
+            level: 1,
+            ok: true,
+            recomputeOk: true,
+            expired: false,
+            sameBlock: null,
+          },
           {
             token: S.token,
             dayId: S.day - 1,
@@ -251,9 +259,25 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
             ok: false,
             recomputeOk: false,
             expired: false,
+            sameBlock: null,
           },
         ],
         2,
+      ),
+      // Final at level 2 because the settlement block itself changed the state (an archive RPC expects 3).
+      ...bundleFindings(
+        [
+          { dayId: S.day - 2, sameBlock: "latest" as const },
+          { dayId: S.day - 3, sameBlock: "token" as const },
+        ].map((x) => ({
+          ...x,
+          token: S.token,
+          level: 2,
+          ok: true,
+          recomputeOk: true,
+          expired: false,
+        })),
+        3,
       ),
       ...feedFindings(
         [
@@ -301,6 +325,8 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
         "feedStale:warn",
         "feedStepAboveBand:warn",
         "feedUnreadable:warn",
+        "proofLevelSameBlock:info",
+        "proofLevelSameBlock:warn",
         "proofLevelShortfall:warn",
         "proofLevelStuck:warn",
         "proofUnverifiable:warn",
