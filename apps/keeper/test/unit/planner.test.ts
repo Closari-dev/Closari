@@ -15,10 +15,11 @@ import {
   CLOSE,
   D,
   day,
+  expired,
   finishedDay,
   MEM,
   market,
-  OPEN,
+  settled,
   snap,
   T1,
   T2,
@@ -28,107 +29,41 @@ const kinds = (a: Action[]) => a.map((x) => x.kind);
 const fri = { dayId: D + 2, openTs: 1_795_789_800, closeTs: 1_795_802_400 }; // early close (13:00 ET)
 const mon = { dayId: D + 5, openTs: 1_796_049_000, closeTs: 1_796_072_400 };
 
-describe("open (UPDOWN)", () => {
-  test("nothing before openTs; recordOpen from openTs", () => {
-    expect(plan(snap({ now: OPEN - 1, days: [day()] }), CFG, MEM)).toEqual([]);
-    expect(plan(snap({ now: OPEN, days: [day()] }), CFG, MEM)).toEqual([
-      { kind: "recordOpen", token: T1, dayId: D, minTier: 1, due: OPEN },
-    ]);
-  });
-
-  test("a stored B is improved inside the window, finalised after it", () => {
-    const d = day({ open: { tier: 2, final: false, firstSubmitTs: OPEN + 10, dayVoid: 0 } });
-    expect(plan(snap({ now: OPEN + 100, days: [d] }), CFG, MEM)).toEqual([
-      { kind: "recordOpen", token: T1, dayId: D, minTier: 3, due: OPEN + 10 },
-    ]);
-    expect(plan(snap({ now: OPEN + 10 + 1_800, days: [d] }), CFG, MEM)).toEqual([
-      { kind: "finalizeOpen", token: T1, dayId: D, due: OPEN + 10 + 1_800 },
-    ]);
-  });
-
-  test("nothing stored after OPEN_WINDOW: voidNoOpen; a final open: nothing", () => {
-    expect(kinds(plan(snap({ now: OPEN + 7_200, days: [day()] }), CFG, MEM))).toEqual([
-      "recordOpen",
-    ]);
-    expect(plan(snap({ now: OPEN + 7_201, days: [day()] }), CFG, MEM)).toEqual([
-      { kind: "voidNoOpen", token: T1, dayId: D, due: OPEN + 7_201 },
-    ]);
-    const final = day({ open: { tier: 3, final: true, firstSubmitTs: OPEN + 2, dayVoid: 0 } });
-    expect(plan(snap({ now: OPEN + 100, days: [final] }), CFG, MEM)).toEqual([]);
-  });
-
-  test("no open actions for a non-trading or missing UPDOWN", () => {
-    const voided = Array.from({ length: 8 }, (_, i) =>
-      market(i, i === 7 ? { state: 2, voidReason: 9 } : {}),
-    );
-    expect(plan(snap({ now: OPEN + 5, days: [day({ markets: voided })] }), CFG, MEM)).toEqual([]);
-    const noUpDown = Array.from({ length: 7 }, (_, i) => market(i));
-    expect(
-      plan(snap({ now: OPEN + 5, days: [day({ markets: noUpDown, marketCount: 8 })] }), CFG, MEM),
-    ).toEqual([]);
-  });
-});
-
 describe("close and settle", () => {
-  const openFinal = { tier: 3, final: true, firstSubmitTs: OPEN + 2, dayVoid: 0 };
-
-  test("submitClose from closeTs; voidExpired after SETTLE_WINDOW", () => {
-    const d = day({ open: openFinal });
-    expect(plan(snap({ now: CLOSE - 1, days: [d] }), CFG, MEM)).toEqual([]);
-    expect(plan(snap({ now: CLOSE, days: [d] }), CFG, MEM)).toEqual([
-      { kind: "submitClose", token: T1, dayId: D, minTier: 1, due: CLOSE },
+  test("nothing at or before the bell; settleClose after it; voidExpired after SETTLE_WINDOW", () => {
+    const d = day();
+    expect(plan(snap({ now: CLOSE, days: [d] }), CFG, MEM)).toEqual([]);
+    expect(plan(snap({ now: CLOSE + 1, days: [d] }), CFG, MEM)).toEqual([
+      { kind: "settleClose", token: T1, dayId: D, due: CLOSE + 1 },
     ]);
-    expect(kinds(plan(snap({ now: CLOSE + 7_200, days: [d] }), CFG, MEM))).toEqual(["submitClose"]);
+    expect(kinds(plan(snap({ now: CLOSE + 7_200, days: [d] }), CFG, MEM))).toEqual(["settleClose"]);
     expect(plan(snap({ now: CLOSE + 7_201, days: [d] }), CFG, MEM)).toEqual([
       { kind: "voidExpired", token: T1, dayId: D, due: CLOSE + 7_201 },
     ]);
   });
 
-  test("a stored C: improve with minTier 2, finalise after the window", () => {
-    const d = day({
-      open: openFinal,
-      close: { tier: 1, final: false, firstSubmitTs: CLOSE + 30, dayVoid: 0 },
-    });
-    expect(plan(snap({ now: CLOSE + 40, days: [d] }), CFG, MEM)).toEqual([
-      { kind: "submitClose", token: T1, dayId: D, minTier: 2, due: CLOSE + 30 },
-    ]);
-    expect(plan(snap({ now: CLOSE + 30 + 1_800, days: [d] }), CFG, MEM)).toEqual([
-      { kind: "finalizeClose", token: T1, dayId: D, due: CLOSE + 30 + 1_800 },
-    ]);
-  });
-
   test("a final close with trading markets: one settle over every slot", () => {
-    const d = day({
-      open: openFinal,
-      close: { tier: 3, final: true, firstSubmitTs: CLOSE + 5, dayVoid: 0 },
-    });
+    const d = day({ close: settled() });
     expect(plan(snap({ now: CLOSE + 6, days: [d] }), CFG, MEM)).toEqual([
-      { kind: "settle", token: T1, dayId: D, count: 8, due: CLOSE + 5 },
+      { kind: "settle", token: T1, dayId: D, count: 7, due: CLOSE + 1 },
     ]);
   });
 
-  test("closeFinalAt: A at submission, B/C after the window, a void after SETTLE_WINDOW", () => {
-    expect(
-      closeFinalAt(day({ close: { tier: 3, final: true, firstSubmitTs: CLOSE + 5, dayVoid: 0 } })),
-    ).toBe(CLOSE + 5);
-    expect(
-      closeFinalAt(day({ close: { tier: 2, final: true, firstSubmitTs: CLOSE + 5, dayVoid: 0 } })),
-    ).toBe(CLOSE + 1_805);
-    expect(
-      closeFinalAt(day({ close: { tier: 0, final: true, firstSubmitTs: 0, dayVoid: 6 } })),
-    ).toBe(CLOSE + 7_201);
+  test("closeFinalAt: a settled day from the bell, an expired one after SETTLE_WINDOW", () => {
+    expect(closeFinalAt(day({ close: settled() }))).toBe(CLOSE + 1);
+    expect(closeFinalAt(day({ close: expired() }))).toBe(CLOSE + 7_201);
   });
 });
 
 describe("distribute, sweep, queue", () => {
-  const closed = { tier: 3, final: true, firstSubmitTs: CLOSE + 5, dayVoid: 0 };
+  const closed = settled();
 
   test("distribute every resolved market with fees; sweeps wait for the next tick", () => {
-    const ms = Array.from({ length: 8 }, (_, i) =>
+    const ms = Array.from({ length: 7 }, (_, i) =>
       market(i, { state: 1, traded: i < 2, feeEscrow: i < 2 ? 1_000n : 0n }),
     );
     const a = plan(
-      snap({ now: CLOSE + 60, days: [day({ close: closed, open: closed, markets: ms })] }),
+      snap({ now: CLOSE + 60, days: [day({ close: closed, markets: ms })] }),
       CFG,
       MEM,
     );
@@ -136,7 +71,7 @@ describe("distribute, sweep, queue", () => {
   });
 
   test("then sweeps: untraded first, traded last; a voided market with fees is swept", () => {
-    const ms = Array.from({ length: 8 }, (_, i) =>
+    const ms = Array.from({ length: 7 }, (_, i) =>
       market(i, {
         state: i === 3 ? 2 : 1,
         traded: i === 0 || i === 3,
@@ -144,21 +79,21 @@ describe("distribute, sweep, queue", () => {
       }),
     );
     const a = plan(
-      snap({ now: CLOSE + 60, days: [day({ close: closed, open: closed, markets: ms })] }),
+      snap({ now: CLOSE + 60, days: [day({ close: closed, markets: ms })] }),
       CFG,
       MEM,
     );
     expect(kinds(a).every((k) => k === "sweep")).toBe(true);
     const order = a.map((x) => (x.kind === "sweep" ? x.traded : null));
-    expect(order).toEqual([false, false, false, false, false, false, true, true]);
+    expect(order).toEqual([false, false, false, false, false, true, true]);
   });
 
   test("a backed-off distribution does not hold other sweeps; its own market waits", () => {
     const ms = [market(0, { state: 1, traded: true, feeEscrow: 10n }), market(1, { state: 1 })];
-    const d = day({ close: closed, open: closed, markets: ms, marketCount: 2 });
+    const d = day({ close: closed, markets: ms, marketCount: 2 });
     const mem = { ...MEM, backoffUntil: new Map([[`distribute:${ms[0]?.address}`, CLOSE + 999]]) };
     const a = plan(snap({ now: CLOSE + 60, days: [d] }), CFG, mem);
-    expect(a).toEqual([{ kind: "sweep", market: addr(0x1001), traded: false, due: CLOSE + 5 }]);
+    expect(a).toEqual([{ kind: "sweep", market: addr(0x1001), traded: false, due: CLOSE + 1 }]);
   });
 
   test("processQueue only with nothing traded live and a matured request", () => {
@@ -330,31 +265,22 @@ describe("pushes, delay and backoff", () => {
     ]);
   });
 
-  test("the spare acts only once an action has waited ACTION_DELAY_SECONDS since it first became plannable", () => {
-    const d = day({ open: { tier: 3, final: true, firstSubmitTs: OPEN + 2, dayVoid: 0 } });
+  test("the spare acts only once an action has waited ACTION_DELAY_SECONDS since it became plannable", () => {
+    const d = day();
     const spare = { ...CFG, actionDelaySeconds: 20 };
-    const key = `submitClose:${T1}:${D}`;
+    const key = `settleClose:${T1}:${D}`;
     const seen = (t: number) => ({ ...MEM, firstSeen: new Map([[key, t]]) });
-    // Seen at the bell: due and first seen agree.
-    expect(plan(snap({ now: CLOSE + 19, days: [d] }), spare, seen(CLOSE))).toEqual([]);
-    expect(kinds(plan(snap({ now: CLOSE + 20, days: [d] }), spare, seen(CLOSE)))).toEqual([
-      "submitClose",
+    // Seen right after the bell: due and seen time agree.
+    expect(plan(snap({ now: CLOSE + 20, days: [d] }), spare, seen(CLOSE + 1))).toEqual([]);
+    expect(kinds(plan(snap({ now: CLOSE + 21, days: [d] }), spare, seen(CLOSE + 1)))).toEqual([
+      "settleClose",
     ]);
     // Never seen before: not ready this tick, however long ago it was due.
     expect(plan(snap({ now: CLOSE + 600, days: [d] }), spare, MEM)).toEqual([]);
-    // First seen late (the spare started late): 20 s from then.
+    // Seen late (the spare started late): 20 s from then.
     expect(plan(snap({ now: CLOSE + 619, days: [d] }), spare, seen(CLOSE + 600))).toEqual([]);
     expect(kinds(plan(snap({ now: CLOSE + 620, days: [d] }), spare, seen(CLOSE + 600)))).toEqual([
-      "submitClose",
-    ]);
-    // An improvement after the primary's submission waits 20 s after that submission (its due).
-    const stored = day({
-      open: d.open,
-      close: { tier: 1, final: false, firstSubmitTs: CLOSE + 30, dayVoid: 0 },
-    });
-    expect(plan(snap({ now: CLOSE + 49, days: [stored] }), spare, seen(CLOSE))).toEqual([]);
-    expect(kinds(plan(snap({ now: CLOSE + 50, days: [stored] }), spare, seen(CLOSE)))).toEqual([
-      "submitClose",
+      "settleClose",
     ]);
   });
 
@@ -380,10 +306,10 @@ describe("pushes, delay and backoff", () => {
     expect(kinds(plan(ls(t), CFG, MEM))).toEqual(["listDay"]);
 
     // A sweep is due at closeFinalAt, but becomes plannable only once the market is resolved.
-    const closed = { tier: 3, final: true, firstSubmitTs: CLOSE + 5, dayVoid: 0 };
+    const closed = settled();
     const m = market(0, { state: 1 });
     const sw = (now: number) =>
-      snap({ now, days: [day({ close: closed, open: closed, markets: [m], marketCount: 1 })] });
+      snap({ now, days: [day({ close: closed, markets: [m], marketCount: 1 })] });
     const key = `sweep:${m.address}`;
     expect(plannableKeys(sw(CLOSE + 500), spare, MEM)).toEqual([key]);
     const sweepSeen = { ...MEM, firstSeen: new Map([[key, CLOSE + 500]]) };
@@ -435,9 +361,9 @@ describe("pushes, delay and backoff", () => {
 
   test("a backed-off key is skipped until its time", () => {
     const d = day();
-    const mem = { ...MEM, backoffUntil: new Map([[`recordOpen:${T1}:${D}`, OPEN + 30]]) };
-    expect(plan(snap({ now: OPEN + 29, days: [d] }), CFG, mem)).toEqual([]);
-    expect(kinds(plan(snap({ now: OPEN + 30, days: [d] }), CFG, mem))).toEqual(["recordOpen"]);
+    const mem = { ...MEM, backoffUntil: new Map([[`settleClose:${T1}:${D}`, CLOSE + 30]]) };
+    expect(plan(snap({ now: CLOSE + 29, days: [d] }), CFG, mem)).toEqual([]);
+    expect(kinds(plan(snap({ now: CLOSE + 30, days: [d] }), CFG, mem))).toEqual(["settleClose"]);
   });
 
   test("claims back off per account: a deferred account leaves its chunk until its time", () => {
@@ -485,8 +411,8 @@ describe("pushes, delay and backoff", () => {
   });
 
   test("action keys", () => {
-    expect(actionKey({ kind: "submitClose", token: T1, dayId: D, minTier: 2, due: 0 })).toBe(
-      `submitClose:${T1}:${D}`,
+    expect(actionKey({ kind: "settleClose", token: T1, dayId: D, due: 0 })).toBe(
+      `settleClose:${T1}:${D}`,
     );
     expect(actionKey({ kind: "claimMany", market: addr(1), chunk: 3, accounts: [], due: 0 })).toBe(
       `claimMany:${addr(1)}:3`,

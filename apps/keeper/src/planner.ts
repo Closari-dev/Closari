@@ -1,32 +1,10 @@
-import type { TierValue } from "@closari/hermes";
 import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { DaySnap, Snapshot } from "./snapshot.ts";
-import {
-  IMPROVE_WINDOW,
-  isEarlyClose,
-  LIST_CUTOFF,
-  OPEN_WINDOW,
-  SETTLE_WINDOW,
-  State,
-  TierN,
-  utcDay,
-} from "./time.ts";
+import { isEarlyClose, LIST_CUTOFF, SETTLE_WINDOW, State, utcDay } from "./time.ts";
 
 export type Action =
-  | {
-      kind: "recordOpen" | "submitClose";
-      token: Address;
-      dayId: number;
-      minTier: TierValue;
-      due: number;
-    }
-  | {
-      kind: "finalizeOpen" | "voidNoOpen" | "finalizeClose" | "voidExpired";
-      token: Address;
-      dayId: number;
-      due: number;
-    }
+  | { kind: "settleClose" | "voidExpired"; token: Address; dayId: number; due: number }
   | { kind: "settle"; token: Address; dayId: number; count: number; due: number }
   | { kind: "distribute"; market: Address; due: number }
   | { kind: "sweep"; market: Address; traded: boolean; due: number }
@@ -84,47 +62,20 @@ export function actionKey(a: Action): string {
   }
 }
 
-/** When the day's close became (or becomes) final: due time for everything after settlement. */
+/** When the day's close became (or becomes) final: due time for everything after settlement. A day settled from a
+ *  round is final on the earliest valid settleClose, right after the bell (C6); an expired day after SETTLE_WINDOW. */
 export function closeFinalAt(d: DaySnap): number {
-  if (d.close.tier === TierN.A) return d.close.firstSubmitTs;
-  if (d.close.tier === TierN.NONE) return d.closeTs + SETTLE_WINDOW + 1;
-  return d.close.firstSubmitTs + IMPROVE_WINDOW;
-}
-
-function openActions(d: DaySnap, now: number): Action[] {
-  const u = d.upDown;
-  const o = d.open;
-  if (!u || u.state !== State.Trading || o.final || now < d.openTs) return [];
-  const id = { token: d.token, dayId: d.dayId };
-  if (o.tier === TierN.NONE) {
-    return now <= d.openTs + OPEN_WINDOW
-      ? [{ kind: "recordOpen", ...id, minTier: TierN.C, due: d.openTs }]
-      : [{ kind: "voidNoOpen", ...id, due: d.openTs + OPEN_WINDOW + 1 }];
-  }
-  if (now >= o.firstSubmitTs + IMPROVE_WINDOW) {
-    return [{ kind: "finalizeOpen", ...id, due: o.firstSubmitTs + IMPROVE_WINDOW }];
-  }
-  return o.tier < TierN.A
-    ? [{ kind: "recordOpen", ...id, minTier: (o.tier + 1) as TierValue, due: o.firstSubmitTs }]
-    : [];
+  return d.close.final && d.close.roundId === 0n ? d.closeTs + SETTLE_WINDOW + 1 : d.closeTs + 1;
 }
 
 function closeActions(d: DaySnap, now: number): Action[] {
-  const c = d.close;
   const id = { token: d.token, dayId: d.dayId };
-  if (!c.final) {
-    if (now < d.closeTs) return [];
-    if (c.tier === TierN.NONE) {
-      return now <= d.closeTs + SETTLE_WINDOW
-        ? [{ kind: "submitClose", ...id, minTier: TierN.C, due: d.closeTs }]
-        : [{ kind: "voidExpired", ...id, due: d.closeTs + SETTLE_WINDOW + 1 }];
-    }
-    if (now >= c.firstSubmitTs + IMPROVE_WINDOW) {
-      return [{ kind: "finalizeClose", ...id, due: c.firstSubmitTs + IMPROVE_WINDOW }];
-    }
-    return [
-      { kind: "submitClose", ...id, minTier: (c.tier + 1) as TierValue, due: c.firstSubmitTs },
-    ];
+  if (!d.close.final) {
+    // settleClose needs block.timestamp > closeTs (spec §4.3).
+    if (now <= d.closeTs) return [];
+    return now <= d.closeTs + SETTLE_WINDOW
+      ? [{ kind: "settleClose", ...id, due: d.closeTs + 1 }]
+      : [{ kind: "voidExpired", ...id, due: d.closeTs + SETTLE_WINDOW + 1 }];
   }
   return d.markets.some((m) => m.state === State.Trading)
     ? [{ kind: "settle", ...id, count: d.marketCount, due: closeFinalAt(d) }]
@@ -190,7 +141,6 @@ function planWith(
     if (ready(a)) out.push(a);
   };
 
-  for (const d of s.days) openActions(d, s.now).forEach(push);
   for (const d of s.days) closeActions(d, s.now).forEach(push);
 
   let distributed = false;

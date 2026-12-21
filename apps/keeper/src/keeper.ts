@@ -1,4 +1,3 @@
-import { HermesClient } from "@closari/hermes";
 import {
   type AlertSink,
   type Contracts,
@@ -13,6 +12,7 @@ import { type Backoff, claimBackoffs, nextBackoff, pruneQueueBackoff } from "./b
 import type { KeeperConfig } from "./config.ts";
 import { Discovery } from "./discovery.ts";
 import { type ExecResult, Executor } from "./executor.ts";
+import { MockRounds } from "./mock-rounds.ts";
 import { runMonitor } from "./monitor.ts";
 import {
   type Action,
@@ -22,19 +22,16 @@ import {
   plan,
   plannableKeys,
 } from "./planner.ts";
-import { HermesSource } from "./prices/hermes.ts";
-import { MockSource } from "./prices/mock.ts";
-import type { PriceSource } from "./prices/source.ts";
 import { dayKey, newCache, type Snapshot, takeSnapshot } from "./snapshot.ts";
 import { State, utcDay } from "./time.ts";
 
-export type KeeperOptions = { prices?: PriceSource; log?: Logger; alerts?: AlertSink };
+export type KeeperOptions = { rounds?: MockRounds; log?: Logger; alerts?: AlertSink };
 export type TickReport = { now: number; block: bigint; planned: Action[]; results: ExecResult[] };
 export type Keeper = {
   address: Address;
   contracts: Contracts;
   tick(): Promise<TickReport>;
-  /** Runs one action against a fresh snapshot (tests: duplicate submissions). */
+  /** Runs one action against a fresh snapshot (tests: duplicate settlements). */
   execute(a: Action): Promise<ExecResult>;
   gasReport(): Record<string, { count: number; max: string; mean: string }>;
 };
@@ -44,18 +41,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const alerts = opts.alerts ?? createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
   const clients = await connect(cfg);
   const contracts = await discoverContracts(clients.client, cfg.factory);
-  const prices =
-    opts.prices ??
-    (cfg.priceSource === "mock"
-      ? new MockSource({ defaultPrice8: cfg.mockDefaultPrice8 })
-      : new HermesSource(
-          new HermesClient({
-            url: cfg.hermesUrl as string,
-            apiKey: cfg.hermesApiKey,
-            apiKeyHeader: cfg.hermesApiKeyHeader,
-          }),
-        ));
-  const executor = new Executor({ clients, contracts, prices, log, alerts, cfg });
+  const rounds = opts.rounds ?? (cfg.mockRounds ? new MockRounds() : null);
+  const executor = new Executor({ clients, contracts, rounds, log, alerts, cfg });
   const discovery = new Discovery(contracts, cfg.startBlock);
   const cache = newCache();
   const backoff = new Map<string, Backoff>();

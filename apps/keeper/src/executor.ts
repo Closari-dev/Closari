@@ -1,4 +1,3 @@
-import { HermesAuthError, HermesError } from "@closari/hermes";
 import type { AlertSink, Clients, Contracts, Logger } from "@closari/service";
 import { type Abi, type Address, type Hex, parseEventLogs } from "viem";
 import {
@@ -6,19 +5,17 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
-  mockAggregatorAbi,
-  pythFeeAbi,
+  mockProxyAbi,
   settlementOracleAbi,
   stockTokenAllowListAbi,
   withErrors,
 } from "./abis.ts";
-import { findRound, latestRound } from "./chainlink.ts";
+import { findCloseRound } from "./chainlink.ts";
 import type { KeeperConfig } from "./config.ts";
-import { BENIGN, classify, revertName } from "./errors.ts";
+import { BENIGN, classify, revertName, STALE_HINT } from "./errors.ts";
+import type { MockIo, MockRounds } from "./mock-rounds.ts";
 import type { Action } from "./planner.ts";
-import type { PriceSource } from "./prices/source.ts";
 import type { DaySnap, Snapshot } from "./snapshot.ts";
-import { CL_FRESH } from "./time.ts";
 
 export type ExecStatus = "sent" | "skipped" | "retry" | "alert" | "reverted";
 export type ExecResult = {
@@ -34,25 +31,29 @@ export type ExecResult = {
   deferredAccounts?: Address[];
   /** processQueue only: the WithdrawProcessed events in the receipt (0: the queue did not move). */
   processed?: number;
-  /** Skipped because no update exists for the tier asked. */
-  noPrice?: boolean;
+  /** settleClose skipped: no round at or before the bell can be found (the feed wrote none, or reverts). */
+  noRound?: boolean;
 };
 
 export type ExecutorDeps = {
   clients: Clients;
   contracts: Contracts;
-  prices: PriceSource;
+  /** Mock mode (anvil) only: the keeper writes the local feeds' rounds. */
+  rounds: MockRounds | null;
   log: Logger;
   alerts: AlertSink;
   cfg: KeeperConfig;
 };
+
+/** settleClose: one search and send, then up to two more when the contract says the hint went stale (a round or a
+ *  phase switch landed between the search and the call, spec §16). */
+export const HINT_TRIES = 3;
 
 type Call = {
   address: Address;
   abi: Abi;
   functionName: string;
   args: readonly unknown[];
-  value?: bigint;
 };
 type Receipt = { status: string; gasUsed: bigint; logs: unknown[]; hash: Hex };
 
@@ -86,7 +87,17 @@ function claimDeferredAccounts(logs: unknown[], market: Address): Address[] {
     .map((l) => (l.args as { account: Address }).account);
 }
 
-class NoPrice extends Error {}
+class NoRound extends Error {}
+
+/** A mined settleClose reverted, and simulating it again reverts BadRound or PhaseMismatch. */
+class StaleReceipt extends Error {
+  constructor(
+    readonly errorName: string,
+    readonly receipt: Receipt,
+  ) {
+    super(`settleClose reverted: ${errorName}`);
+  }
+}
 
 export class Executor {
   private readonly c: Loose;
@@ -98,64 +109,94 @@ export class Executor {
   }
 
   async run(a: Action, s: Snapshot): Promise<ExecResult> {
-    try {
-      const call = await this.build(a, s);
-      const receipt = await this.send(call, a);
-      if (receipt.status !== "success") {
-        // Lost a race inside the block (the other keeper's transaction landed first): not an alert.
-        const benign = await this.benignNow(call);
-        if (benign)
-          return {
-            action: a,
-            status: "skipped",
-            hash: receipt.hash,
-            gasUsed: receipt.gasUsed,
-            error: "reverted: the state moved on",
-            errorName: benign,
-          };
-        this.d.alerts.raise(`reverted:${a.kind}`, "keeper transaction reverted", {
-          action: a.kind,
-          hash: receipt.hash,
-        });
-        return { action: a, status: "reverted", hash: receipt.hash, gasUsed: receipt.gasUsed };
+    const tries = a.kind === "settleClose" ? HINT_TRIES : 1;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.attempt(a, s);
+      } catch (e) {
+        const name = e instanceof StaleReceipt ? e.errorName : revertName(e);
+        if (attempt < tries && name !== undefined && STALE_HINT.has(name)) {
+          // The proxy moved between the search and the call: search again under the contract's rule.
+          this.d.log("warn", "settleClose hint went stale; searching again", {
+            action: a.kind,
+            errorName: name,
+            attempt,
+          });
+          continue;
+        }
+        return this.failed(a, e);
       }
-      const deferred = parseEventLogs({ abi: DEFERRED_EVENTS, logs: receipt.logs as never }).length;
-      const res: ExecResult = {
-        action: a,
-        status: "sent",
-        hash: receipt.hash,
-        gasUsed: receipt.gasUsed,
-        deferred,
-      };
-      if (a.kind === "claimMany")
-        res.deferredAccounts = claimDeferredAccounts(receipt.logs, a.market);
-      if (a.kind === "processQueue")
-        res.processed = parseEventLogs({
-          abi: WITHDRAW_PROCESSED,
-          logs: receipt.logs as never,
-        }).filter((l) => l.address.toLowerCase() === this.d.contracts.pool.toLowerCase()).length;
-      return res;
-    } catch (e) {
-      if (e instanceof NoPrice)
-        return { action: a, status: "skipped", noPrice: true, error: "no update for the tier" };
-      const k = classify(e);
-      if (e instanceof HermesAuthError)
-        this.d.alerts.raise("hermes:auth", k.message, { status: e.status });
-      else if (e instanceof HermesError)
-        this.d.alerts.raise("hermes:error", k.message, { status: e.status });
-      else if (k.cls === "alert")
-        this.d.alerts.raise(`action:${a.kind}:${k.name ?? "unknown"}`, "keeper action failed", {
+    }
+  }
+
+  private async attempt(a: Action, s: Snapshot): Promise<ExecResult> {
+    const call = await this.build(a, s);
+    const receipt = await this.send(call, a);
+    if (receipt.status !== "success") {
+      // Lost a race inside the block (the other keeper's transaction landed earlier): not an alert.
+      const now = await this.revertNow(call);
+      if (now !== undefined && BENIGN.has(now))
+        return {
           action: a,
-          error: k.message,
-          errorName: k.name,
-        });
+          status: "skipped",
+          hash: receipt.hash,
+          gasUsed: receipt.gasUsed,
+          error: "reverted: the state moved on",
+          errorName: now,
+        };
+      if (a.kind === "settleClose" && now !== undefined && STALE_HINT.has(now))
+        throw new StaleReceipt(now, receipt);
+      return this.reverted(a, receipt);
+    }
+    const deferred = parseEventLogs({ abi: DEFERRED_EVENTS, logs: receipt.logs as never }).length;
+    const res: ExecResult = {
+      action: a,
+      status: "sent",
+      hash: receipt.hash,
+      gasUsed: receipt.gasUsed,
+      deferred,
+    };
+    if (a.kind === "claimMany")
+      res.deferredAccounts = claimDeferredAccounts(receipt.logs, a.market);
+    if (a.kind === "processQueue")
+      res.processed = parseEventLogs({
+        abi: WITHDRAW_PROCESSED,
+        logs: receipt.logs as never,
+      }).filter((l) => l.address.toLowerCase() === this.d.contracts.pool.toLowerCase()).length;
+    return res;
+  }
+
+  private reverted(a: Action, receipt: Receipt): ExecResult {
+    this.d.alerts.raise(`reverted:${a.kind}`, "keeper transaction reverted", {
+      action: a.kind,
+      hash: receipt.hash,
+    });
+    return { action: a, status: "reverted", hash: receipt.hash, gasUsed: receipt.gasUsed };
+  }
+
+  private failed(a: Action, e: unknown): ExecResult {
+    if (e instanceof NoRound)
       return {
         action: a,
-        status: k.cls === "benign" ? "skipped" : k.cls,
+        status: "skipped",
+        noRound: true,
+        error: "no Chainlink round at or before the bell",
+      };
+    if (e instanceof StaleReceipt)
+      return { ...this.reverted(a, e.receipt), errorName: e.errorName };
+    const k = classify(e);
+    if (k.cls === "alert")
+      this.d.alerts.raise(`action:${a.kind}:${k.name ?? "unknown"}`, "keeper action failed", {
+        action: a,
         error: k.message,
         errorName: k.name,
-      };
-    }
+      });
+    return {
+      action: a,
+      status: k.cls === "benign" ? "skipped" : k.cls,
+      error: k.message,
+      errorName: k.name,
+    };
   }
 
   private day(s: Snapshot, token: Address, dayId: number): DaySnap {
@@ -164,56 +205,31 @@ export class Executor {
     return d;
   }
 
-  private fee(updateData: Hex[]): Promise<bigint> {
-    return this.c.readContract({
-      address: this.d.contracts.pyth,
-      abi: pythFeeAbi,
-      functionName: "getUpdateFee",
-      args: [updateData],
-    }) as Promise<bigint>;
-  }
-
   private async build(a: Action, s: Snapshot): Promise<Call> {
     const k = this.d.contracts;
-    const oracle = (functionName: string, args: readonly unknown[], value?: bigint): Call => ({
+    const oracle = (functionName: string, args: readonly unknown[]): Call => ({
       address: k.oracle,
       abi: settlementOracleAbi,
       functionName,
       args,
-      value,
     });
     switch (a.kind) {
-      case "recordOpen":
-      case "submitClose": {
+      case "settleClose": {
         const d = this.day(s, a.token, a.dayId);
-        const side = a.kind === "recordOpen" ? "open" : "close";
-        const anchor = side === "open" ? d.openTs : d.closeTs;
-        const choice = await this.d.prices.select({
-          token: a.token,
-          pythId: d.pythId,
-          side,
-          anchor,
-          minTier: a.minTier,
-          refPrice8: d.refPrice8,
-        });
-        if (!choice) throw new NoPrice();
-        const value = await this.fee(choice.updateData);
-        if (a.kind === "recordOpen")
-          return oracle("recordOpen", [a.token, a.dayId, choice.tier, choice.updateData], value);
-        if (this.d.prices.kind === "mock" && choice.price8 !== undefined)
-          await this.ensureMockRound(d, choice.price8);
-        const round = await findRound(this.d.clients.client, d.clFeed, d.closeTs);
-        return oracle(
-          "submitClose",
-          [a.token, a.dayId, choice.tier, choice.updateData, round?.roundId ?? 0n],
-          value,
-        );
+        if (this.d.rounds)
+          await this.d.rounds.ensureClose(this.mockIo(), d.clFeed, {
+            token: d.token,
+            dayId: d.dayId,
+            closeTs: d.closeTs,
+            refPrice8: d.refPrice8,
+            openTs: d.openTs,
+          });
+        const roundId = await findCloseRound(this.d.clients.client, d.clFeed, d.closeTs);
+        if (roundId === null) throw new NoRound();
+        return oracle("settleClose", [a.token, a.dayId, roundId]);
       }
-      case "finalizeOpen":
-      case "voidNoOpen":
-      case "finalizeClose":
       case "voidExpired":
-        return oracle(a.kind, [a.token, a.dayId]);
+        return oracle("voidExpired", [a.token, a.dayId]);
       case "settle":
         return oracle("settleMarkets", [a.token, a.dayId, 0n, BigInt(a.count)]);
       case "distribute":
@@ -232,8 +248,24 @@ export class Executor {
           functionName: "processQueue",
           args: [BigInt(a.maxItems)],
         };
-      case "listDay":
-        return this.listDayCall(a.token, a.dayId, s);
+      case "listDay": {
+        if (this.d.rounds) {
+          const asset = (await this.c.readContract({
+            address: k.allowList,
+            abi: stockTokenAllowListAbi,
+            functionName: "asset",
+            args: [a.token],
+          })) as { clFeed: Address };
+          await this.d.rounds.ensureFresh(this.mockIo(), asset.clFeed, s.now);
+        }
+        // Non-payable, no price data (spec §8): the factory reads the previous close or the proxy itself.
+        return {
+          address: k.factory,
+          abi: marketFactoryAbi,
+          functionName: "listDay",
+          args: [a.token, a.dayId],
+        };
+      }
       case "claimBounty":
         return {
           address: k.router,
@@ -260,72 +292,34 @@ export class Executor {
     }
   }
 
-  /** listDay with no reference update first; on ReferenceUpdateRequired, once more with a fresh update (§5.6). */
-  private async listDayCall(token: Address, dayId: number, s: Snapshot): Promise<Call> {
-    const call: Call = {
-      address: this.d.contracts.factory,
-      abi: marketFactoryAbi,
-      functionName: "listDay",
-      args: [token, dayId, []],
-      value: 0n,
-    };
-    try {
-      await this.simulate(call);
-      return call;
-    } catch (e) {
-      if (revertName(e) !== "ReferenceUpdateRequired") throw e;
-    }
-    const last = [...s.days].reverse().find((d) => d.token === token);
-    const pythId =
-      last?.pythId ??
-      (
-        (await this.c.readContract({
-          address: this.d.contracts.allowList,
-          abi: stockTokenAllowListAbi,
-          functionName: "asset",
-          args: [token],
-        })) as { pythId: Hex }
-      ).pythId;
-    const upd = await this.d.prices.latest({
-      token,
-      pythId,
-      refPrice8: last?.refPrice8 ?? 0n,
-      now: s.now,
-    });
-    if (!upd) throw new NoPrice();
-    return { ...call, args: [token, dayId, upd], value: await this.fee(upd) };
-  }
-
-  /** Mock mode only (spec adjustment 2): give the MockAggregator a fresh round at the bell, with the same price. */
-  private async ensureMockRound(d: DaySnap, price8: bigint): Promise<void> {
-    const r = await findRound(this.d.clients.client, d.clFeed, d.closeTs);
-    if (r && d.closeTs - r.updatedAt <= CL_FRESH) return;
-    const latest = await latestRound(this.d.clients.client, d.clFeed);
-    // A round already after the bell: a new one stamped closeTs - 30 would go back in time, so post nothing.
-    if (latest && latest.updatedAt > d.closeTs) return;
-    const phase = latest ? latest.roundId >> 64n : 1n;
-    const n = latest ? (latest.roundId & ((1n << 64n) - 1n)) + 1n : 1n;
-    const receipt = await this.send(
-      {
-        address: d.clFeed,
-        abi: mockAggregatorAbi,
-        functionName: "setRound",
-        args: [(phase << 64n) | n, price8, BigInt(d.closeTs - 30)],
+  /** Mock mode only: rounds are written with the keeper's own key through MockProxy.setRound. */
+  private mockIo(): MockIo {
+    return {
+      reader: this.d.clients.client,
+      write: async (feed, w) => {
+        const receipt = await this.send(
+          {
+            address: feed,
+            abi: mockProxyAbi,
+            functionName: "setRound",
+            args: [w.roundId, w.answer, BigInt(w.updatedAt)],
+          },
+          null,
+        );
+        if (receipt.status !== "success")
+          throw new Error(`mock setRound reverted on ${feed} (tx ${receipt.hash})`);
       },
-      null,
-    );
-    if (receipt.status !== "success")
-      throw new Error(`mock setRound reverted on ${d.clFeed} (tx ${receipt.hash})`);
+    };
   }
 
-  /** After a reverted receipt, simulates once more: the benign error name if the call now reverts with one. */
-  private async benignNow(call: Call): Promise<string | undefined> {
+  /** After a reverted receipt, simulates once more: undefined when the call now passes, else its revert name
+   *  ("" when it does not decode or the simulation fails otherwise). */
+  private async revertNow(call: Call): Promise<string | undefined> {
     try {
       await this.simulate(call);
       return undefined;
     } catch (e) {
-      const name = revertName(e);
-      return name !== undefined && BENIGN.has(name) ? name : undefined;
+      return revertName(e) ?? "";
     }
   }
 

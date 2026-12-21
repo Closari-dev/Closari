@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { HermesAuthError, HermesError } from "@closari/hermes";
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -51,7 +50,6 @@ describe("error decoding and classes", () => {
     expect(
       classify(reverted("AlreadyListed", ["0x0000000000000000000000000000000000000001", 7])),
     ).toMatchObject({ cls: "benign" });
-    expect(classify(reverted("TierNotHigher")).cls).toBe("benign");
     expect(classify(reverted("FeesFirst"))).toMatchObject({ cls: "retry", name: "FeesFirst" });
     expect(
       classify(reverted("NoMarketsOpened", ["0x0000000000000000000000000000000000000001", 7])).cls,
@@ -60,13 +58,14 @@ describe("error decoding and classes", () => {
     expect(
       classify(new HttpRequestError({ url: "http://x", body: {}, details: "ECONNREFUSED" })).cls,
     ).toBe("retry");
-    expect(classify(new HermesAuthError(401))).toMatchObject({
+    expect(classify(reverted("PhaseMismatch"))).toMatchObject({
       cls: "alert",
-      name: "HermesAuthError",
+      name: "PhaseMismatch",
     });
-    expect(classify(new HermesError(502, "bad gateway"))).toMatchObject({
+    expect(classify(reverted("TooEarly")).cls).toBe("benign");
+    expect(classify(reverted("ReferenceStale", [7n]))).toMatchObject({
       cls: "retry",
-      name: "HermesError",
+      name: "ReferenceStale",
     });
     expect(classify(new Error("weird")).cls).toBe("alert");
   });
@@ -133,7 +132,15 @@ describe("error decoding and classes", () => {
     expect(safeErrorText(new TypeError("fetch https://hook.invalid/T0/SECRET failed"))).toBe(
       "TypeError",
     );
-    expect(safeErrorText("boom")).toBe("unknown");
+    expect(safeErrorText("boom")).toBe("unknown error");
+  });
+
+  test("classify's message is safe text: no URL from any error", () => {
+    const http = new HttpRequestError({ url: "https://rpc.invalid/v2/SECRETKEY", body: {} });
+    const wrapped = new BaseError("read failed", { cause: http });
+    for (const e of [http, wrapped, new Error("https://rpc.invalid/v2/SECRETKEY"), "boom"])
+      expect(classify(e).message).not.toContain("SECRETKEY");
+    expect(classify(wrapped)).toMatchObject({ cls: "retry", name: "HttpRequestError" });
   });
 
   test("tickHealth counts consecutive failures and alerts from the third", () => {

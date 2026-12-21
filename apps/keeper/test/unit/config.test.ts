@@ -7,7 +7,7 @@ const base = {
   RPC_URL: "http://127.0.0.1:18599",
   KEEPER_PRIVATE_KEY: KEY,
   FACTORY_ADDRESS: FACTORY,
-  PRICE_SOURCE: "mock",
+  MOCK_ROUNDS: "true",
 };
 
 describe("loadConfig", () => {
@@ -15,7 +15,6 @@ describe("loadConfig", () => {
     const c = loadConfig(base);
     expect(c.rpcUrl).toBe("http://127.0.0.1:18599");
     expect(c.factory).toBe(FACTORY);
-    expect(c.priceSource).toBe("mock");
     expect(c.tickSeconds).toBe(5);
     expect(c.listWaitSeconds).toBe(9_000);
     expect(c.listEarlyClose).toBe(false);
@@ -30,8 +29,9 @@ describe("loadConfig", () => {
     expect(c.txTimeoutSeconds).toBe(120);
     expect(c.reservedAlertBps).toBe(3_500);
     expect(c.startBlock).toBe(0n);
-    expect(c.mockDefaultPrice8).toBe(10_000_000_000n);
-    expect(c.hermesApiKeyHeader).toBe("Authorization");
+    expect(c.mockRounds).toBe(true);
+    expect(loadConfig({ ...base, MOCK_ROUNDS: undefined }).mockRounds).toBe(false);
+    expect("priceSource" in c).toBe(false);
     expect(c.tokens).toBeUndefined();
   });
 
@@ -58,19 +58,13 @@ describe("loadConfig", () => {
   test("every problem is reported at once", () => {
     let err: unknown;
     try {
-      loadConfig({ PRICE_SOURCE: "hermes", TICK_SECONDS: "zero", FACTORY_ADDRESS: "0x12" });
+      loadConfig({ TICK_SECONDS: "zero", FACTORY_ADDRESS: "0x12" });
     } catch (e) {
       err = e;
     }
     expect(err).toBeInstanceOf(ConfigError);
     const m = (err as Error).message;
-    for (const s of [
-      "RPC_URL",
-      "KEEPER_PRIVATE_KEY",
-      "FACTORY_ADDRESS",
-      "HERMES_URL",
-      "TICK_SECONDS",
-    ]) {
+    for (const s of ["RPC_URL", "KEEPER_PRIVATE_KEY", "FACTORY_ADDRESS", "TICK_SECONDS"]) {
       expect(m).toContain(s);
     }
   });

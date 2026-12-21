@@ -4,8 +4,7 @@ import type { ExecResult } from "../../src/executor.ts";
 import { type Action, claimKey } from "../../src/planner.ts";
 import { addr, D, T1 } from "./fixtures.ts";
 
-const submit: Action = { kind: "submitClose", token: T1, dayId: D, minTier: 1, due: 0 };
-const improve: Action = { kind: "submitClose", token: T1, dayId: D, minTier: 3, due: 0 };
+const submit: Action = { kind: "settleClose", token: T1, dayId: D, due: 0 };
 const payout: Action = { kind: "claimWithdrawal", receiver: addr(9), due: 0 };
 const M = addr(0x1000);
 const [A1, A2, A3] = [addr(0x51), addr(0xabc2), addr(0x53)];
@@ -29,13 +28,18 @@ describe("nextBackoff", () => {
     ).toBeNull();
   });
 
-  test("no price: an initial submission retries next tick, an improvement waits 30 s", () => {
+  test("no close round yet: wait 30 s, doubling to 5 min; any other skip clears", () => {
     expect(
-      nextBackoff(submit, r(submit, { status: "skipped", noPrice: true }), undefined, 100),
-    ).toBeNull();
-    expect(
-      nextBackoff(improve, r(improve, { status: "skipped", noPrice: true }), undefined, 100),
+      nextBackoff(submit, r(submit, { status: "skipped", noRound: true }), undefined, 100),
     ).toEqual({ until: 130, attempts: 1 });
+    expect(
+      nextBackoff(
+        submit,
+        r(submit, { status: "skipped", noRound: true }),
+        { until: 0, attempts: 9 },
+        0,
+      )?.until,
+    ).toBe(300);
   });
 
   test("retry doubles from 30 s to 10 min; alert from 60 s to 30 min", () => {

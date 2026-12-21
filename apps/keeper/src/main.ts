@@ -10,7 +10,7 @@ const keeper = await createKeeper(cfg, { log, alerts });
 log("info", "keeper started", {
   address: keeper.address,
   factory: cfg.factory,
-  priceSource: cfg.priceSource,
+  mockRounds: cfg.mockRounds,
   delay: cfg.actionDelaySeconds,
 });
 

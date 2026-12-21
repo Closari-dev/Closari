@@ -28,10 +28,6 @@
         "@closari/keeper": "workspace:*",
       },
     },
-    "apps/hermes": {
-      "name": "@closari/hermes",
-      "version": "0.0.0",
-    },
     "apps/indexer": {
       "name": "@closari/indexer",
       "version": "0.0.0",
@@ -51,7 +47,6 @@
       "version": "0.0.0",
       "dependencies": {
         "@closari/core": "workspace:*",
-        "@closari/hermes": "workspace:*",
         "@closari/service": "workspace:*",
         "viem": "2.58.4",
       },
@@ -166,8 +161,6 @@
     "@closari/core": ["@closari/core@workspace:packages/core"],
 
     "@closari/db": ["@closari/db@workspace:packages/db"],
-
-    "@closari/hermes": ["@closari/hermes@workspace:apps/hermes"],
 
     "@closari/indexer": ["@closari/indexer@workspace:apps/indexer"],
 

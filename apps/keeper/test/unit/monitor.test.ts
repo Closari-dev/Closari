@@ -1,32 +1,55 @@
 import { describe, expect, test } from "bun:test";
 import { createAlerts } from "@closari/service";
 import { calendarMismatches, runMonitor } from "../../src/monitor.ts";
-import { addr, CLOSE, D, day, finishedDay, market, OPEN, snap, T1, T2 } from "./fixtures.ts";
+import {
+  addr,
+  CLOSE,
+  D,
+  day,
+  expired,
+  finishedDay,
+  market,
+  OPEN,
+  snap,
+  T1,
+  T2,
+} from "./fixtures.ts";
 
 const mcfg = { minBalanceWei: 10n ** 16n, reservedAlertBps: 3_500 };
 const quiet = () => createAlerts({ log: () => {}, clock: () => 0 });
 const base = { prevNow: null, newTrades: [], blockTime: async () => 0, head2: null, forced: [] };
 
 describe("monitor", () => {
-  test("no tier A by close + 60 s, day voids and a tie-zone share above 10%", async () => {
+  test("no DayFinal by close + 120 s, day voids with their reason and a tie-zone share above 25%", async () => {
     const a = quiet();
-    const b = finishedDay({
-      token: T2,
-      close: { tier: 2, final: true, firstSubmitTs: CLOSE + 5, dayVoid: 0 },
-    });
-    const v = finishedDay({ close: { tier: 0, final: true, firstSubmitTs: 0, dayVoid: 6 } });
+    const pending = day({ token: T2 });
+    const v = finishedDay({ close: expired() });
     const ties = finishedDay({
       dayId: D - 1,
-      markets: Array.from({ length: 8 }, (_, i) =>
+      markets: Array.from({ length: 7 }, (_, i) =>
         market(i, { state: i < 2 ? 2 : 1, voidReason: i < 2 ? 3 : 0, live: false }),
       ),
     });
-    await runMonitor({ ...base, s: snap({ now: CLOSE + 61, days: [b, v, ties] }) }, mcfg, a);
+    const one = finishedDay({
+      dayId: D - 2,
+      markets: Array.from({ length: 7 }, (_, i) =>
+        market(i, { state: i < 1 ? 2 : 1, voidReason: i < 1 ? 3 : 0, live: false }),
+      ),
+    });
+    await runMonitor(
+      { ...base, s: snap({ now: CLOSE + 121, days: [pending, v, ties, one] }) },
+      mcfg,
+      a,
+    );
     const keys = a.sent.map((x) => x.key);
-    expect(keys).toContain(`noTierA:${T2}:${D}`);
-    expect(keys).toContain(`dayVoid:${T1}:${D}`);
+    expect(keys).toContain(`noDayFinal:${T2}:${D}`);
+    expect(keys).not.toContain(`noDayFinal:${T1}:${D}`);
+    expect(a.sent.find((x) => x.key === `dayVoid:${T1}:${D}`)?.msg).toBe("day void: NO_PRICE");
     expect(keys).toContain(`tieZone:${T1}:${D - 1}`);
-    expect(keys).not.toContain(`noTierA:${T1}:${D - 1}`);
+    expect(keys).not.toContain(`tieZone:${T1}:${D - 2}`);
+    const early = quiet();
+    await runMonitor({ ...base, s: snap({ now: CLOSE + 119, days: [pending] }) }, mcfg, early);
+    expect(early.sent).toEqual([]);
   });
 
   test("a trade after the halt, checked only for ranges after the first tick", async () => {

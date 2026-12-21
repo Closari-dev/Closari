@@ -1,5 +1,5 @@
 import type { Contracts } from "@closari/service";
-import type { Address, Hex, PublicClient } from "viem";
+import type { Address, PublicClient } from "viem";
 import {
   exchangeCalendarAbi,
   feeRouterAbi,
@@ -14,17 +14,18 @@ import type { Discovery } from "./discovery.ts";
 import { LIST_CUTOFF, State, utcDay } from "./time.ts";
 
 export type Session = { dayId: number; openTs: number; closeTs: number };
-export type PriceResultSnap = {
-  tier: number;
+export type CloseSnap = {
   final: boolean;
-  firstSubmitTs: number;
   dayVoid: number;
+  /** The close round; 0 when the day expired (NO_PRICE) or is not final. */
+  roundId: bigint;
+  price8: bigint;
 };
 export type Claim = { account: Address; amount: bigint };
 export type MarketSnap = {
   address: Address;
   index: number;
-  kind: number; // IMarketFactory.Kind: ABOVE 0, RANGE 1, UPDOWN 2
+  kind: number; // IMarketFactory.Kind: ABOVE 0, RANGE 1
   haltTs: number;
   state: number; // Trading 0, Resolved 1, Voided 2
   feeEscrow: bigint;
@@ -38,14 +39,11 @@ export type DaySnap = {
   dayId: number;
   openTs: number;
   closeTs: number;
-  pythId: Hex;
   clFeed: Address;
   refPrice8: bigint;
   marketCount: number; // DayInfo.markets.length, empty slots included
   markets: MarketSnap[]; // non-empty slots only
-  upDown: MarketSnap | null; // the last slot when it is an UPDOWN market
-  close: PriceResultSnap;
-  open: PriceResultSnap;
+  close: CloseSnap;
 };
 export type Candidate = {
   token: Address;
@@ -131,16 +129,16 @@ export function dayWindow(
   return { past, future };
 }
 
-const priceResult = (r: {
-  tier: number;
+const closeSnap = (r: {
+  price8: bigint;
+  roundId: bigint;
   final_: boolean;
-  firstSubmitTs: bigint;
   dayVoid: number;
-}): PriceResultSnap => ({
-  tier: Number(r.tier),
+}): CloseSnap => ({
   final: r.final_,
-  firstSubmitTs: Number(r.firstSubmitTs),
   dayVoid: Number(r.dayVoid),
+  roundId: r.roundId,
+  price8: r.price8,
 });
 
 export async function takeSnapshot(
@@ -314,46 +312,32 @@ async function readDay(ctx: SnapshotCtx, token: Address, s: Session): Promise<Da
     createdTs: bigint;
     openTs: bigint;
     closeTs: bigint;
-    pythId: Hex;
     clFeed: Address;
     refPrice8: bigint;
     markets: readonly Address[];
   };
   if (info.createdTs === 0n) return null;
-  const [close, open] = (await Promise.all([
-    read({
-      address: c.oracle,
-      abi: settlementOracleAbi,
-      functionName: "closeResult",
-      args: [token, s.dayId],
-    }),
-    read({
-      address: c.oracle,
-      abi: settlementOracleAbi,
-      functionName: "openResult",
-      args: [token, s.dayId],
-    }),
-  ])) as [Parameters<typeof priceResult>[0], Parameters<typeof priceResult>[0]];
+  const close = (await read({
+    address: c.oracle,
+    abi: settlementOracleAbi,
+    functionName: "closeResult",
+    args: [token, s.dayId],
+  })) as Parameters<typeof closeSnap>[0];
   const markets = (
     await Promise.all(
       info.markets.map((m, index) => (m === ZERO ? null : readMarket(ctx, m, index))),
     )
   ).filter((m): m is MarketSnap => m !== null);
-  const last = markets[markets.length - 1];
-  const upDown = last && last.index === info.markets.length - 1 && last.kind === 2 ? last : null;
   return {
     token,
     dayId: s.dayId,
     openTs: Number(info.openTs),
     closeTs: Number(info.closeTs),
-    pythId: info.pythId,
     clFeed: info.clFeed,
     refPrice8: info.refPrice8,
     marketCount: info.markets.length,
     markets,
-    upDown,
-    close: priceResult(close),
-    open: priceResult(open),
+    close: closeSnap(close),
   };
 }
 

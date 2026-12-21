@@ -8,11 +8,8 @@ export type KeeperConfig = {
   factory: Address;
   tokens?: Address[];
   startBlock: bigint;
-  priceSource: "hermes" | "mock";
-  hermesUrl?: string;
-  hermesApiKey?: string;
-  hermesApiKeyHeader: string;
-  mockDefaultPrice8: bigint;
+  /** Anvil only: write the local MockProxy feeds' rounds (spec §11.1). */
+  mockRounds: boolean;
   alertWebhookUrl?: string;
   actionDelaySeconds: number;
   tickSeconds: number;
@@ -48,12 +45,6 @@ export function loadConfig(env: Record<string, string | undefined>): KeeperConfi
     problems.push("KEEPER_PRIVATE_KEY must be 32 bytes of hex");
   const factoryRaw = req("FACTORY_ADDRESS");
   const factory = factoryRaw ? addr("FACTORY_ADDRESS", factoryRaw) : ("0x" as Address);
-  const priceSource = (str("PRICE_SOURCE") ?? "hermes") as KeeperConfig["priceSource"];
-  if (priceSource !== "hermes" && priceSource !== "mock")
-    problems.push("PRICE_SOURCE must be hermes or mock");
-  const hermesUrl = str("HERMES_URL");
-  if (priceSource === "hermes" && !hermesUrl)
-    problems.push("HERMES_URL is required with PRICE_SOURCE=hermes");
   const tokensRaw = str("TOKENS");
   const tokens = tokensRaw?.split(",").map((t) => addr("TOKENS", t.trim()));
 
@@ -64,11 +55,7 @@ export function loadConfig(env: Record<string, string | undefined>): KeeperConfi
     factory,
     tokens,
     startBlock: big("START_BLOCK", 0n) ?? 0n,
-    priceSource,
-    hermesUrl,
-    hermesApiKey: str("HERMES_API_KEY"),
-    hermesApiKeyHeader: str("HERMES_API_KEY_HEADER") ?? "Authorization",
-    mockDefaultPrice8: big("MOCK_DEFAULT_PRICE8", 10_000_000_000n) ?? 10_000_000_000n,
+    mockRounds: bool("MOCK_ROUNDS", false),
     alertWebhookUrl: str("ALERT_WEBHOOK_URL"),
     actionDelaySeconds: int("ACTION_DELAY_SECONDS", 0),
     tickSeconds: int("TICK_SECONDS", 5, 1),

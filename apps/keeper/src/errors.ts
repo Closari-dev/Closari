@@ -1,11 +1,5 @@
-import { HermesAuthError, HermesError } from "@closari/hermes";
-import {
-  isInsufficientFunds,
-  revertName,
-  safeErrorText,
-  TICK_FAIL_ALERT,
-  tickHealth,
-} from "@closari/service";
+import { safeErrorText } from "@closari/core";
+import { isInsufficientFunds, revertName, TICK_FAIL_ALERT, tickHealth } from "@closari/service";
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -15,39 +9,39 @@ import {
 } from "viem";
 
 export { revertName, safeErrorText, TICK_FAIL_ALERT, tickHealth };
-
 export type ErrorClass = "benign" | "retry" | "alert";
 
-/** The state moved on (another settler, the spare, a race): nothing to do. */
+/** The state moved on (another settler, the spare, a race), or the block was still at the bell: nothing to do. */
 export const BENIGN: ReadonlySet<string> = new Set([
   "AlreadyFinal",
   "AlreadyListed",
   "TooEarly",
-  "TierNotHigher",
   "AlreadySwept",
   "NotTrading",
   "NotFinal",
 ]);
 
-/** Expected to clear by itself: wait and try again. */
+/** Expected to clear by itself: wait and try again. ReferenceStale: a bootstrap listing before the feed's next
+ *  round. Every other revert is an alert, BadRound and PhaseMismatch included once the executor's own re-search
+ *  has failed (the hint disagrees with the contract). */
 export const RETRY: ReadonlySet<string> = new Set([
   "NoMarketsOpened",
   "QueuePending",
   "FeesFirst",
   "MarketsTrading",
-  "InsufficientFee",
-  "ReferenceUpdateRequired",
-  // listDay at the cutoff edge (the snapshot was a block early), or a forced listing while a late close improves.
+  "ReferenceStale",
+  // listDay at the cutoff edge (the snapshot was a block early), or a settle window that just closed.
   "TooLate",
   "PreviousDayNotFinal",
 ]);
 
+/** settleClose reverts that mean the proxy moved between the round search and the call (a new round, a phase
+ *  switch inside the settle window, spec §16): the executor searches again before it gives up. */
+export const STALE_HINT: ReadonlySet<string> = new Set(["BadRound", "PhaseMismatch"]);
+
+/** `message` is always safeErrorText: never an RPC URL. */
 export function classify(err: unknown): { cls: ErrorClass; name?: string; message: string } {
-  const message = err instanceof BaseError ? err.shortMessage : String(err);
-  if (err instanceof HermesAuthError)
-    return { cls: "alert", name: "HermesAuthError", message: err.message };
-  if (err instanceof HermesError)
-    return { cls: "retry", name: "HermesError", message: err.message };
+  const message = safeErrorText(err);
   if (isInsufficientFunds(err)) return { cls: "alert", name: "InsufficientFunds", message };
   const name = revertName(err);
   if (name !== undefined) {

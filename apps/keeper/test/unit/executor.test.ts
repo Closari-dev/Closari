@@ -4,15 +4,17 @@ import {
   type Address,
   BaseError,
   ContractFunctionRevertedError,
+  ExecutionRevertedError,
   encodeAbiParameters,
   encodeErrorResult,
   encodeEventTopics,
   type Hex,
+  HttpRequestError,
 } from "viem";
 import { ERROR_ABI, housePoolAbi } from "../../src/abis.ts";
-import { Executor } from "../../src/executor.ts";
+import { Executor, HINT_TRIES } from "../../src/executor.ts";
 import type { Action } from "../../src/planner.ts";
-import { addr, snap } from "./fixtures.ts";
+import { addr, CLOSE, day, snap } from "./fixtures.ts";
 
 const POOL = addr(0xb001);
 const MARKET = addr(0x1000);
@@ -33,13 +35,26 @@ function processedLog(id: bigint, address: Address = POOL) {
   };
 }
 
-/** An executor over fake clients: `sims` are the outcomes of successive simulations (an error throws). */
-function harness(receipt: { status: string; logs: unknown[] }, sims: (Error | null)[] = []) {
+type Sim = Error | null | (() => Error | null);
+
+/** An executor over fake clients: `sims` are the outcomes of successive simulations (an error throws; a function
+ *  runs before, so it can move the fake proxy's state). `read` serves readContract (the proxy, for settleClose). */
+function harness(
+  receipt: { status: string; logs: unknown[] },
+  sims: Sim[] = [],
+  read: (p: { functionName: string; args?: readonly unknown[] }) => Promise<unknown> = async () => {
+    throw new ExecutionRevertedError({ message: "proxy disabled" });
+  },
+) {
   const alerts = createAlerts({ log: jsonLogger(() => {}), clock: () => 0 });
   let n = 0;
+  const calls: Record<string, unknown>[] = [];
   const client = {
+    readContract: read,
     simulateContract: async (p: Record<string, unknown>) => {
-      const r = sims[n++] ?? null;
+      calls.push(p);
+      const s = sims[n++] ?? null;
+      const r = typeof s === "function" ? s() : s;
       if (r) throw r;
       return { request: p };
     },
@@ -50,12 +65,31 @@ function harness(receipt: { status: string; logs: unknown[] }, sims: (Error | nu
   const ex = new Executor({
     clients: { client, wallet, account: { address: addr(0xc0) }, chainId: 31337 } as never,
     contracts: { pool: POOL } as never,
-    prices: {} as never,
+    rounds: null,
     log: jsonLogger(() => {}),
     alerts,
     cfg: { txTimeoutSeconds: 30 } as never,
   });
-  return { ex, alerts, simulations: () => n };
+  return { ex, alerts, simulations: () => n, calls };
+}
+
+const MASK = (1n << 64n) - 1n;
+const rid = (phase: bigint, n: bigint) => (phase << 64n) | n;
+
+/** A proxy over `phases` (phase → aggregator round → updatedAt) whose current phase is the highest key. */
+function proxy(phases: Map<number, Record<number, number>>) {
+  return async (p: { functionName: string; args?: readonly unknown[] }) => {
+    const current = Math.max(...phases.keys());
+    const row = (id: bigint) => {
+      const at = phases.get(Number(id >> 64n))?.[Number(id & MASK)];
+      return [id, 100n, BigInt(at ?? 0), BigInt(at ?? 0), id] as const;
+    };
+    if (p.functionName === "latestRoundData") {
+      const n = Math.max(0, ...Object.keys(phases.get(current) ?? {}).map(Number));
+      return row(rid(BigInt(current), BigInt(n)));
+    }
+    return row(p.args?.[0] as bigint);
+  };
 }
 
 const queue: Action = { kind: "processQueue", maxItems: 50, due: 0 };
@@ -95,5 +129,113 @@ describe("executor", () => {
     const other = harness({ status: "reverted", logs: [] }, [null, reverted("FeesFirst")]);
     expect((await other.ex.run(sweep, snap())).status).toBe("reverted");
     expect(other.alerts.sent.map((a) => a.key)).toEqual(["reverted:sweep"]);
+  });
+
+  test("settleClose with no findable round is skipped (noRound), not an alert", async () => {
+    const h = harness({ status: "success", logs: [] });
+    const d = day();
+    const a: Action = { kind: "settleClose", token: d.token, dayId: d.dayId, due: 0 };
+    expect(await h.ex.run(a, snap({ days: [d] }))).toMatchObject({
+      status: "skipped",
+      noRound: true,
+    });
+    expect(h.alerts.sent).toEqual([]);
+  });
+
+  test("a transport error while searching is a retry, never a missing round", async () => {
+    const h = harness({ status: "success", logs: [] }, [], async () => {
+      throw new HttpRequestError({ url: "https://rpc.invalid/v2/SECRETKEY", status: 429 });
+    });
+    const d = day();
+    const a: Action = { kind: "settleClose", token: d.token, dayId: d.dayId, due: 0 };
+    const res = await h.ex.run(a, snap({ days: [d] }));
+    expect(res).toMatchObject({ status: "retry", errorName: "HttpRequestError" });
+    expect(res.noRound).toBeUndefined();
+    expect(res.error).not.toContain("SECRETKEY");
+    expect(h.simulations()).toBe(0);
+    expect(h.alerts.sent).toEqual([]);
+  });
+
+  test("the proxy moves between the search and the call: search again and send the new close round", async () => {
+    const d = day();
+    const a: Action = { kind: "settleClose", token: d.token, dayId: d.dayId, due: 0 };
+    // A new round at or before the bell lands after the search (BadRound).
+    const late = new Map([[1, { 1: CLOSE - 100, 2: CLOSE - 50 } as Record<number, number>]]);
+    const h1 = harness(
+      { status: "success", logs: [] },
+      [
+        () => {
+          (late.get(1) as Record<number, number>)[3] = CLOSE - 10;
+          return reverted("BadRound");
+        },
+      ],
+      proxy(late),
+    );
+    expect(await h1.ex.run(a, snap({ days: [d] }))).toMatchObject({ status: "sent" });
+    expect(h1.calls.map((c) => (c.args as unknown[])[2])).toEqual([rid(1n, 2n), rid(1n, 3n)]);
+    expect(h1.alerts.sent).toEqual([]);
+    // A phase switch after the bell to an aggregator whose rounds began before it (spec §16): the contract now
+    // reads the new phase, so the old-phase hint reverts PhaseMismatch and the search moves to phase 2.
+    const sw = new Map([[1, { 1: CLOSE - 100, 2: CLOSE - 50 } as Record<number, number>]]);
+    const h2 = harness(
+      { status: "success", logs: [] },
+      [
+        () => {
+          sw.set(2, { 1: CLOSE - 200, 2: CLOSE - 20, 3: CLOSE + 30 });
+          return reverted("PhaseMismatch");
+        },
+      ],
+      proxy(sw),
+    );
+    expect(await h2.ex.run(a, snap({ days: [d] }))).toMatchObject({ status: "sent" });
+    expect(h2.calls.map((c) => (c.args as unknown[])[2])).toEqual([rid(1n, 2n), rid(2n, 2n)]);
+    // A mined settleClose that reverted, and now simulates BadRound: searched again too.
+    const mined = new Map([[1, { 1: CLOSE - 100 } as Record<number, number>]]);
+    let receipts = 0;
+    const h3 = harness(
+      { status: "success", logs: [] },
+      [
+        null,
+        () => {
+          (mined.get(1) as Record<number, number>)[2] = CLOSE - 5;
+          return reverted("BadRound");
+        },
+      ],
+      proxy(mined),
+    );
+    const c3 = h3.ex as unknown as { c: { waitForTransactionReceipt: () => Promise<unknown> } };
+    c3.c.waitForTransactionReceipt = async () => ({
+      status: receipts++ === 0 ? "reverted" : "success",
+      logs: [],
+      gasUsed: 1n,
+    });
+    expect(await h3.ex.run(a, snap({ days: [d] }))).toMatchObject({ status: "sent" });
+    expect(h3.calls.map((c) => (c.args as unknown[])[2])).toEqual([
+      rid(1n, 1n),
+      rid(1n, 1n),
+      rid(1n, 2n),
+    ]);
+    expect(h3.alerts.sent).toEqual([]);
+  });
+
+  test("a hint the contract keeps refusing is an alert after HINT_TRIES searches", async () => {
+    const d = day();
+    const a: Action = { kind: "settleClose", token: d.token, dayId: d.dayId, due: 0 };
+    const p = new Map([[1, { 1: CLOSE - 100 } as Record<number, number>]]);
+    const h = harness(
+      { status: "success", logs: [] },
+      Array.from({ length: HINT_TRIES + 1 }, () => reverted("BadRound")),
+      proxy(p),
+    );
+    expect(await h.ex.run(a, snap({ days: [d] }))).toMatchObject({
+      status: "alert",
+      errorName: "BadRound",
+    });
+    expect(h.simulations()).toBe(HINT_TRIES);
+    expect(h.alerts.sent.map((x) => x.key)).toEqual(["action:settleClose:BadRound"]);
+    // Other actions are not retried in place.
+    const other = harness({ status: "success", logs: [] }, [reverted("BadRound"), null]);
+    expect((await other.ex.run(sweep, snap())).status).toBe("alert");
+    expect(other.simulations()).toBe(1);
   });
 });

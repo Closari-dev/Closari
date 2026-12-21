@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { stockTokenAllowListAbi } from "@closari/core";
 import {
   type Address,
   createPublicClient,
   createTestClient,
+  getAbiItem,
   type Hex,
   http,
   type PublicClient,
@@ -12,6 +14,7 @@ import {
 } from "viem";
 import { type HDAccount, mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
+import { mockProxyAbi } from "../../src/abis.ts";
 
 /** anvil's public test mnemonic and its account 0 key (already in README.md). Test-only, never real funds. */
 export const MNEMONIC = "test test test test test test test test test test test junk";
@@ -131,4 +134,44 @@ export async function placePermit2(test: TestClient): Promise<void> {
     address: PERMIT2,
     bytecode: (code.startsWith("0x") ? code : `0x${code}`) as Hex,
   });
+}
+
+/** Local feeds are MockProxy instances named "RH<T> / USD" (DeployLocal): ticker → token from the AssetSet logs. */
+export async function tickerTokens(
+  client: PublicClient,
+  allowList: Address,
+): Promise<Record<string, Address>> {
+  const logs = await client.getLogs({
+    address: allowList,
+    event: getAbiItem({ abi: stockTokenAllowListAbi, name: "AssetSet" }),
+    fromBlock: 0n,
+  });
+  const out: Record<string, Address> = {};
+  for (const l of logs) {
+    const feed = l.args.asset?.clFeed;
+    if (!feed || !l.args.token) continue;
+    const name = await client.readContract({
+      address: feed,
+      abi: mockProxyAbi,
+      functionName: "description",
+    });
+    const m = /^RH(\w+) \/ USD$/.exec(name);
+    if (m?.[1]) out[m[1]] = l.args.token;
+  }
+  return out;
+}
+
+/** The token's Chainlink proxy, from the allow-list. */
+export async function feedOf(
+  client: PublicClient,
+  allowList: Address,
+  token: Address,
+): Promise<Address> {
+  const a = await client.readContract({
+    address: allowList,
+    abi: stockTokenAllowListAbi,
+    functionName: "asset",
+    args: [token],
+  });
+  return a.clFeed;
 }

@@ -1,10 +1,19 @@
-import { calendar } from "@closari/core";
+import { calendar, settlement } from "@closari/core";
 import type { AlertSink } from "@closari/service";
 import type { KeeperConfig } from "./config.ts";
 import type { TradeSeen } from "./discovery.ts";
 import type { Action } from "./planner.ts";
 import type { Snapshot } from "./snapshot.ts";
-import { TierN, VoidReason } from "./time.ts";
+import { VoidReason } from "./time.ts";
+
+/** The void reason's name; a number the enum does not know (a newer contract) still alerts. */
+function reasonName(n: number): string {
+  try {
+    return settlement.voidReasonName(n);
+  } catch {
+    return `reason ${n}`;
+  }
+}
 
 export type MonitorInput = {
   s: Snapshot;
@@ -40,31 +49,23 @@ export async function runMonitor(
   for (const d of s.days) {
     const tag = `${d.token}:${d.dayId}`;
     const info = { token: d.token, dayId: d.dayId };
-    if (
-      s.now >= d.closeTs + 60 &&
-      s.now <= d.closeTs + 86_400 &&
-      d.close.tier !== TierN.A &&
-      d.close.dayVoid !== VoidReason.NO_PRICE
-    )
-      alerts.raise(
-        `noTierA:${tag}`,
-        "no tier A close by the bell + 60 s",
-        { ...info, tier: d.close.tier },
-        { once: true },
-      );
+    if (!d.close.final && s.now >= d.closeTs + 120 && s.now <= d.closeTs + 86_400)
+      alerts.raise(`noDayFinal:${tag}`, "no DayFinal by the bell + 120 s", info, { once: true });
     if (d.close.final && d.close.dayVoid !== VoidReason.NONE)
       alerts.raise(
         `dayVoid:${tag}`,
-        "day void",
+        `day void: ${reasonName(d.close.dayVoid)}`,
         { ...info, reason: d.close.dayVoid },
         { once: true },
       );
     const final = d.markets.filter((m) => m.state !== 0);
     const ties = final.filter((m) => m.voidReason === VoidReason.TIE_ZONE).length;
-    if (final.length > 0 && final.length === d.markets.length && ties * 10 > final.length)
+    // Spec §11.1: above a quarter of the day's markets in the band (the launch template expects about 6% of ABOVE
+    // and 25% of RANGE markets).
+    if (final.length > 0 && final.length === d.markets.length && ties * 4 > final.length)
       alerts.raise(
         `tieZone:${tag}`,
-        "tie-zone voids above 10% of the day's markets",
+        "tie-zone voids above 25% of the day's markets",
         { ...info, ties, markets: final.length },
         { once: true },
       );

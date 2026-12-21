@@ -6,7 +6,7 @@
   "exports": {
     ".": "./src/keeper.ts",
     "./config": "./src/config.ts",
-    "./mock": "./src/prices/mock.ts",
+    "./mock": "./src/mock-rounds.ts",
     "./anvil": "./test/e2e/anvil.ts"
   },
   "scripts": {
@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@closari/core": "workspace:*",
-    "@closari/hermes": "workspace:*",
     "@closari/service": "workspace:*",
     "viem": "2.58.4"
   }

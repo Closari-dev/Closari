@@ -7,24 +7,16 @@ import {
   iLMSRMarketAbi,
   marketFactoryAbi,
   settlementOracleAbi,
-  stockTokenAllowListAbi,
 } from "@closari/core";
 import { type Contracts, discoverContracts, jsonLogger } from "@closari/service";
-import {
-  type Address,
-  createWalletClient,
-  getAbiItem,
-  http,
-  keccak256,
-  parseAbi,
-  toBytes,
-} from "viem";
+import { type Address, createWalletClient, http, parseAbi } from "viem";
 import { foundry } from "viem/chains";
+import { mockProxyAbi } from "../../src/abis.ts";
 import { type KeeperConfig, loadConfig } from "../../src/config.ts";
 import type { ExecResult } from "../../src/executor.ts";
 import { createKeeper, type Keeper } from "../../src/keeper.ts";
-import { MockSource } from "../../src/prices/mock.ts";
-import { acct, type Chain, deployLocal, keyOf, startAnvil } from "./anvil.ts";
+import { MockRounds } from "../../src/mock-rounds.ts";
+import { acct, type Chain, deployLocal, feedOf, keyOf, startAnvil, tickerTokens } from "./anvil.ts";
 
 const PORT = Number(process.env.KEEPER_TEST_RPC_PORT ?? 18599);
 const T0 = 1_795_608_000; // Wed 2026-11-25 12:00 UTC = 07:00 ET
@@ -49,7 +41,7 @@ let chain: Chain;
 let c: Contracts;
 let usdg: Address;
 const tokens: Record<string, Address> = {};
-const prices = new MockSource({ defaultPrice8: 10_000_000_000n });
+const rounds = new MockRounds();
 const lines: string[] = [];
 const log = jsonLogger((l) => lines.push(l), "debug");
 let primary: Keeper;
@@ -89,7 +81,7 @@ const cfgFor = (i: number, extra: Partial<KeeperConfig> = {}): KeeperConfig => (
     RPC_URL: chain.rpc,
     KEEPER_PRIVATE_KEY: keyOf(i),
     FACTORY_ADDRESS: c.factory,
-    PRICE_SOURCE: "mock",
+    MOCK_ROUNDS: "true",
     BOUNTY_CLAIM_MIN: "1",
     LOG_CHUNK_BLOCKS: "5000",
   }),
@@ -97,7 +89,7 @@ const cfgFor = (i: number, extra: Partial<KeeperConfig> = {}): KeeperConfig => (
 });
 
 /** Chain time with nothing sent before the keeper counts as idle: longer than the spare's 20 s delay, which leaves
- *  a gap between its own tier A close and the settlement that becomes ready 20 s after it is first seen. */
+ *  a gap between its own close and the settlement that becomes ready 20 s after it is seen. */
 const QUIET = 24;
 
 /** Ticks until nothing has been sent for QUIET seconds of chain time, moving the clock 6 s between ticks. */
@@ -133,14 +125,16 @@ const dayInfo = (t: Address, d: number) =>
     d,
   ]);
 const closeResult = (t: Address, d: number) =>
-  read<{ tier: number; final_: boolean; dayVoid: number; firstSubmitTs: bigint }>(
+  read<{ price8: bigint; roundId: bigint; updatedAt: bigint; final_: boolean; dayVoid: number }>(
     c.oracle,
     settlementOracleAbi,
     "closeResult",
     [t, d],
   );
-const openResult = (t: Address, d: number) =>
-  read<{ tier: number; final_: boolean }>(c.oracle, settlementOracleAbi, "openResult", [t, d]);
+const voidReasonOf = (m: Address) =>
+  read<readonly [number, number, readonly bigint[]]>(m, iLMSRMarketAbi, "finalInfo").then(
+    (x) => x[1],
+  );
 const live = (m: Address) =>
   read<readonly [bigint, bigint, bigint, boolean, boolean]>(c.pool, housePoolAbi, "marketInfo", [
     m,
@@ -185,21 +179,13 @@ beforeAll(async () => {
   const factory = await deployLocal(chain.rpc, TICKERS);
   c = await discoverContracts(chain.client, factory);
   usdg = await read<Address>(c.pool, housePoolAbi, "USDG");
-  const logs = await chain.client.getLogs({
-    address: c.allowList,
-    event: getAbiItem({ abi: stockTokenAllowListAbi, name: "AssetSet" }),
-    fromBlock: 0n,
-  });
-  for (const l of logs) {
-    const ticker = TICKERS.find((x) => keccak256(toBytes(`local:${x}`)) === l.args.asset?.pythId);
-    if (ticker && l.args.token) tokens[ticker] = l.args.token;
-  }
+  Object.assign(tokens, await tickerTokens(chain.client, c.allowList));
   expect(Object.keys(tokens).sort()).toEqual([...TICKERS].sort());
   for (const a of [TRADER_A, TRADER_B, LP, FUNDER])
     await write(acct(0), usdg, usdgAbi, "mint", [a.address, 1_000_000_000_000n]);
   await write(FUNDER, usdg, usdgAbi, "approve", [c.router, 2n ** 255n]);
   await write(FUNDER, c.router, feeRouterAbi, "fundBounty", [100_000_000n]);
-  primary = await createKeeper(cfgFor(4), { prices, log });
+  primary = await createKeeper(cfgFor(4), { rounds, log });
 }, 600_000);
 
 afterAll(async () => {
@@ -239,24 +225,16 @@ describe("keeper on anvil over seven trading days", () => {
     await write(acct(0), usdg, usdgAbi, "setFrozen", [RECEIVER.address, true]);
   }, 300_000);
 
-  test("09:30: every open is recorded at tier A", async () => {
-    const s = await session(DAY.WED);
-    await chain.at(s.openTs + 5);
-    noAlerts(await idle(primary));
-    for (const t of Object.values(tokens)) {
-      const o = await openResult(t, DAY.WED);
-      expect([o.final_, o.tier]).toEqual([true, 3]);
-      const ms = await markets(t, DAY.WED);
-      await buy(TRADER_A, ms[ms.length - 1] as Address, 1, 10_000_000n); // the UPDOWN market trades again
-    }
-  }, 300_000);
-
   test("the bell: close, settle, distribute, sweep untraded first, queue, then every payout", async () => {
     const s = await session(DAY.WED);
     await chain.at(s.closeTs + 5);
     const rs = await idle(primary);
     noAlerts(rs);
-    for (const t of Object.values(tokens)) expect((await closeResult(t, DAY.WED)).tier).toBe(3);
+    for (const t of Object.values(tokens)) {
+      const r = await closeResult(t, DAY.WED);
+      expect([r.final_, r.dayVoid]).toEqual([true, 0]);
+      expect(r.roundId).toBeGreaterThan(0n);
+    }
     await expectDayDone(DAY.WED);
     const sent = rs.filter((r) => r.status === "sent");
     const idx = (pred: (r: ExecResult) => boolean) =>
@@ -299,10 +277,10 @@ describe("keeper on anvil over seven trading days", () => {
     noAlerts(await idle(primary));
     for (const t of Object.values(tokens))
       await buy(TRADER_A, (await markets(t, DAY.MON))[0] as Address, 1, 5_000_000n);
-    spare = await createKeeper(cfgFor(5, { actionDelaySeconds: 20 }), { prices, log });
+    spare = await createKeeper(cfgFor(5, { actionDelaySeconds: 20 }), { rounds, log });
     await chain.at(s.closeTs + 10);
     const early = await spare.tick();
-    expect(early.results.filter((r) => r.action.kind === "submitClose")).toEqual([]);
+    expect(early.results.filter((r) => r.action.kind === "settleClose")).toEqual([]);
     await chain.at(s.closeTs + 25);
     const late = await idle(spare);
     noAlerts(late);
@@ -320,65 +298,74 @@ describe("keeper on anvil over seven trading days", () => {
     noAlerts(await idle(primary));
     await expectDayDone(DAY.MON);
     const nvda = tokens.NVDA as Address;
-    const dup = await primary.execute({
-      kind: "submitClose",
-      token: nvda,
-      dayId: DAY.MON,
-      minTier: 1,
-      due: 0,
-    });
+    const dup = await primary.execute({ kind: "settleClose", token: nvda, dayId: DAY.MON, due: 0 });
     expect([dup.status, dup.errorName]).toEqual(["skipped", "AlreadyFinal"]);
     for (const t of Object.values(tokens))
       expect((await dayInfo(t, DAY.TUE)).createdTs).toBeGreaterThan(0n);
   }, 300_000);
 
-  test("Tuesday: a tier B close is finalised after the improvement window", async () => {
+  test("Tuesday: a close on the +150 bps strike voids that market and the range at TIE_ZONE; the rest resolve", async () => {
     const s = await session(DAY.TUE);
-    prices.plan = (req) =>
-      req.side === "close" && req.anchor === s.closeTs ? { tier: 2 } : undefined;
+    const nvda = tokens.NVDA as Address;
+    const ms = await markets(nvda, DAY.TUE);
+    expect(ms.length).toBe(7);
+    const strike = (
+      await read<{ edges: readonly bigint[] }>(ms[3] as Address, iLMSRMarketAbi, "config")
+    ).edges[0] as bigint;
+    rounds.plan = (req) =>
+      req.token.toLowerCase() === nvda.toLowerCase() && req.dayId === DAY.TUE
+        ? { price8: strike }
+        : undefined;
     await chain.at(s.openTs + 5);
     noAlerts(await idle(primary));
     for (const t of Object.values(tokens))
       await buy(TRADER_B, (await markets(t, DAY.TUE))[1] as Address, 0, 5_000_000n);
     await chain.at(s.closeTs + 5);
     noAlerts(await idle(primary));
-    const nvda = tokens.NVDA as Address;
-    const stored = await closeResult(nvda, DAY.TUE);
-    expect([stored.tier, stored.final_]).toEqual([2, false]);
-    await chain.at(s.closeTs + 600);
-    const mid = await idle(primary);
-    expect(mid.filter((r) => r.status === "sent" && r.action.kind === "submitClose")).toEqual([]);
-    await chain.at(Number(stored.firstSubmitTs) + 1_801);
-    noAlerts(await idle(primary));
-    expect((await closeResult(nvda, DAY.TUE)).final_).toBe(true);
+    rounds.plan = undefined;
+    const r = await closeResult(nvda, DAY.TUE);
+    expect([r.final_, r.dayVoid, r.price8]).toEqual([true, 0, strike]);
+    // The range's upper edge is the same +150 bps strike, so it ties too.
+    for (const i of [3, 6]) {
+      const m = ms[i] as Address;
+      expect([await state(m), await voidReasonOf(m)]).toEqual([2, 3]);
+    }
+    for (const i of [0, 1, 2, 4, 5]) expect(await state(ms[i] as Address)).toBe(1);
     await expectDayDone(DAY.TUE);
-    prices.plan = undefined;
   }, 300_000);
 
-  test("Wednesday: no price arrives, so voidExpired voids the day and the fee refunds are pushed", async () => {
+  test("Wednesday: every feed reverts, so no round is found and voidExpired voids the day", async () => {
     const s = await session(DAY.WED2);
     await chain.at(s.openTs + 5);
     noAlerts(await idle(primary));
     for (const t of Object.values(tokens))
       await buy(TRADER_B, (await markets(t, DAY.WED2))[0] as Address, 1, 5_000_000n);
-    prices.plan = (req) => (req.side === "close" && req.anchor === s.closeTs ? null : undefined);
+    const feeds = await Promise.all(
+      Object.values(tokens).map((t) => feedOf(chain.client, c.allowList, t)),
+    );
+    for (const f of feeds) await write(acct(0), f, mockProxyAbi, "setRevertAll", [true]);
     await chain.at(s.closeTs + 5);
-    noAlerts(await idle(primary));
+    const during = await idle(primary);
+    noAlerts(during);
+    expect(during.filter((r) => r.action.kind === "settleClose" && r.status === "sent")).toEqual(
+      [],
+    );
+    expect(during.some((r) => r.noRound === true)).toBe(true);
     await chain.at(s.closeTs + 7_201 + 5);
     noAlerts(await idle(primary));
-    prices.plan = undefined;
+    for (const f of feeds) await write(acct(0), f, mockProxyAbi, "setRevertAll", [false]);
     for (const t of Object.values(tokens)) {
       const r = await closeResult(t, DAY.WED2);
-      expect([r.final_, r.dayVoid]).toEqual([true, 6]);
+      expect([r.final_, r.dayVoid, r.roundId]).toEqual([true, 6, 0n]);
       for (const m of await markets(t, DAY.WED2)) expect(await state(m)).toBe(2);
     }
     await expectDayDone(DAY.WED2);
   }, 300_000);
 
-  test("Thursday: a fresh keeper after a restart catches up a missed open and close", async () => {
+  test("Thursday: a fresh keeper after a restart catches up a missed close", async () => {
     const s = await session(DAY.THU);
     await chain.at(s.closeTs + 2_400);
-    restarted = await createKeeper(cfgFor(4), { prices, log });
+    restarted = await createKeeper(cfgFor(4), { rounds, log });
     noAlerts(await idle(restarted));
     await expectDayDone(DAY.THU);
     for (const t of Object.values(tokens))
