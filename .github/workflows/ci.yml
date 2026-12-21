@@ -65,6 +65,7 @@ jobs:
         with: { version: v1.8.1 }
       - run: bun install --frozen-lockfile
       - run: bun run --cwd packages/core probe
+      - run: bun run --cwd packages/core feed-check
       - run: bun run contracts:test:fork
 
   keeper:

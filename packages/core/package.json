@@ -13,6 +13,7 @@
     "vectors": "bun run scripts/gen-vectors.ts",
     "scan": "bun run scripts/scan-tokens.ts",
     "probe": "bun run scripts/chain-probe.ts",
+    "feed-check": "bun run scripts/feed-check.ts",
     "guardians": "bun run scripts/guardian-sets.ts",
     "typecheck": "tsc --noEmit -p ."
   },

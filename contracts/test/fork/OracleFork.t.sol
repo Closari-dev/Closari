@@ -6,7 +6,16 @@ import {SettlementOracleHarness} from "../harness/SettlementOracleHarness.sol";
 import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
 import {Test, console2} from "forge-std/Test.sol";
 
-/// @notice Chain 4663: the close-round check on the real SPY and NVDA proxies (Chainlink settlement spec §9 "Fork
+/// @notice The EACAggregatorProxy views the gating and phase checks read.
+interface IEACProxy {
+    function aggregator() external view returns (address);
+    function accessController() external view returns (address);
+    function phaseId() external view returns (uint16);
+    function phaseAggregators(uint16 phaseId) external view returns (address);
+}
+
+/// @notice Chain 4663: the close-round check on the real SPY and NVDA proxies, and on every launch proxy the gated
+///         aggregator, round times and old-phase reads (Chainlink settlement spec §4.1, §4.2, §9 "Fork
 ///         tests"). Runs whenever RPC_4663 is set; skips otherwise.
 contract OracleForkTest is Test {
     uint64 internal constant CLOSE_20261117 = 1_794_949_200; // Tue 2026-11-17 16:00 ET (21:00 UTC)
@@ -75,5 +84,119 @@ contract OracleForkTest is Test {
 
     function test_closeRound_NVDA_20261117() public onlyFork {
         _checkRound("NVDA");
+    }
+
+    /// @dev Every launch proxy answers and has no access controller, and its current aggregator refuses a direct read:
+    ///      only the proxy has access (spec §2, D10), which is why the allow-list refuses an aggregator address (C16).
+    function test_launchAggregatorsAreGated_proxiesAnswer() public onlyFork {
+        string[] memory tickers = vm.parseJsonStringArray(cfg, ".tickers");
+        for (uint256 i; i < tickers.length; ++i) {
+            address feed = vm.parseJsonAddress(cfg, string.concat(".assets.", tickers[i], ".clFeed"));
+            assertEq(IEACProxy(feed).accessController(), address(0), tickers[i]);
+            (, int256 answer,,,) = AggregatorV3Interface(feed).latestRoundData();
+            assertGt(answer, 0, tickers[i]);
+            address agg = IEACProxy(feed).aggregator();
+            vm.expectRevert();
+            AggregatorV3Interface(agg).latestRoundData();
+        }
+    }
+
+    /// @dev Spec §4.1 reads `updatedAt` as the time of the block that wrote the round. A fork test cannot see that
+    ///      block (the D10 feed check does: `packages/core/scripts/feed-check.ts` finds the round's AnswerUpdated
+    ///      event in a block stamped exactly `updatedAt`). What it can pin: no round is stamped after the fork block,
+    ///      and the last rounds of the current phase are in time order, which the search over rounds relies on.
+    function test_roundTimes_notAfterTheBlock_inOrder() public onlyFork {
+        string[] memory tickers = vm.parseJsonStringArray(cfg, ".tickers");
+        for (uint256 i; i < tickers.length; ++i) {
+            AggregatorV3Interface feed =
+                AggregatorV3Interface(vm.parseJsonAddress(cfg, string.concat(".assets.", tickers[i], ".clFeed")));
+            (uint80 rid,, uint256 startedAt, uint256 updatedAt,) = feed.latestRoundData();
+            assertGt(updatedAt, 0, tickers[i]);
+            assertLe(updatedAt, block.timestamp, tickers[i]);
+            console2.log(tickers[i], "latest round age (s)", block.timestamp - updatedAt);
+            if (startedAt <= updatedAt) console2.log("  startedAt to updatedAt (s)", updatedAt - startedAt);
+            else console2.log("  startedAt is after updatedAt by (s)", startedAt - updatedAt);
+            uint256 later = updatedAt;
+            for (uint80 k = 1; k <= 5 && uint64(rid) > k; ++k) {
+                (,,, uint256 u,) = feed.getRoundData(rid - k);
+                assertGt(u, 0, tickers[i]);
+                assertLe(u, later, tickers[i]);
+                later = u;
+            }
+        }
+    }
+
+    /// @dev Spec §4.2: the proxy routes an old phase's ids to that phase's aggregator, which still grants the proxy
+    ///      access, and an unknown round of an old phase answers zeros or reverts. Checked on every launch proxy past
+    ///      phase 1, with the phase-boundary close round through the harness. At M8s every launch proxy is in phase 1
+    ///      (the 2026-12-20 round walk), so until a proxy changes aggregator this logs that and checks only the phase id.
+    function test_oldPhasesStayReadable_throughTheProxy() public onlyFork {
+        string[] memory tickers = vm.parseJsonStringArray(cfg, ".tickers");
+        uint256 checked;
+        for (uint256 i; i < tickers.length; ++i) {
+            address feed = vm.parseJsonAddress(cfg, string.concat(".assets.", tickers[i], ".clFeed"));
+            (uint80 latest,,,,) = AggregatorV3Interface(feed).latestRoundData();
+            uint16 phase = uint16(latest >> 64);
+            assertEq(IEACProxy(feed).phaseId(), phase, tickers[i]);
+            if (phase <= 1) continue;
+            ++checked;
+            _checkOldPhase(tickers[i], feed, phase);
+        }
+        if (checked == 0) console2.log("every launch proxy is in phase 1 at this block: no earlier phase to read");
+    }
+
+    function _checkOldPhase(string memory ticker, address feed, uint16 phase) internal view {
+        AggregatorV3Interface f = AggregatorV3Interface(feed);
+        uint80 base = uint80(uint256(phase - 1) << 64);
+        assertTrue(IEACProxy(feed).phaseAggregators(phase - 1) != address(0), ticker);
+        (, int256 a1,, uint256 u1,) = f.getRoundData(base | 1);
+        assertGt(u1, 0, ticker);
+        assertGt(a1, 0, ticker);
+        uint64 last = _lastOfPhase(f, base);
+        (bool known, bool reverted) = _probe(f, base | (last + 1));
+        assertFalse(known, ticker);
+        console2.log(ticker, "old phase", phase - 1);
+        console2.log("  answers through the proxy up to round", last);
+        console2.log(reverted ? "  its unknown round reverts" : "  its unknown round answers zeros");
+        _checkPhaseBoundary(ticker, feed, phase, base | last);
+    }
+
+    /// @dev The phase-boundary close round: a bell one second before the current phase's earliest round selects the
+    ///      old phase's last round, read through the proxy, with the unknown round after it taken as absent.
+    function _checkPhaseBoundary(string memory ticker, address feed, uint16 phase, uint80 lastOldId) internal view {
+        AggregatorV3Interface f = AggregatorV3Interface(feed);
+        (,,, uint256 curStart,) = f.getRoundData(uint80((uint256(phase) << 64) | 1));
+        (,,, uint256 lastOld,) = f.getRoundData(lastOldId);
+        if (curStart == 0 || lastOld >= curStart) return;
+        (int256 answer, uint256 updatedAt,) = h.closeRound(feed, lastOldId, uint64(curStart - 1));
+        assertGt(answer, 0, ticker);
+        assertEq(updatedAt, lastOld, ticker);
+    }
+
+    /// @dev (known, reverted) for one round read through the proxy; known means updatedAt != 0.
+    function _probe(AggregatorV3Interface f, uint80 id) internal view returns (bool known, bool reverted) {
+        try f.getRoundData(id) returns (uint80, int256, uint256, uint256 u, uint80) {
+            known = u != 0;
+        } catch {
+            reverted = true;
+        }
+    }
+
+    /// @dev The last round of the phase at `base` that answers through the proxy, given that its round 1 does.
+    function _lastOfPhase(AggregatorV3Interface f, uint80 base) internal view returns (uint64) {
+        uint64 lo = 1;
+        uint64 hi = 2;
+        while (hi <= type(uint32).max) {
+            (bool known,) = _probe(f, base | hi);
+            if (!known) break;
+            (lo, hi) = (hi, hi * 2);
+        }
+        while (hi - lo > 1) {
+            uint64 mid = lo + (hi - lo) / 2;
+            (bool known,) = _probe(f, base | mid);
+            if (known) lo = mid;
+            else hi = mid;
+        }
+        return lo;
     }
 }

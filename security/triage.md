@@ -41,41 +41,25 @@ The gate matches at `Contract.function` level: a second finding of the same dete
 |---|---|---|---|---|---|
 | `src/lib/PriorMath.sol` | 90 | 77 | 49/50 | 7/9 | `PriorMath.sol:32` and `:33` clamp the A&S tail to [0, 1e18]. No tested input reaches either clamp (the polynomial and density keep the tail inside the range for the inputs exercised, `testFuzz_cdf_monotoneAndBounded` fuzzes it); they are kept as guards against rounding. |
 
-## Gas
-
-| Measurement | Gas | Brief estimate |
-|---|---|---|
-| `listDay` (8 markets, mock pool), `test_firstListing_createsEightConfiguredMarkets` | 4,037,449 (`.gas-snapshot`) | ≈ 1.6M |
-
-Forge's per-test gas excludes `setUp`, so this figure is the `listDay` call itself plus the mock market's storage-heavy `initialize` (the mock stores the whole `Config`, including the edges array, for test assertions), plus the test body's own calls (building the Pyth update, predicting addresses, assertions). It exceeds the brief's estimate and is recorded so later changes are compared against the snapshot (`snapshot:check`, tolerance 5). Re-measure with the real `LMSRMarket` in M2 for the keeper's gas budget.
-
 ## Gas (M2)
 
-Measured 2026-11-21.
+Measured 2026-11-21. The M1 and M2 `listDay` rows (8 markets, a Pyth update in the call) are replaced by "Gas and sizes (M8s)".
 
 | Measurement | Gas | Target |
 |---|---|---|
-| `listDay` (8 real `LMSRMarket` clones, mock pool), `MarketFactoryLMSR.t.sol` `test_listDay_gas_realMarket` (`gasleft()` around `_listFri()`) | 5,592,172 | < 8,000,000 (asserted) |
 | `buy` of 10 shares, first-time buyer, cold storage (`vm.cool` on market, USDG, NVDA and pool), real USDG and NVDA on a 4663 fork, `test/fork/MarketFork.t.sol` | 262,143 | 180,000 (reported, not asserted; sanity bound 300,000 asserted) |
-
-`listDay` rose from 4.04M (mock market) to 5.59M: each real clone stores its prior, edges, virtual quantities and checkpoints at `initialize`. The keeper's gas budget must cover this per token and day.
 
 Buy target missed by 82,143 (re-measured 2026-11-22 after the single-rounding fee fix, +418 gas); CA stop = 4 cold staticcalls; decision deferred to M8 (M2 spec §13). The figure also includes the mock pool's `onMark` writes (one of them a first write to a zero slot), which the M7 pool replaces.
 
 ## Gas (M3)
 
-Measured 2026-11-23 with `forge test --gas-report`. The first five come from `test/SettlementE2E.t.sol` (one SettlementOracle and 8 real markets); `voidMarket` is the median from `test/LMSRMarketClaims.t.sol` (direct call on a market, 4 calls), because the end-to-end day does not void.
+Measured 2026-11-23 with `forge test --gas-report`. `claim` and `sweep` come from `test/SettlementE2E.t.sol` (one SettlementOracle and 8 real markets); `voidMarket` is the median from `test/LMSRMarketClaims.t.sol` (direct call on a market, 4 calls), because the end-to-end day does not void. The Pyth-era settlement rows (`submitClose`, `recordOpen`, `settleMarkets` over 8 markets) and the M3 sizes are replaced by "Gas and sizes (M8s)".
 
 | Call | Gas |
 |---|---|
-| `submitClose` | 276,952 |
-| `recordOpen` | 421,942 |
-| `settleMarkets` (8 markets, resolve each) | 662,526 |
 | `claim` (resolved winner; range 22,831 to 87,466) | 87,466 |
 | `sweep` (median of 8; range 202,359 to 264,703) | 210,917 |
 | `voidMarket` | 170,309 |
-
-Final runtime sizes: `LMSRMarket` 23,419 B (gate 23,500), `SettlementOracle` 17,854 B, `MarketSettlement` 13,195 B.
 
 ## Gas (M7)
 
@@ -98,16 +82,35 @@ Final runtime sizes: `HousePool` 14,588 B, `FeeRouter` 6,414 B, `ClsrStaking` 3,
 
 `settleClose` reads the asset's proxy with plain calls (`latestRoundData`, the hinted round, the round after it, the first round of the current phase): if the proxy reverts, the call reverts, and after the settle window `voidExpired` ends the day as `NO_PRICE` (Chainlink settlement spec §4.2). The one read whose revert counts as "absent" is the round after the hint in the previous phase, because an older aggregator reverts for a round it never wrote. That read runs in `try` with a fixed `CL_GAS = 200,000` stipend, and the oracle first requires `gasleft() ≥ CL_GAS + CL_GAS/63 + 10,000`, so EIP-150's 63/64 rule always forwards the whole stipend: a caller cannot starve the read to make a wrong hint pass (`test_hint_gasStarvation_neverFakesAnAbsentRound`). Slither's `unused-return` on these reads is T9.
 
+Two facts about the real 4663 proxies back the close rule, and the fork job checks them on every launch proxy (`test/fork/OracleFork.t.sol`, and `bun run --cwd packages/core feed-check`, the D10 check):
+
+- **`updatedAt` is the time the round was written** (spec §4.1). The fork tests check that no round is stamped after the fork block and that the last rounds of the current phase are in time order; a fork test cannot see which block wrote a round. The feed check can: it finds the latest round's `AnswerUpdated` event on the current aggregator in a block stamped exactly `updatedAt`, and fails the feed otherwise. It checks the latest round of each feed at the time it runs, not every historical round.
+- **Old phases stay readable through the proxy** (spec §4.2): where a proxy is past phase 1, the fork test and the feed check read the previous phase's rounds through the proxy, find its last round, and report whether its unknown round answers zeros or reverts (either counts as absent); the fork test also settles the phase-boundary hint through the harness. At M8s every launch proxy is in phase 1 (the 2026-12-20 round walk), so this fact is not yet observed on 4663: the tests log that and check only that the proxy's `phaseId()` matches the phase in its round ids. Until a launch proxy changes aggregator it is covered by the `MockProxy` unit tests in `test/SettlementOracleClose.t.sol` (an old phase that answers zeros for an unknown round, and one that reverts).
+
+## Gas and sizes (M8s)
+
+Measured on the M8s tree with `forge test --gas-report` (`test/SettlementE2E.t.sol`: one oracle and the seven real markets of the C13 template; `test/MarketFactoryLMSR.t.sol` for `listDay` with real clones) and `forge build --sizes`.
+
+| Call or contract | Gas or runtime size |
+|---|---|
+| `settleClose` (the latest round, about four proxy reads and four token reads) | 153,061 |
+| `voidExpired` (median of 5, `test/SettlementOracleClose.t.sol`; range 39,127 to 80,928) | 58,348 |
+| `settleMarkets` (7 markets) | 601,002 |
+| `listDay` (7 real `LMSRMarket` clones, bootstrap reference; median of 5, one of them a previous-close listing; range 4,687,397 to 4,789,606) | 4,789,606 |
+| `LMSRMarket` runtime (gate 23,500) | 21,991 B |
+| `SettlementOracle` runtime | 10,342 B |
+| `MarketFactory` runtime | 17,970 B |
+| `MarketSettlement` runtime | 12,404 B |
+| `StockTokenAllowList` runtime | 3,752 B |
+
+`test_listDay_gas_realMarket` logs 4,888,844 for a bootstrap listing measured with `gasleft()` around the call (asserted below 8,000,000).
+
 ## Gas (M4)
 
-Measured by the keeper's anvil end-to-end run (three tokens, eight markets each; `bun run keeper:e2e`, then `apps/keeper/gas-report.local.json`). Max / mean gas per action:
+Measured by the keeper's anvil end-to-end run (three tokens, eight markets each; `bun run keeper:e2e`, then `apps/keeper/gas-report.local.json`). Max / mean gas per action. The settlement and listing rows of this run (`listDay`, `recordOpen`, `submitClose`, `settle`, `finalizeClose`, `voidExpired`, `voidNoOpen`) were the Pyth path and are replaced by "Gas and sizes (M8s)"; the keeper's end-to-end run measures the round path again once the keeper settles from Chainlink rounds.
 
 | Action | Max | Mean |
 |---|---|---|
-| listDay | 5,680,220 | 5,555,214 |
-| recordOpen | 443,414 | 420,614 |
-| submitClose | 316,306 | 276,494 |
-| settle | 1,553,581 | 979,578 |
 | distribute | 208,254 | 171,349 |
 | sweep | 224,066 | 174,914 |
 | processQueue | 122,726 | 122,726 |
@@ -115,10 +118,7 @@ Measured by the keeper's anvil end-to-end run (three tokens, eight markets each;
 | claimBounty | 67,289 | 51,743 |
 | claimTreasury | 64,755 | 53,355 |
 | claimWithdrawal | 63,687 | 51,419 |
-| finalizeClose | 126,996 | 104,196 |
-| voidExpired | 92,315 | 92,315 |
-| voidNoOpen | 256,838 | 256,838 |
 
-The report has three keepers: the primary, the hot spare (Monday) and the keeper restarted on Thursday, which voids the missed opens with `voidNoOpen` before catching up the close. Max is the largest of the three; mean is the primary's, except `voidNoOpen`, which only the restarted keeper sent.
+The report has three keepers: the primary, the hot spare (Monday) and the keeper restarted on Thursday. Max is the largest of the three; mean is the primary's.
 
-A trading day for 12 tokens: about 12 × (listDay + recordOpen + submitClose + settle) + 96 × (distribute or sweep) + claims.
+A trading day for 12 tokens: about 12 × (listDay + settleClose + settleMarkets) + 96 × (distribute or sweep) + claims.

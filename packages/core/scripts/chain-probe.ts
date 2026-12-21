@@ -36,7 +36,6 @@ check(blobRejected, "BLOBBASEFEE is rejected (Arbitrum) — contracts must not u
 
 const present: Record<string, Address> = {
   USDG: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
-  PythCore: "0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a",
   Multicall3: "0xcA11bde05977b3631167028862bE2a173976CA11",
   Create2Deployer: "0x4e59b44847b379578588920ca78fbf26c0b4956c",
   Permit2: "0x000000000022D473030F116dDEE9F6B43aC78BA3",
