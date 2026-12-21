@@ -13,8 +13,8 @@ import {StockTokenAllowList} from "../src/StockTokenAllowList.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
 import {IUSDG} from "../src/interfaces/external/IUSDG.sol";
-import {MockAggregator} from "../test/mocks/MockAggregator.sol";
 import {MockBeacon} from "../test/mocks/MockBeacon.sol";
+import {MockProxy} from "../test/mocks/MockProxy.sol";
 import {MockPythUnique} from "../test/mocks/MockPythUnique.sol";
 import {MockStockToken} from "../test/mocks/MockStockToken.sol";
 import {MockUSDG} from "../test/mocks/MockUSDG.sol";
@@ -222,7 +222,7 @@ contract DeployLocal is Script {
                 );
             }
         } else {
-            _setAsset(dep, dep.nvda, address(new MockAggregator(8, "RHNVDA / USD")), "NVDA");
+            _setAsset(dep, dep.nvda, address(new MockProxy(8, "RHNVDA / USD")), "NVDA");
             _extraLocalTokens(dep);
         }
 
@@ -313,7 +313,7 @@ contract DeployLocal is Script {
         for (uint256 i; i < tickers.length; ++i) {
             if (keccak256(bytes(tickers[i])) == keccak256("NVDA")) continue;
             address token = address(new MockStockToken(1e18));
-            _setAsset(dep, token, address(new MockAggregator(8, string.concat("RH", tickers[i], " / USD"))), tickers[i]);
+            _setAsset(dep, token, address(new MockProxy(8, string.concat("RH", tickers[i], " / USD"))), tickers[i]);
             console2.log(string.concat("token    ", tickers[i]), token);
         }
     }

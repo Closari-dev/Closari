@@ -7,11 +7,11 @@ import {StockTokenAllowList} from "../../src/StockTokenAllowList.sol";
 import {IExchangeCalendar} from "../../src/interfaces/IExchangeCalendar.sol";
 import {ISettlementOracle} from "../../src/interfaces/ISettlementOracle.sol";
 import {IStockTokenAllowList} from "../../src/interfaces/IStockTokenAllowList.sol";
-import {MockAggregator} from "../mocks/MockAggregator.sol";
 import {MockBeacon} from "../mocks/MockBeacon.sol";
 import {MockFeeRouter} from "../mocks/MockFeeRouter.sol";
 import {MockHousePool} from "../mocks/MockHousePool.sol";
 import {MockMarket} from "../mocks/MockMarket.sol";
+import {MockProxy} from "../mocks/MockProxy.sol";
 import {MockSettlementOracle} from "../mocks/MockSettlementOracle.sol";
 import {MockStockToken} from "../mocks/MockStockToken.sol";
 import {MockPyth} from "@pythnetwork/pyth-sdk-solidity/MockPyth.sol";
@@ -45,7 +45,7 @@ abstract contract Fixture is Test {
 
     MockBeacon internal beacon;
     MockStockToken internal nvda;
-    MockAggregator internal feed;
+    MockProxy internal feed;
     MockPyth internal pyth;
     MockHousePool internal pool;
     MockSettlementOracle internal oracle;
@@ -62,7 +62,7 @@ abstract contract Fixture is Test {
         vm.warp(THU_OPEN - 3 hours);
         beacon = new MockBeacon(makeAddr("implementation"));
         nvda = new MockStockToken(1e18);
-        feed = new MockAggregator(8, "RHNVDA / USD");
+        feed = new MockProxy(8, "RHNVDA / USD");
         pyth = new MockPyth(120, 1);
         marketImpl = MockMarket(_impl());
         _deployCore(_pythFor());

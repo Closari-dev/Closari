@@ -324,3 +324,47 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
 - Change: none. The wallet-connected site (`apps/site`) reads the frozen interfaces and generated ABIs from `@closari/core` and calls only existing functions; no contract, interface or ABI file is edited, and `abi:check` is unchanged.
 - Why: M5b is a client of the contracts and of the M5a API. The two recovery pages list existing exits only (market `claim`, pool `withdrawInstant`, `requestWithdraw`, `processQueue`, `claimWithdrawal(receiver)`, staking `unstake`, the oracle's permissionless fallbacks).
 - Affects: nothing in M1 to M4 or M7. M5a: the site relies on its API shapes (quote, build, relay, status, keys); M8: deploy steps set the live build variables and use the nginx header file the build writes.
+
+
+### 2026-12-21 — ISettlementOracle: Chainlink close round, no Pyth, no tiers, no opens
+
+- Change: replaces `submitClose`, `finalizeClose`, `recordOpen`, `finalizeOpen`, `voidNoOpen` and `openResult` with
+  `settleClose(address token, uint32 dayId, uint80 roundId)`; `PriceResult` and `Tier` become `CloseResult`
+  (`price8`, `roundId`, `updatedAt`, `final_`, `dayVoid`); `closeResult` returns it; events `CloseSubmitted`,
+  `CrossCheck`, `OpenRecorded` and `OpenFinal` are replaced by `CloseSettled`; `DayFinal` stays; `setBounties`,
+  `bounties` and `BountiesSet` lose the open bounty; `VoidReason` appends `STALE` and retires `CONF_WIDE`,
+  `DIVERGENCE` and `NO_OPEN` (values kept); errors `TierNotHigher`, `WrongFeed`, `InsufficientFee`,
+  `NoUpDownMarket` and `BadOpen` are removed. Every function is non-payable.
+- Why: the user chose Chainlink as the only settlement source on 2026-12-21 (Chainlink settlement spec C1). The
+  close is the last proxy round at or before the bell, final at once; UP/DOWN is removed because a ±0.5% open makes
+  it void too often (spec §5).
+- Affects: M3 oracle and tests, M4 keeper (settle with a round hint; no opens, no finalise), M5a indexer and API
+  (events, bundles, status), M5b settlement page, M6 settlement tools and rule text, M8 replay, deploy and launch
+  check.
+
+### 2026-12-21 — IMarketFactory: Chainlink listing reference, tie band snapshot, template without UP/DOWN
+
+- Change: `listDay(address token, uint32 dayId)` is non-payable and takes no price data; `DayInfo` drops `pythId`
+  and adds `tieBandBps` and `refRoundId`; `DayListed` adds `refRoundId`; `setTemplate`, `template` and `TemplateSet`
+  drop `upDown`; errors `ReferenceUpdateRequired`, `InsufficientFee`, `WrongFeed` and `ReferenceConfidenceTooWide`
+  are removed and `ReferenceStale(uint256)` is added; skip reason 5 is retired and reason 6 (RANGE bucket narrower
+  than three tie bands) is added; `Kind.UPDOWN` is reserved and never listed.
+- Why: the bootstrap reference comes from the proxy's latest round with staleness and scale guards; the band is
+  snapshotted so a timelock change never moves a listed day (I17) (spec §6, §8).
+- Affects: M4 keeper (listing without a reference fetch), M5a indexer (`DayListed`, skips, `dayInfo`), M5b site and
+  M6 tools (no UP/DOWN), M8 deploy, launch batch and manifest.
+
+### 2026-12-21 — ILMSRMarket: open reference removed
+
+- Change: removes `setOpenReference(int64,uint64)` and the errors `AwaitingOpen`, `OpenAlreadySet` and `NotUpDown`;
+  `checkpoints()` keeps its shape with `ts[1]` always 0; `Config.kind == UPDOWN` is rejected as `BadConfig`.
+- Why: UP/DOWN markets are removed (spec §5).
+- Affects: M3 oracle (no open push), M5a indexer (no open checkpoint), M5b and M6 (no UP/DOWN views).
+
+### 2026-12-21 — IStockTokenAllowList: Asset without Pyth, with a tie band
+
+- Change: `Asset` drops `pythId` and `budgetUpDown` and adds `uint16 tieBandBps` (§10.4 order); `setAsset` also
+  requires a live proxy answer (`latestRoundData().answer > 0`) and a band within [25, 200] bps.
+- Why: no Pyth feed exists to map; the band is per feed because Chainlink sets the deviation threshold per feed; the
+  live-answer check rejects an aggregator address, whose direct reads are gated (spec §6.2, C16).
+- Affects: M5a indexer (`AssetSet`), M8 manifest and launch batch.

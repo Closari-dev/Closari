@@ -15,6 +15,9 @@ library Constants {
     uint16 internal constant MAX_DISCOUNT_BPS = 3_000;
     uint16 internal constant MIN_VOL_BPS = 25;
     uint16 internal constant MAX_VOL_BPS = 2_000;
+    uint64 internal constant CL_STALE_MAX = 87_300; // Chainlink heartbeat (86,400 s) plus 15 minutes (C8)
+    uint16 internal constant MIN_TIE_BAND_BPS = 25; // per-asset tie band bounds (C12)
+    uint16 internal constant MAX_TIE_BAND_BPS = 200;
     uint256 internal constant B_MIN = 1e8; // 100 shares, base units
     uint256 internal constant B_MAX = 1e12; // 1e6 shares, base units
 }

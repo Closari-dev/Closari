@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity 0.8.28;
+
+import {MockAggregator} from "./mocks/MockAggregator.sol";
+import {MockProxy} from "./mocks/MockProxy.sol";
+import {Test} from "forge-std/Test.sol";
+
+/// @notice The test and anvil stand-in for a 4663 EACAggregatorProxy (Chainlink settlement spec §9 "Mocks").
+contract MockProxyTest is Test {
+    MockProxy internal p;
+
+    function setUp() public {
+        vm.warp(1_795_000_000);
+        p = new MockProxy(8, "RHNVDA / USD");
+    }
+
+    function _id(uint256 phase, uint256 n) internal pure returns (uint80) {
+        return uint80((phase << 64) | n);
+    }
+
+    function test_shape() public view {
+        assertEq(p.decimals(), 8);
+        assertEq(p.description(), "RHNVDA / USD");
+        assertEq(p.version(), 6);
+        assertEq(p.phaseId(), 1);
+        assertEq(p.aggregator(), address(p.phaseAggregators(1)));
+        assertEq(p.accessController(), address(0));
+        (uint80 rid, int256 answer,, uint256 updatedAt,) = p.latestRoundData();
+        assertEq(rid, _id(1, 0), "an empty phase answers round 0");
+        assertEq(answer, 0);
+        assertEq(updatedAt, 0);
+    }
+
+    function test_push_appendsToTheCurrentPhase() public {
+        assertEq(p.push(100e8, 1_795_000_000), _id(1, 1));
+        assertEq(p.push(101e8, 1_795_000_100), _id(1, 2));
+        (uint80 rid, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 inRound) = p.latestRoundData();
+        assertEq(rid, _id(1, 2));
+        assertEq(answer, 101e8);
+        assertEq(startedAt, 1_795_000_100);
+        assertEq(updatedAt, 1_795_000_100);
+        assertEq(inRound, _id(1, 2));
+        (, answer,, updatedAt,) = p.getRoundData(_id(1, 1));
+        assertEq(answer, 100e8);
+        assertEq(updatedAt, 1_795_000_000);
+    }
+
+    function test_setRoundFull_keepsStartedAt() public {
+        p.setRoundFull(_id(1, 7), 99e8, 1_795_000_000, 1_795_000_012);
+        (uint80 rid,, uint256 startedAt, uint256 updatedAt,) = p.getRoundData(_id(1, 7));
+        assertEq(rid, _id(1, 7));
+        assertEq(startedAt, 1_795_000_000);
+        assertEq(updatedAt, 1_795_000_012);
+        assertEq(p.phaseAggregators(1).latestRound(), 7);
+    }
+
+    function test_unknownRound_answersZeros_orRevertsLikeAnOlderAggregator() public {
+        p.push(100e8, 1_795_000_000);
+        (, int256 answer,, uint256 updatedAt,) = p.getRoundData(_id(1, 5));
+        assertEq(answer, 0);
+        assertEq(updatedAt, 0);
+        p.setRevertOnMissing(true);
+        vm.expectRevert(bytes("No data present"));
+        p.getRoundData(_id(1, 5));
+        p.getRoundData(_id(1, 1)); // a written round still answers
+    }
+
+    function test_writeToTheNextPhase_startsIt_oldPhaseStaysReadable() public {
+        p.push(100e8, 1_795_000_000);
+        p.setRound(_id(2, 1), 102e8, 1_795_000_500);
+        assertEq(p.phaseId(), 2);
+        (uint80 rid, int256 answer,,,) = p.latestRoundData();
+        assertEq(rid, _id(2, 1));
+        assertEq(answer, 102e8);
+        (, answer,,,) = p.getRoundData(_id(1, 1));
+        assertEq(answer, 100e8, "the proxy routes an old phase's ids to that phase's aggregator");
+        assertTrue(address(p.phaseAggregators(1)) != address(p.phaseAggregators(2)));
+    }
+
+    function test_addPhase_startsAnEmptyPhase() public {
+        p.push(100e8, 1_795_000_000);
+        p.addPhase();
+        assertEq(p.phaseId(), 2);
+        (uint80 rid,,, uint256 updatedAt,) = p.latestRoundData();
+        assertEq(rid, _id(2, 0));
+        assertEq(updatedAt, 0);
+        assertEq(p.push(103e8, 1_795_000_900), _id(2, 1));
+    }
+
+    function test_unknownPhase_reverts() public {
+        vm.expectRevert(bytes("no such phase"));
+        p.setRound(_id(3, 1), 1, 1);
+        vm.expectRevert(bytes("no such phase"));
+        p.getRoundData(_id(2, 1));
+        vm.expectRevert(bytes("no such phase"));
+        p.getRoundData(_id(0, 1));
+    }
+
+    function test_aggregatorsAreGated_likeOnChain4663() public {
+        p.push(100e8, 1_795_000_000);
+        MockAggregator a = p.phaseAggregators(1);
+        assertEq(a.reader(), address(p));
+        vm.expectRevert(bytes("No access"));
+        a.latestRoundData();
+        vm.expectRevert(bytes("No access"));
+        a.getRoundData(1);
+        p.latestRoundData(); // the proxy may read
+        p.setRound(_id(2, 1), 101e8, 1_795_000_100);
+        MockAggregator a2 = p.phaseAggregators(2);
+        vm.expectRevert(bytes("No access"));
+        a2.latestRoundData();
+    }
+
+    function test_revertAll_and_accessController() public {
+        p.push(100e8, 1_795_000_000);
+        p.setRevertAll(true);
+        vm.expectRevert(bytes("proxy disabled"));
+        p.latestRoundData();
+        vm.expectRevert(bytes("proxy disabled"));
+        p.getRoundData(_id(1, 1));
+        p.setRevertAll(false);
+        p.latestRoundData();
+        p.setAccessController(address(0xAC));
+        assertEq(p.accessController(), address(0xAC));
+    }
+
+    function test_aggregator_ungatedUse_andDisable() public {
+        MockAggregator a = new MockAggregator(8, "RHSPY / USD");
+        a.setRound(uint80((uint256(9) << 64) | 3), 5e8, 1_795_000_000); // the phase bits are ignored: key 3
+        (uint80 rid, int256 answer,,,) = a.latestRoundData();
+        assertEq(rid, 3);
+        assertEq(answer, 5e8);
+        a.setRevertAll(true);
+        vm.expectRevert(bytes("aggregator disabled"));
+        a.getRoundData(3);
+    }
+}
