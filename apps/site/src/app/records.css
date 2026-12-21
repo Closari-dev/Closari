@@ -107,6 +107,42 @@
   margin: 0 0 14px;
 }
 
+/* Settlement markets: a table that fits the panel on desktop, one card per market on a phone. */
+.live-table td.live-settle-cell {
+  white-space: normal;
+}
+.live-line {
+  display: block;
+}
+.live-line + .live-line {
+  margin-top: 4px;
+}
+.live-muted {
+  color: var(--muted);
+}
+.live-market-cards {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.live-market-cards > li + li {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 767px) {
+  .live-markets-wide {
+    display: none;
+  }
+  .live-market-cards {
+    display: block;
+  }
+  .live-market-cards .live-facts dd {
+    text-align: right;
+  }
+}
+
 /* Settlement picker. */
 .live-picker {
   display: flex;

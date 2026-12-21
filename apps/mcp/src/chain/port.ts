@@ -1,5 +1,6 @@
 // The narrow chain interface the recovery-mode reader uses (spec D31–D33), so tests can fake it. viemPort is the real
 // one. Errors leave the port as fixed codes only: the RPC URL can hold a provider key, and viem's texts carry it.
+import { proof } from "@closari/core";
 import { ERROR_ABI, isPagingError, type LogQuery, revertName, withErrors } from "@closari/service";
 import {
   type Abi,
@@ -60,11 +61,19 @@ function rawRevertName(e: unknown): string | undefined {
 }
 
 /** Every chain error as a fixed code (D33): a decoded revert is SIMULATION_REVERTED with its name only; anything
- *  else is CHAIN_UNAVAILABLE. The error's own text never passes: it can hold the RPC URL. */
+ *  else is CHAIN_UNAVAILABLE. The error's own text never passes: it can hold the RPC URL.
+ *
+ *  `details.absent` is core's `proof.isRevert` on the original error: true only for the contract's own answer (a
+ *  revert or an empty return), never for out of gas or a node's gas cap, which viem can also report as a revert with
+ *  a reason. Only the settlement verifier reads it (ChainReader.proofReader); tool output leaves it out (errors.ts). */
 export function chainFailure(e: unknown): ApiFailure {
   if (e instanceof ApiFailure) return e;
   const name = revertName(e) ?? rawRevertName(e);
-  if (name) return new ApiFailure("SIMULATION_REVERTED", CHAIN_REVERTED, 0, { error: name });
+  if (name)
+    return new ApiFailure("SIMULATION_REVERTED", CHAIN_REVERTED, 0, {
+      error: name,
+      absent: proof.isRevert(e),
+    });
   return new ApiFailure("CHAIN_UNAVAILABLE", MCP_MESSAGES.CHAIN_UNAVAILABLE, 0);
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { settlement } from "@closari/core";
 import { haltRule, outcomeRule, SETTLEMENT_RULE, VOID_RULE } from "../../src/copy/rules.ts";
 import { encodeMarket, type MarketRow, marketKind, tieBandOf } from "../../src/procs/encode.ts";
+import { encodePosition, type PosRow } from "../../src/procs/positions.ts";
 
 const row = (o: Partial<MarketRow> = {}): MarketRow => ({
   address: Buffer.alloc(20, 0xa0),
@@ -82,5 +83,29 @@ describe("market encoding (Chainlink settlement spec §11.7, §11.9)", () => {
     expect(
       encodeMarket(row({ kind: 0, n: 2, edges_price8: ["19100000000"] })).rule.outcome,
     ).toContain("above 191.00");
+  });
+});
+
+describe("position encoding", () => {
+  const row = (kind: number): PosRow => ({
+    market: Buffer.from("00000000000000000000000000000000000000a1", "hex"),
+    ticker: "NVDA",
+    day_id: 20782,
+    kind,
+    state: 0,
+    winner: null,
+    void_reason: null,
+    halt_ts: "2026-11-25 20:50:00+00",
+    outcome: 1,
+    shares: "1000000",
+    fees_paid: "0",
+    net_paid: "0",
+    last_prices: null,
+    prior_wad: [],
+  });
+  test("kind is ABOVE or RANGE, as on markets; the reserved kind 2 is an error, never UPDOWN", () => {
+    expect(encodePosition(row(0)).kind).toBe("ABOVE");
+    expect(encodePosition(row(1)).kind).toBe("RANGE");
+    expect(() => encodePosition(row(2))).toThrow("reserved format");
   });
 });

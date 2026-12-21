@@ -717,6 +717,10 @@
   color: var(--muted);
   line-height: 1.4;
 }
+/* Market terms: the edges, the void zones and each rule sentence read as separate paragraphs. */
+.market-terms p + p {
+  margin-top: 10px;
+}
 .proof-heading {
   display: flex;
   align-items: center;

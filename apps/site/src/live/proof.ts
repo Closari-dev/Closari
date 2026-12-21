@@ -30,8 +30,16 @@ export const CHAIN_SKIPPED_TEXT = {
   noContract:
     "The chain check did not run: the network this site is configured for has no contract at this record's feed address.",
   unreachable: "The chain check did not run: this site's network connection did not answer.",
+  expired:
+    "The chain check did not run: the day expired without a close round, so there was no round to read from the feed.",
+  belowLevel1:
+    "The chain check did not run: the record did not pass every check on the record alone, so nothing was read from the feed.",
 } as const;
 export type ChainSkipped = keyof typeof CHAIN_SKIPPED_TEXT;
+
+/** A chain run in which a feed read failed: the checks that needed it did not run (the notes say which). */
+export const CHAIN_UNREAD_NOTE =
+  "This browser could not read the Chainlink feed through this site's network connection, so the chain checks that needed those reads did not run. The level shown is what the record alone supports.";
 
 export const CHAIN_VOID_NOTE =
   "Below level 3, corporate-action and oracle-pause voids are taken from the record, not recomputed.";
@@ -204,12 +212,15 @@ export type BrowserCheck = {
   skipped: ChainSkipped | null;
 };
 
+/** Notes are shown as text: anything that still looks like a URL is blanked (core already uses safeErrorText). */
+const noUrls = (n: string) => n.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<url>");
+
 function runOf(bundle: Settlement, v: proof.BundleCheck): CheckRun {
   return {
     level: v.level,
     ok: v.ok,
     checks: Object.entries(v.checks),
-    notes: v.notes,
+    notes: v.notes.map(noUrls),
     recomputeOk: v.recomputeOk,
     rpc: v.rpc,
     markets: bundle.markets.map((m, i) => ({
@@ -241,7 +252,40 @@ export async function checkInBrowser(
   if (!code || code === "0x") return { offline, chain: null, skipped: "noContract" };
   const reader = proof.viemChainReader(client, false);
   const chain = runOf(bundle, await proof.verifyBundle(bundle, reader));
+  // The verifier reads the feed only for a record that passes level 1 with a close round: otherwise nothing was read.
+  if (chain.rpc === "none")
+    return {
+      offline,
+      chain: null,
+      skipped: bundle.close.finalKind === "expired" ? "expired" : "belowLevel1",
+    };
   return { offline, chain, skipped: null };
+}
+
+const CHAIN_CHECKS = ["chain.round", "chain.after", "chain.phase"];
+
+/** Every chain check ran: the close round, the round after it and the phase were read from the feed. */
+export function chainChecksRan(run: CheckRun): boolean {
+  return CHAIN_CHECKS.every((n) => run.checks.some(([k]) => k === n));
+}
+
+/** A chain check that ran and failed: a real finding, even when another read failed. */
+function chainCheckFailed(run: CheckRun): boolean {
+  return run.checks.some(([k, ok]) => k.startsWith("chain.") && !ok);
+}
+
+/** The note under a chain run: what was read, or that the feed could not be read (never a read that did not happen). */
+export function chainNote(run: CheckRun): string {
+  return chainChecksRan(run) ? CHAIN_NOTE : CHAIN_UNREAD_NOTE;
+}
+
+/**
+ * The browser run to compare and to show per market: the chain run when its reads happened (or one of its checks
+ * failed), else the run on the record alone. A chain run whose reads failed reached no further than level 1.
+ */
+export function browserRun(browser: BrowserCheck): CheckRun {
+  const c = browser.chain;
+  return c && (chainChecksRan(c) || chainCheckFailed(c)) ? c : browser.offline;
 }
 
 /**
@@ -250,7 +294,7 @@ export async function checkInBrowser(
  */
 export function disagreement(server: Verification | null, browser: BrowserCheck): string | null {
   if (!server) return null;
-  const b = browser.chain ?? browser.offline;
+  const b = browserRun(browser);
   const reach: Level = b.rpc === "none" ? 1 : 2;
   const expected = Math.min(server.level, reach);
   if (expected !== b.level)

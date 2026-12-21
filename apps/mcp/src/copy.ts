@@ -471,6 +471,7 @@ export const SETTLEMENT_TEXT = {
   checksPassed: "checks passed",
   onRecord: "on the record alone",
   againstChain: "against the chain",
+  chainUnread: "the Chainlink feed could not be read here, so the chain checks did not run",
   noRound: "no close round",
   checkFailed: "check failed",
   checksFailed: "checks failed",

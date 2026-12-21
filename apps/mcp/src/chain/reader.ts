@@ -238,16 +238,17 @@ export class ChainReader {
   }
 
   /** core's proof.ChainReader over this reader's port (Chainlink settlement spec C21: level 2, the latest block).
-   *  Its reads go through the same limiter as every other read. The port turns every error into a fixed code: a
-   *  decoded revert (SIMULATION_REVERTED) is handed back as a contract revert, which the verifier reads as an absent
-   *  round; every other failure stays a failed read, so the checks that needed it are not run. */
+   *  Its reads go through the same limiter as every other read. The port turns every error into a fixed code; a
+   *  failure the port marked `absent` (core's isRevert on the original error: the contract's own revert, never a gas
+   *  cap) is handed back as a contract revert, which the verifier reads as an absent round. Every other failure stays
+   *  a failed read, so the checks that needed it are not run. */
   proofReader(): proof.ChainReader {
     const client = {
       readContract: async (c: ReadCall) => {
         try {
           return await this.p.read(c);
         } catch (e) {
-          if (e instanceof ApiFailure && e.code === "SIMULATION_REVERTED")
+          if (e instanceof ApiFailure && e.details?.absent === true)
             throw new ContractFunctionRevertedError({ abi: [], functionName: c.functionName });
           throw e;
         }

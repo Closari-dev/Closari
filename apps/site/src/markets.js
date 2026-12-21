@@ -45,19 +45,20 @@ export const money = (value) =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(value);
-export const strikeLevels = [-500, -200, -100, 100, 200, 500];
-export const defaultLevel = 100;
+// The launch strike template (Chainlink settlement spec C13), in bps from the reference; +1.5% by default.
+export const strikeLevels = [-500, -300, -150, 150, 300, 500];
+export const defaultLevel = 150;
 export const pctOffset = (level) =>
   (level > 0 ? "+" : "−") + Math.abs(level / 100) + "%";
 
 // The NVDA vignette in the brief specifies a $190 strike. This paper prior
-// close makes $190 its +1% listing. All sample listings use a one-cent tick.
+// close makes $190 its +1.5% listing. All sample listings use a one-cent tick.
 const tickPrice = (reference, bps) =>
   Math.floor((Math.round(reference * 100) * (10000 + bps) + 5000) / 10000) /
   100;
 export function contract(asset, format, listing = "example") {
   const { ticker, chance, multiplier } = asset;
-  const priorClose = ticker === "NVDA" ? 188.12 : asset.strike;
+  const priorClose = ticker === "NVDA" ? 187.19 : asset.strike;
   const old = listing === "example";
   const offset =
     format === "Strike" && !old

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { getAddress } from "viem";
 import type { AlertRow, StatusSettlement } from "../live/api/types.ts";
-import { isTxHash } from "../live/format.ts";
+import { isTxHash, shortAddress } from "../live/format.ts";
 import { ageText, proofCell, recomputeCell, voidText } from "../live/proof.ts";
 import { SEVERITY_TEXT, settlementPath } from "../live/records.ts";
 import { useLive } from "./context.ts";
@@ -35,6 +35,35 @@ export function AddressText({ address }: { address: string }) {
     // not an address: shown as the API sent it
   }
   return <code className="live-mono live-hash">{shown}</code>;
+}
+
+/** An address shortened to 0x58db…1CE3, the full checksummed address in its title and, when an explorer is
+ *  configured, in its link. */
+export function ShortAddress({ address }: { address: string }) {
+  const { cfg } = useLive();
+  let full = address;
+  try {
+    full = getAddress(address);
+  } catch {
+    return <code className="live-mono live-hash">{address}</code>;
+  }
+  if (!cfg.explorerUrl)
+    return (
+      <code className="live-mono" title={full}>
+        {shortAddress(full)}
+      </code>
+    );
+  return (
+    <a
+      className="live-mono"
+      href={`${cfg.explorerUrl}/address/${full}`}
+      title={full}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
+      {shortAddress(full)}
+    </a>
+  );
 }
 
 /** Label and value rows on the figures style; values may hold links. */

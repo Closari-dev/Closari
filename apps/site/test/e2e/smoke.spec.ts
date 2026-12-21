@@ -4,6 +4,7 @@
 // `site:e2e:real` runs the same tests against the M5a indexer and API (real-stack.ts). Its /__control switches
 // use the real mechanisms (a trusted country header, the relay's database pause flag, an API restart with a
 // fee cap below the base fee), so every test runs in both modes; where the real stack differs, the test says so.
+import { settlement } from "@closari/core";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   type Address,
@@ -412,6 +413,10 @@ test("10. settlement page: the browser checks the record, and the chain where it
   page,
 }) => {
   await page.goto(`/settlements/NVDA/${SETTLED_DATE}`);
+  // The whole §11.9 rule (settlement, halt and void sentences), then the feed-step note.
+  const rule = panel(page, "How this price is set");
+  await expect(rule).toContainText(settlement.CLOSE_RULE_TEXT, { timeout: 30_000 });
+  await expect(rule).toContainText(settlement.FEED_STEP_NOTE);
   const check = panel(page, "Browser check");
   await check.getByRole("button", { name: "Check in this browser" }).click();
   // Level 1 on the record alone, on both stacks (core's LEVEL_TEXT[1]).
@@ -422,6 +427,9 @@ test("10. settlement page: the browser checks the record, and the chain where it
   if (REAL) {
     // The indexer's bundle names the anvil feed: level 2 through the site's RPC (core's LEVEL_TEXT[2]).
     await expect(check).toContainText("Rule-checked against the chain.");
+    // The reads happened, so the note says what was read (never claimed when the feed could not be read).
+    await expect(check).toContainText("This check read the close round");
+    await expect(check).not.toContainText("could not read the Chainlink feed");
   } else {
     // The stub's fixture names a feed with no contract on the stub's anvil: the chain run is skipped, and says so.
     await expect(check).toContainText("The chain check did not run");

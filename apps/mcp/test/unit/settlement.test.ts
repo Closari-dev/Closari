@@ -1,7 +1,18 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { proof, settlement } from "@closari/core";
-import type { Address, Hex } from "viem";
+import {
+  type Address,
+  CallExecutionError,
+  ContractFunctionExecutionError,
+  ContractFunctionRevertedError,
+  getContractError,
+  type Hex,
+  InternalRpcError,
+  parseAbi,
+  RpcRequestError,
+} from "viem";
 import { ApiFailure } from "../../src/api/client.ts";
+import { chainFailure } from "../../src/chain/port.ts";
 import { ChainReader } from "../../src/chain/reader.ts";
 import { getSettlement, matchesServer } from "../../src/tools/settlement.ts";
 import { FACTORY, FakeChain } from "../chain-fake.ts";
@@ -213,6 +224,76 @@ describe("closari_get_settlement (spec D13, Chainlink settlement C21)", () => {
     await s.close();
   });
 
+  test("a chain reader whose feed reads all fail: level 1, no claim of a chain check, no mismatch", async () => {
+    const port = feedPort();
+    const down = () => {
+      throw new ApiFailure(
+        "CHAIN_UNAVAILABLE",
+        "The chain could not be read through the configured RPC.",
+        0,
+      );
+    };
+    port.on(FEED, "latestRoundData", down);
+    port.on(FEED, "getRoundData", down);
+    const s = await connect([route({ ...bundle(), verification: CHAIN })], {
+      tools: [getSettlement],
+      chain: new ChainReader(port, FACTORY, 0n, () => {}),
+    });
+    const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+    const lv = structured<Lv & { localVerification: { chainRead: boolean } }>(r).localVerification;
+    expect([lv.level, lv.rpc, lv.chainRead, lv.matchesServer]).toEqual([1, "current", false, true]);
+    const text = textOf(r);
+    expect(text).toContain(
+      "checked here at level 1 on the record alone (the Chainlink feed could not be read here, so the chain checks did not run)",
+    );
+    expect(text).not.toContain("against the chain");
+    expect(text).toContain("matches the server");
+    await s.close();
+  });
+
+  test("an expired day with a chain reader: nothing is read, and the text says on the record alone", async () => {
+    const b = bundle();
+    b.close = {
+      ...b.close,
+      finalKind: "expired",
+      dayVoid: "NO_PRICE",
+      price8: "0",
+      round: null,
+      after: null,
+      guards: null,
+      latestRoundIdAtSettle: null,
+    };
+    b.markets = b.markets.map((m) => ({
+      ...m,
+      state: "VOIDED" as const,
+      winner: null,
+      voidReason: "NO_PRICE" as const,
+      settlePrice8: null,
+    }));
+    const v = asServer(await proof.verifyBundle(b), 120);
+    const s = await connect([route({ ...b, verification: v })], {
+      tools: [getSettlement],
+      chain: chainReader(),
+    });
+    const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+    const lv = structured<Lv>(r).localVerification;
+    expect([lv.level, lv.rpc, lv.matchesServer]).toEqual([1, "none", true]);
+    expect(textOf(r)).toContain("checked here at level 1 on the record alone: checks passed");
+    await s.close();
+  });
+
+  test("a record that fails on the record alone is not read from the feed", async () => {
+    const s = await connect([route({ ...bundle("19000000001"), verification: CHAIN })], {
+      tools: [getSettlement],
+      chain: chainReader(),
+    });
+    const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+    const lv = structured<Lv>(r).localVerification;
+    expect([lv.level, lv.rpc, lv.matchesServer]).toEqual([0, "none", false]);
+    expect(textOf(r)).not.toContain("against the chain");
+    await s.close();
+  });
+
   test("verify false skips the local check", async () => {
     const s = await connect([route({ ...bundle(), verification: OFFLINE })], {
       tools: [getSettlement],
@@ -257,14 +338,48 @@ describe("proofReader over the port's fixed error codes", () => {
     );
     return new ChainReader(p, FACTORY, 0n, () => {}).proofReader();
   };
-  test("a decoded revert is an absent round: level 2", async () => {
-    const r = port(() => {
-      throw new ApiFailure("SIMULATION_REVERTED", "reverted", 0, {
-        error: "Error(No data present)",
-      });
-    });
-    const v = await proof.verifyBundle(latestBundle(), r);
+  const FEED_ABI = parseAbi([
+    "function getRoundData(uint80) view returns (uint80, int256, uint256, uint256, uint80)",
+  ]);
+  const call = { abi: FEED_ABI, functionName: "getRoundData", args: [ROUND + 1n] } as const;
+  test("a genuine revert, through chainFailure, is an absent round: level 2", async () => {
+    // What viem throws for an aggregator's "No data present" revert, as the real port sees it.
+    const revert = new ContractFunctionExecutionError(
+      new ContractFunctionRevertedError({ ...call, message: "No data present" }),
+      { ...call, contractAddress: FEED },
+    );
+    const f = chainFailure(revert);
+    expect([f.code, f.details?.absent]).toEqual(["SIMULATION_REVERTED", true]);
+    const v = await proof.verifyBundle(
+      latestBundle(),
+      port(() => {
+        throw f;
+      }),
+    );
     expect([v.level, v.ok, v.checks["chain.after"]]).toEqual([2, true, true]);
+  });
+  test("a node's gas cap, which viem reports as a revert with a reason, is a failed read", async () => {
+    // eth_call answered -32603 "gas required exceeds allowance": viem's getContractError makes it a
+    // ContractFunctionRevertedError, so chainFailure decodes a name; core's isRevert still refuses it.
+    const rpc = new RpcRequestError({
+      body: { method: "eth_call" },
+      error: { code: -32603, message: "gas required exceeds allowance (0)" },
+      url: "http://127.0.0.1:1",
+    });
+    const gas = getContractError(new CallExecutionError(new InternalRpcError(rpc), {}), {
+      ...call,
+      address: FEED,
+    });
+    const f = chainFailure(gas);
+    expect([f.code, f.details?.absent]).toEqual(["SIMULATION_REVERTED", false]);
+    const v = await proof.verifyBundle(
+      latestBundle(),
+      port(() => {
+        throw f;
+      }),
+    );
+    expect([v.level, v.checks["chain.after"]]).toEqual([1, undefined]);
+    expect(v.notes.join(" ")).toContain("could not be read");
   });
   test("any other failure leaves the check unrun, with a note and no endpoint text", async () => {
     const r = port(() => {
@@ -291,6 +406,12 @@ describe("matchesServer", () => {
     const chain = { ...local, level: 2, rpc: "current" as const };
     expect(matchesServer({ level: 3, ok: true, recomputeOk: true }, chain)).toBe(true);
     expect(matchesServer({ level: 1, ok: true, recomputeOk: true }, chain)).toBe(false);
+  });
+  test("a chain run whose reads failed reaches level 1 only; a chain check that ran and failed reaches 2", () => {
+    const unread = { level: 1, ok: true, recomputeOk: true, rpc: "current" as const, checks: {} };
+    expect(matchesServer({ level: 2, ok: true, recomputeOk: true }, unread)).toBe(true);
+    const failed = { ...unread, ok: false, checks: { "chain.after": false } };
+    expect(matchesServer({ level: 2, ok: true, recomputeOk: true }, failed)).toBe(false);
   });
   test("recompute and overall result must agree; no server never matches", () => {
     expect(matchesServer({ level: 1, ok: true, recomputeOk: false }, local)).toBe(false);

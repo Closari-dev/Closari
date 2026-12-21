@@ -329,7 +329,7 @@ describe("chain errors (D33): fixed codes, never the error text or the URL", () 
     });
     const f = await failure(reader.quoteSell(M1, 0, 1n, OWNER));
     expect(f.code).toBe("SIMULATION_REVERTED");
-    expect(f.details).toEqual({ error: "Halted" });
+    expect(f.details).toEqual({ error: "Halted", absent: true });
     expect(f.message).toBe(CHAIN_REVERTED);
   });
 
@@ -343,7 +343,11 @@ describe("chain errors (D33): fixed codes, never the error text or the URL", () 
     const named = chainFailure(
       raw(encodeErrorResult({ abi: iLMSRMarketAbi, errorName: "Expired" })),
     );
-    expect([named.code, named.details]).toEqual(["SIMULATION_REVERTED", { error: "Expired" }]);
+    // A raw JSON-RPC error is not one of viem's contract-revert classes: never read as an absent round.
+    expect([named.code, named.details]).toEqual([
+      "SIMULATION_REVERTED",
+      { error: "Expired", absent: false },
+    ]);
     expect(chainFailure(raw()).code).toBe("CHAIN_UNAVAILABLE");
     const kept = new ApiFailure("BAD_INPUT", "x", 0);
     expect(chainFailure(kept)).toBe(kept);
@@ -410,7 +414,10 @@ describe("viemPort (a real viem client against a local stand-in)", () => {
     const rev = await failure(
       port.read({ address: M1, abi: iLMSRMarketAbi, functionName: "state", blockNumber: 999n }),
     );
-    expect([rev.code, rev.details]).toEqual(["SIMULATION_REVERTED", { error: "Halted" }]);
+    expect([rev.code, rev.details]).toEqual([
+      "SIMULATION_REVERTED",
+      { error: "Halted", absent: true },
+    ]);
     const call = rpcCalls.find((c) => c.method === "eth_call");
     expect(call?.params[1]).toBe("0x3e7");
     rpcMode = "down";

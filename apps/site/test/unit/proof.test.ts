@@ -6,10 +6,14 @@ import {
   afterText,
   ageText,
   type BrowserCheck,
+  browserRun,
   CHAIN_NOTE,
   CHAIN_SKIPPED_TEXT,
+  CHAIN_UNREAD_NOTE,
   CHAIN_VOID_NOTE,
   type CheckRun,
+  chainChecksRan,
+  chainNote,
   checkInBrowser,
   disagreement,
   guardRows,
@@ -35,7 +39,10 @@ type Tuple = readonly [bigint, bigint, bigint, bigint, bigint];
 
 /** A client that answers the fixture's feed from a table of rounds, as core's viemChainReader reads it (viem's
  *  decoded tuples). An unknown round answers zeros, as an OCR aggregator does. */
-function fakeClient(b: Settlement, o: { code?: string; fail?: boolean; nextAt?: number } = {}) {
+function fakeClient(
+  b: Settlement,
+  o: { code?: string; fail?: boolean; nextAt?: number; readsFail?: boolean } = {},
+) {
   const r = b.close.round;
   const after = b.close.after;
   if (!r || after?.kind !== "next")
@@ -65,6 +72,8 @@ function fakeClient(b: Settlement, o: { code?: string; fail?: boolean; nextAt?: 
     },
     getBlockNumber: async () => 1_300n,
     readContract: async (c: { functionName: string; args?: readonly unknown[] }) => {
+      // A transport failure (not a revert): core's reader rethrows it and the verifier leaves the check unrun.
+      if (o.readsFail) throw new Error("fetch failed: https://rpc.example.test/key-123");
       if (c.functionName === "latestRoundData") return rounds.get(latest);
       const id = c.args?.[0] as bigint;
       return rounds.get(id) ?? ([id, 0n, 0n, 0n, id] as const);
@@ -92,6 +101,69 @@ describe("checkInBrowser", () => {
     expect(c.offline.level).toBe(1);
     expect([c.chain?.level, c.chain?.ok, c.chain?.rpc]).toEqual([2, true, "current"]);
     expect(c.chain?.checks).toContainEqual(["chain.round", true]);
+  });
+
+  test("level 2: the chain run read the feed, and says so", async () => {
+    const b = clone();
+    const c = await checkInBrowser(b, fakeClient(b));
+    expect(c.chain && chainChecksRan(c.chain)).toBe(true);
+    expect(c.chain && chainNote(c.chain)).toBe(CHAIN_NOTE);
+    expect(browserRun(c)).toBe(c.chain as CheckRun);
+  });
+
+  test("every feed read fails: no claim of a read, level 1, and no disagreement with a level-2 API", async () => {
+    const b = clone();
+    const c = await checkInBrowser(b, fakeClient(b, { readsFail: true }));
+    const chain = c.chain as CheckRun;
+    expect([chain.level, chain.ok, chain.rpc, chainChecksRan(chain)]).toEqual([
+      1,
+      true,
+      "current",
+      false,
+    ]);
+    expect(chainNote(chain)).toBe(CHAIN_UNREAD_NOTE);
+    expect(chain.notes.join(" ")).toContain("could not be read");
+    expect(chain.notes.join(" ")).not.toMatch(/https?:\/\//);
+    expect(browserRun(c)).toBe(c.offline);
+    const api = {
+      ...(b.verification as proof.Verification),
+      level: 2 as const,
+      rpc: "current" as const,
+    };
+    expect(disagreement(api, c)).toBeNull();
+  });
+
+  test("an expired day: nothing to read, so the chain run is skipped and says why", async () => {
+    const b = clone();
+    b.close = {
+      ...b.close,
+      finalKind: "expired",
+      dayVoid: "NO_PRICE",
+      price8: "0",
+      round: null,
+      after: null,
+      guards: null,
+      latestRoundIdAtSettle: null,
+    };
+    b.markets = b.markets.map((m) => ({
+      ...m,
+      state: "VOIDED",
+      winner: null,
+      voidReason: "NO_PRICE",
+      settlePrice8: null,
+      recomputed: null,
+    }));
+    const c = await checkInBrowser(b, fakeClient(clone()));
+    expect([c.offline.level, c.offline.ok]).toEqual([1, true]);
+    expect([c.chain, c.skipped]).toEqual([null, "expired"]);
+  });
+
+  test("a record that fails on the record alone is never read from the feed", async () => {
+    const b = clone();
+    b.close.price8 = (BigInt(b.close.price8) + 1n).toString();
+    const c = await checkInBrowser(b, fakeClient(b));
+    expect(c.offline.level).toBe(0);
+    expect([c.chain, c.skipped]).toEqual([null, "belowLevel1"]);
   });
 
   test("a feed whose next round is at or before the bell fails the chain check", async () => {
@@ -144,6 +216,7 @@ describe("wording", () => {
     for (const s of [
       OFFLINE_NOTE,
       CHAIN_NOTE,
+      CHAIN_UNREAD_NOTE,
       CHAIN_VOID_NOTE,
       ...Object.values(CHAIN_SKIPPED_TEXT),
     ])
@@ -250,6 +323,12 @@ describe("wording", () => {
 });
 
 describe("disagreement", () => {
+  /** The three chain checks set: the feed was read. */
+  const READ: [string, boolean][] = [
+    ["chain.round", true],
+    ["chain.after", true],
+    ["chain.phase", true],
+  ];
   const run = (o: Partial<CheckRun> = {}): CheckRun => ({
     level: 1,
     ok: true,
@@ -281,16 +360,17 @@ describe("disagreement", () => {
     // Offline only: level 1 is all this browser can reach, so an API at level 2 agrees.
     expect(disagreement(server({ level: 2, rpc: "current" }), browser(run()))).toBeNull();
     // A level-3 API against a level-2 browser chain run: level 3 is never run in a browser (C21).
-    const chain = run({ level: 2, rpc: "current" });
+    const chain = run({ level: 2, rpc: "current", checks: READ });
     expect(disagreement(server({ level: 3, rpc: "archive" }), browser(run(), chain))).toBeNull();
   });
 
   test("different levels within reach", () => {
-    const chain = run({ level: 2, rpc: "current" });
+    const chain = run({ level: 2, rpc: "current", checks: READ });
     expect(disagreement(server(), browser(run(), chain))).toBe(
       "The API reported level 1; this browser reached level 2.",
     );
-    const failed = run({ level: 1, ok: false, rpc: "current" });
+    // A chain check that ran and failed (not a failed read): a real finding, compared at level 2.
+    const failed = run({ level: 1, ok: false, rpc: "current", checks: [["chain.after", false]] });
     expect(disagreement(server({ level: 2, rpc: "current" }), browser(run(), failed))).toBe(
       "The API reported level 2; this browser reached level 1.",
     );

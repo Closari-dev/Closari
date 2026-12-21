@@ -14,6 +14,12 @@ export class ToolInputError extends Error {
   }
 }
 
+/** chainFailure's `absent` flag is for the settlement verifier only, never tool output. */
+function shown(d: Record<string, unknown>): Record<string, unknown> {
+  const { absent: _absent, ...rest } = d;
+  return rest;
+}
+
 type ErrorView = {
   code: string;
   message: string;
@@ -28,7 +34,7 @@ function view(e: unknown): ErrorView {
     return {
       code: e.code,
       message: e.message,
-      ...(e.details ? { details: e.details } : {}),
+      ...(e.details ? { details: shown(e.details) } : {}),
       ...(hint ? { hint } : {}),
       ...(e.retryAfter ? { retryAfter: e.retryAfter } : {}),
     };

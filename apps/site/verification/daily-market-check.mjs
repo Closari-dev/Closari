@@ -42,7 +42,7 @@ for (const asset of universe) {
 assert.equal(ids.size, 84);
 assert.equal(links.size, 84);
 const [nvda, tsla] = universe;
-assert.equal(contract(nvda, "Strike", 100).strike, 190);
+assert.equal(contract(nvda, "Strike", 150).strike, 190);
 assert.deepEqual(contract(tsla, "Range", "daily").boundaries, [394, 406]);
 const fill = {
   ticker: "NVDA",
@@ -53,19 +53,19 @@ const fill = {
 };
 const state = accountState([
   fill,
-  { ...fill, listing: -100 },
-  { ...fill, listing: 100, side: "Sell", quantity: 40 },
+  { ...fill, listing: -150 },
+  { ...fill, listing: 150, side: "Sell", quantity: 40 },
 ]);
 assert.equal(state.positions["NVDA|Strike|0"].shares, 60);
 assert.equal(
-  state.positions[contract(nvda, "Strike", -100).id + "|0"].shares,
+  state.positions[contract(nvda, "Strike", -150).id + "|0"].shares,
   100,
 );
 const old = accountState([{ ...fill, ticker: "TSLA" }]);
 const oldMarket = Object.values(old.positions)[0].market;
 assert.equal(oldMarket.strike, 400);
 assert.ok(marketPath(oldMarket).includes("series=example"));
-assert.notEqual(oldMarket.id, contract(tsla, "Strike", 100).id);
+assert.notEqual(oldMarket.id, contract(tsla, "Strike", 150).id);
 assert.equal(accountState([{ ...fill, listing: 333 }]).trades.length, 0);
 assert.equal(
   quote(contract(nvda, "Strike", -500), [], 0, 25000, "Buy").outsideLimits,

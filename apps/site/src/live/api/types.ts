@@ -162,14 +162,13 @@ export type RelayStatus = NonNullable<RawIntent["relay"]>["status"];
 /** procs/intents.ts: what the API knows about one built intent and its relay. */
 export type IntentStatus = RawIntent;
 type RawPositions = Data<Out["positions"]["get"]>;
-/** procs/positions.ts encodePosition. `kind` is core's kindName of a listed market: ABOVE or RANGE, since kind 2
- *  is reserved and never listed (Chainlink settlement spec C11; encode.ts marketKind). */
-export type Position = Narrow<Item<RawPositions["positions"]>, { kind: Kind }>;
+/** procs/positions.ts encodePosition: `kind` is ABOVE or RANGE (encode.ts marketKind). */
+export type Position = Item<RawPositions["positions"]>;
 /** procs/positions.ts claimables: read live, only amounts above 0. */
 export type ClaimableEntry = Item<RawPositions["claimable"]>;
 export type DeferredClaim = Item<RawPositions["deferred"]>;
 /** procs/positions.ts positions.get: positions with shares above 0. */
-export type Positions = Narrow<RawPositions, { positions: Position[] }>;
+export type Positions = RawPositions;
 type RawAccount = Data<Out["accounts"]["get"]>;
 /** procs/accounts.ts: `result` is final for final markets, else an estimate at the latest prices. */
 export type PnlRow = Narrow<Item<RawAccount["pnl"]>, { basis: "FINAL" | "ESTIMATE" }>;
@@ -182,7 +181,6 @@ export type Account = Narrow<
   RawAccount,
   {
     pnl: PnlRow[];
-    positions: Position[];
     staking: Narrow<
       RawAccount["staking"],
       {

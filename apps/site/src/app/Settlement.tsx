@@ -1,5 +1,5 @@
 import { settlement, units } from "@closari/core";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { PublicClient } from "viem";
 import { ApiError, errorText } from "../live/api/client.ts";
 import type { Settlement as Bundle } from "../live/api/types.ts";
@@ -9,10 +9,11 @@ import {
   afterText,
   ageText,
   type BrowserCheck,
-  CHAIN_NOTE,
+  browserRun,
   CHAIN_SKIPPED_TEXT,
   CHAIN_VOID_NOTE,
   type CheckRun,
+  chainNote,
   checkInBrowser,
   disagreement,
   finalKindText,
@@ -24,7 +25,6 @@ import {
   recomputeCell,
   recomputeText,
   roundIdText,
-  tieZonesText,
   voidPricesText,
   voidText,
   winnerLabel,
@@ -33,7 +33,7 @@ import { parseSettlementRoute } from "../live/records.ts";
 import { useLive } from "./context.ts";
 import { useApi } from "./hooks.ts";
 import { Empty, Page, Panel } from "./PageParts.tsx";
-import { AddressText, CheckList, Facts, Notes, TxLink } from "./RecordParts.tsx";
+import { AddressText, CheckList, Facts, Notes, ShortAddress, TxLink } from "./RecordParts.tsx";
 
 const NO_RECORD = "No settlement record for this token and date.";
 const NO_ROUND_EXPIRED =
@@ -90,60 +90,128 @@ function RoundFacts({ b }: { b: Bundle }) {
   );
 }
 
+type MarketFacts = {
+  key: string;
+  address: string;
+  kind: string;
+  edges: { edge: string; zone: string }[];
+  result: string;
+  voidPrices: string | null;
+  api: string;
+  browser: string | null;
+};
+
+/** One market's fields, in words: shared by the desktop table and the phone cards. */
+function marketFacts(b: Bundle, browser: CheckRun | null): MarketFacts[] {
+  return b.markets.map((m, i) => {
+    const kind = m.kind as keyof typeof FORMAT_OF;
+    const vp = voidPricesText(kind, m.edges8, m.voidPricesWad);
+    return {
+      key: m.address,
+      address: m.address,
+      kind: FORMAT_OF[kind] ?? m.kind,
+      edges: m.edges8.map((e, j) => {
+        const z = m.tieZones8[j];
+        return {
+          edge: price8ToUsd(BigInt(e)),
+          zone: z ? `${price8ToUsd(BigInt(z[0]))} – ${price8ToUsd(BigInt(z[1]))}` : "—",
+        };
+      }),
+      result:
+        m.state === "VOIDED"
+          ? `Voided: ${voidText(m.voidReason)}`
+          : m.winner === null
+            ? STATE_TEXT[m.state]
+            : `${STATE_TEXT[m.state]}: ${winnerLabel(kind, m.edges8, m.winner)}`,
+      voidPrices: vp === "—" ? null : vp,
+      // A market still trading is not final; the short cell text keeps the table inside its panel.
+      api:
+        m.recomputed === null
+          ? RECOMPUTE_CELL.none
+          : m.recomputed.matches === null
+            ? recomputeText(null)
+            : recomputeCell(m.recomputed.matches),
+      browser: browser ? recomputeCell(browser.markets[i]?.matches ?? null) : null,
+    };
+  });
+}
+
+function EdgeLines({ f }: { f: MarketFacts }) {
+  return (
+    <>
+      {f.edges.map((e) => (
+        <span className="live-line" key={e.edge}>
+          {e.edge} <span className="live-muted">void {e.zone}</span>
+        </span>
+      ))}
+    </>
+  );
+}
+
+function ResultLines({ f }: { f: MarketFacts }) {
+  return (
+    <>
+      <span className="live-line">{f.result}</span>
+      {f.voidPrices && <span className="live-line live-muted">Void prices {f.voidPrices}</span>}
+    </>
+  );
+}
+
+/** Desktop: a table that fits its panel (short addresses; edges with their tie zones; void prices under the result).
+ *  Phone (under 768 px): one card per market with every field. */
 function Markets({ b, browser }: { b: Bundle; browser: CheckRun | null }) {
   if (b.markets.length === 0) return <Empty>No markets for this token-day.</Empty>;
+  const rows = marketFacts(b, browser);
+  const card = (f: MarketFacts): [string, ReactNode][] => [
+    ["Market", <ShortAddress key="a" address={f.address} />],
+    ["Kind", f.kind],
+    ["Edges and tie zones, token terms", <EdgeLines key="e" f={f} />],
+    ["Result", <ResultLines key="r" f={f} />],
+    ["API recompute", f.api],
+    ...(f.browser === null ? [] : [["This browser", f.browser] as [string, ReactNode]]),
+  ];
   return (
-    <div className="table-wrap">
-      <table className="live-table live-markets-table">
-        <thead>
-          <tr>
-            <th>Market</th>
-            <th>Kind</th>
-            <th>Edges, token terms</th>
-            <th>Tie zones, token terms</th>
-            <th>State</th>
-            <th>Winner or void reason</th>
-            <th>Void prices</th>
-            <th>API recompute</th>
-            {browser && <th>This browser</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {b.markets.map((m, i) => (
-            <tr key={m.address}>
-              <td>
-                <AddressText address={m.address} />
-              </td>
-              <td>{FORMAT_OF[m.kind as keyof typeof FORMAT_OF] ?? m.kind}</td>
-              <td>{m.edges8.map((e) => price8ToUsd(BigInt(e))).join(", ")}</td>
-              <td className="live-wrap-cell">{tieZonesText(m.tieZones8)}</td>
-              <td>{STATE_TEXT[m.state]}</td>
-              <td>
-                {m.state === "VOIDED"
-                  ? `Void: ${voidText(m.voidReason)}`
-                  : m.winner === null
-                    ? "—"
-                    : winnerLabel(m.kind as keyof typeof FORMAT_OF, m.edges8, m.winner)}
-              </td>
-              <td>{voidPricesText(m.kind as keyof typeof FORMAT_OF, m.edges8, m.voidPricesWad)}</td>
-              <td className="live-wrap-cell">
-                {/* The short cell text keeps the table narrow; a market still trading is not final. */}
-                {m.recomputed === null
-                  ? RECOMPUTE_CELL.none
-                  : m.recomputed.matches === null
-                    ? recomputeText(null)
-                    : recomputeCell(m.recomputed.matches)}
-              </td>
-              {browser && (
-                <td className="live-wrap-cell">
-                  {recomputeCell(browser.markets[i]?.matches ?? null)}
-                </td>
-              )}
+    <>
+      <div className="table-wrap live-markets-wide">
+        <table className="live-table live-markets-table">
+          <thead>
+            <tr>
+              <th>Market</th>
+              <th>Kind</th>
+              <th>Edges and tie zones, token terms</th>
+              <th>Result</th>
+              <th>API recompute</th>
+              {browser && <th>This browser</th>}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map((f) => (
+              <tr key={f.key}>
+                <td>
+                  <ShortAddress address={f.address} />
+                </td>
+                <td>{f.kind}</td>
+                <td className="live-settle-cell">
+                  <EdgeLines f={f} />
+                </td>
+                <td className="live-settle-cell">
+                  <ResultLines f={f} />
+                </td>
+                <td className="live-settle-cell">{f.api}</td>
+                {browser && <td className="live-settle-cell">{f.browser}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ul className="live-market-cards" aria-label="Markets">
+        {rows.map((f) => (
+          <li key={f.key}>
+            <Facts rows={card(f)} />
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -217,7 +285,7 @@ function BrowserPanel({ b, run, onRun }: { b: Bundle; run: Run; onRun(): void })
           <RunBlock r={result.offline} who="on the record" note={OFFLINE_NOTE} />
           <h3 className="live-subhead">Against the chain</h3>
           {result.chain ? (
-            <RunBlock r={result.chain} who="against the chain" note={CHAIN_NOTE} />
+            <RunBlock r={result.chain} who="against the chain" note={chainNote(result.chain)} />
           ) : (
             <p className="live-note">
               {result.skipped ? CHAIN_SKIPPED_TEXT[result.skipped] : "Not run."}
@@ -265,8 +333,7 @@ function Record({ b, reader }: { b: Bundle; reader: PublicClient }) {
   return (
     <div className="live-col">
       <Panel title="How this price is set">
-        <p>{settlement.SETTLEMENT_RULE}</p>
-        <p>{settlement.VOID_RULE}</p>
+        <p>{settlement.CLOSE_RULE_TEXT}</p>
         <p className="live-note">{settlement.FEED_STEP_NOTE}</p>
       </Panel>
       <Panel title="Close">
@@ -279,7 +346,7 @@ function Record({ b, reader }: { b: Bundle; reader: PublicClient }) {
         <Facts rows={guardRows(b.close.guards, b.tieBandBps)} />
       </Panel>
       <Panel title="Markets">
-        <Markets b={b} browser={done ? (done.chain ?? done.offline) : null} />
+        <Markets b={b} browser={done ? browserRun(done) : null} />
       </Panel>
       <div className="live-proof-grid">
         <ApiVerification v={b.verification} />

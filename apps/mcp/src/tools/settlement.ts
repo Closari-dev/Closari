@@ -14,6 +14,9 @@ export type LocalVerification = {
   matchesServer: boolean;
   /** "none" on the record alone, "current" through the chain reader. */
   rpc: Rpc;
+  /** True only when this run read the Chainlink feed (every chain check ran, or one ran and failed); false on the
+   *  record alone or when the feed reads failed (the notes say which). */
+  chainRead: boolean;
   notes: string[];
   checks: Record<string, boolean>;
   markets: unknown[];
@@ -21,15 +24,36 @@ export type LocalVerification = {
 };
 
 type ServerView = { level: number; ok: boolean; recomputeOk: boolean | null } | null;
-type LocalView = { level: number; ok: boolean; recomputeOk: boolean | null; rpc: Rpc };
+type LocalView = {
+  level: number;
+  ok: boolean;
+  recomputeOk: boolean | null;
+  rpc: Rpc;
+  /** The run's checks; without them a chain run counts as having read the feed. */
+  checks?: Record<string, boolean>;
+};
+
+const CHAIN_CHECKS = ["chain.round", "chain.after", "chain.phase"];
+
+/** The level a run could reach: 2 only when it read the feed (every chain check ran, or one ran and failed). A
+ *  chain run whose reads failed reached no further than the record alone. */
+export function reachOf(local: Pick<LocalView, "rpc" | "checks">): 1 | 2 {
+  if (local.rpc === "none") return 1;
+  const c = local.checks;
+  if (!c) return 2;
+  const ran = CHAIN_CHECKS.every((n) => n in c);
+  const failed = Object.entries(c).some(([k, v]) => k.startsWith("chain.") && !v);
+  return ran || failed ? 2 : 1;
+}
 
 /**
  * Whether the server's verification agrees with this run, compared up to the level this run could reach: level 1
- * on the record alone, level 2 with a chain reader. This server never reads at the settlement block (level 3).
+ * on the record alone or when the feed could not be read, level 2 when the chain reader read it. This server never
+ * reads at the settlement block (level 3).
  */
 export function matchesServer(server: ServerView, local: LocalView): boolean {
   if (server === null) return false;
-  const reach = local.rpc === "none" ? 1 : 2;
+  const reach = reachOf(local);
   if (Math.min(server.level, reach) !== local.level) return false;
   if (server.recomputeOk !== local.recomputeOk) return false;
   return server.level > reach || server.ok === local.ok;
@@ -50,6 +74,7 @@ export async function localVerification(
       recomputeOk: v.recomputeOk,
       matchesServer: matchesServer(data.verification, v),
       rpc: v.rpc,
+      chainRead: reachOf(v) === 2,
       notes: v.notes,
       checks: v.checks,
       markets: v.markets,
@@ -62,6 +87,7 @@ export async function localVerification(
       recomputeOk: false,
       matchesServer: false,
       rpc: reader ? "current" : "none",
+      chainRead: false,
       notes: [VERIFY_FAILED],
       checks: {},
       markets: [],
@@ -88,7 +114,13 @@ export const getSettlement = defineTool({
     if (!(i.verify ?? true)) return { summary: `${head}.`, data: d, meta: r.meta };
     const lv = await localVerification(d, chain?.proofReader());
     const failed = Object.values(lv.checks).filter((x) => !x).length;
-    const where = lv.rpc === "none" ? ST.onRecord : ST.againstChain;
+    // Never says "against the chain" unless the feed was read.
+    const where =
+      lv.rpc === "none"
+        ? ST.onRecord
+        : lv.chainRead
+          ? ST.againstChain
+          : `${ST.onRecord} (${ST.chainUnread})`;
     const tail =
       lv.level === null
         ? VERIFY_FAILED

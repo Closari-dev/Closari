@@ -3,6 +3,7 @@ import { toAddress } from "@closari/db";
 import { mapLimit } from "@closari/service";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
+import { marketKind } from "./encode.ts";
 import type { Ctx } from "./registry.ts";
 import { ok, proc } from "./registry.ts";
 import { zAddress } from "./schemas.ts";
@@ -52,11 +53,13 @@ export async function claimables(ctx: Ctx, account: string) {
   return out.sort((x, y) => (x.market < y.market ? -1 : 1));
 }
 
+/** A position as positions.get and accounts.get show it. `kind` is ABOVE or RANGE (encode.ts marketKind): kind 2 is
+ *  reserved and never listed (Chainlink settlement spec C11), so a row with it is a data error, never shown. */
 export const encodePosition = (p: PosRow) => ({
   market: toAddress(p.market),
   ticker: p.ticker,
   date: calendar.isoOf(p.day_id),
-  kind: settlement.kindName(p.kind),
+  kind: marketKind(p.kind, toAddress(p.market)),
   state: settlement.stateName(p.state),
   winner: p.winner,
   voidReason: p.void_reason === null ? null : settlement.voidReasonName(p.void_reason),
