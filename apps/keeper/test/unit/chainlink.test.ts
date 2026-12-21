@@ -91,6 +91,24 @@ describe("findCloseRound (spec §4.1, §11.1)", () => {
     expect(await findCloseRound(reverts.r, FEED, C)).toBe(id(1n, 2n));
   });
 
+  test("a current phase with rounds whose round 1 reverts or reads 0: null (no hint can pass)", async () => {
+    // Round 1 reads zeros: the contract refuses phase 1 (0 ≤ C) and round 1 is not a round.
+    const zero = fakeProxy(
+      { 1: { rounds: { 1: C - 900, 2: C - 30 } }, 2: { rounds: { 2: C - 20, 3: C + 10 } } },
+      2,
+    );
+    expect(await findCloseRound(zero.r, FEED, C)).toBeNull();
+    // Round 1 reverts: the contract's plain read of it reverts settleClose.
+    const gone = fakeProxy(
+      {
+        1: { rounds: { 1: C - 900, 2: C - 30 } },
+        2: { rounds: { 2: C - 20, 3: C + 10 }, revertMissing: true },
+      },
+      2,
+    );
+    expect(await findCloseRound(gone.r, FEED, C)).toBeNull();
+  });
+
   test("nothing before the bell, two phases back, an empty feed or a reverting proxy: null", async () => {
     expect(
       await findCloseRound(fakeProxy({ 1: { rounds: { 1: C + 5 } } }, 1).r, FEED, C),

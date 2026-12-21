@@ -95,8 +95,9 @@ export async function findCloseRound(
   const a = latest.roundId & MASK64;
   if (a > 0n) {
     const opening = await updatedAtOf(r, feed, id(P, 1n));
-    // The contract reads P's round 1 with a plain call and refuses the older phase unless it is after the bell, so
-    // an unreadable or unwritten round 1 leaves no hint that can pass.
+    // No P − 1 hint can pass here: the contract reads P's round 1 with a plain call (a revert reverts settleClose)
+    // and refuses P − 1 unless that round is after the bell (0 is not). P itself is not searched: OCR round ids are
+    // contiguous from 1, so a phase with rounds whose round 1 is missing is not a feed the rule covers.
     if (!written(opening)) return null;
     if (opening <= closeTs) return id(P, await lastAtOrBefore(r, feed, P, a, closeTs));
   }

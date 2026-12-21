@@ -43,11 +43,15 @@ export type ExecutorDeps = {
   log: Logger;
   alerts: AlertSink;
   cfg: KeeperConfig;
+  /** The pause before each settleClose re-search (default HINT_RETRY_MS); tests pass 0. */
+  hintRetryMs?: number;
 };
 
 /** settleClose: one search and send, then up to two more when the contract says the hint went stale (a round or a
  *  phase switch landed between the search and the call, spec §16). */
 export const HINT_TRIES = 3;
+/** The pause before each re-search, so the proxy (or a lagging RPC node) can settle first. */
+export const HINT_RETRY_MS = 2_000;
 
 type Call = {
   address: Address;
@@ -122,6 +126,8 @@ export class Executor {
             errorName: name,
             attempt,
           });
+          const wait = this.d.hintRetryMs ?? HINT_RETRY_MS;
+          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
           continue;
         }
         return this.failed(a, e);

@@ -35,9 +35,21 @@ export class ConfigError extends Error {
   }
 }
 
-/** Reads the keeper's settings from the environment (M4 spec §7). Secrets never appear in error messages. */
-export function loadConfig(env: Record<string, string | undefined>): KeeperConfig {
+/** Settings removed with the Pyth price source (Chainlink settlement spec §11.1): warned about, never read. */
+export const DEPRECATED_KEYS = ["PRICE_SOURCE", "HERMES_URL"] as const;
+/** Mock rounds write into MockProxy feeds, which exist only on a local anvil chain (DeployLocal). */
+export const MOCK_CHAIN_ID = 31337;
+
+/** Reads the keeper's settings from the environment (M4 spec §7). Secrets never appear in error messages. A
+ *  deprecated key gets a one-line warning (its name, never its value). */
+export function loadConfig(
+  env: Record<string, string | undefined>,
+  warn: (msg: string) => void = (m) => console.warn(m),
+): KeeperConfig {
   const { problems, str, req, int, big, bool, addr } = envReader(env);
+  for (const k of DEPRECATED_KEYS)
+    if (env[k] !== undefined)
+      warn(`keeper configuration: ${k} is ignored; MOCK_ROUNDS replaces it`);
 
   const rpcUrl = req("RPC_URL");
   const key = req("KEEPER_PRIVATE_KEY");
@@ -75,4 +87,12 @@ export function loadConfig(env: Record<string, string | undefined>): KeeperConfi
   };
   if (problems.length) throw new ConfigError(problems);
   return cfg;
+}
+
+/** MOCK_ROUNDS on any chain but anvil would try MockProxy.setRound on real proxies, alert, and never settle. */
+export function assertMockChain(cfg: Pick<KeeperConfig, "mockRounds">, chainId: number): void {
+  if (cfg.mockRounds && chainId !== MOCK_CHAIN_ID)
+    throw new ConfigError([
+      `MOCK_ROUNDS=true needs the local anvil chain (${MOCK_CHAIN_ID}); this RPC serves chain ${chainId}`,
+    ]);
 }

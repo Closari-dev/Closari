@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ConfigError, loadConfig } from "../../src/config.ts";
+import { assertMockChain, ConfigError, loadConfig, MOCK_CHAIN_ID } from "../../src/config.ts";
 
 const KEY = `0x${"11".repeat(32)}`;
 const FACTORY = "0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE";
@@ -78,5 +78,33 @@ describe("loadConfig", () => {
     } catch (e) {
       expect((e as Error).message).not.toContain("notakey");
     }
+  });
+
+  test("deprecated PRICE_SOURCE and HERMES_URL: one warning line each, the name only, never the value", () => {
+    const warned: string[] = [];
+    loadConfig(
+      { ...base, PRICE_SOURCE: "hermes", HERMES_URL: "https://hermes.invalid/SECRETKEY" },
+      (m) => warned.push(m),
+    );
+    expect(warned.length).toBe(2);
+    expect(warned[0]).toContain("PRICE_SOURCE");
+    expect(warned[1]).toContain("HERMES_URL");
+    for (const w of warned) {
+      expect(w).toContain("MOCK_ROUNDS");
+      expect(w).not.toContain("SECRETKEY");
+      expect(w).not.toContain("hermes.invalid");
+      expect(w.includes("\n")).toBe(false);
+    }
+    const none: string[] = [];
+    loadConfig(base, (m) => none.push(m));
+    expect(none).toEqual([]);
+  });
+
+  test("MOCK_ROUNDS is refused on any chain but local anvil", () => {
+    expect(MOCK_CHAIN_ID).toBe(31337);
+    expect(() => assertMockChain({ mockRounds: true }, 31337)).not.toThrow();
+    expect(() => assertMockChain({ mockRounds: false }, 4663)).not.toThrow();
+    expect(() => assertMockChain({ mockRounds: true }, 4663)).toThrow(ConfigError);
+    expect(() => assertMockChain({ mockRounds: true }, 4663)).toThrow(/MOCK_ROUNDS.*4663/);
   });
 });

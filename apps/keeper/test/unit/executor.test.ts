@@ -12,7 +12,7 @@ import {
   HttpRequestError,
 } from "viem";
 import { ERROR_ABI, housePoolAbi } from "../../src/abis.ts";
-import { Executor, HINT_TRIES } from "../../src/executor.ts";
+import { Executor, HINT_RETRY_MS, HINT_TRIES } from "../../src/executor.ts";
 import type { Action } from "../../src/planner.ts";
 import { addr, CLOSE, day, snap } from "./fixtures.ts";
 
@@ -45,6 +45,7 @@ function harness(
   read: (p: { functionName: string; args?: readonly unknown[] }) => Promise<unknown> = async () => {
     throw new ExecutionRevertedError({ message: "proxy disabled" });
   },
+  hintRetryMs = 0,
 ) {
   const alerts = createAlerts({ log: jsonLogger(() => {}), clock: () => 0 });
   let n = 0;
@@ -69,6 +70,7 @@ function harness(
     log: jsonLogger(() => {}),
     alerts,
     cfg: { txTimeoutSeconds: 30 } as never,
+    hintRetryMs,
   });
   return { ex, alerts, simulations: () => n, calls };
 }
@@ -237,5 +239,22 @@ describe("executor", () => {
     const other = harness({ status: "success", logs: [] }, [reverted("BadRound"), null]);
     expect((await other.ex.run(sweep, snap())).status).toBe("alert");
     expect(other.simulations()).toBe(1);
+  });
+
+  test("each re-search waits HINT_RETRY_MS first (injectable); the default is about 2 s", async () => {
+    expect(HINT_RETRY_MS).toBe(2_000);
+    const d = day();
+    const a: Action = { kind: "settleClose", token: d.token, dayId: d.dayId, due: 0 };
+    const p = new Map([[1, { 1: CLOSE - 100 } as Record<number, number>]]);
+    const h = harness(
+      { status: "success", logs: [] },
+      Array.from({ length: HINT_TRIES }, () => reverted("BadRound")),
+      proxy(p),
+      40,
+    );
+    const t0 = performance.now();
+    expect((await h.ex.run(a, snap({ days: [d] }))).status).toBe("alert");
+    // HINT_TRIES - 1 pauses: none before the earliest try, none after the last.
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(40 * (HINT_TRIES - 1) - 5);
   });
 });

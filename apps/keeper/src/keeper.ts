@@ -9,7 +9,7 @@ import {
 } from "@closari/service";
 import type { Address } from "viem";
 import { type Backoff, claimBackoffs, nextBackoff, pruneQueueBackoff } from "./backoff.ts";
-import type { KeeperConfig } from "./config.ts";
+import { assertMockChain, type KeeperConfig } from "./config.ts";
 import { Discovery } from "./discovery.ts";
 import { type ExecResult, Executor } from "./executor.ts";
 import { MockRounds } from "./mock-rounds.ts";
@@ -40,6 +40,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const log = opts.log ?? jsonLogger();
   const alerts = opts.alerts ?? createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
   const clients = await connect(cfg);
+  assertMockChain({ mockRounds: cfg.mockRounds || opts.rounds !== undefined }, clients.chainId);
   const contracts = await discoverContracts(clients.client, cfg.factory);
   const rounds = opts.rounds ?? (cfg.mockRounds ? new MockRounds() : null);
   const executor = new Executor({ clients, contracts, rounds, log, alerts, cfg });
