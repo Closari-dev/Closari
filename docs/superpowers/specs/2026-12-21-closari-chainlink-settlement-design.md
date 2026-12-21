@@ -1,0 +1,851 @@
+# Closari: Chainlink as the only settlement source, design
+
+Date: 2026-12-21. Status: written on branch `m8`; approved in substance by the user's decision below. Builds on M1
+(`2026-11-21-closari-monorepo-m1-design.md`), M2, M3 (`2026-11-22-closari-m3-settlement-design.md`), M4
+(`2026-12-18-closari-m4-keeper-design.md`), M7, M5a (`2026-12-20-closari-m5a-indexer-api-design.md`), M5b, M6 and
+M8 (`2026-12-21-closari-m8-security-launch-design.md`). The M1 spec's "Cross-milestone obligations" and "Interface
+change log" stay binding. Sources: the Chainlink round research of 2026-12-20 (every round of the 12 launch feeds on
+chain 4663, walked through the proxies), a comparison against a free public quote service made on 2026-12-21 (§12),
+Backend §3.3 to §3.5 and §9, Overview §5 and §14.
+
+**User decision, 2026-12-21: "Chainlink only".** After seeing the ±0.5% precision trade-off, the user chose: "Same
+free Chainlink rule with the ±0.5% void band, and remove Pyth from the contracts entirely. Simplest, but precise
+settlement would need a new contract later." That choice is the approval for every contract and interface change
+in this spec (§10). It overrides Backend §3.5's Pyth tiers and M3 §9.
+
+The user asked for the work to be built without check-in questions. Every design call below is a controller
+default, recorded in §3.
+
+## 1. Goal and scope
+
+Closari settles each daily market from one price: the Chainlink price of the stock token at the bell. Pyth, its
+update fees, the Hermes service, the settlement tiers, the improvement windows and the Chainlink cross-check all go.
+Settlement becomes a single permissionless call that names a Chainlink round; the contract checks that the round is
+the right one, applies fixed guards, and the result is final at once.
+
+In scope:
+
+1. The close rule, its guards and their void reasons (§4).
+2. The open reference and the fate of UP/DOWN markets (§5).
+3. The tie band, the strike template and the listing-time range check (§6).
+4. What is removed and what replaces it (§7).
+5. The listing reference from the Chainlink proxy (§8).
+6. Contract changes, file by file (§9), and the exact interfaces with change-log entries (§10).
+7. Keeper, core, indexer, proof bundles and verifier levels, monitor, API, site, MCP and copy (§11).
+8. The `uiMultiplier` measurement (§12).
+9. Amendments to the M8 spec, including the replay (§13).
+10. How the change fits into M8, what pauses, the task breakdown, risks and what is out of scope (§14 to §18).
+
+Not in scope: precise settlement to the official close (it needs a different source and a new oracle contract
+later), a fallback source, per-asset strike templates, any broadcast to chain 4663, and a devnet redeploy (a code
+change never authorises a VPS deploy; AGENTS.md).
+
+## 2. What the data shows
+
+From the 2026-12-20 round walk (all 12 proxies, phase 1, rounds 1 to 40 excluded for the launch mis-scaling) and the
+measurements in §6 and §12, over the 117 or 118 trading days from 2026-07-06 to 2026-12-18:
+
+- **Update rule.** A new round is written when the price moves 0.5% from the last answer, or after 24 hours
+  (heartbeats at 86,400 s plus about 30 s). Rounds are written from Sunday 20:00 to Friday 20:00 ET only; there are
+  no Saturday rounds. Median step size is 50 to 54 bps on every feed.
+- **No round at the bell.** Rounds in the 60 s before 16:00 exist on 0 to 14 of 118 days per feed. The newest round
+  at 16:00 has a median age from 6 minutes (MU) to 4.8 hours (SPY); the oldest seen was 81,877 s (SPY), inside the
+  86,400 s heartbeat. There is no round at 09:30 either: the 09:30 to 09:31 minute is the busiest of the day, so the
+  last round before 09:30 is a pre-market value.
+- **One upstream report per round.** `startedAt` is the observation time, `updatedAt` the block time of the write;
+  the median gap is 12 s, the largest 1,666 s.
+- **Launch mis-scaling.** The first rounds of phase 1 were about 1e8 too large (an NVDA answer of 2.03e10 followed by
+  203.44). A new aggregator can start the same way.
+- **Gated aggregators.** Direct reads of each aggregator are gated (`checkEnabled()` true; only the proxy has
+  access). Every read must go through the proxy. Proxies are `EACAggregatorProxy` version 6, phase 1, with no
+  access controller and no proposed aggregator; 8 decimals; aggregator bounds are effectively unbounded.
+- **Large real moves.** The largest close-to-close move in the window was +31% (NVDA, 2026-11-20 to 11-23), matched
+  by the public quote data. A jump guard must allow that.
+- **Token terms.** The feeds price the stock token, which is the share price times the token's `uiMultiplier`
+  (§12). That is the unit Closari's strikes already use.
+
+## 3. Decisions taken
+
+Every row is a controller default unless it says otherwise. "Reconciles" names the source a row overrides.
+
+| # | Topic | Decision | Reconciles |
+|---|---|---|---|
+| C1 | Source | The asset's Chainlink proxy is the only settlement source. Pyth is removed from contracts, services and docs. No fallback | User decision 2026-12-21; Backend §3.5 |
+| C2 | Close rule | The close of day D is the answer of the last round, read through the proxy, with `updatedAt ≤ C`, where `C` is the day's snapshotted `closeTs` (16:00 ET, 13:00 on early-close days, from the exchange calendar) (§4.1) | M3 §9.3 |
+| C3 | Phase rule | The round comes from the newest phase that holds a round at or before `C`: the current phase, or the phase before it when the current phase's first round is after `C`. Older phases revert `PhaseMismatch` (§4.2) | M3 §9.3 (current phase only) |
+| C4 | Hint | The caller passes the round id. The contract verifies it and reverts on any other round. The result depends only on chain state and the day's snapshot, never on the caller (new invariant I18) | M3 tiers chosen by the caller |
+| C5 | Timing | `settleClose` needs `block.timestamp > C` and is open until `C + SETTLE_WINDOW` (7,200 s, unchanged). After that, `voidExpired` makes the day `NO_PRICE` | M3 §9.3 |
+| C6 | Finality | Final on the first valid call. No tiers, no improvement window, no `finalizeClose` | M3 §9.5 |
+| C7 | Guards | In order: corporate action, oracle pause, `answer ≤ 0` or above `int64`, age `C − updatedAt > 87,300 s`, and the jump guard. The first that fails sets the day void (§4.4) | M3 §9.3 steps 3 to 7 |
+| C8 | Staleness | `Constants.CL_STALE_MAX = 87,300` s (the 24 h heartbeat plus 15 minutes), one definition shared by oracle and factory | task brief |
+| C9 | Jump guard | The answer must lie within a factor of 2 of the day's `refPrice8` (the previous settled close, rescaled, whenever one exists). Code constant | task brief |
+| C10 | Void reasons | Numbering is kept. `STALE = 10` is appended. `CONF_WIDE` (1), `DIVERGENCE` (2) and `NO_OPEN` (7) are retired: never emitted, and the market rejects them | M3 §9.3 |
+| C11 | UP/DOWN | Removed: the oracle's open path, the market's open reference and the factory's template flag. `Kind.UPDOWN` stays in the enum as a reserved value that no contract lists (§5) | M1 launch template; M3 §9.4 |
+| C12 | Tie band | Per asset, a new allow-list field `tieBandBps`, set by the timelock within [25, 200] bps, launch value 50 for every ticker, snapshotted into `DayInfo` at listing. A market voids `TIE_ZONE` when `|S − E| × 10,000 ≤ tieBandBps × S` for any of its edges `E`: inclusive, relative to the settlement price `S`, exact integer arithmetic, not rounded to ticks (§6) | M3 §9.6 (Pyth confidence) |
+| C13 | Template | Launch template: ABOVE strikes `[-500, -300, -150, 150, 300, 500]` bps, RANGE edges `[-150, 150]` bps (3 buckets). One global template; SPY and QQQ get no separate spacing (§6.3) | M1 launch template `[-500,-200,-100,100,200,500]`, `[-200,-50,50,200]`, UP/DOWN |
+| C14 | Range check | At listing, a RANGE market whose inner bucket is narrower than three tie bands is skipped with new skip reason 6 (§6.4) | none |
+| C15 | Listing reference | The previous final close within 3 trading days, as today; otherwise the proxy's latest round, with guards (§8). `listDay` is no longer payable and takes no price data. Accepted risk (d), the caller-chosen reference, is retired | M1 §4.4; M3 open decision (d) |
+| C16 | Allow-list | `setAsset` also requires the proxy's `latestRoundData()` to answer with `answer > 0`, which rejects a gated aggregator address. `pythId` and `budgetUpDown` leave `Asset` | M1, M2 |
+| C17 | Bounties | The close bounty goes to the `settleClose` caller whenever that call makes the day final, with a price or with a guard void. The batch bounty is unchanged. The open bounty is removed. Caps unchanged (5 USDG) | M3 §9.5, M4 §3.2, §3.3 |
+| C18 | Token terms | No multiplier correction. The feed answer is already in token terms (§12); the share-price equivalent stays display only (`token8 × 1e18 / multiplierSnapshot`) | M5a §8 |
+| C19 | Proof bundles | Become "Chainlink round evidence": the round, the round after it (or the phase evidence), the latest round at settlement, the guard values and the markets (§11.4) | M5a D23 |
+| C20 | Verifier levels | Redefined as 0 event only, 1 rule-checked offline, 2 chain-checked from current state with any RPC, 3 chain-checked at the settlement block with an archive RPC, which also recomputes the corporate-action and pause voids (§11.5) | M5a D24, §6.7 |
+| C21 | Browser check | The settlement page runs level 1 offline, and level 2 in live builds through the configured RPC. Level 3 is never run in the browser | M5b §7 |
+| C22 | Monitor | Recomputes every final day at level 2, and at level 3 when the indexer's primary RPC serves historical state (M8 D32). New alerts: phase change, proxy access controller set, feed age above 20 h in the trading window, median step above the band (§11.6) | M5a §7 |
+| C23 | Keeper | Settles with a round hint found by binary search in the right phase. No price source; `apps/hermes` is deleted. On anvil the keeper posts mock rounds (§11.1) | M4 §4, §5 |
+| C24 | Copy | "the Chainlink price at the bell, accurate to ±0.5%". Never "official close". Every void rule stated next to it (§11.9) | Overview §5, §14; M6 §7 |
+| C25 | Interface approval | The user's choice is the approval. The implementing task copies §10's entries into the M1 change log before the first interface edit, then runs `abi:write`, `abi:freeze` and `abi:check` | AGENTS.md; M8 §1 "no interface change expected" |
+| C26 | Ordering | A new sub-milestone, **M8s** (settlement source), runs before the rest of M8a. M8a tasks that touch the changed contracts, the replay or Pyth pause until M8s merges into `m8` (§14) | M8 §4 |
+| C27 | Replay | Walks Chainlink rounds through the proxies for free; an archive RPC adds token state and per-day forks. No Hermes (§13.1) | M8 D13, D14 |
+| C28 | Database | One new numbered migration replaces the Pyth tables with round evidence tables. Devnet databases rebuild from `START_BLOCK` | M5a P4 |
+| C29 | `openTs` | Stays in `DayInfo` and `Config` for display and the calendar. No settlement logic reads it | none |
+| C30 | Precise settlement | Out of scope. A later oracle contract and factory deployment can replace this one; nothing here blocks that | User decision |
+
+## 4. The close rule
+
+### 4.1 Definition
+
+For a listed (token, day) with snapshot `d = factory.dayInfo(token, dayId)` and `C = d.closeTs`:
+
+- Let `P` be the phase of `proxy.latestRoundData().roundId` (the top 16 bits of the 80-bit id) at the settling call.
+- The **close round** is the round with the largest `updatedAt ≤ C` in the newest phase `p ∈ {P, P − 1}` that holds
+  any round with `updatedAt ≤ C`. Rounds are written in order inside a phase, so "largest `updatedAt`" is "last".
+- The **settlement price** `S` is that round's `answer`: token terms, 8 decimals, never multiplied (I11).
+
+`updatedAt` is the block time at which Chainlink wrote the round. A round observed before `C` but written after it is
+not the close round; with a 12 s median write delay this happens on a few days a month and moves `S` by one step at
+most. Because `settleClose` needs `block.timestamp > C`, and block times on one chain never go back, no round with
+`updatedAt ≤ C` can appear after the call: the close round is fixed once `C` has passed.
+
+### 4.2 The hint and how the contract checks it
+
+`settleClose(token, dayId, roundId)` takes the close round's id from the caller. Write `p = roundId >> 64`,
+`r = roundId & (2^64 − 1)`, `L = latestRoundData().roundId`, `P = L >> 64`, `a = L & (2^64 − 1)`.
+
+1. `r ≠ 0`, else `BadRound`.
+2. **Current phase** (`p == P`): `r ≤ a`; `getRoundData(roundId)` has `0 < updatedAt ≤ C`; and either `r == a` (the
+   hint is the latest round) or `getRoundData(roundId + 1).updatedAt > C`. Any failure reverts `BadRound`.
+3. **Phase boundary** (`p == P − 1`, `P > 1`): the current phase holds no round at or before `C`, shown by `a == 0`
+   or `getRoundData((P << 64) | 1).updatedAt > C` (else `PhaseMismatch`). The hinted round has
+   `0 < updatedAt ≤ C`, and the next round of phase `p` is absent or after `C` (else `BadRound`).
+4. Any other phase reverts `PhaseMismatch`.
+
+Every read goes through the proxy (`d.clFeed`, snapshotted at listing, I17). The proxy routes an old phase's ids to
+that phase's aggregator, which still grants the proxy access.
+
+Absence of the next round in an old phase: an OCR aggregator returns zeros for an unknown round, an older one
+reverts. That one read (step 3 only) runs in `try` with the existing `CL_GAS` stipend and the `ClGasTooLow`
+pre-check, so a caller cannot starve it to fake "absent": a revert with the full stipend, or `updatedAt == 0`, means
+absent. Every other read is a plain call; if the proxy reverts, `settleClose` reverts, and after the window
+`voidExpired` ends the day as `NO_PRICE`.
+
+There is no `roundId == 0` form. If no phase qualifies (the feed wrote nothing before the bell, or two aggregator
+changes after it), nobody can settle and the day becomes `NO_PRICE` through `voidExpired`.
+
+### 4.3 Timing and finality
+
+| Call | Requires | Effect |
+|---|---|---|
+| `settleClose` | listed (`NotListed`); `block.timestamp > C` (`TooEarly`); `block.timestamp ≤ C + SETTLE_WINDOW` (`TooLate`); not final (`AlreadyFinal`); a valid hint (§4.2) | Runs the guards (§4.4), stores the result, final at once, pays the close bounty to the caller, emits `CloseSettled` and `DayFinal` |
+| `voidExpired` | listed; not final; `block.timestamp > C + SETTLE_WINDOW` (`TooEarly`) | Final with `NO_PRICE`, no bounty, emits `DayFinal` |
+| `settleMarkets` | a final close (`NotFinal`) | Unchanged from M3 §9.6 apart from the band (§6) and the UP/DOWN removal |
+
+I8 (a final result is never written again) holds. I14 becomes: every market can be final by
+`C + SETTLE_WINDOW` plus one block, whatever the callers do. **I18 (new):** the stored close result is a function of
+chain state at the settling block and the day's snapshot; the caller's hint can only make the call revert.
+
+### 4.4 Guards and day voids
+
+Checked in this order; the first that fails sets `dayVoid`, the day is still final, and every market voids with that
+reason in `settleMarkets`:
+
+| # | Check | Void | Notes |
+|---|---|---|---|
+| 1 | Corporate action: `uiMultiplier() ≠ snapshot`, or `newUIMultiplier() ≠ snapshot` with `effectiveAt ∈ [createdTs, C + CA_AFTER]` | `CORP_ACTION` | M3 rule, read at the settling call |
+| 2 | `oraclePaused()` on the token | `ORACLE_PAUSED` | M3 rule |
+| 3 | `answer ≤ 0`, or `answer > type(int64).max` | `BAD_PRICE` | `price8` stored as 0 |
+| 4 | `C − updatedAt > CL_STALE_MAX` (87,300 s) | `STALE` | Catches a halted feed; the longest age seen at a bell was 81,877 s |
+| 5 | Jump: `2 × S < refPrice8` or `S > 2 × refPrice8` | `BAD_PRICE` | Catches a mis-scaled aggregator (about 1e8 at launch); the largest real move seen was +31% |
+
+The corporate-action and pause checks are evaluated once, in the settling call, so there is no "frozen at the first
+submission" state any more. `price8` stores the answer whenever it fits `int64`, void or not, so the evidence shows
+what the feed said; the factory reads `price8` only from a day with `dayVoid == NONE`.
+
+Guard failures are final, not retryable: the close round is unique (§4.1), so a second call would read the same
+round. There is no guardian override after the halt; the guardian keeps M3's path, `guardianVoid` before `haltTs`.
+
+### 4.5 Bounties
+
+`closeBounty` is credited to the caller of the `settleClose` that made the day final, also when a guard voided it:
+that call did the work the day needed. `voidExpired` pays nothing. `batchBounty` keeps M4 §3.2 (the call that leaves
+no market of the day trading). `setBounties(closeBounty, batchBounty)` keeps `onlyTimelock` and the 5 USDG cap.
+Proposed values: 2 USDG per final close, 1 USDG per finished batch (M3's figures).
+
+## 5. Open reference and UP/DOWN
+
+The same rule at the open would be: the answer of the last round, through the proxy, with `updatedAt ≤ openTs`
+(09:30 ET). It is well defined and checkable, but it fails as a product:
+
+- The 09:30 to 09:31 minute is the busiest of the day on every feed, because the opening prints arrive after the
+  bell and are written about 12 s later. The last round at or before 09:30 is therefore a pre-market value, often
+  from the previous evening on SPY, QQQ and AAPL.
+- Both ends carry ±0.5%, so a fair tie band is 1%. On the window's data a 1% band voids 17% (MU) to 80% (SPY) of
+  UP/DOWN markets, 44% across the 12 tickers; even a 0.5% band voids 7% to 50%.
+
+**Decision (C11): UP/DOWN is removed.** `recordOpen`, `finalizeOpen`, `voidNoOpen`, `openResult`, `OPEN_WINDOW`, the
+open bounty, `ILMSRMarket.setOpenReference`, the market's open checkpoint and `AwaitingOpen` pause, and the
+factory's `upDown` template flag all go. `Kind.UPDOWN` stays as enum value 2 so stored kinds and decoders keep their
+numbering; `validateConfig` rejects it (`BadConfig`), so no market of that kind can exist. Skip reason 5 is retired.
+This also removes M8's known batch-bounty grief (`voidNoOpen` after partial batches) and frees code in `LMSRMarket`,
+whose 1.1 KB headroom was an M8 risk. Bringing UP/DOWN back needs a precise open source and a new spec.
+
+## 6. Tie band and strikes
+
+### 6.1 Why the band exists
+
+The feed only moves on 0.5% steps, so the market price at the bell lies within about 0.5% of `S`. If a strike is
+more than that from `S`, the true price at the bell is on the same side of it as `S`, and the outcome is what a
+precise price would have given. Inside the band the answer is uncertain, so the market voids and every position is
+paid at the void prices of M3 §5 (the 60-minute time-weighted average before `haltTs`, with fees refunded). The
+void and refund mechanics are unchanged.
+
+### 6.2 Rule and parameters
+
+- `TIE_ZONE` when `|S − E| × 10,000 ≤ tieBandBps × S` for the ABOVE strike, or for any RANGE edge. Inclusive.
+  Relative to `S`, as the feed's deviation threshold is relative to its last answer.
+- `tieBandBps` is per asset (C12) because Chainlink sets the deviation threshold per feed and may change it. All 12
+  launch feeds use 0.5%, so all launch values are 50. The timelock may move a value within [25, 200]; the change
+  applies to days listed after it, never to a listed day (snapshot, I17). The rule for operators: the band is never
+  below the feed's deviation threshold. The monitor alerts when a feed's median step exceeds its band (§11.6).
+- No tick rounding of the band. Strikes stay on the asset's tick (`StrikeMath`, unchanged); the band is a price
+  distance. On SPY at about $720 with a $0.50 tick the band is ±$3.60, about ±7 ticks; on NVDA at about $130 it is
+  ±$0.65, about 1.3 ticks.
+
+### 6.3 Template and measured void rates
+
+Void rate per market on the window's feed closes, with the reference set to the previous feed close, strikes
+rounded to $0.50 and a 50 bps band:
+
+| Strike distance | ±1% | ±1.5% | ±2% | ±3% | ±5% |
+|---|---|---|---|---|---|
+| All 12 tickers | 16% | 12% | 10% | 5% | 2% |
+| SPY | 21% | 9% | 6% | 1% | 0% |
+| QQQ | 23% | 14% | 10% | 4% | 0% |
+
+| Market | Current template | Launch template (C13) |
+|---|---|---|
+| ABOVE, mean over the ladder | 9.3% (±1, ±2, ±5) | 6.3% (±1.5, ±3, ±5); SPY 3.3%, QQQ 6% |
+| RANGE | 36% to 84% (edges ±0.5, ±2: the middle bucket can never win) | 15% to 38%, mean 25% (edges ±1.5) |
+
+The current RANGE template is unusable under a 0.5% band: its middle bucket (±0.5%) is exactly two bands wide, so
+any price inside it ties one of its edges. The launch template moves the near ABOVE strikes to ±1.5% and gives RANGE
+three buckets: down more than 1.5%, within 1.5%, up more than 1.5%.
+
+**SPY and QQQ spacing.** Not widened separately. A strike that is interesting on a low-volatility ETF (a 15% to
+85% chance) sits inside about one daily standard deviation, where a 0.5% band voids roughly a fifth of days whatever
+the spacing; spacing further out lowers voids only by making the markets near-certain. The global ±1.5% ladder
+already brings SPY to 3.3% and QQQ to 6%. Per-asset templates would need a new interface and are out of scope.
+The template stays a timelocked value, so the replay (§13) can move it before launch.
+
+### 6.4 Listing-time range check
+
+A RANGE inner bucket `[e_j, e_{j+1}]` can only win when it is wider than two bands. At listing, after strikes and
+edges are computed, the factory skips the RANGE market with **skip reason 6** when any inner bucket has
+`(e_{j+1} − e_j) × 10,000 < 3 × tieBandBps × e_{j+1}`, which leaves a winnable core at least one band wide. ABOVE
+markets need no check: each has one edge. With the launch template and a 50 bps band the middle bucket is 3% wide
+against a 1.5% minimum, so no launch asset skips.
+
+## 7. What goes, and what replaces it
+
+| Removed | Replaced by |
+|---|---|
+| Pyth update fees (`msg.value`, `getUpdateFee`, refunds) | Nothing. Settlement and listing cost gas only and are non-payable. The treasury no longer funds Pyth fees (M4 §5.7 note) |
+| Tiers A, B and C and their publish-time windows | One close round per day (§4.1), found by rule, not chosen |
+| `IMPROVE_WINDOW`, `finalizeClose`, `finalizeOpen` | Final on the first valid `settleClose` (C6) |
+| Chainlink cross-check (`CrossCheck`, `CL_FRESH`, `CL_DIVERGE_BPS`) | Chainlink is the source. `CloseSettled` carries the round evidence |
+| `CONF_WIDE` (Pyth confidence above 0.5%) | `STALE` (feed age) and the jump guard (`BAD_PRICE`) cover a feed that is not usable |
+| `DIVERGENCE` | Retired: no second source |
+| Tie zone at Pyth confidence (`conf8`) | The per-asset tie band (§6) |
+| `NO_OPEN`, `recordOpen`, `voidNoOpen`, `openResult`, open bounty | Retired with UP/DOWN (§5) |
+| `submitClose(token, dayId, tier, pythUpdate, clRoundId)` | `settleClose(token, dayId, roundId)`: permissionless, a hint, a bounty for the caller |
+| Listing reference from a caller-supplied Pyth update within 120 s | The proxy's latest round with guards (§8) |
+| `apps/hermes`, the keeper's `prices` module, the Hermes key and its terms | Proxy reads through the keeper's existing RPC |
+| Pyth proof levels (decode, Merkle, guardian quorum) and `guardian-sets.json` | Round evidence and levels 0 to 3 (§11.4, §11.5) |
+
+## 8. Listing reference
+
+`listDay(token, dayId)` keeps every M1 check (pause, asset listed and genuine, session, previous close passed, not
+too late, corporate action, queue). The reference:
+
+1. **Previous close (unchanged).** The last final, non-void close within 3 trading days, rescaled by the current
+   multiplier over its snapshot (the factory's one allowed multiplier arithmetic, I11). A listed, non-final
+   previous day still reverts `PreviousDayNotFinal`. `refRoundId = 0`.
+2. **Chainlink bootstrap** (first listing, or no usable close in 3 trading days). Read `latestRoundData()` from the
+   asset's proxy and require:
+   - `answer > 0` and `answer ≤ type(int64).max`, else `BadReferencePrice`;
+   - `updatedAt ≤ block.timestamp` and `block.timestamp − updatedAt ≤ CL_STALE_MAX`, else `ReferenceStale`;
+   - a **scale guard**, `20 × tickPrice8 ≤ answer ≤ 1,000,000 × tickPrice8` (with a $0.50 tick: $10 to $500,000),
+     else `BadReferencePrice`. This catches a 1e8 mis-scaling at a fresh aggregator, which the settlement jump
+     guard could not, since the jump guard is anchored on this reference.
+   - The round id is stored as `DayInfo.refRoundId` and emitted in `DayListed`.
+
+The proxy's latest round is not caller-chosen, so M1 open decision (d) (a reference picked by the caller within
+120 s, accepted risk in `security/triage.md`) is retired. The answer is in token terms already; it is never
+multiplied. A feed that has not written since Friday 20:00 ET makes the bootstrap path stale from Saturday about
+20:30 until the Sunday 20:00 reopen; the keeper lists right after the previous close, so this only delays a first
+listing made over a weekend. M8 D54 (a void streak forcing a listing after the open) no longer applies.
+
+## 9. Contract changes
+
+| File | Change |
+|---|---|
+| `SettlementOracle.sol` | Rewritten close path: `settleClose` (§4), `voidExpired`, `settleMarkets` with the band; open path removed; no `IPyth`; constructor `(factory, router, timelock)`. Constants: `SETTLE_WINDOW = 7,200`, `MAX_BOUNTY = 5e6`, `CL_GAS = 200,000`, `JUMP_FACTOR = 2`. Removed: `CONF_MAX_BPS`, `CL_FRESH`, `CL_DIVERGE_BPS`, `IMPROVE_WINDOW`, `OPEN_WINDOW`. Storage per day: `CloseResult` plus `batchPaid` |
+| `MarketFactory.sol` | `Params.pyth` removed; `listDay` non-payable with the §8 reference; `DayInfo` changes (§10.2); template without `upDown`, `_setTemplate` requires a non-empty strike or edge list; skip reason 6; reason 5 never emitted; UP/DOWN never created |
+| `LMSRMarket.sol` | `setOpenReference`, the open checkpoint and the `AwaitingOpen` pause removed. `checkpoints()` keeps its shape: `ts[1]` is always 0 |
+| `lib/MarketSettlement.sol` | `validateConfig` rejects `Kind.UPDOWN`; the UP/DOWN void window goes; `checkVoid` accepts from the oracle `TIE_ZONE, CORP_ACTION, ORACLE_PAUSED, NO_PRICE, BAD_PRICE, STALE` at or after `haltTs`, `GUARDIAN` from the factory before it, and rejects 0, 1, 2, 7 and anything above 10 (`BadReason`) |
+| `StockTokenAllowList.sol` | New `Asset` (§10.4); `setAsset` checks (C16) |
+| `lib/Constants.sol` | Adds `CL_STALE_MAX = 87_300`, `MIN_TIE_BAND_BPS = 25`, `MAX_TIE_BAND_BPS = 200` |
+| `lib/PriceMath.sol` | `to8`, `toTokenTerms` and `toTokenTermsConf` removed (no Pyth exponent or share-terms input left); `rescale` stays and is the only multiplier arithmetic (I11). `check-multiplier.ts` follows |
+| `lib/StrikeMath.sol` | Unchanged |
+| Remappings, `package.json`, vendored deps | `@pythnetwork` removed |
+| Mocks | `MockPyth` and `MockPythUnique` deleted. A `MockProxy` with phases routes ids to `MockAggregator`s, can return zeros or revert for unknown rounds, can change phase, and can gate direct aggregator reads like the real feeds |
+| `DeployLocal.s.sol` | No Pyth; one `MockProxy` per token; the oracle without `pyth`; bounties 2 and 1 USDG; template per C13; `tieBandBps = 50` |
+| Fork tests | Round location on the real SPY and NVDA proxies (kept from M3), a direct aggregator read that reverts (gating), and a bootstrap listing against a real proxy at `latest` |
+
+Sizes: `SettlementOracle` and `LMSRMarket` shrink; the 23,500 B gate on `LMSRMarket` stays. Gas for `settleClose`
+(about four proxy reads and four token reads) and `listDay` is recorded in `security/triage.md`.
+
+Tests to add or rewrite: the hint rules (latest round, middle round, round after the bell, round 0, wrong phase,
+phase boundary with zeros and with a revert, current phase empty, stipend starvation `ClGasTooLow`); every guard and
+the precedence order; the band at both inclusive boundaries for ABOVE and every RANGE edge; skip reason 6; the
+bootstrap reference guards; `setAsset` rejecting an aggregator address and a band out of range; bounties on price
+and guard voids; `voidExpired`; I8, I14 and I18 in the oracle invariant suite with an adversarial settler that tries
+every round id; a fuzz test that any hint other than the close round reverts; the Smoke and SettlementE2E tests on
+the new path. Existing UP/DOWN tests are deleted, not skipped.
+
+## 10. Interfaces
+
+### 10.1 `ISettlementOracle` (new text)
+
+```solidity
+/// @notice One close result per (token, dayId), read from the asset's Chainlink proxy
+///         (Chainlink settlement spec §4).
+interface ISettlementOracle {
+    enum VoidReason {
+        NONE,
+        CONF_WIDE, // retired: never emitted
+        DIVERGENCE, // retired: never emitted
+        TIE_ZONE,
+        CORP_ACTION,
+        ORACLE_PAUSED,
+        NO_PRICE,
+        NO_OPEN, // retired: never emitted
+        BAD_PRICE,
+        GUARDIAN,
+        STALE
+    }
+
+    error NotListed(address token, uint32 dayId);
+    error TooEarly();
+    error TooLate();
+    error AlreadyFinal();
+    error NotFinal();
+    error PhaseMismatch();
+    error BadRound();
+    error NotTimelock();
+    error BountyTooHigh();
+
+    struct CloseResult {
+        int64 price8; // the close round's answer, token terms, 8 decimals; 0 when it is unusable or absent
+        uint80 roundId; // the close round; 0 for NO_PRICE
+        uint64 updatedAt; // the close round's updatedAt
+        bool final_;
+        VoidReason dayVoid;
+    }
+
+    event CloseSettled(
+        address indexed token,
+        uint32 indexed dayId,
+        uint80 roundId,
+        int256 answer,
+        uint64 updatedAt,
+        uint80 latestRoundId,
+        VoidReason dayVoid
+    );
+    event DayFinal(address indexed token, uint32 indexed dayId, int64 price8, VoidReason dayVoid);
+    event BountiesSet(uint96 closeBounty, uint96 batchBounty);
+
+    /// @notice Permissionless. `roundId` must be the close round (spec §4.2); final at once.
+    function settleClose(address token, uint32 dayId, uint80 roundId) external;
+    /// @notice Permissionless. No close by closeTs + SETTLE_WINDOW: final as NO_PRICE, no bounty.
+    function voidExpired(address token, uint32 dayId) external;
+    function settleMarkets(address token, uint32 dayId, uint256 from, uint256 to) external;
+
+    /// @notice onlyTimelock. Each amount ≤ 5 USDG (5e6).
+    function setBounties(uint96 closeBounty, uint96 batchBounty) external;
+    function bounties() external view returns (uint96 closeBounty, uint96 batchBounty);
+    function closeResult(address token, uint32 dayId) external view returns (CloseResult memory);
+}
+```
+
+`ClGasTooLow()` stays a contract-level error, as in M4.
+
+### 10.2 `IMarketFactory`
+
+- `DayInfo`: `bytes32 pythId` removed; adds `uint16 tieBandBps` and `uint80 refRoundId`. New order:
+  `createdTs, openTs, closeTs, clFeed, tieBandBps, refRoundId, multiplierSnapshot, refPrice8, markets`.
+- `event DayListed(address indexed token, uint32 indexed dayId, int64 refPrice8, uint80 refRoundId,
+  uint256 multiplier, address[] markets)`.
+- `event TemplateSet(int16[] strikeBps, int16[] edgeBps)`.
+- `function listDay(address token, uint32 dayId) external returns (address[] memory markets)` (not payable).
+- `function setTemplate(int16[] calldata strikeBps, int16[] calldata edgeBps) external` and
+  `function template() external view returns (int16[] memory strikeBps, int16[] memory edgeBps)`.
+- Errors removed: `ReferenceUpdateRequired()`, `InsufficientFee(uint256)`, `WrongFeed(bytes32)`,
+  `ReferenceConfidenceTooWide()`. Added: `ReferenceStale(uint256 updatedAt)`. `BadReferencePrice()` now also covers
+  the scale guard.
+- Skip reasons (NatSpec): 5 retired; 6 = a RANGE inner bucket narrower than three tie bands. `Kind.UPDOWN` documented
+  as reserved.
+
+### 10.3 `ILMSRMarket`
+
+- Removed: `setOpenReference(int64, uint64)`; errors `AwaitingOpen()`, `OpenAlreadySet()`, `NotUpDown()`.
+- `Config` unchanged; `kind == UPDOWN` is a `BadConfig`. `checkpoints()` NatSpec: `ts[1]` is always 0 and `cum[1]`
+  empty. `voidMarket` NatSpec lists the accepted reasons (§9).
+
+### 10.4 `IStockTokenAllowList`
+
+```solidity
+struct Asset {
+    address clFeed; // Chainlink proxy (token terms, 8 decimals); never an aggregator
+    uint32 tickPrice8; // strike rounding tick, e.g. 50_000_000 = $0.50
+    uint16 tieBandBps; // tie band, [25, 200]; snapshotted per listed day
+    uint16 volBps; // close-to-close daily volatility, bps (M2 spec §3)
+    uint96 budgetAbove; // per-market budget, USDG base units
+    uint96 budgetRange;
+    bool listed;
+}
+```
+
+`setAsset` NatSpec: reverts unless `isGenuine(token)`, `tickPrice8 != 0`, `clFeed` has code,
+`clFeed.decimals() == 8`, `clFeed.latestRoundData()` answers with `answer > 0`, `tieBandBps` is within the bounds,
+and, when listed, `volBps ∈ [25, 2000]`.
+
+### 10.5 Interface change log entries
+
+The implementing task copies these into the M1 spec's change log, unchanged, before the first interface edit.
+
+#### 2026-12-21 — ISettlementOracle: Chainlink close round, no Pyth, no tiers, no opens
+
+- Change: replaces `submitClose`, `finalizeClose`, `recordOpen`, `finalizeOpen`, `voidNoOpen` and `openResult` with
+  `settleClose(address token, uint32 dayId, uint80 roundId)`; `PriceResult` and `Tier` become `CloseResult`
+  (`price8`, `roundId`, `updatedAt`, `final_`, `dayVoid`); `closeResult` returns it; events `CloseSubmitted`,
+  `CrossCheck`, `OpenRecorded` and `OpenFinal` are replaced by `CloseSettled`; `DayFinal` stays; `setBounties`,
+  `bounties` and `BountiesSet` lose the open bounty; `VoidReason` appends `STALE` and retires `CONF_WIDE`,
+  `DIVERGENCE` and `NO_OPEN` (values kept); errors `TierNotHigher`, `WrongFeed`, `InsufficientFee`,
+  `NoUpDownMarket` and `BadOpen` are removed. Every function is non-payable.
+- Why: the user chose Chainlink as the only settlement source on 2026-12-21 (Chainlink settlement spec C1). The
+  close is the last proxy round at or before the bell, final at once; UP/DOWN is removed because a ±0.5% open makes
+  it void too often (spec §5).
+- Affects: M3 oracle and tests, M4 keeper (settle with a round hint; no opens, no finalise), M5a indexer and API
+  (events, bundles, status), M5b settlement page, M6 settlement tools and rule text, M8 replay, deploy and launch
+  check.
+
+#### 2026-12-21 — IMarketFactory: Chainlink listing reference, tie band snapshot, template without UP/DOWN
+
+- Change: `listDay(address token, uint32 dayId)` is non-payable and takes no price data; `DayInfo` drops `pythId`
+  and adds `tieBandBps` and `refRoundId`; `DayListed` adds `refRoundId`; `setTemplate`, `template` and `TemplateSet`
+  drop `upDown`; errors `ReferenceUpdateRequired`, `InsufficientFee`, `WrongFeed` and `ReferenceConfidenceTooWide`
+  are removed and `ReferenceStale(uint256)` is added; skip reason 5 is retired and reason 6 (RANGE bucket narrower
+  than three tie bands) is added; `Kind.UPDOWN` is reserved and never listed.
+- Why: the bootstrap reference comes from the proxy's latest round with staleness and scale guards; the band is
+  snapshotted so a timelock change never moves a listed day (I17) (spec §6, §8).
+- Affects: M4 keeper (listing without a reference fetch), M5a indexer (`DayListed`, skips, `dayInfo`), M5b site and
+  M6 tools (no UP/DOWN), M8 deploy, launch batch and manifest.
+
+#### 2026-12-21 — ILMSRMarket: open reference removed
+
+- Change: removes `setOpenReference(int64,uint64)` and the errors `AwaitingOpen`, `OpenAlreadySet` and `NotUpDown`;
+  `checkpoints()` keeps its shape with `ts[1]` always 0; `Config.kind == UPDOWN` is rejected as `BadConfig`.
+- Why: UP/DOWN markets are removed (spec §5).
+- Affects: M3 oracle (no open push), M5a indexer (no open checkpoint), M5b and M6 (no UP/DOWN views).
+
+#### 2026-12-21 — IStockTokenAllowList: Asset without Pyth, with a tie band
+
+- Change: `Asset` drops `pythId` and `budgetUpDown` and adds `uint16 tieBandBps` (§10.4 order); `setAsset` also
+  requires a live proxy answer (`latestRoundData().answer > 0`) and a band within [25, 200] bps.
+- Why: no Pyth feed exists to map; the band is per feed because Chainlink sets the deviation threshold per feed; the
+  live-answer check rejects an aggregator address, whose direct reads are gated (spec §6.2, C16).
+- Affects: M5a indexer (`AssetSet`), M8 manifest and launch batch.
+
+## 11. Off-chain changes
+
+### 11.1 Keeper (`apps/keeper`)
+
+- **Close.** When the chain head's block time is past `C` and the day is not final: find the close round with
+  `findCloseRound(feed, C)` and send `settleClose(token, dayId, roundId)`. `findCloseRound` reads
+  `latestRoundData`, binary-searches the current phase on `updatedAt` (rounds are ordered), and, when the phase's
+  first round is after `C`, searches the previous phase, whose last round it finds by an exponential then binary
+  search on round existence through the proxy (the old aggregator cannot be read directly). It returns null when
+  nothing qualifies; the keeper then waits for `voidExpired` after `C + SETTLE_WINDOW`.
+- **Removed:** the `prices` module, `PRICE_SOURCE`, `HERMES_URL`, `HERMES_API_KEY`, `HERMES_API_KEY_HEADER`, open
+  jobs, `finalizeClose`, the listing retry on `ReferenceUpdateRequired`, `MOCK_DEFAULT_PRICE8`'s role as a Pyth base.
+- **Mock mode (anvil).** The keeper drives each `MockProxy`: a deterministic walk from the day's `refPrice8` (±2%),
+  a round whenever the walk moves 0.5% and once at `C − 30 s`, so every devnet day has a close round.
+- **Alerts:** "no `DayFinal` by `C + 120 s`" replaces "no tier A close by `C + 60 s`"; every day void with its
+  reason; a `TIE_ZONE` share above 25% of a day's markets (up from 10%, reflecting §6.3); Hermes alerts removed.
+- **Errors:** `BadRound` and `PhaseMismatch` are in the alert class (the hint logic disagrees with the contract);
+  `TooEarly` stays benign; `ReferenceStale` is retry-later.
+- `apps/hermes` (`@closari/hermes`) is deleted, with its tests, its CI and `test:ts` entries, and its infra
+  references.
+
+### 11.2 `@closari/core`
+
+- `settlement/`: `closeRule` (the §4.1 selection over a list of rounds with phases), `guards` (§4.4 in order),
+  `tieZone(S, edge, bandBps)` (exact bigint), `marketOutcome` for ABOVE and RANGE, the listing reference guards.
+  A shared vector file is read by both `bun test` and a Foundry test, as `strikes.json` is today.
+- `enums`: `VOID_REASONS` appends `STALE`; `TIERS` removed; `KINDS` keeps `UPDOWN` marked reserved;
+  `SKIP_REASONS` marks 5 retired and adds 6 `RANGE_BUCKET_NARROW`.
+- `proof/`: `accumulator.ts`, `guardians.ts`, `guardian-sets.json`, `mock.ts` and the guardian-set script are
+  deleted; `chainlink.ts` holds the evidence types and `verifyBundle(bundle, reader?)` (§11.5).
+- `units.ts` unchanged. The M8 `outcomeLabel` drops UP/DOWN.
+
+### 11.3 Indexer and database
+
+- Handlers for `CloseSettled` and the new `DayListed`, `TemplateSet` and `AssetSet` shapes. `CloseSubmitted`,
+  `CrossCheck`, `OpenRecorded` and `OpenFinal` handlers are removed.
+- Migration `0002`: drops `pyth_updates`, `cross_checks` and `settlement_submissions`; `settlements` loses `tier`,
+  `conf8` and `publish_time` and gains `round_id`, `answer`, `updated_at` and `latest_round_id`; `listings` loses
+  `pyth_id` and gains `tie_band_bps` and `ref_round_id`; `assets` loses `pyth_id` and gains `tie_band_bps`. A new
+  `close_rounds` table holds the evidence rounds per (token, day). Grants follow M5a.
+- On anvil the ticker comes from config, then `symbol()`, then the mock proxy's `description()` (M5a P2's `pythId`
+  rule goes).
+
+### 11.4 Proof bundles: Chainlink round evidence
+
+Built when a day becomes final, rebuilt after a reorg touching it. Everything in it is public chain data, and anyone
+can re-check it with an RPC; an archive RPC adds the settlement-block view.
+
+```
+{ token, ticker, dayId, date, clFeed, multiplierSnapshot, refPrice8, refRoundId, tieBandBps, closeTs,
+  close: { final, dayVoid, price8, finalKind: "settled"|"expired", finalTx, finalBlock, settler,
+           round: { roundId, phase, answer, startedAt, updatedAt, ageAtBellSec },
+           after: { kind: "next", roundId, updatedAt }
+                | { kind: "latest" }                          // the round was the latest at settlement
+                | { kind: "phaseEnd", nextPhaseFirst: { roundId, updatedAt } | null },
+           latestRoundIdAtSettle,
+           guards: { corpAction, oraclePaused, answerOk, ageSec, staleMaxSec, jumpRatio, refPrice8 } },
+  markets: [{ address, kind, edges8, tieZones8: [[lo, hi]], state, winner, voidReason, voidPricesWad,
+              settlePrice8, recomputed: { state, winner, voidReason, matches } }],
+  verification: { level, checks: { … }, verifier: "<core version>", rpc: "none"|"current"|"archive",
+                  verifiedAtBlock } }
+```
+
+### 11.5 Verifier levels
+
+| Level | Needs | Checks |
+|---|---|---|
+| 0 | the bundle | Event fields only: outcomes recomputed from the event's price; which round was chosen is not checked |
+| 1 | the bundle | The round, the evidence after it and the guard values satisfy the close rule (§4.1 to §4.4) for the bundle's `closeTs`, phase and `refPrice8`; they match `CloseSettled`; every market outcome and tie zone recomputes. No network |
+| 2 | any RPC | Level 1, plus `getRoundData` through the proxy, from current state, returns the same round, the same next round (or, for `latest`, a next round now written after the bell or none yet), and the same phase evidence. Rounds never change once written, so current state is enough |
+| 3 | an archive RPC | Level 2, plus reads at the settlement block: `latestRoundData` as the oracle saw it, and the token's `uiMultiplier`, `newUIMultiplier`, `effectiveAt` and `oraclePaused`, so corporate-action and pause voids are recomputed instead of taken from the chain |
+
+Level wording for the site (no banned word, no overstatement):
+
+| Level | Sentence |
+|---|---|
+| 0 | "Not checked. Only the settlement event was read; which Chainlink round was used is not checked." |
+| 1 | "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone." |
+| 2 | "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed through this site's network connection." |
+| 3 | "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled." |
+
+### 11.6 Monitor (indexer)
+
+- **Settlement recompute** (critical, Backend §12 safety stop): every final day at level 2; level 3 when the
+  primary RPC serves historical state, which M8 D32 requires on 4663.
+- **Feed age** (warn): during the trading window, a listed asset's latest round older than 20 h.
+- **Phase change** (warn): a proxy's phase id differs from the last seen value. The first rounds of a new aggregator
+  may be mis-scaled; the jump guard and scale guard cover settlement and listing, and the alert asks an operator to
+  look.
+- **Access controller** (critical): a proxy's `accessController()` becomes non-zero, which could stop the oracle
+  reading it.
+- **Step size** (warn): a feed's median step over the last 5 trading days above its `tieBandBps`, meaning the band
+  no longer covers the feed's threshold.
+- "Proof unverifiable" (level 0) stays a warn. "No tier A" is removed from the status page.
+
+### 11.7 API (`apps/api`)
+
+- `/v1/settlements/:ticker/:date` serves the §11.4 bundle with the server's verification.
+- `/v1/status` per token for the last 5 trading days: final, close round age at the bell, day void, verification
+  level and `verifyOk`, recompute match. Tier fields go.
+- Market views: `tieBandBps` and each market's tie zone in token terms with the share equivalent; UP/DOWN removed.
+- `copy/rules.ts`: the §11.9 text.
+
+### 11.8 Site and MCP
+
+- **Settlement page** (`apps/site/src/app/Settlement.tsx`, `live/proof.ts`): the close round (id, phase, answer in
+  token terms and the share equivalent, observed at, written at, age at the bell), the round after it, the guard
+  values, the band, each market with its tie zone drawn around its edges, and the verification. "Check in this
+  browser" runs level 1, and level 2 in live builds through the configured RPC; the note under it says what was and
+  was not read. Paper and editorial surfaces (`Chapters.jsx`, `Editorial.jsx`, `MarketInstruments.jsx`,
+  `stories.js`, `Terminal.jsx`, `Recovery.jsx`) drop UP/DOWN and every Pyth mention.
+- **MCP** (`apps/mcp`): `closari_get_settlement` re-verifies locally at level 1, or level 2 when a chain config is
+  present; outcome labels lose UP/DOWN; recovery info lists `settleClose(token, dayId, roundId)`, `voidExpired` and
+  `settleMarkets` as the permissionless safety nets, with how to find the round id; `docs/keep-access-to-your-funds.md`
+  follows.
+
+### 11.9 Copy
+
+The settlement price is always described as **"the Chainlink price at the bell, accurate to ±0.5%"**. The words
+"official close" never describe it. Overview §14's word list applies unchanged.
+
+Shared rule text (MCP tool descriptions, API copy, site footnote):
+
+> Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last
+> Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token
+> terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell
+> (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement
+> price, the market is voided and every position is paid at the market's void prices (its 60-minute average before
+> the halt), not at cost.
+
+The settlement page adds: "The feed writes a new round when the price moves 0.5%, or once a day. Between rounds the
+market can move up to that much, which is why a market whose strike is that close is voided instead of decided."
+
+## 12. The `uiMultiplier` question
+
+**Method.** From a maintainer machine, a free public quote service served daily bars (6 months) and 1-minute bars
+with extended hours (2026-11-22 to 12-19) for the 12 tickers. Each Chainlink round with a 1-minute bar at its
+`startedAt` gives a ratio `answer / share price − 1`. The `uiMultiplier` values were read on 2026-12-20. The quote
+data is not committed (its terms are not ours to republish); only these summaries are.
+
+| Ticker | `uiMultiplier − 1` (bps) | Feed ÷ share − 1, median over regular-hours rounds (bps) | Rounds | Residual (bps) |
+|---|---|---|---|---|
+| NVDA | 18.8 | 17.1 (stepped from about 5 to 19 on 12-02) | 370 | −1.7 |
+| TSLA | 0.0 | 0.4 | 238 | +0.4 |
+| SPY | 39.8 | 17.8 before 12-18; 45 on 12-18, its ex-date | 33 | about +5 after the step |
+| QQQ | 7.0 | 6.6 | 78 | −0.4 |
+| AAPL | 10.9 | 11.1 | 74 | +0.2 |
+| META | 10.7 | 7.8 (drifted from 4 to 13 in the window) | 206 | −2.9 |
+| AMZN | 0.0 | 0.5 | 145 | +0.5 |
+| MSFT | 17.4 | 17.2 | 118 | −0.2 |
+| GOOGL | 7.3 | 4.3 | 132 | −3.0 |
+| AMD | 0.0 | 0.1 | 498 | +0.1 |
+| PLTR | 0.0 | 1.1 | 300 | +1.1 |
+| MU | 1.8 | 1.8 | 508 | 0.0 |
+
+**Result.** The feeds price the token: the answer is the share price times the token's `uiMultiplier`, and the bias
+steps when the multiplier does (NVDA on 12-02, SPY on its 12-18 ex-date). After dividing by the multiplier the
+residual is within ±3 bps on every ticker. Closari's strikes, references and results are in token terms already
+(the allow-list's NatSpec has said "token terms, already multiplier-scaled" since M1), so **no correction is
+applied** (C18). The share price shown on the site is the token price divided by the day's `multiplierSnapshot`,
+display only, as before. A multiplier change during a listed day still voids it (`CORP_ACTION`, M3 rule).
+
+**Against official closes.** The last round at or before 16:00, against the official close times today's multiplier,
+over 1,410 token-days: median |difference| 17 bps, 95th percentile 48, 99th 63, largest 76. 56 token-days exceed
+50 bps; 24 of them are SPY, whose figure is inflated because its multiplier rose during the period and today's value
+was used. Without SPY: 32 of 1,298 (2.5%), largest 74 bps. This is why the copy says "accurate to ±0.5%" for the
+price at the bell and never calls it the official close.
+
+The measurement is done, so it is not a launch gate. The replay reports the residual whenever a share-price file is
+supplied (§13.1).
+
+## 13. M8 spec amendments
+
+### 13.1 The replay (§6), rewritten
+
+**What it answers.** (1) Does the code settle the way the published rule says: the TypeScript reference and the
+Solidity contracts agree on every close round, guard, day void and market outcome (zero mismatches, hard gate).
+(2) Are the parameters right: void rates per kind under the band, guard voids, how often the 15:50 price already
+decides, and pool P&L under simulated trading.
+
+**Data, all free:**
+
+| Item | Per | Source | Needs |
+|---|---|---|---|
+| Sessions | day | `@closari/core` calendar | nothing |
+| Every Chainlink round in the window and 3 days before it: id, answer, `startedAt`, `updatedAt` | feed | `getRoundData` through the proxy, batched with Multicall3 (proxy reads are open) | any 4663 RPC |
+| Phase ids and boundaries | feed | proxy round ids | any 4663 RPC |
+| Token `uiMultiplier`, `newUIMultiplier`, `effectiveAt`, `oraclePaused` at listing and at the bell | token-day | `eth_call` at a historical block | archive RPC |
+| Block for each timestamp | day | binary search on headers | any 4663 RPC |
+| Price path for the trading simulation | token-day | the round series itself (a step path; between rounds the price is within one step) | nothing extra |
+| Share closes, for the residual metric only | token-day | a team-supplied file | optional |
+
+**Dataset.** `replay/datasets/<window-end>/`: `manifest.json`, `sessions.json`, `chainlink/<ticker>.jsonl`,
+`tokens/<ticker>.jsonl`, `blocks.json`. No `pyth/` and no `paths/` directories. The synthetic generator plants: a
+close round written seconds before the bell, one written seconds after it, a stale feed, a mis-scaled first round
+of a new phase, a phase change after the bell (previous-phase close), a phase change before it, a tie at each edge
+of both kinds and at the band's inclusive boundary, a corporate-action day, a day with no round before the bell.
+
+**Layers.**
+
+1. **TypeScript reference** (`apps/replay` on `@closari/core`): per token-day in order, the close round by rule,
+   the guards, strikes from the previous settlement through core's strike reference, each market's outcome or void.
+2. **Logic replay** (`contracts/test/ReplayLogic.t.sol`, no RPC): the real system with `MockProxy` fed the dataset's
+   rounds and phases; lists each day, warps past the bell, settles with the hint the keeper's `findCloseRound` would
+   give, writes every result to `replay/out/`.
+3. **Fork replay** (`contracts/test/fork/ReplayFork.t.sol`, archive RPC): deploys the system once on a 4663 fork,
+   marks it persistent, and for each day rolls the fork to a block before the session to list against the real
+   proxy and real token, then to the first block after the bell to settle against the real proxy. It reproduces the
+   chain state the oracle would have seen, token state included, with no mocked calls. Skips without
+   `RPC_4663_ARCHIVE`.
+4. **Comparison** (`bun run replay compare`): layers 1 to 3 field by field (round id, price, guards, day void,
+   per-market outcome, void price inputs). Any difference fails.
+
+**Report gates** (replacing the §6.6 table's Pyth rows):
+
+| Metric | Gate |
+|---|---|
+| Token-days closed from a round (not `NO_PRICE`, `STALE` or `BAD_PRICE`) | ≥ 99% (the window measured 100%) |
+| Day-void rate excluding corporate actions and tie zones, by reason | ≤ 3% |
+| Tie-zone voids, ABOVE, share of markets | ≤ 8% (the launch template measured 6.3%) |
+| Tie-zone voids, RANGE, share of markets | ≤ 30% (measured 25%) |
+| Solidity and TypeScript mismatches | 0 |
+| Simulated pool loss above budget | none |
+| Close round age at the bell, step sizes against the band, phase changes | reported |
+| Residual against share × multiplier, when a share file is supplied | reported |
+| Decided by 15:50 (ABOVE ±1.5% and RANGE) | reported, drives D17 |
+| Pool P&L per market by fee and budget; bounty and gas cost per day | reported |
+
+**Missing data.** Without an archive RPC, token state is `unknown` and those token-days leave the corporate-action
+metrics, and the fork replay skips; rounds are always collectable. The launch check still refuses an unmeasured gate.
+
+### 13.2 D-rows that change
+
+| Row | Was | Becomes |
+|---|---|---|
+| D8 | Outcome labels for ABOVE, RANGE and UP/DOWN | ABOVE and RANGE only; the vector file drops UP/DOWN |
+| D10 | Pyth feed-id check against Hermes metadata | Chainlink feed check: for each asset, the proxy's `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the aggregator is gated (a direct read reverts), the latest answer is within a factor of 2 of the replay dataset's last close; failing it blocks launch |
+| D11 | Real Pyth fixtures committed | Retired. Fork tests read the real proxies; a small committed round dump (public data) backs the offline core tests |
+| D13 | Four layers including real Pyth bytes on a fork | §13.1 layers |
+| D14 | Hermes or benchmarks for Pyth; Chainlink at current state; archive for token state | Chainlink rounds through the proxy with any RPC; archive for token state and the fork replay; no Hermes |
+| D17 | "Decided by 15:50" for UP/DOWN and ±1% ABOVE | For ±1.5% ABOVE and RANGE |
+| D21 | Bounties close, batch, open | Close and batch; the template without UP/DOWN; `tieBandBps` per asset |
+| D26 | Canary passes when every token-day settles at tier A | Passes when every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn |
+| D41 | Keeper pre-4663 list includes Hermes items | Hermes items dropped (M4 §10 Hermes rows are void) |
+| D51 | Chainlink cross-check kept at launch | Retired: Chainlink is the source |
+| D53 | Nightly replay needs the Hermes key secret | Runs with the public RPC; token state when the archive secret exists |
+| D54 | Listing after a void streak skips UP/DOWN | Retired (§8) |
+
+### 13.3 Other M8 sections
+
+- §1 and §16: "Interface changes: none expected" becomes "the Chainlink settlement change (this spec, §10)".
+- §2 open release gates: the Pyth fixtures, level 3 accumulator, feed ids and the Hermes fork day are void.
+- §5.5 becomes "Chainlink feed checks and the token pin" (D10 as amended); §5.6 drops UP/DOWN; §5.7's batch-bounty
+  known issue is removed (no `voidNoOpen`).
+- §7.6 drops the Hermes and D54 items.
+- §8.1 manifest: assets carry `clFeed`, tick, `tieBandBps`, two budgets and `volBps` (no `pythId`); template has no
+  UP/DOWN switch; bounties are close and batch. §8.2: no Pyth code check; each proxy passes the D10 checks. §8.4:
+  `PostDeploy` asserts `CL_STALE_MAX`, `JUMP_FACTOR`, the band bounds and `SETTLE_WINDOW` instead of `CONF_MAX_BPS`
+  and `CL_DIVERGE_BPS`. §8.5: the dry run lists a day against a real proxy (no fixture needed). §8.7: the canary
+  criterion per D26.
+- §9 `known-issues.md`: drops the 120 s listing reference and the batch-bounty edge; adds the ±0.5% precision, the
+  higher void rates (§6.3), a single source with no cross-check, the proxy owner's power to change aggregators, and
+  the `updatedAt` rule excluding rounds observed before the bell but written after it.
+- §10: `--offline` drops "real Pyth fixtures and feed-id confirmation" and adds the D10 check output; `--live` drops
+  "Hermes answers" and adds the D10 checks live; §10.2 drops the Hermes key item.
+- §12: "Pyth gates" becomes "Chainlink gates" (fork round location, gating, bootstrap listing).
+- §14: the Hermes key item is removed. §15: "Hermes access" and "Guardian-set rotation" risks are removed; §16 of
+  this spec's risks are added.
+
+### 13.4 Earlier specs superseded
+
+The implementation plan adds a one-line "superseded by the Chainlink settlement design" note at each of: M3 §2 rows
+on Hermes, open finality and bounties, §9 and §10; M4 §2 price-source rows, §3.1, §4.1 (`@closari/hermes`), §4.3,
+§5.1, §5.2, §6.2's tier and Hermes alerts, §7's price variables, §10's Hermes items; M5a D23 to D25, P2's `pythId`
+rule, P18, §6.6, §6.7; M5b §7; M6 §7 and D13. The M1 launch template line points to C13.
+
+## 14. Migration and ordering
+
+The contracts are undeployed and the external review has not started, so the change is made now, before the review
+commit is pinned (M8 D2, D45).
+
+**New sub-milestone M8s (settlement source)**, on `m8`, before the remaining M8a tasks:
+
+| M8 work | Status during M8s |
+|---|---|
+| M8a Tasks 1 to 4 (baseline, static gate, coverage floors, release profile) | Done or finishing. Their tooling stays. After M8s, the Slither and Wake triage rows, coverage exceptions and the gas snapshot are refreshed for the changed files (the strict gates fail on stale rows by design) |
+| M8a Task 5 (self-audit) | Continues for `HousePool`, `FeeRouter`, `ClsrToken`, `ClsrStaking`, `ExchangeCalendar`; pauses for `SettlementOracle`, `MarketFactory`, `LMSRMarket`, `StockTokenAllowList` and the libraries until M8s merges |
+| M8a Tasks 6 and 7 (outcome labels) | Pause, so the label maps are edited once, after UP/DOWN goes |
+| M8a Task 8 (token re-pin guard and Pyth feed-id check) | The re-pin guard continues; the feed-id half is replaced by the D10 Chainlink check, written in M8s |
+| M8a Tasks 9 to 14 (replay, collectors, Pyth fixtures, server capture) | Pause; re-planned on §13.1 after M8s. The Pyth collectors and fixture capture are dropped |
+| M8a Task 15 (release runs on the candidate commit) | After the re-planned replay |
+| M8b | Items outside the keeper, indexer and API settlement code continue (library upgrades, RLS, snapshot reads, indexes, alert catalogue, proxies, backups, host model). The keeper's pre-4663 list waits for M8s. M8b merges after M8s |
+| M8c | Unchanged order, last. `DeployMainnet` has no Pyth; the review package describes this design |
+
+**Proposed task breakdown for the M8s plan:**
+
+1. Change-log entries into the M1 spec; the four interfaces; `Constants`; `StockTokenAllowList`; `MockProxy` and
+   phased `MockAggregator`; Pyth mocks and remappings removed; `abi:write`, `abi:freeze`, `abi:check`.
+2. `SettlementOracle`: `settleClose` with the hint rules, guards, bounties, `voidExpired`, `settleMarkets` with the
+   band; unit, fuzz and invariant tests (I8, I14, I18).
+3. `MarketFactory`: Chainlink bootstrap reference with guards, `DayInfo` snapshot, template without UP/DOWN, skip
+   reason 6; tests.
+4. `LMSRMarket` and `MarketSettlement`: UP/DOWN removal, reason checks; existing suites green; size and gas;
+   `PriceMath` trimmed and `check-multiplier.ts` updated.
+5. `DeployLocal`, fork tests on the real proxies (round location, gating, bootstrap listing), the D10 feed check
+   script; triage, coverage exceptions and gas snapshot refreshed; Slither and Wake clean.
+6. `@closari/core`: enums, settlement rules, shared vectors with Solidity, the round-evidence verifier (levels 0 to
+   3), Pyth proof code and guardian sets deleted.
+7. Keeper: `findCloseRound`, `settleClose`, mock rounds, alerts and error classes; `apps/hermes` deleted; e2e on
+   anvil green.
+8. Indexer and database: migration `0002`, handlers, bundles, monitor recompute and the new alerts; API settlements,
+   status, market views and copy.
+9. Site settlement page, level wording, paper surfaces and copy; MCP settlement tool, rule text, recovery info and
+   the funds document; all copy checks green.
+10. Docs: M8 amendments applied (§13), superseded notes (§13.4), `security/triage.md` and known issues, README;
+    `bun run checks`, the full test suites and `abi:check` green; M8a re-plan for Tasks 5 to 15.
+
+## 15. Tests (M8s acceptance)
+
+| Area | Tests |
+|---|---|
+| Close rule | §9's list; the shared vectors pass in Solidity and TypeScript |
+| Listing | Bootstrap guards (stale, zero, above `int64`, below 20 ticks, above 1,000,000 ticks); previous-close path unchanged; `refRoundId` snapshot; skip reason 6 |
+| Allow-list | Aggregator address rejected; band bounds; decimals |
+| Markets | UP/DOWN rejected at `validateConfig`; `checkVoid` reason table; void and claim suites unchanged on ABOVE and RANGE |
+| Fork (4663) | Round location for SPY and NVDA on a past day; gated direct aggregator read; bootstrap listing at `latest` |
+| Keeper | `findCloseRound` against a fake proxy: latest round, middle round, round after the bell, current phase empty, previous phase with zeros and with reverts, nothing before the bell; e2e day on anvil with mock rounds |
+| Core verifier | Levels 0 to 3 on bundles from the e2e day; each tampered field (round, next round, phase evidence, guard value, band, edge) fails its named check; level 2 and 3 with a stub reader |
+| Indexer and API | Migration up from M5a's schema; handlers; bundle shape; monitor alerts each fire and clear |
+| Site and MCP | Level sentences; settlement page view model; rule text on every tool; copy checks |
+
+## 16. Risks
+
+- **Precision.** The price is accurate to about ±0.5% of the market at the bell, not the official close. On 2.5% of
+  token-days (SPY excluded) the gap to the official close exceeded 0.5%, at most 0.76%; a market can then resolve
+  differently from the official close when its strike lies between the two. Disclosed in the copy; precise
+  settlement needs a new contract (C30).
+- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the launch template. Voids pay void prices, not
+  cost, and a likely void becomes visible before the halt, which raises the value of pushing the void-window price
+  (T13). The replay's manipulator trader measures this against M3's `test_void_lastMinutePush_unprofitable`.
+- **Single source.** With no cross-check, a wrong but plausible answer within a factor of 2 settles. The guards catch
+  outages, zero answers and scaling errors only. The monitor cannot compare against a second on-chain source.
+- **Feed operator control.** The proxy owner can switch aggregators (a new phase, possibly mis-scaled at first:
+  covered by the jump and scale guards and the phase alert), set an access controller (reads would revert, every day
+  would end `NO_PRICE`: a critical alert, and listings pause), or change the deviation threshold (the step-size alert
+  and a timelocked band change, 48 h behind).
+- **Heartbeat and schedule.** A feed that stops for more than about 24 h voids the day `STALE`. Feeds do not write
+  from Friday 20:00 to Sunday 20:00 ET; no close falls in that gap, but a bootstrap listing can wait for Sunday.
+- **Write delay.** A round observed before the bell and written after it does not count. One step at most.
+- **Template and gates.** The new template and void gates are controller defaults fitted to one 117-day window; the
+  replay on the launch window can move them through the timelock before launch.
+- **Rework.** Reviewed M3 to M6 code changes shortly before the external review. The task breakdown keeps each
+  surface in one task, and every existing suite must stay green.
+
+## 17. Out of scope
+
+- Settlement to the official close or any second source (a new oracle and factory deployment later).
+- UP/DOWN markets in any form.
+- Per-asset strike templates, and a band below the feed's deviation threshold.
+- Chainlink Data Streams or any paid data service.
+- Deploying, redeploying the devnet, or publishing anything.
+
+## 18. Definition of done
+
+1. §10's entries are in the M1 change log; the interfaces, `interfaces.lock.json` and core ABIs match; `abi:check`
+   passes.
+2. No Pyth or Hermes code, dependency, variable or copy remains outside historical specs.
+3. §9's contract tests and §15's tests are green in CI; coverage gates and the static gate pass with refreshed
+   triage; `LMSRMarket` stays under 23,500 B.
+4. The keeper settles every anvil day from a mock round; the indexer builds level 1 bundles and level 2 against
+   anvil; the site and MCP show the new settlement record and the §11.9 copy.
+5. The M8 spec carries §13's amendments and the M8a plan is re-planned from Task 5 on.
