@@ -329,17 +329,20 @@ export function memoReader(r: Reader): Reader {
   };
 }
 
-/** C22: does the RPC serve historical state? An eth_getBalance 10,000 blocks back (block 1 on a young chain). */
+/** C22: does the RPC serve historical state? An eth_getBalance 10,000 blocks back (block 1 on a young chain). True: it
+ *  does; false: the node says that state is gone (pruned, `isStateUnavailable`). Any other error (a timeout, a 429, a
+ *  dropped connection) says nothing about the node and is thrown. */
 export async function probeArchive(client: PublicClient): Promise<boolean> {
+  const head = await client.getBlockNumber({ cacheTime: 0 });
+  const old = head > 10_000n ? head - 10_000n : 1n;
   try {
-    const head = await client.getBlockNumber({ cacheTime: 0 });
-    const old = head > 10_000n ? head - 10_000n : 1n;
     await client.getBalance({
       address: "0x0000000000000000000000000000000000000000",
       blockNumber: old,
     });
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    if (isStateUnavailable(e)) return false;
+    throw e;
   }
 }

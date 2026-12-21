@@ -49,7 +49,13 @@ export type DeriveStep = {
   prefetch?(pc: PageCtx, events: Decoded[]): Promise<void>;
   apply(tx: Tx, pc: PageCtx, events: Decoded[]): Promise<void>;
 };
-export type Job = { name: string; everyMs: number; run(ix: IndexerCtx): Promise<void> };
+export type Job = {
+  name: string;
+  everyMs: number;
+  run(ix: IndexerCtx): Promise<void>;
+  /** Runs on its own loop in startMonitor, so a slow run (many RPC reads) never delays the other jobs. */
+  ownLoop?: boolean;
+};
 
 export type IndexerCtx = {
   cfg: IndexerConfig;

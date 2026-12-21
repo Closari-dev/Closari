@@ -261,12 +261,15 @@ export const STEP_TOLERANCE_PCT = 125;
 
 export type FeedRow = { token: Address; ticker: string; feed: Address; tieBandBps: number };
 export type FeedState = FeedRow & {
+  /** latestRoundData reverted through the proxy (an access controller, a broken aggregator): nothing else can be
+   *  judged from it, and the oracle could not settle from it either. */
+  unreadable: boolean;
   /** The latest round's updatedAt; null when the proxy did not answer. */
   updatedAt: number | null;
   phase: number | null;
   accessController: Address | null;
   medianStepBps: number | null;
-  /** The phase as last stored; changedAt 0 is the value first seen (no change yet). */
+  /** The phase as last stored; changedAt 0 is the value seen on the earliest read (no change yet). */
   lastPhase: { phase: number; changedAt: number } | null;
   /** When the asset's latest settlement landed, if its evidence shows an aggregator switch since the previous
    *  settled day or between its close round and its settlement (spec §16): seen from the chain records, so a switch
@@ -278,6 +281,14 @@ export function feedFindings(rows: FeedState[], now: number, inSession: boolean)
   const out: Finding[] = [];
   for (const r of rows) {
     const detail = { token: r.token, ticker: r.ticker, feed: r.feed };
+    if (r.unreadable)
+      out.push({
+        code: "feedUnreadable",
+        key: `feedUnreadable:${r.feed}`,
+        severity: "warn",
+        msg: "a listed asset's Chainlink proxy reverts on latestRoundData",
+        detail,
+      });
     if (inSession && r.updatedAt !== null && now - r.updatedAt > FEED_STALE_S)
       out.push({
         code: "feedStale",
@@ -375,7 +386,7 @@ export function stepWindowStart(now: number): number {
 export type SettledRound = { roundId: bigint; latestRoundId: bigint; settledAt: number };
 
 /** Spec §16: an aggregator switch inside a settle window shows in the settlement records. Given the asset's latest
- *  settled days (newest first), the time the newest one settled when its close round and the latest round at its
+ *  settled days (newest to oldest), the time the newest one settled when its close round and the latest round at its
  *  settlement are in different phases, or when the phase at its settlement differs from the phase at the previous
  *  settlement (the switch happened in between, possibly inside the previous day's settle window). Else null. */
 export function settledPhaseChangeAt(rows: readonly SettledRound[]): number | null {

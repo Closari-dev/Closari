@@ -20,7 +20,7 @@ export class MetaMismatchError extends Error {
   }
 }
 
-/** D8: the first run records chain id, factory and start block; later runs must match all three. */
+/** D8: the earliest run records chain id, factory and start block; later runs must match all three. */
 export async function checkMeta(
   db: Db,
   want: {

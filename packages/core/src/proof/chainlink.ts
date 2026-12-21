@@ -300,8 +300,15 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
   } else if (!c.round || !c.after || !c.guards || c.latestRoundIdAtSettle === null) {
     kind = "event";
     close = { price8: BigInt(c.price8), dayVoid: VoidReason[c.dayVoid] };
+    // A settled day always has a close round, the evidence after it, guards and a latest round (spec §4.2): a record
+    // without them (the round or the round after it reads back absent or unwritten) fails those checks; it is never
+    // a clean level 0.
+    if (!c.round) checks["close.round"] = false;
+    if (!c.after) checks["close.after"] = false;
+    if (!c.guards) checks["close.guards"] = false;
+    if (c.latestRoundIdAtSettle === null) checks["close.phase"] = false;
     notes.push(
-      "No round evidence in this record: outcomes were recomputed from the settlement event only.",
+      "No round evidence in this record: outcomes were recomputed from the settlement event only, and the missing evidence counts as a failed check.",
     );
   } else {
     kind = "evidence";

@@ -32,7 +32,7 @@ export type FeedChain = {
   latest(feed: Address): Promise<FeedRead | null>;
   /** accessController(); null when the proxy has no such function or reverts. */
   accessController(feed: Address): Promise<Address | null>;
-  /** The answers of the current phase's rounds written at or after `since`, oldest first (at most `max` reads). */
+  /** The answers of the current phase's rounds written at or after `since`, oldest to newest (at most `max` reads). */
   answersSince(feed: Address, since: number, max: number): Promise<bigint[]>;
 };
 
@@ -42,6 +42,8 @@ const feedAbi = parseAbi([
   "function accessController() view returns (address)",
 ]);
 const MASK64 = (1n << 64n) - 1n;
+/** Concurrent getRoundData reads in one step walk: bounded, so the walk never floods the RPC. */
+export const FEED_READ_CONCURRENCY = 4;
 
 export function rpcFeedChain(client: PublicClient): FeedChain {
   const round = async (feed: Address, functionName: string, args: unknown[]) => {
@@ -77,10 +79,18 @@ export function rpcFeedChain(client: PublicClient): FeedChain {
       if (!last) return [];
       const phase = last.roundId >> 64n;
       const out: bigint[] = [];
-      for (let n = last.roundId & MASK64, i = 0; n >= 1n && i < max; n--, i++) {
-        const r = await round(feed, "getRoundData", [(phase << 64n) | n]);
-        if (!r || r.updatedAt === 0 || r.updatedAt < since) break;
-        out.push(r.answer);
+      let n = last.roundId & MASK64;
+      let left = max;
+      while (n >= 1n && left > 0) {
+        const ids: bigint[] = [];
+        for (; ids.length < FEED_READ_CONCURRENCY && n >= 1n && left > 0; n--, left--) ids.push(n);
+        const got = await Promise.all(
+          ids.map((x) => round(feed, "getRoundData", [(phase << 64n) | x])),
+        );
+        for (const r of got) {
+          if (!r || r.updatedAt === 0 || r.updatedAt < since) return out.reverse();
+          out.push(r.answer);
+        }
       }
       return out.reverse();
     },
@@ -236,7 +246,7 @@ export async function feedRows(ix: IndexerCtx): Promise<FeedRow[]> {
   }));
 }
 
-/** The asset's latest two settled days read through `feed` (newest first): their close round, the latest round at
+/** The asset's latest two settled days read through `feed` (newest to oldest): their close round, the latest round at
  *  settlement and when they settled (spec §16: an aggregator switch shows in these phases). */
 export async function settledRounds(
   ix: IndexerCtx,

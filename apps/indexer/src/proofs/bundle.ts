@@ -7,8 +7,6 @@ import { getCursor } from "../meta.ts";
 
 const unix = (d: Date | null) => (d ? Math.floor(d.getTime() / 1_000) : null);
 const date = (s: number) => (s === 0 ? null : new Date(s * 1_000));
-/** Constants.CA_AFTER: a scheduled multiplier change up to an hour after the bell voids the day. */
-const CA_AFTER = 3_600n;
 
 /** What is stored when a day cannot be built (reads unavailable, no listing, no final row): no zeros stand in.
  *  `incomplete` carries the reason; level 0, `ok` false. Consumers check `isIncomplete` before reading bundle fields. */
@@ -48,20 +46,27 @@ export type BuildResult = {
   rpc: proof.Verification["rpc"];
 };
 
-/** SettlementOracle's corporate-action guard (spec §4.4, guard 1) on the token's state at the settling block. */
-export function corpActionOf(
-  s: proof.TokenState,
-  snapshot: bigint,
-  createdTs: number,
-  closeTs: number,
-): boolean {
-  if (s.uiMultiplier !== snapshot) return true;
-  if (s.newUIMultiplier === snapshot) return false;
-  return s.effectiveAt >= BigInt(createdTs) && s.effectiveAt <= BigInt(closeTs) + CA_AFTER;
-}
-
 /** answer / refPrice8 with 4 decimals, toward zero (spec adjustment 18): core's definition, which level 1 compares. */
 export const jumpRatio = proof.jumpRatio;
+
+type RoundRow = typeof schema.closeRounds.$inferInsert;
+type BundleRow = typeof schema.proofBundles.$inferInsert;
+
+/** The day's evidence rounds and its bundle in one transaction: a reader never sees one without the other. */
+async function store(ix: IndexerCtx, rounds: RoundRow[], row: BundleRow): Promise<void> {
+  await ix.db.transaction(async (tx) => {
+    const t = schema.closeRounds;
+    await tx.delete(t).where(and(eq(t.token, row.token), eq(t.dayId, row.dayId)));
+    if (rounds.length) await tx.insert(t).values(rounds);
+    await tx
+      .insert(schema.proofBundles)
+      .values(row)
+      .onConflictDoUpdate({
+        target: [schema.proofBundles.token, schema.proofBundles.dayId],
+        set: row,
+      });
+  });
+}
 
 async function storeIncomplete(
   ix: IndexerCtx,
@@ -97,16 +102,7 @@ async function storeIncomplete(
     builtBlock: o.cursor,
     builtAt: new Date(),
   };
-  await ix.db
-    .delete(schema.closeRounds)
-    .where(and(eq(schema.closeRounds.token, o.token), eq(schema.closeRounds.dayId, o.dayId)));
-  await ix.db
-    .insert(schema.proofBundles)
-    .values(row)
-    .onConflictDoUpdate({
-      target: [schema.proofBundles.token, schema.proofBundles.dayId],
-      set: row,
-    });
+  await store(ix, [], row);
   return { level: 0, verifyOk: false, recomputeOk: null, rpc: "none" };
 }
 
@@ -114,9 +110,10 @@ type Role = "close" | "next" | "latest" | "phaseFirst";
 const written = (r: proof.RoundData | null): r is proof.RoundData =>
   r !== null && r.updatedAt !== 0;
 
-/** The evidence rounds through the proxy, at current state (a written round never changes), stored in close_rounds:
+/** The evidence rounds through the proxy, at current state (a written round never changes), as close_rounds rows:
  *  the close round, the latest round at settlement, and the round after the close round (same phase) or the next
- *  phase's earliest round (spec §4.2 step 3). */
+ *  phase's earliest round (spec §4.2 step 3). An absent or unwritten round gives no evidence, which the verifier
+ *  counts as a failed check on a settled day. */
 async function evidence(
   ix: IndexerCtx,
   o: {
@@ -127,7 +124,11 @@ async function evidence(
     roundId: bigint;
     latestRoundId: bigint;
   },
-): Promise<{ round: proof.RoundData | null; after: proof.AfterEvidence | null }> {
+): Promise<{
+  round: proof.RoundData | null;
+  after: proof.AfterEvidence | null;
+  rows: RoundRow[];
+}> {
   const r = ix.evidence;
   const rows: [Role, proof.RoundData][] = [];
   const round = await r.getRoundData(o.feed, o.roundId);
@@ -145,31 +146,29 @@ async function evidence(
       rows.push(["next", next]);
     }
   } else if (p + 1n === P) {
-    const first = await r.getRoundData(o.feed, (P << 64n) | 1n);
+    const opening = await r.getRoundData(o.feed, (P << 64n) | 1n);
     after = {
       kind: "phaseEnd",
-      nextPhaseFirst: written(first)
-        ? { roundId: first.roundId.toString(), updatedAt: first.updatedAt }
+      nextPhaseFirst: written(opening)
+        ? { roundId: opening.roundId.toString(), updatedAt: opening.updatedAt }
         : null,
     };
-    if (written(first)) rows.push(["phaseFirst", first]);
+    if (written(opening)) rows.push(["phaseFirst", opening]);
   }
-  const t = schema.closeRounds;
-  await ix.db.delete(t).where(and(eq(t.token, o.token), eq(t.dayId, o.dayId)));
-  if (rows.length)
-    await ix.db.insert(t).values(
-      rows.map(([role, x]) => ({
-        token: o.token,
-        dayId: o.dayId,
-        role,
-        roundId: x.roundId,
-        answer: x.answer,
-        startedAt: date(x.startedAt),
-        updatedAt: date(x.updatedAt),
-        block: o.block,
-      })),
-    );
-  return { round: written(round) ? round : null, after };
+  return {
+    round: written(round) ? round : null,
+    after,
+    rows: rows.map(([role, x]) => ({
+      token: o.token,
+      dayId: o.dayId,
+      role,
+      roundId: x.roundId,
+      answer: x.answer,
+      startedAt: date(x.startedAt),
+      updatedAt: date(x.updatedAt),
+      block: o.block,
+    })),
+  };
 }
 
 /** §11.4 guards. The corporate-action and pause flags are what the oracle decided, read from the day's void (the
@@ -275,10 +274,8 @@ export async function buildBundle(
     });
 
   let close: proof.CloseEvidence;
+  let rounds: RoundRow[] = [];
   if (!cs) {
-    await ix.db
-      .delete(schema.closeRounds)
-      .where(and(eq(schema.closeRounds.token, token), eq(schema.closeRounds.dayId, dayId)));
     close = {
       final: true,
       dayVoid: settlement.voidReasonName(fin.dayVoid),
@@ -301,6 +298,7 @@ export async function buildBundle(
       roundId: cs.roundId,
       latestRoundId: cs.latestRoundId,
     });
+    rounds = ev.rows;
     const updatedAt = ev.round?.updatedAt ?? unix(cs.updatedAt) ?? 0;
     close = {
       final: true,
@@ -391,12 +389,6 @@ export async function buildBundle(
     builtBlock: cursor,
     builtAt: new Date(),
   };
-  await ix.db
-    .insert(schema.proofBundles)
-    .values(row)
-    .onConflictDoUpdate({
-      target: [schema.proofBundles.token, schema.proofBundles.dayId],
-      set: row,
-    });
+  await store(ix, rounds, row);
   return { level: v.level, verifyOk: v.ok, recomputeOk: v.recomputeOk, rpc: v.rpc };
 }

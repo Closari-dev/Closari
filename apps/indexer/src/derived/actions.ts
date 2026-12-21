@@ -31,8 +31,19 @@ function actionOf(
     case "oracle.CloseSettled":
       return { action: "settleClose", token: a.addr("token"), dayId: a.num("dayId") };
     case "oracle.DayFinal":
-      // settleClose's DayFinal is counted with its CloseSettled; a DayFinal alone is voidExpired.
-      if (page.some((x) => x.tx === e.tx && x.name === "CloseSettled")) return null;
+      // settleClose's DayFinal is counted with the CloseSettled of the same transaction and (token, day); a DayFinal
+      // without one is voidExpired.
+      if (
+        page.some(
+          (x) =>
+            x.tx === e.tx &&
+            x.contract === "oracle" &&
+            x.name === "CloseSettled" &&
+            argsOf(x).addr("token") === a.addr("token") &&
+            argsOf(x).num("dayId") === a.num("dayId"),
+        )
+      )
+        return null;
       return { action: "voidExpired", token: a.addr("token"), dayId: a.num("dayId") };
     default:
       if (seen.has(e.tx) || !to || getAddress(to) !== oracle || !input.startsWith(SETTLE))

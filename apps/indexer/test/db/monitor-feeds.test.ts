@@ -6,7 +6,7 @@ import { installDerived } from "../../src/derived/install.ts";
 import { ingestPage } from "../../src/ingest.ts";
 import { inTradingWindow } from "../../src/monitor/checks.ts";
 import type { FeedRead } from "../../src/monitor/data.ts";
-import { monitorJobs } from "../../src/monitor/monitor.ts";
+import { monitorJobs, startMonitor } from "../../src/monitor/monitor.ts";
 import {
   A,
   blockHash,
@@ -14,6 +14,7 @@ import {
   scenarioLogs,
   scenarioReader,
   testCtx,
+  waitFor,
 } from "../support/index.ts";
 
 const ZERO = A(0);
@@ -54,6 +55,8 @@ describe.skipIf(noPg())("feed alerts (spec §11.6)", () => {
     installDerived(ix);
     await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
     ix.reader.block = async () => ({ hash: blockHash(S.lastBlock), timestamp: now });
+    // The database is in step with the head: step sizes are measured.
+    ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
   });
   afterAll(async () => {
     await t?.drop();
@@ -129,6 +132,120 @@ describe.skipIf(noPg())("feed alerts (spec §11.6)", () => {
   });
 });
 
+describe.skipIf(noPg())("feed reads at the head, apart from the safety checks", () => {
+  let t: TestDb;
+  let ix: IndexerCtx;
+  beforeAll(async () => {
+    t = await freshDatabase();
+    ix = await testCtx(t, scenarioReader());
+    installDerived(ix);
+    await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+  });
+  afterAll(async () => {
+    await t?.drop();
+  });
+  const keysOpen = async () =>
+    (
+      await t.sql`select key from alerts where source = 'monitor' and resolved_at is null and key like 'feed%'`
+    )
+      .map((r) => r.key)
+      .sort();
+
+  test("a proxy whose latestRoundData reverts raises feedUnreadable; it clears when the proxy answers", async () => {
+    let answers = false;
+    const clock = S.open + 3_600;
+    ix.reader.block = async () => ({ hash: blockHash(S.lastBlock), timestamp: clock });
+    const fc = {
+      latest: async () =>
+        answers
+          ? { roundId: (1n << 64n) | 9n, answer: 19_000_000_000n, updatedAt: clock - 60 }
+          : null,
+      accessController: async () => ZERO,
+      answersSince: async () => [],
+    };
+    const job = monitorJobs({ ...chain, feeds: fc } as never)[2] as ReturnType<
+      typeof monitorJobs
+    >[number];
+    await job.run(ix);
+    expect(await keysOpen()).toEqual([`feedUnreadable:${S.clFeed}`]);
+    answers = true;
+    await job.run(ix);
+    expect(await keysOpen()).toEqual([]);
+  });
+
+  test("feed age is measured at the head's time, and a resyncing indexer does not walk the step window", async () => {
+    const head = S.open + 3_600; // Wednesday, in the session
+    const at = new Map<bigint, number>([
+      [BigInt(S.lastBlock), head - 7 * 86_400], // the cursor: a week behind (a resync)
+      [5_000n, head],
+    ]);
+    ix.reader.block = async (n) => ({ hash: blockHash(Number(n)), timestamp: at.get(n) ?? 0 });
+    ix.heads = { primary: 5_000n, secondary: null };
+    let walks = 0;
+    const fc = {
+      latest: async () => ({
+        roundId: (1n << 64n) | 9n,
+        answer: 19_000_000_000n,
+        updatedAt: head - 72_001,
+      }),
+      accessController: async () => ZERO,
+      answersSince: async () => {
+        walks += 1;
+        return [];
+      },
+    };
+    const job = monitorJobs({ ...chain, feeds: fc } as never)[2] as ReturnType<
+      typeof monitorJobs
+    >[number];
+    await job.run(ix);
+    // Stale at the head's time (at the cursor's time the round would lie in the future); no step walk while the
+    // cursor is 4,960 blocks behind the head.
+    expect(await keysOpen()).toEqual([`feedStale:${S.clFeed}`]);
+    expect(walks).toBe(0);
+    ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
+    at.set(BigInt(S.lastBlock), head);
+    await job.run(ix);
+    expect(walks).toBe(1);
+  });
+
+  test("monitor.cheap keeps running while a feed walk is slow", async () => {
+    ix.reader.block = async () => ({ hash: blockHash(S.lastBlock), timestamp: S.open + 3_600 });
+    ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
+    let release = () => {};
+    const hold = new Promise<void>((r) => {
+      release = r;
+    });
+    let walking = false;
+    const fc = {
+      latest: async () => ({
+        roundId: (1n << 64n) | 9n,
+        answer: 19_000_000_000n,
+        updatedAt: S.open,
+      }),
+      accessController: async () => ZERO,
+      answersSince: async () => {
+        walking = true;
+        await hold;
+        return [];
+      },
+    };
+    await t.sql`delete from service_state where key = 'indexer.lastMonitor'`;
+    const stop = startMonitor(ix, monitorJobs({ ...chain, feeds: fc } as never, 1_000));
+    try {
+      await waitFor(() => walking, "the feed walk to start");
+      const ran = async () =>
+        (
+          await t.sql`select count(*)::int as n from service_state where key = 'indexer.lastMonitor'`
+        )[0]?.n === 1;
+      await waitFor(ran, "monitor.cheap to run while the walk is held", 10_000);
+      expect(walking).toBe(true);
+    } finally {
+      release();
+      await stop();
+    }
+  });
+});
+
 describe.skipIf(noPg())("the phase alert from the settlement records (spec §16)", () => {
   test("a day settled across an aggregator switch raises it with no live sighting; it clears after a day", async () => {
     const t = await freshDatabase();
@@ -159,7 +276,7 @@ describe.skipIf(noPg())("the phase alert from the settlement records (spec §16)
         (await t.sql`select key from alerts where source = 'monitor' and resolved_at is null`).map(
           (r) => r.key,
         );
-      await job.run(ix); // the proxy's phase is seen for the first time here: no live change
+      await job.run(ix); // the proxy's phase is read here for the earliest time: no live change
       expect(await alerts()).toEqual([`feedPhaseChange:${S.clFeed}`]);
       clock = at + 86_400;
       await job.run(ix);

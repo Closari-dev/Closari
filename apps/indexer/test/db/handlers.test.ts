@@ -298,7 +298,7 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
     const d = await freshDatabase();
     try {
       const stub = scenarioReader();
-      stub.state.configs.delete(S.m2); // the second market's read fails after the first was learned
+      stub.state.configs.delete(S.m2); // the second market's read fails after the earlier one was learned
       const ix = await testCtx(d, stub);
       await expect(
         ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() }),

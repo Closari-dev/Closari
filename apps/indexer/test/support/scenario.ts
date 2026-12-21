@@ -396,7 +396,7 @@ export async function seedFull(
   installDerived(ix);
   await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
   await bundleJob.run(ix);
-  // As the indexer does after its first catch-up: the scenario's day is weeks behind the wall clock, and a Timescale
+  // As the indexer does after its initial catch-up: the scenario's day is weeks behind the wall clock, and a Timescale
   // policy run that overlapped the page's commit can leave those rows below price_1m's watermark until its next run
   // (the history tests read the aggregate). Retried past a concurrent policy run.
   await refreshPrice1m(t.sql, null, { attempts: 30, backoffMs: 100 });

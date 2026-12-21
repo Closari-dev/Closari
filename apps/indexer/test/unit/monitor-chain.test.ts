@@ -56,7 +56,7 @@ describe("feed reads (spec §11.6)", () => {
       await expect(down.answersSince(A(1), 0, 10)).rejects.toThrow();
     }
   });
-  test("answersSince walks the current phase back to the window start, oldest first", async () => {
+  test("answersSince walks the current phase back to the window start, oldest to newest", async () => {
     const rounds = new Map([
       [id(5n), [id(5n), 105n, 0n, 1_050n, id(5n)]],
       [id(4n), [id(4n), 104n, 0n, 1_040n, id(4n)]],
@@ -64,7 +64,9 @@ describe("feed reads (spec §11.6)", () => {
     ]);
     const f = rpcFeedChain(
       client((c) =>
-        c.functionName === "latestRoundData" ? rounds.get(id(5n)) : rounds.get(c.args?.[0] ?? 0n),
+        c.functionName === "latestRoundData"
+          ? rounds.get(id(5n))
+          : (rounds.get(c.args?.[0] ?? 0n) ?? [c.args?.[0] ?? 0n, 0n, 0n, 0n, 0n]),
       ),
     );
     expect(await f.answersSince(A(1), 1_000, 10)).toEqual([104n, 105n]);

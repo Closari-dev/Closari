@@ -6,7 +6,7 @@ import type { IndexerCtx } from "../../src/context.ts";
 import { installDerived } from "../../src/derived/install.ts";
 import { ingestPage } from "../../src/ingest.ts";
 import { monitorJobs } from "../../src/monitor/monitor.ts";
-import { bundleJob } from "../../src/proofs/job.ts";
+import { bundleJob, shortRetryDelayS } from "../../src/proofs/job.ts";
 import { rewind } from "../../src/reorg.ts";
 import {
   fakeLog,
@@ -438,5 +438,63 @@ describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)"
     const row = await stored(t);
     expect([row.level, row.verify_ok, row.recompute_ok]).toEqual([2, false, false]);
     expect(row.bundle.verification?.checks["archive.token"]).toBe(false);
+  });
+
+  test("a bundle left below the expected level is built again after a backoff: level 3 then catches a wrong pause guard", async () => {
+    // The token was paused at the settlement block, yet the day settled with no void: a guard the chain got wrong.
+    const evidence = scenarioEvidence(true);
+    evidence.state.tokens.set(S.token, {
+      uiMultiplier: 10n ** 18n,
+      newUIMultiplier: 10n ** 18n,
+      effectiveAt: 0n,
+      oraclePaused: true,
+    });
+    const latest = evidence.latestRoundData;
+    evidence.latestRoundData = async () => {
+      throw new Error("HTTP request failed: 429");
+    };
+    const { t, ix } = await seeded({ archive: true, evidence });
+    dbs.push(t);
+    expect([(await stored(t)).level, (await stored(t)).recompute_ok]).toEqual([1, true]);
+    await monitorAlerts(ix);
+    expect(await proofAlerts(t)).toEqual([`proofLevel:${S.token}:${S.day}:warn`]);
+    // The RPC recovers; within the backoff nothing is rebuilt.
+    evidence.latestRoundData = latest;
+    await bundleJob.run(ix);
+    expect((await stored(t)).level).toBe(1);
+    await t.sql`update proof_bundles set built_at = now() - interval '6 minutes'`;
+    await bundleJob.run(ix);
+    const row = await stored(t);
+    expect([row.level, row.verify_ok, row.recompute_ok, row.rpc]).toEqual([
+      2,
+      false,
+      false,
+      "archive",
+    ]);
+    expect(row.bundle.verification?.checks["archive.token"]).toBe(false);
+    await monitorAlerts(ix);
+    expect(await proofAlerts(t)).toEqual([
+      `proofUnverifiable:${S.token}:${S.day}:warn`,
+      `recompute:${S.token}:${S.day}:critical`,
+    ]);
+  });
+
+  test("a short bundle backs off from its build time, doubling, at most 6 hours", () => {
+    expect([0, 1, 2, 6, 7, 40].map(shortRetryDelayS)).toEqual([
+      300, 600, 1_200, 19_200, 21_600, 21_600,
+    ]);
+  });
+
+  test("a close round or next round that reads back absent is a failed check (proofUnverifiable), not a shortfall", async () => {
+    for (const gone of [S.closeRound, S.nextRound]) {
+      const evidence = scenarioEvidence();
+      evidence.state.rounds.delete(`${S.clFeed.toLowerCase()}|${gone}`); // unwritten: zeros, as OCR answers
+      const { t, ix } = await seeded({ evidence });
+      dbs.push(t);
+      const row = await stored(t);
+      expect([row.level, row.verify_ok, row.recompute_ok]).toEqual([0, false, true]);
+      await monitorAlerts(ix);
+      expect(await proofAlerts(t)).toEqual([`proofUnverifiable:${S.token}:${S.day}:warn`]);
+    }
   });
 });

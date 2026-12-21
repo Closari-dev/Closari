@@ -232,6 +232,20 @@ describe("round evidence, level 1 (offline)", () => {
     expect(v.level).toBe(0);
     expect(v.checks["markets.recompute"]).toBe(true);
     expect(v.notes.join(" ")).toContain("event");
+    // A settled record without its round evidence is a failed check, never a clean level 0.
+    expect([v.ok, v.checks["close.round"], v.recomputeOk]).toEqual([false, false, true]);
+    const noAfter = await proof.verifyBundle(
+      edit((b) => {
+        b.close.after = null;
+      }),
+      stubReader(settledBundle()),
+    );
+    expect([noAfter.level, noAfter.ok, noAfter.checks["close.after"], noAfter.rpc]).toEqual([
+      0,
+      false,
+      false,
+      "none",
+    ]);
   });
 
   test("a malformed bundle: level 0, no recompute, never throws", async () => {

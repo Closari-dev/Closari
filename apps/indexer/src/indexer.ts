@@ -54,7 +54,48 @@ export class StartupError extends Error {
   }
 }
 
-/** After the first catch-up: no AssetSet at all means START_BLOCK is after the asset setup (spec §6.2). */
+/** Whether the primary RPC serves historical state (bundles verified at level 3, M8 D32): RPC_ARCHIVE when set, else
+ *  the probe, retried with backoff (a probe that throws could not tell). On chain 4663 an undecided probe refuses to
+ *  start, since running without level 3 there would go unnoticed; elsewhere it falls back to false with a warning.
+ *  The decision and its source are logged. */
+export async function decideArchive(o: {
+  override: boolean | undefined;
+  chainId: number;
+  probe: () => Promise<boolean>;
+  log: Logger;
+  attempts?: number;
+  delayMs?: number;
+}): Promise<boolean> {
+  if (o.override !== undefined) {
+    o.log("info", "archive RPC decided", { archive: o.override, source: "RPC_ARCHIVE" });
+    return o.override;
+  }
+  const attempts = o.attempts ?? 5;
+  let last: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const archive = await o.probe();
+      o.log("info", "archive RPC decided", { archive, source: "probe", attempt: i + 1 });
+      return archive;
+    } catch (e) {
+      last = e;
+      o.log("warn", "archive probe failed", { attempt: i + 1, error: safeErrorText(e) });
+      if (i + 1 < attempts) await Bun.sleep((o.delayMs ?? 1_000) * 2 ** i);
+    }
+  }
+  if (o.chainId === 4663)
+    throw new StartupError(
+      `could not tell whether the RPC serves historical state (${safeErrorText(last)}); set RPC_ARCHIVE=true or false`,
+    );
+  o.log("warn", "archive RPC decided", {
+    archive: false,
+    source: "fallback",
+    error: safeErrorText(last),
+  });
+  return false;
+}
+
+/** After the initial catch-up: no AssetSet at all means START_BLOCK is after the asset setup (spec §6.2). */
 export async function firstCatchUpChecks(ix: IndexerCtx): Promise<void> {
   const [r] = await ix.sql<
     { n: number }[]
@@ -110,7 +151,12 @@ export async function openIndexer(
     const sink = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl, fetch: deps.fetch });
     const alerts = new AlertBook(sink, alertStore(h.sql), "indexer", log);
     const reader = deps.reader ?? chainReader(rc.client, contracts, log);
-    const archive = cfg.rpcArchive ?? (await probeArchive(rc.client));
+    const archive = await decideArchive({
+      override: cfg.rpcArchive,
+      chainId: rc.chainId,
+      probe: () => probeArchive(rc.client),
+      log,
+    });
     const ctx: IndexerCtx = {
       cfg,
       db: h.db,
@@ -277,7 +323,7 @@ export function buildIndexer(
       if (cursor >= target && !caughtUp) {
         caughtUp = true;
         await firstCatchUpChecks(ctx);
-        // A backfill writes far behind the aggregate's refresh policy: rebuild it once the first catch-up is done.
+        // A backfill writes far behind the aggregate's refresh policy: rebuild it once the initial catch-up is done.
         await refreshPrice1m(sql, null);
       }
       await runJobs();

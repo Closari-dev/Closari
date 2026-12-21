@@ -29,7 +29,7 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     await t?.drop();
   });
 
-  test("the first run records the deployment; a different chain, factory or start block refuses", async () => {
+  test("the earliest run records the deployment; a different chain, factory or start block refuses", async () => {
     const want = { chainId: 31337, factory: A(0xf1), startBlock: 5n, contracts: {} };
     expect(await checkMeta(t.db, want)).toBe("created");
     expect(await checkMeta(t.db, want)).toBe("ok");
@@ -42,7 +42,7 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     await expect(checkMeta(t.db, { ...want, startBlock: 6n })).rejects.toThrow(/--reset/);
   });
 
-  test("no AssetSet after the first catch-up raises noAssets (critical)", async () => {
+  test("no AssetSet after the initial catch-up raises noAssets (critical)", async () => {
     const ix = await testCtx(t, stubReader());
     await firstCatchUpChecks(ix);
     const [a] = await t.sql`select code, severity, resolved_at from alerts where key = 'noAssets'`;

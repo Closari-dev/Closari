@@ -123,7 +123,7 @@ async function invariants(
 }
 
 /** The cursor-pinned checks (market invariants) need a database that matches the chain at the cursor, and a cursor
- *  on the live branch: not before the first catch-up, not while a backfill is far behind (the gate is at most 100
+ *  on the live branch: not before the initial catch-up, not while a backfill is far behind (the gate is at most 100
  *  blocks, so a node keeping about 128 blocks of state can always serve the reads), and not while ingestion is halted
  *  (the cursor may sit on a dead branch). Pool solvency needs no database state and is read at the head instead. */
 export const SYNC_GATE_MAX = 100;
@@ -134,7 +134,7 @@ export async function inSync(ix: IndexerCtx, cursor: bigint, head: bigint): Prom
 }
 
 const phaseKey = (feed: Address) => `indexer.feedPhase:${feed.toLowerCase()}`;
-/** The proxy's phase as last stored; a change is stamped with `now` (changedAt 0: the value first seen). */
+/** The proxy's phase as last stored; a change is stamped with `now` (changedAt 0: the value of the earliest read). */
 async function trackPhase(
   ix: IndexerCtx,
   feed: Address,
@@ -280,15 +280,22 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
   const feeds: Job = {
     name: "monitor.feeds",
     everyMs: 300_000,
+    // Up to 2,000 reads per feed when steps are measured: on its own loop, so monitor.cheap (recompute mismatch,
+    // solvency, the void stops) never waits behind it.
+    ownLoop: true,
     async run(ix) {
       const fc = chain.feeds;
       if (!fc) return;
       const cur = await getCursor(ix.db);
       if (!cur) return;
-      const now = (await ix.reader.block(cur.block)).timestamp;
+      // The head's time, not the cursor's: the feeds are read at the head, and during a resync the cursor's time is
+      // days behind (every run would otherwise see a stale feed and walk a whole step window).
+      const heads = chain.heads ? await chain.heads() : ix.heads;
+      const now = (await ix.reader.block(heads.primary > 0n ? heads.primary : cur.block)).timestamp;
       const run = new MonitorRun(ix);
       await run.load();
-      const measure = now - stepsAt >= STEP_EVERY_S;
+      // Steps are measured only once the database has caught up with the chain, at most hourly.
+      const measure = now - stepsAt >= STEP_EVERY_S && (await inSync(ix, cur.block, heads.primary));
       const since = stepWindowStart(now);
       const states: FeedState[] = [];
       for (const r of await feedRows(ix)) {
@@ -298,6 +305,7 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
           steps.set(r.feed, medianStepBps(await fc.answersSince(r.feed, since, STEP_MAX_READS)));
         states.push({
           ...r,
+          unreadable: latest === null,
           updatedAt: latest?.updatedAt ?? null,
           phase,
           accessController: await fc.accessController(r.feed),
@@ -309,6 +317,7 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
       if (measure) stepsAt = now;
       const fs = feedFindings(states, now, inTradingWindow(now));
       for (const p of [
+        "feedUnreadable:",
         "feedStale:",
         "feedAccessController:",
         "feedPhaseChange:",
@@ -327,42 +336,47 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
  *  halted or failing. A failing job is logged (an alert if it keeps failing) and tried again at its next time. */
 export function startMonitor(ix: IndexerCtx, jobs: Job[]): () => Promise<void> {
   let stopped = false;
-  const last = new Map<string, number>();
   const failures = new Map<string, number>();
-  const loop = (async () => {
+  const runOne = async (j: Job) => {
+    try {
+      await j.run(ix);
+      failures.set(j.name, 0);
+      await ix.alerts.clear(`jobFailed:${j.name}`);
+    } catch (e) {
+      const n = (failures.get(j.name) ?? 0) + 1;
+      failures.set(j.name, n);
+      ix.log("error", "job failed", { job: j.name, error: safeErrorText(e), failures: n });
+      if (n >= 3)
+        await ix.alerts
+          .raise(
+            "jobFailed",
+            `jobFailed:${j.name}`,
+            "warn",
+            "a periodic indexer job keeps failing",
+            {
+              job: j.name,
+              error: safeErrorText(e),
+            },
+          )
+          .catch(() => {});
+    }
+  };
+  const loopOf = async (group: Job[]) => {
+    const last = new Map<string, number>();
     while (!stopped) {
-      for (const j of jobs) {
+      for (const j of group) {
         if (stopped) break;
         if (Date.now() - (last.get(j.name) ?? 0) < j.everyMs) continue;
         last.set(j.name, Date.now());
-        try {
-          await j.run(ix);
-          failures.set(j.name, 0);
-          await ix.alerts.clear(`jobFailed:${j.name}`);
-        } catch (e) {
-          const n = (failures.get(j.name) ?? 0) + 1;
-          failures.set(j.name, n);
-          ix.log("error", "job failed", { job: j.name, error: safeErrorText(e), failures: n });
-          if (n >= 3)
-            await ix.alerts
-              .raise(
-                "jobFailed",
-                `jobFailed:${j.name}`,
-                "warn",
-                "a periodic indexer job keeps failing",
-                {
-                  job: j.name,
-                  error: safeErrorText(e),
-                },
-              )
-              .catch(() => {});
-        }
+        await runOne(j);
       }
       await Bun.sleep(250);
     }
-  })();
+  };
+  const shared = jobs.filter((j) => !j.ownLoop);
+  const loops = [loopOf(shared), ...jobs.filter((j) => j.ownLoop).map((j) => loopOf([j]))];
   return async () => {
     stopped = true;
-    await loop;
+    await Promise.all(loops);
   };
 }

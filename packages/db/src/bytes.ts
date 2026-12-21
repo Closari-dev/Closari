@@ -1,4 +1,4 @@
-/** `0x` + whole bytes of hex (either case). Buffer.from(hex) silently truncates bad input, so check first. */
+/** `0x` + whole bytes of hex (either case). Buffer.from(hex) silently truncates bad input, so check it beforehand. */
 export function hexBytes(v: string, length?: number): Buffer {
   if (typeof v !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(v))
     throw new TypeError("expected 0x-prefixed hex of whole bytes");

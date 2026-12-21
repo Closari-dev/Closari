@@ -166,6 +166,7 @@ describe("monitor rules (spec §7)", () => {
       ticker: "NVDA",
       feed: A(0xc1),
       tieBandBps: 50,
+      unreadable: false,
       updatedAt: 1_000_000,
       phase: 1,
       accessController: A(0),
@@ -199,6 +200,10 @@ describe("monitor rules (spec §7)", () => {
     expect(
       keys({ medianStepBps: null, updatedAt: null, accessController: null }, 9e9, true),
     ).toEqual([]);
+    // A proxy whose latestRoundData reverts: its own warn, at any hour.
+    expect(
+      keys({ unreadable: true, updatedAt: null, phase: null, lastPhase: null }, 9e9, false),
+    ).toEqual([`feedUnreadable:${A(0xc1)}:warn`]);
   });
 
   test("a phase switch seen in the settlement records (spec §16)", () => {
