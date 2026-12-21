@@ -14,6 +14,7 @@ import {
   parseAbi,
   toHex,
 } from "viem";
+import { safeErrorText } from "./safe-error.ts";
 
 const RPC = process.env.RPC_4663 ?? "https://rpc.mainnet.chain.robinhood.com";
 const FACTORY = "0x4783c67b63de2b358ac5951a7d41f47a38f3c046";
@@ -170,4 +171,12 @@ async function main(check: boolean): Promise<void> {
   console.log(`scanned ${tokens.length} tokens (${genuine} genuine) at block ${head}`);
 }
 
-if (import.meta.main) await main(process.argv.includes("--check"));
+if (import.meta.main) {
+  try {
+    await main(process.argv.includes("--check"));
+  } catch (e) {
+    // Never the message or the cause: viem errors carry the RPC URL, which may hold an API key.
+    console.error(`scan failed: ${safeErrorText(e)}`);
+    process.exit(1);
+  }
+}

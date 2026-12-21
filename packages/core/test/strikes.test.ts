@@ -10,23 +10,21 @@ import {
 const TICK = 50_000_000n; // $0.50
 
 describe("strikes", () => {
-  test("NVDA ref $188.12: ±1/2/5% at a $0.50 tick (Overview example: +1% = $190.00)", () => {
+  test("NVDA ref $188.12: the launch ladder ±1.5/3/5% at a $0.50 tick", () => {
     expect(positional(18_812_000_000n, LAUNCH_STRIKE_BPS, TICK)).toEqual([
       17_850_000_000n,
-      18_450_000_000n,
-      18_600_000_000n,
-      19_000_000_000n,
-      19_200_000_000n,
+      18_250_000_000n,
+      18_550_000_000n,
+      19_100_000_000n,
+      19_400_000_000n,
       19_750_000_000n,
     ]);
   });
 
-  test("TSLA ref $400: range edges 392 / 398 / 402 / 408", () => {
+  test("TSLA ref $400: range edges 394 / 406 (three buckets)", () => {
     expect(positional(40_000_000_000n, LAUNCH_EDGE_BPS, TICK)).toEqual([
-      39_200_000_000n,
-      39_800_000_000n,
-      40_200_000_000n,
-      40_800_000_000n,
+      39_400_000_000n,
+      40_600_000_000n,
     ]);
   });
 

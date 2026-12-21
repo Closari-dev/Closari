@@ -12,7 +12,6 @@ describe("discoverAll", () => {
       pool: a(3),
       oracle: a(4),
       router: a(5),
-      pyth: a(6),
       staking: a(7),
       USDG: a(8),
       token: a(9),
@@ -29,11 +28,11 @@ describe("discoverAll", () => {
       pool: a(3),
       oracle: a(4),
       router: a(5),
-      pyth: a(6),
       staking: a(7),
       usdg: a(8),
       clsr: a(9),
     });
+    expect("pyth" in c).toBe(false);
     expect(await readPermit2(client, a(20))).toBe(a(10));
   });
 });

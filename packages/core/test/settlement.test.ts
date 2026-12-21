@@ -1,215 +1,200 @@
 import { describe, expect, test } from "bun:test";
-import { settlement as S } from "../src/index.ts";
+import { settlement as S, strikes } from "../src/index.ts";
 
 const V = S.VoidReason;
-const WAD = 10n ** 18n;
+const C = 1_795_640_400; // Wed 2026-11-25 16:00 ET
+const id = (p: bigint, n: bigint) => S.roundIdOf(p, n);
+const round = (p: bigint, n: bigint, updatedAt: number, answer = 10_000_000_000n): S.Round => ({
+  roundId: id(p, n),
+  answer,
+  startedAt: updatedAt,
+  updatedAt,
+});
 
-describe("price maths (PriceMath.sol)", () => {
-  test("to8 shifts by expo + 8 and rounds toward zero", () => {
-    expect(S.to8(18_812_000_000n, 9_000_000n, -8)).toEqual({
-      price8: 18_812_000_000n,
-      conf8: 9_000_000n,
-    });
-    expect(S.to8(1_881_234_567_890n, 999n, -10)).toEqual({ price8: 18_812_345_678n, conf8: 9n });
-    expect(S.to8(-1_999n, 0n, -10)).toEqual({ price8: -19n, conf8: 0n });
-    expect(S.to8(5n, 1n, -5)).toEqual({ price8: 5_000n, conf8: 1_000n });
-    expect(() => S.to8(1n, 1n, 19)).toThrow(RangeError);
-  });
-  test("token terms multiply by the snapshot and divide by 1e18, toward zero", () => {
-    expect(S.toTokenTerms(10_000_000_000n, WAD)).toBe(10_000_000_000n);
-    expect(S.toTokenTerms(10_000_000_001n, WAD / 2n)).toBe(5_000_000_000n);
-    expect(S.toTokenTerms(-3n, WAD / 2n)).toBe(-1n);
-    expect(S.toTokenTermsConf(7n, WAD / 2n)).toBe(3n);
-    expect(S.shareEquivalent8(5_000_000_000n, WAD / 2n)).toBe(10_000_000_000n);
+describe("round ids", () => {
+  test("phase in the top 16 bits, aggregator round in the low 64", () => {
+    const r = id(3n, 42n);
+    expect(r).toBe((3n << 64n) | 42n);
+    expect(S.phaseOf(r)).toBe(3n);
+    expect(S.aggRoundOf(r)).toBe(42n);
   });
 });
 
-describe("rules", () => {
-  test("tier windows: close [closeTs − w, closeTs], open [openTs, openTs + w]", () => {
-    expect(S.tierWindow("close", 1_000, 3)).toEqual({ lo: 1_000, hi: 1_000 });
-    expect(S.tierWindow("close", 1_000, 2)).toEqual({ lo: 995, hi: 1_000 });
-    expect(S.tierWindow("close", 1_000, 1)).toEqual({ lo: 940, hi: 1_000 });
-    expect(S.tierWindow("open", 1_000, 1)).toEqual({ lo: 1_000, hi: 1_060 });
+describe("close rule (spec §4.1)", () => {
+  test("the last round written at or before the bell in the current phase", () => {
+    const rs = [round(1n, 1n, C - 600), round(1n, 2n, C - 60), round(1n, 3n, C + 30)];
+    expect(S.closeRule(rs, C, 1n)?.roundId).toBe(id(1n, 2n));
   });
-  test("price voids in share terms: bad price, then confidence over 0.5%", () => {
-    expect(S.priceVoid(0n, 0n)).toBe(V.BAD_PRICE);
-    expect(S.priceVoid(10_000n, 50n)).toBe(V.NONE);
-    expect(S.priceVoid(10_000n, 51n)).toBe(V.CONF_WIDE);
+  test("a round written exactly at the bell counts; equal updatedAt picks the later round", () => {
+    expect(S.closeRule([round(1n, 1n, C - 60), round(1n, 2n, C)], C, 1n)?.roundId).toBe(id(1n, 2n));
+    expect(S.closeRule([round(1n, 1n, C - 9), round(1n, 2n, C - 9)], C, 1n)?.roundId).toBe(
+      id(1n, 2n),
+    );
   });
-  test("divergence is strictly above 1%", () => {
-    expect(S.diverges(10_100n, 10_000n)).toBe(false);
-    expect(S.diverges(10_101n, 10_000n)).toBe(true);
-    expect(S.diverges(9_899n, 10_000n)).toBe(true);
+  test("the previous phase when the current one has nothing at or before the bell", () => {
+    const rs = [round(1n, 1n, C - 100), round(1n, 2n, C - 50), round(2n, 1n, C + 10)];
+    expect(S.closeRule(rs, C, 2n)?.roundId).toBe(id(1n, 2n));
+    expect(S.closeRule([round(1n, 1n, C - 30)], C, 2n)?.roundId).toBe(id(1n, 1n));
   });
-  test("close from an update: divergence only with a fresh round; frozen voids come from the chain", () => {
-    const update = { price: 10_000_000_000n, conf: 1_000_000n, expo: -8 };
-    const fresh = { fresh: true, answer8: 10_200_000_000n };
-    expect(
-      S.closeFromUpdate({ update, wad: WAD, crossCheck: fresh, chainDayVoid: V.NONE }),
-    ).toEqual({
-      price8: 10_000_000_000n,
-      conf8: 1_000_000n,
-      dayVoid: V.DIVERGENCE,
-    });
-    expect(
-      S.closeFromUpdate({
-        update,
-        wad: WAD,
-        crossCheck: { ...fresh, fresh: false },
-        chainDayVoid: V.NONE,
-      }).dayVoid,
-    ).toBe(V.NONE);
-    expect(
-      S.closeFromUpdate({ update, wad: WAD, crossCheck: fresh, chainDayVoid: V.CORP_ACTION })
-        .dayVoid,
-    ).toBe(V.CORP_ACTION);
-    expect(
-      S.closeFromUpdate({ update: null, wad: WAD, crossCheck: null, chainDayVoid: V.NO_PRICE })
-        .dayVoid,
-    ).toBe(V.NO_PRICE);
+  test("the current phase governs once it holds a round before the bell", () => {
+    const rs = [round(1n, 1n, C - 900), round(2n, 1n, C - 300)];
+    expect(S.closeRule(rs, C, 2n)?.roundId).toBe(id(2n, 1n));
+  });
+  test("nothing before the bell, or only two phases back: null", () => {
+    expect(S.closeRule([round(1n, 1n, C + 5)], C, 1n)).toBeNull();
+    expect(S.closeRule([round(1n, 1n, C - 100), round(3n, 1n, C + 20)], C, 3n)).toBeNull();
+    expect(S.closeRule([], C, 1n)).toBeNull();
   });
 });
 
-describe("market outcomes (SettlementOracle._settle)", () => {
-  const close = (price8: bigint, conf8 = 10n, dayVoid: number = V.NONE) => ({
-    price8,
-    conf8,
-    dayVoid,
+describe("guards (spec §4.4, in order)", () => {
+  const g = (o: Partial<S.GuardInput> = {}): S.GuardInput => ({
+    corpAction: false,
+    oraclePaused: false,
+    answer: 10_000_000_000n,
+    updatedAt: C - 60,
+    closeTs: C,
+    refPrice8: 10_000_000_000n,
+    ...o,
   });
-  test("ABOVE resolves 1 above the strike, 0 below, and voids in the tie zone", () => {
-    expect(S.marketOutcome("ABOVE", [1_000n], close(1_011n), null)).toEqual({
+  test("precedence: corporate action, pause, price, staleness, jump", () => {
+    expect(S.closeGuards(g())).toBe(V.NONE);
+    expect(S.closeGuards(g({ corpAction: true, oraclePaused: true, answer: 0n }))).toBe(
+      V.CORP_ACTION,
+    );
+    expect(S.closeGuards(g({ oraclePaused: true, answer: 0n }))).toBe(V.ORACLE_PAUSED);
+    expect(S.closeGuards(g({ answer: 0n, updatedAt: C - 90_000 }))).toBe(V.BAD_PRICE);
+    expect(S.closeGuards(g({ updatedAt: C - 87_301, answer: 30_000_000_000n }))).toBe(V.STALE);
+  });
+  test("price bounds: not positive or above int64 is BAD_PRICE", () => {
+    expect(S.closeGuards(g({ answer: -1n }))).toBe(V.BAD_PRICE);
+    expect(S.closeGuards(g({ answer: S.INT64_MAX + 1n }))).toBe(V.BAD_PRICE);
+  });
+  test("staleness boundary: 87,300 s passes, 87,301 s is STALE", () => {
+    expect(S.closeGuards(g({ updatedAt: C - 87_300 }))).toBe(V.NONE);
+    expect(S.closeGuards(g({ updatedAt: C - 87_301 }))).toBe(V.STALE);
+  });
+  test("jump boundaries: half and twice the reference pass, beyond is BAD_PRICE", () => {
+    expect(S.closeGuards(g({ answer: 5_000_000_000n }))).toBe(V.NONE);
+    expect(S.closeGuards(g({ answer: 4_999_999_999n }))).toBe(V.BAD_PRICE);
+    expect(S.closeGuards(g({ answer: 20_000_000_000n }))).toBe(V.NONE);
+    expect(S.closeGuards(g({ answer: 20_000_000_001n }))).toBe(V.BAD_PRICE);
+    expect(S.closeGuards(g({ answer: 10n ** 18n }))).toBe(V.BAD_PRICE); // a 1e8 mis-scaling
+  });
+  test("price8 keeps any answer that fits int64 and is positive, else 0", () => {
+    expect(S.storedPrice8(19_000_000_000n)).toBe(19_000_000_000n);
+    expect(S.storedPrice8(0n)).toBe(0n);
+    expect(S.storedPrice8(-5n)).toBe(0n);
+    expect(S.storedPrice8(S.INT64_MAX)).toBe(S.INT64_MAX);
+    expect(S.storedPrice8(S.INT64_MAX + 1n)).toBe(0n);
+  });
+});
+
+describe("tie band (spec §6.2)", () => {
+  const s = 10_000_000_000n;
+  test("inclusive at both ends, relative to the settlement price", () => {
+    expect(S.tieZone(s, 10_050_000_000n, 50)).toBe(true);
+    expect(S.tieZone(s, 10_050_000_001n, 50)).toBe(false);
+    expect(S.tieZone(s, 9_950_000_000n, 50)).toBe(true);
+    expect(S.tieZone(s, 9_949_999_999n, 50)).toBe(false);
+    expect(S.tieZone(s, 9_800_000_000n, 200)).toBe(true);
+    expect(S.tieZone(s, 10_025_000_001n, 25)).toBe(false);
+  });
+  test("tieZoneBounds gives the smallest and largest price that tie an edge", () => {
+    const e = 19_100_000_000n;
+    const [lo, hi] = S.tieZoneBounds(e, 50);
+    expect(S.tieZone(lo, e, 50)).toBe(true);
+    expect(S.tieZone(lo - 1n, e, 50)).toBe(false);
+    expect(S.tieZone(hi, e, 50)).toBe(true);
+    expect(S.tieZone(hi + 1n, e, 50)).toBe(false);
+  });
+});
+
+describe("market outcomes", () => {
+  const close = (price8: bigint, dayVoid: number = V.NONE): S.CloseResult => ({ price8, dayVoid });
+  test("ABOVE: 1 above the strike, 0 below, TIE_ZONE inside the band", () => {
+    const k = [19_100_000_000n];
+    expect(S.marketOutcome("ABOVE", k, close(19_300_000_000n), 50)).toEqual({
       state: "RESOLVED",
       winner: 1,
       voidReason: null,
     });
-    expect(S.marketOutcome("ABOVE", [1_000n], close(989n), null)).toEqual({
-      state: "RESOLVED",
-      winner: 0,
-      voidReason: null,
-    });
-    expect(S.marketOutcome("ABOVE", [1_000n], close(1_010n), null)).toEqual({
+    expect(S.marketOutcome("ABOVE", k, close(18_900_000_000n), 50).winner).toBe(0);
+    expect(S.marketOutcome("ABOVE", k, close(19_150_000_000n), 50)).toEqual({
       state: "VOIDED",
       winner: null,
       voidReason: "TIE_ZONE",
     });
   });
-  test("RANGE counts the edges below the price; any edge in the band voids", () => {
-    const edges = [900n, 1_000n, 1_100n];
-    expect(S.marketOutcome("RANGE", edges, close(1_050n), null).winner).toBe(2);
-    expect(S.marketOutcome("RANGE", edges, close(850n), null).winner).toBe(0);
-    expect(S.marketOutcome("RANGE", edges, close(1_200n), null).winner).toBe(3);
-    expect(S.marketOutcome("RANGE", edges, close(1_095n), null).voidReason).toBe("TIE_ZONE");
+  test("RANGE: the number of edges below the price; any edge in the band voids", () => {
+    const e = [18_550_000_000n, 19_100_000_000n];
+    expect(S.marketOutcome("RANGE", e, close(18_000_000_000n), 50).winner).toBe(0);
+    expect(S.marketOutcome("RANGE", e, close(18_800_000_000n), 50).winner).toBe(1);
+    expect(S.marketOutcome("RANGE", e, close(19_500_000_000n), 50).winner).toBe(2);
+    expect(S.marketOutcome("RANGE", e, close(18_600_000_000n), 50).voidReason).toBe("TIE_ZONE");
   });
-  test("a day void voids every kind with its reason", () => {
-    expect(S.marketOutcome("ABOVE", [1n], close(5n, 0n, V.NO_PRICE), null).voidReason).toBe(
-      "NO_PRICE",
-    );
-    const open = { final: true, dayVoid: V.NONE, price8: 1_000n, conf8: 5n };
-    expect(S.marketOutcome("UPDOWN", [], close(5n, 0n, V.DIVERGENCE), open).voidReason).toBe(
-      "DIVERGENCE",
-    );
-  });
-  test("UPDOWN: no final open voids NO_OPEN; within both confidences is a tie; else up or down", () => {
-    const open = { final: true, dayVoid: V.NONE, price8: 1_000n, conf8: 5n };
-    expect(S.marketOutcome("UPDOWN", [], close(1_100n), null).voidReason).toBe("NO_OPEN");
-    expect(
-      S.marketOutcome("UPDOWN", [], close(1_100n), { ...open, dayVoid: V.NO_OPEN }).voidReason,
-    ).toBe("NO_OPEN");
-    expect(S.marketOutcome("UPDOWN", [], close(1_015n), open).voidReason).toBe("TIE_ZONE");
-    expect(S.marketOutcome("UPDOWN", [], close(1_016n), open)).toEqual({
-      state: "RESOLVED",
-      winner: 1,
-      voidReason: null,
-    });
-    expect(S.marketOutcome("UPDOWN", [], close(984n), open).winner).toBe(0);
+  test("a day void voids every market with its reason; UPDOWN is reserved", () => {
+    expect(S.marketOutcome("ABOVE", [1n], close(0n, V.STALE), 50).voidReason).toBe("STALE");
+    expect(() => S.marketOutcome("UPDOWN", [], close(1n), 50)).toThrow(RangeError);
   });
 });
 
-describe("enum names", () => {
-  test("names follow the Solidity order", () => {
-    expect(S.kindName(2)).toBe("UPDOWN");
-    expect(S.stateName(1)).toBe("RESOLVED");
-    expect(S.tierName(2)).toBe("B");
-    expect(S.voidReasonName(9)).toBe("GUARDIAN");
+describe("listing (spec §6.4, §8)", () => {
+  test("skip reason 6: an inner RANGE bucket narrower than three bands", () => {
+    expect(S.rangeBucketNarrow([18_550_000_000n, 19_100_000_000n], 50)).toBe(false);
+    expect(S.rangeBucketNarrow([10_000_000_000n, 10_140_000_000n], 50)).toBe(true);
+    expect(S.rangeBucketNarrow([9_850_000_000n, 10_000_000_000n], 50)).toBe(false); // exactly three bands
+    expect(S.rangeBucketNarrow([10_000_000_000n], 50)).toBe(false);
+  });
+  test("bootstrap reference guards: price, then staleness, then scale", () => {
+    const t = 50_000_000n;
+    const r = (answer: bigint, updatedAt = C - 60) =>
+      S.bootstrapReference({ answer, updatedAt, now: C, tickPrice8: t });
+    expect(r(18_812_000_000n)).toBeNull();
+    expect(r(0n)).toBe("BadReferencePrice");
+    expect(r(S.INT64_MAX + 1n)).toBe("BadReferencePrice");
+    expect(r(18_812_000_000n, C + 1)).toBe("ReferenceStale");
+    expect(r(18_812_000_000n, C - 87_300)).toBeNull();
+    expect(r(18_812_000_000n, C - 87_301)).toBe("ReferenceStale");
+    expect(r(999_999_999n)).toBe("BadReferencePrice");
+    expect(r(1_000_000_000n)).toBeNull();
+    expect(r(50_000_000_000_000n)).toBeNull();
+    expect(r(50_000_000_000_001n)).toBe("BadReferencePrice");
+  });
+});
+
+describe("enums", () => {
+  test("STALE is appended as 10; retired reasons keep their numbers", () => {
+    expect(S.VOID_REASONS.length).toBe(11);
+    expect(S.voidReasonName(10)).toBe("STALE");
+    expect(V.STALE).toBe(10);
+    expect([...S.RETIRED_VOID_REASONS].sort()).toEqual(["CONF_WIDE", "DIVERGENCE", "NO_OPEN"]);
+    expect(() => S.voidReasonName(11)).toThrow(RangeError);
+  });
+  test("skip reason 6 is RANGE_BUCKET_NARROW; tiers are gone", () => {
+    expect(S.skipReasonName(6)).toBe("RANGE_BUCKET_NARROW");
     expect(S.skipReasonName(5)).toBe("UPDOWN_AFTER_OPEN");
-    expect(() => S.voidReasonName(10)).toThrow(RangeError);
+    expect("tierName" in S).toBe(false);
+    expect("TIERS" in S).toBe(false);
+    expect(S.kindName(2)).toBe("UPDOWN");
   });
 });
 
-describe("fix round 1", () => {
-  const WAD2 = WAD / 2n;
-  const upd = { price: 10_000_000_000n, conf: 1_000_000n, expo: -8 };
-  test("closeFromUpdate converts to token terms with a non-WAD scale", () => {
-    expect(
-      S.closeFromUpdate({ update: upd, wad: WAD2, crossCheck: null, chainDayVoid: V.NONE }),
-    ).toEqual({
-      price8: 5_000_000_000n,
-      conf8: 500_000n,
-      dayVoid: V.NONE,
-    });
+describe("copy (spec §11.9, §11.5)", () => {
+  test("the shared rule text is the spec's paragraph, sentence for sentence", () => {
+    expect(S.CLOSE_RULE_TEXT).toBe(
+      "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+    );
+    expect(S.CLOSE_RULE_TEXT.toLowerCase()).not.toContain("official close");
   });
-  test("BAD_PRICE and CONF_WIDE from the update", () => {
-    expect(
-      S.closeFromUpdate({
-        update: { ...upd, price: 0n },
-        wad: WAD,
-        crossCheck: null,
-        chainDayVoid: V.NONE,
-      }).dayVoid,
-    ).toBe(V.BAD_PRICE);
-    expect(
-      S.closeFromUpdate({
-        update: { ...upd, conf: 60_000_000n },
-        wad: WAD,
-        crossCheck: null,
-        chainDayVoid: V.NONE,
-      }).dayVoid,
-    ).toBe(V.CONF_WIDE);
+  test("level sentences", () => {
+    expect(S.LEVEL_TEXT[0]).toStartWith("Not checked.");
+    expect(S.LEVEL_TEXT[1]).toStartWith("Rule-checked.");
+    expect(S.LEVEL_TEXT[2]).toStartWith("Rule-checked against the chain.");
+    expect(S.LEVEL_TEXT[3]).toStartWith("Checked at the settlement block.");
   });
-  test("ORACLE_PAUSED comes from the chain", () => {
-    expect(
-      S.closeFromUpdate({ update: upd, wad: WAD, crossCheck: null, chainDayVoid: V.ORACLE_PAUSED })
-        .dayVoid,
-    ).toBe(V.ORACLE_PAUSED);
-  });
-  test("a price void suppresses DIVERGENCE", () => {
-    const fresh = { fresh: true, answer8: 20_000_000_000n };
-    expect(
-      S.closeFromUpdate({
-        update: { ...upd, conf: 60_000_000n },
-        wad: WAD,
-        crossCheck: fresh,
-        chainDayVoid: V.NONE,
-      }).dayVoid,
-    ).toBe(V.CONF_WIDE);
-  });
-  test("null cross-check with an update present never diverges", () => {
-    expect(
-      S.closeFromUpdate({ update: upd, wad: WAD, crossCheck: null, chainDayVoid: V.NONE }).dayVoid,
-    ).toBe(V.NONE);
-  });
-  test("a non-positive fresh Chainlink answer never diverges", () => {
-    for (const answer8 of [0n, -5n])
-      expect(
-        S.closeFromUpdate({
-          update: upd,
-          wad: WAD,
-          crossCheck: { fresh: true, answer8 },
-          chainDayVoid: V.NONE,
-        }).dayVoid,
-      ).toBe(V.NONE);
-  });
-  test("tie band is tested from below the edge as well", () => {
-    const c = (p: bigint) => ({ price8: p, conf8: 10n, dayVoid: 0 });
-    expect(S.marketOutcome("ABOVE", [1_000n], c(990n), null).voidReason).toBe("TIE_ZONE");
-    expect(S.marketOutcome("ABOVE", [1_000n], c(1_010n), null).voidReason).toBe("TIE_ZONE");
-    expect(S.marketOutcome("RANGE", [900n, 1_000n], c(905n), null).voidReason).toBe("TIE_ZONE");
-    expect(S.marketOutcome("RANGE", [900n, 1_000n], c(890n), null).voidReason).toBe("TIE_ZONE");
-  });
-  test("tiers outside A, B, C are rejected", () => {
-    for (const t of [0, 4, -1]) {
-      expect(() => S.tierWidth(t)).toThrow(RangeError);
-      expect(() => S.tierWindow("close", 1_000, t)).toThrow(RangeError);
-    }
+  test("the launch template (C13)", () => {
+    expect(strikes.LAUNCH_STRIKE_BPS).toEqual([-500, -300, -150, 150, 300, 500]);
+    expect(strikes.LAUNCH_EDGE_BPS).toEqual([-150, 150]);
   });
 });

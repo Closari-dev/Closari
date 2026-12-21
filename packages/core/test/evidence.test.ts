@@ -1,0 +1,359 @@
+import { describe, expect, test } from "bun:test";
+import type { PublicClient } from "viem";
+import { proof, settlement } from "../src/index.ts";
+import {
+  CLOSE_TS,
+  expiredBundle,
+  FEED,
+  NEXT_ID,
+  PRICE8,
+  REF8,
+  ROUND_ID,
+  settledBundle,
+  stubReader,
+} from "./evidence-fixture.ts";
+
+const LEVEL1 = [
+  "bundle.shape",
+  "close.round",
+  "close.after",
+  "close.phase",
+  "close.guards",
+  "close.price8",
+  "close.recompute",
+  "markets.tieZones",
+  "markets.recompute",
+];
+type B = proof.Bundle;
+const edit = (f: (b: B) => void): B => {
+  const b = structuredClone(settledBundle());
+  f(b);
+  return b;
+};
+
+describe("round evidence, level 1 (offline)", () => {
+  test("a settled day: every rule check passes and the outcomes recompute", async () => {
+    const v = await proof.verifyBundle(settledBundle());
+    expect(v.level).toBe(1);
+    expect(v.ok).toBe(true);
+    expect(v.rpc).toBe("none");
+    expect(v.verifier).toBe(proof.VERIFIER_VERSION);
+    for (const k of LEVEL1) expect(v.checks[k]).toBe(true);
+    expect(v.recomputeOk).toBe(true);
+    expect(v.close).toEqual({ price8: PRICE8, dayVoid: settlement.VoidReason.NONE });
+    expect(v.markets[3]).toMatchObject({ state: "VOIDED", voidReason: "TIE_ZONE", matches: true });
+    expect(v.markets[6]).toMatchObject({ state: "VOIDED", voidReason: "TIE_ZONE", matches: true });
+    expect(v.markets[0]).toMatchObject({ state: "RESOLVED", winner: 1, matches: true });
+  });
+
+  const tampered: [string, string, (b: B) => void][] = [
+    [
+      "round written after the bell",
+      "close.round",
+      (b) => {
+        const r = b.close.round as proof.EvidenceRound;
+        r.updatedAt = CLOSE_TS + 1;
+        r.ageAtBellSec = -1;
+      },
+    ],
+    [
+      "round answer",
+      "close.price8",
+      (b) => {
+        (b.close.round as proof.EvidenceRound).answer = (PRICE8 + 1n).toString();
+      },
+    ],
+    [
+      "next round before the bell",
+      "close.after",
+      (b) => {
+        b.close.after = { kind: "next", roundId: NEXT_ID.toString(), updatedAt: CLOSE_TS };
+      },
+    ],
+    [
+      "phase evidence",
+      "close.phase",
+      (b) => {
+        b.close.latestRoundIdAtSettle = settlement.roundIdOf(2n, 1n).toString();
+      },
+    ],
+    [
+      "guard value",
+      "close.guards",
+      (b) => {
+        (b.close.guards as proof.Guards).ageSec = 61;
+      },
+    ],
+    [
+      "band",
+      "markets.tieZones",
+      (b) => {
+        b.tieBandBps = 100;
+      },
+    ],
+    [
+      "edge",
+      "markets.tieZones",
+      (b) => {
+        (b.markets[0] as proof.BundleMarket).edges8 = ["17900000000"];
+      },
+    ],
+    [
+      "day void",
+      "close.recompute",
+      (b) => {
+        b.close.dayVoid = "STALE";
+      },
+    ],
+    [
+      "winner",
+      "markets.recompute",
+      (b) => {
+        (b.markets[0] as proof.BundleMarket).winner = 0;
+      },
+    ],
+  ];
+  for (const [what, check, f] of tampered)
+    test(`a tampered ${what} fails ${check}`, async () => {
+      const v = await proof.verifyBundle(edit(f));
+      expect(v.checks[check]).toBe(false);
+      expect(v.ok).toBe(false);
+      expect(v.level).toBe(0);
+    });
+
+  test("the round is the latest at settlement", async () => {
+    const b = edit((x) => {
+      x.close.after = { kind: "latest" };
+      x.close.latestRoundIdAtSettle = ROUND_ID.toString();
+    });
+    expect((await proof.verifyBundle(b)).level).toBe(1);
+  });
+
+  test("phase boundary: the previous phase's last round, the next phase opened after the bell", async () => {
+    const b = edit((x) => {
+      x.close.after = {
+        kind: "phaseEnd",
+        nextPhaseFirst: {
+          roundId: settlement.roundIdOf(2n, 1n).toString(),
+          updatedAt: CLOSE_TS + 10,
+        },
+      };
+      x.close.latestRoundIdAtSettle = settlement.roundIdOf(2n, 1n).toString();
+    });
+    expect((await proof.verifyBundle(b)).level).toBe(1);
+    const empty = edit((x) => {
+      x.close.after = { kind: "phaseEnd", nextPhaseFirst: null };
+      x.close.latestRoundIdAtSettle = settlement.roundIdOf(2n, 0n).toString();
+    });
+    expect((await proof.verifyBundle(empty)).level).toBe(1);
+  });
+
+  test("an expired day is checked at level 1 at most", async () => {
+    const v = await proof.verifyBundle(expiredBundle());
+    expect([v.level, v.ok]).toEqual([1, true]);
+    expect(v.checks["close.expired"]).toBe(true);
+    expect(v.markets.every((m) => m.voidReason === "NO_PRICE" && m.matches === true)).toBe(true);
+    expect((await proof.verifyBundle(expiredBundle(), stubReader(expiredBundle()))).level).toBe(1);
+  });
+
+  test("no round evidence: level 0, outcomes from the event only", async () => {
+    const v = await proof.verifyBundle(
+      edit((b) => {
+        b.close.round = null;
+      }),
+    );
+    expect(v.level).toBe(0);
+    expect(v.checks["markets.recompute"]).toBe(true);
+    expect(v.notes.join(" ")).toContain("event");
+  });
+
+  test("a malformed bundle: level 0, no recompute, never throws", async () => {
+    const v = await proof.verifyBundle(
+      edit((b) => {
+        b.date = "2026-11-24";
+      }),
+    );
+    expect([v.level, v.ok, v.recomputeOk]).toEqual([0, false, null]);
+    expect(v.checks["bundle.shape"]).toBe(false);
+    const kind = await proof.verifyBundle(
+      edit((b) => {
+        (b.markets[0] as { kind: string }).kind = "UPDOWN";
+      }),
+    );
+    expect(kind.checks["bundle.shape"]).toBe(false);
+    const junk = await proof.verifyBundle({} as B);
+    expect(junk.level).toBe(0);
+  });
+});
+
+describe("levels 2 and 3 (a stub reader)", () => {
+  test("level 2: the same round and the round after it from current state", async () => {
+    const v = await proof.verifyBundle(settledBundle(), stubReader(settledBundle()));
+    expect([v.level, v.ok, v.rpc, v.verifiedAtBlock]).toEqual([2, true, "current", 2_000]);
+    for (const k of ["chain.round", "chain.after", "chain.phase"]) expect(v.checks[k]).toBe(true);
+  });
+
+  test("a different answer on chain stops at level 1", async () => {
+    const b = settledBundle();
+    const r = stubReader(b, {
+      rounds: {
+        [ROUND_ID.toString()]: {
+          roundId: ROUND_ID,
+          answer: PRICE8 + 1n,
+          startedAt: 0,
+          updatedAt: CLOSE_TS - 60,
+        },
+      },
+    });
+    const v = await proof.verifyBundle(b, r);
+    expect([v.level, v.ok, v.checks["chain.round"]]).toEqual([1, false, false]);
+  });
+
+  test("latest at settlement: a round written later must be after the bell", async () => {
+    const b = edit((x) => {
+      x.close.after = { kind: "latest" };
+      x.close.latestRoundIdAtSettle = ROUND_ID.toString();
+    });
+    const after = (updatedAt: number) => ({
+      [NEXT_ID.toString()]: { roundId: NEXT_ID, answer: PRICE8, startedAt: updatedAt, updatedAt },
+    });
+    expect((await proof.verifyBundle(b, stubReader(b))).level).toBe(2);
+    expect(
+      (await proof.verifyBundle(b, stubReader(b, { rounds: after(CLOSE_TS + 5) }))).level,
+    ).toBe(2);
+    const v = await proof.verifyBundle(b, stubReader(b, { rounds: after(CLOSE_TS - 1) }));
+    expect(v.checks["chain.after"]).toBe(false);
+  });
+
+  test("phase boundary: the old phase has no next round (zeros or a revert)", async () => {
+    const b = edit((x) => {
+      x.close.after = {
+        kind: "phaseEnd",
+        nextPhaseFirst: {
+          roundId: settlement.roundIdOf(2n, 1n).toString(),
+          updatedAt: CLOSE_TS + 10,
+        },
+      };
+      x.close.latestRoundIdAtSettle = settlement.roundIdOf(2n, 1n).toString();
+    });
+    expect((await proof.verifyBundle(b, stubReader(b))).level).toBe(2);
+    const reverts = stubReader(b, { rounds: { [NEXT_ID.toString()]: null } });
+    expect((await proof.verifyBundle(b, reverts)).level).toBe(2);
+  });
+
+  describe("an aggregator switch after settlement (spec §16): the phase comes from the record", () => {
+    const today = (p: bigint) => ({
+      roundId: settlement.roundIdOf(p, 3n),
+      answer: PRICE8,
+      startedAt: CLOSE_TS + 9_000,
+      updatedAt: CLOSE_TS + 9_000,
+    });
+    test("settled from phase 1 with its next round; the proxy is on phase 2 today", async () => {
+      const b = settledBundle();
+      const v = await proof.verifyBundle(b, stubReader(b, { latest: today(2n) }));
+      expect([v.level, v.ok]).toEqual([2, true]);
+    });
+    test("settled as the latest round of phase 1; the old aggregator now reverts for the next id", async () => {
+      const b = edit((x) => {
+        x.close.after = { kind: "latest" };
+        x.close.latestRoundIdAtSettle = ROUND_ID.toString();
+      });
+      const r = stubReader(b, { latest: today(2n), rounds: { [NEXT_ID.toString()]: null } });
+      const v = await proof.verifyBundle(b, r);
+      expect([v.level, v.ok]).toEqual([2, true]);
+    });
+    test("settled after a switch to phase 2 (phase-1 round); the proxy moved on to phase 3", async () => {
+      const b = edit((x) => {
+        x.close.after = {
+          kind: "phaseEnd",
+          nextPhaseFirst: {
+            roundId: settlement.roundIdOf(2n, 1n).toString(),
+            updatedAt: CLOSE_TS + 10,
+          },
+        };
+        x.close.latestRoundIdAtSettle = settlement.roundIdOf(2n, 1n).toString();
+      });
+      const v = await proof.verifyBundle(b, stubReader(b, { latest: today(3n) }));
+      expect([v.level, v.ok]).toEqual([2, true]);
+      for (const k of ["close.phase", "chain.after", "chain.phase"]) expect(v.checks[k]).toBe(true);
+    });
+  });
+
+  test("level 3 with an archive reader; token state that disagrees stops at level 2", async () => {
+    const b = settledBundle();
+    const v = await proof.verifyBundle(b, stubReader(b, { archive: true }));
+    expect([v.level, v.rpc]).toEqual([3, "archive"]);
+    const ca = await proof.verifyBundle(
+      b,
+      stubReader(b, { archive: true, token: { uiMultiplier: 2n * 10n ** 18n } }),
+    );
+    expect([ca.level, ca.checks["archive.token"]]).toEqual([2, false]);
+    const moved = stubReader(b, {
+      archive: true,
+      latest: {
+        roundId: settlement.roundIdOf(1n, 12n),
+        answer: PRICE8,
+        startedAt: 0,
+        updatedAt: 0,
+      },
+    });
+    expect((await proof.verifyBundle(b, moved)).checks["archive.latest"]).toBe(false);
+  });
+
+  test("a reader that throws outside a read leaves no URL in the notes", async () => {
+    const r = stubReader(settledBundle());
+    r.blockNumber = () => {
+      throw new Error("HTTP request failed. URL: https://rpc.example/v2/secret-key");
+    };
+    const v = await proof.verifyBundle(settledBundle(), r);
+    expect(v.level).toBe(0);
+    expect(v.notes.join(" ")).not.toContain("secret-key");
+    expect(v.notes.join(" ")).toContain("<url>");
+  });
+
+  test("a broken RPC never throws: level 1 with a note", async () => {
+    const v = await proof.verifyBundle(
+      settledBundle(),
+      stubReader(settledBundle(), { broken: true }),
+    );
+    expect([v.level, v.ok]).toEqual([1, false]);
+    expect(v.notes.length).toBeGreaterThan(0);
+  });
+});
+
+describe("helpers", () => {
+  test("jumpRatio: answer / reference to 4 decimals, toward zero", () => {
+    expect(proof.jumpRatio(PRICE8, REF8)).toBe("1.0179");
+    expect(proof.jumpRatio(REF8, REF8)).toBe("1.0000");
+    expect(proof.jumpRatio(0n, REF8)).toBe("0.0000");
+  });
+
+  test("viemChainReader parses rounds and turns a revert into null", async () => {
+    const calls: Record<string, unknown>[] = [];
+    const client = {
+      readContract: async (p: Record<string, unknown>) => {
+        calls.push(p);
+        if (p.functionName === "getRoundData" && (p.args as bigint[])[0] === 99n)
+          throw new Error("revert");
+        if (p.functionName === "uiMultiplier" || p.functionName === "newUIMultiplier")
+          return 10n ** 18n;
+        if (p.functionName === "effectiveAt") return 0n;
+        if (p.functionName === "oraclePaused") return false;
+        return [ROUND_ID, PRICE8, 10n, 20n, ROUND_ID];
+      },
+      getBlockNumber: async () => 77n,
+    } as unknown as PublicClient;
+    const r = proof.viemChainReader(client, true);
+    expect(await r.getRoundData(FEED, ROUND_ID, 5n)).toEqual({
+      roundId: ROUND_ID,
+      answer: PRICE8,
+      startedAt: 10,
+      updatedAt: 20,
+    });
+    expect(calls[0]?.blockNumber).toBe(5n);
+    expect(await r.getRoundData(FEED, 99n)).toBeNull();
+    expect((await r.tokenState(FEED, 5n)).oraclePaused).toBe(false);
+    expect(await r.blockNumber()).toBe(77n);
+    expect(r.archive).toBe(true);
+  });
+});

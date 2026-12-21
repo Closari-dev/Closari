@@ -3,12 +3,12 @@ import { abiHash, interfaceDrift } from "../scripts/abi.ts";
 import { iMarketFactoryAbi } from "../src/abi/index.ts";
 
 describe("generated ABIs", () => {
-  test("listDay is exported with the brief's inputs", () => {
+  test("listDay takes no price data and is not payable (Chainlink settlement spec C15)", () => {
     const listDay = iMarketFactoryAbi.find((i) => i.type === "function" && i.name === "listDay");
     expect(listDay).toBeDefined();
-    expect(
-      (listDay as unknown as { inputs: { type: string }[] }).inputs.map((x) => x.type),
-    ).toEqual(["address", "uint32", "bytes[]"]);
+    const f = listDay as unknown as { inputs: { type: string }[]; stateMutability: string };
+    expect(f.inputs.map((x) => x.type)).toEqual(["address", "uint32"]);
+    expect(f.stateMutability).toBe("nonpayable");
   });
 
   test("abiHash ignores ordering", () => {

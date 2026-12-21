@@ -22,10 +22,6 @@
     "contracts/src/vendor/permit2/IEIP712.sol": {
       "upstream": "Uniswap/permit2@cc56ad0f3439c502c246fc5cfcc3db92bb8b7219:src/interfaces/IEIP712.sol",
       "sha256": "e386407da496dbe874c10a81801c55744fb2922a51389a51c79001422e81e0cd"
-    },
-    "packages/core/test/fixtures/pyth-update-chain1.json": {
-      "upstream": "chain 1 public data: Pyth accumulator update from the calldata of tx 0xa1c94bf6b29995a35b816326d666dc2dff02965450706ddf8696b9acb15e12e5 (block 26671497), its PriceFeedUpdate events, and the trust anchors of Pyth 0x4305FB66699C3B2702D4d05CF36551390A4c69C6 (wormhole(), getGuardianSet(1), validDataSources(), measured quorum), fetched 2026-12-20",
-      "sha256": "2b727941c375dde64efc883648e14f8374ce65a0cff2df1cc5c0aefe0c2c99f4"
     }
   },
   "npm": {

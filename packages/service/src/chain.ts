@@ -1,10 +1,4 @@
-import {
-  clsrStakingAbi,
-  housePoolAbi,
-  lMSRMarketAbi,
-  marketFactoryAbi,
-  settlementOracleAbi,
-} from "@closari/core";
+import { clsrStakingAbi, housePoolAbi, lMSRMarketAbi, marketFactoryAbi } from "@closari/core";
 import {
   type Address,
   createPublicClient,
@@ -25,7 +19,6 @@ export type Contracts = {
   pool: Address;
   oracle: Address;
   router: Address;
-  pyth: Address;
 };
 
 export type Clients = {
@@ -59,8 +52,7 @@ export async function connect(cfg: ConnectConfig): Promise<Clients> {
   return { client, wallet, account, client2, chainId };
 }
 
-/** Everything is found from the factory: it holds the calendar, allow-list, pool, oracle and router; the oracle holds
- *  Pyth (on anvil, the MockPythUnique forwarder). */
+/** Everything is found from the factory: it holds the calendar, allow-list, pool, oracle and router. */
 export async function discoverContracts(
   client: PublicClient,
   factory: Address,
@@ -73,12 +65,7 @@ export async function discoverContracts(
     client.readContract({ ...f, functionName: "oracle" }),
     client.readContract({ ...f, functionName: "router" }),
   ]);
-  const pyth = await client.readContract({
-    address: oracle,
-    abi: settlementOracleAbi,
-    functionName: "pyth",
-  });
-  return { factory, calendar, allowList, pool, oracle, router, pyth };
+  return { factory, calendar, allowList, pool, oracle, router };
 }
 
 export type ConnectConfig = {

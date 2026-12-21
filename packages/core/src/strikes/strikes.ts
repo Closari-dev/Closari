@@ -1,6 +1,7 @@
 // Bigint reference for contracts/src/lib/StrikeMath.sol. Both sides must agree on contracts/test/vectors/strikes.json.
-export const LAUNCH_STRIKE_BPS: readonly number[] = [-500, -200, -100, 100, 200, 500];
-export const LAUNCH_EDGE_BPS: readonly number[] = [-200, -50, 50, 200];
+/** Launch template (Chainlink settlement spec C13): ABOVE ±1.5/3/5%, RANGE edges ±1.5% (three buckets). */
+export const LAUNCH_STRIKE_BPS: readonly number[] = [-500, -300, -150, 150, 300, 500];
+export const LAUNCH_EDGE_BPS: readonly number[] = [-150, 150];
 
 /** roundHalfUp(ref8 × (10_000 + bps) / 10_000, tick8), computed exactly on the rational. */
 export function strike(ref8: bigint, bps: number, tick8: bigint): bigint {

@@ -1,0 +1,510 @@
+// Chainlink round evidence (Chainlink settlement spec §11.4) and its verifier (§11.5, levels 0 to 3). Browser-safe:
+// no Node API; levels 2 and 3 read the chain only through the injected ChainReader.
+import type { Address, Hex } from "viem";
+import { isoOf, sessionFor } from "../calendar/nyse.ts";
+import {
+  type KindName,
+  STATES,
+  type StateName,
+  VOID_REASONS,
+  VoidReason,
+  type VoidReasonName,
+} from "../settlement/enums.ts";
+import {
+  aggRoundOf,
+  CA_AFTER,
+  CL_STALE_MAX,
+  type CloseResult,
+  closeGuards,
+  INT64_MAX,
+  MAX_TIE_BAND_BPS,
+  MIN_TIE_BAND_BPS,
+  marketOutcome,
+  phaseOf,
+  roundIdOf,
+  storedPrice8,
+  tieZoneBounds,
+} from "../settlement/rules.ts";
+
+export const VERIFIER_VERSION = "core-chainlink-1";
+
+export type EvidenceRound = {
+  roundId: string;
+  phase: number;
+  answer: string;
+  startedAt: number;
+  updatedAt: number;
+  ageAtBellSec: number;
+};
+export type AfterEvidence =
+  | { kind: "next"; roundId: string; updatedAt: number }
+  | { kind: "latest" }
+  | { kind: "phaseEnd"; nextPhaseFirst: { roundId: string; updatedAt: number } | null };
+export type Guards = {
+  corpAction: boolean;
+  oraclePaused: boolean;
+  answerOk: boolean;
+  ageSec: number;
+  staleMaxSec: number;
+  jumpRatio: string;
+  refPrice8: string;
+};
+export type CloseEvidence = {
+  final: boolean;
+  dayVoid: VoidReasonName;
+  price8: string;
+  finalKind: "settled" | "expired" | null;
+  finalTx: Hex | null;
+  finalBlock: number | null;
+  settler: Address | null;
+  round: EvidenceRound | null;
+  after: AfterEvidence | null;
+  latestRoundIdAtSettle: string | null;
+  guards: Guards | null;
+};
+export type Recomputed = {
+  state: "RESOLVED" | "VOIDED";
+  winner: number | null;
+  voidReason: VoidReasonName | null;
+  matches: boolean | null;
+};
+export type BundleMarket = {
+  address: Address;
+  kind: KindName;
+  edges8: string[];
+  tieZones8: [string, string][];
+  state: StateName;
+  winner: number | null;
+  voidReason: VoidReasonName | null;
+  voidPricesWad: string[];
+  settlePrice8: string | null;
+  recomputed: Recomputed | null;
+};
+export type Verification = {
+  level: 0 | 1 | 2 | 3;
+  ok: boolean;
+  checks: Record<string, boolean>;
+  notes: string[];
+  recomputeOk: boolean | null;
+  verifier: string;
+  rpc: "none" | "current" | "archive";
+  verifiedAtBlock: number;
+};
+export type Bundle = {
+  token: Address;
+  ticker: string;
+  dayId: number;
+  date: string;
+  clFeed: Address;
+  /** DayInfo.createdTs: the listing time, the lower end of the corporate-action window. */
+  createdTs: number;
+  multiplierSnapshot: string;
+  refPrice8: string;
+  refRoundId: string;
+  tieBandBps: number;
+  closeTs: number;
+  close: CloseEvidence;
+  markets: BundleMarket[];
+  verification: Verification | null;
+};
+export type RoundData = { roundId: bigint; answer: bigint; startedAt: number; updatedAt: number };
+export type TokenState = {
+  uiMultiplier: bigint;
+  newUIMultiplier: bigint;
+  effectiveAt: bigint;
+  oraclePaused: boolean;
+};
+export type ChainReader = {
+  archive: boolean;
+  /** getRoundData through the proxy; `block` undefined = latest. null when the read reverts. */
+  getRoundData(feed: Address, roundId: bigint, block?: bigint): Promise<RoundData | null>;
+  latestRoundData(feed: Address, block?: bigint): Promise<RoundData | null>;
+  tokenState(token: Address, block: bigint): Promise<TokenState>;
+  blockNumber(): Promise<bigint>;
+};
+export type BundleCheck = Verification & { close: CloseResult; markets: Recomputed[] };
+
+const LEVEL1 = [
+  "close.round",
+  "close.after",
+  "close.phase",
+  "close.guards",
+  "close.price8",
+  "close.recompute",
+  "markets.tieZones",
+  "markets.recompute",
+];
+const EXPIRED = ["close.expired", "close.recompute", "markets.recompute"];
+const LEVEL2 = ["chain.round", "chain.after", "chain.phase"];
+const LEVEL3 = ["archive.latest", "archive.token"];
+
+const UINT = /^\d+$/;
+const INT = /^-?\d+$/;
+const ADDR = /^0x[0-9a-fA-F]{40}$/;
+const RATIO = /^-?\d+\.\d{4}$/;
+const isInt = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n);
+
+/** answer / refPrice8 with 4 decimals, toward zero (guards.jumpRatio; display only). */
+export function jumpRatio(answer: bigint, refPrice8: bigint): string {
+  if (refPrice8 <= 0n) return "0.0000";
+  const q = (answer * 10_000n) / refPrice8;
+  const a = q < 0n ? -q : q;
+  return `${q < 0n ? "-" : ""}${a / 10_000n}.${(a % 10_000n).toString().padStart(4, "0")}`;
+}
+
+/** Everything that makes a bundle unreadable for the verifier. Empty when it is well formed. */
+export function bundleProblems(b: Bundle): string[] {
+  const out: string[] = [];
+  const want = (ok: unknown, what: string) => {
+    if (!ok) out.push(what);
+  };
+  try {
+    want(ADDR.test(b.token), "token is not an address");
+    want(ADDR.test(b.clFeed), "clFeed is not an address");
+    want(isInt(b.dayId) && b.dayId > 0, "dayId is not a day number");
+    let iso = "";
+    try {
+      iso = isoOf(b.dayId);
+    } catch {
+      iso = "";
+    }
+    want(b.date === iso, "date does not match dayId");
+    let close = 0;
+    try {
+      close = sessionFor(b.date)?.closeTs ?? 0;
+    } catch {
+      close = 0;
+    }
+    want(close !== 0 && close === b.closeTs, "closeTs is not the session close of date");
+    want(isInt(b.createdTs) && b.createdTs > 0 && b.createdTs < b.closeTs, "createdTs");
+    want(
+      isInt(b.tieBandBps) && b.tieBandBps >= MIN_TIE_BAND_BPS && b.tieBandBps <= MAX_TIE_BAND_BPS,
+      "tieBandBps is outside [25, 200]",
+    );
+    want(UINT.test(b.refPrice8) && BigInt(b.refPrice8) > 0n, "refPrice8");
+    want(UINT.test(b.refRoundId), "refRoundId");
+    want(
+      UINT.test(b.multiplierSnapshot) && BigInt(b.multiplierSnapshot) > 0n,
+      "multiplierSnapshot",
+    );
+    const c = b.close;
+    want(c.final === true, "the close is not final");
+    want((VOID_REASONS as readonly string[]).includes(c.dayVoid), "close.dayVoid");
+    want(INT.test(c.price8), "close.price8");
+    want(c.finalKind === "settled" || c.finalKind === "expired", "close.finalKind");
+    if (c.round)
+      want(
+        UINT.test(c.round.roundId) &&
+          INT.test(c.round.answer) &&
+          isInt(c.round.phase) &&
+          isInt(c.round.startedAt) &&
+          isInt(c.round.updatedAt) &&
+          isInt(c.round.ageAtBellSec),
+        "close.round fields",
+      );
+    if (c.after?.kind === "next")
+      want(UINT.test(c.after.roundId) && isInt(c.after.updatedAt), "close.after fields");
+    if (c.after?.kind === "phaseEnd" && c.after.nextPhaseFirst)
+      want(
+        UINT.test(c.after.nextPhaseFirst.roundId) && isInt(c.after.nextPhaseFirst.updatedAt),
+        "close.after fields",
+      );
+    if (c.latestRoundIdAtSettle !== null)
+      want(UINT.test(c.latestRoundIdAtSettle), "close.latestRoundIdAtSettle");
+    if (c.guards)
+      want(
+        isInt(c.guards.ageSec) &&
+          isInt(c.guards.staleMaxSec) &&
+          UINT.test(c.guards.refPrice8) &&
+          RATIO.test(c.guards.jumpRatio),
+        "close.guards fields",
+      );
+    want(Array.isArray(b.markets), "markets");
+    b.markets.forEach((m, i) => {
+      const at = `markets[${i}]`;
+      want(ADDR.test(m.address), `${at}.address`);
+      want(m.kind === "ABOVE" || m.kind === "RANGE", `${at}.kind is not ABOVE or RANGE`);
+      want((STATES as readonly string[]).includes(m.state), `${at}.state`);
+      want(m.edges8.length > 0 && m.edges8.every((e) => UINT.test(e)), `${at}.edges8`);
+      want(m.kind !== "ABOVE" || m.edges8.length === 1, `${at}: an ABOVE market has one edge`);
+      want(
+        m.tieZones8.length === m.edges8.length &&
+          m.tieZones8.every((z) => UINT.test(z[0]) && UINT.test(z[1])),
+        `${at}.tieZones8`,
+      );
+      want(
+        m.voidReason === null || (VOID_REASONS as readonly string[]).includes(m.voidReason),
+        `${at}.voidReason`,
+      );
+      want(m.winner === null || isInt(m.winner), `${at}.winner`);
+    });
+  } catch (e) {
+    out.push(`unreadable bundle: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return out;
+}
+
+function failed(notes: string[]): BundleCheck {
+  return {
+    level: 0,
+    ok: false,
+    checks: { "bundle.shape": false },
+    notes,
+    recomputeOk: null,
+    verifier: VERIFIER_VERSION,
+    rpc: "none",
+    verifiedAtBlock: 0,
+    close: { price8: 0n, dayVoid: VoidReason.NONE },
+    markets: [],
+  };
+}
+
+/** Never throws: a malformed bundle or a failing reader gives a lower level with notes. */
+export async function verifyBundle(b: Bundle, reader?: ChainReader): Promise<BundleCheck> {
+  try {
+    return await verifyWellFormed(b, reader);
+  } catch (e) {
+    // Notes are stored and shown: an RPC error's text can carry the endpoint URL, so URLs are blanked.
+    const text = e instanceof Error ? e.message : String(e);
+    return failed([`verifier error: ${text.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<url>")}`]);
+  }
+}
+
+async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<BundleCheck> {
+  const problems = bundleProblems(b);
+  if (problems.length) return failed(problems);
+  const checks: Record<string, boolean> = { "bundle.shape": true };
+  const notes: string[] = [];
+  const c = b.close;
+  let close: CloseResult;
+  let kind: "expired" | "event" | "evidence";
+  if (c.finalKind === "expired") {
+    kind = "expired";
+    const none = c.dayVoid === "NO_PRICE" && BigInt(c.price8) === 0n;
+    checks["close.expired"] = none && c.round === null;
+    checks["close.recompute"] = none;
+    close = { price8: 0n, dayVoid: VoidReason.NO_PRICE };
+  } else if (!c.round || !c.after || !c.guards || c.latestRoundIdAtSettle === null) {
+    kind = "event";
+    close = { price8: BigInt(c.price8), dayVoid: VoidReason[c.dayVoid] };
+    notes.push(
+      "No round evidence in this record: outcomes were recomputed from the settlement event only.",
+    );
+  } else {
+    kind = "evidence";
+    close = ruleChecks(b, c.round, c.after, c.guards, c.latestRoundIdAtSettle, checks);
+    checks["markets.tieZones"] = b.markets.every((m) =>
+      m.edges8.every((e, j) => {
+        const [lo, hi] = tieZoneBounds(BigInt(e), b.tieBandBps);
+        const z = m.tieZones8[j];
+        return z !== undefined && z[0] === lo.toString() && z[1] === hi.toString();
+      }),
+    );
+  }
+  const markets = recomputeMarkets(b, close, notes);
+  checks["markets.recompute"] = markets.every((m) => m.matches !== false);
+
+  const all = (names: string[]) => names.every((n) => checks[n] === true);
+  let level: 0 | 1 | 2 | 3 = 0;
+  let rpc: Verification["rpc"] = "none";
+  let verifiedAtBlock = 0;
+  if (kind === "expired") {
+    level = all(EXPIRED) ? 1 : 0;
+    if (reader) notes.push("An expired day has no round, so nothing was read from the chain.");
+  }
+  if (kind === "evidence" && all(LEVEL1)) {
+    level = 1;
+    if (reader) {
+      rpc = "current";
+      verifiedAtBlock = Number(await reader.blockNumber().catch(() => 0n));
+      await chainChecks(b, reader, checks, notes);
+      if (all(LEVEL2)) {
+        level = 2;
+        if (reader.archive && c.finalBlock !== null) {
+          rpc = "archive";
+          await archiveChecks(b, reader, checks, notes);
+          if (all(LEVEL3)) level = 3;
+        }
+      }
+    }
+  }
+  return {
+    level,
+    ok: Object.values(checks).every(Boolean),
+    checks,
+    notes,
+    recomputeOk: (checks["close.recompute"] ?? true) && checks["markets.recompute"] === true,
+    verifier: VERIFIER_VERSION,
+    rpc,
+    verifiedAtBlock,
+    close,
+    markets,
+  };
+}
+
+/** §4.1 to §4.4 on the record alone. */
+function ruleChecks(
+  b: Bundle,
+  r: EvidenceRound,
+  after: AfterEvidence,
+  g: Guards,
+  latestId: string,
+  checks: Record<string, boolean>,
+): CloseResult {
+  const C = b.closeTs;
+  const rid = BigInt(r.roundId);
+  const latest = BigInt(latestId);
+  const answer = BigInt(r.answer);
+  const P = phaseOf(latest);
+  checks["close.round"] =
+    phaseOf(rid) >= 1n &&
+    aggRoundOf(rid) >= 1n &&
+    BigInt(r.phase) === phaseOf(rid) &&
+    r.updatedAt > 0 &&
+    r.updatedAt <= C &&
+    r.startedAt <= r.updatedAt &&
+    r.ageAtBellSec === C - r.updatedAt;
+  if (after.kind === "next") {
+    const next = BigInt(after.roundId);
+    checks["close.after"] = next === rid + 1n && after.updatedAt > C;
+    checks["close.phase"] = phaseOf(rid) === P && next <= latest;
+  } else if (after.kind === "latest") {
+    checks["close.after"] = latest === rid;
+    checks["close.phase"] = phaseOf(rid) === P;
+  } else {
+    const f = after.nextPhaseFirst;
+    checks["close.after"] =
+      f === null
+        ? aggRoundOf(latest) === 0n
+        : BigInt(f.roundId) === roundIdOf(P, 1n) && f.updatedAt > C;
+    checks["close.phase"] = P >= 2n && phaseOf(rid) === P - 1n;
+  }
+  const ref = BigInt(b.refPrice8);
+  const dayVoid = closeGuards({
+    corpAction: g.corpAction,
+    oraclePaused: g.oraclePaused,
+    answer,
+    updatedAt: r.updatedAt,
+    closeTs: C,
+    refPrice8: ref,
+  });
+  checks["close.guards"] =
+    g.answerOk === (answer > 0n && answer <= INT64_MAX) &&
+    g.ageSec === C - r.updatedAt &&
+    g.staleMaxSec === CL_STALE_MAX &&
+    g.refPrice8 === b.refPrice8 &&
+    g.jumpRatio === jumpRatio(answer, ref);
+  const price8 = storedPrice8(answer);
+  checks["close.price8"] = BigInt(b.close.price8) === price8;
+  checks["close.recompute"] =
+    VoidReason[b.close.dayVoid] === dayVoid && BigInt(b.close.price8) === price8;
+  return { price8, dayVoid };
+}
+
+function recomputeMarkets(b: Bundle, close: CloseResult, notes: string[]): Recomputed[] {
+  let guardian = false;
+  const out = b.markets.map((m): Recomputed => {
+    if (m.voidReason === "GUARDIAN") {
+      guardian = true;
+      return {
+        state: "VOIDED",
+        winner: null,
+        voidReason: "GUARDIAN",
+        matches: m.state === "VOIDED",
+      };
+    }
+    const o = marketOutcome(m.kind, m.edges8.map(BigInt), close, b.tieBandBps);
+    const matches =
+      m.state === "TRADING"
+        ? null
+        : o.state === m.state && o.winner === m.winner && o.voidReason === m.voidReason;
+    return { ...o, matches };
+  });
+  if (guardian) notes.push("Guardian voids are taken from the chain, not recomputed.");
+  return out;
+}
+
+/** Level 2: rounds never change once written, so current state shows the same round and its successor. */
+async function chainChecks(
+  b: Bundle,
+  reader: ChainReader,
+  checks: Record<string, boolean>,
+  notes: string[],
+): Promise<void> {
+  const c = b.close;
+  const r = c.round as EvidenceRound;
+  const after = c.after as AfterEvidence;
+  const C = b.closeTs;
+  const rid = BigInt(r.roundId);
+  const read = async (id: bigint): Promise<RoundData | null> => {
+    try {
+      return await reader.getRoundData(b.clFeed, id);
+    } catch {
+      notes.push(`The read of round ${id} failed.`);
+      return null;
+    }
+  };
+  const got = await read(rid);
+  checks["chain.round"] =
+    got !== null &&
+    got.answer === BigInt(r.answer) &&
+    got.startedAt === r.startedAt &&
+    got.updatedAt === r.updatedAt;
+  const next = await read(rid + 1n);
+  if (after.kind === "next")
+    checks["chain.after"] =
+      next !== null && next.updatedAt === after.updatedAt && next.updatedAt > C;
+  else if (after.kind === "latest")
+    checks["chain.after"] = next === null || next.updatedAt === 0 || next.updatedAt > C;
+  else checks["chain.after"] = next === null || next.updatedAt === 0;
+  if (after.kind === "phaseEnd") {
+    const P = phaseOf(BigInt(c.latestRoundIdAtSettle as string));
+    const opening = await read(roundIdOf(P, 1n));
+    const f = after.nextPhaseFirst;
+    checks["chain.phase"] =
+      f === null
+        ? opening === null || opening.updatedAt === 0 || opening.updatedAt > C
+        : opening !== null && opening.updatedAt === f.updatedAt;
+  } else {
+    let now: RoundData | null = null;
+    try {
+      now = await reader.latestRoundData(b.clFeed);
+    } catch {
+      notes.push("The feed's latest round could not be read.");
+    }
+    checks["chain.phase"] = now !== null && phaseOf(now.roundId) >= phaseOf(rid);
+  }
+}
+
+/** Level 3: the oracle's view at the settlement block, and the corporate-action and pause voids recomputed. */
+async function archiveChecks(
+  b: Bundle,
+  reader: ChainReader,
+  checks: Record<string, boolean>,
+  notes: string[],
+): Promise<void> {
+  const c = b.close;
+  const g = c.guards as Guards;
+  const block = BigInt(c.finalBlock as number);
+  let latest: RoundData | null = null;
+  try {
+    latest = await reader.latestRoundData(b.clFeed, block);
+  } catch {
+    notes.push("The feed could not be read at the settlement block.");
+  }
+  checks["archive.latest"] =
+    latest !== null && latest.roundId === BigInt(c.latestRoundIdAtSettle as string);
+  try {
+    const t = await reader.tokenState(b.token, block);
+    const snap = BigInt(b.multiplierSnapshot);
+    const scheduled =
+      t.newUIMultiplier !== snap &&
+      t.effectiveAt >= BigInt(b.createdTs) &&
+      t.effectiveAt <= BigInt(b.closeTs + CA_AFTER);
+    const corp = t.uiMultiplier !== snap || scheduled;
+    checks["archive.token"] = corp === g.corpAction && t.oraclePaused === g.oraclePaused;
+  } catch {
+    checks["archive.token"] = false;
+    notes.push("The token's state at the settlement block could not be read.");
+  }
+}

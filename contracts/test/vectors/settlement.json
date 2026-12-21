@@ -1,0 +1,631 @@
+{
+  "closeRuleCount": 11,
+  "closeRule": [
+    {
+      "name": "latest round of the current phase",
+      "closeTs": 1795640400,
+      "currentPhase": 1,
+      "oldAggregatorReverts": false,
+      "roundCount": 3,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795637400
+        },
+        {
+          "roundId": "18446744073709551618",
+          "answer": "18812000002",
+          "updatedAt": 1795639800
+        },
+        {
+          "roundId": "18446744073709551619",
+          "answer": "18812000003",
+          "updatedAt": 1795640340
+        }
+      ],
+      "expected": "18446744073709551619"
+    },
+    {
+      "name": "middle round: the next one is after the bell",
+      "closeTs": 1795640400,
+      "currentPhase": 1,
+      "oldAggregatorReverts": false,
+      "roundCount": 3,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795639800
+        },
+        {
+          "roundId": "18446744073709551618",
+          "answer": "18812000002",
+          "updatedAt": 1795640340
+        },
+        {
+          "roundId": "18446744073709551619",
+          "answer": "18812000003",
+          "updatedAt": 1795640430
+        }
+      ],
+      "expected": "18446744073709551618"
+    },
+    {
+      "name": "a round written at the bell counts",
+      "closeTs": 1795640400,
+      "currentPhase": 1,
+      "oldAggregatorReverts": false,
+      "roundCount": 3,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795640340
+        },
+        {
+          "roundId": "18446744073709551618",
+          "answer": "18812000002",
+          "updatedAt": 1795640400
+        },
+        {
+          "roundId": "18446744073709551619",
+          "answer": "18812000003",
+          "updatedAt": 1795640405
+        }
+      ],
+      "expected": "18446744073709551618"
+    },
+    {
+      "name": "equal updatedAt: the later round",
+      "closeTs": 1795640400,
+      "currentPhase": 1,
+      "oldAggregatorReverts": false,
+      "roundCount": 3,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795640340
+        },
+        {
+          "roundId": "18446744073709551618",
+          "answer": "18812000002",
+          "updatedAt": 1795640340
+        },
+        {
+          "roundId": "18446744073709551619",
+          "answer": "18812000003",
+          "updatedAt": 1795640405
+        }
+      ],
+      "expected": "18446744073709551618"
+    },
+    {
+      "name": "a stale round is still the close round",
+      "closeTs": 1795640400,
+      "currentPhase": 1,
+      "oldAggregatorReverts": false,
+      "roundCount": 1,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795550400
+        }
+      ],
+      "expected": "18446744073709551617"
+    },
+    {
+      "name": "phase change after the bell",
+      "closeTs": 1795640400,
+      "currentPhase": 2,
+      "oldAggregatorReverts": false,
+      "roundCount": 4,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795640300
+        },
+        {
+          "roundId": "18446744073709551618",
+          "answer": "18812000002",
+          "updatedAt": 1795640350
+        },
+        {
+          "roundId": "18446744073709551619",
+          "answer": "18812000003",
+          "updatedAt": 1795640405
+        },
+        {
+          "roundId": "36893488147419103233",
+          "answer": "18812000001",
+          "updatedAt": 1795640410
+        }
+      ],
+      "expected": "18446744073709551618"
+    },
+    {
+      "name": "current phase empty",
+      "closeTs": 1795640400,
+      "currentPhase": 2,
+      "oldAggregatorReverts": false,
+      "roundCount": 2,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795639500
+        },
+        {
+          "roundId": "18446744073709551618",
+          "answer": "18812000002",
+          "updatedAt": 1795640370
+        }
+      ],
+      "expected": "18446744073709551618"
+    },
+    {
+      "name": "current phase empty, the old aggregator reverts for unknown rounds",
+      "closeTs": 1795640400,
+      "currentPhase": 2,
+      "oldAggregatorReverts": true,
+      "roundCount": 2,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795639500
+        },
+        {
+          "roundId": "18446744073709551618",
+          "answer": "18812000002",
+          "updatedAt": 1795640370
+        }
+      ],
+      "expected": "18446744073709551618"
+    },
+    {
+      "name": "phase change before the bell: the current phase governs",
+      "closeTs": 1795640400,
+      "currentPhase": 2,
+      "oldAggregatorReverts": false,
+      "roundCount": 4,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795639500
+        },
+        {
+          "roundId": "18446744073709551618",
+          "answer": "18812000002",
+          "updatedAt": 1795639800
+        },
+        {
+          "roundId": "36893488147419103233",
+          "answer": "18812000001",
+          "updatedAt": 1795640100
+        },
+        {
+          "roundId": "36893488147419103234",
+          "answer": "18812000002",
+          "updatedAt": 1795640460
+        }
+      ],
+      "expected": "36893488147419103233"
+    },
+    {
+      "name": "nothing written before the bell",
+      "closeTs": 1795640400,
+      "currentPhase": 1,
+      "oldAggregatorReverts": false,
+      "roundCount": 2,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795640405
+        },
+        {
+          "roundId": "18446744073709551618",
+          "answer": "18812000002",
+          "updatedAt": 1795640460
+        }
+      ],
+      "expected": "0"
+    },
+    {
+      "name": "two phase changes after the bell: out of reach",
+      "closeTs": 1795640400,
+      "currentPhase": 3,
+      "oldAggregatorReverts": false,
+      "roundCount": 3,
+      "rounds": [
+        {
+          "roundId": "18446744073709551617",
+          "answer": "18812000001",
+          "updatedAt": 1795640300
+        },
+        {
+          "roundId": "36893488147419103233",
+          "answer": "18812000001",
+          "updatedAt": 1795640410
+        },
+        {
+          "roundId": "55340232221128654849",
+          "answer": "18812000001",
+          "updatedAt": 1795640420
+        }
+      ],
+      "expected": "0"
+    }
+  ],
+  "guardsCount": 15,
+  "guards": [
+    {
+      "name": "clean",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "10000000000",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 0
+    },
+    {
+      "name": "corporate action before everything",
+      "corpAction": true,
+      "oraclePaused": true,
+      "answer": "0",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 4
+    },
+    {
+      "name": "pause before the price checks",
+      "corpAction": false,
+      "oraclePaused": true,
+      "answer": "0",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 5
+    },
+    {
+      "name": "zero answer",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "0",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 8
+    },
+    {
+      "name": "negative answer",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "-1",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 8
+    },
+    {
+      "name": "answer above int64",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "9223372036854775808",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 8
+    },
+    {
+      "name": "bad price before staleness",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "0",
+      "updatedAt": 1795550400,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 8
+    },
+    {
+      "name": "age at the limit",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "10000000000",
+      "updatedAt": 1795553100,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 0
+    },
+    {
+      "name": "age one second over",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "10000000000",
+      "updatedAt": 1795553099,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 10
+    },
+    {
+      "name": "staleness before the jump",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "30000000000",
+      "updatedAt": 1795553099,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 10
+    },
+    {
+      "name": "half the reference",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "5000000000",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 0
+    },
+    {
+      "name": "just under half",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "4999999999",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 8
+    },
+    {
+      "name": "twice the reference",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "20000000000",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 0
+    },
+    {
+      "name": "just over twice",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "20000000001",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 8
+    },
+    {
+      "name": "mis-scaled by 1e8",
+      "corpAction": false,
+      "oraclePaused": false,
+      "answer": "1000000000000000000",
+      "updatedAt": 1795640340,
+      "closeTs": 1795640400,
+      "refPrice8": "10000000000",
+      "expected": 8
+    }
+  ],
+  "tieCount": 10,
+  "tie": [
+    {
+      "name": "upper boundary, 50 bps",
+      "s": "10000000000",
+      "edge": "10050000000",
+      "band": 50,
+      "expected": true
+    },
+    {
+      "name": "just above the upper boundary",
+      "s": "10000000000",
+      "edge": "10050000001",
+      "band": 50,
+      "expected": false
+    },
+    {
+      "name": "lower boundary, 50 bps",
+      "s": "10000000000",
+      "edge": "9950000000",
+      "band": 50,
+      "expected": true
+    },
+    {
+      "name": "just below the lower boundary",
+      "s": "10000000000",
+      "edge": "9949999999",
+      "band": 50,
+      "expected": false
+    },
+    {
+      "name": "edge equals the price",
+      "s": "10000000000",
+      "edge": "10000000000",
+      "band": 50,
+      "expected": true
+    },
+    {
+      "name": "upper boundary, 25 bps",
+      "s": "10000000000",
+      "edge": "10025000000",
+      "band": 25,
+      "expected": true
+    },
+    {
+      "name": "just above, 25 bps",
+      "s": "10000000000",
+      "edge": "10025000001",
+      "band": 25,
+      "expected": false
+    },
+    {
+      "name": "lower boundary, 200 bps",
+      "s": "10000000000",
+      "edge": "9800000000",
+      "band": 200,
+      "expected": true
+    },
+    {
+      "name": "just below, 200 bps",
+      "s": "10000000000",
+      "edge": "9799999999",
+      "band": 200,
+      "expected": false
+    },
+    {
+      "name": "NVDA on the 191.00 strike's band",
+      "s": "19150000000",
+      "edge": "19100000000",
+      "band": 50,
+      "expected": true
+    }
+  ],
+  "narrowCount": 6,
+  "narrow": [
+    {
+      "name": "launch template on NVDA",
+      "edges": [
+        "18550000000",
+        "19100000000"
+      ],
+      "band": 50,
+      "expected": false
+    },
+    {
+      "name": "1.4% bucket, 50 bps band",
+      "edges": [
+        "10000000000",
+        "10140000000"
+      ],
+      "band": 50,
+      "expected": true
+    },
+    {
+      "name": "1.6% bucket, 50 bps band",
+      "edges": [
+        "10000000000",
+        "10160000000"
+      ],
+      "band": 50,
+      "expected": false
+    },
+    {
+      "name": "exactly three bands",
+      "edges": [
+        "9850000000",
+        "10000000000"
+      ],
+      "band": 50,
+      "expected": false
+    },
+    {
+      "name": "one edge: no inner bucket",
+      "edges": [
+        "10000000000"
+      ],
+      "band": 50,
+      "expected": false
+    },
+    {
+      "name": "the second bucket is narrow",
+      "edges": [
+        "9000000000",
+        "10000000000",
+        "10100000000"
+      ],
+      "band": 50,
+      "expected": true
+    }
+  ],
+  "bootstrapCount": 10,
+  "bootstrap": [
+    {
+      "name": "fresh answer",
+      "answer": "18812000000",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "ok"
+    },
+    {
+      "name": "zero answer",
+      "answer": "0",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "BadReferencePrice"
+    },
+    {
+      "name": "answer above int64",
+      "answer": "9223372036854775808",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "BadReferencePrice"
+    },
+    {
+      "name": "written after now",
+      "answer": "18812000000",
+      "updatedAt": 1795640401,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "ReferenceStale"
+    },
+    {
+      "name": "age at the limit",
+      "answer": "18812000000",
+      "updatedAt": 1795553100,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "ok"
+    },
+    {
+      "name": "age one second over",
+      "answer": "18812000000",
+      "updatedAt": 1795553099,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "ReferenceStale"
+    },
+    {
+      "name": "below 20 ticks",
+      "answer": "999999999",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "BadReferencePrice"
+    },
+    {
+      "name": "at 20 ticks",
+      "answer": "1000000000",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "ok"
+    },
+    {
+      "name": "at 1,000,000 ticks",
+      "answer": "50000000000000",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "ok"
+    },
+    {
+      "name": "above 1,000,000 ticks",
+      "answer": "50000000000001",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "expected": "BadReferencePrice"
+    }
+  ]
+}
