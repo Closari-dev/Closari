@@ -5,7 +5,6 @@ import {
   checkFeed,
   checkRounds,
   type FeedFacts,
-  MULTICALL3,
   PROXY_ABI,
   readFacts,
 } from "../scripts/feed-check.ts";
@@ -14,15 +13,19 @@ import { safeErrorText } from "../scripts/safe-error.ts";
 const FEED = "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15" as Address;
 const AGG = "0x00000000000000000000000000000000000a6600" as Address;
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+const PHASE1 = 1n << 64n;
 
 const good = (over: Partial<FeedFacts> = {}): FeedFacts => ({
   decimals: 8,
   description: "RHNVDA / USD",
   accessController: ZERO,
   aggregator: AGG,
-  aggregatorGated: true,
+  phaseId: 1,
+  phaseAggregator: AGG,
+  roundId: PHASE1 | 7n,
   answer: 18_812_000_000n,
   updatedAt: 1_795_000_000,
+  aggregatorLatest: { roundId: 7n, answer: 18_812_000_000n },
   ...over,
 });
 
@@ -44,38 +47,80 @@ describe("D10 feed check", () => {
     expect(checkFeed("NVDA", FEED, good({ accessController: AGG })).problems[0]).toContain(
       "access controller",
     );
-    expect(checkFeed("NVDA", FEED, good({ aggregatorGated: false })).problems[0]).toContain(
-      "expected gated",
-    );
-    expect(checkFeed("NVDA", FEED, good({ answer: 0n })).problems[0]).toContain("not positive");
+    expect(
+      checkFeed("NVDA", FEED, good({ answer: 0n, aggregatorLatest: { roundId: 7n, answer: 0n } }))
+        .problems[0],
+    ).toContain("not positive");
+  });
+
+  test("the proxy shape: phaseId() and aggregator() non-zero, phaseAggregators(phaseId()) is aggregator()", () => {
+    const other = "0x00000000000000000000000000000000000b7700" as Address;
+    expect(checkFeed("NVDA", FEED, good({ phaseAggregator: other })).problems).toEqual([
+      `phaseAggregators(1) is ${other}, aggregator() is ${AGG} (not the proxy shape)`,
+    ]);
+    expect(checkFeed("NVDA", FEED, good({ phaseId: 0 })).problems[0]).toContain("phaseId() is 0");
+    expect(
+      checkFeed("NVDA", FEED, good({ aggregator: ZERO, phaseAggregator: ZERO })).problems[0],
+    ).toContain("aggregator() is zero");
+    // Case does not matter.
+    expect(
+      checkFeed(
+        "NVDA",
+        FEED,
+        good({ phaseAggregator: FEED.toLowerCase() as Address, aggregator: FEED }),
+      ).problems,
+    ).toEqual([]);
+  });
+
+  test("the aggregator's latest round and answer must be the proxy's, phase prefix removed; open reads are a note", () => {
+    const ok = checkFeed("NVDA", FEED, good());
+    expect(ok.notes).toEqual(["aggregator direct reads: open (Closari reads through the proxy)"]);
+    expect(
+      checkFeed("NVDA", FEED, good({ aggregatorLatest: { roundId: 8n, answer: 18_812_000_000n } }))
+        .problems[0],
+    ).toContain("disagrees with the proxy's round 7");
+    expect(
+      checkFeed("NVDA", FEED, good({ aggregatorLatest: { roundId: 7n, answer: 18_812_000_001n } }))
+        .problems[0],
+    ).toContain("disagrees");
+    // The full proxy id is not the aggregator's id.
+    expect(
+      checkFeed(
+        "NVDA",
+        FEED,
+        good({ aggregatorLatest: { roundId: PHASE1 | 7n, answer: 18_812_000_000n } }),
+      ).problems[0],
+    ).toContain("disagrees");
+    const closed = checkFeed("NVDA", FEED, good({ aggregatorLatest: null }));
+    expect(closed.problems).toEqual([]);
+    expect(closed.notes).toEqual([
+      "aggregator direct reads: closed (Closari reads through the proxy)",
+    ]);
+    expect(closed.notMeasured[0]).toContain("its direct read reverts");
   });
 
   test("the answer must lie within a factor of 2 of the dataset's last close, inclusive", () => {
     const close = 10_000_000_000n;
-    expect(checkFeed("NVDA", FEED, good({ answer: 20_000_000_000n }), close).problems).toEqual([]);
-    expect(checkFeed("NVDA", FEED, good({ answer: 5_000_000_000n }), close).problems).toEqual([]);
-    expect(checkFeed("NVDA", FEED, good({ answer: 20_000_000_001n }), close).problems[0]).toContain(
+    const at = (answer: bigint) => good({ answer, aggregatorLatest: { roundId: 7n, answer } });
+    expect(checkFeed("NVDA", FEED, at(20_000_000_000n), close).problems).toEqual([]);
+    expect(checkFeed("NVDA", FEED, at(5_000_000_000n), close).problems).toEqual([]);
+    expect(checkFeed("NVDA", FEED, at(20_000_000_001n), close).problems[0]).toContain(
       "factor of 2",
     );
-    expect(checkFeed("NVDA", FEED, good({ answer: 4_999_999_999n }), close).problems[0]).toContain(
-      "factor of 2",
-    );
+    expect(checkFeed("NVDA", FEED, at(4_999_999_999n), close).problems[0]).toContain("factor of 2");
     expect(checkFeed("NVDA", FEED, good(), close).notMeasured).toEqual([]);
   });
 
   test("the answer must fit int64 and pass the listing scale guard, 20 to 1,000,000 ticks inclusive", () => {
     const tick = 50_000_000n; // $0.50: $10 to $500,000
-    expect(
-      checkFeed("NVDA", FEED, good({ answer: 1_000_000_000n }), undefined, tick).problems,
-    ).toEqual([]);
-    expect(checkFeed("NVDA", FEED, good({ answer: 50_000_000_000_000n })).problems).toEqual([]);
-    expect(
-      checkFeed("NVDA", FEED, good({ answer: 999_999_999n }), undefined, tick).problems[0],
-    ).toContain("scale guard");
-    expect(checkFeed("NVDA", FEED, good({ answer: 50_000_000_000_001n })).problems[0]).toContain(
+    const at = (answer: bigint) => good({ answer, aggregatorLatest: { roundId: 7n, answer } });
+    expect(checkFeed("NVDA", FEED, at(1_000_000_000n), undefined, tick).problems).toEqual([]);
+    expect(checkFeed("NVDA", FEED, at(50_000_000_000_000n)).problems).toEqual([]);
+    expect(checkFeed("NVDA", FEED, at(999_999_999n), undefined, tick).problems[0]).toContain(
       "scale guard",
     );
-    const huge = checkFeed("NVDA", FEED, good({ answer: 1n << 63n })).problems;
+    expect(checkFeed("NVDA", FEED, at(50_000_000_000_001n)).problems[0]).toContain("scale guard");
+    const huge = checkFeed("NVDA", FEED, at(1n << 63n)).problems;
     expect(huge[0]).toContain("does not fit int64");
     expect(huge[1]).toContain("scale guard");
     // The guard follows the configured tick: $188.12 is above 1,000,000 ticks of $0.0001.
@@ -84,64 +129,65 @@ describe("D10 feed check", () => {
     );
   });
 
-  // The direct aggregator read goes through Multicall3's aggregate3 (allowFailure), so the aggregator sees a contract
-  // caller: an eth_call from no account has msg.sender == tx.origin, which a SimpleReadAccessController admits.
   const proxyValues: Record<string, unknown> = {
     decimals: 8,
     description: "RHNVDA / USD",
     accessController: ZERO,
     aggregator: AGG,
-    latestRoundData: [7n, 18_812_000_000n, 1_795_000_000n, 1_795_000_012n, 7n],
+    phaseId: 1,
+    phaseAggregators: AGG,
+    latestRoundData: [PHASE1 | 7n, 18_812_000_000n, 1_795_000_000n, 1_795_000_012n, PHASE1 | 7n],
   };
-  type Call = { address: Address; functionName: string; args?: readonly unknown[] };
-  const viaMulticall = (
-    inner: { success: boolean; returnData: `0x${string}` },
-    seen: Call[] = [],
-  ) =>
+  type Call = {
+    address: Address;
+    functionName: string;
+    args?: readonly unknown[];
+    blockNumber?: bigint;
+  };
+  const chainWith = (aggregatorRead: () => unknown, seen: Call[] = []) =>
     ({
+      getBlockNumber: async () => 123_456n,
       readContract: async (c: Call) => {
         seen.push(c);
-        if (c.address === MULTICALL3) return [inner];
+        if (c.address === AGG) return aggregatorRead();
         if (c.address !== FEED) throw new Error(`unexpected read of ${c.address}`);
         return proxyValues[c.functionName];
       },
     }) as unknown as Parameters<typeof readFacts>[0];
 
-  test("readFacts reads the proxy; a direct aggregator read from a contract that fails means gated", async () => {
+  test("readFacts reads the proxy, its phase aggregator and the aggregator's own round, all at one block", async () => {
     const seen: Call[] = [];
-    const f = await readFacts(viaMulticall({ success: false, returnData: "0x" }, seen), FEED);
-    expect(f).toEqual(good({ updatedAt: 1_795_000_012 }));
-    const mc = seen.find((c) => c.address === MULTICALL3);
-    expect(mc?.functionName).toBe("aggregate3");
-    const [calls] = (mc?.args ?? []) as [
-      { target: Address; allowFailure: boolean; callData: string }[],
-    ];
-    expect(calls).toEqual([{ target: AGG, allowFailure: true, callData: "0xfeaf968c" }]);
-    expect(seen.some((c) => c.address === AGG)).toBe(false);
-  });
-
-  test("an inner success from the contract caller means the aggregator is not gated, and the check fails", async () => {
     const f = await readFacts(
-      viaMulticall({ success: true, returnData: `0x${"00".repeat(160)}` }),
+      chainWith(() => [7n, 18_812_000_000n, 1_795_000_000n, 1_795_000_012n, 7n], seen),
       FEED,
     );
-    expect(f.aggregatorGated).toBe(false);
-    expect(checkFeed("NVDA", FEED, f).problems[0]).toContain("expected gated");
+    expect(f).toEqual(good({ updatedAt: 1_795_000_012 }));
+    expect(seen.every((c) => c.blockNumber === 123_456n)).toBe(true);
+    expect(seen.find((c) => c.functionName === "phaseAggregators")?.args).toEqual([1]);
+    expect(seen.some((c) => c.address === AGG && c.functionName === "latestRoundData")).toBe(true);
+    expect(checkFeed("NVDA", FEED, f).problems).toEqual([]);
   });
 
-  test("a failing outer call (network, or no Multicall3 code) is thrown, not taken for gating", async () => {
-    for (const err of [
-      new Error("fetch failed"),
-      new ContractFunctionRevertedError({ abi: PROXY_ABI, functionName: "latestRoundData" }),
-    ]) {
-      const client = {
-        readContract: async (c: Call) => {
-          if (c.address === MULTICALL3) throw err;
-          return proxyValues[c.functionName];
-        },
-      } as unknown as Parameters<typeof readFacts>[0];
-      await expect(readFacts(client, FEED)).rejects.toBe(err);
-    }
+  test("a reverting direct aggregator read is recorded as closed; a network failure is thrown", async () => {
+    const closed = await readFacts(
+      chainWith(() => {
+        throw new ContractFunctionRevertedError({
+          abi: PROXY_ABI,
+          functionName: "latestRoundData",
+        });
+      }),
+      FEED,
+    );
+    expect(closed.aggregatorLatest).toBeNull();
+    const err = new Error("fetch failed");
+    await expect(
+      readFacts(
+        chainWith(() => {
+          throw err;
+        }),
+        FEED,
+      ),
+    ).rejects.toBe(err);
   });
 });
 

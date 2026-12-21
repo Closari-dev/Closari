@@ -6,7 +6,7 @@ import {SettlementOracleHarness} from "../harness/SettlementOracleHarness.sol";
 import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
 import {Test, console2} from "forge-std/Test.sol";
 
-/// @notice The EACAggregatorProxy views the gating and phase checks read.
+/// @notice The EACAggregatorProxy views the shape and phase checks read.
 interface IEACProxy {
     function aggregator() external view returns (address);
     function accessController() external view returns (address);
@@ -14,8 +14,8 @@ interface IEACProxy {
     function phaseAggregators(uint16 phaseId) external view returns (address);
 }
 
-/// @notice Chain 4663: the close-round check on the real SPY and NVDA proxies, and on every launch proxy the gated
-///         aggregator, round times and old-phase reads (Chainlink settlement spec §4.1, §4.2, §9 "Fork
+/// @notice Chain 4663: the close-round check on the real SPY and NVDA proxies, and on every launch proxy the proxy
+///         shape, round times and old-phase reads (Chainlink settlement spec §4.1, §4.2, §9 "Fork
 ///         tests"). Runs whenever RPC_4663 is set (FORK_BLOCK pins the block); skips otherwise.
 contract OracleForkTest is Test {
     uint64 internal constant CLOSE_20261117 = 1_794_949_200; // Tue 2026-11-17 16:00 ET (21:00 UTC)
@@ -88,19 +88,23 @@ contract OracleForkTest is Test {
         _checkRound("NVDA");
     }
 
-    /// @dev Every launch proxy answers and has no access controller, and its current aggregator refuses a direct read:
-    ///      only the proxy has access (spec §2, D10), which is why the allow-list refuses an aggregator address (C16).
-    function test_launchAggregatorsAreGated_proxiesAnswer() public onlyFork {
+    /// @dev Every launch proxy answers, has no access controller and has the EACAggregatorProxy shape the allow-list
+    ///      requires (C16): phaseAggregators(phaseId()) is aggregator(). Its current aggregator agrees with it: the
+    ///      aggregator's latest round is the proxy's with the phase prefix removed, with the same answer. The 4663
+    ///      aggregators answer direct reads (they are not access-gated); Closari reads through the proxy for its phase ids.
+    function test_launchProxies_haveTheProxyShape_aggregatorAgrees() public onlyFork {
         string[] memory tickers = vm.parseJsonStringArray(cfg, ".tickers");
         for (uint256 i; i < tickers.length; ++i) {
             address feed = vm.parseJsonAddress(cfg, string.concat(".assets.", tickers[i], ".clFeed"));
             assertEq(IEACProxy(feed).accessController(), address(0), tickers[i]);
-            (, int256 answer,,,) = AggregatorV3Interface(feed).latestRoundData();
-            assertGt(answer, 0, tickers[i]);
             address agg = IEACProxy(feed).aggregator();
-            assertGt(agg.code.length, 0, tickers[i]); // an empty account would make the expected revert below vacuous
-            vm.expectRevert();
-            AggregatorV3Interface(agg).latestRoundData();
+            assertTrue(agg != address(0), tickers[i]);
+            assertEq(IEACProxy(feed).phaseAggregators(IEACProxy(feed).phaseId()), agg, tickers[i]);
+            (uint80 rid, int256 answer,,,) = AggregatorV3Interface(feed).latestRoundData();
+            assertGt(answer, 0, tickers[i]);
+            (uint80 aggRid, int256 aggAnswer,,,) = AggregatorV3Interface(agg).latestRoundData();
+            assertEq(uint256(aggRid), uint256(uint64(rid)), tickers[i]);
+            assertEq(aggAnswer, answer, tickers[i]);
         }
     }
 
@@ -129,8 +133,8 @@ contract OracleForkTest is Test {
         }
     }
 
-    /// @dev Spec §4.2: the proxy routes an old phase's ids to that phase's aggregator, which still grants the proxy
-    ///      access, and an unknown round of an old phase answers zeros or reverts. Checked on every launch proxy past
+    /// @dev Spec §4.2: the proxy routes an old phase's ids to that phase's aggregator, which still answers through the
+    ///      proxy, and an unknown round of an old phase answers zeros or reverts. Checked on every launch proxy past
     ///      phase 1, with the phase-boundary close round through the harness. At M8s every launch proxy is in phase 1
     ///      (the 2026-12-20 round walk), so until a proxy changes aggregator this logs that and checks only the phase id.
     function test_oldPhasesStayReadable_throughTheProxy() public onlyFork {

@@ -96,19 +96,20 @@ contract MockProxyTest is Test {
         p.getRoundData(_id(0, 1));
     }
 
-    function test_aggregatorsAreGated_likeOnChain4663() public {
+    /// On 4663 the aggregators answer direct reads (DualAggregator 1.0.0): the mock does too. Every read Closari makes
+    /// still goes through the proxy, for its phase ids; the allow-list refuses an aggregator address by its shape.
+    function test_aggregatorsAnswerDirectReads_likeOnChain4663() public {
         p.push(100e8, 1_795_000_000);
         MockAggregator a = p.phaseAggregators(1);
-        assertEq(a.reader(), address(p));
-        vm.expectRevert(bytes("No access"));
-        a.latestRoundData();
-        vm.expectRevert(bytes("No access"));
-        a.getRoundData(1);
-        p.latestRoundData(); // the proxy may read
+        (uint80 rid, int256 answer,,,) = a.latestRoundData();
+        (uint80 prid, int256 panswer,,,) = p.latestRoundData();
+        assertEq(rid, 1, "the aggregator's own round id: no phase prefix");
+        assertEq(prid, _id(1, 1));
+        assertEq(answer, panswer);
         p.setRound(_id(2, 1), 101e8, 1_795_000_100);
-        MockAggregator a2 = p.phaseAggregators(2);
-        vm.expectRevert(bytes("No access"));
-        a2.latestRoundData();
+        (, int256 a2,,,) = p.phaseAggregators(2).latestRoundData();
+        assertEq(a2, 101e8);
+        assertEq(address(p.phaseAggregators(p.phaseId())), p.aggregator());
     }
 
     function test_revertAll_and_accessController() public {

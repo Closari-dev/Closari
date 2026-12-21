@@ -4,8 +4,8 @@ pragma solidity 0.8.28;
 import {MockAggregator} from "./MockAggregator.sol";
 
 /// @notice An EACAggregatorProxy (version 6) for tests and anvil (Chainlink settlement spec §9 "Mocks"). Round ids are
-///         (phaseId << 64) | aggregator round; every read goes to the aggregator of the id's phase, and each aggregator
-///         is gated to this proxy, as on chain 4663. Setters are permissionless: DeployLocal refuses a live chain.
+///         (phaseId << 64) | aggregator round; every read goes to the aggregator of the id's phase. The aggregators
+///         answer direct reads too, as on chain 4663. Setters are permissionless: DeployLocal refuses a live chain.
 contract MockProxy {
     uint256 public constant version = 6;
 
@@ -29,7 +29,6 @@ contract MockProxy {
     /// @notice A new aggregator becomes the current phase, empty (Chainlink's confirmAggregator).
     function addPhase() public returns (MockAggregator a) {
         a = new MockAggregator(decimals, description);
-        a.gate(address(this));
         phaseId += 1;
         phaseAggregators[phaseId] = a;
     }

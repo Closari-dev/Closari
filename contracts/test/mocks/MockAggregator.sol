@@ -2,8 +2,8 @@
 pragma solidity 0.8.28;
 
 /// @notice One Chainlink aggregator: one phase of a proxy. Rounds are keyed by the aggregator's own 64-bit round id
-///         (the low 64 bits of whatever id is passed). Like the live 4663 aggregators it can be gated so that only its
-///         proxy may read it. Never deployed to a live chain.
+///         (the low 64 bits of whatever id is passed). Like the live 4663 aggregators (DualAggregator 1.0.0) it answers
+///         direct reads from anyone: it is not access-gated. Never deployed to a live chain.
 contract MockAggregator {
     struct Round {
         int256 answer;
@@ -13,7 +13,6 @@ contract MockAggregator {
 
     uint8 public immutable decimals;
     string public description;
-    address public reader; // when set, only this address may read
     uint64 public latestRound;
     bool public revertOnMissing; // an older aggregator reverts for an unknown round; an OCR one answers zeros
     bool public revertAll;
@@ -22,10 +21,6 @@ contract MockAggregator {
     constructor(uint8 decimals_, string memory description_) {
         decimals = decimals_;
         description = description_;
-    }
-
-    function gate(address reader_) external {
-        reader = reader_;
     }
 
     function setRevertOnMissing(bool v) external {
@@ -49,7 +44,6 @@ contract MockAggregator {
 
     function getRoundData(uint80 roundId) public view returns (uint80, int256, uint256, uint256, uint80) {
         require(!revertAll, "aggregator disabled");
-        require(reader == address(0) || msg.sender == reader, "No access");
         Round memory r = _rounds[uint64(roundId)];
         require(!revertOnMissing || r.updatedAt != 0, "No data present");
         return (roundId, r.answer, r.startedAt, r.updatedAt, roundId);

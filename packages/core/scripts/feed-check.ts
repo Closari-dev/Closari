@@ -1,8 +1,11 @@
 // D10 (Chainlink settlement spec §13.2): for each launch asset, the proxy has 8 decimals, its description names the
-// ticker, no access controller is set, its current aggregator is gated (a direct read from a contract reverts), its
-// latest answer is positive, fits int64 and passes the listing scale guard (20 to 1,000,000 ticks, spec §8) and, when
-// a closes file from the replay dataset is given, lies within a factor of 2 of that last close.
-// Failing any check blocks launch. Usage: RPC_4663=<url> bun run --cwd packages/core feed-check [--closes <file>]
+// ticker, no access controller is set, it has the EACAggregatorProxy shape the allow-list requires (phaseId() and
+// aggregator() non-zero, phaseAggregators(phaseId()) == aggregator(); C16), its current aggregator agrees with it (the
+// same latest round, phase prefix removed, and answer), and its latest answer is positive, fits int64 and passes the
+// listing scale guard (20 to 1,000,000 ticks, spec §8) and, when a closes file from the replay dataset is given, lies
+// within a factor of 2 of that last close. Failing any check blocks launch. The 4663 aggregators answer direct reads
+// (they are not access-gated): reported, not a failure, since Closari reads only through the proxy.
+// Usage: RPC_4663=<url> bun run --cwd packages/core feed-check [--closes <file>]
 // where the file maps tickers to their last close in token terms, 8 decimals: { "NVDA": "18812000000", ... }.
 //
 // It also pins two facts the close rule relies on (spec §4.1, §4.2), per feed: the latest round's `updatedAt` is the
@@ -16,7 +19,6 @@ import {
   BaseError,
   ContractFunctionRevertedError,
   createPublicClient,
-  encodeFunctionData,
   http,
   type PublicClient,
   parseAbi,
@@ -24,23 +26,19 @@ import {
 } from "viem";
 import { safeErrorText } from "./safe-error.ts";
 
-/** Multicall3, the canonical deployment (present on 4663; `probe` checks its code). */
-export const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11" as Address;
-
-export const MULTICALL3_ABI = parseAbi([
-  "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)",
-]);
-
 /** The launch tick ($0.50) from `contracts/config/assets.4663.json`, the default for the scale guard. */
 export const LAUNCH_TICK_PRICE8 = 50_000_000n;
 
 const INT64_MAX = (1n << 63n) - 1n;
+const MASK64 = (1n << 64n) - 1n;
 
 export const PROXY_ABI = parseAbi([
   "function decimals() view returns (uint8)",
   "function description() view returns (string)",
   "function accessController() view returns (address)",
   "function aggregator() view returns (address)",
+  "function phaseId() view returns (uint16)",
+  "function phaseAggregators(uint16 phaseId) view returns (address)",
   "function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
   "function getRoundData(uint80 roundId) view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
 ]);
@@ -55,10 +53,15 @@ export type FeedFacts = {
   description: string;
   accessController: Address;
   aggregator: Address;
-  /** True when a direct latestRoundData() on the current aggregator, from a contract (Multicall3), failed. */
-  aggregatorGated: boolean;
+  phaseId: number;
+  /** phaseAggregators(phaseId()) */
+  phaseAggregator: Address;
+  /** The proxy's latest round id, (phase << 64) | aggregator round. */
+  roundId: bigint;
   answer: bigint;
   updatedAt: number;
+  /** The current aggregator's own latest round, read directly at the same block; null when that read reverts. */
+  aggregatorLatest: { roundId: bigint; answer: bigint } | null;
 };
 
 export type FeedCheck = {
@@ -66,9 +69,19 @@ export type FeedCheck = {
   feed: Address;
   problems: string[];
   notMeasured: string[];
+  notes: string[];
 };
 
 const ZERO = "0x0000000000000000000000000000000000000000";
+
+/** phaseId() and aggregator() non-zero, and phaseAggregators(phaseId()) is aggregator(): what setAsset requires. */
+function shapeProblem(f: FeedFacts): string | undefined {
+  if (f.phaseId === 0) return "phaseId() is 0 (not the proxy shape)";
+  if (f.aggregator.toLowerCase() === ZERO) return "aggregator() is zero (not the proxy shape)";
+  if (f.phaseAggregator.toLowerCase() !== f.aggregator.toLowerCase())
+    return `phaseAggregators(${f.phaseId}) is ${f.phaseAggregator}, aggregator() is ${f.aggregator} (not the proxy shape)`;
+  return undefined;
+}
 
 export function checkFeed(
   ticker: string,
@@ -79,13 +92,25 @@ export function checkFeed(
 ): FeedCheck {
   const problems: string[] = [];
   const notMeasured: string[] = [];
+  const notes: string[] = [];
   if (f.decimals !== 8) problems.push(`decimals ${f.decimals}, expected 8`);
   if (f.description !== `RH${ticker} / USD` && f.description !== `Robinhood ${ticker} / USD`)
     problems.push(`description "${f.description}" does not name ${ticker}`);
   if (f.accessController.toLowerCase() !== ZERO)
     problems.push(`access controller ${f.accessController} is set`);
-  if (!f.aggregatorGated)
-    problems.push(`aggregator ${f.aggregator} answers a direct read (expected gated)`);
+  const shape = shapeProblem(f);
+  if (shape) problems.push(shape);
+  if (f.aggregatorLatest === null) {
+    notes.push("aggregator direct reads: closed (Closari reads through the proxy)");
+    notMeasured.push("the aggregator's latest round against the proxy's (its direct read reverts)");
+  } else {
+    notes.push("aggregator direct reads: open (Closari reads through the proxy)");
+    const own = f.roundId & MASK64;
+    if (f.aggregatorLatest.roundId !== own || f.aggregatorLatest.answer !== f.answer)
+      problems.push(
+        `aggregator latest round ${f.aggregatorLatest.roundId} (answer ${f.aggregatorLatest.answer}) disagrees with the proxy's round ${own} (answer ${f.answer})`,
+      );
+  }
   if (f.answer <= 0n) problems.push(`latest answer ${f.answer} is not positive`);
   if (f.answer > INT64_MAX) problems.push(`latest answer ${f.answer} does not fit int64`);
   if (f.answer < 20n * tickPrice8 || f.answer > 1_000_000n * tickPrice8)
@@ -98,59 +123,71 @@ export function checkFeed(
     problems.push(
       `latest answer ${f.answer} is not within a factor of 2 of the dataset close ${close8}`,
     );
-  return { ticker, feed, problems, notMeasured };
+  return { ticker, feed, problems, notMeasured, notes };
 }
 
 const reverted = (e: unknown): boolean =>
   e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError) !== null;
 
+type RoundData = readonly [bigint, bigint, bigint, bigint, bigint];
+
+/**
+ * The proxy's facts and its current aggregator's latest round, all read at one block so a round written between two
+ * reads cannot make them disagree. A revert of the direct aggregator read is recorded as null; any other error (a
+ * network failure, say) is thrown.
+ */
 export async function readFacts(
-  client: Pick<PublicClient, "readContract">,
+  client: Pick<PublicClient, "readContract" | "getBlockNumber">,
   feed: Address,
 ): Promise<FeedFacts> {
+  const blockNumber = await client.getBlockNumber();
   const read = (
     functionName:
       | "decimals"
       | "description"
       | "accessController"
       | "aggregator"
+      | "phaseId"
       | "latestRoundData",
-  ) => client.readContract({ address: feed, abi: PROXY_ABI, functionName });
-  const [decimals, description, accessController, aggregator, round] = (await Promise.all([
+  ) => client.readContract({ address: feed, abi: PROXY_ABI, functionName, blockNumber });
+  const [decimals, description, accessController, aggregator, phaseId, round] = (await Promise.all([
     read("decimals"),
     read("description"),
     read("accessController"),
     read("aggregator"),
+    read("phaseId"),
     read("latestRoundData"),
-  ])) as [number, string, Address, Address, readonly [bigint, bigint, bigint, bigint, bigint]];
-  // The direct read goes through Multicall3, so the aggregator sees a contract caller (msg.sender != tx.origin). An
-  // eth_call from no account has msg.sender == tx.origin, which a SimpleReadAccessController lets through: on 4663
-  // an EOA can read an aggregator directly, a contract cannot. Gated = the inner call failed. A failing outer call
-  // (network, no Multicall3 code) is thrown, never taken for gating.
-  const [direct] = (await client.readContract({
-    address: MULTICALL3,
-    abi: MULTICALL3_ABI,
-    functionName: "aggregate3",
-    args: [
-      [
-        {
-          target: aggregator,
-          allowFailure: true,
-          callData: encodeFunctionData({ abi: PROXY_ABI, functionName: "latestRoundData" }),
-        },
-      ],
-    ],
-  })) as readonly { success: boolean; returnData: `0x${string}` }[];
-  if (direct === undefined) throw new Error("Multicall3 aggregate3 answered no result");
-  const aggregatorGated = !direct.success;
+  ])) as [number, string, Address, Address, number, RoundData];
+  const phaseAggregator = (await client.readContract({
+    address: feed,
+    abi: PROXY_ABI,
+    functionName: "phaseAggregators",
+    args: [Number(phaseId)],
+    blockNumber,
+  })) as Address;
+  let aggregatorLatest: FeedFacts["aggregatorLatest"] = null;
+  try {
+    const a = (await client.readContract({
+      address: aggregator,
+      abi: PROXY_ABI,
+      functionName: "latestRoundData",
+      blockNumber,
+    })) as RoundData;
+    aggregatorLatest = { roundId: a[0], answer: a[1] };
+  } catch (e) {
+    if (!reverted(e)) throw e;
+  }
   return {
     decimals: Number(decimals),
     description,
     accessController,
     aggregator,
-    aggregatorGated,
+    phaseId: Number(phaseId),
+    phaseAggregator,
+    roundId: round[0],
     answer: round[1],
     updatedAt: Number(round[3]),
+    aggregatorLatest,
   };
 }
 
@@ -164,8 +201,6 @@ export type RoundCheck = {
 export type RoundsClient = Pick<PublicClient, "readContract" | "getBlock" | "getLogs">;
 
 type Round = readonly [bigint, bigint, bigint, bigint, bigint];
-
-const MASK64 = (1n << 64n) - 1n;
 
 /** A round read through the proxy, or "reverted" when the proxy (or the phase's aggregator behind it) reverts. */
 async function roundThroughProxy(
@@ -353,7 +388,7 @@ async function main(rpc: string): Promise<number> {
     console.log(
       `${t.padEnd(6)} ${feed} ${problems.length ? `FAIL ${problems.join("; ")}` : "ok"}${note}`,
     );
-    for (const n of rounds.notes) console.log(`       ${n}`);
+    for (const n of [...r.notes, ...rounds.notes]) console.log(`       ${n}`);
     if (problems.length) failed++;
   }
   return failed ? 1 : 0;

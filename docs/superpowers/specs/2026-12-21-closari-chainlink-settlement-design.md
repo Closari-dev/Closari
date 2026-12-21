@@ -56,8 +56,12 @@ measurements in §6 and §12, over the 117 or 118 trading days from 2026-07-06 t
   the median gap is 12 s, the largest 1,666 s.
 - **Launch mis-scaling.** The first rounds of phase 1 were about 1e8 too large (an NVDA answer of 2.03e10 followed by
   203.44). A new aggregator can start the same way.
-- **Gated aggregators.** Direct reads of each aggregator are gated (`checkEnabled()` true; only the proxy has
-  access). Every read must go through the proxy. Proxies are `EACAggregatorProxy` version 6, phase 1, with no
+- **Aggregators answer direct reads.** Corrected 2026-12-21 (CI and a server probe of NVDA's aggregator): the
+  aggregators are `DualAggregator 1.0.0`, and although `checkEnabled()` is true and `hasAccess` is false for a
+  contract, `latestRoundData()`, `latestAnswer()`, `latestRound()` and `getRoundData()` answer anyone, EOA or
+  contract: their reads are not access-gated. (The walk's earlier reading, "gated, only the proxy has access", was
+  wrong.) Every read still goes through the proxy, because only the proxy's round ids carry the phase (§4.1) and
+  only the proxy follows an aggregator change. Proxies are `EACAggregatorProxy` version 6, phase 1, with no
   access controller and no proposed aggregator; 8 decimals; aggregator bounds are effectively unbounded.
 - **Large real moves.** The largest close-to-close move in the window was +31% (NVDA, 2026-11-20 to 11-23), matched
   by the public quote data. A jump guard must allow that.
@@ -85,7 +89,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C13 | Template | Launch template: ABOVE strikes `[-500, -300, -150, 150, 300, 500]` bps, RANGE edges `[-150, 150]` bps (3 buckets). One global template; SPY and QQQ get no separate spacing (§6.3) | M1 launch template `[-500,-200,-100,100,200,500]`, `[-200,-50,50,200]`, UP/DOWN |
 | C14 | Range check | At listing, a RANGE market whose inner bucket is narrower than three tie bands is skipped with new skip reason 6 (§6.4) | none |
 | C15 | Listing reference | The previous final close within 3 trading days, as today; otherwise the proxy's latest round, with guards (§8). `listDay` is no longer payable and takes no price data. Accepted risk (d), the caller-chosen reference, is retired | M1 §4.4; M3 open decision (d) |
-| C16 | Allow-list | `setAsset` also requires the proxy's `latestRoundData()` to answer with `answer > 0`, which rejects a gated aggregator address. `pythId` and `budgetUpDown` leave `Asset` | M1, M2 |
+| C16 | Allow-list | `setAsset` also requires the proxy's `latestRoundData()` to answer with `answer > 0`, and requires the proxy shape (`phaseId()` and `aggregator()` non-zero, `phaseAggregators(phaseId()) == aggregator()`), which rejects an aggregator address (the 4663 aggregators answer direct reads, so the live answer alone would not). `pythId` and `budgetUpDown` leave `Asset` | M1, M2 |
 | C17 | Bounties | The close bounty goes to the `settleClose` caller whenever that call makes the day final, with a price or with a guard void. The batch bounty is unchanged. The open bounty is removed. Caps unchanged (5 USDG) | M3 §9.5, M4 §3.2, §3.3 |
 | C18 | Token terms | No multiplier correction. The feed answer is already in token terms (§12); the share-price equivalent stays display only (`token8 × 1e18 / multiplierSnapshot`) | M5a §8 |
 | C19 | Proof bundles | Become "Chainlink round evidence": the round, the round after it (or the phase evidence), the latest round at settlement, the guard values and the markets (§11.4) | M5a D23 |
@@ -134,7 +138,8 @@ the new phase for a settlement that lands after the switch (§16, "Aggregator sw
 4. Any other phase reverts `PhaseMismatch`.
 
 Every read goes through the proxy (`d.clFeed`, snapshotted at listing, I17). The proxy routes an old phase's ids to
-that phase's aggregator, which still grants the proxy access.
+that phase's aggregator. The reason is the phase, not access: an aggregator's own round ids carry no phase, and
+only the proxy follows an aggregator change (§2: the 4663 aggregators answer direct reads too).
 
 Absence of the next round in an old phase: an OCR aggregator returns zeros for an unknown round, an older one
 reverts. That one read (step 3 only) runs in `try` with the existing `CL_GAS` stipend and the `ClGasTooLow`
@@ -313,7 +318,7 @@ listing made over a weekend. M8 D54 (a void streak forcing a listing after the o
 | Remappings, `package.json`, vendored deps | `@pythnetwork` removed |
 | Mocks | `MockPyth` and `MockPythUnique` deleted. A `MockProxy` with phases routes ids to `MockAggregator`s, can return zeros or revert for unknown rounds, can change phase, and can gate direct aggregator reads like the real feeds |
 | `DeployLocal.s.sol` | No Pyth; one `MockProxy` per token; the oracle without `pyth`; bounties 2 and 1 USDG; template per C13; `tieBandBps = 50` |
-| Fork tests | Round location on the real SPY and NVDA proxies (kept from M3), a direct aggregator read that reverts (gating), and a bootstrap listing against a real proxy at `latest` |
+| Fork tests | Round location on the real SPY and NVDA proxies (kept from M3), the proxy shape on every launch proxy (`phaseAggregators(phaseId()) == aggregator()`, the aggregator's latest round and answer equal to the proxy's), and a bootstrap listing against a real proxy at `latest` |
 
 Sizes: `SettlementOracle` and `LMSRMarket` shrink; the 23,500 B gate on `LMSRMarket` stays. Gas for `settleClose`
 (about four proxy reads and four token reads) and `listDay` is recorded in `security/triage.md`.
@@ -477,7 +482,9 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 - Change: `Asset` drops `pythId` and `budgetUpDown` and adds `uint16 tieBandBps` (§10.4 order); `setAsset` also
   requires a live proxy answer (`latestRoundData().answer > 0`) and a band within [25, 200] bps.
 - Why: no Pyth feed exists to map; the band is per feed because Chainlink sets the deviation threshold per feed; the
-  live-answer check rejects an aggregator address, whose direct reads are gated (spec §6.2, C16).
+  live-answer check and the proxy-shape check (`phaseAggregators(phaseId()) == aggregator()`) reject an aggregator
+  address; corrected 2026-12-21: the 4663 aggregators answer direct reads, so the shape check does the rejecting
+  (spec §2, C16). No interface signature changes.
 - Affects: M5a indexer (`AssetSet`), M8 manifest and launch batch.
 
 ## 11. Off-chain changes
@@ -716,7 +723,7 @@ metrics, and the fork replay skips; rounds are always collectable. The launch ch
 | Row | Was | Becomes |
 |---|---|---|
 | D8 | Outcome labels for ABOVE, RANGE and UP/DOWN | ABOVE and RANGE only; the vector file drops UP/DOWN |
-| D10 | Pyth feed-id check against Hermes metadata | Chainlink feed check: for each asset, the proxy's `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the aggregator is gated (a direct read reverts), the latest answer is within a factor of 2 of the replay dataset's last close; failing it blocks launch |
+| D10 | Pyth feed-id check against Hermes metadata | Chainlink feed check: for each asset, the proxy's `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the proxy shape (`phaseAggregators(phaseId()) == aggregator()`, both non-zero), the aggregator's latest round and answer equal to the proxy's (phase prefix removed; open direct reads are reported, not a failure), the latest answer passes the listing scale guard and fits `int64`, the latest answer is within a factor of 2 of the replay dataset's last close; failing it blocks launch |
 | D11 | Real Pyth fixtures committed | Retired. Fork tests read the real proxies; a small committed round dump (public data) backs the offline core tests |
 | D13 | Four layers including real Pyth bytes on a fork | §13.1 layers |
 | D14 | Hermes or benchmarks for Pyth; Chainlink at current state; archive for token state | Chainlink rounds through the proxy with any RPC; archive for token state and the fork replay; no Hermes |
@@ -745,7 +752,7 @@ metrics, and the fork replay skips; rounds are always collectable. The launch ch
   the `updatedAt` rule excluding rounds observed before the bell but written after it.
 - §10: `--offline` drops "real Pyth fixtures and feed-id confirmation" and adds the D10 check output; `--live` drops
   "Hermes answers" and adds the D10 checks live; §10.2 drops the Hermes key item.
-- §12: "Pyth gates" becomes "Chainlink gates" (fork round location, gating, bootstrap listing).
+- §12: "Pyth gates" becomes "Chainlink gates" (fork round location, proxy shape, bootstrap listing).
 - §14: the Hermes key item is removed. §15: "Hermes access" and "Guardian-set rotation" risks are removed; §16 of
   this spec's risks are added.
 
@@ -784,7 +791,7 @@ commit is pinned (M8 D2, D45).
    reason 6; tests.
 4. `LMSRMarket` and `MarketSettlement`: UP/DOWN removal, reason checks; existing suites green; size and gas;
    `PriceMath` trimmed and `check-multiplier.ts` updated.
-5. `DeployLocal`, fork tests on the real proxies (round location, gating, bootstrap listing), the D10 feed check
+5. `DeployLocal`, fork tests on the real proxies (round location, proxy shape, bootstrap listing), the D10 feed check
    script; triage, coverage exceptions and gas snapshot refreshed; Slither and Wake clean.
 6. `@closari/core`: enums, settlement rules, shared vectors with Solidity, the round-evidence verifier (levels 0 to
    3), Pyth proof code and guardian sets deleted.
@@ -803,9 +810,9 @@ commit is pinned (M8 D2, D45).
 |---|---|
 | Close rule | §9's list; the shared vectors pass in Solidity and TypeScript |
 | Listing | Bootstrap guards (stale, zero, above `int64`, below 20 ticks, above 1,000,000 ticks); previous-close path unchanged; `refRoundId` snapshot; skip reason 6 |
-| Allow-list | Aggregator address rejected; band bounds; decimals |
+| Allow-list | Aggregator address rejected by the proxy-shape check; band bounds; decimals |
 | Markets | UP/DOWN rejected at `validateConfig`; `checkVoid` reason table; void and claim suites unchanged on ABOVE and RANGE |
-| Fork (4663) | Round location for SPY and NVDA on a past day; gated direct aggregator read; bootstrap listing at `latest` |
+| Fork (4663) | Round location for SPY and NVDA on a past day; the proxy shape and the aggregator agreeing with its proxy; bootstrap listing at `latest` |
 | Keeper | `findCloseRound` against a fake proxy: latest round, middle round, round after the bell, current phase empty, previous phase with zeros and with reverts, nothing before the bell; e2e day on anvil with mock rounds |
 | Core verifier | Levels 0 to 3 on bundles from the e2e day; each tampered field (round, next round, phase evidence, guard value, band, edge) fails its named check; level 2 and 3 with a stub reader |
 | Indexer and API | Migration up from M5a's schema; handlers; bundle shape; monitor alerts each fire and clear |
@@ -813,6 +820,13 @@ commit is pinned (M8 D2, D45).
 
 ## 16. Risks
 
+- **An aggregator registered as a feed.** The 4663 aggregators answer direct reads, so an aggregator address answers
+  `latestRoundData()` like its proxy. Registered as `clFeed`, its round ids would carry no phase (phase 0), so the
+  close-round phase logic would see one aggregator only: once Chainlink moves the proxy to a new aggregator, the old
+  one stops being written and every later day voids (`STALE`, or `NO_PRICE` when nothing settles), and the off-chain
+  round search, which works in proxy phases, would not match the stored rounds. `setAsset` rejects it by the proxy
+  shape (C16; `phaseId()` and `aggregator()` non-zero, `phaseAggregators(phaseId()) == aggregator()`), and the D10
+  feed check repeats the test.
 - **Precision.** The price is accurate to about ±0.5% of the market at the bell, not the official close. On 2.5% of
   token-days (SPY excluded) the gap to the official close exceeded 0.5%, at most 0.76%; a market can then resolve
   differently from the official close when its strike lies between the two. Disclosed in the copy; precise

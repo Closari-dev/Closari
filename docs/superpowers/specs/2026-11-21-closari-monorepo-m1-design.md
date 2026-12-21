@@ -366,5 +366,7 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
 - Change: `Asset` drops `pythId` and `budgetUpDown` and adds `uint16 tieBandBps` (§10.4 order); `setAsset` also
   requires a live proxy answer (`latestRoundData().answer > 0`) and a band within [25, 200] bps.
 - Why: no Pyth feed exists to map; the band is per feed because Chainlink sets the deviation threshold per feed; the
-  live-answer check rejects an aggregator address, whose direct reads are gated (spec §6.2, C16).
+  live-answer check and the proxy-shape check (`phaseAggregators(phaseId()) == aggregator()`) reject an aggregator
+  address; corrected 2026-12-21: the 4663 aggregators answer direct reads, so the shape check does the rejecting
+  (spec §2, C16). No interface signature changes.
 - Affects: M5a indexer (`AssetSet`), M8 manifest and launch batch.
