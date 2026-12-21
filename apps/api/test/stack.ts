@@ -20,7 +20,7 @@ import {
   startAnvil,
 } from "@closari/keeper/anvil";
 import { loadConfig } from "@closari/keeper/config";
-import { MockSource } from "@closari/keeper/mock";
+import { MockRounds } from "@closari/keeper/mock";
 import { discoverAll, type ServiceContracts } from "@closari/service";
 import { type Address, getAbiItem, parseAbi } from "viem";
 import { createApp } from "../src/app.ts";
@@ -71,11 +71,11 @@ export async function startStack(port: number, env: Record<string, string> = {})
         RPC_URL: chain.rpc,
         KEEPER_PRIVATE_KEY: keyOf(4),
         FACTORY_ADDRESS: factory,
-        PRICE_SOURCE: "mock",
+        MOCK_ROUNDS: "true",
         BOUNTY_CLAIM_MIN: "1",
         LOG_CHUNK_BLOCKS: "5000",
       }),
-      { prices: new MockSource({ defaultPrice8: 10_000_000_000n }), log: () => {} },
+      { rounds: new MockRounds(), log: () => {} },
     );
     const tickUntil = async (done: () => Promise<boolean>, step: number, max: number) => {
       for (let i = 0; i < max; i++) {
@@ -119,6 +119,7 @@ export async function startStack(port: number, env: Record<string, string> = {})
     const ix = await openIndexer(
       loadIndexerConfig({
         DATABASE_URL: t.url,
+        RPC_ARCHIVE: "false",
         RPC_URL: chain.rpc,
         FACTORY_ADDRESS: factory,
         START_BLOCK: "1",

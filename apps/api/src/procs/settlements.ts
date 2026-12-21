@@ -11,7 +11,7 @@ export const settlementsGet = proc({
   path: "/settlements/:ticker/:date",
   cls: "read",
   description:
-    "The settlement proof bundle of one stock and day, with its verification and every market's recomputed outcome",
+    "The settlement record of one stock and day: its Chainlink round evidence, the verification and every market's recomputed outcome",
   input: z.object({ ticker: z.string().min(1).max(12).describe("Stock ticker"), date: zDay }),
   async run(ctx, { ticker, date }) {
     const sql = ctx.deps.sql;
@@ -20,12 +20,12 @@ export const settlementsGet = proc({
         bundle: Record<string, unknown> | string;
         level: number;
         verify_ok: boolean;
-        recompute_ok: boolean;
-        unavailable: boolean;
+        recompute_ok: boolean | null;
+        rpc: string;
         built_block: string;
       }[]
     >`
-      select pb.bundle, pb.level, pb.verify_ok, pb.recompute_ok, pb.unavailable, pb.built_block::text
+      select pb.bundle, pb.level, pb.verify_ok, pb.recompute_ok, pb.rpc, pb.built_block::text
       from proof_bundles pb join assets a on a.token = pb.token
       where upper(a.ticker) = ${ticker.toUpperCase()} and pb.day_id = ${date}`;
     if (!r) throw new ApiError("NOT_FOUND", { ticker, date: calendar.isoOf(date) });
@@ -39,8 +39,8 @@ export const settlementsGet = proc({
         level: r.level,
         verifyOk: r.verify_ok,
         recomputeOk: r.recompute_ok,
-        bytesUnavailable: r.unavailable,
         builtBlock: Number(r.built_block),
+        rpc: r.rpc,
       },
     });
   },

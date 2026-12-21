@@ -1,4 +1,4 @@
-import { clsrStakingAbi, iLMSRMarketAbi, lmsr, settlementOracleAbi } from "@closari/core";
+import { clsrStakingAbi, iLMSRMarketAbi, lmsr } from "@closari/core";
 import { fromTs, type Sql, toAddress } from "@closari/db";
 import { withErrors } from "@closari/service";
 import type { Abi, Address } from "viem";
@@ -99,7 +99,7 @@ export async function quoteAt(
         blockNumber: head.number,
       } as never) as Promise<T>,
     );
-  const [state, prices, q, discount, open] = await Promise.all([
+  const [state, prices, q, discount] = await Promise.all([
     read<number>(m.address, MARKET_ABI, "state"),
     read<readonly bigint[]>(m.address, MARKET_ABI, "prices"),
     read<readonly [bigint, bigint]>(
@@ -111,19 +111,11 @@ export async function quoteAt(
     i.account
       ? read<number>(deps.contracts.staking, clsrStakingAbi, "discountBps", [i.account])
       : settle(Promise.resolve(0)),
-    m.kind === 2
-      ? read<{ final_: boolean }>(deps.contracts.oracle, settlementOracleAbi, "openResult", [
-          m.token,
-          m.dayId,
-        ])
-      : settle(Promise.resolve({ final_: true })),
   ]);
   // The state is checked first: a final market's quote can revert, and that is MARKET_NOT_TRADING.
   if (Number(value(state)) !== 0) throw new ApiError("MARKET_NOT_TRADING", { market: m.address });
   if (head.timestamp >= m.haltTs)
     throw new ApiError("MARKET_HALTED", { market: m.address, haltTs: m.haltTs });
-  if (m.kind === 2 && head.timestamp >= m.openTs && !value(open).final_)
-    throw new ApiError("AWAITING_OPEN", { market: m.address });
   const before = value(prices);
   const [gross, fee] = value(q);
   const after = lmsr.pricesAfter(before, m.bWad, i.outcome, i.shares, i.side === "buy");

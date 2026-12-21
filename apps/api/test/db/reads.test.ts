@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { settlement } from "@closari/core";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { SCENARIO as S, seedFull } from "@closari/indexer/testing";
 import { createApp } from "../../src/app.ts";
@@ -96,6 +97,11 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
     expect(m.budget).toBe("2000000000");
     expect((m.rule as { void: string }).void).toContain("not at cost");
     expect(m.edgesShareEquivalent8).toEqual(["18800000000"]);
+    const zone = settlement.tieZoneBounds(18_800_000_000n, 50).map(String);
+    expect(m.tieBand).toEqual({ bps: 50, zones8: [zone], zonesShare8: [zone] });
+    expect((m.rule as { settlement: string }).settlement).toContain(
+      "the Chainlink price at the bell, accurate to ±0.5%",
+    );
   });
 
   test("pagination: newest trades first, opaque cursor, null at the end", async () => {
@@ -144,36 +150,56 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
       claimable: string[];
     };
     expect([bld.accruals[0]?.claimed, bld.claimable]).toEqual([true, []]);
-    // The bundle the indexer's job built: MockPyth updates verify at level 1.
+    // The bundle the indexer's job built: Chainlink round evidence, checked at level 2 through the evidence reader.
     const st = (await json(call(app, "/v1/settlements/NVDA/20782"))).data as {
       ticker: string;
-      verification: { level: number; ok: boolean };
-      markets: { recomputed: { matches: boolean } }[];
-      summary: {
-        level: number;
-        verifyOk: boolean;
-        recomputeOk: boolean;
-        bytesUnavailable: boolean;
-      };
+      close: { finalKind: string; round: { roundId: string; ageAtBellSec: number } };
+      verification: { level: number; ok: boolean; rpc: string };
+      markets: { recomputed: { matches: boolean }; tieZones8: [string, string][] }[];
+      summary: Record<string, unknown>;
     };
     expect(st.summary).toMatchObject({
-      level: 1,
+      level: 2,
       verifyOk: true,
       recomputeOk: true,
-      bytesUnavailable: false,
+      rpc: "current",
     });
-    expect([st.ticker, st.verification.level, st.verification.ok]).toEqual(["NVDA", 1, true]);
+    expect("bytesUnavailable" in st.summary).toBe(false);
+    expect([st.ticker, st.verification.level, st.verification.ok, st.verification.rpc]).toEqual([
+      "NVDA",
+      2,
+      true,
+      "current",
+    ]);
+    expect([st.close.finalKind, st.close.round.roundId, st.close.round.ageAtBellSec]).toEqual([
+      "settled",
+      S.closeRound.toString(),
+      30,
+    ]);
     expect(st.markets.length).toBe(3);
-    expect(st.markets.every((m) => m.recomputed.matches)).toBe(true);
+    expect(st.markets.every((m) => m.recomputed.matches && m.tieZones8.length > 0)).toBe(true);
     const status = (await json(call(app, "/v1/status"))).data as {
-      indexer: { cursor: number };
-      settlement: { tier: string }[];
+      indexer: { cursor: number; schemaVersion: number };
+      settlement: Record<string, unknown>[];
       geofence: { mode: string };
     };
-    expect([status.indexer.cursor, status.settlement[0]?.tier, status.geofence.mode]).toEqual([
+    expect([status.indexer.cursor, status.indexer.schemaVersion, status.geofence.mode]).toEqual([
       S.lastBlock,
-      "A",
+      3,
       "header",
+    ]);
+    expect(status.settlement).toEqual([
+      {
+        token: S.token,
+        ticker: "NVDA",
+        date: "2026-11-25",
+        final: true,
+        dayVoid: "NONE",
+        roundAgeAtBellSec: 30,
+        proofLevel: 2,
+        verifyOk: true,
+        recomputeMatches: true,
+      },
     ]);
     const stats = (await json(call(app, "/v1/stats"))).data as {
       phase: string;
@@ -214,7 +240,7 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
 
   test("the API refuses an older schema (D49)", async () => {
     const empty = await freshDatabase({ migrate: false });
-    await expect(checkSchema(empty.sql)).rejects.toThrow(/older than 2/);
+    await expect(checkSchema(empty.sql)).rejects.toThrow(/older than 3/);
     await empty.drop();
   });
 });

@@ -17,7 +17,7 @@ import {
 } from "./schemas.ts";
 
 const b = (a: string) => Buffer.from(a.slice(2), "hex");
-const KIND = { ABOVE: 0, RANGE: 1, UPDOWN: 2 } as const;
+const KIND = { ABOVE: 0, RANGE: 1 } as const;
 const STATE = { TRADING: 0, RESOLVED: 1, VOIDED: 2 } as const;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 

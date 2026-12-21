@@ -91,7 +91,12 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
     await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
     expect(await until(() => a.got.filter((m) => m.type === "trade").length === 3)).toBe(true);
     expect(a.got.filter((m) => m.type === "prices").length).toBe(3);
-    expect(a.got.filter((m) => m.type === "settlement").length).toBe(4);
+    expect(a.got.filter((m) => m.type === "settlement").length).toBe(1);
+    expect(a.got.find((m) => m.type === "settlement")).toMatchObject({
+      final: true,
+      dayVoid: "NONE",
+      roundId: S.closeRound.toString(),
+    });
     expect(await until(() => a.got.filter((m) => m.type === "market").length === 3)).toBe(true);
     expect(a.got.find((m) => m.type === "trade")).toMatchObject({
       market: S.m0,

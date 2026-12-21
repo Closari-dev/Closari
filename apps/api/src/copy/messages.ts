@@ -9,7 +9,6 @@ export const ERROR_MESSAGES = {
   RATE_LIMITED: "Too many requests. Wait and try again.",
   MARKET_NOT_TRADING: "This market is not trading.",
   MARKET_HALTED: "This market is past its halt time.",
-  AWAITING_OPEN: "This up-or-down market is waiting for its session open.",
   CORPORATE_ACTION_STOP: "Trading is stopped for a corporate action on this stock token.",
   SIMULATION_REVERTED: "The transaction would revert.",
   INTENT_EXPIRED: "The intent deadline has passed.",

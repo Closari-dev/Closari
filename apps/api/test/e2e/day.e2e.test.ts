@@ -1,7 +1,8 @@
-// M5a acceptance (spec §12): one keeper-driven trading day for two tokens on anvil, with trades (one with a builder,
-// one relayed through the API), an LP deposit and a queued withdrawal refused then paid, opens, a tie-zone void, a
-// tier B close, settlement, distribution, sweeps and claims. An indexer runs alongside; a second one replays from
-// START_BLOCK; the database is checked against the chain.
+// M5a acceptance (spec §12), on the Chainlink settlement (M8s): one keeper-driven trading day for two tokens on
+// anvil, with trades (one with a builder, one relayed through the API), an LP deposit and a queued withdrawal refused
+// then paid, a close on an ABOVE strike (tie-zone void), settlement from mock Chainlink rounds, distribution, sweeps
+// and claims. An indexer runs alongside; a second one replays from START_BLOCK; the database is checked against the
+// chain, and the round-evidence bundles verify at level 1 offline, 2 as stored and 3 at the settlement block.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   exchangeCalendarAbi,
@@ -9,8 +10,8 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
+  proof,
   settlementOracleAbi,
-  stockTokenAllowListAbi,
 } from "@closari/core";
 import { refreshPrice1m } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
@@ -30,11 +31,12 @@ import {
   keyOf,
   placePermit2,
   startAnvil,
+  tickerTokens,
 } from "@closari/keeper/anvil";
 import { loadConfig } from "@closari/keeper/config";
-import { MockSource } from "@closari/keeper/mock";
+import { MockRounds } from "@closari/keeper/mock";
 import { discoverAll, type Logger, type ServiceContracts } from "@closari/service";
-import { type Address, getAbiItem, keccak256, parseEventLogs, toBytes } from "viem";
+import { type Address, getAbiItem, parseEventLogs } from "viem";
 import { createApp } from "../../src/app.ts";
 import { loadApiConfig } from "../../src/config.ts";
 import { type ApiDeps, openApi } from "../../src/deps.ts";
@@ -57,7 +59,7 @@ const CLIENT = { "x-real-ip": "198.51.100.7" };
 let chain: Chain;
 let c: ServiceContracts;
 const tokens: Record<string, Address> = {};
-const prices = new MockSource({ defaultPrice8: 10_000_000_000n });
+const rounds = new MockRounds();
 let keeper: Keeper;
 let a: TestDb;
 let ixA: Indexer;
@@ -175,15 +177,8 @@ beforeAll(async () => {
   const factory = await deployLocal(chain.rpc, TICKERS);
   await placePermit2(chain.test);
   c = await discoverAll(chain.client, factory);
-  const logs = await chain.client.getLogs({
-    address: c.allowList,
-    event: getAbiItem({ abi: stockTokenAllowListAbi, name: "AssetSet" }),
-    fromBlock: 0n,
-  });
-  for (const l of logs) {
-    const ticker = TICKERS.find((x) => keccak256(toBytes(`local:${x}`)) === l.args.asset?.pythId);
-    if (ticker && l.args.token) tokens[ticker] = l.args.token;
-  }
+  Object.assign(tokens, await tickerTokens(chain.client, c.allowList));
+  expect(Object.keys(tokens).sort()).toEqual([...TICKERS].sort());
   for (const w of [TRADER_A, TRADER_B, LP, FUNDER, SIGNER])
     await send(chain, acct(0), c.usdg, usdgAbi, "mint", [w.address, 1_000_000_000_000n]);
   await send(chain, FUNDER, c.usdg, usdgAbi, "approve", [c.router, 2n ** 255n]);
@@ -193,11 +188,11 @@ beforeAll(async () => {
       RPC_URL: chain.rpc,
       KEEPER_PRIVATE_KEY: keyOf(4),
       FACTORY_ADDRESS: factory,
-      PRICE_SOURCE: "mock",
+      MOCK_ROUNDS: "true",
       BOUNTY_CLAIM_MIN: "1",
       LOG_CHUNK_BLOCKS: "5000",
     }),
-    { prices, log: noop },
+    { rounds, log: noop },
   );
   a = await freshDatabase();
   ixA = await openIndexer(
@@ -206,6 +201,7 @@ beforeAll(async () => {
       RPC_URL: chain.rpc,
       FACTORY_ADDRESS: factory,
       START_BLOCK: "1",
+      RPC_ARCHIVE: "false",
     }),
     { log: ixLog },
   );
@@ -386,30 +382,18 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
     await runMonitor();
   }, 300_000);
 
-  test("09:30: every open at tier A", async () => {
+  test("the session: the monitor's checks run in sync, and no alert is critical", async () => {
     const s = await session();
     await chain.at(s.openTs + 5);
     await idle();
-    for (const t of Object.values(tokens))
-      expect(
-        (
-          await read<{ final_: boolean; tier: number }>(
-            c.oracle,
-            settlementOracleAbi,
-            "openResult",
-            [t, WED],
-          )
-        ).tier,
-      ).toBe(3);
     await runMonitor();
     // The invariant checks (I1/I2) read the live markets: the monitor is in sync and did run them.
     expect(monitorMarketReads).toBeGreaterThan(0);
   }, 300_000);
 
-  test("the bell: NVDA closes on an ABOVE strike (tie zone), TSLA at tier B; settlement, distribution, sweeps, claims", async () => {
+  test("the bell: NVDA closes on an ABOVE strike (tie zone), TSLA from the mock walk; settlement, distribution, sweeps, claims", async () => {
     const s = await session();
     const nvda = tokens.NVDA as Address;
-    const tsla = tokens.TSLA as Address;
     let edge = 0n;
     for (const m of await markets(nvda)) {
       const k = await read<{ kind: number; edges: readonly bigint[] }>(m, iLMSRMarketAbi, "config");
@@ -419,31 +403,19 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
       }
     }
     expect(edge).toBeGreaterThan(0n);
-    prices.plan = (req) =>
-      req.side !== "close" || req.anchor !== s.closeTs
-        ? undefined
-        : req.token === nvda
-          ? { price8: edge }
-          : req.token === tsla
-            ? { tier: 2 }
-            : undefined;
+    rounds.plan = (req) => (req.dayId === WED && req.token === nvda ? { price8: edge } : undefined);
     await chain.at(s.closeTs + 5);
     await idle();
-    const first = await read<{ firstSubmitTs: bigint; tier: number; final_: boolean }>(
-      c.oracle,
-      settlementOracleAbi,
-      "closeResult",
-      [tsla, WED],
-    );
-    expect([first.tier, first.final_]).toEqual([2, false]);
-    await chain.at(Number(first.firstSubmitTs) + 1_801);
-    await idle();
-    prices.plan = undefined;
+    rounds.plan = undefined;
     for (const t of Object.values(tokens)) {
-      expect(
-        (await read<{ final_: boolean }>(c.oracle, settlementOracleAbi, "closeResult", [t, WED]))
-          .final_,
-      ).toBe(true);
+      const r = await read<{ final_: boolean; roundId: bigint; dayVoid: number }>(
+        c.oracle,
+        settlementOracleAbi,
+        "closeResult",
+        [t, WED],
+      );
+      expect([r.final_, r.dayVoid]).toEqual([true, 0]);
+      expect(r.roundId).toBeGreaterThan(0n);
       for (const m of await markets(t))
         expect(await read<number>(m, iLMSRMarketAbi, "state")).not.toBe(0);
     }
@@ -487,6 +459,7 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
         RPC_URL: chain.rpc,
         FACTORY_ADDRESS: c.factory,
         START_BLOCK: "1",
+        RPC_ARCHIVE: "false",
       }),
       { log: ixLog },
     );
@@ -551,40 +524,50 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
         expect(BigInt(r.result_at_final)).toBe(
           BigInt(r.received) + BigInt(r.claimed) - BigInt(r.paid),
         );
-      // Settlements and bundles: level 1, recompute matches, the tie zone and the tier B close
+      // Settlements and bundles: Chainlink round evidence, level 2 as stored, the tie zone recomputed.
       const bundles = await sql<
         {
           level: number;
           recompute_ok: boolean;
           verify_ok: boolean;
-          unavailable: boolean;
-          bundle: {
-            ticker: string;
-            close: { tier: string };
-            verification: { level: number; ok: boolean };
-            markets: { voidReason: string | null; recomputed: { matches: boolean } }[];
-          };
+          rpc: string;
+          bundle: proof.Bundle;
         }[]
-      >`select level, recompute_ok, verify_ok, unavailable, bundle from proof_bundles where day_id = ${WED}`;
+      >`select level, recompute_ok, verify_ok, rpc, bundle from proof_bundles where day_id = ${WED}`;
       expect(bundles.length).toBe(2);
       for (const x of bundles) {
-        expect([x.level, x.recompute_ok, x.verify_ok, x.unavailable]).toEqual([
-          1,
-          true,
-          true,
-          false,
+        expect([x.level, x.recompute_ok, x.verify_ok, x.rpc]).toEqual([2, true, true, "current"]);
+        expect([x.bundle.close.finalKind, x.bundle.close.round?.ageAtBellSec]).toEqual([
+          "settled",
+          30,
         ]);
-        expect([x.bundle.verification.level, x.bundle.verification.ok]).toEqual([1, true]);
-        expect(x.bundle.markets.every((m) => m.recomputed.matches)).toBe(true);
+        expect(x.bundle.markets.every((m) => m.recomputed?.matches)).toBe(true);
+        // Offline the record alone is level 1; at the settlement block (anvil keeps every block's state) level 3.
+        expect((await proof.verifyBundle(x.bundle)).level).toBe(1);
+        const v3 = await proof.verifyBundle(x.bundle, proof.viemChainReader(chain.client, true));
+        expect([v3.level, v3.ok, v3.rpc]).toEqual([3, true, "archive"]);
       }
       const nv = bundles.find((x) => x.bundle.ticker === "NVDA");
       expect(
-        nv?.bundle.markets.some((m) => m.voidReason === "TIE_ZONE" && m.recomputed.matches),
+        nv?.bundle.markets.some((m) => m.voidReason === "TIE_ZONE" && m.recomputed?.matches),
       ).toBe(true);
-      expect(bundles.find((x) => x.bundle.ticker === "TSLA")?.bundle.close.tier).toBe("B");
-      // The API serves the bundle with the same verdict.
+      // The API serves the bundle with the same verdict, and the status page lists both days.
       const st = await json(call(app, `/v1/settlements/NVDA/${WED}`, { headers: CLIENT }));
-      expect(st.summary).toMatchObject({ level: 1, verifyOk: true, recomputeOk: true });
+      expect(st.summary).toMatchObject({
+        level: 2,
+        verifyOk: true,
+        recomputeOk: true,
+        rpc: "current",
+      });
+      const status = (await json(call(app, "/v1/status", { headers: CLIENT }))) as {
+        settlement: Record<string, unknown>[];
+      };
+      const wed = status.settlement.filter((r) => r.date === "2026-11-25");
+      expect(wed.map((r) => [r.ticker, r.final, r.roundAgeAtBellSec, r.proofLevel])).toEqual([
+        ["NVDA", true, 30, 2],
+        ["TSLA", true, 30, 2],
+      ]);
+      expect(wed.every((r) => !("tier" in r))).toBe(true);
       // Pool snapshots equal navInstant / navDeposit at their blocks
       for (const s of await sql<{ read_block: string; nav_instant: string; nav_deposit: string }[]>`
           select read_block::text, nav_instant::text, nav_deposit::text from pool_snapshots

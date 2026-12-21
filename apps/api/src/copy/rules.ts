@@ -1,8 +1,9 @@
-// The settlement rule in plain words (spec §8.1): every market response carries it, with haltTs and the void rule.
-export const SETTLEMENT_RULE =
-  "Settles on Closari's own settlement price: a Pyth price published at the session close, in stock-token terms, cross-checked against Chainlink. It is not an exchange print.";
-export const VOID_RULE =
-  "If the settlement price is within its confidence band of an edge or of the open, or no valid price arrives in time, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.";
+// The settlement rule in plain words (Chainlink settlement spec §11.9): every market response carries it, with haltTs
+// and the void rule. The sentences are @closari/core's, the same ones the MCP server and the site show.
+import { settlement } from "@closari/core";
+
+export const SETTLEMENT_RULE: string = settlement.SETTLEMENT_RULE;
+export const VOID_RULE: string = settlement.VOID_RULE;
 
 const price = (p8: string) => {
   const n = BigInt(p8);
@@ -12,16 +13,14 @@ const price = (p8: string) => {
 };
 
 export function outcomeRule(
-  kind: "ABOVE" | "RANGE" | "UPDOWN",
+  kind: "ABOVE" | "RANGE",
   ticker: string,
   date: string,
   edges8: readonly string[],
 ): string {
   if (kind === "ABOVE")
     return `Outcome 1 if the ${ticker} settlement price for ${date} is above ${price(edges8[0] ?? "0")}, else outcome 0.`;
-  if (kind === "RANGE")
-    return `The winning outcome is the number of edges (${edges8.map(price).join(", ")}) below the ${ticker} settlement price for ${date}.`;
-  return `Outcome 1 if the ${ticker} settlement price for ${date} is above the session's recorded open, else outcome 0.`;
+  return `The winning outcome is the number of edges (${edges8.map(price).join(", ")}) below the ${ticker} settlement price for ${date}.`;
 }
 
 export const haltRule = (haltTs: number) =>

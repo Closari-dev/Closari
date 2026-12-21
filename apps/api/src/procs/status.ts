@@ -15,7 +15,7 @@ export const statusGet = proc({
   path: "/status",
   cls: "read",
   description:
-    "Indexer progress, open and recent alerts, settlement of the last 5 trading days, USDG mode, relay state, geofence mode and build ids",
+    "Indexer progress, open and recent alerts, settlement of the last 5 trading days (close round age at the bell, verification level), USDG mode, relay state, geofence mode and build ids",
   input: z.object({}),
   async run(ctx) {
     const sql = ctx.deps.sql;
@@ -53,16 +53,19 @@ export const statusGet = proc({
             token: Buffer;
             ticker: string | null;
             day_id: number;
-            tier: number;
             final: boolean;
             day_void: number;
+            age: number | null;
             level: number | null;
             verify_ok: boolean | null;
             recompute_ok: boolean | null;
           }[]
         >`
-          select s.token, a.ticker, s.day_id, s.tier, s.final, s.day_void, pb.level, pb.verify_ok, pb.recompute_ok
+          select s.token, a.ticker, s.day_id, s.final, s.day_void,
+            (extract(epoch from l.close_ts) - extract(epoch from s.updated_at))::int as age,
+            pb.level, pb.verify_ok, pb.recompute_ok
           from settlements s left join assets a on a.token = s.token
+          left join listings l on l.token = s.token and l.day_id = s.day_id
           left join proof_bundles pb on pb.token = s.token and pb.day_id = s.day_id
           where s.kind = 0 and s.day_id in ${sql(days.map((d) => d.day_id))} order by s.day_id desc, a.ticker`
       : [];
@@ -104,9 +107,10 @@ export const statusGet = proc({
         token: toAddress(s.token),
         ticker: s.ticker,
         date: calendar.isoOf(s.day_id),
-        tier: settlement.tierName(s.tier),
         final: s.final,
         dayVoid: settlement.voidReasonName(s.day_void),
+        /** Seconds between the close round's write and the bell; null for a day that expired. */
+        roundAgeAtBellSec: s.age,
         proofLevel: s.level,
         verifyOk: s.verify_ok,
         recomputeMatches: s.recompute_ok,

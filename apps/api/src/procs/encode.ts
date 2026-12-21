@@ -28,6 +28,7 @@ export type MarketRow = {
   halt_ts: string;
   close_ts: string;
   created_ts: string;
+  tie_band_bps: number | null;
   last_prices: string[] | null;
   volume: string;
   trades: string;
@@ -37,9 +38,25 @@ export const MARKET_SELECT = `
   m.address, m.token, a.ticker, m.day_id, m.slot, m.kind, m.n, m.edges_price8, m.b_wad::text, m.budget::text, m.multiplier::text,
   m.prior_wad, m.base_fee_bps, m.ramp_max_bps, m.state, m.winner, m.void_reason, m.void_prices_wad, m.settle_price8::text,
   m.open_ts, m.halt_ts, m.close_ts, m.created_ts,
+  (select l.tie_band_bps from listings l where l.token = m.token and l.day_id = m.day_id) as tie_band_bps,
   (select t.prices_wad from trades t where t.market = m.address order by t.block desc, t.log_index desc limit 1) as last_prices,
   (select coalesce(sum(t.gross), 0)::text from trades t where t.market = m.address) as volume,
   (select count(*)::text from trades t where t.market = m.address) as trades`;
+
+/** The day's tie band and each edge's tie zone (spec §6.2, §11.7): the settlement prices that would void the market,
+ *  in token terms and as share-price equivalents (display only). Null when the listing's reads were unavailable. */
+export function tieBandOf(edges8: readonly string[], bps: number | null, multiplier: string) {
+  if (bps === null) return null;
+  const zones8 = edges8.map(
+    (e) => settlement.tieZoneBounds(BigInt(e), bps).map(String) as [string, string],
+  );
+  const share = (p: string) => units.shareEquivalent(BigInt(p), BigInt(multiplier)).toString();
+  return {
+    bps,
+    zones8,
+    zonesShare8: zones8.map(([lo, hi]) => [share(lo), share(hi)] as [string, string]),
+  };
+}
 
 /** A market as every endpoint shows it (spec §8.1: haltTs, the rule, share-price equivalents labelled display only). */
 export function encodeMarket(r: MarketRow) {
@@ -61,6 +78,7 @@ export function encodeMarket(r: MarketRow) {
       units.shareEquivalent(BigInt(e), BigInt(r.multiplier)).toString(),
     ),
     shareEquivalentNote: units.DISPLAY_ONLY,
+    tieBand: tieBandOf(r.edges_price8, r.tie_band_bps, r.multiplier),
     bWad: r.b_wad,
     budget: r.budget,
     multiplierSnapshot: r.multiplier,
@@ -81,7 +99,7 @@ export function encodeMarket(r: MarketRow) {
     trades: Number(r.trades),
     rule: {
       settlement: SETTLEMENT_RULE,
-      outcome: outcomeRule(kind, ticker, date, r.edges_price8),
+      outcome: outcomeRule(kind === "RANGE" ? "RANGE" : "ABOVE", ticker, date, r.edges_price8),
       halt: haltRule(haltTs),
       void: VOID_RULE,
     },

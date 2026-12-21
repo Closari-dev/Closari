@@ -46,7 +46,7 @@ export const zUint = z
   .union([z.string().regex(/^\d+$/), z.number().int().min(0)])
   .transform((v) => BigInt(v))
   .describe("A whole number in base units, as a decimal string");
-export const zKind = z.enum(["ABOVE", "RANGE", "UPDOWN"]).describe("Market format");
+export const zKind = z.enum(["ABOVE", "RANGE"]).describe("Market format");
 export const zState = z.enum(["TRADING", "RESOLVED", "VOIDED"]).describe("Market state");
 /** A uint256: zUint below 2^256, so ABI encoding cannot fail on it. */
 export const zUint256 = zUint

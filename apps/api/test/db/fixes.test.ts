@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { alertStore } from "@closari/db";
 import { ensureRoles, freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import { bundleFindings, feedFindings } from "@closari/indexer";
 import { CONTRACTS, SCENARIO as S, seedFull } from "@closari/indexer/testing";
 import { z } from "zod";
 import { createApp } from "../../src/app.ts";
@@ -231,6 +233,87 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
         expect(r.verifyOk).toBe(false);
     } finally {
       await t.sql`update proof_bundles set verify_ok = true`;
+    }
+  });
+
+  test("status: settlement and feed alerts keep their own codes; a shortfall shows the level reached (M8s)", async () => {
+    // The indexer's own findings: a level shortfall (checks passed, one could not run at full depth), a failed check
+    // with a recompute mismatch, and every feed alert.
+    const now = NOW;
+    const findings = [
+      ...bundleFindings(
+        [
+          { token: S.token, dayId: S.day, level: 1, ok: true, recomputeOk: true, expired: false },
+          {
+            token: S.token,
+            dayId: S.day - 1,
+            level: 0,
+            ok: false,
+            recomputeOk: false,
+            expired: false,
+          },
+        ],
+        2,
+      ),
+      ...feedFindings(
+        [
+          {
+            token: S.token,
+            ticker: "NVDA",
+            feed: S.clFeed,
+            tieBandBps: 50,
+            unreadable: true,
+            updatedAt: now - 80_000,
+            phase: 2,
+            accessController: S.token,
+            medianStepBps: 100,
+            lastPhase: { phase: 2, changedAt: now - 60 },
+            settledPhaseChangeAt: null,
+          },
+        ],
+        now,
+        true,
+      ),
+    ];
+    const store = alertStore(t.sql);
+    const keys = [...findings.map((x) => x.key), `proofLevelStuck:${S.token}:${S.day}`];
+    for (const x of findings)
+      await store.upsert({ ...x, source: "monitor", detail: x.detail ?? {} });
+    await store.upsert({
+      key: `proofLevelStuck:${S.token}:${S.day}`,
+      code: "proofLevelStuck",
+      severity: "warn",
+      source: "indexer",
+      msg: "stuck",
+      detail: {},
+    });
+    await t.sql`update proof_bundles set level = 1`;
+    try {
+      const app = createApp(testDeps(t.sql));
+      const st = (await json(call(app, "/v1/status"))).data;
+      const codes = (st.alerts.open as { code: string; severity: string }[])
+        .filter((a) => /^(proof|recompute|feed)/.test(a.code))
+        .map((a) => `${a.code}:${a.severity}`)
+        .sort();
+      expect(codes).toEqual([
+        "feedAccessController:critical",
+        "feedPhaseChange:warn",
+        "feedStale:warn",
+        "feedStepAboveBand:warn",
+        "feedUnreadable:warn",
+        "proofLevelShortfall:warn",
+        "proofLevelStuck:warn",
+        "proofUnverifiable:warn",
+        "recomputeMismatch:critical",
+      ]);
+      // The row reports the level the bundle reached, never the one the indexer aimed for.
+      const row = (st.settlement as Record<string, unknown>[]).find((r) => r.ticker === "NVDA");
+      expect(row).toMatchObject({ proofLevel: 1, verifyOk: true, roundAgeAtBellSec: 30 });
+      const rec = (await json(call(app, `/v1/settlements/NVDA/${S.day}`))).data;
+      expect(rec.summary.level).toBe(1);
+    } finally {
+      await t.sql`delete from alerts where key in ${t.sql(keys)}`;
+      await t.sql`update proof_bundles set level = 2`;
     }
   });
 
