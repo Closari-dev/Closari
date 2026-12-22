@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { AlertRow, Stats } from "../../src/live/api/types.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SettlementTable } from "../../src/app/RecordParts.tsx";
+import type { AlertRow, Stats, StatusSettlement } from "../../src/live/api/types.ts";
 import {
   dayRows,
   ethText,
@@ -124,6 +127,53 @@ const emptySafety: Stats["safety"] = {
   alerts: {},
   recomputeMismatches: 0,
 };
+
+describe("settlement table", () => {
+  const final: StatusSettlement = {
+    token: "0x0000000000000000000000000000000000007001",
+    ticker: "NVDA",
+    date: "2026-11-24",
+    final: true,
+    dayVoid: "NONE",
+    roundAgeAtBellSec: 600,
+    proofLevel: 2,
+    verifyOk: true,
+    recomputeMatches: true,
+  };
+  /** The table's body rows, each as the text of its cells. */
+  const cells = (rows: StatusSettlement[]) =>
+    [
+      ...renderToStaticMarkup(createElement(SettlementTable, { rows })).matchAll(
+        /<tr><td>.*?<\/tr>/g,
+      ),
+    ].map(([tr]) =>
+      [...tr.matchAll(/<td>(.*?)<\/td>/g)].map((m) => (m[1] ?? "").replace(/<[^>]*>/g, "")),
+    );
+
+  test("a day nobody settled is a row that says so, with no age, proof or recompute", () => {
+    const unsettled: StatusSettlement = {
+      ...final,
+      date: "2026-11-25",
+      final: false,
+      roundAgeAtBellSec: null,
+      proofLevel: null,
+      verifyOk: null,
+      recomputeMatches: null,
+    };
+    expect(cells([final, unsettled])).toEqual([
+      ["2026-11-25", "NVDA", "—", "Not final", "None", "Not checked yet", "Not recomputed"],
+      [
+        "2026-11-24",
+        "NVDA",
+        "600 s (10 min)",
+        "Final",
+        "None",
+        "Level 2, checked against the chain",
+        "Matches the on-chain result",
+      ],
+    ]);
+  });
+});
 
 describe("settlement routes", () => {
   test("paths round-trip", () => {
