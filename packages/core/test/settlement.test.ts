@@ -199,9 +199,9 @@ describe("copy (spec §11.9, §11.5)", () => {
 });
 
 describe("levelText (spec §11.5)", () => {
-  const priced = { finalKind: "settled", dayVoid: "NONE" } as const;
-  const refused = { finalKind: "settled", dayVoid: "STALE" } as const;
-  const expired = { finalKind: "expired", dayVoid: "NO_PRICE" } as const;
+  const priced = { finalKind: "settled", dayVoid: "NONE", anyFinal: true } as const;
+  const refused = { finalKind: "settled", dayVoid: "STALE", anyFinal: true } as const;
+  const expired = { finalKind: "expired", dayVoid: "NO_PRICE", anyFinal: true } as const;
   const GUARDS = ["CORP_ACTION", "ORACLE_PAUSED", "BAD_PRICE", "STALE"] as const;
   const LEVELS = [0, 1, 2, 3] as const;
 
@@ -240,10 +240,41 @@ describe("levelText (spec §11.5)", () => {
     );
     for (const dayVoid of GUARDS)
       for (const level of [1, 2, 3] as const) {
-        const t = S.levelText({ level, ok: true, finalKind: "settled", dayVoid }, "indexer");
-        expect(t).toContain("A guard refused that round");
+        const t = S.levelText({ ...refused, level, ok: true, dayVoid }, "indexer");
+        const unread = level < 3 && (dayVoid === "CORP_ACTION" || dayVoid === "ORACLE_PAUSED");
+        expect(t.includes("A guard refused that round")).toBe(!unread);
+        expect(t.includes("This record says that")).toBe(unread);
         expect(t).not.toContain("every outcome recomputes");
       }
+  });
+
+  test("a corporate-action or pause void below level 3 is what the record says, not a check", () => {
+    const at = (level: 1 | 2 | 3, dayVoid: "CORP_ACTION" | "ORACLE_PAUSED") =>
+      S.levelText({ ...refused, level, ok: true, dayVoid }, "browser");
+    expect(at(1, "CORP_ACTION")).toBe(
+      "Rule-checked. The round in this record is the last Chainlink round written at or before the bell. This record says that a corporate action voided the day, so no outcome is computed from the price. Only level 3 reads that from the chain. This was checked on the record alone.",
+    );
+    expect(at(2, "ORACLE_PAUSED")).toBe(
+      "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by this browser. This record says that an oracle pause voided the day, so no outcome is computed from the price. Only level 3 reads that from the chain.",
+    );
+    expect(at(3, "ORACLE_PAUSED")).toBe(
+      "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled. A guard refused that round, so the day is void and no outcome is computed from the price.",
+    );
+  });
+
+  test("before any market is final, no outcome is said to recompute", () => {
+    expect(S.levelText({ ...priced, anyFinal: false, level: 1, ok: true }, "indexer")).toBe(
+      "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, and its guards pass. No market is final yet. This was checked on the record alone.",
+    );
+  });
+
+  test("recordView: how the day ended and whether a market is final", () => {
+    const close = { finalKind: "settled", dayVoid: "NONE" } as const;
+    const view = (...states: ("TRADING" | "RESOLVED" | "VOIDED")[]) =>
+      S.recordView({ close, markets: states.map((state) => ({ state })) });
+    expect(view("TRADING", "TRADING")).toEqual({ ...close, anyFinal: false });
+    expect(view("TRADING", "VOIDED").anyFinal).toBe(true);
+    expect(view("RESOLVED").anyFinal).toBe(true);
   });
 
   test("a record that was checked and failed says so at every level, never 'Not checked'", () => {

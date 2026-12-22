@@ -456,6 +456,26 @@ test("10. settlement page: the browser checks the record, and the chain where it
   }
 });
 
+test("10b. a record that the indexer could not build shows its reason", async ({ page }) => {
+  await page.route(`${API}/v1/settlements/NVDA/${SETTLED_DATE}`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: Record<string, unknown> };
+    const { token, ticker, dayId, date, summary, verification } = body.data;
+    // The stub that apps/indexer stores (proofs/bundle.ts storeIncomplete): no close and no markets.
+    const data = { incomplete: true, reason: "no DayListed row is indexed for the day" };
+    await route.fulfill({
+      response,
+      json: { ...body, data: { ...data, token, ticker, dayId, date, summary, verification } },
+    });
+  });
+  await page.goto(`/settlements/NVDA/${SETTLED_DATE}`);
+  await expect(panel(page, "Settlement")).toContainText(
+    "Closari's indexer stored this record as incomplete: no DayListed row is indexed for the day.",
+    { timeout: 30_000 },
+  );
+  await expect(page.getByText("Bell at")).toHaveCount(0);
+});
+
 test("11. status shows the indexer lag and the relay state; stats the pre-launch banner", async ({
   page,
 }) => {

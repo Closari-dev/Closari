@@ -1,6 +1,6 @@
 // Shared settlement copy (Chainlink settlement spec §11.9 and §11.5). The API, MCP server and site import these
 // strings; they never say "official close".
-import type { VoidReasonName } from "./enums.ts";
+import type { StateName, VoidReasonName } from "./enums.ts";
 
 export const SETTLEMENT_RULE =
   "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.";
@@ -22,6 +22,28 @@ export function dayEnd(c: CloseView): DayEnd {
   return c.dayVoid === "NONE" ? "price" : "refused";
 }
 
+/** What the texts need of a record: how its day ended, and whether any market is final. Between settleClose and
+ *  settleMarkets every market still trades, so there is no on-chain result to match. */
+export type RecordView = CloseView & { anyFinal: boolean };
+export const recordView = (b: {
+  close: CloseView;
+  markets: readonly { state: StateName }[];
+}): RecordView => ({
+  finalKind: b.close.finalKind,
+  dayVoid: b.close.dayVoid,
+  anyFinal: b.markets.some((m) => m.state !== "TRADING"),
+});
+
+const TOKEN_FLAG: Partial<Record<VoidReasonName, string>> = {
+  CORP_ACTION: "a corporate action",
+  ORACLE_PAUSED: "an oracle pause",
+};
+/** What voided the day by the record's word alone: below level 3 nobody read the token's corporate-action and pause
+ *  flags. Null for every other day, and at level 3. */
+export function unreadFlag(v: { level: number } & CloseView): string | null {
+  return v.level < 3 ? (TOKEN_FLAG[v.dayVoid] ?? null) : null;
+}
+
 /** Who read the Chainlink feed for a verification: a visitor's browser, or the indexer (the result the API serves). */
 export type FeedReader = "browser" | "indexer";
 const FEED_READER: Readonly<Record<FeedReader, string>> = {
@@ -36,7 +58,7 @@ const REFUSED =
 /** The verification level sentence (§11.5). It depends on what the day was and on whether the checks passed, not on
  *  the level alone: a failed record is never "not checked", and a void day claims no outcome from a price. */
 export function levelText(
-  v: { level: 0 | 1 | 2 | 3; ok: boolean } & CloseView,
+  v: { level: 0 | 1 | 2 | 3; ok: boolean } & RecordView,
   by: FeedReader,
 ): string {
   const who = FEED_READER[by];
@@ -54,13 +76,21 @@ export function levelText(
   // An expired day has no round, so nothing is ever read from the feed for it (level 1 at most).
   if (end === "expired")
     return `Rule-checked. Nobody settled the close in time, so there is no round, and every market of the day voids. ${ON_RECORD}`;
-  if (v.level === 1)
-    return end === "refused"
-      ? `Rule-checked. The round in this record is the last Chainlink round written at or before the bell. ${REFUSED} ${ON_RECORD}`
-      : `Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. ${ON_RECORD}`;
+  const flag = unreadFlag(v);
+  const refused = flag
+    ? `This record says that ${flag} voided the day, so no outcome is computed from the price. Only level 3 reads that from the chain.`
+    : REFUSED;
+  if (v.level === 1) {
+    const round =
+      "Rule-checked. The round in this record is the last Chainlink round written at or before the bell";
+    if (end === "refused") return `${round}. ${refused} ${ON_RECORD}`;
+    return v.anyFinal
+      ? `${round}, its guards pass, and every outcome recomputes. ${ON_RECORD}`
+      : `${round}, and its guards pass. No market is final yet. ${ON_RECORD}`;
+  }
   const read =
     v.level === 2
       ? `Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by ${who}.`
       : "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled.";
-  return end === "refused" ? `${read} ${REFUSED}` : read;
+  return end === "refused" ? `${read} ${refused}` : read;
 }

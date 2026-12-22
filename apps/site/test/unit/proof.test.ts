@@ -9,7 +9,6 @@ import {
   CHAIN_NOTE,
   CHAIN_SKIPPED_TEXT,
   CHAIN_UNREAD_NOTE,
-  CHAIN_VOID_NOTE,
   type CheckRun,
   chainChecksRan,
   chainNote,
@@ -172,7 +171,6 @@ describe("wording", () => {
       OFFLINE_NOTE,
       CHAIN_NOTE,
       CHAIN_UNREAD_NOTE,
-      CHAIN_VOID_NOTE,
       ...Object.values(CHAIN_SKIPPED_TEXT),
     ])
       expect(s).not.toMatch(overclaim);
@@ -186,20 +184,35 @@ describe("wording", () => {
   });
 
   test("recompute lines: an outcome only on a day with a price, and nothing when none ran", () => {
-    expect(recomputeText(true, "price")).toBe(
+    const price = { finalKind: "settled", dayVoid: "NONE", anyFinal: true } as const;
+    const refused = { ...price, dayVoid: "STALE" } as const;
+    const expired = { finalKind: "expired", dayVoid: "NO_PRICE", anyFinal: true } as const;
+    const at = (recomputeOk: boolean | null, level: 1 | 2 | 3 = 2) => ({ level, recomputeOk });
+    expect(recomputeText(at(true), price)).toBe(
       "Outcome recomputed from the price: matches the on-chain result",
     );
-    for (const end of ["refused", "expired"] as const) {
-      expect(recomputeText(true, end)).toBe(
+    for (const day of [refused, expired]) {
+      expect(recomputeText(at(true), day)).toBe(
         "Every market recomputed as void: matches the on-chain result",
       );
     }
-    for (const end of ["price", "refused", "expired"] as const) {
+    for (const dayVoid of ["CORP_ACTION", "ORACLE_PAUSED"] as const) {
+      expect(recomputeText(at(true), { ...refused, dayVoid })).toMatch(
+        /^This record says that an? /,
+      );
+      expect(recomputeText(at(true, 3), { ...refused, dayVoid })).toBe(
+        "Every market recomputed as void: matches the on-chain result",
+      );
+    }
+    for (const day of [price, refused, expired]) {
       // The price, the day's void or an outcome can differ: the failed checks say which.
-      expect(recomputeText(false, end)).toBe(
+      expect(recomputeText(at(false), day)).toBe(
         "Recomputed price, void or outcome: differs from the on-chain result",
       );
-      expect(recomputeText(null, end)).toBe("Not recomputed");
+      expect(recomputeText(at(null), day)).toBe("Not recomputed");
+      // Nothing on chain to compare with yet; a price that does not recompute is still said.
+      expect(recomputeText(at(true), { ...day, anyFinal: false })).toBe("No market is final yet");
+      expect(recomputeText(at(false), { ...day, anyFinal: false })).toContain("differs");
     }
   });
 

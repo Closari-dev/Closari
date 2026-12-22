@@ -414,6 +414,80 @@ describe("closari_get_settlement (spec D13, Chainlink settlement C21)", () => {
     await s.close();
   });
 
+  test("a pause void below level 3 carries the caveat: the flag is the record's word", async () => {
+    const b = bundle();
+    b.close = {
+      ...b.close,
+      dayVoid: "ORACLE_PAUSED",
+      guards: { ...(b.close.guards as proof.Guards), oraclePaused: true },
+    };
+    b.markets = b.markets.map((m) => ({
+      ...m,
+      state: "VOIDED" as const,
+      winner: null,
+      voidReason: "ORACLE_PAUSED" as const,
+      settlePrice8: null,
+    }));
+    const v = asServer(await proof.verifyBundle(b, chainReader().proofReader()), 120);
+    for (const [chain, where] of [
+      [undefined, "level 1 on the record alone"],
+      [chainReader(), "level 2 against the chain"],
+    ] as const) {
+      const s = await connect([route({ ...b, verification: v })], {
+        tools: [getSettlement],
+        chain,
+      });
+      const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+      const text = textOf(r);
+      expect(text).toContain(
+        `checked here at ${where}: checks passed; this record says that an oracle pause voided the day, which only level 3 reads from the chain; matches the server.`,
+      );
+      expect(text).not.toContain("outcomes recompute");
+      await s.close();
+    }
+  });
+
+  test("while every market still trades, no outcome is said to recompute", async () => {
+    const b = bundle();
+    b.markets = b.markets.map((m) => ({
+      ...m,
+      state: "TRADING" as const,
+      winner: null,
+      settlePrice8: null,
+    }));
+    const v = asServer(await proof.verifyBundle(b), 120);
+    const s = await connect([route({ ...b, verification: v })], { tools: [getSettlement] });
+    const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+    expect(textOf(r)).toContain("checks passed; no market is final yet; matches the server.");
+    await s.close();
+  });
+
+  test("an incomplete record gives its reason, not a bad-response error", async () => {
+    const stub = {
+      incomplete: true,
+      reason: "no DayListed row is indexed for the day",
+      token: A(0x7001),
+      ticker: "NVDA",
+      dayId: 20782,
+      date: "2026-11-25",
+      verification: { ...OFFLINE, level: 0, ok: false, checks: {}, recomputeOk: null },
+      summary: { level: 0, verifyOk: false, recomputeOk: null, builtBlock: 120, rpc: "none" },
+    };
+    const s = await connect(
+      [{ method: "GET" as const, path: "/v1/settlements/NVDA/2026-11-25", body: env(stub) }],
+      { tools: [getSettlement] },
+    );
+    for (const verify of [true, false]) {
+      const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25", verify }));
+      expect(r.isError).toBeFalsy();
+      expect(textOf(r)).toContain(
+        "NVDA settlement for 2026-11-25: the server's record is incomplete (no DayListed row is indexed for the day), so there is nothing to check here.",
+      );
+      expect(structured<Partial<Lv>>(r).localVerification).toBeUndefined();
+    }
+    await s.close();
+  });
+
   test("a record that fails on the record alone is not read from the feed", async () => {
     const s = await connect([route({ ...bundle("19000000001"), verification: CHAIN })], {
       tools: [getSettlement],

@@ -20,6 +20,7 @@ import {
   FINAL_BLOCK,
   NEXT_ID,
   PRICE8,
+  pausedBundle,
   REF8,
   ROUND_ID,
   settledBundle,
@@ -636,6 +637,40 @@ describe("levels 2 and 3 (a stub reader)", () => {
       expect([v.level, v.ok]).toEqual([2, true]);
       for (const k of ["close.phase", "chain.after", "chain.phase"]) expect(v.checks[k]).toBe(true);
     });
+  });
+
+  test("the corporate-action and pause flags are the record's word until level 3 reads the token", async () => {
+    const note =
+      "The corporate-action and pause flags come from this record; only level 3 reads them from the chain.";
+    const paused = pausedBundle();
+    // A day settled at a price, relabelled as paused: levels 1 and 2 cannot tell, so the notes say so.
+    const relabelled = await proof.verifyBundle(paused, stubReader(paused));
+    expect([relabelled.level, relabelled.ok, relabelled.recomputeOk]).toEqual([2, true, true]);
+    expect(relabelled.notes).toContain(note);
+    // Level 3 reads the token: the flag is refuted there.
+    const read = await proof.verifyBundle(paused, stubReader(paused, { archive: true }));
+    expect([read.level, read.ok, read.checks["archive.token"]]).toEqual([2, false, false]);
+    expect(read.notes).not.toContain(note);
+
+    const b = settledBundle();
+    const event = edit((x) => {
+      x.close.round = null;
+    });
+    const corp = corpActionBundle();
+    const sameBlock = { archive: true, token: { oraclePaused: true }, tokenBefore: {} };
+    for (const v of [
+      await proof.verifyBundle(event),
+      await proof.verifyBundle(b),
+      await proof.verifyBundle(b, stubReader(b)),
+      await proof.verifyBundle(corp),
+      await proof.verifyBundle(b, stubReader(b, sameBlock)),
+    ])
+      expect(v.notes.filter((n) => n === note)).toHaveLength(1);
+    const level3 = await proof.verifyBundle(b, stubReader(b, { archive: true }));
+    expect(level3.level).toBe(3);
+    // An expired day has no flags: the oracle never looked at the token.
+    for (const v of [level3, await proof.verifyBundle(expiredBundle())])
+      expect(v.notes).not.toContain(note);
   });
 
   test("level 3 with an archive reader; token state that disagrees stops at level 2", async () => {

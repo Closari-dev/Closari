@@ -167,6 +167,19 @@ export const zSettlement = z.looseObject({
     .optional(),
 });
 export type Settlement = z.infer<typeof zSettlement>;
+/** The stub that the indexer stores for a day whose record it cannot build: a reason, and no close or markets. */
+export const zIncompleteSettlement = z.looseObject({
+  incomplete: z.literal(true),
+  reason: z.string(),
+  token: zAddr,
+  ticker: z.string(),
+  dayId: z.number().int(),
+  date: z.string(),
+});
+export type IncompleteSettlement = z.infer<typeof zIncompleteSettlement>;
+export const zSettlementAnswer = z.union([zIncompleteSettlement, zSettlement]);
+export const isIncomplete = (s: Settlement | IncompleteSettlement): s is IncompleteSettlement =>
+  s.incomplete === true;
 
 export const zGeo = z.looseObject({ blocked: z.boolean(), mode: z.string() });
 export type Geo = z.infer<typeof zGeo>;

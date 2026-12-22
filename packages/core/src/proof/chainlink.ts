@@ -288,6 +288,8 @@ function failed(notes: string[]): BundleCheck {
 
 const MARKETS_NOTE =
   "The market list and the markets' on-chain states come from this record; they were not read from the chain.";
+const FLAGS_NOTE =
+  "The corporate-action and pause flags come from this record; only level 3 reads them from the chain.";
 const PHASE_END_NOTE =
   "This record does not show whether the old phase had a later round before the bell; level 2 reads that from the feed.";
 
@@ -380,6 +382,8 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
     if (c.after?.kind === "phaseEnd" && checks["chain.after"] === undefined)
       notes.push(PHASE_END_NOTE);
   }
+  // Levels 1 and 2 follow the record's corporate-action and pause flags; an expired day has none.
+  if (kind !== "expired" && checks["archive.token"] === undefined) notes.push(FLAGS_NOTE);
   notes.push(MARKETS_NOTE);
   return {
     level,

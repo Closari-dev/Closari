@@ -1,6 +1,6 @@
 import { proof, settlement } from "@closari/core";
 import { z } from "zod";
-import type { Settlement } from "../api/types.ts";
+import { isIncomplete, type Settlement } from "../api/types.ts";
 import { FIELD, plural, SETTLEMENT_TEXT as ST, VERIFY_FAILED } from "../copy.ts";
 import { defineTool, READ, zDate, zTicker } from "./define.ts";
 
@@ -152,6 +152,17 @@ function whereText(lv: LocalVerification): string {
     : ST.onRecord;
 }
 
+/** The summary's word on the recompute. A void that rests on a flag nobody read is said to be the record's word, and
+ *  nothing is said to recompute before a market is final. */
+function recomputeText(d: Settlement, lv: LocalVerification & { level: number }): string {
+  if (lv.recomputeOk === null) return ST.notRecomputed;
+  if (!lv.recomputeOk) return ST.noRecompute;
+  const record = settlement.recordView(d as unknown as proof.Bundle);
+  const flag = settlement.unreadFlag({ ...record, level: lv.level });
+  if (flag) return `${ST.recordSays} ${flag} ${ST.flagUnread}`;
+  return record.anyFinal ? ST.recomputes : ST.noneFinal;
+}
+
 export const getSettlement = defineTool({
   name: "closari_get_settlement",
   input: z.object({
@@ -163,6 +174,12 @@ export const getSettlement = defineTool({
   async run({ api, chain }, i) {
     const r = await api.settlement(i.ticker.toUpperCase(), i.date);
     const d = r.data;
+    if (isIncomplete(d))
+      return {
+        summary: `${d.ticker} settlement for ${d.date}: ${ST.incomplete} (${d.reason}), ${ST.nothingToCheck}.`,
+        data: d,
+        meta: r.meta,
+      };
     const c = d.close;
     const roundPart = c.round ? `, Chainlink round ${c.round.roundId}` : `, ${ST.noRound}`;
     const voidPart = c.dayVoid !== "NONE" ? `, day void ${c.dayVoid}` : "";
@@ -173,7 +190,7 @@ export const getSettlement = defineTool({
     const tail =
       lv.level === null
         ? VERIFY_FAILED
-        : `checked here at level ${lv.level} ${whereText(lv)}: ${lv.ok ? ST.checksPassed : failed > 0 ? plural(failed, ST.checkFailed, ST.checksFailed) : ST.checksFailed}; ${lv.recomputeOk === null ? ST.notRecomputed : lv.recomputeOk ? ST.recomputes : ST.noRecompute}; ${serverText(d.verification, { ...lv, level: lv.level })}`;
+        : `checked here at level ${lv.level} ${whereText(lv)}: ${lv.ok ? ST.checksPassed : failed > 0 ? plural(failed, ST.checkFailed, ST.checksFailed) : ST.checksFailed}; ${recomputeText(d, { ...lv, level: lv.level })}; ${serverText(d.verification, { ...lv, level: lv.level })}`;
     return {
       summary: `${head}; ${tail}.`,
       data: d,

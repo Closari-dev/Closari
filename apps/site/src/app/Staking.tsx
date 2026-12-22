@@ -35,7 +35,7 @@ import { ConnectPrompt, Empty, type Figure, Figures, Page, Panel } from "./PageP
 
 const REFRESH_MS = 15_000;
 const COPY =
-  "Staked $CLSR gives a discount on the base fee only. It is never a share of fees, revenue or pool assets. Stake counts after a 7-day warm-up. Unstaking is instant and takes the warming stake first.";
+  "Staked $CLSR gives a discount on the base fee only. It is never a share of fees, revenue or pool assets. Stake counts after a 7-day warm-up. Unstaking is instant while the CLSR token allows transfers, and takes the warming stake first.";
 
 type Mine = {
   balance: bigint;

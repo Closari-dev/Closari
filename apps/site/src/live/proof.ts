@@ -37,9 +37,6 @@ export type ChainSkipped = keyof typeof CHAIN_SKIPPED_TEXT;
 export const CHAIN_UNREAD_NOTE =
   "This browser could not read part of the Chainlink feed through this site's network connection, so the chain checks that needed those reads did not run. The level shown is what the record alone supports.";
 
-export const CHAIN_VOID_NOTE =
-  "Below level 3, corporate-action and oracle-pause voids are taken from the record, not recomputed.";
-
 const LEVEL_CELL: Readonly<Record<Level, string>> = {
   0: "not checked",
   1: "rule-checked",
@@ -65,13 +62,37 @@ export const RECOMPUTE_CELL = {
 
 /** The recompute line under a run's checks; null when none ran. A day without a settlement price has no outcome: what
  *  was recomputed is the void of every market. A mismatch can be the price, the day's void or an outcome, and the
- *  failed checks above the line say which. */
-export function recomputeText(ok: boolean | null, end: settlement.DayEnd): string {
-  if (ok === null) return RECOMPUTE_CELL.none;
-  if (!ok) return "Recomputed price, void or outcome: differs from the on-chain result";
+ *  failed checks above the line say which. No match is claimed before a market is final, nor for a void that rests on
+ *  a flag that nobody read. */
+export function recomputeText(
+  v: { level: number; recomputeOk: boolean | null },
+  record: settlement.RecordView,
+): string {
+  if (v.recomputeOk === null) return RECOMPUTE_CELL.none;
+  if (!v.recomputeOk) return "Recomputed price, void or outcome: differs from the on-chain result";
+  if (!record.anyFinal) return "No market is final yet";
+  const flag = settlement.unreadFlag({ ...record, level: v.level });
+  if (flag)
+    return `This record says that ${flag} voided the day, and every final market in it is void.`;
   const what =
-    end === "price" ? "Outcome recomputed from the price" : "Every market recomputed as void";
+    settlement.dayEnd(record) === "price"
+      ? "Outcome recomputed from the price"
+      : "Every market recomputed as void";
   return `${what}: matches the on-chain result`;
+}
+
+/** A market's cell: `ran` is false when nothing was recomputed; `matches` is null while the market still trades. */
+export function marketCell(ran: boolean, matches: boolean | null): string {
+  if (!ran) return RECOMPUTE_CELL.none;
+  return matches === null ? RECOMPUTE_CELL.trading : recomputeCell(matches);
+}
+
+/** Why the indexer could not build this day's record, or null for a whole one. Such a record has no close, no round
+ *  and no markets (apps/indexer proofs/bundle.ts), so it is asked before any of them is read. */
+export function incompleteReason(b: Settlement): string | null {
+  const r = b as { incomplete?: unknown; reason?: unknown };
+  if (r.incomplete !== true) return null;
+  return typeof r.reason === "string" ? noUrls(r.reason) : "no reason was stored";
 }
 
 /** A settlement row's recompute cell; null means not recomputed or the record is unverifiable. */

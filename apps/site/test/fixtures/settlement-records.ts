@@ -1,5 +1,6 @@
-// Variants of settlement.json for the settlement page's tests: an expired day, a day that a guard voided, a record that
-// fails a check and a malformed one, each with the verification core gives it (as the indexer stores it), and a client
+// Variants of settlement.json for the settlement page's tests: an expired day, a day that a guard voided, one that the
+// record calls paused, one whose markets still trade, a record that fails a check, a malformed one and an incomplete one,
+// each with the verification core gives it (as the indexer stores it), and a client
 // that answers a record's Chainlink feed.
 import { proof } from "@closari/core";
 import type { PublicClient } from "viem";
@@ -31,7 +32,10 @@ export async function verified(b: Settlement, reader?: proof.ChainReader): Promi
   };
 }
 
-function voidMarkets(b: Settlement, voidReason: "NO_PRICE" | "STALE" | "BAD_PRICE"): void {
+function voidMarkets(
+  b: Settlement,
+  voidReason: "NO_PRICE" | "STALE" | "BAD_PRICE" | "ORACLE_PAUSED",
+): void {
   b.markets = b.markets.map((m) => {
     const n = BigInt(m.edges8.length + 1);
     return {
@@ -83,6 +87,57 @@ export function refusedRecord(): Promise<Settlement> {
   };
   voidMarkets(b, "STALE");
   return verified(b);
+}
+
+/** The priced day relabelled as paused, with its markets voided: nothing below level 3 can tell. */
+export function pausedRecord(): Settlement {
+  const b = settledRecord();
+  if (!b.close.guards) throw new Error("the fixture has guards");
+  b.close = {
+    ...b.close,
+    dayVoid: "ORACLE_PAUSED",
+    guards: { ...b.close.guards, oraclePaused: true },
+  };
+  voidMarkets(b, "ORACLE_PAUSED");
+  return b;
+}
+
+/** Between settleClose and settleMarkets: the close is final, and every market still trades. */
+export function tradingRecord(): Promise<Settlement> {
+  const b = settledRecord();
+  b.markets = b.markets.map((m) => ({
+    ...m,
+    state: "TRADING",
+    winner: null,
+    voidReason: null,
+    voidPricesWad: [],
+    settlePrice8: null,
+    recomputed: null,
+  }));
+  return verified(b);
+}
+
+/** What the indexer stores for a day whose record it cannot build (apps/indexer proofs/bundle.ts storeIncomplete). */
+export function incompleteRecord(): Settlement {
+  const { token, ticker, dayId, date, summary, verification } = settledRecord();
+  const reason = "no DayListed row is indexed for the day";
+  return {
+    incomplete: true,
+    reason,
+    token,
+    ticker,
+    dayId,
+    date,
+    summary: { ...summary, level: 0, verifyOk: false, recomputeOk: null },
+    verification: {
+      ...verification,
+      level: 0,
+      ok: false,
+      checks: { "bundle.complete": false },
+      notes: [`bundle: incomplete, ${reason}`],
+      recomputeOk: null,
+    },
+  } as unknown as Settlement;
 }
 
 /** The close round's answer was zero: the day is void, and the stored price is 0. */

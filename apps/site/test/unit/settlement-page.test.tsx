@@ -4,17 +4,25 @@ import { proof, settlement } from "@closari/core";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type Live, LiveContext } from "../../src/app/context.ts";
-import { BrowserPanel, NoRecord, SettlementRecord } from "../../src/app/Settlement.tsx";
+import {
+  BrowserPanel,
+  marketFacts,
+  NoRecord,
+  SettlementRecord,
+} from "../../src/app/Settlement.tsx";
 import { Picker } from "../../src/app/Settlements.tsx";
 import type { Settlement, StatusSettlement } from "../../src/live/api/types.ts";
-import { checkInBrowser } from "../../src/live/proof.ts";
+import { browserRun, checkInBrowser } from "../../src/live/proof.ts";
 import {
   expiredRecord,
   failedRecord,
   fakeClient,
+  incompleteRecord,
   malformedRecord,
+  pausedRecord,
   refusedRecord,
   settledRecord,
+  tradingRecord,
   verified,
 } from "../fixtures/settlement-records.ts";
 
@@ -42,6 +50,7 @@ const panel = async (b: Settlement, client = fakeClient(settledRecord())) =>
   );
 const NO_OUTCOME = "Outcome recomputed from the price";
 const VOID_LINE = "Every market recomputed as void: matches the on-chain result";
+const NOT_FINAL = "Not final yet";
 
 describe("find a settlement", () => {
   const row = (date: string, final: boolean) =>
@@ -105,6 +114,55 @@ describe("settlement page", () => {
       expect(s).not.toContain(NO_OUTCOME);
       expect(s).not.toContain("every outcome recomputes");
     }
+  });
+
+  test("a pause void below level 3 is what the record says, on both panels, never a checked void", async () => {
+    const plain = pausedRecord();
+    const b = await verified(plain, proof.viemChainReader(fakeClient(plain), false));
+    expect([b.verification?.level, b.verification?.ok]).toEqual([2, true]);
+    for (const s of [page(b), await panel(b, fakeClient(b))]) {
+      expect(s).toContain(
+        "This record says that an oracle pause voided the day, so no outcome is computed from the price. Only level 3 reads that from the chain.",
+      );
+      expect(s).toContain(
+        "This record says that an oracle pause voided the day, and every final market in it is void.",
+      );
+      expect(s).toContain(
+        "The corporate-action and pause flags come from this record; only level 3 reads them from the chain.",
+      );
+      expect(s).not.toContain("A guard refused that round");
+      expect(s).not.toContain(VOID_LINE);
+    }
+    // Level 3 read the token at the settlement block: the void is checked there.
+    const v = b.verification as proof.Verification;
+    const t = page({ ...b, verification: { ...v, level: 3, rpc: "archive", notes: [] } });
+    expect(t).toContain("A guard refused that round, so the day is void");
+    expect(t).toContain(VOID_LINE);
+    expect(t).not.toContain("This record says that");
+  });
+
+  test("while every market still trades, no text claims a match", async () => {
+    const b = await tradingRecord();
+    for (const s of [page(b), await panel(b, fakeClient(b))]) {
+      expect(s).toContain("No market is final yet");
+      expect(s).not.toMatch(/matches the on-chain result|every outcome recomputes/i);
+    }
+    const run = browserRun(await checkInBrowser(b, fakeClient(b)));
+    for (const m of marketFacts(b, run)) expect([m.api, m.browser]).toEqual([NOT_FINAL, NOT_FINAL]);
+    // A record that could not be recomputed is not "Not final yet" in either column.
+    const bad = await verified({ ...b, tieBandBps: 500 });
+    const none = browserRun(await checkInBrowser(bad, null));
+    for (const m of marketFacts(bad, none))
+      expect([m.api, m.browser]).toEqual(["Not recomputed", "Not recomputed"]);
+  });
+
+  test("an incomplete record shows its reason and nothing else of the record", () => {
+    const t = page(incompleteRecord());
+    expect(t).toContain(
+      "Closari's indexer stored this record as incomplete: no DayListed row is indexed for the day.",
+    );
+    expect(t).not.toContain("Settlement price");
+    expect(t).not.toContain("Check in this browser");
   });
 
   test("a record that was checked and failed says that checks failed, never 'Not checked'", async () => {
