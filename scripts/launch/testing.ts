@@ -27,6 +27,7 @@ const FILLED: RawManifest = {
     treasury: { address: synthetic(0x23), owners: signers(0x51, 3), threshold: 2 },
     seed: { address: synthetic(0x24), owners: signers(0x61, 3), threshold: 2 },
   },
+  timelock: { finalDelayBy: "2027-03-03" },
   clsr: { stakingDeployer: synthetic(0x12) },
   fees: { launchPeriod: { endDate: "2027-03-03" } },
   pool: {
