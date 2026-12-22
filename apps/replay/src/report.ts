@@ -1,8 +1,9 @@
 // The replay report (M8 spec §6.6): every gate with its value, limit and result, for the launch profile and for the
 // production one. A number that has no data behind it is "not measured", and a gate without a number is not passed.
-import { type calendar, settlement } from "@closari/core";
+import { calendar, settlement } from "@closari/core";
 import { RULES, replay } from "./reference.ts";
 import { PROFILES, type Profile } from "./settings.ts";
+import { budgetGate, simulate, TRADING } from "./simulate.ts";
 import type { Dataset, DayResult, Expected, Outcome } from "./types.ts";
 
 type Listed = DayResult & Exclude<Expected, { refused: string }>;
@@ -29,8 +30,8 @@ export type Gate = {
   basis: string;
   status: "pass" | "fail" | "not measured";
 };
-/** `resolved`: the markets that have a winner. `decided`: those whose winner the feed already gave at that time. */
-export type Decided = { minutesBefore: number; markets: number; resolved: number; decided: number };
+/** `resolved`: the markets that have a winner. `decided`: those whose winner the feed already gave when trading ended. */
+export type Decided = { markets: number; resolved: number; decided: number };
 export type StockRow = {
   ticker: string;
   tokenDays: number;
@@ -48,11 +49,12 @@ export type Section = {
   edgeBps: readonly number[];
   budget: string;
   gates: Gate[];
-  halt: { above: Decided[]; range: Decided[]; recommendation: "15:50" | "15:30" };
+  /** For information: what the feed already gave when trading ended. */
+  decided: { above: Decided; range: Decided };
   byStock: StockRow[];
 };
 export type Report = {
-  format: 1;
+  format: 2;
   window: { from: string; end: string; days: number };
   source: Source;
   /** Whether every gate of the profile passed. */
@@ -70,11 +72,8 @@ export type Report = {
   notMeasured: string[];
 };
 
-/** The bps of the strikes and edges that the halt question looks at. */
+/** The strikes that both profiles have. */
 const NEAR_BPS = 150;
-/** The bell is at 16:00 on every listed day, so these are 15:50, the halt of the contracts, and 15:30. */
-const HALTS = [10, 30];
-const DECIDED_LIMIT = 0.95;
 
 const skipped = (o: Outcome) => typeof o === "string" && o.startsWith("SKIP_");
 const ties = (os: Outcome[]) => os.filter((o) => o === "TIE_ZONE").length;
@@ -113,19 +112,18 @@ function stockRow(ticker: string, rows: DayResult[]): StockRow {
   return { ticker, tokenDays: rows.length, refused, dayVoids, skippedMarkets, ...row };
 }
 
-/** For the strikes nearest to the reference and for the range: how many winners the last round before a halt gave. */
-function decidedBefore(
+/** For the strikes nearest to the reference and for the range: how many winners the last round before the halt gave. */
+function decidedAtHalt(
   d: Dataset,
   profile: Profile,
   rows: Listed[],
-  minutesBefore: number,
 ): { above: Decided; range: Decided } {
   const near = PROFILES[profile].strikeBps.flatMap((b, i) => (Math.abs(b) === NEAR_BPS ? [i] : []));
-  const none = { minutesBefore, markets: 0, resolved: 0, decided: 0 };
+  const none = { markets: 0, resolved: 0, decided: 0 };
   const [above, range] = [{ ...none }, { ...none }];
   for (const r of rows) {
     if (r.close.dayVoid !== "NONE") continue;
-    const at = bellOf(d, r.iso) - minutesBefore * 60;
+    const at = calendar.haltTs(sessionOf(d, r.iso));
     const seen = (d.rounds[r.ticker] ?? []).filter((x) => x.updatedAt <= at);
     const last = seen.at(-1);
     const band = d.manifest.tickers.find((t) => t.ticker === r.ticker)?.tieBandBps;
@@ -157,20 +155,12 @@ const sessionOf = (d: Dataset, iso: string) =>
   d.sessions.find((s) => s.iso === iso) as calendar.Session;
 const bellOf = (d: Dataset, iso: string): number => sessionOf(d, iso).closeTs;
 
-/** Both rates above 95%: the last minutes trade on results that are already known. Counted on the markets that have a
- *  winner, because no round before the bell can give the result of a market that ties. */
-export function haltAdvice(above: Decided, range: Decided): "15:50" | "15:30" {
-  const known = ({ decided, resolved }: Decided) =>
-    resolved > 0 && decided / resolved > DECIDED_LIMIT;
-  return known(above) && known(range) ? "15:30" : "15:50";
-}
-
 function section(
   d: Dataset,
   profile: Profile,
   mismatches: { logic: Mismatches; fork: Mismatches },
 ): Section {
-  const { strikeBps, edgeBps, budget, stocks: chosen, aboveTieLimit } = PROFILES[profile];
+  const { strikeBps, edgeBps, stocks: chosen, aboveTieLimit } = PROFILES[profile];
   const all = replay(d, RULES, PROFILES[profile]);
   const stocks = chosen ?? d.manifest.tickers.map((t) => t.ticker);
   const rows = all.filter((r) => stocks.includes(r.ticker));
@@ -196,6 +186,10 @@ function section(
     "missing" in m
       ? { value: null, basis: m.missing }
       : { value: m.count, basis: `${m.tokenDays} token-days, every value` };
+
+  // One skilled trader on these days (simulate.ts). The gate asks for the budgets only.
+  const trading = { ...TRADING, baseFeeBps: PROFILES[profile].baseFeeBps };
+  const budget = budgetGate(simulate(d, PROFILES[profile], trading));
 
   const gates = [
     gate({
@@ -255,28 +249,22 @@ function section(
     }),
     gate({
       id: "pool-loss-above-budget",
-      name: "Simulated markets that cost the pool more than their budget",
+      name: "Budget gate: simulated markets that could cost the pool more than their budget",
       rule: "at most",
       unit: "count",
       limit: 0,
-      value: null,
-      basis: "the trading simulation is not built yet",
+      value: budget.above,
+      basis: `${budget.markets} simulated markets, at every moment and for every result`,
     }),
   ];
-  const at = HALTS.map((m) => decidedBefore(d, profile, listed, m));
-  const [now] = at as [{ above: Decided; range: Decided }];
   return {
     profile,
     stocks,
     strikeBps,
     edgeBps,
-    budget: String(budget),
+    budget: String(PROFILES[profile].budget),
     gates,
-    halt: {
-      above: at.map((x) => x.above),
-      range: at.map((x) => x.range),
-      recommendation: haltAdvice(now.above, now.range),
-    },
+    decided: decidedAtHalt(d, profile, listed),
     byStock,
   };
 }
@@ -337,7 +325,7 @@ export function buildReport(
     sections.map((s) => [s.profile, s.gates.every((g) => g.status === "pass")]),
   ) as Report["passed"];
   return {
-    format: 1,
+    format: 2,
     window: { from: listed[0]?.iso ?? "", end: d.manifest.window.end, days: listed.length },
     source,
     passed,
@@ -349,8 +337,7 @@ export function buildReport(
         .map((t) => `${ticker} ${t.iso}`),
     ),
     notMeasured: [
-      "What the pool gains and loses for each market, by fee and budget: this needs the trading simulation.",
-      "The bounties and the gas of a day: this needs the trading simulation and the keeper's gas report.",
+      "The bounties and the gas of a day.",
       "The prices that a void market pays: nobody trades in the logic replay.",
       "Whether the pool has room for every market of a day: the replay's pool is made large enough.",
       "The token's price against the share's: no file with share closes was supplied.",
@@ -370,7 +357,6 @@ const bps = (list: readonly number[]) =>
   list.map((b) => `${b > 0 ? "+" : "-"}${Math.abs(b) / 100}%`).join(", ");
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
-const HALT_NAME: Record<number, string> = { 10: "15:50", 30: "15:30" };
 const RESULT = { pass: "pass", fail: "**fail**", "not measured": "**not measured**" } as const;
 
 export function verdict(s: Section): string {
@@ -390,23 +376,24 @@ const gateTable = (s: Section) =>
     ]),
   );
 
-function haltTable(s: Section): string {
-  const rows = (kind: string, list: Decided[]) =>
-    list.map((x) => [
-      kind,
-      HALT_NAME[x.minutesBefore] ?? "",
-      x.resolved === 0
-        ? "no data"
-        : `${percent(x.decided / x.resolved)} (${x.decided} of ${x.resolved})`,
-      x.markets === 0
-        ? "no data"
-        : `${percent(x.decided / x.markets)} (${x.decided} of ${x.markets})`,
-    ]);
-  return table(
-    ["Markets", "At", "Decided, of those with a winner", "Decided, of all"],
-    [...rows("ABOVE at 1.5%", s.halt.above), ...rows("RANGE", s.halt.range)],
+const decidedTable = (sections: Section[]) =>
+  table(
+    ["Stocks", "Markets", "Decided at 9:30, of those with a winner", "Decided at 9:30, of all"],
+    sections.flatMap((s) =>
+      [["ABOVE at 1.5%", s.decided.above] as const, ["RANGE", s.decided.range] as const].map(
+        ([kind, x]) => [
+          s.stocks.length > 5 ? `all ${s.stocks.length}` : s.stocks.join(", "),
+          kind,
+          x.resolved === 0
+            ? "no data"
+            : `${percent(x.decided / x.resolved)} (${x.decided} of ${x.resolved})`,
+          x.markets === 0
+            ? "no data"
+            : `${percent(x.decided / x.markets)} (${x.decided} of ${x.markets})`,
+        ],
+      ),
+    ),
   );
-}
 
 const stockTable = (s: Section) =>
   table(
@@ -430,30 +417,6 @@ const stockTable = (s: Section) =>
     }),
   );
 
-/** One sentence, whether the profiles agree or not. */
-function advice(r: Report): string {
-  const times = [...new Set(r.sections.map((s) => s.halt.recommendation))];
-  if (times.length > 1)
-    return `${r.sections.map((s) => `${s.halt.recommendation} for the ${s.profile} profile`).join(", ")}.`;
-  return times[0] === "15:50" ? "stay at 15:50, as the contracts do." : "move to 15:30.";
-}
-
-/** What the earlier halt would change, in percentage points of the winners that are decided. */
-function haltChange(r: Report): string {
-  const rate = (x?: Decided) => (x && x.resolved > 0 ? x.decided / x.resolved : null);
-  const points = r.sections
-    .flatMap((s) => [s.halt.above, s.halt.range])
-    .flatMap(([late, early]) => {
-      const [a, b] = [rate(late), rate(early)];
-      return a === null || b === null ? [] : [Math.abs(a - b) * 100];
-    });
-  if (points.length === 0) return "";
-  const [least, most] = [Math.min(...points), Math.max(...points)];
-  const small =
-    most < 5 ? " An earlier halt would leave traders with nearly the same knowledge." : "";
-  return `Twenty minutes earlier the rates differ by ${least.toFixed(1)} to ${most.toFixed(1)} percentage points.${small}`;
-}
-
 const TITLE: Record<Profile, string> = {
   launch: "The launch profile",
   production: "The production profile",
@@ -464,11 +427,9 @@ export function renderReport(r: Report): string {
   const parts = [
     `# Settlement replay: ${w.days} trading days to ${w.end}`,
     `Every trading day from ${w.from} to ${w.end} was listed and settled again, from the Chainlink rounds and token states recorded on chain 4663. It was done twice, by the contracts and by a separate reference in TypeScript, and the two are compared value by value.`,
-    [
-      ...r.sections.map((s) => `- **${TITLE[s.profile]}:** ${verdict(s)}.`),
-      `- **When trading stops:** ${advice(r)}`,
-    ].join("\n"),
+    [...r.sections.map((s) => `- **${TITLE[s.profile]}:** ${verdict(s)}.`)].join("\n"),
     "A gate without data does not pass. Early closes are left out, because the keeper does not list them.",
+    "The team funds the pool. The pool's simulated result is not part of this report.",
   ];
   for (const s of r.sections)
     parts.push(
@@ -479,10 +440,9 @@ export function renderReport(r: Report): string {
       stockTable(s),
     );
   parts.push(
-    "## When trading stops",
-    "The contracts stop trading at 15:50. A market is decided at a time when the feed's last round then lies outside the tie zone and gives the winner that the bell gives. If more than 95% of the winners are decided at 15:50, for the strikes and for the range, the rule is to stop at 15:30 instead. It counts the markets that have a winner: no earlier round can give the result of a market that ends in the tie zone.",
-    ...r.sections.flatMap((s) => [`${s.stocks.join(", ")}:`, haltTable(s)]),
-    `**Recommendation: ${advice(r)}** ${haltChange(r)}`,
+    "## What is known when trading ends",
+    "For information. Trading ends when the session opens, at 9:30 New York time; the result follows after the close at 16:00. A market is decided at 9:30 when the feed's last round then lies outside the tie zone and gives the winner that the bell gives. No round before the bell can give the result of a market that ends in the tie zone, so the rate is shown for the markets with a winner and for all of them.",
+    decidedTable(r.sections),
     "## The feeds",
     [
       `- Age of the close round at the bell: median ${clock(rounds.ageAtBell.median)}, 95% within ${clock(rounds.ageAtBell.p95)}, longest ${clock(rounds.ageAtBell.longest)} (${rounds.ageAtBell.longestOn}). The limit is 24 h 15 min.`,

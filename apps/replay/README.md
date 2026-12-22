@@ -112,7 +112,7 @@ clock while the feed moves in steps of 0.5%, that there are several traders, and
 ## The report
 
 `bun run replay report <id>` writes every gate of M8 spec §6.6 with its value, limit and result, for the launch profile and
-for the production one. Run both profiles before it. A gate without data is "not measured" and does not pass. The report
+for the production one. The budget gate comes from the simulation. Run both profiles before it. A gate without data is "not measured" and does not pass. The report
 names the dataset by the hash of its `manifest.json` and the contracts by the git tree of `contracts/src`. It refuses to run
 on uncommitted code, and does not count a replay that ran on other contracts or data.
 

@@ -1,14 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { readDataset } from "../../src/dataset.ts";
-import {
-  buildReport,
-  type Decided,
-  haltAdvice,
-  type Mismatches,
-  renderReport,
-  type Section,
-} from "../../src/report.ts";
+import { buildReport, type Mismatches, renderReport, type Section } from "../../src/report.ts";
+
+setDefaultTimeout(60_000);
 
 const d = readDataset(join(import.meta.dir, "../../../../replay/datasets/synthetic"));
 const source = {
@@ -18,7 +13,9 @@ const source = {
 const same: Mismatches = { count: 0, tokenDays: 35 };
 const report = (logic: Mismatches = same, fork: Mismatches = same, data = d) =>
   buildReport(data, source, { launch: { logic, fork }, production: { logic, fork } });
-const production = (r = report()) => r.sections[1] as Section;
+/** One report for the tests that change nothing: each one simulates every market again. */
+const BASE = report();
+const production = (r = BASE) => r.sections[1] as Section;
 const gateOf = (s: Section, id: string) => {
   const g = s.gates.find((x) => x.id === id);
   if (!g) throw new Error(`no gate ${id}`);
@@ -78,17 +75,26 @@ describe("the gates on the synthetic dataset, counted by hand", () => {
     expect(c?.tokenDays).toBe(11);
   });
 
-  test("decided at 15:50: all but two strikes and two ranges", () => {
-    // Of the 52 near strikes 4 tie, of the 26 ranges 4. Ten minutes before the bell SYNA's Nov 17 stood at 101.20, in the
-    // zone of 101.5, and SYNB's Dec 3 at 257.60, in the zone of 258.5: each leaves one strike and the range open.
-    const { above, range } = production().halt;
-    expect(above[0]).toEqual({ minutesBefore: 10, markets: 52, resolved: 48, decided: 46 });
-    expect(range[0]).toEqual({ minutesBefore: 10, markets: 26, resolved: 22, decided: 20 });
-    expect(above[1]?.minutesBefore).toBe(30);
+  test("decided when trading ends at the open", () => {
+    // 26 days without a void, two near strikes and a range each. Of the strikes 4 tie, of the ranges 4.
+    const { above, range } = production().decided;
+    expect(above).toMatchObject({ markets: 52, resolved: 48 });
+    expect(range).toMatchObject({ markets: 26, resolved: 22 });
+    // By hand for one day: SYNA on 2026-11-17 alone, strikes 98.5 and 101.5. The feed moves in a straight line from 100
+    // to 101.20, 5,400 s before the bell, so at the open it is between the two and outside both tie zones: all three
+    // winners of the close at 100.60 are given already.
+    const one = structuredClone(d);
+    one.manifest.tickers = one.manifest.tickers.slice(0, 1);
+    one.tokens.SYNA = one.tokens.SYNA?.slice(0, 1) ?? [];
+    const alone = production(report(same, same, one)).decided;
+    expect(alone).toEqual({
+      above: { markets: 2, resolved: 2, decided: 2 },
+      range: { markets: 1, resolved: 1, decided: 1 },
+    });
   });
 
   test("the feeds: SYNB changes its aggregator six times and SYNC once", () => {
-    const { phaseChanges, ageAtBell } = report().rounds;
+    const { phaseChanges, ageAtBell } = BASE.rounds;
     expect(phaseChanges).toBe(7);
     expect(ageAtBell).toMatchObject({ longest: 87_301, longestOn: "SYNA 2026-12-04" });
   });
@@ -107,9 +113,17 @@ describe("a gate passes only on data", () => {
     expect(gateOf(one, "fork-mismatches").status).toBe("fail");
   });
 
-  test("the pool's simulated loss has no data, so no profile passes as a whole", () => {
-    expect(gateOf(production(), "pool-loss-above-budget").status).toBe("not measured");
-    expect(report().passed).toEqual({ launch: false, production: false });
+  test("the budget gate comes from the simulation, and a profile passes only as a whole", () => {
+    expect(gateOf(production(), "pool-loss-above-budget")).toMatchObject({
+      value: 0,
+      status: "pass",
+    });
+    expect(gateOf(production(), "pool-loss-above-budget").basis).toStartWith(
+      "238 simulated markets",
+    );
+    // All 34 listed days, 7 markets each: a day that ends void is traded as well.
+    // Two gates of the synthetic data fail on purpose, and the launch profile has none of its stocks.
+    expect(BASE.passed).toEqual({ launch: false, production: false });
   });
 
   test("unknown token states leave the day voids unmeasured, and are listed", () => {
@@ -125,7 +139,7 @@ describe("a gate passes only on data", () => {
   });
 
   test("the launch profile has its own stocks, and nothing is measured without them", () => {
-    const [launch] = report().sections;
+    const [launch] = BASE.sections;
     expect(launch?.stocks).toEqual(["NVDA", "TSLA", "PLTR"]);
     expect(gateOf(launch as Section, "above-ties")).toMatchObject({
       limit: 0.1,
@@ -133,19 +147,6 @@ describe("a gate passes only on data", () => {
       status: "not measured",
     });
   });
-});
-
-test("the halt moves only when more than 95% of both kinds are decided", () => {
-  const at = (decided: number, resolved = 100): Decided => ({
-    minutesBefore: 10,
-    markets: resolved,
-    resolved,
-    decided,
-  });
-  expect(haltAdvice(at(96), at(96))).toBe("15:30");
-  expect(haltAdvice(at(95), at(99))).toBe("15:50");
-  expect(haltAdvice(at(99), at(95))).toBe("15:50");
-  expect(haltAdvice(at(0, 0), at(0, 0))).toBe("15:50");
 });
 
 test("the text names every gate, its result and the sources, and has no hole in it", () => {
@@ -157,10 +158,12 @@ test("the text names every gate, its result and the sources, and has no hole in 
     "| not measured | at most 0 | **not measured** | the fork replay has not run |",
   );
   expect(text).toContain(
-    "- **The production profile:** 2 of 7 gates pass, 3 fail, 2 not measured.",
+    "- **The production profile:** 3 of 7 gates pass, 3 fail, 1 not measured.",
   );
-  expect(text).toContain("- **When trading stops:** stay at 15:50, as the contracts do.");
-  expect(text).toMatch(/the rates differ by \d+\.\d to \d+\.\d percentage points/);
+  expect(text).toContain(
+    "The team funds the pool. The pool's simulated result is not part of this report.",
+  );
+  expect(text).toContain("| Decided at 9:30, of those with a winner |");
   expect(text).toContain(source.dataset.manifestSha256);
   expect(text).toContain(source.contracts.tree);
   expect(text.indexOf("## The launch profile")).toBeLessThan(

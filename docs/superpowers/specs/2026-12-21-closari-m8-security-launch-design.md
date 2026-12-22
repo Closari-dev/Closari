@@ -86,7 +86,7 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D14 | Replay sources | Chainlink rounds through the proxy with any 4663 RPC; an archive RPC for token state and the fork replay; no Hermes | Backend §9 data line; amended by the Chainlink settlement design |
 | D15 | Missing data | Every collector and replay test skips with a message naming the missing item. The report marks those metrics "not measured", and the launch check refuses a report with any unmeasured gate metric | none |
 | D16 | Replay window | The 30 trading days ending 7 days before the launch date. A rehearsal runs on the latest 30 days as soon as data allows | Backend §9 |
-| D17 | Halt time | The report computes the "decided by 15:50" rates (§6.6) for the ±1.5% ABOVE strikes and for RANGE markets, and recommends 15:50 or 15:30. The team signs it off. The external review proceeds at 15:50; a later change of `HALT_BEFORE_CLOSE` is a one-constant delta review | Backend §13 item 13; halt is a code constant |
+| D17 | Halt time | Settled by M9 H1: trading ends when the session opens (`haltTs = openTs`). The report gives the "decided at the open" rates (§6.6) for the ±1.5% ABOVE strikes and for RANGE markets as information, without a recommendation | Backend §13 item 13; M9 H1 |
 | D18 | Replay home | A new Bun workspace, `@closari/replay` (`apps/replay`); data in `replay/datasets/<id>/`, reports in `replay/reports/` | none |
 | D19 | Address method | A fresh deployer EOA at nonce 0 and plain `CREATE` at fixed nonces, libraries included. Every address is predicted from the deployer address before broadcast and committed | Backend §10 asks for CREATE2 salts; M1 §4.2 shows the calendar-factory cycle cannot use CREATE2 |
 | D20 | Roles at deploy | The timelock is initialised in the deploy itself: 48 h delay, no admin, proposer the owner multisig, executor open to anyone, cancellers the owner and guardian multisigs. Guardian, treasury and token recipient are constructor values. The deployer never holds a role, so there is nothing to renounce; the post-deploy check still proves it | Backend §8 "deploy, wire, renounce"; M1 obligation 7 |
@@ -249,7 +249,7 @@ from chain 4663:
 
 1. **Does the code settle the way the published rule says?** The TypeScript reference and the Solidity contracts
    agree on every close round, guard, day void and market outcome. Zero mismatches is a hard gate.
-2. **Are the parameters right?** Void rates per kind under the band, guard voids, how often the 15:50 price already
+2. **Are the parameters right?** Void rates per kind under the band, guard voids, how often the 9:30 price already
    decides, and pool P&L under simulated trading.
 
 ### 6.2 Data and where it comes from
@@ -323,23 +323,25 @@ launch day.
 | Tie-zone voids, ABOVE, share of markets | ≤ 8% for the production template (six strikes; measured 7.3%), ≤ 10% for the launch template (±1.5% only; measured 9.6%) |
 | Tie-zone voids, RANGE, share of markets | ≤ 30% (measured 25%) |
 | Solidity and TypeScript mismatches | 0 |
-| Simulated pool loss above budget | none |
+| Budget gate: simulated markets that could cost the pool more than their budget | none |
 | Close round age at the bell, step sizes against the band, phase changes | reported |
 | Residual against share × multiplier, when a share file is supplied | reported |
-| Decided by 15:50 (ABOVE ±1.5% and RANGE) | reported, drives D17 |
-| Pool P&L per market by fee and budget; bounty and gas cost per day | reported |
+| Decided at the open, when trading ends (ABOVE ±1.5% and RANGE) | reported, for information (M9 H1) |
+| Bounty and gas cost per day | reported |
 
 **Two ABOVE limits** (controller default, 2026-12-22). The launch template keeps only the two strikes nearest to the
 reference, and those tie most: the far strikes that bring the average down are not listed. A tie void refunds the
 fees, and the launch sample is small (17 of 178 markets). The rate is watched after the launch: the void rate of the
 days since then is compared with the 10%, and a rate above it is a reason to change the template or the band.
 
-"Decided by 15:50": for a market, the last round at or before 15:50 lies outside every tie zone of the market and
-gives the same outcome as the settlement price. The report gives the rate for the ±1.5% ABOVE strikes and for RANGE
-markets, at 15:50 and at 15:30. It is counted on the markets that have a winner, because no earlier round can give the
-result of a market that ends in the tie zone; the rate over all markets stands beside it. Recommendation rule: if both
-rates exceed 95%, the report recommends moving the halt to 15:30; the team decides (D17). The report states each
+"Decided at the open": for a market, the last round at or before 9:30 ET, when trading ends, lies outside every tie zone
+of the market and gives the same outcome as the settlement price. The report gives the rate for the ±1.5% ABOVE strikes
+and for RANGE markets, counted on the markets that have a winner, because no earlier round can give the result of a market
+that ends in the tie zone; the rate over all markets stands beside it. It is information, not a gate. The report states each
 metric's sample size and which token-days lacked data.
+
+**The pool.** The team funds it and nobody else can deposit (M9 H3). The report shows the budget gate and says that the
+pool's simulated result is not part of it.
 
 ### 6.7 When data is missing
 
@@ -352,7 +354,7 @@ metric's sample size and which token-days lacked data.
 ### 6.8 Replay tests
 
 - Unit: the close round by rule on recorded rounds (current phase, previous phase, none before the bell); each guard
-  and void reason; strikes chained across days; the 15:50 metric; report rendering; the skip messages.
+  and void reason; strikes chained across days; the share decided at the open; report rendering; the skip messages.
 - Synthetic end to end in CI: generate, run layers 1 and 2, compare with zero mismatches, and a deliberately
   altered reference output that the comparison must catch.
 - The fork replay of one real day runs in the fork job when `RPC_4663_ARCHIVE` is set; it skips otherwise.
@@ -629,7 +631,7 @@ sign-off are team items.
 | $CLSR supply and distribution plan; staking tier thresholds | team | yes |
 | Fee split sign-off (80/10/5/5 as a fee split, Backend §13 item 15) | team | yes |
 | Licence (MIT or BUSL) | team | yes |
-| Halt time sign-off from the replay (D17) | team | yes |
+| Halt time: settled by M9 H1 (D17) | team | done |
 | Launch `volBps` and fee values (M2 carry) | team | yes |
 | Multisig signers, multisig deployment on 4663, thresholds | team | yes |
 | Legal review of the block list and a geo and ASN data source with its licence | team | yes |
