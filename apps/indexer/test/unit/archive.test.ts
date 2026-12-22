@@ -2,31 +2,49 @@ import { describe, expect, test } from "bun:test";
 import { BaseError, HttpRequestError, type PublicClient } from "viem";
 import { decideArchive, StartupError } from "../../src/indexer.ts";
 import { probeArchive } from "../../src/reader.ts";
+import { outOfRange } from "../support/index.ts";
 
-const client = (balance: () => unknown, head = 50_000n) =>
+/** A client that answers every balance read with `balance()`, recording the block it was asked at. */
+const client = (balance: () => unknown, asked: (bigint | undefined)[] = []) =>
   ({
-    getBlockNumber: async () => head,
-    getBalance: async (a: { blockNumber: bigint }) => {
+    getBalance: async (a: { blockNumber?: bigint }) => {
+      asked.push(a.blockNumber);
       const v = balance();
       if (v instanceof Error) throw v;
-      return a.blockNumber;
+      return v;
     },
   }) as unknown as PublicClient;
 
 describe("probeArchive", () => {
+  test("it asks for state at the start block, the oldest the indexer needs, and never below block 1", async () => {
+    const asked: (bigint | undefined)[] = [];
+    for (const start of [12_345n, 1n, 0n])
+      expect(
+        await probeArchive(
+          client(() => 0n, asked),
+          start,
+        ),
+      ).toBe(true);
+    expect(asked).toEqual([12_345n, 1n, 1n]);
+  });
+
   test("old state served: true; pruned state: false; anything else is thrown", async () => {
-    expect(await probeArchive(client(() => 0n))).toBe(true);
-    expect(
-      await probeArchive(
-        client(() => new BaseError("missing trie node 0xab (path ) state is not available")),
-      ),
-    ).toBe(false);
-    await expect(
+    const probe = (answer: unknown) =>
       probeArchive(
-        client(() => new HttpRequestError({ url: "https://rpc.example/k", status: 429 })),
-      ),
+        client(() => answer),
+        10n,
+      );
+    expect(await probe(0n)).toBe(true);
+    expect(
+      await probe(new BaseError("missing trie node 0xab (path ) state is not available")),
+    ).toBe(false);
+    expect(await probe(outOfRange(4_500, 10))).toBe(false);
+    // The node has not reached the start block: that says nothing about old state.
+    await expect(probe(outOfRange(5, 10))).rejects.toThrow("requested was 10");
+    await expect(
+      probe(new HttpRequestError({ url: "https://rpc.example/k", status: 429 })),
     ).rejects.toThrow(HttpRequestError);
-    await expect(probeArchive(client(() => new Error("timeout")))).rejects.toThrow("timeout");
+    await expect(probe(new Error("timeout"))).rejects.toThrow("timeout");
   });
 });
 
