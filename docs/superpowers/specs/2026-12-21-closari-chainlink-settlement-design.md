@@ -104,7 +104,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C28 | Database | One new numbered migration replaces the Pyth tables with round evidence tables. Devnet databases rebuild from `START_BLOCK` | M5a P4 |
 | C29 | `openTs` | Stays in `DayInfo` and `Config` for display and the calendar. No settlement logic reads it | none |
 | C30 | Precise settlement | Out of scope. A later oracle contract and factory deployment can replace this one; nothing here blocks that | User decision |
-| C31 | Settle delay | Settlement opens five minutes after the bell: `SETTLE_DELAY = 300` s, a code constant, so the earliest valid second is `C + 301`. A launch aggregator can hide a new round from the proxy it treats as its SVR proxy until a cutoff set by its owner has passed. After the delay every round written at or before the bell is visible for any cutoff up to 300 s, so a caller cannot choose the price by choosing the second (I18). The window still ends at `C + SETTLE_WINDOW`, and no interface changes. The D10 feed check fails a configured proxy that is its aggregator's SVR proxy (§4.1, §13.2, §16) | C5 as planned on 2026-12-21 (`block.timestamp > C`); final review of M8s, 2026-12-22 |
+| C31 | Settle delay | Settlement opens five minutes after the bell: `SETTLE_DELAY = 300` s, a code constant, so the earliest valid second is `C + 301`. A launch aggregator can hide a new round from the proxy it treats as its SVR proxy until a cutoff set by its owner has passed. After the delay every round written at or before the bell is visible for any cutoff up to 300 s, as long as fewer than the aggregator's `maxSyncIterations` newer rounds are still hidden (§4.1), so a caller cannot choose the price by choosing the second (I18). The window still ends at `C + SETTLE_WINDOW`, and no interface changes. The D10 feed check fails a configured proxy that is its aggregator's SVR proxy (§4.1, §13.2, §16) | C5 as planned on 2026-12-21 (`block.timestamp > C`); final review of M8s, 2026-12-22 |
 | C32 | Reference after a multiplier change | A previous close is the reference only when its day was listed with the token's current `uiMultiplier()`, and then as it was stored. After any change the walk stops at that close and the reference is the proxy's latest round, with §8's guards and its id in `refRoundId`. A close is a token price, so it is never restated: no multiplier appears in contract arithmetic (I11, now without an exception), and `lib/PriceMath.sol` is deleted. The rule before it multiplied the close by the change of the multiplier, which put the reference N times too high after an N:1 split (§8) | M1 §4.4 and §8 as planned on 2026-12-21 (the close times the current multiplier over its snapshot); final review of M8s, 2026-12-22 |
 
 ## 4. The close rule
@@ -146,8 +146,17 @@ If a new aggregator ever treated Closari's proxy as its SVR proxy, a `settleClos
 with the round before the true close, because that round would still look like the latest one. The caller would then
 choose between two prices by choosing the second it settles in, which breaks I18. The oracle is immutable, so the
 protection is in the contract from the start: settlement opens only when `block.timestamp > C + SETTLE_DELAY`. By then
-every round with `updatedAt = T ≤ C` is visible on either kind of proxy for any cutoff up to `SETTLE_DELAY`, since
-`T + cutoffTime ≤ C + SETTLE_DELAY < block.timestamp`. A cutoff above 300 s is the limit of this protection (§16).
+every round with `updatedAt = T ≤ C` is visible on a standard proxy, and on an SVR proxy when both of these hold:
+
+- The cutoff is at most `SETTLE_DELAY`, since then `T + cutoffTime ≤ C + SETTLE_DELAY < block.timestamp`.
+- Fewer than the aggregator's `maxSyncIterations` newer rounds are still hidden. For its SVR proxy the aggregator steps
+  back through at most that many rounds to find one whose cutoff has passed. The value is an immutable: 20 on NVDA's
+  deployed aggregator, not read on the other 11. When all of them are hidden, it answers with the latest round that came
+  through the secondary path, which can be old, or with none. The proxy then shows an older round as its latest: the
+  rule accepts that round and refuses the true close round. This can happen at a cutoff below 300 s too, with 20 rounds
+  inside it.
+
+Outside either condition the protection ends (§16).
 
 ### 4.2 The hint and how the contract checks it
 
@@ -370,7 +379,8 @@ For the settle delay (C31): `C + 300` reverts `TooEarly` and `C + 301` settles; 
 for 300 s is still missing from the proxy at `C + 1`, and at `C + 301` it settles while the round before it reverts
 `BadRound`, inside one phase and across a phase change; a cutoff above 300 s settles the round before it, named as the
 documented limit; a fuzz test that every cutoff up to `SETTLE_DELAY` gives the same close round; and an invariant
-handler that hides new rounds behind such a cutoff and settles at the opening second.
+handler that hides new rounds behind such a cutoff and settles at the opening second. `MockAggregator` hides by the
+cutoff only: it does not model the aggregator's `maxSyncIterations` cap (§4.1).
 
 For the reference after a multiplier change (C32): with the same multiplier the stored close and `refRoundId` 0; with
 another one (one wei, a 1% step, 10:1, 1:10) the feed's latest round and its id, never an older close; a stale feed
@@ -739,7 +749,7 @@ decides, and pool P&L under simulated trading.
 | Sessions | day | `@closari/core` calendar | nothing |
 | Every Chainlink round in the window and 3 days before it: id, answer, `startedAt`, `updatedAt` | feed | `getRoundData` through the proxy, batched with Multicall3 (proxy reads are open) | any 4663 RPC |
 | Phase ids and boundaries | feed | proxy round ids | any 4663 RPC |
-| Token `uiMultiplier`, `newUIMultiplier`, `effectiveAt`, `oraclePaused` at listing and at the bell | token-day | `eth_call` at a historical block | archive RPC |
+| Token `uiMultiplier`, `newUIMultiplier`, `effectiveAt`, `oraclePaused` at listing and at the settling block (the earliest block after `C + SETTLE_DELAY`) | token-day | `eth_call` at a historical block | archive RPC |
 | Block for each timestamp | day | binary search on headers | any 4663 RPC |
 | Price path for the trading simulation | token-day | the round series itself (a step path; between rounds the price is within one step) | nothing extra |
 | Share closes, for the residual metric only | token-day | a team-supplied file | optional |
@@ -918,13 +928,16 @@ commit is pinned (M8 D2, D45).
   store two different prices. A switch before settlement opens (`C + SETTLE_DELAY`) leaves no such choice: every
   settlement lands after it. Mitigated by the keeper settling as soon as settlement opens, five minutes after the
   bell, and by the phase-change alert (§11.6). Listed in `security/triage.md` as a known issue.
-- **An SVR cutoff above the settle delay.** `SETTLE_DELAY` covers a cutoff up to 300 s (§4.1, C31). If a new aggregator
+- **An SVR cutoff above the settle delay.** `SETTLE_DELAY` covers a cutoff up to 300 s, as long as fewer than the
+  aggregator's `maxSyncIterations` newer rounds are still hidden (20 on NVDA's aggregator; §4.1, C31). If a new aggregator
   treated Closari's own proxy as its SVR proxy and its cutoff were above 300 s, a round written just before the bell
   would still be hidden at the earliest valid second, the round before it would settle, and the price would again
-  depend on the second of the call. No launch feed is in that position: every configured proxy is a standard one and
+  depend on the second of the call. The second way past the limit is a shorter cutoff with 20 or more newer rounds
+  still hidden: the proxy then shows an older round, or none, as its latest, that older round would settle, and the true
+  close round would be refused. No launch feed is in that position: every configured proxy is a standard one and
   the cutoff is 1 s. The SVR proxy's address is fixed in the aggregator's code, so Closari's proxy can take that role
   only through a new aggregator. What would show it is the phase-change alert (§11.6) and the D10 feed check, which
-  fails a proxy whose address is in its aggregator's code. A contract test states the limit. Listed in
+  fails a proxy whose address is in its aggregator's code. A contract test states the cutoff limit. Listed in
   `security/triage.md` as a known issue.
 - **Template and gates.** The new template and void gates are controller defaults fitted to one 117-day window; the
   replay on the launch window can move them through the timelock before launch.

@@ -106,7 +106,7 @@ export const chapters = [
       [
         "16:05 ET",
         "Settlement opens",
-        "Anyone can settle the day from five minutes after the bell. The wait gives every round written by the bell time to show on the feed. The same step decides whether the price is usable. A corporate action, an oracle pause, a zero answer, a round more than about a day old, or an answer more than twice or less than half the previous close voids that stock’s markets for the day. A strike or range edge within 0.5% of the price voids that market. On an early-close day settlement opens at 13:05 ET.",
+        "Anyone can settle the day once more than five minutes have passed since the bell. The wait gives every round written by the bell time to show on the feed. The same step decides whether the price is usable. A corporate action, an oracle pause, a zero answer, a round more than about a day old, or an answer more than twice or less than half the previous close voids that stock’s markets for the day. A strike or range edge within 0.5% of the price voids that market. On an early-close day settlement opens at 13:05 ET.",
       ],
       [
         "18:00 ET",

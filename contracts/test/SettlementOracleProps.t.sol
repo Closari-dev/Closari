@@ -128,7 +128,8 @@ contract SettlementOraclePropsTest is SettlementFixture {
 
     /// C31: when an aggregator hides new rounds from this proxy for any cutoff up to SETTLE_DELAY, the outcome is the
     /// same as when it hides nothing. Up to C + SETTLE_DELAY every hint is TooEarly; at any second of the window, the
-    /// earliest one included, the close round settles and any other hint reverts with its §4.2 error.
+    /// earliest one included, the close round settles and any other hint reverts with its §4.2 error. The mock hides by
+    /// the cutoff only: it does not model the real aggregator's maxSyncIterations cap, the second condition of §4.1.
     /// forge-config: default.fuzz.runs = 256
     /// forge-config: release.fuzz.runs = 100000
     function testFuzz_visibility_anyCutoffUpToSettleDelay_sameCloseRound(

@@ -261,7 +261,7 @@ All free:
 | Sessions | day | `@closari/core` calendar | nothing |
 | Every Chainlink round in the window and 3 days before it: id, answer, `startedAt`, `updatedAt` | feed | `getRoundData` through the proxy, batched with Multicall3 (proxy reads are open) | any 4663 RPC |
 | Phase ids and boundaries | feed | proxy round ids | any 4663 RPC |
-| Token `uiMultiplier`, `newUIMultiplier`, `effectiveAt`, `oraclePaused` at listing and at the bell | token-day | `eth_call` at a historical block | archive RPC |
+| Token `uiMultiplier`, `newUIMultiplier`, `effectiveAt`, `oraclePaused` at listing and at the settling block (the earliest block after `C + SETTLE_DELAY`) | token-day | `eth_call` at a historical block | archive RPC |
 | Block for each timestamp | day | binary search on headers | any 4663 RPC |
 | Price path for the trading simulation | token-day | the round series itself (a step path; between rounds the price is within one step) | nothing extra |
 | Share closes, for the residual metric only | token-day | a team-supplied file | optional |
@@ -777,9 +777,11 @@ user broadcast.
   caller); the keeper settles as soon as settlement opens, five minutes after the bell, and the phase-change alert
   fires. A known issue in `triage.md`.
 - **An SVR cutoff above the settle delay.** The launch aggregators can hide a new round from their SVR proxy until a
-  cutoff has passed. Settlement opens 300 s after the bell (`SETTLE_DELAY`), which covers any cutoff up to 300 s. A
-  larger cutoff on Closari's own proxy would still hide a round at the earliest settlement; no launch proxy is an SVR
-  proxy, and the D10 check and the phase-change alert are what would show it. A known issue in `triage.md`.
+  cutoff has passed. Settlement opens 300 s after the bell (`SETTLE_DELAY`), which covers any cutoff up to 300 s as
+  long as fewer than the aggregator's `maxSyncIterations` newer rounds are still hidden (20 on NVDA's aggregator;
+  Chainlink settlement design §4.1). A larger cutoff on Closari's own proxy, or that many hidden rounds, would still
+  hide the close round at the earliest settlement; no launch proxy is an SVR proxy, and the D10 check and the
+  phase-change alert are what would show it. A known issue in `triage.md`.
 - **An aggregator registered as a feed.** The 4663 aggregators answer direct reads, so an aggregator address answers
   like its proxy but carries no phase; `setAsset` rejects it by the proxy shape (C16), and the D10 check repeats the
   test. A decommissioned proxy can be delisted only by pointing the asset at another live proxy in the same call

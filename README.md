@@ -28,7 +28,7 @@
 
 Every trading day Closari lists a fresh set of markets on where the most liquid Robinhood Chain stock tokens will
 close. Each market asks whether the token will close above or below a strike, or inside a price range. An
-always-on market maker quotes every market, so there is no order book to wait on. From five minutes after the bell a
+always-on market maker quotes every market, so there is no order book to wait on. More than five minutes after the bell, a
 published formula settles each market from the token's Chainlink price feed: the Chainlink price at the bell, accurate
 to ±0.5%. Each winning share pays **1 USDG**.
 

@@ -839,7 +839,7 @@ describe("closari_recovery_info (D34, §8b)", () => {
   test("the settleClose safety net says when settlement opens and ends, by the contract's own constants", () => {
     const net = SAFETY_NETS.find((e) => e.function.startsWith("settleClose("));
     expect(net?.when).toStartWith(
-      `From ${settlement.SETTLE_DELAY / 60} minutes after the session close until ${settlement.SETTLE_WINDOW / 3_600} hours after it`,
+      `More than ${settlement.SETTLE_DELAY / 60} minutes (${settlement.SETTLE_DELAY} s) after the session close, until ${settlement.SETTLE_WINDOW / 3_600} hours (${settlement.SETTLE_WINDOW.toLocaleString("en-US")} s) after it`,
     );
   });
 

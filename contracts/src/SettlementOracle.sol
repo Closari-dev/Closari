@@ -19,7 +19,9 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
     ///         new rounds from the proxy it treats as its SVR (Smart Value Recapture) proxy until a cutoff set by its
     ///         owner has passed, so right after the bell the round before the true close could still look like the latest
     ///         one, and a caller would choose the price by choosing the second. After the delay, every round written at
-    ///         or before the bell is visible for any cutoff up to SETTLE_DELAY.
+    ///         or before the bell is visible for any cutoff up to SETTLE_DELAY, as long as fewer than the aggregator's
+    ///         maxSyncIterations newer rounds are still hidden (20 on NVDA's aggregator). A standard proxy has neither
+    ///         limit; every clFeed must be one.
     uint64 public constant SETTLE_DELAY = 300;
     /// @notice Counted from closeTs: settleClose works until then, voidExpired after it.
     uint64 public constant SETTLE_WINDOW = 7_200;

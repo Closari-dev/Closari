@@ -17,7 +17,9 @@ contract MockAggregator {
     bool public revertOnMissing; // an older aggregator reverts for an unknown round; an OCR one answers zeros
     bool public revertAll;
     /// @notice 0: every round is readable at once. K > 0: what a DualAggregator shows the proxy it treats as its SVR
-    ///         proxy (settlement spec §4.1): a round written at T is hidden until T + K < block.timestamp.
+    ///         proxy (settlement spec §4.1): a round written at T is hidden until T + K < block.timestamp. Not modelled:
+    ///         the real one steps back through at most maxSyncIterations hidden rounds (20 on NVDA's), then answers with
+    ///         its latest secondary round, which can be old or 0.
     uint64 public visibilityDelay;
     mapping(uint64 => Round) internal _rounds;
 
