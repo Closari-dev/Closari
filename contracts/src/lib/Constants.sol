@@ -3,11 +3,9 @@ pragma solidity 0.8.28;
 
 /// @notice Constants shared by the factory, the market and (M3) the oracle: one definition each (M1 obligation 5).
 library Constants {
-    uint64 internal constant HALT_BEFORE_CLOSE = 600;
     uint64 internal constant CA_AFTER = 3_600;
     uint64 internal constant VOID_TWAP_WINDOW = 3_600;
     uint64 internal constant RAMP_WINDOW = 1_800;
-    uint64 internal constant LATE_HOUR = 3_600;
     uint256 internal constant P_MIN = 1e15; // price clamp, WAD
     uint256 internal constant PRIOR_MIN = 2e16; // opening-price floor, WAD
     uint16 internal constant MAX_BASE_FEE_BPS = 200;

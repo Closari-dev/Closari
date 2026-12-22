@@ -680,6 +680,19 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
   M7 §2 (the listing order is a gate on chain now), `DeployLocal` and the devnet reset (no day to list during a session),
   M8 seed rule (a seed for one day needs all sweeps before the next listing).
 
+#### 2026-12-23 — ILMSRMarket, IMarketFactory, IHousePool: comments only, trading ends at the open and the team funds the pool
+
+- Change: NatSpec only, no ABI change to any interface. `haltTs` is the session's open, 9:30 ET, on every day (before: 10
+  minutes before the close). `listDay` refuses from one hour before the open on (`TooLate`; before: from the open on).
+  `guardianVoid` is therefore possible only before the open. `LateHourCap` is retired: no trade happens in the last hour
+  before the close, and the market no longer keeps `lateBought` (a getter of `LMSRMarket`, never in the interface). Only
+  `HousePool.depositor()` may deposit; the view and the error `NotDepositor` are declared in `HousePool` itself. The hard
+  cap of `maxBudgetBps` goes from 200 to 500.
+- Why: the launch rules (Chainlink settlement spec §8.1, C36 to C39).
+- Affects: M4 keeper (listing cutoff), M5a and M5b (halt texts, the state between 9:30 and the result, deposits), M6 (halt
+  texts, deposit tools), M7 (who may deposit, the cap), M8 deploy (`HousePool`'s fifth constructor argument, limits), M8a
+  replay (the halt).
+
 ## 11. Off-chain changes
 
 ### 11.1 Keeper (`apps/keeper`)

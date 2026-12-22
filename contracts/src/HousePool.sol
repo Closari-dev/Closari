@@ -38,6 +38,8 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     error ZeroAddress();
     /// @notice The sweeping market is resolved and its fees are not yet distributed: `FeeRouter.distribute` it first.
     error FeesFirst();
+    /// @notice Only `depositor` may put money into the pool for shares. Declared here because IHousePool is frozen.
+    error NotDepositor();
 
     bytes32 public constant DEPOSIT_TYPEHASH =
         keccak256("ClosariDeposit(address from,uint256 assets,address receiver,uint256 minShares,bytes32 salt)");
@@ -45,7 +47,9 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     uint256 public constant DEAD_SHARES = 1_000;
     uint64 public constant FREEZE_BEFORE_HALT = 1_800;
     uint64 public constant QUEUE_MATURITY = 24 hours;
-    uint16 public constant MAX_BUDGET_BPS_CAP = 200;
+    /// @dev One market may take up to 5% of the pool. Set for a pool that its own team funds (`depositor`): a pool open
+    ///      to others needs a new decision on this cap (M9 H10).
+    uint16 public constant MAX_BUDGET_BPS_CAP = 500;
     uint16 public constant MAX_RESERVED_BPS_CAP = 5_000;
     uint16 public constant EXIT_FEE_BPS_CAP = 100;
     uint256 internal constant BPS = 10_000;
@@ -54,6 +58,8 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     address public immutable router;
     address public immutable factory;
     address public immutable timelock;
+    /// @notice The one address that may deposit (M9 H3): the team funds the pool. Set at deployment, for good.
+    address public immutable depositor;
 
     uint256 public freeCash;
     uint256 public reserved;
@@ -78,14 +84,16 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         _;
     }
 
-    constructor(address usdg, address router_, address factory_, address timelock_) {
-        if (usdg == address(0) || router_ == address(0) || factory_ == address(0) || timelock_ == address(0)) {
-            revert ZeroAddress();
-        }
+    constructor(address usdg, address router_, address factory_, address timelock_, address depositor_) {
+        if (
+            usdg == address(0) || router_ == address(0) || factory_ == address(0) || timelock_ == address(0)
+                || depositor_ == address(0)
+        ) revert ZeroAddress();
         USDG = usdg;
         router = router_;
         factory = factory_;
         timelock = timelock_;
+        depositor = depositor_;
         freezeFrom = type(uint64).max;
         windowOpenedAt = uint64(block.timestamp);
         _setLimits(75, 4_000, 25);
@@ -125,6 +133,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         nonReentrant
         returns (uint256 shares)
     {
+        if (msg.sender != depositor) revert NotDepositor();
         shares = _deposit(assets, receiver, minShares);
         USDG.safeTransferFrom(msg.sender, address(this), assets);
         emit Deposit(msg.sender, receiver, assets, shares);
@@ -144,6 +153,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         bytes32 r,
         bytes32 s
     ) external nonReentrant returns (uint256 shares) {
+        if (from != depositor) revert NotDepositor(); // whoever relays it
         shares = _deposit(assets, receiver, minShares);
         bytes32 nonce = _depositNonce(from, assets, receiver, minShares, salt);
         _receive(from, assets, validAfter, validBefore, nonce, v, r, s);

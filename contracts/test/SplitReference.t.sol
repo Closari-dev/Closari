@@ -24,7 +24,7 @@ contract SplitReferenceTest is ListingRuns {
 
     /// @dev D−1 = THU settles at $188.12. D = FRI is listed before the issuer stages a num:den split that takes
     ///      effect at its open. D+1 = MON and D+2 = TUE are listed as soon as the day before is swept, and the trader
-    ///      buys NO on every market five hours before the bell.
+    ///      buys NO on every market an hour before the open.
     function _run(uint256 num, uint256 den) internal returns (Run memory r) {
         usdg.mint(alice, 1_000_000e6);
         _finish(_listAt(THU, NVDA_PRICE), THU, THU_CLOSE, NVDA_PRICE);
@@ -45,7 +45,7 @@ contract SplitReferenceTest is ListingRuns {
             mk = _list(d[i]);
             IMarketFactory.DayInfo memory info = factory.dayInfo(address(nvda), d[i]);
             (r.ref[i], r.refRound[i]) = (info.refPrice8, info.refRoundId);
-            vm.warp(close[i] - 5 hours);
+            vm.warp(info.openTs - 1 hours);
             r.edges = keccak256(abi.encode(r.edges, _buyAll(mk, false)));
             _finish(mk, d[i], close[i], price[i]);
             r.dayVoid[i] = so.closeResult(address(nvda), d[i]).dayVoid;

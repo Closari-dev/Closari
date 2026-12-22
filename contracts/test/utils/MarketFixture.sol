@@ -18,7 +18,7 @@ abstract contract MarketFixture is Test {
     uint64 internal constant CREATED = 1_795_160_000; // FRI 2026-11-20, before the 09:30 ET open
     uint64 internal constant OPEN = 1_795_185_000;
     uint64 internal constant CLOSE = 1_795_208_400;
-    uint64 internal constant HALT = CLOSE - 600;
+    uint64 internal constant HALT = OPEN; // trading ends when the session opens (M9 H1)
     uint96 internal constant BUDGET = 2_000e6;
 
     MockUSDG internal usdg;
