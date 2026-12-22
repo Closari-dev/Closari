@@ -262,17 +262,17 @@ export const ALERT_CODES = {
     severity: "critical",
     raisedBy: ["keeper"],
     meaning:
-      "A session opened without a token's day, which can no longer be listed; the alert names the last refusal.",
+      "A token's day was not listed in time and can no longer be listed: listing ends an hour before the open. The alert names the last refusal.",
     action:
-      "Clear the cause of the refusal before the next open; for NoMarketsOpened the pool is too small, so deposit, or lower the budgets.",
+      "Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDG from the pool's depositor address, or lower the budgets.",
   },
   nextDayUnlisted: {
     severity: "critical",
     raisedBy: ["monitor"],
     meaning:
-      "The next session opens in less than 6 hours, or is open, and a listed token has no day in it: the keeper is gone, or it could not list.",
+      "The next session opens in less than 12 hours, or is open, and a listed token has no day in it: the keeper is gone, or it could not list.",
     action:
-      "Check that the keeper runs and read its listDay lines; until the open anybody can call listDay(token, dayId) from a funded account.",
+      "Check that the keeper runs and read its listDay lines; until an hour before the open anybody can call listDay(token, dayId) from a funded account.",
   },
   marketNotSwept: {
     severity: "critical",

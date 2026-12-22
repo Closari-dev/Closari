@@ -45,12 +45,12 @@ const exits = [
       },
       {
         // LMSRMarket.sell -> _trade -> _guard, _caVoidVisible
-        want: "Sell shares before the halt",
+        want: "Sell shares before trading ends",
         contract: "Market",
         fn: "sell(outcome, sh, minNet, deadline, builder)",
         file: "LMSRMarket.sol",
         who: "The share owner. It sells the caller’s own shares and pays the caller.",
-        when: "While the market trades, before its halt (`haltTs`, 10 minutes before the session close) and no later than `deadline`. It reverts while the stock token’s multiplier differs from the one fixed at listing, while a multiplier change is set to take effect between the listing and an hour after the close, and while the token’s oracle is paused. `sh` is the number of shares to sell, in base units. It reverts if the amount after the fee is below `minNet`, or if the sale would push a price past the contract’s bounds (split a very large sale). `builder` can be the zero address.",
+        when: "While the market trades, before `haltTs` (when that day’s US session opens, 9:30 ET) and no later than `deadline`. It reverts while the stock token’s multiplier differs from the one fixed at listing, while a multiplier change is set to take effect between the listing and an hour after the close, and while the token’s oracle is paused. `sh` is the number of shares to sell, in base units. It reverts if the amount after the fee is below `minNet`, or if the sale would push a price past the contract’s bounds (split a very large sale). `builder` can be the zero address.",
       },
     ],
   },

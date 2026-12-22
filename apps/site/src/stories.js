@@ -36,7 +36,7 @@ export const chapters = [
     alt: "A mechanical selector slides between three translucent outcome tabs.",
     heading: "Two ways to read the same close",
     intro:
-      "Each trading day, Closari’s design calls for seven markets per stock token. Six ask about individual strikes. The range market asks a different question about the same closing price.",
+      "The paper desk has seven markets per stock token each trading day. Six ask about individual strikes. The range market asks a different question about the same closing price.",
     notes: [
       [
         "NVDA",
@@ -90,14 +90,14 @@ export const chapters = [
     tag: "Oracle rules",
     deck: "Which price counts when the exchange rings the bell?",
     alt: "A domed exchange bell with a coral plunger.",
-    heading: "From the halt to a result",
+    heading: "From the end of trading to a result",
     intro:
-      "A news ticker may show a different close. Closari’s proposed rule reads the stock token’s Chainlink feed at the bell, in token terms. The timetable below follows a regular US trading session, in Eastern time.",
+      "A news ticker may show a different close. Closari’s proposed rule reads the stock token’s Chainlink feed at the bell, in token terms. The timetable below follows a regular US trading day, in Eastern time.",
     notes: [
       [
-        "15:50 ET",
-        "Trading stops",
-        "Buys and sells close ten minutes before the bell. Positions stay open, and the market keeps the USDG needed to settle them. On an early-close day the halt moves to 12:50 ET.",
+        "09:30 ET",
+        "Trading ends",
+        "Buying and selling end when the US market opens, on early-close days too. Positions stay open until the result, and the market keeps the USDG needed to pay them. In the last 30 minutes, from 9:00 ET, an extra fee rises to 2.50%.",
       ],
       [
         "16:00 ET",
@@ -125,21 +125,21 @@ export const chapters = [
     alt: "A calibrated reservoir shows the liquid level above its outlet valve.",
     heading: "A budget before the first trade",
     intro:
-      "Under the proposed pool design, a market opens with its own USDG. A 2,000 USDG allocation gives the market maker room to quote and limits the pool’s loss on that market to 2,000 USDG. The funds stay with the market through settlement.",
+      "The Closari team funds the pool. It takes no deposits from anyone else. When a market is listed, the pool gives it its own USDG. A budget of 2,000 USDG gives the market maker room to quote and limits the pool’s loss on that market to 2,000 USDG. The money stays with the market through settlement.",
     notes: [
       [
-        "Instant exit",
-        "Withdraw from free capital",
-        "An instant exit draws on USDG the pool has available. Its price already accounts for the least favorable outcome on every open market. A proposed 0.25% exit fee stays in the pool.",
+        "A winning share",
+        "Paid by the market itself",
+        "A market holds its budget and everything traders paid for their shares. That covers every winning share, so a payout does not wait for the pool.",
       ],
       [
-        "Queued exit",
-        "Wait for the day to settle",
-        "A queued withdrawal uses the share value after settlement, when the day’s payouts are known and the next markets have yet to trade. This route carries no exit fee.",
+        "A losing day",
+        "What the pool can lose",
+        "Several markets can lose on the same day. The most a day can cost the pool is that day’s budgets added up, and no more.",
       ],
     ],
     closing:
-      "Liquidity providers would receive 80% of trading fees and bear market-making losses. Several markets can lose money on the same day, reducing the value of a pool share.",
+      "The pool receives 80% of the trading fees and carries the market maker’s losses.",
     link: ["Read the pool example", "/journal/pool"],
   },
   {
@@ -162,7 +162,7 @@ export const chapters = [
     alt: "A folded contour map traces a coral route between stops.",
     heading: "What counts as ready",
     intro:
-      "The paper desk lets you test a quote today. Getting from that quote to a live payout takes eight engineering milestones. Select a milestone for the work it covers and the test it has to pass.",
+      "Getting from a paper quote to a live payout takes eight engineering milestones. The code of the first seven is written and tested. The eighth is the launch. Select a milestone for the work it covers and the test it has to pass.",
     notes: [],
     link: ["Inspect the settlement rules", "/docs/settlement"],
   },
@@ -196,8 +196,13 @@ export const faq = [
     "Using the terminal",
   ],
   [
-    "Can I sell before the close?",
-    "Yes. In the proposed regular session, you can sell shares back to the market maker until trading halts at 15:50 ET. The early-close cutoff is 12:50 ET. The paper desk lets you try a sale against shares you already hold.",
+    "When can I trade?",
+    "From shortly after the previous close until 9:30 ET, when the US market opens: evenings, nights and weekends included. In the last 30 minutes an extra fee rises to 2.50%. After 9:30 nobody can buy or sell in that day’s markets. The next day’s markets open after the result.",
+    "Trading and settlement",
+  ],
+  [
+    "Can I sell before the result?",
+    "Yes, until trading ends at 9:30 ET: you sell your shares back to the market maker. After that they stay as they are until the result, about 16:05 ET, or 13:05 ET on an early-close day. The paper desk lets you try a sale against shares you already hold.",
     "Trading and settlement",
   ],
   [
@@ -212,7 +217,7 @@ export const faq = [
   ],
   [
     "Do I need $CLSR to place a trade?",
-    "The proposed protocol lets you trade with USDG without holding $CLSR. Staking $CLSR would unlock access features and discounts on the base fee. The late-session surcharge still applies.",
+    "The proposed protocol lets you trade with USDG without holding $CLSR. Staking $CLSR would unlock access features and discounts on the base fee. The extra fee in the last 30 minutes still applies.",
     "Access and fees",
   ],
 ];
@@ -227,7 +232,7 @@ export const roadmap = [
   [
     "M2",
     "Market maker",
-    "Implement the inventory curve, fees, rounding and trading halt. A quote needs to survive the move from a screen to a signed order.",
+    "Implement the inventory curve, fees, rounding and the end of trading. A quote needs to survive the move from a screen to a signed order.",
     "Compare fills with a high-precision reference and check that the pool’s worst possible loss stays within its budget.",
   ],
   [
@@ -257,14 +262,14 @@ export const roadmap = [
   [
     "M7",
     "Pool & access",
-    "Connect deposits, market budgets, withdrawals and fee routing. Add the proposed staking tiers and base-fee discounts.",
+    "Connect the pool, market budgets, withdrawals and fee routing. Add the staking tiers and base-fee discounts.",
     "Test withdrawals while markets hold reserves. Check the fee split and verify when a newly staked balance becomes eligible.",
   ],
   [
     "M8",
-    "Replay & review",
-    "Replay 30 days of settlement data and put the contracts through external review. These are requirements ahead of a live launch.",
-    "Resolve review findings, meet the replay thresholds and complete a dry-run trading day with the proposed 400 USDG test budgets.",
+    "Launch",
+    "Put the contracts on Robinhood Chain and start small: a pool funded by the team, a few stocks and small budgets. The contracts have not had an external review yet.",
+    "Run a whole trading day on a copy of the chain, from the listing to the payouts, before the real one.",
   ],
 ];
 export const articles = [

@@ -8,7 +8,7 @@ export const ERROR_MESSAGES = {
     "New positions cannot be opened from this jurisdiction through this API. Exits stay open.",
   RATE_LIMITED: "Too many requests. Wait and try again.",
   MARKET_NOT_TRADING: "This market is not trading.",
-  MARKET_HALTED: "This market is past its halt time.",
+  MARKET_HALTED: "Trading in this market has ended. Its result follows after the close.",
   CORPORATE_ACTION_STOP: "Trading is stopped for a corporate action on this stock token.",
   SIMULATION_REVERTED: "The transaction would revert.",
   INTENT_EXPIRED: "The intent deadline has passed.",

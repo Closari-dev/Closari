@@ -29,7 +29,9 @@ const keys = (rows: SessionToken[], now: number, paused = false) =>
 const KEY = `nextDayUnlisted:${A(1)}:5`;
 
 describe("unlistedSessions", () => {
-  test("from six hours before the open until the bell", () => {
+  test("from twelve hours before the open until the bell", () => {
+    // Its markets trade only until the open, and the keeper lists at the latest 2.5 hours after the bell before.
+    expect(LISTED_BEFORE_OPEN).toBe(12 * 3_600);
     expect(keys([row()], OPEN - LISTED_BEFORE_OPEN - 1)).toEqual([]);
     expect(keys([row()], OPEN - LISTED_BEFORE_OPEN)).toEqual([KEY]);
     expect(keys([row()], OPEN + 23_399)).toEqual([KEY]);
@@ -46,11 +48,21 @@ describe("unlistedSessions", () => {
     expect(keys([early, { ...early, token: A(2), listed: true }], OPEN)).toEqual([KEY]);
   });
 
-  test("a token that joined a moment ago gets a quarter of an hour, and none after the open", () => {
-    const before = OPEN - 3_600;
+  test("in the last hour before the open the day can no longer be listed, and the message says so", () => {
+    const msg = (now: number) => unlistedSessions([row()], false, now)[0]?.msg;
+    const inTime =
+      "the next session opens in less than 12 hours and a listed token has no day in it";
+    const over = "a listed token has no day in this session, and it can no longer be listed";
+    expect([msg(OPEN - LISTED_BEFORE_OPEN), msg(OPEN - 3_601)]).toEqual([inTime, inTime]);
+    expect([msg(OPEN - 3_600), msg(OPEN), msg(OPEN + 23_399)]).toEqual([over, over, over]);
+  });
+
+  test("a token that joined a moment ago gets a quarter of an hour, and none once listing has ended", () => {
+    const before = OPEN - 7_200;
     expect(keys([row({ since: before })], before + 899)).toEqual([]);
     expect(keys([row({ since: before })], before + 900)).toEqual([KEY]);
-    expect(keys([row({ since: OPEN })], OPEN + 5_000)).toEqual([]);
+    for (const since of [OPEN - 3_600, OPEN - 60, OPEN])
+      expect(keys([row({ since })], OPEN + 5_000)).toEqual([]);
   });
 });
 
@@ -81,7 +93,7 @@ describe.skipIf(noPg())("the monitor's check of the next session", () => {
     await t?.drop();
   });
 
-  test("raises a critical alert six hours before the open, and ends it when the day is listed", async () => {
+  test("raises a critical alert twelve hours before the open, and ends it when the day is listed", async () => {
     now = open - LISTED_BEFORE_OPEN - 10;
     await job.run(ix);
     expect(await alerts()).toEqual([]);

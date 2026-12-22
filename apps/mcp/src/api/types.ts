@@ -87,6 +87,7 @@ export const zMarket = z.looseObject({
   winner: z.number().int().nullable(),
   voidReason: z.string().nullable(),
   haltTs: z.number().int(),
+  closeTs: z.number().int(),
   lastPricesWad: z.array(zUintStr),
   volume: zUintStr,
   rule: z.looseObject({

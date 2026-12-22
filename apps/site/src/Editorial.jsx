@@ -9,7 +9,7 @@ import {
   dailyMarkets,
 } from "./markets";
 import { chapters, articles } from "./stories";
-import Chapter, { Questions } from "./Chapters";
+import Chapter, { Questions, LocalTimes } from "./Chapters";
 import { Icon, Bracket } from "./shared";
 import RecoveryPage from "./Recovery";
 import "./editorial.css";
@@ -203,7 +203,7 @@ const notes = {
     ],
     [
       "After the close",
-      "Reserved budgets release after settlement. Free capital can support instant withdrawals before then, subject to the proposed conservative valuation and 0.25% exit fee. The pool can lose its full budget on several markets in one session.",
+      "After settlement each market sends back what its winning shares do not need. The pool can lose its full budget on several markets in one session. The Closari team funds it; it takes no deposits from anyone else.",
     ],
   ],
   access: [
@@ -213,7 +213,7 @@ const notes = {
     ],
     [
       "How a discount applies",
-      "Proposed tiers reduce the base fee by 10%, 20% or 30% after a seven-day staking warm-up. The late fee ramp still applies in full. Token supply and tier sizes remain open decisions. Holders receive no trading-fee allocation.",
+      "Proposed tiers reduce the base fee by 10%, 20% or 30% after a seven-day staking warm-up. The extra fee in the last 30 minutes still applies in full. Token supply and tier sizes remain open decisions. Holders receive no trading-fee allocation.",
     ],
   ],
 };
@@ -265,8 +265,9 @@ function Protocol() {
           gives a closing price a question to answer.
         </p>
         <p>
-          Take a position above a strike or inside a range. The proposed market
-          maker quotes shares in USDG until the ten-minute halt before the bell.
+          Take a position above a strike or inside a range. The market maker
+          quotes shares in USDG until the US market opens at 9:30 ET. The result
+          comes after the close.
         </p>
       </div>
       <figure className="hall-panorama">
@@ -293,11 +294,15 @@ const documents = {
   settlement: {
     title: "Settlement rules",
     intro:
-      "The proposed price path from the ten-minute halt to a resolved or void market.",
+      "From the end of trading to a resolved or void market.",
     sections: [
       [
-        "Halt and observation",
-        "The regular-session halt is 15:50 ET. The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print. Settlement opens five minutes after the bell, at 16:05 ET (13:05 on early-close days). The wait gives every round written by the bell time to show on the feed.",
+        "When trading ends",
+        "Trading in a day's markets ends at 9:30 ET, when the US market opens on that day, early-close days included. Nobody can buy or sell after that. Shares stay as they are until the result.",
+      ],
+      [
+        "The price at the bell",
+        "The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print. Settlement opens five minutes after the bell, at 16:05 ET (13:05 on early-close days). The wait gives every round written by the bell time to show on the feed.",
       ],
       [
         "One source",
@@ -309,7 +314,7 @@ const documents = {
       ],
       [
         "No observation or unscheduled closure",
-        "A day nobody settles within two hours of the bell voids. A guardian can void a named market before its halt after an unscheduled exchange closure.",
+        "A day nobody settles within two hours of the bell voids. A guardian can void a named market before its trading ends, after an unscheduled exchange closure.",
       ],
       [
         "Void payment",
@@ -320,7 +325,7 @@ const documents = {
   fees: {
     title: "Fees & share prices",
     intro:
-      "The terminal uses the proposed regular base rate for a sample session before the late ramp.",
+      "The paper terminal uses the base fee, at a moment before the extra fee starts.",
     sections: [
       [
         "Market price and fill price",
@@ -328,7 +333,7 @@ const documents = {
       ],
       [
         "Proposed rates",
-        "The standard base fee is 0.50% of trade value on buys and sells. The proposed launch window reduces it to 0.25%. From 15:20 to 15:50 ET on a regular day, a late component rises linearly to an additional 2.50%.",
+        "The standard base fee is 0.50% of trade value on buys and sells. The proposed launch window reduces it to 0.25%. In the last 30 minutes of trading, from 9:00 to 9:30 ET, an extra fee rises in a straight line to 2.50%.",
       ],
       [
         "After resolution",
@@ -339,19 +344,19 @@ const documents = {
   access: {
     title: "Access & integrations",
     intro:
-      "A local demonstration. The live protocol is still in design.",
+      "Where Closari can be used, and what a program can do with it.",
     sections: [
       [
-        "Planned market access",
-        "The design specifies geographic restrictions for the frontend, API, MCP and relayer. Production access and eligibility require a separate launch review.",
+        "Where it can be used",
+        "The website, the API, the MCP server and the relayer take no new positions from the United States, Canada, the United Kingdom, the EU/EEA and other restricted places. Selling and claiming stay open everywhere.",
       ],
       [
         "API and agent tools",
-        "The proposed API exposes markets, quotes, positions and settlement proofs. The MCP design lets an agent build an instruction, sign with its own wallet, and relay the signed trade.",
+        "The public API gives markets, quotes, positions and settlement proofs. The MCP server lets an agent prepare an order, sign it with its own wallet and send it.",
       ],
       [
         "Dependencies",
-        "Production requires verified token mappings, checked Chainlink feeds, contract deployments and an external review. The preview reads no live prices.",
+        "Every market depends on its stock token, that token’s Chainlink feed and the contracts. The contracts have not had an external review yet. The paper terminal reads no live prices.",
       ],
     ],
   },
@@ -376,15 +381,15 @@ const documents = {
   terms: {
     title: "Preview terms",
     intro:
-      "This build demonstrates the proposed Closari interface and market mechanics.",
+      "What the paper terminal is, and what to know about Closari itself.",
     sections: [
       [
         "Paper session",
-        "All balances, fills, charts and positions in the terminal are illustrative. Paper USDG has no monetary value. The preview does not accept deposits or create an on-chain transaction.",
+        "All balances, fills, charts and positions in the terminal are illustrative. Paper USDG has no monetary value. The paper terminal sends no transaction to a chain.",
       ],
       [
-        "Design status",
-        "Live contracts, feeds and payment infrastructure are pending. Proposed market parameters can change after validation. No external security review of the protocol has been completed.",
+        "Status",
+        "Closari is new. The contracts have not had an external review yet. The fees, sizes and strikes of new markets can change.",
       ],
       [
         "Names and marks",
@@ -401,6 +406,7 @@ function Docs({ slug }) {
         <Bracket href="/docs">Field guide</Bracket>
         <h1>{d.title}</h1>
         <p className="lead">{d.intro}</p>
+        {slug === "settlement" && <LocalTimes />}
         <div className="doc-sections">
           {d.sections.map(([h, p]) => (
             <section className="body-section" key={h}>

@@ -1005,9 +1005,26 @@
   position: relative;
   min-height: 20px;
 }
+.live-desk-clock {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.clock-points span {
+  flex: 1 1 0;
+}
 .clock-points span:nth-child(2) {
-  margin-left: auto;
-  margin-right: 18px;
+  text-align: center;
+}
+.clock-points span:last-child {
+  text-align: right;
+}
+.clock-points b,
+.clock-points small {
+  display: block;
+  margin: 0 0 2px;
+  font-size: inherit;
 }
 .session-line::before,
 .session-line::after {
@@ -1020,7 +1037,7 @@
   background: #c1c3c8;
 }
 .session-line::before {
-  right: 2.56%;
+  right: 50%;
 }
 @media (max-width: 809px) {
   .session-line {

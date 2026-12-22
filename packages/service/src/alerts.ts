@@ -52,6 +52,16 @@ const keyOf = (code: AlertCode, suffix: string | null) =>
 /** The pauses before a failed post is tried again. A key posts once an hour, so one lost request must not be all that
  *  anybody hears: the timelock's delay is an hour too in the launch period. */
 const POST_AGAIN_MS = [2_000, 10_000, 30_000] as const;
+/** Discord refuses a message of more than 2,000 characters. */
+const TEXT_MAX = 1_900;
+/** The same alert for people: Slack shows a post's `text`, Discord its `content`, and each refuses a post without. */
+function chatText(code: AlertCode, key: string, msg: string): string {
+  const { severity, action } = ALERT_CODES[code];
+  const rest = `\nWhat to do: ${action}\n(${key})`;
+  const line = `${severity.toUpperCase()}: ${msg}`;
+  const room = TEXT_MAX - rest.length;
+  return `${line.length > room ? `${line.slice(0, room - 1)}…` : line}${rest}`;
+}
 /** All that is logged of a failed post or store call: its message can hold the webhook or the database URL. */
 const errorName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
 
@@ -133,7 +143,8 @@ export function createAlerts(opts: {
       if (sent.length > SENT_KEPT) sent.shift();
       const { severity } = ALERT_CODES[code];
       opts.log("error", msg, { alert: key, code, severity, ...fields });
-      void post(severity, key, { alert: key, code, severity, msg, ...fields });
+      const text = chatText(code, key, msg);
+      void post(severity, key, { alert: key, code, severity, msg, ...fields, text, content: text });
       return true;
     },
     resolve(code, suffix, fields = {}) {

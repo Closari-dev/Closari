@@ -4,12 +4,11 @@ import { setState } from "@closari/db";
 import { noPg } from "@closari/db/testing";
 import { send, usdgAbi } from "@closari/indexer/testing";
 import { acct, PERMIT2 } from "@closari/keeper/anvil";
-import { revertName, withErrors } from "@closari/service";
 import {
-  type Abi,
   type Address,
   BaseError,
   createWalletClient,
+  decodeFunctionData,
   type Hex,
   http,
   parseAbi,
@@ -209,6 +208,28 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(
       await err(post(s, "/v1/trades/relay", { intentId: build.intentId, signature })),
     ).toMatchObject({ code: "RELAY_DUPLICATE" });
+  });
+
+  test("a buy signed before the halt and relayed after it says that trading has ended, not that its deadline passed", async () => {
+    const { build, signature } = await signedBuy(acct(9));
+    const mkt = Buffer.from(m0.slice(2), "hex");
+    const at = (await s.deps.chain.head()).timestamp;
+    const [m] = await s.t.sql<
+      { halt_ts: string }[]
+    >`select halt_ts from markets where address = ${mkt}`;
+    await s.t
+      .sql`update markets set halt_ts = to_timestamp(${String(at)}::double precision) where address = ${mkt}`;
+    try {
+      const signed = { intentId: build.intentId, signature };
+      const stale = { ...(build.intent as Record<string, unknown>), deadline: "1" };
+      for (const body of [signed, { intent: stale, mode: "eip3009", signature }])
+        expect(await err(post(s, "/v1/trades/relay", body))).toMatchObject({
+          code: "MARKET_HALTED",
+          details: { haltTs: at },
+        });
+    } finally {
+      await s.t.sql`update markets set halt_ts = ${m?.halt_ts as string} where address = ${mkt}`;
+    }
   });
 
   test("a bad signature, an expired intent, an unknown market and a sell", async () => {
@@ -1007,97 +1028,37 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     });
   });
 
-  test("pool build: deposit by EIP-3009 end to end, a past deadline refused, and the withdrawal calls", async () => {
-    const owner = acct(6);
-    const from = owner.address;
-    expect(
-      await err(
-        post(s, "/v1/pool/build", { kind: "deposit", from, assets: 5_000_000n, deadline: 0 }),
-      ),
-    ).toMatchObject({ code: "BAD_REQUEST", details: { field: "deadline" } });
-    const past = Number((await s.chain.client.getBlock()).timestamp) - 10;
-    expect(
-      await err(
-        post(s, "/v1/pool/build", { kind: "deposit", from, assets: 5_000_000n, deadline: past }),
-      ),
-    ).toMatchObject({ code: "BAD_REQUEST", details: { field: "deadline" } });
-    const d = await data(
-      post(s, "/v1/pool/build", { kind: "deposit", from, assets: 100_000_000n }),
-    );
-    expect((d.call as { to: string }).to).toBe(s.c.pool);
-    const auth = d.authorization as {
-      typedData: { message: { to: string; value: string } };
-      depositWithAuthorization: { to: Address; args: string[] };
-    };
-    expect([auth.typedData.message.to, auth.typedData.message.value]).toEqual([
-      s.c.pool,
-      "100000000",
-    ]);
-    const sig = parseSignature(await owner.signTypedData(auth.typedData as never));
-    const [f, assets, receiver, minShares, validAfter, validBefore, salt] =
-      auth.depositWithAuthorization.args;
-    const lp = () =>
-      s.chain.client.readContract({
-        address: s.c.pool,
-        abi: housePoolAbi,
-        functionName: "balanceOf",
-        args: [from],
-      });
-    const before = await lp();
-    const depositArgs = [
-      f,
-      BigInt(assets as string),
-      receiver,
-      BigInt(minShares as string),
-      BigInt(validAfter as string),
-      BigInt(validBefore as string),
-      salt,
-      Number(sig.v),
-      sig.r,
-      sig.s,
-    ];
-    const why = await s.chain.client
-      .simulateContract({
-        address: s.c.pool,
-        abi: withErrors(housePoolAbi as Abi),
-        functionName: "depositWithAuthorization",
-        args: depositArgs,
-        account: acct(0).address,
-      })
-      .then(
-        () => null,
-        (e) => revertName(e) ?? "unknown",
-      );
-    expect(why).toBeNull();
-    // Anyone may submit it: here anvil account 0.
-    await send(
-      s.chain,
-      acct(0),
-      auth.depositWithAuthorization.to,
-      housePoolAbi,
-      "depositWithAuthorization",
+  test("pool build: the holder's exits, and no deposit: the pool takes none from the public", async () => {
+    const holder = acct(6).address;
+    const to = acct(7).address;
+    for (const [body, functionName, args] of [
       [
-        f,
-        BigInt(assets as string),
-        receiver,
-        BigInt(minShares as string),
-        BigInt(validAfter as string),
-        BigInt(validBefore as string),
-        salt,
-        Number(sig.v),
-        sig.r,
-        sig.s,
+        { kind: "withdrawInstant", owner: holder, shares: 1_000n, minAssets: 990n },
+        "withdrawInstant",
+        [1_000n, holder, 990n],
       ],
-    );
-    expect((await lp()) > before).toBe(true);
-    for (const body of [
-      { kind: "withdrawInstant", owner: from, shares: 1_000n },
-      { kind: "requestWithdraw", owner: from, shares: 1_000n },
-      { kind: "claimWithdrawal", receiver: from },
-    ]) {
+      [
+        { kind: "requestWithdraw", owner: holder, shares: 1_000n, receiver: to },
+        "requestWithdraw",
+        [1_000n, to],
+      ],
+      [{ kind: "claimWithdrawal", receiver: holder }, "claimWithdrawal", [holder]],
+    ] as const) {
       const w = await data(post(s, "/v1/pool/build", body));
-      expect((w.call as { to: string; data: string }).data.startsWith("0x")).toBe(true);
+      const call = w.call as { to: string; data: Hex; value: string };
+      expect([w.kind, call.to, call.value]).toEqual([body.kind, s.c.pool, "0"]);
+      expect(decodeFunctionData({ abi: housePoolAbi, data: call.data })).toEqual({
+        functionName,
+        args,
+      } as never);
     }
+    const refused = await post(s, "/v1/pool/build", {
+      kind: "deposit",
+      from: holder,
+      assets: 100_000_000n,
+    });
+    expect(refused.status).toBe(400);
+    expect(await err(refused)).toMatchObject({ code: "BAD_REQUEST" });
   });
 
   test("the USDG domain match and its override (D35)", async () => {

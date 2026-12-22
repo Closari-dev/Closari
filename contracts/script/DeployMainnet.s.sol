@@ -117,7 +117,8 @@ contract DeployMainnet is Script, LaunchChecks, DeployedChecks {
             _at("StockTokenAllowList", list, d.allowList);
         }
         if (from <= 7) {
-            _at("HousePool", address(new HousePool(i.usdg.at, d.router, d.factory, d.timelock)), d.pool);
+            address pool = address(new HousePool(i.usdg.at, d.router, d.factory, d.timelock, i.depositor));
+            _at("HousePool", pool, d.pool);
         }
         if (from <= 8) {
             address treasury = i.multisig("treasury");

@@ -177,7 +177,7 @@ describe("api client", () => {
   test("errorText sentences", () => {
     const t = (code: ConstructorParameters<typeof ApiError>[0], d?: Record<string, unknown>) =>
       errorText(new ApiError(code, 400, "server words", d));
-    expect(t("MARKET_HALTED")).toBe("Trading has halted for this market.");
+    expect(t("MARKET_HALTED")).toBe("Trading has ended for this market.");
     // The server's error name is never shown raw: a known name gets its fixed sentence.
     expect(t("SIMULATION_REVERTED", { error: "Slippage" })).toBe(
       "The price moved past your limit. Review the new quote.",

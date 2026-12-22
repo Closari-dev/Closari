@@ -152,13 +152,10 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
 
     function test_void_lastMinutePush_unprofitable() public {
         LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
-        uint256 quota = m.config().bWad / 1e12 / 4; // late-hour cap per account and outcome
-        address[] memory s = _actors(m, 18, "sybil"); // 18 × b/4 = 4.5 b: YES to about 0.989
+        address[] memory s = _actors(m, 1, "pusher");
         uint256 start = _balances(s);
         vm.warp(HALT - 60);
-        for (uint256 i; i < s.length; ++i) {
-            _buy(m, s[i], 1, quota);
-        }
+        _buy(m, s[0], 1, m.config().bWad * 45 / 10 / 1e12); // 4.5 b in one trade: YES to about 0.989
         assertGt(m.prices()[1], 98e16);
         _voidAtHalt(m);
         (,, uint256[] memory v) = m.finalInfo();
@@ -169,7 +166,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
 
     function test_guardianVoid_lifetimeTWAP() public {
         LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
-        uint64 stop = CREATED + 20_000; // before the late hour, so one account can push
+        uint64 stop = CREATED + 20_000; // before the halt
         vm.warp(stop - 60);
         _buy(m, bob, 1, m.config().bWad * 45 / 10 / 1e12); // YES to about 0.989
         vm.warp(stop);

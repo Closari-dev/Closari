@@ -8,11 +8,13 @@ import {LaunchChecks} from "../script/LaunchChecks.sol";
 import {LaunchInput} from "../script/LaunchInput.sol";
 import {ClsrStaking} from "../src/ClsrStaking.sol";
 import {ClsrToken} from "../src/ClsrToken.sol";
+import {HousePool} from "../src/HousePool.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
 import {MockBeacon} from "./mocks/MockBeacon.sol";
 import {MockProxy} from "./mocks/MockProxy.sol";
 import {MockTaxToken} from "./mocks/MockTaxToken.sol";
+import {MockUSDG} from "./mocks/MockUSDG.sol";
 import {ISafeSetup, LaunchFixture} from "./utils/LaunchFixture.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {Timelock} from "solady/accounts/Timelock.sol";
@@ -110,6 +112,22 @@ contract DeployMainnetTest is LaunchFixture {
             assertGt(made[k].code.length, 0, vm.toString(k));
         }
         assertEq(p.staking.code.length, 0, "only reserved");
+    }
+
+    /// @dev The treasury multisig, unless the manifest names another account. Nobody else can put money into the pool.
+    function test_deploy_onlyTheDepositorCanFundThePool() public {
+        address other = makeAddr("another depositor");
+        input.depositor = other;
+        HousePool pool = HousePool(script.deploy(input, deployer).pool);
+        assertEq(pool.depositor(), other);
+        MockUSDG(USDG).mint(other, 10e6);
+        MockUSDG(USDG).mint(treasury, 10e6);
+        vm.prank(treasury);
+        vm.expectRevert(HousePool.NotDepositor.selector);
+        pool.deposit(10e6, treasury, 0);
+        vm.startPrank(other);
+        MockUSDG(USDG).approve(address(pool), 10e6);
+        pool.deposit(10e6, other, 0);
     }
 
     /// @dev The same accounts and addresses as in scripts/launch/deploy.test.ts: both predictions say the same.
@@ -659,6 +677,7 @@ contract DeployMainnetTest is LaunchFixture {
         _link(d, d.pool, "router()", "pool: router");
         _link(d, d.pool, "factory()", "pool: factory");
         _link(d, d.pool, "timelock()", "pool: timelock");
+        _link(d, d.pool, "depositor()", "pool: depositor");
         _link(d, d.router, "USDG()", "router: USDG");
         _link(d, d.router, "pool()", "router: pool");
         _link(d, d.router, "factory()", "router: factory");
@@ -700,6 +719,10 @@ contract DeployMainnetTest is LaunchFixture {
         _wrong("staking deployer: no role");
         script.checkRoles(i, d);
         i.stakingDeployer = treasury;
+        _wrong("deployers: no other role");
+        script.checkRoles(i, d);
+        i = input;
+        i.depositor = stakingDeployer;
         _wrong("deployers: no other role");
         script.checkRoles(i, d);
     }

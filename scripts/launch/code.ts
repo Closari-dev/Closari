@@ -22,6 +22,7 @@ import {
 } from "viem";
 import { type Artifact, readArtifact } from "./hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
+import { depositorOf } from "./manifest.ts";
 import { type Addresses, CONTRACTS_DIR } from "./predict.ts";
 
 type Ref = { start: number; length: number };
@@ -45,12 +46,14 @@ export type DeployValues = {
   owner: Address;
   guardian: Address;
   treasury: Address;
+  depositor: Address;
 };
 export const deployValues = (m: CompleteManifest): DeployValues => ({
   deployer: m.deployer,
   owner: m.multisigs.owner.address,
   guardian: m.multisigs.guardian.address,
   treasury: m.multisigs.treasury.address,
+  depositor: depositorOf(m),
 });
 
 /**
@@ -108,6 +111,7 @@ export function deployedContracts(a: Addresses, from: DeployValues): Contract[] 
       read("router", a.router),
       read("factory", a.factory),
       read("timelock", a.timelock),
+      read("depositor", from.depositor),
     ]),
     contract(
       "FeeRouter",

@@ -260,6 +260,7 @@ describe("before anything is sent", () => {
       await expect(live(SEND, undefined, {}, listen)).rejects.toThrow("not confirmed");
       expect(question).toEndWith(`type: deploy to 4663 from ${DEPLOYER}`);
       expect(said()).toContain(`guardian       ${manifest.multisigs.guardian.address}`);
+      expect(said()).toContain(`depositor      ${made.treasury} (the treasury)`);
       expect(said()).toContain("behind USDG");
       expect(await nonce()).toBe(0);
     },

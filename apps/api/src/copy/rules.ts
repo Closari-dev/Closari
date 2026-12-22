@@ -25,5 +25,7 @@ export function outcomeRule(
   return `The winning outcome is the number of edges (${edges8.map(price).join(", ")}) below the ${ticker} settlement price for ${date}.`;
 }
 
-export const haltRule = (haltTs: number) =>
-  `Trading halts at ${new Date(haltTs * 1_000).toISOString()}.`;
+const iso = (ts: number) => new Date(ts * 1_000).toISOString();
+/** Both moments of one market: hours lie between the end of its trading and its result. */
+export const haltRule = (haltTs: number, closeTs: number) =>
+  `Trading ends at ${iso(haltTs)}, when the US market opens on that day. The result follows after the close at ${iso(closeTs)}.`;

@@ -45,8 +45,7 @@ function cardFace(asset, image, size, ratio) {
   ctx.fillText(fmt(asset.index), face - margin + 2, margin + 2);
   return card;
 }
-/** `pool`: the live build's entry to the pool page. */
-export default function Gallery({ pool = null }) {
+export default function Gallery() {
   const canvasRef = useRef(null),
     cursor = useRef(null),
     control = useRef(null),
@@ -389,7 +388,6 @@ export default function Gallery({ pool = null }) {
           An automated market maker prices each stock-token outcome. Oracle
           prices settle the close in USDG.
         </p>
-        {pool}
       </div>
       <a
         className="network-sign"

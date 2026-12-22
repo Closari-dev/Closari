@@ -1,5 +1,6 @@
 // Is the next session listed? The keeper lists it minutes after the bell of the day before, and only the keeper says when
 // it could not. A keeper that is gone says nothing, so the monitor looks too, while there is still time to act.
+import { calendar } from "@closari/core";
 import { toAddress } from "@closari/db";
 import { sql as dsql } from "drizzle-orm";
 import type { Address } from "viem";
@@ -8,8 +9,10 @@ import { getCursor } from "../meta.ts";
 import type { MonitorChain } from "./data.ts";
 import { inSync, MonitorRun } from "./monitor.ts";
 
-/** From this long before the open on, a day without its listing is an alert, and until the bell. */
-export const LISTED_BEFORE_OPEN = 6 * 3_600;
+/** From this long before the open on, a day without its listing is an alert, and until the bell. The day's markets
+ *  trade only until the open, so every hour without them counts. The keeper lists at the latest LIST_WAIT_SECONDS
+ *  (2.5 hours) after the bell of the day before, which is three hours before this. */
+export const LISTED_BEFORE_OPEN = 12 * 3_600;
 /** A token that has just joined the allow-list is given this long. */
 const JOINING = 900;
 
@@ -35,14 +38,16 @@ export function unlistedSessions(rows: SessionToken[], paused: boolean, now: num
   return rows
     .filter((r) => now >= r.openTs - LISTED_BEFORE_OPEN && now < r.closeTs)
     .filter((r) => !r.listed && !r.skipped && (!r.earlyClose || used.has(r.dayId)))
-    .filter((r) => now - r.since >= JOINING && r.since < r.openTs)
+    .filter(
+      (r) => now - r.since >= JOINING && r.since < r.openTs - calendar.LISTING_ENDS_BEFORE_OPEN,
+    )
     .map((r) => ({
       code: "nextDayUnlisted",
       key: `nextDayUnlisted:${r.token}:${r.dayId}`,
       msg:
-        now < r.openTs
-          ? "the next session opens in less than six hours and a listed token has no day in it"
-          : "a session is open and a listed token has no day in it",
+        now < r.openTs - calendar.LISTING_ENDS_BEFORE_OPEN
+          ? "the next session opens in less than 12 hours and a listed token has no day in it"
+          : "a listed token has no day in this session, and it can no longer be listed",
       detail: { token: r.token, ticker: r.ticker, dayId: r.dayId, openTs: r.openTs },
     }));
 }

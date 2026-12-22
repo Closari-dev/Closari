@@ -57,6 +57,7 @@ library LaunchInput {
         bytes32 manifestHash;
         address deployer;
         address stakingDeployer;
+        address depositor; // the only account whose deposits the pool takes
         Multisig[] multisigs;
         uint256 launchDelay;
         uint256 finalDelay;
@@ -91,6 +92,7 @@ library LaunchInput {
         i.manifestHash = vm.parseJsonBytes32(json, ".manifestHash");
         i.deployer = vm.parseJsonAddress(json, ".deployer");
         i.stakingDeployer = vm.parseJsonAddress(json, ".stakingDeployer");
+        i.depositor = vm.parseJsonAddress(json, ".depositor");
         i.launchDelay = vm.parseJsonUint(json, ".timelock.launchDelaySeconds");
         i.finalDelay = vm.parseJsonUint(json, ".timelock.delaySeconds");
         i.clsr = Clsr({

@@ -84,7 +84,6 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
     mapping(address => mapping(uint8 => uint256)) public shares;
     mapping(address => uint256) public feesPaid;
     mapping(address => uint256) public feesByBuilder;
-    mapping(address => mapping(uint8 => uint256)) public lateBought;
 
     // Price accumulator: cumulative floored price × seconds for outcomes 0..n−2, uint128 each, two per slot.
     uint256[4] internal _cum;
@@ -360,7 +359,6 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
         _roll(LMSRMath.prices(x, bW), _core.n);
 
         uint256 cash1 = _applyFill(owner, k, sh, isBuy, x, bW, f);
-        _lateHour(owner, k, sh, isBuy, bW);
 
         uint256[] memory p = LMSRMath.prices(x, bW);
         for (uint256 i; i < p.length; ++i) {
@@ -437,18 +435,6 @@ contract LMSRMarket is ILMSRMarket, ReentrancyGuardTransient {
         if (k >= _core.n) revert BadOutcome();
         if (sh == 0) revert ZeroShares();
         if (sh * 1e12 > uint256(_m.bWad) * MAX_TRADE_B) revert TradeTooLarge();
-    }
-
-    function _lateHour(address owner, uint8 k, uint256 sh, bool isBuy, uint256 bW) internal {
-        if (block.timestamp < _t.closeTs - Constants.LATE_HOUR) return;
-        uint256 used = lateBought[owner][k];
-        if (isBuy) {
-            used += sh;
-            if (used * 4e12 > bW) revert LateHourCap(); // ≤ b/4 shares
-        } else {
-            used = used > sh ? used - sh : 0;
-        }
-        lateBought[owner][k] = used;
     }
 
     /// @dev One rounding, up, over the exact rational rate (M2 spec §5): fee = ⌈gross·num / (1e4·1e4·RAMP_WINDOW)⌉ with

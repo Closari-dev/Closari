@@ -1,7 +1,7 @@
 {
   "data": {
     "block": 1204,
-    "blockTs": 1795537800,
+    "blockTs": 1795581000,
     "side": "buy",
     "outcome": 1,
     "shares": "100000000",
@@ -14,7 +14,7 @@
     "priceAfterSource": "offchain",
     "discountBps": 0,
     "rampActive": false,
-    "haltTs": 1795639800
+    "haltTs": 1795617000
   },
   "meta": {
     "apiVersion": "1",

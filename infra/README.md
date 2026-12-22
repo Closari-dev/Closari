@@ -119,7 +119,7 @@ Every alert has a code with one severity. Each service posts its alerts to a web
 - `ALERT_WEBHOOK_URL_WARN` gets the warn ones: the same day is soon enough.
 - `ALERT_WEBHOOK_URL` stands in for either of the two that is not set. An `info` alert is never posted.
 
-The body is one JSON object with `alert` (the key: the code, often followed by the token, day or market it is about), `code`, `severity`, `msg` and the alert's own fields. A webhook URL is a secret: it belongs in the env files only, and the services never log it. A post that fails, or that the webhook answers with an error status, is tried again after 2, 10 and 30 seconds; each failure is an `alert webhook failed` line in the log. When all four tries failed, the alert is posted again once its check raises it a minute later or more.
+The body is one JSON object with `alert` (the key: the code, often followed by the token, day or market it is about), `code`, `severity`, `msg` and the alert's own fields. It also has `text` and `content`, the same alert in words with what to do: an incoming webhook of a Slack or Discord channel shows them as a message. One URL may stand in for both severities, but then turn the channel's notifications on for every message. A webhook URL is a secret: it belongs in the env files only, and the services never log it. A post that fails, or that the webhook answers with an error status, is tried again after 2, 10 and 30 seconds; each failure is an `alert webhook failed` line in the log. When all four tries failed, the alert is posted again once its check raises it a minute later or more.
 
 <!-- alert-table: generated from ALERT_CODES by `bun run scripts/docs/alert-table.ts --write` -->
 
@@ -141,8 +141,8 @@ The body is one JSON object with `alert` (the key: the code, often followed by t
 | `txPending` | critical | keeper | A keeper transaction has had no receipt for 60 seconds, and the keeper sends nothing else until its nonce is used. | Look up the hash in the alert on both RPCs; the keeper replaces the transaction by itself, so step in only if the alert comes back after an hour. |
 | `txFeeCap` | critical | keeper | MAX_FEE_GWEI is too low to send, or to replace a stuck transaction, so the keeper settles nothing. | Raise MAX_FEE_GWEI in the keeper's env file and restart the keeper. |
 | `noTokens` | critical | keeper | The keeper knows no token, neither from TOKENS nor from the allow-list's events. | Set START_BLOCK to the block of the allow-list's earliest AssetSet or before it, or name the tokens in TOKENS, and restart the keeper. |
-| `dayNotListed` | critical | keeper | A session opened without a token's day, which can no longer be listed; the alert names the last refusal. | Clear the cause of the refusal before the next open; for NoMarketsOpened the pool is too small, so deposit, or lower the budgets. |
-| `nextDayUnlisted` | critical | monitor | The next session opens in less than 6 hours, or is open, and a listed token has no day in it: the keeper is gone, or it could not list. | Check that the keeper runs and read its listDay lines; until the open anybody can call listDay(token, dayId) from a funded account. |
+| `dayNotListed` | critical | keeper | A token's day was not listed in time and can no longer be listed: listing ends an hour before the open. The alert names the last refusal. | Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDG from the pool's depositor address, or lower the budgets. |
+| `nextDayUnlisted` | critical | monitor | The next session opens in less than 12 hours, or is open, and a listed token has no day in it: the keeper is gone, or it could not list. | Check that the keeper runs and read its listDay lines; until an hour before the open anybody can call listDay(token, dayId) from a funded account. |
 | `marketNotSwept` | critical | keeper | A traded market of an earlier day is not swept, and until it is the pool takes no new day (SweepsPending). | Read the keeper's lines for the market in the alert, then simulate settleMarkets, distribute and sweep for it by hand to see what refuses. |
 | `balance` | critical | keeper | The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI): it only settles, sweeps and lists, and pays nobody. With `empty` in the key it cannot pay for a transaction at all. | Send ETH for gas to the keeper's address. |
 | `headStale` | critical | keeper | The newest block that the keeper's RPCs know is more than 2 minutes old: the nodes stand still, or the chain does. | Compare the head with a block explorer, and point RPC_URL at another provider if only the keeper's nodes stand still. |
@@ -315,14 +315,19 @@ A code change never authorizes a switch: run this only on the team's go-ahead.
 2. The checkout, in the commit to launch: `sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin`, `git clone https://github.com/Panda-Dev-WEB3/Closari.git /opt/closari-mainnet/repo`, `git checkout <commit>` and `bun install --frozen-lockfile` in it, and `install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun`. `prepare-mainnet.sh` then gives all of it to root.
 3. `sudo /opt/closari-mainnet/repo/infra/shared-host/production/prepare-mainnet.sh`.
 4. Fill in the empty keys of `/etc/closari/*.env`, in an editor (`sudoedit`), never in a command. `production.env.example` explains each one.
-5. The backup ([Backups](#backups)), and one run of it: without one the switch refuses.
+5. Try the webhooks. No check does that, because a check sends nothing. This posts one message to each, prints the answers (200 or 204), and both must appear in the channel and on a phone:
+
+       sudo infra/shared-host/with-env.sh /etc/closari/keeper.env bash -c 'for u in "$ALERT_WEBHOOK_URL_CRITICAL" "$ALERT_WEBHOOK_URL_WARN"; do
+         printf "url = \"%s\"\n" "$u" | curl -sS -o /dev/null -w "%{http_code}\n" -K - -H "content-type: application/json" -d "{\"text\":\"Closari: a test\",\"content\":\"Closari: a test\"}"; done'
+
+6. The backup ([Backups](#backups)), and one run of it: without one the switch refuses.
 
 **After the contracts are deployed on chain 4663**
 
-6. Put the deploy's `contracts/deployments/4663.json` and the live site build for its factory (`apps/site/dist`, [build variables](#site-security-headers-and-live-build-variables)) into the checkout, and run `prepare-mainnet.sh` again: it writes the factory and its block into the env files and installs the site.
-7. `sudo .../switch-to-mainnet.sh --dry-run`, until nothing is `MISSING`.
-8. `sudo .../switch-to-mainnet.sh`. It runs each service's own check under its unit's limits, then asks for `4663`. A failure on the way names the way back.
-9. From another computer: the site; `https://<domain>/api/v1/status` starts with `"health":"ok"` within a few minutes; `https://<domain>/testnet/rpc` answers 404.
+7. Put the deploy's `contracts/deployments/4663.json` and the live site build for its factory (`apps/site/dist`, [build variables](#site-security-headers-and-live-build-variables)) into the checkout, and run `prepare-mainnet.sh` again: it writes the factory and its block into the env files and installs the site.
+8. `sudo .../switch-to-mainnet.sh --dry-run`, until nothing is `MISSING`.
+9. `sudo .../switch-to-mainnet.sh`. It runs each service's own check under its unit's limits, then asks for `4663`. A failure on the way names the way back.
+10. From another computer: the site; `https://<domain>/api/v1/status` starts with `"health":"ok"` within a few minutes; `https://<domain>/testnet/rpc` answers 404.
 
 `deploy.sh` refuses to run while a mainnet unit is enabled. An update of mainnet: `git fetch` and `git checkout <commit>` in the checkout as root, `bun install --frozen-lockfile`, `prepare-mainnet.sh`, then `sudo systemctl restart closari-mainnet-indexer`, and once `/v1/status` answers with the new build, the other three.
 
@@ -389,7 +394,7 @@ Every alert comes from this host. When the host, its network or a node is gone, 
 | `monitorStale` | The monitor's checks, or its watch of the timelock, have completed no run for 5 minutes |
 | a code from [Alerts](#alerts) | A critical alert of the indexer, its monitor or the API is open |
 
-The keeper's own alerts go to its webhook only and are not in `health`. A keeper that is gone shows there as `lateSettlement` (30 minutes after the bell) or `nextDayUnlisted` (from 6 hours before the open). A proposal in the timelock (`timelockProposed`) is left out too: it is open for the 48 hours that a planned change waits, and has its own post on the critical webhook. On the devnet the age of blocks is not judged.
+The keeper's own alerts go to its webhook only and are not in `health`. A keeper that is gone shows there as `lateSettlement` (30 minutes after the bell) or `nextDayUnlisted` (from 12 hours before the open). A proposal in the timelock (`timelockProposed`) is left out too: it is open for the 48 hours that a planned change waits, and has its own post on the critical webhook. On the devnet the age of blocks is not judged.
 
 ### Site security headers and live build variables
 

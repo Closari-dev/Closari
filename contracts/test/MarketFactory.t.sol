@@ -143,7 +143,12 @@ contract MarketFactoryAdminTest is Fixture {
         factory.guardianVoid(m[0], keccak256("closure"));
         assertEq(MockMarket(m[0]).lastVoidReason(), 9); // VoidReason.GUARDIAN
 
-        vm.warp(FRI_CLOSE - 600);
+        vm.warp(FRI_OPEN - 1); // the last second: trading ends when the session opens (M9 H1)
+        vm.prank(guardian);
+        factory.guardianVoid(m[2], keccak256("closure"));
+        assertEq(MockMarket(m[2]).lastVoidReason(), 9);
+
+        vm.warp(FRI_OPEN);
         vm.prank(guardian);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.PastHalt.selector, m[1]));
         factory.guardianVoid(m[1], keccak256("closure"));

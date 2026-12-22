@@ -61,6 +61,7 @@ const VALUES = {
   owner: address(0x21),
   guardian: address(0x22),
   treasury: address(0x23),
+  depositor: address(0x24),
 };
 
 let folder: string;
@@ -562,6 +563,8 @@ describe("the transactions of a deploy", () => {
       expect(call?.data).toContain(word(value));
     const router = STEPS_OF.find(({ key }) => key === "router") as DeployStep;
     expect(router.creates?.args.at(-1)).toBe(VALUES.treasury);
+    const pool = STEPS_OF.find(({ key }) => key === "pool") as DeployStep;
+    expect(pool.creates?.args.at(-1)).toBe(VALUES.depositor);
   });
 });
 

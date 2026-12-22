@@ -1,8 +1,7 @@
 import { z } from "zod";
-import { assertOpen } from "../geo.ts";
 import { buildPool, type PoolBuildInput } from "../trade/pool.ts";
 import { ok, proc } from "./registry.ts";
-import { MAX_TS, zAddress, zUint256 } from "./schemas.ts";
+import { zAddress, zUint256 } from "./schemas.ts";
 
 export const poolBuild = proc({
   name: "pool.build",
@@ -11,26 +10,8 @@ export const poolBuild = proc({
   path: "/pool/build",
   cls: "build",
   description:
-    "Calldata for a pool deposit (and its EIP-3009 typed data), an instant withdrawal, a queued withdrawal or a withdrawal claim",
+    "Calldata for the exits of a pool share holder: an instant withdrawal, a queued withdrawal or a withdrawal claim. The pool takes no deposits from the public",
   input: z.discriminatedUnion("kind", [
-    z.object({
-      kind: z.literal("deposit"),
-      from: zAddress,
-      assets: zUint256,
-      receiver: zAddress.optional(),
-      minShares: zUint256.default(0n),
-      deadline: z
-        .number()
-        .int()
-        .min(1)
-        .max(MAX_TS)
-        .optional()
-        .describe("Unix seconds the authorisation is valid before; after the latest block"),
-      salt: z
-        .string()
-        .regex(/^0x[0-9a-fA-F]{64}$/)
-        .optional(),
-    }),
     z.object({
       kind: z.literal("withdrawInstant"),
       owner: zAddress,
@@ -46,9 +27,8 @@ export const poolBuild = proc({
     }),
     z.object({ kind: z.literal("claimWithdrawal"), receiver: zAddress }),
   ]),
+  // Never geofenced (D41): exits stay open.
   async run(ctx, i) {
-    // D41: a deposit is new exposure; withdrawals stay open.
-    if (i.kind === "deposit") assertOpen(ctx, "deposit");
-    return ok(ctx, await buildPool(ctx.deps, i as PoolBuildInput));
+    return ok(ctx, buildPool(ctx.deps.contracts.pool, i as PoolBuildInput));
   },
 });

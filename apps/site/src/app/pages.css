@@ -201,24 +201,6 @@
   margin-top: 12px;
 }
 
-/* The pool's opening section; its bar is in app.css. */
-.live-opening {
-  margin-bottom: 14px;
-}
-.live-opening-lead {
-  font-size: 16px;
-  line-height: 1.4;
-  color: var(--fg);
-}
-.live-opening-now {
-  font-size: 13px;
-  color: var(--muted);
-}
-.live-opening-now b {
-  font: 500 13px var(--mono);
-  color: var(--fg);
-}
-
 /* Amount forms: the ticket's input and call to action. */
 .live-amount .ticket-label {
   margin-top: 0;
@@ -313,10 +295,22 @@
 .live-claims .live-warn {
   margin-top: 6px;
 }
-/* On the pool page the forms come before the figures, in the source and on the screen. */
+/* The pool page: panels in pairs, the details across both; a holder's own part above them. */
+.live-pool-info {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+}
+.live-pool-holder {
+  margin-bottom: 14px;
+}
 @media (min-width: 981px) {
-  .live-pool-grid {
-    grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+  .live-pool-info {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+  .live-pool-wide {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 980px) {

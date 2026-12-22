@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { poolCopy } from "@closari/core";
 import {
+  ERROR_HINTS,
   FIELD,
   INTENT_NEXT,
   outcomeLabel,
@@ -79,7 +81,7 @@ describe("closari_build_trade", () => {
     expect(sc.nextSteps[1]).toContain("closari_relay_signed_trade");
     expect(
       textOf(r).startsWith(
-        `Built a buy of 100 shares of outcome 1 (eip3009). Intent ${BUILD_EIP3009.intentId}.`,
+        `Built a buy of 100 shares of outcome 1 (eip3009). Intent ${BUILD_EIP3009.intentId}. ${poolCopy.CONTRACT_REVIEW}\n`,
       ),
     ).toBe(true);
     await s.close();
@@ -95,7 +97,7 @@ describe("closari_build_trade", () => {
         shares: "2.5",
         builder: BUILDER,
         slippageBps: 100,
-        deadline: 1_795_630_100,
+        deadline: 1_795_610_100,
         mode: "permit2",
       },
     });
@@ -103,7 +105,7 @@ describe("closari_build_trade", () => {
       shares: "2500000",
       builder: "0x00000000000000000000000000000000000000bb",
       slippageBps: 100,
-      deadline: 1_795_630_100,
+      deadline: 1_795_610_100,
       mode: "permit2",
     });
     expect(structured<{ nextSteps: string[] }>(r).nextSteps[0]).toContain(
@@ -179,6 +181,10 @@ describe("closari_build_trade", () => {
     );
     await s.close();
   });
+  test("the geofence hint names what the API builds: no pool deposit among it", () => {
+    expect(ERROR_HINTS.GEO_BLOCKED).toStartWith("This applies to buys and relays from");
+  });
+
   test("GEO_BLOCKED is plain (D7)", async () => {
     const s = await connect([build(GEO, 451)], { tools });
     const r = await s.client.callTool({

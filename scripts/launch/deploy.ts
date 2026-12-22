@@ -45,6 +45,7 @@ import {
   readArtifact,
 } from "./hashes.ts";
 import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
+import { depositorOf } from "./manifest.ts";
 import {
   CONTRACTS_DIR,
   PREDICTED_PATH,
@@ -316,6 +317,7 @@ function summary(m: CompleteManifest, run: ScriptRun, prediction: Prediction, co
     `owner          ${m.multisigs.owner.address}`,
     `guardian       ${m.multisigs.guardian.address}`,
     `treasury       ${m.multisigs.treasury.address}`,
+    `depositor      ${depositorOf(m)}${m.pool.depositor ? "" : " (the treasury)"}`,
     `staking from   ${m.clsr.stakingDeployer}`,
     `factory        ${a.factory}`,
     `timelock       ${a.timelock}`,

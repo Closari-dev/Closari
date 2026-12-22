@@ -150,6 +150,7 @@ abstract contract LaunchFixture is Test {
         owner = _multisig("owner", 5, 3);
         guardian = _multisig("guardian", 4, 2);
         treasury = _multisig("treasury", 3, 2);
+        input.depositor = treasury;
     }
 
     function _pins(LaunchInput.Pinned[] storage to, string memory json, string memory key) internal {

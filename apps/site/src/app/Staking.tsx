@@ -421,8 +421,8 @@ export default function Staking(_props: { route: string }) {
               </Empty>
             )}
             <p className="live-note">
-              Tiers count mature stake only. The discount applies to the base fee, not to the
-              late-hour ramp.
+              Tiers count mature stake only. The discount applies to the base fee, not to the extra
+              fee in the last 30 minutes of trading.
             </p>
           </Panel>
           <ApiKeys />

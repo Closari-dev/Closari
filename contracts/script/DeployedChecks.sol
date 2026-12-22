@@ -49,6 +49,7 @@ abstract contract DeployedChecks {
         _require(pool.router() == d.router, "pool: router");
         _require(pool.factory() == d.factory, "pool: factory");
         _require(pool.timelock() == d.timelock, "pool: timelock");
+        _require(pool.depositor() == i.depositor, "pool: depositor");
 
         FeeRouter router = FeeRouter(d.router);
         _require(router.USDG() == i.usdg.at, "router: USDG");
@@ -99,7 +100,8 @@ abstract contract DeployedChecks {
             _require(!timelock.hasRole(i.deployer, role), "deployer: no role");
             _require(!timelock.hasRole(i.stakingDeployer, role), "staking deployer: no role");
         }
-        _require(!_isDeployer(i, guardian) && !_isDeployer(i, i.multisig("treasury")), "deployers: no other role");
+        bool other = _isDeployer(i, guardian) || _isDeployer(i, i.multisig("treasury")) || _isDeployer(i, i.depositor);
+        _require(!other, "deployers: no other role");
     }
 
     function _isDeployer(LaunchInput.Input memory i, address a) private pure returns (bool) {
@@ -123,7 +125,7 @@ abstract contract DeployedChecks {
         _require(oracle.CL_GAS() == 200_000, "CL_GAS");
 
         HousePool pool = HousePool(d.pool);
-        _require(pool.MAX_BUDGET_BPS_CAP() == 200, "MAX_BUDGET_BPS_CAP");
+        _require(pool.MAX_BUDGET_BPS_CAP() == 500, "MAX_BUDGET_BPS_CAP");
         _require(pool.MAX_RESERVED_BPS_CAP() == 5_000, "MAX_RESERVED_BPS_CAP");
         _require(pool.EXIT_FEE_BPS_CAP() == 100, "EXIT_FEE_BPS_CAP");
         _require(pool.QUEUE_MATURITY() == 24 hours, "QUEUE_MATURITY");

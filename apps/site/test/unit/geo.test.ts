@@ -15,14 +15,13 @@ const all: Action[] = [
   "buy",
   "sell",
   "claim",
-  "deposit",
   "withdrawInstant",
   "requestWithdraw",
   "claimWithdrawal",
   "stake",
   "unstake",
 ];
-const gated = ["buy", "deposit", "stake"];
+const gated = ["buy", "stake"];
 describe("geo", () => {
   test("states", () => {
     expect(geoState(null, true)).toEqual({ kind: "unknown" });
@@ -61,14 +60,14 @@ describe("geoBlockedText", () => {
     }
   });
   test("a sentence per refused action", () => {
-    expect(geoBlockedText(blocked, "deposit")).toBe(
+    expect(geoBlockedText(blocked, "buy")).toBe(
       "New positions are not available from your region.",
     );
     expect(geoBlockedText(blocked, "buy")).toBe(
       "New positions are not available from your region.",
     );
     expect(geoBlockedText(blocked, "stake")).toBe("New stakes are not available from your region.");
-    expect(geoBlockedText(unknown, "deposit")).toBe(REGION_UNKNOWN);
+    expect(geoBlockedText(unknown, "stake")).toBe(REGION_UNKNOWN);
   });
 });
 
@@ -76,7 +75,7 @@ describe("requireAllowed (re-checked at the action)", () => {
   test("throws GeoRefused with the region sentence for a gated action, passes otherwise", () => {
     const blocked = { kind: "blocked", country: "FR" } as const;
     expect(() => requireAllowed(blocked, "buy")).toThrow(GeoRefused);
-    expect(() => requireAllowed(blocked, "deposit")).toThrow(
+    expect(() => requireAllowed(blocked, "buy")).toThrow(
       "New positions are not available from your region.",
     );
     expect(() => requireAllowed({ kind: "unknown" }, "stake")).toThrow(REGION_UNKNOWN);
