@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  BaseError,
   ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
   ExecutionRevertedError,
@@ -723,6 +724,61 @@ describe("helpers", () => {
     expect(proof.isRevert(rpcError(-32603, "out of gas"))).toBe(false);
     expect(proof.isRevert(rpcError(-32000, "gas required exceeds allowance (0)"))).toBe(false);
     expect(proof.isRevert(rpcError(-32603, "gas cap exceeded"))).toBe(false);
+  });
+
+  // Words that keep a search for "block … not found" looking to the end of the text again and again.
+  const page = (length: number) => "header block ".repeat(Math.ceil(length / 13)).slice(0, length);
+
+  test("isRevert: a megabyte of text from the node does not hold the caller up", () => {
+    const text = page(1_000_000);
+    const errors = [
+      rpcError(-32603, text),
+      rpcError(-32603, `execution reverted ${text}`),
+      rpcError(3, `execution reverted ${text}`, NO_DATA),
+      new BaseError(text, { details: text }),
+    ];
+    const t = performance.now();
+    expect(errors.map((e) => proof.isRevert(e))).toEqual([false, true, true, false]);
+    // A few milliseconds; the bound leaves room for a busy computer.
+    expect(performance.now() - t).toBeLessThan(3_000);
+  });
+
+  test("isRevert: a long text hides neither the revert nor the node failure behind it", () => {
+    const cf = { abi: [], functionName: "getRoundData" } as const;
+    const long = page(10_000);
+    const outer = (cause: Error) => new BaseError(long, { cause });
+    expect(proof.isRevert(outer(rpcError(3, "execution reverted", NO_DATA)))).toBe(true);
+    expect(proof.isRevert(outer(rpcError(-32000, "execution reverted")))).toBe(true);
+    expect(proof.isRevert(outer(rpcError(-32603, "header not found")))).toBe(false);
+    // The same error: its short message is long, and only its details name the node's failure.
+    const cause = new BaseError("RPC request failed.", { details: "missing trie node" });
+    const both = new ContractFunctionRevertedError({
+      ...cf,
+      message: `execution reverted ${long}`,
+      cause,
+    });
+    expect(both.details).toBe("missing trie node");
+    expect(proof.isRevert(both)).toBe(false);
+    // The node's failure stands at the end of the part of the reason that is read; the short message repeats the
+    // reason after words of its own, so there it is cut off.
+    const late = `execution reverted ${page(1_930)} not found`;
+    expect(proof.isRevert(new ContractFunctionRevertedError({ ...cf, message: late }))).toBe(false);
+  });
+
+  test("isRevert: a node message that is not text is no revert, and no fault of the reader", () => {
+    const cause = new BaseError("RPC request failed.", { details: 42 as unknown as string });
+    expect(proof.isRevert(new BaseError("call failed", { cause }))).toBe(false);
+  });
+
+  test("isRevert: what stands only far into a long text is never the contract's answer", () => {
+    const long = page(10_000);
+    // viem reads the whole text and files both as an ExecutionRevertedError.
+    for (const late of ["gas required exceeds allowance (0)", "execution reverted"]) {
+      const e = rpcError(-32000, `${long} ${late}`);
+      expect(e.walk((x) => x instanceof ExecutionRevertedError)).not.toBeNull();
+      expect(proof.isRevert(e)).toBe(false);
+    }
+    expect(proof.isRevert(rpcError(-32603, `${long} execution reverted`))).toBe(false);
   });
 
   test("viemChainReader rethrows a node failure instead of answering an absent round", async () => {
