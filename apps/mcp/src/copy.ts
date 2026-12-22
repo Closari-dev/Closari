@@ -399,7 +399,7 @@ export const EXIT_TABLE = [
     contract: "Staking",
     function: "unstake(amount)",
     whoMayCall: "The staker",
-    when: "Any time; pending stake is taken before mature stake",
+    when: "Any time, except while the CLSR token itself refuses transfers (a pause or a blocklist); pending stake is taken before mature stake",
     tool: "closari_build_unstake",
   },
 ] as const;

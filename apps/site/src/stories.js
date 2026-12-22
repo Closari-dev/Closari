@@ -107,7 +107,7 @@ export const chapters = [
       [
         "Guards",
         "Decide whether the price is usable",
-        "A corporate action, an oracle pause, a zero answer, a round more than about a day old, or an answer more than twice or less than half the previous close voids that stock’s markets for the day. A strike or range edge within 0.5% of the price voids that market.",
+        "A corporate action, an oracle pause, a zero answer, a round more than about a day old, or an answer more than twice or less than half the day’s reference price voids that stock’s markets for the day. A strike or range edge within 0.5% of the price voids that market.",
       ],
       [
         "18:00 ET",

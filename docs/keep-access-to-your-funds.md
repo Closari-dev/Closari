@@ -52,7 +52,7 @@ Every function below is on a contract you can call from any wallet. None needs C
 | House pool | `withdrawInstant(shares, receiver, minAssets)` | The pool share owner | When free cash, after the queued requests that rank ahead, covers the amount. It pays at once, less the exit fee. `minAssets` is your floor |
 | House pool | `requestWithdraw(shares, receiver)` | The pool share owner | Any time. The shares move into the pool and the request cannot be cancelled. It is paid in queue order, with no exit fee, once it has matured (see "Safety nets") |
 | House pool | `claimWithdrawal(receiver)` | Anyone. The payout goes to `receiver` | While `owedWithdrawal(receiver)` is above zero |
-| Staking | `unstake(amount)` | The staker | Any time. Pending stake (still warming up) is taken before mature stake |
+| Staking | `unstake(amount)` | The staker | Any time, except while the CLSR token itself refuses transfers (a pause or a blocklist). Pending stake (still warming up) is taken before mature stake |
 
 Notes.
 

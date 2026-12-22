@@ -264,7 +264,7 @@ In recovery mode the server needs only `CLOSARI_RPC_URL`, `CLOSARI_FACTORY` and 
 | House pool | `withdrawInstant(shares, receiver, minAssets)` | The LP share owner | When free cash allows |
 | House pool | `requestWithdraw(shares, receiver)` | The LP share owner | Any time; served in queue order |
 | House pool | `claimWithdrawal(receiver)` | Anyone; the payout goes to `receiver` | While `owedWithdrawal(receiver) > 0` |
-| Staking | `unstake(amount)` | The staker | Any time; pending stake is taken before mature stake |
+| Staking | `unstake(amount)` | The staker | Any time, except while the CLSR token itself refuses transfers (a pause or a blocklist); pending stake is taken before mature stake |
 
 Safety nets that need no operator, explained by `closari_recovery_info`. Anyone may call each of these once its condition holds:
 - Settlement oracle: `recordOpen(token, dayId, tier, pythUpdate)` and `submitClose(token, dayId, tier, pythUpdate, clRoundId)` (each with a signed Pyth update from Pyth's public service and its update fee as value), `finalizeOpen`, `finalizeClose`, `voidNoOpen`, `voidExpired` (no close price within 2 hours of the close: the day is then final as a void, and `settleMarkets` voids its markets) and `settleMarkets(token, dayId, from, to)`.
