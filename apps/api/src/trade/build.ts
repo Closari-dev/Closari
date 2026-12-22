@@ -13,7 +13,7 @@ import {
   PERMIT2,
   permit2TypedData,
 } from "./intent.ts";
-import { marketMeta, type Quote, quoteAt } from "./quote.ts";
+import { haltedError, marketMeta, type Quote, quoteAt } from "./quote.ts";
 import { revertOf } from "./revert.ts";
 import { type UsdgService, usdgAbi } from "./usdg.ts";
 
@@ -72,7 +72,11 @@ export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildRes
       ? (i.maxTotal ?? (total * (10_000n + slip) + 9_999n) / 10_000n)
       : (i.minNet ?? (total * (10_000n - slip)) / 10_000n);
   const deadline = Math.min(i.deadline ?? q.blockTs + 120, meta.haltTs - 1);
-  if (deadline <= q.blockTs) throw new ApiError("BAD_REQUEST", { field: "deadline" });
+  if (deadline <= q.blockTs) {
+    // In the last second before the halt no deadline is left: that is not the caller's mistake.
+    if (deadline === meta.haltTs - 1) throw haltedError(meta);
+    throw new ApiError("BAD_REQUEST", { field: "deadline" });
+  }
   const t: Intent = {
     market: i.market,
     owner: i.owner,
@@ -106,6 +110,8 @@ export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildRes
     if (name === "TransferFromFailed" || name === "TransferFailed") fundsChecked = false;
     else if (name === "CorporateActionVisible")
       throw new ApiError("CORPORATE_ACTION_STOP", { market: i.market });
+    // The quote was read a block before the halt, and this ran after it.
+    else if (name === "Halted") throw haltedError(meta);
     else if (name) throw new ApiError("SIMULATION_REVERTED", { error: name });
     else throw e;
   }

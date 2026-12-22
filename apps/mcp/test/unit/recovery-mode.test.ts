@@ -530,12 +530,15 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     expect((await code({ shares: "7.000001" }))?.code).toBe("BAD_INPUT");
     expect((await code({ outcome: 2 }))?.details?.field).toBe("outcome");
     expect((await code({ mode: "permit2" }))?.details?.field).toBe("mode");
-    port.head = { number: 1_000n, timestamp: HALT };
-    expect(await code({})).toMatchObject({
-      code: "MARKET_HALTED",
-      message: RECOVERY_TEXT.marketHalted,
-      hint: ERROR_HINTS.MARKET_HALTED,
-    });
+    // In the last second before the halt no deadline is left for a sell.
+    for (const timestamp of [HALT - 1, HALT]) {
+      port.head = { number: 1_000n, timestamp };
+      expect(await code({})).toMatchObject({
+        code: "MARKET_HALTED",
+        message: RECOVERY_TEXT.marketHalted,
+        hint: ERROR_HINTS.MARKET_HALTED,
+      });
+    }
     expect(port.readCalls.some((c) => c.functionName === "quoteSell")).toBe(false);
     await s.close();
   });
