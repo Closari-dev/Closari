@@ -1,3 +1,4 @@
+import { isPostgresUrl, POSTGRES_URL_RULE, ServiceConfigError } from "@closari/service";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { jsonSafe } from "./codec.ts";
@@ -6,6 +7,13 @@ import * as schema from "./schema/index.ts";
 export type Sql = postgres.Sql;
 export type Db = PostgresJsDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/** postgres.js 4 guesses at a malformed URL and connects somewhere (see isPostgresUrl), so it never gets one. */
+function checked(url: string): string {
+  if (!isPostgresUrl(url))
+    throw new ServiceConfigError("database", [`DATABASE_URL ${POSTGRES_URL_RULE}`]);
+  return url;
+}
 
 /**
  * One pool per process. bytea comes back as Buffer, numeric and int8 as strings (the column types convert).
@@ -22,7 +30,7 @@ export function openDb(
   url: string,
   opts: { max?: number; app?: string } = {},
 ): { sql: Sql; db: Db; close(): Promise<void> } {
-  const sql = postgres(url, {
+  const sql = postgres(checked(url), {
     max: opts.max ?? 10,
     onnotice: () => {},
     connection: { application_name: opts.app ?? "closari" },
@@ -54,7 +62,7 @@ export function openListener(
   opts: { app?: string } = {},
 ): Listener {
   let ended = false;
-  const sql = postgres(url, {
+  const sql = postgres(checked(url), {
     max: 1,
     // The library would otherwise replace the connection after 30 to 60 minutes, and notifications with it.
     max_lifetime: null,

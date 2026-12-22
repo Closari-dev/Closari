@@ -50,4 +50,19 @@ describe("loadApiConfig", () => {
         .trustedProxyCidrs,
     ).toEqual(["10.0.0.0/8", "2001:db8::/32"]);
   });
+  test("a malformed DATABASE_URL is refused with the other problems, and nothing of it is shown", () => {
+    let msg = "";
+    try {
+      loadApiConfig({
+        ...base,
+        DATABASE_URL: "postgres://closari:s3cret/b@127.0.0.1:18632/closari",
+        RPC_BATCH_SIZE: "0",
+      });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("DATABASE_URL must be a postgres://");
+    expect(msg).toContain("RPC_BATCH_SIZE");
+    expect(msg).not.toContain("s3cret");
+  });
 });

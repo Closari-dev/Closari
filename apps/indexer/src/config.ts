@@ -29,7 +29,7 @@ export type IndexerConfig = {
 /** Spec §10.1. Secrets (DATABASE_URL, ALERT_WEBHOOK_URL, RPC URLs with keys) never appear in messages. */
 export function loadIndexerConfig(env: Record<string, string | undefined>): IndexerConfig {
   const r = envReader(env);
-  const databaseUrl = r.req("DATABASE_URL");
+  const databaseUrl = r.postgres("DATABASE_URL");
   const rpcUrl = r.req("RPC_URL");
   const f = r.req("FACTORY_ADDRESS");
   const factory = f ? r.addr("FACTORY_ADDRESS", f) : ("0x" as Address);

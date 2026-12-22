@@ -22,6 +22,8 @@ const MALFORMED: Urls = {
   rpc: `http//127.0.0.1:1/v2/${RPC_KEY}`,
   db: `postgres://closari:${DB_PASSWORD}@127.0.0.1:port/closari`,
 };
+/** What a process that opens the database says of a malformed URL. */
+const DB_URL = "DATABASE_URL must be a postgres://";
 
 const envOf = (u: Urls): Record<string, string> => ({
   RPC_URL: u.rpc,
@@ -71,19 +73,59 @@ async function expectRefusal(
 describe("a failed start prints no RPC key, database password or signer key", () => {
   test.each([
     ["the keeper", "apps/keeper/src/main.ts", [], "keeper failed to start"],
-    ["the indexer", "apps/indexer/src/main.ts", [], "indexer failed to start"],
-    ["the indexer's reset", "apps/indexer/src/main.ts", ["--reset"], "indexer failed to start"],
-    ["the API", "apps/api/src/main.ts", [], "api failed to start"],
-    ["the relay switch", "apps/api/src/relay-flag.ts", ["pause"], "relay:pause failed"],
-    ["db:migrate", "packages/db/scripts/migrate.ts", [], "migrate: "],
+    ["the indexer", "apps/indexer/src/main.ts", [], "indexer failed to start", DB_URL],
+    [
+      "the indexer's reset",
+      "apps/indexer/src/main.ts",
+      ["--reset"],
+      "indexer failed to start",
+      DB_URL,
+    ],
+    ["the API", "apps/api/src/main.ts", [], "api failed to start", DB_URL],
+    ["the relay switch", "apps/api/src/relay-flag.ts", ["pause"], "relay:pause failed", DB_URL],
+    ["db:migrate", "packages/db/scripts/migrate.ts", [], "migrate: ", DB_URL],
     ["the chain probe", "packages/core/scripts/chain-probe.ts", [], "chain probe failed"],
     ["the feed check", "packages/core/scripts/feed-check.ts", [], "feed-check failed"],
-  ] as const)(
+  ] as [string, string, string[], string, string?][])(
     "%s",
-    async (_, file, args, says) => {
-      await Promise.all(
-        [CLOSED, MALFORMED].map((urls) => expectRefusal(file, args, envOf(urls), says)),
-      );
+    async (_, file, args, says, ofMalformed = says) => {
+      await Promise.all([
+        expectRefusal(file, args, envOf(CLOSED), says),
+        expectRefusal(file, args, envOf(MALFORMED), ofMalformed),
+      ]);
+    },
+    120_000,
+  );
+
+  // With a slash left as it is in the password, the part before it stands where a host is expected. No name server and
+  // no RPC may be asked anything then: the settings are checked before anything else.
+  test.each([
+    ["the indexer", "apps/indexer/src/main.ts", []],
+    ["the API", "apps/api/src/main.ts", []],
+    ["the relay switch", "apps/api/src/relay-flag.ts", ["pause"]],
+    ["db:migrate", "packages/db/scripts/migrate.ts", []],
+  ] as [string, string, string[]][])(
+    "%s, with a slash in the database password: refused before any connection",
+    async (_, file, args) => {
+      let asked = 0;
+      const rpc = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () => {
+          asked++;
+          return new Response("no", { status: 400 });
+        },
+      });
+      try {
+        const env = envOf({
+          rpc: `http://127.0.0.1:${rpc.port}/v2/${RPC_KEY}`,
+          db: `postgres://closari:${DB_PASSWORD}/b@127.0.0.1:1/closari`,
+        });
+        await expectRefusal(file, args, env, DB_URL);
+        expect(asked).toBe(0);
+      } finally {
+        rpc.stop(true);
+      }
     },
     120_000,
   );

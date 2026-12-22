@@ -52,7 +52,7 @@ export function testDeps(
   env: Record<string, string> = {},
 ): ApiDeps {
   const cfg = loadApiConfig({
-    DATABASE_URL: "unused",
+    DATABASE_URL: "postgres://unused@127.0.0.1:1/unused",
     RPC_URL: "unused",
     FACTORY_ADDRESS: CONTRACTS.factory,
     ...env,

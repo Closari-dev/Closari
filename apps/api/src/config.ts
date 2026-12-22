@@ -63,7 +63,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
   const relayMaxGas = r.big("RELAY_MAX_GAS", RELAY_MAX_GAS_DEFAULT) ?? RELAY_MAX_GAS_DEFAULT;
   if (relayMaxGas < 21_000n) r.problems.push("RELAY_MAX_GAS must be at least 21000");
   const cfg: ApiConfig = {
-    databaseUrl: r.req("DATABASE_URL"),
+    databaseUrl: r.postgres("DATABASE_URL"),
     rpcUrl: r.req("RPC_URL"),
     factory: f ? r.addr("FACTORY_ADDRESS", f) : ("0x" as Address),
     host: r.str("API_HOST") ?? "127.0.0.1",

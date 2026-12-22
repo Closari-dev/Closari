@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { envReader, ServiceConfigError } from "../src/env.ts";
+import { envReader, isPostgresUrl, ServiceConfigError } from "../src/env.ts";
 
 describe("envReader", () => {
   test("reads values and collects every problem", () => {
@@ -21,5 +21,53 @@ describe("envReader", () => {
     const e = new ServiceConfigError("indexer", ["DATABASE_URL is required"]);
     expect(e.message).toBe("indexer configuration: DATABASE_URL is required");
     expect(e.name).toBe("ConfigError");
+  });
+});
+
+// postgres.js 4 does not refuse these: it takes what stands where the host should be, or a default, and connects there.
+const MALFORMED = {
+  "a port that is no number": "postgres://closari:s3cret@127.0.0.1:port/closari",
+  "a slash in the password": "postgres://closari:s3cret/b@db.internal:5432/closari",
+  "a slash in it after digits": "postgres://closari:12/s3cret@db.internal:5432/closari",
+  "an @ and a slash in it": "postgres://closari:s3cret@12/b@db.internal:5432/closari",
+  "an @, a slash and a question mark in it":
+    "postgres://closari:s3cret@b/c?d@db.internal:5432/closari",
+  "a question mark in it": "postgres://closari:s3cret?b@db.internal:5432/closari",
+  "a hash in it": "postgres://closari:12#s3cret@db.internal:5432/closari",
+  "no host": "postgres://closari:s3cret@/closari",
+  "no user": "postgres://db.internal:5432/closari",
+  "no database": "postgres://closari:s3cret@db.internal:5432/",
+  "no scheme": "closari:s3cret@db.internal:5432/closari",
+  "one slash after the scheme": "postgres:/closari:s3cret@db.internal:5432/closari",
+  "another scheme": "http://closari:s3cret@db.internal:5432/closari",
+  "no URL at all": "s3cret",
+};
+
+describe("a Postgres URL", () => {
+  test.each(Object.entries(MALFORMED))("%s: refused, and nothing of it is shown", (_, url) => {
+    expect(isPostgresUrl(url)).toBe(false);
+    const r = envReader({ DATABASE_URL: url });
+    r.postgres("DATABASE_URL");
+    expect(r.problems).toEqual([
+      "DATABASE_URL must be a postgres://user:password@host:port/database URL, with /, ?, # and @ in the password percent-encoded",
+    ]);
+  });
+
+  test.each([
+    "postgres://closari:s3cret@127.0.0.1:5432/closari",
+    "postgresql://closari:s3cret@postgres/closari",
+    "postgres://postgres@127.0.0.1:18632/postgres",
+    "postgres://closari:p%2Fw%3F%23%40@[::1]:5432/closari",
+    "postgres://closari:s3cret@db.internal:5432/closari?sslmode=verify-full&sslrootcert=/etc/ca.pem",
+  ])("%s is taken as it is", (url) => {
+    const r = envReader({ DATABASE_URL: ` ${url} ` });
+    expect(r.postgres("DATABASE_URL")).toBe(url);
+    expect(r.problems).toEqual([]);
+  });
+
+  test("a missing one is reported as missing, once", () => {
+    const r = envReader({});
+    expect(r.postgres("DATABASE_URL")).toBe("");
+    expect(r.problems).toEqual(["DATABASE_URL is required"]);
   });
 });
