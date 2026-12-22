@@ -24,6 +24,7 @@ export type AlertSink = {
   /** The condition behind a raised key has ended: logs that at info (no webhook post) and forgets when the key last
    *  fired, so that the next raise fires at once. Nothing for a key that is not raised, or was raised with `once`. */
   resolve(code: AlertCode, suffix: string | null, fields?: Record<string, unknown>): void;
+  /** The latest alerts that fired, at most SENT_KEPT. */
   sent: { key: string; msg: string }[];
 };
 
@@ -40,6 +41,9 @@ export function alertWebhooks(env: Pick<EnvReader, "str">): AlertWebhooks {
 }
 
 const HOUR = 3_600;
+/** The sink forgets a key after this long: far more than the days for which a check raises one with `once`. */
+const FORGET = 30 * 86_400;
+const SENT_KEPT = 1_000;
 const keyOf = (code: AlertCode, suffix: string | null) =>
   suffix === null ? code : `${code}:${suffix}`;
 /** The pauses before a failed post is tried again. A key posts once an hour, so one lost request must not be all that
@@ -53,18 +57,21 @@ export function createAlerts(opts: {
   webhooks?: AlertWebhooks;
   fetch?: typeof fetch;
   clock?: () => number;
+  /** The pauses before a failed post is tried again (default POST_AGAIN_MS). */
   postAgainMs?: readonly number[];
 }): AlertSink {
   const last = new Map<string, number>();
-  const onceSeen = new Set<string>();
+  const onceSeen = new Map<string, number>();
   const fetchFn = opts.fetch ?? fetch;
   const clock = opts.clock ?? (() => Math.floor(Date.now() / 1000));
   const sent: { key: string; msg: string }[] = [];
 
+  /** Nobody waits for it: a webhook that is slow or gone holds up no check and no transaction. */
   async function post(severity: Severity, key: string, body: Record<string, unknown>) {
     const url = severity === "info" ? undefined : opts.webhooks?.[severity];
     if (!url) return;
-    for (const pause of [...(opts.postAgainMs ?? POST_AGAIN_MS), null]) {
+    const pauses = opts.postAgainMs ?? POST_AGAIN_MS;
+    for (let attempt = 1; ; attempt++) {
       let error: string;
       try {
         const r = await fetchFn(url, {
@@ -78,8 +85,10 @@ export function createAlerts(opts: {
       } catch (e) {
         error = errorName(e);
       }
-      opts.log("warn", "alert webhook failed", { alert: key, error });
-      if (pause === null) return;
+      // A webhook that refuses its posts would otherwise hide every alert.
+      opts.log("warn", "alert webhook failed", { alert: key, error, attempt });
+      const pause = pauses[attempt - 1];
+      if (pause === undefined) return;
       await new Promise<void>((next) => {
         setTimeout(next, pause).unref?.();
       });
@@ -93,13 +102,16 @@ export function createAlerts(opts: {
       const now = clock();
       if (o.once) {
         if (onceSeen.has(key)) return false;
-        onceSeen.add(key);
+        onceSeen.set(key, now);
       } else {
         const prev = last.get(key);
         if (prev !== undefined && now - prev < HOUR) return false;
         last.set(key, now);
       }
+      for (const seen of [last, onceSeen])
+        for (const [k, at] of seen) if (now - at > FORGET) seen.delete(k);
       sent.push({ key, msg });
+      if (sent.length > SENT_KEPT) sent.shift();
       const { severity } = ALERT_CODES[code];
       opts.log("error", msg, { alert: key, code, severity, ...fields });
       void post(severity, key, { alert: key, code, severity, msg, ...fields });

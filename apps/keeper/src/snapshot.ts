@@ -1,4 +1,4 @@
-import type { Contracts } from "@closari/service";
+import { type Contracts, type Logger, limiter, safeErrorText } from "@closari/service";
 import type { Address, PublicClient } from "viem";
 import {
   exchangeCalendarAbi,
@@ -33,6 +33,8 @@ export type MarketSnap = {
   traded: boolean;
   voidReason: number; // 0 unless Voided
   claims: Claim[]; // accounts with claimable > 0 (only when final and CLAIM_TRADERS)
+  /** The claims could not be read this time: `claims` is empty, and that says nothing. */
+  claimsUnread?: boolean;
 };
 export type DaySnap = {
   token: Address;
@@ -62,6 +64,8 @@ export type Snapshot = {
   tokens: { token: Address; listed: boolean }[];
   days: DaySnap[];
   candidates: Candidate[];
+  /** The tokens without a listing in the session that is open now: too late to list. */
+  unlisted: (Session & { token: Address; skipped: boolean })[];
   pool: {
     tradedLive: bigint;
     maturedQueuePending: boolean;
@@ -69,6 +73,8 @@ export type Snapshot = {
     navInstant: bigint;
     freeCash: bigint;
     queueHead: bigint;
+    /** Requests in the withdrawal queue, matured or not. */
+    queued: number;
   };
   bountyOwed: bigint;
   treasuryOwed: bigint;
@@ -84,8 +90,8 @@ export type SnapshotCache = {
   statics: Map<Address, { kind: number; haltTs: number }>;
   /** A final market's void reason never changes. */
   finals: Map<Address, number>;
-  /** `${market}:${account}` pairs whose claimable was 0 once the market was final: it stays 0. */
-  zeroClaims: Set<string>;
+  /** Per market, the accounts whose claimable was 0 once it was final: it stays 0. */
+  zeroClaims: Map<Address, Set<Address>>;
 };
 
 export type SnapshotCtx = {
@@ -93,25 +99,29 @@ export type SnapshotCtx = {
   contracts: Contracts;
   keeper: Address;
   discovery: Discovery;
-  cfg: Pick<KeeperConfig, "tokens" | "claimTraders" | "claimMaxAgeDays">;
+  cfg: Pick<KeeperConfig, "tokens" | "claimTraders" | "claimMaxAgeDays" | "rpcBatchSize">;
+  log: Logger;
   cache: SnapshotCache;
   /** dayKey()s the keeper has finished with (memory.doneDays). */
   skipDays: ReadonlySet<string>;
+  /** Days outside the last sessions, or of other tokens, that still hold a market (old-days.ts). */
+  oldDays: Iterable<{ token: Address; dayId: number }>;
 };
 
 export const newCache = (): SnapshotCache => ({
   statics: new Map(),
   finals: new Map(),
-  zeroClaims: new Set(),
+  zeroClaims: new Map(),
 });
 export const dayKey = (token: Address, dayId: number): string => `${token}:${dayId}`;
 
-const LOOKBACK_DAYS = 9;
+/** Days, trading or not: the last five sessions are always among them. */
+export const LOOKBACK_DAYS = 9;
 const LOOKAHEAD_DAYS = 10;
 const ZERO = "0x0000000000000000000000000000000000000000";
 
-type Reader = (a: unknown) => Promise<unknown>;
-const reader = (client: PublicClient): Reader => client.readContract.bind(client) as Reader;
+type Reader = (a: object) => Promise<unknown>;
+type Reads = { ctx: SnapshotCtx; read: Reader; unread: { what: string; error: unknown }[] };
 
 /** `sessions` are trading days in dayId order. Past: the last `lookback` whose open has passed. Future: those still
  *  listable (now < openTs), each with the previous session's close (0 if none in view). */
@@ -141,6 +151,8 @@ const closeSnap = (r: {
   price8: r.price8,
 });
 
+/** Every read is of `block`, so the parts of a snapshot fit together, and no more run at once than one batch holds. A
+ *  failed read fails the snapshot, except claims and deferred payouts: they are left out, and wait for the next one. */
 export async function takeSnapshot(
   ctx: SnapshotCtx,
   block: { number: bigint; timestamp: bigint },
@@ -148,7 +160,10 @@ export async function takeSnapshot(
   const { client, contracts: c, discovery } = ctx;
   const now = Number(block.timestamp);
   const today = utcDay(now);
-  const read = reader(client);
+  const gate = limiter(ctx.cfg.rpcBatchSize);
+  const at = { blockNumber: block.number };
+  const read: Reader = (a) => gate(() => client.readContract({ ...a, ...at } as never));
+  const reads: Reads = { ctx, read, unread: [] };
 
   const ids = Array.from(
     { length: LOOKBACK_DAYS + LOOKAHEAD_DAYS + 1 },
@@ -168,7 +183,7 @@ export async function takeSnapshot(
   const { past, future } = dayWindow(sessions, now);
 
   // Listed or not: the planner lists only a token whose flag (read below) is set, and finishes every token's days.
-  const tokens = ctx.cfg.tokens ?? [...discovery.tokens];
+  const tokens = ctx.cfg.tokens ?? [...discovery.tokens.keys()];
   const [
     listedFlags,
     listingPaused,
@@ -178,6 +193,7 @@ export async function takeSnapshot(
     navInstant,
     freeCash,
     queueHead,
+    queueTail,
     bountyOwed,
     treasuryOwed,
     balance,
@@ -199,20 +215,37 @@ export async function takeSnapshot(
     read({ address: c.pool, abi: housePoolAbi, functionName: "navInstant" }),
     read({ address: c.pool, abi: housePoolAbi, functionName: "freeCash" }),
     read({ address: c.pool, abi: housePoolAbi, functionName: "queueHead" }),
+    read({ address: c.pool, abi: housePoolAbi, functionName: "queueTail" }),
     read({ address: c.router, abi: feeRouterAbi, functionName: "bountyOwed", args: [ctx.keeper] }),
     read({ address: c.router, abi: feeRouterAbi, functionName: "treasuryOwed" }),
-    client.getBalance({ address: ctx.keeper }),
+    gate(() => client.getBalance({ address: ctx.keeper, ...at })),
   ]);
 
   const days: DaySnap[] = [];
   const candidates: Candidate[] = [];
-  await Promise.all(
-    tokens.flatMap((token) => [
+  const unlisted: Snapshot["unlisted"] = [];
+  const isSkipped = (token: Address, dayId: number) =>
+    read({
+      address: c.factory,
+      abi: marketFactoryAbi,
+      functionName: "isSkipped",
+      args: [token, dayId],
+    }) as Promise<boolean>;
+  const recent = new Set(tokens.flatMap((t) => past.map((s) => dayKey(t, s.dayId))));
+  const old = [...ctx.oldDays].filter((d) => !recent.has(dayKey(d.token, d.dayId)));
+  await Promise.all([
+    ...old.map(async ({ token, dayId }) => {
+      const d = await readDay(reads, token, dayId);
+      if (d) days.push(d);
+    }),
+    ...tokens.flatMap((token) => [
       ...past
         .filter((s) => !ctx.skipDays.has(dayKey(token, s.dayId)))
         .map(async (s) => {
-          const d = await readDay(ctx, token, s);
+          const d = await readDay(reads, token, s.dayId);
           if (d) days.push(d);
+          else if (now < s.closeTs)
+            unlisted.push({ ...s, token, skipped: await isSkipped(token, s.dayId) });
         }),
       ...future.map(async (s) => {
         const [info, skipped] = (await Promise.all([
@@ -222,12 +255,7 @@ export async function takeSnapshot(
             functionName: "dayInfo",
             args: [token, s.dayId],
           }),
-          read({
-            address: c.factory,
-            abi: marketFactoryAbi,
-            functionName: "isSkipped",
-            args: [token, s.dayId],
-          }),
+          isSkipped(token, s.dayId),
         ])) as [{ createdTs: bigint }, boolean];
         if (info.createdTs === 0n)
           candidates.push({
@@ -240,7 +268,7 @@ export async function takeSnapshot(
           });
       }),
     ]),
-  );
+  ]);
   days.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
   candidates.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
 
@@ -251,25 +279,37 @@ export async function takeSnapshot(
       [...discovery.deferredClaims].map(async ([market, accounts]) => {
         const info = discovery.markets.get(market);
         if (!info || covered.has(market) || info.dayId < today - ctx.cfg.claimMaxAgeDays) return;
-        const claims = await readClaims(ctx, market, [...accounts]);
-        if (claims.length) deferredClaims.push({ market, dayId: info.dayId, claims });
+        const claims = await readClaims(reads, market, [...accounts]);
+        if (claims?.length) deferredClaims.push({ market, dayId: info.dayId, claims });
       }),
     );
   }
 
-  const owedWithdrawals = (
-    await Promise.all(
-      [...discovery.deferredReceivers].map(async (receiver) => ({
-        receiver,
-        amount: (await read({
+  const owedWithdrawals: Snapshot["owedWithdrawals"] = [];
+  await Promise.all(
+    [...discovery.deferredReceivers].map(async (receiver) => {
+      try {
+        const amount = (await read({
           address: c.pool,
           abi: housePoolAbi,
           functionName: "owedWithdrawal",
           args: [receiver],
-        })) as bigint,
-      })),
-    )
-  ).filter((w) => w.amount > 0n);
+        })) as bigint;
+        // Paid: a later deferral emits WithdrawDeferred again.
+        if (amount === 0n) discovery.deferredReceivers.delete(receiver);
+        else owedWithdrawals.push({ receiver, amount });
+      } catch (error) {
+        reads.unread.push({ what: `owedWithdrawal ${receiver}`, error });
+      }
+    }),
+  );
+  const [failed] = reads.unread;
+  if (failed)
+    ctx.log("warn", "payouts not read; they wait for the next tick", {
+      reads: reads.unread.length,
+      example: failed.what,
+      error: safeErrorText(failed.error),
+    });
 
   const session = (dayId: number): Session =>
     all.find((s) => s.dayId === dayId) ?? { dayId, openTs: 0, closeTs: 0 };
@@ -285,6 +325,7 @@ export async function takeSnapshot(
     })),
     days,
     candidates,
+    unlisted,
     pool: {
       tradedLive: tradedLive as bigint,
       maturedQueuePending: matured as boolean,
@@ -292,6 +333,7 @@ export async function takeSnapshot(
       navInstant: navInstant as bigint,
       freeCash: freeCash as bigint,
       queueHead: queueHead as bigint,
+      queued: Number((queueTail as bigint) - (queueHead as bigint)),
     },
     bountyOwed: bountyOwed as bigint,
     treasuryOwed: treasuryOwed as bigint,
@@ -301,14 +343,14 @@ export async function takeSnapshot(
   };
 }
 
-async function readDay(ctx: SnapshotCtx, token: Address, s: Session): Promise<DaySnap | null> {
-  const { contracts: c } = ctx;
-  const read = reader(ctx.client);
+async function readDay(r: Reads, token: Address, dayId: number): Promise<DaySnap | null> {
+  const { read } = r;
+  const { contracts: c } = r.ctx;
   const info = (await read({
     address: c.factory,
     abi: marketFactoryAbi,
     functionName: "dayInfo",
-    args: [token, s.dayId],
+    args: [token, dayId],
   })) as {
     createdTs: bigint;
     openTs: bigint;
@@ -322,16 +364,14 @@ async function readDay(ctx: SnapshotCtx, token: Address, s: Session): Promise<Da
     address: c.oracle,
     abi: settlementOracleAbi,
     functionName: "closeResult",
-    args: [token, s.dayId],
+    args: [token, dayId],
   })) as Parameters<typeof closeSnap>[0];
   const markets = (
-    await Promise.all(
-      info.markets.map((m, index) => (m === ZERO ? null : readMarket(ctx, m, index))),
-    )
+    await Promise.all(info.markets.map((m, index) => (m === ZERO ? null : readMarket(r, m, index))))
   ).filter((m): m is MarketSnap => m !== null);
   return {
     token,
-    dayId: s.dayId,
+    dayId,
     openTs: Number(info.openTs),
     closeTs: Number(info.closeTs),
     clFeed: info.clFeed,
@@ -342,9 +382,9 @@ async function readDay(ctx: SnapshotCtx, token: Address, s: Session): Promise<Da
   };
 }
 
-async function readMarket(ctx: SnapshotCtx, address: Address, index: number): Promise<MarketSnap> {
+async function readMarket(r: Reads, address: Address, index: number): Promise<MarketSnap> {
+  const { ctx, read } = r;
   const { contracts: c, cache } = ctx;
-  const read = reader(ctx.client);
   let st = cache.statics.get(address);
   if (!st) {
     const cfg = (await read({ address, abi: iLMSRMarketAbi, functionName: "config" })) as {
@@ -375,7 +415,7 @@ async function readMarket(ctx: SnapshotCtx, address: Address, index: number): Pr
   }
   const claims =
     ctx.cfg.claimTraders && Number(state) !== State.Trading
-      ? await readClaims(ctx, address, [
+      ? await readClaims(r, address, [
           ...(ctx.discovery.traders.get(address) ?? []),
           ...(ctx.discovery.deferredClaims.get(address) ?? []),
         ])
@@ -390,28 +430,33 @@ async function readMarket(ctx: SnapshotCtx, address: Address, index: number): Pr
     live: info[3],
     traded: info[4],
     voidReason,
-    claims,
+    claims: claims ?? [],
+    ...(claims === null ? { claimsUnread: true } : {}),
   };
 }
 
-/** claimable(account) for a final market, skipping pairs already seen at 0. */
-async function readClaims(
-  ctx: SnapshotCtx,
-  market: Address,
-  accounts: Address[],
-): Promise<Claim[]> {
-  const read = reader(ctx.client);
-  const todo = [...new Set(accounts)].filter((a) => !ctx.cache.zeroClaims.has(`${market}:${a}`));
-  const amounts = (await Promise.all(
-    todo.map((a) =>
-      read({ address: market, abi: iLMSRMarketAbi, functionName: "claimable", args: [a] }),
-    ),
-  )) as bigint[];
+/** claimable(account) for a final market, skipping accounts already seen at 0. Null when a read failed. */
+async function readClaims(r: Reads, market: Address, accounts: Address[]): Promise<Claim[] | null> {
+  const zero = r.ctx.cache.zeroClaims.get(market) ?? new Set<Address>();
+  const todo = [...new Set(accounts)].filter((a) => !zero.has(a));
+  if (todo.length === 0) return [];
+  let amounts: bigint[];
+  try {
+    amounts = (await Promise.all(
+      todo.map((a) =>
+        r.read({ address: market, abi: iLMSRMarketAbi, functionName: "claimable", args: [a] }),
+      ),
+    )) as bigint[];
+  } catch (error) {
+    r.unread.push({ what: `claimable ${market}`, error });
+    return null;
+  }
   const out: Claim[] = [];
   todo.forEach((account, i) => {
     const amount = amounts[i] ?? 0n;
     if (amount > 0n) out.push({ account, amount });
-    else ctx.cache.zeroClaims.add(`${market}:${account}`);
+    else zero.add(account);
   });
+  r.ctx.cache.zeroClaims.set(market, zero);
   return out;
 }

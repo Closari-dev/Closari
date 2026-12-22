@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { Address } from "viem";
 import {
   type Action,
   actionKey,
@@ -8,6 +9,7 @@ import {
   pipelinePending,
   plan,
   plannableKeys,
+  runOrder,
 } from "../../src/planner.ts";
 import {
   addr,
@@ -111,6 +113,7 @@ describe("distribute, sweep, queue", () => {
               navInstant: 1n,
               freeCash: 1n,
               queueHead: 0n,
+              queued: 80,
             },
           }),
           CFG,
@@ -174,6 +177,7 @@ describe("listing", () => {
             navInstant: 1n,
             freeCash: 1n,
             queueHead: 0n,
+            queued: 80,
           },
         }),
         mon.dayId,
@@ -337,6 +341,7 @@ describe("pushes, delay and backoff", () => {
         navInstant: 1n,
         freeCash: 1n,
         queueHead: 0n,
+        queued: 80,
       },
       days: [
         finishedDay({ markets: [market(0, { state: 1, live: false, claims })], marketCount: 1 }),
@@ -422,6 +427,7 @@ describe("pushes, delay and backoff", () => {
         navInstant: 1n,
         freeCash: 1n,
         queueHead: 0n,
+        queued: 80,
       },
       days: [finishedDay({ markets: ms, marketCount: 1 })],
     });
@@ -445,4 +451,51 @@ describe("pushes, delay and backoff", () => {
     );
     expect(actionKey({ kind: "processQueue", maxItems: 50, due: 0 })).toBe("processQueue");
   });
+});
+
+describe("runOrder", () => {
+  const at = (kind: "settleClose" | "voidExpired", token: Address): Action => ({
+    kind,
+    token,
+    dayId: D,
+    due: 0,
+  });
+  const settle: Action = { kind: "settle", token: T1, dayId: D, count: 7, due: 0 };
+  const sweep: Action = { kind: "sweep", market: addr(0x1000), traded: false, due: 0 };
+  const claim: Action = { kind: "claimBounty", due: 0 };
+
+  test("the steps that settle a day come ahead of the rest, fewest failed tries at the front", () => {
+    const tries: Record<string, number> = { [actionKey(at("settleClose", T1))]: 2 };
+    const order = runOrder(
+      [at("settleClose", T1), settle, at("voidExpired", T2), at("settleClose", T2), sweep, claim],
+      (k) => tries[k] ?? 0,
+    );
+    expect(order).toEqual([
+      at("settleClose", T2),
+      settle,
+      at("voidExpired", T2),
+      at("settleClose", T1),
+      sweep,
+      claim,
+    ]);
+  });
+
+  test("the rest keeps the plan's order, whatever failed: untraded sweeps stay ahead of traded ones", () => {
+    const traded: Action = { ...sweep, market: addr(0x1001), traded: true };
+    expect(runOrder([sweep, traded, claim], (k) => (k.includes("1000") ? 9 : 0))).toEqual([
+      sweep,
+      traded,
+      claim,
+    ]);
+  });
+});
+
+test("processQueue asks for no more than the queue holds, nor than MAX_QUEUE_ITEMS", () => {
+  const asked = (queued: number) => {
+    const s = snap();
+    const pool = { ...s.pool, maturedQueuePending: true, queued };
+    const a = plan({ ...s, pool }, CFG, MEM).find((x) => x.kind === "processQueue");
+    return a?.kind === "processQueue" ? a.maxItems : undefined;
+  };
+  expect([asked(3), asked(50), asked(10_000)]).toEqual([3, 50, 50]);
 });

@@ -73,7 +73,12 @@ describe("ALERT_CODES", () => {
         "feedUnreadable",
         "feedAccessController",
         "feedPhaseChange",
+        "calendar",
         "txPending",
+        "txFeeCap",
+        "noTokens",
+        "dayNotListed",
+        "marketNotSwept",
         // Settings that change soon, or without a wait.
         "timelockProposed",
         "timelockNoDelay",

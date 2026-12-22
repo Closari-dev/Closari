@@ -15,7 +15,12 @@ afterAll(() => {
 });
 
 /** The real keeper on a stub chain, every line it logs and every body it posts to the webhook. */
-async function start(env: Record<string, string> = {}, opts: KeeperOptions = {}, chainId = 31337) {
+async function start(
+  env: Record<string, string> = {},
+  opts: KeeperOptions = {},
+  chainId = 31337,
+  webhook = async () => new Response(),
+) {
   const chain = new StubChain();
   chain.chainId = chainId;
   chains.push(chain);
@@ -24,7 +29,7 @@ async function start(env: Record<string, string> = {}, opts: KeeperOptions = {},
   const posts: string[] = [];
   const post = async (_: unknown, init?: RequestInit) => {
     posts.push(String(init?.body));
-    return new Response();
+    return webhook();
   };
   const alerts = createAlerts({
     log,
@@ -48,12 +53,15 @@ async function start(env: Record<string, string> = {}, opts: KeeperOptions = {},
   return { chain, keeper, alerts, lines, posts, run };
 }
 
+/** How an alert key names the stub's token and day. */
+const DAY = `${getAddress(T1)}:${D}`;
+
 describe("the keeper's loop", () => {
   // The waits reach their cap within minutes, so starting late in the window shows the same schedule. The start times
   // are chosen so that a keeper that only caps its waits, without looking at the end of the window, tries at
   // bell + 7,090 s and has no try left after that.
   test.each([
-    ["Internal error", -32603, 6_040, ["action:settleClose:stuck"]],
+    ["Internal error", -32603, 6_040, [`action:settleClose:stuck:${DAY}`]],
     ["insufficient funds for gas", -32000, 6_070, ["action:settleClose:InsufficientFunds"]],
   ])(
     "reads work but sending fails (%s) until a minute before the window closes: the day still settles",
@@ -73,6 +81,21 @@ describe("the keeper's loop", () => {
     },
     30_000,
   );
+
+  test("a webhook that never answers delays no transaction: the same day settles at the same second", async () => {
+    const day = async (webhook?: () => Promise<Response>) => {
+      const k = await start({}, {}, 31337, webhook);
+      k.chain.fail.eth_sendRawTransaction = { code: -32603, message: "Internal error" };
+      await k.run(6_040, END - 61);
+      k.chain.fail.eth_sendRawTransaction = undefined;
+      await k.run(k.chain.now, END);
+      return { sent: k.chain.sent, tried: k.chain.refused, alerts: k.posts.length };
+    };
+    const dead = await day(() => new Promise<Response>(() => {}));
+    expect(dead.alerts).toBeGreaterThan(1);
+    expect(dead.sent[0]).toEqual({ at: 7_150, call: "settleClose" });
+    expect(dead).toEqual(await day());
+  }, 30_000);
 
   test("a hot spare serves its delay once: after that it tries as often, and as late, as the primary", async () => {
     const triesOf = async (env: Record<string, string>, from: number) => {
@@ -121,7 +144,7 @@ describe("a token taken off the allow-list while its day is live", () => {
 
 describe("the text of a failure, written by the node or the contract", () => {
   test.each([
-    ["a revert", "alert", 3, "execution reverted", ["action:settleClose:Error"]],
+    ["a revert", "alert", 3, "execution reverted", [`action:settleClose:Error:${DAY}`]],
     ["a node failure", "retry", -32603, "Internal error", []],
   ])(
     "%s: no URL and no long text in the log or the webhook, and one alert however the text changes",
@@ -176,7 +199,7 @@ describe("an action that the node keeps failing", () => {
       forSeconds: async (seconds: number) => {
         for (const end = k.chain.now + seconds; k.chain.now < end; ) await tick();
       },
-      stuck: () => k.alerts.sent.map((a) => a.key).filter((x) => x.endsWith(":stuck")),
+      stuck: () => k.alerts.sent.map((a) => a.key).filter((x) => x.includes(":stuck")),
       resolved: () => k.lines.map((l) => JSON.parse(l)).filter((l) => l.msg === "alert resolved"),
     };
   }
@@ -192,7 +215,8 @@ describe("an action that the node keeps failing", () => {
       await k.failures(kind, 4);
       expect(k.stuck()).toEqual([]);
       await k.failures(kind, 5);
-      expect(k.stuck()).toEqual([`action:${kind}:stuck`]);
+      const key = `action:${kind}:stuck:${getAddress(T1)}:${dayId}`;
+      expect(k.stuck()).toEqual([key]);
 
       const post = JSON.parse(k.posts.find((x) => x.includes(":stuck")) ?? "{}");
       expect(post).toMatchObject({ action: kind, token: getAddress(T1), dayId, failures: 5 });
@@ -211,7 +235,7 @@ describe("an action that the node keeps failing", () => {
       await k.forSeconds(660);
       expect(k.chain.sent.map((x) => x.call)).toContain(call);
       expect(k.resolved()).toHaveLength(1);
-      expect(k.resolved()[0]).toMatchObject({ alert: `action:${kind}:stuck`, action: kind, dayId });
+      expect(k.resolved()[0]).toMatchObject({ alert: key, action: kind, dayId });
       expect(k.stuck()).toHaveLength(2);
     },
     60_000,
@@ -223,7 +247,7 @@ describe("an action that the node keeps failing", () => {
     k.chain.apply("settleMarkets");
     await k.tick();
     expect(k.resolved()).toHaveLength(1);
-    expect(k.resolved()[0]).toMatchObject({ alert: "action:settle:stuck", dayId: D });
+    expect(k.resolved()[0]).toMatchObject({ alert: `action:settle:stuck:${DAY}` });
   }, 30_000);
 
   test.each(cases)(
@@ -259,6 +283,6 @@ describe("mock rounds", () => {
   test("it starts on anvil, and without mock rounds it starts on another chain", async () => {
     await start(mock);
     await start({}, given);
-    await start({}, {}, 4663);
+    await start({}, {}, 46630);
   });
 });

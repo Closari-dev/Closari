@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import type { AlertCode } from "../src/alert-codes.ts";
 import {
   AlertBook,
@@ -148,6 +148,7 @@ describe("the sink's routing", () => {
         return answer ? answer() : Promise.resolve(new Response("ok"));
       }) as unknown as typeof fetch,
       clock: () => 0,
+      postAgainMs: [0, 0, 0],
     });
     /** One code of each severity. */
     const raiseEach = () => {
@@ -218,16 +219,19 @@ describe("the sink's routing", () => {
       },
     ],
   ] as [string, () => Promise<Response>][])(
-    "a post that %s is logged by error name; the URL never reaches a line",
+    "a post that %s is logged by error name and tried again; the URL never reaches a line",
     async (_, answer) => {
       const k = setup({ ALERT_WEBHOOK_URL: BOTH }, answer);
-      k.raiseEach();
-      await Bun.sleep(1);
+      k.sink.raise("balance", null, "m");
+      await Bun.sleep(20);
       const failed = parsed(k.lines).filter((l) => l.level === "warn");
-      expect(failed.map((l) => [l.msg, l.alert, l.error])).toEqual([
-        ["alert webhook failed", "noDayFinal:0xt:5", "TypeError"],
-        ["alert webhook failed", "balance", "TypeError"],
+      expect(failed.map((l) => [l.msg, l.alert, l.error, l.attempt])).toEqual([
+        ["alert webhook failed", "balance", "TypeError", 1],
+        ["alert webhook failed", "balance", "TypeError", 2],
+        ["alert webhook failed", "balance", "TypeError", 3],
+        ["alert webhook failed", "balance", "TypeError", 4],
       ]);
+      expect(k.posts).toHaveLength(4);
       expect(k.lines.join("\n")).not.toMatch(/SECRET|hook\.example/);
     },
   );
@@ -235,41 +239,65 @@ describe("the sink's routing", () => {
   test("a post that fails, or that the webhook refuses, is tried again until it is taken", async () => {
     const answers = [
       () => Promise.reject(new TypeError("no route")),
-      () => Promise.resolve(new Response("slow down", { status: 429 })),
-      () => Promise.resolve(new Response()),
+      async () => new Response("slow down", { status: 429 }),
+      async () => new Response(),
     ];
-    let posts = 0;
-    const lines: string[] = [];
-    const sink = createAlerts({
-      log: jsonLogger((l) => lines.push(l)),
-      webhooks: { critical: BOTH },
-      postAgainMs: [1, 1, 1],
-      fetch: (() => (answers[posts++] as () => Promise<Response>)()) as never,
-    });
-    sink.raise("noDayFinal", "0xt:5", "m");
-    while (posts < 3) await Bun.sleep(1);
+    const k = setup({ ALERT_WEBHOOK_URL: BOTH }, () =>
+      (answers.shift() as () => Promise<Response>)(),
+    );
+    k.sink.raise("noDayFinal", "0xt:5", "m");
     await Bun.sleep(20);
-    expect(posts).toBe(3);
-    expect(parsed(lines).flatMap((l) => (l.level === "warn" ? [l.error] : []))).toEqual([
-      "TypeError",
-      "HTTP 429",
+    expect(k.posts).toHaveLength(3);
+    const failed = parsed(k.lines).filter((l) => l.level === "warn");
+    expect(failed.map((l) => [l.error, l.attempt])).toEqual([
+      ["TypeError", 1],
+      ["HTTP 429", 2],
     ]);
   });
 
-  test("a post that nobody takes is given up after its last try", async () => {
-    let posts = 0;
-    const sink = createAlerts({
-      log: () => {},
-      webhooks: { critical: BOTH },
-      postAgainMs: [1, 1],
-      fetch: (async () => {
-        posts++;
-        return new Response("", { status: 500 });
-      }) as never,
-    });
-    sink.raise("noDayFinal", "0xt:5", "m");
-    await Bun.sleep(50);
-    expect(posts).toBe(3);
+  test.each([404, 500])(
+    "a webhook that answers %d is logged each time and given up after the last try",
+    async (status) => {
+      const k = setup({ ALERT_WEBHOOK_URL: BOTH }, async () => new Response("no", { status }));
+      k.sink.raise("balance", null, "m");
+      await Bun.sleep(20);
+      const failed = parsed(k.lines).filter((l) => l.level === "warn");
+      expect(failed.map((l) => [l.msg, l.error, l.attempt])).toEqual(
+        [1, 2, 3, 4].map((n) => ["alert webhook failed", `HTTP ${status}`, n]),
+      );
+      expect(new Set(k.posts.map((p) => JSON.stringify(p.body))).size).toBe(1);
+    },
+  );
+
+  test("the tries of a failed post are 2, 10 and 30 s apart", async () => {
+    jest.useFakeTimers();
+    try {
+      const at: number[] = [];
+      const t0 = Date.now();
+      const sink = createAlerts({
+        log: () => {},
+        webhooks: { critical: BOTH },
+        fetch: (async () => {
+          at.push((Date.now() - t0) / 1_000);
+          return new Response("", { status: 500 });
+        }) as never,
+      });
+      sink.raise("noDayFinal", "0xt:5", "m");
+      for (let s = 0; s < 120; s++) {
+        for (let i = 0; i < 10; i++) await null;
+        jest.advanceTimersByTime(1_000);
+      }
+      expect(at).toEqual([0, 2, 12, 42]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("a webhook that never answers holds up nobody: raise comes back at once, for later alerts too", () => {
+    const k = setup({ ALERT_WEBHOOK_URL: BOTH }, () => new Promise<Response>(() => {}));
+    expect(k.sink.raise("noDayFinal", "0xt:5", "m")).toBe(true);
+    expect(k.sink.raise("balance", null, "m")).toBe(true);
+    expect(k.posts).toHaveLength(2);
   });
 
   test("resolve ends a raised key and lets it fire again at once; the code's other keys stay", () => {
@@ -283,6 +311,22 @@ describe("the sink's routing", () => {
     expect(ended[0]).toMatchObject({ level: "info", alert: "action:settle:stuck", dayId: 5 });
     expect(k.sink.raise("action", "settle:stuck", "m")).toBe(true);
     expect(k.sink.raise("action", "sweep:stuck", "m")).toBe(false);
+  });
+
+  test("the sink forgets keys after a month and keeps the latest thousand alerts", () => {
+    let now = 0;
+    const sink = createAlerts({ log: () => {}, clock: () => now });
+    const once = () => sink.raise("dayVoid", "a", "m", {}, { once: true });
+    expect([once(), once()]).toEqual([true, false]);
+    now += 10 * 86_400;
+    sink.raise("balance", null, "m");
+    expect(once()).toBe(false);
+    now += 21 * 86_400;
+    sink.raise("balance", null, "m");
+    expect(once()).toBe(true);
+    for (let i = 0; i < 1_500; i++) sink.raise("dayVoid", String(i), "m");
+    expect(sink.sent).toHaveLength(1_000);
+    expect(sink.sent.at(-1)?.key).toBe("dayVoid:1499");
   });
 
   test("a code that is not in the table is a type error (this file is type-checked)", () => {
