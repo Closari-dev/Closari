@@ -2,10 +2,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { type GetLogs, LogPager, type ReadClients } from "@closari/service";
 import { getAddress, toEventSelector } from "viem";
+import { aggregateDue } from "../../src/aggregate.ts";
 import { logFilters } from "../../src/events.ts";
 import { buildIndexer } from "../../src/indexer.ts";
 import { setHalted } from "../../src/meta.ts";
 import {
+  aggregateRefreshed,
   CONTRACTS,
   SCENARIO as S,
   scenarioLogs,
@@ -62,6 +64,9 @@ describe.skipIf(noPg())("the main loop (spec §6.1)", () => {
     expect(r.pages).toBe(6); // 40 blocks at 7 per page
     expect(r.events).toBe(scenarioLogs().length - 1); // all but the unknown market's trade
     expect((await t.sql`select count(*)::int as n from trades`)[0]?.n).toBe(4);
+    // The tick asked for the refresh and did not wait for it.
+    expect(await aggregateDue(ctx.sql)).toBe(true);
+    await aggregateRefreshed(ctx);
     expect((await t.sql`select count(*)::int as n from price_1m`)[0]?.n).toBeGreaterThan(0);
     const [h] = await t.sql`select value from service_state where key = 'indexer.heads'`;
     expect(((h?.value ?? {}) as { primary?: number }).primary).toBe(S.lastBlock);

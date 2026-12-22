@@ -1,5 +1,6 @@
-import { openDb, refreshPrice1m } from "@closari/db";
+import { openDb } from "@closari/db";
 import { jsonLogger, safeErrorText, tickHealth } from "@closari/service";
+import { refreshDue } from "./aggregate.ts";
 import { loadIndexerConfig } from "./config.ts";
 import { migrateOrRefuse, openIndexer, StartupError } from "./indexer.ts";
 import { MetaMismatchError, resetChainTables } from "./meta.ts";
@@ -32,7 +33,8 @@ if (argv.includes("--reset")) {
     await migrateOrRefuse(h.sql);
     await resetChainTables(h.sql);
     // The aggregate's source rows are gone: drop what it materialised from them.
-    await refreshPrice1m(h.sql, null);
+    if (!(await refreshDue(h.sql, 5)))
+      log("info", "price_1m is still being refreshed by Timescale; the next start completes it");
     await h.close();
   } catch (e) {
     await h?.close().catch(() => {});

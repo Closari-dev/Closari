@@ -1,11 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { CHANNEL, getState } from "@closari/db";
+import { CHANNEL, getState, refreshPrice1m } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import { AGGREGATE_FROM, aggregateDue } from "../../src/aggregate.ts";
 import { installDerived } from "../../src/derived/install.ts";
 import { ingestPage } from "../../src/ingest.ts";
 import { isHalted } from "../../src/meta.ts";
-import { AGGREGATE_FROM, aggregateJob, reconcile, resyncFrom, rewind } from "../../src/reorg.ts";
+import { reconcile, resyncFrom, rewind } from "../../src/reorg.ts";
 import {
+  aggregateRefreshed,
   blockHash,
   dump,
   SCENARIO as S,
@@ -43,6 +45,8 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
       logs: upTo(1, Math.min(to, 20)),
     });
     if (to > 20) await ingestPage(ix, { from: 21n, to: BigInt(to), logs: upTo(21, to) });
+    // As after the catch-up. From here on price_1m holds these minutes, so a rewind that did not refresh it shows.
+    expect(await refreshPrice1m(t.sql, null, { attempts: 100, backoffMs: 10 })).toBe(true);
     return { t, ix };
   }
 
@@ -52,7 +56,8 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
     const got: string[] = [];
     const sub = await a.t.sql.listen(CHANNEL, (p) => got.push(p));
     await rewind(a.ix, 21);
-    expect(await dump(a.t.sql)).toEqual(await dump(b20.t.sql));
+    const rest = ({ price_1m: _, ...tables }: Awaited<ReturnType<typeof dump>>) => tables;
+    expect(rest(await dump(a.t.sql))).toEqual(rest(await dump(b20.t.sql)));
     await waitFor(
       () => got.some((p) => p === JSON.stringify({ type: "reorg", fromBlock: 21 })),
       "the reorg notification",
@@ -60,8 +65,8 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
     await sub.unlisten();
     // price_1m is refreshed from the fork's time by the job that runs after the tick's ingestion.
     expect(await getState<number>(a.t.sql, AGGREGATE_FROM)).toBe(T0 + 20 * 12); // the common ancestor (block 20)
-    await aggregateJob.run(a.ix);
-    expect(await getState(a.t.sql, AGGREGATE_FROM)).toBeNull();
+    expect(await aggregateDue(a.t.sql)).toBe(true);
+    await aggregateRefreshed(a.ix);
     expect(await dump(a.t.sql)).toEqual(await dump(b20.t.sql));
   });
 
@@ -235,6 +240,7 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
     expect(m?.n).toBe(20);
     await resyncFrom(a.ix, 15);
     expect(await cursorOf(a.t)).toBe(14);
+    await aggregateRefreshed(a.ix);
     expect(await dump(a.t.sql)).toEqual(await dump((await indexed(14)).t.sql));
   });
 
