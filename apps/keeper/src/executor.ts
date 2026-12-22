@@ -173,7 +173,7 @@ export class Executor {
   }
 
   private reverted(a: Action, receipt: Receipt): ExecResult {
-    this.d.alerts.raise(`reverted:${a.kind}`, "keeper transaction reverted", {
+    this.d.alerts.raise("reverted", a.kind, "keeper transaction reverted", {
       action: a.kind,
       hash: receipt.hash,
     });
@@ -194,7 +194,7 @@ export class Executor {
     if (k.cls === "alert") {
       // The name without the text of `Error(<text>)`: with the text, every new one would open a new alert.
       const name = /^\w+/.exec(k.name ?? "")?.[0] ?? "unknown";
-      this.d.alerts.raise(`action:${a.kind}:${name}`, "keeper action failed", {
+      this.d.alerts.raise("action", `${a.kind}:${name}`, "keeper action failed", {
         action: a,
         error: k.message,
         errorName: k.name,
@@ -358,7 +358,7 @@ export class Executor {
     const hash = await this.w.writeContract({ ...request, gas: (gas * 12n) / 10n, ...fees });
     const timer = setTimeout(
       () =>
-        this.d.alerts.raise("txPending", "keeper transaction pending for over 60 s", {
+        this.d.alerts.raise("txPending", null, "keeper transaction pending for over 60 s", {
           hash,
           action: a?.kind,
         }),

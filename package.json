@@ -29,7 +29,7 @@
     "vectors": "bun run --cwd packages/core vectors",
     "static": "bun run scripts/checks/run-static.ts",
     "static:check": "bun run scripts/checks/check-static.ts contracts/slither.json contracts/.wake/detections.json",
-    "checks": "bun run scripts/checks/check-deps.ts && bun run scripts/checks/check-multiplier.ts && bun run scripts/checks/check-banned-words.ts && bun run scripts/checks/check-api-copy.ts && bun run scripts/checks/check-mcp-copy.ts && bun run scripts/checks/check-site-copy.ts && bun run scripts/checks/check-test-list.ts",
+    "checks": "bun run scripts/checks/check-deps.ts && bun run scripts/checks/check-multiplier.ts && bun run scripts/checks/check-banned-words.ts && bun run scripts/checks/check-api-copy.ts && bun run scripts/checks/check-mcp-copy.ts && bun run scripts/checks/check-site-copy.ts && bun run scripts/checks/check-test-list.ts && bun run scripts/docs/alert-table.ts",
     "mcp:stdio": "bun run apps/mcp/src/stdio.ts",
     "mcp:recovery": "bun run apps/mcp/src/stdio.ts --recovery",
     "mcp:http": "bun run apps/mcp/src/main-http.ts",

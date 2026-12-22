@@ -1,4 +1,4 @@
-import { envReader, ServiceConfigError } from "@closari/service";
+import { type AlertWebhooks, alertWebhooks, envReader, ServiceConfigError } from "@closari/service";
 import type { Address } from "viem";
 
 export type IndexerConfig = {
@@ -15,7 +15,7 @@ export type IndexerConfig = {
   rpcBatchSize: number;
   rpcConcurrency: number;
   launchDate?: string;
-  alertWebhookUrl?: string;
+  alertWebhooks: AlertWebhooks;
   lagAlertBlocks: number;
   reservedAlertBps: number;
   /** The monitor's own timer (spec §7), default 15 s. */
@@ -26,7 +26,7 @@ export type IndexerConfig = {
   rpcArchive?: boolean;
 };
 
-/** Spec §10.1. Secrets (DATABASE_URL, ALERT_WEBHOOK_URL, RPC URLs with keys) never appear in messages. */
+/** Spec §10.1. Secrets (DATABASE_URL, the ALERT_WEBHOOK_URL variables, RPC URLs with keys) never appear in messages. */
 export function loadIndexerConfig(env: Record<string, string | undefined>): IndexerConfig {
   const r = envReader(env);
   const databaseUrl = r.postgres("DATABASE_URL");
@@ -55,7 +55,7 @@ export function loadIndexerConfig(env: Record<string, string | undefined>): Inde
     rpcBatchSize: r.int("RPC_BATCH_SIZE", 100, 1),
     rpcConcurrency: r.int("RPC_CONCURRENCY", 8, 1),
     launchDate,
-    alertWebhookUrl: r.str("ALERT_WEBHOOK_URL"),
+    alertWebhooks: alertWebhooks(r),
     lagAlertBlocks: r.int("LAG_ALERT_BLOCKS", 300, 1),
     reservedAlertBps: r.int("RESERVED_ALERT_BPS", 3_500),
     monitorEveryMs: r.int("MONITOR_INTERVAL_MS", 15_000, 1_000),

@@ -1,4 +1,4 @@
-import { envReader } from "@closari/service";
+import { type AlertWebhooks, alertWebhooks, envReader } from "@closari/service";
 import type { Address, Hex } from "viem";
 
 export type KeeperConfig = {
@@ -10,7 +10,7 @@ export type KeeperConfig = {
   startBlock: bigint;
   /** Anvil only: write the local MockProxy feeds' rounds (spec §11.1). */
   mockRounds: boolean;
-  alertWebhookUrl?: string;
+  alertWebhooks: AlertWebhooks;
   actionDelaySeconds: number;
   tickSeconds: number;
   listWaitSeconds: number;
@@ -46,7 +46,8 @@ export function loadConfig(
   env: Record<string, string | undefined>,
   warn: (msg: string) => void = (m) => console.warn(m),
 ): KeeperConfig {
-  const { problems, str, req, int, big, bool, addr } = envReader(env);
+  const r = envReader(env);
+  const { problems, str, req, int, big, bool, addr } = r;
   for (const k of DEPRECATED_KEYS)
     if (env[k] !== undefined)
       warn(
@@ -70,7 +71,7 @@ export function loadConfig(
     tokens,
     startBlock: big("START_BLOCK", 0n) ?? 0n,
     mockRounds: bool("MOCK_ROUNDS", false),
-    alertWebhookUrl: str("ALERT_WEBHOOK_URL"),
+    alertWebhooks: alertWebhooks(r),
     actionDelaySeconds: int("ACTION_DELAY_SECONDS", 0),
     tickSeconds: int("TICK_SECONDS", 5, 1),
     listWaitSeconds: int("LIST_WAIT_SECONDS", 9_000),

@@ -17,7 +17,7 @@ function refuse(e: unknown): never {
 
 async function start() {
   const cfg = loadConfig(process.env);
-  const alerts = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
+  const alerts = createAlerts({ log, webhooks: cfg.alertWebhooks });
   return { cfg, alerts, keeper: await createKeeper(cfg, { log, alerts }) };
 }
 
@@ -54,7 +54,7 @@ while (!stopping) {
     // safeErrorText, never String(e): viem's full message can hold the RPC URL and its provider key.
     const error = safeErrorText(e);
     log("error", "tick failed", { error, failures });
-    if (h.alert) alerts.raise("tickFailed", "keeper ticks failing", { error, failures });
+    if (h.alert) alerts.raise("tickFailed", null, "keeper ticks failing", { error, failures });
   }
   await Bun.sleep(cfg.tickSeconds * 1_000);
 }

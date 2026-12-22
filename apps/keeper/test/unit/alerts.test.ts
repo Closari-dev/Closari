@@ -12,14 +12,14 @@ describe("alerts", () => {
     }) as typeof fetch;
     const a = createAlerts({
       log: jsonLogger((l) => lines.push(l)),
-      webhookUrl: "https://hook.example",
+      webhooks: { warn: "https://hook.example" },
       fetch: fetchFn,
       clock: () => now,
     });
-    expect(a.raise("balance", "keeper balance low", { balance: 5n })).toBe(true);
-    expect(a.raise("balance", "keeper balance low")).toBe(false);
+    expect(a.raise("balance", null, "keeper balance low", { balance: 5n })).toBe(true);
+    expect(a.raise("balance", null, "keeper balance low")).toBe(false);
     now += 3_600;
-    expect(a.raise("balance", "keeper balance low")).toBe(true);
+    expect(a.raise("balance", null, "keeper balance low")).toBe(true);
     await Bun.sleep(0);
     expect(posts.length).toBe(2);
     expect(JSON.parse(lines[0] as string)).toMatchObject({
@@ -32,8 +32,8 @@ describe("alerts", () => {
 
   test("once keys fire a single time", () => {
     const a = createAlerts({ log: () => {}, clock: () => 0 });
-    expect(a.raise("dayVoid:x:1", "void", {}, { once: true })).toBe(true);
-    expect(a.raise("dayVoid:x:1", "void", {}, { once: true })).toBe(false);
+    expect(a.raise("dayVoid", "x:1", "void", {}, { once: true })).toBe(true);
+    expect(a.raise("dayVoid", "x:1", "void", {}, { once: true })).toBe(false);
     expect(a.sent.map((s) => s.key)).toEqual(["dayVoid:x:1"]);
   });
 
@@ -41,17 +41,17 @@ describe("alerts", () => {
     const lines: string[] = [];
     const a = createAlerts({
       log: jsonLogger((l) => lines.push(l)),
-      webhookUrl: "https://hook.example/T0/SECRET",
+      webhooks: { warn: "https://hook.example/T0/SECRET" },
       fetch: (async () => {
         throw new TypeError("fetch to https://hook.example/T0/SECRET failed");
       }) as unknown as typeof fetch,
       clock: () => 0,
     });
-    a.raise("k", "m");
+    a.raise("balance", null, "m");
     await Bun.sleep(5);
     const failed = lines.find((l) => l.includes("alert webhook failed"));
     expect(failed).toBeDefined();
-    expect(JSON.parse(failed as string)).toMatchObject({ alert: "k", error: "TypeError" });
+    expect(JSON.parse(failed as string)).toMatchObject({ alert: "balance", error: "TypeError" });
     expect(lines.some((l) => l.includes("SECRET"))).toBe(false);
   });
 });

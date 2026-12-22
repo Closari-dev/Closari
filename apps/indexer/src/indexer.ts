@@ -122,7 +122,6 @@ export async function firstCatchUpChecks(ix: IndexerCtx): Promise<void> {
     await ix.alerts.raise(
       "noAssets",
       "noAssets",
-      "critical",
       "no AssetSet seen since START_BLOCK: the token list is empty",
     );
   else await ix.alerts.clear("noAssets");
@@ -166,7 +165,7 @@ export async function openIndexer(
     });
     await setState(h.sql, "launchDate", cfg.launchDate ?? null);
     await setState(h.sql, "indexer.build", buildId());
-    const sink = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl, fetch: deps.fetch });
+    const sink = createAlerts({ log, webhooks: cfg.alertWebhooks, fetch: deps.fetch });
     const alerts = new AlertBook(sink, alertStore(h.sql), "indexer", log);
     const reader = deps.reader ?? chainReader(rc.client, contracts, log);
     const archive = await decideArchive({
@@ -215,7 +214,6 @@ export async function openIndexer(
           void alerts.raise(
             "logsUnpageable",
             "logsUnpageable",
-            "critical",
             "eth_getLogs fails for a single block",
             { block, attempts: n },
           );
@@ -265,7 +263,6 @@ export function buildIndexer(
           await ctx.alerts.raise(
             "jobFailed",
             `jobFailed:${j.name}`,
-            "warn",
             "a periodic indexer job keeps failing",
             { job: j.name, error: safeErrorText(e) },
           );
@@ -329,7 +326,7 @@ export function buildIndexer(
           r = await ingestPage(ctx, page);
         } catch (e) {
           if (e instanceof LogDecodeError)
-            await ctx.alerts.raise("logDecodeFailed", "logDecodeFailed", "critical", e.message, {
+            await ctx.alerts.raise("logDecodeFailed", "logDecodeFailed", e.message, {
               address: e.address,
               block: e.block,
               logIndex: e.logIndex,
@@ -337,8 +334,7 @@ export function buildIndexer(
           throw e;
         }
         // The alert rows were committed with the page; only the log line and the webhook are left.
-        for (const f of r.findings)
-          ctx.alerts.sink.raise(f.key, f.msg, { code: f.code, severity: f.severity, ...f.detail });
+        for (const f of r.findings) ctx.alerts.sink.raiseKey(f.code, f.key, f.msg, f.detail);
         cursor = page.to;
         pages += 1;
         events += r.events;

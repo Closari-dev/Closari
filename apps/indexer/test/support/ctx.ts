@@ -36,6 +36,7 @@ export const TEST_CFG: IndexerConfig = {
   rpcConcurrency: 4,
   lagAlertBlocks: 300,
   reservedAlertBps: 3_500,
+  alertWebhooks: {},
   monitorEveryMs: 15_000,
 };
 

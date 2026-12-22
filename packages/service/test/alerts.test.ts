@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { AlertBook, type AlertRow, type AlertStore, createAlerts } from "../src/alerts.ts";
+import type { AlertCode } from "../src/alert-codes.ts";
+import {
+  AlertBook,
+  type AlertRow,
+  type AlertStore,
+  alertWebhooks,
+  createAlerts,
+} from "../src/alerts.ts";
+import { envReader } from "../src/env.ts";
 import { jsonLogger } from "../src/log.ts";
 
 function memoryStore() {
@@ -23,6 +31,7 @@ function memoryStore() {
   };
   return { rows, store };
 }
+const parsed = (lines: string[]) => lines.map((l) => JSON.parse(l));
 
 describe("AlertBook", () => {
   test("stores every raise, logs and posts at most once an hour per key", async () => {
@@ -30,7 +39,7 @@ describe("AlertBook", () => {
     let now = 0;
     const sink = createAlerts({
       log: () => {},
-      webhookUrl: "https://hook.example",
+      webhooks: { critical: "https://hook.example" },
       fetch: (async (_u: string | URL | Request, init?: RequestInit) => {
         posts.push(JSON.parse(String(init?.body)));
         return new Response("ok");
@@ -39,22 +48,31 @@ describe("AlertBook", () => {
     });
     const m = memoryStore();
     const book = new AlertBook(sink, m.store, "monitor", () => {});
-    await book.raise("i1", "i1:0xm", "critical", "I1 broken", { market: "0xm" });
-    await book.raise("i1", "i1:0xm", "critical", "I1 broken");
+    await book.raise("i1", "i1:0xm", "I1 broken", { market: "0xm" });
+    await book.raise("i1", "i1:0xm", "I1 broken");
     now += 3_600;
-    await book.raise("i1", "i1:0xm", "critical", "I1 broken");
+    await book.raise("i1", "i1:0xm", "I1 broken");
     await Bun.sleep(0);
-    expect(m.rows.get("i1:0xm")?.count).toBe(3);
+    expect(m.rows.get("i1:0xm")).toMatchObject({ code: "i1", severity: "critical", count: 3 });
     expect(posts.length).toBe(2);
     expect(posts[0]).toMatchObject({ alert: "i1:0xm", code: "i1", severity: "critical" });
+  });
+
+  test("a key that does not start with its code is stored, logged and posted as it is", async () => {
+    const m = memoryStore();
+    const sink = createAlerts({ log: () => {} });
+    const book = new AlertBook(sink, m.store, "monitor", () => {});
+    await book.raise("recomputeMismatch", "recompute:0xt:5", "differs");
+    expect(m.rows.get("recompute:0xt:5")?.code).toBe("recomputeMismatch");
+    expect(sink.sent.map((s) => s.key)).toEqual(["recompute:0xt:5"]);
   });
 
   test("settle resolves this source's keys under a prefix that are no longer active", async () => {
     const m = memoryStore();
     const book = new AlertBook(createAlerts({ log: () => {} }), m.store, "monitor", () => {});
-    await book.raise("i1", "i1:a", "critical", "x");
-    await book.raise("i1", "i1:b", "critical", "x");
-    await book.raise("headGap", "headGap", "warn", "x");
+    await book.raise("i1", "i1:a", "x");
+    await book.raise("i1", "i1:b", "x");
+    await book.raise("headGap", "headGap", "x");
     await book.settle("i1:", new Set(["i1:b"]));
     expect(await m.store.open("monitor")).toEqual(["i1:b", "headGap"]);
   });
@@ -69,11 +87,167 @@ describe("AlertBook", () => {
       resolve: async () => {},
       open: async () => [],
     };
-    await new AlertBook(createAlerts({ log }), bad, "indexer", log).raise("k", "k", "warn", "m");
-    expect(lines.some((l) => l.includes('"alert store failed"') && l.includes("TypeError"))).toBe(
-      true,
-    );
-    expect(lines.some((l) => l.includes('"alert":"k"'))).toBe(true);
+    const book = new AlertBook(createAlerts({ log }), bad, "indexer", log);
+    await book.raise("noAssets", "noAssets", "m");
+    expect(parsed(lines).map((l) => [l.level, l.msg, l.alert, l.error])).toEqual([
+      ["warn", "alert store failed", "noAssets", "TypeError"],
+      ["error", "m", "noAssets", undefined],
+    ]);
     expect(lines.join("\n")).not.toContain("postgres://");
+  });
+
+  test("clear and settle never throw: a store failure is logged by name, and settle goes on after it", async () => {
+    const lines: string[] = [];
+    const m = memoryStore();
+    let down: string | null = "i1:a";
+    const flaky: AlertStore = {
+      ...m.store,
+      resolve: async (key) => {
+        if (key === down) throw new TypeError("db down at postgres://u:p@host/db");
+        await m.store.resolve(key);
+      },
+      open: async (source) => {
+        if (down === "open") throw new TypeError("db down at postgres://u:p@host/db");
+        return m.store.open(source);
+      },
+    };
+    const log = jsonLogger((l) => lines.push(l));
+    const book = new AlertBook(createAlerts({ log: () => {} }), flaky, "monitor", log);
+    for (const k of ["i1:a", "i1:b"]) await book.raise("i1", k, "x");
+    await book.settle("i1:", new Set());
+    expect(await m.store.open("monitor")).toEqual(["i1:a"]);
+    await book.clear("i1:a");
+    down = "open";
+    await book.settle("i1:", new Set());
+    expect(parsed(lines).map((l) => [l.level, l.msg, l.alert, l.error])).toEqual([
+      ["warn", "alert store failed", "i1:a", "TypeError"],
+      ["warn", "alert store failed", "i1:a", "TypeError"],
+      ["warn", "alert store failed", "i1:", "TypeError"],
+    ]);
+    expect(lines.join("\n")).not.toContain("postgres://");
+    // The database is back: the next settle resolves what the failed ones left open.
+    down = null;
+    await book.settle("i1:", new Set());
+    expect(await m.store.open("monitor")).toEqual([]);
+  });
+});
+
+describe("the sink's routing", () => {
+  const CRITICAL = "https://hook.example/critical/SECRET-C";
+  const WARN = "https://hook.example/warn/SECRET-W";
+  const BOTH = "https://hook.example/both/SECRET-B";
+
+  function setup(env: Record<string, string>, answer?: () => Promise<Response>) {
+    const posts: { url: string; body: Record<string, unknown> }[] = [];
+    const lines: string[] = [];
+    const sink = createAlerts({
+      log: jsonLogger((l) => lines.push(l), "debug"),
+      webhooks: alertWebhooks(envReader(env)),
+      fetch: ((url: string, init?: RequestInit) => {
+        posts.push({ url, body: JSON.parse(String(init?.body)) });
+        return answer ? answer() : Promise.resolve(new Response("ok"));
+      }) as unknown as typeof fetch,
+      clock: () => 0,
+    });
+    /** One code of each severity. */
+    const raiseEach = () => {
+      expect(sink.raise("noDayFinal", "0xt:5", "a critical one", { dayId: 5 })).toBe(true);
+      expect(sink.raise("balance", null, "a warn one")).toBe(true);
+      expect(sink.raise("proofLevelSameBlock", "0xt:5", "an info one")).toBe(true);
+    };
+    return { sink, posts, lines, raiseEach };
+  }
+
+  test("critical and warn post to their own webhook, info to none; the body has the code and severity", () => {
+    const k = setup({
+      ALERT_WEBHOOK_URL: BOTH,
+      ALERT_WEBHOOK_URL_CRITICAL: CRITICAL,
+      ALERT_WEBHOOK_URL_WARN: WARN,
+    });
+    k.raiseEach();
+    expect(k.posts).toEqual([
+      {
+        url: CRITICAL,
+        body: {
+          alert: "noDayFinal:0xt:5",
+          code: "noDayFinal",
+          severity: "critical",
+          msg: "a critical one",
+          dayId: 5,
+        },
+      },
+      {
+        url: WARN,
+        body: { alert: "balance", code: "balance", severity: "warn", msg: "a warn one" },
+      },
+    ]);
+    // Every alert is logged, posted or not.
+    expect(parsed(k.lines).map((l) => [l.level, l.alert, l.code, l.severity])).toEqual([
+      ["error", "noDayFinal:0xt:5", "noDayFinal", "critical"],
+      ["error", "balance", "balance", "warn"],
+      ["error", "proofLevelSameBlock:0xt:5", "proofLevelSameBlock", "info"],
+    ]);
+  });
+
+  test.each([
+    ["the shared one takes both", { ALERT_WEBHOOK_URL: BOTH }, [BOTH, BOTH]],
+    [
+      "warn falls back",
+      { ALERT_WEBHOOK_URL: BOTH, ALERT_WEBHOOK_URL_CRITICAL: CRITICAL },
+      [CRITICAL, BOTH],
+    ],
+    [
+      "critical falls back",
+      { ALERT_WEBHOOK_URL: BOTH, ALERT_WEBHOOK_URL_WARN: WARN },
+      [BOTH, WARN],
+    ],
+    ["critical alone: warn posts nowhere", { ALERT_WEBHOOK_URL_CRITICAL: CRITICAL }, [CRITICAL]],
+    ["none", {}, []],
+  ] as [string, Record<string, string>, string[]][])("fallback: %s", (_, env, urls) => {
+    const k = setup(env);
+    k.raiseEach();
+    expect(k.posts.map((p) => p.url)).toEqual(urls);
+  });
+
+  test.each([
+    ["rejects", () => Promise.reject(new TypeError(`fetch to ${BOTH} failed`))],
+    [
+      "throws at once",
+      () => {
+        throw new TypeError(`fetch to ${BOTH} failed`);
+      },
+    ],
+  ] as [string, () => Promise<Response>][])(
+    "a post that %s is logged by error name; the URL never reaches a line",
+    async (_, answer) => {
+      const k = setup({ ALERT_WEBHOOK_URL: BOTH }, answer);
+      k.raiseEach();
+      await Bun.sleep(1);
+      const failed = parsed(k.lines).filter((l) => l.level === "warn");
+      expect(failed.map((l) => [l.msg, l.alert, l.error])).toEqual([
+        ["alert webhook failed", "noDayFinal:0xt:5", "TypeError"],
+        ["alert webhook failed", "balance", "TypeError"],
+      ]);
+      expect(k.lines.join("\n")).not.toMatch(/SECRET|hook\.example/);
+    },
+  );
+
+  test("resolve ends a raised key and lets it fire again at once; the code's other keys stay", () => {
+    const k = setup({});
+    k.sink.raise("action", "settle:stuck", "m");
+    k.sink.raise("action", "sweep:stuck", "m");
+    k.sink.resolve("action", "settle:stuck", { dayId: 5 });
+    k.sink.resolve("action", "listDay:stuck");
+    const ended = parsed(k.lines).filter((l) => l.msg === "alert resolved");
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ level: "info", alert: "action:settle:stuck", dayId: 5 });
+    expect(k.sink.raise("action", "settle:stuck", "m")).toBe(true);
+    expect(k.sink.raise("action", "sweep:stuck", "m")).toBe(false);
+  });
+
+  test("a code that is not in the table is a type error (this file is type-checked)", () => {
+    // @ts-expect-error: not in ALERT_CODES
+    const code: AlertCode = "notACode";
+    expect(String(code)).toBe("notACode");
   });
 });

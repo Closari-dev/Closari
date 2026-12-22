@@ -24,7 +24,6 @@ export const positionCheckJob: Job = {
         await ix.alerts.raise(
           "positionMismatch",
           k,
-          "warn",
           "indexed shares differ from shares() on chain",
           {
             market: r.market,

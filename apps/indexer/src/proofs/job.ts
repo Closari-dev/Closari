@@ -136,7 +136,6 @@ export const bundleJob: Job = {
           await ix.alerts.raise(
             "proofBuildFailing",
             failing,
-            "warn",
             "a day's settlement record keeps failing to build",
             { token, dayId: r.day_id, failures: n, error },
           );
@@ -178,7 +177,6 @@ async function recordShort(
   await ix.alerts.raise(
     "proofLevelStuck",
     stuck,
-    "warn",
     "a day's settlement record still fails a check or stays below the expected verification level after every rebuild; it is no longer rebuilt",
     {
       token,

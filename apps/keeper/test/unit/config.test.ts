@@ -35,6 +35,15 @@ describe("loadConfig", () => {
     expect(c.tokens).toBeUndefined();
   });
 
+  test("ALERT_WEBHOOK_URL_CRITICAL and _WARN, each falling back to ALERT_WEBHOOK_URL", () => {
+    const ALERT_WEBHOOK_URL = "https://hook.example/both";
+    const ALERT_WEBHOOK_URL_WARN = "https://hook.example/warn";
+    expect(loadConfig(base).alertWebhooks).toEqual({});
+    expect(
+      loadConfig({ ...base, ALERT_WEBHOOK_URL, ALERT_WEBHOOK_URL_WARN }).alertWebhooks,
+    ).toEqual({ critical: ALERT_WEBHOOK_URL, warn: ALERT_WEBHOOK_URL_WARN });
+  });
+
   test("overrides and lists", () => {
     const c = loadConfig({
       ...base,

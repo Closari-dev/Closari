@@ -59,7 +59,6 @@ async function halt(ix: IndexerCtx, cursor: number, oldest: number): Promise<"ha
   await ix.alerts.raise(
     "reorgBeyondWindow",
     "reorgBeyondWindow",
-    "critical",
     "a reorg deeper than REORG_WINDOW: ingestion stopped until --resync-from",
     { cursor, oldestChecked: oldest, window: ix.cfg.reorgWindow },
   );
@@ -120,7 +119,6 @@ export async function reconcile(ix: IndexerCtx): Promise<ReconcileResult> {
     await ix.alerts.raise(
       "reorgNearWindow",
       "reorgNearWindow",
-      "warn",
       "a reorg was repaired at or below the lower edge of REORG_WINDOW",
       { fork, cursor, window: ix.cfg.reorgWindow },
     );

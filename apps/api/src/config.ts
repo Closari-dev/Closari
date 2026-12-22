@@ -1,4 +1,4 @@
-import { envReader, ServiceConfigError } from "@closari/service";
+import { type AlertWebhooks, alertWebhooks, envReader, ServiceConfigError } from "@closari/service";
 import type { Address, Hex } from "viem";
 import { parseCidr } from "./client.ts";
 
@@ -32,7 +32,7 @@ export type ApiConfig = {
   relayDailyGasWei: bigint;
   relayMinBalanceWei?: bigint;
   maxFeeGwei?: bigint;
-  alertWebhookUrl?: string;
+  alertWebhooks: AlertWebhooks;
   rpcBatchSize: number;
 };
 
@@ -44,7 +44,7 @@ const list = (v: string | undefined) =>
         .filter(Boolean)
     : [];
 
-/** Spec §10.2. Secrets (DATABASE_URL, RELAYER_PRIVATE_KEY, ALERT_WEBHOOK_URL) never appear in messages. */
+/** Spec §10.2. Secrets (DATABASE_URL, RELAYER_PRIVATE_KEY, the ALERT_WEBHOOK_URL variables) never appear in messages. */
 export function loadApiConfig(env: Record<string, string | undefined>): ApiConfig {
   const r = envReader(env);
   const f = r.req("FACTORY_ADDRESS");
@@ -88,7 +88,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
       r.big("RELAY_DAILY_GAS_WEI") ?? BigInt(relayDailyMax) * relayMaxGas * RELAY_TYPICAL_FEE_WEI,
     relayMinBalanceWei: r.big("RELAY_MIN_BALANCE_WEI"),
     maxFeeGwei: r.big("MAX_FEE_GWEI"),
-    alertWebhookUrl: r.str("ALERT_WEBHOOK_URL"),
+    alertWebhooks: alertWebhooks(r),
     rpcBatchSize: r.int("RPC_BATCH_SIZE", 100, 1),
   };
   if (r.problems.length) throw new ServiceConfigError("api", r.problems);

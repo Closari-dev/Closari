@@ -383,7 +383,7 @@ export class StreamHub {
     this.deps.log("warn", msg);
     this.listenAlerted = true;
     this.deps.alerts
-      .raise("streamListen", "streamListen", "warn", msg)
+      .raise("streamListen", "streamListen", msg)
       .catch((e) => this.deps.log("warn", "alert failed", { error: safeErrorText(e) }));
     await this.relisten();
   }
@@ -452,7 +452,7 @@ export class StreamHub {
       this.capAlert = true;
       const msg = `stream connections at ${used} of ${max}`;
       this.deps.log?.("warn", msg);
-      this.deps.alerts?.raise("streamCapacity", "streamCapacity", "warn", msg).catch(log);
+      this.deps.alerts?.raise("streamCapacity", "streamCapacity", msg).catch(log);
     } else if (this.capAlert && used < max * CAP_LOW) {
       this.capAlert = false;
       this.deps.alerts?.clear("streamCapacity").catch(log);

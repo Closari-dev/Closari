@@ -42,7 +42,7 @@ export class StuckActions {
     run.failures++;
     if (run.failures < STUCK_AFTER) return;
     // The class of the failure only: its text can be the node's. The sink lets a key through once an hour.
-    const fired = this.alerts.raise(`action:${a.kind}:stuck`, "keeper action keeps failing", {
+    const fired = this.alerts.raise("action", `${a.kind}:stuck`, "keeper action keeps failing", {
       ...run.about,
       failures: run.failures,
       errorName: r.errorName ?? "unknown",
@@ -59,6 +59,6 @@ export class StuckActions {
   private end(key: string): void {
     const run = this.runs.get(key);
     this.runs.delete(key);
-    if (run?.raised) this.alerts.resolve(`action:${run.about.action}:stuck`, run.about);
+    if (run?.raised) this.alerts.resolve("action", `${run.about.action}:stuck`, run.about);
   }
 }

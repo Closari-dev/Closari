@@ -53,7 +53,7 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     const d = await freshDatabase();
     try {
       const ix = await seedScenario(d);
-      await ix.alerts.raise("noAssets", "noAssets", "critical", "x");
+      await ix.alerts.raise("noAssets", "noAssets", "x");
       await firstCatchUpChecks(ix);
       const [a] =
         await d.sql`select resolved_at is not null as resolved from alerts where key = 'noAssets'`;
@@ -67,7 +67,7 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     const d = await freshDatabase();
     try {
       const ix = await seedScenario(d);
-      await ix.alerts.raise("x", "x", "warn", "m");
+      await ix.alerts.raise("noAssets", "noAssets", "m");
       await d.sql`insert into service_state (key, value) values ('indexer.halted', '{"block":1}')`;
       await d.sql`insert into service_state (key, value) values ('relay.paused', 'false')`;
       await d.sql`insert into api_keys (key_hash, key_prefix) values ('\\x01', 'cls_abcd')`;

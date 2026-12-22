@@ -101,7 +101,7 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   const rc = await connectRead({ rpcUrl: cfg.rpcUrl, rpcBatchSize: cfg.rpcBatchSize });
   const contracts = await discoverAll(rc.client, cfg.factory);
   const chain = rpcChain(rc.client, contracts);
-  const sink = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
+  const sink = createAlerts({ log, webhooks: cfg.alertWebhooks });
   const timers: ReturnType<typeof setInterval>[] = [];
   const deps: ApiDeps = {
     cfg,
