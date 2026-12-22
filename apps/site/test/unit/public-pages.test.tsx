@@ -1,10 +1,11 @@
 // The public pages, rendered as a visitor's browser gets them: what they say about settlement and where their links lead.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { poolCopy } from "@closari/core";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Editorial from "../../src/Editorial.jsx";
 import { contract, dailyMarkets, marketPath, strikeLevels, universe } from "../../src/markets.js";
-import { Footer, pages } from "../../src/shared.jsx";
+import { Footer } from "../../src/shared.jsx";
 import { articles, chapters, roadmap } from "../../src/stories.js";
 
 const real = Object.getOwnPropertyDescriptor(globalThis, "location");
@@ -82,8 +83,14 @@ describe("public pages", () => {
   });
 });
 
-test("a paper build has no pool page, so its header does not link to one", () => {
-  expect(pages.map(([, href]) => href)).toEqual(["/markets", "/journal", "/protocol", "/docs"]);
+test("the team funds the pool: no public page invites a deposit or speaks of providers", () => {
+  expect(page("/field/liquidity")).toContain(poolCopy.POOL_FUNDING);
+  expect(page("/journal/pool")).toContain("it takes no deposits from anyone else");
+  for (const route of EVERY)
+    expect([route, page(route)]).toEqual([
+      route,
+      expect.not.stringMatching(/liquidity provider|users fund|depositors/i),
+    ]);
 });
 
 describe("links to the paper terminal", () => {

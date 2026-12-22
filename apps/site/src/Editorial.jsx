@@ -203,7 +203,7 @@ const notes = {
     ],
     [
       "After the close",
-      "Reserved budgets release after settlement. Free capital can support instant withdrawals before then, subject to the proposed conservative valuation and 0.25% exit fee. The pool can lose its full budget on several markets in one session.",
+      "After settlement each market sends back what its winning shares do not need. The pool can lose its full budget on several markets in one session. The Closari team funds it; it takes no deposits from anyone else.",
     ],
   ],
   access: [

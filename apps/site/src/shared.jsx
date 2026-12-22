@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef, useId } from "react";
 import { Appearance } from "./appearance";
 import FoldedMark from "./FoldedMark";
 import { OFFICIAL_X } from "./links";
-import { PAPER_DESK, siteConfig } from "./live/env.ts";
+import { PAPER_DESK } from "./live/env.ts";
 export function go(href, replace = false) {
   const url = new URL(href, location.origin);
   if (url.origin !== location.origin) return;
@@ -118,10 +118,8 @@ export function Bracket({ href, children, className = "", ...props }) {
     </a>
   );
 }
-export const pages = [
+const pages = [
   ["Markets", "/markets"],
-  // The pool page exists in a live build only.
-  ...(siteConfig.mode === "live" ? [["Pool", "/pool"]] : []),
   ["Journal", "/journal"],
   ["Protocol", "/protocol"],
   ["Docs", "/docs"],

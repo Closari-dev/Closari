@@ -1,65 +1,40 @@
-// The pool page's information panels (M8c): opening progress, return, its source, the risks and the details.
+// The pool page's information panels (M9): who funds it, its size, its result, how payouts are covered, the settings
+// and the details. The pool takes no deposits from visitors, so nothing here invites one.
 import { poolCopy } from "@closari/core";
 import type { Pool } from "../live/api/types.ts";
-import { bpsToPct, etDateTime, formatShares, formatUsdg } from "../live/format.ts";
-import { lossView, navPerShareText, openingView, returnLines } from "../live/lp.ts";
+import { bpsToPct, formatShares, formatUsdg } from "../live/format.ts";
+import { lossView, navPerShareText, returnLines } from "../live/lp.ts";
 import { type Figure, Figures, Panel } from "./PageParts.tsx";
 
-function OpeningProgress({ view }: { view: NonNullable<ReturnType<typeof openingView>> }) {
+function Size({ pool }: { pool: Pool }) {
+  const loss = lossView(pool);
+  const rows: [string, string][] = [
+    ["Size of the pool", formatUsdg(BigInt(pool.freeCash) + BigInt(pool.reserved))],
+    ["Reserved for open markets", formatUsdg(BigInt(pool.reserved))],
+    ["The most a day can cost the pool", loss ? formatUsdg(loss.budget) : "No market listed yet"],
+  ];
   return (
-    <>
-      <p className="live-opening-lead">
-        {view.reached
-          ? `The pool has reached the opening amount of ${formatUsdg(view.amount)}. No market is listed yet.`
-          : `Markets open when the pool reaches ${formatUsdg(view.amount)}.`}
-      </p>
-      <progress
-        className="live-progress"
-        max={100}
-        value={view.percent}
-        aria-label="Opening amount reached"
-      />
-      <p className="live-opening-now">
-        <b>{formatUsdg(view.held)}</b> so far, {view.percent}% of the opening amount
-      </p>
-    </>
-  );
-}
-
-export function Opening({ pool }: { pool: Pool }) {
-  const view = openingView(pool.opening);
-  if (!view) return null;
-  return (
-    <Panel title="Opening" className="live-opening">
-      <OpeningProgress view={view} />
-      <p className="live-note">
-        The opening has no date, and the amount may not be reached. Until markets open you can
-        withdraw at any time: at once, less the {bpsToPct(pool.limits.exitFeeBps)} exit fee, or
-        through the queue with no fee, which takes at least 24 hours.
-      </p>
+    <Panel title="Size">
+      <ul className="live-change-list">
+        {rows.map(([label, value]) => (
+          <li key={label}>
+            <span>{label}</span>
+            <b>{value}</b>
+          </li>
+        ))}
+      </ul>
+      {loss && (
+        <p className="live-note">
+          The last figure adds up the budgets of the {loss.markets} markets listed for {loss.date}
+          {loss.percent === null ? "" : `, ${loss.percent}% of the pool now`}. A market can cost the
+          pool its budget and no more.
+        </p>
+      )}
     </Panel>
   );
 }
 
-/** The risks and the delay in force, above the deposit button. */
-export function DepositRisk({ pool }: { pool: Pool | null }) {
-  return (
-    <div className="live-risk live-prose">
-      <p>
-        <b>You can lose part or all of a deposit.</b> The pool return can be negative, and no
-        insurance covers it. {poolCopy.CONTRACT_REVIEW}
-      </p>
-      <p>{poolCopy.EXITS_SHIFT_RISK}</p>
-      <p>
-        While markets hold reserved budgets, a withdrawal can have to wait in the queue. If the
-        issuer of USDG pauses the coin, nobody can deposit or withdraw until it resumes.
-      </p>
-      {pool && <p>{poolCopy.delayText(pool.timelock.minDelaySeconds)}</p>}
-    </div>
-  );
-}
-
-export function PoolReturn({ pool }: { pool: Pool }) {
+function PoolReturn({ pool }: { pool: Pool }) {
   return (
     <Panel title="Pool return" className="live-changes">
       <ul className="live-change-list">
@@ -73,74 +48,44 @@ export function PoolReturn({ pool }: { pool: Pool }) {
         ))}
       </ul>
       <p className="live-note">
-        The change in the value of a pool share between two moments when every traded market was
-        settled, after fees and after what traders won and lost. It is a past result for those days,
-        not a forecast. No rate is promised.
+        The pool's result between two moments when every traded market was settled: 80% of the
+        trading fees, minus what traders won, plus what they lost. It is a past result for those
+        days, not a forecast.
       </p>
     </Panel>
   );
 }
 
-function Source() {
+function Payouts() {
   return (
-    <Panel title="Where it comes from">
+    <Panel title="Where a payout comes from">
       <div className="live-prose">
         <p>
-          The pool receives 80% of the trading fees of every market that resolves. A voided market
-          gives its fees back to the traders.
+          Each market holds its own USDG from the moment it is listed: a budget from the pool, and
+          what traders pay for their shares. That covers every winning share, so a payout does not
+          wait for the pool.
         </p>
         <p>
-          The pool is the other side of every trade. What traders win comes out of the pool. What
-          they lose stays in it.
-        </p>
-        <p>
-          Nothing is paid out on its own. The result changes the value of a pool share, and you
-          receive it when you withdraw.
+          The pool can lose on a day, and many markets can lose on the same day. That is the pool's
+          loss: a winning share still pays 1 USDG.
         </p>
       </div>
     </Panel>
   );
 }
 
-export function Loss({ pool }: { pool: Pool }) {
-  const loss = lossView(pool);
+function Contracts({ pool }: { pool: Pool }) {
   return (
-    <Panel title="What the pool can lose">
-      {loss ? (
-        <>
-          <ul className="live-change-list">
-            <li>
-              <span>The most the pool can lose in a day at today's size</span>
-              <b>{formatUsdg(loss.budget)}</b>
-            </li>
-          </ul>
-          <p className="live-note">
-            The budgets of the {loss.markets} markets listed for {loss.date}, added up
-            {loss.percent === null ? "" : `: ${loss.percent}% of the USDG in the pool now`}. A
-            market can cost the pool its budget and no more.
-          </p>
-        </>
-      ) : (
-        <p className="live-empty">
-          No market has been listed yet, so no budget is reserved. Once markets are listed, this
-          shows the most a day can cost the pool.
-        </p>
-      )}
+    <Panel title="Contracts and settings">
       <div className="live-prose">
         <p>
-          The pool return can be negative, on one day and over a month: many markets can lose on the
-          same day. No insurance covers the pool. {poolCopy.CONTRACT_REVIEW}
+          <b>{poolCopy.CONTRACT_REVIEW}</b>
         </p>
-        <p>{poolCopy.EXITS_SHIFT_RISK}</p>
+        <p>{poolCopy.delayText(pool.timelock.minDelaySeconds)}</p>
         <p>
-          A market is listed only while all reserved budgets stay within{" "}
-          {bpsToPct(pool.limits.maxReservedBps)} of the pool. Reserved USDG cannot be withdrawn: an
-          instant withdrawal can be refused, and a queued one can wait until the markets settle.
-        </p>
-        <p>
-          A change to the contracts' settings can raise these limits, the exit fee and the size of
-          new markets, within caps fixed in the code. It cannot take your pool shares. A shorter
-          delay leaves you less time to withdraw before a change.
+          A change can set the pool's limits and the fees and sizes of new markets, within caps
+          fixed in the code. It cannot change the fees of a market that is already listed, move your
+          shares or stop a payout.
         </p>
       </div>
     </Panel>
@@ -148,42 +93,35 @@ export function Loss({ pool }: { pool: Pool }) {
 }
 
 function figures(p: Pool): Figure[] {
-  const rows: Figure[] = [
+  return [
     ["Free cash", formatUsdg(BigInt(p.freeCash))],
-    ["Reserved for live markets", formatUsdg(BigInt(p.reserved))],
-    ["NAV, instant basis", formatUsdg(BigInt(p.navInstant))],
-    ["NAV, deposit basis", formatUsdg(BigInt(p.navDeposit))],
-    ["NAV per share, instant basis", navPerShareText(p.navPerShareInstant)],
-    ["NAV per share, deposit basis", navPerShareText(p.navPerShareDeposit)],
+    ["Reserved for open markets", formatUsdg(BigInt(p.reserved))],
+    ["NAV, open markets at their worst case", formatUsdg(BigInt(p.navInstant))],
+    ["NAV, open markets at their best case", formatUsdg(BigInt(p.navDeposit))],
+    ["NAV per share, worst case", navPerShareText(p.navPerShareInstant)],
+    ["NAV per share, best case", navPerShareText(p.navPerShareDeposit)],
     ["Pool shares outstanding", formatShares(BigInt(p.totalSupply))],
-    ["Max budget per market, of instant NAV", bpsToPct(p.limits.maxBudgetBps)],
-    ["Max reserved, of instant NAV", bpsToPct(p.limits.maxReservedBps)],
+    ["Max budget per market, of the worst-case NAV", bpsToPct(p.limits.maxBudgetBps)],
+    ["Max reserved, of the worst-case NAV", bpsToPct(p.limits.maxReservedBps)],
     ["Exit fee, instant withdrawal", bpsToPct(p.limits.exitFeeBps)],
-    ["Queue head", `Request #${p.queue.head}`],
-    ["Queue length", `${p.queue.length} requests`],
+    ["Queued withdrawals", `${p.queue.length} requests`],
     ["Queued shares", formatShares(BigInt(p.queue.queuedShares))],
-    ["Queue estimate at instant NAV", formatUsdg(BigInt(p.queue.estimate))],
+    ["Queue estimate at the worst-case NAV", formatUsdg(BigInt(p.queue.estimate))],
     ["Owed payouts, all accounts", formatUsdg(BigInt(p.queue.owedTotal))],
   ];
-  if (p.depositFreezeFrom !== null && Number.isSafeInteger(p.depositFreezeFrom))
-    rows.push(["Deposit freeze from", etDateTime(p.depositFreezeFrom)]);
-  return rows;
 }
 
-/** The panels after the forms, in the page's order: return, source, risks, details. */
 export function PoolInfo({ pool }: { pool: Pool }) {
   return (
-    <>
+    <div className="live-pool-info">
+      <Size pool={pool} />
       <PoolReturn pool={pool} />
-      <Source />
-      <Loss pool={pool} />
-      <Panel title="Details">
+      <Payouts />
+      <Contracts pool={pool} />
+      <Panel title="Details" className="live-pool-wide">
         <Figures rows={figures(pool)} />
-        <p className="live-note">
-          The instant basis counts every open market at its worst case for the pool, the deposit
-          basis at its best case. Read at block {pool.block}.
-        </p>
+        <p className="live-note">Read at block {pool.block}.</p>
       </Panel>
-    </>
+    </div>
   );
 }

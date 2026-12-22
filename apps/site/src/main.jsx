@@ -19,7 +19,6 @@ const live =
     : null;
 const LiveRoot = live ? lazy(() => import("./app/LiveRoot.tsx")) : null;
 const LiveRoutes = live ? lazy(() => import("./app/LiveRoutes.tsx")) : null;
-const PoolEntry = live ? lazy(() => import("./app/PoolEntry.tsx")) : null;
 const HeaderExtras = live ? lazy(() => import("./app/HeaderExtras.tsx")) : null;
 // Same pattern as LIVE_PATH in app/LiveRoutes.tsx, kept here so paper builds never import it.
 const APP_PATH = /^\/(terminal|portfolio|pool|staking|settlements|status|stats)(\/|$)/;
@@ -64,18 +63,7 @@ function App() {
     </main>
   );
   let body;
-  if (home)
-    body = (
-      <Gallery
-        pool={
-          live ? (
-            <Suspense fallback={null}>
-              <PoolEntry />
-            </Suspense>
-          ) : null
-        }
-      />
-    );
+  if (home) body = <Gallery />;
   else if (live && paper)
     body = <Terminal route={route.replace(/^\/paper/, "/terminal")} />;
   else if (app)
@@ -111,7 +99,7 @@ function App() {
   const plain = (
     <>
       <Header route={route} desk={DESK_THEME.test(path)} extra={null} />
-      {app ? loading : home ? <Gallery /> : body}
+      {app ? loading : body}
       {!home && !desk && <Footer />}
     </>
   );

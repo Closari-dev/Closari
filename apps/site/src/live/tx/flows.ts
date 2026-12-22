@@ -13,7 +13,7 @@ import { type ApiClient, ApiError } from "../api/client.ts";
 import type { BuildResponse } from "../api/types.ts";
 import { type Contracts, withMarketFacts } from "../chain/discover.ts";
 import type { LiveConfig } from "../config.ts";
-import { previewDeposit, previewInstant } from "../lp.ts";
+import { previewInstant } from "../lp.ts";
 import {
   checkBuild,
   checkQuoteBound,
@@ -573,52 +573,6 @@ export async function claim(d: FlowDeps, markets: Address[], onStep: OnStep): Pr
     );
   }
   return out;
-}
-
-/** Expected shares per HousePool._deposit: supply 0 → assets − DEAD_SHARES, else floor(assets × supply / nav). */
-export async function deposit(
-  d: FlowDeps,
-  assets: bigint,
-  slippageBps: number,
-  onStep: OnStep,
-): Promise<Hex> {
-  const pool = d.contracts.pool;
-  const block = await latest(d);
-  const [nav, supply] = await Promise.all([
-    d.reader.readContract({
-      address: pool,
-      abi: housePoolAbi,
-      functionName: "navDeposit",
-      blockNumber: block.number,
-    }),
-    d.reader.readContract({
-      address: pool,
-      abi: housePoolAbi,
-      functionName: "totalSupply",
-      blockNumber: block.number,
-    }),
-  ]);
-  const preview = previewDeposit(assets, nav, supply);
-  if ("error" in preview) {
-    const text =
-      preview.error === "FirstDepositTooSmall"
-        ? "The first deposit is too small."
-        : "The pool cannot take deposits.";
-    throw new TxError("revert", preview.error, text);
-  }
-  const minShares = minOut(preview.shares, requireSlippage(slippageBps));
-  await ensureAllowance(d, d.contracts.usdg, pool, assets, onStep);
-  return send(
-    d,
-    {
-      address: pool,
-      abi: housePoolAbi,
-      functionName: "deposit",
-      args: [assets, d.account, minShares],
-    },
-    "Deposit",
-    onStep,
-  );
 }
 
 /** Expected assets per HousePool.withdrawInstant: floor(shares × navInstant / supply) less ceil(exit fee). */

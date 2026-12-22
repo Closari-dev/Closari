@@ -86,7 +86,7 @@ function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
         </p>
       )}
       <Rule rule={m.rule} />
-      <a href="/field/liquidity">How the pool funds this market ↗</a>
+      <a href="/pool">The pool that funds this market ↗</a>
     </div>
   );
 }

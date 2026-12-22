@@ -21,7 +21,6 @@ import {
   claim,
   claimBuilder,
   claimWithdrawal,
-  deposit,
   type FlowDeps,
   proveRelayFill,
   RelayRefused,
@@ -884,30 +883,6 @@ describe("claim", () => {
 });
 
 describe("pool", () => {
-  test("deposit computes minShares like HousePool._deposit and approves exactly", async () => {
-    const h = harness({ answers: { navDeposit: 2_000_000n, totalSupply: 1_000_000n } });
-    await deposit(h.d, 1_000_000n, 50, h.onStep);
-    const expected = (1_000_000n * 1_000_000n) / 2_000_000n;
-    expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
-      [contracts.usdg, "approve", [contracts.pool, 1_000_000n]],
-      [contracts.pool, "deposit", [1_000_000n, ACCOUNT, minOut(expected, 50)]],
-    ]);
-    expect(h.reads.find((r) => r.functionName === "navDeposit")?.blockNumber).toBe(10n);
-    expect(h.reads.find((r) => r.functionName === "totalSupply")?.blockNumber).toBe(10n);
-  });
-  test("deposit with enough allowance sends no approve", async () => {
-    const h = harness({
-      answers: { navDeposit: 3_000_000n, totalSupply: 1_000_000n, allowance: 1_000_000n },
-    });
-    await deposit(h.d, 1_000_000n, 50, h.onStep);
-    expect(h.writes.map((w) => w.functionName)).toEqual(["deposit"]);
-    expect(h.writes[0]?.args[2]).toBe(minOut(333_333n, 50));
-  });
-  test("the first deposit loses DEAD_SHARES", async () => {
-    const h = harness({ answers: { navDeposit: 0n, totalSupply: 0n, allowance: 10n ** 12n } });
-    await deposit(h.d, 1_000_000n, 50, h.onStep);
-    expect(h.writes[0]?.args[2]).toBe(minOut(999_000n, 50));
-  });
   test("withdrawInstant computes minAssets like HousePool.withdrawInstant", async () => {
     const h = harness({
       answers: { navInstant: 3_000_000n, totalSupply: 1_000_000n, limits: [4000, 6000, 30] },
@@ -926,9 +901,9 @@ describe("pool", () => {
     // gross = floor(333 × 1_000_001 / 1_000_000) = 333, fee = ceil(9.99) = 1, assets = 332
     expect(h.writes[0]?.args[2]).toBe(minOut(332n, 10));
   });
-  test("deposit refuses out-of-range slippage", async () => {
-    const h = harness({ answers: { navDeposit: 2n, totalSupply: 1n } });
-    await expect(deposit(h.d, 1_000_000n, 1000, h.onStep)).rejects.toBeInstanceOf(RangeError);
+  test("withdrawInstant refuses out-of-range slippage", async () => {
+    const h = harness({ answers: { navInstant: 2n, totalSupply: 1n, limits: [4000, 6000, 30] } });
+    await expect(withdrawInstant(h.d, 1n, 1000, h.onStep)).rejects.toBeInstanceOf(RangeError);
     expect(h.writes).toEqual([]);
   });
   test("requestWithdraw sends requestWithdraw(shares, account)", async () => {

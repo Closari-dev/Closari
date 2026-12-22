@@ -56,6 +56,7 @@ Every function below is on a contract you can call from any wallet. None needs C
 
 Notes.
 
+- The house pool takes deposits from the team's address only (`depositor()` on the pool). Whoever holds pool shares can leave as the table shows.
 - Shares in a market are tied to the address that bought them. `claim(account)` can be sent by anyone, but the USDG always goes to `account`.
 - Contract amounts are in base units. USDG and pool shares have 6 decimals, so 1 pool share is `1000000`. The staked token has the decimals its own `decimals()` reports.
 - Always read the market before you act: `state()` is 0 while trading, 1 when resolved and 2 when voided. `finalInfo()` gives the winner or the void prices.

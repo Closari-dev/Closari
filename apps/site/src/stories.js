@@ -125,21 +125,21 @@ export const chapters = [
     alt: "A calibrated reservoir shows the liquid level above its outlet valve.",
     heading: "A budget before the first trade",
     intro:
-      "Under the proposed pool design, a market opens with its own USDG. A 2,000 USDG allocation gives the market maker room to quote and limits the pool’s loss on that market to 2,000 USDG. The funds stay with the market through settlement.",
+      "The Closari team funds the pool. It takes no deposits from anyone else. When a market is listed, the pool gives it its own USDG. A budget of 2,000 USDG gives the market maker room to quote and limits the pool’s loss on that market to 2,000 USDG. The money stays with the market through settlement.",
     notes: [
       [
-        "Instant exit",
-        "Withdraw from free capital",
-        "An instant exit draws on USDG the pool has available. Its price already accounts for the least favorable outcome on every open market. A proposed 0.25% exit fee stays in the pool.",
+        "A winning share",
+        "Paid by the market itself",
+        "A market holds its budget and everything traders paid for their shares. That covers every winning share, so a payout does not wait for the pool.",
       ],
       [
-        "Queued exit",
-        "Wait for the day to settle",
-        "A queued withdrawal uses the share value after settlement, when the day’s payouts are known and the next markets have yet to trade. This route carries no exit fee.",
+        "A losing day",
+        "What the pool can lose",
+        "Several markets can lose on the same day. The most a day can cost the pool is that day’s budgets added up, and no more.",
       ],
     ],
     closing:
-      "Liquidity providers would receive 80% of trading fees and bear market-making losses. Several markets can lose money on the same day, reducing the value of a pool share.",
+      "The pool receives 80% of the trading fees and carries the market maker’s losses.",
     link: ["Read the pool example", "/journal/pool"],
   },
   {
@@ -262,7 +262,7 @@ export const roadmap = [
   [
     "M7",
     "Pool & access",
-    "Connect deposits, market budgets, withdrawals and fee routing. Add the proposed staking tiers and base-fee discounts.",
+    "Connect the pool, market budgets, withdrawals and fee routing. Add the staking tiers and base-fee discounts.",
     "Test withdrawals while markets hold reserves. Check the fee split and verify when a newly staked balance becomes eligible.",
   ],
   [

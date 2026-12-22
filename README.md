@@ -89,14 +89,14 @@ is the most that market can ever cost the pool. The market maker (a fixed-b loga
 the loss at `b · ln(n)`, and Closari sets `b = budget ÷ ln(n)`. A yes/no market with a 2,000 USDG budget therefore
 has b ≈ 2,885 shares and can lose at most 2,000 USDG, whatever traders do.
 
-The team does not fund the pool. Its users do: anyone can deposit USDG for pool shares, and the depositors carry the
-result, which is 80% of the trading fees, minus what traders win. Pool shares can fall. The pool page shows the
-measured pool return of the last 7 and 30 days once there is history, and never a rate or a forecast. Markets open
-when the pool reaches its opening amount; until then a deposit can be withdrawn at any time.
+The Closari team funds the pool. It takes no deposits from anyone else: the contract refuses every other address. The
+pool receives 80% of the trading fees and carries what traders win. It can lose on a day; a winning share is paid all
+the same, from the USDG its own market holds. The pool page shows the size of the pool, what is reserved, the most a
+day can cost it and the measured result of the last 7 and 30 days, never a rate or a forecast.
 
-A change to the contracts' settings (the pool's limits and exit fee, the fees and sizes of new markets) waits in a
-timelock before it takes effect: 1 hour during the launch period, 48 hours after it. The pool page shows the delay in
-force, read from the chain. A short delay leaves depositors less time to withdraw before a change.
+A change to the contracts' settings (the pool's limits, the fees and sizes of new markets) waits in a timelock before it
+takes effect: 1 hour during the launch period, 48 hours after it. The pool page shows the delay in force, read from the
+chain.
 
 | Fees (proposals) | |
 |---|---|
@@ -164,8 +164,8 @@ both. The config is read at build time:
 If any required value is missing or invalid the build is a paper build. `apps/site/env/devnet/.env.devnet` holds
 loopback values for a local devnet; `bun run site:build:live` builds with it.
 
-Pages in a live build: the terminal, **portfolio** (positions, fills, estimated and final P&L), **pool** (deposit,
-withdraw, queue), **staking** ($CLSR tiers and API keys), **settlements** (per-market settlement detail), **status**
+Pages in a live build: the terminal, **portfolio** (positions, fills, estimated and final P&L), **pool** (its
+size, what a day can cost it and its result; withdrawals for an account that holds pool shares), **staking** ($CLSR tiers and API keys), **settlements** (per-market settlement detail), **status**
 (service state, halts and relay), and **stats**. Two pages are in every build, paper or live: **recovery** (keep
 access to your funds: Closari never holds keys and cannot restore a lost one) and **if Closari stops** (each exit
 that lives in the contracts, with the contract, function and who may call it). The network is shown in the header
@@ -204,8 +204,8 @@ Open design decisions are tracked in the
   a day a market can resolve on the other side of a strike from the print.
 - **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,
   the day voids. The feed's operator can change its aggregator or its update threshold.
-- **The house pool can lose**, up to the full budget of every market on a given day. If others withdraw after a day's
-  markets are listed, the share of those who stay in that day's possible loss grows, up to their whole deposit.
+- **The house pool can lose**, up to the full budget of every market on a given day. The team funds it and carries that
+  loss. It takes no deposits from anyone else.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
   If it froze a Closari market, no new day could be listed until it ends the freeze.
 - **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).
