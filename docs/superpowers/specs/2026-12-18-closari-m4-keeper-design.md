@@ -151,10 +151,10 @@ Only in a tick that planned no distribution. `sweep()` for every final market st
 
 ### 5.6 Listing
 
-For each token, the next day D with a session, not listed, not skipped (`isSkipped`), listing not paused, the asset listed, `now ≥` the previous trading day's `closeTs`, `now < closeTs(D) − 4,200`, and not an early-close day unless allowed. `listDay` is planned when either:
+For each token, the next day D with a session, not listed, not skipped (`isSkipped`), listing not paused, the asset listed, `now ≥` the previous trading day's `closeTs`, `now < openTs(D)` (until 2026-12-22 `closeTs(D) − 4,200`; Chainlink settlement design C35), and not an early-close day unless allowed. `listDay` is planned when either:
 
 - the tick planned nothing from §5.1–§5.5 for any day before D, or
-- `now ≥ closeTs(D−1) + LIST_WAIT_SECONDS` (default 9,000, the 2.5 h of Backend §6 F1): it lists anyway and raises an alert naming the step still pending. The chain's own gate (`maturedQueuePending`) still protects waiting LPs.
+- `now ≥ closeTs(D−1) + LIST_WAIT_SECONDS` (default 9,000, the 2.5 h of Backend §6 F1): it lists anyway and raises an alert naming the step still pending. The chain's own gates still protect the LPs: `maturedQueuePending`, and since 2026-12-22 `SweepsPending` while a traded market is unswept (Chainlink settlement design C34), so at the deadline the keeper can pass over untraded markets and unfinished days without trades only.
 
 The first attempt sends an empty reference update; on `ReferenceUpdateRequired` the executor fetches the latest update and retries once in the same tick. The UPDOWN market is only listed before `openTs` (factory skip reason 5); the default wait ends at 18:30 ET, well before the next open.
 
@@ -176,7 +176,7 @@ The first attempt sends an empty reference update; on `ReferenceUpdateRequired` 
 | Class | Errors | Handling |
 |---|---|---|
 | Benign (state moved) | `AlreadyFinal`, `AlreadyListed`, `TooEarly`, `TierNotHigher`, `AlreadySwept`, `NotTrading`, `NotFinal` | Debug log; skip |
-| Retry later | `NoMarketsOpened`, `QueuePending`, `FeesFirst`, `MarketsTrading`, `InsufficientFee`, `ReferenceUpdateRequired` (after the one retry), `TooLate`, `PreviousDayNotFinal`, RPC and network errors | Warn; backoff for that action |
+| Retry later | `NoMarketsOpened`, `QueuePending`, `SweepsPending`, `ReserveCapExceeded`, `QueueFirst`, a listing while the asset's feed cannot be read (`FeedUnreadable`), `FeesFirst`, `MarketsTrading`, `InsufficientFee`, `ReferenceUpdateRequired` (after the one retry), `TooLate`, `PreviousDayNotFinal`, RPC and network errors | Warn; backoff for that action |
 | Alert | Anything else (a USDG pause, a revert with no decodable data, insufficient funds for gas), and a reverted receipt whose call does not now revert with a benign error | Alert with the action and decoded error |
 
 - A failed action never stops the others in the tick.

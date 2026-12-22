@@ -3,7 +3,7 @@ import { createAlerts, jsonLogger } from "@closari/service";
 import { getAddress } from "viem";
 import { loadConfig } from "../../src/config.ts";
 import { createKeeper, type KeeperOptions } from "../../src/keeper.ts";
-import { raiseFees } from "../../src/tx.ts";
+import { raiseFees, TxInFlight, TxSender } from "../../src/tx.ts";
 import { addr, D, T1 } from "./fixtures.ts";
 import { FACTORY, QUEUE_ITEM_GAS, StubChain } from "./stub-chain.ts";
 
@@ -408,4 +408,15 @@ describe("a long withdrawal queue", () => {
     await short.tick();
     expect(k.chain.queue.head).toBeGreaterThan(after);
   }, 30_000);
+});
+
+test("the sender itself refuses a second transaction while one is in flight", async () => {
+  const sender = new TxSender({
+    clients: { client: {}, account: {}, chainId: 1 } as never,
+    log: () => {},
+    alerts: createAlerts({ log: () => {} }),
+    cfg: { txTimeoutSeconds: 1 },
+  });
+  Object.assign(sender, { pending: { nonce: 0 } });
+  await expect(sender.send({} as never, null, 0)).rejects.toBeInstanceOf(TxInFlight);
 });

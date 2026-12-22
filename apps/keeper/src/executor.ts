@@ -9,9 +9,9 @@ import {
   settlementOracleAbi,
   stockTokenAllowListAbi,
 } from "./abis.ts";
-import { findCloseRound } from "./chainlink.ts";
+import { findCloseRound, latestRound } from "./chainlink.ts";
 import type { KeeperConfig } from "./config.ts";
-import { BENIGN, classify, revertName, STALE_HINT } from "./errors.ts";
+import { BENIGN, classify, isForeignRevert, revertName, STALE_HINT } from "./errors.ts";
 import type { MockIo, MockRounds } from "./mock-rounds.ts";
 import type { Action } from "./planner.ts";
 import type { DaySnap, Snapshot } from "./snapshot.ts";
@@ -156,8 +156,35 @@ export class Executor {
           if (wait > 0) await new Promise((r) => setTimeout(r, wait));
           continue;
         }
+        if (a.kind === "listDay" && isForeignRevert(e) && (await this.feedReverts(a.token)))
+          return {
+            action: a,
+            status: "retry",
+            error: "the asset's feed cannot be read",
+            errorName: "FeedUnreadable",
+          };
         return this.failed(a, e, s);
       }
+    }
+  }
+
+  private async feedOf(token: Address): Promise<Address> {
+    const asset = (await this.c.readContract({
+      address: this.d.contracts.allowList,
+      abi: stockTokenAllowListAbi,
+      functionName: "asset",
+      args: [token],
+    })) as { clFeed: Address };
+    return asset.clFeed;
+  }
+
+  /** The proxy itself refuses the read a listing makes (disabled, or behind an access controller). That can clear, so
+   *  the listing is tried again, and the `stuck` alert tells the operator when it does not. */
+  private async feedReverts(token: Address): Promise<boolean> {
+    try {
+      return (await latestRound(this.d.clients.client, await this.feedOf(token))) === null;
+    } catch {
+      return false; // the node did not answer: nothing is known about the feed
     }
   }
 
@@ -314,15 +341,8 @@ export class Executor {
       case "sweep":
         return { address: a.market, abi: iLMSRMarketAbi, functionName: "sweep", args: [] };
       case "listDay": {
-        if (this.d.rounds) {
-          const asset = (await this.c.readContract({
-            address: k.allowList,
-            abi: stockTokenAllowListAbi,
-            functionName: "asset",
-            args: [a.token],
-          })) as { clFeed: Address };
-          await this.d.rounds.ensureFresh(this.mockIo(deadline), asset.clFeed, s.now);
-        }
+        if (this.d.rounds)
+          await this.d.rounds.ensureFresh(this.mockIo(deadline), await this.feedOf(a.token), s.now);
         // Non-payable, no price data (spec §8): the factory reads the proxy's latest round itself.
         return {
           address: k.factory,

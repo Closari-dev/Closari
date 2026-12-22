@@ -121,7 +121,7 @@ every tool sets `openWorldHint: true` (it reads a live chain).
 | `closari_build_claim` | `account`, `markets?` | `POST /v1/claims/build` | One `claim(account)` transaction per market with something claimable; total; `nextSteps` | — |
 | `closari_get_settlement` | `ticker`, `date`, `verify?` (default true) | `GET /v1/settlements/:ticker/:date` | The proof bundle, the server's verification, and the local re-verification (D13) | ro |
 | `closari_get_builder` | `address` | `GET /v1/builders/:address` | Builder accruals, claimable markets, `claimBuilder` calldata | ro |
-| `closari_get_pool` | none | `GET /v1/pool` | Free cash, reserved, both NAVs, limits, queue, NAV-per-share changes over stated windows | ro |
+| `closari_get_pool` | none | `GET /v1/pool` | Free cash, reserved, both NAVs, limits, queue, NAV-per-share changes over stated windows; M8c: the pool return, the most a day can cost, the opening progress, and the timelock delay in force in the summary | ro |
 | `closari_get_status` | none | `GET /v1/status` | Indexer progress, alerts, recent settlements, USDG mode, relay state, geofence mode | ro |
 | `closari_get_stats` | none | `GET /v1/stats` | Launch metrics against their thresholds | ro |
 | `closari_check_access` | none | `GET /v1/geo` | Whether new positions are refused for the caller, the mode, the scope and what stays open | ro |

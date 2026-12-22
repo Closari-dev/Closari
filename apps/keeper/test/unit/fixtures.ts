@@ -66,6 +66,7 @@ export function snap(o: Partial<Snapshot> = {}): Snapshot {
     ],
     days: [],
     candidates: [],
+    unlisted: [],
     pool: {
       tradedLive: 0n,
       maturedQueuePending: false,

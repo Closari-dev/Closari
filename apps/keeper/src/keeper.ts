@@ -18,6 +18,7 @@ import { Discovery } from "./discovery.ts";
 import { type ExecResult, Executor } from "./executor.ts";
 import { MockRounds } from "./mock-rounds.ts";
 import { type Heads, RpcWatch, runMonitor } from "./monitor.ts";
+import { OldDays } from "./old-days.ts";
 import {
   type Action,
   actionKey,
@@ -77,6 +78,9 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const backoff = new Map<string, Backoff>();
   const stuck = new StuckActions(alerts);
   const watch = new RpcWatch(alerts);
+  const old = new OldDays();
+  /** By dayKey: why the last listDay was refused. */
+  const refusals = new Map<string, string>();
   const doneDays = new Set<string>();
   const gas = new Map<string, { count: number; max: bigint; total: bigint }>();
   const address = clients.account.address;
@@ -121,6 +125,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         log,
         cache,
         skipDays,
+        oldDays: old.found.values(),
       },
       head,
     );
@@ -144,6 +149,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       // claimMany: a deferral backs off that account (claimKey), a payment clears it (spec §5.7).
       for (const [k, v] of claimBackoffs(a, r, backoff, now)) setBackoff(k, v);
       stuck.record(a, r, s);
+      if (a.kind === "listDay" && r.status !== "sent")
+        refusals.set(dayKey(a.token, a.dayId), r.errorName ?? r.error ?? r.status);
     }
     if (r.status === "sent" && r.gasUsed !== undefined) {
       const g = gas.get(a.kind) ?? { count: 0, max: 0n, total: 0n };
@@ -255,12 +262,15 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     if (synced)
       discovery.prune((day, deferred) => {
         const age = today - day.dayId;
-        if (doneDays.has(dayKey(day.token, day.dayId))) return { traders: false, market: false };
-        if (age <= LOOKBACK_DAYS) return { traders: true, market: true };
+        const key = dayKey(day.token, day.dayId);
+        if (doneDays.has(key)) return { traders: false, market: false };
+        if (age <= LOOKBACK_DAYS || old.found.has(key)) return { traders: true, market: true };
         return { traders: false, market: deferred && age <= cfg.claimMaxAgeDays };
       });
-    for (const key of doneDays)
-      if (today - Number(key.split(":")[1]) > LOOKBACK_DAYS) doneDays.delete(key);
+    for (const days of [doneDays, refusals])
+      for (const key of days.keys())
+        if (today - Number(key.split(":")[1]) > LOOKBACK_DAYS) days.delete(key);
+    old.forget(s);
     const inUse = new Set(s.days.flatMap((d) => d.markets.map((m) => m.address)));
     for (const map of [cache.statics, cache.finals, cache.zeroClaims])
       for (const m of map.keys()) if (!inUse.has(m) && !discovery.markets.has(m)) map.delete(m);
@@ -313,8 +323,39 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         const forced = done.results
           .filter((r) => r.status === "sent" && r.action.kind === "listDay" && r.action.forced)
           .map((r) => r.action);
+        const blockTime = blockTimes();
+        const known = [...new Set([...discovery.tokens.keys(), ...(cfg.tokens ?? [])])];
         try {
-          await runMonitor({ s, history, newTrades, blockTime: blockTimes(), forced }, cfg, alerts);
+          await old.search(s, {
+            client: clients.client,
+            contracts,
+            tokens: known,
+            earliest: async () => utcDay(await blockTime(cfg.startBlock ?? 0n)),
+            limit: cfg.rpcBatchSize,
+          });
+        } catch (e) {
+          failures.push(e);
+        }
+        try {
+          await runMonitor(
+            {
+              s,
+              history,
+              newTrades,
+              blockTime,
+              forced,
+              refusal: (key) => refusals.get(key),
+              tokenSince: async (token) => {
+                const block = discovery.tokens.get(token);
+                return block === undefined ? undefined : blockTime(block);
+              },
+              foundAt: (key) => old.found.get(key)?.foundAt,
+              // Only with every log read are all tokens known, and with them all days.
+              marketMissing: old.notFound && synced,
+            },
+            cfg,
+            alerts,
+          );
         } catch (e) {
           discovery.trades.unshift(...newTrades);
           failures.push(e);
@@ -359,6 +400,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         backoff: backoff.size,
         firstSeen: firstSeen.size,
         doneDays: doneDays.size,
+        oldDays: old.found.size,
+        refusals: refusals.size,
       };
     },
   };

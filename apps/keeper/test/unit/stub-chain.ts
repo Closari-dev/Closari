@@ -82,6 +82,7 @@ type Day = {
   close: { final_: boolean; roundId: bigint; price8: bigint; dayVoid: number };
   state: number;
   live: boolean;
+  traded: boolean;
   claimable: Map<string, bigint>;
 };
 export type StubTx = { hash: Hex; nonce: number; call: string; maxFee: bigint; tip: bigint };
@@ -116,6 +117,13 @@ export class StubChain {
   loseAnswers = 0;
   /** Withdrawal requests that were made and that were processed. */
   queue = { tail: 0, head: 0 };
+  /** The contract error a function reverts with, whatever its arguments. */
+  refuse: Record<string, string | undefined> = {};
+  /** Traded markets that the pool counts and no day has. */
+  ghosts = 0;
+  skipped = false;
+  /** How often each view was called. */
+  readonly reads: Record<string, number> = {};
   /** A market whose claimable() fails. */
   unreadableClaims: Address | null = null;
   /** The number of requests in flight at once, at most. */
@@ -193,6 +201,7 @@ export class StubChain {
   trade(owner: Address, d = this.day(), block = this.block()): void {
     this.log(block, d.market, iLMSRMarketAbi, "Trade", { owner });
     d.claimable.set(owner.toLowerCase(), 5n);
+    d.traded = true;
   }
 
   /** A payout that USDG refused: the pool owes `receiver` nothing any more, as after a later claim. */
@@ -250,6 +259,7 @@ export class StubChain {
       close: { final_: false, roundId: 0n, price8: 0n, dayVoid: 0 },
       state: 0,
       live: true,
+      traded: false,
       claimable: new Map(),
     });
     this.log(block, FACTORY, marketFactoryAbi, "DayListed", { token, dayId, markets: [market] });
@@ -431,22 +441,30 @@ export class StubChain {
     if (name === "claimable" && to.toLowerCase() === this.unreadableClaims?.toLowerCase())
       return { code: -32603, message: "Internal error" };
     const errorName =
-      name === "settleClose" && this.dayAt(args)?.close.final_
+      this.refuse[name] ??
+      (name === "settleClose" && this.dayAt(args)?.close.final_
         ? "AlreadyFinal"
         : name === "sweep" && !this.marketAt(to)?.live
           ? "AlreadySwept"
-          : undefined;
+          : name === "listDay" && this.tradedLive() > 0
+            ? "SweepsPending"
+            : undefined);
     return errorName
       ? {
           code: 3,
           message: "execution reverted",
-          data: encodeErrorResult({ abi: ERROR_ABI, errorName, args: [] } as never),
+          data: revertData(errorName),
         }
       : undefined;
   }
 
+  private tradedLive(): number {
+    return this.ghosts + [...this.days.values()].filter((d) => d.live && d.traded).length;
+  }
+
   /** What the contracts answer; anything left out is zero. */
   private read(name: string, args: readonly unknown[], to: Address): unknown {
+    this.reads[name] = (this.reads[name] ?? 0) + 1;
     const m = this.marketAt(to);
     switch (name) {
       case "calendar":
@@ -483,10 +501,14 @@ export class StubChain {
         return m?.claimable.get(String(args[0]).toLowerCase()) ?? 0n;
       case "marketInfo": {
         const about = this.marketAt(args[0] as Address);
-        return [0n, 0n, 0n, about?.live ?? false, false];
+        return [0n, 0n, 0n, about?.live ?? false, about?.traded ?? false];
       }
       case "finalInfo":
         return [0n, BigInt(m?.close.dayVoid ?? 0)];
+      case "tradedLiveMarkets":
+        return BigInt(this.tradedLive());
+      case "isSkipped":
+        return this.skipped;
       case "queueHead":
         return BigInt(this.queue.head);
       case "queueTail":
@@ -528,6 +550,13 @@ export class StubChain {
     );
   }
 }
+/** A contract error with zeros for its arguments. */
+function revertData(errorName: string): Hex {
+  const { inputs } = ERROR_ABI.find((e) => e.name === errorName) ?? { inputs: [] };
+  const args = inputs.map((i) => fill(i, undefined));
+  return encodeErrorResult({ abi: ERROR_ABI, errorName, args } as never);
+}
+
 class Refusal {
   constructor(readonly error: RpcError) {}
 }

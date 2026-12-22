@@ -61,8 +61,9 @@ export class Discovery {
   readonly traders = new Map<Address, Set<Address>>();
   readonly deferredClaims = new Map<Address, Set<Address>>();
   readonly deferredReceivers = new Set<Address>();
-  /** Every token ever in an AssetSet, listed or not: a token taken off the list can have a day that is not finished. */
-  readonly tokens = new Set<Address>();
+  /** Every token ever in an AssetSet, listed or not, with the block of its earliest one: a token taken off the list can
+   *  have a day that is not finished. */
+  readonly tokens = new Map<Address, bigint>();
   /** Trades of known markets that nobody has taken yet. */
   trades: TradeSeen[] = [];
   private readonly start: bigint;
@@ -115,7 +116,11 @@ export class Discovery {
           }
           break;
         case "AssetSet":
-          if (at === this.allowList) this.tokens.add(getAddress(a.token as Address));
+          if (at === this.allowList) {
+            const token = getAddress(a.token as Address);
+            const known = this.tokens.get(token);
+            if (known === undefined || l.blockNumber < known) this.tokens.set(token, l.blockNumber);
+          }
           break;
         case "Trade":
           if (this.markets.has(at)) {

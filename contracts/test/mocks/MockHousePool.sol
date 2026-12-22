@@ -7,6 +7,7 @@ contract MockHousePool {
     bool public refuseAll;
     bool public burnGas;
     bool public maturedQueuePending;
+    uint64 public freezeFrom = type(uint64).max; // HousePool's value while no traded market is live
     uint256 public allocateCalls;
     mapping(address => bool) public refuseMarket;
     mapping(address => uint256) public allocated;
@@ -25,6 +26,10 @@ contract MockHousePool {
 
     function setMaturedQueuePending(bool v) external {
         maturedQueuePending = v;
+    }
+
+    function setFreezeFrom(uint64 v) external {
+        freezeFrom = v;
     }
 
     function allocate(address market, uint256 budget) external {

@@ -20,6 +20,15 @@ describe("dayWindow", () => {
     ]);
   });
 
+  test("a day stops being a listing candidate the second its session opens", () => {
+    expect(dayWindow(all, wed.openTs - 1).future.map((d) => d.dayId)).toEqual([
+      20782, 20784, 20787,
+    ]);
+    const w = dayWindow(all, wed.openTs);
+    expect(w.future.map((d) => d.dayId)).toEqual([20784, 20787]);
+    expect(w.past.map((d) => d.dayId)).toEqual([20781, 20782]);
+  });
+
   test("Wednesday evening: Wednesday is past and no longer listable", () => {
     const now = wed.closeTs + 600;
     const w = dayWindow(all, now);

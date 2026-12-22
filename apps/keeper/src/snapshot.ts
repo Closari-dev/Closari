@@ -11,7 +11,7 @@ import {
 } from "./abis.ts";
 import type { KeeperConfig } from "./config.ts";
 import type { Discovery } from "./discovery.ts";
-import { LIST_CUTOFF, State, utcDay } from "./time.ts";
+import { State, utcDay } from "./time.ts";
 
 export type Session = { dayId: number; openTs: number; closeTs: number };
 export type CloseSnap = {
@@ -64,6 +64,8 @@ export type Snapshot = {
   tokens: { token: Address; listed: boolean }[];
   days: DaySnap[];
   candidates: Candidate[];
+  /** The tokens without a listing in the session that is open now: too late to list. */
+  unlisted: (Session & { token: Address; skipped: boolean })[];
   pool: {
     tradedLive: bigint;
     maturedQueuePending: boolean;
@@ -102,6 +104,8 @@ export type SnapshotCtx = {
   cache: SnapshotCache;
   /** dayKey()s the keeper has finished with (memory.doneDays). */
   skipDays: ReadonlySet<string>;
+  /** Days outside the last sessions, or of other tokens, that still hold a market (old-days.ts). */
+  oldDays: Iterable<{ token: Address; dayId: number }>;
 };
 
 export const newCache = (): SnapshotCache => ({
@@ -120,7 +124,7 @@ type Reader = (a: object) => Promise<unknown>;
 type Reads = { ctx: SnapshotCtx; read: Reader; unread: { what: string; error: unknown }[] };
 
 /** `sessions` are trading days in dayId order. Past: the last `lookback` whose open has passed. Future: those still
- *  listable (now < closeTs − LIST_CUTOFF), each with the previous session's close (0 if none in view). */
+ *  listable (now < openTs), each with the previous session's close (0 if none in view). */
 export function dayWindow(
   sessions: Session[],
   now: number,
@@ -129,7 +133,7 @@ export function dayWindow(
   const past = sessions.filter((s) => s.openTs <= now).slice(-lookback);
   const future: (Session & { prevCloseTs: number })[] = [];
   sessions.forEach((s, i) => {
-    if (now < s.closeTs - LIST_CUTOFF)
+    if (now < s.openTs)
       future.push({ ...s, prevCloseTs: i > 0 ? (sessions[i - 1]?.closeTs ?? 0) : 0 });
   });
   return { past, future };
@@ -179,7 +183,7 @@ export async function takeSnapshot(
   const { past, future } = dayWindow(sessions, now);
 
   // Listed or not: the planner lists only a token whose flag (read below) is set, and finishes every token's days.
-  const tokens = ctx.cfg.tokens ?? [...discovery.tokens];
+  const tokens = ctx.cfg.tokens ?? [...discovery.tokens.keys()];
   const [
     listedFlags,
     listingPaused,
@@ -219,13 +223,29 @@ export async function takeSnapshot(
 
   const days: DaySnap[] = [];
   const candidates: Candidate[] = [];
-  await Promise.all(
-    tokens.flatMap((token) => [
+  const unlisted: Snapshot["unlisted"] = [];
+  const isSkipped = (token: Address, dayId: number) =>
+    read({
+      address: c.factory,
+      abi: marketFactoryAbi,
+      functionName: "isSkipped",
+      args: [token, dayId],
+    }) as Promise<boolean>;
+  const recent = new Set(tokens.flatMap((t) => past.map((s) => dayKey(t, s.dayId))));
+  const old = [...ctx.oldDays].filter((d) => !recent.has(dayKey(d.token, d.dayId)));
+  await Promise.all([
+    ...old.map(async ({ token, dayId }) => {
+      const d = await readDay(reads, token, dayId);
+      if (d) days.push(d);
+    }),
+    ...tokens.flatMap((token) => [
       ...past
         .filter((s) => !ctx.skipDays.has(dayKey(token, s.dayId)))
         .map(async (s) => {
-          const d = await readDay(reads, token, s);
+          const d = await readDay(reads, token, s.dayId);
           if (d) days.push(d);
+          else if (now < s.closeTs)
+            unlisted.push({ ...s, token, skipped: await isSkipped(token, s.dayId) });
         }),
       ...future.map(async (s) => {
         const [info, skipped] = (await Promise.all([
@@ -235,12 +255,7 @@ export async function takeSnapshot(
             functionName: "dayInfo",
             args: [token, s.dayId],
           }),
-          read({
-            address: c.factory,
-            abi: marketFactoryAbi,
-            functionName: "isSkipped",
-            args: [token, s.dayId],
-          }),
+          isSkipped(token, s.dayId),
         ])) as [{ createdTs: bigint }, boolean];
         if (info.createdTs === 0n)
           candidates.push({
@@ -253,7 +268,7 @@ export async function takeSnapshot(
           });
       }),
     ]),
-  );
+  ]);
   days.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
   candidates.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
 
@@ -310,6 +325,7 @@ export async function takeSnapshot(
     })),
     days,
     candidates,
+    unlisted,
     pool: {
       tradedLive: tradedLive as bigint,
       maturedQueuePending: matured as boolean,
@@ -327,14 +343,14 @@ export async function takeSnapshot(
   };
 }
 
-async function readDay(r: Reads, token: Address, s: Session): Promise<DaySnap | null> {
+async function readDay(r: Reads, token: Address, dayId: number): Promise<DaySnap | null> {
   const { read } = r;
   const { contracts: c } = r.ctx;
   const info = (await read({
     address: c.factory,
     abi: marketFactoryAbi,
     functionName: "dayInfo",
-    args: [token, s.dayId],
+    args: [token, dayId],
   })) as {
     createdTs: bigint;
     openTs: bigint;
@@ -348,14 +364,14 @@ async function readDay(r: Reads, token: Address, s: Session): Promise<DaySnap | 
     address: c.oracle,
     abi: settlementOracleAbi,
     functionName: "closeResult",
-    args: [token, s.dayId],
+    args: [token, dayId],
   })) as Parameters<typeof closeSnap>[0];
   const markets = (
     await Promise.all(info.markets.map((m, index) => (m === ZERO ? null : readMarket(r, m, index))))
   ).filter((m): m is MarketSnap => m !== null);
   return {
     token,
-    dayId: s.dayId,
+    dayId,
     openTs: Number(info.openTs),
     closeTs: Number(info.closeTs),
     clFeed: info.clFeed,

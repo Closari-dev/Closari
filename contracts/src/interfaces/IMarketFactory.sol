@@ -24,7 +24,8 @@ interface IMarketFactory {
 
     /// @dev SKIP reasons for MarketSkipped.
     /// 1 = strike collapsed (duplicate or non-positive), 2 = budget gives b outside [1e3, 1e6] shares,
-    /// 3 = pool refused the allocation, 4 = range template produced no edge, 5 = retired (never emitted),
+    /// 3 = pool refused the allocation (ReserveCapExceeded and QueueFirst revert the listing instead),
+    /// 4 = range template produced no edge, 5 = retired (never emitted),
     /// 6 = a RANGE inner bucket narrower than three tie bands: (e[j+1] − e[j]) × 10,000 < 3 × tieBandBps × e[j+1].
     event DayListed(
         address indexed token,
@@ -69,16 +70,19 @@ interface IMarketFactory {
     /// @dev Every template market was skipped. The whole listing reverts: no bounty, no snapshot, day stays listable.
     error NoMarketsOpened(address token, uint32 dayId);
 
-    /// @notice Permissionless and non-payable. Lists all template markets for (token, dayId).
-    /// Requires: !listingPaused; asset listed & genuine; session exists; now < closeTs - 600 - 3600;
-    /// now >= closeTs of the previous trading day (looked up within 10 days; no bound if none exists);
-    /// not listed yet; not skipped; !oraclePaused(); no pending multiplier change with effectiveAt <= closeTs + 3600;
-    /// pool has no matured unprocessed withdrawals; the previous trading day, if it was listed, is final
-    /// (PreviousDayNotFinal). Reference: the asset proxy's latestRoundData() with 0 < answer <= int64 max
-    /// (BadReferencePrice), updatedAt <= now and now - updatedAt <= CL_STALE_MAX (ReferenceStale),
-    /// 20 × tickPrice8 <= answer <= 1,000,000 × tickPrice8 and, when the previous trading day was listed and is not
-    /// void, half its close <= answer <= twice its close (BadReferencePrice). A close is never the reference itself.
-    /// Reverts NoMarketsOpened if every template market is skipped; no bounty is paid and the day stays listable.
+    /// @notice Permissionless and non-payable. Lists all template markets for (token, dayId). Requires:
+    ///         !listingPaused; asset listed & genuine; session exists; now < openTs (TooLate); now >= closeTs of the
+    ///         previous trading day (looked up within 10 days; no bound if none exists); not listed yet; not skipped;
+    ///         !oraclePaused(); no pending multiplier change with effectiveAt <= closeTs + 3600; pool has no matured
+    ///         unprocessed withdrawals (QueuePending) and its deposits are not frozen, so every traded market of an
+    ///         earlier day is swept (SweepsPending, declared in MarketFactory); the previous trading day, if it was
+    ///         listed, is final (PreviousDayNotFinal). Reference: the asset proxy's latestRoundData() with 0 < answer
+    ///         <= int64 max (BadReferencePrice), updatedAt <= now and now - updatedAt <= CL_STALE_MAX
+    ///         (ReferenceStale), 20 × tickPrice8 <= answer <= 1,000,000 × tickPrice8 and, when the previous trading
+    ///         day was listed and is not void, half its close <= answer <= twice its close (BadReferencePrice). A
+    ///         close is never the reference itself. Reverts NoMarketsOpened if every template market is skipped, and
+    ///         with the pool's own ReserveCapExceeded or QueueFirst if one budget has no room for now; no bounty is
+    ///         paid and the day stays listable.
     function listDay(address token, uint32 dayId) external returns (address[] memory markets);
 
     function dayInfo(address token, uint32 dayId) external view returns (DayInfo memory);

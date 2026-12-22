@@ -62,7 +62,8 @@ describe("event logs that cannot be read", () => {
     const k = await start({}, { syncWaitMs: 200 });
     k.chain.now = -7_000;
     const trader = addr(0xbb01);
-    await k.keeper.tick(); // learns the token
+    // The logs may take longer than a tick waits for them.
+    while (k.keeper.memory().markets === 0) await k.keeper.tick();
     k.chain.trade(trader);
     k.chain.fail.eth_getLogs = refusal;
     k.chain.now = 600;
@@ -181,10 +182,12 @@ describe("the monitor", () => {
       if (code === "lateTrade" && failing) throw new Error("the sink is broken");
       return raise(code, ...rest);
     };
-    await expect(k.keeper.tick()).rejects.toThrow("the sink is broken");
+    // Twice, far enough apart that the trade's block is not among those that are read again.
+    for (let i = 0; i < 2; i++) {
+      await expect(k.keeper.tick()).rejects.toThrow("the sink is broken");
+      k.chain.now += 1_000;
+    }
     failing = false;
-    // Long after, when the trade's block is no longer read again.
-    k.chain.now += 1_000;
     await k.keeper.tick();
     expect(k.keys().filter((x) => x.startsWith("lateTrade:"))).toHaveLength(1);
   }, 30_000);
@@ -237,6 +240,126 @@ describe("two RPCs", () => {
     expect((e as Error).message).not.toContain(chain.url);
     await start({ ...two(chain), START_BLOCK: "1" }, {}, chain);
   });
+});
+
+describe("a day that was not listed", () => {
+  const FRI = D + 2; // the next session, an early close that this keeper lists
+  const openOf = (dayId: number) =>
+    (calendar.sessionFor(calendar.isoOf(dayId))?.openTs ?? 0) - CLOSE;
+
+  test("alerts at the open with the last refusal, every hour until the bell, after a restart too", async () => {
+    const chain = new StubChain();
+    const k = await start({}, {}, chain);
+    chain.refuse.listDay = "NoMarketsOpened";
+    for (let i = 0; i < 16; i++) {
+      await k.keeper.tick();
+      chain.now += 300;
+    }
+    const lines = () => k.lines.map((l) => JSON.parse(l));
+    const stuck = lines().find((l) => l.alert === `action:listDay:stuck:${T}:${FRI}`);
+    expect(stuck?.msg).toContain("deposit, or lower the budgets");
+    chain.now = openOf(FRI) - 5;
+    await k.keeper.tick();
+    const key = `dayNotListed:${T}:${FRI}`;
+    expect(k.keys()).not.toContain(key);
+    chain.now = openOf(FRI) + 5;
+    await k.keeper.tick();
+    expect(lines().find((l) => l.alert === key)).toMatchObject({
+      severity: "critical",
+      lastRefusal: "NoMarketsOpened",
+      msg: expect.stringContaining("deposit, or lower the budgets"),
+    });
+    // The stuck alert is over, since nothing can be tried any more; this one is not.
+    expect(k.resolved()).toContain(`action:listDay:stuck:${T}:${FRI}`);
+    expect(k.resolved()).not.toContain(key);
+    chain.now += 3_600;
+    await k.keeper.tick();
+    expect(k.keys().filter((x) => x === key)).toHaveLength(2);
+
+    const again = await start({}, {}, chain);
+    await again.keeper.tick();
+    expect(again.keys()).toContain(key);
+  }, 60_000);
+
+  test("a day that was listed raises nothing", async () => {
+    const k = await start();
+    await k.quiet();
+    k.chain.now = openOf(FRI) + 5;
+    await k.keeper.tick();
+    expect(k.keys().filter((x) => x.startsWith("dayNotListed"))).toEqual([]);
+  }, 30_000);
+});
+
+describe("an old traded market that was never swept", () => {
+  const LATER = 40 * DAY;
+  /** Day D has a traded market and was forgotten for forty days; `others` are tokens that TOKENS leaves out. */
+  async function start40DaysLater(env: Record<string, string> = {}, tokens = [T1]) {
+    const chain = new StubChain(tokens);
+    const d = chain.day(tokens.at(-1));
+    chain.trade(addr(0xbb01), d, 5_000n);
+    chain.now = LATER;
+    const k = await start({ START_BLOCK: "1", ...env }, {}, chain);
+    const ticks = async (n: number, seconds = 5) => {
+      for (let i = 0; i < n; i++) {
+        await k.keeper.tick();
+        chain.now += seconds;
+      }
+    };
+    return { ...k, d, ticks };
+  }
+  const blocked = (k: { keys: () => string[] }) =>
+    k.keys().filter((x) => x.startsWith("marketNotSwept"));
+
+  test("is found by going back day by day, expired, settled and swept; then days are listed again", async () => {
+    const k = await start40DaysLater();
+    await k.ticks(12);
+    expect(k.d.live).toBe(false);
+    expect(calls(k.chain).slice(0, 3)).toEqual(["voidExpired", "settleMarkets", "sweep"]);
+    expect(calls(k.chain)).toContain("listDay");
+    expect(k.keeper.memory().oldDays).toBe(0);
+    expect(blocked(k)).toEqual([]);
+  }, 60_000);
+
+  test("is found when it is another token's than those in TOKENS", async () => {
+    const k = await start40DaysLater({ TOKENS: T }, [T1, addr(0xa2)]);
+    await k.ticks(12);
+    expect(k.d.live).toBe(false);
+    expect(calls(k.chain)).toContain("listDay");
+  }, 60_000);
+
+  test("is named when it cannot be swept, until it is", async () => {
+    const k = await start40DaysLater();
+    k.chain.refuse.sweep = "NotFinal";
+    await k.ticks(10);
+    expect(blocked(k)).toEqual([]);
+    await k.ticks(3, 300);
+    const key = `marketNotSwept:${getAddress(k.d.market)}`;
+    expect(blocked(k)).toEqual([key]);
+    k.chain.refuse.sweep = undefined;
+    await k.ticks(3, 1_800);
+    expect(k.d.live).toBe(false);
+    expect(k.resolved()).toContain(key);
+  }, 60_000);
+
+  test("one that no day has is reported without a name, and searched for again after an hour", async () => {
+    const k = await start40DaysLater();
+    k.d.live = false;
+    k.chain.ghosts = 1;
+    await k.ticks(8);
+    expect(blocked(k)).toEqual(["marketNotSwept"]);
+    // The snapshot itself asks for a few days every tick; the search is what comes on top of that.
+    const perTick = async () => {
+      const before = k.chain.reads.session ?? 0;
+      await k.ticks(1);
+      return (k.chain.reads.session ?? 0) - before;
+    };
+    const resting = await perTick();
+    k.chain.now += 3_600;
+    expect(await perTick()).toBeGreaterThan(resting);
+    k.chain.ghosts = 0;
+    await k.ticks(1);
+    expect(k.resolved()).toContain("marketNotSwept");
+  }, 60_000);
 });
 
 describe("a keeper that runs for months", () => {

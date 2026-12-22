@@ -4,7 +4,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Editorial from "../../src/Editorial.jsx";
 import { contract, dailyMarkets, marketPath, strikeLevels, universe } from "../../src/markets.js";
-import { Footer } from "../../src/shared.jsx";
+import { Footer, pages } from "../../src/shared.jsx";
 import { chapters, roadmap } from "../../src/stories.js";
 
 const real = Object.getOwnPropertyDescriptor(globalThis, "location");
@@ -53,6 +53,10 @@ describe("public pages", () => {
       "The caller is credited a close bounty as far as the bounty fund allows, and collects it with claimBounty .",
     );
   });
+});
+
+test("a paper build has no pool page, so its header does not link to one", () => {
+  expect(pages.map(([, href]) => href)).toEqual(["/markets", "/journal", "/protocol", "/docs"]);
 });
 
 describe("links to the paper terminal", () => {

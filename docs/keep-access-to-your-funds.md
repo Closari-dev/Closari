@@ -12,7 +12,7 @@ No contract on this chain has been deployed yet, so addresses below are placehol
 
 ## What the guardian and the timelock can do
 
-Two roles can act on the contracts: the timelock (a 48-hour timelock held by a multisig, as the README describes) and the guardian. Each contract has its own immutable timelock address, set when it is deployed. Only the factory has a guardian. This is everything they can do, from the contract code.
+Two roles can act on the contracts: the timelock, held by a multisig, and the guardian. A change through the timelock waits before it takes effect: 1 hour during the launch period, 48 hours after it. The delay in force is `minDelay()` on the timelock contract, in seconds, and the pool page shows it. A short delay leaves you less time to withdraw before a change. Each contract has its own immutable timelock address, set when it is deployed. Only the factory has a guardian. This is everything they can do, from the contract code.
 
 Closari runs on Robinhood Chain (chain id 4663). Use an RPC for that chain.
 

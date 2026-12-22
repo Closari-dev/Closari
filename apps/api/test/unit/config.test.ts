@@ -48,6 +48,14 @@ describe("loadApiConfig", () => {
     expect(msg).toContain("GEOFENCE_MODE");
     expect(msg).not.toContain("deadbeef");
   });
+  test("the pool's opening amount is optional and in base units: a whole number of USDG is refused", () => {
+    expect(loadApiConfig(base).poolOpeningUsdg).toBeUndefined();
+    expect(loadApiConfig({ ...base, POOL_OPENING_USDG: "7150000000" }).poolOpeningUsdg).toBe(
+      7_150_000_000n,
+    );
+    for (const bad of ["7150", "7150.5", "0"])
+      expect(() => loadApiConfig({ ...base, POOL_OPENING_USDG: bad })).toThrow(/POOL_OPENING_USDG/);
+  });
   test("a malformed TRUSTED_PROXY_CIDRS entry is refused (fail closed)", () => {
     for (const bad of ["10.0.0.1/", "10.0.0.1/33", "nope", "10.0.0.0/8,::1/129", "10.0.0.1/x"])
       expect(() => loadApiConfig({ ...base, TRUSTED_PROXY_CIDRS: bad })).toThrow(

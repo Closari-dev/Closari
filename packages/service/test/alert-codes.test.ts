@@ -77,6 +77,8 @@ describe("ALERT_CODES", () => {
         "txPending",
         "txFeeCap",
         "noTokens",
+        "dayNotListed",
+        "marketNotSwept",
         // Ingestion that stands still or misses data, and a silent monitor.
         "noAssets",
         "startBlockAfterAssets",

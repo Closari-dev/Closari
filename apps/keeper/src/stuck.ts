@@ -28,6 +28,12 @@ export function dayTag(a: Action, s: Snapshot): string {
   return token === undefined ? "" : `:${token}:${dayId}`;
 }
 
+/** What a refusal means for the operator, where its name does not say it. */
+export const adviceFor = (errorName?: string): string =>
+  errorName === "NoMarketsOpened"
+    ? ": the pool is too small for any market: deposit, or lower the budgets"
+    : "";
+
 /** Actions that fail again and again in a way that is only retried. A node that answers every read and refuses one call
  *  fails no tick, and `noDayFinal` ends with the close: without this alert the day's markets could stay unsettled with
  *  nobody told. */
@@ -54,11 +60,16 @@ export class StuckActions {
     run.failures++;
     if (run.failures < STUCK_AFTER) return;
     // The class of the failure only: its text can be the node's. The sink lets a key through once an hour.
-    const fired = this.alerts.raise("action", run.suffix, "keeper action keeps failing", {
-      ...run.about,
-      failures: run.failures,
-      errorName: r.errorName ?? "unknown",
-    });
+    const fired = this.alerts.raise(
+      "action",
+      run.suffix,
+      `keeper action keeps failing${adviceFor(r.errorName)}`,
+      {
+        ...run.about,
+        failures: run.failures,
+        errorName: r.errorName ?? "unknown",
+      },
+    );
     run.raised ||= fired;
   }
 

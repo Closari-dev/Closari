@@ -4,7 +4,7 @@ The Closari keeper (M4 spec `docs/superpowers/specs/2026-12-18-closari-m4-keeper
 
 1. closes: `settleClose(token, dayId, roundId)` as soon as settlement opens, more than 5 minutes (`SETTLE_DELAY`, 300 s) after the bell, with the close round found by a binary search through the asset's Chainlink proxy (`findCloseRound`; the previous phase when the current one opened after the bell); `voidExpired` when no round can be found by the end of the settle window; then `settleMarkets`;
 2. `FeeRouter.distribute` for every resolved market with fees, then `sweep` (untraded markets first, traded last), then `HousePool.processQueue`;
-3. `listDay` for the next day once the earlier days are finished (or 2.5 h after the previous close, with an alert); early-close days only with `LIST_EARLY_CLOSE=true`;
+3. `listDay` for the next day once the earlier days are finished (or 2.5 h after the previous close, with an alert, if the pool has room and no traded market is left to sweep); never once that day's session has opened; early-close days only with `LIST_EARLY_CLOSE=true`;
 4. pushes: its own `claimBounty`, `claimTreasury`, deferred LP payouts (`claimWithdrawal`) and trader claims (`claimMany`). A hot spare (`ACTION_DELAY_SECONDS` > 0) skips `processQueue`, `claimWithdrawal`, `claimMany` and `claimTreasury`, and acts on anything else only once it has been plannable for that many seconds.
 
 Without `TOKENS` the keeper works on every token that was ever in the allow-list's `AssetSet` logs. A token taken off the list gets no new day, but a day it already has is still settled or expired, swept and watched. A `TOKENS` list must therefore keep a delisted token until its last day is finished.

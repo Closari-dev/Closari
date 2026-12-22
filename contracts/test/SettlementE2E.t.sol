@@ -6,8 +6,8 @@ import {ILMSRMarket} from "../src/interfaces/ILMSRMarket.sol";
 import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
 import {SettlementFixture} from "./utils/SettlementFixture.sol";
 
-/// @notice One day end to end with the real factory, markets and oracle; then the next day lists from the oracle's
-///         close with no feed read (M1 obligation 1).
+/// @notice One day end to end with the real factory, markets and oracle; then the next day lists from the feed's
+///         latest round, within the bound that day's close sets (Chainlink settlement spec §8, C15).
 contract SettlementE2ETest is SettlementFixture {
     function test_listTradeCloseSettleClaimSweep_thenNextDayLists() public {
         address[] memory mk = _listAndFund();

@@ -258,6 +258,22 @@ export const ALERT_CODES = {
     action:
       "Look up the hash in the alert for the reason; the keeper tries the action again by itself.",
   },
+  dayNotListed: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning:
+      "A session opened without a token's day, which can no longer be listed; the alert names the last refusal.",
+    action:
+      "Clear the cause of the refusal before the next open; for NoMarketsOpened the pool is too small, so deposit, or lower the budgets.",
+  },
+  marketNotSwept: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning:
+      "A traded market of an earlier day is not swept, and until it is the pool takes no new day (SweepsPending).",
+    action:
+      "Read the keeper's lines for the market in the alert, then simulate settleMarkets, distribute and sweep for it by hand to see what refuses.",
+  },
   listForced: {
     severity: "warn",
     raisedBy: ["keeper"],

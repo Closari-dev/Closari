@@ -51,7 +51,7 @@ describe("Discovery.apply", () => {
     expect([...(d.traders.get(M1) ?? [])]).toEqual([ALICE]);
     expect([...(d.deferredClaims.get(M2) ?? [])]).toEqual([ALICE]);
     expect([...d.deferredReceivers]).toEqual([ALICE]);
-    expect([...d.tokens]).toEqual([T]);
+    expect([...d.tokens]).toEqual([[T, 1n]]);
     expect(trades).toEqual([{ market: M1, owner: ALICE, blockNumber: 5n }]);
   });
 });
