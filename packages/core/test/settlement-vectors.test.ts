@@ -40,13 +40,14 @@ type Vectors = {
   tie: { name: string; s: string; edge: string; band: number; expected: boolean }[];
   narrowCount: number;
   narrow: { name: string; edges: string[]; band: number; expected: boolean }[];
-  bootstrapCount: number;
-  bootstrap: {
+  referenceCount: number;
+  reference: {
     name: string;
     answer: string;
     updatedAt: number;
     now: number;
     tickPrice8: string;
+    prevClose8: string;
     expected: string;
   }[];
 };
@@ -58,7 +59,7 @@ describe("shared settlement vectors (contracts/test/vectors/settlement.json)", (
     expect(v.guards.length).toBe(v.guardsCount);
     expect(v.tie.length).toBe(v.tieCount);
     expect(v.narrow.length).toBe(v.narrowCount);
-    expect(v.bootstrap.length).toBe(v.bootstrapCount);
+    expect(v.reference.length).toBe(v.referenceCount);
     expect(v.closeRuleCount).toBeGreaterThan(8);
     for (const c of v.closeRule) expect(c.rounds.length).toBe(c.roundCount);
   });
@@ -94,13 +95,14 @@ describe("shared settlement vectors (contracts/test/vectors/settlement.json)", (
         n.expected,
       ]);
   });
-  test("bootstrap reference", () => {
-    for (const b of v.bootstrap) {
-      const got = S.bootstrapReference({
+  test("listing reference", () => {
+    for (const b of v.reference) {
+      const got = S.listingReference({
         answer: BigInt(b.answer),
         updatedAt: b.updatedAt,
         now: b.now,
         tickPrice8: BigInt(b.tickPrice8),
+        prevClose8: BigInt(b.prevClose8) || null,
       });
       expect([b.name, got ?? "ok"]).toEqual([b.name, b.expected]);
     }

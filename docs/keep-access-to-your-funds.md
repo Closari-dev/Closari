@@ -70,7 +70,7 @@ You need one address: the factory (`<factory address>`). Everything else comes f
 | The settlement oracle | `oracle()` |
 | The staking contract | `staking()` |
 | The markets of one stock token on one day | `marketsOf(token, dayId)` (a list in template order; address zero means that slot was not listed). `dayId` is the day number of the trading date, counted from 1970-01-01 |
-| Every market ever listed | The factory's `DayListed(token, dayId, refPrice8, multiplier, markets)` logs. `isMarket(address)` confirms that an address is a market the factory made |
+| Every market ever listed | The factory's `DayListed(token, dayId, refPrice8, refRoundId, multiplier, markets)` logs. `isMarket(address)` confirms that an address is a market the factory made |
 | The markets where you hold shares | The `Trade` logs of each market, filtered by the indexed `owner` topic, or `shares(you, outcome)` on each market from `DayListed` |
 
 The pool's `USDG()` gives the USDG token address, and the staking contract's `token()` gives the CLSR token.

@@ -10,7 +10,7 @@ import {MockStockToken} from "./mocks/MockStockToken.sol";
 import {Test} from "forge-std/Test.sol";
 
 /// @notice The TypeScript reference's vectors (packages/core/scripts/gen-vectors.ts) run against the oracle's own
-///         close-round check, guards and tie band, and the factory's bootstrap reference guards and skip reason 6
+///         close-round check, guards and tie band, and the factory's reference guards and skip reason 6
 ///         (Chainlink settlement spec §11.2).
 contract SettlementVectorsTest is Test {
     SettlementOracleHarness internal h;
@@ -137,33 +137,34 @@ contract SettlementVectorsTest is Test {
         }
     }
 
-    function test_bootstrap_vectors() public {
-        uint256 n = vm.parseJsonUint(json, ".bootstrapCount");
+    function test_reference_vectors() public {
+        uint256 n = vm.parseJsonUint(json, ".referenceCount");
         for (uint256 i; i < n; ++i) {
-            _bootstrapCase(i);
+            _referenceCase(i);
         }
     }
 
     /// @dev The proxy's latest round is the vector's answer and updatedAt at time `now`; the factory's reference check
     ///      passes ("ok") or reverts with the named error.
-    function _bootstrapCase(uint256 i) internal {
+    function _referenceCase(uint256 i) internal {
         MockProxy feed = new MockProxy(8, "VECTOR / USD");
         feed.setRound(
             uint80((uint256(1) << 64) | 1),
-            vm.parseJsonInt(json, _k("bootstrap", i, "answer")),
-            vm.parseJsonUint(json, _k("bootstrap", i, "updatedAt"))
+            vm.parseJsonInt(json, _k("reference", i, "answer")),
+            vm.parseJsonUint(json, _k("reference", i, "updatedAt"))
         );
-        vm.warp(vm.parseJsonUint(json, _k("bootstrap", i, "now")));
-        uint32 tick = uint32(vm.parseJsonUint(json, _k("bootstrap", i, "tickPrice8")));
+        vm.warp(vm.parseJsonUint(json, _k("reference", i, "now")));
+        uint32 tick = uint32(vm.parseJsonUint(json, _k("reference", i, "tickPrice8")));
         string memory got = "ok";
-        try fh.referenceFromFeed(address(feed), tick) {}
+        int256 prevClose8 = vm.parseJsonInt(json, _k("reference", i, "prevClose8"));
+        try fh.referenceFromFeed(address(feed), tick, prevClose8) {}
         catch (bytes memory err) {
             got = _errorName(bytes4(err));
         }
         assertEq(
             got,
-            vm.parseJsonString(json, _k("bootstrap", i, "expected")),
-            vm.parseJsonString(json, _k("bootstrap", i, "name"))
+            vm.parseJsonString(json, _k("reference", i, "expected")),
+            vm.parseJsonString(json, _k("reference", i, "name"))
         );
     }
 

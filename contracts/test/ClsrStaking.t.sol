@@ -322,6 +322,34 @@ contract ClsrStakingTaxTokenTest is Test {
         assertEq(pending, 1_000e18);
     }
 
+    /// A token may raise balances while it moves an amount. The staker is credited no more than the amount asked for:
+    /// the raise came on everyone's tokens, and it stays in the contract.
+    function test_stake_balancesRaisedDuringTheTransfer_creditsTheAmountOnly() public {
+        RaisingToken t = new RaisingToken();
+        ClsrStaking s = new ClsrStaking(address(t), timelock);
+        for (uint256 i; i < 2; ++i) {
+            t.mint(who[i], 1_000e18);
+            vm.prank(who[i]);
+            t.approve(address(s), type(uint256).max);
+        }
+        vm.prank(who[1]);
+        s.stake(500e18);
+        t.setRaise(1_000); // 10%
+        vm.expectEmit(true, false, false, true, address(s));
+        emit IClsrStaking.Staked(who[0], 100e18);
+        vm.prank(who[0]);
+        s.stake(100e18);
+        assertEq(t.balanceOf(address(s)), 660e18, "500 and 100, then 10% on both");
+        (uint256 pending,) = s.pendingOf(who[0]);
+        assertEq(pending, 100e18);
+        for (uint256 i; i < 2; ++i) {
+            (pending,) = s.pendingOf(who[i]);
+            vm.prank(who[i]);
+            s.unstake(pending);
+        }
+        assertEq(t.balanceOf(address(s)), 60e18, "the raise is credited to nobody");
+    }
+
     function test_tiersFollowTheCreditedAmount() public {
         uint256[3] memory t = [uint256(1_000e18), 10_000e18, 100_000e18];
         vm.prank(timelock);
@@ -395,6 +423,21 @@ contract OutageToken is MockTaxToken {
     function transferFrom(address from, address to, uint256 amount) public override returns (bool) {
         down = false;
         return super.transferFrom(from, to, amount);
+    }
+}
+
+/// @notice A token that raises the receiver's whole balance at the end of a `transferFrom`.
+contract RaisingToken is MockTaxToken {
+    uint256 public raiseBps;
+
+    function setRaise(uint256 bps) external {
+        raiseBps = bps;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) public override returns (bool) {
+        super.transferFrom(from, to, amount);
+        _mint(to, balanceOf(to) * raiseBps / 10_000);
+        return true;
     }
 }
 

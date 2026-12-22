@@ -305,7 +305,7 @@ const documents = {
       ],
       [
         "Guards and corporate actions",
-        "A specified multiplier change, an oracle pause, a zero or negative answer, a round more than about a day older than the bell, or an answer more than twice or less than half the day's reference price voids the stock's daily markets. That reference is the close of the trading day before or, if that close cannot be used, the feed's latest round when the day was listed. A strike or interval edge within 0.5% of the settlement price voids that market.",
+        "A specified multiplier change, an oracle pause, a zero or negative answer, a round more than about a day older than the bell, or an answer more than twice or less than half the day's reference price voids the stock's daily markets. That reference is the feed's latest round when the day was listed. A strike or interval edge within 0.5% of the settlement price voids that market.",
       ],
       [
         "No observation or unscheduled closure",

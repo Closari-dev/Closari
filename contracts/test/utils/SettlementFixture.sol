@@ -49,7 +49,7 @@ abstract contract SettlementFixture is Fixture {
     }
 
     /// @dev A feed whose last round is `answer` written at `at` (before FRI_OPEN − 3 h), then FRI listed from that
-    ///      round (the bootstrap reference) and funded. With no later round, it is also FRI's close round.
+    ///      round (the listing reference) and funded. With no later round, it is also FRI's close round.
     function _listAndFundFromRoundAt(int256 answer, uint256 at) internal returns (uint80 rid) {
         vm.warp(at);
         rid = feed.push(answer, at);

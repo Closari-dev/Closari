@@ -3,11 +3,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { COVERED_FROM, COVERED_TO, sessionsBetween } from "../src/calendar/nyse.ts";
 import {
-  bootstrapReference,
   closeGuards,
   closeRule,
   type GuardInput,
   INT64_MAX,
+  listingReference,
   rangeBucketNarrow,
   roundIdOf,
   tieZone,
@@ -284,31 +284,39 @@ const narrow = [
   N("the second bucket is narrow", [9_000_000_000n, 10_000_000_000n, 10_100_000_000n], 50),
 ];
 
-const BS = (
+const LR = (
   name: string,
   answer: bigint,
   updatedAt: number,
-  now = C,
+  prevClose8: bigint | null = null,
   tickPrice8 = 50_000_000n,
 ) => ({
   name,
   answer: answer.toString(),
   updatedAt,
-  now,
+  now: C,
   tickPrice8: tickPrice8.toString(),
-  expected: bootstrapReference({ answer, updatedAt, now, tickPrice8 }) ?? "ok",
+  prevClose8: (prevClose8 ?? 0n).toString(), // 0: the day before was not listed or is void
+  expected: listingReference({ answer, updatedAt, now: C, tickPrice8, prevClose8 }) ?? "ok",
 });
-const bootstrap = [
-  BS("fresh answer", 18_812_000_000n, C - 60),
-  BS("zero answer", 0n, C - 60),
-  BS("answer above int64", INT64_MAX + 1n, C - 60),
-  BS("written after now", 18_812_000_000n, C + 1),
-  BS("age at the limit", 18_812_000_000n, C - 87_300),
-  BS("age one second over", 18_812_000_000n, C - 87_301),
-  BS("below 20 ticks", 999_999_999n, C - 60),
-  BS("at 20 ticks", 1_000_000_000n, C - 60),
-  BS("at 1,000,000 ticks", 50_000_000_000_000n, C - 60),
-  BS("above 1,000,000 ticks", 50_000_000_000_001n, C - 60),
+const reference = [
+  LR("fresh answer", 18_812_000_000n, C - 60),
+  LR("zero answer", 0n, C - 60),
+  LR("answer above int64", INT64_MAX + 1n, C - 60),
+  LR("written after now", 18_812_000_000n, C + 1),
+  LR("age at the limit", 18_812_000_000n, C - 87_300),
+  LR("age one second over", 18_812_000_000n, C - 87_301),
+  LR("below 20 ticks", 999_999_999n, C - 60),
+  LR("at 20 ticks", 1_000_000_000n, C - 60),
+  LR("at 1,000,000 ticks", 50_000_000_000_000n, C - 60),
+  LR("above 1,000,000 ticks", 50_000_000_000_001n, C - 60),
+  LR("moved from the previous close", 17_871_400_000n, C - 60, 18_812_000_000n),
+  LR("half an even previous close", 9_500_000_000n, C - 60, 19_000_000_000n),
+  LR("half an odd previous close, rounded up", 9_500_000_001n, C - 60, 19_000_000_001n),
+  LR("under half the previous close", 9_500_000_000n, C - 60, 19_000_000_001n),
+  LR("twice the previous close", 38_000_000_002n, C - 60, 19_000_000_001n),
+  LR("over twice the previous close", 38_000_000_003n, C - 60, 19_000_000_001n),
+  LR("stale answer before the previous close", 38_000_000_003n, C - 87_301, 19_000_000_001n),
 ];
 
 writeFileSync(
@@ -323,8 +331,8 @@ writeFileSync(
       tie,
       narrowCount: narrow.length,
       narrow,
-      bootstrapCount: bootstrap.length,
-      bootstrap,
+      referenceCount: reference.length,
+      reference,
     },
     null,
     2,

@@ -16,7 +16,7 @@ import {MockSettlementOracle} from "../mocks/MockSettlementOracle.sol";
 import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
 import {Test, console2} from "forge-std/Test.sol";
 
-/// @notice Chain 4663: a bootstrap listing whose reference is the real NVDA proxy's latest round at the fork block
+/// @notice Chain 4663: a listing whose reference is the real NVDA proxy's latest round at the fork block
 ///         (Chainlink settlement spec §8 and §9 "Fork tests"). The real NVDA token and beacon; mocks for the pool,
 ///         router, oracle and market. Runs whenever RPC_4663 is set (FORK_BLOCK pins the block); skips otherwise.
 contract FactoryForkTest is Test {
@@ -71,7 +71,7 @@ contract FactoryForkTest is Test {
         require(address(f) == predicted, "factory address prediction");
     }
 
-    function test_bootstrapListing_againstTheRealNvdaProxy() public onlyFork {
+    function test_listing_againstTheRealNvdaProxy() public onlyFork {
         address token = vm.parseJsonAddress(cfg, ".assets.NVDA.token");
         address feed = vm.parseJsonAddress(cfg, ".assets.NVDA.clFeed");
         IStockToken t = IStockToken(token);
@@ -84,7 +84,7 @@ contract FactoryForkTest is Test {
 
         (uint80 rid, int256 answer,, uint256 updatedAt,) = AggregatorV3Interface(feed).latestRoundData();
         if (block.timestamp - updatedAt > Constants.CL_STALE_MAX) {
-            // The feeds write nothing from Friday 20:00 to Sunday 20:00 ET (spec §2): a bootstrap listing waits.
+            // The feeds write nothing from Friday 20:00 to Sunday 20:00 ET (spec §2): a listing waits.
             vm.expectRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, updatedAt));
             f.listDay(token, dayId);
             console2.log("the NVDA feed is older than CL_STALE_MAX at this block: ReferenceStale, as specified");
