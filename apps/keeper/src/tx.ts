@@ -71,6 +71,8 @@ const says = (e: unknown, re: RegExp): boolean =>
   e instanceof BaseError &&
   e.walk((x) => x instanceof BaseError && re.test(`${x.shortMessage} ${x.details}`)) !== null;
 const HAS_IT = /already known|already imported|known transaction/i;
+/** The chain does not have the transaction before it (any more). */
+const GAP = /nonce (is )?too high/i;
 const NONCE_USED = /nonce (is )?too low|nonce has already been used/i;
 /** The node holds another transaction at this nonce, and these fees are too low to take its place. */
 const OCCUPIED = /replacement (transaction|fee)/i;
@@ -173,6 +175,7 @@ export class TxSender {
     } catch (e) {
       this.pending = null;
       if (says(e, NONCE_USED)) this.floor = Math.max(this.floor, nonce + 1);
+      if (says(e, GAP)) this.floor = await this.count("latest");
       // Another transaction holds the nonce, though the node did not count it: clear it like one found at start-up.
       if (says(e, OCCUPIED)) throw this.adopt(nonce, fees);
       throw e;
@@ -254,7 +257,7 @@ export class TxSender {
     if (!p.call) gas = withMargin(await this.c.estimateGas(this.nothing()));
     const { market } = await this.market();
     const out = p.versions.length === 0 || (await this.known(...p.versions.map((v) => v.hash)));
-    if (out && p.versions.length > 0 && p.call && p.fees.max >= ENOUGH * market.max) return false;
+    if (out && p.versions.length > 0 && p.fees.max >= ENOUGH * market.max) return false;
     // One that no node has any more has nothing to outbid.
     const fees = out ? raiseFees(p.fees, market, this.cap) : this.withinCap(market);
     if (!fees) {

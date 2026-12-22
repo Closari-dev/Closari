@@ -37,6 +37,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
+const watchdog = setInterval(() => keeper.watch(), 30_000);
 let failures = 0;
 while (!stopping) {
   try {
@@ -58,3 +59,4 @@ while (!stopping) {
   }
   await Bun.sleep(cfg.tickSeconds * 1_000);
 }
+clearInterval(watchdog);

@@ -111,6 +111,11 @@ export class StubChain {
   /** Off: transactions stay in the mempool until mine(). */
   automine = true;
   baseFee = 1n;
+  /** The keeper's wallet, and what each processQueue takes out of it. */
+  balance = 10n ** 18n;
+  costOfBatch = 0n;
+  /** Refuses a transaction behind a missing nonce, as an Orbit node does. */
+  refusesGaps = false;
   /** When the feed wrote its only round: 60 s before the bell of day D. */
   round = CLOSE - 60;
   /** So many sends are taken, but answered with HTTP 504. */
@@ -152,7 +157,7 @@ export class StubChain {
         this.peak = Math.max(this.peak, this.inFlight);
         if (reads.length && this.readMs) await Bun.sleep(this.readMs);
         this.inFlight -= reads.length;
-        const replies = all.map((r) => this.reply(r));
+        const replies = [this.answer(all)].flat();
         if (this.loseAnswers > 0 && all.some((r) => r.method === "eth_sendRawTransaction")) {
           this.loseAnswers--;
           return new Response("gateway timeout", { status: 504 });
@@ -296,6 +301,17 @@ export class StubChain {
     this.logs.push({ ...this.event(address, abi, eventName, args), block });
   }
 
+  /** The reply to a request or a batch; `at` is another idea of the time than the chain's own. */
+  answer(body: Request | Request[], at?: number): unknown {
+    const now = this.now;
+    if (at !== undefined) this.now = at;
+    try {
+      return Array.isArray(body) ? body.map((r) => this.reply(r)) : this.reply(body);
+    } finally {
+      this.now = now;
+    }
+  }
+
   private reply({ id, method, params }: Request): unknown {
     let error = this.fail[method];
     let result: unknown;
@@ -330,6 +346,8 @@ export class StubChain {
   /** The node's rules for a transaction of the keeper: its nonce, and 10% more in both fees to replace another. */
   private accept(tx: Queued): RpcError | undefined {
     if (tx.nonce < this.nonce) return rejected("nonce too low");
+    if (this.refusesGaps && tx.nonce > this.pendingNonce())
+      return rejected(`nonce too high: tx: ${tx.nonce} state: ${this.nonce}`);
     const old = this.mempool.find((t) => t.nonce === tx.nonce);
     if (old?.hash === tx.hash) return rejected("already known");
     if (old && (tx.maxFee * 10n < old.maxFee * 11n || tx.tip * 10n < old.tip * 11n))
@@ -358,7 +376,7 @@ export class StubChain {
         };
       }
       case "eth_getBalance":
-        return numberToHex(10n ** 18n);
+        return numberToHex(this.balance);
       case "eth_getTransactionCount":
         return numberToHex(params[1] === "pending" ? this.pendingNonce() : this.nonce);
       case "eth_maxPriorityFeePerGas":
@@ -544,6 +562,7 @@ export class StubChain {
       for (const a of args[0] as Address[]) m.claimable.delete(a.toLowerCase());
     if (call === "listDay") this.openDay(args[0] as Address, Number(args[1]));
     if (call !== "processQueue") return [];
+    this.balance -= this.costOfBatch;
     const n = Math.min(Number(args[0]), this.queue.tail - this.queue.head);
     return Array.from({ length: n }, () =>
       this.event(C.pool, housePoolAbi, "WithdrawProcessed", { id: BigInt(this.queue.head++) }),

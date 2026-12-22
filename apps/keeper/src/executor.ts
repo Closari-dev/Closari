@@ -135,7 +135,10 @@ export class Executor {
     for (let attempt = 1; ; attempt++) {
       try {
         const { call, asked } = await this.build(a, s, deadline);
-        const r = await this.outcome(a, call, await this.tx.send(call, a, deadline));
+        const receipt = await this.tx.send(call, a, deadline);
+        // Only a transaction that went out shows that the wallet can pay; its balance alone does not.
+        this.d.alerts.resolve("balance", "empty");
+        const r = await this.outcome(a, call, receipt);
         return asked === undefined ? r : { ...r, asked };
       } catch (e) {
         if (e instanceof TxInFlight) return { action: a, status: "pending", hash: e.hash };
@@ -250,12 +253,16 @@ export class Executor {
       // The name without the text of `Error(<text>)`: with the text, every new one would open a new alert.
       const name = /^\w+/.exec(k.name ?? "")?.[0] ?? "unknown";
       // An empty wallet is one problem, whatever could not be sent for it.
-      const where = name === "InsufficientFunds" ? "" : dayTag(a, s);
-      this.d.alerts.raise("action", `${a.kind}:${name}${where}`, "keeper action failed", {
-        action: a,
-        error: k.message,
-        errorName: k.name,
-      });
+      if (name === "InsufficientFunds")
+        this.d.alerts.raise("balance", "empty", "the keeper cannot pay for its transactions", {
+          action: a.kind,
+        });
+      else
+        this.d.alerts.raise("action", `${a.kind}:${name}${dayTag(a, s)}`, "keeper action failed", {
+          action: a,
+          error: k.message,
+          errorName: k.name,
+        });
     }
     return {
       action: a,

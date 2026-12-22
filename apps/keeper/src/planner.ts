@@ -40,7 +40,10 @@ export type PlannerConfig = Pick<
   | "claimTraders"
   | "claimChunk"
   | "bountyClaimMin"
->;
+> & {
+  /** What the wallet keeps for settling: below it nothing else is sent. */
+  reserveWei: bigint;
+};
 
 /** Backoff key for one trader account on one market (a payout refused again is retried later). */
 export function claimKey(market: Address, account: Address): string {
@@ -186,11 +189,14 @@ function planWith(
   );
   sweeps.forEach(distributed ? wait : push);
 
-  // The hot spare (delay > 0) covers only the time-critical steps and its own bounty claim; the
-  // due-0 pushes (queue, treasury, LP payouts, trader claims) are left to the primary.
+  // The hot spare (delay > 0) covers what the next day needs and its own bounty claim. The treasury and what is paid out
+  // for others (planPayouts) are left to the primary.
   const primary = cfg.actionDelaySeconds === 0;
+  // Anybody can make work here that costs the keeper as much as them. The last gas is for settling and listing.
+  const spare = s.balance >= cfg.reserveWei;
 
-  if (primary && s.pool.tradedLive === 0n && s.pool.maturedQueuePending) {
+  // The spare too: until the matured requests are worked off, no day can be listed.
+  if (spare && s.pool.tradedLive === 0n && s.pool.maturedQueuePending) {
     // The queue's length, not only its matured part: the contract stops at a request that is not matured.
     const maxItems = Math.max(1, Math.min(cfg.maxQueueItems, s.pool.queued));
     push({ kind: "processQueue", maxItems, due: 0 });
@@ -214,35 +220,44 @@ function planWith(
     }
   }
 
-  if (s.bountyOwed > 0n && s.bountyOwed >= cfg.bountyClaimMin) {
+  if (spare && s.bountyOwed > 0n && s.bountyOwed >= cfg.bountyClaimMin) {
     push({ kind: "claimBounty", due: 0 });
   }
-  if (primary && s.treasuryOwed > 0n && mem.treasuryDay !== utcDay(s.now)) {
+  if (spare && primary && s.treasuryOwed > 0n && mem.treasuryDay !== utcDay(s.now)) {
     push({ kind: "claimTreasury", due: 0 });
   }
-  if (primary) {
-    for (const w of s.owedWithdrawals)
-      push({ kind: "claimWithdrawal", receiver: w.receiver, due: 0 });
-  }
-  if (primary && cfg.claimTraders) {
-    const markets = [
-      ...s.days.flatMap((d) => d.markets.map((m) => ({ market: m.address, claims: m.claims }))),
-      ...s.deferredClaims,
-    ];
-    for (const { market, claims: all } of markets) {
-      // Per-account backoff: deferred accounts are dropped before chunking, so a chunk index names a different set
-      // of accounts while any account of the market is backed off.
-      const claims = all.filter(
-        (c) => (mem.backoffUntil.get(claimKey(market, c.account)) ?? 0) <= s.now,
-      );
-      for (let i = 0; i * cfg.claimChunk < claims.length; i++) {
-        const accounts = claims
-          .slice(i * cfg.claimChunk, (i + 1) * cfg.claimChunk)
-          .map((c) => c.account);
-        push({ kind: "claimMany", market, chunk: i, accounts, due: 0 });
-      }
-    }
-  }
+  return out;
+}
+
+/** The steps the reserve is kept for. */
+export const ESSENTIAL: ReadonlySet<Action["kind"]> = new Set([
+  "settleClose",
+  "voidExpired",
+  "settle",
+  "distribute",
+  "sweep",
+  "listDay",
+]);
+
+/** The payouts found due (payouts.ts), a market's accounts in chunks of CLAIM_CHUNK. */
+export function planPayouts(
+  due: { claims: { market: Address; accounts: Address[] }[]; receivers: Address[] },
+  cfg: Pick<PlannerConfig, "claimChunk">,
+): Action[] {
+  const out: Action[] = due.receivers.map((receiver) => ({
+    kind: "claimWithdrawal",
+    receiver,
+    due: 0,
+  }));
+  for (const { market, accounts } of due.claims)
+    for (let chunk = 0; chunk * cfg.claimChunk < accounts.length; chunk++)
+      out.push({
+        kind: "claimMany",
+        market,
+        chunk,
+        accounts: accounts.slice(chunk * cfg.claimChunk, (chunk + 1) * cfg.claimChunk),
+        due: 0,
+      });
   return out;
 }
 

@@ -13,29 +13,39 @@ import {
 } from "@closari/service";
 import type { Address } from "viem";
 import { type Backoff, claimBackoffs, nextBackoff, pruneQueueBackoff } from "./backoff.ts";
-import { assertChain, type KeeperConfig } from "./config.ts";
+import { assertChain, type KeeperConfig, MOCK_CHAIN_ID, reserveOf } from "./config.ts";
 import { Discovery } from "./discovery.ts";
 import { type ExecResult, Executor } from "./executor.ts";
 import { MockRounds } from "./mock-rounds.ts";
-import { type Heads, RpcWatch, runMonitor } from "./monitor.ts";
+import { type Head, type Heads, RpcWatch, runMonitor } from "./monitor.ts";
 import { OldDays } from "./old-days.ts";
+import { Payouts } from "./payouts.ts";
 import {
   type Action,
   actionKey,
+  ESSENTIAL,
   nextFirstSeen,
   type PlannerMemory,
   plan,
   plannableKeys,
+  planPayouts,
   runOrder,
 } from "./planner.ts";
 import { dayKey, LOOKBACK_DAYS, newCache, type Snapshot, takeSnapshot } from "./snapshot.ts";
 import { StuckActions } from "./stuck.ts";
-import { DAY, State, utcDay } from "./time.ts";
+import { DAY, isEarlyClose, State, utcDay } from "./time.ts";
 
-/** A tick starts no action, and waits for no receipt, after this long: settleClose is tried again after at most two
- *  minutes, which holds for every token only while no tick is held up by the others. What is left waits for the next
- *  tick, which starts seconds later and plans anew. */
+/** A tick starts no second action, and waits for no receipt, after this long: settleClose is tried again after at most
+ *  two minutes, which holds for every token only while no tick is held up by the others. What is left waits for the next
+ *  tick, which starts seconds later and plans anew. One due action is taken even when reading alone took longer: else a
+ *  slow node would stop the keeper for good. */
 export const TICK_BUDGET_MS = 60_000;
+/** That one action may wait this long for its receipt. */
+const ONE_ACTION_MS = 10_000;
+/** The newest block may be this old on the wall clock before the keeper calls its nodes, or the chain, stopped. */
+const STALE_AFTER_S = 120;
+/** No good tick for this long: the keeper is not doing its work, whatever the reason. */
+const STALLED_AFTER_MS = 300_000;
 /** A tick waits this long for the event logs. After that it settles with what is known, and the read goes on. */
 export const SYNC_WAIT_MS = 10_000;
 
@@ -45,6 +55,8 @@ export type KeeperOptions = {
   alerts?: AlertSink;
   tickBudgetMs?: number;
   syncWaitMs?: number;
+  /** The wall clock in milliseconds (default Date.now). */
+  now?: () => number;
 };
 export type TickReport = { now: number; block: bigint; planned: Action[]; results: ExecResult[] };
 export type Keeper = {
@@ -52,6 +64,9 @@ export type Keeper = {
   contracts: Contracts;
   /** Throws when a part of it failed, after the rest has run. */
   tick(): Promise<TickReport>;
+  /** Alerts when no tick has succeeded on a current block for five minutes. main.ts calls it on a timer of its own, so that
+   *  a tick that never comes back is noticed too. */
+  watch(): void;
   /** Runs one action against a fresh snapshot (tests: duplicate settlements). */
   execute(a: Action): Promise<ExecResult>;
   gasReport(): Record<string, { count: number; max: string; mean: string }>;
@@ -75,6 +90,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     log,
   });
   const cache = newCache();
+  const payouts = new Payouts({ client: clients.client, contracts, discovery, cfg, log });
   const backoff = new Map<string, Backoff>();
   const stuck = new StuckActions(alerts);
   const watch = new RpcWatch(alerts);
@@ -84,6 +100,13 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const doneDays = new Set<string>();
   const gas = new Map<string, { count: number; max: bigint; total: bigint }>();
   const address = clients.account.address;
+  const wall = opts.now ?? Date.now;
+  /** anvil's clock is whatever a test sets it to. */
+  const keepsTime = clients.chainId !== MOCK_CHAIN_ID;
+  const rules = { ...cfg, reserveWei: reserveOf(cfg, clients.chainId) };
+  let lastGood = wall();
+  let payoutKeys: string[] = [];
+  let earlyCloseSaid = "";
   let treasuryDay = -1;
   let firstSeen = new Map<string, number>();
   /** The head of the earliest tick. */
@@ -105,8 +128,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const readHeads = async (): Promise<Heads> => {
     if (!clients.pair) return undefined;
     const [primary, secondary] = await Promise.all(
-      [clients.pair.primary, clients.pair.secondary].map((c) =>
-        c.getBlockNumber({ cacheTime: 0 }).catch(() => null),
+      [clients.pair.primary, clients.pair.secondary].map(
+        (c): Promise<Head | null> => c.getBlock().catch(() => null),
       ),
     );
     return { primary: primary ?? null, secondary: secondary ?? null };
@@ -122,7 +145,6 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         keeper: address,
         discovery,
         cfg,
-        log,
         cache,
         skipDays,
         oldDays: old.found.values(),
@@ -193,18 +215,20 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     return synced;
   };
 
-  /** Plans on the snapshot and runs the plan while there is time. */
-  const act = async (
-    s: Snapshot,
-    deadline: number,
-    done: { planned: Action[]; results: ExecResult[] },
-  ) => {
-    const run = async (a: Action) => {
-      const r = await executor.run(a, s, deadline);
-      record(a, r, s);
-      done.results.push(r);
-      return r;
-    };
+  /** The wallet holds more than what is kept for settling. Asked before each payment: a tick can send hundreds. */
+  const canPay = async () => (await clients.client.getBalance({ address })) >= rules.reserveWei;
+
+  type Done = { planned: Action[]; results: ExecResult[] };
+  const runOne = async (a: Action, s: Snapshot, deadline: number, done: Done) => {
+    const r = await executor.run(a, s, deadline);
+    record(a, r, s);
+    done.results.push(r);
+    return r;
+  };
+
+  /** Plans on the snapshot and runs the plan while there is time, but always one action. Returns whether it got to the
+   *  end of it. */
+  const act = async (s: Snapshot, deadline: number, done: Done): Promise<boolean> => {
     // A queue no-op waits only while the pool is unchanged (spec §5.5).
     pruneQueueBackoff(backoff, s.pool);
     const mem: PlannerMemory = {
@@ -213,32 +237,72 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       firstSeen,
     };
     // The hot spare's delay runs from when an action first became plannable (spec §2, hot spare).
-    const due = plannableKeys(s, cfg, mem);
+    const due = plannableKeys(s, rules, mem);
     firstSeen = nextFirstSeen(firstSeen, due, s.now);
-    stuck.keep(due);
+    stuck.keep([...due, ...payoutKeys]);
     done.planned = runOrder(
-      plan(s, cfg, { ...mem, firstSeen }),
+      plan(s, rules, { ...mem, firstSeen }),
       (key) => backoff.get(key)?.attempts ?? 0,
     );
     for (const [i, a] of done.planned.entries()) {
       // Behind a transaction without a receipt a second one would only queue.
-      if (executor.busy || Date.now() >= deadline) {
+      if (executor.busy || (i > 0 && Date.now() >= deadline)) {
         log("warn", "the tick ends before its plan does", {
           left: done.planned.length - i,
           why: executor.busy ? "a transaction is in flight" : "out of time",
         });
-        return;
+        return false;
       }
-      let r = await run(a);
+      if (!ESSENTIAL.has(a.kind) && !(await canPay())) continue;
+      let r = await runOne(a, s, Math.max(deadline, Date.now() + ONE_ACTION_MS), done);
       // A long queue goes on in further batches, as long as each is processed whole.
       if (a.kind !== "processQueue") continue;
       let left = s.pool.queued;
       while (r.status === "sent" && r.processed && r.processed === r.asked) {
         left -= r.processed;
-        if (left <= 0 || Date.now() >= deadline) break;
-        r = await run({ ...a, maxItems: Math.min(cfg.maxQueueItems, left) });
+        if (left <= 0 || Date.now() >= deadline || !(await canPay())) break;
+        const maxItems = Math.min(cfg.maxQueueItems, left);
+        r = await runOne({ ...a, maxItems }, s, deadline, done);
       }
     }
+    return !executor.busy;
+  };
+
+  /** Pays traders and refused withdrawals, once everything else in the tick is done. The spare leaves that to the
+   *  primary. */
+  const pay = async (s: Snapshot, deadline: number, done: Done) => {
+    payoutKeys = [];
+    if (cfg.actionDelaySeconds > 0 || s.balance < rules.reserveWei) return;
+    const waits = (key: string) => (backoff.get(key)?.until ?? 0) > s.now;
+    const planned = planPayouts(await payouts.read(s, waits, deadline), cfg);
+    payoutKeys = planned.map(actionKey);
+    for (const a of planned) {
+      if (waits(actionKey(a))) continue;
+      if (executor.busy || Date.now() >= deadline || !(await canPay())) return;
+      done.planned.push(a);
+      const r = await runOne(a, s, deadline, done);
+      if (a.kind !== "claimMany" || r.status !== "sent") continue;
+      const refused = new Set(r.deferredAccounts?.map((x) => x.toLowerCase()));
+      payouts.markPaid(
+        a.market,
+        a.accounts.filter((x) => !refused.has(x.toLowerCase())),
+      );
+    }
+  };
+
+  /** LIST_EARLY_CLOSE=false is a choice, not a fault: one line a day says which session is left out, and nobody is paged. */
+  const noteEarlyClose = (s: Snapshot) => {
+    const c = s.candidates.find(
+      (x) => isEarlyClose(x.openTs, x.closeTs) && s.now >= x.prevCloseTs && s.now < x.openTs,
+    );
+    const said = `${c?.dayId}:${utcDay(s.now)}`;
+    if (!c || cfg.listEarlyClose || said === earlyCloseSaid) return;
+    earlyCloseSaid = said;
+    log("info", "the next session is an early close and is not listed (LIST_EARLY_CLOSE)", {
+      dayId: c.dayId,
+      openTs: c.openTs,
+      closeTs: c.closeTs,
+    });
   };
 
   /** Drops what the keeper remembers of days it has finished with. `synced`: every log up to the snapshot is known. */
@@ -251,8 +315,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
           (m) =>
             m.state !== State.Trading &&
             !m.live &&
-            !m.claimsUnread &&
-            m.claims.length === 0 &&
+            payouts.settled(m) &&
             (m.state === State.Voided || m.feeEscrow === 0n),
         );
       // Without all the logs a market can have traders with a claim that the keeper has not seen.
@@ -272,99 +335,125 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         if (today - Number(key.split(":")[1]) > LOOKBACK_DAYS) days.delete(key);
     old.forget(s);
     const inUse = new Set(s.days.flatMap((d) => d.markets.map((m) => m.address)));
-    for (const map of [cache.statics, cache.finals, cache.zeroClaims])
-      for (const m of map.keys()) if (!inUse.has(m) && !discovery.markets.has(m)) map.delete(m);
+    const needed = (m: Address) => inUse.has(m) || discovery.markets.has(m);
+    for (const map of [cache.statics, cache.finals])
+      for (const m of map.keys()) if (!needed(m)) map.delete(m);
+    payouts.forget(needed);
     // A wait that ended a day ago: nobody tried the action again, so it is not due any more.
     for (const [key, b] of backoff) if (s.now - b.until > DAY) backoff.delete(key);
+  };
+
+  const watchdog = () => {
+    const since = wall() - lastGood;
+    if (since > STALLED_AFTER_MS)
+      alerts.raise("keeperStalled", null, "the keeper has done no work for five minutes", {
+        seconds: Math.floor(since / 1_000),
+      });
+  };
+
+  const tick = async (): Promise<TickReport> => {
+    const deadline = Date.now() + budgetMs;
+    const done: Done = { planned: [], results: [] };
+    // Each part runs whatever happened to the ones before it; the earliest failure is the tick's.
+    const failures: unknown[] = [];
+    // Which RPC knows the present? Everything in this tick goes there.
+    const heads = await readHeads();
+    clients.pair?.avoid(watch.check(heads));
+    try {
+      landed ??= await executor.resume(deadline);
+    } catch (e) {
+      log("warn", "the transaction in flight was not checked", { error: safeErrorText(e) });
+    }
+    const head = await clients.client.getBlock();
+    const age = Math.floor(wall() / 1_000) - Number(head.timestamp);
+    const fresh = !keepsTime || age <= STALE_AFTER_S;
+    if (fresh) alerts.resolve("headStale", null);
+    else
+      alerts.raise("headStale", null, "the newest block the keeper can see is old", {
+        block: head.number,
+        seconds: age,
+      });
+    history ??= head.number;
+    const synced = await syncLogs(head.number);
+
+    let s: Snapshot | null = null;
+    try {
+      s = await snapshotAt(head);
+      if (landed) {
+        record(landed.action, landed, s);
+        done.results.push(landed);
+        landed = null;
+      }
+      if (s.tokens.length === 0 && (synced || discovery.failures >= TICK_FAIL_ALERT))
+        alerts.raise("noTokens", null, "the keeper knows no token to settle or list", {
+          startBlock: cfg.startBlock ?? 0n,
+        });
+      else if (s.tokens.length > 0) alerts.resolve("noTokens", null);
+      noteEarlyClose(s);
+      if (await act(s, deadline, done)) await pay(s, deadline, done);
+    } catch (e) {
+      failures.push(e);
+    }
+    // Without a snapshot there is nothing to judge: the trades wait for the next one.
+    if (s) {
+      const snap = s;
+      const newTrades = discovery.takeTrades();
+      // Only listings actually made at the wait deadline (spec §6.2).
+      const forced = done.results
+        .filter((r) => r.status === "sent" && r.action.kind === "listDay" && r.action.forced)
+        .map((r) => r.action);
+      const blockTime = blockTimes();
+      const known = [...new Set([...discovery.tokens.keys(), ...(cfg.tokens ?? [])])];
+      try {
+        await old.search(snap, {
+          client: clients.client,
+          contracts,
+          tokens: known,
+          earliest: async () => utcDay(await blockTime(cfg.startBlock ?? 0n)),
+          limit: cfg.rpcBatchSize,
+        });
+      } catch (e) {
+        failures.push(e);
+      }
+      try {
+        await runMonitor(
+          {
+            s: snap,
+            history,
+            newTrades,
+            blockTime,
+            forced,
+            refusal: (key) => refusals.get(key),
+            tokenSince: async (token) => {
+              const block = discovery.tokens.get(token);
+              return block === undefined ? undefined : blockTime(block);
+            },
+            foundAt: (key) => old.found.get(key)?.foundAt,
+            // Only with every log read are all tokens known, and with them all days.
+            marketMissing: old.notFound && synced,
+          },
+          rules,
+          alerts,
+        );
+      } catch (e) {
+        discovery.trades.unshift(...newTrades);
+        failures.push(e);
+      }
+      forget(snap, synced);
+    }
+    if (failures.length) throw failures[0];
+    if (fresh) {
+      lastGood = wall();
+      alerts.resolve("keeperStalled", null);
+    }
+    return { now: Number(head.timestamp), block: head.number, ...done };
   };
 
   return {
     address,
     contracts,
-    async tick() {
-      const deadline = Date.now() + budgetMs;
-      const done: { planned: Action[]; results: ExecResult[] } = { planned: [], results: [] };
-      // Each part runs whatever happened to the ones before it; the earliest failure is the tick's.
-      const failures: unknown[] = [];
-      try {
-        landed ??= await executor.resume(deadline);
-      } catch (e) {
-        log("warn", "the transaction in flight was not checked", { error: safeErrorText(e) });
-      }
-      // Both heads are read together so the head-gap check compares reads from the same moment.
-      const [headRead, heads] = await Promise.allSettled([clients.client.getBlock(), readHeads()]);
-      if (heads.status === "fulfilled") watch.check(heads.value);
-      if (headRead.status === "rejected") throw headRead.reason;
-      const head = headRead.value;
-      history ??= head.number;
-      const synced = await syncLogs(head.number);
-
-      let s: Snapshot | null = null;
-      try {
-        s = await snapshotAt(head);
-        if (landed) {
-          record(landed.action, landed, s);
-          done.results.push(landed);
-          landed = null;
-        }
-        if (s.tokens.length === 0 && (synced || discovery.failures >= TICK_FAIL_ALERT))
-          alerts.raise("noTokens", null, "the keeper knows no token to settle or list", {
-            startBlock: cfg.startBlock ?? 0n,
-          });
-        else if (s.tokens.length > 0) alerts.resolve("noTokens", null);
-        await act(s, deadline, done);
-      } catch (e) {
-        failures.push(e);
-      }
-      // Without a snapshot there is nothing to judge: the trades wait for the next one.
-      if (s) {
-        const newTrades = discovery.takeTrades();
-        // Only listings actually made at the wait deadline (spec §6.2).
-        const forced = done.results
-          .filter((r) => r.status === "sent" && r.action.kind === "listDay" && r.action.forced)
-          .map((r) => r.action);
-        const blockTime = blockTimes();
-        const known = [...new Set([...discovery.tokens.keys(), ...(cfg.tokens ?? [])])];
-        try {
-          await old.search(s, {
-            client: clients.client,
-            contracts,
-            tokens: known,
-            earliest: async () => utcDay(await blockTime(cfg.startBlock ?? 0n)),
-            limit: cfg.rpcBatchSize,
-          });
-        } catch (e) {
-          failures.push(e);
-        }
-        try {
-          await runMonitor(
-            {
-              s,
-              history,
-              newTrades,
-              blockTime,
-              forced,
-              refusal: (key) => refusals.get(key),
-              tokenSince: async (token) => {
-                const block = discovery.tokens.get(token);
-                return block === undefined ? undefined : blockTime(block);
-              },
-              foundAt: (key) => old.found.get(key)?.foundAt,
-              // Only with every log read are all tokens known, and with them all days.
-              marketMissing: old.notFound && synced,
-            },
-            cfg,
-            alerts,
-          );
-        } catch (e) {
-          discovery.trades.unshift(...newTrades);
-          failures.push(e);
-        }
-        forget(s, synced);
-      }
-      if (failures.length) throw failures[0];
-      return { now: Number(head.timestamp), block: head.number, ...done };
-    },
+    tick: () => tick().finally(watchdog),
+    watch: watchdog,
     async execute(a) {
       const head = await clients.client.getBlock();
       // Every day, finished ones included: the action may target a day tick() no longer reads.
@@ -396,7 +485,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         trades: discovery.trades.length,
         statics: cache.statics.size,
         finals: cache.finals.size,
-        zeroClaims: inner(cache.zeroClaims),
+        paid: inner(payouts.paid),
         backoff: backoff.size,
         firstSeen: firstSeen.size,
         doneDays: doneDays.size,

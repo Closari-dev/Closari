@@ -33,7 +33,6 @@ export function market(index: number, o: Partial<MarketSnap> = {}): MarketSnap {
     live: true,
     traded: false,
     voidReason: 0,
-    claims: [],
     ...o,
   };
 }
@@ -78,8 +77,6 @@ export function snap(o: Partial<Snapshot> = {}): Snapshot {
     },
     bountyOwed: 0n,
     treasuryOwed: 0n,
-    owedWithdrawals: [],
-    deferredClaims: [],
     sessions: {
       today: { dayId: D, openTs: OPEN, closeTs: CLOSE },
       tomorrow: { dayId: D + 1, openTs: 0, closeTs: 0 },
@@ -96,6 +93,7 @@ export const CFG: PlannerConfig = {
   claimTraders: true,
   claimChunk: 100,
   bountyClaimMin: 5_000_000n,
+  reserveWei: 0n,
 };
 
 export const MEM: PlannerMemory = {

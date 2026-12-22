@@ -25,7 +25,8 @@ export type KeeperConfig = {
   rpcBatchSize: number;
   txTimeoutSeconds: number;
   maxFeeGwei?: bigint;
-  minBalanceWei: bigint;
+  /** What the wallet keeps for settling. Unset: see reserveOf. */
+  minBalanceWei?: bigint;
   reservedAlertBps: number;
 };
 
@@ -90,11 +91,27 @@ export function loadConfig(
     rpcBatchSize: int("RPC_BATCH_SIZE", 100, 1),
     txTimeoutSeconds: int("TX_TIMEOUT_SECONDS", 120, 1),
     maxFeeGwei: big("MAX_FEE_GWEI"),
-    minBalanceWei: big("MIN_BALANCE_WEI", 10_000_000_000_000_000n) ?? 10_000_000_000_000_000n,
+    minBalanceWei: big("MIN_BALANCE_WEI"),
     reservedAlertBps: int("RESERVED_ALERT_BPS", 3_500),
   };
+  if (cfg.maxFeeGwei === 0n) problems.push("MAX_FEE_GWEI must be at least 1");
   if (problems.length) throw new ConfigError(problems);
   return cfg;
+}
+
+/** Settling, sweeping and listing five stocks takes about this much gas a day. */
+const GAS_OF_A_DAY = 50_000_000n;
+
+/** The gas money kept for settling: MIN_BALANCE_WEI, or on chain 4663 one day of five stocks at MAX_FEE_GWEI, and 0.01
+ *  ETH elsewhere. */
+export function reserveOf(
+  cfg: Pick<KeeperConfig, "minBalanceWei" | "maxFeeGwei">,
+  chainId: number,
+): bigint {
+  if (cfg.minBalanceWei !== undefined) return cfg.minBalanceWei;
+  return chainId === LIVE_CHAIN_ID && cfg.maxFeeGwei !== undefined
+    ? GAS_OF_A_DAY * cfg.maxFeeGwei * 1_000_000_000n
+    : 10_000_000_000_000_000n;
 }
 
 /** What can only be checked once the RPC has named its chain. Mock rounds on any chain but anvil would try

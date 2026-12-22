@@ -57,7 +57,7 @@ describe("the keeper's loop", () => {
   // bell + 7,090 s and has no try left after that.
   test.each([
     ["Internal error", -32603, 6_040, [`action:settleClose:stuck:${DAY}`]],
-    ["insufficient funds for gas", -32000, 6_070, ["action:settleClose:InsufficientFunds"]],
+    ["insufficient funds for gas", -32000, 6_070, ["balance:empty"]],
   ])(
     "reads work but sending fails (%s) until a minute before the window closes: the day still settles",
     async (message, code, from, alerted) => {
@@ -71,7 +71,7 @@ describe("the keeper's loop", () => {
       expect(k.chain.sent[0]).toEqual({ at: 7_150, call: "settleClose" });
       // An empty wallet alerts at once, a node failure after five tries.
       const keys = k.alerts.sent.map((a) => a.key);
-      expect(keys.filter((x) => x.startsWith("action:"))).toEqual(alerted);
+      expect(keys.filter((x) => /^(action|balance):/.test(x))).toEqual(alerted);
       expect(keys.some((x) => x.startsWith("noDayFinal:"))).toBe(true);
     },
     30_000,

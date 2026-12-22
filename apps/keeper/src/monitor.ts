@@ -1,5 +1,5 @@
 import { calendar, settlement } from "@closari/core";
-import type { AlertSink } from "@closari/service";
+import type { AlertSink, RpcName } from "@closari/service";
 import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { TradeSeen } from "./discovery.ts";
@@ -20,8 +20,9 @@ function reasonName(n: number): string {
   }
 }
 
-/** The head block of each RPC, read at the same moment; null: no answer. Undefined with one RPC. */
-export type Heads = { primary: bigint | null; secondary: bigint | null } | undefined;
+export type Head = { number: bigint; timestamp: bigint };
+/** The head of each RPC, read at the same moment; null: no answer in time. Undefined with one RPC. */
+export type Heads = Record<RpcName, Head | null> | undefined;
 
 export type MonitorInput = {
   s: Snapshot;
@@ -46,35 +47,48 @@ const SWEPT_BY = settlement.SETTLE_WINDOW + 3_600;
 /** An old day is found and swept within a few ticks. */
 const OLD_SWEPT_BY = 600;
 
-/** Consecutive ticks without an answer from one RPC before it alerts. */
-const RPC_DOWN_AFTER = 3;
+/** Consecutive ticks before a silent RPC, or a gap between the two heads, alerts. */
+const LASTING = 3;
+/** Seconds between the two heads that are worth an alert, and from which on the older one is not asked any more. */
+const GAP_ALERT = 10;
+const GAP_AVOID = 30;
 
 /** Compares the keeper's two RPCs with each other, and says when one of them has stopped answering: the other one hides
  *  that otherwise. */
 export class RpcWatch {
   private readonly missed = { primary: 0, secondary: 0 };
+  private apart = 0;
 
   constructor(private readonly alerts: AlertSink) {}
 
-  check(heads: Heads): void {
-    if (!heads) return;
+  /** Returns the RPC to leave alone in this tick: one whose head is far behind, or that did not name it in time. */
+  check(heads: Heads): RpcName | null {
+    if (!heads) return null;
     for (const which of ["primary", "secondary"] as const) {
       if (heads[which] !== null) {
         this.missed[which] = 0;
         this.alerts.resolve("rpcDown", which);
-      } else if (++this.missed[which] >= RPC_DOWN_AFTER)
+      } else if (++this.missed[which] >= LASTING)
         this.alerts.raise("rpcDown", which, `the ${which} RPC does not answer`, {
           ticks: this.missed[which],
         });
     }
     const { primary, secondary } = heads;
-    if (primary === null || secondary === null) return;
-    const gap = primary > secondary ? primary - secondary : secondary - primary;
-    if (gap > 20n)
-      this.alerts.raise("rpcHead", null, "the two RPCs disagree on the head block", {
-        head: primary,
-        head2: secondary,
+    if (primary === null) return secondary === null ? null : "primary";
+    if (secondary === null) return "secondary";
+    const ahead = Number(primary.timestamp - secondary.timestamp);
+    const gap = Math.abs(ahead);
+    this.apart = gap >= GAP_ALERT ? this.apart + 1 : 0;
+    if (this.apart >= LASTING)
+      this.alerts.raise("rpcHead", null, "the heads of the two RPCs are far apart", {
+        seconds: gap,
+        behind: ahead > 0 ? "secondary" : "primary",
+        head: primary.number,
+        head2: secondary.number,
       });
+    else if (gap < GAP_ALERT) this.alerts.resolve("rpcHead", null);
+    if (gap <= GAP_AVOID) return null;
+    return ahead > 0 ? "secondary" : "primary";
   }
 }
 
@@ -95,7 +109,7 @@ export function calendarMismatches(s: Snapshot): string[] {
 /** The alert checks that send no transaction (M4 spec §6.2). */
 export async function runMonitor(
   inp: MonitorInput,
-  cfg: Pick<KeeperConfig, "minBalanceWei" | "reservedAlertBps" | "listEarlyClose">,
+  cfg: Pick<KeeperConfig, "reservedAlertBps" | "listEarlyClose"> & { reserveWei: bigint },
   alerts: AlertSink,
 ): Promise<void> {
   const { s } = inp;
@@ -191,8 +205,12 @@ export async function runMonitor(
       );
     }
 
-  if (s.balance < cfg.minBalanceWei)
-    alerts.raise("balance", null, "keeper balance low", { balance: s.balance });
+  if (s.balance < cfg.reserveWei)
+    alerts.raise("balance", null, "the keeper's gas money is down to what it keeps for settling", {
+      balance: s.balance,
+      reserve: cfg.reserveWei,
+    });
+  else alerts.resolve("balance", null);
   if (
     s.pool.navInstant > 0n &&
     s.pool.reserved * 10_000n > BigInt(cfg.reservedAlertBps) * s.pool.navInstant

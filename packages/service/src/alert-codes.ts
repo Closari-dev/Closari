@@ -283,10 +283,27 @@ export const ALERT_CODES = {
       "Find the pending steps named in the alert in the keeper's log and clear what holds them up.",
   },
   balance: {
-    severity: "warn",
+    severity: "critical",
     raisedBy: ["keeper"],
-    meaning: "The keeper's ETH balance is below MIN_BALANCE_WEI.",
+    meaning:
+      "The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI): it only settles, sweeps and lists, and pays nobody. With `empty` in the key it cannot pay for a transaction at all.",
     action: "Send ETH for gas to the keeper's address.",
+  },
+  headStale: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning:
+      "The newest block that the keeper's RPCs know is more than 2 minutes old: the nodes stand still, or the chain does.",
+    action:
+      "Compare the head with a block explorer, and point RPC_URL at another provider if only the keeper's nodes stand still.",
+  },
+  keeperStalled: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning:
+      "For 5 minutes no tick of the keeper has succeeded on a current block, so nothing is settled, swept or listed.",
+    action:
+      "Read the keeper's latest error lines, check both RPCs, and restart the keeper; a day that nobody settles within 2 hours of the bell is void.",
   },
 
   // The pool.
@@ -309,7 +326,8 @@ export const ALERT_CODES = {
   rpcHead: {
     severity: "warn",
     raisedBy: ["keeper"],
-    meaning: "The heads of the keeper's two RPCs are more than 20 blocks apart.",
+    meaning:
+      "The heads of the keeper's two RPCs have been 10 seconds or more apart for three ticks; from 30 seconds on the keeper leaves the older one alone.",
     action:
       "Compare both with a block explorer and replace the RPC that lags or follows another branch.",
   },

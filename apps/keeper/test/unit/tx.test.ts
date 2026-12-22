@@ -338,7 +338,7 @@ describe("a send whose answer is lost", () => {
     await k.keeper.tick();
     expect(k.chain.mined[0]).toMatchObject({ nonce: 0, call: "settleClose" });
     // An empty wallet is one alert, not one for each token.
-    expect(k.keys()).toContain("action:settleClose:InsufficientFunds");
+    expect(k.keys()).toContain("balance:empty");
   }, 20_000);
 });
 

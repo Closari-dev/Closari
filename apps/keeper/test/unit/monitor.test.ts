@@ -17,7 +17,7 @@ import {
   T2,
 } from "./fixtures.ts";
 
-const mcfg = { minBalanceWei: 10n ** 16n, reservedAlertBps: 3_500, listEarlyClose: false };
+const mcfg = { reserveWei: 10n ** 16n, reservedAlertBps: 3_500, listEarlyClose: false };
 const quiet = () => createAlerts({ log: () => {}, clock: () => 0 });
 const base = {
   history: 0n,
@@ -97,25 +97,40 @@ describe("monitor", () => {
     expect(read).toEqual([79n]);
   });
 
-  test("the two RPCs: a head gap above 20 blocks, and one that is silent for three ticks", () => {
-    const a = quiet();
-    const w = new RpcWatch(a);
-    w.check(undefined);
-    w.check({ primary: 100n, secondary: 120n });
-    expect(a.sent).toEqual([]);
-    w.check({ primary: 100n, secondary: 121n });
-    expect(a.sent.map((x) => x.key)).toEqual(["rpcHead"]);
-    const silent = { primary: null, secondary: 200n };
-    w.check(silent);
-    w.check(silent);
-    expect(a.sent).toHaveLength(1);
-    w.check(silent);
-    expect(a.sent.map((x) => x.key)).toEqual(["rpcHead", "rpcDown:primary"]);
-    // It answered in between: the count starts again, and a later outage alerts at once.
-    w.check({ primary: 200n, secondary: 200n });
-    for (let i = 0; i < 3; i++) w.check(silent);
-    expect(a.sent.at(-1)?.key).toBe("rpcDown:primary");
-    expect(a.sent).toHaveLength(3);
+  describe("the two RPCs", () => {
+    const at = (timestamp: bigint) => ({ number: timestamp, timestamp });
+    const heads = (primary: bigint | null, secondary: bigint | null) => ({
+      primary: primary === null ? null : at(primary),
+      secondary: secondary === null ? null : at(secondary),
+    });
+
+    test("the one to leave alone: more than 30 seconds behind, or without an answer", () => {
+      const w = new RpcWatch(quiet());
+      expect(w.check(undefined)).toBeNull();
+      expect(w.check(heads(100n, 130n))).toBeNull();
+      expect(w.check(heads(100n, 131n))).toBe("primary");
+      expect(w.check(heads(131n, 100n))).toBe("secondary");
+      expect(w.check(heads(null, 100n))).toBe("primary");
+      expect(w.check(heads(100n, null))).toBe("secondary");
+      expect(w.check(heads(null, null))).toBeNull();
+    });
+
+    test("one that is silent for three ticks is reported, and after an answer the count starts again", () => {
+      const a = quiet();
+      const w = new RpcWatch(a);
+      const silent = (n: number) => {
+        for (let i = 0; i < n; i++) w.check(heads(null, 200n));
+      };
+      silent(2);
+      expect(a.sent).toEqual([]);
+      silent(1);
+      expect(a.sent.map((x) => x.key)).toEqual(["rpcDown:primary"]);
+      w.check(heads(200n, 200n));
+      silent(2);
+      expect(a.sent).toHaveLength(1);
+      silent(1);
+      expect(a.sent).toHaveLength(2);
+    });
   });
 
   test("low balance, high reserve and a forced listing", async () => {

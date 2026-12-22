@@ -3,12 +3,12 @@ import type { Address } from "viem";
 import {
   type Action,
   actionKey,
-  claimKey,
   closeFinalAt,
   nextFirstSeen,
   pipelinePending,
   plan,
   plannableKeys,
+  planPayouts,
   runOrder,
 } from "../../src/planner.ts";
 import {
@@ -223,34 +223,42 @@ describe("listing", () => {
 });
 
 describe("pushes, delay and backoff", () => {
-  test("bounty over the threshold, treasury once a day, owed LP payouts, trader claims in chunks", () => {
-    const claims = Array.from({ length: 3 }, (_, i) => ({ account: addr(0x500 + i), amount: 1n }));
-    const ms = [market(0, { state: 1, live: false, claims })];
+  test("payouts: refused withdrawals, then each market's claims in chunks", () => {
+    const accounts = Array.from({ length: 3 }, (_, i) => addr(0x500 + i));
+    const claims = [
+      { market: addr(0x1000), accounts },
+      { market: addr(0x777), accounts: accounts.slice(0, 1) },
+    ];
+    const a = planPayouts({ claims, receivers: [addr(0x99)] }, { claimChunk: 2 });
+    expect(a.map(actionKey)).toEqual([
+      `claimWithdrawal:${addr(0x99)}`,
+      `claimMany:${addr(0x1000)}:0`,
+      `claimMany:${addr(0x1000)}:1`,
+      `claimMany:${addr(0x777)}:0`,
+    ]);
+    expect(a.map((x) => (x.kind === "claimMany" ? x.accounts.length : 0))).toEqual([0, 2, 1, 1]);
+  });
+
+  test("below the reserve nothing is sent but what settles, sweeps and lists", () => {
+    const pool = { ...snap().pool, maturedQueuePending: true, queued: 80 };
     const s = snap({
       now: CLOSE + 4_000,
+      balance: 99n,
       bountyOwed: 5_000_000n,
       treasuryOwed: 1n,
-      owedWithdrawals: [{ receiver: addr(0x99), amount: 7n }],
-      days: [finishedDay({ markets: ms, marketCount: 1 })],
-      deferredClaims: [
-        { market: addr(0x777), dayId: D - 30, claims: [{ account: addr(0x501), amount: 2n }] },
-      ],
+      pool,
+      days: [day({ close: settled() }), day({ token: T2 })],
     });
-    const a = plan(s, { ...CFG, claimChunk: 2 }, MEM);
-    expect(kinds(a)).toEqual([
-      "claimBounty",
-      "claimTreasury",
-      "claimWithdrawal",
-      "claimMany",
-      "claimMany",
-      "claimMany",
-    ]);
-    const many = a.filter((x) => x.kind === "claimMany");
-    expect(many.map((x) => (x.kind === "claimMany" ? [x.chunk, x.accounts.length] : []))).toEqual([
-      [0, 2],
-      [1, 1],
-      [0, 1],
-    ]);
+    const cfg = { ...CFG, reserveWei: 100n };
+    expect(new Set(kinds(plan(s, cfg, MEM)))).toEqual(new Set(["settle", "settleClose"]));
+    expect(kinds(plan({ ...s, balance: 100n }, cfg, MEM))).toEqual(
+      expect.arrayContaining(["processQueue", "claimBounty", "claimTreasury"]),
+    );
+  });
+
+  test("bounty over the threshold, treasury once a day", () => {
+    const s = snap({ now: CLOSE + 4_000, bountyOwed: 5_000_000n, treasuryOwed: 1n });
+    expect(kinds(plan(s, CFG, MEM))).toEqual(["claimBounty", "claimTreasury"]);
     expect(
       kinds(
         plan({ ...s, bountyOwed: 4_999_999n }, CFG, {
@@ -259,7 +267,6 @@ describe("pushes, delay and backoff", () => {
         }),
       ),
     ).not.toContain("claimBounty");
-    expect(kinds(plan(s, { ...CFG, claimTraders: false }, MEM))).not.toContain("claimMany");
   });
 
   test("treasury at most once per UTC day", () => {
@@ -327,13 +334,11 @@ describe("pushes, delay and backoff", () => {
     expect(kinds(plan(sw(CLOSE + 500), CFG, MEM))).toEqual(["sweep"]);
   });
 
-  test("plannableKeys: what plan would emit with the delay served; the spare's own pushes only", () => {
-    const claims = [{ account: addr(0x501), amount: 1n }];
+  test("plannableKeys: what plan would emit with the delay served; the spare's own steps only", () => {
     const s = snap({
       now: CLOSE + 4_000,
       bountyOwed: 5_000_000n,
       treasuryOwed: 1n,
-      owedWithdrawals: [{ receiver: addr(0x99), amount: 7n }],
       pool: {
         tradedLive: 0n,
         maturedQueuePending: true,
@@ -343,18 +348,17 @@ describe("pushes, delay and backoff", () => {
         queueHead: 0n,
         queued: 80,
       },
-      days: [
-        finishedDay({ markets: [market(0, { state: 1, live: false, claims })], marketCount: 1 }),
-      ],
+      days: [finishedDay()],
     });
-    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, MEM)).toEqual(["claimBounty"]);
+    const own = ["processQueue", "claimBounty"];
+    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, MEM)).toEqual(own);
     expect(plannableKeys(s, CFG, MEM)).toEqual(plan(s, CFG, MEM).map(actionKey));
     // An action that only waits for its next try keeps its key; plan() leaves it out.
     const mem = { ...MEM, backoffUntil: new Map([["claimBounty", CLOSE + 5_000]]) };
-    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual(["claimBounty"]);
+    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual(own);
     expect(plan(s, CFG, mem).map(actionKey)).not.toContain("claimBounty");
     // Once it is no longer due, its wait keeps nothing.
-    const paid = { ...s, bountyOwed: 0n };
+    const paid = { ...s, bountyOwed: 0n, pool: { ...s.pool, maturedQueuePending: false } };
     expect(plannableKeys(paid, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual([]);
   });
 
@@ -397,29 +401,11 @@ describe("pushes, delay and backoff", () => {
     expect(kinds(plan(snap({ now: CLOSE + 330, days: [d] }), CFG, mem))).toEqual(["settleClose"]);
   });
 
-  test("claims back off per account: a deferred account leaves its chunk until its time", () => {
-    const [a, b, c] = [addr(0x501), addr(0x502), addr(0x503)];
-    const claims = [a, b, c].map((account) => ({ account, amount: 1n }));
-    const m = market(0, { state: 1, live: false, claims });
-    const s = (now: number) => snap({ now, days: [finishedDay({ markets: [m], marketCount: 1 })] });
-    const mem = { ...MEM, backoffUntil: new Map([[claimKey(m.address, b), CLOSE + 1_000]]) };
-    const cfg = { ...CFG, claimChunk: 2 };
-    const many = (now: number) => plan(s(now), cfg, mem).filter((x) => x.kind === "claimMany");
-    expect(many(CLOSE + 999).map((x) => x.kind === "claimMany" && x.accounts)).toEqual([[a, c]]);
-    expect(many(CLOSE + 1_000).map((x) => x.kind === "claimMany" && x.accounts)).toEqual([
-      [a, b],
-      [c],
-    ]);
-  });
-
-  test("the hot spare skips the non-urgent pushes but still claims the bounty", () => {
-    const claims = [{ account: addr(0x501), amount: 1n }];
-    const ms = [market(0, { state: 1, live: false, claims })];
+  test("the hot spare leaves the treasury to the primary, but works off the queue and claims its bounty", () => {
     const s = snap({
       now: CLOSE + 4_000,
       bountyOwed: 5_000_000n,
       treasuryOwed: 1n,
-      owedWithdrawals: [{ receiver: addr(0x99), amount: 7n }],
       pool: {
         tradedLive: 0n,
         maturedQueuePending: true,
@@ -429,17 +415,15 @@ describe("pushes, delay and backoff", () => {
         queueHead: 0n,
         queued: 80,
       },
-      days: [finishedDay({ markets: ms, marketCount: 1 })],
+      days: [finishedDay()],
     });
-    expect(kinds(plan(s, CFG, MEM))).toEqual([
-      "processQueue",
-      "claimBounty",
-      "claimTreasury",
-      "claimWithdrawal",
-      "claimMany",
-    ]);
-    const spareMem = { ...MEM, firstSeen: new Map([["claimBounty", s.now - 20]]) };
-    expect(kinds(plan(s, { ...CFG, actionDelaySeconds: 20 }, spareMem))).toEqual(["claimBounty"]);
+    expect(kinds(plan(s, CFG, MEM))).toEqual(["processQueue", "claimBounty", "claimTreasury"]);
+    const seen = (ago: number) =>
+      new Map(["claimBounty", "processQueue"].map((k) => [k, s.now - ago] as const));
+    const spare = (ago: number) =>
+      kinds(plan(s, { ...CFG, actionDelaySeconds: 20 }, { ...MEM, firstSeen: seen(ago) }));
+    expect(spare(19)).toEqual([]);
+    expect(spare(20)).toEqual(["processQueue", "claimBounty"]);
   });
 
   test("action keys", () => {
