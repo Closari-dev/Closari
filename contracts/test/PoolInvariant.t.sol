@@ -88,6 +88,9 @@ contract PoolHandler is Test {
     uint256 public queuePaid;
     uint256 public windowsOpened;
     uint256 public keeperDays;
+    uint256 public gifts; // plain transfers not booked yet
+    uint256 public booked;
+    uint256 public bookings;
 
     modifier tick() {
         ++calls;
@@ -216,6 +219,31 @@ contract PoolHandler is Test {
             } else if (frozen) {
                 ++frozenRefusals;
             }
+        }
+    }
+
+    /// @dev Anyone may send USDG to the pool; only the depositor books it, for all shares alike.
+    function gift(uint256 a, uint256 amt) external tick {
+        amt = bound(amt, 1, 50_000e6);
+        vm.prank(actors[a % N]);
+        usdg.transfer(address(hp), amt);
+        gifts += amt;
+    }
+
+    function book(uint256 a) external tick {
+        address who = actors[a % 2 == 0 ? N - 1 : a % N];
+        uint256 supply = hp.totalSupply();
+        bytes4 want = who != actors[N - 1]
+            ? HousePool.NotDepositor.selector
+            : supply < 1e6 ? HousePool.TooFewShares.selector : gifts == 0 ? IHousePool.ZeroAmount.selector : bytes4(0);
+        vm.prank(who);
+        try hp.bookTransfer() returns (uint256 amount) {
+            if (want != bytes4(0) || amount != gifts || hp.totalSupply() != supply) _fail("booked wrongly");
+            booked += amount;
+            gifts = 0;
+            ++bookings;
+        } catch (bytes memory e) {
+            if (want == bytes4(0) || _sel(e) != want) _fail("bookTransfer refused for an unexplained reason");
         }
     }
 
@@ -603,7 +631,7 @@ contract PoolInvariantTest is PoolFixture {
     function invariant_poolLedgerMarksAndSolvency() public view {
         assertEq(
             int256(hp.freeCash() + hp.reserved()),
-            int256(h.deposited()) - int256(h.withdrawn()) + h.pnl() + int256(h.poolFees()),
+            int256(h.deposited()) - int256(h.withdrawn()) + h.pnl() + int256(h.poolFees()) + int256(h.booked()),
             "I6"
         );
         uint256 n = h.allMarketsLength();
@@ -626,7 +654,11 @@ contract PoolInvariantTest is PoolFixture {
             from,
             "freezeFrom = min (haltTs - 1800) over markets traded since the traded count was last 0"
         );
-        assertGe(usdg.balanceOf(address(hp)), hp.freeCash() + hp.owedTotal(), "pool solvency");
+        assertEq(
+            usdg.balanceOf(address(hp)),
+            hp.freeCash() + hp.owedTotal() + h.gifts(),
+            "every USDG is booked, owed or a gift"
+        );
         assertGe(hp.balanceOf(address(hp)), hp.queuedShares(), "the pool holds every queued share");
         assertGe(
             usdg.balanceOf(address(fr)), fr.treasuryOwed() + fr.bountyFund() + fr.builderReserve(), "router solvency"
@@ -736,6 +768,10 @@ contract PoolInvariantTest is PoolFixture {
         h.payouts(5);
         h.listMonday();
         assertTrue(h.monListed());
+        h.gift(1, 400e6);
+        h.book(1); // refused: not the depositor
+        h.book(0);
+        assertEq(h.bookings(), 1);
         invariant_poolLedgerMarksAndSolvency();
         assertFalse(h.unexpected(), h.failure());
     }
