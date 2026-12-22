@@ -111,6 +111,13 @@ describe("error decoding and classes", () => {
     expect(classify(new Error("weird")).cls).toBe("alert");
   });
 
+  test("a listing the pool has no room for yet retries", () => {
+    for (const name of ["SweepsPending", "ReserveCapExceeded", "QueueFirst", "QueuePending"])
+      expect(classify(reverted(name))).toMatchObject({ cls: "retry", name });
+    // Clears only when the timelock changes a budget or a limit.
+    expect(classify(reverted("BudgetTooLarge"))).toMatchObject({ cls: "alert" });
+  });
+
   test("a listing at the cutoff edge or behind a late close retries", () => {
     expect(classify(reverted("TooLate", [7]))).toMatchObject({ cls: "retry", name: "TooLate" });
     expect(classify(reverted("TooLate"))).toMatchObject({ cls: "retry", name: "TooLate" });

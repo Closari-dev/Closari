@@ -10,6 +10,7 @@ import {
   encodeEventTopics,
   type Hex,
   HttpRequestError,
+  parseAbi,
 } from "viem";
 import { ERROR_ABI, housePoolAbi } from "../../src/abis.ts";
 import { Executor, HINT_RETRY_MS, HINT_TRIES } from "../../src/executor.ts";
@@ -256,5 +257,80 @@ describe("executor", () => {
     expect((await h.ex.run(a, snap({ days: [d] }))).status).toBe("alert");
     // HINT_TRIES - 1 pauses: none before the earliest try, none after the last.
     expect(performance.now() - t0).toBeGreaterThanOrEqual(40 * (HINT_TRIES - 1) - 5);
+  });
+});
+
+describe("listDay while the asset's feed cannot be read", () => {
+  const a: Action = {
+    kind: "listDay",
+    token: addr(0xa1),
+    dayId: 20784,
+    forced: false,
+    pending: [],
+    due: 0,
+  };
+  const ok = { status: "success", logs: [] };
+  const proxyReverts = () => new ExecutionRevertedError({ message: "proxy disabled" });
+  /** The allow-list answers with the feed; `feed` is the proxy's own answer. */
+  const reads = (feed: () => unknown) => async (p: { functionName: string }) => {
+    if (p.functionName === "asset") return { clFeed: addr(0xfeed) };
+    return feed();
+  };
+  const fails = (e: Error) => () => {
+    throw e;
+  };
+  /** The listing as viem reports it: the proxy's own text comes through the factory. */
+  const listing = () =>
+    new BaseError("call reverted", {
+      cause: new ContractFunctionRevertedError({
+        abi: ERROR_ABI,
+        data: encodeErrorResult({
+          abi: parseAbi(["error Error(string)"]),
+          errorName: "Error",
+          args: ["proxy disabled"],
+        }),
+        functionName: "listDay",
+      }),
+    });
+
+  test("waits and tries again: no alert for each try", async () => {
+    const h = harness(ok, [listing()], reads(fails(proxyReverts())));
+    expect(await h.ex.run(a, snap())).toMatchObject({
+      status: "retry",
+      errorName: "FeedUnreadable",
+    });
+    expect(h.alerts.sent).toEqual([]);
+  });
+
+  test("an unknown revert stays an alert when the feed answers, or when the node does not", async () => {
+    const answers = reads(() => [1n, 1n, 0n, 1n, 1n]);
+    const down = reads(fails(new HttpRequestError({ url: "http://rpc.invalid", body: {} })));
+    for (const read of [answers, down]) {
+      const h = harness(ok, [listing()], read);
+      expect((await h.ex.run(a, snap())).status).toBe("alert");
+      expect(h.alerts.sent.map((x) => x.key)).toEqual(["action:listDay:Error"]);
+    }
+  });
+
+  test("the contracts' own errors keep their class, whatever the feed does", async () => {
+    const cases: [string, string][] = [
+      ["BadReferencePrice", "alert"],
+      ["SweepsPending", "retry"],
+      ["TooLate", "retry"],
+    ];
+    for (const [name, status] of cases) {
+      const h = harness(ok, [reverted(name)], reads(fails(proxyReverts())));
+      expect(await h.ex.run(a, snap())).toMatchObject({ status, errorName: name });
+    }
+  });
+
+  test("only a listing asks the feed", async () => {
+    let asked = 0;
+    const h = harness(ok, [listing()], async () => {
+      asked++;
+      throw proxyReverts();
+    });
+    expect((await h.ex.run(sweep, snap())).status).toBe("alert");
+    expect(asked).toBe(0);
   });
 });

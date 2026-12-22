@@ -626,6 +626,21 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
   never 0 on a day listed under this rule; no reader treats 0 in a special way), M5b and M6 texts that say the strikes
   are set around the previous close, M8a replay (the reference of a token-day is the latest round at its listing).
 
+#### 2026-12-22 — IMarketFactory.listDay and MarketSkipped: comments only, when a day can be listed
+
+- Change: NatSpec only, no ABI change to any interface. `listDay` refuses from the session's open on (`TooLate`; before,
+  from 70 minutes before the close). It refuses while the pool's deposits are frozen, which is while a traded market of an
+  earlier day is unswept: `SweepsPending`, an error declared in `MarketFactory` itself. A budget the pool refuses with
+  `ReserveCapExceeded` or `QueueFirst` reverts the whole listing with the pool's own error; skip reason 3 is left for
+  refusals that do not clear with a sweep or a queue run (`BudgetTooLarge`, a USDG freeze).
+- Why: opening prices assume a full day of volatility, so a listing late in the session is worth 1,300 to 2,100 USDG per
+  token-day to an informed lister. Whoever listed a day before the sweeps could fix it at one of seven markets, or keep
+  deposits and the withdrawal queue closed day after day with one small trade (final review of M8s, N1 to N3; Chainlink
+  settlement spec §8, C33 to C35).
+- Affects: M4 keeper (cutoff at the open; `SweepsPending`, `ReserveCapExceeded` and `QueueFirst` are wait and try again),
+  M7 §2 (the listing order is a gate on chain now), `DeployLocal` and the devnet reset (no day to list during a session),
+  M8 seed rule (a seed for one day needs all sweeps before the next listing).
+
 ## 11. Off-chain changes
 
 ### 11.1 Keeper (`apps/keeper`)

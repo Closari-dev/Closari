@@ -200,14 +200,15 @@ describe("listing", () => {
     expect(
       plan(snap({ now, tokens: [{ token: T2, listed: false }], candidates: [cand()] }), CFG, MEM),
     ).toEqual([]);
-    expect(plan(snap({ now: mon.closeTs - 4_200, candidates: [cand()] }), CFG, MEM)).toEqual([]);
+    expect(plan(snap({ now: mon.openTs, candidates: [cand()] }), CFG, MEM)).toEqual([]);
   });
 
-  test("the cutoff: listing allowed at closeTs - 4,201, refused at closeTs - 4,200", () => {
-    expect(kinds(plan(snap({ now: mon.closeTs - 4_201, candidates: [cand()] }), CFG, MEM))).toEqual(
-      ["listDay"],
-    );
-    expect(plan(snap({ now: mon.closeTs - 4_200, candidates: [cand()] }), CFG, MEM)).toEqual([]);
+  test("the cutoff: listing allowed one second before the open, refused from the open on", () => {
+    expect(kinds(plan(snap({ now: mon.openTs - 1, candidates: [cand()] }), CFG, MEM))).toEqual([
+      "listDay",
+    ]);
+    for (const now of [mon.openTs, mon.openTs + 1, mon.closeTs - 1])
+      expect(plan(snap({ now, candidates: [cand()] }), CFG, MEM)).toEqual([]);
   });
 
   test("one listing per token per tick, earliest day first", () => {
