@@ -111,6 +111,7 @@ describe("test list", () => {
       "services:test",
       "site:e2e",
       "test:ts",
+      "testnet:e2e",
     ]);
   });
 
