@@ -1,10 +1,11 @@
-// The planted cases are worked out by hand in src/synthetic.ts. Here the dataset's files are replayed with
-// @closari/core's rule functions, and each result must equal the one written by hand.
+// The planted cases are worked out by hand in src/synthetic.ts. Here the reference run replays the dataset's files, and
+// each result must equal the one written by hand.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type proof, settlement, strikes } from "@closari/core";
+import { type proof, settlement } from "@closari/core";
 import { readDataset, renderDataset, verifyDataset } from "../../src/dataset.ts";
+import { type Past, RULES, type Rules, replay } from "../../src/reference.ts";
 import { syntheticDataset } from "../../src/synthetic.ts";
 import type { Case, Expected } from "../../src/types.ts";
 
@@ -14,133 +15,27 @@ const cases = d.manifest.cases as Case[];
 const { VoidReason } = settlement;
 
 type Round = settlement.Round;
-/** The rules under test. A variant below changes one of them, to prove that the data would show the mistake. */
-type Rules = {
-  close: (rounds: Round[], closeTs: number, phase: bigint) => Round | null;
-  guards: (i: settlement.GuardInput) => number;
-  scheduled: (t: proof.TokenState, snapshot: bigint, from: number, closeTs: number) => boolean;
-  /** The reference taken from the close of the day before, or null to read the feed. */
-  stored: (price8: bigint, snapshot: bigint, now: bigint) => bigint | null;
-  /** Days the reference passes over to reach an older close. The right rule passes over none. */
-  passOver: ("void" | "unlisted")[];
-  tie: (s8: bigint, edge8: bigint, band: number) => boolean;
-};
-const RULES: Rules = {
-  close: settlement.closeRule,
-  guards: settlement.closeGuards,
-  // Settlement spec §4.4, guard 1: a change that takes effect from the listing up to an hour after the bell.
-  scheduled: (t, snapshot, from, closeTs) =>
-    t.newUIMultiplier !== snapshot &&
-    t.effectiveAt >= BigInt(from) &&
-    t.effectiveAt <= BigInt(closeTs + settlement.CA_AFTER),
-  // Settlement spec §8: a stored close counts only while the multiplier is the one its day was listed with.
-  stored: (price8, snapshot, now) => (snapshot === now ? price8 : null),
-  passOver: [],
-  tie: settlement.tieZone,
-};
+type Listed = Exclude<Expected, { refused: string }>;
 
 const known = (t: proof.TokenState | "unknown" | undefined): proof.TokenState => {
   if (t === undefined || t === "unknown")
     throw new Error("the synthetic token state is always known");
   return t;
 };
+const listedOn = (ticker: string, iso: string): Listed =>
+  cases.find((c) => c.ticker === ticker && c.iso === iso)?.expected as Listed;
 
-/** One token-day from the dataset's files. Earlier days are taken from their hand-written results, so a wrong rule
- *  shows on the days that test it and does not spread to the days after them. */
-function replayDay(c: Case, rules: Rules): Expected {
-  const spec = d.manifest.tickers.find((t) => t.ticker === c.ticker);
-  const i = d.sessions.findIndex((s) => s.iso === c.iso);
-  const session = d.sessions[i];
-  const blocks = d.blocks.find((b) => b.iso === c.iso);
-  if (!spec || !session || !blocks) throw new Error(`no data for ${c.ticker} ${c.iso}`);
-  const tokenOn = (iso: string) => d.tokens[c.ticker]?.find((t) => t.iso === iso);
-  const visible = (ts: number) => (d.rounds[c.ticker] ?? []).filter((r) => r.updatedAt <= ts);
-  // The file is ordered by round id, so the last visible round is the proxy's latest one, in the current phase.
-  const latestAt = (ts: number) => visible(ts).at(-1) as Round;
-
-  // The listing: accepted by the factory, then the reference (settlement spec §8, C32).
-  const listed = known(tokenOn(c.iso)?.listing);
-  const snapshot = listed.uiMultiplier;
-  expect(listed.oraclePaused).toBe(false);
-  if (listed.newUIMultiplier !== snapshot)
-    expect(listed.effectiveAt).toBeGreaterThan(session.closeTs + settlement.CA_AFTER);
-  let reference: Expected["reference"] | null = null;
-  for (const s of d.sessions.slice(Math.max(0, i - 3), i).reverse()) {
-    const e = cases.find((x) => x.ticker === c.ticker && x.iso === s.iso)?.expected.close;
-    if (!e) {
-      if (rules.passOver.includes("unlisted")) continue;
-      break;
-    }
-    // A day that nobody could settle is final only once voidExpired works: from closeTs + 7,201.
-    if (e.dayVoid === "NO_PRICE")
-      expect(blocks.listing.ts).toBeGreaterThan(s.closeTs + settlement.SETTLE_WINDOW + 1);
-    if (e.dayVoid !== "NONE" && rules.passOver.includes("void")) continue;
-    if (e.dayVoid !== "NONE") break;
-    const p = rules.stored(BigInt(e.price8), known(tokenOn(s.iso)?.listing).uiMultiplier, snapshot);
-    if (p !== null) reference = { price8: String(p), roundId: "0", closeOf: s.iso };
-    break;
-  }
-  if (!reference) {
-    const now = blocks.listing.ts;
-    const latest = latestAt(now);
-    const tickPrice8 = BigInt(spec.tickPrice8);
-    expect(settlement.bootstrapReference({ ...latest, now, tickPrice8 })).toBeNull();
-    reference = { price8: String(latest.answer), roundId: String(latest.roundId), closeOf: null };
-  }
-
-  // The strikes and edges.
-  const ref8 = BigInt(reference.price8);
-  const at = (bps: readonly number[]) => strikes.positional(ref8, bps, BigInt(spec.tickPrice8));
-  const above = at(strikes.LAUNCH_STRIKE_BPS);
-  const edges = at(strikes.LAUNCH_EDGE_BPS);
-  expect([...above, ...edges]).not.toContain(0n);
-  expect(settlement.rangeBucketNarrow(edges, spec.tieBandBps)).toBe(false);
-
-  // The close, as the settling block sees it.
-  const settling = blocks.settlement.ts;
-  const token = known(tokenOn(c.iso)?.settlement);
-  const round = rules.close(
-    visible(settling),
-    session.closeTs,
-    settlement.phaseOf(latestAt(settling).roundId),
-  );
-  const dayVoid = !round
-    ? VoidReason.NO_PRICE
-    : rules.guards({
-        corpAction:
-          token.uiMultiplier !== snapshot ||
-          rules.scheduled(token, snapshot, blocks.listing.ts, session.closeTs),
-        oraclePaused: token.oraclePaused,
-        answer: round.answer,
-        updatedAt: round.updatedAt,
-        closeTs: session.closeTs,
-        refPrice8: ref8,
-      });
-  const price8 = round ? settlement.storedPrice8(round.answer) : 0n;
-  const outcome = (kind: settlement.KindName, es: bigint[]) => {
-    if (dayVoid === VoidReason.NONE && es.some((e) => rules.tie(price8, e, spec.tieBandBps)))
-      return "TIE_ZONE";
-    // With the ties taken out above, a band of 0 leaves core's rule for the day void and the winner.
-    const band = rules.tie === settlement.tieZone ? spec.tieBandBps : 0;
-    const o = settlement.marketOutcome(kind, es, { price8, dayVoid }, band);
-    return (o.winner ?? o.voidReason) as Expected["range"]["outcome"];
-  };
-  return {
-    reference,
-    close: {
-      roundId: String(round?.roundId ?? 0),
-      price8: String(price8),
-      dayVoid: settlement.voidReasonName(dayVoid),
-    },
-    above: above.map((e) => ({ strike8: String(e), outcome: outcome("ABOVE", [e]) })),
-    range: { edges8: edges.map(String), outcome: outcome("RANGE", edges) },
-  };
-}
-
+const written = cases.map(({ ticker, iso, expected }) => ({
+  ticker,
+  iso,
+  token: "read",
+  ...expected,
+}));
+/** The token-days on which a replay with this rule differs from the results written by hand. */
 const wrongDays = (change: Partial<Rules>): string[] =>
-  cases
-    .filter((c) => !Bun.deepEquals(replayDay(c, { ...RULES, ...change }), c.expected))
-    .map((c) => `${c.ticker} ${c.iso}`);
+  replay(d, { ...RULES, ...change })
+    .filter((r, i) => !Bun.deepEquals(r, written[i]))
+    .map((r) => `${r.ticker} ${r.iso}`);
 
 describe("the committed synthetic dataset", () => {
   test("is what the generator writes, byte for byte, and verifies", () => {
@@ -215,6 +110,14 @@ describe("the planted cases", () => {
       "tie-range-upper-edge": ["SYNA 2026-11-19", "SYNA 2026-11-25", "SYNA 2026-12-03"],
       "tie-at-the-band-boundary": ["SYNA 2026-11-20", "SYNA 2026-11-25", "SYNA 2026-12-03"],
       "corporate-action-within-an-hour-after-the-bell": ["SYNB 2026-12-01"],
+      "reference-written-after-the-bell-before": [
+        "SYNA 2026-11-19",
+        "SYNA 2026-11-24",
+        "SYNA 2026-12-03",
+      ],
+      "reference-from-a-new-phase": ["SYNB 2026-11-19"],
+      "late-listing-after-an-overnight-move": ["SYNB 2026-12-04"],
+      "listing-refused-by-the-close-before": ["SYNC 2026-11-25"],
       "reference-after-a-void-day": [
         ...["SYNB 2026-11-23", "SYNB 2026-11-24", "SYNB 2026-11-25", "SYNB 2026-12-02"],
         "SYNC 2026-12-04",
@@ -234,23 +137,30 @@ describe("the planted cases", () => {
   test("a tie plant names exactly the strikes and edges that tie", () => {
     const names = ["minus-500", "minus-300", "minus-150", "plus-150", "plus-300", "plus-500"];
     for (const c of cases) {
-      const ties = c.expected.above
+      const ties = ("above" in c.expected ? c.expected.above : [])
         .map((m, k) => (m.outcome === "TIE_ZONE" ? `tie-strike-${names[k]}` : ""))
         .filter(Boolean);
       expect(c.plants.filter((p) => p.startsWith("tie-strike-"))).toEqual(ties);
     }
   });
 
-  test("over the missed day the token moves 5%, and the next reference has the move in it", () => {
-    const on = (iso: string) => cases.find((c) => c.ticker === "SYNC" && c.iso === iso)?.expected;
-    const before = BigInt(on("2026-11-19")?.close.price8 ?? 0);
-    const after = BigInt(on("2026-11-23")?.reference.price8 ?? 0);
-    expect(after * 100n).toBe(before * 105n);
+  test("the price moves 5% over the missed day and over the night, and each reference has it", () => {
+    const missed = BigInt(listedOn("SYNC", "2026-11-19").close.price8);
+    expect(BigInt(listedOn("SYNC", "2026-11-23").reference.price8) * 100n).toBe(missed * 105n);
+    const evening = BigInt(listedOn("SYNB", "2026-12-03").close.price8);
+    expect(BigInt(listedOn("SYNB", "2026-12-04").reference.price8) * 100n).toBe(evening * 95n);
+  });
+
+  test("the replay gives one result for each token-day of the dataset, by ticker and day", () => {
+    const days = replay(d).map((r) => `${r.ticker} ${r.iso}`);
+    expect(days).toEqual(cases.map((c) => `${c.ticker} ${c.iso}`));
+    expect(days).toHaveLength(verifyDataset(DIR).tokenDays);
   });
 
   for (const c of cases)
     test(`${c.ticker} ${c.iso}: core agrees with the result worked out by hand`, () => {
-      expect(replayDay(c, RULES)).toEqual(c.expected);
+      const mine = replay(d).find((r) => r.ticker === c.ticker && r.iso === c.iso);
+      expect(mine).toEqual({ ticker: c.ticker, iso: c.iso, token: "read", ...c.expected });
     });
 });
 
@@ -296,10 +206,8 @@ describe("the token states", () => {
 
 // Each wrong rule must change exactly the token-days planted for it. The lists were written down before the test ran.
 describe("the plants catch a wrong rule", () => {
-  const closeAt = (pick: (rounds: Round[], closeTs: number, phase: bigint) => Round | null) => ({
-    close: pick,
-  });
-  const newest = (rounds: Round[]) =>
+  const closeAt = (closeRound: Rules["closeRound"]) => ({ closeRound });
+  const newest = (rounds: readonly Round[]) =>
     rounds.reduce<Round | null>((a, r) => (a && a.updatedAt > r.updatedAt ? a : r), null);
 
   test("the right rules give no difference", () => expect(wrongDays({})).toEqual([]));
@@ -329,7 +237,8 @@ describe("the plants catch a wrong rule", () => {
     const current = closeAt((r, c, p) =>
       newest(r.filter((x) => settlement.phaseOf(x.roundId) === p && x.updatedAt <= c)),
     );
-    expect(wrongDays(current)).toEqual(["SYNB 2026-11-18"]);
+    // Nobody could settle Nov 18 then, and Nov 19 is listed before voidExpired works.
+    expect(wrongDays(current)).toEqual(["SYNB 2026-11-18", "SYNB 2026-11-19"]);
   });
 
   test("phases older than the previous one", () => {
@@ -345,50 +254,77 @@ describe("the plants catch a wrong rule", () => {
 
   test("a band that leaves out its boundary, or is measured on the strike", () => {
     const { absDiff } = settlement;
-    const strict = (s: bigint, e: bigint, b: number) => absDiff(s, e) * 10_000n < BigInt(b) * s;
-    expect(wrongDays({ tie: strict })).toEqual(["SYNA 2026-11-20", "SYNA 2026-11-25"]);
-    const onStrike = (s: bigint, e: bigint, b: number) => absDiff(s, e) * 10_000n <= BigInt(b) * e;
-    expect(wrongDays({ tie: onStrike })).toEqual([
-      "SYNA 2026-11-23",
-      "SYNA 2026-11-25",
-      "SYNA 2026-12-03",
-    ]);
+    const tie = (ties: (s: bigint, e: bigint, b: bigint) => boolean): Partial<Rules> => ({
+      // A band of 0 leaves core's rule for the day void and the winner.
+      outcome: (kind, es, close, band) =>
+        close.dayVoid === VoidReason.NONE && es.some((e) => ties(close.price8, e, BigInt(band)))
+          ? { state: "VOIDED", winner: null, voidReason: "TIE_ZONE" }
+          : settlement.marketOutcome(kind, es, close, 0),
+    });
+    expect(wrongDays(tie((s, e, b) => absDiff(s, e) * 10_000n <= b * s))).toEqual([]);
+    const strict = tie((s, e, b) => absDiff(s, e) * 10_000n < b * s);
+    expect(wrongDays(strict)).toEqual(["SYNA 2026-11-20", "SYNA 2026-11-25"]);
+    const onStrike = tie((s, e, b) => absDiff(s, e) * 10_000n <= b * e);
+    expect(wrongDays(onStrike)).toEqual(["SYNA 2026-11-23", "SYNA 2026-11-25", "SYNA 2026-12-03"]);
   });
 
   test("a stale limit one second too short, or missing", () => {
     const guards = (change: (i: settlement.GuardInput) => Partial<settlement.GuardInput>) => ({
-      guards: (i: settlement.GuardInput) => settlement.closeGuards({ ...i, ...change(i) }),
+      closeGuards: (i: settlement.GuardInput) => settlement.closeGuards({ ...i, ...change(i) }),
     });
     expect(wrongDays(guards((i) => ({ updatedAt: i.updatedAt - 1 })))).toEqual(["SYNA 2026-12-02"]);
     expect(wrongDays(guards((i) => ({ updatedAt: i.closeTs })))).toEqual(["SYNA 2026-12-04"]);
-    // Without the jump guard; SYNC's mis-scaled round is above int64 and still caught.
-    expect(wrongDays(guards((i) => ({ refPrice8: i.answer })))).toEqual(["SYNB 2026-11-20"]);
+    // Without the jump guard; SYNC's mis-scaled round is above int64 and still caught. SYNB's then bounds Nov 23.
+    expect(wrongDays(guards((i) => ({ refPrice8: i.answer })))).toEqual([
+      "SYNB 2026-11-20",
+      "SYNB 2026-11-23",
+    ]);
     expect(wrongDays(guards(() => ({ oraclePaused: false })))).toEqual(["SYNB 2026-11-24"]);
   });
 
-  test("a stored close used after the multiplier changed, as it is or multiplied", () => {
-    // After the split and the other steps the day before is void, so the feed is read in any case.
-    expect(wrongDays({ stored: (p) => p })).toEqual(["SYNC 2026-11-24"]);
-    expect(wrongDays({ stored: (p, was, now) => (p * now) / was })).toEqual(["SYNC 2026-11-24"]);
-  });
-
-  test("a stored close from before a void day or an unlisted day", () => {
-    expect(wrongDays({ passOver: ["void"] })).toEqual([
-      ...["SYNB 2026-11-23", "SYNB 2026-11-24", "SYNC 2026-12-04"],
-    ]);
-    expect(wrongDays({ passOver: ["unlisted"] })).toEqual([
-      ...["SYNA 2026-11-30", "SYNB 2026-11-30", "SYNC 2026-11-23", "SYNC 2026-11-30"],
-    ]);
-  });
-
-  test("a stored close from before the split, multiplied or not", () => {
+  test("a reference that is the close of the day before, as it is or multiplied", () => {
     const days = [
-      ...["SYNB 2026-11-23", "SYNB 2026-11-24", "SYNB 2026-12-02"],
-      ...["SYNC 2026-11-19", "SYNC 2026-11-24", "SYNC 2026-12-02", "SYNC 2026-12-04"],
+      ...["SYNA 2026-11-24", "SYNA 2026-12-03", "SYNB 2026-11-19", "SYNB 2026-12-04"],
+      ...["SYNC 2026-11-24", "SYNC 2026-11-25"],
     ];
-    expect(wrongDays({ passOver: ["void"], stored: (p) => p })).toEqual(days);
-    const multiplied = (p: bigint, was: bigint, now: bigint) => (p * now) / was;
-    expect(wrongDays({ passOver: ["void"], stored: multiplied })).toEqual(days);
+    const stored = (price: (close: bigint, closeTs: number) => bigint): Partial<Rules> => ({
+      listingRound: (visible, past) => {
+        const latest = visible.at(-1) as Round;
+        const close = RULES.listingBound(past);
+        const { closeTs = 0 } = past[0] ?? {};
+        return close === null ? latest : { ...latest, answer: price(close, closeTs) };
+      },
+    });
+    expect(wrongDays(stored((close) => close))).toEqual(days);
+    // Nov 23 to Nov 24 is the only change of SYNC's multiplier between two days that both close.
+    const NOV_23 = 1_795_467_600;
+    const step = stored((close, t) => (t === NOV_23 ? (close * 102n) / 100n : close));
+    expect(wrongDays(step)).toEqual(days);
+  });
+
+  test("a reference that is the last round before the previous bell, not before the listing", () => {
+    const early: Partial<Rules> = {
+      listingRound: (visible, past) =>
+        visible.filter((r) => r.updatedAt <= (past[0]?.closeTs ?? 0)).at(-1),
+    };
+    expect(wrongDays(early)).toEqual([
+      ...["SYNA 2026-11-19", "SYNA 2026-11-24", "SYNA 2026-12-03"],
+      ...["SYNB 2026-11-17", "SYNB 2026-11-19", "SYNB 2026-11-23", "SYNB 2026-11-24"],
+      ...["SYNB 2026-11-25", "SYNB 2026-12-02", "SYNB 2026-12-04"],
+      ...["SYNC 2026-11-19", "SYNC 2026-11-23", "SYNC 2026-11-24", "SYNC 2026-11-25"],
+      ...["SYNC 2026-12-02", "SYNC 2026-12-04"],
+    ]);
+  });
+
+  test("a reference that is the newest round, whatever aggregator wrote it", () => {
+    const anyPhase = { listingRound: (visible: Round[]) => newest(visible) ?? undefined };
+    expect(wrongDays(anyPhase)).toEqual(["SYNB 2026-11-20"]);
+  });
+
+  test("a listing without the bound, or bounded by a void day's price", () => {
+    expect(wrongDays({ listingBound: () => null })).toEqual(["SYNC 2026-11-25"]);
+    const evenVoid = { listingBound: ([before]: Past[]) => before?.day?.price8 ?? null };
+    expect(wrongDays(evenVoid)).toEqual(["SYNB 2026-11-23"]);
   });
 
   test("a scheduled change that is ignored, cut off a second early, or never cut off", () => {

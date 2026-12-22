@@ -1,5 +1,5 @@
 // The days a replay dataset covers (M8 spec §6.2). Only full trading days are listed, so an early close never counts
-// towards a window; it stays in the session list, because the day after it cannot take a stored close as its reference.
+// towards a window; it stays in the session list, because no close bounds the listing of the day after it.
 import { calendar, settlement } from "@closari/core";
 
 const { dayIdOf, isoOf, sessionFor, sessionsBetween } = calendar;

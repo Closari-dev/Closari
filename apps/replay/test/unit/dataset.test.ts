@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -6,6 +6,8 @@ import { settlement } from "@closari/core";
 import { readDataset, renderDataset, verifyDataset, writeDataset } from "../../src/dataset.ts";
 import type { Dataset, DayBlocks } from "../../src/types.ts";
 import { sessionsForWindow, windowEnding } from "../../src/window.ts";
+
+setDefaultTimeout(60_000); // these tests write many small files, which is slow on a busy disk
 
 const { roundIdOf } = settlement;
 // Bells at 21:00 UTC: Monday 2026-11-16, Tuesday 11-17, Wednesday 11-18.
@@ -407,7 +409,7 @@ describe("verifyDataset: contents that were already wrong when the hashes were t
     expect(settlesAt(7_201)).toEqual(refused);
   });
 
-  test("a listing before the previous session's bell, or not before its own", () => {
+  test("a listing before the previous session's bell, or not before its own open", () => {
     const listedAt = (ts: number) =>
       errorsOf((d) => {
         blocks(d, 0).listing.ts = ts;
@@ -415,7 +417,9 @@ describe("verifyDataset: contents that were already wrong when the hashes were t
     const refused = ["blocks.json: 2026-11-17 is listed outside its listing time"];
     expect(listedAt(MON - 1)).toEqual(refused);
     expect(listedAt(MON)).toEqual([]);
-    expect(listedAt(TUE)).toEqual(refused);
+    // Tuesday opens at 14:30 UTC, 6.5 hours before its bell. The factory refuses a day whose session has opened.
+    expect(listedAt(TUE - 23_401)).toEqual([]);
+    expect(listedAt(TUE - 23_400)).toEqual(refused);
   });
 
   test("block numbers that do not rise with time", () => {

@@ -16,7 +16,7 @@ bun run replay verify [id]   # check one dataset, or all of them
 | File                       | Holds                                                                                                                                                                                                                                   |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `manifest.json`            | Window, tickers with their tick and tie band, sources, collector version, RPC kind, sha256 of every other file. Synthetic data also lists its cases with their expected results, and the token-days it leaves out on purpose (`missed`) |
-| `sessions.json`            | Every session from three before the window to its end. Early closes are in the list with `listed: false`: they get no markets, so the day after one cannot take a stored close as its reference                                         |
+| `sessions.json`            | Every session from three before the window to its end. Early closes are in the list with `listed: false`: they get no markets, so no close bounds the listing of the day after one                                                      |
 | `blocks.json`              | For each listed day, the listing block and the settling block, with their timestamps                                                                                                                                                    |
 | `chainlink/<ticker>.jsonl` | Every round from the opening of the earliest session, by round id, and the opening round of every phase                                                                                                                                 |
 | `tokens/<ticker>.jsonl`    | For each listed day, the token's state at those two blocks, or `unknown`                                                                                                                                                                |
@@ -27,7 +27,7 @@ bun run replay verify [id]   # check one dataset, or all of them
   the highest one with a visible round, even when an older phase's aggregator wrote the last round.
 - When a phase opened before the dataset starts, its round ids jump once, right after its opening round. The rounds in
   the gap exist on chain but were not collected: code that searches rounds by id must not take them for missing.
-- A token-day in `missed` must not be listed. It has no token line, and the next day finds no stored close. Only synthetic
+- A token-day in `missed` must not be listed. It has no token line, and no close bounds the next day's reference. Only synthetic
   data can have any.
 - Prices are token prices, as the feed writes them: share price times the token's multiplier. A share split does not
   move them. No price is ever multiplied by a multiplier.
@@ -50,11 +50,12 @@ newest day whose settle window has passed, so that none of its results can still
 ## The synthetic dataset
 
 Twelve days (2026-11-17 to 2026-12-04) of three made-up tickers. SYNA covers the seconds around the bell, the tie bands
-and the heartbeat; SYNB covers phase changes and references after void days; SYNC covers a 3:1 split, two dividend steps
-and a missed day over which the token moves 5%. It is not market data.
+and the heartbeat; SYNB covers phase changes, listings after void days and a late listing after an overnight move; SYNC
+covers a 3:1 split, two dividend steps, a missed day over which the token moves 5% and a refused listing. It is not market
+data.
 
-A day's reference is the stored close of the trading day directly before, when that day was listed, is not void, and was
-listed with today's multiplier. In every other case it is the feed's latest round when the day is listed.
+A day's reference is always the feed's latest round when the day is listed. The close of the trading day directly before,
+when that day was listed and is not void, only bounds it: less than half of it, or more than twice, refuses the listing.
 
 The results in `src/synthetic.ts` were worked out by hand, with the arithmetic next to each day. The tests replay the
 files with `@closari/core` and compare. They also run wrong versions of each rule and check that exactly the days planted

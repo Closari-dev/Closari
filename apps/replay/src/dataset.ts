@@ -8,7 +8,6 @@ import {
   type DayBlocks,
   FORMAT,
   type Manifest,
-  SETTLE_DELAY,
   type TokenDay,
   type TokenRead,
 } from "./types.ts";
@@ -266,11 +265,14 @@ function blockErrors(blocks: readonly DayBlocks[], sessions: readonly DatasetSes
   let last: BlockRef = { ts: 0, block: 0 };
   for (const { iso, listing, settlement: settle } of blocks) {
     const i = sessions.findIndex((s) => s.iso === iso);
-    const { closeTs } = sessions[i] as DatasetSession;
+    const { openTs, closeTs } = sessions[i] as DatasetSession;
     const before = sessions[i - 1] as DatasetSession;
-    if (listing.ts < before.closeTs || listing.ts >= closeTs)
+    if (listing.ts < before.closeTs || listing.ts >= openTs)
       errors.push(`blocks.json: ${iso} is listed outside its listing time`);
-    if (settle.ts <= closeTs + SETTLE_DELAY || settle.ts > closeTs + settlement.SETTLE_WINDOW)
+    if (
+      settle.ts <= closeTs + settlement.SETTLE_DELAY ||
+      settle.ts > closeTs + settlement.SETTLE_WINDOW
+    )
       errors.push(`blocks.json: ${iso} settles outside its settle window`);
     if (!rises(last, listing) || !rises(listing, settle))
       errors.push(`blocks.json: ${iso} has block numbers that do not rise with time`);
