@@ -173,6 +173,9 @@ if inside /bin/ls /run/docker.sock >/dev/null 2>&1; then fail "it sees Docker's 
 step "The devnet's deploy script keeps off"
 if "$REPO/infra/shared-host/deploy.sh" example.invalid; then fail "deploy.sh did not refuse"; fi
 
+step "Repeated while mainnet runs: its own ports are no obstacle"
+echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/repeat.log" 2>&1 || { cat "$RUNNER_TEMP/repeat.log"; fail "the repeated switch"; }
+
 step "And back"
 echo "stop mainnet" | sudo "$HERE/switch-to-devnet.sh"
 systemctl is-active --quiet closari-devnet || fail "the devnet does not run"

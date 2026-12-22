@@ -279,8 +279,10 @@ before "nginx follows last" "enable --now closari-mainnet-keeper" "systemctl rel
 not_called "nothing of another project is touched" 'otherproject'
 grep -q 'server { }' /etc/nginx/sites-enabled/otherproject; ok "another project's vhost is as it was" $?
 ! grep -q closari-keeper /var/lib/closari-switch/devnet-units; ok "a unit that did not run is not remembered" $?
+echo "LISTEN 0 512 127.0.0.1:18620 0.0.0.0:*" >/tmp/listening # mainnet's own API, by now
 run_script switch-to-mainnet.sh 4663
 ok "a second run ends well" "$CODE"
+rm /tmp/listening
 grep -q closari-devnet /var/lib/closari-switch/devnet-units; ok "it still knows what ran before the switch" $?
 
 # ---- what a silent or half-stopped host does on the way
