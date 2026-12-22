@@ -49,7 +49,10 @@ export function DepositRisk({ pool }: { pool: Pool | null }) {
         <b>You can lose part or all of a deposit.</b> The pool return can be negative, and no
         insurance covers it. {poolCopy.CONTRACT_REVIEW}
       </p>
-      <p>While markets hold reserved budgets, a withdrawal can have to wait in the queue.</p>
+      <p>
+        While markets hold reserved budgets, a withdrawal can have to wait in the queue. If the
+        issuer of USDG pauses the coin, nobody can deposit or withdraw until it resumes.
+      </p>
       {pool && <p>{poolCopy.delayText(pool.timelock.minDelaySeconds)}</p>}
     </div>
   );

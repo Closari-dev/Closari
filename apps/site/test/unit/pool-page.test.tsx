@@ -86,6 +86,7 @@ describe("pool page", () => {
     expect(t).toContain("no insurance covers it.");
     expect(t).toContain(poolCopy.CONTRACT_REVIEW);
     expect(t).toContain("a withdrawal can have to wait in the queue");
+    expect(t).toContain("pauses the coin, nobody can deposit or withdraw until it resumes");
     expect(t).toContain("waits at least 1 hour before it takes effect.");
     expect(at(172_800)).toContain("waits at least 48 hours before it takes effect.");
     // A failed read gives no number at all, not even the planned ones.
