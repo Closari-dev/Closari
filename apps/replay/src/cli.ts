@@ -66,7 +66,16 @@ const readLines = (id: string, file: string): object[] =>
  *  that a run that did nothing cannot pass. */
 function logic(id: string): number {
   rmSync(join(OUT, id, SOLIDITY), { force: true });
-  const { exitCode } = Bun.spawnSync(["forge", "test", "--match-path", "test/ReplayLogic.t.sol"], {
+  // 35 token-days use 0.3 billion gas; forge stops a test at about 1 billion unless told otherwise.
+  const forge = [
+    "forge",
+    "test",
+    "--match-path",
+    "test/ReplayLogic.t.sol",
+    "--gas-limit",
+    "1000000000000",
+  ];
+  const { exitCode } = Bun.spawnSync(forge, {
     cwd: join(ROOT, "contracts"),
     env: { ...process.env, REPLAY: id },
     stdio: ["ignore", "inherit", "inherit"],

@@ -1,13 +1,33 @@
 # Settlement replay
 
 Checks, before launch, that the code settles the way the published rule says (M8 spec §6). A dataset holds the Chainlink
-rounds, token states and blocks of a number of trading days; the replays run on it. So far this workspace has the
-dataset format, the window functions and the synthetic dataset.
+rounds, token states and blocks of a number of trading days. Two replays run on it, one with `@closari/core` and one
+through the contracts, and every value they give for every token-day must be the same.
 
 ```
-bun run replay generate      # write replay/datasets/synthetic
-bun run replay verify [id]   # check one dataset, or all of them
+bun run replay generate         # write replay/datasets/synthetic
+bun run replay verify [id]      # check one dataset, or all of them
+bun run replay run <id>         # every step below, in order
+bun run replay reference <id>   # replay the dataset with @closari/core
+bun run replay prepare <id>     # look up the round ids the keeper would settle with
+bun run replay logic <id>       # replay it through the contracts (needs forge)
+bun run replay compare <id>     # compare the two replays value by value
 ```
+
+The steps write to `replay/out/<id>/`, which git ignores.
+
+## The replays
+
+- **Reference** (`src/reference.ts`): the rules come from core's functions. Tests pass wrong rules to it, to prove that the
+  synthetic dataset would show each mistake.
+- **Hints** (`src/prepare.ts`): the keeper's own `findCloseRound`, on the feed as the settling block sees it.
+- **Logic** (`contracts/test/ReplayLogic.t.sol`): the real pool, router, staking, factory, markets and oracle, with a mock
+  feed and a mock token per ticker. It reads the dataset's files itself and takes only the hints from here, so a mistake in
+  this workspace cannot reach both sides. A round appears on its feed once the clock passes its `updatedAt`. When the hint
+  settles nothing, it tries every round of the feed before it lets the day expire. Nobody trades in it.
+- **Comparison** (`src/compare.ts`): fails on any difference, and when it compared fewer token-days than the dataset has.
+  Where a token state is `unknown`, both replays go on with a token that does nothing, and the comparison says on how many
+  token-days the corporate-action and pause guards were not measured.
 
 ## A dataset
 
