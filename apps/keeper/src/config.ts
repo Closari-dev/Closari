@@ -1,4 +1,11 @@
-import { type AlertWebhooks, alertWebhooks, envReader, ServiceConfigError } from "@closari/service";
+import {
+  type AlertWebhooks,
+  alertWebhooks,
+  envReader,
+  LIVE_CHAIN_ID,
+  MOCK_CHAIN_ID,
+  ServiceConfigError,
+} from "@closari/service";
 import type { Address, Hex } from "viem";
 
 export type KeeperConfig = {
@@ -39,9 +46,7 @@ export class ConfigError extends ServiceConfigError {
 /** Settings removed with the Pyth price source (Chainlink settlement spec §11.1): warned about, never read. */
 export const DEPRECATED_KEYS = ["PRICE_SOURCE", "HERMES_URL"] as const;
 /** Mock rounds write into MockProxy feeds, which exist only on a local anvil chain (DeployLocal). */
-export const MOCK_CHAIN_ID = 31337;
-/** The chain real money is on. */
-export const LIVE_CHAIN_ID = 4663;
+export { MOCK_CHAIN_ID };
 
 /** Reads the keeper's settings from the environment (M4 spec §7). Secrets never appear in error messages. A
  *  deprecated key gets a one-line warning (its name, never its value). */

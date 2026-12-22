@@ -1,7 +1,11 @@
 import { createAlerts, jsonLogger, ServiceConfigError } from "@closari/service";
+import { checkKeeper } from "./check.ts";
 import { loadConfig } from "./config.ts";
 import { safeErrorText, tickHealth } from "./errors.ts";
 import { createKeeper } from "./keeper.ts";
+
+// Before anything starts: a check opens no port, sends nothing and writes nothing.
+if (process.argv.includes("--check")) process.exit(await checkKeeper(process.env, process.argv));
 
 const log = jsonLogger();
 

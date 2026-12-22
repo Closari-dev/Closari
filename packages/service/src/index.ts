@@ -2,6 +2,7 @@ export * from "./alert-codes.ts";
 export * from "./alerts.ts";
 export * from "./build-id.ts";
 export * from "./chain.ts";
+export * from "./check.ts";
 export * from "./concurrency.ts";
 export * from "./env.ts";
 export * from "./errors.ts";

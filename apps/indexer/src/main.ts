@@ -1,10 +1,14 @@
 import { dbErrorText, openDb } from "@closari/db";
 import { jsonLogger, safeErrorText, tickHealth } from "@closari/service";
 import { refreshDue } from "./aggregate.ts";
+import { checkIndexer } from "./check.ts";
 import { loadIndexerConfig } from "./config.ts";
 import { migrateOrRefuse, openIndexer, StartupError } from "./indexer.ts";
 import { MetaMismatchError, resetChainTables } from "./meta.ts";
 import { ForkBelowError, resyncFrom } from "./reorg.ts";
+
+// Before anything starts: a check opens no port, sends nothing and writes nothing.
+if (process.argv.includes("--check")) process.exit(await checkIndexer(process.env, process.argv));
 
 const log = jsonLogger();
 

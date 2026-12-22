@@ -29,12 +29,16 @@ function checked(url: string): string {
  */
 export function openDb(
   url: string,
-  opts: { max?: number; app?: string } = {},
+  /** `readOnly`: Postgres refuses every write on these connections. */
+  opts: { max?: number; app?: string; readOnly?: boolean } = {},
 ): { sql: Sql; db: Db; close(): Promise<void> } {
   const sql = postgres(checked(url), {
     max: opts.max ?? 10,
     onnotice: () => {},
-    connection: { application_name: opts.app ?? "closari" },
+    connection: {
+      application_name: opts.app ?? "closari",
+      ...(opts.readOnly ? { default_transaction_read_only: true } : {}),
+    },
   });
   return { sql, db: drizzle(sql, { schema }), close: () => sql.end({ timeout: 5 }) };
 }

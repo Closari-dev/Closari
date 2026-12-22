@@ -232,6 +232,7 @@ run_script switch-to-mainnet.sh 31337
 [ "$CODE" = 1 ]; ok "another chain id stops the switch" $?
 called "the check runs with the unit's user" "-p User=closari"
 called "the check runs with the unit's env file" "-p EnvironmentFile=/etc/closari/keeper.env"
+called "the check is told which chain" "apps/keeper/src/main.ts --check 4663"
 called "the check runs with the unit's system call filter" "-p SystemCallFilter=~@privileged"
 not_called "without the chain id nothing changes" '^(systemctl (enable|disable|reload)|docker (run|start|stop))'
 

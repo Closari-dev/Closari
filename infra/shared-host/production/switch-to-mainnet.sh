@@ -43,7 +43,7 @@ service_check() {
   while IFS= read -r line; do props+=(-p "$line"); done < <(
     sed -n '/^\[Service\]/,/^\[/p' "$HERE/closari-mainnet-$1.service" | grep -E '^[A-Z][A-Za-z]+=' | grep -vE '^(Exec|Restart)'
   )
-  systemd-run --quiet --wait --pipe --collect -p RuntimeMaxSec=60 "${props[@]}" "$BUN" run "$(entry "$1")" --check
+  systemd-run --quiet --wait --pipe --collect -p RuntimeMaxSec=60 "${props[@]}" "$BUN" run "$(entry "$1")" --check 4663
 }
 
 step "What must hold"
@@ -78,7 +78,7 @@ if [ ${#PROBLEMS[@]} -eq 0 ] || [ "$DRY" = 1 ]; then
   step "Each service's own check, with its unit's user and limits"
   for s in "${SERVICES[@]}"; do
     if [ "$DRY" = 1 ]; then
-      say "  would run: $(entry "$s") --check"
+      say "  would run: $(entry "$s") --check 4663"
     elif service_check "$s"; then
       say "  ok       $s --check"
     else
