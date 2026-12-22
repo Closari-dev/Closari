@@ -32,7 +32,9 @@ const html = (el: ReactElement, chainId: number, over: Partial<Live> = {}, built
 
 describe("the test network's parts", () => {
   test("on the test network: the strip, the network button and the faucet button", () => {
-    expect(html(<TestBanner />, 31337)).toContain("Test network. Test money only, no real value.");
+    expect(html(<TestBanner />, 31337)).toContain(
+      "Test network. Real prices, test money, no real value.",
+    );
     const panel = html(<TestMoney />, 31337);
     expect(panel).toContain("Add the test network to your wallet");
     expect(panel).toContain("Get test money");

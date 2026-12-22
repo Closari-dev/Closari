@@ -338,8 +338,8 @@
   height: 30px;
   padding: 0 12px;
   overflow: hidden;
-  white-space: nowrap;
-  font: 550 12px / 1 var(--mono);
+  text-align: center;
+  font: 550 12px / 1.25 var(--mono);
   color: var(--bg);
   background: var(--fg);
 }
@@ -365,9 +365,16 @@
 .live-testnet-state:not(:empty) {
   margin-top: 4px;
 }
-@media (max-width: 380px) {
+/* Two lines on a phone. */
+@media (max-width: 430px) {
   .live-testnet-banner {
-    font-size: 11px;
+    height: 42px;
+  }
+  .live-testnet-banner ~ .site-head.over-home {
+    top: 42px;
+  }
+  .live-testnet-banner ~ .gallery {
+    height: calc(100svh - 42px);
   }
 }
 .live-contracts {

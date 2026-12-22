@@ -21,7 +21,8 @@ const abi = parseAbi([
 
 const testPanel = (page: Page) => page.getByRole("region", { name: "Test network", exact: true });
 const ticket = (page: Page) => page.getByRole("complementary", { name: "Order ticket" });
-const strip = (page: Page) => page.getByText("Test network. Test money only, no real value.");
+const strip = (page: Page) =>
+  page.getByText("Test network. Real prices, test money, no real value.");
 
 async function confirmed(page: Page, label: string): Promise<void> {
   const row = page
