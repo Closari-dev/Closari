@@ -4,7 +4,6 @@ export type Action =
   | "buy"
   | "sell"
   | "claim"
-  | "deposit"
   | "withdrawInstant"
   | "requestWithdraw"
   | "claimWithdrawal"
@@ -20,7 +19,7 @@ export function geoState(g: Geo | null, error: boolean): GeoState {
   return g.blocked ? { kind: "blocked", country: g.country } : { kind: "open" };
 }
 
-const NEEDS_OPEN: ReadonlySet<Action> = new Set<Action>(["buy", "deposit", "stake"]);
+const NEEDS_OPEN: ReadonlySet<Action> = new Set<Action>(["buy", "stake"]);
 
 /** Exits are never gated; only the actions that add exposure or stake need an open state. */
 export function allows(state: GeoState, a: Action): boolean {
@@ -35,7 +34,7 @@ export function geoBlockedText(state: GeoState, a: Action): string | null {
   if (allows(state, a)) return null;
   if (state.kind === "unknown") return REGION_UNKNOWN;
   if (a === "stake") return "New stakes are not available from your region.";
-  if (a === "buy" || a === "deposit") return "New positions are not available from your region.";
+  if (a === "buy") return "New positions are not available from your region.";
   return "This action is not available from your region.";
 }
 

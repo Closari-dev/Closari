@@ -229,7 +229,7 @@ export function errorText(e: unknown): string {
     case "GEO_BLOCKED":
       return "New positions are not available from your region.";
     case "MARKET_HALTED":
-      return "Trading has halted for this market.";
+      return "Trading has ended for this market.";
     case "MARKET_NOT_TRADING":
       return "This market is not trading.";
     case "CORPORATE_ACTION_STOP":

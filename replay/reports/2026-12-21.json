@@ -1,0 +1,671 @@
+{
+  "format": 2,
+  "window": {
+    "from": "2026-11-06",
+    "end": "2026-12-21",
+    "days": 30
+  },
+  "source": {
+    "dataset": {
+      "id": "2026-12-21",
+      "manifestSha256": "16e7cb55c9592b2cf8ff3ff6dc2e03a05440aba9867f02c1852f1693f33c7c44"
+    },
+    "contracts": {
+      "commit": "2f3f8fda4bbed9cab9ee620e302f0a1ad658d1d6",
+      "tree": "67b31331773b3337f69dc060cef36866cfa52b26"
+    }
+  },
+  "passed": {
+    "launch": false,
+    "production": false
+  },
+  "sections": [
+    {
+      "profile": "launch",
+      "stocks": [
+        "NVDA",
+        "TSLA",
+        "PLTR"
+      ],
+      "strikeBps": [
+        -150,
+        150
+      ],
+      "edgeBps": [
+        -150,
+        150
+      ],
+      "budget": "140000000",
+      "gates": [
+        {
+          "id": "closed-from-a-round",
+          "name": "Token-days closed from a round",
+          "rule": "at least",
+          "unit": "share",
+          "limit": 0.99,
+          "value": 1,
+          "basis": "90 of 90 listed token-days",
+          "status": "pass"
+        },
+        {
+          "id": "day-voids",
+          "name": "Day voids that are neither a corporate action nor a tie",
+          "rule": "at most",
+          "unit": "share",
+          "limit": 0.03,
+          "value": 0,
+          "basis": "0 of 90 listed token-days",
+          "status": "pass"
+        },
+        {
+          "id": "above-ties",
+          "name": "ABOVE markets void in the tie zone",
+          "rule": "at most",
+          "unit": "share",
+          "limit": 0.1,
+          "value": 0.09550561797752809,
+          "basis": "17 of 178 markets",
+          "status": "pass"
+        },
+        {
+          "id": "range-ties",
+          "name": "RANGE markets void in the tie zone",
+          "rule": "at most",
+          "unit": "share",
+          "limit": 0.3,
+          "value": 0.19101123595505617,
+          "basis": "17 of 89 markets",
+          "status": "pass"
+        },
+        {
+          "id": "logic-mismatches",
+          "name": "Differences between the contracts and the reference",
+          "rule": "at most",
+          "unit": "count",
+          "limit": 0,
+          "value": 0,
+          "basis": "360 token-days, every value",
+          "status": "pass"
+        },
+        {
+          "id": "fork-mismatches",
+          "name": "The same on a fork of the chain, with the real feeds and tokens",
+          "rule": "at most",
+          "unit": "count",
+          "limit": 0,
+          "value": null,
+          "basis": "the fork replay has not run",
+          "status": "not measured"
+        },
+        {
+          "id": "pool-loss-above-budget",
+          "name": "Budget gate: simulated markets that could cost the pool more than their budget",
+          "rule": "at most",
+          "unit": "count",
+          "limit": 0,
+          "value": 0,
+          "basis": "270 simulated markets, at every moment and for every result",
+          "status": "pass"
+        }
+      ],
+      "decided": {
+        "above": {
+          "markets": 178,
+          "resolved": 161,
+          "decided": 113
+        },
+        "range": {
+          "markets": 89,
+          "resolved": 72,
+          "decided": 33
+        }
+      },
+      "byStock": [
+        {
+          "ticker": "NVDA",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-02"
+            ]
+          },
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 58,
+            "ties": 4
+          },
+          "range": {
+            "markets": 29,
+            "ties": 4
+          }
+        },
+        {
+          "ticker": "TSLA",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 60,
+            "ties": 5
+          },
+          "range": {
+            "markets": 30,
+            "ties": 5
+          }
+        },
+        {
+          "ticker": "SPY",
+          "tokenDays": 30,
+          "refused": {
+            "NoMarketsOpened": 30
+          },
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 0,
+            "ties": 0
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "QQQ",
+          "tokenDays": 30,
+          "refused": {
+            "NoMarketsOpened": 30
+          },
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 0,
+            "ties": 0
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "AAPL",
+          "tokenDays": 30,
+          "refused": {
+            "NoMarketsOpened": 30
+          },
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 0,
+            "ties": 0
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "META",
+          "tokenDays": 30,
+          "refused": {
+            "NoMarketsOpened": 3
+          },
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-14"
+            ]
+          },
+          "skippedMarkets": 44,
+          "above": {
+            "markets": 31,
+            "ties": 6
+          },
+          "range": {
+            "markets": 5,
+            "ties": 2
+          }
+        },
+        {
+          "ticker": "AMZN",
+          "tokenDays": 30,
+          "refused": {
+            "NoMarketsOpened": 30
+          },
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 0,
+            "ties": 0
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "MSFT",
+          "tokenDays": 30,
+          "refused": {
+            "NoMarketsOpened": 30
+          },
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 0,
+            "ties": 0
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "GOOGL",
+          "tokenDays": 30,
+          "refused": {
+            "NoMarketsOpened": 30
+          },
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 0,
+            "ties": 0
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "AMD",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 60,
+            "ties": 5
+          },
+          "range": {
+            "markets": 30,
+            "ties": 5
+          }
+        },
+        {
+          "ticker": "PLTR",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 60,
+            "ties": 8
+          },
+          "range": {
+            "markets": 30,
+            "ties": 8
+          }
+        },
+        {
+          "ticker": "MU",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 60,
+            "ties": 6
+          },
+          "range": {
+            "markets": 30,
+            "ties": 6
+          }
+        }
+      ]
+    },
+    {
+      "profile": "production",
+      "stocks": [
+        "NVDA",
+        "TSLA",
+        "SPY",
+        "QQQ",
+        "AAPL",
+        "META",
+        "AMZN",
+        "MSFT",
+        "GOOGL",
+        "AMD",
+        "PLTR",
+        "MU"
+      ],
+      "strikeBps": [
+        -500,
+        -300,
+        -150,
+        150,
+        300,
+        500
+      ],
+      "edgeBps": [
+        -150,
+        150
+      ],
+      "budget": "2000000000",
+      "gates": [
+        {
+          "id": "closed-from-a-round",
+          "name": "Token-days closed from a round",
+          "rule": "at least",
+          "unit": "share",
+          "limit": 0.99,
+          "value": 1,
+          "basis": "360 of 360 listed token-days",
+          "status": "pass"
+        },
+        {
+          "id": "day-voids",
+          "name": "Day voids that are neither a corporate action nor a tie",
+          "rule": "at most",
+          "unit": "share",
+          "limit": 0.03,
+          "value": 0,
+          "basis": "0 of 360 listed token-days",
+          "status": "pass"
+        },
+        {
+          "id": "above-ties",
+          "name": "ABOVE markets void in the tie zone",
+          "rule": "at most",
+          "unit": "share",
+          "limit": 0.08,
+          "value": 0.07297551789077213,
+          "basis": "155 of 2124 markets",
+          "status": "pass"
+        },
+        {
+          "id": "range-ties",
+          "name": "RANGE markets void in the tie zone",
+          "rule": "at most",
+          "unit": "share",
+          "limit": 0.3,
+          "value": 0.2768361581920904,
+          "basis": "98 of 354 markets",
+          "status": "pass"
+        },
+        {
+          "id": "logic-mismatches",
+          "name": "Differences between the contracts and the reference",
+          "rule": "at most",
+          "unit": "count",
+          "limit": 0,
+          "value": 0,
+          "basis": "360 token-days, every value",
+          "status": "pass"
+        },
+        {
+          "id": "fork-mismatches",
+          "name": "The same on a fork of the chain, with the real feeds and tokens",
+          "rule": "at most",
+          "unit": "count",
+          "limit": 0,
+          "value": null,
+          "basis": "the fork replay has not run",
+          "status": "not measured"
+        },
+        {
+          "id": "pool-loss-above-budget",
+          "name": "Budget gate: simulated markets that could cost the pool more than their budget",
+          "rule": "at most",
+          "unit": "count",
+          "limit": 0,
+          "value": 0,
+          "basis": "2520 simulated markets, at every moment and for every result",
+          "status": "pass"
+        }
+      ],
+      "decided": {
+        "above": {
+          "markets": 708,
+          "resolved": 610,
+          "decided": 468
+        },
+        "range": {
+          "markets": 354,
+          "resolved": 256,
+          "decided": 138
+        }
+      },
+      "byStock": [
+        {
+          "ticker": "NVDA",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-02"
+            ]
+          },
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 174,
+            "ties": 14
+          },
+          "range": {
+            "markets": 29,
+            "ties": 4
+          }
+        },
+        {
+          "ticker": "TSLA",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 180,
+            "ties": 12
+          },
+          "range": {
+            "markets": 30,
+            "ties": 5
+          }
+        },
+        {
+          "ticker": "SPY",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-18"
+            ]
+          },
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 174,
+            "ties": 11
+          },
+          "range": {
+            "markets": 29,
+            "ties": 8
+          }
+        },
+        {
+          "ticker": "QQQ",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 180,
+            "ties": 14
+          },
+          "range": {
+            "markets": 30,
+            "ties": 11
+          }
+        },
+        {
+          "ticker": "AAPL",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-11-12"
+            ]
+          },
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 174,
+            "ties": 15
+          },
+          "range": {
+            "markets": 29,
+            "ties": 12
+          }
+        },
+        {
+          "ticker": "META",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-14"
+            ]
+          },
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 174,
+            "ties": 15
+          },
+          "range": {
+            "markets": 29,
+            "ties": 8
+          }
+        },
+        {
+          "ticker": "AMZN",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 180,
+            "ties": 14
+          },
+          "range": {
+            "markets": 30,
+            "ties": 9
+          }
+        },
+        {
+          "ticker": "MSFT",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-11-19"
+            ]
+          },
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 174,
+            "ties": 12
+          },
+          "range": {
+            "markets": 29,
+            "ties": 8
+          }
+        },
+        {
+          "ticker": "GOOGL",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-07"
+            ]
+          },
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 174,
+            "ties": 18
+          },
+          "range": {
+            "markets": 29,
+            "ties": 14
+          }
+        },
+        {
+          "ticker": "AMD",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 180,
+            "ties": 9
+          },
+          "range": {
+            "markets": 30,
+            "ties": 5
+          }
+        },
+        {
+          "ticker": "PLTR",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 180,
+            "ties": 12
+          },
+          "range": {
+            "markets": 30,
+            "ties": 8
+          }
+        },
+        {
+          "ticker": "MU",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 180,
+            "ties": 9
+          },
+          "range": {
+            "markets": 30,
+            "ties": 6
+          }
+        }
+      ]
+    }
+  ],
+  "rounds": {
+    "ageAtBell": {
+      "median": 807,
+      "p95": 18164,
+      "longest": 71953,
+      "longestOn": "SPY 2026-11-30"
+    },
+    "steps": {
+      "count": 13628,
+      "median": 54.3,
+      "p95": 81.75,
+      "largest": 914.49
+    },
+    "phaseChanges": 0
+  },
+  "unknownTokenDays": [],
+  "notMeasured": [
+    "The bounties and the gas of a day.",
+    "The prices that a void market pays: nobody trades in the logic replay.",
+    "Whether the pool has room for every market of a day: the replay's pool is made large enough.",
+    "The token's price against the share's: no file with share closes was supplied."
+  ]
+}

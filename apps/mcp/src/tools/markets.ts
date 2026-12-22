@@ -1,16 +1,31 @@
 import { z } from "zod";
-import type { Market, Quote } from "../api/types.ts";
-import { FIELD, plural } from "../copy.ts";
+import type { Market, MarketDetail, Quote } from "../api/types.ts";
+import { FIELD, plural, WAITING } from "../copy.ts";
 import { chance, fromBase, isoTime, toBase, usdg } from "../units.ts";
-import { defineTool, READ, zAddress, zAmount, zDate, zOutcome, zSide } from "./define.ts";
+import { defineTool, nowOf, READ, zAddress, zAmount, zDate, zOutcome, zSide } from "./define.ts";
 
-export const marketDisplay = (m: Market) => ({
+/** A trade is possible now. The state alone does not say so: TRADING lasts from the listing until the result. */
+export const openForTrading = (m: { state: string; haltTs: number }, now: number): boolean =>
+  m.state === "TRADING" && now < m.haltTs;
+
+function stateText(m: MarketDetail, now: number): string {
+  const halt = isoTime(m.haltTs);
+  const { state } = m.live;
+  if (openForTrading({ state, haltTs: m.haltTs }, now))
+    return `${state}, open for trading until ${halt}`;
+  if (state === "TRADING") return WAITING.market(halt, isoTime(m.closeTs));
+  return now < m.haltTs ? state : `${state}; trading ended at ${halt}`;
+}
+
+export const marketDisplay = (m: Market, now: number) => ({
   address: m.address,
   ticker: m.ticker,
   kind: m.kind,
   state: m.state,
+  openForTrading: openForTrading(m, now),
   impliedChance: m.lastPricesWad.map((p) => chance(p)),
   haltTime: isoTime(m.haltTs),
+  closeTime: isoTime(m.closeTs),
 });
 
 export const quoteDisplay = (q: Quote) => ({
@@ -56,13 +71,15 @@ export const listMarkets = defineTool({
     cursor: z.string().max(400).optional().describe(FIELD.cursor),
   }),
   annotations: READ,
-  async run({ api }, i) {
-    const r = await api.markets({ ...i, ticker: i.ticker?.toUpperCase() });
+  async run(deps, i) {
+    const r = await deps.api.markets({ ...i, ticker: i.ticker?.toUpperCase() });
+    const markets = r.data.map((m) => marketDisplay(m, nowOf(deps)));
+    const open = markets.filter((m) => m.openForTrading).length;
     return {
-      summary: `${plural(r.data.length, "market", "markets")}${r.nextCursor ? "; more with nextCursor" : ""}.`,
+      summary: `${plural(markets.length, "market", "markets")}, ${open} open for trading${r.nextCursor ? "; more with nextCursor" : ""}.`,
       data: r.data,
       meta: r.meta,
-      display: { markets: r.data.map(marketDisplay) },
+      display: { markets },
       extra: { nextCursor: r.nextCursor },
     };
   },
@@ -72,15 +89,16 @@ export const getMarket = defineTool({
   name: "closari_get_market",
   input: z.object({ address: zAddress(FIELD.address) }),
   annotations: READ,
-  async run({ api }, i) {
-    const r = await api.market(i.address);
+  async run(deps, i) {
+    const r = await deps.api.market(i.address);
     const m = r.data;
+    const now = nowOf(deps);
     return {
-      summary: `${m.ticker} ${m.kind} market for ${m.date}, ${m.live.state}, halts at ${isoTime(m.haltTs)}.`,
+      summary: `${m.ticker} ${m.kind} market for ${m.date}, ${stateText(m, now)}.`,
       data: m,
       meta: r.meta,
       display: {
-        ...marketDisplay(m),
+        ...marketDisplay({ ...m, state: m.live.state }, now),
         impliedChance: m.live.pricesWad.map((p) => chance(p)),
         liveBlock: m.live.block,
       },

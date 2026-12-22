@@ -29,7 +29,6 @@ export function stubChain(over: Partial<ApiChain> = {}): ApiChain {
       queueTail: 1n,
       queuedAssetsEstimate: 0n,
       owedTotal: 0n,
-      freezeFrom: null,
       limits: { maxBudgetBps: 75, maxReservedBps: 4_000, exitFeeBps: 25 },
     }),
     account: async () => ({
@@ -41,6 +40,7 @@ export function stubChain(over: Partial<ApiChain> = {}): ApiChain {
       discountBps: 3_000,
     }),
     minDelay: async () => 3_600,
+    depositor: async () => S.funder,
     tiers: async () => [1_000n * 10n ** 18n, 10_000n * 10n ** 18n, 100_000n * 10n ** 18n],
     ...over,
   };

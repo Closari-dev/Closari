@@ -1,12 +1,12 @@
 // Every fixed user-facing string of the MCP server (spec §7, §8). Checked by scripts/checks/check-mcp-copy.ts.
-import { settlement } from "@closari/core";
+import { poolCopy, settlement } from "@closari/core";
 import type { ApiCode, McpCode } from "./api/client.ts";
 
 /** Ends every tool description (spec §7; Backend §11 M6: the halt and void wording on every tool). */
 export const RULE_TEXT: string = settlement.CLOSE_RULE_TEXT;
 
 export const SERVER_INSTRUCTIONS =
-  "Closari lists daily yes/no and range markets on where Robinhood Chain stock tokens close, priced by an automated market maker and settled in USDG. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. Amounts in tool inputs are whole units (shares or USDG, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
+  "Closari lists daily yes/no and range markets on where Robinhood Chain stock tokens close, priced by an automated market maker and settled in USDG. Trading in a day's markets ends when the US market opens on that day (9:30 ET); from then until the result after the close, shares can be neither sold nor claimed. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. Amounts in tool inputs are whole units (shares or USDG, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
 
 export const MCP_MESSAGES: Record<McpCode, string> = {
   API_UNREACHABLE: "The Closari API could not be reached.",
@@ -62,11 +62,13 @@ export const RELAY_IN_PROGRESS =
   "A relay of this intent may be in progress; check closari_get_intent_status again shortly; do not send a direct trade.";
 
 export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
-  GEO_BLOCKED: `This applies to buys, relays and pool deposits from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
+  GEO_BLOCKED: `This applies to buys and relays from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
   RATE_LIMITED: `A free API key raises the limit: create one with closari_create_api_key. ${APIKEY_USE}`,
   RELAY_DISABLED: DIRECT_INSTEAD,
   RELAY_ACCOUNT_CAP: DIRECT_INSTEAD,
   RELAY_GLOBAL_CAP: DIRECT_INSTEAD,
+  MARKET_HALTED:
+    "No trade is possible in this market any more, so do not build it again. closari_get_market gives the time of the close; after the result, closari_build_claim builds the claim.",
   USDG_MODE_CHANGED: "Build the trade again.",
   INTENT_EXPIRED: "Build the trade again.",
   RELAY_OWNER_CONTRACT: `The owner address has code (a contract or an EIP-7702 wallet), so the relayer refuses it. ${DIRECT_INSTEAD}`,
@@ -160,13 +162,11 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   },
   closari_build_trade: {
     title: "Build a trade",
-    description:
-      "Builds a buy or sell for the owner and gives an intent id, EIP-712 typed data for the owner's wallet to sign (EIP-3009 or Permit2) and a direct transaction the owner can send instead. Sells are direct only. In recovery mode, sells are built from the chain without the Closari API, and buys are refused. This server signs nothing and holds no key.",
+    description: `Builds a buy or sell for the owner and gives an intent id, EIP-712 typed data for the owner's wallet to sign (EIP-3009 or Permit2) and a direct transaction the owner can send instead. Sells are direct only. In recovery mode, sells are built from the chain without the Closari API, and buys are refused. This server signs nothing and holds no key. ${poolCopy.CONTRACT_REVIEW}`,
   },
   closari_relay_signed_trade: {
     title: "Relay a signed buy",
-    description:
-      "Sends a buy that the owner signed from closari_build_trade. The relayer pays the gas and cannot change any field of the trade. Daily relay caps apply.",
+    description: `Sends a buy that the owner signed from closari_build_trade. The relayer pays the gas and cannot change any field of the trade. Daily relay caps apply. ${poolCopy.CONTRACT_REVIEW}`,
   },
   closari_get_positions: {
     title: "Positions",
@@ -220,8 +220,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   },
   closari_get_pool: {
     title: "House pool",
-    description:
-      "The house pool, funded by its users: free and reserved USDG, both NAVs, NAV per share, limits, the withdrawal queue, the opening progress, the most the newest listed day can cost, and the measured pool return of the last 7 and 30 days. The pool can lose; no rate of growth is promised. A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it. The summary gives the delay in force.",
+    description: `The house pool: free and reserved USDG, both NAVs, NAV per share, limits, the withdrawal queue, the most the newest listed day can cost, and the measured pool return of the last 7 and 30 days. ${poolCopy.POOL_FUNDING} The pool can lose; no rate of growth is promised. A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it. The summary gives the delay in force.`,
   },
   closari_get_status: {
     title: "Status",
@@ -255,7 +254,8 @@ export const FIELD = {
   to: "End: ET trading date as YYYY-MM-DD, or a dayId, at most 400 days after from",
   ticker: "Stock ticker, for example NVDA",
   kind: "Market format: ABOVE or RANGE",
-  state: "Market state: TRADING, RESOLVED or VOIDED",
+  state:
+    "Market state: TRADING, RESOLVED or VOIDED. TRADING lasts until the result, also after haltTs, when no trade is possible",
   limit: "Markets per page, 1 to 100 (default 20)",
   cursor: "nextCursor from the previous page",
   outcome:
@@ -298,7 +298,10 @@ export const RECOVERY_TEXT = {
   notMarket: "This address is not a market the factory listed.",
   marketNotTrading:
     "This market no longer trades; it can be claimed once it has resolved or voided.",
-  marketHalted: "Trading in this market has halted (the chain head is at or after its haltTs).",
+  marketHalted:
+    "Trading in this market has ended (by the chain's time, its haltTs has come). Its result follows after the close.",
+  heldUntilResult:
+    "From a market's haltTs (the open of its day, 9:30 ET) until its result after the close, its shares can be neither sold nor claimed.",
   gasFallback:
     "The gas could not be estimated, so the limit is the fallback (500,000 plus 25%). Check the call before sending it.",
   instantShort:
@@ -332,6 +335,8 @@ export const RECOVERY_TEXT = {
   modeAutoDownNoChain: "the Closari API could not be reached and the chain is not configured",
   settledToClaim: "to claim",
   settledNothing: "nothing to claim (claimed or lost)",
+  /** Pool shares are transferable, so a holder need not be the team. */
+  poolExits: `${poolCopy.POOL_FUNDING} Whoever holds its LP shares can still withdraw, queue a withdrawal and claim what the pool owes.`,
   claimMany:
     "claimMany(accounts) on a market claims for several accounts at once; this server lists it but does not build it.",
 } as const;
@@ -371,7 +376,7 @@ export const EXIT_TABLE = [
     contract: "Market",
     function: "sell(outcome, shares, minNet, deadline, builder)",
     whoMayCall: "The share owner",
-    when: "While the market trades, before haltTs",
+    when: "While the market trades, before haltTs (the open of the market's day, 9:30 ET)",
     tool: "closari_build_trade (sells)",
   },
   {
@@ -462,6 +467,14 @@ export const NEXT_STEPS = {
     "Send each transaction from any account; the payout goes to the account named in the claim.",
   nothingToClaim: "Nothing is claimable now for this account.",
   apiKey: APIKEY_USE,
+} as const;
+
+/** A market between its halt and its result has the state TRADING and takes no trade. */
+export const WAITING = {
+  market: (halt: string, close: string) =>
+    `TRADING, but trading ended at ${halt}; the result follows after the close at ${close}`,
+  positions: (n: number) =>
+    ` (${n} ${n === 1 ? "waits for its result" : "wait for their results"} and can be neither sold nor claimed until then)`,
 } as const;
 
 export const DISPLAY_NOTE = "Display values only; the base-unit strings in data are authoritative.";

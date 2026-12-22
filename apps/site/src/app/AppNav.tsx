@@ -3,9 +3,9 @@ import { usePath } from "./hooks.ts";
 const LINKS: readonly [string, string, RegExp][] = [
   ["Terminal", "/terminal/nvda", /^\/terminal(\/|$)/],
   ["Portfolio", "/portfolio", /^\/portfolio(\/|$)/],
-  ["Pool", "/pool", /^\/pool(\/|$)/],
   ["Staking", "/staking", /^\/staking(\/|$)/],
   ["Settlements", "/settlements", /^\/settlements(\/|$)/],
+  ["Pool", "/pool", /^\/pool(\/|$)/],
   ["Status", "/status", /^\/status(\/|$)/],
   ["Stats", "/stats", /^\/stats(\/|$)/],
 ];

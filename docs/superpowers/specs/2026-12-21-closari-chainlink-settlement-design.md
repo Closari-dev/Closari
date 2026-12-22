@@ -1004,7 +1004,7 @@ supplied (§13.1).
 
 **What it answers.** (1) Does the code settle the way the published rule says: the TypeScript reference and the
 Solidity contracts agree on every close round, guard, day void and market outcome (zero mismatches, hard gate).
-(2) Are the parameters right: void rates per kind under the band, guard voids, how often the 15:50 price already
+(2) Are the parameters right: void rates per kind under the band, guard voids, how often the 9:30 price already
 decides, and pool P&L under simulated trading.
 
 **Data, all free:**
@@ -1047,13 +1047,13 @@ of both kinds and at the band's inclusive boundary, a corporate-action day, a da
 |---|---|
 | Token-days closed from a round (not `NO_PRICE`, `STALE` or `BAD_PRICE`) | ≥ 99% (the window measured 100%) |
 | Day-void rate excluding corporate actions and tie zones, by reason | ≤ 3% |
-| Tie-zone voids, ABOVE, share of markets | ≤ 8% (the launch template measured 6.3%) |
+| Tie-zone voids, ABOVE, share of markets | ≤ 8% for the production template, ≤ 10% for the launch template (M8 spec §6.6) |
 | Tie-zone voids, RANGE, share of markets | ≤ 30% (measured 25%) |
 | Solidity and TypeScript mismatches | 0 |
 | Simulated pool loss above budget | none |
 | Close round age at the bell, step sizes against the band, phase changes | reported |
 | Residual against share × multiplier, when a share file is supplied | reported |
-| Decided by 15:50 (ABOVE ±1.5% and RANGE) | reported, drives D17 |
+| Decided at the open, when trading ends (ABOVE ±1.5% and RANGE) | reported, for information (M9 H1, M8 spec §6.6) |
 | Pool P&L per market by fee and budget; bounty and gas cost per day | reported |
 
 **Missing data.** Without an archive RPC, token state is `unknown` and those token-days leave the corporate-action
@@ -1068,7 +1068,7 @@ metrics, and the fork replay skips; rounds are always collectable. The launch ch
 | D11 | Real Pyth fixtures committed | Retired. Fork tests read the real proxies; a small committed round dump (public data) backs the offline core tests |
 | D13 | Four layers including real Pyth bytes on a fork | §13.1 layers |
 | D14 | Hermes or benchmarks for Pyth; Chainlink at current state; archive for token state | Chainlink rounds through the proxy with any RPC; archive for token state and the fork replay; no Hermes |
-| D17 | "Decided by 15:50" for UP/DOWN and ±1% ABOVE | For ±1.5% ABOVE and RANGE |
+| D17 | "Decided by 15:50" for UP/DOWN and ±1% ABOVE | For ±1.5% ABOVE and RANGE; at the open since M9 H1 |
 | D21 | Bounties close, batch, open | Close and batch; the template without UP/DOWN; `tieBandBps` per asset |
 | D26 | Canary passes when every token-day settles at tier A | Passes when every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn |
 | D41 | Keeper pre-4663 list includes Hermes items | Hermes items dropped (M4 §10 Hermes rows are void) |

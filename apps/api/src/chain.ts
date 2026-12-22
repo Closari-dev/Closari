@@ -1,6 +1,6 @@
 import { clsrStakingAbi, housePoolAbi, iLMSRMarketAbi } from "@closari/core";
 import type { ServiceContracts } from "@closari/service";
-import { type Address, type PublicClient, parseAbi } from "viem";
+import { type Address, getAddress, type PublicClient, parseAbi } from "viem";
 
 export type PoolLiveRead = {
   block: bigint;
@@ -14,8 +14,6 @@ export type PoolLiveRead = {
   queueTail: bigint;
   queuedAssetsEstimate: bigint;
   owedTotal: bigint;
-  /** When deposits freeze (unix seconds), or null when no freeze is set. */
-  freezeFrom: number | null;
   limits: { maxBudgetBps: number; maxReservedBps: number; exitFeeBps: number };
 };
 export type AccountLiveRead = {
@@ -27,9 +25,6 @@ export type AccountLiveRead = {
   discountBps: number;
 };
 
-/** HousePool's freezeFrom when no freeze is set (no market traded since tradedLive was last 0). */
-export const NO_FREEZE = 2n ** 64n - 1n;
-
 export type ApiChain = {
   head(): Promise<{ number: bigint; timestamp: number }>;
   marketLive(m: Address): Promise<{ block: bigint; state: number; pricesWad: bigint[] }>;
@@ -39,6 +34,8 @@ export type ApiChain = {
   tiers(): Promise<bigint[]>;
   /** The timelock's minimum delay in seconds. Throws when it cannot be read. */
   minDelay(): Promise<number>;
+  /** The only address the pool takes deposits from. Throws when it cannot be read. */
+  depositor(): Promise<Address>;
 };
 
 const timelockAbi = parseAbi(["function minDelay() view returns (uint256)"]);
@@ -50,6 +47,7 @@ export function tierOf(mature: bigint, tiers: readonly bigint[]): number {
 
 export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
   let timelock: Address | null = null;
+  let depositor: Address | null = null;
   let head: { at: number; v: Promise<{ number: bigint; timestamp: number }> } | null = null;
   const r = <T>(
     address: Address,
@@ -95,7 +93,6 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         queueTail,
         queuedAssetsEstimate,
         owedTotal,
-        freezeFrom,
         limits,
       ] = await Promise.all([
         p("freeCash"),
@@ -108,7 +105,6 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         p("queueTail"),
         p("queuedAssetsEstimate"),
         p("owedTotal"),
-        r<bigint>(c.pool, housePoolAbi, "freezeFrom", [], number),
         r<readonly [number, number, number]>(c.pool, housePoolAbi, "limits", [], number),
       ]);
       return {
@@ -123,7 +119,6 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         queueTail,
         queuedAssetsEstimate,
         owedTotal,
-        freezeFrom: freezeFrom === NO_FREEZE ? null : Number(freezeFrom),
         limits: {
           maxBudgetBps: Number(limits[0]),
           maxReservedBps: Number(limits[1]),
@@ -155,6 +150,11 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
       // The pool's timelock address is immutable: once read, it is kept.
       timelock ??= await r<Address>(c.pool, housePoolAbi, "timelock");
       return Number(await r<bigint>(timelock, timelockAbi, "minDelay"));
+    },
+    async depositor() {
+      // Immutable as well.
+      depositor ??= getAddress(await r<Address>(c.pool, housePoolAbi, "depositor"));
+      return depositor;
     },
   };
   return chain;

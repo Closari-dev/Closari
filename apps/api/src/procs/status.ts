@@ -140,7 +140,7 @@ export const statusGet = proc({
         proofLevel: s.level,
         verifyOk: s.verify_ok,
         recomputeMatches: s.recompute_ok,
-        /** Between settleClose and settleMarkets the close is final and its markets still trade. */
+        /** Between settleClose and settleMarkets the close is final and its markets have no result yet. */
         marketsFinal: s.final && !s.trading,
         /** The check read the token's corporate-action and pause flags from the chain. Without it a void for either
          *  rests on the record's word. */

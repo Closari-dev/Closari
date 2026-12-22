@@ -47,7 +47,11 @@ export const zUint = z
   .transform((v) => BigInt(v))
   .describe("A whole number in base units, as a decimal string");
 export const zKind = z.enum(["ABOVE", "RANGE"]).describe("Market format");
-export const zState = z.enum(["TRADING", "RESOLVED", "VOIDED"]).describe("Market state");
+export const zState = z
+  .enum(["TRADING", "RESOLVED", "VOIDED"])
+  .describe(
+    "Market state. TRADING lasts until the result, also after haltTs, when no trade is possible",
+  );
 /** A uint256: zUint below 2^256, so ABI encoding cannot fail on it. */
 export const zUint256 = zUint
   .refine((v) => v < 2n ** 256n, "at most 2^256 - 1")

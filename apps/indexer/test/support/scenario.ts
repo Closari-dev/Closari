@@ -314,7 +314,7 @@ const config = (kind: number, n: number, edges: bigint[]) => ({
   edges,
   createdTs: T0 + 12 * 12,
   openTs: OPEN,
-  haltTs: CLOSE - 600,
+  haltTs: OPEN,
   closeTs: CLOSE,
   multiplierSnapshot: E18,
   bWad: 5_000n * E18,

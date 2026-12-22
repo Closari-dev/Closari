@@ -1,7 +1,14 @@
 // Task 11 (spec D31–D35, §8b): the exits built from the chain. The API is mocked as unreachable (or refused, in
 // recovery mode) and the chain is the fake port: no network.
 import { describe, expect, test } from "bun:test";
-import { calendar, clsrStakingAbi, housePoolAbi, iLMSRMarketAbi, settlement } from "@closari/core";
+import {
+  calendar,
+  clsrStakingAbi,
+  housePoolAbi,
+  iLMSRMarketAbi,
+  poolCopy,
+  settlement,
+} from "@closari/core";
 import {
   type Address,
   decodeFunctionData,
@@ -14,6 +21,7 @@ import { ChainReader, instantWithdrawQuote, type PoolView } from "../../src/chai
 import type { McpConfig } from "../../src/config.ts";
 import {
   CHAIN_REVERTED,
+  ERROR_HINTS,
   EXIT_TABLE,
   MCP_MESSAGES,
   MODE_REASON_API_DOWN,
@@ -80,7 +88,7 @@ function market(
     createdTs: 1n,
     openTs: 2n,
     haltTs: BigInt(HALT),
-    closeTs: BigInt(HALT + 600),
+    closeTs: BigInt(HALT + 23_400),
     multiplierSnapshot: E18,
     bWad: E18,
     budget: 10n ** 9n,
@@ -192,6 +200,18 @@ async function run(
 }
 
 describe("closari_get_positions from the chain (D34)", () => {
+  test("after the halt, by the chain's own time, a position waits for its result", async () => {
+    const { s, port } = await recovery();
+    port.head = { number: 1_000n, timestamp: HALT };
+    const r = await run(s, "closari_get_positions", { account: OWNER });
+    expect(textOf(r)).toStartWith(
+      "[recovery mode] 1 open position (1 waits for its result and can be neither sold nor claimed until then), 1 holding in settled markets;",
+    );
+    const shown = (sc(r).display as { positions: { openForTrading: boolean }[] }).positions;
+    expect(shown.map((p) => p.openForTrading)).toEqual([false, false]);
+    await s.close();
+  });
+
   test("positions, claimable, an empty deferred list with its note, and the LP and staking blocks", async () => {
     const { s, port } = await recovery();
     port.advance = 3n; // a second getBlock would move: every read must be pinned to one block
@@ -416,6 +436,7 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
       gasLimit: data.direct.gas,
     });
     expect(x.nextSteps).toEqual([NEXT_STEPS.directSell]);
+    expect(textOf(r)).toContain(`from the chain at block 1000. ${poolCopy.CONTRACT_REVIEW}\n`);
     expect(
       textOf(r).startsWith(
         "[recovery mode] Built a sell of 2 shares of outcome 1 (yes, above the strike, direct)",
@@ -509,11 +530,15 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     expect((await code({ shares: "7.000001" }))?.code).toBe("BAD_INPUT");
     expect((await code({ outcome: 2 }))?.details?.field).toBe("outcome");
     expect((await code({ mode: "permit2" }))?.details?.field).toBe("mode");
-    port.head = { number: 1_000n, timestamp: HALT };
-    expect(await code({})).toMatchObject({
-      code: "MARKET_HALTED",
-      message: RECOVERY_TEXT.marketHalted,
-    });
+    // In the last second before the halt no deadline is left for a sell.
+    for (const timestamp of [HALT - 1, HALT]) {
+      port.head = { number: 1_000n, timestamp };
+      expect(await code({})).toMatchObject({
+        code: "MARKET_HALTED",
+        message: RECOVERY_TEXT.marketHalted,
+        hint: ERROR_HINTS.MARKET_HALTED,
+      });
+    }
     expect(port.readCalls.some((c) => c.functionName === "quoteSell")).toBe(false);
     await s.close();
   });
@@ -863,6 +888,11 @@ describe("closari_recovery_info (D34, §8b)", () => {
         scanned: { fromBlock: "0", toBlock: "1000", markets: 3 },
       },
     });
+    // For hours between the open and the result no exit from a market works: the tool says so.
+    expect(x.data.notes).toContain(RECOVERY_TEXT.heldUntilResult);
+    // The team funds the pool; whoever holds LP shares keeps every exit.
+    expect(x.data.notes).toContain(RECOVERY_TEXT.poolExits);
+    expect(RECOVERY_TEXT.poolExits).toStartWith(poolCopy.POOL_FUNDING);
     expect(x.data.exits).toEqual(JSON.parse(JSON.stringify(EXIT_TABLE)));
     expect(x.data.safetyNets).toEqual(JSON.parse(JSON.stringify(SAFETY_NETS)));
     for (const e of [...EXIT_TABLE, ...SAFETY_NETS]) {

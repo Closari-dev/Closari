@@ -59,11 +59,10 @@ export class TxError extends Error {
 
 // One fixed sentence per known contract error (spec §6.5). Copy rules apply.
 export const ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
-  Halted: "Trading has halted for this market.",
+  Halted: "Trading has ended for this market.",
   Expired: "The order expired before it was mined. Try again.",
   Slippage: "The price moved past your limit. Review the new quote.",
   CorporateActionVisible: "Trading is stopped for a corporate action on this token.",
-  LateHourCap: "This trade is larger than the late-session limit allows.",
   PriceOutOfBounds: "This trade would move the price outside the allowed range.",
   TradeTooLarge: "This trade is larger than the market allows.",
   NotTrading: "This market is not trading.",
@@ -72,10 +71,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
   InsufficientShares: "You do not hold enough shares for this sale.",
   WrongMarket: "The order names a different market.",
   WrongToken: "The order names a different token.",
-  DepositsFrozen: "Deposits are paused until the day's markets settle.",
   InsufficientFreeCash: "The pool does not have enough free cash for this instant withdrawal.",
-  FirstDepositTooSmall: "The first deposit must be larger than 1,000 base units.",
-  PoolInsolvent: "The pool cannot take deposits right now.",
   ReserveCapExceeded: "The pool has reached its reserve limit.",
   InsufficientStake: "You do not have that much stake.",
   ZeroAmount: "Enter an amount above zero.",

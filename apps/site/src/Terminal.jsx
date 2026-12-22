@@ -5,6 +5,7 @@ import {
   MarketTerms,
   SettlementStatus,
   SessionStrip,
+  MarketClock,
 } from "./MarketInstruments";
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import {
@@ -21,8 +22,11 @@ import {
   marketPath,
   defaultLevel,
   strikeLevels,
+  sampleDay,
+  sampleNow,
 } from "./markets";
 import { Icon, Bracket } from "./shared";
+import { clockLine } from "./live/clock.ts";
 import Chart from "./Chart";
 import MarketFinder from "./MarketFinder";
 import "./terminal.css";
@@ -616,6 +620,9 @@ function Desk({ asset, format, listing, requestedOutcome }) {
                   {asset.ticker} / {asset.sector}
                 </p>
                 <h1>{market.question}</h1>
+                <p className="live-desk-clock">
+                  {clockLine(sampleDay, sampleNow)}
+                </p>
                 <button
                   className="jump-ticket"
                   onClick={() => {
@@ -706,24 +713,11 @@ function Desk({ asset, format, listing, requestedOutcome }) {
             <div className="session-card-top">
               <p className="eyebrow">
                 <InstrumentIcon name="clock" size={21} />
-                Session clock
+                Market clock
               </p>
               <span>ET</span>
             </div>
-            <div className="session-line">
-              <i />
-            </div>
-            <div className="clock-points">
-              <span>
-                <b>09:30</b>Open
-              </span>
-              <span>
-                <b>15:50</b>Halt
-              </span>
-              <span>
-                <b>16:00</b>Bell
-              </span>
-            </div>
+            <MarketClock market={sampleDay} now={sampleNow} />
             <p className="settlement-caption">
               Closari settles on the Chainlink price at the bell, accurate to
               ±0.5%. A strike within 0.5% of it voids the market. The exchange’s

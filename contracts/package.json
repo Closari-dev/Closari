@@ -9,8 +9,8 @@
     "test:fork": "forge test --match-path 'test/fork/*' -vv",
     "fmt": "forge fmt",
     "fmt:check": "forge fmt --check",
-    "snapshot": "forge snapshot --no-match-path 'test/{fork,ffi}/*' --no-match-test 'testFuzz|invariant'",
-    "snapshot:check": "forge snapshot --check --tolerance 5 --no-match-path 'test/{fork,ffi}/*' --no-match-test 'testFuzz|invariant'",
+    "snapshot": "forge snapshot --no-match-path 'test/{fork,ffi}/*' --no-match-test 'testFuzz|invariant|test_replay'",
+    "snapshot:check": "forge snapshot --check --tolerance 5 --no-match-path 'test/{fork,ffi}/*' --no-match-test 'testFuzz|invariant|test_replay'",
     "coverage": "FOUNDRY_PROFILE=coverage forge coverage --ir-minimum --report lcov --no-match-path 'test/{fork,ffi}/*' --no-match-coverage '^(test/|script/|src/vendor/)'"
   },
   "devDependencies": {

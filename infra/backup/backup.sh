@@ -34,9 +34,11 @@ say() { printf '%s\n' "$*"; }
 # One post, whose URL is in no argument list. The text is the script's own: no tool's output, no setting's value.
 report() {
   [ -n "${BACKUP_ALERT_WEBHOOK_URL:-}" ] || return 0
+  local msg="The $KIND backup failed while $1"
+  # text and content: what Slack and Discord show, as in the services' own posts.
   printf 'url = "%s"\n' "$BACKUP_ALERT_WEBHOOK_URL" |
     curl -fsS -o /dev/null -m 10 --retry 2 -K - -H 'content-type: application/json' \
-      -d "{\"alert\":\"backupFailed:$KIND\",\"code\":\"backupFailed\",\"severity\":\"warn\",\"msg\":\"The $KIND backup failed while $1\"}" 2>/dev/null ||
+      -d "{\"alert\":\"backupFailed:$KIND\",\"code\":\"backupFailed\",\"severity\":\"warn\",\"msg\":\"$msg\",\"text\":\"WARN: $msg\",\"content\":\"WARN: $msg\"}" 2>/dev/null ||
     say "the alert webhook did not take the post"
 }
 ended() {

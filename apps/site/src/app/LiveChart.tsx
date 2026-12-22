@@ -1,6 +1,6 @@
 import { type PointerEvent, useEffect, useId, useRef, useState } from "react";
 import { PERIODS, type Period, type Point } from "../live/desk.ts";
-import { etTime } from "../live/format.ts";
+import { etDateTime, etTime, etWeekday } from "../live/format.ts";
 
 // Same geometry, classes and scrubbing as the paper Chart.jsx; the data are real trades.
 const left = 6;
@@ -9,6 +9,7 @@ const bottom = 24;
 const FRACTIONS = [0, 0.25, 0.5, 0.75, 1] as const;
 
 const clock = (ts: number) => etTime(ts).replace(" ET", "");
+const sameDay = (a: number, b: number) => etDateTime(a).slice(0, 10) === etDateTime(b).slice(0, 10);
 const pctText = (v: number) => `${(v * 100).toFixed(1)}`;
 
 export default function LiveChart({
@@ -67,6 +68,9 @@ export default function LiveChart({
   const t0 = Math.min(from, firstTs);
   let t1 = Math.max(to ?? lastTs, lastTs);
   if (t1 <= t0) t1 = t0 + 60;
+  // A market trades from one close to the next open, over a weekend too: the axis names the day.
+  const stamp = (ts: number) => (sameDay(t0, t1) ? clock(ts) : `${etWeekday(ts)} ${clock(ts)}`);
+  const ticks = sameDay(t0, t1) || W >= 420 ? FRACTIONS : ([0, 0.5, 1] as const);
   const x = (ts: number) => left + ((ts - t0) / (t1 - t0)) * (W - left - right);
   const y = (v: number) => top + ((hi - v) / span) * (H - top - bottom);
   const line = points
@@ -96,7 +100,7 @@ export default function LiveChart({
   const valueText =
     activePoint === null
       ? "No trades yet"
-      : `${clock(activePoint.ts)} Eastern, ${pctText(activePoint.value)} percent`;
+      : `${stamp(activePoint.ts)} Eastern, ${pctText(activePoint.value)} percent`;
 
   return (
     <div className="prob-chart">
@@ -106,7 +110,7 @@ export default function LiveChart({
           <div className="big-chance">
             {shown === null ? "—" : pctText(shown)}
             <span>%</span>
-            <small>{isScrub && activePoint ? `${clock(activePoint.ts)} ET` : "Live price"}</small>
+            <small>{isScrub && activePoint ? `${stamp(activePoint.ts)} ET` : "Latest price"}</small>
           </div>
         </div>
         <div className="periods" role="toolbar" aria-label="Chart interval">
@@ -219,14 +223,14 @@ export default function LiveChart({
                 : "No trades yet"}
           </text>
         )}
-        {FRACTIONS.map((v, i) => (
+        {ticks.map((v) => (
           <text
             key={v}
             x={left + (W - left - right) * v}
             y={H - 3}
-            textAnchor={i === 0 ? "start" : i === 4 ? "end" : "middle"}
+            textAnchor={v === 0 ? "start" : v === 1 ? "end" : "middle"}
           >
-            {clock(Math.round(t0 + (t1 - t0) * v))}
+            {stamp(Math.round(t0 + (t1 - t0) * v))}
           </text>
         ))}
       </svg>

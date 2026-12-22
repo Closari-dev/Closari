@@ -9,7 +9,7 @@
     "navPerShareInstant": "1020408",
     "navPerShareDeposit": "1025510",
     "limits": {
-      "maxBudgetBps": 1000,
+      "maxBudgetBps": 500,
       "maxReservedBps": 5000,
       "exitFeeBps": 25
     },
@@ -20,7 +20,6 @@
       "estimate": "153000000",
       "owedTotal": "0"
     },
-    "depositFreezeFrom": null,
     "changes": {
       "days7": {
         "since": 1794925800,
@@ -81,9 +80,12 @@
       "markets": 14,
       "budget": "100000000"
     },
-    "opening": null,
     "timelock": {
       "minDelaySeconds": 3600
+    },
+    "funding": {
+      "depositor": "0x37D78FD1c9F2e50fD4BA1864A536486D6f0ebdCa",
+      "note": "The Closari team funds the pool. It takes no deposits from anyone else."
     }
   },
   "meta": {

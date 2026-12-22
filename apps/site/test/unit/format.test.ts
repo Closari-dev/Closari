@@ -3,13 +3,16 @@ import {
   bpsChange,
   bpsToPct,
   changePct,
+  etClockTs,
   etDateTime,
   etTime,
+  etWithLocal,
   formatClsr,
   formatShares,
   formatUnits6,
   formatUsdg,
   isTxHash,
+  localClock,
   MINUS,
   parseAmount,
   parseClsr,
@@ -18,6 +21,7 @@ import {
   plainUnits,
   price8ToUsd,
   shortAddress,
+  spanText,
   wadToCents,
   wadToPct,
 } from "../../src/live/format.ts";
@@ -61,6 +65,34 @@ describe("format", () => {
     expect(etTime(1_795_639_800)).toBe("15:50 ET");
     expect(etTime(1_783_108_200)).toBe("15:50 ET");
     expect(etDateTime(1_795_639_800)).toBe("2026-11-25 15:50 ET");
+  });
+  test("the reader's clock beside ET", () => {
+    const halt = 1_795_617_000; // Wed 2026-11-25 09:30 ET
+    expect(etWithLocal(halt, "Europe/Athens")).toBe("09:30 ET (16:30 your time)");
+    expect(etWithLocal(halt, "Europe/London")).toBe("09:30 ET (14:30 your time)");
+    // On New York time there is nothing to add; Chicago is an hour behind.
+    expect(etWithLocal(halt, "America/New_York")).toBe("09:30 ET");
+    expect(localClock(halt, "America/Chicago")).toBe("08:30");
+    // Another day there: the weekday is named.
+    expect(localClock(halt + 23_700, "Asia/Tokyo")).toBe("Thu 06:05");
+  });
+  test("a rule's time as a moment of today, in winter and in summer", () => {
+    const noon = (iso: string) => Date.parse(`${iso}T16:00:00Z`) / 1000;
+    expect(etClockTs("09:30", noon("2026-11-25"))).toBe(1_795_617_000);
+    expect(etDateTime(etClockTs("09:30", noon("2026-07-01")))).toBe("2026-07-01 09:30 ET");
+    expect(etDateTime(etClockTs("16:05", noon("2027-03-14")))).toBe("2027-03-14 16:05 ET");
+  });
+  test("spanText", () => {
+    expect([-5, 59, 60, 3_599, 3_600, 11_520, 172_799, 235_000].map(spanText)).toEqual([
+      "less than a minute",
+      "less than a minute",
+      "1 min",
+      "59 min",
+      "1 h 0 min",
+      "3 h 12 min",
+      "47 h 59 min",
+      "2 d 17 h",
+    ]);
   });
   test("parseWholeShares", () => {
     expect(parseWholeShares("100")).toBe(100_000_000n);
