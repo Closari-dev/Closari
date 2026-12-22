@@ -16,9 +16,9 @@ Two roles can act on the contracts: the timelock, held by a multisig, and the gu
 
 Closari runs on Robinhood Chain (chain id 4663). Use an RPC for that chain.
 
-**The guardian** (`MarketFactory`, `onlyGuardian`):
+**The guardian** (`MarketFactory`, `onlyGuardian`) belongs to the same team that funds the pool. It can void a market before its trading ends, at average prices, as the list says; Closari publishes every such void with its reason in [the list of guardian voids](guardian-voids.md).
 
-- `guardianVoid(market, reasonHash)` voids one market, and only before that market's trading ends (`haltTs`, when that day's US session opens, 9:30 ET). After that it reverts. A guardian void exists for an unscheduled closure. Positions in a voided market are paid at the market's void prices, not at 1 USDG per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. If a window has zero length (a void in the block of the listing), every outcome pays the outcome's starting price when the market was listed (its prior). The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
+- `guardianVoid(market, reasonHash)` voids one market, and only before that market's trading ends (`haltTs`, when that day's US session opens, 9:30 ET). After that it reverts. A guardian void is meant for an unscheduled closure, but the contract does not check the reason: it stores only a hash of it in the `GuardianVoided` event. Positions in a voided market are paid at the market's void prices, not at 1 USDG per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. If a window has zero length (a void in the block of the listing), every outcome pays the outcome's starting price when the market was listed (its prior). The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
 - `setListingPaused(bool)` stops new listings. Markets already listed keep trading and settling.
 - `setSkip(tokens, dayIds, skip)` skips the listing of a chosen stock token on a chosen day.
 

@@ -198,7 +198,7 @@ Every tool description ends with:
 > cross-checked against Chainlink; it is not an exchange print. Trading halts at each market's haltTs, 10 minutes
 > before the session close (15:50 ET on a full day). If no valid price arrives in time or the price is within its
 > confidence band of an edge or of the open, the market is voided and every position is paid at the market's void
-> prices (its 60-minute average before the halt), not at cost. A guardian can also void a market before its halt, after an unscheduled exchange closure; its void prices are then the average over its whole trading life.
+> prices (its 60-minute average before the halt), not at cost. The guardian, which belongs to the same team that funds the pool, can also void a market before its trading ends. That is meant for an unscheduled exchange closure, but the contract does not check the reason. The void prices are then the average over the market's whole trading life.
 
 - **Checks.** A unit test asserts the text on all 22 tools. `check-mcp-copy.ts` scans `apps/mcp/src/copy.ts`, every
   `.describe(...)` text in `apps/mcp/src`, the registered descriptions, every string literal and template-literal text

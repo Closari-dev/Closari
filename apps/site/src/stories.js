@@ -207,7 +207,7 @@ export const faq = [
   ],
   [
     "What do I receive on a void?",
-    "Each share redeems at its outcome’s time-weighted price over the last 60 minutes of trading, or the whole trading life if it was shorter. A guardian void uses the market’s entire trading life. Trading fees paid on that market are refunded. The amount you receive can differ from your original purchase.",
+    "Each share redeems at its outcome’s time-weighted price over the last 60 minutes of trading, or the whole trading life if it was shorter. A guardian void uses the market’s entire trading life. Trading fees paid on that market are refunded. The amount you receive can differ from your original purchase. The guardian belongs to the same team that funds the pool, and Closari publishes every guardian void with its reason.",
     "Trading and settlement",
   ],
   [
