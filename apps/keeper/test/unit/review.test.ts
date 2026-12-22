@@ -377,7 +377,7 @@ describe("the minor findings", () => {
   }, 30_000);
 
   test("M3: MAX_FEE_GWEI=0 is refused", () => {
-    const env = { RPC_URL: "http://a", KEEPER_PRIVATE_KEY: `0x${"11".repeat(32)}` };
+    const env = { RPC_URL: "http://a.invalid", KEEPER_PRIVATE_KEY: `0x${"11".repeat(32)}` };
     const load = (v: string) => loadConfig({ ...env, FACTORY_ADDRESS: FACTORY, MAX_FEE_GWEI: v });
     expect(() => load("0")).toThrow(ConfigError);
     expect(() => load("0")).toThrow("MAX_FEE_GWEI must be at least 1");

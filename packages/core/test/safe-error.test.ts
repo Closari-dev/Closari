@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { hideUrl, safeErrorText } from "../src/safe-error.ts";
+import { errorTexts, safeErrorText } from "../src/safe-error.ts";
 
 describe("safeErrorText on a node's own text", () => {
   const url = "https://rpc.example.invalid/v2/k3yS3cr3tValue";
@@ -29,6 +29,8 @@ describe("safeErrorText on a node's own text", () => {
 
 describe("the parts of a service's own URLs", () => {
   const KEY = "Zk3yS3cr3t_Value-42";
+  // A list of its own: the one of the process holds whatever other test files' settings put there.
+  const { hideUrl, safeErrorText } = errorTexts();
   hideUrl(`https://eth-node.own.invalid:8443/v2/${KEY}?token=T0ken%2FS3cret`);
   hideUrl("https://bob:Passw0rd9@hooks.own.invalid/services/T000AAA/B000BBBB");
   hideUrl("postgres://closari_api:pg%2FS3cret@127.0.0.1:5432/closari");
@@ -61,6 +63,30 @@ describe("the parts of a service's own URLs", () => {
     hideUrl("http://localhost:18545/rpc");
     const text = 'role "closari_api" at 127.0.0.1:18545, localhost, v2, rpc, database closari';
     expect(said(text)).toBe(text);
+  });
+
+  test("a local address stays readable whatever was registered, a setting that does not parse too", () => {
+    const own = errorTexts();
+    for (const url of [
+      "http://127.0.0.1:18545",
+      "http//127.0.0.1:18545/v2/An0therS3cretKey",
+      "http//localhost:18545/An0therS3cretKey",
+      "http//[::1]:18545/An0therS3cretKey",
+      "postgres://closari:Br0kenS3cret/b@127.0.0.1:port/closari",
+      "https://rpc.own3.invalid/127.0.0.1?at=localhost",
+    ])
+      own.hideUrl(url);
+    const at = (text: string) => own.safeErrorText({ shortMessage: text });
+    const local = "connect to 127.0.0.1:18545, 127.0.0.1, localhost:18545, localhost, [::1]:18545";
+    expect(at(local)).toBe(local);
+    expect(at("An0therS3cretKey Br0kenS3cret rpc.own3.invalid")).toBe("<hidden> <hidden> <hidden>");
+  });
+
+  test("each list is its own; the services share the one of the process", () => {
+    errorTexts().hideUrl("https://rpc.own4.invalid/");
+    const text = "no answer from rpc.own4.invalid";
+    expect(errorTexts().safeErrorText({ shortMessage: text })).toBe(text);
+    expect(safeErrorText({ shortMessage: text })).toBe(text);
   });
 
   test("a setting that is no URL hides its long parts, and never the scheme that a whole URL is known by", () => {

@@ -116,22 +116,22 @@ describe("loadConfig", () => {
     const lines: string[] = [];
     const load = (env: Record<string, string>) =>
       loadConfig({ ...base, ...env }, (m) => lines.push(m));
-    expect(load({ RPC_URL_SECONDARY: "http://b" }).rpcUrl2).toBe("http://b");
+    expect(load({ RPC_URL_SECONDARY: "http://b.invalid" }).rpcUrl2).toBe("http://b.invalid");
     expect(lines).toEqual([]);
-    expect(load({ RPC_URL_2: "http://old/k3y" }).rpcUrl2).toBe("http://old/k3y");
+    expect(load({ RPC_URL_2: "http://old.invalid/k3y" }).rpcUrl2).toBe("http://old.invalid/k3y");
     expect(lines).toEqual([
       "keeper configuration: RPC_URL_2 is deprecated: rename it to RPC_URL_SECONDARY",
     ]);
-    expect(load({ RPC_URL_2: "http://old", RPC_URL_SECONDARY: "http://b" }).rpcUrl2).toBe(
-      "http://b",
-    );
+    expect(
+      load({ RPC_URL_2: "http://old.invalid", RPC_URL_SECONDARY: "http://b.invalid" }).rpcUrl2,
+    ).toBe("http://b.invalid");
   });
 
   test("MOCK_ROUNDS is refused on any chain but local anvil", () => {
     const mock = {
       mockRounds: true,
-      rpcUrl: "http://a",
-      rpcUrl2: "http://b",
+      rpcUrl: "http://a.invalid",
+      rpcUrl2: "http://b.invalid",
       startBlock: 1n,
       maxFeeGwei: 1n,
     };
@@ -157,14 +157,14 @@ describe("loadConfig", () => {
     expect(none).toBe(
       "keeper configuration: RPC_URL_SECONDARY is required on chain 4663; START_BLOCK is required on chain 4663; MAX_FEE_GWEI is required on chain 4663",
     );
-    expect(problems({ RPC_URL_SECONDARY: "http://b" })).not.toContain("RPC_URL_SECONDARY");
+    expect(problems({ RPC_URL_SECONDARY: "http://b.invalid" })).not.toContain("RPC_URL_SECONDARY");
     expect(problems({ START_BLOCK: "5" })).not.toContain("START_BLOCK");
     expect(problems({ MAX_FEE_GWEI: "1" })).not.toContain("MAX_FEE_GWEI");
     const rest = { START_BLOCK: "5", MAX_FEE_GWEI: "1" };
     expect(problems({ RPC_URL_SECONDARY: base.RPC_URL, ...rest })).toBe(
       "keeper configuration: RPC_URL_SECONDARY must be another RPC than RPC_URL",
     );
-    expect(problems({ RPC_URL_2: "http://b", ...rest })).toBe("");
+    expect(problems({ RPC_URL_2: "http://b.invalid", ...rest })).toBe("");
     // Any other chain starts without them.
     expect(problems({}, MOCK_CHAIN_ID)).toBe("");
   });
