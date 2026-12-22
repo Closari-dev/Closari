@@ -126,7 +126,7 @@ The LP share is a Solady ERC-20 named "Closari LP", symbol "CLSR-LP", 6 decimals
 
 - Constructor `(token, timelock)`. Per account: `mature`, `pending`, `pendingSince`.
 - `_settle(account)`: if `pending > 0 && now ≥ pendingSince + WARMUP` (`WARMUP = 7 days`), move `pending` into `mature`.
-- `stake(amount)`: `_settle`; `transferFrom`; `pending += amount`; `pendingSince = now`. Mature stake is untouched (Backend §3.9).
+- `stake(amount)`: `_settle`; `transferFrom`; `pending += amount`; `pendingSince = now`. Mature stake is untouched (Backend §3.9). Amended 2026-12-22: the launch token comes from elsewhere and may take a cut on transfers, so `stake` measures its own balance around the `transferFrom` and credits, and emits in `Staked`, what arrived; nothing arriving reverts `ZeroAmount`. The sum of all stakes never exceeds the balance held, for a token that does not lower balances on its own.
 - `unstake(amount)`: `_settle`; take from `pending` first, then `mature` (`InsufficientStake`); transfer back. Instant.
 - `matureOf(account)`: `mature`, plus `pending` if it has finished warming up.
 - `pendingOf(account)`: `(pending, pendingSince)` when still warming up, else `(0, 0)`.
