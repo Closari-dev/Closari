@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ApiError } from "../../src/live/api/client.ts";
+import { type ApiClient, ApiError } from "../../src/live/api/client.ts";
 import type {
   ApiMarket,
   ApiMarketDetail,
@@ -25,6 +25,7 @@ import {
   intentAnswer,
   laterTs,
   liveMarket,
+  loadDay,
   marketsOfDay,
   markValue,
   mergeTrades,
@@ -50,6 +51,7 @@ import {
   SLIPPAGE_KEY,
   saveSlippage,
   sessionProgress,
+  settlementPriceText,
   signedHash,
   signedNext,
   signedOrderOpen,
@@ -122,6 +124,52 @@ describe("marketsOfDay", () => {
     expect(marketsOfDay(mixed, "earliest").map((m) => m.date)).toEqual(["2026-11-24"]);
     expect(marketsOfDay(mixed, "latest").map((m) => m.date)).toEqual(["2026-11-26"]);
     expect(marketsOfDay([], "latest")).toEqual([]);
+  });
+});
+
+describe("loadDay", () => {
+  const [a, b, c] = LIST as [ApiMarket, ApiMarket, ApiMarket];
+  const today = "2026-11-25";
+  const next = "2026-11-27";
+  const ended = (m: ApiMarket): ApiMarket => ({
+    ...m,
+    state: "RESOLVED",
+    winner: 1,
+    settlePrice8: "19014725000",
+  });
+  /** markets.list over a fixed list: newest day at the top, filtered by date and state as the API does. */
+  const apiOf = (list: ApiMarket[]) => {
+    const asked: string[] = [];
+    const markets = async (q: { date?: string; state?: string }) => {
+      asked.push([q.date, q.state].filter(Boolean).join(" ") || "all");
+      const data = list
+        .filter((m) => (!q.date || m.date === q.date) && (!q.state || m.state === q.state))
+        .sort((x, y) => y.date.localeCompare(x.date));
+      return { data, nextCursor: null, meta: {} };
+    };
+    return { api: { markets } as unknown as Pick<ApiClient, "markets">, asked };
+  };
+  const day = (m: ApiMarket) => withDate(m, today);
+
+  test("the earliest day that still trades, whole: a market that ended keeps its row", async () => {
+    const list = [ended(day(a)), day(b), withDate(c, next)];
+    const { api, asked } = apiOf(list);
+    expect(await loadDay(api, null)).toEqual(list.slice(0, 2));
+    expect(asked).toEqual(["TRADING", today]);
+  });
+  test("a reload asks for the day on screen alone while a market of it trades", async () => {
+    const { api, asked } = apiOf([ended(day(a)), day(b)]);
+    expect((await loadDay(api, today)).map((m) => m.state)).toEqual(["RESOLVED", "TRADING"]);
+    expect(asked).toEqual([today]);
+  });
+  test("once every market of the day ended: the next day that trades, else the day itself", async () => {
+    const over = [ended(day(a)), ended(day(b))];
+    expect(await loadDay(apiOf([...over, withDate(c, next)]).api, today)).toEqual([
+      withDate(c, next),
+    ]);
+    expect(await loadDay(apiOf(over).api, today)).toEqual(over);
+    expect(await loadDay(apiOf(over).api, null)).toEqual(over);
+    expect(await loadDay(apiOf([]).api, null)).toEqual([]);
   });
 });
 
@@ -239,6 +287,43 @@ describe("live market", () => {
     expect(m.lastPricesWad).toEqual(["3", "4"]);
     expect(m.state).toBe("VOIDED");
     expect(m.voidReason).toBe("TIE_ZONE");
+  });
+  test("a row that is final outdates the detail read while the market traded", () => {
+    // The desk refetches the list when a market ends; markets.get was read when the page opened.
+    const opened: ApiMarketDetail = {
+      ...first,
+      volume: "50",
+      live: { block: 40, state: "TRADING", pricesWad: ["1", "2"] },
+    };
+    const resolved: ApiMarket = {
+      ...first,
+      state: "RESOLVED",
+      winner: 1,
+      settlePrice8: "19014725000",
+      volume: "99",
+      lastPricesWad: ["3", "4"],
+    };
+    const m = liveMarket(resolved, opened, { state: "RESOLVED", winner: 1, voidReason: null });
+    expect(m).toEqual(resolved);
+    expect(settlementPriceText(m)).toBe("$190.15");
+    const voided: ApiMarket = {
+      ...first,
+      state: "VOIDED",
+      voidReason: "TIE_ZONE",
+      voidPricesWad: ["400", "600"],
+    };
+    expect(liveMarket(voided, opened, {})).toEqual(voided);
+    // The other way round (a reload of the detail alone) the detail is the newer read.
+    expect(liveMarket(first, { ...resolved, live: detail.live }, {}).settlePrice8).toBe(
+      "19014725000",
+    );
+  });
+  test("the Settlement tab's price: the price, none for a voided market, or pending", () => {
+    const row = (state: ApiMarket["state"], settlePrice8: string | null) =>
+      settlementPriceText({ state, settlePrice8 });
+    expect(row("RESOLVED", "19014725000")).toBe("$190.15");
+    expect(row("VOIDED", null)).toBe("None: the market voided");
+    expect(row("TRADING", null)).toBe("Pending");
   });
   test("priceAfter reads the quoted outcome from the off-chain array", () => {
     expect(priceAfter({ outcome: 1, priceAfterWad: ["576", "424"] })).toBe(424n);

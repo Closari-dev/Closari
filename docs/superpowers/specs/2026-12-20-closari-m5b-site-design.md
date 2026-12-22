@@ -82,7 +82,7 @@ Every row is a controller default.
 | B20 | Geofence in the UI | From `/v1/geo`. Blocked: buys, pool deposits and stakes are disabled, with one plain banner. Open: sells, claims, instant and queued withdrawals, `claimWithdrawal`, unstake, and every read. If `/v1/geo` cannot be read in live mode, the site treats the caller as blocked for new positions (fail closed) and leaves exits open | M5a §8.8; Overview §10 |
 | B21 | Geofence statement | The banner and the access note say this is a mitigation, not a defence, and show the region list from `@closari/core`'s `geo` | Overview §10 |
 | B22 | Stream | One WebSocket to `<api>/v1/stream`, with reconnect and backoff (1 s doubling to 30 s), resubscribe on reconnect, and a heartbeat watchdog (no message for 45 s triggers a reconnect). `prices` and `trade` update the terminal; `reorg` refetches account and market data. Polling every 10 s is the fallback while the stream is down | M5a §8.5 |
-| B23 | Live markets | The terminal lists `GET /v1/markets?state=TRADING`. With nothing trading it shows the most recent listed date, with each market's state. The URL scheme stays: `/terminal/<ticker>?format=&level=`, plus `market=<address>` to pin one market. Strike levels map from sorted ABOVE edges to −5, −2, −1, +1, +2, +5% | controller default |
+| B23 | Live markets | The terminal shows the earliest date in `GET /v1/markets?state=TRADING`, and lists that date whole with `?date=` (amended 2026-12-22), so a market that ends keeps its row and its result while others of the day still trade. With nothing trading it shows the most recent listed date, with each market's state. The URL scheme stays: `/terminal/<ticker>?format=&level=`, plus `market=<address>` to pin one market. Strike levels map from sorted ABOVE edges to −5, −2, −1, +1, +2, +5% | controller default |
 | B24 | Live terminal build | A new `LiveDesk` reuses the terminal's CSS classes and presentational parts, so the look is the same. The paper `Desk` is not edited | controller default |
 | B25 | Verification copy | Fixed sentences per level (§7.2), all of which say what was not checked. The words "proven", "guaranteed", "trustless" and "secure" are not used about verification | Task |
 | B26 | LP numbers | NAV per share at the deposit basis and at the instant basis, free cash, reserved, limits, queue and the deposit freeze. Past changes in NAV per share over 7 days, 30 days and since start, each labelled with its window and "past change, not a forecast". Never annualised, never called a rate | Overview §6 |
@@ -186,7 +186,8 @@ apps/site/
 
 ### 6.1 Terminal data
 
-- Market list: `GET /v1/markets?state=TRADING` (B23), refreshed on `markets:<date>` stream messages.
+- Market list: `GET /v1/markets?state=TRADING`, then the earliest day in it whole (B23), refreshed on `markets:<date>`
+  stream messages. A list row that is final replaces a market view read while the market traded.
 - Market view: `GET /v1/markets/:address` for config, live prices and state, `haltTs`, the rule in plain words and
   the share-price equivalents.
 - Chart: `GET /v1/markets/:address/history?interval=` with the existing 1H, 3H and session buttons mapped to `1m`
