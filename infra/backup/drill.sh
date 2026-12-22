@@ -21,7 +21,10 @@ ended() {
 trap ended EXIT
 
 age-keygen -o "$T/key" 2>/dev/null
-NAME=$(bun run infra/backup/drill-source.ts)
+NEW=$(bun run infra/backup/drill-source.ts)
+# It is dropped at the end: only a test database's name will do.
+[[ $NEW =~ ^closari_t_[a-z0-9_]+$ ]] || { echo "not a test database: $NEW"; exit 1; }
+NAME=$NEW
 mkdir "$T/there"
 BACKUP_DIR=$T/here BACKUP_STATE=$T/state BACKUP_TARGET=$T/there BACKUP_AGE_RECIPIENT=$(age-keygen -y "$T/key") \
   BACKUP_CONTAINER=$TEST_PG_CONTAINER BACKUP_DATABASE=$NAME infra/backup/backup.sh weekly

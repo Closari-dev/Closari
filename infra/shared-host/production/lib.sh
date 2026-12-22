@@ -64,11 +64,60 @@ confirm() {
 }
 
 ours() { case $1 in closari-*) ;; *) die "refusing to touch $1: not one of Closari's" ;; esac; }
-unit_exists() { [ -n "$(systemctl list-unit-files --no-legend "$1.service" 2>/dev/null)" ]; }
-unit_runs() { systemctl is-active --quiet "$1"; }
+
+# What systemd says about a unit: absent, stopped (neither running nor started at boot), enabled or running. It fails when
+# systemd says nothing or something else. Below, only an explicit answer counts: silence is never taken for "no such unit" or
+# "not running", because what follows starts one network beside the other.
+unit_state() {
+  local all
+  all=$(systemctl show -p LoadState -p ActiveState -p UnitFileState "$1.service" 2>/dev/null) || return 1
+  case $all in *LoadState=not-found*) say absent; return 0 ;; esac
+  case $all in
+    *ActiveState=inactive* | *ActiveState=failed*) ;;
+    *ActiveState=active* | *ActiveState=activating* | *ActiveState=deactivating* | *ActiveState=reloading*) say running; return 0 ;;
+    *) return 1 ;;
+  esac
+  case $all in
+    *UnitFileState=enabled*) say enabled ;;
+    *UnitFileState=disabled* | *UnitFileState=static*) say stopped ;;
+    *) return 1 ;;
+  esac
+}
+unit_exists() {
+  local s
+  s=$(unit_state "$1") || die "systemd does not say whether $1 exists"
+  [ "$s" != absent ]
+}
+unit_runs() {
+  local s
+  s=$(unit_state "$1") || die "systemd does not say whether $1 runs"
+  [ "$s" = running ]
+}
 stop_unit() { ours "$1"; run systemctl disable --now "$1"; }
 start_unit() { ours "$1"; run systemctl enable --now "$1"; }
-container_exists() { command -v docker >/dev/null 2>&1 && docker container inspect "$1" >/dev/null 2>&1; }
+
+# proved_down <prefix of the units that come> <units that go...>: proof that a network is down before the other one starts. Its
+# units are gone or stopped for good, and nobody holds the ports that both use, except the coming services themselves, which
+# run already when a switch is repeated. An API that is still up there would pass for the new one.
+proved_down() {
+  local next=$1 u s port held
+  shift
+  if [ "$DRY" = 1 ]; then say "  would prove that they are down and that the ports 18620 and 18640 are free"; return 0; fi
+  for u in "$@"; do
+    s=$(unit_state "$u") || die "systemd does not say whether $u is down"
+    case $s in absent | stopped) ;; *) die "$u is still $s" ;; esac
+  done
+  for port in 18620 18640; do
+    if [ "$port" = 18620 ]; then u=$next-api; else u=$next-mcp; fi
+    if unit_runs "$u"; then continue; fi
+    held=$(ss -Hltn "sport = :$port") || die "ss does not say who listens on port $port"
+    [ -z "$held" ] || die "somebody still listens on port $port"
+  done
+  say "  they are down, and nobody else holds the ports 18620 and 18640"
+}
+
+# Callers have asked "docker info" before: a container that inspect does not find then does not exist.
+container_exists() { docker container inspect "$1" >/dev/null 2>&1; }
 # A container that was stopped by hand stays stopped after a reboot (--restart unless-stopped).
 stop_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then run docker stop "$1"; fi; }
 start_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then run docker start "$1"; fi; }
@@ -86,23 +135,31 @@ point_nginx() {
   local to=$1 was
   if [ "$DRY" = 1 ]; then say "  would point $NGX/active at $to, test the nginx configuration and reload it"; return 0; fi
   was=$(readlink "$NGX/active" || true)
-  ln -sfn "$to" "$NGX/active.new" && mv -T "$NGX/active.new" "$NGX/active"
-  if nginx -t; then
-    systemctl reload nginx
+  link_active "$to" || return 1
+  if nginx -t && systemctl reload nginx; then
     say "  $NGX/active -> $to"
     return 0
   fi
-  if [ -n "$was" ]; then ln -sfn "$was" "$NGX/active.new" && mv -T "$NGX/active.new" "$NGX/active"; fi
+  if [ -n "$was" ]; then link_active "$was" || say "  $NGX/active could not be set back to $was" >&2; fi
   return 1
 }
+# The link is read again: moving it onto a folder of that name fails, and nginx would go on with the old files.
+link_active() {
+  ln -sfn "$1" "$NGX/active.new" || return 1
+  mv -T "$NGX/active.new" "$NGX/active" || return 1
+  [ "$(readlink "$NGX/active")" = "$1" ]
+}
 
-# Waits until the API answers and its indexer has a cursor.
+# Waits until mainnet's API answers and its indexer has a cursor. The chain id is part of it: the devnet's API uses the same port.
 wait_api() {
   local tries=$1 body
-  if [ "$DRY" = 1 ]; then say "  would wait for $API/v1/status to show an indexed block"; return 0; fi
+  if [ "$DRY" = 1 ]; then say "  would wait for $API/v1/status to show an indexed block of chain 4663"; return 0; fi
   for _ in $(seq "$tries"); do
     body=$(curl -fsS -m 5 "$API/v1/status" 2>/dev/null || true)
-    if printf '%s' "$body" | grep -qE '"cursor": *[0-9]+'; then say "  the API answers and the indexer has a cursor"; return 0; fi
+    if [[ $body =~ \"chainId\":\ *4663[,}] ]] && [[ $body =~ \"cursor\":\ *[0-9]+ ]]; then
+      say "  the API answers for chain 4663 and the indexer has a cursor"
+      return 0
+    fi
     sleep 5
   done
   return 1

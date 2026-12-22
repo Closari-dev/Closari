@@ -57,21 +57,29 @@ case ${BACKUP_AGE_RECIPIENT:-} in
   age1*) ;;
   *) stop "reading BACKUP_AGE_RECIPIENT, which must be an age public key (age1...)" ;;
 esac
-case $TARGET in
-  *:*) ;;
-  *) [ -n "$TARGET" ] && [ "${BACKUP_DRILL:-}" = true ] || stop "reading BACKUP_TARGET, which must be on another host (user@host:folder)" ;;
-esac
+# A folder on another host, and never that host's root: "host:" and "host:/" would be, for a key that is not tied to a folder.
+good_target() {
+  if [[ $TARGET == *:* ]]; then [[ ${TARGET#*:} == *[!/]* ]]; else [ -n "$TARGET" ] && [ "${BACKUP_DRILL:-}" = true ]; fi
+}
+good_target || stop "reading BACKUP_TARGET, which must be a folder on another host (user@host:folder, or user@host:./)"
 [[ $KEEP_DAYS =~ ^[1-9][0-9]*$ ]] || stop "reading BACKUP_KEEP_DAYS, which must be a number of days"
 
 mkdir -p "$DIR" "$STATE"
 exec 9>"$STATE/lock"
 flock -w 3600 9 || stop "waiting for another backup"
 
-if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != true ]; then
-  # On the devnet's days mainnet's database is stopped on purpose, and nothing in it changes.
-  if systemctl is-enabled --quiet closari-mainnet-indexer 2>/dev/null; then stop "looking for the running database"; fi
-  say "$CONTAINER does not run and mainnet is not set up to: nothing to back up"
-  exit 0
+RUNNING=$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null) || RUNNING=unknown
+if [ "$RUNNING" != true ]; then
+  # On the devnet's days mainnet's database is stopped on purpose, and nothing in it changes. That is so only when Docker says
+  # "stopped" and systemd says "not set up": no answer from either is a failure, not a day off.
+  SETUP=$(systemctl is-enabled closari-mainnet-indexer 2>/dev/null) || true
+  case $RUNNING:$SETUP in
+    false:disabled | false:not-found)
+      say "$CONTAINER is stopped and mainnet is not set up: nothing to back up"
+      exit 0
+      ;;
+  esac
+  stop "looking for the running database"
 fi
 
 NAME=closari-$KIND-$(date -u +%Y%m%dT%H%M%SZ).dump.age

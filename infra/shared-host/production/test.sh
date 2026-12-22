@@ -7,7 +7,11 @@
 # ok() takes the result of the condition before it.
 # shellcheck disable=SC2319
 set -uo pipefail
-[ -f /.dockerenv ] || { echo "only in a disposable container"; exit 1; }
+# It deletes whole folders below: a container alone is no proof, one without any of them is.
+if [ ! -f /.dockerenv ] || [ -e /etc/nginx ] || [ -e /etc/closari ] || [ -e /opt/closari-mainnet ] || [ -e /var/www ]; then
+  echo "only in a fresh disposable container"
+  exit 1
+fi
 SRC=$(cd "$(dirname "$0")" && pwd)
 CALLS=/tmp/calls
 SYS=/tmp/units     # one file per unit; its content is "active" or "inactive"
@@ -42,10 +46,15 @@ make_stubs() {
 #!/usr/bin/env bash
 echo "systemctl $*" >>/tmp/calls
 u=${!#}; f=/tmp/units/${u%.service}
+[ ! -e /tmp/systemd-silent ] || exit 1
+state=$(cat "$f" 2>/dev/null)
 case $1 in
-  list-unit-files) [ -e "$f" ] || [ -e "/etc/systemd/system/$u" ] && echo "$u enabled" ;;
-  is-active | is-enabled) [ "$(cat "$f" 2>/dev/null)" = active ] ;;
-  disable) echo inactive >"$f" ;;
+  show)
+    if [ -z "$state" ] && [ ! -e "/etc/systemd/system/$u" ]; then printf 'LoadState=not-found\nActiveState=inactive\nUnitFileState=\n'
+    elif [ "$state" = active ]; then printf 'LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n'
+    else printf 'LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n'; fi ;;
+  is-active | is-enabled) [ "$state" = active ] ;;
+  disable) [ -e "/tmp/stays-up/${u%.service}" ] || echo inactive >"$f" ;;
   enable) echo active >"$f" ;;
 esac
 E
@@ -53,6 +62,7 @@ E
 #!/usr/bin/env bash
 echo "docker $*" >>/tmp/calls
 case "$1 $2" in
+  "info ") [ ! -e /tmp/docker-silent ] ;;
   "container inspect") [ -e "/tmp/containers/$3" ] ;;
   "run -d") mkdir -p /tmp/containers; touch /tmp/containers/closari-mainnet-postgres ;;
   "exec -i") cat >/tmp/sql; echo "$INDEXER_DB_PASSWORD $API_DB_PASSWORD" >/tmp/sql-env ;;
@@ -71,7 +81,7 @@ E
 #!/usr/bin/env bash
 echo "curl $*" >>/tmp/calls
 [ -e /tmp/api-down ] && exit 7
-echo '{"data":{"indexer":{"cursor":12345}}}'
+echo "{\"data\":{\"indexer\":{\"cursor\":12345}},\"meta\":{\"apiVersion\":\"1\",\"chainId\":$(cat /tmp/api-chain 2>/dev/null || echo 4663),\"indexedBlock\":1}}"
 E
   stub systemd-run <<'E'
 #!/usr/bin/env bash
@@ -82,6 +92,10 @@ E
 #!/usr/bin/env bash
 od -An -N24 -tx1 /dev/urandom | tr -d ' \n'
 E
+  stub ss <<'E'
+#!/usr/bin/env bash
+cat /tmp/listening 2>/dev/null || true
+E
   stub sleep <<'E'
 #!/usr/bin/env bash
 exit 0
@@ -90,7 +104,7 @@ E
 
 # The host as it is today: the devnet and its services run, beside another project's.
 fresh_host() {
-  rm -rf /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
+  rm -rf /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
     /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
   userdel closari 2>/dev/null
   mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-enabled /etc/systemd/system
@@ -231,6 +245,9 @@ refuses "a deployment without a block" "keeper.env starts at" sh -c "echo '{}' >
 refuses "a site built for another factory" "site build" sh -c 'echo x >/var/www/closari-mainnet/assets/a.js'
 refuses "a vhost that does not include the link" "vhost includes" sh -c 'echo >/etc/nginx/sites-enabled/closari'
 refuses "no way back for nginx" "the way back" rm /etc/nginx/closari/devnet/locations.conf
+refuses "a folder where the link should be" "active is a link" sh -c 'rm /etc/nginx/closari/active; mkdir /etc/nginx/closari/active'
+refuses "a systemd that does not answer" "systemd says of every unit" touch /tmp/systemd-silent
+refuses "a Docker that does not answer" "Docker" touch /tmp/docker-silent
 refuses "no backup yet" "a backup of the mainnet database" rm /var/lib/closari-backup/last-success
 refuses "an old backup" "in the last 26 hours" touch -d '27 hours ago' /var/lib/closari-backup/last-success
 refuses "no weekly backup yet" "and a weekly one" rm /var/lib/closari-backup/last-success-weekly
@@ -266,11 +283,50 @@ run_script switch-to-mainnet.sh 4663
 ok "a second run ends well" "$CODE"
 grep -q closari-devnet /var/lib/closari-switch/devnet-units; ok "it still knows what ran before the switch" $?
 
+# ---- what a silent or half-stopped host does on the way
+ready_host
+mkdir -p /tmp/stays-up
+touch /tmp/stays-up/closari-api
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "a devnet service that does not stop ends the switch" $?
+has "and it is named" "closari-api is still"
+not_called "then mainnet does not start" 'enable --now closari-mainnet'
+[ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "and nginx stays with the devnet" $?
+ready_host
+echo "LISTEN 0 512 127.0.0.1:18620 0.0.0.0:*" >/tmp/listening
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "a port that somebody still holds ends the switch" $?
+has "and it is named" "still listens on port 18620"
+not_called "then mainnet does not start either" 'enable --now closari-mainnet'
+ready_host
+echo 31337 >/tmp/api-chain
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "the devnet's API does not pass for mainnet's" $?
+not_called "then no keeper starts and nginx is not switched" 'enable --now closari-mainnet-keeper|systemctl reload'
+
+# ---- prepare keeps what is served when the new build is not whole
+ready_host
+rm /opt/closari-mainnet/repo/apps/site/dist/index.html
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 1 ] && [ -s /var/www/closari-mainnet/index.html ]; ok "half a site build replaces nothing" $?
+ready_host
+echo "const f='0x2222222222222222222222222222222222222222'" >/opt/closari-mainnet/repo/apps/site/dist/assets/a.js
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 1 ] && grep -q "$FACTORY" /var/www/closari-mainnet/assets/a.js; ok "nor does a build for other contracts" $?
+
 # ---- the devnet's deploy script keeps off
+ready_host
+run_script switch-to-mainnet.sh 4663
 OUT=$(PATH="$BIN:$PATH" bash "$SRC/../deploy.sh" example.invalid 2>&1)
 CODE=$?
 [ "$CODE" = 1 ]; ok "deploy.sh refuses while mainnet is set up" $?
 has "and it names the way back" "switch-to-devnet.sh"
+touch /tmp/systemd-silent
+OUT=$(PATH="$BIN:$PATH" bash "$SRC/../deploy.sh" example.invalid 2>&1)
+CODE=$?
+[ "$CODE" = 1 ]; ok "deploy.sh refuses when systemd does not answer" $?
+has "and says so" "systemd does not say"
+rm /tmp/systemd-silent
 
 # ---- the way back
 run_script switch-to-devnet.sh 4663
@@ -282,6 +338,13 @@ before "the devnet starts before its indexer" "enable --now closari-devnet" "ena
 before "the gateway comes back too" "enable --now closari-devnet" "enable --now closari-testnet"
 not_called "what did not run before stays off" 'enable --now closari-keeper'
 [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "nginx serves the devnet again" $?
+ready_host
+run_script switch-to-mainnet.sh 4663
+rm /var/lib/closari-switch/devnet-units
+run_script switch-to-devnet.sh "stop mainnet"
+[ "$CODE" = 0 ]; ok "without the list of what ran, the way back ends well" $?
+called "then the chain starts" "enable --now closari-devnet"
+not_called "and no service that nobody can vouch for" 'enable --now closari-(keeper|price-mirror|api|testnet)'
 
 # ---- failures on the way
 ready_host

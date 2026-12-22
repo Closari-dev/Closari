@@ -111,7 +111,7 @@ systemctl is-active --quiet closari-devnet || fail "the devnet was stopped"
 step "Both backups, by their own unit, over ssh to this machine"
 age-keygen -o "$RUNNER_TEMP/backup.key" 2>/dev/null
 sudo sed -i "s|^BACKUP_AGE_RECIPIENT=.*|BACKUP_AGE_RECIPIENT=$(age-keygen -y "$RUNNER_TEMP/backup.key")|" /etc/closari/backup.env
-sudo sed -i "s|^BACKUP_TARGET=.*|BACKUP_TARGET=$(id -un)@127.0.0.1:|" /etc/closari/backup.env
+sudo sed -i "s|^BACKUP_TARGET=.*|BACKUP_TARGET=$(id -un)@127.0.0.1:./|" /etc/closari/backup.env
 sudo ssh-keygen -q -t ed25519 -N '' -f /etc/closari/backup/id_ed25519
 mkdir -p "$HOME/closari-copies" ~/.ssh
 printf 'restrict,command="/usr/bin/rrsync %s" %s\n' "$HOME/closari-copies" "$(sudo cat /etc/closari/backup/id_ed25519.pub)" >>~/.ssh/authorized_keys

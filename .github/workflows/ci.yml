@@ -148,15 +148,21 @@ jobs:
       - name: shellcheck
         run: shellcheck --version && git ls-files -z '*.sh' | xargs -0 shellcheck -x
       - name: the dry runs change nothing; each refusal, the switch and the way back, with stand-ins
+        if: ${{ !cancelled() }}
         run: docker run --rm --network none -v "$PWD:/src:ro" ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac bash /src/infra/shared-host/production/test.sh
       - name: the backup script, with stand-ins and a real rsync
+        if: ${{ !cancelled() }}
         run: infra/backup/test.sh
       - name: what nginx passes on
+        if: ${{ !cancelled() }}
         run: infra/shared-host/production/test-nginx.sh
       - name: the units
+        if: ${{ !cancelled() }}
         run: systemd-analyze security --offline=true --threshold=21 infra/shared-host/production/*.service infra/backup/*.service
-      - run: sudo apt-get update && sudo apt-get install -y age
+      - run: sudo apt-get update && sudo apt-get install -y age rsync openssh-server
+        if: ${{ !cancelled() }}
       - name: the whole switch and back on this runner
+        if: ${{ !cancelled() }}
         run: infra/shared-host/production/rehearse.sh
         env:
           CLOSARI_REHEARSAL: disposable

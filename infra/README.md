@@ -343,7 +343,7 @@ Setup, after `prepare-mainnet.sh` (which installs the units and `/etc/closari/ba
 
 1. On a computer that is **not** this host: `age-keygen -o closari-backup.key`. Keep the file in two safe places. Whoever loses it loses every backup, and whoever has it can read them all. Its public key (`age1...`) goes into `BACKUP_AGE_RECIPIENT`.
 2. On this host: `sudo apt install age rsync`, then `sudo ssh-keygen -t ed25519 -N '' -f /etc/closari/backup/id_ed25519`.
-3. On the other host, with another provider: a user of its own with `restrict,command="/usr/bin/rrsync /srv/closari-backup" <the public key>` in its `authorized_keys`. `BACKUP_TARGET` is then `<user>@<host>:/`, where `/` means that folder. This host can also delete there, so let the other side keep snapshots of the folder that this key cannot reach: somebody who takes this host over must not be able to take the backups along.
+3. On the other host, with another provider: a user of its own with `restrict,command="/usr/bin/rrsync /srv/closari-backup" <the public key>` in its `authorized_keys`. `BACKUP_TARGET` is then `<user>@<host>:./`, where `./` means that folder. A target without a folder is refused: with a key that is not tied it would be the root of the other host. This host can also delete there, so let the other side keep snapshots of the folder that this key cannot reach: somebody who takes this host over must not be able to take the backups along.
 4. `ssh-keyscan -t ed25519 <host>` from this host, compare it with the fingerprint that the other provider shows, and write it to `/etc/closari/backup/known_hosts`.
 5. Run both once, then start the timers:
 
@@ -358,7 +358,14 @@ Restore. The key stays on the computer it is on, and the dump goes through a pip
     age -d -i closari-backup.key <file> | ssh <host> sudo /opt/closari-mainnet/repo/infra/backup/restore.sh <weekly|nightly> closari-mainnet-postgres closari
 
 - **The API's tables only** (the usual case on a new host): `prepare-mainnet.sh` makes an empty, migrated database; restore the nightly backup into it, then start the indexer, which reads the chain again from `START_BLOCK`. That needs an archive RPC. Settings that live in `service_state` start anew: pause the relay again if it was paused.
-- **Everything:** stop the services, `sudo docker exec closari-mainnet-postgres dropdb -U postgres --force closari`, and restore the weekly backup, which creates the database anew. The indexer goes on from there. The API's tables are then up to a week old: for newer ones, take the way above.
+- **Everything:** restore the weekly backup beside the database that is there, as `closari_restored` (the last word of the command above; `restore.sh` creates it). Nothing is dropped, and the old database stays until the new one has proven itself. When it is complete:
+
+       sudo systemctl stop closari-mainnet-keeper closari-mainnet-mcp closari-mainnet-api closari-mainnet-indexer
+       P="sudo docker exec closari-mainnet-postgres psql -X -U postgres -c"
+       $P 'alter database closari rename to closari_before' && $P 'alter database closari_restored rename to closari'
+       sudo systemctl start closari-mainnet-indexer closari-mainnet-api closari-mainnet-mcp closari-mainnet-keeper
+
+  Is a rename refused because somebody uses the database, wait a few seconds and repeat it: Timescale's worker looks in now and then. The indexer goes on from there. The API's tables are then up to a week old: for newer ones, take the way above. Drop `closari_before` days later, by hand.
 
 `restore.sh` refuses a database that has something in it. CI does all of this on every push: it backs up a filled database, restores both kinds, compares every table, and runs the API's database tests on restored databases. That proves the scripts, not your files: once a quarter, restore the newest weekly file on another computer.
 

@@ -14,9 +14,12 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 parse_args "$@"
 need_root
 
+devnet_unit() { local s; s=$(unit_state closari-devnet) && [ "$s" != absent ]; }
 step "What must hold"
 need "nginx: $NGX/devnet/locations.conf" test -s "$NGX/devnet/locations.conf"
-need "the devnet's unit is installed" unit_exists closari-devnet
+need "nginx: $NGX/active is a link" test -L "$NGX/active"
+need "Docker" docker info
+need "the devnet's unit is installed" devnet_unit
 if [ ${#PROBLEMS[@]} -gt 0 ] && [ "$DRY" = 0 ]; then die "nothing was changed"; fi
 
 step "The devnet replaces mainnet on this host"
@@ -25,12 +28,20 @@ confirm "stop mainnet"
 
 step "Stop the units for chain 4663; their data stays"
 for u in "${MAINNET_UNITS[@]}"; do if [ "$DRY" = 1 ] || unit_exists "$u"; then stop_unit "$u"; fi; done
+proved_down closari "${MAINNET_UNITS[@]}"
 stop_container "$PG_MAINNET"
 
 step "Start what ran before the switch"
 start_container "$PG_DEVNET"
-units=("${DEVNET_UNITS[@]}")
-if [ -s "$STATE/devnet-units" ]; then mapfile -t units <"$STATE/devnet-units"; fi
+# Only what the switch wrote down. Without that list nobody knows: a keeper that makes up prices must never run beside the price
+# mirror, so then only the chain itself starts.
+units=(closari-devnet)
+if [ "$DRY" = 1 ]; then units=("${DEVNET_UNITS[@]}"); fi
+if [ -e "$STATE/devnet-units" ]; then
+  mapfile -t units <"$STATE/devnet-units"
+elif [ "$DRY" = 0 ]; then
+  say "  $STATE/devnet-units does not exist: only closari-devnet starts. Start the services you want by hand."
+fi
 # The devnet itself is last in the list and starts before the services that use it.
 for ((i = ${#units[@]} - 1; i >= 0; i--)); do
   if [ "$DRY" = 1 ] || unit_exists "${units[$i]}"; then start_unit "${units[$i]}"; fi

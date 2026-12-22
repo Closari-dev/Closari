@@ -20,7 +20,7 @@ stub docker <<'E'
 #!/usr/bin/env bash
 echo "docker $*" >>"$T/calls"
 case $1 in
-  inspect) cat "$T/running" ;;
+  inspect) cat "$T/running" 2>/dev/null ;;
   exec) [ ! -e "$T/dump-fails" ] || { echo "PGDMP half a dump"; exit 1; }; echo "PGDMP secret row" ;;
 esac
 E
@@ -33,7 +33,8 @@ tr 'a-z' 'n-za-m'
 E
 stub systemctl <<'E'
 #!/usr/bin/env bash
-[ -e "$T/enabled" ]
+cat "$T/setup" 2>/dev/null
+[ "$(cat "$T/setup" 2>/dev/null)" = enabled ]
 E
 stub curl <<'E'
 #!/usr/bin/env bash
@@ -44,9 +45,10 @@ export T
 
 HOOK=https://hooks.backup.invalid/T0k3nT0k3n
 fresh() {
-  rm -rf "$T/here" "$T/there" "$T/state" "$T/calls" "$T/curl-stdin" "$T"/*-fails "$T/enabled"
+  rm -rf "$T/here" "$T/there" "$T/state" "$T/calls" "$T/curl-stdin" "$T"/*-fails
   mkdir "$T/here" "$T/there"
   echo true >"$T/running"
+  echo not-found >"$T/setup"
   touch "$T/calls" "$T/curl-stdin"
 }
 # backup <kind> [NAME=value ...]
@@ -82,7 +84,7 @@ backup weekly
 [ "$CODE" = 0 ] && grep -qE 'pg_dump -U postgres -Fc closari$' "$T/calls"; ok "weekly dumps everything" $?
 
 # ---- settings
-for bad in "BACKUP_AGE_RECIPIENT=" "BACKUP_AGE_RECIPIENT=AGE-SECRET-KEY-1ABC" "BACKUP_TARGET=" "BACKUP_DRILL=no" "BACKUP_KEEP_DAYS=0" "BACKUP_KEEP_DAYS=x"; do
+for bad in "BACKUP_AGE_RECIPIENT=" "BACKUP_AGE_RECIPIENT=AGE-SECRET-KEY-1ABC" "BACKUP_TARGET=" "BACKUP_DRILL=no" "BACKUP_TARGET=x@host:" "BACKUP_TARGET=x@host:/" "BACKUP_TARGET=x@host://" "BACKUP_KEEP_DAYS=0" "BACKUP_KEEP_DAYS=x"; do
   fresh
   backup nightly "$bad"
   [ "$CODE" = 1 ] && ! grep -q '^docker exec' "$T/calls"; ok "refused before any dump: $bad" $?
@@ -116,9 +118,17 @@ fresh
 echo false >"$T/running"
 backup nightly
 [ "$CODE" = 0 ] && [ ! -e "$T/state/last-success" ]; ok "on the devnet's days there is nothing to back up, and no stamp" $?
-touch "$T/enabled"
+echo enabled >"$T/setup"
 backup nightly
 [ "$CODE" = 1 ] && [ -s "$T/curl-stdin" ]; ok "while mainnet is set up, a stopped database is a failure" $?
+
+for silent in setup running; do
+  fresh
+  echo false >"$T/running"
+  rm "$T/$silent"
+  backup nightly
+  [ "$CODE" = 1 ] && [ -s "$T/curl-stdin" ]; ok "no answer about it is a failure too, not a day off: $silent" $?
+done
 
 # ---- retention
 fresh

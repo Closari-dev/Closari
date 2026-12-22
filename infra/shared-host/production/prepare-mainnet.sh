@@ -18,11 +18,17 @@ PG_IMAGE=timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521
 ROLES=$REPO/infra/postgres-init/10-roles.sh
 PASSWORDS=$ENVS/postgres # root only: the services get theirs in DATABASE_URL
 
+# It takes the place of the site that is served, so half a build, or one for other contracts, must not pass.
+site_built() {
+  local dist=$REPO/apps/site/dist
+  [ -s "$dist/security-headers.conf" ] && [ -s "$dist/index.html" ] && [ -d "$dist/assets" ] || return 1
+  [ ! -e "$DEPLOYED" ] || { [ -n "$(deployed_factory)" ] && grep -rqi --include='*.js' "$(deployed_factory)" "$dist/assets"; }
+}
 step "What must hold"
 need "the checkout $REPO" test -d "$REPO/.git"
 need "the dependencies are installed" test -d "$REPO/node_modules"
 need "$BUN" test -x "$BUN"
-need "the site build in $REPO/apps/site/dist" test -s "$REPO/apps/site/dist/security-headers.conf"
+need "the site build in $REPO/apps/site/dist" site_built
 need "$ROLES" test -s "$ROLES"
 need "Docker" docker info
 if [ ${#PROBLEMS[@]} -gt 0 ] && [ "$DRY" = 0 ]; then die "nothing was changed"; fi
@@ -49,7 +55,8 @@ set_env() {
   local f=$ENVS/$1.env t
   if [ "$DRY" = 1 ]; then say "  would set $2 in $f"; return 0; fi
   t=$(umask 077 && mktemp "$f.XXXXXX")
-  { grep -v "^$2=" "$f" || true; printf '%s=%s\n' "$2" "$3"; } >"$t"
+  # 1: no other line, which is fine. Anything else is a file that could not be read, and must not be replaced.
+  { grep -v "^$2=" "$f" || [ $? = 1 ]; printf '%s=%s\n' "$2" "$3"; } >"$t"
   chown root:closari "$t"
   chmod 640 "$t"
   mv "$t" "$f"

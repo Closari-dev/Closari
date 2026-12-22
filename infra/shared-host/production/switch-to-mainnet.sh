@@ -36,6 +36,9 @@ vhost_includes() { grep -rqsF "include $NGX/active/locations.conf;" /etc/nginx/s
 # A backup of either kind in the last 26 hours, a whole one at some time, and the timers for the next ones.
 backup_works() { [ -n "$(find /var/lib/closari-backup/last-success -newermt '26 hours ago')" ] && [ -s /var/lib/closari-backup/last-success-weekly ]; }
 backup_goes_on() { systemctl is-enabled --quiet closari-backup-nightly.timer && systemctl is-enabled --quiet closari-backup-weekly.timer; }
+# A real folder or file of that name could not be replaced by the link.
+active_is_link() { [ -L "$NGX/active" ]; }
+systemd_answers() { local u; for u in "${DEVNET_UNITS[@]}" "${MAINNET_UNITS[@]}"; do unit_state "$u" || return 1; done; }
 
 entry() { if [ "$1" = mcp ]; then say apps/mcp/src/main-http.ts; else say "apps/$1/src/main.ts"; fi; }
 
@@ -56,13 +59,16 @@ need "$BUN in the version of .bun-version" right_bun
 need "the dependencies are installed" test -d "$REPO/node_modules"
 need "the user closari, without a login shell" no_login
 need "closari is in none of the groups docker, sudo, adm and wheel" no_groups
+need "Docker" docker info
 need "the database container $PG_MAINNET" container_exists "$PG_MAINNET"
 need "the site build for chain 4663 in $WEB, with the deployed factory in it" site_built
 need "nginx: $NGX/mainnet/locations.conf" test -s "$NGX/mainnet/locations.conf"
 need "nginx: $NGX/mainnet/headers.conf" test -s "$NGX/mainnet/headers.conf"
 need "nginx: $NGX/devnet/locations.conf, the way back" test -s "$NGX/devnet/locations.conf"
 need "nginx: the site's vhost includes $NGX/active/locations.conf" vhost_includes
+need "nginx: $NGX/active is a link" active_is_link
 need "nginx: the configuration as it is now is valid" nginx -t
+need "systemd says of every unit whether it exists and runs" systemd_answers
 need "a backup of the mainnet database in the last 26 hours, and a weekly one" backup_works
 need "the timers of the backup are enabled" backup_goes_on
 for s in "${SERVICES[@]}"; do
@@ -103,15 +109,20 @@ if [ -s "$DEPLOYED" ]; then say "  factory $(deployed_factory), block $(deployed
 confirm 4663
 
 # From here on a failure leaves the host between the two: say how to go on.
-between() { say; say "STOP: the switch did not finish. The devnet's data is untouched. Go back with $HERE/switch-to-devnet.sh, or fix the cause and run this again." >&2; }
-trap between ERR
+switching=0
+between() { [ "$switching" = 0 ] || say "STOP: the switch did not finish. The devnet's data is untouched. Go back with $HERE/switch-to-devnet.sh, or fix the cause and run this again." >&2; }
+switching=1
+trap between EXIT
 
 step "Stop the devnet, its services and the public test network; their data stays"
 run install -d -m 755 "$STATE"
-if [ "$DRY" = 0 ] && [ ! -s "$STATE/devnet-units" ]; then
-  for u in "${DEVNET_UNITS[@]}"; do if unit_runs "$u"; then say "$u"; fi; done >"$STATE/devnet-units"
+if [ "$DRY" = 0 ] && [ ! -e "$STATE/devnet-units" ]; then
+  : >"$STATE/devnet-units.new"
+  for u in "${DEVNET_UNITS[@]}"; do if unit_runs "$u"; then say "$u" >>"$STATE/devnet-units.new"; fi; done
+  mv "$STATE/devnet-units.new" "$STATE/devnet-units"
 fi
 for u in "${DEVNET_UNITS[@]}"; do if [ "$DRY" = 1 ] || unit_exists "$u"; then stop_unit "$u"; fi; done
+proved_down closari-mainnet "${DEVNET_UNITS[@]}"
 stop_container "$PG_DEVNET"
 
 step "Install and start the units for chain 4663"
@@ -120,13 +131,13 @@ run systemctl daemon-reload
 start_container "$PG_MAINNET"
 start_unit closari-mainnet-indexer
 start_unit closari-mainnet-api
-wait_api 60 || { between; exit 1; }
+wait_api 60 || die "mainnet's API does not answer"
 start_unit closari-mainnet-mcp
 start_unit closari-mainnet-keeper
 
 step "Serve it: the site, /api/ and /mcp for mainnet, and nothing under /testnet/"
-point_nginx mainnet || { between; exit 1; }
-trap - ERR
+point_nginx mainnet || die "nginx does not serve mainnet"
+switching=0
 
 step "Done"
 say "Check from another computer: the site, https://<domain>/api/v1/status (cursor near the head, no critical alert),"
