@@ -284,8 +284,9 @@ the public RPC, as the fork job already shows. The collectors use the scan's sma
 ### 6.4 Layers
 
 1. **TypeScript reference** (`apps/replay` on `@closari/core`): per token-day in order, the close round by rule,
-   the guards, strikes from the listing reference (the previous settlement, or the feed's round after a multiplier change,
-   settlement design C32) through core's strike reference, each market's outcome or void.
+   the guards, strikes from the listing reference (the settlement of the trading day directly before, or the feed's round
+   when that day has no usable close or the multiplier has changed, settlement design C15 and C32) through core's strike
+   reference, each market's outcome or void.
 2. **Logic replay** (`contracts/test/ReplayLogic.t.sol`, no RPC): the real system with `MockProxy` fed the
    dataset's rounds and phases; lists each day, warps past the bell and the settle delay (`SETTLE_DELAY`, 300 s),
    settles with the hint the keeper's `findCloseRound` would give, writes every result to `replay/out/`.
@@ -560,7 +561,7 @@ team item.
 | `README.md` | What Closari is, the commit pin and tag, how to build and run every suite, toolchain versions |
 | `scope.md` | In-scope files with line counts and sha256 (D44); out of scope: vendored interfaces, mocks, `DeployLocal`, services unless chosen |
 | `threat-model.md` | Actors, trust assumptions and T1 to T13 restated for the code as built (a public paraphrase of Backend §7 and §8) |
-| `known-issues.md` | Every accepted residual: the `triage.md` rows (coverage artefacts, buy gas, `CL_GAS` stipend, an aggregator switch inside the settle window, an SVR cutoff above the settle delay, delisting needing a live feed), LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, the ±0.5% precision of the Chainlink price at the bell, the higher void rates (Chainlink settlement design §6.3), a single source with no cross-check, the proxy owner's power over the feed (aggregator changes, an access controller, the deviation threshold), the `updatedAt` rule excluding rounds observed before the bell but written after it, an aggregator address registered as a feed (rejected by the proxy-shape check), sequencer timestamps, USDG issuer controls, the indexer owner's privileges |
+| `known-issues.md` | Every accepted residual: the `triage.md` rows (coverage artefacts, buy gas, `CL_GAS` stipend, an aggregator switch inside the settle window, an SVR cutoff above the settle delay, a listing held back after a day without a usable close, delisting needing a live feed, the launch token's own rules, and the open assumption about a feed's rounds across a split), LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, the ±0.5% precision of the Chainlink price at the bell, the higher void rates (Chainlink settlement design §6.3), a single source with no cross-check, the proxy owner's power over the feed (aggregator changes, an access controller, the deviation threshold), the `updatedAt` rule excluding rounds observed before the bell but written after it, an aggregator address registered as a feed (rejected by the proxy-shape check), sequencer timestamps, USDG issuer controls, the indexer owner's privileges |
 | `invariants.md` | I1 to I17: statement, where asserted, which suite and handler |
 | `outcome-labels.md` | The §5.6 audit table |
 | `deployment-diff.md` | `DeployLocal` against `DeployMainnet`: mocks replaced, timelock delay and roles, seed moved out, supply and parameters from the manifest, predicted addresses |

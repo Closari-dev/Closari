@@ -88,7 +88,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C12 | Tie band | Per asset, a new allow-list field `tieBandBps`, set by the timelock within [25, 200] bps, launch value 50 for every ticker, snapshotted into `DayInfo` at listing. A market voids `TIE_ZONE` when `|S − E| × 10,000 ≤ tieBandBps × S` for any of its edges `E`: inclusive, relative to the settlement price `S`, exact integer arithmetic, not rounded to ticks (§6) | M3 §9.6 (Pyth confidence) |
 | C13 | Template | Launch template: ABOVE strikes `[-500, -300, -150, 150, 300, 500]` bps, RANGE edges `[-150, 150]` bps (3 buckets). One global template; SPY and QQQ get no separate spacing (§6.3) | M1 launch template `[-500,-200,-100,100,200,500]`, `[-200,-50,50,200]`, UP/DOWN |
 | C14 | Range check | At listing, a RANGE market whose inner bucket is narrower than three tie bands is skipped with new skip reason 6 (§6.4) | none |
-| C15 | Listing reference | The previous final close within 3 trading days, unless the token's multiplier has changed since that day was listed (C32); otherwise the proxy's latest round, with guards (§8). `listDay` is no longer payable and takes no price data. Accepted risk (d), the caller-chosen reference, is retired | M1 §4.4; M3 open decision (d) |
+| C15 | Listing reference | The stored close of the trading day directly before, when that day was listed with the token's current multiplier (C32) and is not void. In every other case the proxy's latest round, with guards (§8); an older close is never used. A listed previous day that is not final blocks (`PreviousDayNotFinal`). `listDay` is no longer payable and takes no price data. Accepted risk (d), the caller-chosen reference, is retired | M1 §4.4 (a close up to 3 trading days old, until 2026-12-22); M3 open decision (d); final review of M8s |
 | C16 | Allow-list | `setAsset` also requires the proxy's `latestRoundData()` to answer with `answer > 0`, and requires the proxy shape (`phaseId()` and `aggregator()` non-zero, `phaseAggregators(phaseId()) == aggregator()`), which rejects an aggregator address (the 4663 aggregators answer direct reads, so the live answer alone would not). `pythId` and `budgetUpDown` leave `Asset` | M1, M2 |
 | C17 | Bounties | The close bounty goes to the `settleClose` caller whenever that call makes the day final, with a price or with a guard void. The batch bounty is unchanged. The open bounty is removed. Caps unchanged (5 USDG) | M3 §9.5, M4 §3.2, §3.3 |
 | C18 | Token terms | No multiplier correction. The feed answer is already in token terms (§12); the share-price equivalent stays display only (`token8 × 1e18 / multiplierSnapshot`) | M5a §8 |
@@ -105,7 +105,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C29 | `openTs` | Stays in `DayInfo` and `Config` for display and the calendar. No settlement logic reads it | none |
 | C30 | Precise settlement | Out of scope. A later oracle contract and factory deployment can replace this one; nothing here blocks that | User decision |
 | C31 | Settle delay | Settlement opens five minutes after the bell: `SETTLE_DELAY = 300` s, a code constant, so the earliest valid second is `C + 301`. A launch aggregator can hide a new round from the proxy it treats as its SVR proxy until a cutoff set by its owner has passed. After the delay every round written at or before the bell is visible for any cutoff up to 300 s, as long as fewer than the aggregator's `maxSyncIterations` newer rounds are still hidden (§4.1), so a caller cannot choose the price by choosing the second (I18). The window still ends at `C + SETTLE_WINDOW`, and no interface changes. The D10 feed check fails a configured proxy that is its aggregator's SVR proxy (§4.1, §13.2, §16) | C5 as planned on 2026-12-21 (`block.timestamp > C`); final review of M8s, 2026-12-22 |
-| C32 | Reference after a multiplier change | A previous close is the reference only when its day was listed with the token's current `uiMultiplier()`, and then as it was stored. After any change the walk stops at that close and the reference is the proxy's latest round, with §8's guards and its id in `refRoundId`. A close is a token price, so it is never restated: no multiplier appears in contract arithmetic (I11, now without an exception), and `lib/PriceMath.sol` is deleted. The rule before it multiplied the close by the change of the multiplier, which put the reference N times too high after an N:1 split (§8) | M1 §4.4 and §8 as planned on 2026-12-21 (the close times the current multiplier over its snapshot); final review of M8s, 2026-12-22 |
+| C32 | Reference after a multiplier change | The previous day's close is the reference only when that day was listed with the token's current `uiMultiplier()`, and then as it was stored. After any change the reference is the proxy's latest round, with §8's guards and its id in `refRoundId`. A close is a token price, so it is never restated: no multiplier appears in contract arithmetic (I11, now without an exception), and `lib/PriceMath.sol` is deleted. The rule before it multiplied the close by the change of the multiplier, which put the reference N times too high after an N:1 split (§8) | M1 §4.4 and §8 as planned on 2026-12-21 (the close times the current multiplier over its snapshot); final review of M8s, 2026-12-22 |
 
 ## 4. The close rule
 
@@ -319,10 +319,18 @@ against a 1.5% minimum, so no launch asset skips.
 `listDay(token, dayId)` keeps every M1 check (pause, asset listed and genuine, session, previous close passed, not
 too late, corporate action, queue). The reference:
 
-1. **Previous close.** The last final, non-void close within 3 trading days, as it was stored, when that day's
-   `multiplierSnapshot` equals the token's current `uiMultiplier()` (C32). A listed, non-final previous day still
-   reverts `PreviousDayNotFinal`. `refRoundId = 0`. When the multiplier differs, the walk stops at that close and the
-   reference comes from the feed (item 2).
+1. **Previous close.** The close of the trading day directly before, as it was stored, when that day was listed, is not
+   void and has a `multiplierSnapshot` equal to the token's current `uiMultiplier()` (C15, C32). `refRoundId = 0`. When
+   that day was listed and is not final, `listDay` reverts `PreviousDayNotFinal`. In every other case the reference comes
+   from the feed (item 2).
+   - Only one day is looked at. The rule before 2026-12-22 skipped void and unlisted days and took a close up to 3
+     trading days old, although the feed had the right price. After a missed day in which the token fell 5%, a trader who
+     bought NO on every market took 8,205 USDG from the pool; with the right reference the same trades lose 22,341. After
+     a real move beyond a factor of 2, which voids its day, the two following days listed at the old price and voided
+     too. Every early-close day would have set this up for all tokens at once, because the keeper does not list such a
+     day by default.
+   - An older listed day that is not final does not block. Each day settles or expires by itself, and its markets keep
+     their budgets reserved in the pool until they are swept.
    - A close is a token price: the share price times the multiplier (§12). In an N:1 split the share price falls by N
      and the multiplier rises by N, so the token price does not move and the close needs no correction. The rule
      before C32 multiplied it by the change of the multiplier: after a 10:1 split a $188.12 close became a $1,881.20
@@ -331,8 +339,8 @@ too late, corporate action, queue). The reference:
      on the ex-date would leave it off by the dividend. The feed's own round is right in both cases.
    - Such a step has happened on 4663: the SOXX token's multiplier went from 1.000451 to 3.001353 at 2026-11-05
      14:30:00 UTC, a real 3:1 split.
-2. **Chainlink bootstrap** (first listing, no usable close in 3 trading days, or a multiplier change since the previous
-   close). Read `latestRoundData()` from the asset's proxy and require:
+2. **Chainlink bootstrap** (a token's opening listing, a previous trading day that was not listed or is void, or a
+   multiplier change since that day was listed). Read `latestRoundData()` from the asset's proxy and require:
    - `answer > 0` and `answer ≤ type(int64).max`, else `BadReferencePrice`;
    - `updatedAt ≤ block.timestamp` and `block.timestamp − updatedAt ≤ CL_STALE_MAX`, else `ReferenceStale`;
    - a **scale guard**, `20 × tickPrice8 ≤ answer ≤ 1,000,000 × tickPrice8` (with a $0.50 tick: $10 to $500,000),
@@ -343,9 +351,19 @@ too late, corporate action, queue). The reference:
 The proxy's latest round is not caller-chosen, so M1 open decision (d) (a reference picked by the caller within
 120 s, accepted risk in `security/triage.md`) is retired. The answer is in token terms already; it is never
 multiplied. A feed that has not written since Friday 20:00 ET makes the bootstrap path stale from Saturday about
-20:30 until the Sunday 20:00 reopen; the keeper lists right after the previous close, so this only delays a listing
-made over a weekend that has no close to use: a first listing, or one after a multiplier change, which may wait for the
-Sunday 20:00 ET reopen. M8 D54 (a void streak forcing a listing after the open) no longer applies.
+20:15 until the Sunday 20:00 reopen; the keeper lists right after the previous close, so this only delays a listing
+made over a weekend that has no close to use. M8 D54 (a void streak forcing a listing after the open) no longer applies.
+
+**What the feed path costs.** It is taken after every day without a usable close, so its guards can hold a listing back:
+
+- **A weekend.** A listing without a usable close from the day before, made later than about Saturday 20:15 ET, waits for
+  the opening round on Sunday evening (`ReferenceStale` until then; the keeper tries again by itself).
+- **A price below 20 ticks** ($10 at a $0.50 tick). Such a token lists from its previous close, which has no scale guard.
+  After a missed or void day, or any change of its multiplier, it cannot list (`BadReferencePrice`) until the price
+  recovers or the timelock sets a smaller tick, which takes 48 hours. Set the smaller tick before a token gets there.
+- **A mis-scaled feed.** When a wrong answer beyond a factor of 2 voids a day (`BAD_PRICE`) and the feed still gives it,
+  the next listing takes that answer as its reference if it passes the scale guard. The contract cannot tell this from a
+  real move. The guardian skips the next day (`setSkip`) until the feed has been checked.
 
 ## 9. Contract changes
 
@@ -387,6 +405,13 @@ another one (one wei, a 1% step, 10:1, 1:10) the feed's latest round and its id,
 reverts `ReferenceStale` and the same call lists after a new round; a day settled under the new multiplier is the next
 reference again. End to end, with the real pool, router, markets and oracle: a 10:1, a 3:2 and a 1:2 split each give the
 same references, strikes, day results, trader result and pool result as the same days without a split.
+
+For a previous day without a usable close (C15): each void reason the oracle gives a day, and a close without a price,
+lists the next day from the feed while an older day has a good close; an unlisted previous day with a stale feed reverts
+`ReferenceStale` and lists after a new round; a listed previous day that is not final blocks, an older one does not. End
+to end: after a missed day (not listed, an early close, a guardian skip) with a fall of 3%, 5% and 10%, and on both days
+after a real move to 2.1 and to 0.45 times the price, the reference, strikes, day result, trader result and pool result
+are those of the same trades listed from the right price.
 
 ## 10. Interfaces
 
@@ -559,6 +584,18 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 - Affects: M8a replay (a token-day listed after a multiplier change takes its reference from the feed, with that
   round's id in `refRoundId`), M8c launch check (each configured proxy must have the shape).
 
+#### 2026-12-22 — IMarketFactory.listDay: comment only, one day back
+
+- Change: NatSpec only, no ABI change. `listDay`: the stored close is the reference only when it is from the trading day
+  directly before. In every other case the reference is the asset proxy's latest round. `PreviousDayNotFinal` is about
+  that one day too: an older listed day that is not final no longer blocks a listing.
+- Why: the factory skipped void and unlisted days and used a close up to 3 trading days old, although the feed had the
+  right price. After a missed day with a 5% move, a trader who bought the obvious side of every market took the pool's
+  budgets, and a real move beyond a factor of 2 voided the two following days as well (Chainlink settlement spec §8,
+  C15; found by the review of the C32 change).
+- Affects: M4 keeper (a listing after a day without a usable close needs a fresh round, `ReferenceStale` until then),
+  M8a replay (the same token-days take their reference from the feed, with that round's id in `refRoundId`).
+
 ## 11. Off-chain changes
 
 ### 11.1 Keeper (`apps/keeper`)
@@ -723,8 +760,8 @@ residual is within ±3 bps on every ticker. Closari's strikes, references and re
 (the allow-list's NatSpec has said "token terms, already multiplier-scaled" since M1), so **no correction is
 applied** (C18). The share price shown on the site is the token price divided by the day's `multiplierSnapshot`,
 display only, as before. A multiplier change during a listed day still voids it (`CORP_ACTION`, M3 rule). The listing
-reference follows the same reasoning (C32): a stored close is a token price and is used as it is while the multiplier
-stands; after a change the reference is the feed's latest round.
+reference follows the same reasoning (C32): the stored close of the day before is a token price and is used as it is
+while the multiplier stands; after a change the reference is the feed's latest round.
 
 **Against official closes.** The last round at or before 16:00, against the official close times today's multiplier,
 over 1,410 token-days: median |difference| 17 bps, 95th percentile 48, 99th 63, largest 76. 56 token-days exceed
@@ -765,8 +802,9 @@ of both kinds and at the band's inclusive boundary, a corporate-action day, a da
 **Layers.**
 
 1. **TypeScript reference** (`apps/replay` on `@closari/core`): per token-day in order, the close round by rule,
-   the guards, strikes from the §8 reference (the previous settlement, or the feed's round after a multiplier change, C32)
-   through core's strike reference, each market's outcome or void.
+   the guards, strikes from the §8 reference (the settlement of the trading day directly before, or the feed's round when
+   that day has no usable close or the multiplier has changed, C15 and C32) through core's strike reference, each
+   market's outcome or void.
 2. **Logic replay** (`contracts/test/ReplayLogic.t.sol`, no RPC): the real system with `MockProxy` fed the dataset's
    rounds and phases; lists each day, warps past `C + SETTLE_DELAY`, settles with the hint the keeper's
    `findCloseRound` would give, writes every result to `replay/out/`.
@@ -867,7 +905,8 @@ commit is pinned (M8 D2, D45).
 2. `SettlementOracle`: `settleClose` with the hint rules, guards, bounties, `voidExpired`, `settleMarkets` with the
    band; unit, fuzz and invariant tests (I8, I14, I18).
 3. `MarketFactory`: Chainlink bootstrap reference with guards, `DayInfo` snapshot, template without UP/DOWN, skip
-   reason 6; tests.
+   reason 6; tests. (The final review narrowed the previous-close path to the trading day directly before, C15, and to an
+   unchanged multiplier, C32.)
 4. `LMSRMarket` and `MarketSettlement`: UP/DOWN removal, reason checks; existing suites green; size and gas;
    `PriceMath` trimmed and `check-multiplier.ts` updated (`PriceMath` is deleted since C32).
 5. `DeployLocal`, fork tests on the real proxies (round location, proxy shape, bootstrap listing), the D10 feed check
@@ -888,7 +927,7 @@ commit is pinned (M8 D2, D45).
 | Area | Tests |
 |---|---|
 | Close rule | §9's list; the shared vectors pass in Solidity and TypeScript |
-| Listing | Bootstrap guards (stale, zero, above `int64`, below 20 ticks, above 1,000,000 ticks); the previous close as stored, and the feed after a multiplier change, with splits end to end (C32); `refRoundId` snapshot; skip reason 6 |
+| Listing | Bootstrap guards (stale, zero, above `int64`, below 20 ticks, above 1,000,000 ticks); the previous close as stored, and the feed after a multiplier change, with splits end to end (C32), and after a missed or void day, with real moves end to end (C15); `refRoundId` snapshot; skip reason 6 |
 | Allow-list | Aggregator address rejected by the proxy-shape check; band bounds; decimals |
 | Markets | UP/DOWN rejected at `validateConfig`; `checkVoid` reason table; void and claim suites unchanged on ABOVE and RANGE |
 | Fork (4663) | Round location for SPY and NVDA on a past day; the proxy shape and the aggregator agreeing with its proxy; bootstrap listing at `latest` |
@@ -922,7 +961,14 @@ commit is pinned (M8 D2, D45).
   would end `NO_PRICE`: a critical alert, and listings pause), or change the deviation threshold (the step-size alert
   and a timelocked band change, 48 h behind).
 - **Heartbeat and schedule.** A feed that stops for more than about 24 h voids the day `STALE`. Feeds do not write
-  from Friday 20:00 to Sunday 20:00 ET; no close falls in that gap, but a bootstrap listing can wait for Sunday.
+  from Friday 20:00 to Sunday 20:00 ET; no close falls in that gap, but a listing without a usable close from the day
+  before can wait for Sunday (§8).
+- **The feed across a split.** After a split the listing reference and the settlement both rest on the feed's own rounds
+  being token prices at every moment (§12). The multiplier step of SOXX has been read on chain, but SOXX has no feed, so
+  nobody has seen a feed's rounds across a split on 4663 yet. `listDay` refuses while the issuer pauses the oracle; if an
+  issuer did not pause and the feed wrote a wrong round, only the scale guard would stand before a wrong reference. The
+  earliest split of a listed token must be watched, and its rounds read before the next day is listed. An open
+  assumption in `security/triage.md`.
 - **Write delay.** A round observed before the bell and written after it does not count. One step at most.
 - **Aggregator switch inside the settle window.** If the proxy owner switches aggregator inside
   `(C, C + SETTLE_WINDOW]` and the new aggregator already holds rounds at or before `C`, the close round depends on
@@ -983,7 +1029,7 @@ aggregators answer direct reads, §2; the keeper's mock mode is anvil-only).
 | P6 | Default template | The factory constructor sets the C13 template; `_setTemplate` requires a non-empty strike or edge list |
 | P7 | Skip reason 6 | Checked after the RANGE edges are compacted and before the market opens; only the RANGE market is skipped |
 | P8 | `MockProxy` | Round ids `(phase << 64) \| aggregatorRound`; one `MockAggregator` per phase (open to direct reads, like the 4663 aggregators); a write to the next phase starts it; `push` appends a round; switches for a reverting proxy, an aggregator that reverts on unknown rounds, and an aggregator that hides new rounds for a set time (C31) |
-| P9 | `refRoundId` | 0 on the previous-close path; the proxy's latest round id on the bootstrap path, which a multiplier change also takes (C32) |
+| P9 | `refRoundId` | 0 on the previous-close path; the proxy's latest round id on the bootstrap path, which a missed or void previous day (C15) and a multiplier change (C32) also take |
 | P10 | Keeper mock mode | `MOCK_ROUNDS=true` replaces `PRICE_SOURCE=mock` and runs on chain 31337 only (the keeper warns on the deprecated `PRICE_SOURCE` and `HERMES_URL`); `MockRounds` replaces `MockSource`; tests force `NO_PRICE` with a reverting proxy, because a stale feed settles `STALE` instead of expiring |
 | P11 | Database | `close_settlements` (event rows) beside `close_rounds` (evidence); `settlements` keeps `kind` (always 0) and drops the cross-check columns, `first_submit_ts` and `tx`; `assets` drops `budget_up_down`; `0002` empties the chain tables and the cursor so the indexer resyncs from `START_BLOCK`; schema version 3 |
 | P12 | Shared copy | The §11.9 text, the settlement-page note and the four level sentences live once in `@closari/core`; the API, MCP and site import them |

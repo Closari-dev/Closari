@@ -128,8 +128,8 @@ export function rangeBucketNarrow(edges8: readonly bigint[], bandBps: number): b
 }
 
 /** The guards of a listing reference read from the feed (§8), in the factory's order: price, staleness, scale. The
- *  factory reads the feed when there is no usable close in the last 3 trading days, or when the token's multiplier
- *  has changed since that close's day was listed (C32). */
+ *  factory reads the feed unless the trading day directly before was listed, is not void and was listed with the
+ *  token's current multiplier (C15, C32): then that day's close is the reference. */
 export function bootstrapReference(i: {
   answer: bigint;
   updatedAt: number;

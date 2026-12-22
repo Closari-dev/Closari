@@ -99,24 +99,55 @@ contract MarketFactoryListDayTest is Fixture {
         assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 19_000_000_000);
     }
 
-    function test_walksPastVoidedDayToEarlierFinal() public {
-        _thuClosedAt(18_000_000_000);
-        _list(FRI); // reference from Thursday
-        assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 18_000_000_000);
-        _finalClose(FRI, 0, ISettlementOracle.VoidReason.NO_PRICE);
-        vm.warp(MON_OPEN - 3 hours);
-        _list(MON); // Friday voided → Thursday again
-        assertEq(factory.dayInfo(address(nvda), MON).refPrice8, 18_000_000_000);
-    }
+    // ---------- the day directly before has no usable close (spec §8, C15) ----------
 
-    function test_voidedPreviousDay_withoutEarlierFinal_usesTheFeed() public {
-        _listFri();
-        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.STALE);
+    /// A void day stores the price it saw, and the day before it may have a good close: neither is a reference. The
+    /// feed has a newer price than both. Every reason the oracle gives a day, and a close without a price.
+    function test_voidedPreviousDay_readsTheFeed_neverAnOlderClose() public {
+        _thuClosedAt(18_000_000_000);
+        _list(FRI);
+        assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 18_000_000_000, "THU is directly before FRI");
         vm.warp(MON_OPEN - 3 hours);
         uint80 rid = _post(19_100_000_000);
+        ISettlementOracle.VoidReason[6] memory v = [
+            ISettlementOracle.VoidReason.CORP_ACTION,
+            ISettlementOracle.VoidReason.ORACLE_PAUSED,
+            ISettlementOracle.VoidReason.NO_PRICE,
+            ISettlementOracle.VoidReason.BAD_PRICE,
+            ISettlementOracle.VoidReason.STALE,
+            ISettlementOracle.VoidReason.NONE
+        ];
+        for (uint256 i; i < v.length; ++i) {
+            uint256 snap = vm.snapshotState();
+            _finalClose(FRI, v[i] == ISettlementOracle.VoidReason.NONE ? int64(0) : int64(18_500_000_000), v[i]);
+            _list(MON);
+            _assertMonReference(19_100_000_000, rid);
+            vm.revertToState(snap);
+        }
+    }
+
+    /// The day before was not listed and the feed has not written since: the listing waits for the next round.
+    function test_unlistedPreviousDay_staleFeed_waitsForARound() public {
+        _thuClosedAt(18_000_000_000); // the feed's last round: THU_OPEN - 3 hours
+        vm.warp(MON_OPEN - 3 hours);
+        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, uint256(THU_OPEN - 3 hours)));
+        factory.listDay(address(nvda), MON);
+        uint80 rid = _post(18_900_000_000);
         _list(MON);
-        assertEq(factory.dayInfo(address(nvda), MON).refPrice8, 19_100_000_000);
-        assertEq(factory.dayInfo(address(nvda), MON).refRoundId, rid);
+        _assertMonReference(18_900_000_000, rid);
+    }
+
+    /// Only the trading day directly before must be final. An older listed day that nobody finished does not block.
+    function test_olderDayNotFinal_doesNotBlock() public {
+        vm.warp(THU_OPEN - 3 hours);
+        _listAt(THU, NVDA_PRICE); // never final
+        vm.warp(FRI_OPEN - 3 hours);
+        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.PreviousDayNotFinal.selector, address(nvda), THU));
+        factory.listDay(address(nvda), FRI);
+        vm.warp(MON_OPEN - 3 hours);
+        uint80 rid = _post(18_900_000_000);
+        _list(MON); // FRI was not listed
+        _assertMonReference(18_900_000_000, rid);
     }
 
     function test_listingBoundary_lastAllowedSecond() public {
@@ -193,8 +224,7 @@ contract MarketFactoryListDayTest is Fixture {
         _assertMonReference(18_200_000_000, 0);
     }
 
-    /// The walk stops at the newest close under another multiplier. An older close under the current one is not newer
-    /// information than the feed.
+    /// An older close under the current multiplier is not newer information than the feed.
     function test_previousClose_multiplierChanged_neverFallsBackToAnOlderDay() public {
         _thuClosedAt(18_000_000_000);
         nvda.setMultiplier(1.01e18);
