@@ -15,12 +15,14 @@ const chain = createPublicClient({ chain: foundry, transport: http(RPC), cacheTi
 const abi = parseAbi([
   "function balanceOf(address) view returns (uint256)",
   "function shares(address account, uint8 outcome) view returns (uint256)",
-  "function USDG() view returns (address)",
+  "function factory() view returns (address)",
+  "function pool() view returns (address)",
 ]);
 
 const testPanel = (page: Page) => page.getByRole("region", { name: "Test network", exact: true });
 const ticket = (page: Page) => page.getByRole("complementary", { name: "Order ticket" });
-const strip = (page: Page) => page.getByText("Test network. Test money only, no real value.");
+const strip = (page: Page) =>
+  page.getByText("Test network. Real prices, test money, no real value.");
 
 async function confirmed(page: Page, label: string): Promise<void> {
   const row = page
@@ -137,10 +139,15 @@ test("a stranger adds the network, gets test money, trades, sells and deposits",
     ),
   );
   expect(held.filter((x) => x > 0n)).toEqual([6n * SHARE]);
-  const pool = (await (await fetch(`${API}/v1/pool`)).json()) as { data: { address: Address } };
+  const factory = await chain.readContract({
+    address: listed.data[0]?.address as Address,
+    abi,
+    functionName: "factory",
+  });
+  const pool = await chain.readContract({ address: factory, abi, functionName: "pool" });
   expect(
     await chain.readContract({
-      address: pool.data.address,
+      address: pool,
       abi,
       functionName: "balanceOf",
       args: [visitor.address],

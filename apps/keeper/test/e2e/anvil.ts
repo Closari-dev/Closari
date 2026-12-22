@@ -87,8 +87,13 @@ export async function startAnvil(port: number, genesisTs: number): Promise<Chain
   };
 }
 
-/** Runs contracts/script/DeployLocal.s.sol against the node and returns the factory address. */
-export async function deployLocal(rpc: string, tickers: string[]): Promise<Address> {
+/** Runs contracts/script/DeployLocal.s.sol against the node and returns the factory address. `env` adds settings such as
+ *  CLOSARI_LOCAL_PRICE8_<T>. */
+export async function deployLocal(
+  rpc: string,
+  tickers: string[],
+  env: Record<string, string> = {},
+): Promise<Address> {
   const p = Bun.spawn(
     [
       "forge",
@@ -108,6 +113,7 @@ export async function deployLocal(rpc: string, tickers: string[]): Promise<Addre
         ...process.env,
         CLOSARI_LOCAL_DEPLOY: "true",
         CLOSARI_LOCAL_TOKENS: tickers.join(","),
+        ...env,
       },
       stdout: "pipe",
       stderr: "pipe",

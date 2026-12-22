@@ -13,8 +13,9 @@ import {
 import { CHAIN_ID } from "./config.ts";
 import { refused } from "./errors.ts";
 
-/** Longest signed transaction, in bytes. The longest one the site makes is about one kilobyte. */
-export const RAW_TX_MAX = 8_192;
+/** Longest signed transaction, in bytes. The longest one the site makes is about one kilobyte, and anvil keeps about
+ *  four times its size on disk for ever. */
+export const RAW_TX_MAX = 2_048;
 
 export type CheckedTx = {
   raw: Hex;
@@ -23,6 +24,8 @@ export type CheckedTx = {
   to: Address;
   data: Hex;
   nonce: number;
+  /** The most it can take from the sender: value plus gas limit times the highest price. */
+  cost: bigint;
 };
 
 /** The checks that need no node. Throws an RpcError that says which one failed. */
@@ -61,6 +64,7 @@ export async function checkRawTx(raw: Hex, maxGas: bigint): Promise<CheckedTx> {
     to: getAddress(tx.to),
     data,
     nonce: tx.nonce ?? 0,
+    cost: (tx.value ?? 0n) + tx.gas * (tx.maxFeePerGas ?? tx.gasPrice ?? 0n),
   };
 }
 

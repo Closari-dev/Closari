@@ -124,7 +124,7 @@ describe("eth_sendRawTransaction", () => {
   test("the gas limit and the length are bounded", async () => {
     expect((await trySend(await signed({ gas: 3_000_000n }))).code).toBeUndefined();
     await expectRefused(await signed({ gas: 3_000_001n }), /gas limit/);
-    await expectRefused(await signed({ data: `0x${"00".repeat(9_000)}` }), /too long/);
+    await expectRefused(await signed({ data: `0x${"00".repeat(2_048)}` }), /too long/);
   });
 
   test("no contract can be deployed", async () => {
@@ -219,15 +219,54 @@ describe("eth_sendRawTransaction", () => {
     expect(o.node.seen).toEqual([]);
   });
 
-  test("sends have limits of their own, per visitor and over all", async () => {
+  test("each visitor has a limit for sends, and all together have one", async () => {
+    const call = async (over = {}) => ({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "eth_sendRawTransaction",
+      params: [await signed(over)],
+    });
+    const o = setup({ cfg: { sendPerMinute: 2, sendPerMinuteTotal: 3 } });
+    const from = async (ip: string, over = {}) => {
+      const r = await o.post("/rpc", await call(over), { "x-real-ip": ip });
+      const body = (await r.json()) as { error?: { code: number } };
+      return [r.status, body.error?.code ?? "sent"];
+    };
+    // Junk uses up its sender's own limit only.
+    for (const ip of ["203.0.113.5", "203.0.113.6", "203.0.113.7", "203.0.113.8"])
+      expect(await from(ip, { gas: 3_000_001n })).toEqual([200, -32003]);
+    expect(await from("203.0.113.1")).toEqual([200, "sent"]);
+    expect(await from("203.0.113.1")).toEqual([200, "sent"]);
+    expect(await from("203.0.113.1")).toEqual([429, -32005]);
+    expect(await from("203.0.113.2")).toEqual([200, "sent"]);
+    expect(await from("203.0.113.3")).toEqual([200, -32005]);
+    expect(o.node.seen.filter((s) => s.method === "eth_sendRawTransaction")).toHaveLength(3);
+  });
+
+  test("a day has a limit too, per visitor and over all; it opens again at midnight UTC", async () => {
+    let now = Date.UTC(2026, 11, 22, 23, 50);
+    const o = setup({ cfg: { sendPerDay: 2, sendPerDayTotal: 3 }, now: () => now });
     const raw = await signed();
     const call = { jsonrpc: "2.0", id: 1, method: "eth_sendRawTransaction", params: [raw] };
-    const o = setup({ cfg: { sendPerMinute: 2, sendPerMinuteTotal: 3 } });
-    const from = async (ip: string) => (await o.post("/rpc", call, { "x-real-ip": ip })).status;
-    expect([await from("203.0.113.1"), await from("203.0.113.1")]).toEqual([200, 200]);
-    expect(await from("203.0.113.1")).toBe(429);
-    expect(await from("203.0.113.2")).toBe(200);
-    expect(await from("203.0.113.3")).toBe(429);
+    const from = async (ip: string) => {
+      const r = await o.post("/rpc", call, { "x-real-ip": ip });
+      return ((await r.json()) as { error?: { message: string } }).error?.message ?? "sent";
+    };
+    expect([await from("203.0.113.1"), await from("203.0.113.1")]).toEqual(["sent", "sent"]);
+    expect(await from("203.0.113.1")).toContain("This connection");
+    expect(await from("203.0.113.2")).toBe("sent");
+    expect(await from("203.0.113.3")).toContain("Come back tomorrow");
+    now += 600_000;
+    expect([await from("203.0.113.1"), await from("203.0.113.3")]).toEqual(["sent", "sent"]);
+  });
+
+  test("a sender who cannot pay is refused before the node sees the transaction", async () => {
+    // 200,000 gas at 2 gwei, and a value.
+    const cost = 200_000n * 2_000_000_000n + 5n;
+    const raw = await signed({ value: 5n });
+    const with_ = (wei: bigint) => setup({ answers: { eth_getBalance: `0x${wei.toString(16)}` } });
+    await expectRefused(raw, /insufficient funds/, with_(cost - 1n));
+    expect((await trySend(raw, with_(cost))).code).toBeUndefined();
   });
 
   test("the market question is asked once per market", async () => {

@@ -250,13 +250,27 @@ The gateway (`apps/testnet`) lets visitors read the devnet, send their own signe
    `curl -m 5 http://<domain>:18545` must fail to connect.
 7. Build the site with `VITE_CLOSARI_CHAIN_ID=31337`, `VITE_CLOSARI_RPC_URL=https://<domain>/testnet/rpc` and `VITE_CLOSARI_FAUCET_URL=https://<domain>/testnet/faucet` (next section).
 
-After `REDEPLOY=1` every balance is gone, the faucet's too. `deploy.sh` refuses to reset while `closari-testnet` runs: stop it with the indexer and the API. Afterwards check `FACTORY_ADDRESS` in `testnet.env` (`WITH_M5A=1` writes it), repeat step 4 (the faucet's address stays the same) and start the gateway last. The faucet's list of the day starts anew with the new chain.
+After `REDEPLOY=1` every balance is gone, the faucet's and the price mirror's too. `deploy.sh` refuses to reset while `closari-testnet` or `closari-price-mirror` runs: stop them with the indexer and the API. Afterwards check `FACTORY_ADDRESS` in `testnet.env` and `mirror.env` (`WITH_M5A=1` writes it), give both keys test ETH again (their addresses stay the same), start the mirror, then the keeper, and the gateway last. The faucet's list of the day starts anew with the new chain.
 
 Switches: `sudo systemctl stop closari-testnet` closes the network to visitors at once and leaves the keeper, the indexer and the API running. An empty `FAUCET_PRIVATE_KEY` and a restart closes the faucet only.
 
 The API's relay is a second way to the chain. On chain 31337 it refuses signed trades of anvil's ten public accounts, whose keys everyone knows.
 
-Watch while it is public: `du -h /opt/closari/devnet/state.json`, `systemctl status closari-devnet closari-testnet` (memory), and `journalctl -u closari-testnet` for `"level":"error"` (a faucet with too little test ETH says so). anvil never forgets a block, so its memory and `state.json` only grow; a `REDEPLOY=1` starts small again.
+Watch while it is public: `du -h /opt/closari/devnet/state.json`, `systemctl status closari-devnet closari-testnet` (memory), and `journalctl -u closari-testnet` for `"level":"error"` (a faucet with too little test ETH says so). anvil never forgets a block, so its memory and `state.json` only grow, by about 40 MB and 30 MB a day without visitors (measured on a development machine). Transactions add about four times their size to the file, 180 MB a day at the most with the default `SEND_PER_DAY_TOTAL`, and the whole file is written every minute. A `REDEPLOY=1` starts small again.
+
+#### Real prices on the test network
+
+The price mirror (`closari-price-mirror`, `apps/testnet/src/mirror`) copies every new round of the real Chainlink feeds on chain 4663 to the devnet's stand-in feeds, with the same price and time. The keeper then runs as on the real chain, with `MOCK_ROUNDS=false`. The mirror only reads chain 4663 and writes on chain 31337 only.
+
+1. Copy `infra/shared-host/mirror.env.example` to `/opt/closari/mirror.env` (mode 600), fill in `FACTORY_ADDRESS`, and give it a key of its own as in step 2 above: delete the empty `MIRROR_PRIVATE_KEY=` line, then `printf 'MIRROR_PRIVATE_KEY=0x%s\n' "$(openssl rand -hex 32)" >> /opt/closari/mirror.env`.
+2. Fill the placeholders in `infra/shared-host/closari-price-mirror.service` and install it in `/etc/systemd/system/`.
+3. **Stop the keeper.** The mirror and a keeper in mock mode must never run together: the keeper would write made-up rounds over the real ones. Do not switch between a bell and the settlement of that day. In the keeper's env file set `MOCK_ROUNDS=false`; nothing else changes.
+4. `sudo systemctl daemon-reload && sudo systemctl enable --now closari-price-mirror`. The line `price mirror started` names its address. Give it test ETH: `cast rpc anvil_setBalance <address> 0x21e19e0c9bab2400000 --rpc-url http://127.0.0.1:18545`.
+5. Wait for the line `price mirror up to date` (`journalctl -u closari-price-mirror -f`), then start the keeper. At its very start the mirror replaces made-up prices with the real ones; later it only adds rounds.
+
+At a fresh deploy the feeds can start at the real prices, which gives the day that the deploy lists a real reference. A day whose close is not within a factor of 2 of its reference voids. `SOURCE_RPC_URL=<rpc of 4663> bun run --silent testnet:mirror --start-prices NVDA,TSLA,SPY` prints one `CLOSARI_LOCAL_PRICE8_<T>=<price>` line per ticker; put them in the environment of `deploy.sh`.
+
+If the real feed or its RPC does not answer, the mirror writes nothing, tries again after longer pauses (up to 2 minutes) and logs the alert `priceMirrorSilent` after 5 minutes. The prices then stand still. Once it answers again, the mirror catches up round by round, so the last round at or before a bell is there if it is back within the 5 minutes before settlement opens. After a longer silence over a bell the day may settle on the last copied round. Without the mirror and with `MOCK_ROUNDS=false` the days void once the last round is too old.
 
 ### Site security headers and live build variables
 

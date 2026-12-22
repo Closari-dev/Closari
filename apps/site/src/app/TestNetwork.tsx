@@ -10,7 +10,7 @@ export function TestBanner() {
   if (import.meta.env.VITE_CLOSARI_CHAIN_ID !== "31337" || cfg.chainId !== 31337) return null;
   return (
     <p className="live-testnet-banner" role="note">
-      Test network. Test money only, no real value.
+      Test network. Real prices, test money, no real value.
     </p>
   );
 }

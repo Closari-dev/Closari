@@ -19,5 +19,5 @@ export function chainFor(cfg: LiveConfig): Chain {
 }
 
 export function networkLabel(cfg: LiveConfig): string {
-  return cfg.chainId === 31337 ? "Test network \u00b7 test tokens" : CHAIN_NAMES[cfg.chainId];
+  return cfg.chainId === 31337 ? "Test network" : CHAIN_NAMES[cfg.chainId];
 }

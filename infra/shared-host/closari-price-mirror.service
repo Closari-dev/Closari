@@ -1,0 +1,33 @@
+# Closari's price mirror (apps/testnet, src/mirror): copies the rounds of the real Chainlink feeds on chain 4663 to the
+# devnet's stand-in feeds, so the test network runs on real prices and the keeper runs with MOCK_ROUNDS=false. It opens
+# no port. Install by hand, after review, with __USER__, __REPO__, __BUN__ and __ENV__ filled in. The env file holds
+# the mirror's own key, which has a value on the test network only, and lives outside the repository (mode 600).
+#
+# PartOf: a stop or restart of the devnet stops or restarts the mirror too. After a stop (REDEPLOY=1) start it again by
+# hand, once the contracts are there and before the keeper.
+[Unit]
+Description=Closari price mirror (test network)
+After=network-online.target closari-devnet.service
+Wants=network-online.target
+PartOf=closari-devnet.service
+
+[Service]
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=NODE_ENV=production
+EnvironmentFile=__ENV__
+ExecStart=__BUN__ run apps/testnet/src/mirror/main.ts
+Restart=always
+RestartSec=10
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=128
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

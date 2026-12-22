@@ -97,11 +97,11 @@
       "version": "0.0.0",
       "dependencies": {
         "@closari/api": "workspace:*",
+        "@closari/core": "workspace:*",
         "@closari/service": "workspace:*",
         "viem": "2.58.4",
       },
       "devDependencies": {
-        "@closari/core": "workspace:*",
         "@closari/keeper": "workspace:*",
       },
     },
