@@ -1,10 +1,15 @@
 /* Settlement, status and stats pages: on the live page panels (pages.css) and theme properties. */
+/* A price or a round id stays on one line, whatever the label's length; only hashes and addresses break. */
 .live-facts dd {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .live-facts dd .live-hash {
   font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.live-rule {
+  display: grid;
+  gap: 10px;
 }
 .live-proof-line {
   margin: 0 0 10px;

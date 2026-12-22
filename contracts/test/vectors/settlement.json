@@ -545,14 +545,15 @@
       "expected": true
     }
   ],
-  "bootstrapCount": 10,
-  "bootstrap": [
+  "referenceCount": 17,
+  "reference": [
     {
       "name": "fresh answer",
       "answer": "18812000000",
       "updatedAt": 1795640340,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "ok"
     },
     {
@@ -561,6 +562,7 @@
       "updatedAt": 1795640340,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "BadReferencePrice"
     },
     {
@@ -569,6 +571,7 @@
       "updatedAt": 1795640340,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "BadReferencePrice"
     },
     {
@@ -577,6 +580,7 @@
       "updatedAt": 1795640401,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "ReferenceStale"
     },
     {
@@ -585,6 +589,7 @@
       "updatedAt": 1795553100,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "ok"
     },
     {
@@ -593,6 +598,7 @@
       "updatedAt": 1795553099,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "ReferenceStale"
     },
     {
@@ -601,6 +607,7 @@
       "updatedAt": 1795640340,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "BadReferencePrice"
     },
     {
@@ -609,6 +616,7 @@
       "updatedAt": 1795640340,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "ok"
     },
     {
@@ -617,6 +625,7 @@
       "updatedAt": 1795640340,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "ok"
     },
     {
@@ -625,7 +634,71 @@
       "updatedAt": 1795640340,
       "now": 1795640400,
       "tickPrice8": "50000000",
+      "prevClose8": "0",
       "expected": "BadReferencePrice"
+    },
+    {
+      "name": "moved from the previous close",
+      "answer": "17871400000",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "prevClose8": "18812000000",
+      "expected": "ok"
+    },
+    {
+      "name": "half an even previous close",
+      "answer": "9500000000",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "prevClose8": "19000000000",
+      "expected": "ok"
+    },
+    {
+      "name": "half an odd previous close, rounded up",
+      "answer": "9500000001",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "prevClose8": "19000000001",
+      "expected": "ok"
+    },
+    {
+      "name": "under half the previous close",
+      "answer": "9500000000",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "prevClose8": "19000000001",
+      "expected": "BadReferencePrice"
+    },
+    {
+      "name": "twice the previous close",
+      "answer": "38000000002",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "prevClose8": "19000000001",
+      "expected": "ok"
+    },
+    {
+      "name": "over twice the previous close",
+      "answer": "38000000003",
+      "updatedAt": 1795640340,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "prevClose8": "19000000001",
+      "expected": "BadReferencePrice"
+    },
+    {
+      "name": "stale answer before the previous close",
+      "answer": "38000000003",
+      "updatedAt": 1795553099,
+      "now": 1795640400,
+      "tickPrice8": "50000000",
+      "prevClose8": "19000000001",
+      "expected": "ReferenceStale"
     }
   ]
 }

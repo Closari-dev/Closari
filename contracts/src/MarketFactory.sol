@@ -46,9 +46,9 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
 
     uint64 internal constant NO_LISTING_BEFORE_HALT = 3_600;
     uint32 internal constant CALENDAR_LOOKBACK = 10;
-    uint256 internal constant REF_TRADING_DAYS = 3;
-    uint256 internal constant REF_MIN_TICKS = 20; // bootstrap scale guard: $10 at a $0.50 tick (spec §8)
+    uint256 internal constant REF_MIN_TICKS = 20; // scale guard: $10 at a $0.50 tick (spec §8)
     uint256 internal constant REF_MAX_TICKS = 1_000_000; // $500,000 at a $0.50 tick
+    int256 internal constant REF_JUMP_FACTOR = 2; // the reference against the previous close, like the oracle's guard
     uint256 internal constant MAX_STRIKES = 8;
     uint256 internal constant MAX_EDGES = 7;
     uint96 internal constant MAX_LISTING_BOUNTY = 5e6;
@@ -136,7 +136,7 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         if (block.timestamp + Constants.HALT_BEFORE_CLOSE + NO_LISTING_BEFORE_HALT >= s.closeTs) revert TooLate(dayId);
         uint256 mult = _checkCorporateActions(token, s.closeTs);
         if (pool.maturedQueuePending()) revert QueuePending();
-        (int256 ref8, uint80 refRound) = _reference(token, dayId, a, mult);
+        (int256 ref8, uint80 refRound) = _reference(token, prev, a);
 
         day.createdTs = uint64(block.timestamp);
         day.openTs = s.openTs;
@@ -164,34 +164,34 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         }
     }
 
-    /// @dev The last final, non-void close within 3 trading days, if that day was listed with today's multiplier; else
-    ///      the asset proxy's latest round. A listed day that is not final blocks. A close is a token price, and a share
-    ///      split does not move the token price, so a close is never restated (Chainlink settlement spec §8, C32).
-    function _reference(address token, uint32 dayId, IStockTokenAllowList.Asset memory a, uint256 mult)
+    /// @dev The listing reference: always the asset proxy's latest round, because a listing can be hours later than the
+    ///      last close and the token has traded since. The close of `prev`, the trading day directly before (0 if none
+    ///      exists), only bounds it, and only when that day was listed and is not void. A listed `prev` that is not
+    ///      final blocks (Chainlink settlement spec §8, C15).
+    function _reference(address token, uint32 prev, IStockTokenAllowList.Asset memory a)
         internal
         view
         returns (int256 ref8, uint80 refRound)
     {
-        uint32 d = dayId;
-        for (uint256 i; i < REF_TRADING_DAYS; ++i) {
-            d = calendar.prevTradingDay(d, CALENDAR_LOOKBACK);
-            if (d == 0) break;
-            DayInfo storage prev = _days[token][d];
-            if (prev.createdTs == 0) continue;
-            ISettlementOracle.CloseResult memory r = oracle.closeResult(token, d);
-            if (!r.final_) revert PreviousDayNotFinal(token, d);
-            if (r.dayVoid == ISettlementOracle.VoidReason.NONE && r.price8 > 0) {
-                if (prev.multiplierSnapshot != mult) break; // a split or dividend step since that close: read the feed
-                return (int256(r.price8), 0);
-            }
+        int256 prevClose8;
+        if (_days[token][prev].createdTs != 0) {
+            ISettlementOracle.CloseResult memory r = oracle.closeResult(token, prev);
+            if (!r.final_) revert PreviousDayNotFinal(token, prev);
+            if (r.dayVoid == ISettlementOracle.VoidReason.NONE) prevClose8 = r.price8;
         }
-        return _referenceFromFeed(a.clFeed, a.tickPrice8);
+        return _referenceFromFeed(a.clFeed, a.tickPrice8, prevClose8);
     }
 
-    /// @dev The bootstrap reference: the proxy's latest round, positive and within int64, fresh, and on the asset's price
-    ///      scale (20 to 1,000,000 ticks), which catches a mis-scaled new aggregator that the settlement jump guard,
-    ///      anchored on this reference, could not (spec §8). Token terms already: never multiplied (I11).
-    function _referenceFromFeed(address feed, uint32 tick) internal view returns (int256 ref8, uint80 refRound) {
+    /// @dev The proxy's latest round, positive and within int64, fresh, on the asset's price scale (20 to 1,000,000
+    ///      ticks) and within a factor of 2 of the previous close, if there is one (0 if not). The last two catch a
+    ///      mis-scaled feed, which the settlement jump guard, anchored on this reference, could not (spec §8). Token
+    ///      terms already: never multiplied (I11), and a share split does not move them, so no multiplier is compared
+    ///      (C32).
+    function _referenceFromFeed(address feed, uint32 tick, int256 prevClose8)
+        internal
+        view
+        returns (int256 ref8, uint80 refRound)
+    {
         uint256 updatedAt;
         (refRound, ref8,, updatedAt,) = AggregatorV3Interface(feed).latestRoundData();
         if (ref8 <= 0 || ref8 > type(int64).max) revert BadReferencePrice();
@@ -199,6 +199,9 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
             revert ReferenceStale(updatedAt);
         }
         if (uint256(ref8) < REF_MIN_TICKS * tick || uint256(ref8) > REF_MAX_TICKS * tick) revert BadReferencePrice();
+        if (prevClose8 > 0 && (ref8 * REF_JUMP_FACTOR < prevClose8 || ref8 > prevClose8 * REF_JUMP_FACTOR)) {
+            revert BadReferencePrice();
+        }
     }
 
     function _createMarkets(address token, uint32 dayId, IStockTokenAllowList.Asset memory a)

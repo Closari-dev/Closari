@@ -886,6 +886,10 @@ describe("closari_recovery_info (D34, §8b)", () => {
       "sweep",
       "processQueue",
     ]);
+    // The router credits what the fund holds and pays nothing by itself (FeeRouter.creditBounty, claimBounty).
+    expect(SAFETY_NETS[0].whoMayCall).toContain(
+      "credits the caller a close bounty as far as the bounty fund allows; the caller collects it with claimBounty",
+    );
     expect("account" in x.data).toBe(false);
     expect(s.calls.length).toBe(0);
     expect(
@@ -965,6 +969,10 @@ describe("closari_recovery_info (D34, §8b)", () => {
       chain: { configured: false },
       account: null,
     });
+    // Every chain read of api mode: the chain-only tools, the LP decimals and the settlement check.
+    expect(sc(r).data.why).toBe(
+      "CLOSARI_MODE is api, so the chain is used only by the chain-only tools and, when it is configured, for the LP share decimals and to check a settlement record against the Chainlink feed",
+    );
     expect(sc(r).nextSteps).toEqual([RECOVERY_TEXT.chainMissing]);
     expect(sc(r).mode).toBe("recovery");
     await n.close();

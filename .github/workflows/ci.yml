@@ -23,7 +23,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run lint
       - run: bun run typecheck
-      - run: bun test scripts/checks scripts/release packages apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit
+      # The database tests in it skip here; the services job runs them.
+      - run: bun run test:ts
       - run: bun run checks
       - run: bun run --cwd packages/db drift
       - run: bun run contracts:build && bun run abi:check
@@ -101,6 +102,8 @@ jobs:
           --health-retries 30
     env:
       TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+      # The database tests fail here, instead of skipping, when the URL above is missing.
+      REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { submodules: recursive }
@@ -113,6 +116,7 @@ jobs:
         working-directory: contracts
       - run: bun run services:test
       - run: bun run services:e2e
+      - run: bun run mcp:e2e
 
   static-analysis:
     runs-on: ubuntu-24.04

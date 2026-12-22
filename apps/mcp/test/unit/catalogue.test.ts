@@ -20,6 +20,8 @@ describe("the tool catalogue (spec §4, §7)", () => {
     expect(tools.length).toBe(22);
     for (const t of tools) {
       expect(t.description?.endsWith(RULE_TEXT)).toBe(true);
+      // Claude Code cuts a tool description after 2,048 characters, and the void rule stands at the end.
+      expect(t.description?.length).toBeLessThanOrEqual(2_048);
       expect(t.title).toBeTruthy();
       expect(t.inputSchema.type).toBe("object");
       expect(t.annotations?.openWorldHint).toBe(true);

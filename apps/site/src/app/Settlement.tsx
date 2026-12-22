@@ -1,4 +1,4 @@
-import { settlement, units } from "@closari/core";
+import { settlement } from "@closari/core";
 import { type ReactNode, useState } from "react";
 import type { PublicClient } from "viem";
 import { ApiError, errorText } from "../live/api/client.ts";
@@ -11,20 +11,20 @@ import {
   type BrowserCheck,
   browserRun,
   CHAIN_SKIPPED_TEXT,
-  CHAIN_VOID_NOTE,
   type CheckRun,
   chainNote,
   checkInBrowser,
   disagreement,
   finalKindText,
   guardRows,
+  incompleteReason,
   levelHeading,
-  levelText,
+  marketCell,
   OFFLINE_NOTE,
-  RECOMPUTE_CELL,
-  recomputeCell,
+  priceRows,
   recomputeText,
   roundIdText,
+  shareText,
   voidPricesText,
   voidText,
   winnerLabel,
@@ -35,7 +35,7 @@ import { useApi } from "./hooks.ts";
 import { Empty, Page, Panel } from "./PageParts.tsx";
 import { AddressText, CheckList, Facts, Notes, ShortAddress, TxLink } from "./RecordParts.tsx";
 
-const NO_RECORD = "No settlement record for this token and date.";
+const NO_RECORD = "Not settled yet, or no record for this token and date.";
 const NO_ROUND_EXPIRED =
   "No round: nobody settled the close within 2 hours of the bell, so the day expired as a void.";
 const NO_ROUND = "This record carries no close round.";
@@ -45,21 +45,12 @@ function timeText(ts: number | null): string {
   return ts === null ? "—" : `${etDateTime(ts)} (unix ${ts})`;
 }
 
-/** The share-price equivalent of a token-terms price, display only (C18). */
-function shareText(p8: bigint, wad: bigint): string {
-  if (wad === 0n || p8 <= 0n) return "—";
-  return `${price8ToUsd(units.shareEquivalent(p8, wad))} (${units.DISPLAY_ONLY})`;
-}
-
 function CloseFacts({ b }: { b: Bundle }) {
   const c = b.close;
-  const expired = c.finalKind === "expired";
-  const p8 = BigInt(c.price8);
   return (
     <Facts
       rows={[
-        ["Settlement price, token terms", expired ? "None: the day expired" : price8ToUsd(p8)],
-        ["Share-price equivalent", expired ? "—" : shareText(p8, BigInt(b.multiplierSnapshot))],
+        ...priceRows(b),
         ["Final", c.final ? "Yes" : "Not yet"],
         ["How it became final", finalKindText(c.finalKind)],
         ["Final transaction", <TxLink key="tx" hash={c.finalTx} />],
@@ -102,7 +93,7 @@ type MarketFacts = {
 };
 
 /** One market's fields, in words: shared by the desktop table and the phone cards. */
-function marketFacts(b: Bundle, browser: CheckRun | null): MarketFacts[] {
+export function marketFacts(b: Bundle, browser: CheckRun | null): MarketFacts[] {
   return b.markets.map((m, i) => {
     const kind = m.kind as keyof typeof FORMAT_OF;
     const vp = voidPricesText(kind, m.edges8, m.voidPricesWad);
@@ -124,14 +115,11 @@ function marketFacts(b: Bundle, browser: CheckRun | null): MarketFacts[] {
             ? STATE_TEXT[m.state]
             : `${STATE_TEXT[m.state]}: ${winnerLabel(kind, m.edges8, m.winner)}`,
       voidPrices: vp === "—" ? null : vp,
-      // A market still trading is not final; the short cell text keeps the table inside its panel.
-      api:
-        m.recomputed === null
-          ? RECOMPUTE_CELL.none
-          : m.recomputed.matches === null
-            ? recomputeText(null)
-            : recomputeCell(m.recomputed.matches),
-      browser: browser ? recomputeCell(browser.markets[i]?.matches ?? null) : null,
+      // The short cell text keeps the table inside its panel.
+      api: marketCell(m.recomputed !== null, m.recomputed?.matches ?? null),
+      browser: browser
+        ? marketCell(browser.recomputeOk !== null, browser.markets[i]?.matches ?? null)
+        : null,
     };
   });
 }
@@ -215,37 +203,47 @@ function Markets({ b, browser }: { b: Bundle; browser: CheckRun | null }) {
   );
 }
 
-function LevelBlock({ level, ok, who }: { level: 0 | 1 | 2 | 3; ok: boolean; who: string }) {
+function LevelBlock({
+  v,
+  record,
+  by,
+  who,
+}: {
+  v: { level: 0 | 1 | 2 | 3; ok: boolean };
+  record: settlement.RecordView;
+  /** Who read the feed for this result. */
+  by: settlement.FeedReader;
+  who: string;
+}) {
   // A failed check comes before the level, so the level is read as how far the checks reached.
   return (
     <div className="live-level">
-      {!ok && <p className="live-warn">Not every check passed {who}.</p>}
-      <p className="live-level-num">{levelHeading(level, ok)}</p>
-      <p>{levelText(level)}</p>
+      {!v.ok && <p className="live-warn">Not every check passed {who}.</p>}
+      <p className="live-level-num">{levelHeading(v.level, v.ok)}</p>
+      <p>{settlement.levelText({ ...record, level: v.level, ok: v.ok }, by)}</p>
     </div>
   );
 }
 
-function ApiVerification({ v }: { v: Bundle["verification"] }) {
+function ApiVerification({ b }: { b: Bundle }) {
+  const v = b.verification;
+  const record = settlement.recordView(b);
   return (
     <Panel title="API verification">
       {v ? (
         <>
-          <LevelBlock level={v.level} ok={v.ok} who="on the API" />
-          <p className="live-proof-line">
-            {v.recomputeOk === null ? RECOMPUTE_CELL.none : recomputeText(v.recomputeOk)}
-          </p>
+          <LevelBlock v={v} record={record} by="indexer" who="on the API" />
+          <p className="live-proof-line">{recomputeText(v, record)}</p>
           <CheckList checks={Object.entries(v.checks)} />
           <Notes notes={v.notes} />
           <p className="live-note">
-            Verifier {v.verifier}, chain reads: {v.rpc}, at block{" "}
-            {v.verifiedAtBlock.toLocaleString("en-US")}.
+            Verifier {v.verifier}, chain reads: {v.rpc}
+            {v.rpc !== "none" && `, at block ${v.verifiedAtBlock.toLocaleString("en-US")}`}.
           </p>
         </>
       ) : (
         <Empty>The API has not verified this record yet.</Empty>
       )}
-      <p className="live-note">{CHAIN_VOID_NOTE}</p>
     </Panel>
   );
 }
@@ -256,21 +254,32 @@ type Run =
   | { kind: "done"; result: BrowserCheck }
   | { kind: "failed" };
 
-function RunBlock({ r, who, note }: { r: CheckRun; who: string; note: string }) {
+function RunBlock({
+  r,
+  record,
+  who,
+  note,
+}: {
+  r: CheckRun;
+  record: settlement.RecordView;
+  who: string;
+  note: string;
+}) {
   return (
     <>
-      <LevelBlock level={r.level} ok={r.ok} who={who} />
+      <LevelBlock v={r} record={record} by="browser" who={who} />
       <p className="live-note">{note}</p>
       <CheckList checks={r.checks} />
       <Notes notes={r.notes} />
-      <p className="live-proof-line">{recomputeText(r.recomputeOk)}</p>
+      <p className="live-proof-line">{recomputeText(r, record)}</p>
     </>
   );
 }
 
-function BrowserPanel({ b, run, onRun }: { b: Bundle; run: Run; onRun(): void }) {
+export function BrowserPanel({ b, run, onRun }: { b: Bundle; run: Run; onRun(): void }) {
   const result = run.kind === "done" ? run.result : null;
   const differs = result ? disagreement(b.verification, result) : null;
+  const record = settlement.recordView(b);
   return (
     <Panel title="Check in this browser" label="Browser check">
       {differs && (
@@ -282,10 +291,15 @@ function BrowserPanel({ b, run, onRun }: { b: Bundle; run: Run; onRun(): void })
       {result ? (
         <>
           <h3 className="live-subhead">On the record alone</h3>
-          <RunBlock r={result.offline} who="on the record" note={OFFLINE_NOTE} />
+          <RunBlock r={result.offline} record={record} who="on the record" note={OFFLINE_NOTE} />
           <h3 className="live-subhead">Against the chain</h3>
           {result.chain ? (
-            <RunBlock r={result.chain} who="against the chain" note={chainNote(result.chain)} />
+            <RunBlock
+              r={result.chain}
+              record={record}
+              who="against the chain"
+              note={chainNote(result.chain)}
+            />
           ) : (
             <p className="live-note">
               {result.skipped ? CHAIN_SKIPPED_TEXT[result.skipped] : "Not run."}
@@ -320,7 +334,7 @@ function BrowserPanel({ b, run, onRun }: { b: Bundle; run: Run; onRun(): void })
   );
 }
 
-function Record({ b, reader }: { b: Bundle; reader: PublicClient }) {
+export function SettlementRecord({ b, reader }: { b: Bundle; reader: PublicClient }) {
   const [run, setRun] = useState<Run>({ kind: "idle" });
   const start = () => {
     setRun({ kind: "running" });
@@ -330,10 +344,24 @@ function Record({ b, reader }: { b: Bundle; reader: PublicClient }) {
     );
   };
   const done = run.kind === "done" ? run.result : null;
+  const reason = incompleteReason(b);
+  if (reason !== null)
+    return (
+      <Panel title="Settlement">
+        <p className="live-warn">
+          Closari's indexer stored this record as incomplete: {reason}. Its price, round and markets
+          cannot be shown or checked here.
+        </p>
+      </Panel>
+    );
   return (
     <div className="live-col">
       <Panel title="How this price is set">
-        <p>{settlement.CLOSE_RULE_TEXT}</p>
+        <div className="live-rule">
+          <p>{settlement.SETTLEMENT_RULE}</p>
+          <p>{settlement.HALT_RULE}</p>
+          <p>{settlement.VOID_RULE}</p>
+        </div>
         <p className="live-note">{settlement.FEED_STEP_NOTE}</p>
       </Panel>
       <Panel title="Close">
@@ -349,10 +377,21 @@ function Record({ b, reader }: { b: Bundle; reader: PublicClient }) {
         <Markets b={b} browser={done ? browserRun(done) : null} />
       </Panel>
       <div className="live-proof-grid">
-        <ApiVerification v={b.verification} />
+        <ApiVerification b={b} />
         <BrowserPanel b={b} run={run} onRun={start} />
       </div>
     </div>
+  );
+}
+
+export function NoRecord() {
+  return (
+    <Panel title="Settlement">
+      <Empty>{NO_RECORD}</Empty>
+      <p className="live-note">
+        <a href="/settlements">Recent settlements</a>
+      </p>
+    </Panel>
   );
 }
 
@@ -370,7 +409,7 @@ export default function Settlement({ route }: { route: string }) {
     <Page
       title={title}
       intro={
-        data ? (
+        data && incompleteReason(data) === null ? (
           <>
             Bell at {etDateTime(data.closeTs)}. Token <AddressText address={data.token} />,
             Chainlink feed <AddressText address={data.clFeed} />.
@@ -379,14 +418,9 @@ export default function Settlement({ route }: { route: string }) {
       }
     >
       {data && !missing ? (
-        <Record b={data} reader={reader} />
+        <SettlementRecord b={data} reader={reader} />
       ) : missing ? (
-        <Panel title="Settlement">
-          <Empty>{NO_RECORD}</Empty>
-          <p className="live-note">
-            <a href="/settlements">Recent settlements</a>
-          </p>
-        </Panel>
+        <NoRecord />
       ) : error ? (
         <Panel title="Settlement">
           <p className="live-warn">{errorText(error)}</p>

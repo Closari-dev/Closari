@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef, useId } from "react";
 import { Appearance } from "./appearance";
 import FoldedMark from "./FoldedMark";
 import { OFFICIAL_X } from "./links";
+import { PAPER_DESK } from "./live/env.ts";
 export function go(href, replace = false) {
   const url = new URL(href, location.origin);
   if (url.origin !== location.origin) return;
@@ -240,7 +241,7 @@ export function Footer() {
     <footer className="footer">
       <div className="footer-cta">
         <h2>Read the close.</h2>
-        <Bracket href="/terminal/nvda">Open the paper terminal ↗</Bracket>
+        <Bracket href={PAPER_DESK}>Open the paper terminal ↗</Bracket>
       </div>
       <div className="footer-cols">
         <a href="/" className="footer-logo">

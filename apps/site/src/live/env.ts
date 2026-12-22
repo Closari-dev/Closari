@@ -14,6 +14,9 @@ export const siteConfig: SiteConfig =
         missing: REQUIRED_KEYS.filter((k) => !(import.meta.env as unknown as EnvLike)[k]?.trim()),
       };
 
+/** The paper terminal: a live build gives /terminal to the live desk and keeps the paper one at /paper (spec B4). */
+export const PAPER_DESK = siteConfig.mode === "live" ? "/paper/nvda" : "/terminal/nvda";
+
 if (import.meta.env.DEV && siteConfig.mode === "paper") {
   console.info("Closari paper mode; live config missing or invalid:", siteConfig.missing);
 }

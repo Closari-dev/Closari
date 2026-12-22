@@ -64,6 +64,15 @@ if ! "$FOUNDRY_BIN/forge" --version 2>/dev/null | grep -q "${FOUNDRY_VERSION#v}"
 fi
 forge --version | head -1
 
+# DeployLocal lists a day and reverts when there is none, from 70 minutes before a close until that close. A reset at
+# such a time would leave an empty chain, so this is checked here, before the build, and again before the reset.
+check_listable_day() {
+  local day
+  day=$(bun run "$REPO/infra/shared-host/listable-day.ts") || { echo "REDEPLOY=1 stopped; the devnet chain was not reset."; exit 1; }
+  echo "the deploy can list $day"
+}
+if [ "$REDEPLOY" = "1" ]; then check_listable_day; fi
+
 log "build"
 cd "$REPO"
 git submodule update --init --recursive
@@ -101,6 +110,7 @@ wait_rpc "$RPC"
 
 if [ "$REDEPLOY" = "1" ]; then
   log "REDEPLOY=1: reset the devnet chain state"
+  check_listable_day
   sudo systemctl stop closari-devnet
   rm -f "$STATE/state.json"
   sudo systemctl start closari-devnet
@@ -110,7 +120,7 @@ fi
 if [ "$(cast nonce "$DEPLOYER" --rpc-url "$RPC")" = "0" ]; then
   log "deploy contracts (DeployLocal: real market, oracle, pool, router, token and staking; mock Chainlink feeds and stock token)"
   # The devnet mines a block every 5 s (closari-devnet.service). DeployLocal sends a long run of transactions that it
-  # simulated at one block time (mock rounds stamped with that time, the listable day, the bootstrap listing): mine on
+  # simulated at one block time (mock rounds stamped with that time, the listable day, the listing's reference): mine on
   # demand while deploying so each lands at once, then restore the 5 s interval.
   cast rpc evm_setIntervalMining 0 --rpc-url "$RPC" >/dev/null
   cast rpc evm_setAutomine true --rpc-url "$RPC" >/dev/null

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { proof, settlement } from "@closari/core";
 import {
   type Address,
@@ -12,9 +13,13 @@ import {
   RpcRequestError,
 } from "viem";
 import { ApiFailure } from "../../src/api/client.ts";
-import { chainFailure } from "../../src/chain/port.ts";
+import { type ChainPort, chainFailure, viemPort } from "../../src/chain/port.ts";
 import { ChainReader } from "../../src/chain/reader.ts";
-import { getSettlement, matchesServer } from "../../src/tools/settlement.ts";
+import {
+  CHAIN_CHECK_TIMEOUT_MS,
+  getSettlement,
+  matchesServer,
+} from "../../src/tools/settlement.ts";
 import { FACTORY, FakeChain } from "../chain-fake.ts";
 import { connect, env, structured, textOf } from "../support.ts";
 
@@ -116,7 +121,8 @@ function feedPort(): FakeChain {
   });
   return port;
 }
-const chainReader = () => new ChainReader(feedPort(), FACTORY, 0n, () => {});
+const readerOf = (port: ChainPort) => new ChainReader(port, FACTORY, 0n, () => {});
+const chainReader = () => readerOf(feedPort());
 
 beforeAll(async () => {
   OFFLINE = asServer(await proof.verifyBundle(bundle()), 120);
@@ -251,6 +257,132 @@ describe("closari_get_settlement (spec D13, Chainlink settlement C21)", () => {
     await s.close();
   });
 
+  test("an RPC behind the settlement block: no chain check, and the text says why", async () => {
+    const port = feedPort();
+    port.head = { number: 99n, timestamp: CLOSE }; // the day settled in block 100
+    const s = await connect([route({ ...bundle(), verification: CHAIN })], {
+      tools: [getSettlement],
+      chain: readerOf(port),
+    });
+    const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+    const lv = structured<Lv>(r).localVerification;
+    expect([lv.level, lv.ok, lv.rpc, lv.matchesServer]).toEqual([1, true, "none", true]);
+    expect(textOf(r)).toContain(
+      "checked here at level 1 on the record alone (the configured RPC is behind the settlement block, so the chain checks did not run): checks passed; outcomes recompute; matches the server.",
+    );
+    expect(port.readCalls).toHaveLength(0);
+    await s.close();
+  });
+
+  test("an RPC that does not answer for its latest block: the feed could not be read", async () => {
+    const port = feedPort();
+    port.fail = () => new ApiFailure("CHAIN_UNAVAILABLE", "The chain could not be read.", 0);
+    const s = await connect([route({ ...bundle(), verification: CHAIN })], {
+      tools: [getSettlement],
+      chain: readerOf(port),
+    });
+    const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+    const lv = structured<Lv>(r).localVerification;
+    expect([lv.level, lv.ok, lv.rpc, lv.matchesServer]).toEqual([1, true, "none", true]);
+    expect(textOf(r)).toContain(
+      "checked here at level 1 on the record alone (the Chainlink feed could not be read here, so the chain checks did not run)",
+    );
+    await s.close();
+  });
+
+  test("an RPC that accepts connections and never answers: the record's own result within seconds", async () => {
+    const sockets = new Set<Socket>();
+    const server = createServer((c) => {
+      sockets.add(c);
+      c.on("error", () => {});
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const s = await connect([route({ ...bundle(), verification: CHAIN })], {
+        tools: [getSettlement],
+        chain: readerOf(viemPort(url)),
+      });
+      const started = Date.now();
+      const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+      const ms = Date.now() - started;
+      expect(sockets.size).toBeGreaterThan(0);
+      expect(ms).toBeGreaterThanOrEqual(CHAIN_CHECK_TIMEOUT_MS - 100);
+      expect(ms).toBeLessThan(CHAIN_CHECK_TIMEOUT_MS + 3_000);
+      const lv = structured<Lv & { localVerification: { notes: string[] } }>(r).localVerification;
+      expect([lv.level, lv.ok, lv.matchesServer]).toEqual([1, true, true]);
+      expect(textOf(r)).toContain(
+        "checked here at level 1 on the record alone (the Chainlink feed could not be read here, so the chain checks did not run): checks passed",
+      );
+      expect(lv.notes.join(" ")).toContain("no answer within 5 s");
+      expect(JSON.stringify(r)).not.toContain(url);
+      await s.close();
+    } finally {
+      for (const c of sockets) c.destroy();
+      server.close();
+    }
+  }, 60_000);
+
+  test("the cap covers the whole chain part, and a check that failed before it stays failed", async () => {
+    const port = feedPort();
+    // The feed holds another answer for the close round; every read after that one hangs.
+    port.on(FEED, "getRoundData", (args: readonly unknown[]) =>
+      args[0] === ROUND
+        ? [ROUND, P + 1n, BigInt(CLOSE - 312), BigInt(CLOSE - 300), ROUND]
+        : new Promise(() => {}),
+    );
+    port.on(FEED, "latestRoundData", () => new Promise(() => {}));
+    const s = await connect([route({ ...bundle(), verification: CHAIN })], {
+      tools: [getSettlement],
+      chain: readerOf(port),
+    });
+    const started = Date.now();
+    const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+    expect(Date.now() - started).toBeLessThan(CHAIN_CHECK_TIMEOUT_MS + 3_000);
+    const lv = structured<Lv>(r).localVerification;
+    expect([lv.level, lv.ok, lv.matchesServer]).toEqual([1, false, false]);
+    expect(textOf(r)).toContain(
+      "checked here at level 1 against the chain: 1 check failed; outcomes recompute; does not match the server.",
+    );
+    await s.close();
+  }, 60_000);
+
+  test("a failed check on the server that this run cannot reach is said, never 'matches the server'", async () => {
+    // The server's chain check failed (level 1); this run has the record alone.
+    const chainFailed = {
+      ...CHAIN,
+      level: 1 as const,
+      ok: false,
+      checks: { ...CHAIN.checks, "chain.after": false },
+    };
+    // The server's check at the settlement block failed (level 2, recompute included); this run reads the feed now.
+    const archiveFailed = {
+      ...CHAIN,
+      ok: false,
+      recomputeOk: false,
+      rpc: "archive" as const,
+      checks: { ...CHAIN.checks, "archive.latest": true, "archive.token": false },
+    };
+    for (const [verification, chain, level] of [
+      [chainFailed, undefined, 1],
+      [archiveFailed, chainReader(), 2],
+      [archiveFailed, undefined, 1],
+    ] as const) {
+      const s = await connect([route({ ...bundle(), verification })], {
+        tools: [getSettlement],
+        chain,
+      });
+      const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+      const lv = structured<Lv>(r).localVerification;
+      expect([lv.level, lv.ok, lv.matchesServer]).toEqual([level, true, false]);
+      expect(textOf(r)).toContain(
+        "checks passed; outcomes recompute; the server reports a failed check that did not run here.",
+      );
+      expect(textOf(r)).not.toContain("matches the server");
+      await s.close();
+    }
+  });
+
   test("an expired day with a chain reader: nothing is read, and the text says on the record alone", async () => {
     const b = bundle();
     b.close = {
@@ -279,6 +411,80 @@ describe("closari_get_settlement (spec D13, Chainlink settlement C21)", () => {
     const lv = structured<Lv>(r).localVerification;
     expect([lv.level, lv.rpc, lv.matchesServer]).toEqual([1, "none", true]);
     expect(textOf(r)).toContain("checked here at level 1 on the record alone: checks passed");
+    await s.close();
+  });
+
+  test("a pause void below level 3 carries the caveat: the flag is the record's word", async () => {
+    const b = bundle();
+    b.close = {
+      ...b.close,
+      dayVoid: "ORACLE_PAUSED",
+      guards: { ...(b.close.guards as proof.Guards), oraclePaused: true },
+    };
+    b.markets = b.markets.map((m) => ({
+      ...m,
+      state: "VOIDED" as const,
+      winner: null,
+      voidReason: "ORACLE_PAUSED" as const,
+      settlePrice8: null,
+    }));
+    const v = asServer(await proof.verifyBundle(b, chainReader().proofReader()), 120);
+    for (const [chain, where] of [
+      [undefined, "level 1 on the record alone"],
+      [chainReader(), "level 2 against the chain"],
+    ] as const) {
+      const s = await connect([route({ ...b, verification: v })], {
+        tools: [getSettlement],
+        chain,
+      });
+      const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+      const text = textOf(r);
+      expect(text).toContain(
+        `checked here at ${where}: checks passed; this record says that an oracle pause voided the day, which only level 3 reads from the chain; matches the server.`,
+      );
+      expect(text).not.toContain("outcomes recompute");
+      await s.close();
+    }
+  });
+
+  test("while every market still trades, no outcome is said to recompute", async () => {
+    const b = bundle();
+    b.markets = b.markets.map((m) => ({
+      ...m,
+      state: "TRADING" as const,
+      winner: null,
+      settlePrice8: null,
+    }));
+    const v = asServer(await proof.verifyBundle(b), 120);
+    const s = await connect([route({ ...b, verification: v })], { tools: [getSettlement] });
+    const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+    expect(textOf(r)).toContain("checks passed; no market is final yet; matches the server.");
+    await s.close();
+  });
+
+  test("an incomplete record gives its reason, not a bad-response error", async () => {
+    const stub = {
+      incomplete: true,
+      reason: "no DayListed row is indexed for the day",
+      token: A(0x7001),
+      ticker: "NVDA",
+      dayId: 20782,
+      date: "2026-11-25",
+      verification: { ...OFFLINE, level: 0, ok: false, checks: {}, recomputeOk: null },
+      summary: { level: 0, verifyOk: false, recomputeOk: null, builtBlock: 120, rpc: "none" },
+    };
+    const s = await connect(
+      [{ method: "GET" as const, path: "/v1/settlements/NVDA/2026-11-25", body: env(stub) }],
+      { tools: [getSettlement] },
+    );
+    for (const verify of [true, false]) {
+      const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25", verify }));
+      expect(r.isError).toBeFalsy();
+      expect(textOf(r)).toContain(
+        "NVDA settlement for 2026-11-25: the server's record is incomplete (no DayListed row is indexed for the day), so there is nothing to check here.",
+      );
+      expect(structured<Partial<Lv>>(r).localVerification).toBeUndefined();
+    }
     await s.close();
   });
 
@@ -428,7 +634,8 @@ describe("matchesServer", () => {
     // A level-3 server against a chain run (level 2): this server never reads at the settlement block.
     const chain = { ...local, level: 2, rpc: "current" as const };
     expect(matchesServer({ level: 3, ok: true, recomputeOk: true }, chain)).toBe(true);
-    expect(matchesServer({ level: 1, ok: true, recomputeOk: true }, chain)).toBe(false);
+    // A higher level here than on the server, with both sides passing, agrees.
+    expect(matchesServer({ level: 1, ok: true, recomputeOk: true }, chain)).toBe(true);
   });
   test("a chain run whose reads failed reaches level 1 only; a chain check that ran and failed reaches 2", () => {
     const unread = { level: 1, ok: true, recomputeOk: true, rpc: "current" as const, checks: {} };
@@ -439,6 +646,8 @@ describe("matchesServer", () => {
   test("recompute and overall result must agree; no server never matches", () => {
     expect(matchesServer({ level: 1, ok: true, recomputeOk: false }, local)).toBe(false);
     expect(matchesServer({ level: 1, ok: false, recomputeOk: true }, local)).toBe(false);
+    // The server's failed check at the settlement block is above this run's reach: still not a match.
+    expect(matchesServer({ level: 2, ok: false, recomputeOk: true }, local)).toBe(false);
     expect(matchesServer(null, local)).toBe(false);
   });
 });

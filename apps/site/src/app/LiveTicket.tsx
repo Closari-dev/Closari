@@ -162,7 +162,7 @@ export default function LiveTicket({
       </div>
       <p className="ticket-label">Outcome</p>
       <div className={`outcome-picks ${view.labels.length > 2 ? "many" : ""}`}>
-        {/* Display order (Yes, Up first); each button chooses its on-chain outcome index. */}
+        {/* Display order (Yes before No, ranges ascending); each button chooses its on-chain outcome index. */}
         {outcomeButtons(view, outcome, setOutcome).map((b) => (
           <button type="button" key={b.key} aria-pressed={b.pressed} onClick={b.choose}>
             <span>{b.label}</span>

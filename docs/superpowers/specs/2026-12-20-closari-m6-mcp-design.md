@@ -26,6 +26,8 @@ build trades and claims, and relay a signed trade. Every tool is a thin wrapper 
 ## 2. Decisions taken
 
 > Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): D13 (the verifier levels, §11.5).
+>
+> Amended by the same design: D32. In `api` mode with the chain configured, `closari_get_settlement` also reads the day's Chainlink feed, to check the record against it (§11.5). It waits at most 5 seconds; a feed that cannot be read never fails the API path.
 
 Every row is a controller default.
 
@@ -196,7 +198,7 @@ Every tool description ends with:
 > cross-checked against Chainlink; it is not an exchange print. Trading halts at each market's haltTs, 10 minutes
 > before the session close (15:50 ET on a full day). If no valid price arrives in time or the price is within its
 > confidence band of an edge or of the open, the market is voided and every position is paid at the market's void
-> prices (its 60-minute average before the halt), not at cost.
+> prices (its 60-minute average before the halt), not at cost. A guardian can also void a market before its halt, after an unscheduled exchange closure; its void prices are then the average over its whole trading life.
 
 - **Checks.** A unit test asserts the text on all 22 tools. `check-mcp-copy.ts` scans `apps/mcp/src/copy.ts`, every
   `.describe(...)` text in `apps/mcp/src`, the registered descriptions, every string literal and template-literal text
@@ -262,7 +264,7 @@ In recovery mode the server needs only `CLOSARI_RPC_URL`, `CLOSARI_FACTORY` and 
 | House pool | `withdrawInstant(shares, receiver, minAssets)` | The LP share owner | When free cash allows |
 | House pool | `requestWithdraw(shares, receiver)` | The LP share owner | Any time; served in queue order |
 | House pool | `claimWithdrawal(receiver)` | Anyone; the payout goes to `receiver` | While `owedWithdrawal(receiver) > 0` |
-| Staking | `unstake(amount)` | The staker | Any time; pending stake is taken before mature stake |
+| Staking | `unstake(amount)` | The staker | Any time, except while the CLSR token itself refuses transfers (a pause or a blocklist); pending stake is taken before mature stake |
 
 Safety nets that need no operator, explained by `closari_recovery_info`. Anyone may call each of these once its condition holds:
 - Settlement oracle: `recordOpen(token, dayId, tier, pythUpdate)` and `submitClose(token, dayId, tier, pythUpdate, clRoundId)` (each with a signed Pyth update from Pyth's public service and its update fee as value), `finalizeOpen`, `finalizeClose`, `voidNoOpen`, `voidExpired` (no close price within 2 hours of the close: the day is then final as a void, and `settleMarkets` voids its markets) and `settleMarkets(token, dayId, from, to)`.

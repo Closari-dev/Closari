@@ -82,7 +82,7 @@ contract DeployLocal is Script {
 
         uint32 dayId = _nextListableDay(dep.calendar);
         vm.startBroadcast(DEPLOYER_PK);
-        address[] memory markets = dep.factory.listDay(dep.nvda, dayId); // bootstrap reference: the feed's round
+        address[] memory markets = dep.factory.listDay(dep.nvda, dayId); // the reference: the feed's round
         vm.stopBroadcast();
 
         require(markets.length == 7, "7 markets");
@@ -298,7 +298,7 @@ contract DeployLocal is Script {
         }
     }
 
-    /// @dev A local feed named "RH<T> / USD" with one round now, so the allow-list sees a live answer and the bootstrap
+    /// @dev A local feed named "RH<T> / USD" with one round now, so the allow-list sees a live answer and the
     ///      listing a fresh one (Chainlink settlement spec §8). The keeper writes the later rounds on anvil.
     function _mockFeed(string memory ticker, int256 price8) internal returns (address) {
         MockProxy p = new MockProxy(8, string.concat("RH", ticker, " / USD"));
