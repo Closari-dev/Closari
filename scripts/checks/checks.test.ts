@@ -106,6 +106,7 @@ describe("test list", () => {
     );
     expect(notInCi(root.scripts, "").sort()).toEqual([
       "keeper:e2e",
+      "launch:e2e",
       "mcp:e2e",
       "services:e2e",
       "services:test",

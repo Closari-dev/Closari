@@ -83,6 +83,8 @@ jobs:
       - run: forge build
         working-directory: contracts
       - run: bun run keeper:e2e
+      # The mainnet deploy tools against a local node with chain id 4663.
+      - run: bun run launch:e2e
       - run: cat apps/keeper/gas-report.local.json
 
   services:

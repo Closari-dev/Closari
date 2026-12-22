@@ -537,19 +537,33 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
 
 ### 8.2 `DeployMainnet.s.sol`
 
-- Refuses unless: chain id is 4663; `LAUNCH_MANIFEST` parses against the schema; the sender equals the manifest's
-  deployer and its nonce is 0; every multisig passes D23; the stock-token proxy codehash read from NVDA equals the
-  pinned one; USDG, Permit2 and the beacon have the expected code; each Chainlink proxy passes the D10 checks.
-- Deploys at fixed nonces: the two linked libraries (`PriorMath`, `MarketSettlement`), the `LMSRMarket`
-  implementation, the timelock (initialised in the same run, D20), `ClsrToken` (supply to the distribution
-  multisig), `ClsrStaking`, `ExchangeCalendar`, `StockTokenAllowList`, `HousePool`, `FeeRouter` (treasury
-  multisig), `SettlementOracle`, `MarketFactory` (guardian multisig). Address order and prediction follow
-  M7 §8 and `DeployLocal`.
-- Before any broadcast, `--predict` writes `contracts/deployments/4663.predicted.json` from the deployer address
-  alone; it is committed and reviewed. After the broadcast, `4663.json` must equal it.
-- It makes no configuration call, holds no USDG, and leaves the deployer with no role and nothing to renounce.
-- Library linking: the plan chooses between Foundry's automatic library deployment and explicit deployment; either
-  way the predicted file and the dry run must agree.
+`bun run launch:deploy` runs it. Solidity never reads the manifest: `scripts/launch/input.ts` checks it and writes the values the
+scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-ignored).
+
+- **Refuses** unless: the chain id is 4663; `input.json` has the sha256 of the manifest as it is now; the sender is the
+  manifest's deployer and its nonce is 0; the staking deployer's nonce is 0; both timelock delays are within the manifest's
+  rules; every multisig passes D23; USDG, Permit2 and the beacon have the code hashes pinned in
+  `contracts/config/chain.4663.json`; NVDA and every launch stock have the pinned proxy code; each Chainlink proxy passes the
+  checks of `setAsset` and D10 (the factor of 2 against the replay's last close stays with `feed-check --closes`); and, once
+  $CLSR is in the manifest, the token has code, 18 decimals, a supply and the manifest's symbol, and delivers the exact amount
+  in a `transferFrom` and a `transfer` of the holder's whole balance, tried on a state that is dropped.
+- **Eleven transactions**, nonces 0 to 10: `PriorMath`, `MarketSettlement`, the `LMSRMarket` implementation, `Timelock`,
+  `Timelock.initialize` (D20), `ExchangeCalendar`, `StockTokenAllowList`, `HousePool`, `FeeRouter` (treasury multisig),
+  `SettlementOracle`, `MarketFactory` (guardian multisig). The libraries are deployed by the script itself, and forge gets their
+  predicted addresses with `--libraries`, so it deploys nothing on its own. The script refuses when it was linked otherwise.
+- **$CLSR and staking.** `ClsrToken` is never deployed to mainnet. The factory stores the address that the staking deployer
+  creates at nonce 0. `DeployStaking.s.sol` (`bun run launch:deploy --staking`) puts `ClsrStaking` there once the token exists,
+  right after the main deploy or later. Its code hash is compared with this build's and written to `4663.json`.
+- **Prediction.** `bun run launch:predict` writes `contracts/deployments/4663.predicted.json` from the two deployer addresses;
+  it is reviewed and committed before the broadcast. After it, every transaction is read back from the chain (sender,
+  nonce, success, address), and `4663.json` is written only when all of them match: addresses, the opening block, transaction
+  hashes, the commit and the manifest's sha256.
+- **Sending.** Without `--broadcast` the command only simulates. With it, a chain that is not a local anvil node asks for a
+  committed prediction, no uncommitted change in the contracts and a phrase typed in full. Forge signs with a hardware
+  wallet or a keystore; no private key is ever read, asked for or printed. Transactions go out one at a time with the gas that
+  the node estimates. A broadcast that was cut off goes on with `--resume`.
+- The deployer sets no parameter, needs no USDG, and has no role and nothing to renounce. USDG that somebody sends to it stops
+  nothing: its address is public before the deploy, so such a rule would let anyone block it.
 
 ### 8.3 Launch configuration batch and calendar tooling
 
@@ -572,13 +586,16 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
 
 ### 8.4 Checks
 
-- `test/fork/PostDeploy.t.sol` reads `deployments/4663.json` and the manifest, and asserts: every link and immutable
-  (the `_checkWiring` list of `DeployLocal`, extended); the timelock's delay (0 until the setup batch), roles (no admin, proposer, open
-  executor, cancellers) and that the deployer holds none; guardian, treasury, token supply and recipient; every code
-  constant against the manifest's sign-offs (fee split 8,000 / 1,000 / 500 / 500, `HALT_BEFORE_CLOSE`, the caps,
-  `CL_STALE_MAX`, `JUMP_FACTOR`, the band bounds `MIN_TIE_BAND_BPS` and `MAX_TIE_BAND_BPS`, `SETTLE_DELAY`,
-  `SETTLE_WINDOW`); runtime code hashes equal to a reproducible local build
-  (`bytecode_hash = "none"`); no asset listed and no session set before the batch.
+- `test/fork/PostDeploy.t.sol` reads `deployments/4663.json` and `launch/input.json`, and asserts: every link and immutable;
+  the timelock's delay (0 until the setup batch) and its roles, compared as whole lists (no admin, one proposer, open executor,
+  two cancellers), so that no deployer holds one; guardian and treasury; every code constant against the manifest's sign-offs
+  (fee split 8,000 / 1,000 / 500 / 500, `HALT_BEFORE_CLOSE`) and the design (the caps, `CL_STALE_MAX`, `JUMP_FACTOR`, the band
+  bounds `MIN_TIE_BAND_BPS` and `MAX_TIE_BAND_BPS`, `SETTLE_DELAY`, `SETTLE_WINDOW`); no asset listed and no session set before
+  the setup batch. The deploy script makes the same checks on its own simulated result, before anything is sent.
+  `bun run launch:post-deploy` runs it and fails when a file is missing; in a normal fork run it skips.
+- `bun run launch:code` compares the runtime code of every deployed contract with this build's, byte by byte, with library
+  addresses and immutables filled in, and then reads each immutable through its getter. It names the contract, the offset and
+  both values. A plain code hash cannot do this, because of the immutables.
 - `test/fork/PostConfig.t.sol` asserts, after the batch executes, that every configured value equals the manifest, that
   the timelock's delay is the one of the phase (never 0), and that no proposal is pending. It passes before money goes into
   the pool and before anything is announced.
