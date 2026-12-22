@@ -25,19 +25,31 @@ contract MarketFactoryAdminTest is Fixture {
     }
 
     function test_constructor_rejectsZeroAddress() public {
-        MarketFactory.Params memory p = MarketFactory.Params({
-            calendar: address(calendar),
-            allowList: address(allowList),
-            pool: address(pool),
-            oracle: address(oracle),
-            router: address(router),
-            staking: staking,
-            marketImpl: address(0),
-            timelock: timelock,
-            guardian: guardian
-        });
-        vm.expectRevert(MarketFactory.ZeroAddress.selector);
-        new MarketFactory(p);
+        address[9] memory all = [
+            address(calendar),
+            address(allowList),
+            address(pool),
+            address(oracle),
+            address(router),
+            staking,
+            makeAddr("marketImpl"),
+            timelock,
+            guardian
+        ];
+        for (uint256 i; i < 9; ++i) {
+            address kept = all[i];
+            all[i] = address(0);
+            vm.expectRevert(MarketFactory.ZeroAddress.selector);
+            this.deployFactory(all);
+            all[i] = kept;
+        }
+        this.deployFactory(all);
+    }
+
+    /// @dev External, so that an expected revert ends this call and not the test: forge deploys with a cheatcode in tests,
+    ///      and nothing after such a revert would run.
+    function deployFactory(address[9] memory a) external {
+        new MarketFactory(MarketFactory.Params(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]));
     }
 
     function test_setTemplate_onlyTimelock() public {

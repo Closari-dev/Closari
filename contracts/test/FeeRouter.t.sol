@@ -60,18 +60,19 @@ contract FeeRouterTest is Test {
     }
 
     function test_constructorRejectsZero() public {
-        vm.expectRevert(IFeeRouter.ZeroAddress.selector);
-        new FeeRouter(address(0), address(hp), address(fac), oracle, timelock, treasury);
-        vm.expectRevert(IFeeRouter.ZeroAddress.selector);
-        new FeeRouter(address(usdg), address(0), address(fac), oracle, timelock, treasury);
-        vm.expectRevert(IFeeRouter.ZeroAddress.selector);
-        new FeeRouter(address(usdg), address(hp), address(0), oracle, timelock, treasury);
-        vm.expectRevert(IFeeRouter.ZeroAddress.selector);
-        new FeeRouter(address(usdg), address(hp), address(fac), address(0), timelock, treasury);
-        vm.expectRevert(IFeeRouter.ZeroAddress.selector);
-        new FeeRouter(address(usdg), address(hp), address(fac), oracle, address(0), treasury);
-        vm.expectRevert(IFeeRouter.ZeroAddress.selector);
-        new FeeRouter(address(usdg), address(hp), address(fac), oracle, timelock, address(0));
+        for (uint256 i; i < 6; ++i) {
+            address[6] memory a = [address(usdg), address(hp), address(fac), oracle, timelock, treasury];
+            a[i] = address(0);
+            vm.expectRevert(IFeeRouter.ZeroAddress.selector);
+            this.deployRouter(a);
+        }
+        this.deployRouter([address(usdg), address(hp), address(fac), oracle, timelock, treasury]);
+    }
+
+    /// @dev External, so that an expected revert ends this call and not the test: forge deploys with a cheatcode in tests,
+    ///      and nothing after such a revert would run.
+    function deployRouter(address[6] memory a) external {
+        new FeeRouter(a[0], a[1], a[2], a[3], a[4], a[5]);
     }
 
     function test_distribute_exactSplit() public {

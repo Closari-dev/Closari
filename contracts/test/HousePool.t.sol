@@ -46,16 +46,19 @@ contract HousePoolTest is PoolUnitFixture {
     }
 
     function test_constructorRejectsZero() public {
-        vm.expectRevert(HousePool.ZeroAddress.selector);
-        new HousePool(address(0), router, factory, timelock, depositor);
-        vm.expectRevert(HousePool.ZeroAddress.selector);
-        new HousePool(address(usdg), address(0), factory, timelock, depositor);
-        vm.expectRevert(HousePool.ZeroAddress.selector);
-        new HousePool(address(usdg), router, address(0), timelock, depositor);
-        vm.expectRevert(HousePool.ZeroAddress.selector);
-        new HousePool(address(usdg), router, factory, address(0), depositor);
-        vm.expectRevert(HousePool.ZeroAddress.selector);
-        new HousePool(address(usdg), router, factory, timelock, address(0));
+        for (uint256 i; i < 5; ++i) {
+            address[5] memory a = [address(usdg), router, factory, timelock, depositor];
+            a[i] = address(0);
+            vm.expectRevert(HousePool.ZeroAddress.selector);
+            this.deployPool(a);
+        }
+        this.deployPool([address(usdg), router, factory, timelock, depositor]);
+    }
+
+    /// @dev External, so that an expected revert ends this call and not the test: forge deploys with a cheatcode in tests,
+    ///      and nothing after such a revert would run.
+    function deployPool(address[5] memory a) external {
+        new HousePool(a[0], a[1], a[2], a[3], a[4]);
     }
 
     // ------------------------------------------------------------ deposits and pricing

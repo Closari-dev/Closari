@@ -50,9 +50,16 @@ contract ClsrStakingTest is Test {
 
     function test_constructorRejectsZero() public {
         vm.expectRevert(ClsrStaking.ZeroAddress.selector);
-        new ClsrStaking(address(0), timelock);
+        this.deployStaking(address(0), timelock);
         vm.expectRevert(ClsrStaking.ZeroAddress.selector);
-        new ClsrStaking(address(tok), address(0));
+        this.deployStaking(address(tok), address(0));
+        this.deployStaking(address(tok), timelock);
+    }
+
+    /// @dev External, so that an expected revert ends this call and not the test: forge deploys with a cheatcode in tests,
+    ///      and nothing after such a revert would run.
+    function deployStaking(address token, address tl) external {
+        new ClsrStaking(token, tl);
     }
 
     function test_zeroAmounts() public {
