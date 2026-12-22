@@ -515,6 +515,34 @@ contract HousePoolTest is PoolUnitFixture {
         assertEq(usdg.balanceOf(other), 1_000e6);
     }
 
+    /// A relayer picks the second inside the signed window and nothing else: a price worse than `minShares`, a closed
+    /// pool and an expired window all refuse, and the USDG moves only into the pool, for the signed receiver's shares.
+    function test_depositWithAuthorization_relayedLate_isBounded() public {
+        _deposit(lp1, 10_000e6);
+        address signer = vm.addr(SIGNER_PK);
+        usdg.mint(signer, 1_000e6);
+        Auth memory a = Auth(signer, 1_000e6, lp2, 1_000e6, bytes32(uint256(3)));
+        (uint8 v, bytes32 r, bytes32 s) = _sign(a);
+        uint256 snap = vm.snapshotState();
+
+        _addFees(1e6); // the price of a share has risen since the signature
+        vm.expectRevert(IHousePool.Slippage.selector);
+        _submit(a, v, r, s);
+        vm.revertToState(snap);
+
+        StubPoolMarket m = _stub(T0 + 1_800); // a traded market whose halt is near: deposits are frozen
+        _allocate(m, 75e6);
+        _mark(m, -1, 0);
+        vm.expectRevert(IHousePool.DepositsFrozen.selector);
+        _submit(a, v, r, s);
+        vm.revertToState(snap);
+
+        vm.warp(VB); // no longer before `validBefore`
+        vm.expectRevert(MockUSDG.AuthorizationExpired.selector);
+        _submit(a, v, r, s);
+        assertEq(usdg.balanceOf(signer), 1_000e6);
+    }
+
     /// Fees, swept markets and USDG sent to the pool mint no shares: a deposit is the only way to get new ones.
     function test_otherMoney_mintsNoShares() public {
         _deposit(lp1, 100_000e6);
@@ -529,6 +557,156 @@ contract HousePoolTest is PoolUnitFixture {
         usdg.transfer(address(hp), 500e6);
         assertEq(hp.totalSupply(), supply);
         assertEq(hp.freeCash(), 100_000e6 + 1_000e6 + 150e6, "a plain transfer is not booked");
+    }
+
+    // ------------------------------------------------------------ USDG sent by a plain transfer (M9 H11)
+
+    function _gift(address from, uint256 amount) internal {
+        usdg.mint(from, amount);
+        vm.prank(from);
+        usdg.transfer(address(hp), amount);
+    }
+
+    function _book() internal returns (uint256 amount) {
+        vm.prank(depositor);
+        amount = hp.bookTransfer();
+        gBooked += amount;
+        _checkLedger();
+    }
+
+    function test_bookTransfer_countsAPlainTransfer_mintsNothing() public {
+        _deposit(lp1, 5_000e6);
+        _gift(depositor, 5_000e6);
+        assertEq(hp.navInstant(), 5_000e6, "a plain transfer is not booked by itself");
+        address[4] memory others = [lp1, timelock, factory, router];
+        for (uint256 i; i < 4; ++i) {
+            vm.prank(others[i]);
+            vm.expectRevert(HousePool.NotDepositor.selector);
+            hp.bookTransfer();
+        }
+        uint256 supply = hp.totalSupply();
+        vm.expectEmit(false, false, false, true, address(hp));
+        emit HousePool.TransferBooked(5_000e6);
+        assertEq(_book(), 5_000e6);
+        assertEq(hp.navInstant(), 10_000e6);
+        assertEq(hp.totalSupply(), supply);
+        vm.prank(depositor);
+        vm.expectRevert(IHousePool.ZeroAmount.selector); // nothing left to book
+        hp.bookTransfer();
+        assertGt(_withdraw(lp1, hp.balanceOf(lp1)), 9_970e6, "it belongs to the shares that exist");
+    }
+
+    /// With no shares, or only the dead ones (a test deposit was withdrawn in full), booked money would be nobody's.
+    function test_bookTransfer_needsShares() public {
+        _gift(depositor, 5_000e6);
+        vm.prank(depositor);
+        vm.expectRevert(HousePool.TooFewShares.selector);
+        hp.bookTransfer();
+        _deposit(lp1, 10e6);
+        _withdraw(lp1, hp.balanceOf(lp1));
+        assertEq(hp.totalSupply(), hp.DEAD_SHARES());
+        vm.prank(depositor);
+        vm.expectRevert(HousePool.TooFewShares.selector);
+        hp.bookTransfer();
+        _deposit(lp1, 100e6); // deposit, then book
+        assertGe(hp.totalSupply(), hp.MIN_SHARES_TO_BOOK());
+        assertEq(_book(), 5_000e6);
+        uint256 worth = hp.balanceOf(lp1) * hp.navInstant() / hp.totalSupply();
+        assertGt(worth, 5_094e6, "at most 0.1% goes to the dead shares");
+    }
+
+    /// Budgets that are out in the markets and payouts still owed are not cash, and are never booked.
+    function test_bookTransfer_leavesBudgetsAndOwedPayoutsAlone() public {
+        _deposit(lp1, 100_000e6);
+        _allocate(_stub(HALT), 750e6);
+        _request(lp1, 1_000e6);
+        usdg.setFrozen(lp1, true);
+        vm.warp(block.timestamp + 24 hours);
+        _process(1);
+        assertEq(hp.owedTotal(), 1_000e6);
+        uint256 free = hp.freeCash();
+        vm.prank(depositor);
+        vm.expectRevert(IHousePool.ZeroAmount.selector);
+        hp.bookTransfer();
+        _gift(lp2, 7);
+        assertEq(_book(), 7);
+        assertEq(hp.freeCash(), free + 7);
+        usdg.setFrozen(lp1, false);
+        hp.claimWithdrawal(lp1); // the owed payout is still there
+        assertEq(usdg.balanceOf(lp1), 1_000e6);
+    }
+
+    /// Deposits are closed and a request waits in the queue: booking mints no shares, so it needs no freeze, and the
+    /// queued shares take their part of it like every other share.
+    function test_bookTransfer_duringTheFreeze_withAQueue() public {
+        _deposit(lp1, 50_000e6);
+        _deposit(lp2, 50_000e6);
+        StubPoolMarket m = _stub(HALT);
+        _allocate(m, 750e6);
+        _mark(m, -1e6, 1e6);
+        _request(lp2, hp.balanceOf(lp2));
+        vm.warp(HALT);
+        vm.prank(depositor);
+        vm.expectRevert(IHousePool.DepositsFrozen.selector);
+        hp.deposit(1e6, lp1, 0);
+        uint256 queued = hp.queuedAssetsEstimate();
+        _gift(depositor, 10_000e6);
+        _book();
+        assertApproxEqAbs(hp.queuedAssetsEstimate(), queued + 5_000e6, 1);
+        _sweep(m, 750e6);
+        _process(1);
+        assertApproxEqAbs(usdg.balanceOf(lp2), 55_000e6, 1);
+    }
+
+    /// A stranger's gift changes no price until the depositor books it, and then it only adds to the shares that exist.
+    function test_strangersGift_movesNoPriceUntilBooked() public {
+        _deposit(lp1, 5_000e6);
+        uint256 snap = vm.snapshotState();
+        uint256 plain = _deposit(lp1, 1_000e6);
+        vm.revertToState(snap);
+        _gift(lp3, 500e6);
+        assertEq(_deposit(lp1, 1_000e6), plain, "deposit, then book: the gift does not touch the deposit's price");
+        vm.revertToState(snap);
+
+        _gift(lp3, 500e6);
+        _book();
+        usdg.mint(depositor, 1_000e6);
+        vm.startPrank(depositor);
+        usdg.approve(address(hp), 1_000e6);
+        vm.expectRevert(IHousePool.Slippage.selector); // booked before it: `minShares` holds
+        hp.deposit(1_000e6, lp1, plain);
+        vm.stopPrank();
+        _deposit(lp1, 1_000e6);
+        uint256 worth = hp.balanceOf(lp1) * hp.navInstant() / hp.totalSupply();
+        assertGt(worth, 6_499_990_000, "the holder has the deposits and the gift");
+    }
+
+    /// USDG's issuer can take a frozen balance. Booking never lowers the pool's cash.
+    function test_bookTransfer_neverLowersTheCash() public {
+        _deposit(lp1, 5_000e6);
+        vm.prank(address(hp));
+        usdg.transfer(address(0xdead), 100e6);
+        vm.prank(depositor);
+        vm.expectRevert(IHousePool.ZeroAmount.selector);
+        hp.bookTransfer();
+        assertEq(hp.freeCash(), 5_000e6);
+    }
+
+    /// Every market lost its budget and nothing is left: a deposit has no price, a booked transfer revives the pool.
+    function test_bookTransfer_revivesAnEmptyPool() public {
+        _deposit(lp1, 10_000e6);
+        vm.prank(address(hp));
+        usdg.transfer(address(0xdead), 10_000e6);
+        stdstore.target(address(hp)).sig("freeCash()").checked_write(uint256(0));
+        usdg.mint(depositor, 1_000e6);
+        vm.startPrank(depositor);
+        usdg.approve(address(hp), 1_000e6);
+        vm.expectRevert(IHousePool.PoolInsolvent.selector);
+        hp.deposit(1_000e6, lp1, 0);
+        usdg.transfer(address(hp), 1_000e6);
+        assertEq(hp.bookTransfer(), 1_000e6);
+        vm.stopPrank();
+        assertEq(hp.navInstant(), 1_000e6);
     }
 
     // ------------------------------------------------------------ deposits by signature

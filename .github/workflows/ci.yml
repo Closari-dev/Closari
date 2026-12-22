@@ -59,6 +59,11 @@ jobs:
       - run: forge build --sizes
         working-directory: contracts
       - run: bun run contracts:test
+      # The settlement replay on the synthetic dataset: core and the contracts must agree on every token-day.
+      - run: bun run replay generate && git diff --exit-code replay/datasets
+      - run: bun run replay run synthetic
+      - run: bun run replay run synthetic launch
+      - run: bun run replay run sample
       - run: bun run --cwd contracts test:ffi
       - run: bun run --cwd contracts snapshot:check
       - run: bun run --cwd contracts coverage && bun run scripts/checks/check-coverage.ts contracts/lcov.info

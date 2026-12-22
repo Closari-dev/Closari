@@ -544,7 +544,7 @@ export class StubChain {
   }
 
   private haltOf(dayId: number): bigint {
-    return BigInt((calendar.sessionFor(calendar.isoOf(dayId))?.closeTs ?? 0) - 600);
+    return BigInt(calendar.sessionFor(calendar.isoOf(dayId))?.openTs ?? 0);
   }
 
   /** What a mined transaction changes; its events. A test calls it for a transaction of somebody else, by default on

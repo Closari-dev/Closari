@@ -768,7 +768,7 @@ describe("rules", () => {
         m.canary = { budgetAbove: "391202301", budgetRange: "391202301" };
         m.multisigs.owner.threshold = 5;
         m.pool.openingAmount = "10000000000000";
-        m.pool.depositor = synthetic(0x24);
+        m.pool.depositor = synthetic(0x21);
         m.signoffs.halt.date = "2027-02-17";
         m.staking.tiers = ["1000000000000000000", "1000000000000000001", "1000000000000000002"];
       }),
@@ -1161,14 +1161,14 @@ describe("rules", () => {
       "the deployer as the pool's depositor",
       (m) => (m.pool.depositor = synthetic(0x11)),
       "pool.depositor",
-      /deployer/,
+      /none of the manifest's multisigs/,
       team,
     ],
     [
-      "the staking deployer as the pool's depositor",
-      (m) => (m.pool.depositor = synthetic(0x12)),
+      "an account that the deploy does not check as the pool's depositor",
+      (m) => (m.pool.depositor = synthetic(0x24)),
       "pool.depositor",
-      /deployer/,
+      /can never be corrected/,
       team,
     ],
     // template
@@ -2022,8 +2022,8 @@ describe("a manifest for the tools", () => {
     const m = syntheticManifest();
     expect(completeManifest(m, "canary").pool.openingAmount).toBe("5000000000");
     expect(depositorOf(completeManifest(m, "canary"))).toBe(synthetic(0x23) as Address);
-    const other = syntheticManifest((raw) => (raw.pool.depositor = synthetic(0x24)));
-    expect(depositorOf(completeManifest(other, "canary"))).toBe(synthetic(0x24) as Address);
+    const other = syntheticManifest((raw) => (raw.pool.depositor = synthetic(0x21)));
+    expect(depositorOf(completeManifest(other, "canary"))).toBe(synthetic(0x21) as Address);
     expect(() => completeManifest(m, "launch")).toThrow(/needed before the budgets are raised/);
   });
   test("isPlaceholder finds the mark anywhere in a value", () => {

@@ -69,13 +69,10 @@ export async function marketMeta(sql: Sql, market: Address): Promise<MarketMeta>
 }
 
 /** From haltTs on the contract takes no trade; the result follows after closeTs, hours later. */
+export const haltedError = (m: MarketMeta) =>
+  new ApiError("MARKET_HALTED", { market: m.address, haltTs: m.haltTs, closeTs: m.closeTs });
 export function assertNotHalted(m: MarketMeta, now: number): void {
-  if (now >= m.haltTs)
-    throw new ApiError("MARKET_HALTED", {
-      market: m.address,
-      haltTs: m.haltTs,
-      closeTs: m.closeTs,
-    });
+  if (now >= m.haltTs) throw haltedError(m);
 }
 
 type Settled<T> = { ok: true; v: T } | { ok: false; e: unknown };

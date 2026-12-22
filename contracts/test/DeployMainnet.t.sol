@@ -116,7 +116,7 @@ contract DeployMainnetTest is LaunchFixture {
 
     /// @dev The treasury multisig, unless the manifest names another account. Nobody else can put money into the pool.
     function test_deploy_onlyTheDepositorCanFundThePool() public {
-        address other = makeAddr("another depositor");
+        address other = input.multisigs[0].at;
         input.depositor = other;
         HousePool pool = HousePool(script.deploy(input, deployer).pool);
         assertEq(pool.depositor(), other);
@@ -311,6 +311,15 @@ contract DeployMainnetTest is LaunchFixture {
             vm.expectRevert(abi.encodeWithSelector(LaunchChecks.MultisigWithoutCode.selector, m.role, m.at));
             script.deploy(input, deployer);
             vm.etch(m.at, code);
+        }
+    }
+
+    function test_refuses_depositorThatIsNoCheckedMultisig() public {
+        address[3] memory wrong = [deployer, makeAddr("somebody"), USDG];
+        for (uint256 k; k < wrong.length; ++k) {
+            input.depositor = wrong[k];
+            vm.expectRevert(abi.encodeWithSelector(LaunchChecks.DepositorNotChecked.selector, wrong[k]));
+            script.deploy(input, deployer);
         }
     }
 

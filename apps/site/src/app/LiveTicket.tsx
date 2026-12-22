@@ -98,7 +98,8 @@ export function EndedTicket({
         <h3>Trading has ended</h3>
         <p>{resultText(view, blockTs, zone)}</p>
         <p>
-          You can no longer buy or sell in this market. Your shares stay as they are until then.
+          You can no longer buy or sell in this market. Your shares stay as they are until the
+          result.
         </p>
       </div>
       {held !== null && held > 0n && (

@@ -41,12 +41,10 @@ const m = manifest();
 const { addresses: a } = predict(m.deployer, m.clsr.stakingDeployer);
 const TREASURY = m.multisigs.treasury.address;
 const HASH = keccak256("0x01");
-const EMPTY = { supply: 0n, navDeposit: 0n, navInstant: 0n, freeCash: 0n };
+const EMPTY = { supply: 0n, navDeposit: 0n, navInstant: 0n, freeCash: 0n, unbooked: 0n };
 const TESTED = {
-  supply: 5_000_000n,
-  navDeposit: 5_012_500n,
-  navInstant: 5_012_500n,
-  freeCash: 5_012_500n,
+  ...EMPTY,
+  ...{ supply: 5_000_000n, navDeposit: 5_012_500n, navInstant: 5_012_500n, freeCash: 5_012_500n },
 };
 const chain = (change: Partial<ChainState> = {}): ChainState => ({
   delay: 3_600n,
@@ -247,13 +245,36 @@ describe("the pool's money", () => {
     expect(() => make({ name: "test-withdrawal" }, chain({ pool: EMPTY }))).toThrow(
       "no test deposit",
     );
+    // A million shares stay in: a withdrawal below that is refused, with the way to leave for good.
+    const leaves = (supply: bigint) => () =>
+      make({ name: "test-withdrawal" }, chain({ pool: { ...pool, supply } }));
+    expect(leaves(6_000_000n)).not.toThrow();
+    expect(leaves(5_999_999n)).toThrow(/fewer than 1000000 shares.*use the queue/);
+    expect(leaves(5_000_000n)).toThrow("use the queue");
+  });
+
+  test("USDG that was sent with a plain transfer is booked once there are shares to take it", () => {
+    const at = (pool: Partial<ChainState["pool"]>) =>
+      chain({ pool: { ...TESTED, unbooked: 5_000_000_000n, ...pool } });
+    const [book, ...more] = calls({ name: "book" }, at({}));
+    expect(more).toEqual([]);
+    expect(book).toMatchObject({ to: a.pool, functionName: "bookTransfer" });
+    const { words, from } = make({ name: "book" }, at({}));
+    expect(words[0]).toStartWith("5,000 USDG that reached the pool by a plain transfer count");
+    expect(from.address).toBe(TREASURY);
+    expect(() => make({ name: "book" }, at({ supply: 1_000_000n }))).not.toThrow();
+    for (const supply of [0n, 999_999n])
+      expect(() => make({ name: "book" }, at({ supply }))).toThrow(
+        "Make a normal deposit, then book",
+      );
+    expect(() => make({ name: "book" }, at({ unbooked: 0n }))).toThrow("nothing to book");
   });
 
   test("another depositor than the treasury signs for the pool; the bounties stay the treasury's", () => {
-    const other = manifest((raw) => (raw.pool.depositor = synthetic(0x24)));
+    const other = manifest((raw) => (raw.pool.depositor = synthetic(0x21)));
     const fund = make({ name: "fund" }, chain(), other);
-    expect(fund.from).toEqual({ role: "depositor", address: address(0x24) });
-    expect(fund.words[0]).toContain(address(0x24));
+    expect(fund.from).toEqual({ role: "owner", address: address(0x21) });
+    expect(fund.words[0]).toContain(address(0x21));
     const bounties = make({ name: "bounties" }, chain(), other);
     expect(bounties.from).toEqual({ role: "treasury", address: TREASURY });
     expect(bounties.transactions.map(({ to }) => to)).toEqual([PINNED.usdg.address, a.router]);
@@ -297,6 +318,10 @@ describe("the order of the steps", () => {
     expect(says({ name: "fund" }, { pool: EMPTY })).toContain("make the test deposit");
     expect(says({ name: "top-up", amount: 1n }, { pool: EMPTY })).toContain(
       "make the test deposit",
+    );
+    const untouched = { ...TESTED, supply: 10_000_000n };
+    expect(says({ name: "fund" }, { pool: untouched })).toContain(
+      "take a part of the test deposit back",
     );
     expect(says({ name: "fund" }, {})).toBeNull();
   });

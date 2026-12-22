@@ -716,7 +716,7 @@
           "additionalProperties": false
         },
         "depositor": {
-          "description": "the only account that can deposit in the pool; the treasury multisig if left out",
+          "description": "the only account that can deposit in the pool, one of the multisigs; the treasury if left out",
           "anyOf": [
             {
               "type": "string",

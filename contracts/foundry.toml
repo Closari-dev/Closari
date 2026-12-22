@@ -16,6 +16,9 @@ fs_permissions = [
   { access = "read", path = "./config" },
   { access = "read", path = "./launch" },
   { access = "read", path = "./test/fixtures" },
+  # The settlement replay (test/ReplayLogic.t.sol): reads a dataset, writes its results to a git-ignored folder.
+  { access = "read", path = "../replay/datasets" },
+  { access = "read-write", path = "../replay/out" },
 ]
 
 [profile.default.fuzz]

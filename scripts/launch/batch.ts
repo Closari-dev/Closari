@@ -39,6 +39,7 @@ const PLAIN = [
   "test-deposit",
   "test-withdrawal",
   "fund",
+  "book",
   "bounties",
   "pause",
   "resume",
@@ -50,7 +51,14 @@ export type ChainState = {
   /** The timelock's delay. */
   delay: bigint;
   stakingIsLive: boolean;
-  pool: { supply: bigint; navDeposit: bigint; navInstant: bigint; freeCash: bigint };
+  pool: {
+    supply: bigint;
+    navDeposit: bigint;
+    navInstant: bigint;
+    freeCash: bigint;
+    /** USDG that reached the pool by a plain transfer: in its balance, and counted nowhere. */
+    unbooked: bigint;
+  };
 };
 
 export type Transaction = { to: Address; data: Hex };
@@ -152,6 +160,8 @@ export const TEST_DEPOSIT = 10_000_000n;
 export const TEST_SHARES = 5_000_000n;
 /** HousePool.DEAD_SHARES: the opening deposit gives so many shares to nobody. */
 const DEAD_SHARES = 1_000n;
+/** HousePool.MIN_SHARES_TO_BOOK. With fewer shares the dead ones would own a real part of what is booked. */
+export const MIN_SHARES = 1_000_000n;
 const almost = (x: bigint) => (x * 99n) / 100n;
 
 /** `deposit`, and the least number of shares it must give: 1% under today's price, or exact for the opening one. */
@@ -179,8 +189,11 @@ function poolBatch(
   chain: ChainState,
 ): Pick<Batch, "from" | "transactions" | "words"> | null {
   const depositor = depositorOf(m);
-  const same = isAddressEqual(depositor, m.multisigs.treasury.address);
-  const from = { role: same ? "treasury" : "depositor", address: depositor };
+  const role = Object.entries(m.multisigs).find(([, s]) =>
+    isAddressEqual(s.address, depositor),
+  )?.[0];
+  if (!role) throw new Error("the pool's depositor is none of the manifest's multisigs");
+  const from = { role, address: depositor };
   const { pool } = chain;
   const into = (amount: bigint) => ({
     from,
@@ -191,7 +204,13 @@ function poolBatch(
     case "test-deposit":
       return into(TEST_DEPOSIT);
     case "test-withdrawal": {
-      if (pool.supply <= TEST_SHARES) throw new Error("the pool has no test deposit yet");
+      if (pool.supply === 0n) throw new Error("the pool has no test deposit yet");
+      if (pool.supply - TEST_SHARES < MIN_SHARES)
+        throw new Error(
+          `the withdrawal would leave fewer than ${MIN_SHARES} shares, about 1 USDG, in the pool. The 1,000 shares that ` +
+            "belong to nobody would then take a real part of what comes in later. To leave completely, use the queue " +
+            "(HousePool.requestWithdraw)",
+        );
       const least = almost((TEST_SHARES * pool.navInstant) / pool.supply);
       return {
         from,
@@ -213,6 +232,22 @@ function poolBatch(
     }
     case "top-up":
       return into(kind.amount);
+    case "book": {
+      if (pool.unbooked <= 0n)
+        throw new Error("the pool has nothing to book: all its USDG is counted");
+      if (pool.supply < MIN_SHARES)
+        throw new Error(
+          `the pool has fewer than ${MIN_SHARES} shares, and nobody's shares would take a part of the money for good. ` +
+            "Make a normal deposit, then book",
+        );
+      return {
+        from,
+        transactions: [send(a.pool, housePoolAbi, "bookTransfer", [])],
+        words: [
+          `${usdg(pool.unbooked)} that reached the pool by a plain transfer count as its cash. No shares are made for it.`,
+        ],
+      };
+    }
     case "bounties": {
       const amount = BigInt(m.pool.bountyFund);
       return {
@@ -346,6 +381,7 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --test-withdrawal    half of it back
              --fund               the rest of the opening amount
              --top-up <USDG>      more money for the pool, in whole USDG
+             --book               count USDG that was sent to the pool with a plain transfer
   treasury   --bounties           the fund that pays for listing and settling
   guardian   --pause, --resume    no new markets, or new markets again`;
 

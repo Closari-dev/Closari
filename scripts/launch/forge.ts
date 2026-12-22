@@ -65,6 +65,9 @@ export async function copyLines(
 }
 
 type Print = (line: string) => void;
+/** Forge keeps what it read of a chain on the disk, by chain id and block. A rehearsal has the live chain's id, so its state
+ *  could answer for the live chain later. */
+const NO_CACHE = "--no-storage-caching";
 async function forge(
   args: string[],
   env: Record<string, string>,
@@ -128,7 +131,7 @@ export function runScript(
     LAUNCH_MANIFEST_HASH: run.manifestHash,
     LAUNCH_FROM_NONCE: String(from),
   };
-  return forge(args, env, run.url, print);
+  return forge([...args, NO_CACHE], env, run.url, print);
 }
 
 /**
@@ -141,10 +144,11 @@ export async function forgeTest(
   url: string,
   env: Record<string, string>,
   print: Print,
+  only?: string,
 ): Promise<boolean> {
   let summary = "";
   const passed = await forge(
-    ["test", "--match-path", path, "-vv"],
+    ["test", NO_CACHE, "--match-path", path, ...(only ? ["--match-test", only] : []), "-vv"],
     { ...env, DEPLOYMENT_FILE: recordFile, REQUIRE_DEPLOYMENT: "true" },
     url,
     (line) => {

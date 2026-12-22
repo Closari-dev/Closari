@@ -233,7 +233,9 @@ export const manifestSchema = section({
     }),
     depositor: address
       .optional()
-      .describe("the only account that can deposit in the pool; the treasury multisig if left out"),
+      .describe(
+        "the only account that can deposit in the pool, one of the multisigs; the treasury if left out",
+      ),
     openingAmount: funds.describe(
       "USDG the team puts in the pool before listing starts, base units",
     ),
@@ -699,8 +701,11 @@ const launchDay = (m: LaunchManifest) => dayOf(m, Object.values(m.assets));
  */
 function checkPool(m: LaunchManifest, { problems, team }: Collector) {
   const { depositor, openingAmount, limits } = m.pool;
-  if (depositor && (same(depositor, m.deployer) || same(depositor, m.clsr.stakingDeployer)))
-    team("pool.depositor", "is a deployer's address: one key, retired after its use");
+  if (depositor && !Object.values(m.multisigs).some(({ address }) => same(address, depositor)))
+    team(
+      "pool.depositor",
+      "is none of the manifest's multisigs. The deploy checks no other account, and a wrong depositor can never be corrected",
+    );
   if (isPlaceholder(openingAmount)) return;
   if (BigInt(openingAmount) > MAX_POOL_AMOUNT)
     team(

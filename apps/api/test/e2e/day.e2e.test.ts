@@ -1,6 +1,6 @@
 // M5a acceptance (spec §12), on the Chainlink settlement (M8s): one keeper-driven trading day for two tokens on
-// anvil, with trades (one with a builder, one relayed through the API), an LP deposit and a queued withdrawal refused
-// then paid, a close on an ABOVE strike (tie-zone void), settlement from mock Chainlink rounds, distribution, sweeps
+// anvil, with trades (one with a builder, one relayed through the API), a deposit by the pool's depositor for an LP, whose
+// queued withdrawal is refused then paid, a close on an ABOVE strike (tie-zone void), settlement from mock Chainlink rounds, distribution, sweeps
 // and claims. An indexer runs alongside; a second one replays from START_BLOCK; the database is checked against the
 // chain, and the round-evidence bundles verify at level 1 offline, 2 as stored and 3 at the settlement block.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -10,6 +10,7 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
+  poolCopy,
   proof,
   settlement,
   settlementOracleAbi,
@@ -52,6 +53,7 @@ const TRADER_A = acct(6);
 const TRADER_B = acct(7);
 const LP = acct(8);
 const RECEIVER = acct(9);
+const DEPOSITOR = acct(0); // the deployer: the only account the pool takes deposits from (M9 H3)
 const FUNDER = acct(3);
 const SIGNER = acct(12); // relayed buyer: holds USDG, no ETH
 /** The client the API sees behind its (loopback) proxy: a documentation address. */
@@ -180,7 +182,7 @@ beforeAll(async () => {
   c = await discoverAll(chain.client, factory);
   Object.assign(tokens, await tickerTokens(chain.client, c.allowList));
   expect(Object.keys(tokens).sort()).toEqual([...TICKERS].sort());
-  for (const w of [TRADER_A, TRADER_B, LP, FUNDER, SIGNER])
+  for (const w of [TRADER_A, TRADER_B, DEPOSITOR, FUNDER, SIGNER])
     await send(chain, acct(0), c.usdg, usdgAbi, "mint", [w.address, 1_000_000_000_000n]);
   await send(chain, FUNDER, c.usdg, usdgAbi, "approve", [c.router, 2n ** 255n]);
   await send(chain, FUNDER, c.router, feeRouterAbi, "fundBounty", [100_000_000n]);
@@ -374,19 +376,35 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
     expect(mine()).toMatchObject({ isBuy: true, outcome: 1, shares: "3000000" });
   }, 300_000);
 
-  test("an LP deposit and a queued withdrawal to a receiver that is then frozen", async () => {
-    await send(chain, LP, c.usdg, usdgAbi, "approve", [c.pool, 2n ** 255n]);
-    await send(chain, LP, c.pool, housePoolAbi, "deposit", [10_000_000_000n, LP.address, 0n]);
+  test("the depositor funds an LP, who queues a withdrawal to a receiver that is then frozen", async () => {
+    const pool = await json(call(app, "/v1/pool", { headers: CLIENT }));
+    expect(pool.funding).toEqual({
+      depositor: DEPOSITOR.address,
+      note: poolCopy.POOL_FUNDING,
+    });
+    await send(chain, DEPOSITOR, c.usdg, usdgAbi, "approve", [c.pool, 2n ** 255n]);
+    const deposit = [10_000_000_000n, LP.address, 0n];
+    await send(chain, DEPOSITOR, c.pool, housePoolAbi, "deposit", deposit);
     const shares = await read<bigint>(c.pool, housePoolAbi, "balanceOf", [LP.address]);
     await send(chain, LP, c.pool, housePoolAbi, "requestWithdraw", [shares / 2n, RECEIVER.address]);
     await send(chain, acct(0), c.usdg, usdgAbi, "setFrozen", [RECEIVER.address, true]);
     await runMonitor();
   }, 300_000);
 
-  test("the session: the monitor's checks run in sync, and no alert is critical", async () => {
+  test("the session: no trade is possible, the monitor's checks run in sync, and no alert is critical", async () => {
     const s = await session();
+    const quote = () =>
+      call(app, `/v1/markets/${m0}/quote?outcome=1&shares=1000000&side=sell`, { headers: CLIENT });
+    await chain.at(s.openTs - 60);
+    await Bun.sleep(300); // the API keeps a head for 250 ms
+    expect(await json(quote())).toMatchObject({ rampActive: true, haltTs: s.openTs });
     await chain.at(s.openTs + 5);
     await idle();
+    const refused = await quote();
+    expect([refused.status, await refused.json()]).toMatchObject([
+      409,
+      { error: { code: "MARKET_HALTED", details: { haltTs: s.openTs, closeTs: s.closeTs } } },
+    ]);
     await runMonitor();
     // The invariant checks (I1/I2) read the live markets: the monitor is in sync and did run them.
     expect(monitorMarketReads).toBeGreaterThan(0);

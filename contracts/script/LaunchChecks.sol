@@ -45,6 +45,8 @@ abstract contract LaunchChecks is CommonBase {
     error MultisigOwnersDiffer(string role);
     error MultisigThresholdDiffers(string role, uint256 threshold);
     error SharedSigner(address signer);
+    /// @notice The pool takes deposits from this account alone, for good: it has to be one of the multisigs checked here.
+    error DepositorNotChecked(address depositor);
     error UnexpectedCode(string what, address at, bytes32 codehash);
     error BadFeed(string ticker, string reason);
     error BadClsr(string reason);
@@ -117,6 +119,10 @@ abstract contract LaunchChecks is CommonBase {
         for (uint256 k; k < guardians.length; ++k) {
             if (_holds(owners, guardians[k])) revert SharedSigner(guardians[k]);
         }
+        for (uint256 k; k < i.multisigs.length; ++k) {
+            if (i.multisigs[k].at == i.depositor) return;
+        }
+        revert DepositorNotChecked(i.depositor);
     }
 
     /// @dev Whoever creates a Safe can give it a module, a guard or a fallback handler, and its nonce, owners and

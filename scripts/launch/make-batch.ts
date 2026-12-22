@@ -2,7 +2,13 @@
 // the chain, tries the calls on a copy of it, and says what they do. It sends nothing: the signers open the file in Safe's
 // Transaction Builder, look at it and sign.
 import { join } from "node:path";
-import { housePoolAbi, safeErrorText, stockTokenAllowListAbi, timelock } from "@closari/core";
+import {
+  housePoolAbi,
+  iUSDGAbi,
+  safeErrorText,
+  stockTokenAllowListAbi,
+  timelock,
+} from "@closari/core";
 import { formatUnits, type PublicClient } from "viem";
 import {
   BATCH_USAGE,
@@ -13,15 +19,18 @@ import {
   type ChainState,
   type Kind,
   parseBatchArgs,
+  TEST_DEPOSIT,
   type Transaction,
 } from "./batch.ts";
 import type { Deployment } from "./deploy.ts";
 import { forgeTest } from "./forge.ts";
+import { PINNED } from "./input.ts";
 import { type Open, openDeployment } from "./open.ts";
 import { pendingLine, pendingProposals } from "./post-config.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 
-const FOLDER = "launch";
+/** Under contracts/. A rehearsal's files have a folder of their own, so that nobody signs one of them. */
+const folderOf = (mode: Open["mode"]) => (mode === "local" ? "launch/local" : "launch");
 
 async function readState(
   client: PublicClient,
@@ -29,7 +38,7 @@ async function readState(
   blockNumber: bigint,
 ): Promise<ChainState> {
   const pool = { address: addresses.pool, abi: housePoolAbi, blockNumber } as const;
-  const [delay, code, supply, navDeposit, navInstant, freeCash] = await Promise.all([
+  const [delay, code, supply, navDeposit, navInstant, freeCash, owed, balance] = await Promise.all([
     client.readContract({
       address: addresses.timelock,
       abi: timelock.timelockAbi,
@@ -41,9 +50,18 @@ async function readState(
     client.readContract({ ...pool, functionName: "navDeposit" }),
     client.readContract({ ...pool, functionName: "navInstant" }),
     client.readContract({ ...pool, functionName: "freeCash" }),
+    client.readContract({ ...pool, functionName: "owedTotal" }),
+    client.readContract({
+      address: PINNED.usdg.address,
+      abi: iUSDGAbi,
+      functionName: "balanceOf",
+      args: [addresses.pool],
+      blockNumber,
+    }),
   ]);
   const stakingIsLive = (code ?? "0x") !== "0x";
-  return { delay, stakingIsLive, pool: { supply, navDeposit, navInstant, freeCash } };
+  const unbooked = balance - freeCash - owed;
+  return { delay, stakingIsLive, pool: { supply, navDeposit, navInstant, freeCash, unbooked } };
 }
 
 /** What speaks against this step now; null when nothing does. */
@@ -67,6 +85,8 @@ export function outOfOrder(
     return "the pool has shares already: the opening deposit is done";
   if ((kind.name === "fund" || kind.name === "top-up") && chain.pool.supply === 0n)
     return "make the test deposit, look at the shares and take a part of it back before the rest goes in";
+  if (kind.name === "fund" && chain.pool.supply === TEST_DEPOSIT)
+    return "take a part of the test deposit back before the rest goes in: that shows the way out works";
   return null;
 }
 
@@ -103,6 +123,7 @@ export async function makeBatch(
 ): Promise<{ batch: Batch; files: string[] }> {
   const open = await openDeployment(path);
   const { manifest, hash, client, deployment, block, url, recordFile } = open;
+  const folder = folderOf(open.mode);
   const chain = await readState(client, deployment, block);
   const { timelock: at } = deployment.addresses;
   const pending = await pendingProposals(client, at, BigInt(deployment.block), block);
@@ -112,7 +133,7 @@ export async function makeBatch(
   const batch = buildBatch(kind, manifest, deployment.addresses, hash, chain);
 
   // The same calls from the same account on a copy of the chain, and then every check on the result.
-  const rehearsal = `${FOLDER}/rehearsal.json`;
+  const rehearsal = `${folder}/rehearsal.json`;
   const columns = (list: Transaction[]) => [list.map((t) => t.to), list.map((t) => t.data)];
   const [to, data] = columns(batch.transactions);
   const [laterTo, laterData] = columns(batch.later);
@@ -120,12 +141,14 @@ export async function makeBatch(
     ...{ sender: batch.from.address, to, data, wait: String(batch.wait), laterTo, laterData },
   });
   const env = { ...(await phaseAfter(kind, open, chain.delay)), LAUNCH_REHEARSAL: rehearsal };
-  if (!(await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print)))
+  // The guardian can always stop the listing, also when a value is wrong: then only the call itself is tried.
+  const only = kind.name === "pause" ? "test_showsThePool" : undefined;
+  if (!(await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print, only)))
     throw new Error("the batch fails on a copy of the chain, so no file was written: see above");
 
   const files: string[] = [];
   const write = (suffix: string, words: string[], transactions: Transaction[]) => {
-    const file = `${FOLDER}/${batch.name}${suffix}.json`;
+    const file = `${folder}/${batch.name}${suffix}.json`;
     const title = `${batch.name}${suffix.replace("-", " ")}`;
     writeJson(
       join(CONTRACTS_DIR, file),
@@ -151,10 +174,12 @@ export async function makeBatch(
   }
   if (kind.name === "setup")
     print("If it fails when it is signed, nothing is left behind: make a new file and sign that.");
-  if (["test-deposit", "fund", "top-up"].includes(kind.name)) {
+  if (["test-deposit", "fund", "top-up", "book", "resume"].includes(kind.name))
     print(`the pool has    ${formatUnits(chain.pool.freeCash, 6)} USDG of free cash now`);
-    print("Never send USDG to the pool with a plain transfer: only this deposit is booked.");
-  }
+  if (["test-deposit", "fund", "top-up"].includes(kind.name))
+    print(
+      "Never send USDG to the pool with a plain transfer: only a deposit counts. If it happened: a deposit, then --book.",
+    );
   return { batch, files };
 }
 

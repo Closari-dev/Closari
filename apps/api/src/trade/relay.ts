@@ -22,7 +22,7 @@ import {
   intentJson,
   permit2TypedData,
 } from "./intent.ts";
-import { assertNotHalted, marketMeta } from "./quote.ts";
+import { assertNotHalted, type MarketMeta, marketMeta } from "./quote.ts";
 import { bumpReverts, pauseRelay, relayPaused, resetReverts } from "./relay-state.ts";
 import { maybeBroadcast, nodeSawIt, revertOf } from "./revert.ts";
 import { type Call, FeeCapError, GasCeilingError, type Prepared, type TxSender } from "./sender.ts";
@@ -69,6 +69,15 @@ export const RELAY_COUNTED: readonly string[] = ["sent", "mined", "reverted", "s
  *  chain), so the intent may be sent again over it. A `reverted` row blocks too: relays.intent_id is unique, and
  *  reusing a reverted row would drop its spent gas and its trade from the caps. */
 const BLOCKING = ["sent", "mined", "reverted", "superseded"];
+
+/** A relay needs this long between its check and its block. One that is mined after its deadline or the halt reverts
+ *  at the relayer's cost, and reverts in a row pause the relay. */
+const RELAY_LEAD_SECONDS = 5;
+/** The halt goes before the deadline, which always ends before it: "expired" would send the owner to build again. */
+function assertInTime(m: MarketMeta, t: Intent, now: number): void {
+  assertNotHalted(m, now + RELAY_LEAD_SECONDS + 1);
+  if (BigInt(now + RELAY_LEAD_SECONDS) > t.deadline) throw new ApiError("INTENT_EXPIRED");
+}
 
 /** The intent and its hash, or BAD_REQUEST: a client-sent intent can hold values no ABI word can carry. */
 function parseIntent(j: IntentJson): { t: Intent; id: Hex } {
@@ -144,9 +153,7 @@ export class RelayService {
     // Only a market the indexer knows: the relayer never pays gas for a call into an arbitrary contract.
     const meta = await marketMeta(sql, t.market);
     const head = await deps.chain.head();
-    // Before the deadline, which ends before the halt: "expired" would send the owner to build the trade again.
-    assertNotHalted(meta, head.timestamp);
-    if (BigInt(head.timestamp) >= t.deadline) throw new ApiError("INTENT_EXPIRED");
+    assertInTime(meta, t, head.timestamp);
     const usdg = this.usdg;
     const current = usdg?.eip3009Ready() ? "eip3009" : "permit2";
     if (mode !== current) throw new ApiError("USDG_MODE_CHANGED", { built: mode, now: current });
@@ -203,7 +210,7 @@ export class RelayService {
     // its deadline, or the market's halt if that is sooner (after which it cannot trade), plus the purge grace.
     const store =
       "intentId" in input ? null : { expiresAt: Math.min(Number(t.deadline), meta.haltTs) };
-    return this.exclusive(() => this.gateAndSend(t, id, mode, call, store));
+    return this.exclusive(() => this.gateAndSend(meta, t, id, mode, call, store));
   }
 
   /** RELAY_OWNER_CONTRACT when the owner holds code (a contract wallet or an EIP-7702 delegation). */
@@ -213,6 +220,7 @@ export class RelayService {
   }
 
   private async gateAndSend(
+    meta: MarketMeta,
     t: Intent,
     id: Hex,
     mode: "eip3009" | "permit2",
@@ -248,6 +256,8 @@ export class RelayService {
     }
     // Again under the lock, just before signing: the owner may have delegated code since the first check.
     await this.refuseCode(t.owner);
+    // And the time again: others may have been sent while this one waited for its turn.
+    assertInTime(meta, t, (await deps.chain.head()).timestamp);
     let p: Prepared;
     try {
       p = await this.sender.prepare(call);

@@ -108,7 +108,12 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C32 | The reference and the multiplier | The listing reference does not depend on the token's multiplier. A feed answer and a close are token prices, which a share split does not move (§12), so neither is restated and no multiplier is compared: none appears in contract arithmetic (I11, now without an exception), and `lib/PriceMath.sol` is deleted. `multiplierSnapshot` stays for the corporate-action checks and the share price shown beside a token price. The rule before it multiplied the previous close by the change of the multiplier, which put the reference N times too high after an N:1 split (§8) | M1 §4.4 and §8 as planned on 2026-12-21 (the close times the current multiplier over its snapshot); final review of M8s, 2026-12-22 |
 | C33 | A budget with no room yet | `ReserveCapExceeded` and `QueueFirst` from the pool revert the whole listing with the pool's own error, and the day stays listable: both clear with a sweep, a queue run or a deposit. Every other named refusal still skips that market (reason 3) | M1 §4.4 (every refusal skipped the market, for good); final review of M8s, N1 |
 | C34 | No listing while deposits are frozen | `listDay` reverts `SweepsPending` while a traded market of an earlier day is unswept (`block.timestamp ≥ HousePool.freezeFrom()`). The error and the small `IPoolFreeze` view are declared in `MarketFactory.sol`, so no frozen interface changes | M7 §2 (the listing order was a keeper rule only); final review of M8s, N2 |
-| C35 | Listing ends at the open | `listDay` reverts `TooLate` from the session's `openTs` on. `NO_LISTING_BEFORE_HALT` is gone | M1 §4.4 check 4 (until 70 minutes before the close); final review of M8s, N3 |
+| C35 | Listing ends at the open | `listDay` reverts `TooLate` from the session's `openTs` on. Since 2026-12-23 one hour earlier (C37) | M1 §4.4 check 4 (until 70 minutes before the close); final review of M8s, N3 |
+| C36 | Trading ends at the open | `haltTs = openTs` (9:30 ET) for every market, early-close days included. The fee ramp is 9:00 to 9:30 ET and the void average 8:30 to 9:30 ET. The late-hour cap is gone. §8.1 | 10 minutes before the close (M1 §4.4, M2 §6) until 2026-12-23; launch decision |
+| C37 | No listing in the last hour before the halt | `listDay` reverts `TooLate` when `block.timestamp + 3,600 ≥ openTs` (`NO_LISTING_BEFORE_HALT`). Replaces C35's cutoff | launch decision, 2026-12-23 |
+| C38 | One depositor | Only `HousePool.depositor()` may deposit, as `msg.sender` of `deposit` or as `from` of `depositWithAuthorization`; everybody else gets `NotDepositor`. It is a constructor argument and cannot be changed. The team funds the pool. Shares, exits and the queue stay as they were | M7 §3.4 (anyone); launch decision, 2026-12-23 |
+| C39 | Budget cap | The hard cap of `maxBudgetBps` is 500 (one market may take up to 5% of the pool). It holds for a pool that its own team funds: a pool open to others must not use this version's limits without a new decision | M7 §3.1 (200); launch decision, 2026-12-23 |
+| C40 | USDG sent by a plain transfer | `HousePool.bookTransfer()`, for the depositor only, books it as the pool's cash and mints no shares. It needs at least 1e6 shares (`TooFewShares`) and something to book (`ZeroAmount`). §8.1 | such USDG was lost; launch decision, 2026-12-23 |
 
 ## 4. The close rule
 
@@ -217,7 +222,8 @@ submission" state any more. `price8` stores the answer whenever it fits `int64`,
 what the feed said; the factory reads `price8` only from a day with `dayVoid == NONE`.
 
 Guard failures are final, not retryable: the close round is unique (§4.1), so a second call would read the same
-round. There is no guardian override after the halt; the guardian keeps M3's path, `guardianVoid` before `haltTs`.
+round. There is no guardian override after the halt; the guardian keeps M3's path, `guardianVoid` before `haltTs`,
+which is before the open since C36 (§8.1).
 
 ### 4.5 Bounties
 
@@ -355,12 +361,13 @@ mostly the close round itself. A split needs no special case: the share price fa
 so the token price does not move (§12). One has happened on 4663: the SOXX token's multiplier went from 1.000451 to
 3.001353 at 2026-11-05 14:30:00 UTC, a real 3:1 split.
 
-**When a day can be listed (C35).** From the close of the trading day before until the day's own session opens; from the
-open on, `listDay` reverts `TooLate`. Opening prices assume a full day of volatility (`volBps`). A lister who knows how
+**When a day can be listed (C35, C37).** From the close of the trading day before until one hour before the day's own
+session opens; from then on, `listDay` reverts `TooLate`. Opening prices assume a full day of volatility (`volBps`). A lister who knows how
 much of the day is left, and trades in the same transaction, gains the difference even when the reference is exact. For
 one NVDA token-day, after fees, that is about 70 USDG with 80% of the daily volatility left, roughly the morning of the
 day, and 1,300 to 2,100 USDG with 30% to 40% left, which the rule before this one allowed (until 70 minutes before the
-close). The cost: a day that nobody has listed when its session opens is lost.
+close). The last hour is closed too, so that every market has a full fee ramp and a full 60-minute void average. The
+cost: a day that nobody has listed by 8:30 ET is lost.
 
 **Room in the pool (C33, C34).** A settled market keeps its budget reserved until it is swept, and anyone may list the
 next day before that.
@@ -370,8 +377,8 @@ next day before that.
   earliest sweep left the next day with one of its seven markets.
 - No listing while the pool's deposits are frozen (C34). Deposits and the withdrawal queue reopen at the last traded
   sweep. Whoever listed the next day before that sweep, and traded one unit on it, kept both closed for that day too, and
-  could do so again every day. Users fund the pool, so this weighs more than the harm on the other side: one sweep that is
-  stuck now holds back every listing. A listing that is late takes the price of its own time (C15).
+  could do so again every day. The holders of pool shares wait for that queue, so this weighs more than the harm on the
+  other side: one sweep that is stuck now holds back every listing. A listing that is late takes the price of its own time (C15).
 
 **What the caller can choose.** Anyone may list, so the caller picks the second and with it the round (M1 open decision
 (d), a reference the caller picks from any update within 120 s, stays retired: only the latest round counts). The table
@@ -395,7 +402,7 @@ Most of the time the round is within one step (0.5%) of the market. It can be fu
 The keeper lists within minutes of settlement, which leaves a caller few rounds to choose from. After an oracle pause the
 guardian keeps listing paused until the feed has written a new round.
 
-**What the rules cost.** They can hold a listing back, and a day still unlisted when its session opens is lost:
+**What the rules cost.** They can hold a listing back, and a day still unlisted one hour before its session is lost:
 
 - **A day that waits for `voidExpired`.** A token-day without a usable round cannot be settled before 18:00 ET. If one of
   its markets has traded, no token can be listed until that day is voided, settled and swept, a few minutes later. Anyone
@@ -415,16 +422,74 @@ guardian keeps listing paused until the feed has written a new round.
 
 M8 D54 (a void streak forcing a listing after the open) no longer applies.
 
+### 8.1 The launch version: trading ends at the open, the team funds the pool
+
+**Trading hours (C36, C37).** A day's markets trade from their listing, usually minutes after settlement of the day
+before, until that day's session opens at 9:30 ET. The market maker's prices do not follow the stock, so nobody trades
+against them while the exchange is open. The result still comes from the bell: settlement, the void rules and the
+calendar are unchanged.
+
+| Day D (ET) | Regular day | Early-close day |
+|---|---|---|
+| Latest listing | before 8:30 | before 8:30 |
+| Fee ramp | 9:00 to 9:30 | 9:00 to 9:30 |
+| Void average (all voids except the guardian's) | 8:30 to 9:30 | 8:30 to 9:30 |
+| Trading ends (`haltTs`) | 9:30 | 9:30 |
+| Pool deposits closed, once a market has traded | from 9:00 until the last traded sweep | the same |
+| Bell | 16:00 | 13:00 |
+| Settlement opens | 16:05:01 | 13:05:01 |
+
+- **From the open to the result** nobody can buy or sell, and positions wait for the bell. Claims of earlier days, pool
+  exits (`withdrawInstant`) and queue requests go on.
+- **A guardian void is possible only before the open**: for a closure that is known by then, such as a day of mourning or
+  a storm. It pays the average over the market's whole life.
+- **A closure during the session** has no guardian void, and nobody can trade on it any more. The normal rules cover it:
+  if the issuer pauses the token's oracle until settlement, the day voids `ORACLE_PAUSED` at the averages of 8:30 to
+  9:30 ET. Without a pause the last round written by the bell settles the day. That round can be from before the closure;
+  it voids `STALE` only when it is more than 87,300 s old at the bell.
+- **The late-hour cap is gone.** It limited each account's net buys in the hour before the close, when trades could still
+  follow the price. No trade happens then any more. `ILMSRMarket.LateHourCap` stays in the frozen interface and is never
+  thrown.
+- **Early-close days** have the same trading hours. The keeper leaves them out unless `LIST_EARLY_CLOSE=true`, as before.
+
+**Who funds the pool (C38).** The Closari team. `HousePool.depositor()` is set at deployment, for good. What else reaches
+the pool mints no shares: fees (`addFees`, from the router only), what a swept market returns, and USDG sent to the
+address by a plain transfer, which counts only once the depositor books it (C40). The depositor may name any receiver for its shares, and shares can be transferred, so
+others can hold shares, but nobody else can put money in.
+
+- A deposit by signature needs a signature of the depositor in the `v, r, s` form, which a contract wallet cannot give: a
+  multisig depositor uses `deposit`. For a depositor with a key, whoever relays the signature picks the second inside the
+  signed window and nothing else. The nonce binds receiver, amount and `minShares`; the USDG moves only into the pool; a
+  worse price than `minShares`, a closed pool and an expired window refuse. Sign with a short window, and cancel with
+  USDG's `cancelAuthorization`.
+- The depositor cannot be replaced. If it is lost, the pool takes no new money, while exits, trading and settlement go on.
+  The pool's money belongs to the holders of its shares: if the lost address holds them too, their part cannot be taken
+  out by anybody.
+- **A plain transfer (C40).** Anyone can send USDG to the pool, and it is not counted: no price moves and no share is
+  minted. `bookTransfer()` counts it, for all shares alike, queued ones included. It is not a deposit: when others hold
+  shares, they get their part of it. Because it gives nobody a new claim, it is allowed while markets are live and while
+  deposits are frozen. Budgets in the markets and payouts still owed are never counted. It refuses while fewer than 1e6
+  shares exist, because the 1,000 dead shares, which nobody owns, would take a real part of the money: deposit, then book.
+  That order also keeps a stranger's gift out of the deposit's price; booked before it, the gift raises the price of a
+  share, and `minShares` holds.
+
+**The budget cap (C39).** One market may take up to 5% of the pool, and all live markets together at most 50%. The most a
+market can lose is its budget, whatever the pool's size (M2 §3), so the cap decides how large the pool must be, not
+whether it can pay: with the limits at 500 and 5,000, a pool lists a whole day while it holds at least 20 budgets and
+twice what the day takes. A bad day can take up to half of such a pool. That is the team's own money here. It would not be right for a pool that takes other people's
+money, which is why the limits of this version must not be used for one without a new decision.
+
 ## 9. Contract changes
 
 | File | Change |
 |---|---|
 | `SettlementOracle.sol` | Rewritten close path: `settleClose` (§4), `voidExpired`, `settleMarkets` with the band; open path removed; no `IPyth`; constructor `(factory, router, timelock)`. Constants: `SETTLE_DELAY = 300` (C31), `SETTLE_WINDOW = 7,200`, `MAX_BOUNTY = 5e6`, `CL_GAS = 200,000`, `JUMP_FACTOR = 2`. Removed: `CONF_MAX_BPS`, `CL_FRESH`, `CL_DIVERGE_BPS`, `IMPROVE_WINDOW`, `OPEN_WINDOW`. Storage per day: `CloseResult` plus `batchPaid` |
-| `MarketFactory.sol` | `Params.pyth` removed; `listDay` non-payable with the §8 reference, which is the proxy's latest round and uses no multiplier (C15, C32); no listing from the open on (C35), while deposits are frozen (`SweepsPending`, C34) or while a budget has no room yet (C33); `DayInfo` changes (§10.2); template without `upDown`, `_setTemplate` requires a non-empty strike or edge list; skip reason 6; reason 5 never emitted; UP/DOWN never created |
-| `LMSRMarket.sol` | `setOpenReference`, the open checkpoint and the `AwaitingOpen` pause removed. `checkpoints()` keeps its shape: `ts[1]` is always 0 |
+| `MarketFactory.sol` | `Params.pyth` removed; `listDay` non-payable with the §8 reference, which is the proxy's latest round and uses no multiplier (C15, C32); no listing in the last hour before the open or later (C35, C37), `haltTs = openTs` (C36), no listing while deposits are frozen (`SweepsPending`, C34) or while a budget has no room yet (C33); `DayInfo` changes (§10.2); template without `upDown`, `_setTemplate` requires a non-empty strike or edge list; skip reason 6; reason 5 never emitted; UP/DOWN never created |
+| `LMSRMarket.sol` | `setOpenReference`, the open checkpoint and the `AwaitingOpen` pause removed. `checkpoints()` keeps its shape: `ts[1]` is always 0. The late-hour cap and `lateBought` removed (C36) |
+| `HousePool.sol` | Fifth constructor argument `depositor`, the view `depositor()` and the error `NotDepositor` (C38); `bookTransfer()` with `TransferBooked`, `TooFewShares` and `MIN_SHARES_TO_BOOK` (C40); `MAX_BUDGET_BPS_CAP = 500` (C39) |
 | `lib/MarketSettlement.sol` | `validateConfig` rejects `Kind.UPDOWN`; the UP/DOWN void window goes; `checkVoid` accepts from the oracle `TIE_ZONE, CORP_ACTION, ORACLE_PAUSED, NO_PRICE, BAD_PRICE, STALE` at or after `haltTs`, `GUARDIAN` from the factory before it, and rejects 0, 1, 2, 7 and anything above 10 (`BadReason`) |
 | `StockTokenAllowList.sol` | New `Asset` (§10.4); `setAsset` checks (C16) |
-| `lib/Constants.sol` | Adds `CL_STALE_MAX = 87_300`, `MIN_TIE_BAND_BPS = 25`, `MAX_TIE_BAND_BPS = 200` |
+| `lib/Constants.sol` | `HALT_BEFORE_CLOSE` and `LATE_HOUR` removed (C36). Adds `CL_STALE_MAX = 87_300`, `MIN_TIE_BAND_BPS = 25`, `MAX_TIE_BAND_BPS = 200` |
 | `lib/PriceMath.sol` | Deleted. `to8`, `toTokenTerms` and `toTokenTermsConf` went with Pyth (no exponent or share-terms input left), and `rescale`, its last function, with C32. `check-multiplier.ts` allows no multiplier arithmetic in any file of `contracts/src` (I11) |
 | `lib/StrikeMath.sol` | Unchanged |
 | Remappings, `package.json`, vendored deps | `@pythnetwork` removed |
@@ -462,12 +527,21 @@ each with the same reference, strikes, day result, trader result and pool result
 overnight move of 3%, 5% and 10% either way; a missed day (not listed, an early close, a guardian skip) with a fall of
 3%, 5% and 10%; both days after a real move to 2.1 and to 0.45 times the price; a 10:1, a 3:2 and a 1:2 split.
 
-For the time and the room of a listing (C33 to C35), with the real pool: the last second before the open lists and the
-open does not; with a cap for one day every try before the last sweep reverts `ReserveCapExceeded` and leaves no trace,
+For the time and the room of a listing (C33 to C37), with the real pool: 8:29:59 ET lists and 8:30:00 does not; with a cap for one day every try before the last sweep reverts `ReserveCapExceeded` and leaves no trace,
 and the day then lists all seven markets; `QueueFirst` does the same, while `BudgetTooLarge` skips one market; with a
-traded market unswept the next listing reverts `SweepsPending`, and deposits are open at midday on two days in a row; an
+traded market unswept the next listing reverts `SweepsPending`, and deposits are open again two hours before the open, on two days in a row; an
 untraded market, or a trade on the new day itself, holds nothing back; a day waiting for `voidExpired` holds back another
 token until it is swept.
+
+For the launch version (C36 to C39): `haltTs` equals the open, on a regular and on an early-close day; a day listed in the
+last second that lists has its whole fee ramp and 60 minutes of void average; the last second before the open trades, and
+from the open to the result every buy, sell and guardian void refuses while the day still settles at the bell; a pause
+during the session voids at the averages of the hour before the open, and without one the last round settles; nobody but
+the depositor deposits, directly or by signature, in the unit tests and in the pool campaign; a signed deposit relayed late
+is bounded; fees, sweeps and plain transfers mint no shares; the budget cap refuses 501. A plain transfer (C40): booked by
+the depositor alone, exact to the unit beside budgets and owed payouts, during the freeze and with a queue, refused
+without shares and with nothing to book, never lowering the cash; the pool campaign checks after every step that the
+pool's balance is its cash, what it owes and the gifts nobody has booked.
 
 ## 10. Interfaces
 
@@ -692,6 +766,13 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 - Affects: M4 keeper (listing cutoff), M5a and M5b (halt texts, the state between 9:30 and the result, deposits), M6 (halt
   texts, deposit tools), M7 (who may deposit, the cap), M8 deploy (`HousePool`'s fifth constructor argument, limits), M8a
   replay (the halt).
+
+#### 2026-12-23 — IMarketFactory.DayInfo.openTs: comment only
+
+- Change: NatSpec only, no ABI change. The comment said `openTs` is for "display and calendar only". Since C36 it is every
+  market's `haltTs`: trading ends then.
+- Why: the comment was wrong after the entry before this one (review of the launch version).
+- Affects: nobody; readers of the source.
 
 ## 11. Off-chain changes
 
@@ -923,7 +1004,7 @@ supplied (§13.1).
 
 **What it answers.** (1) Does the code settle the way the published rule says: the TypeScript reference and the
 Solidity contracts agree on every close round, guard, day void and market outcome (zero mismatches, hard gate).
-(2) Are the parameters right: void rates per kind under the band, guard voids, how often the 15:50 price already
+(2) Are the parameters right: void rates per kind under the band, guard voids, how often the 9:30 price already
 decides, and pool P&L under simulated trading.
 
 **Data, all free:**
@@ -966,13 +1047,13 @@ of both kinds and at the band's inclusive boundary, a corporate-action day, a da
 |---|---|
 | Token-days closed from a round (not `NO_PRICE`, `STALE` or `BAD_PRICE`) | ≥ 99% (the window measured 100%) |
 | Day-void rate excluding corporate actions and tie zones, by reason | ≤ 3% |
-| Tie-zone voids, ABOVE, share of markets | ≤ 8% (the launch template measured 6.3%) |
+| Tie-zone voids, ABOVE, share of markets | ≤ 8% for the production template, ≤ 10% for the launch template (M8 spec §6.6) |
 | Tie-zone voids, RANGE, share of markets | ≤ 30% (measured 25%) |
 | Solidity and TypeScript mismatches | 0 |
 | Simulated pool loss above budget | none |
 | Close round age at the bell, step sizes against the band, phase changes | reported |
 | Residual against share × multiplier, when a share file is supplied | reported |
-| Decided by 15:50 (ABOVE ±1.5% and RANGE) | reported, drives D17 |
+| Decided at the open, when trading ends (ABOVE ±1.5% and RANGE) | reported, for information (M9 H1, M8 spec §6.6) |
 | Pool P&L per market by fee and budget; bounty and gas cost per day | reported |
 
 **Missing data.** Without an archive RPC, token state is `unknown` and those token-days leave the corporate-action
@@ -987,7 +1068,7 @@ metrics, and the fork replay skips; rounds are always collectable. The launch ch
 | D11 | Real Pyth fixtures committed | Retired. Fork tests read the real proxies; a small committed round dump (public data) backs the offline core tests |
 | D13 | Four layers including real Pyth bytes on a fork | §13.1 layers |
 | D14 | Hermes or benchmarks for Pyth; Chainlink at current state; archive for token state | Chainlink rounds through the proxy with any RPC; archive for token state and the fork replay; no Hermes |
-| D17 | "Decided by 15:50" for UP/DOWN and ±1% ABOVE | For ±1.5% ABOVE and RANGE |
+| D17 | "Decided by 15:50" for UP/DOWN and ±1% ABOVE | For ±1.5% ABOVE and RANGE; at the open since M9 H1 |
 | D21 | Bounties close, batch, open | Close and batch; the template without UP/DOWN; `tieBandBps` per asset |
 | D26 | Canary passes when every token-day settles at tier A | Passes when every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn |
 | D41 | Keeper pre-4663 list includes Hermes items | Hermes items dropped (M4 §10 Hermes rows are void) |
@@ -1094,8 +1175,8 @@ commit is pinned (M8 D2, D45).
   differently from the official close when its strike lies between the two. Disclosed in the copy; precise
   settlement needs a new contract (C30).
 - **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the launch template. Voids pay void prices, not
-  cost, and a likely void becomes visible before the halt, which raises the value of pushing the void-window price
-  (T13). The replay's manipulator trader measures this against M3's `test_void_lastMinutePush_unprofitable`.
+  cost. A void that is likely before the halt raises the value of pushing the void-window price (T13). Since C36 the halt
+  is hours before the bell, so a tie can no longer be seen coming while the market trades. The replay's manipulator trader measures this against M3's `test_void_lastMinutePush_unprofitable`.
 - **Single source.** With no cross-check, a wrong but plausible answer within a factor of 2 settles. The guards catch
   zero answers and scaling errors. They catch an outage only when the last round is more than 87,300 s old at the bell
   (`STALE`) or the proxy cannot be read (`NO_PRICE`): a feed that stops a few hours before the bell settles on its last

@@ -49,9 +49,13 @@ function writeManifest(
 }
 const safes: Record<string, Address> = {};
 
-const make = (kind: Kind) => {
+const make = async (kind: Kind) => {
   lines.length = 0;
-  return makeBatch(kind, path, print);
+  try {
+    return await makeBatch(kind, path, print);
+  } catch (e) {
+    throw new Error(`${(e as Error).message}\n${said()}`);
+  }
 };
 const check = (budgets: "canary" | "launch" = "canary", delay: "launch" | "final" = "launch") => {
   lines.length = 0;
@@ -147,7 +151,7 @@ describe("the setup", () => {
       const cancel = encodeFunctionData({ abi, functionName: "cancel", args: [id] });
       await node.execSafe(m.multisigs.guardian, a.timelock, cancel);
 
-      const file = join(CONTRACTS_DIR, "launch/setup.json");
+      const file = join(CONTRACTS_DIR, "launch/local/setup.json");
       rmSync(file, { force: true });
       const feed = m.assets.TSLA?.clFeed as Address;
       const code = (await node.client.getCode({ address: feed })) as Hex;
@@ -163,7 +167,7 @@ describe("the setup", () => {
     "is one transaction of a Safe 1.5.0, and afterwards everything is as the manifest says",
     async () => {
       const { batch, files } = await make({ name: "setup" });
-      expect(files).toEqual(["contracts/launch/setup.json"]);
+      expect(files).toEqual(["contracts/launch/local/setup.json"]);
       expect(said()).toContain("10. The timelock's delay becomes 1 h.");
       const receipt = await sign("owner", files[0] as string);
       console.log(`      the setup used ${receipt.gasUsed} gas`);
@@ -202,12 +206,16 @@ describe("the money", () => {
     async () => {
       await expect(make({ name: "fund" })).rejects.toThrow("make the test deposit");
       const treasury = safes.treasury as Address;
+      await expect(make({ name: "book" })).rejects.toThrow("nothing to book");
       await sign("treasury", (await make({ name: "test-deposit" })).files[0] as string);
       expect(await shares(treasury)).toBe(9_999_000n);
+      await expect(make({ name: "fund" })).rejects.toThrow("take a part of the test deposit back");
       const before = await node.usdgOf(treasury);
       await sign("treasury", (await make({ name: "test-withdrawal" })).files[0] as string);
       // Half of the 10 USDG, less the exit fee of 0.25%.
       expect((await node.usdgOf(treasury)) - before).toBe(4_987_500n);
+
+      await expect(make({ name: "test-withdrawal" })).rejects.toThrow("use the queue");
 
       const { files } = await make({ name: "fund" });
       expect(said()).toContain("Never send USDG to the pool with a plain transfer");
@@ -231,7 +239,27 @@ describe("the money", () => {
   );
 
   test(
-    "listing stops and goes on with the guardian",
+    "USDG that somebody sent with a plain transfer is counted after all",
+    async () => {
+      const transfer = encodeFunctionData({
+        abi: parseAbi(["function transfer(address to, uint256 amount)"]),
+        functionName: "transfer",
+        args: [a.pool, 700_000_000n],
+      });
+      await node.execSafe(m.multisigs.treasury, USDG, transfer);
+      const [cash, supply] = [await pool("freeCash"), await pool("totalSupply")];
+      const { files } = await make({ name: "book" });
+      expect(said()).toContain("700 USDG that reached the pool by a plain transfer");
+      await sign("treasury", files[0] as string);
+      expect(await pool("freeCash")).toBe(cash + 700_000_000n);
+      expect(await pool("totalSupply")).toBe(supply);
+      await expect(make({ name: "book" })).rejects.toThrow("nothing to book");
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "listing stops and goes on with the guardian, and stops also while a value is wrong",
     async () => {
       const paused = () =>
         node.client.readContract({
@@ -241,6 +269,10 @@ describe("the money", () => {
       expect(await paused()).toBe(true);
       await sign("guardian", (await make({ name: "resume" })).files[0] as string);
       expect(await paused()).toBe(false);
+      writeManifest(safes, (raw) => (raw.bounties.close = "3000000"));
+      await make({ name: "pause" });
+      await expect(make({ name: "resume" })).rejects.toThrow("fails on a copy of the chain");
+      writeManifest(safes);
     },
     5 * MINUTES,
   );

@@ -27,6 +27,7 @@ abstract contract PoolUnitFixture is Test {
     uint256 internal gWithdrawn;
     int256 internal gPnl;
     uint256 internal gFees;
+    uint256 internal gBooked;
     StubPoolMarket[] internal stubs;
     /// @dev Every address that can be owed a withdrawal: the ghost owed sum is taken over these, not over `owedTotal`.
     address[] internal actors;
@@ -133,8 +134,8 @@ abstract contract PoolUnitFixture is Test {
     function _checkLedger() internal view {
         assertEq(
             int256(hp.freeCash() + hp.reserved()),
-            int256(gDeposited) - int256(gWithdrawn) + gPnl + int256(gFees),
-            "I6: freeCash + reserved = deposited - withdrawn + realised P&L + fees"
+            int256(gDeposited) - int256(gWithdrawn) + gPnl + int256(gFees) + int256(gBooked),
+            "I6: freeCash + reserved = deposited - withdrawn + realised P&L + fees + booked transfers"
         );
         // Independent expectations: a live stub holds exactly its budget in USDG (nothing else reaches it before the
         // sweep), and its worst/best are that budget plus the marks the stub itself was told to report.

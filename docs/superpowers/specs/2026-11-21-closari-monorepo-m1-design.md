@@ -121,7 +121,7 @@ After M1, changing an interface needs an "Interface change" entry appended to th
   1. not listing-paused;
   2. the asset is listed and genuine;
   3. a session exists;
-  4. `block.timestamp < closeTs − 600 − 3600` (superseded 2026-12-22: `block.timestamp < openTs`, Chainlink settlement design C35);
+  4. `block.timestamp < closeTs − 600 − 3600` (superseded: since 2026-12-23 `block.timestamp + 3600 < openTs`, Chainlink settlement design C37);
   5. the (token, dayId) has not been listed;
   6. not skipped;
   7. `!oraclePaused()`;
@@ -138,7 +138,7 @@ After M1, changing an interface needs an "Interface change" entry appended to th
 - **Admin functions:**
   - `setTemplate` (`onlyTimelock`): at most 8 ABOVE strikes and at most 8 buckets; bps sorted strictly increasing.
   - `setListingPaused` and `setSkip` (`onlyGuardian`): they only stop new listings.
-  - `guardianVoid` (`onlyGuardian`): requires `isMarket(m)` and `block.timestamp < haltTs`, then calls `market.voidMarket(GUARDIAN)`.
+  - `guardianVoid` (`onlyGuardian`): requires `isMarket(m)` and `block.timestamp < haltTs` (since 2026-12-23 the session's open, Chainlink settlement design C36), then calls `market.voidMarket(GUARDIAN)`.
 - **Bounty:** `router.creditBounty(msg.sender, LISTING_BOUNTY)` once per (token, dayId).
 - **`hasMarkets(dayId)`:** set on the first listing of that day. The calendar reads it.
 - **Launch template:** `strikeBps = [-500,-200,-100,100,200,500]`, `edgeBps = [-200,-50,50,200]`, `upDown = true`. That is 8 markets per token per day. Superseded by the Chainlink settlement design C13: `strikeBps = [-500,-300,-150,150,300,500]`, `edgeBps = [-150,150]`, no UP/DOWN, 7 markets per token per day.
@@ -166,7 +166,7 @@ After M1, changing an interface needs an "Interface change" entry appended to th
 ## 5. `@closari/core`
 
 - **ABIs.** `scripts/abi.ts write` reads `contracts/out/**.json` for every `I*.sol` and deployable contract and writes `src/abi/*.ts` as `as const`, so viem types follow. A CI check fails if the generated files differ from a fresh generation.
-- **Calendar.** `src/calendar/` holds the NYSE 2026–2027 holiday and early-close tables from Overview §11 and Backend §1. It computes `openTs`/`closeTs` in UTC with DST via `Intl` (America/New_York), along with `dayId`, `haltTs = closeTs − 600`, and the fee-ramp start `haltTs − 1800`.
+- **Calendar.** `src/calendar/` holds the NYSE 2026–2027 holiday and early-close tables from Overview §11 and Backend §1. It computes `openTs`/`closeTs` in UTC with DST via `Intl` (America/New_York), along with `dayId`, `haltTs = closeTs − 600` (since 2026-12-23 `haltTs = openTs`, Chainlink settlement design C36), and the fee-ramp start `haltTs − 1800`.
 - **Strikes.** `src/strikes/` is a bigint TS reference of `StrikeMath`. A shared JSON vector (`contracts/test/vectors/strikes.json`) is produced from it and checked by both `bun test` and a Foundry test that reads it with `vm.readFile`.
 
 ## 6. Website move
@@ -435,3 +435,10 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
 - Affects: M4 keeper (listing cutoff), M5a and M5b (halt texts, the state between 9:30 and the result, deposits), M6 (halt
   texts, deposit tools), M7 (who may deposit, the cap), M8 deploy (`HousePool`'s fifth constructor argument, limits), M8a
   replay (the halt).
+
+### 2026-12-23 — IMarketFactory.DayInfo.openTs: comment only
+
+- Change: NatSpec only, no ABI change. The comment said `openTs` is for "display and calendar only". Since C36 it is every
+  market's `haltTs`: trading ends then.
+- Why: the comment was wrong after the entry before this one (review of the launch version).
+- Affects: nobody; readers of the source.

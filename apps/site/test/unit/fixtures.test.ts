@@ -73,7 +73,7 @@ const ARRAY_KEYS = new Set([
   "edgesShareEquivalent8",
   "voidPricesWad",
 ]);
-const ADDRESS_KEYS = new Set(["address", "market", "owner"]);
+const ADDRESS_KEYS = new Set(["address", "market", "owner", "depositor"]);
 const INT = /^-?\d+$/;
 
 function walk(v: unknown, key: string, visit: (k: string, v: unknown) => void): void {
@@ -237,11 +237,10 @@ describe("api fixtures", () => {
         "navPerShareDeposit",
         "limits",
         "queue",
-        "depositFreezeFrom",
         "changes",
         "poolReturn",
         "dayLoss",
-        "opening",
+        "funding",
         "timelock",
       ].sort(),
     );
