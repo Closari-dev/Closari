@@ -399,6 +399,9 @@ test("7c. the landing page and the menu lead to the pool, with the opening progr
   await expect(panel(page, "Opening")).toBeVisible();
 
   await page.goto("/");
+  // The last parts of the page replace the header when they arrive, and an open menu with it.
+  await expect(entry).toBeVisible({ timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: "Menu", exact: true }).click();
   const menu = page.getByRole("navigation", { name: "Mobile" });
   await menu.getByRole("link", { name: /Pool/ }).click();
