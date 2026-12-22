@@ -29,7 +29,7 @@ async function printStartPrices(list: string): Promise<void> {
 
 async function run(): Promise<void> {
   const cfg = loadMirrorConfig(process.env);
-  const alerts = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
+  const alerts = createAlerts({ log, webhooks: cfg.alertWebhooks });
   const { mirror, feeds, address } = await openMirror(cfg, { log, alerts });
   log("info", "price mirror started", { address, tickers: feeds.map((f) => f.ticker) });
   let stopping = false;

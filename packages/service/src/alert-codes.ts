@@ -2,7 +2,7 @@
 export type Severity = "info" | "warn" | "critical";
 /** The services that store alerts (`alerts.source`). The monitor runs inside the indexer. */
 export type AlertSource = "indexer" | "monitor" | "api";
-export type AlertRaiser = "keeper" | AlertSource;
+export type AlertRaiser = "keeper" | "testnet" | AlertSource;
 
 type AlertInfo = {
   severity: Severity;
@@ -425,6 +425,22 @@ export const ALERT_CODES = {
       "The timelock's delay is under 48 hours after the last day set for that in TIMELOCK_FINAL_DELAY_BY, or that day is not set.",
     action:
       "Have the owner multisig set the final delay through the timelock, or put the day from the launch manifest into the indexer's environment.",
+  },
+
+  // The public test network's price mirror. No real money depends on it.
+  priceMirrorSilent: {
+    severity: "warn",
+    raisedBy: ["testnet"],
+    meaning:
+      "The real prices of the tokens in the alert have not reached the test network for 5 minutes, so its prices stand still.",
+    action:
+      "Read the mirror's log, and check that SOURCE_RPC_URL answers and that the test network makes blocks.",
+  },
+  priceMirrorLow: {
+    severity: "warn",
+    raisedBy: ["testnet"],
+    meaning: "The price mirror's key has little test ETH left to write prices with.",
+    action: "Send test ETH to the address in the alert.",
   },
 
   // The services themselves.

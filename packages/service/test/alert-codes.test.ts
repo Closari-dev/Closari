@@ -17,7 +17,7 @@ type Site = { code: string; by: AlertRaiser; file: string };
 function raiseSites(): { sites: Site[]; notLiteral: string[] } {
   const sites: Site[] = [];
   const notLiteral: string[] = [];
-  for (const app of ["keeper", "indexer", "api"] as const)
+  for (const app of ["keeper", "indexer", "api", "testnet"] as const)
     for (const f of new Glob(`apps/${app}/src/**/*.ts`).scanSync(ROOT)) {
       const file = f.replaceAll("\\", "/");
       const text = readFileSync(join(ROOT, f), "utf8")

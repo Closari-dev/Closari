@@ -1,6 +1,13 @@
 import { marketFactoryAbi, stockTokenAllowListAbi } from "@closari/core";
 import { type AlertSink, connect, type Logger } from "@closari/service";
-import { type Address, createPublicClient, getAbiItem, http, type PublicClient } from "viem";
+import {
+  type Address,
+  createPublicClient,
+  createWalletClient,
+  getAbiItem,
+  http,
+  type PublicClient,
+} from "viem";
 import { OwnError, WrongChainError } from "../chain.ts";
 import { CHAIN_ID } from "../config.ts";
 import { type MirrorConfig, REAL_FEEDS } from "./config.ts";
@@ -71,7 +78,11 @@ export async function openMirror(
   const mirror = new PriceMirror({
     source: sourceClient(cfg.sourceRpcUrl),
     local: c.client,
-    wallet: c.wallet,
+    wallet: createWalletClient({
+      chain: c.client.chain,
+      transport: http(cfg.rpcUrl),
+      account: c.account,
+    }),
     account: c.account,
     feeds,
     log: o.log,

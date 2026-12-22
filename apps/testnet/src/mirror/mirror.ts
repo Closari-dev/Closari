@@ -79,10 +79,11 @@ export class PriceMirror {
     if (late.length)
       d.alerts.raise(
         "priceMirrorSilent",
+        null,
         "real prices have not reached the test network for 5 minutes; its prices stand still",
         { tickers: late },
       );
-    else if (silent.size === 0) d.alerts.resolve("priceMirrorSilent");
+    else if (silent.size === 0) d.alerts.resolve("priceMirrorSilent", null);
     return { ok: silent.size === 0, written };
   }
 
@@ -141,7 +142,7 @@ export class PriceMirror {
     // Rounds of an earlier pass still wait for a block: written again now, they would be there twice.
     if (pending !== latest) throw new OwnError("earlier writes are still waiting for a block");
     if (balance < LOW_WEI)
-      d.alerts.raise("priceMirrorLow", "the price mirror's key has little test ETH left", {
+      d.alerts.raise("priceMirrorLow", null, "the price mirror's key has little test ETH left", {
         address,
       });
     let nonce = latest;

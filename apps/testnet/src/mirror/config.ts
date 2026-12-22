@@ -1,4 +1,10 @@
-import { envReader, isKnown, ServiceConfigError } from "@closari/service";
+import {
+  type AlertWebhooks,
+  alertWebhooks,
+  envReader,
+  isKnown,
+  ServiceConfigError,
+} from "@closari/service";
 import type { Address, Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import assets from "../../../../contracts/config/assets.4663.json" with { type: "json" };
@@ -14,7 +20,7 @@ export type MirrorConfig = {
   factory: Address;
   privateKey: Hex;
   everySeconds: number;
-  alertWebhookUrl?: string;
+  alertWebhooks: AlertWebhooks;
 };
 
 /** Secrets (the key, a key inside either RPC URL, the webhook) never appear in messages. */
@@ -38,7 +44,7 @@ export function loadMirrorConfig(env: Record<string, string | undefined>): Mirro
     factory: f ? r.addr("FACTORY_ADDRESS", f) : ("0x" as Address),
     privateKey: key as Hex,
     everySeconds: r.int("MIRROR_SECONDS", 15, 5),
-    alertWebhookUrl: r.str("ALERT_WEBHOOK_URL"),
+    alertWebhooks: alertWebhooks(r),
   };
   if (r.problems.length) throw new ServiceConfigError("price mirror", r.problems);
   return cfg;
