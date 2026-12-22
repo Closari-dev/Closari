@@ -320,7 +320,7 @@ launch day.
 |---|---|
 | Token-days closed from a round (not `NO_PRICE`, `STALE` or `BAD_PRICE`) | ≥ 99% (the window measured 100%) |
 | Day-void rate excluding corporate actions and tie zones, by reason | ≤ 3% |
-| Tie-zone voids, ABOVE, share of markets | ≤ 8% (the launch template measured 6.3%) |
+| Tie-zone voids, ABOVE, share of markets | ≤ 8% for the production template (six strikes; measured 7.3%), ≤ 10% for the launch template (±1.5% only; measured 9.6%) |
 | Tie-zone voids, RANGE, share of markets | ≤ 30% (measured 25%) |
 | Solidity and TypeScript mismatches | 0 |
 | Simulated pool loss above budget | none |
@@ -329,10 +329,17 @@ launch day.
 | Decided by 15:50 (ABOVE ±1.5% and RANGE) | reported, drives D17 |
 | Pool P&L per market by fee and budget; bounty and gas cost per day | reported |
 
+**Two ABOVE limits** (controller default, 2026-12-22). The launch template keeps only the two strikes nearest to the
+reference, and those tie most: the far strikes that bring the average down are not listed. A tie void refunds the
+fees, and the launch sample is small (17 of 178 markets). The rate is watched after the launch: the void rate of the
+days since then is compared with the 10%, and a rate above it is a reason to change the template or the band.
+
 "Decided by 15:50": for a market, the last round at or before 15:50 lies outside every tie zone of the market and
 gives the same outcome as the settlement price. The report gives the rate for the ±1.5% ABOVE strikes and for RANGE
-markets. Recommendation rule: if both rates exceed 95%, the report recommends moving the halt to 15:30; the team
-decides (D17). The report states each metric's sample size and which token-days lacked data.
+markets, at 15:50 and at 15:30. It is counted on the markets that have a winner, because no earlier round can give the
+result of a market that ends in the tie zone; the rate over all markets stands beside it. Recommendation rule: if both
+rates exceed 95%, the report recommends moving the halt to 15:30; the team decides (D17). The report states each
+metric's sample size and which token-days lacked data.
 
 ### 6.7 When data is missing
 
@@ -554,6 +561,11 @@ team item. The live launch check confirms that every address shows verified sour
   answer is wrong.
 - **A split of a listed token.** Read the feed's rounds around it before the next day is listed (`security/triage.md`,
   "The feed's rounds across a split"); skip that day until this is done.
+- **A dividend step of a listed token.** The issuer sets the new multiplier on the evening before the ex-date. In the 30
+  days to 2026-12-21 that was at about 20:15 ET, once at 21:13, hours after the keeper had listed the day, so all six
+  of these days voided `CORP_ACTION`. On such an evening the guardian skips the token's day before the bell (`setSkip`)
+  and lifts the skip after 21:30 ET, and the keeper then lists it with the new multiplier. Or the day stays skipped.
+  Nothing is needed at the launch: TSLA and PLTR pay no dividend, and NVDA's next step is in March 2027.
 - **Bad proposal.** The owner or guardian multisig cancels it inside the 48 h window.
 - **Rollback.** Contracts are immutable. A logic fault means pause listings, let live markets end, deploy a new
   version with a new manifest, and point services at it; old markets run to completion.

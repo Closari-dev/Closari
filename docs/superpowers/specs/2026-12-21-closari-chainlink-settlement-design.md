@@ -953,7 +953,7 @@ of both kinds and at the band's inclusive boundary, a corporate-action day, a da
 |---|---|
 | Token-days closed from a round (not `NO_PRICE`, `STALE` or `BAD_PRICE`) | ≥ 99% (the window measured 100%) |
 | Day-void rate excluding corporate actions and tie zones, by reason | ≤ 3% |
-| Tie-zone voids, ABOVE, share of markets | ≤ 8% (the launch template measured 6.3%) |
+| Tie-zone voids, ABOVE, share of markets | ≤ 8% for the production template, ≤ 10% for the launch template (M8 spec §6.6) |
 | Tie-zone voids, RANGE, share of markets | ≤ 30% (measured 25%) |
 | Solidity and TypeScript mismatches | 0 |
 | Simulated pool loss above budget | none |

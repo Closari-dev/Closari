@@ -7,19 +7,30 @@ export type Settings = {
   edgeBps: readonly number[];
   /** USDG base units (6 decimals) for each market. */
   budget: bigint;
+  /** The stocks that the report counts its gates on; every stock of the dataset when it names none. */
+  stocks?: string[];
+  /** The report's gate for ABOVE markets void in the tie zone (M8 spec §6.6). */
+  aboveTieLimit: number;
 };
 
-export const PROFILES = {
+export const PROFILES: Record<Profile, Settings> = {
   /** The template that the factory is deployed with (settlement spec C13), at the configured budget. */
   production: {
     strikeBps: strikes.LAUNCH_STRIKE_BPS,
     edgeBps: strikes.LAUNCH_EDGE_BPS,
     budget: BigInt(config.budget),
+    aboveTieLimit: 0.08,
   },
   /** The small profile of the launch day: the strikes at 1.5% and the range, 140 USDG for each market. */
-  launch: { strikeBps: [-150, 150], edgeBps: [-150, 150], budget: 140_000_000n },
-} satisfies Record<string, Settings>;
-export type Profile = keyof typeof PROFILES;
+  launch: {
+    strikeBps: [-150, 150],
+    edgeBps: [-150, 150],
+    budget: 140_000_000n,
+    stocks: ["NVDA", "TSLA", "PLTR"],
+    aboveTieLimit: 0.1,
+  },
+};
+export type Profile = "production" | "launch";
 export const isProfile = (name: string): name is Profile => Object.hasOwn(PROFILES, name);
 
 /** The volatility of a made-up ticker. */

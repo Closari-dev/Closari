@@ -39,10 +39,13 @@ describe("the profiles", () => {
   test("production is the template of the contracts, launch the small one at 140 USDG", () => {
     expect(PROFILES.production.strikeBps).toBe(strikes.LAUNCH_STRIKE_BPS);
     expect(PROFILES.production.budget).toBe(2_000_000_000n);
+    expect(PROFILES.production.stocks).toBeUndefined();
     expect(PROFILES.launch).toEqual({
       strikeBps: [-150, 150],
       edgeBps: [-150, 150],
       budget: 140_000_000n,
+      stocks: ["NVDA", "TSLA", "PLTR"],
+      aboveTieLimit: 0.1,
     });
     expect([volBpsOf("NVDA"), volBpsOf("PLTR"), volBpsOf("SYNA")]).toEqual([300, 410, 300]);
   });

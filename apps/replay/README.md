@@ -13,6 +13,7 @@ bun run replay reference <id>   # replay the dataset with @closari/core
 bun run replay prepare <id>     # look up the round ids the keeper would settle with
 bun run replay logic <id>       # replay it through the contracts (needs forge)
 bun run replay compare <id>     # compare the two replays value by value
+bun run replay report <id>      # write replay/reports/<id>.md and .json
 ```
 
 The steps take a profile after the id and write to `replay/out/<id>/<profile>/`, which git ignores. `production` (the
@@ -94,6 +95,13 @@ same latest round as the dataset has.
 
 It also gives the number of token-days the dataset covers, and `verify` prints it. A step that compares results must fail
 when it has fewer.
+
+## The report
+
+`bun run replay report <id>` writes every gate of M8 spec §6.6 with its value, limit and result, for the launch profile and
+for the production one. Run both profiles before it. A gate without data is "not measured" and does not pass. The report
+names the dataset by the hash of its `manifest.json` and the contracts by the git tree of `contracts/src`. It refuses to run
+on uncommitted code, and does not count a replay that ran on other contracts or data.
 
 ## The window
 
