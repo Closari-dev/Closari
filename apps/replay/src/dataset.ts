@@ -14,6 +14,8 @@ import {
 import { type DatasetSession, sessionsForWindow, windowEnding } from "./window.ts";
 
 const { MIN_TIE_BAND_BPS: MIN_BAND, MAX_TIE_BAND_BPS: MAX_BAND } = settlement;
+/** MarketFactory.NO_LISTING_BEFORE_HALT: listDay refuses the last hour before trading ends, at the open (M9 H1, H2). */
+const LISTING_ENDS = 3_600;
 const MANIFEST = "manifest.json";
 const roundsFile = (ticker: string) => `chainlink/${ticker}.jsonl`;
 const tokensFile = (ticker: string) => `tokens/${ticker}.jsonl`;
@@ -329,7 +331,7 @@ function blockErrors(blocks: readonly DayBlocks[], sessions: readonly DatasetSes
     const i = sessions.findIndex((s) => s.iso === iso);
     const { openTs, closeTs } = sessions[i] as DatasetSession;
     const before = sessions[i - 1] as DatasetSession;
-    if (listing.ts < before.closeTs || listing.ts >= openTs)
+    if (listing.ts < before.closeTs || listing.ts + LISTING_ENDS >= openTs)
       errors.push(`blocks.json: ${iso} is listed outside its listing time`);
     if (
       settle.ts <= closeTs + settlement.SETTLE_DELAY ||

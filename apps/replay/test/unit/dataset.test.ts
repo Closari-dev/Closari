@@ -411,7 +411,7 @@ describe("verifyDataset: contents that were already wrong when the hashes were t
     expect(settlesAt(7_201)).toEqual(refused);
   });
 
-  test("a listing before the previous session's bell, or not before its own open", () => {
+  test("a listing before the previous session's bell, or in the last hour before its own open", () => {
     const listedAt = (ts: number) =>
       errorsOf((d) => {
         blocks(d, 0).listing.ts = ts;
@@ -419,9 +419,9 @@ describe("verifyDataset: contents that were already wrong when the hashes were t
     const refused = ["blocks.json: 2026-11-17 is listed outside its listing time"];
     expect(listedAt(MON - 1)).toEqual(refused);
     expect(listedAt(MON)).toEqual([]);
-    // Tuesday opens at 14:30 UTC, 6.5 hours before its bell. The factory refuses a day whose session has opened.
-    expect(listedAt(TUE - 23_401)).toEqual([]);
-    expect(listedAt(TUE - 23_400)).toEqual(refused);
+    // Tuesday opens at 14:30 UTC, 6.5 hours before its bell. The factory refuses a listing from one hour before that on.
+    expect(listedAt(TUE - 23_400 - 3_601)).toEqual([]);
+    expect(listedAt(TUE - 23_400 - 3_600)).toEqual(refused);
   });
 
   test("block numbers that do not rise with time", () => {

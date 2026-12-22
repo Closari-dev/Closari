@@ -65,7 +65,8 @@ type DayInput = {
 };
 
 /** Why MarketFactory.listDay would refuse, by its error's name and in its order; null when it lists. verifyDataset makes
- *  sure that every listing lies between the bell before and the open, so it is neither too early nor too late. */
+ *  sure that every listing lies between the bell before and the last hour before the open, so it is neither too early
+ *  nor too late. */
 function refusal(i: DayInput, latest: Round | undefined, rules: Rules): string | null {
   const { listing, listedAt, session } = i;
   if (listing.oraclePaused) return "OraclePaused";
