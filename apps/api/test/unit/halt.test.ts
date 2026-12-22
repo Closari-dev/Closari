@@ -2,7 +2,9 @@
 // TRADING and takes no trade (M9 H1).
 import { describe, expect, test } from "bun:test";
 import { calendar } from "@closari/core";
+import { CONTRACTS } from "@closari/indexer/testing";
 import type { Address } from "viem";
+import { rpcChain } from "../../src/chain.ts";
 import { GEO_OPEN } from "../../src/copy/geo.ts";
 import { toApiError } from "../../src/errors.ts";
 import { type MarketMeta, quoteAt } from "../../src/trade/quote.ts";
@@ -27,8 +29,12 @@ const ANSWERS: Record<string, unknown> = {
   quoteBuy: [500_000n, 2_500n],
   quoteSell: [500_000n, 2_500n],
 };
-const quote = (timestamp: number, side: "buy" | "sell") => {
+type Clock = { chainId: number; now: () => number };
+/** Local chains keep a time of their own: the wall clock says nothing there. */
+const LOCAL: Clock = { chainId: 31_337, now: () => session.closeTs + 86_400 };
+const quote = (timestamp: number, side: "buy" | "sell", clock = LOCAL) => {
   const deps = {
+    ...clock,
     client: { readContract: async (q: { functionName: string }) => ANSWERS[q.functionName] },
     chain: stubChain({ head: async () => ({ number: 40n, timestamp }) }),
   } as never;
@@ -55,6 +61,27 @@ describe("the halt", () => {
     };
     for (const at of [session.openTs, session.openTs + 3 * 3_600, session.closeTs + 60])
       for (const side of ["buy", "sell"] as const) expect(await quote(at, side)).toEqual(refused);
+  });
+
+  test("a node that lags or stands still keeps no market open: the wall clock counts as well", async () => {
+    const at = (now: number): Clock => ({ chainId: 4_663, now: () => now });
+    const stale = session.openTs - 600;
+    expect(await quote(stale, "buy", at(session.openTs - 1))).toEqual({ rampActive: true });
+    for (const now of [session.openTs, session.closeTs])
+      expect(await quote(stale, "buy", at(now))).toMatchObject({ code: "MARKET_HALTED" });
+    // A server whose clock is behind does not reopen it either.
+    expect(await quote(session.openTs, "sell", at(stale))).toMatchObject({
+      code: "MARKET_HALTED",
+    });
+  });
+
+  test("the API uses a head again for a quarter of a second, then asks for a new one", async () => {
+    let asked = 0;
+    const getBlock = async () => ({ number: BigInt(++asked), timestamp: 1n });
+    const chain = rpcChain({ getBlock } as never, CONTRACTS);
+    const numbers = [(await chain.head()).number, (await chain.head()).number];
+    await Bun.sleep(260);
+    expect([...numbers, (await chain.head()).number]).toEqual([1n, 1n, 2n]);
   });
 
   test("the geofence note promises no exit that a halted market does not give", () => {

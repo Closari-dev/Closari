@@ -1236,6 +1236,18 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         0,
         0,
       ]);
+      // On a chain that keeps the time, a head that stands still before the halt does not keep the relay open.
+      const stale = {
+        ...s.deps,
+        chainId: 4_663,
+        now: () => open,
+        chain: { ...s.deps.chain, head: async () => ({ number: 1n, timestamp: open - 60 }) },
+      };
+      const late2 = new RelayService(stale, sender).relay({
+        ...late,
+        intentId: late.intentId as Hex,
+      });
+      expect(await late2.catch((x: unknown) => x)).toMatchObject({ code: "MARKET_HALTED" });
     });
 
     test("from the open until the result: no quote, build or relay, and the market's state is still TRADING", async () => {
