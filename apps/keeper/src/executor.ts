@@ -191,12 +191,15 @@ export class Executor {
     if (e instanceof StaleReceipt)
       return { ...this.reverted(a, e.receipt), errorName: e.errorName };
     const k = classify(e);
-    if (k.cls === "alert")
-      this.d.alerts.raise(`action:${a.kind}:${k.name ?? "unknown"}`, "keeper action failed", {
+    if (k.cls === "alert") {
+      // The name without the text of `Error(<text>)`: with the text, every new one would open a new alert.
+      const name = /^\w+/.exec(k.name ?? "")?.[0] ?? "unknown";
+      this.d.alerts.raise(`action:${a.kind}:${name}`, "keeper action failed", {
         action: a,
         error: k.message,
         errorName: k.name,
       });
+    }
     return {
       action: a,
       status: k.cls === "benign" ? "skipped" : k.cls,

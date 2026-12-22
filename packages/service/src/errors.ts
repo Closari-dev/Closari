@@ -4,6 +4,7 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
+  safeErrorText,
   settlementOracleAbi,
   stockTokenAllowListAbi,
 } from "@closari/core";
@@ -44,6 +45,8 @@ export function withErrors(abi: Abi): Abi {
   return [...abi, ...ERROR_ABI.filter((e) => !have.has(sig(e)))];
 }
 
+/** The name of the error a call reverted with. A revert known only by its text is `Error(<text>)`; that text can be the
+ *  node's own, so it goes through safeErrorText, and an alert key must leave it out. */
 export function revertName(err: unknown): string | undefined {
   if (!(err instanceof BaseError)) return undefined;
   const r = err.walk((e) => e instanceof ContractFunctionRevertedError);
@@ -56,7 +59,7 @@ export function revertName(err: unknown): string | undefined {
       // fall through
     }
   }
-  if (r.reason) return `Error(${r.reason})`;
+  if (r.reason) return `Error(${safeErrorText({ shortMessage: r.reason })})`;
   return r.signature;
 }
 
@@ -74,9 +77,9 @@ export function isInsufficientFunds(err: unknown): boolean {
   );
 }
 
-/** Safe to log or post: viem's short message with anything that looks like a URL blanked (its full message can hold
- *  the RPC URL, and with it a provider key), or else only the error's name (a fetch error can hold a webhook URL).
- *  Never String(e). One definition for every service: core's. */
+/** Safe to log or post: the start of viem's short message with anything that looks like a URL blanked (its full message
+ *  can hold the RPC URL, and with it a provider key), or else only the error's name (a fetch error can hold a webhook
+ *  URL). Never String(e). One definition for every service: core's. */
 export { safeErrorText } from "@closari/core";
 
 /** Consecutive tick failures at which a service raises its `tickFailed` alert. */

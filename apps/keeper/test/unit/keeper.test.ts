@@ -13,13 +13,23 @@ afterAll(() => {
   for (const c of chains) c.stop();
 });
 
-/** The real keeper on a stub chain, and every line it logs. */
+/** The real keeper on a stub chain, every line it logs and every body it posts to the webhook. */
 async function start(env: Record<string, string> = {}) {
   const chain = new StubChain();
   chains.push(chain);
   const lines: string[] = [];
   const log = jsonLogger((l) => lines.push(l), "debug");
-  const alerts = createAlerts({ log, clock: () => 0 });
+  const posts: string[] = [];
+  const post = async (_: unknown, init?: RequestInit) => {
+    posts.push(String(init?.body));
+    return new Response();
+  };
+  const alerts = createAlerts({
+    log,
+    webhookUrl: "http://webhook.invalid",
+    fetch: post as typeof fetch,
+    clock: () => 0,
+  });
   const keeper = await createKeeper(
     loadConfig({
       RPC_URL: chain.url,
@@ -33,7 +43,7 @@ async function start(env: Record<string, string> = {}) {
   const run = async (from: number, to: number) => {
     for (chain.now = from; chain.now <= to; chain.now += 30) await keeper.tick();
   };
-  return { chain, keeper, alerts, lines, run };
+  return { chain, keeper, alerts, lines, posts, run };
 }
 
 describe("the keeper's loop", () => {
@@ -92,4 +102,33 @@ describe("a token taken off the allow-list while its day is live", () => {
     const day = `${getAddress(T1)}:${D}`;
     expect(alerts).toEqual([`noDayFinal:${day}`, `dayVoid:${day}`]);
   }, 30_000);
+});
+
+describe("the text of a failure, written by the node or the contract", () => {
+  test.each([
+    ["a revert", "alert", 3, "execution reverted", ["action:settleClose:Error"]],
+    ["a node failure", "retry", -32603, "Internal error", []],
+  ])(
+    "%s: no URL and no long text in the log or the webhook, and one alert however the text changes",
+    async (_, status, code, lead, alerted) => {
+      const k = await start();
+      for (let i = 0; i < 4; i++) {
+        const url = "https://rpc.example.invalid/v2/k3yS3cr3tValue";
+        const message = `${lead}, request ${i} to ${url} failed: ${"x".repeat(10_000)}`;
+        k.chain.fail.eth_estimateGas = { code, message };
+        await k.run(600 + i * 150, 600 + i * 150);
+      }
+      const tries = k.lines.filter((l) => l.includes(`"msg":"settleClose ${status}"`));
+      expect(tries).toHaveLength(4);
+      expect(tries[3]).toContain(`${lead}, request 3 to <url>`);
+      for (const text of [...k.lines, ...k.posts]) {
+        expect(text).not.toContain("k3yS3cr3tValue");
+        expect(text.length).toBeLessThan(1_500);
+      }
+      const keys = k.alerts.sent.map((a) => a.key).filter((x) => x.startsWith("action:"));
+      expect(keys).toEqual(alerted);
+      expect(k.posts).toHaveLength(k.alerts.sent.length);
+    },
+    60_000,
+  );
 });
