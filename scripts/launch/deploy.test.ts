@@ -68,6 +68,8 @@ describe("predict", () => {
     expect(samePrediction(again, PREDICTED)).toBe(true);
     expect(samePrediction(predict(STAKER, DEPLOYER), PREDICTED)).toBe(false);
     expect(samePrediction(predict(DEPLOYER, DEPLOYER), PREDICTED)).toBe(false);
+    expect(samePrediction({ ...PREDICTED, stakingDeployer: DEPLOYER }, PREDICTED)).toBe(false);
+    expect(samePrediction({ ...PREDICTED, deployer: STAKER }, PREDICTED)).toBe(false);
   });
 });
 
