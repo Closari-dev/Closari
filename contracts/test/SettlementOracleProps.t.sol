@@ -93,7 +93,9 @@ contract SettlementOraclePropsTest is SettlementFixture {
         Shape memory s = _shape(seed);
         uint256 p = bound(phase, 0, s.cur + 1);
         uint256 r = bound(n, 0, s.maxRound + 1);
-        uint80 hint = uint80(phase >> 128) % 8 == 0 ? s.close : _id(p, r); // one run in eight names the close round
+        // One run in eight names the close round. Hashed, because the fuzzer draws many small values: a test on the high
+        // bits of `phase` would name it in most runs and leave few wrong hints.
+        uint80 hint = uint256(keccak256(abi.encode(phase, n))) % 8 == 0 ? s.close : _id(p, r);
         vm.warp(FC + 600);
         vm.prank(keeper);
         if (hint == s.close) {

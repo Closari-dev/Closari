@@ -360,12 +360,12 @@ Sunday 20:00 ET reopen. M8 D54 (a void streak forcing a listing after the open) 
 | `lib/PriceMath.sol` | Deleted. `to8`, `toTokenTerms` and `toTokenTermsConf` went with Pyth (no exponent or share-terms input left), and `rescale`, its last function, with C32. `check-multiplier.ts` allows no multiplier arithmetic in any file of `contracts/src` (I11) |
 | `lib/StrikeMath.sol` | Unchanged |
 | Remappings, `package.json`, vendored deps | `@pythnetwork` removed |
-| Mocks | `MockPyth` and `MockPythUnique` deleted. A `MockProxy` with phases routes ids to `MockAggregator`s, can return zeros or revert for unknown rounds, can change phase, can gate direct aggregator reads, and can hide new rounds for a set time as an aggregator does from its SVR proxy (C31) |
+| Mocks | `MockPyth` and `MockPythUnique` deleted. A `MockProxy` with phases routes ids to `MockAggregator`s, can return zeros or revert for unknown rounds, can change phase, and can hide new rounds for a set time as an aggregator does from its SVR proxy (C31) |
 | `DeployLocal.s.sol` | No Pyth; one `MockProxy` per token; the oracle without `pyth`; bounties 2 and 1 USDG; template per C13; `tieBandBps = 50` |
 | Fork tests | Round location on the real SPY and NVDA proxies (kept from M3), the proxy shape on every launch proxy (`phaseAggregators(phaseId()) == aggregator()`, the aggregator's latest round and answer equal to the proxy's), and a bootstrap listing against a real proxy at `latest` |
 
 Sizes: `SettlementOracle` and `LMSRMarket` shrink; the 23,500 B gate on `LMSRMarket` stays. Gas for `settleClose`
-(about four proxy reads and four token reads) and `listDay` is recorded in `security/triage.md`.
+(two proxy reads and three token reads for the latest round) and `listDay` is recorded in `security/triage.md`.
 
 Tests to add or rewrite: the hint rules (latest round, middle round, round after the bell, round 0, wrong phase,
 phase boundary with zeros and with a revert, current phase empty, stipend starvation `ClGasTooLow`); every guard and
@@ -492,8 +492,10 @@ struct Asset {
 ```
 
 `setAsset` NatSpec: reverts unless `isGenuine(token)`, `tickPrice8 != 0`, `clFeed` has code,
-`clFeed.decimals() == 8`, `clFeed.latestRoundData()` answers with `answer > 0`, `tieBandBps` is within the bounds,
-and, when listed, `volBps ∈ [25, 2000]`.
+`clFeed.decimals() == 8`, `clFeed` has the proxy shape (`phaseId()` and `aggregator()` non-zero,
+`phaseAggregators(phaseId()) == aggregator()`; C16), `clFeed.latestRoundData()` answers with `answer > 0`,
+`tieBandBps` is within the bounds, and, when listed, `volBps ∈ [25, 2000]`. It cannot tell a feed's standard proxy
+from its SVR proxy (§4.1); the feed check (D10) does.
 
 ### 10.5 Interface change log entries
 
@@ -912,7 +914,9 @@ commit is pinned (M8 D2, D45).
   cost, and a likely void becomes visible before the halt, which raises the value of pushing the void-window price
   (T13). The replay's manipulator trader measures this against M3's `test_void_lastMinutePush_unprofitable`.
 - **Single source.** With no cross-check, a wrong but plausible answer within a factor of 2 settles. The guards catch
-  outages, zero answers and scaling errors only. The monitor cannot compare against a second on-chain source.
+  zero answers and scaling errors. They catch an outage only when the last round is more than 87,300 s old at the bell
+  (`STALE`) or the proxy cannot be read (`NO_PRICE`): a feed that stops a few hours before the bell settles on its last
+  round. The monitor cannot compare against a second on-chain source.
 - **Feed operator control.** The proxy owner can switch aggregators (a new phase, possibly mis-scaled at first:
   covered by the jump and scale guards and the phase alert), set an access controller (reads would revert, every day
   would end `NO_PRICE`: a critical alert, and listings pause), or change the deviation threshold (the step-size alert

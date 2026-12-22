@@ -118,6 +118,42 @@ contract SettlementOracleSettleTest is SettlementFixture {
         _assertBand(0, [int64(17_939_698_492), 17_939_698_493, 17_761_194_030, 17_761_194_029]);
     }
 
+    /// The band is the one the day was listed with, whatever its value: at 25 bps a price between 25 and 50 bps from an
+    /// edge resolves, at 90 and 200 a price beyond 50 bps still ties. Each value is the last one inside its band or one
+    /// unit outside it, at the outer strikes 178.50 and 197.50 and at the lower RANGE edge 185.50 (at 200 bps the
+    /// RANGE market is not listed: skip reason 6).
+    function test_settle_tieBand_otherThanTheLaunchBand() public {
+        uint16[3] memory band = [uint16(25), 90, 200];
+        int64[4][3] memory low = [
+            [int64(17_894_736_842), 17_894_736_843, 17_805_486_285, 17_805_486_284],
+            [int64(18_012_108_980), 18_012_108_981, 17_690_782_954, 17_690_782_953],
+            [int64(18_214_285_714), 18_214_285_715, 17_500_000_000, 17_499_999_999]
+        ];
+        int64[4][3] memory high = [
+            [int64(19_799_498_746), 19_799_498_747, 19_700_748_130, 19_700_748_129],
+            [int64(19_929_364_278), 19_929_364_279, 19_573_835_481, 19_573_835_480],
+            [int64(20_153_061_224), 20_153_061_225, 19_362_745_099, 19_362_745_098]
+        ];
+        int64[4][2] memory range = [
+            [int64(18_596_491_228), 18_596_491_229, 18_503_740_649, 18_503_740_648],
+            [int64(18_718_466_195), 18_718_466_196, 18_384_539_148, 18_384_539_147]
+        ];
+        uint256 clean = vm.snapshotState();
+        for (uint256 b; b < 3; ++b) {
+            IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+            a.tieBandBps = band[b];
+            vm.prank(timelock);
+            allowList.setAsset(address(nvda), a);
+            mk = _listAndFund();
+            assertEq(factory.dayInfo(address(nvda), FRI).tieBandBps, band[b]);
+            _assertBand(0, low[b]);
+            _assertBand(5, high[b]);
+            if (b < 2) _assertBand(6, range[b]);
+            else assertEq(mk[6], address(0), "a RANGE bucket narrower than three bands");
+            vm.revertToState(clean);
+        }
+    }
+
     /// An exact tie end to end: the template [-50] at a $100.00 reference lists one ABOVE strike at 99.50, and
     /// S = 100.00 gives |S − K| × 10,000 = 5e11 = 50 × S, so the market voids TIE_ZONE (the band is inclusive). One
     /// unit above, 5.0000001e11 > 5.0000000005e11, and the market resolves YES.

@@ -17,7 +17,8 @@ import {Test} from "forge-std/Test.sol";
 ///         not, so it knows the close round (spec §4.1). The expected round is computed in the same call as the
 ///         settlement, from the feed as it stands at that block: I18 is a function of chain state at the settling
 ///         block, so a switch inside the window may change the close round (spec §16, a known issue) and the model
-///         follows it.
+///         follows it. Half of the answers are wild and mostly end the day BAD_PRICE; the other half are near the day's
+///         reference, so that days also settle with a price, markets resolve and markets tie (`answerOf`).
 contract OracleHandler is Test {
     struct Rnd {
         uint16 phase;
@@ -37,6 +38,9 @@ contract OracleHandler is Test {
     uint64 internal delay;
     uint64 internal window;
     Rnd[] internal rounds;
+    address[] internal markets;
+    int256 internal ref;
+    int256[] internal edges; // every edge of the day's markets
 
     bool public panicked;
     bool public unexpected; // a revert outside the oracle's interface (or the proxy's own, while it is down)
@@ -66,8 +70,43 @@ contract OracleHandler is Test {
         }
     }
 
+    /// @dev The day the answers are drawn around.
+    function setDay(address[] memory markets_, int256 ref_) external {
+        (markets, ref) = (markets_, ref_);
+        for (uint256 i; i < markets_.length; ++i) {
+            if (markets_[i] == address(0)) continue;
+            int64[] memory e = LMSRMarket(markets_[i]).config().edges;
+            for (uint256 j; j < e.length; ++j) {
+                edges.push(e[j]);
+            }
+        }
+    }
+
     function _id(uint16 p, uint64 n) internal pure returns (uint80) {
         return uint80((uint256(p) << 64) | n);
+    }
+
+    /// @notice The answer a drawn value stands for. Of eight, four are wild (−$10 to $100,000: mostly outside the jump
+    ///         guard, some zero or negative), three lie within ±6% of the reference, and one lies within 49 bps of a
+    ///         market's edge, where that market ties at the 50 bps band.
+    function answerOf(int256 raw) public view returns (int256) {
+        uint256 r = uint256(keccak256(abi.encode(raw)));
+        if (r % 8 < 4) return bound(raw, -1e9, 1e13);
+        if (r % 8 < 7) return ref * (9_400 + int256((r >> 8) % 1_201)) / 10_000;
+        return edges[(r >> 8) % edges.length] * (9_951 + int256((r >> 64) % 99)) / 10_000;
+    }
+
+    /// @notice How the day's markets stand now.
+    function outcomes() external view returns (uint256 resolved, uint256 ties, uint256 otherVoids) {
+        for (uint256 i; i < markets.length; ++i) {
+            if (markets[i] == address(0)) continue;
+            LMSRMarket m = LMSRMarket(markets[i]);
+            if (m.state() == ILMSRMarket.State.Trading) continue;
+            (, uint8 reason,) = m.finalInfo();
+            if (m.state() == ILMSRMarket.State.Resolved) ++resolved;
+            else if (reason == uint8(ISettlementOracle.VoidReason.TIE_ZONE)) ++ties;
+            else ++otherVoids;
+        }
     }
 
     // ------------------------------------------------------------ the feed
@@ -92,7 +131,7 @@ contract OracleHandler is Test {
         if (cur < 2) return;
         vm.warp(block.timestamp + bound(dt, 1, 45 minutes));
         uint64 n = feed.phaseAggregators(cur - 1).latestRound() + 1;
-        int256 a = bound(answer, -1e9, 1e13);
+        int256 a = answerOf(answer);
         feed.setRound(_id(cur - 1, n), a, block.timestamp);
         rounds.push(Rnd(cur - 1, n, uint64(block.timestamp), a));
     }
@@ -145,7 +184,7 @@ contract OracleHandler is Test {
     }
 
     function _push(int256 answer, uint256 at) internal {
-        int256 a = bound(answer, -1e9, 1e13);
+        int256 a = answerOf(answer);
         uint80 id = feed.push(a, at);
         rounds.push(Rnd(uint16(id >> 64), uint64(id), uint64(at), a));
     }
@@ -243,7 +282,7 @@ contract OracleHandler is Test {
 
     /// @dev The stored price8 and updatedAt are the hinted round's. updatedAt always; price8 is the answer whenever it
     ///      fits int64, void or not (spec §4.4), else 0 (BAD_PRICE). Checked on every settlement, guard voids included:
-    ///      most random answers fail the jump guard (BAD_PRICE) and still store the answer.
+    ///      an answer that fails the jump guard (BAD_PRICE) is still stored.
     function _checkData(ISettlementOracle.CloseResult memory r, uint80 want) internal {
         Rnd memory w = _round(want);
         int256 p = w.answer > 0 && w.answer <= type(int64).max ? w.answer : int256(0);
@@ -309,6 +348,7 @@ contract SettlementOracleInvariantTest is SettlementFixture {
         mk = _listAndFund();
         vm.warp(FC - 2 hours);
         h = new OracleHandler(so, feed, address(nvda), FRI, FC);
+        h.setDay(mk, NVDA_PRICE);
         targetContract(address(h));
     }
 
@@ -368,6 +408,36 @@ contract SettlementOracleInvariantTest is SettlementFixture {
         emit log_named_uint("switchesAfterOldWroteAfterBell", h.switchesAfterOldWroteAfterBell());
         emit log_named_uint("settledFromOldPhase", h.settledFromOldPhase());
         emit log_named_uint("settledBehindACutoff", h.settledBehindACutoff());
+    }
+
+    /// The draw reaches every kind of ending: of 64 drawn values, each written as the last round before the bell and
+    /// settled through the handler, a good share settles the day with a price, some markets resolve on both sides and
+    /// some tie, and wild answers still void days.
+    function test_handler_drawsResolvedTiedAndVoidedDays() public {
+        uint256 priced;
+        uint256 resolvedDays;
+        uint256 tiedDays;
+        uint256 snap = vm.snapshotState();
+        for (int256 raw; raw < 64; ++raw) {
+            h.warp(2 hours - 90);
+            h.write(60, raw); // FC − 30
+            h.warp(331); // the earliest valid second
+            h.settleTheCloseRound(1);
+            h.settleMarkets(0, 7);
+            _assertClean();
+            bool noVoid = so.closeResult(address(nvda), FRI).dayVoid == ISettlementOracle.VoidReason.NONE;
+            (uint256 resolved, uint256 ties, uint256 otherVoids) = h.outcomes();
+            assertEq(resolved + ties + otherVoids, 7, "every market is final");
+            assertEq(otherVoids, noVoid ? 0 : 7, "a day void takes every market, a priced day only ties");
+            vm.revertToState(snap);
+            if (noVoid) ++priced;
+            if (resolved != 0) ++resolvedDays;
+            if (ties != 0) ++tiedDays;
+        }
+        assertGe(priced, 24, "about half of the answers settle the day with a price");
+        assertLe(priced, 40, "and about half still void it");
+        assertGe(resolvedDays, 20);
+        assertGe(tiedDays, 6);
     }
 
     // ------------------------------------------------------------ the handler reaches the boundaries
