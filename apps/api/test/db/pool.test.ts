@@ -119,7 +119,8 @@ describe.skipIf(noPg())("the pool page's fields", () => {
       depositor: getAddress(`0x${"de".repeat(20)}`),
       note: poolCopy.POOL_FUNDING,
     });
-    expect("opening" in read).toBe(false);
+    // They served a public depositor.
+    for (const gone of ["opening", "depositFreezeFrom"]) expect(gone in read).toBe(false);
     expect(reads).toContain(`depositor@${CONTRACTS.pool}`);
     expect(reads).toContain(`timelock@${CONTRACTS.pool}`);
     expect(reads).toContain(`minDelay@0x${"71".repeat(20)}`);

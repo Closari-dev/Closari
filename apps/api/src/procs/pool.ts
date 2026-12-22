@@ -15,7 +15,7 @@ export const poolGet = proc({
   path: "/pool",
   cls: "read",
   description:
-    "Free cash, reserved, both NAVs and NAV per share, limits, the queue, the deposit freeze, past changes in NAV per share over stated windows (never annualised), the pool return of the last 7 and 30 days between moments when every traded market was settled, the most the pool can lose on the newest listed day, who funds the pool and the timelock delay in force",
+    "Free cash, reserved, both NAVs and NAV per share, limits, the queue, past changes in NAV per share over stated windows (never annualised), the pool return of the last 7 and 30 days between moments when every traded market was settled, the most the pool can lose on the newest listed day, who funds the pool and the timelock delay in force",
   input: z.object({}),
   async run(ctx) {
     const sql = ctx.deps.sql;
@@ -97,7 +97,6 @@ export const poolGet = proc({
         estimate: enc.big(p.queuedAssetsEstimate),
         owedTotal: enc.big(p.owedTotal),
       },
-      depositFreezeFrom: p.freezeFrom,
       changes: {
         days7: await at("7 days"),
         days30: await at("30 days"),
