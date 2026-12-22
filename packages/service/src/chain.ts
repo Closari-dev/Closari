@@ -68,10 +68,14 @@ export function restAfterFailure(transport: Transport, now: () => number = Date.
 /** The keeper's clients. Requests go through viem's batched JSON-RPC transport (anvil has no Multicall3). Two RPCs must
  *  serve the same chain; one that does not answer now is no reason to refuse. */
 export async function connect(cfg: ConnectConfig): Promise<Clients> {
-  const one = (url: string) => http(url, { batch: { batchSize: cfg.rpcBatchSize }, retryCount: 2 });
+  const batched = (url: string, retryCount: number) =>
+    http(url, { batch: { batchSize: cfg.rpcBatchSize }, retryCount });
+  // With two, the second one is the primary's retry; only when both have failed is there another round.
   const transport = cfg.rpcUrl2
-    ? fallback([restAfterFailure(one(cfg.rpcUrl)), one(cfg.rpcUrl2)], { retryCount: 2 })
-    : one(cfg.rpcUrl);
+    ? fallback([restAfterFailure(batched(cfg.rpcUrl, 0)), batched(cfg.rpcUrl2, 0)], {
+        retryCount: 2,
+      })
+    : batched(cfg.rpcUrl, 2);
   // One short try: these answer whether an RPC is there now, once a tick.
   const alone = (url: string) =>
     createPublicClient({ transport: http(url, { retryCount: 0, timeout: 3_000 }) }) as PublicClient;

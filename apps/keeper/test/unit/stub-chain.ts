@@ -206,6 +206,12 @@ export class StubChain {
     this.mempool.push({ ...tx, tip: 0n, call: "foreign", to: null, args: [] } as Queued);
   }
 
+  /** The chain drops the block of the latest transaction, and the transaction with it. */
+  dropLast(): void {
+    this.nonce--;
+    this.mined.pop();
+  }
+
   /** Mines every transaction whose nonce is next and whose fee covers the base fee. */
   mine(): void {
     for (;;) {
@@ -344,7 +350,7 @@ export class StubChain {
       case "eth_getBalance":
         return numberToHex(10n ** 18n);
       case "eth_getTransactionCount":
-        return numberToHex(this.nonce + (params[1] === "pending" ? this.mempool.length : 0));
+        return numberToHex(params[1] === "pending" ? this.pendingNonce() : this.nonce);
       case "eth_maxPriorityFeePerGas":
         return "0x0";
       case "eth_estimateGas": {
@@ -393,6 +399,13 @@ export class StubChain {
         return encode(outputs, outputs.length === 1 ? [value] : ((value ?? []) as unknown[]));
       }
     }
+  }
+
+  /** Like a real node's: a transaction behind a missing nonce does not count. */
+  private pendingNonce(): number {
+    let n = this.nonce;
+    while (this.mempool.some((t) => t.nonce === n)) n++;
+    return n;
   }
 
   private marketAt(to: Address | null | undefined): Day | undefined {

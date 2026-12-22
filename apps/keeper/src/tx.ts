@@ -47,6 +47,8 @@ export class FeeCapError extends Error {
 const PENDING_ALERT_MS = 60_000;
 /** When the answer to a send was lost, the tick waits only this long: the next one sends the same bytes again. */
 const UNCONFIRMED_WAIT_MS = 5_000;
+/** An offer of this many times the market's is not raised further: what it waits for is not a higher fee. */
+const ENOUGH = 4n;
 const GWEI = 1_000_000_000n;
 
 const larger = (a: bigint, b: bigint) => (a > b ? a : b);
@@ -121,7 +123,6 @@ export class TxSender {
   private pending: Pending | null = null;
   /** The nonce after the last one seen used: a node that lags behind must not make the keeper use one twice. */
   private floor = 0;
-  private behindSince: number | null = null;
   private lookedAtStart = false;
 
   constructor(private readonly d: TxDeps) {
@@ -150,8 +151,7 @@ export class TxSender {
       this.capped("MAX_FEE_GWEI is below what the next block can ask: nothing is sent", next);
       throw new FeeCapError();
     }
-    const cap = this.cap ?? market.max;
-    const fees = { max: smaller(market.max, cap), tip: smaller(market.tip, cap) };
+    const fees = this.withinCap(market);
     const nonce = await this.freeNonce();
     const now = Date.now();
     const p: Pending = {
@@ -196,7 +196,19 @@ export class TxSender {
     const p = this.pending;
     if (!p) return null;
     this.noteAge(p);
-    if ((await this.count("latest")) > p.nonce) {
+    const next = await this.count("latest");
+    if (next < p.nonce && Date.now() - p.since >= this.timeoutMs) {
+      // For a whole timeout that is no node behind the others: the chain dropped a block with a transaction before this
+      // one, which cannot be mined until its nonce is used again.
+      this.d.log("warn", "the chain dropped a transaction of this keeper", {
+        nonce: p.nonce,
+        next,
+      });
+      this.pending = null;
+      this.floor = next;
+      return null;
+    }
+    if (next > p.nonce) {
       const mined = await this.receiptOf(p);
       this.done(p);
       if (!mined)
@@ -240,17 +252,21 @@ export class TxSender {
       }
     }
     if (!p.call) gas = withMargin(await this.c.estimateGas(this.nothing()));
-    const fees = raiseFees(p.fees, (await this.market()).market, this.cap);
+    const { market } = await this.market();
+    const out = p.versions.length === 0 || (await this.known(...p.versions.map((v) => v.hash)));
+    if (out && p.versions.length > 0 && p.call && p.fees.max >= ENOUGH * market.max) return false;
+    // One that no node has any more has nothing to outbid.
+    const fees = out ? raiseFees(p.fees, market, this.cap) : this.withinCap(market);
     if (!fees) {
       this.capped("MAX_FEE_GWEI leaves no room to replace a stuck transaction", raised(p.fees.max));
       return false;
     }
-    Object.assign(p, { gas, fees });
-    const version = await this.sign(p, p.call);
+    const version = await this.sign({ ...p, gas, fees }, p.call);
     try {
       p.taken = await this.broadcast(version);
     } catch (e) {
-      // The fees stay raised, so a refusal for too little is followed by a higher offer in the next tick.
+      // Refused for too little: the next tick offers more. Any other refusal is not cured by a higher fee.
+      if (says(e, OCCUPIED)) p.fees = fees;
       this.d.log("error", "a stuck transaction could not be replaced", {
         nonce: p.nonce,
         maxFeePerGas: fees.max,
@@ -258,8 +274,8 @@ export class TxSender {
       });
       return false;
     }
+    Object.assign(p, { gas, fees, lastSent: Date.now() });
     p.versions.push(version);
-    p.lastSent = Date.now();
     this.d.log("warn", "stuck transaction replaced", {
       nonce: p.nonce,
       hash: version.hash,
@@ -273,15 +289,6 @@ export class TxSender {
    *  one, it is adopted, and TxInFlight thrown. */
   private async freeNonce(): Promise<number> {
     const [latest, queued] = await Promise.all([this.count("latest"), this.count("pending")]);
-    if (latest >= this.floor) this.behindSince = null;
-    else {
-      this.behindSince ??= Date.now();
-      // For a whole timeout that is no lagging node: the chain dropped a block with a transaction of ours.
-      if (Date.now() - this.behindSince >= this.timeoutMs) {
-        this.floor = latest;
-        this.behindSince = null;
-      }
-    }
     const nonce = Math.max(latest, this.floor);
     if (queued > nonce) throw this.adopt(nonce, (await this.market()).market);
     return nonce;
@@ -322,12 +329,15 @@ export class TxSender {
     }
   }
 
-  /** A node knows the hash. A failed read counts as known. */
-  private known(hash: Hex): Promise<boolean> {
-    return this.c.getTransaction({ hash }).then(
-      () => true,
-      (e) => !(e instanceof TransactionNotFoundError),
+  /** The node knows one of the hashes. A failed read counts as known. */
+  private async known(...hashes: Hex[]): Promise<boolean> {
+    const each = hashes.map((hash) =>
+      this.c.getTransaction({ hash }).then(
+        () => true,
+        (e) => !(e instanceof TransactionNotFoundError),
+      ),
     );
+    return (await Promise.all(each)).includes(true);
   }
 
   private async wait(p: Pending, deadline: number): Promise<Mined | null> {
@@ -375,6 +385,12 @@ export class TxSender {
       action: p.action?.kind,
       versions: p.versions.length,
     });
+  }
+
+  private withinCap({ max, tip }: Fees): Fees {
+    return this.cap === undefined
+      ? { max, tip }
+      : { max: smaller(max, this.cap), tip: smaller(tip, this.cap) };
   }
 
   private capped(msg: string, needed: bigint): void {

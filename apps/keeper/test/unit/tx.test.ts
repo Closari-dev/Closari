@@ -169,6 +169,77 @@ describe("a transaction without a receipt", () => {
     expect(k.chain.day().close.final_).toBe(true);
   }, 30_000);
 
+  /** The offers of the keeper's latest transaction over `n` ticks, each after its timeout. */
+  async function offers(k: Awaited<ReturnType<typeof start>>, n: number) {
+    const out: bigint[] = [];
+    const real = Date.now;
+    let ahead = 0;
+    Date.now = () => real() + ahead;
+    try {
+      for (let i = 0; i < n; i++) {
+        await k.keeper.tick();
+        out.push(k.chain.mempool[0]?.maxFee ?? 0n);
+        ahead += 3_600_000;
+      }
+    } finally {
+      Date.now = real;
+    }
+    return out;
+  }
+
+  test("a chain that stands still for hours does not drive the offer up without end", async () => {
+    const k = await start({ TX_TIMEOUT_SECONDS: "3600" }, { tickBudgetMs: 50 });
+    k.chain.baseFee = GWEI;
+    k.chain.automine = false;
+    const fees = await offers(k, 40);
+    // The market is 2 gwei: four times that is enough for any block to come.
+    expect(fees.at(-1)).toBeGreaterThan(6n * GWEI);
+    expect(fees.at(-1)).toBeLessThan(10n * GWEI);
+    expect(fees.at(-1)).toBe(fees.at(-5) as bigint);
+    oneNonce(k.chain);
+  }, 30_000);
+
+  test("a replacement refused for want of money does not raise the next offer", async () => {
+    const k = await start({ TX_TIMEOUT_SECONDS: "3600" }, { tickBudgetMs: 50 });
+    k.chain.baseFee = GWEI;
+    k.chain.automine = false;
+    const [old] = await offers(k, 1);
+    k.chain.fail.eth_sendRawTransaction = { code: -32000, message: "insufficient funds for gas" };
+    const real = Date.now;
+    Date.now = () => real() + 3_600_000;
+    try {
+      for (let i = 0; i < 30; i++) await k.keeper.tick();
+      k.chain.fail.eth_sendRawTransaction = undefined;
+      await k.keeper.tick();
+    } finally {
+      Date.now = real;
+    }
+    expect(k.chain.mempool[0]?.maxFee).toBe(((old as bigint) * 9n) / 8n);
+  }, 30_000);
+
+  test("a transaction that no node has any more is priced afresh", async () => {
+    const k = await start();
+    k.chain.baseFee = 10n * GWEI;
+    k.chain.automine = false;
+    await k.keeper.tick();
+    // The node restarted, and the rush is over.
+    k.chain.mempool = [];
+    k.chain.baseFee = GWEI;
+    k.chain.automine = true;
+    await k.keeper.tick();
+    expect(k.chain.mined[0]).toMatchObject({ nonce: 0, call: "settleClose", maxFee: 2n * GWEI });
+  }, 20_000);
+
+  test("a block with a transaction of the keeper is dropped: it goes back to the nonce that is free", async () => {
+    const k = await start();
+    await k.keeper.tick();
+    expect(k.chain.mined).toHaveLength(1);
+    k.chain.dropLast();
+    // The next transaction has a nonce that cannot be mined now; after the timeout the keeper sees why.
+    for (let i = 0; i < 6 && k.chain.mined.length < 3; i++) await k.keeper.tick();
+    expect(k.chain.mined.slice(0, 2).map((t) => t.nonce)).toEqual([0, 1]);
+  }, 30_000);
+
   test("a cap below the next base fee: nothing is sent that would be stuck from the start", async () => {
     const k = await start({ MAX_FEE_GWEI: "1" });
     k.chain.baseFee = GWEI;

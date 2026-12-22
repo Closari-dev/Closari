@@ -202,6 +202,8 @@ Each alert is a JSON log line at level `error`, and is POSTed to `ALERT_WEBHOOK_
 
 ## 7. Configuration and running
 
+> Changed in M8b (`apps/keeper/README.md` has the current behaviour): the second RPC is `RPC_URL_SECONDARY` and takes over when the primary does not answer; `START_BLOCK` and the second RPC are required on chain 4663; `MAX_QUEUE_ITEMS` is the most requests in one batch (150); a transaction without a receipt is replaced at its nonce.
+
 > Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): the price variables `PRICE_SOURCE`, `HERMES_*` and `MOCK_DEFAULT_PRICE8` (replaced by `MOCK_ROUNDS`).
 
 | Variable | Meaning |
