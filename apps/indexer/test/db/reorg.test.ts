@@ -5,7 +5,7 @@ import { acct, type Chain, deployLocal, startAnvil } from "@closari/keeper/anvil
 import type { Address } from "viem";
 import { loadIndexerConfig } from "../../src/config.ts";
 import { openIndexer } from "../../src/indexer.ts";
-import { buy, dump, send, T0, usdgAbi, waitFor } from "../support/index.ts";
+import { aggregateRefreshed, buy, dump, send, T0, usdgAbi, waitFor } from "../support/index.ts";
 
 const PORT = Number(process.env.REORG_TEST_RPC_PORT ?? 18601);
 const log = () => {};
@@ -109,6 +109,8 @@ describe.skipIf(noPg())("reorg on anvil (spec §12)", () => {
     const fresh = await db();
     const ix2 = await openIndexer(cfg(fresh.url), { log });
     await ix2.tick();
+    // No tick waits for the refresh of price_1m that it asks for.
+    for (const x of [ix, ix2]) await aggregateRefreshed(x.ctx);
     expect(await dump(t.sql)).toEqual(await dump(fresh.sql));
     await ix.close();
     await ix2.close();

@@ -84,6 +84,7 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
       f: "350000",
       final_block: "23",
     });
+    await aggregateRefreshed(a.ix);
     expect(await dump(a.t.sql)).toEqual(await dump((await indexed(24)).t.sql));
     await rewind(a.ix, 23); // now Resolved, Voided and the close settlement are orphaned too
     const [m23] = await a.t
@@ -108,6 +109,7 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
     expect([
       ...(await a.t.sql`select kind, final, final_kind from settlements order by kind`),
     ]).toEqual([{ kind: 0, final: true, final_kind: "settled" }]);
+    await aggregateRefreshed(a.ix);
     expect(await dump(a.t.sql)).toEqual(await dump((await indexed(22)).t.sql));
   });
 
