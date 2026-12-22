@@ -26,7 +26,7 @@ const FILLED: RawManifest = {
     guardian: { address: synthetic(0x22), owners: signers(0x41, 4), threshold: 2 },
     treasury: { address: synthetic(0x23), owners: signers(0x51, 3), threshold: 2 },
   },
-  timelock: { finalDelayBy: "2027-03-03" },
+  timelock: { setupDate: "2027-02-10", finalDelayBy: "2027-03-03" },
   clsr: { stakingDeployer: synthetic(0x12) },
   fees: { launchPeriod: { endDate: "2027-03-03" } },
   pool: { bountyFund: "5000000000" },
