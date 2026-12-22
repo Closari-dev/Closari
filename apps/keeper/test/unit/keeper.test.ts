@@ -2,8 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { settlement } from "@closari/core";
 import { createAlerts, jsonLogger } from "@closari/service";
 import { getAddress } from "viem";
-import { loadConfig } from "../../src/config.ts";
-import { createKeeper } from "../../src/keeper.ts";
+import { ConfigError, loadConfig } from "../../src/config.ts";
+import { createKeeper, type KeeperOptions } from "../../src/keeper.ts";
+import { MockRounds } from "../../src/mock-rounds.ts";
 import { D, T1 } from "./fixtures.ts";
 import { FACTORY, StubChain } from "./stub-chain.ts";
 
@@ -14,8 +15,9 @@ afterAll(() => {
 });
 
 /** The real keeper on a stub chain, every line it logs and every body it posts to the webhook. */
-async function start(env: Record<string, string> = {}) {
+async function start(env: Record<string, string> = {}, opts: KeeperOptions = {}, chainId = 31337) {
   const chain = new StubChain();
+  chain.chainId = chainId;
   chains.push(chain);
   const lines: string[] = [];
   const log = jsonLogger((l) => lines.push(l), "debug");
@@ -37,7 +39,7 @@ async function start(env: Record<string, string> = {}) {
       FACTORY_ADDRESS: FACTORY,
       ...env,
     }),
-    { log, alerts },
+    { log, alerts, ...opts },
   );
   /** Ticks every 30 s from `from` up to `to` (seconds after the bell); the next run goes on where this one ended. */
   const run = async (from: number, to: number) => {
@@ -131,4 +133,26 @@ describe("the text of a failure, written by the node or the contract", () => {
     },
     60_000,
   );
+});
+
+describe("mock rounds", () => {
+  const mock = { MOCK_ROUNDS: "true" };
+  const given = { rounds: new MockRounds() };
+
+  test("a keeper with mock rounds refuses to start on any chain but anvil's", async () => {
+    for (const refused of [start(mock, {}, 4663), start({}, given, 4663)]) {
+      const e = await refused.then(
+        () => null,
+        (x: unknown) => x,
+      );
+      expect(e).toBeInstanceOf(ConfigError);
+      expect((e as Error).message).toMatch(/MOCK_ROUNDS.*4663/);
+    }
+  });
+
+  test("it starts on anvil, and without mock rounds it starts on another chain", async () => {
+    await start(mock);
+    await start({}, given);
+    await start({}, {}, 4663);
+  });
 });
