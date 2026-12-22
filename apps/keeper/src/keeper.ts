@@ -1,3 +1,4 @@
+import { settlement } from "@closari/core";
 import {
   type AlertSink,
   type Contracts,
@@ -87,7 +88,12 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const record = (a: Action, r: ExecResult, s: Snapshot) => {
     const now = s.now;
     const key = actionKey(a);
-    setBackoff(key, nextBackoff(a, r, backoff.get(key), now, s.pool));
+    const day =
+      a.kind === "settleClose"
+        ? s.days.find((d) => d.token === a.token && d.dayId === a.dayId)
+        : undefined;
+    const settleEnd = day && day.closeTs + settlement.SETTLE_WINDOW;
+    setBackoff(key, nextBackoff(a, r, backoff.get(key), now, s.pool, settleEnd));
     // claimMany: a deferral backs off that account (claimKey), a payment clears it (spec §5.7).
     for (const [k, v] of claimBackoffs(a, r, backoff, now)) setBackoff(k, v);
     if (r.status === "sent" && r.gasUsed !== undefined)

@@ -7,6 +7,8 @@ The Closari keeper (M4 spec `docs/superpowers/specs/2026-12-18-closari-m4-keeper
 3. `listDay` for the next day once the earlier days are finished (or 2.5 h after the previous close, with an alert); early-close days only with `LIST_EARLY_CLOSE=true`;
 4. pushes: its own `claimBounty`, `claimTreasury`, deferred LP payouts (`claimWithdrawal`) and trader claims (`claimMany`). A hot spare (`ACTION_DELAY_SECONDS` > 0) skips `processQueue`, `claimWithdrawal`, `claimMany` and `claimTreasury`, and acts on anything else only once it has been plannable for that many seconds.
 
+After a failure an action waits before it is tried again: up to 30 minutes, and up to 24 hours for a payout that the token refused. `settleClose` never waits longer than 2 minutes, and less towards the end of the settle window, because a day still unsettled when the window closes voids, price or not. A failure of the RPC (an error of the node's own, no reply, no receipt in time) is a warning in the log and a retry, not an alert; `noDayFinal` and `txPending` report what it holds up.
+
 Run: `bun run keeper` with the environment from `infra/shared-host/keeper.env.example` (all settings: spec §7). Tests: `bun test apps/keeper/test/unit`; end to end on anvil (needs `anvil` and `forge`): `bun run keeper:e2e`.
 
 On anvil set `MOCK_ROUNDS=true`: before it settles a day the keeper writes that day's rounds into the local `MockProxy` feeds (a walk within ±2% of the reference, a round per 0.5% step and the close round 30 s before the bell), and before a listing it gives a feed silent for 20 h a fresh round.

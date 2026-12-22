@@ -1,12 +1,6 @@
-import { safeErrorText } from "@closari/core";
+import { proof, safeErrorText } from "@closari/core";
 import { isInsufficientFunds, revertName, TICK_FAIL_ALERT, tickHealth } from "@closari/service";
-import {
-  BaseError,
-  ContractFunctionRevertedError,
-  HttpRequestError,
-  RpcRequestError,
-  TimeoutError,
-} from "viem";
+import { BaseError, HttpRequestError, RpcRequestError, TimeoutError } from "viem";
 
 export { revertName, safeErrorText, TICK_FAIL_ALERT, tickHealth };
 export type ErrorClass = "benign" | "retry" | "alert";
@@ -39,25 +33,23 @@ export const RETRY: ReadonlySet<string> = new Set([
  *  switch inside the settle window, spec §16): the executor searches again before it gives up. */
 export const STALE_HINT: ReadonlySet<string> = new Set(["BadRound", "PhaseMismatch"]);
 
-/** `message` is always safeErrorText: never an RPC URL. */
+/** `message` is always safeErrorText: never an RPC URL. An error the contracts define has its class above. Any other
+ *  viem error is the contract's answer only if core's isRevert says so: viem also wraps a node's own failure (-32603,
+ *  a reply missing from a batch) as a revert whose reason is the node's text. Those, transport errors, a receipt that
+ *  did not come in time and a block the node does not have yet clear by themselves: retry. */
 export function classify(err: unknown): { cls: ErrorClass; name?: string; message: string } {
   const message = safeErrorText(err);
   if (isInsufficientFunds(err)) return { cls: "alert", name: "InsufficientFunds", message };
   const name = revertName(err);
-  if (name !== undefined) {
-    if (BENIGN.has(name)) return { cls: "benign", name, message };
-    if (RETRY.has(name)) return { cls: "retry", name, message };
-    return { cls: "alert", name, message };
-  }
-  if (err instanceof BaseError) {
-    // A revert with nothing to decode would otherwise look like the RPC error under it and retry forever.
-    if (err.walk((e) => e instanceof ContractFunctionRevertedError))
-      return { cls: "alert", name: "UnknownRevert", message };
-    const net = err.walk(
+  if (name !== undefined && BENIGN.has(name)) return { cls: "benign", name, message };
+  if (name !== undefined && RETRY.has(name)) return { cls: "retry", name, message };
+  // Not from viem: a fault of the keeper itself.
+  if (!(err instanceof BaseError)) return { cls: "alert", message };
+  if (proof.isRevert(err)) return { cls: "alert", name: name ?? "UnknownRevert", message };
+  const source =
+    err.walk(
       (e) =>
         e instanceof HttpRequestError || e instanceof TimeoutError || e instanceof RpcRequestError,
-    );
-    if (net) return { cls: "retry", name: (net as Error).name, message };
-  }
-  return { cls: "alert", message };
+    ) ?? err.walk();
+  return { cls: "retry", name: source.name, message };
 }
