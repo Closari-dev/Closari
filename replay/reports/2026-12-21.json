@@ -11,13 +11,13 @@
       "manifestSha256": "16e7cb55c9592b2cf8ff3ff6dc2e03a05440aba9867f02c1852f1693f33c7c44"
     },
     "contracts": {
-      "commit": "9a2546765cf09ca41312e8c1d7bf71f0a69b3143",
+      "commit": "c34f2797390835741fb96986fad082560b4b21bb",
       "tree": "fe78a753a6a09590b2d57d8751bb7df2c2c17d3a"
     }
   },
   "passed": {
-    "launch": false,
-    "production": false
+    "launch": true,
+    "production": true
   },
   "sections": [
     {
@@ -93,9 +93,9 @@
           "rule": "at most",
           "unit": "count",
           "limit": 0,
-          "value": null,
-          "basis": "not run: bun run replay fork 2026-12-21",
-          "status": "not measured"
+          "value": 0,
+          "basis": "15 token-days of NVDA, TSLA, PLTR, every value",
+          "status": "pass"
         },
         {
           "id": "pool-loss-above-budget",
@@ -411,9 +411,9 @@
           "rule": "at most",
           "unit": "count",
           "limit": 0,
-          "value": null,
-          "basis": "not run: bun run replay fork 2026-12-21",
-          "status": "not measured"
+          "value": 0,
+          "basis": "15 token-days of NVDA, TSLA, PLTR, every value",
+          "status": "pass"
         },
         {
           "id": "pool-loss-above-budget",
