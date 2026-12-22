@@ -355,7 +355,7 @@ describe("keeper on anvil over seven trading days", () => {
     await expectDayDone(DAY.TUE);
   }, 300_000);
 
-  test("Wednesday: every feed reverts, so no round is found and voidExpired voids the day", async () => {
+  test("Wednesday: every feed reverts: voidExpired voids the day, and Thursday is listed once they answer", async () => {
     const s = await session(DAY.WED2);
     await chain.at(s.openTs + 5);
     noAlerts(await idle(primary));
@@ -373,8 +373,21 @@ describe("keeper on anvil over seven trading days", () => {
     );
     expect(during.some((r) => r.noRound === true)).toBe(true);
     await chain.at(s.closeTs + 7_201 + 5);
-    noAlerts(await idle(primary));
+    const unreadable = await idle(primary);
+    // Thursday's listing reads the feed too: it is tried again later, with no alert for each try.
+    noAlerts(unreadable);
+    expect(
+      new Set(
+        unreadable
+          .filter((r) => r.action.kind === "listDay")
+          .map((r) => [r.status, r.errorName].join()),
+      ),
+    ).toEqual(new Set(["retry,FeedUnreadable"]));
     for (const f of feeds) await write(acct(0), f, mockProxyAbi, "setRevertAll", [false]);
+    await chain.at(s.closeTs + 9_000); // past the wait before the next try
+    noAlerts(await idle(primary));
+    for (const t of Object.values(tokens))
+      expect((await dayInfo(t, DAY.THU)).createdTs).toBeGreaterThan(0n);
     for (const t of Object.values(tokens)) {
       const r = await closeResult(t, DAY.WED2);
       expect([r.final_, r.dayVoid, r.roundId]).toEqual([true, 6, 0n]);

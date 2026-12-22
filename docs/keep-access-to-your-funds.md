@@ -12,7 +12,7 @@ No contract on this chain has been deployed yet, so addresses below are placehol
 
 ## What the guardian and the timelock can do
 
-Two roles can act on the contracts: the timelock (a 48-hour timelock held by a multisig, as the README describes) and the guardian. Each contract has its own immutable timelock address, set when it is deployed. Only the factory has a guardian. This is everything they can do, from the contract code.
+Two roles can act on the contracts: the timelock, held by a multisig, and the guardian. A change through the timelock waits before it takes effect: 1 hour during the launch period, 48 hours after it. The delay in force is `minDelay()` on the timelock contract, in seconds, and the pool page shows it. A short delay leaves you less time to withdraw before a change. Each contract has its own immutable timelock address, set when it is deployed. Only the factory has a guardian. This is everything they can do, from the contract code.
 
 Closari runs on Robinhood Chain (chain id 4663). Use an RPC for that chain.
 
@@ -49,7 +49,7 @@ Every function below is on a contract you can call from any wallet. None needs C
 | Market | `claim(account)` | Anyone. The payout goes to `account` | After the market resolved or voided, while `claimable(account)` is above zero. A resolved market pays 1 USDG per winning share. A voided market pays your shares at the void prices and refunds the fees you paid. Deferred claims are included |
 | Market | `claimMany(accounts)` | Anyone | The same, for several accounts of one market in one call |
 | Market | `sell(outcome, shares, minNet, deadline, builder)` | The share owner | While the market trades and before `haltTs`. It reverts while the token's multiplier or oracle state shows a pending corporate action. A very large sell that would push an outcome's price below the floor reverts `PriceOutOfBounds`: split it into smaller sells. `builder` can be the zero address |
-| House pool | `withdrawInstant(shares, receiver, minAssets)` | The pool share owner | When free cash, after the queued requests that rank ahead, covers the amount. It pays at once, less the exit fee. `minAssets` is your floor |
+| House pool | `withdrawInstant(shares, receiver, minAssets)` | The pool share owner | When free cash, after the queued requests that rank ahead, covers the amount. It pays at once, less the exit fee. `minAssets` is your floor. If others withdraw after a day's markets are listed, your share of that day's possible loss grows, up to your whole deposit |
 | House pool | `requestWithdraw(shares, receiver)` | The pool share owner | Any time. The shares move into the pool and the request cannot be cancelled. It is paid in queue order, with no exit fee, once it has matured (see "Safety nets") |
 | House pool | `claimWithdrawal(receiver)` | Anyone. The payout goes to `receiver` | While `owedWithdrawal(receiver)` is above zero |
 | Staking | `unstake(amount)` | The staker | Any time, except while the CLSR token itself refuses transfers (a pause or a blocklist). Pending stake (still warming up) is taken before mature stake |
