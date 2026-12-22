@@ -105,6 +105,7 @@ describe("test list", () => {
       readFileSync(join(import.meta.dir, "..", "..", "package.json"), "utf8"),
     );
     expect(notInCi(root.scripts, "").sort()).toEqual([
+      "backup:test",
       "keeper:e2e",
       "mcp:e2e",
       "services:e2e",
