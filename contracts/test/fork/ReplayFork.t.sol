@@ -65,7 +65,28 @@ contract ReplayForkTest is ReplayLogicTest {
         for (uint256 i; i < ours.length; ++i) {
             vm.makePersistent(ours[i]);
         }
+        _claimMarkets(day);
         vm.createSelectFork(rpc, blockAt[day[0].listedAt]);
+    }
+
+    /// @dev Before a contract is created, the chain is asked what stands at its address: three calls for each market. They
+    ///      are our own addresses, known in advance, so they are marked as ours while there is no fork yet. One wei makes
+    ///      an account known here; a market never looks at its balance.
+    function _claimMarkets(Day[] memory day) internal {
+        vm.deal(lister, 1);
+        vm.deal(keeper, 1);
+        (int16[] memory strikes,) = factory.template();
+        string memory m = vm.readFile(string.concat(data, "manifest.json"));
+        for (uint256 k; vm.keyExistsJson(m, string.concat(".tickers", _index(k))); ++k) {
+            address token = vm.parseJsonAddress(m, string.concat(".tickers", _index(k), ".token"));
+            for (uint256 i; i < day.length; ++i) {
+                for (uint256 j; j <= strikes.length; ++j) {
+                    address market = factory.predictMarket(token, day[i].dayId, j);
+                    vm.deal(market, 1);
+                    vm.makePersistent(market);
+                }
+            }
+        }
     }
 
     /// @dev To the block, not only to the time. The chain's own timestamp must be the dataset's.
@@ -78,10 +99,10 @@ contract ReplayForkTest is ReplayLogicTest {
         require(block.timestamp == ts, "the block has another timestamp than the dataset says");
     }
 
-    /// @dev The next roll would forget them.
-    function _afterListing(address[] memory markets) internal override {
+    /// @dev The next roll would forget a market that is not marked as ours.
+    function _afterListing(address[] memory markets) internal view override {
         for (uint256 i; i < markets.length; ++i) {
-            if (markets[i] != address(0)) vm.makePersistent(markets[i]);
+            require(markets[i] == address(0) || vm.isPersistent(markets[i]), "a market at an unexpected address");
         }
     }
 

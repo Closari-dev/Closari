@@ -9,7 +9,7 @@ import { keyOf, type Relay, startRelay } from "../../src/relay.ts";
 type Request = { id: number; method: string; params: unknown[] };
 let asked: Request[] = [];
 /** What the node does with the next calls: an HTTP status, or a JSON-RPC error. After that it answers. */
-let failures: (number | { code: number; message: string })[] = [];
+let failures: (number | { code: number; message: string; status?: number })[] = [];
 const node = Bun.serve({
   port: 0,
   async fetch(req) {
@@ -17,8 +17,12 @@ const node = Bun.serve({
     asked.push(body);
     const f = failures.shift();
     if (typeof f === "number") return new Response("", { status: f });
-    if (f) return Response.json({ jsonrpc: "2.0", id: body.id, error: f });
-    const result = body.method === "eth_getCode" ? "0x6001" : `answer ${asked.length}`;
+    if (f) {
+      const { status = 200, ...error } = f;
+      return Response.json({ jsonrpc: "2.0", id: body.id, error }, { status });
+    }
+    const code = body.params[0] === "0xempty" ? "0x" : "0x6001";
+    const result = body.method === "eth_getCode" ? code : `answer ${asked.length}`;
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
   },
 });
@@ -71,28 +75,51 @@ describe("the relay", () => {
     const at = (blockHash: string) => ({ blockHash, requireCanonical: false });
     for (let i = 0; i < 2; i++) await call(r, "eth_getStorageAt", "0xabc", "0x1", at("0x11"));
     await call(r, "eth_getStorageAt", "0xabc", "0x1", at("0x22"));
-    for (let i = 0; i < 2; i++) await call(r, "eth_getAccountInfo", "0xabc", at("0x11"));
-    expect(r.calls()).toBe(3);
+    expect(r.calls()).toBe(2);
   });
 
-  test("a method that the node does not have costs one call in all runs", async () => {
-    failures = [{ code: -32601, message: "the method does not exist" }];
+  test("what forge can do without is answered here, and costs nothing", async () => {
     const r = relay();
-    for (const a of ["0xabc", "0xdef"])
-      expect((await call(r, "eth_getAccountInfo", a, "0x64")).error?.message).toContain(
-        "does not exist",
-      );
-    expect(r.calls()).toBe(1);
-    expect(r.refused()).toBeNull();
-    await r.stop();
-    await call(relay(), "eth_getAccountInfo", "0x123", "0x64");
-    expect(asked).toHaveLength(1);
-  });
-
-  test("forge's question whether this is anvil costs nothing", async () => {
-    const r = relay();
-    expect((await call(r, "anvil_nodeInfo")).error?.message).toBe("this is not anvil");
+    for (const method of ["eth_getAccountInfo", "anvil_nodeInfo", "anvil_metadata"])
+      expect((await call(r, method, "0xabc", "0x64")).error).toEqual({
+        code: -32601,
+        message: "method not found",
+      } as never);
     expect(r.calls()).toBe(0);
+    expect(r.refused()).toBeNull();
+  });
+
+  test("a refusal in a JSON-RPC body is final, whatever the HTTP status", async () => {
+    // As the archive RPC of chain 4663 answers for a method that it does not have.
+    const message = "eth_foo is not available on this network. See https://docs.example/secret-key";
+    failures = [{ status: 400, code: -32600, message }];
+    const r = relay();
+    expect((await call(r, "eth_foo")).error).toEqual({
+      code: -32600,
+      message: "eth_foo is not available on this network. See <url>",
+    } as never);
+    expect(r.calls()).toBe(1);
+    expect(log).toEqual([]);
+    expect(r.refused()).toStartWith("the archive RPC refused eth_foo: eth_foo is not available");
+  });
+
+  test("a refusal without a body is final too, except where the status asks for patience", async () => {
+    failures = [401];
+    const r = relay();
+    expect((await call(r, "eth_blockNumber")).error?.message).toBe("HTTP 401");
+    expect(r.calls()).toBe(1);
+    failures = [503, { status: 429, code: -32600, message: "slow down" }];
+    expect((await call(r, "eth_blockNumber")).result).toBe("answer 4");
+    expect(r.calls()).toBe(4);
+  });
+
+  test("one that gives up says on which method", async () => {
+    failures = Array(6).fill(503);
+    const r = relay();
+    const said = "the archive RPC failed 6 times in a row on eth_getBalance (HTTP 503)";
+    expect((await call(r, "eth_getBalance", "0xabc", "0x64")).error?.message).toBe(said);
+    expect(r.refused()).toBe(said);
+    expect(r.calls()).toBe(6);
   });
 
   test("what can change is asked again", async () => {
@@ -107,6 +134,15 @@ describe("the relay", () => {
     expect((await call(r, "eth_getCode", "0xAbC", "0x64")).result).toBe("0x6001");
     expect((await call(r, "eth_getCode", "0xabc", "0x99")).result).toBe("0x6001");
     expect(r.calls()).toBe(1);
+  });
+
+  test("an account without code is kept for its block only", async () => {
+    const r = relay();
+    for (const at of ["0x64", "0x64", "0x65"])
+      expect((await call(r, "eth_getCode", "0xempty", at)).result).toBe("0x");
+    expect(r.calls()).toBe(2);
+    await call(r, "eth_getCode", "0xabc", "latest");
+    expect(r.calls()).toBe(3);
   });
 
   test("the limit holds over all runs, and says so", async () => {
@@ -127,8 +163,8 @@ describe("the relay", () => {
     expect((await call(r, "eth_blockNumber")).result).toBe("answer 3");
     expect(r.calls()).toBe(3);
     expect(log).toEqual([
-      "archive RPC: HTTP 429, trying again in 0.001 s",
-      "archive RPC: code -32005, trying again in 0.002 s",
+      "archive RPC: eth_blockNumber: HTTP 429, trying again in 0.001 s",
+      "archive RPC: eth_blockNumber: HTTP 200, code -32005, trying again in 0.002 s",
     ]);
   });
 

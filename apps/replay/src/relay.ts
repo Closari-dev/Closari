@@ -8,8 +8,11 @@ const ATTEMPTS = 6;
 /** JSON-RPC codes with which nodes ask for patience: a rate limit, or a request that they could not handle in time. */
 const BUSY = new Set([429, -32005, -32016, -32097]);
 const NOT_FOUND = -32601;
+/** The same by HTTP status, beside every 5xx: a timeout, or too many requests. */
+const PATIENCE = new Set([408, 429]);
 
 type Request = { id?: unknown; method?: unknown; params?: unknown };
+type Body = { result?: unknown; error?: { code?: number; message?: string } };
 type Answer = { result: unknown } | { error: { code: number; message: string } };
 
 /** What an answer may be kept under; null when it can change. The code of a contract is the same in every block: it can only
@@ -26,13 +29,12 @@ export function keyOf(method: string, params: readonly unknown[]): string | null
     case "net_version":
       return method;
     case "eth_getCode":
-      return `${method} ${String(params[0]).toLowerCase()}`;
+      return block(params.at(-1)) ? `${method} ${String(params[0]).toLowerCase()}` : null;
     case "eth_getBlockByNumber":
       return hex(params[0]) ? `${method} ${JSON.stringify(params)}` : null;
     case "eth_getStorageAt":
     case "eth_getBalance":
     case "eth_getTransactionCount":
-    case "eth_getAccountInfo":
     case "eth_call":
       return block(params.at(-1)) ? `${method} ${JSON.stringify(params)}` : null;
     default:
@@ -78,31 +80,29 @@ export function startRelay(o: {
           body: JSON.stringify({ jsonrpc: "2.0", id: calls, method, params }),
           signal: AbortSignal.timeout(30_000),
         });
-        const body = res.ok
-          ? ((await res.json()) as Partial<Record<"result" | "error", unknown>>)
-          : null;
+        // A JSON-RPC body is an answer, whatever the HTTP status is: some nodes refuse a method with a 400.
+        const body = (await res.json().catch(() => null)) as Body | null;
         await Bun.sleep(o.pauseMs);
-        const error = body?.error as { code?: number; message?: string } | undefined;
-        if (body && !error) return { result: body.result ?? null };
-        if (error && !BUSY.has(error.code ?? 0)) {
+        const error = body?.error;
+        if (res.ok && body && !error) return { result: body.result ?? null };
+        const patience = res.ok ? !body : PATIENCE.has(res.status) || res.status >= 500;
+        if (!patience && !BUSY.has(error?.code ?? 0)) {
           // The node's own words, without anything that looks like an address of it.
-          const message = safeErrorText({ shortMessage: String(error.message) });
-          const answer = { error: { code: error.code ?? -32000, message } };
-          // forge asks for eth_getAccountInfo and does without it. That the node does not have it is worth one call.
-          if (error.code === NOT_FOUND) cache.put(`no ${method}`, answer);
-          else refused = `the archive RPC answered ${method} with: ${message}`;
-          return answer;
+          const said = error ? String(error.message) : `HTTP ${res.status}`;
+          const message = safeErrorText({ shortMessage: said });
+          refused = `the archive RPC refused ${method}: ${message}`;
+          return { error: { code: error?.code ?? -32000, message } };
         }
-        why = error ? `code ${error.code}` : `HTTP ${res.status}`;
+        why = error ? `HTTP ${res.status}, code ${error.code}` : `HTTP ${res.status}`;
       } catch (e) {
         why = safeErrorText(e);
       }
       if (attempt === ATTEMPTS) {
-        refused = `the archive RPC failed ${ATTEMPTS} times in a row (${why})`;
+        refused = `the archive RPC failed ${ATTEMPTS} times in a row on ${method} (${why})`;
         return { error: { code: -32000, message: refused } };
       }
       const wait = o.retryMs * 2 ** (attempt - 1);
-      log(`archive RPC: ${why}, trying again in ${wait / 1_000} s`);
+      log(`archive RPC: ${method}: ${why}, trying again in ${wait / 1_000} s`);
       await Bun.sleep(wait);
     }
   }
@@ -110,17 +110,19 @@ export function startRelay(o: {
   let queue: Promise<unknown> = Promise.resolve();
   /** One after the other: a question that waited may have been answered meanwhile. */
   function answer(method: string, params: readonly unknown[]): Promise<Answer> {
-    // forge asks every node on this machine whether it is anvil. This one is not.
-    if (method.startsWith("anvil_"))
-      return Promise.resolve({ error: { code: NOT_FOUND, message: "this is not anvil" } });
+    // forge asks every node on this machine whether it is anvil, and for an account in one call where a node offers that.
+    // Told that there is no such method, it goes on with the three calls that every node has.
+    if (method.startsWith("anvil_") || method === "eth_getAccountInfo")
+      return Promise.resolve({ error: { code: NOT_FOUND, message: "method not found" } });
     const turn = queue.then(async (): Promise<Answer> => {
       const key = keyOf(method, params);
-      const known =
-        cache.get<Answer>(`no ${method}`) ?? (key === null ? undefined : cache.get<Answer>(key));
+      // An account without code can get some later: that answer is kept for its block only.
+      const here = `${method} ${JSON.stringify(params)}`;
+      const known = key === null ? undefined : (cache.get<Answer>(key) ?? cache.get<Answer>(here));
       if (known) return known;
       const a = await ask(method, params);
       const empty = method === "eth_getCode" && "result" in a && a.result === "0x";
-      if (key !== null && "result" in a && a.result !== null && !empty) cache.put(key, a);
+      if (key !== null && "result" in a && a.result !== null) cache.put(empty ? here : key, a);
       if (method === "eth_getBlockByNumber" && !seen.has(String(params[0]))) {
         seen.add(String(params[0]));
         log(`block ${Number(params[0])}: ${calls} archive calls so far`);
