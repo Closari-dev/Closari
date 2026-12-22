@@ -78,6 +78,7 @@ export function encodeMarket(r: MarketRow) {
   const ticker = r.ticker ?? toAddress(r.token);
   const date = calendar.isoOf(r.day_id);
   const haltTs = enc.ts(r.halt_ts) as number;
+  const closeTs = enc.ts(r.close_ts) as number;
   return {
     address: toAddress(r.address),
     token: toAddress(r.token),
@@ -107,7 +108,7 @@ export function encodeMarket(r: MarketRow) {
     createdTs: enc.ts(r.created_ts),
     openTs: enc.ts(r.open_ts),
     haltTs,
-    closeTs: enc.ts(r.close_ts),
+    closeTs,
     lastPricesWad: r.last_prices ?? r.prior_wad,
     volume: r.volume,
     trades: Number(r.trades),
@@ -116,7 +117,7 @@ export function encodeMarket(r: MarketRow) {
       text: CLOSE_RULE_TEXT,
       settlement: SETTLEMENT_RULE,
       outcome: outcomeRule(kind, ticker, date, r.edges_price8),
-      halt: haltRule(haltTs),
+      halt: haltRule(haltTs, closeTs),
       void: VOID_RULE,
     },
   };

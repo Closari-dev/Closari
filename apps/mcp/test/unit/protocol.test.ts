@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { poolCopy } from "@closari/core";
 import {
   checkAccess,
   createApiKey,
@@ -30,6 +31,20 @@ describe("protocol tools", () => {
       expect(textOf(r)).toContain(want);
       await s.close();
     }
+  });
+
+  test("the pool says who funds it, on the tool and in its answer, and offers no deposit", async () => {
+    const s = await connect([{ method: "GET", path: "/v1/pool", body: env({ freeCash: "1" }) }], {
+      tools: [getPool],
+    });
+    const text = textOf(await s.client.callTool({ name: "closari_get_pool", arguments: {} }));
+    const { tools: listed } = await s.client.listTools();
+    for (const t of [text, listed[0]?.description ?? ""]) {
+      expect(t).toContain(poolCopy.POOL_FUNDING);
+      expect(t).not.toMatch(/funded by its users|opening progress|your whole deposit/);
+    }
+    expect(text).toContain(poolCopy.CONTRACT_REVIEW);
+    await s.close();
   });
 
   test("pool, status and stats pass through", async () => {

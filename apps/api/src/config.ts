@@ -35,8 +35,6 @@ export type ApiConfig = {
   maxFeeGwei?: bigint;
   alertWebhooks: AlertWebhooks;
   rpcBatchSize: number;
-  /** The pool size at which markets open (USDG base units); unset: no opening progress is served. */
-  poolOpeningUsdg?: bigint;
 };
 
 const list = (v: string | undefined) =>
@@ -65,10 +63,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
   const relayDailyMax = r.int("RELAY_DAILY_MAX", 500, 1);
   const relayMaxGas = r.big("RELAY_MAX_GAS", RELAY_MAX_GAS_DEFAULT) ?? RELAY_MAX_GAS_DEFAULT;
   if (relayMaxGas < 21_000n) r.problems.push("RELAY_MAX_GAS must be at least 21000");
-  const poolOpeningUsdg = r.big("POOL_OPENING_USDG");
   // 7150 would mean 0.00715 USDG: an amount under 1 USDG is taken for one that lacks its six decimals.
-  if (poolOpeningUsdg !== undefined && poolOpeningUsdg < 1_000_000n)
-    r.problems.push("POOL_OPENING_USDG must be in base units (6 decimals), at least 1000000");
   const cfg: ApiConfig = {
     databaseUrl: r.postgres("DATABASE_URL"),
     rpcUrl: r.req("RPC_URL"),
@@ -99,7 +94,6 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     maxFeeGwei: r.big("MAX_FEE_GWEI"),
     alertWebhooks: alertWebhooks(r),
     rpcBatchSize: r.int("RPC_BATCH_SIZE", 100, 1),
-    poolOpeningUsdg,
   };
   if (r.problems.length) throw new ServiceConfigError("api", r.problems);
   return cfg;

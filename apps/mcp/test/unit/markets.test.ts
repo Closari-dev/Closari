@@ -62,12 +62,54 @@ describe("market read tools", () => {
     }>(r);
     expect(sc.display.impliedChance).toEqual(["0.3760", "0.6241"]);
     expect(sc.data.rule.void).toContain("not at cost");
-    expect(
-      textOf(r).startsWith(
-        `NVDA ABOVE market for 2026-11-25, TRADING, halts at ${isoTime(MARKET.haltTs)}.`,
-      ),
-    ).toBe(true);
     await s.close();
+  });
+  // From the open until the result after the close a market keeps the state TRADING and takes no trade (M9 H1).
+  test("a market says whether it can be traded now, not only its state", async () => {
+    const halt = isoTime(MARKET.haltTs);
+    const close = isoTime(MARKET.closeTs);
+    for (const [now, state, open, want] of [
+      [MARKET.haltTs - 1, "TRADING", true, `TRADING, open for trading until ${halt}.`],
+      [
+        MARKET.haltTs,
+        "TRADING",
+        false,
+        `TRADING, but trading ended at ${halt}; the result follows after the close at ${close}.`,
+      ],
+      [MARKET.closeTs + 600, "RESOLVED", false, `RESOLVED; trading ended at ${halt}.`],
+      // A guardian can void a market before its halt.
+      [MARKET.haltTs - 1, "VOIDED", false, "VOIDED."],
+    ] as const) {
+      const detail = { ...MARKET_DETAIL, live: { ...MARKET_DETAIL.live, state } };
+      const s = await connect([{ method: "GET", path: `/v1/markets/${M}`, body: env(detail) }], {
+        tools,
+        now: () => now,
+      });
+      const r = await s.client.callTool({ name: "closari_get_market", arguments: { address: M } });
+      expect(textOf(r).startsWith(`NVDA ABOVE market for 2026-11-25, ${want}\n`)).toBe(true);
+      const { display } = structured<{ display: Record<string, unknown> }>(r);
+      expect([display.openForTrading, display.closeTime]).toEqual([open, close]);
+      await s.close();
+    }
+  });
+  test("a list says how many of its markets can be traded now", async () => {
+    const list = [MARKET, { ...MARKET, haltTs: MARKET.haltTs + 86_400 }];
+    for (const [now, open] of [
+      [MARKET.haltTs - 1, [true, true]],
+      [MARKET.haltTs, [false, true]],
+      [MARKET.haltTs + 86_400, [false, false]],
+    ] as const) {
+      const s = await connect([{ method: "GET", path: "/v1/markets", body: env(list) }], {
+        tools,
+        now: () => now,
+      });
+      const r = await s.client.callTool({ name: "closari_list_markets", arguments: {} });
+      const n = open.filter(Boolean).length;
+      expect(textOf(r).startsWith(`2 markets, ${n} open for trading.`)).toBe(true);
+      const { display } = structured<{ display: { markets: { openForTrading: boolean }[] } }>(r);
+      expect(display.markets.map((m) => m.openForTrading)).toEqual([...open]);
+      await s.close();
+    }
   });
   test("closari_quote converts whole shares and formats the cost", async () => {
     const s = await connect([{ method: "GET", path: `/v1/markets/${M}/quote`, body: env(QUOTE) }], {

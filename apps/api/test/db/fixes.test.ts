@@ -2,11 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { alertStore, tsParam } from "@closari/db";
 import { ensureRoles, freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { bundleFindings, feedFindings } from "@closari/indexer";
-import { CONTRACTS, SCENARIO as S, seedFull } from "@closari/indexer/testing";
+import { SCENARIO as S, seedFull } from "@closari/indexer/testing";
 import { alertRow } from "@closari/service";
 import { z } from "zod";
 import { createApp } from "../../src/app.ts";
-import { rpcChain } from "../../src/chain.ts";
 import { proc, runProc } from "../../src/procs/registry.ts";
 import { RELAY_COUNTED } from "../../src/trade/relay.ts";
 import { call, NOW, stubChain, testDeps, trpcGet } from "../support.ts";
@@ -394,24 +393,6 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
       await t.sql`delete from alerts where key in ${t.sql(keys)}`;
       await t.sql`update proof_bundles set level = 2`;
     }
-  });
-
-  test("pool: depositFreezeFrom is null when no freeze is set (type(uint64).max), else the time", async () => {
-    const client = (freeze: bigint) =>
-      ({
-        getBlock: async () => ({ number: 40n, timestamp: BigInt(NOW) }),
-        readContract: async ({ functionName }: { functionName: string }) => {
-          if (functionName === "freezeFrom") return freeze;
-          if (functionName === "limits") return [75, 4_000, 25];
-          return 0n;
-        },
-      }) as never;
-    const at = async (freeze: bigint) => {
-      const app = createApp(testDeps(t.sql, { chain: rpcChain(client(freeze), CONTRACTS) }));
-      return (await json(call(app, "/v1/pool"))).data.depositFreezeFrom;
-    };
-    expect(await at(2n ** 64n - 1n)).toBeNull();
-    expect(await at(BigInt(S.close - 1_800))).toBe(S.close - 1_800);
   });
 
   test("relays today count sent, mined, reverted and superseded alike in accounts, status and the caps (M4)", async () => {

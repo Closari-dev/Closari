@@ -3,6 +3,7 @@ import {
   dayIdOf,
   haltTs,
   isoOf,
+  LISTING_ENDS_BEFORE_OPEN,
   rampStartTs,
   sessionFor,
   sessionsBetween,
@@ -62,6 +63,10 @@ describe("NYSE calendar", () => {
     expect(s.openTs).toBe(1795444200);
     expect(haltTs(s)).toBe(1795444200); // trading ends at the open
     expect(rampStartTs(s)).toBe(1795444200 - 1800);
+  });
+
+  test("listing ends an hour before the open, so a market has its whole fee ramp and void average", () => {
+    expect(LISTING_ENDS_BEFORE_OPEN).toBe(3_600);
   });
 
   test("day ids round-trip and ranges are bounded", () => {

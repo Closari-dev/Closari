@@ -21,13 +21,14 @@ export const MARKET_ADDR: Address = "0x00000000000000000000000000000000000000A1"
 export const USDG_ADDR: Address = "0x00000000000000000000000000000000000000b2";
 export const PERMIT2: Address = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
-const HALT = 1_795_639_800;
+const HALT = 1_795_617_000; // Wed 2026-11-25 09:30 ET, the open: trading ends
+const CLOSE = 1_795_640_400; // 16:00 ET: the result follows
 
 export const RULE = {
   text: settlement.CLOSE_RULE_TEXT,
   settlement: settlement.SETTLEMENT_RULE,
   outcome: "Outcome 1 if the NVDA settlement price for 2026-11-25 is above 190.00, else outcome 0.",
-  halt: "Trading halts at 2026-11-25T20:50:00.000Z.",
+  halt: "Trading ends at 2026-11-25T14:30:00.000Z, when the US market opens on that day. The result follows after the close at 2026-11-25T21:00:00.000Z.",
   void: settlement.VOID_RULE,
 };
 
@@ -44,6 +45,7 @@ export const MARKET: Market = {
   winner: null,
   voidReason: null,
   haltTs: HALT,
+  closeTs: CLOSE,
   lastPricesWad: ["380000000000000000", "620000000000000000"],
   volume: "1250000000",
   rule: RULE,
@@ -55,7 +57,7 @@ export const MARKET_DETAIL: MarketDetail = {
 
 export const QUOTE: Quote = {
   block: 121,
-  blockTs: 1_795_630_000,
+  blockTs: 1_795_610_000,
   side: "buy",
   outcome: 1,
   shares: "100000000",
@@ -79,7 +81,7 @@ export const INTENT = {
   outcome: 1,
   shares: "100000000",
   maxTotal: "63035661",
-  deadline: "1795630120",
+  deadline: "1795610120",
   builder: ZERO,
   salt: `0x${"5a".repeat(32)}` as Hex,
 };
