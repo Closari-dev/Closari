@@ -118,6 +118,6 @@ export function viemChainReader(client: PublicClient, archive: boolean): ChainRe
       ]);
       return { uiMultiplier, newUIMultiplier, effectiveAt, oraclePaused };
     },
-    blockNumber: () => client.getBlockNumber(),
+    blockNumber: () => client.getBlockNumber({ cacheTime: 0 }),
   };
 }

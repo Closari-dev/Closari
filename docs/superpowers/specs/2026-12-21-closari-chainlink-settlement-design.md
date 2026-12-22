@@ -559,6 +559,19 @@ can re-check it with an RPC; an archive RPC adds the settlement-block view.
 | 2 | any RPC | Level 1, plus `getRoundData` through the proxy, from current state, returns the same round, the same next round (or, for `latest`, a next round now written after the bell or none yet), and the same phase evidence. Rounds never change once written, so current state is enough |
 | 3 | an archive RPC | Level 2, plus reads at the settlement block: `latestRoundData` as the oracle saw it, and the token's `uiMultiplier`, `newUIMultiplier`, `effectiveAt` and `oraclePaused`, so corporate-action and pause voids are recomputed instead of taken from the chain |
 
+Rules added by the final review (2026-12-22):
+
+- **A reader that cannot answer is not a failed check.** The reader's latest block is read once, before the chain
+  checks. When the RPC does not answer, or its latest block is before `finalBlock`, no chain check runs: a node that
+  lags answers zeros for rounds it has not seen, which would read as a false record. `rpc` stays `none`, a note says
+  which of the two it was, and the level and `ok` are those of the record alone.
+- **A record without a market is refused** (level 0, malformed). The factory lists no day without an open market
+  (`NoMarketsOpened`), and every market check passes on an empty list.
+- **The markets are the record's word.** At every level a note says that the market list and the markets' on-chain
+  states come from the record and were not read from the chain.
+- **Phase end.** At level 1 the record does not show whether the old phase had a later round before the bell. A note
+  says so; level 2 reads that round.
+
 Level wording for the site (no banned word, no overstatement):
 
 | Level | Sentence |

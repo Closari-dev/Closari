@@ -27,7 +27,7 @@ import {
   tieZoneBounds,
 } from "../settlement/rules.ts";
 
-export const VERIFIER_VERSION = "core-chainlink-2";
+export const VERIFIER_VERSION = "core-chainlink-3";
 
 export type EvidenceRound = {
   roundId: string;
@@ -128,9 +128,18 @@ export type ChainReader = {
   latestRoundData(feed: Address, block?: bigint): Promise<RoundData | null>;
   /** Throws when the state cannot be read. */
   tokenState(token: Address, block: bigint): Promise<TokenState>;
+  /** The latest block, read now (never a cached one): it decides whether the chain checks run. */
   blockNumber(): Promise<bigint>;
 };
-export type BundleCheck = Verification & { close: CloseResult; markets: Recomputed[] };
+/** Why nothing was read through a reader for a record that passes level 1: its RPC did not answer for the latest
+ *  block, or that block is before the settlement block. */
+export type ChainUnread = "noAnswer" | "behind";
+export type BundleCheck = Verification & {
+  close: CloseResult;
+  markets: Recomputed[];
+  /** Null when the chain checks ran, without a reader, and for a record with nothing to read from the chain. */
+  chainUnread: ChainUnread | null;
+};
 
 const LEVEL1 = [
   "close.round",
@@ -201,6 +210,7 @@ export function bundleProblems(b: Bundle): string[] {
     want((VOID_REASONS as readonly string[]).includes(c.dayVoid), "close.dayVoid");
     want(INT.test(c.price8), "close.price8");
     want(c.finalKind === "settled" || c.finalKind === "expired", "close.finalKind");
+    want(c.finalBlock === null || (isInt(c.finalBlock) && c.finalBlock >= 0), "close.finalBlock");
     if (c.round)
       want(
         UINT.test(c.round.roundId) &&
@@ -232,6 +242,9 @@ export function bundleProblems(b: Bundle): string[] {
         "close.guards fields",
       );
     want(Array.isArray(b.markets), "markets");
+    // MarketFactory.listDay reverts NoMarketsOpened: a day without a market is an incomplete record, and every market
+    // check passes on an empty list.
+    want(b.markets.length > 0, "the record lists no market, and a listed day always has one");
     b.markets.forEach((m, i) => {
       const at = `markets[${i}]`;
       want(ADDR.test(m.address), `${at}.address`);
@@ -269,8 +282,14 @@ function failed(notes: string[]): BundleCheck {
     verifiedAtBlock: 0,
     close: { price8: 0n, dayVoid: VoidReason.NONE },
     markets: [],
+    chainUnread: null,
   };
 }
+
+const MARKETS_NOTE =
+  "The market list and the markets' on-chain states come from this record; they were not read from the chain.";
+const PHASE_END_NOTE =
+  "This record does not show whether the old phase had a later round before the bell; level 2 reads that from the feed.";
 
 /** Never throws: a malformed bundle or a failing reader gives a lower level with notes. */
 export async function verifyBundle(b: Bundle, reader?: ChainReader): Promise<BundleCheck> {
@@ -336,15 +355,18 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
   let level: 0 | 1 | 2 | 3 = 0;
   let rpc: Verification["rpc"] = "none";
   let verifiedAtBlock = 0;
+  let chainUnread: ChainUnread | null = null;
   if (kind === "expired") {
     level = all(EXPIRED) ? 1 : 0;
     if (reader) notes.push("An expired day has no round, so nothing was read from the chain.");
   }
   if (kind === "evidence" && all(LEVEL1)) {
     level = 1;
-    if (reader) {
+    const head = reader ? await headFor(reader, c.finalBlock, notes) : null;
+    if (typeof head === "string") chainUnread = head;
+    else if (reader && head !== null) {
       rpc = "current";
-      verifiedAtBlock = Number(await reader.blockNumber().catch(() => 0n));
+      verifiedAtBlock = Number(head);
       await chainChecks(b, reader, checks, notes);
       if (all(LEVEL2)) {
         level = 2;
@@ -355,7 +377,10 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
         }
       }
     }
+    if (c.after?.kind === "phaseEnd" && checks["chain.after"] === undefined)
+      notes.push(PHASE_END_NOTE);
   }
+  notes.push(MARKETS_NOTE);
   return {
     level,
     ok: Object.values(checks).every(Boolean),
@@ -373,7 +398,34 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
     verifiedAtBlock,
     close,
     markets,
+    chainUnread,
   };
+}
+
+/** The reader's latest block, read once before the chain checks, or why that chain cannot show this settlement. A node
+ *  that lags answers zeros for the rounds it has not seen, which would read as a false record: that is the reader's
+ *  shortfall, so the chain checks do not run and the result stays that of the record alone. */
+async function headFor(
+  reader: ChainReader,
+  finalBlock: number | null,
+  notes: string[],
+): Promise<bigint | ChainUnread> {
+  let head: bigint;
+  try {
+    head = await reader.blockNumber();
+  } catch (e) {
+    notes.push(
+      `The RPC did not answer for its latest block (${safeErrorText(e)}), so the chain checks were not run.`,
+    );
+    return "noAnswer";
+  }
+  if (finalBlock !== null && head < BigInt(finalBlock)) {
+    notes.push(
+      `The RPC is behind the settlement block: its latest block is ${head}, and the day settled in block ${finalBlock}. The chain checks were not run.`,
+    );
+    return "behind";
+  }
+  return head;
 }
 
 /** §4.1 to §4.4 on the record alone. */
@@ -454,7 +506,7 @@ function recomputeMarkets(b: Bundle, close: CloseResult, notes: string[]): Recom
         : o.state === m.state && o.winner === m.winner && o.voidReason === m.voidReason;
     return { ...o, matches };
   });
-  if (guardian) notes.push("Guardian voids are taken from the chain, not recomputed.");
+  if (guardian) notes.push("Guardian voids are taken from this record, not recomputed.");
   return out;
 }
 
