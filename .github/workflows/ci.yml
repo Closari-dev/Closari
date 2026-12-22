@@ -26,6 +26,8 @@ jobs:
       # The database tests in it skip here; the services job runs them.
       - run: bun run test:ts
       - run: bun run checks
+      # A finding is fixed, or accepted with a row in security/triage.md and `--ignore <advisory>` here.
+      - run: bun audit --audit-level high
       - run: bun run --cwd packages/db drift
       - run: bun run contracts:build && bun run abi:check
       - name: gitleaks

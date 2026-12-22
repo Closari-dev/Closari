@@ -41,6 +41,9 @@
     "mcp:http": "bun run apps/mcp/src/main-http.ts",
     "mcp:e2e": "bun test apps/mcp/test/e2e --timeout 900000"
   },
+  "overrides": {
+    "ws": "8.23.0"
+  },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
     "@types/bun": "1.4.2",
