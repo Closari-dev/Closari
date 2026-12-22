@@ -236,6 +236,7 @@ Checks (as CI runs them; it also scans the history for secrets with gitleaks):
     bun run static                                  # Slither and Wake against the triage file
     bun run keeper:e2e                              # the daily cycle on anvil
     bun run services:test && bun run services:e2e   # indexer and API; TEST_DATABASE_URL names a TimescaleDB server
+    bun run mcp:e2e                                 # the MCP server on the same stack, and its recovery mode on anvil
     bun run site:build:live && node apps/site/verification/bundle-check.mjs --live
     bun run site:build && bun run site:check
     bun run site:e2e                                # Playwright on anvil

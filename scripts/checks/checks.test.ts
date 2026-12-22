@@ -43,7 +43,7 @@ import {
   wakeEnv,
   wakeFindings,
 } from "./check-static.ts";
-import { ciRunsTheList, testedPaths, unlistedTests } from "./check-test-list.ts";
+import { isBunTest, notInCi, testedPaths, unlistedTests } from "./check-test-list.ts";
 
 describe("test list", () => {
   const scripts = {
@@ -86,9 +86,47 @@ describe("test list", () => {
     expect(unlistedTests(s, ["apps/a/test/unit/y.test.ts"])).toHaveLength(1);
   });
 
-  test("CI must run the root script, not a list of its own", () => {
-    expect(ciRunsTheList("    steps:\n      - run: bun run test:ts\n")).toBe(true);
-    expect(ciRunsTheList("      - run: bun test scripts/checks packages\n")).toBe(false);
+  test("CI must run every root script with tests, not a list of its own", () => {
+    const step = (name: string) => `      - run: bun run ${name}\n`;
+    const ci = `    steps:\n${step("test:ts")}${step("services:test")}${step("site:e2e")}`;
+    expect(notInCi(scripts, ci)).toEqual([]);
+    expect(notInCi(scripts, `${step("test:ts")}${step("site:e2e")}`)).toEqual(["services:test"]);
+    expect(notInCi(scripts, "      - run: bun test scripts/checks packages\n")).toEqual([
+      "test:ts",
+      "services:test",
+      "site:e2e",
+    ]);
+    // A comment, or a script whose name only starts the same, runs nothing.
+    expect(notInCi({ a: "bun test x" }, `      # - run: bun run a\n${step("a:b")}`)).toContain("a");
+  });
+
+  test("this repository's own suites are all among them", () => {
+    const root = JSON.parse(
+      readFileSync(join(import.meta.dir, "..", "..", "package.json"), "utf8"),
+    );
+    expect(notInCi(root.scripts, "").sort()).toEqual([
+      "keeper:e2e",
+      "mcp:e2e",
+      "services:e2e",
+      "services:test",
+      "site:e2e",
+      "test:ts",
+    ]);
+  });
+
+  test("every file name that `bun test` picks up counts, except the Playwright specs", () => {
+    for (const ext of ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"])
+      for (const name of ["x.test", "x_test", "x.spec", "x_spec"])
+        expect(isBunTest(`apps/a/test/unit/${name}.${ext}`)).toBe(true);
+    for (const f of [
+      "apps/site/test/e2e/smoke.spec.ts",
+      "apps/a/src/test.ts",
+      "apps/a/src/latest.ts",
+      "apps/a/test/x.test.json",
+      "contracts/test/X.t.sol",
+    ])
+      expect(isBunTest(f)).toBe(false);
+    expect(isBunTest("apps/site/test/unit/x.spec.ts")).toBe(true);
   });
 });
 
