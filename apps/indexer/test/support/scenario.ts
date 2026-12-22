@@ -175,6 +175,7 @@ export function scenarioLogs(): Log[] {
     ),
     trade(S.unknownMarket, S.alice, 1, true, 1n, 1n, 0n, A(0), [1n, 1n], 17),
     L(housePoolAbi, "WithdrawQueued", { id: 1n, owner: S.lp, shares: 5_000n * E6 }, at(C.pool, 18)),
+    L(housePoolAbi, "TransferBooked", { amount: 500n * E6 }, at(C.pool, 18, 1)),
     L(clsrStakingAbi, "Staked", { account: S.alice, amount: 1_000n * E18 }, at(C.staking, 20)),
     L(feeRouterAbi, "BountyFunded", { from: S.funder, amount: 100n * E6 }, at(C.router, 21)),
     L(

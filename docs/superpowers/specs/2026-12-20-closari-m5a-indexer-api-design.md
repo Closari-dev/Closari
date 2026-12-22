@@ -127,7 +127,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | P22 | Settlement actions | `settleMarkets` gives one row per transaction; a final in the same transaction as a tier A submission adds none | D6 | planning |
 | P23 | Services e2e | One trading day for two tokens; a tier B close and a tie-zone void forced with `MockSource.plan` | §12 | planning |
 | P24 | Build deadline | Head time + 120 s, capped at `haltTs − 1` | §8.4 | planning |
-| P25 | `pool.get` change fields | Each NAV-per-share change reads `{ before, now, changeBps }`: `before` replaces the plan's `then` (an object with a `then` field is mistaken for a promise) | §8.2 | planning |
+| P25 | `pool.get` change fields | Each NAV-per-share change reads `{ before, now, changeBps }`: `before` replaces the plan's `then` (an object with a `then` field is mistaken for a promise). M9: `changeBps` and the pool return leave out USDG booked by `bookTransfer`, as if it had been a deposit at that moment: the later value counts for the part (value after the booking − amount) / value after the booking; null when that value was not read | §8.2 | planning |
 
 ## 3. Packages
 
@@ -159,7 +159,7 @@ Events ingested, all from the generated ABIs in `@closari/core`:
 | Factory | `DayListed`, `MarketSkipped`, `ListingPaused`, `SkipSet`, `TemplateSet`, `ListingBountySet`, `FeesSet`, `GuardianVoided` |
 | Market (topic filter, D10) | `Trade`, `Resolved`, `Voided`, `Claimed`, `ClaimDeferred`, `Swept` |
 | Oracle | `CloseSubmitted`, `CrossCheck`, `DayFinal`, `OpenRecorded`, `OpenFinal`, `BountiesSet` |
-| Pool | `Deposit`, `WithdrawInstant`, `WithdrawQueued`, `WithdrawProcessed`, `Allocated`, `Swept`, `WithdrawDeferred`, `WithdrawClaimed`, `LimitsSet` |
+| Pool | `Deposit`, `WithdrawInstant`, `WithdrawQueued`, `WithdrawProcessed`, `Allocated`, `Swept`, `WithdrawDeferred`, `WithdrawClaimed`, `TransferBooked` (M9), `LimitsSet` |
 | Router | `Distributed`, `BountyFunded`, `BountyCredited`, `BuilderClaimed`, `TreasuryClaimed`, `TreasurySet`, `PayoutDeferred` |
 | Staking | `Staked`, `Unstaked`, `TiersSet` |
 

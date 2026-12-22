@@ -129,6 +129,23 @@ export function poolSolvency(p: PoolLive): Finding[] {
   return out;
 }
 
+/** Less than this is dust: anybody can send some, and nobody will book it. */
+export const UNBOOKED_MIN = 1_000_000n;
+/** USDG that came by a plain transfer does not count until the depositor books it (bookTransfer). */
+export function poolUnbooked(
+  p: Pick<PoolLive, "usdgBalance" | "freeCash" | "owedTotal">,
+): Finding | null {
+  const amount = p.usdgBalance - p.freeCash - p.owedTotal;
+  return amount >= UNBOOKED_MIN
+    ? {
+        code: "poolUnbooked",
+        key: "poolUnbooked",
+        msg: "the pool holds USDG that its books do not count yet",
+        detail: { amount },
+      }
+    : null;
+}
+
 export function poolReserve(
   p: Pick<PoolLive, "reserved" | "navInstant">,
   bps: number,

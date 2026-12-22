@@ -195,8 +195,12 @@ function planWith(
   // Anybody can make work here that costs the keeper as much as them. The last gas is for settling and listing.
   const spare = s.balance >= cfg.reserveWei;
 
-  // The spare too: until the matured requests are worked off, no day can be listed.
-  if (spare && s.pool.tradedLive === 0n && s.pool.maturedQueuePending) {
+  // The spare too: until the matured requests are worked off, no day can be listed. So this may use half of what is kept.
+  if (
+    s.balance >= queueFloor(cfg.reserveWei) &&
+    s.pool.tradedLive === 0n &&
+    s.pool.maturedQueuePending
+  ) {
     // The queue's length, not only its matured part: the contract stops at a request that is not matured.
     const maxItems = Math.max(1, Math.min(cfg.maxQueueItems, s.pool.queued));
     push({ kind: "processQueue", maxItems, due: 0 });
@@ -228,6 +232,9 @@ function planWith(
   }
   return out;
 }
+
+/** Working off the withdrawal queue stops here: one request that waits would otherwise stop the listing. */
+export const queueFloor = (reserveWei: bigint): bigint => reserveWei / 2n;
 
 /** The steps the reserve is kept for. */
 export const ESSENTIAL: ReadonlySet<Action["kind"]> = new Set([

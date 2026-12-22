@@ -8,6 +8,8 @@
 #   infra/shared-host/deploy.sh <domain>
 #   REDEPLOY=1 infra/shared-host/deploy.sh <domain>   # wipe the devnet chain state, then deploy the contracts again
 #   WITH_M5A=1 infra/shared-host/deploy.sh <domain>   # also: loopback Postgres, roles, env files, migrations (M5a)
+#   CLOSARI_LOCAL_PROFILE=launch ... REDEPLOY=1 ...      # the devnet with the launch settings (DeployLocal.s.sol)
+# CLOSARI_LOCAL_TOKENS, CLOSARI_LOCAL_PRICE8_<T> and CLOSARI_LOCAL_PROFILE reach DeployLocal through the environment.
 # Re-running is safe: it rebuilds and republishes, and leaves an existing vhost and devnet deployment in place.
 # anvil persists its chain in $STATE/state.json, so after a contract change the deployer nonce is already above 0
 # and a plain re-run skips the deploy: REDEPLOY=1 resets the devnet and deploys the current contracts.
@@ -29,6 +31,12 @@ PG_IMAGE=timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521
 PERMIT2=0x000000000022D473030F116dDEE9F6B43aC78BA3
 RELAYER_KEY_DEVNET=0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356 # anvil test account 7 (public)
 export PATH=$FOUNDRY_BIN:$HOME/.bun/bin:$PATH
+
+# DeployLocal refuses a profile that it does not know, but only after the reset: it is checked here, before anything changes.
+case ${CLOSARI_LOCAL_PROFILE:-} in
+  "" | launch) ;;
+  *) echo "CLOSARI_LOCAL_PROFILE=$CLOSARI_LOCAL_PROFILE is not a profile: launch, or leave it out. Nothing was changed."; exit 1 ;;
+esac
 
 # Mainnet and the devnet use the same ports and the same memory: this script starts the devnet, so it goes on only when systemd
 # says of each mainnet unit that it does not exist, or neither runs nor starts at boot. No answer is not a yes.
@@ -147,6 +155,7 @@ if [ "$REDEPLOY" = "1" ]; then
 fi
 
 if [ "$(cast nonce "$DEPLOYER" --rpc-url "$RPC")" = "0" ]; then
+  echo "profile: ${CLOSARI_LOCAL_PROFILE:-none}, stocks: ${CLOSARI_LOCAL_TOKENS:-NVDA}"
   log "deploy contracts (DeployLocal: real market, oracle, pool, router, token and staking; mock Chainlink feeds and stock token)"
   # The devnet mines a block every 5 s (closari-devnet.service). DeployLocal sends a long run of transactions that it
   # simulated at one block time (mock rounds stamped with that time, the listable day, the listing's reference): mine on

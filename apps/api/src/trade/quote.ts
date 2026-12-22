@@ -1,6 +1,6 @@
 import { clsrStakingAbi, iLMSRMarketAbi, lmsr } from "@closari/core";
 import { fromTs, type Sql, toAddress } from "@closari/db";
-import { withErrors } from "@closari/service";
+import { MOCK_CHAIN_ID, withErrors } from "@closari/service";
 import type { Abi, Address } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
@@ -75,6 +75,14 @@ export function assertNotHalted(m: MarketMeta, now: number): void {
   if (now >= m.haltTs) throw haltedError(m);
 }
 
+/** The time that decides whether a market still trades: the chain's, and the wall clock's when that is later. A node
+ *  that lags or stands still gives an old head for as long as it does. A local chain keeps a time of its own. */
+export const tradingTime = (
+  deps: Pick<ApiDeps, "chainId" | "now">,
+  head: { timestamp: number },
+): number =>
+  deps.chainId === MOCK_CHAIN_ID ? head.timestamp : Math.max(head.timestamp, deps.now());
+
 type Settled<T> = { ok: true; v: T } | { ok: false; e: unknown };
 const settle = <T>(p: Promise<T>): Promise<Settled<T>> =>
   p.then(
@@ -124,7 +132,7 @@ export async function quoteAt(
   ]);
   // The state is checked first: a final market's quote can revert, and that is MARKET_NOT_TRADING.
   if (Number(value(state)) !== 0) throw new ApiError("MARKET_NOT_TRADING", { market: m.address });
-  assertNotHalted(m, head.timestamp);
+  assertNotHalted(m, tradingTime(deps, head));
   const before = value(prices);
   const [gross, fee] = value(q);
   const after = lmsr.pricesAfter(before, m.bWad, i.outcome, i.shares, i.side === "buy");

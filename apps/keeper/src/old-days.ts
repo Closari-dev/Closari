@@ -25,9 +25,11 @@ export type SearchCtx = {
   limit: number;
 };
 
-/** The pool counts a traded market that is not swept, and none of the snapshot's days has one. */
-export const unexplained = (s: Snapshot): boolean =>
-  s.pool.tradedLive > 0n && !s.days.some((d) => d.markets.some((m) => m.live && m.traded));
+/** The pool counts more traded markets that are not swept than all the days have that are known. */
+export const unexplained = (s: Snapshot): boolean => {
+  const known = s.days.flatMap((d) => d.markets).filter((m) => m.live && m.traded).length;
+  return s.pool.tradedLive > BigInt(known + s.pool.tradedElsewhere);
+};
 
 export class OldDays {
   /** By dayKey. The snapshot reads these days too, so the plan settles, expires and sweeps them like any other. */
@@ -35,6 +37,8 @@ export class OldDays {
   /** The whole past was searched in vain. */
   notFound = false;
   private next: number | null = null;
+  /** A day was found since the search last started from today. */
+  private foundNew = false;
   private restAfter = 0;
 
   /** Looks at the next few days, going back from today, for as long as the pool's count is unexplained. */
@@ -42,6 +46,7 @@ export class OldDays {
     if (!unexplained(s)) {
       this.next = null;
       this.notFound = false;
+      this.foundNew = false;
       this.restAfter = 0;
       return;
     }
@@ -85,19 +90,25 @@ export class OldDays {
                   }),
                 ),
             );
-            if (infos.some(([, , , live, traded]) => live && traded))
-              this.found.set(dayKey(token, dayId), { token, dayId, foundAt: s.now });
+            const key = dayKey(token, dayId);
+            if (!this.found.has(key) && infos.some(([, , , live, traded]) => live && traded)) {
+              this.found.set(key, { token, dayId, foundAt: s.now });
+              this.foundNew = true;
+            }
           }),
         );
       }),
     );
     this.next = from - days.length;
-    if (this.found.size > 0) this.next = null;
-    else if (this.next < earliest) {
-      this.next = null;
+    // It goes on behind a day that it found: the next snapshot has that one, and there can be another.
+    if (this.next >= earliest) return;
+    this.next = null;
+    // In vain only when a whole round found nothing new. What it did find may be all that was missing.
+    if (!this.foundNew) {
       this.notFound = true;
       this.restAfter = s.now + SEARCH_AGAIN;
     }
+    this.foundNew = false;
   }
 
   /** Lets go of the days whose markets are all swept. */

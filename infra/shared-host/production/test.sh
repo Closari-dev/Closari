@@ -48,14 +48,17 @@ echo "systemctl $*" >>/tmp/calls
 u=${!#}; f=/tmp/units/${u%.service}
 [ ! -e /tmp/systemd-silent ] || exit 1
 state=$(cat "$f" 2>/dev/null)
+case "$*" in *MainPID*) echo 1; exit 0 ;; *InvocationID*) echo run1; exit 0 ;; esac
 case $1 in
+  start) if [ "$u" = closari-backup@nightly ]; then [ ! -e /tmp/backup-fails ] || exit 1; echo stamp >/var/lib/closari-backup/last-success; fi ;;
+  reload) [ -e /tmp/nginx-stays ] || echo $(($(cat /tmp/nginx-gen 2>/dev/null || echo 100) + 1)) >/tmp/nginx-gen ;;
   show)
     if [ -z "$state" ] && [ ! -e "/etc/systemd/system/$u" ]; then printf 'LoadState=not-found\nActiveState=inactive\nUnitFileState=\n'
     elif [ "$state" = active ]; then printf 'LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n'
     else printf 'LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n'; fi ;;
   is-active | is-enabled) [ "$state" = active ] ;;
   disable) [ -e "/tmp/stays-up/${u%.service}" ] || echo inactive >"$f" ;;
-  enable) echo active >"$f" ;;
+  enable) [ ! -e "/tmp/fails/${u%.service}" ] || exit 1; [ -e "/tmp/ends/${u%.service}" ] || echo active >"$f" ;;
 esac
 E
   stub docker <<'E'
@@ -63,8 +66,12 @@ E
 echo "docker $*" >>/tmp/calls
 case "$1 $2" in
   "info ") [ ! -e /tmp/docker-silent ] ;;
-  "container inspect") [ -e "/tmp/containers/$3" ] ;;
-  "run -d") mkdir -p /tmp/containers; touch /tmp/containers/closari-mainnet-postgres ;;
+  "container inspect")
+    if [ "$3" = -f ]; then [ ! -e /tmp/docker-vague ] && cat "/tmp/containers/$5"; else [ -e "/tmp/containers/$3" ]; fi ;;
+  "run -d") mkdir -p /tmp/containers; echo true >/tmp/containers/closari-mainnet-postgres ;;
+  "start "*) echo true >"/tmp/containers/$2" ;;
+  "stop "*) echo false >"/tmp/containers/$2" ;;
+  "exec "*pg_isready* | "exec closari"*) [ ! -e "/tmp/db-down/$2" ] ;;
   "exec -i") cat >/tmp/sql; echo "$INDEXER_DB_PASSWORD $API_DB_PASSWORD" >/tmp/sql-env ;;
 esac
 E
@@ -81,7 +88,8 @@ E
 #!/usr/bin/env bash
 echo "curl $*" >>/tmp/calls
 [ -e /tmp/api-down ] && exit 7
-echo "{\"data\":{\"indexer\":{\"cursor\":12345}},\"meta\":{\"apiVersion\":\"1\",\"chainId\":$(cat /tmp/api-chain 2>/dev/null || echo 4663),\"indexedBlock\":1}}"
+if [ -e /tmp/api-chain ]; then chain=$(cat /tmp/api-chain); elif [ "$(cat /tmp/units/closari-mainnet-api 2>/dev/null)" = active ]; then chain=4663; else chain=31337; fi
+echo "{\"data\":{\"indexer\":{\"cursor\":12345}},\"meta\":{\"apiVersion\":\"1\",\"chainId\":$chain,\"indexedBlock\":1}}"
 E
   stub systemd-run <<'E'
 #!/usr/bin/env bash
@@ -96,6 +104,16 @@ E
 #!/usr/bin/env bash
 cat /tmp/listening 2>/dev/null || true
 E
+  stub ps <<'E'
+#!/usr/bin/env bash
+echo " $(cat /tmp/nginx-gen 2>/dev/null || echo 100) nginx: worker process"
+echo " 7 nginx: worker process is shutting down"
+E
+  stub journalctl <<'E'
+#!/usr/bin/env bash
+echo "journalctl $*" >>/tmp/calls
+[ -e /tmp/mirror-behind ] || echo '{"level":"info","msg":"price mirror up to date"}'
+E
   stub sleep <<'E'
 #!/usr/bin/env bash
 exit 0
@@ -104,14 +122,14 @@ E
 
 # The host as it is today: the devnet and its services run, beside another project's.
 fresh_host() {
-  rm -rf /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
+  rm -rf /tmp/docker-vague /tmp/db-down /tmp/backup-fails /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
     /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
   userdel closari 2>/dev/null
   mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-enabled /etc/systemd/system
   for u in testnet price-mirror mcp api indexer devnet; do echo active >"$SYS/closari-$u"; done
   echo inactive >"$SYS/closari-keeper"
   echo active >"$SYS/otherproject"
-  touch /tmp/containers/closari-postgres /tmp/containers/otherproject-db
+  echo true | tee /tmp/containers/closari-postgres >/tmp/containers/otherproject-db
   mkdir -p /etc/nginx/closari/devnet
   echo '# devnet' >/etc/nginx/closari/devnet/locations.conf
   ln -s devnet /etc/nginx/closari/active
@@ -249,12 +267,57 @@ refuses "no way back for nginx" "the way back" rm /etc/nginx/closari/devnet/loca
 refuses "a folder where the link should be" "active is a link" sh -c 'rm /etc/nginx/closari/active; mkdir /etc/nginx/closari/active'
 refuses "a systemd that does not answer" "systemd says of every unit" touch /tmp/systemd-silent
 refuses "a Docker that does not answer" "Docker" touch /tmp/docker-silent
-refuses "no backup yet" "a backup of the mainnet database" rm /var/lib/closari-backup/last-success
-refuses "an old backup" "in the last 26 hours" touch -d '27 hours ago' /var/lib/closari-backup/last-success
-refuses "no weekly backup yet" "and a weekly one" rm /var/lib/closari-backup/last-success-weekly
+refuses "no whole backup yet" "a whole backup of the mainnet database" rm /var/lib/closari-backup/last-success-weekly
 refuses "a backup that does not go on" "the timers of the backup" sh -c "echo inactive >$SYS/closari-backup-weekly.timer"
 refuses "a service without --check" "this build's keeper has a --check" sh -c "echo >$R/apps/keeper/src/main.ts"
 refuses "a check that fails" "api --check passes" sh -c 'echo apps/api >/tmp/check-fails'
+
+# ---- the database: the switch starts what it needs, and leaves it as it was when it does not go through
+db() { cat /tmp/containers/closari-mainnet-postgres; }
+stopped_db() { ready_host; echo false >/tmp/containers/closari-mainnet-postgres; }
+stopped_db
+run_script switch-to-mainnet.sh 31337
+[ "$CODE" = 1 ] && [ "$(db)" = false ]; ok "a database that was stopped is stopped again when nobody confirms" $?
+before "it answers before the checks run" "docker start closari-mainnet-postgres" "systemd-run"
+before "and is stopped after them" "systemd-run" "docker stop closari-mainnet-postgres"
+echo apps/api >/tmp/check-fails
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ] && [ "$(db)" = false ]; ok "the same when a check fails" $?
+rm /tmp/check-fails
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 0 ] && [ "$(db)" = true ]; ok "forward with a stopped database: it runs afterwards" $?
+ready_host
+run_script switch-to-mainnet.sh 31337
+[ "$(db)" = true ]; ok "one that ran before goes on running" $?
+stopped_db
+mkdir /tmp/db-down
+touch /tmp/db-down/closari-mainnet-postgres
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ] && [ "$(db)" = false ]; ok "one that does not answer ends the switch, and is stopped again" $?
+not_called "without a check or a change" '^(systemd-run|systemctl (enable|disable))'
+stopped_db
+touch /tmp/docker-vague
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "no word from Docker about it ends the switch" $?
+not_called "before anything starts" '^docker (start|stop)'
+
+# ---- the backup's age: after days on the devnet the last one is old, and only the switch can make a new one
+stopped_db
+touch -d '3 days ago' /var/lib/closari-backup/last-success
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 0 ]; ok "an old backup is made anew, and the switch goes through" $?
+before "with the database up" "docker start closari-mainnet-postgres" "systemctl start closari-backup@nightly"
+before "and before the devnet stops" "systemctl start closari-backup@nightly" "disable --now closari-devnet"
+ready_host
+run_script switch-to-mainnet.sh 4663
+not_called "a fresh one is not made again" 'closari-backup@nightly'
+stopped_db
+touch -d '27 hours ago' /var/lib/closari-backup/last-success
+touch /tmp/backup-fails
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ] && [ "$(db)" = false ]; ok "a backup that fails ends the switch" $?
+has "and it says where to look" "journalctl -u closari-backup@nightly"
+not_called "nothing else has changed" '^systemctl (enable|disable|reload)'
 
 # ---- the checks run as the services do
 ready_host
@@ -272,7 +335,7 @@ ok "the switch ends well" "$CODE"
 before "the price mirror stops too" "disable --now closari-price-mirror" "disable --now closari-devnet"
 before "the gateway stops before the devnet" "disable --now closari-testnet" "disable --now closari-devnet"
 before "the devnet is down before mainnet starts" "disable --now closari-devnet" "enable --now closari-mainnet-indexer"
-before "the devnet's database stops too" "docker stop closari-postgres" "docker start closari-mainnet-postgres"
+called "the devnet's database stops too" "docker stop closari-postgres"
 before "the API answers before the keeper starts" "curl" "enable --now closari-mainnet-keeper"
 before "nginx follows last" "enable --now closari-mainnet-keeper" "systemctl reload nginx"
 [ "$(readlink /etc/nginx/closari/active)" = mainnet ]; ok "nginx serves mainnet" $?
@@ -345,11 +408,54 @@ ready_host
 run_script switch-to-mainnet.sh 4663
 rm /var/lib/closari-switch/devnet-units
 run_script switch-to-devnet.sh "stop mainnet"
-[ "$CODE" = 0 ]; ok "without the list of what ran, the way back ends well" $?
+[ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "without the list of what ran, nginx serves the devnet and the script says that this is not all" $?
+has "and why" "devnet-units does not exist"
 called "then the chain starts" "enable --now closari-devnet"
 not_called "and no service that nobody can vouch for" 'enable --now closari-(keeper|price-mirror|api|testnet)'
 
+# ---- the way back with everything that runs on the host today: the mirror before the keeper, and nothing forgotten
+all_back() { # makes the host, with the keeper, switches to mainnet, applies what is given, and goes back
+  ready_host
+  echo active >"$SYS/closari-keeper"
+  run_script switch-to-mainnet.sh 4663
+  "$@"
+  run_script switch-to-devnet.sh "stop mainnet"
+}
+all_back true
+ok "the way back of a full devnet ends well" "$CODE"
+for u in devnet indexer api price-mirror keeper mcp testnet; do has "it proves that closari-$u runs" "closari-$u runs"; done
+before "the mirror starts before the keeper" "enable --now closari-price-mirror" "enable --now closari-keeper"
+before "the keeper waits for the mirror's line" "journalctl" "enable --now closari-keeper"
+before "the public gateway comes last" "enable --now closari-keeper" "enable --now closari-testnet"
+before "nginx changes over when they are up" "enable --now closari-testnet" "systemctl reload nginx"
+[ ! -e /var/lib/closari-switch/devnet-units ]; ok "the list is done with" $?
+all_back touch /tmp/mirror-behind
+[ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "a mirror that is behind holds up the keeper, not the way back" $?
+not_called "the keeper does not start" 'enable --now closari-keeper'
+called "the others do" "enable --now closari-testnet"
+has "it says when and how to start it" "systemctl enable --now closari-keeper"
+[ -e /var/lib/closari-switch/devnet-units ]; ok "the list stays for a repeat" $?
+rm /tmp/mirror-behind
+run_script switch-to-devnet.sh "stop mainnet"
+ok "the repeat ends well" "$CODE"
+called "and starts the keeper" "enable --now closari-keeper"
+all_back sh -c 'mkdir /tmp/fails; touch /tmp/fails/closari-indexer'
+[ "$CODE" = 1 ]; ok "a unit that does not start is no success" $?
+has "it is named" "closari-indexer, which did not start"
+called "the others start all the same" "enable --now closari-testnet"
+all_back sh -c 'mkdir /tmp/ends; touch /tmp/ends/closari-api'
+has "one that ends at once is named too" "closari-api, which does not run"
+all_back sh -c 'mkdir /tmp/db-down; touch /tmp/db-down/closari-postgres'
+has "a devnet database that does not answer is named" "closari-postgres, which does not answer"
+all_back sh -c 'echo 4663 >/tmp/api-chain'
+has "an API of the wrong chain is named" "does not answer for chain 31337"
+
 # ---- failures on the way
+ready_host
+touch /tmp/nginx-stays
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "an nginx that keeps its old configuration is no success, and the link goes back" $?
+has "and it is said" "did not change over"
 ready_host
 echo mainnet >/tmp/nginx-refuses
 run_script switch-to-mainnet.sh 4663

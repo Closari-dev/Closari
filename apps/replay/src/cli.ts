@@ -6,9 +6,11 @@ import { safeErrorText } from "@closari/core";
 import config from "../../../contracts/config/assets.4663.json";
 import { type Asset, collect, openCache } from "./collect.ts";
 import { compare } from "./compare.ts";
+import { cut } from "./cut.ts";
 import { readDataset, verifyDataset, writeDataset } from "./dataset.ts";
 import { hints } from "./prepare.ts";
 import { RULES, replay } from "./reference.ts";
+import { startRelay } from "./relay.ts";
 import { buildReport, type Mismatches, renderReport, type Source, verdict } from "./report.ts";
 import { checkChain, PUBLIC_RPC, pacedRpc, viemChain } from "./rpc.ts";
 import { isProfile, PROFILES, type Profile, volBpsOf } from "./settings.ts";
@@ -39,6 +41,8 @@ const USAGE = `usage: bun run replay <command>
   prepare <id>     look up the round ids the keeper would settle with
   logic <id>       replay it through the contracts, with forge
   compare <id>     compare the two replays value by value
+  fork <id> [--days <n>] [--max-calls <n>]
+                   replay the launch stocks over the newest days on an archive fork of the chain
   simulate <id> [--opening <USDG>] [--below <USDG>] [--to <USDG>]
                    what the pool gains or loses when a skilled trader trades the dataset's days
   report <id>      write replay/reports/<id>.md and .json from the runs of both profiles
@@ -183,6 +187,7 @@ const SOLIDITY = "solidity.jsonl";
 const SETTINGS = "settings.json";
 /** Which contracts and which dataset solidity.jsonl came from. */
 const SOURCE = "source.json";
+const FORK = "fork.jsonl";
 
 /** One dataset with one profile, and the folder of its results. */
 type Run = { id: string; profile: Profile; name: string; out: string };
@@ -232,7 +237,12 @@ function git(...args: string[]): string {
 function sourceOf(id: string): Source & { changed: string[] } {
   const manifest = readFileSync(join(DATASETS, id, "manifest.json"));
   const code = [
-    ...["contracts/src", "contracts/test/ReplayLogic.t.sol", "packages/core/src"],
+    ...[
+      "contracts/src",
+      "contracts/test/ReplayLogic.t.sol",
+      "contracts/test/fork/ReplayFork.t.sol",
+    ],
+    "packages/core/src",
     ...["apps/keeper/src", "apps/replay/src"],
   ];
   return {
@@ -271,8 +281,7 @@ function compareWithReference(run: Run): number {
 }
 
 /** What the contracts need besides the dataset: the keeper's round ids, and the settings of the profile. */
-async function prepare(run: Run): Promise<number> {
-  const d = readDataset(join(DATASETS, run.id));
+async function prepare(run: Run, d = readDataset(join(DATASETS, run.id))): Promise<number> {
   const { strikeBps, edgeBps, budget } = PROFILES[run.profile];
   const volBps = Object.fromEntries(
     d.manifest.tickers.map(({ ticker }) => [ticker, volBpsOf(ticker)]),
@@ -349,9 +358,12 @@ function simulateCommand([id, ...rest]: string[]): number | null {
 }
 
 /** The differences of one finished replay, when it ran on the contracts and the dataset that the report is about. */
-function mismatches(id: string, profile: Profile, file: string, now: Source): Mismatches {
-  const out = join(OUT, id, profile);
-  const command = `bun run replay run ${id} ${profile}`;
+function mismatches(
+  { id, profile, out }: Omit<Run, "name">,
+  [file, command]: [string, string],
+  now: Source,
+  dataset = join(DATASETS, id),
+): Mismatches {
   if (![file, SOURCE].every((f) => existsSync(join(out, f))))
     return { missing: `not run: ${command}` };
   const ran = JSON.parse(readFileSync(join(out, SOURCE), "utf8")) as ReturnType<typeof sourceOf>;
@@ -361,11 +373,12 @@ function mismatches(id: string, profile: Profile, file: string, now: Source): Mi
     ran.dataset.manifestSha256 === now.dataset.manifestSha256;
   if (!same)
     return { missing: `run on other contracts or data, or before a commit; repeat ${command}` };
-  const d = readDataset(join(DATASETS, id));
+  const d = readDataset(dataset);
   const reference = replay(d, RULES, PROFILES[profile]);
   const lines = readLines({ id, profile, name: id, out }, file);
   const { errors, tokenDays } = compare(reference, { name: "solidity", lines }, reference.length);
-  return { count: errors.length, tokenDays };
+  const stocks = d.manifest.tickers.map((t) => t.ticker);
+  return { count: errors.length, tokenDays, ...(file === FORK ? { of: stocks.join(", ") } : {}) };
 }
 
 function report(id: string): number {
@@ -377,8 +390,20 @@ function report(id: string): number {
     );
     return 1;
   }
-  const missing = { missing: "the fork replay has not run" };
-  const of = (p: Profile) => ({ logic: mismatches(id, p, SOLIDITY, source), fork: missing });
+  const forked = join(OUT, id, "fork");
+  const of = (profile: Profile) => ({
+    logic: mismatches(
+      { id, profile, out: join(OUT, id, profile) },
+      [SOLIDITY, `bun run replay run ${id} ${profile}`],
+      source,
+    ),
+    fork: mismatches(
+      { id, profile, out: join(forked, profile) },
+      [FORK, `bun run replay fork ${id}`],
+      source,
+      join(forked, "dataset"),
+    ),
+  });
   const r = buildReport(readDataset(join(DATASETS, id)), source, {
     launch: of("launch"),
     production: of("production"),
@@ -390,6 +415,98 @@ function report(id: string): number {
   return 0;
 }
 
+// ------------------------------------------------------------------ the fork replay
+
+/** Archive calls for one block: its header, the beacon and its implementation; and for each stock its token, its feed and
+ *  the feed's aggregator, with the storage that a listing or a settlement reads. A rough figure, on the high side. */
+const CALLS_PER_BLOCK = { shared: 10, stock: 28 };
+
+/** Layer 3 (M8 spec §6.4): the launch stocks over the newest days, on the real feeds and tokens. Both profiles read the same
+ *  blocks, so the second one costs next to nothing. */
+async function forkCommand([id, ...rest]: string[]): Promise<number | null> {
+  const { values } = parseArgs({
+    args: rest,
+    options: {
+      days: { type: "string", default: "5" },
+      "max-calls": { type: "string", default: "2000" },
+    },
+  });
+  if (id === undefined) return null;
+  const [days, maxCalls] = [count("days", values.days), count("max-calls", values["max-calls"])];
+  if (verify(id) !== 0) return 1;
+  const rpc = process.env.RPC_4663_ARCHIVE;
+  if (!rpc) {
+    console.error(
+      "RPC_4663_ARCHIVE is not set: the fork replay needs an archive RPC of chain 4663",
+    );
+    return 1;
+  }
+  const base = join(OUT, id, "fork");
+  const whole = readDataset(join(DATASETS, id));
+  const stocks = (PROFILES.launch.stocks ?? []).filter((t) =>
+    whole.manifest.tickers.some((x) => x.ticker === t),
+  );
+  const d = cut(whole, stocks, days);
+  const place = join(base, "dataset");
+  rmSync(place, { recursive: true, force: true });
+  writeDataset(place, d);
+  const { errors, tokenDays } = verifyDataset(place);
+  for (const error of errors) console.error(`${id} fork: ${error}`);
+  if (errors.length > 0) return 1;
+
+  const say = (line: string) => console.log(`${id} fork: ${line}`);
+  const relay = startRelay({
+    rpc,
+    cache: openCache(join(base, "answers.jsonl")),
+    maxCalls,
+    pauseMs: 50,
+    retryMs: 1_000,
+    log: say,
+  });
+  try {
+    const blocks = 2 * days;
+    const expected = blocks * (CALLS_PER_BLOCK.shared + CALLS_PER_BLOCK.stock * stocks.length);
+    say(`${stocks.join(", ")} on ${tokenDays / stocks.length} days, ${blocks} blocks`);
+    say(`expects up to about ${expected} archive calls for a run that knows nothing yet`);
+    say(`${relay.calls()} calls were made by earlier runs, the limit for all runs is ${maxCalls}`);
+    let bad = 0;
+    for (const profile of ["launch", "production"] as const) {
+      const run = { id, profile, name: `${id} fork ${profile}`, out: join(base, profile) };
+      if ((await prepare(run, d)) !== 0) return 1;
+      for (const file of [FORK, SOURCE]) rmSync(join(run.out, file), { force: true });
+      const source = sourceOf(id);
+      const forge = ["forge", "test", "--match-path", "test/fork/ReplayFork.t.sol"];
+      const { RPC_4663: _, ...env } = process.env;
+      const p = Bun.spawn([...forge, "--gas-limit", "1000000000000"], {
+        cwd: join(ROOT, "contracts"),
+        env: {
+          ...env,
+          RPC_4663_ARCHIVE: relay.url,
+          REPLAY_FORK: `${id}/fork`,
+          REPLAY_PROFILE: profile,
+        },
+        stdio: ["ignore", "inherit", "inherit"],
+      });
+      if ((await p.exited) !== 0) {
+        const why = relay.refused();
+        if (why) console.error(`${run.name}: ${why}`);
+        return 1;
+      }
+      writeFileSync(join(run.out, SOURCE), `${JSON.stringify(source)}\n`);
+      const other = { name: "the fork", lines: readLines(run, FORK) };
+      const c = compare(replay(d, RULES, PROFILES[profile]), other, tokenDays);
+      for (const error of c.errors) console.error(`${run.name}: ${error}`);
+      if (c.errors.length > 0) bad += 1;
+      else
+        console.log(`${run.name}: no difference on ${c.tokenDays} token-days, ${c.values} values`);
+    }
+    return bad > 0 ? 1 : 0;
+  } finally {
+    say(`${relay.calls()} archive calls in all runs so far`);
+    await relay.stop();
+  }
+}
+
 const STEPS: Record<string, (run: Run) => number | Promise<number>> = {
   reference: (run) =>
     writeLines(
@@ -397,7 +514,7 @@ const STEPS: Record<string, (run: Run) => number | Promise<number>> = {
       REFERENCE,
       replay(readDataset(join(DATASETS, run.id)), RULES, PROFILES[run.profile]),
     ),
-  prepare,
+  prepare: (run) => prepare(run),
   logic,
   compare: compareWithReference,
 };
@@ -418,6 +535,10 @@ async function main([command = "", ...args]: string[]): Promise<number> {
   if (command === "generate" && args.length === 0) return generate();
   if (command === "verify" && args.length <= 1) return verify(id);
   if (command === "collect") return collectSafely(args);
+  if (command === "fork") {
+    const code = await forkCommand(args);
+    if (code !== null) return code;
+  }
   if (command === "simulate") {
     const code = simulateCommand(args);
     if (code !== null) return code;

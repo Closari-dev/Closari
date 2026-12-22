@@ -47,6 +47,15 @@ export const ALERT_CODES = {
       "Have the guardian pause listing, then compare the pool's balances with freeCash, owedTotal and queuedShares on chain.",
   },
 
+  poolUnbooked: {
+    severity: "info",
+    raisedBy: ["monitor"],
+    meaning:
+      "The pool holds more USDG than its books count, because somebody sent it by a plain transfer. No value moves until it is booked.",
+    action:
+      "If the team sent it, call bookTransfer() from the pool's depositor address; anything else can stay where it is.",
+  },
+
   // Settlement.
   recomputeMismatch: {
     severity: "critical",
@@ -239,7 +248,8 @@ export const ALERT_CODES = {
   rpcDown: {
     severity: "warn",
     raisedBy: ["keeper"],
-    meaning: "One of the keeper's two RPCs has not answered for three ticks in a row.",
+    meaning:
+      "One of the keeper's two RPCs has not answered for three ticks in a row, or it serves another chain and is not used.",
     action:
       "Check that RPC's status and key, because the keeper has nothing to fall back on until it answers again.",
   },
@@ -294,7 +304,7 @@ export const ALERT_CODES = {
     severity: "critical",
     raisedBy: ["keeper"],
     meaning:
-      "The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI): it only settles, sweeps and lists, and pays nobody. With `empty` in the key it cannot pay for a transaction at all.",
+      "The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI): it only settles, sweeps and lists, works off the withdrawal queue down to half of that, and pays nobody. With `empty` in the key it cannot pay for a transaction at all.",
     action: "Send ETH for gas to the keeper's address.",
   },
   headStale: {

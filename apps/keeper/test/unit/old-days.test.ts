@@ -79,6 +79,32 @@ describe("OldDays", () => {
     expect(old.found.size).toBe(1);
   });
 
+  test("a count above what is known is searched for, however much of it is known", async () => {
+    const { ctx, asked } = contracts({});
+    const known = day({ markets: [market(0, { traded: true })], marketCount: 1 });
+    const s = counting({ days: [known] });
+    const old = new OldDays();
+    await old.search({ ...s, pool: { ...s.pool, tradedLive: 3n, tradedElsewhere: 2 } }, ctx);
+    expect(asked).toEqual([]);
+    await old.search({ ...s, pool: { ...s.pool, tradedLive: 4n, tradedElsewhere: 2 } }, ctx);
+    expect(asked).toHaveLength(SEARCH_DAYS);
+  });
+
+  test("two old markets, twelve days apart, are both found", async () => {
+    const { ctx } = contracts({ [dayKey(T1, D - 3)]: live, [dayKey(T2, D - 15)]: live });
+    const old = new OldDays();
+    const s = counting();
+    for (let i = 0; i < 2; i++) {
+      // The snapshot of the next tick has the days found so far.
+      const days = [...old.found.values()].map((d) =>
+        day({ ...d, markets: [market(0, { traded: true })], marketCount: 1 }),
+      );
+      await old.search({ ...s, days, pool: { ...s.pool, tradedLive: 2n } }, ctx);
+    }
+    expect([...old.found.keys()]).toEqual([dayKey(T1, D - 3), dayKey(T2, D - 15)]);
+    expect(old.notFound).toBe(false);
+  });
+
   test("goes back a stretch at a time to the earliest day, says so, and rests for an hour", async () => {
     const { ctx, asked } = contracts({});
     const old = new OldDays();

@@ -79,18 +79,21 @@ describe("C1: a node that answers but stands still", () => {
 
   test("the second RPC stands still: a primary that fails for a moment is not replaced by it", async () => {
     const c = new StubChain();
+    c.chainId = 46630;
     c.now = -600;
-    const k = await boot(c, {
-      RPC_URL_SECONDARY: front(c, { now: () => -600 }),
-    });
+    const env = { RPC_URL_SECONDARY: front(c, { now: () => -600 }) };
+    const k = await boot(c, env, { now: wallOf(c) });
+    await k.keeper.tick();
     c.now = 600;
     c.down.add("primary");
-    // Only the old view answers: not a tick that acts on it, or that calls it the present.
-    await k.keeper.tick().catch(() => {});
-    c.down.clear();
-    await k.keeper.tick();
-    c.down.add("primary");
+    // Only the old view answers: that is no tick, and nothing is sent on it.
+    await expect(k.keeper.tick()).rejects.toThrow();
     await expect(k.keeper.execute({ kind: "claimTreasury", due: 0 })).rejects.toThrow();
+    expect(k.critical()).toContain("headStale");
+    expect(c.sent).toEqual([]);
+    c.down.clear();
+    expect((await k.keeper.tick()).now).toBe(CLOSE + 600);
+    expect(k.calls()).toEqual(["settleClose"]);
   }, 30_000);
 
   test("a primary that needs longer than three seconds to say its head is passed over too", async () => {
@@ -253,8 +256,8 @@ describe("I4: gas is kept back for settling", () => {
   test("below the reserve only settle, distribute, sweep and list are sent, and an alert is critical", async () => {
     const c = new StubChain();
     c.now = -7_000;
-    // The stub's wallet holds 1 ETH.
-    const k = await boot(c, { MIN_BALANCE_WEI: (2n * 10n ** 18n).toString() });
+    // The stub's wallet holds 1 ETH: less than half the reserve, which the queue may still use (N4 of the second look).
+    const k = await boot(c, { MIN_BALANCE_WEI: (3n * 10n ** 18n).toString() });
     while (k.keeper.memory().markets === 0) await k.keeper.tick();
     for (let i = 0; i < 250; i++) c.trade(addr(0xbb00 + i));
     c.queue.tail = 400;
@@ -267,10 +270,10 @@ describe("I4: gas is kept back for settling", () => {
     expect(k.calls()).toEqual(["settleClose", "settleMarkets", "sweep", "listDay"]);
   }, 60_000);
 
-  test("payments stop as soon as they reach the reserve, within a tick too", async () => {
+  test("the queue stops as soon as it reaches half the reserve, within a tick too", async () => {
     const c = new StubChain();
     c.now = 600;
-    const k = await boot(c, { MIN_BALANCE_WEI: (10n ** 18n).toString() });
+    const k = await boot(c, { MIN_BALANCE_WEI: (2n * 10n ** 18n).toString() });
     while (c.day().live) await k.keeper.tick();
     c.queue.tail = 10_000;
     c.balance = 10n ** 18n + 5n;
@@ -332,6 +335,54 @@ describe("I5: a node that refuses a gap in the nonces", () => {
     expect(c.day().close.final_).toBe(true);
     expect(c.mined[0]?.nonce).toBe(0);
   }, 30_000);
+});
+
+describe("third look, P2: a healthy evening pages nobody", () => {
+  const lost = (k: Awaited<ReturnType<typeof boot>>) =>
+    k.keys().filter((x) => x.startsWith("marketNotSwept"));
+  /** The day is settled and swept, the next one listed, and somebody trades in it. */
+  async function evening(env: Record<string, string> = {}, tokens = [T1]) {
+    const c = new StubChain(tokens);
+    c.now = 310;
+    const k = await boot(c, env);
+    for (; c.now < 700; c.now += 60) await k.keeper.tick();
+    expect(k.calls()).toContain("listDay");
+    c.trade(addr(0xbb01), c.day(T1, D + 2));
+    return { c, k };
+  }
+  const night = async (c: StubChain, k: Awaited<ReturnType<typeof boot>>, until: number) => {
+    for (; c.now < until; c.now += 600) await k.keeper.tick();
+  };
+
+  test("trades in the next day's markets, through the whole night", async () => {
+    const { c, k } = await evening();
+    await night(c, k, 60_000);
+    expect(lost(k)).toEqual([]);
+  }, 60_000);
+
+  test("a market that is really lost still alerts beside them", async () => {
+    const { c, k } = await evening();
+    c.ghosts = 1;
+    await night(c, k, 6_000);
+    expect(lost(k)).toContain("marketNotSwept");
+    c.ghosts = 0;
+    await k.keeper.tick();
+    expect(k.lines.some((l) => l.msg === "alert resolved" && l.alert === "marketNotSwept")).toBe(
+      true,
+    );
+  }, 60_000);
+
+  test("a day of a stock that TOKENS leaves out, listed by somebody else, is no fault either", async () => {
+    const other = addr(0xa2);
+    const c = new StubChain([T1, other]);
+    c.now = -7_000;
+    const k = await boot(c, { TOKENS: T1 });
+    while (k.keeper.memory().markets === 0) await k.keeper.tick();
+    c.trade(addr(0xbb02), c.day(other));
+    // Until its settle window ends it can be settled in time by whoever listed it.
+    await night(c, k, 7_200);
+    expect(lost(k)).toEqual([]);
+  }, 60_000);
 });
 
 describe("the minor findings", () => {

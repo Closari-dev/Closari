@@ -10,7 +10,7 @@ type Listed = DayResult & Exclude<Expected, { refused: string }>;
 const isListed = (r: DayResult): r is Listed => !("refused" in r);
 
 /** One comparison of the contracts with the reference, or why there is none that counts. */
-export type Mismatches = { count: number; tokenDays: number } | { missing: string };
+export type Mismatches = { count: number; tokenDays: number; of?: string } | { missing: string };
 /** Which code and data a report is about. */
 export type Source = {
   dataset: { id: string; manifestSha256: string };
@@ -185,7 +185,10 @@ function section(
   const compared = (m: Mismatches) =>
     "missing" in m
       ? { value: null, basis: m.missing }
-      : { value: m.count, basis: `${m.tokenDays} token-days, every value` };
+      : {
+          value: m.count,
+          basis: `${m.tokenDays} token-days${m.of ? ` of ${m.of}` : ""}, every value`,
+        };
 
   // One skilled trader on these days (simulate.ts). The gate asks for the budgets only.
   const trading = { ...TRADING, baseFeeBps: PROFILES[profile].baseFeeBps };

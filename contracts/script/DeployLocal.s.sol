@@ -28,6 +28,9 @@ import {Timelock} from "solady/accounts/Timelock.sol";
 ///         An anvil fork and the live chain 4663 share the chain id, so the chain id cannot tell them apart. The
 ///         guards are the CLOSARI_LOCAL_DEPLOY=true flag plus an `anvil_nodeInfo` RPC probe that only anvil answers.
 ///         The hardcoded keys are anvil's PUBLIC test keys: never fund them on a live chain.
+///         CLOSARI_LOCAL_PROFILE=launch deploys with the launch settings (infra/launch/manifest.example.json): two
+///         strikes and one range at 1.5%, 140 USDG a market, fees 25 / 250 bps, limits 500 / 5,000 / 25, each launch
+///         stock's own volatility, a pool of 5,000 USDG, and a timelock that ends with one hour.
 contract DeployLocal is Script {
     bytes32 constant MODE = 0x0100000000007821000100000000000000000000000000000000000000000000;
     // anvil default accounts 0, 1, 2 (public test keys)
@@ -40,6 +43,13 @@ contract DeployLocal is Script {
     uint256 constant POOL_SEED = 300_000e6; // 2,000 USDG budgets at 0.75% need 266,667 USDG
     uint256 constant CLSR_SUPPLY = 1_000_000_000e18; // a local figure: the real supply is a deploy-time decision
     uint96 constant BUDGET = 2_000e6;
+    uint256 constant LAUNCH_POOL_SEED = 5_000e6;
+    uint96 constant LAUNCH_BUDGET = 140e6;
+    uint256 constant LAUNCH_DELAY = 3_600;
+
+    bool internal launch;
+    uint96 internal budget = BUDGET;
+    uint256 internal poolSeed = POOL_SEED;
 
     struct Deployed {
         Timelock timelock;
@@ -62,6 +72,7 @@ contract DeployLocal is Script {
         catch {
             revert("DeployLocal: RPC is not an anvil node (refusing a live chain)");
         }
+        _readProfile();
         address deployer = vm.addr(DEPLOYER_PK);
         address multisig = vm.addr(MULTISIG_PK);
 
@@ -85,18 +96,26 @@ contract DeployLocal is Script {
         address[] memory markets = dep.factory.listDay(dep.nvda, dayId); // the reference: the feed's round
         vm.stopBroadcast();
 
-        require(markets.length == 7, "7 markets");
+        require(markets.length == (launch ? 3 : 7), "markets per day");
         uint256 funded;
         for (uint256 i; i < markets.length; ++i) {
             if (markets[i] == address(0)) continue; // skipped by the factory
-            require(IUSDG(dep.usdg).balanceOf(markets[i]) == BUDGET, "the pool funded the market");
+            require(IUSDG(dep.usdg).balanceOf(markets[i]) == budget, "the pool funded the market");
             ++funded;
         }
         require(funded != 0, "no market listed");
-        require(dep.pool.reserved() == funded * uint256(BUDGET), "pool reserved the budgets");
+        require(dep.pool.reserved() == funded * uint256(budget), "pool reserved the budgets");
         console2.log("listed NVDA dayId", dayId, "funded markets", funded);
 
         if (block.chainid == 31337) _smokeTrade(dep, deployer, markets);
+    }
+
+    /// @dev Unknown names stop the deploy: a typing error must not deploy the usual settings.
+    function _readProfile() internal {
+        string memory name = vm.envOr("CLOSARI_LOCAL_PROFILE", string(""));
+        if (bytes(name).length == 0) return;
+        require(keccak256(bytes(name)) == keccak256("launch"), "DeployLocal: unknown CLOSARI_LOCAL_PROFILE");
+        (launch, budget, poolSeed) = (true, LAUNCH_BUDGET, LAUNCH_POOL_SEED);
     }
 
     /// @dev Local chain only: buy 10 shares and sell 5 on market 0; the trade marks the pool.
@@ -212,21 +231,40 @@ contract DeployLocal is Script {
         );
         uint256[3] memory tiers = [uint256(1_000e18), 10_000e18, 100_000e18];
         _viaTimelock(dep.timelock, address(dep.staking), abi.encodeCall(ClsrStaking.setTiers, (tiers)), "tiers");
+        if (launch) _launchSettings(dep);
+    }
+
+    /// @dev What the launch manifest changes. The bounties above and the factory's listing bounty have its values
+    ///      already. The delay comes last: every later change waits for it.
+    function _launchSettings(Deployed memory dep) internal {
+        address factory = address(dep.factory);
+        int16[] memory levels = new int16[](2);
+        (levels[0], levels[1]) = (-150, 150);
+        _viaTimelock(
+            dep.timelock, factory, abi.encodeCall(MarketFactory.setTemplate, (levels, levels)), "launch template"
+        );
+        _viaTimelock(dep.timelock, factory, abi.encodeCall(MarketFactory.setFees, (25, 250)), "launch fees");
+        _viaTimelock(
+            dep.timelock, address(dep.pool), abi.encodeCall(HousePool.setLimits, (500, 5_000, 25)), "launch limits"
+        );
+        _viaTimelock(
+            dep.timelock, address(dep.timelock), abi.encodeCall(Timelock.setMinDelay, (LAUNCH_DELAY)), "launch delay"
+        );
     }
 
     /// @dev The first deposit (1,000 dead shares). On 31337 the deployer mints mock USDG; on a 4663 fork it must
     ///      already hold the seed. Returns false (and deposits nothing) when it does not.
     function _seedPool(Deployed memory dep, address deployer) internal returns (bool funded) {
         vm.startBroadcast(DEPLOYER_PK);
-        if (block.chainid == 31337) MockUSDG(dep.usdg).mint(deployer, POOL_SEED);
-        funded = IUSDG(dep.usdg).balanceOf(deployer) >= POOL_SEED;
+        if (block.chainid == 31337) MockUSDG(dep.usdg).mint(deployer, poolSeed);
+        funded = IUSDG(dep.usdg).balanceOf(deployer) >= poolSeed;
         if (funded) {
-            IUSDG(dep.usdg).approve(address(dep.pool), POOL_SEED);
-            dep.pool.deposit(POOL_SEED, deployer, 0);
+            IUSDG(dep.usdg).approve(address(dep.pool), poolSeed);
+            dep.pool.deposit(poolSeed, deployer, 0);
         }
         vm.stopBroadcast();
         if (funded) {
-            require(dep.pool.totalSupply() == POOL_SEED && dep.pool.freeCash() == POOL_SEED, "pool seeded");
+            require(dep.pool.totalSupply() == poolSeed && dep.pool.freeCash() == poolSeed, "pool seeded");
         }
     }
 
@@ -257,6 +295,7 @@ contract DeployLocal is Script {
         require(dep.staking.tiers()[0] == 1_000e18, "staking tiers");
         (uint96 cb, uint96 bb) = dep.oracle.bounties();
         require(cb == 2e6 && bb == 1e6, "bounties set");
+        require(dep.timelock.minDelay() == (launch ? LAUNCH_DELAY : 0), "timelock delay");
     }
 
     function _log(Deployed memory dep) internal pure {
@@ -276,14 +315,21 @@ contract DeployLocal is Script {
             clFeed: clFeed,
             tickPrice8: 50_000_000,
             tieBandBps: 50,
-            volBps: 300,
-            budgetAbove: BUDGET,
-            budgetRange: BUDGET,
+            volBps: _volBps(ticker),
+            budgetAbove: budget,
+            budgetRange: budget,
             listed: true
         });
         _viaTimelock(
             dep.timelock, address(dep.allowList), abi.encodeCall(StockTokenAllowList.setAsset, (token, a)), ticker
         );
+    }
+
+    /// @dev 300 for every stock, or in the launch profile the stock's own from the configuration.
+    function _volBps(string memory ticker) internal view returns (uint16) {
+        string memory key = string.concat(".volBps.", ticker);
+        if (!launch || !vm.keyExistsJson(_cfg(), key)) return 300;
+        return uint16(vm.parseJsonUint(_cfg(), key));
     }
 
     /// @dev Local chain only (M4): CLOSARI_LOCAL_TOKENS="NVDA,TSLA,SPY" adds a mock stock token, a mock feed with one round at $100 and an

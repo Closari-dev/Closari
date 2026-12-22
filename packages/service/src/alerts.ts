@@ -4,7 +4,7 @@ import { type Logger, stringifyLine } from "./log.ts";
 
 type RaiseOptions = { once?: boolean };
 export type AlertSink = {
-  /** Logs at error and posts to the webhook of the code's severity. The key is `code:suffix`, or `code` alone. A key
+  /** Logs at error (an info at info) and posts to the webhook of the code's severity. The key is `code:suffix`, or `code` alone. A key
    *  fires at most once an hour, or once ever with `once`. Returns whether it fired. */
   raise(
     code: AlertCode,
@@ -142,7 +142,12 @@ export function createAlerts(opts: {
       sent.push({ key, msg });
       if (sent.length > SENT_KEPT) sent.shift();
       const { severity } = ALERT_CODES[code];
-      opts.log("error", msg, { alert: key, code, severity, ...fields });
+      opts.log(severity === "info" ? "info" : "error", msg, {
+        alert: key,
+        code,
+        severity,
+        ...fields,
+      });
       const text = chatText(code, key, msg);
       void post(severity, key, { alert: key, code, severity, msg, ...fields, text, content: text });
       return true;
