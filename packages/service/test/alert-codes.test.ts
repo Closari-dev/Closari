@@ -6,7 +6,7 @@ import { ALERT_CODES, type AlertCode, type AlertRaiser } from "../src/alert-code
 
 /** Codes in the table whose raise site comes with M8b Task 5. A code leaves this list with the change that raises it:
  *  the test below fails while a listed code has a site. */
-const SITE_TO_COME: readonly AlertCode[] = ["monitorStale", "multiplierPending"];
+const SITE_TO_COME: readonly AlertCode[] = ["multiplierPending"];
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const codes = Object.keys(ALERT_CODES) as AlertCode[];

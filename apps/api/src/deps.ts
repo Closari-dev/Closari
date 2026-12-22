@@ -27,6 +27,7 @@ import type { ApiConfig } from "./config.ts";
 import { API_VERSION, type Meta } from "./envelope.ts";
 import { KeyService } from "./keys.ts";
 import { RateLimiter, rateGuard } from "./limits.ts";
+import { WATCH_EVERY_MS, watchMonitor } from "./monitor-watch.ts";
 import type { Guard } from "./procs/registry.ts";
 import { RelayService, SWEEP_EVERY_MS } from "./trade/relay.ts";
 import { TxSender } from "./trade/sender.ts";
@@ -171,6 +172,12 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   await deps.alerts
     .clear("proxyNoRealIp")
     .catch((e) => log("warn", "alert clear failed", { error: safeErrorText(e) }));
+  const watch = watchMonitor(deps);
+  const monitorWatch = setInterval(() => {
+    watch().catch((e) => log("warn", "monitor watch failed", { error: safeErrorText(e) }));
+  }, WATCH_EVERY_MS);
+  monitorWatch.unref?.();
+  timers.push(monitorWatch);
   const keyPurge = setInterval(() => {
     keys.purge().catch((e) => log("warn", "key purge failed", { error: safeErrorText(e) }));
   }, KEY_PURGE_EVERY_MS);

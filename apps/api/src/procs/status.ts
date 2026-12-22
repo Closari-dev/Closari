@@ -2,6 +2,7 @@ import { calendar, settlement } from "@closari/core";
 import { getState, schemaVersion, toAddress, tsParam } from "@closari/db";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
+import { monitorRuns } from "../monitor-watch.ts";
 import { RELAY_COUNTED } from "../trade/relay.ts";
 import { ok, proc } from "./registry.ts";
 
@@ -82,6 +83,8 @@ export const statusGet = proc({
     const [use] = await sql<{ n: string; gas: string }[]>`
       select count(*)::text as n, coalesce(sum(fee_wei), 0)::text as gas from relays
       where utc_day = ${today} and status in ${sql(RELAY_COUNTED)}`;
+    const runs = await monitorRuns(sql);
+    const age = (at: number | null) => (at === null ? null : Math.max(0, ctx.deps.now() - at));
     const cfg = ctx.deps.cfg;
     const cursorBlock = cur ? Number(cur.block) : null;
     const map = (a: AlertRow) => ({
@@ -101,7 +104,10 @@ export const statusGet = proc({
         lagBlocks: head && cursorBlock !== null ? Number(head.number) - cursorBlock : null,
         lagSeconds: head && cursorTs !== null ? head.timestamp - cursorTs : null,
         lastReconcile: await getState<number>(sql, "indexer.lastReconcile"),
-        lastMonitor: await getState<number>(sql, "indexer.lastMonitor"),
+        lastMonitor: runs.checks,
+        /** Seconds since the monitor's checks, and its watch of the timelock, last completed a run. */
+        monitorAgeSeconds: age(runs.checks),
+        timelockWatchAgeSeconds: age(runs.timelock),
         schemaVersion: await schemaVersion(sql),
         halted: await getState(sql, "indexer.halted"),
       },

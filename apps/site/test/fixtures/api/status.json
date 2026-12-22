@@ -10,6 +10,8 @@
       "lagSeconds": 0,
       "lastReconcile": 1795530600,
       "lastMonitor": 1795530600,
+      "monitorAgeSeconds": 9,
+      "timelockWatchAgeSeconds": 6,
       "schemaVersion": 3,
       "halted": null
     },
