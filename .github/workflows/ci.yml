@@ -115,6 +115,14 @@ jobs:
       - run: forge build
         working-directory: contracts
       - run: bun run services:test
+      # A backup is worth what its restore is: dump, encrypt, restore, compare, and the API's database tests on the result.
+      - run: sudo apt-get update && sudo apt-get install -y age
+      - run: bun run backup:test
+        env:
+          TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
+      - run: bun run backup:drill
+        env:
+          TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
       - run: bun run services:e2e
       - run: bun run mcp:e2e
       - run: bun run testnet:e2e
@@ -132,10 +140,13 @@ jobs:
         run: shellcheck --version && git ls-files -z '*.sh' | xargs -0 shellcheck -x
       - name: the dry runs change nothing; each refusal, the switch and the way back, with stand-ins
         run: docker run --rm --network none -v "$PWD:/src:ro" ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac bash /src/infra/shared-host/production/test.sh
+      - name: the backup script, with stand-ins and a real rsync
+        run: infra/backup/test.sh
       - name: what nginx passes on
         run: infra/shared-host/production/test-nginx.sh
       - name: the units
-        run: systemd-analyze security --offline=true --threshold=20 infra/shared-host/production/*.service
+        run: systemd-analyze security --offline=true --threshold=21 infra/shared-host/production/*.service infra/backup/*.service
+      - run: sudo apt-get update && sudo apt-get install -y age
       - name: the whole switch and back on this runner
         run: infra/shared-host/production/rehearse.sh
         env:

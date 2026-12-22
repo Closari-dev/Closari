@@ -33,7 +33,9 @@ same_block() { same "$(env_value "$1" START_BLOCK)" "$(deployed_block)"; }
 has_check() { grep -q -- '"--check"' "$REPO/$(entry "$1")"; }
 site_built() { [ -f "$WEB/index.html" ] && [ -n "$(deployed_factory)" ] && grep -rqi --include='*.js' "$(deployed_factory)" "$WEB/assets"; }
 vhost_includes() { grep -rqsF "include $NGX/active/locations.conf;" /etc/nginx/sites-enabled/; }
-backup_works() { [ -f /var/lib/closari-backup/last-success ]; }
+# A backup of either kind in the last 26 hours, a whole one at some time, and the timers for the next ones.
+backup_works() { [ -n "$(find /var/lib/closari-backup/last-success -newermt '26 hours ago')" ] && [ -s /var/lib/closari-backup/last-success-weekly ]; }
+backup_goes_on() { systemctl is-enabled --quiet closari-backup-nightly.timer && systemctl is-enabled --quiet closari-backup-weekly.timer; }
 
 entry() { if [ "$1" = mcp ]; then say apps/mcp/src/main-http.ts; else say "apps/$1/src/main.ts"; fi; }
 
@@ -61,7 +63,8 @@ need "nginx: $NGX/mainnet/headers.conf" test -s "$NGX/mainnet/headers.conf"
 need "nginx: $NGX/devnet/locations.conf, the way back" test -s "$NGX/devnet/locations.conf"
 need "nginx: the site's vhost includes $NGX/active/locations.conf" vhost_includes
 need "nginx: the configuration as it is now is valid" nginx -t
-need "a backup of the mainnet database that worked" backup_works
+need "a backup of the mainnet database in the last 26 hours, and a weekly one" backup_works
+need "the timers of the backup are enabled" backup_goes_on
 for s in "${SERVICES[@]}"; do
   need "$ENVS/$s.env, root:closari, mode 640" env_mode "$s"
   if [ -r "$ENVS/$s.env" ]; then

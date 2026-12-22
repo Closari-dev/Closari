@@ -114,6 +114,19 @@ step "Migrations, as the user closari"
 run systemd-run --quiet --wait --pipe --collect -p User=closari -p EnvironmentFile="$ENVS/indexer.env" \
   -p WorkingDirectory="$REPO" "$BUN" run packages/db/scripts/migrate.ts
 
+step "The backup: folders, settings and units; the timers start by hand (infra/README.md, \"Backups\")"
+run install -d -m 700 /var/backups/closari "$ENVS/backup"
+run install -d -m 755 /var/lib/closari-backup
+if [ -e "$ENVS/backup.env" ]; then
+  say "  $ENVS/backup.env exists"
+else
+  run install -m 600 "$REPO/infra/backup/backup.env.example" "$ENVS/backup.env"
+fi
+for u in closari-backup@.service closari-backup-nightly.timer closari-backup-weekly.timer; do
+  run install -m 644 "$REPO/infra/backup/$u" /etc/systemd/system/
+done
+run systemctl daemon-reload
+
 step "The site and nginx's files for mainnet; nothing serves them until the switch"
 run rm -rf "$WEB.new"
 run cp -r "$REPO/apps/site/dist" "$WEB.new"
@@ -125,5 +138,5 @@ run install -m 644 "$REPO/apps/site/dist/security-headers.conf" "$NGX/mainnet/he
 run ln -sfn "$WEB" "$NGX/mainnet/site"
 
 step "Done"
-say "Fill in the empty keys of $ENVS/*.env (never in a command's arguments), set up the backup (infra/backup/README.md) and"
-say "let it run once. Then switch-to-mainnet.sh --dry-run says what is still missing."
+say "Fill in the empty keys of $ENVS/*.env (never in a command's arguments), set up the backup and let both kinds run once"
+say "(infra/README.md, \"Backups\"). Then switch-to-mainnet.sh --dry-run says what is still missing."

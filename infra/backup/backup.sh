@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Dumps the mainnet database, encrypts it to a public key, and copies it off this host. Run by the timers
+# (closari-backup@.service); by hand: sudo systemctl start closari-backup@nightly.
+#
+#   nightly   the tables that only the API writes (keys, links, intents, relays): nothing else can bring them back
+#   weekly    the whole database: a shorter way back than reading the chain again
+#
+# The dump is never on a disk unencrypted. The private key is not on this host, so nobody here can read a backup.
+# Settings: infra/backup/backup.env.example.
+set -euo pipefail
+umask 077
+
+KIND=${1:-}
+case $KIND in
+  nightly) WHAT=(-t public.api_keys -t public.api_key_links -t public.trade_intents -t public.relays) ;;
+  weekly) WHAT=() ;;
+  *)
+    echo "usage: backup.sh nightly|weekly" >&2
+    exit 2
+    ;;
+esac
+DIR=${BACKUP_DIR:-/var/backups/closari}
+STATE=${BACKUP_STATE:-/var/lib/closari-backup}
+CONTAINER=${BACKUP_CONTAINER:-closari-mainnet-postgres}
+DATABASE=${BACKUP_DATABASE:-closari}
+KEEP_DAYS=${BACKUP_KEEP_DAYS:-14}
+KEYS=${BACKUP_SSH_DIR:-/etc/closari/backup}
+TARGET=${BACKUP_TARGET:-}
+TARGET=${TARGET%/}
+STEP="reading the settings"
+PART=
+
+say() { printf '%s\n' "$*"; }
+# One post, whose URL is in no argument list. The text is the script's own: no tool's output, no setting's value.
+report() {
+  [ -n "${BACKUP_ALERT_WEBHOOK_URL:-}" ] || return 0
+  printf 'url = "%s"\n' "$BACKUP_ALERT_WEBHOOK_URL" |
+    curl -fsS -o /dev/null -m 10 --retry 2 -K - -H 'content-type: application/json' \
+      -d "{\"alert\":\"backupFailed:$KIND\",\"code\":\"backupFailed\",\"severity\":\"warn\",\"msg\":\"The $KIND backup failed while $1\"}" 2>/dev/null ||
+    say "the alert webhook did not take the post"
+}
+ended() {
+  local code=$?
+  [ -z "$PART" ] || rm -f "$PART"
+  if [ "$code" != 0 ]; then
+    say "FAILED: the $KIND backup, while $STEP" >&2
+    report "$STEP"
+  fi
+}
+trap ended EXIT
+stop() {
+  STEP=$1
+  exit 1
+}
+
+case ${BACKUP_AGE_RECIPIENT:-} in
+  age1*) ;;
+  *) stop "reading BACKUP_AGE_RECIPIENT, which must be an age public key (age1...)" ;;
+esac
+case $TARGET in
+  *:*) ;;
+  *) [ -n "$TARGET" ] && [ "${BACKUP_DRILL:-}" = true ] || stop "reading BACKUP_TARGET, which must be on another host (user@host:folder)" ;;
+esac
+[[ $KEEP_DAYS =~ ^[1-9][0-9]*$ ]] || stop "reading BACKUP_KEEP_DAYS, which must be a number of days"
+
+mkdir -p "$DIR" "$STATE"
+exec 9>"$STATE/lock"
+flock -w 3600 9 || stop "waiting for another backup"
+
+if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != true ]; then
+  # On the devnet's days mainnet's database is stopped on purpose, and nothing in it changes.
+  if systemctl is-enabled --quiet closari-mainnet-indexer 2>/dev/null; then stop "looking for the running database"; fi
+  say "$CONTAINER does not run and mainnet is not set up to: nothing to back up"
+  exit 0
+fi
+
+NAME=closari-$KIND-$(date -u +%Y%m%dT%H%M%SZ).dump.age
+PART=$DIR/.$NAME.part
+STEP="dumping and encrypting the database"
+docker exec "$CONTAINER" pg_dump -U postgres -Fc "${WHAT[@]}" "$DATABASE" | age -r "$BACKUP_AGE_RECIPIENT" >"$PART"
+[ "$(head -c 21 "$PART")" = age-encryption.org/v1 ] || stop "checking the encrypted file"
+mv "$PART" "$DIR/$NAME"
+PART=
+SIZE=$(stat -c %s "$DIR/$NAME")
+
+SSH="ssh -i $KEYS/id_ed25519 -o UserKnownHostsFile=$KEYS/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20"
+# <size> <name> of each backup on the other host.
+there() { rsync --list-only --no-human-readable -e "$SSH" "$TARGET/" | awk '$NF ~ /^closari-.*\.dump\.age$/ { print $2, $NF }'; }
+
+STEP="copying to the other host"
+rsync -t --chmod=F600 -e "$SSH" "$DIR/$NAME" "$TARGET/"
+STEP="checking the copy on the other host"
+COPIES=$(there)
+grep -qxF "$SIZE $NAME" <<<"$COPIES" || stop "checking the copy on the other host"
+
+# Of the names on stdin, this kind's backups from before KEEP_DAYS. The newest two always stay: after weeks without a new
+# backup the old ones are all there is. Only names are compared, never a folder with a folder: an empty disk here must not
+# empty the other host.
+expired() {
+  local oldest name time
+  oldest=$(date -u -d "$KEEP_DAYS days ago" +%Y%m%dT%H%M%SZ)
+  { grep -xE "closari-$KIND-[0-9]{8}T[0-9]{6}Z\.dump\.age" || true; } | sort -r | tail -n +3 | while read -r name; do
+    time=${name#"closari-$KIND-"}
+    if [[ ${time%.dump.age} < $oldest ]]; then printf '%s\n' "$name"; fi
+  done
+}
+STEP="removing old backups"
+find "$DIR" -maxdepth 1 -type f -printf '%f\n' | expired | while read -r name; do rm -f "$DIR/$name"; done
+OLD=$(awk '{ print $2 }' <<<"$COPIES" | expired)
+if [ -n "$OLD" ]; then
+  EMPTY=$(mktemp -d)
+  # Names that do not exist in the empty folder: rsync removes exactly these on the other host.
+  rsync -r --delete-missing-args --files-from=<(printf '%s\n' "$OLD") -e "$SSH" "$EMPTY/" "$TARGET/"
+  rmdir "$EMPTY"
+fi
+
+STEP="writing the stamp"
+for stamp in last-success "last-success-$KIND"; do
+  printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NAME" "$SIZE" >"$STATE/$stamp.new"
+  chmod 644 "$STATE/$stamp.new"
+  mv "$STATE/$stamp.new" "$STATE/$stamp"
+done
+say "$NAME: $SIZE bytes, here and on the other host"

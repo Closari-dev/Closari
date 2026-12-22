@@ -23,6 +23,8 @@ FACTORY=0x00000000000000000000000000000000000000f0
 UNITS=(closari-mainnet-indexer closari-mainnet-api closari-mainnet-mcp closari-mainnet-keeper)
 step() { printf '\n######## %s\n' "$*"; }
 fail() { echo "FAIL: $*"; exit 1; }
+# has <text> <part>. Not "command | grep -q": grep ends at the match, and with pipefail the command's broken pipe would count.
+has() { [[ $1 == *"$2"* ]]; }
 show() {
   local u
   for u in "${UNITS[@]}"; do
@@ -103,12 +105,28 @@ set_key mcp MCP_ALLOWED_HOSTS localhost,127.0.0.1
 step "Without a backup the switch refuses, and the devnet goes on"
 if echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/refused.log" 2>&1; then fail "it did not refuse"; fi
 grep -q "a backup of the mainnet database" "$RUNNER_TEMP/refused.log" || fail "it does not name the backup"
-[ "$(grep -c '^  MISSING' "$RUNNER_TEMP/refused.log")" = 1 ] || { cat "$RUNNER_TEMP/refused.log"; fail "something else is missing too"; }
+[ "$(grep -c '^  MISSING' "$RUNNER_TEMP/refused.log")" = 2 ] || { cat "$RUNNER_TEMP/refused.log"; fail "something else is missing too"; }
 systemctl is-active --quiet closari-devnet || fail "the devnet was stopped"
 
+step "Both backups, by their own unit, over ssh to this machine"
+age-keygen -o "$RUNNER_TEMP/backup.key" 2>/dev/null
+sudo sed -i "s|^BACKUP_AGE_RECIPIENT=.*|BACKUP_AGE_RECIPIENT=$(age-keygen -y "$RUNNER_TEMP/backup.key")|" /etc/closari/backup.env
+sudo sed -i "s|^BACKUP_TARGET=.*|BACKUP_TARGET=$(id -un)@127.0.0.1:|" /etc/closari/backup.env
+sudo ssh-keygen -q -t ed25519 -N '' -f /etc/closari/backup/id_ed25519
+mkdir -p "$HOME/closari-copies" ~/.ssh
+printf 'restrict,command="/usr/bin/rrsync %s" %s\n' "$HOME/closari-copies" "$(sudo cat /etc/closari/backup/id_ed25519.pub)" >>~/.ssh/authorized_keys
+chmod 700 ~/.ssh
+chmod 600 ~/.ssh/authorized_keys
+sudo systemctl start ssh
+ssh-keyscan -t ed25519 127.0.0.1 2>/dev/null | sudo tee /etc/closari/backup/known_hosts >/dev/null
+for kind in nightly weekly; do
+  sudo systemctl start "closari-backup@$kind" || { sudo journalctl -u "closari-backup@$kind" -n 30 --no-pager -o cat; fail "the $kind backup"; }
+  age -d -i "$RUNNER_TEMP/backup.key" -o "$RUNNER_TEMP/$kind.dump" "$HOME"/closari-copies/closari-$kind-*.dump.age
+  [ "$(head -c 5 "$RUNNER_TEMP/$kind.dump")" = PGDMP ] || fail "the $kind copy is no dump"
+done
+sudo systemctl enable --now --quiet closari-backup-nightly.timer closari-backup-weekly.timer
+
 step "The switch, with each service's own check under its unit's limits"
-sudo install -d /var/lib/closari-backup
-sudo touch /var/lib/closari-backup/last-success
 echo 4663 | sudo "$HERE/switch-to-mainnet.sh"
 
 step "The services run, and go on running"
@@ -122,17 +140,20 @@ for u in "${UNITS[@]}"; do
   echo "$u: $(systemctl show -p MemoryCurrent --value "$u" | awk '{ printf "%d MB", $1 / 1048576 }')"
 done
 if systemctl is-active --quiet closari-devnet; then fail "the devnet still runs"; fi
-if sudo journalctl -u closari-mainnet-keeper -o cat | grep -q '"tick failed"'; then fail "the keeper's ticks fail"; fi
+if has "$(sudo journalctl -u closari-mainnet-keeper -o cat)" '"tick failed"'; then fail "the keeper's ticks fail"; fi
 
 step "nginx serves mainnet"
 site=http://127.0.0.1:$WEB_PORT
-curl -fsS -D "$RUNNER_TEMP/headers" "$site/terminal/nvda" | grep -q rehearsal || fail "not the mainnet site"
+has "$(curl -fsS -D "$RUNNER_TEMP/headers" "$site/terminal/nvda")" rehearsal || fail "not the mainnet site"
 grep -qi '^x-rehearsal: mainnet' "$RUNNER_TEMP/headers" || fail "not the mainnet headers"
-curl -fsS "$site/api/v1/status" | grep -qE '"cursor": *[0-9]+' || fail "the API does not answer through nginx"
+status=$(curl -fsS "$site/api/v1/status")
+[[ $status =~ \"cursor\":\ *[0-9]+ ]] || fail "the API does not answer through nginx"
+# The made-up chain has no token, and the critical alert about that is the one thing that is wrong.
+has "$status" '"health":"noAssets"' || { echo "${status:0:300}"; fail "health does not say what is wrong, or says more"; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$site/testnet/rpc")" = 404 ] || fail "/testnet/ is still served"
-curl -fsS -X POST "$site/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -H 'Host: localhost' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rehearsal","version":"0"}}}' |
-  grep -q serverInfo || fail "the MCP server does not answer through nginx"
+answer=$(curl -fsS -X POST "$site/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Host: localhost' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rehearsal","version":"0"}}}')
+has "$answer" serverInfo || fail "the MCP server does not answer through nginx"
 
 step "What a broken-into service could reach"
 inside() { # a command with the keeper's user and limits
@@ -160,7 +181,7 @@ for u in "${UNITS[@]}"; do if systemctl is-active --quiet "$u"; then fail "$u st
 
 step "Forward once more: the data is still there"
 echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/again.log" 2>&1 || { cat "$RUNNER_TEMP/again.log"; fail "the second switch"; }
-curl -fsS "$site/api/v1/status" | grep -qE '"cursor": *[0-9]+' || fail "the API does not answer after the second switch"
+[[ $(curl -fsS "$site/api/v1/status") =~ \"cursor\":\ *[0-9]+ ]] || fail "the API does not answer after the second switch"
 passed=1
 echo
 echo "rehearsal passed"

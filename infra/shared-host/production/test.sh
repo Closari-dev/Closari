@@ -111,6 +111,7 @@ checkout() {
   cp -r "$SRC" "$r/infra/shared-host/"
   cp -r "$SRC/../../postgres-init" "$r/infra/"
   for s in indexer api keeper; do mkdir -p "$r/apps/$s/src"; echo 'if (argv.includes("--check"))' >"$r/apps/$s/src/main.ts"; done
+  cp -r "$SRC/../../backup" "$r/infra/"
   mkdir -p "$r/apps/mcp/src"
   echo 'if (argv.includes("--check"))' >"$r/apps/mcp/src/main-http.ts"
   echo 1.4.2 >"$r/.bun-version"
@@ -126,8 +127,12 @@ checkout() {
 fill_env() {
   local f
   for f in /etc/closari/*.env; do sed -i -E "s|^([A-Z0-9_]+)=\$|\1=$SECRET|" "$f"; done
+  backed_up
+}
+backed_up() {
   mkdir -p /var/lib/closari-backup
-  touch /var/lib/closari-backup/last-success
+  echo stamp | tee /var/lib/closari-backup/last-success >/var/lib/closari-backup/last-success-weekly
+  echo active | tee "$SYS/closari-backup-nightly.timer" >"$SYS/closari-backup-weekly.timer"
 }
 ready_host() { fresh_host; checkout; run_script prepare-mainnet.sh ''; fill_env; }
 everything() { find /etc /opt /var/www /var/lib "$SYS" /tmp/containers -printf '%p %m %u %g %s %T@ %l\n' 2>/dev/null | sort | md5sum; }
@@ -189,9 +194,11 @@ sum=$(cat $E/*.env $E/postgres/* | md5sum)
 run_script prepare-mainnet.sh ''
 [ "$CODE" = 0 ] && [ "$sum" = "$(cat $E/*.env $E/postgres/* | md5sum)" ]; ok "a second run keeps every password and setting" $?
 
+[ "$(stat -c %a /etc/closari/backup.env)" = 600 ] && [ -e "/etc/systemd/system/closari-backup@.service" ]
+ok "the backup's settings are root's alone, and its unit is there" $?
+
 # ---- an empty key is named; no value is ever shown
-mkdir -p /var/lib/closari-backup
-touch /var/lib/closari-backup/last-success
+backed_up
 run_script switch-to-mainnet.sh 4663
 [ "$CODE" = 1 ]; ok "empty keys are refused" $?
 has "the empty keys are named" "KEEPER_PRIVATE_KEY"
@@ -224,7 +231,10 @@ refuses "a deployment without a block" "keeper.env starts at" sh -c "echo '{}' >
 refuses "a site built for another factory" "site build" sh -c 'echo x >/var/www/closari-mainnet/assets/a.js'
 refuses "a vhost that does not include the link" "vhost includes" sh -c 'echo >/etc/nginx/sites-enabled/closari'
 refuses "no way back for nginx" "the way back" rm /etc/nginx/closari/devnet/locations.conf
-refuses "no backup yet" "a backup" rm /var/lib/closari-backup/last-success
+refuses "no backup yet" "a backup of the mainnet database" rm /var/lib/closari-backup/last-success
+refuses "an old backup" "in the last 26 hours" touch -d '27 hours ago' /var/lib/closari-backup/last-success
+refuses "no weekly backup yet" "and a weekly one" rm /var/lib/closari-backup/last-success-weekly
+refuses "a backup that does not go on" "the timers of the backup" sh -c "echo inactive >$SYS/closari-backup-weekly.timer"
 refuses "a service without --check" "this build's keeper has a --check" sh -c "echo >$R/apps/keeper/src/main.ts"
 refuses "a check that fails" "api --check passes" sh -c 'echo apps/api >/tmp/check-fails'
 

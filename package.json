@@ -23,6 +23,8 @@
     "indexer": "bun run apps/indexer/src/main.ts",
     "api": "bun run apps/api/src/main.ts",
     "keeper": "bun run apps/keeper/src/main.ts",
+    "backup:test": "bun test infra/backup/test/db --timeout 600000",
+    "backup:drill": "bash infra/backup/drill.sh",
     "keeper:e2e": "bun test apps/keeper/test/e2e --timeout 900000",
     "contracts:build": "bun run --cwd contracts build",
     "contracts:test": "bun run --cwd contracts test",
