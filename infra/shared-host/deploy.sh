@@ -93,7 +93,7 @@ if ! "$FOUNDRY_BIN/forge" --version 2>/dev/null | grep -q "${FOUNDRY_VERSION#v}"
 fi
 forge --version | head -1
 
-# DeployLocal lists a day and reverts when there is none, which is from a session's open until its close. A reset at
+# DeployLocal lists a day and reverts when there is none, from an hour before a session until its close. A reset at
 # such a time would leave an empty chain, so this is checked here, before the build, and again before the reset.
 check_listable_day() {
   local day

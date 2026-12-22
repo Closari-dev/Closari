@@ -27,7 +27,7 @@ export function market(index: number, o: Partial<MarketSnap> = {}): MarketSnap {
     address: addr(0x1000 + index),
     index,
     kind: index === 6 ? 1 : 0,
-    haltTs: CLOSE - 600,
+    haltTs: OPEN,
     state: 0,
     feeEscrow: 0n,
     live: true,

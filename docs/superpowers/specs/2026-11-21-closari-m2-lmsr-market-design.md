@@ -26,7 +26,7 @@ M2 delivers `LMSRMarket`, the clone implementation that `MarketFactory` opens ei
 | Fee parameters | Snapshotted into `Config` at listing (`baseFeeBps`, `rampMaxBps`), set on the factory by the timelock, with hard caps `base ≤ 200` and `rampMax ≤ 500` in code |
 | B_MIN | 100 shares (was 1,000), so far strikes at launch budgets still list |
 | Settlement functions | Present in the ABI, revert `NotYetImplemented()` until M3 |
-| Shared constants | `src/lib/Constants.sol` holds `CA_AFTER`, `HALT_BEFORE_CLOSE`, `P_MIN`, `PRIOR_MIN` and `VOID_TWAP_WINDOW`. The factory switches to it (obligation 5) |
+| Shared constants | `src/lib/Constants.sol` holds `CA_AFTER`, `HALT_BEFORE_CLOSE` (removed 2026-12-23: `haltTs` is the session's open, Chainlink settlement design C36), `P_MIN`, `PRIOR_MIN` and `VOID_TWAP_WINDOW`. The factory switches to it (obligation 5) |
 | Implementation lock | The `LMSRMarket` constructor marks the implementation initialised (obligation 6) |
 | USDG and Permit2 | Constructor immutables of the implementation. Clones delegate to it, so every clone shares them |
 | Differential reference | 60-digit decimal LMSR in `@closari/core` (`decimal.js`), called through `vm.ffi` only under `FOUNDRY_PROFILE=ffi` |
@@ -79,7 +79,7 @@ As in Backend §3.4, written from the published formulas on Solady `expWad`/`lnW
 
 ## 5. Fees, discounts, ramp
 
-- The fee rate is the exact rational `feeBps(t, account) = base × (10_000 − discount) / 10_000 + rampMax × elapsed / 1800`, where `elapsed = clamp(t − (haltTs − 1800), 0, 1800)`. So the ramp is 0 before `haltTs − 1800`, then linear to `rampMax` at `haltTs`.
+- The fee rate is the exact rational `feeBps(t, account) = base × (10_000 − discount) / 10_000 + rampMax × elapsed / 1800`, where `elapsed = clamp(t − (haltTs − 1800), 0, 1800)`. So the ramp is 0 before `haltTs − 1800`, then linear to `rampMax` at `haltTs` (9:00 to 9:30 ET since 2026-12-23, Chainlink settlement design C36).
 - The fee is rounded **once**, up, over that exact rate: `num = base × (10_000 − discount) × 1800 + rampMax × elapsed × 10_000`, `fee = ceil(gross × num / (10_000 × 10_000 × 1800))`. Neither the discounted base nor the ramp is floored first, so a 1-bp discount on a 50-bp base charges 49.995 bps (not 49), and rounding always favours the market. `quoteBuy`/`quoteSell` use the same function.
 - On a buy the trader pays `gross + fee`, and that total must be `≤ maxTotal`. On a sell they receive `gross − fee`, which must be `≥ minNet`.
 - **Discount:** read with a gas-capped `staticcall` (50k) to `staking.discountBps(account)`.
@@ -100,7 +100,7 @@ In order, before any state change:
 
    Trading resumes if the change is cancelled.
 3. **UPDOWN open pause:** for `kind == UPDOWN`, trades revert `AwaitingOpen` from `openTs` until `setOpenReference` has run. `setOpenReference` is oracle-only, UPDOWN-only and runs once. It stores the open as the single edge.
-4. **Late-hour friction:** from `closeTs − 3600`, each account's net buys per outcome inside that hour are capped at `b / 4` shares (`LateHourCap`). Sells reduce the counter, but not below 0.
+4. **Late-hour friction** (removed 2026-12-23: trading ends hours before that, Chainlink settlement design C36)**:** from `closeTs − 3600`, each account's net buys per outcome inside that hour are capped at `b / 4` shares (`LateHourCap`). Sells reduce the counter, but not below 0.
 
 ## 7. Entry paths
 
@@ -159,7 +159,7 @@ M3 reads the checkpoints, plus the cumulative rolled forward to `t_stop`, throug
 | Loss | `testFuzz_worstCaseLoss`: random trades by up to 16 actors, then a random winner. The pool's result is ≥ `−budget` (I5), and I1′ holds after every trade |
 | Round trip | `testFuzz_roundTrip_noProfit`: buy then sell the same shares, the trader never gains (fees on or off) |
 | Fees | Ramp shape, the caps, discount only on `base` (I15), staking that reverts or eats gas counts as 0, escrow and builder totals add up |
-| Guards | `test_trade_reverts_atHalt` plus a warp fuzz (I7). `test_trade_reverts_whenCAVisible` for each of the three conditions, and trading resumes when the change is cancelled (I16). `test_upDown_pausedUntilOpen`. Late-hour cap. Deadline. Slippage both ways |
+| Guards | `test_trade_reverts_atHalt` plus a warp fuzz (I7). `test_trade_reverts_whenCAVisible` for each of the three conditions, and trading resumes when the change is cancelled (I16). `test_upDown_pausedUntilOpen`. Late-hour cap (removed 2026-12-23; `test_tradingEndsAtTheOpen` instead). Deadline. Slippage both ways |
 | Entry paths | EIP-3009 on `MockUSDG` (which gains `receiveWithAuthorization`). `testFuzz_intentTamper`: changing any `TradeIntent` field or `market` makes the authorisation fail. Permit2 against the canonical Permit2 runtime code etched from a pinned fixture: witness tamper and wrong token. Refunds go to `t.owner` |
 | Accumulator | `test_twap_checkpoint_exact` against a reference integration of piecewise-constant prices, including no trade after the checkpoint and one exactly at it |
 | Marks | `onMark` deltas reproduce `vWorst`/`vBest` from a fresh read after every trade (mock pool sums) |
