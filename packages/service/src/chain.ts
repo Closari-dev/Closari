@@ -1,16 +1,20 @@
 import { clsrStakingAbi, housePoolAbi, lMSRMarketAbi, marketFactoryAbi } from "@closari/core";
 import {
   type Address,
+  BaseError,
   createPublicClient,
-  createWalletClient,
   defineChain,
+  fallback,
   type Hex,
+  HttpRequestError,
   http,
   type PrivateKeyAccount,
   type PublicClient,
-  type WalletClient,
+  TimeoutError,
+  type Transport,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { ServiceConfigError } from "./env.ts";
 
 export type Contracts = {
   factory: Address;
@@ -22,16 +26,65 @@ export type Contracts = {
 };
 
 export type Clients = {
+  /** Every read and send. With two RPCs it asks the second one whatever the primary fails to answer. */
   client: PublicClient;
-  wallet: WalletClient;
   account: PrivateKeyAccount;
-  client2?: PublicClient;
+  /** Each RPC on its own, to compare them; only when there are two. */
+  pair?: { primary: PublicClient; secondary: PublicClient };
   chainId: number;
 };
 
-/** Reads go through viem's batched JSON-RPC transport (anvil has no Multicall3). */
+/** How long the primary is left alone after it did not answer. */
+export const RPC_REST_MS = 30_000;
+
+const unanswered = (e: unknown): boolean =>
+  e instanceof BaseError &&
+  e.walk(
+    (x) => x instanceof TimeoutError || (x instanceof HttpRequestError && x.status !== 413),
+  ) !== null;
+
+/** `transport`, except that after a request it did not answer (no connection, an HTTP error, a timeout) the next ones
+ *  fail at once for RPC_REST_MS. Behind viem's fallback a primary that hangs then costs one timeout now and then
+ *  instead of one for every read. An answer with an error in it is an answer, and so is a refused response size. */
+export function restAfterFailure(transport: Transport, now: () => number = Date.now): Transport {
+  let restUntil = 0;
+  return ((o: Parameters<Transport>[0]) => {
+    const t = transport(o);
+    return {
+      ...t,
+      request: async (...args: Parameters<typeof t.request>) => {
+        if (now() < restUntil) throw new Error("this RPC did not answer a moment ago");
+        try {
+          return await t.request(...args);
+        } catch (e) {
+          if (unanswered(e)) restUntil = now() + RPC_REST_MS;
+          throw e;
+        }
+      },
+    };
+  }) as Transport;
+}
+
+/** The keeper's clients. Requests go through viem's batched JSON-RPC transport (anvil has no Multicall3). Two RPCs must
+ *  serve the same chain; one that does not answer now is no reason to refuse. */
 export async function connect(cfg: ConnectConfig): Promise<Clients> {
-  const transport = http(cfg.rpcUrl, { batch: { batchSize: cfg.rpcBatchSize }, retryCount: 2 });
+  const one = (url: string) => http(url, { batch: { batchSize: cfg.rpcBatchSize }, retryCount: 2 });
+  const transport = cfg.rpcUrl2
+    ? fallback([restAfterFailure(one(cfg.rpcUrl)), one(cfg.rpcUrl2)], { retryCount: 2 })
+    : one(cfg.rpcUrl);
+  // One short try: these answer whether an RPC is there now, once a tick.
+  const alone = (url: string) =>
+    createPublicClient({ transport: http(url, { retryCount: 0, timeout: 3_000 }) }) as PublicClient;
+  const pair = cfg.rpcUrl2
+    ? { primary: alone(cfg.rpcUrl), secondary: alone(cfg.rpcUrl2) }
+    : undefined;
+  if (pair) {
+    const [a, b] = await Promise.all(
+      [pair.primary, pair.secondary].map((c) => c.getChainId().catch(() => undefined)),
+    );
+    if (a !== undefined && b !== undefined && a !== b)
+      throw new ServiceConfigError("keeper", [`the two RPCs serve different chains (${a}, ${b})`]);
+  }
   const chainId = await createPublicClient({ transport }).getChainId();
   const chain = defineChain({
     id: chainId,
@@ -39,17 +92,8 @@ export async function connect(cfg: ConnectConfig): Promise<Clients> {
     nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
     rpcUrls: { default: { http: [cfg.rpcUrl] } },
   });
-  const account = privateKeyToAccount(cfg.privateKey);
   const client = createPublicClient({ chain, transport, pollingInterval: 1_000 }) as PublicClient;
-  const wallet = createWalletClient({
-    chain,
-    transport: http(cfg.rpcUrl),
-    account,
-  }) as WalletClient;
-  const client2 = cfg.rpcUrl2
-    ? (createPublicClient({ transport: http(cfg.rpcUrl2) }) as PublicClient)
-    : undefined;
-  return { client, wallet, account, client2, chainId };
+  return { client, account: privateKeyToAccount(cfg.privateKey), pair, chainId };
 }
 
 /** Everything is found from the factory: it holds the calendar, allow-list, pool, oracle and router. */

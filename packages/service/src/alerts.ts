@@ -24,6 +24,7 @@ export type AlertSink = {
   /** The condition behind a raised key has ended: logs that at info (no webhook post) and forgets when the key last
    *  fired, so that the next raise fires at once. Nothing for a key that is not raised, or was raised with `once`. */
   resolve(code: AlertCode, suffix: string | null, fields?: Record<string, unknown>): void;
+  /** The latest alerts that fired, at most SENT_KEPT. */
   sent: { key: string; msg: string }[];
 };
 
@@ -40,6 +41,9 @@ export function alertWebhooks(env: Pick<EnvReader, "str">): AlertWebhooks {
 }
 
 const HOUR = 3_600;
+/** The sink forgets a key after this long: far more than the days for which a check raises one with `once`. */
+const FORGET = 30 * 86_400;
+const SENT_KEPT = 1_000;
 /** The wait before a post that failed is tried again, once. */
 const POST_RETRY_MS = 2_000;
 const keyOf = (code: AlertCode, suffix: string | null) =>
@@ -56,7 +60,7 @@ export function createAlerts(opts: {
   retryMs?: number;
 }): AlertSink {
   const last = new Map<string, number>();
-  const onceSeen = new Set<string>();
+  const onceSeen = new Map<string, number>();
   const fetchFn = opts.fetch ?? fetch;
   const clock = opts.clock ?? (() => Math.floor(Date.now() / 1000));
   const sent: { key: string; msg: string }[] = [];
@@ -91,13 +95,16 @@ export function createAlerts(opts: {
       const now = clock();
       if (o.once) {
         if (onceSeen.has(key)) return false;
-        onceSeen.add(key);
+        onceSeen.set(key, now);
       } else {
         const prev = last.get(key);
         if (prev !== undefined && now - prev < HOUR) return false;
         last.set(key, now);
       }
+      for (const seen of [last, onceSeen])
+        for (const [k, at] of seen) if (now - at > FORGET) seen.delete(k);
       sent.push({ key, msg });
+      if (sent.length > SENT_KEPT) sent.shift();
       const { severity } = ALERT_CODES[code];
       opts.log("error", msg, { alert: key, code, severity, ...fields });
       void post(severity, key, { alert: key, code, severity, msg, ...fields });

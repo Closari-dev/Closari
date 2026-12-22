@@ -75,6 +75,8 @@ describe("ALERT_CODES", () => {
         "feedPhaseChange",
         "calendar",
         "txPending",
+        "txFeeCap",
+        "noTokens",
         // Ingestion that stands still or misses data, and a silent monitor.
         "noAssets",
         "startBlockAfterAssets",

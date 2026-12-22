@@ -1,5 +1,6 @@
 import { calendar, settlement } from "@closari/core";
 import type { AlertSink } from "@closari/service";
+import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { TradeSeen } from "./discovery.ts";
 import type { Action } from "./planner.ts";
@@ -18,15 +19,49 @@ function reasonName(n: number): string {
   }
 }
 
+/** The head block of each RPC, read at the same moment; null: no answer. Undefined with one RPC. */
+export type Heads = { primary: bigint | null; secondary: bigint | null } | undefined;
+
 export type MonitorInput = {
   s: Snapshot;
-  /** The previous tick's block time; null on the first tick (history is not checked for late trades). */
-  prevNow: number | null;
+  /** The head when the keeper started: trades up to it are history, which is not checked. */
+  history: bigint;
   newTrades: TradeSeen[];
   blockTime: (bn: bigint) => Promise<number>;
-  head2: bigint | null;
   forced: Action[];
 };
+
+/** Consecutive ticks without an answer from one RPC before it alerts. */
+const RPC_DOWN_AFTER = 3;
+
+/** Compares the keeper's two RPCs with each other, and says when one of them has stopped answering: the other one hides
+ *  that otherwise. */
+export class RpcWatch {
+  private readonly missed = { primary: 0, secondary: 0 };
+
+  constructor(private readonly alerts: AlertSink) {}
+
+  check(heads: Heads): void {
+    if (!heads) return;
+    for (const which of ["primary", "secondary"] as const) {
+      if (heads[which] !== null) {
+        this.missed[which] = 0;
+        this.alerts.resolve("rpcDown", which);
+      } else if (++this.missed[which] >= RPC_DOWN_AFTER)
+        this.alerts.raise("rpcDown", which, `the ${which} RPC does not answer`, {
+          ticks: this.missed[which],
+        });
+    }
+    const { primary, secondary } = heads;
+    if (primary === null || secondary === null) return;
+    const gap = primary > secondary ? primary - secondary : secondary - primary;
+    if (gap > 20n)
+      this.alerts.raise("rpcHead", null, "the two RPCs disagree on the head block", {
+        head: primary,
+        head2: secondary,
+      });
+  }
+}
 
 /** Today's and tomorrow's on-chain sessions against @closari/core's NYSE table (Backend §4.1 calendarGuard). */
 export function calendarMismatches(s: Snapshot): string[] {
@@ -82,24 +117,26 @@ export async function runMonitor(
       );
   }
 
-  if (inp.prevNow !== null) {
-    const halts = new Map(
-      s.days.flatMap((d) => d.markets.map((m) => [m.address, m.haltTs] as const)),
-    );
-    for (const t of inp.newTrades) {
-      const halt = halts.get(t.market);
-      if (halt === undefined || halt > s.now) continue;
-      const ts = halt <= inp.prevNow ? inp.prevNow : await inp.blockTime(t.blockNumber);
-      if (ts >= halt)
-        alerts.raise(
-          "lateTrade",
-          `${t.market}:${t.blockNumber}`,
-          "trade at or after the halt (I7)",
-          { market: t.market, block: t.blockNumber },
-          { once: true },
-        );
-    }
+  const halts = new Map(
+    s.days.flatMap((d) => d.markets.map((m) => [m.address, m.haltTs] as const)),
+  );
+  const blocks = new Map<Address, Set<bigint>>();
+  for (const t of inp.newTrades) {
+    if (t.blockNumber <= inp.history || (halts.get(t.market) ?? s.now + 1) > s.now) continue;
+    blocks.set(t.market, (blocks.get(t.market) ?? new Set()).add(t.blockNumber));
   }
+  // From each market's last trade back to one before its halt: after a gap in the logs there can be thousands.
+  for (const [market, seen] of blocks)
+    for (const block of [...seen].sort((a, b) => (a < b ? 1 : -1))) {
+      if ((await inp.blockTime(block)) < (halts.get(market) as number)) break;
+      alerts.raise(
+        "lateTrade",
+        `${market}:${block}`,
+        "trade at or after the halt (I7)",
+        { market, block },
+        { once: true },
+      );
+    }
 
   if (s.balance < cfg.minBalanceWei)
     alerts.raise("balance", null, "keeper balance low", { balance: s.balance });
@@ -111,14 +148,6 @@ export async function runMonitor(
       reserved: s.pool.reserved,
       navInstant: s.pool.navInstant,
     });
-  if (inp.head2 !== null) {
-    const gap = inp.head2 > s.blockNumber ? inp.head2 - s.blockNumber : s.blockNumber - inp.head2;
-    if (gap > 20n)
-      alerts.raise("rpcHead", null, "the two RPCs disagree on the head block", {
-        head: s.blockNumber,
-        head2: inp.head2,
-      });
-  }
   for (const m of calendarMismatches(s))
     alerts.raise(
       "calendar",

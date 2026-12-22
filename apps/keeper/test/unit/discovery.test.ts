@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { type Address, getAddress } from "viem";
-import { Discovery, type SeenLog } from "../../src/discovery.ts";
+import {
+  type Address,
+  encodeAbiParameters,
+  encodeEventTopics,
+  getAddress,
+  type Hex,
+  type Log,
+  parseAbiParameters,
+  RpcRequestError,
+} from "viem";
+import { iLMSRMarketAbi, marketFactoryAbi } from "../../src/abis.ts";
+import { Discovery, REREAD_BLOCKS, type SeenLog } from "../../src/discovery.ts";
 
 const F = "0x00000000000000000000000000000000000000F1" as Address;
 const AL = "0x00000000000000000000000000000000000000A1" as Address;
@@ -21,7 +31,9 @@ const log = (
 
 describe("Discovery.apply", () => {
   test("records listings, assets, traders, deferred claims and receivers; ignores strangers", () => {
-    const d = new Discovery({ factory: F, allowList: AL, pool: P }, 0n);
+    const d = new Discovery({ factory: F, allowList: AL, pool: P }, 0n, {
+      getLogs: async () => [],
+    });
     const trades = d.apply([
       log("Trade", M1, 5n, 0, { owner: ALICE }), // later block, listed below: order by block
       log("DayListed", F, 3n, 1, { token: T, dayId: 20782, markets: [M1, ZERO, M2] }),
@@ -42,43 +54,153 @@ describe("Discovery.apply", () => {
     expect([...d.tokens]).toEqual([T]);
     expect(trades).toEqual([{ market: M1, owner: ALICE, blockNumber: 5n }]);
   });
+});
 
-  test("an asset unlisted later stays known; sync scans in chunks and moves the cursor", async () => {
-    const d = new Discovery({ factory: F, allowList: AL, pool: P }, 10n);
-    const ranges: [bigint, bigint][] = [];
-    const client = {
-      getLogs: (async (a: { fromBlock: bigint; toBlock: bigint }) => {
-        ranges.push([a.fromBlock, a.toBlock]);
-        if (a.fromBlock === 10n)
-          return [
-            {
-              eventName: "AssetSet",
-              address: AL.toLowerCase(),
-              blockNumber: 11n,
-              logIndex: 0,
-              args: { token: T, asset: { listed: true } },
-            },
-          ];
-        return [
-          {
-            eventName: "AssetSet",
-            address: AL.toLowerCase(),
-            blockNumber: 25n,
-            logIndex: 0,
-            args: { token: T, asset: { listed: false } },
-          },
-        ];
-      }) as never,
-    };
-    await d.sync(client, 34n, 10n);
-    expect(ranges).toEqual([
-      [10n, 19n],
-      [20n, 29n],
-      [30n, 34n],
+describe("Discovery.sync", () => {
+  type Query = { address?: Address[]; fromBlock: bigint; toBlock: bigint };
+  const raw = (address: Address, blockNumber: bigint, topics: Hex[], data: Hex) =>
+    ({ address, blockNumber, logIndex: 0, topics, data }) as unknown as Log;
+  const listed = (block: bigint) =>
+    raw(
+      F,
+      block,
+      encodeEventTopics({
+        abi: marketFactoryAbi,
+        eventName: "DayListed",
+        args: { token: T, dayId: 20782 },
+      } as never) as Hex[],
+      encodeAbiParameters(parseAbiParameters("int64, uint80, uint256, address[]"), [
+        1n,
+        1n,
+        1n,
+        [M1],
+      ]),
+    );
+  const traded = (block: bigint, topicsOnly = false) =>
+    raw(
+      M1,
+      block,
+      encodeEventTopics({
+        abi: iLMSRMarketAbi,
+        eventName: "Trade",
+        args: { owner: ALICE, outcome: 0, builder: ZERO },
+      }) as Hex[],
+      topicsOnly
+        ? "0x"
+        : encodeAbiParameters(parseAbiParameters("bool, uint256, uint256, uint256, uint256[]"), [
+            true,
+            1n,
+            1n,
+            0n,
+            [1n],
+          ]),
+    );
+  const refusal = () =>
+    new RpcRequestError({
+      body: { method: "eth_getLogs" },
+      error: { code: -32005, message: "query returned more than 10000 results" },
+      url: "https://rpc.example",
+    });
+
+  /** A discovery from block 10 over `logs`; `answer` may refuse a query. */
+  function over(logs: Log[], answer: (q: Query) => Error | undefined = () => undefined) {
+    const queries: Query[] = [];
+    const d = new Discovery({ factory: F, allowList: AL, pool: P }, 10n, {
+      initialSpan: 1_000n,
+      sleep: async () => {},
+      getLogs: async (q) => {
+        queries.push(q);
+        const e = answer(q);
+        if (e) throw e;
+        const inRange = logs.filter(
+          (l) => (l.blockNumber ?? 0n) >= q.fromBlock && (l.blockNumber ?? 0n) <= q.toBlock,
+        );
+        return q.address
+          ? inRange.filter((l) => q.address?.includes(getAddress(l.address)))
+          : inRange.filter((l) => l.address === M1);
+      },
+    });
+    return { d, queries };
+  }
+
+  test("the core contracts are asked by address, markets by topic; the last blocks are read again", async () => {
+    const { d, queries } = over([listed(20n), traded(30n)]);
+    expect(await d.sync(1_500n, 1_000)).toBe(true);
+    expect(queries.map((q) => [q.address?.length ?? 0, q.fromBlock, q.toBlock])).toEqual([
+      [3, 10n, 1_009n],
+      [0, 10n, 1_009n],
+      [3, 1_010n, 1_500n],
+      [0, 1_010n, 1_500n],
     ]);
-    expect(d.cursor).toBe(34n);
-    expect([...d.tokens]).toEqual([T]);
-    await d.sync(client, 34n, 10n);
-    expect(ranges.length).toBe(3); // nothing new
+    expect(d.takeTrades()).toEqual([{ market: M1, owner: ALICE, blockNumber: 30n }]);
+    expect(d.takeTrades()).toEqual([]);
+    queries.length = 0;
+    expect(await d.sync(1_501n, 1_000)).toBe(true);
+    expect(queries[0]).toMatchObject({ fromBlock: 1_501n - REREAD_BLOCKS, toBlock: 1_501n });
+    expect(d.cursor).toBe(1_501n);
+  });
+
+  test("a log that a lagging node left out is found by the next sync", async () => {
+    const logs = [listed(20n)];
+    const { d } = over(logs);
+    await d.sync(100n, 1_000);
+    logs.push(traded(99n));
+    await d.sync(101n, 1_000);
+    expect([...(d.traders.get(M1) ?? [])]).toEqual([ALICE]);
+  });
+
+  test("a page that fails never moves the cursor past what was read, and the next sync goes on from there", async () => {
+    let broken = true;
+    const { d } = over([listed(20n), traded(1_200n)], (q) =>
+      broken && q.toBlock >= 1_100n ? new Error("connection refused") : undefined,
+    );
+    expect(await d.sync(1_500n, 1_000)).toBe(false);
+    expect([d.cursor, d.failures]).toEqual([1_009n, 1]);
+    expect(d.markets.size).toBe(1);
+    expect(await d.sync(1_500n, 1_000)).toBe(false);
+    expect([d.cursor, d.failures]).toEqual([1_009n, 2]);
+    broken = false;
+    expect(await d.sync(1_500n, 1_000)).toBe(true);
+    expect([d.cursor, d.failures]).toEqual([1_500n, 0]);
+    expect(d.traders.get(M1)?.size).toBe(1);
+  });
+
+  test("a range limit shrinks the page instead of failing the sync", async () => {
+    const { d } = over([listed(20n), traded(700n)], (q) =>
+      q.toBlock - q.fromBlock >= 100n ? refusal() : undefined,
+    );
+    expect(await d.sync(900n, 1_000)).toBe(true);
+    expect(d.traders.get(M1)?.size).toBe(1);
+  });
+
+  test("a slow sync does not hold the caller: it goes on in the background, one read at a time", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let running = 0;
+    let most = 0;
+    const d = new Discovery({ factory: F, allowList: AL, pool: P }, 10n, {
+      getLogs: async (q) => {
+        if (q.address) most = Math.max(most, ++running);
+        await gate;
+        if (q.address) running--;
+        return [];
+      },
+    });
+    const t0 = performance.now();
+    expect(await d.sync(50n, 20)).toBe(false);
+    expect(await d.sync(60n, 20)).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(1_000);
+    expect([d.cursor, d.failures]).toEqual([9n, 0]);
+    release();
+    expect(await d.sync(60n, 1_000)).toBe(true);
+    expect(most).toBe(1);
+  });
+
+  test("a log with a market's topic that does not decode is another contract's", async () => {
+    const { d } = over([listed(20n), traded(30n, true)]);
+    expect(await d.sync(40n, 1_000)).toBe(true);
+    expect(d.takeTrades()).toEqual([]);
   });
 });

@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import type { Address, PublicClient } from "viem";
-import { discoverAll, readPermit2 } from "../src/chain.ts";
+import {
+  type Address,
+  createPublicClient,
+  custom,
+  fallback,
+  HttpRequestError,
+  type PublicClient,
+  RpcRequestError,
+} from "viem";
+import { discoverAll, RPC_REST_MS, readPermit2, restAfterFailure } from "../src/chain.ts";
 
 const a = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 
@@ -34,5 +42,61 @@ describe("discoverAll", () => {
     });
     expect("pyth" in c).toBe(false);
     expect(await readPermit2(client, a(20))).toBe(a(10));
+  });
+});
+
+describe("restAfterFailure", () => {
+  const url = "https://rpc.example";
+  function setup(fail: () => Error | undefined) {
+    let now = 0;
+    const asked = { primary: 0, second: 0 };
+    const rpc = (name: "primary" | "second", e: () => Error | undefined) =>
+      custom(
+        {
+          request: async () => {
+            asked[name]++;
+            const x = e();
+            if (x) throw x;
+            return "0x1";
+          },
+        },
+        { retryCount: 0 },
+      );
+    const client = createPublicClient({
+      transport: fallback(
+        [restAfterFailure(rpc("primary", fail), () => now), rpc("second", () => undefined)],
+        { retryCount: 0 },
+      ),
+    });
+    return {
+      asked,
+      ask: () => client.getChainId(),
+      later: (ms: number) => {
+        now += ms;
+      },
+    };
+  }
+
+  test("an RPC that did not answer is left alone for a while; the second one answers meanwhile", async () => {
+    let down = true;
+    const k = setup(() => (down ? new HttpRequestError({ url, status: 503 }) : undefined));
+    for (let i = 0; i < 5; i++) expect(await k.ask()).toBe(1);
+    expect(k.asked).toEqual({ primary: 1, second: 5 });
+    down = false;
+    k.later(RPC_REST_MS);
+    await k.ask();
+    await k.ask();
+    expect(k.asked).toEqual({ primary: 3, second: 5 });
+  });
+
+  test("an answer with an error in it, or a refused size, is no reason to leave it alone", async () => {
+    for (const e of [
+      new RpcRequestError({ body: {}, url, error: { code: -32000, message: "header not found" } }),
+      new HttpRequestError({ url, status: 413 }),
+    ]) {
+      const k = setup(() => e);
+      for (let i = 0; i < 3; i++) await k.ask();
+      expect(k.asked.primary).toBe(3);
+    }
   });
 });

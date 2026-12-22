@@ -7,15 +7,19 @@ import {
   type Address,
   decodeFunctionData,
   encodeAbiParameters,
+  encodeErrorResult,
   encodeEventTopics,
   getAbiItem,
   type Hex,
+  keccak256,
   numberToHex,
   parseTransaction,
+  toHex,
   zeroAddress,
 } from "viem";
 import {
   aggregatorAbi,
+  ERROR_ABI,
   exchangeCalendarAbi,
   feeRouterAbi,
   housePoolAbi,
@@ -27,7 +31,6 @@ import {
 import { addr, CLOSE, D, ROUND, T1 } from "./fixtures.ts";
 
 const FEED = addr(0xfeed);
-const MARKET = addr(0x1000);
 export const FACTORY = addr(0xf0);
 const C = {
   calendar: addr(0xf1),
@@ -44,11 +47,12 @@ const ABIS: Record<string, Abi> = {
   [C.oracle]: settlementOracleAbi,
   [C.router]: feeRouterAbi,
   [FEED]: aggregatorAbi,
-  [MARKET]: iLMSRMarketAbi,
 };
 /** The block at closeTs − GENESIS is number 0; one block a second. */
 const GENESIS = CLOSE - 10_000;
 const HASH = `0x${"22".repeat(32)}`;
+/** The gas of one request in processQueue. */
+export const QUEUE_ITEM_GAS = 80_000;
 
 /** A value of the parameter's type: `v` where it is given, zeros elsewhere. */
 function fill(p: AbiParameter, v: unknown): unknown {
@@ -68,63 +72,202 @@ const encode = (params: readonly AbiParameter[], values: readonly unknown[]): He
     params.map((p, i) => fill(p, values[i])),
   );
 
-export type RpcError = { code: number; message: string };
+export type RpcError = { code: number; message: string; data?: Hex };
 type Request = { id: number; method: string; params: unknown[] };
+type Log = { block: bigint; address: Address; topics: Hex[]; data: Hex };
+type Day = {
+  token: Address;
+  dayId: number;
+  market: Address;
+  close: { final_: boolean; roundId: bigint; price8: bigint; dayVoid: number };
+  state: number;
+  live: boolean;
+  claimable: Map<string, bigint>;
+};
+export type StubTx = { hash: Hex; nonce: number; call: string; maxFee: bigint; tip: bigint };
+type Queued = StubTx & { to: Address | null; args: readonly unknown[] };
+
+const marketOf = (token: Address, dayId: number) =>
+  addr(0x10_0000 + Number(BigInt(token) & 0xffn) * 0x1_0000 + dayId);
+const rejected = (message: string): RpcError => ({ code: -32000, message });
 
 /** A chain for the real keeper: JSON-RPC on a free local port, so the real clients, discovery, snapshot, planner,
- *  executor and monitor run against it. It holds one token whose day D has one market; the oracle, the market and the
- *  pool change state when the keeper's transactions arrive. A test sets the block time (`now`, seconds after the
- *  bell) and the error a method answers with (`fail`). */
+ *  executor and monitor run against it. Its tokens (one, unless a test names more) have day D with one market each; the
+ *  oracle, the markets and the pool change state when the keeper's transactions are mined. A test sets the block time
+ *  (`now`, seconds after the bell), the error a method answers with (`fail`), and whether transactions are mined. */
 export class StubChain {
   now = 0;
   chainId = 31337;
   fail: Record<string, RpcError | undefined> = {};
-  /** Every transaction the node accepted, and every one it refused, by its time and function. */
+  /** The RPCs that answer nothing but HTTP 503. */
+  readonly down = new Set<"primary" | "secondary">();
+  /** Every transaction the node accepted, and every one it refused with `fail`, by its time and function. */
   sent: { at: number; call: string }[] = [];
   refused: { at: number; call: string }[] = [];
+  mined: StubTx[] = [];
+  /** Accepted and not mined. At most one per nonce. */
+  mempool: StubTx[] = [];
+  /** Off: transactions stay in the mempool until mine(). */
+  automine = true;
+  baseFee = 1n;
+  /** When the feed wrote its only round: 60 s before the bell of day D. */
+  round = CLOSE - 60;
+  /** So many sends are taken, but answered with HTTP 504. */
+  loseAnswers = 0;
+  /** Withdrawal requests that were made and that were processed. */
+  queue = { tail: 0, head: 0 };
+  /** A market whose claimable() fails. */
+  unreadableClaims: Address | null = null;
+  /** The number of requests in flight at once, at most. */
+  peak = 0;
+  /** The block of every eth_call. */
+  readonly blocksRead = new Set<string>();
+  /** How long eth_call takes. */
+  readMs = 0;
 
   private listed = true;
-  private close = { final_: false, roundId: 0n, price8: 0n, dayVoid: 0 };
-  private market = { state: 0, live: true };
-  private listedDays = new Set([D]);
-  private readonly logs: { block: bigint; address: Address; topics: Hex[]; data: Hex }[] = [];
-  private readonly server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: async (req) => {
-      const body = (await req.json()) as Request | Request[];
-      return Response.json(Array.isArray(body) ? body.map((r) => this.reply(r)) : this.reply(body));
-    },
-  });
+  private nonce = 0;
+  private inFlight = 0;
+  private readonly days = new Map<string, Day>();
+  private readonly logs: Log[] = [];
+  private readonly receipts = new Map<Hex, { status: Hex; gasUsed: Hex; logs: unknown[] }>();
+  private readonly servers = (["primary", "secondary"] as const).map((name) =>
+    Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const body = (await req.json()) as Request | Request[];
+        if (this.down.has(name)) return new Response("down", { status: 503 });
+        const all = Array.isArray(body) ? body : [body];
+        const reads = all.filter((r) => r.method === "eth_call");
+        this.inFlight += reads.length;
+        this.peak = Math.max(this.peak, this.inFlight);
+        if (reads.length && this.readMs) await Bun.sleep(this.readMs);
+        this.inFlight -= reads.length;
+        const replies = all.map((r) => this.reply(r));
+        if (this.loseAnswers > 0 && all.some((r) => r.method === "eth_sendRawTransaction")) {
+          this.loseAnswers--;
+          return new Response("gateway timeout", { status: 504 });
+        }
+        return Response.json(Array.isArray(body) ? replies : replies[0]);
+      },
+    }),
+  );
 
-  constructor() {
+  constructor(private readonly tokens: Address[] = [T1]) {
     this.setListed(true, 1n);
-    this.log(2n, FACTORY, marketFactoryAbi, "DayListed", {
-      token: T1,
-      dayId: D,
-      markets: [MARKET],
-    });
+    for (const token of tokens) this.openDay(token, D, 2n);
   }
 
   get url(): string {
-    return `http://127.0.0.1:${this.server.port}`;
+    return this.urlOf(0);
+  }
+  get secondaryUrl(): string {
+    return this.urlOf(1);
+  }
+  private urlOf(i: number): string {
+    return `http://127.0.0.1:${this.servers[i]?.port}`;
   }
 
   stop(): void {
-    this.server.stop(true);
+    for (const s of this.servers) s.stop(true);
   }
 
-  /** StockTokenAllowList.setAsset(token, { …, listed }): the flag and its AssetSet event. */
+  /** StockTokenAllowList.setAsset(token, { …, listed }): the flag and its AssetSet event, for every token. */
   setListed(listed: boolean, block = this.block()): void {
     this.listed = listed;
-    this.log(block, C.allowList, stockTokenAllowListAbi, "AssetSet", {
-      token: T1,
-      asset: { clFeed: FEED, listed },
-    });
+    for (const token of this.tokens)
+      this.log(block, C.allowList, stockTokenAllowListAbi, "AssetSet", {
+        token,
+        asset: { clFeed: FEED, listed },
+      });
+  }
+
+  day(token = this.tokens[0] as Address, dayId = D): Day {
+    const d = this.days.get(`${token.toLowerCase()}:${dayId}`);
+    if (!d) throw new Error(`no day ${token}:${dayId}`);
+    return d;
+  }
+
+  /** A trade: its event, and what the trader can claim once the market is final. */
+  trade(owner: Address, d = this.day(), block = this.block()): void {
+    this.log(block, d.market, iLMSRMarketAbi, "Trade", { owner });
+    d.claimable.set(owner.toLowerCase(), 5n);
+  }
+
+  /** A payout that USDG refused: the pool owes `receiver` nothing any more, as after a later claim. */
+  deferWithdrawal(receiver: Address): void {
+    this.log(this.block(), C.pool, housePoolAbi, "WithdrawDeferred", { receiver });
+  }
+
+  /** A transaction of the keeper's account that this keeper did not send. */
+  occupyNonce(maxFee: bigint): void {
+    const tx = { hash: keccak256(toHex(`foreign ${this.nonce}`)), nonce: this.nonce, maxFee };
+    this.mempool.push({ ...tx, tip: 0n, call: "foreign", to: null, args: [] } as Queued);
+  }
+
+  /** Mines every transaction whose nonce is next and whose fee covers the base fee. */
+  mine(): void {
+    for (;;) {
+      const tx = this.mempool.find((t) => t.nonce === this.nonce && t.maxFee >= this.baseFee);
+      if (!tx) return;
+      this.mempool = this.mempool.filter((t) => t !== tx);
+      this.nonce++;
+      this.mined.push(tx);
+      const { to, call, args } = tx as Queued;
+      const failed = to ? this.revert(call, args, to) : undefined;
+      const logs = failed || !to ? [] : this.apply(call, args, to);
+      const items = logs.length || 1;
+      this.receipts.set(tx.hash, {
+        status: failed ? "0x0" : "0x1",
+        gasUsed: numberToHex(call === "processQueue" ? items * QUEUE_ITEM_GAS : 0x20000),
+        logs: logs.map((l, i) => ({
+          ...l,
+          block: undefined,
+          blockNumber: numberToHex(this.block()),
+          logIndex: numberToHex(i),
+        })),
+      });
+    }
   }
 
   private block(): bigint {
     return BigInt(CLOSE + this.now - GENESIS);
+  }
+
+  private openDay(token: Address, dayId: number, block = this.block()): void {
+    const market = marketOf(token, dayId);
+    this.days.set(`${token.toLowerCase()}:${dayId}`, {
+      token,
+      dayId,
+      market,
+      close: { final_: false, roundId: 0n, price8: 0n, dayVoid: 0 },
+      state: 0,
+      live: true,
+      claimable: new Map(),
+    });
+    this.log(block, FACTORY, marketFactoryAbi, "DayListed", { token, dayId, markets: [market] });
+  }
+
+  private event(
+    address: Address,
+    abi: Abi,
+    eventName: string,
+    given: Record<string, unknown>,
+  ): Log {
+    const { inputs } = getAbiItem({ abi, name: eventName }) as AbiEvent;
+    // Without its indexed zeros a log would not decode, and the keeper would take it for another contract's.
+    const args = Object.fromEntries(inputs.map((i) => [i.name, fill(i, given[i.name ?? ""])]));
+    const data = inputs.filter((i) => !i.indexed);
+    return {
+      block: this.block(),
+      address,
+      topics: encodeEventTopics({ abi, eventName, args } as never) as Hex[],
+      data: encode(
+        data,
+        data.map((i) => args[i.name ?? ""]),
+      ),
+    };
   }
 
   private log(
@@ -134,32 +277,50 @@ export class StubChain {
     eventName: string,
     args: Record<string, unknown>,
   ): void {
-    const { inputs } = getAbiItem({ abi, name: eventName }) as AbiEvent;
-    const data = inputs.filter((i) => !i.indexed);
-    this.logs.push({
-      block,
-      address,
-      topics: encodeEventTopics({ abi, eventName, args } as never) as Hex[],
-      data: encode(
-        data,
-        data.map((i) => args[i.name ?? ""]),
-      ),
-    });
+    this.logs.push({ ...this.event(address, abi, eventName, args), block });
   }
 
   private reply({ id, method, params }: Request): unknown {
-    const error = this.fail[method];
+    let error = this.fail[method];
+    let result: unknown;
     if (method === "eth_sendRawTransaction") {
-      const tx = parseTransaction(params[0] as Hex);
-      const call = this.decode(tx.to as Address, tx.data as Hex).functionName;
-      (error ? this.refused : this.sent).push({ at: this.now, call });
-      if (!error) this.apply(call);
+      const raw = params[0] as Hex;
+      const tx = parseTransaction(raw);
+      const known = tx.to && ABIS[tx.to.toLowerCase()] ? true : this.marketAt(tx.to);
+      const { functionName, args = [] } =
+        known && tx.data ? this.decode(tx.to as Address, tx.data) : { functionName: "nothing" };
+      if (error) this.refused.push({ at: this.now, call: functionName });
+      else {
+        error = this.accept({
+          hash: keccak256(raw),
+          nonce: tx.nonce ?? 0,
+          call: functionName,
+          maxFee: tx.maxFeePerGas ?? 0n,
+          tip: tx.maxPriorityFeePerGas ?? 0n,
+          to: known ? (tx.to as Address) : null,
+          args,
+        });
+        result = keccak256(raw);
+      }
     }
     if (error) return { jsonrpc: "2.0", id, error };
-    const result = this.result(method, params);
+    result ??= this.result(method, params);
+    if (result instanceof Refusal) return { jsonrpc: "2.0", id, error: result.error };
     return result === undefined
       ? { jsonrpc: "2.0", id, error: { code: -32601, message: "method not found" } }
       : { jsonrpc: "2.0", id, result };
+  }
+
+  /** The node's rules for a transaction of the keeper: its nonce, and 10% more in both fees to replace another. */
+  private accept(tx: Queued): RpcError | undefined {
+    if (tx.nonce < this.nonce) return rejected("nonce too low");
+    const old = this.mempool.find((t) => t.nonce === tx.nonce);
+    if (old?.hash === tx.hash) return rejected("already known");
+    if (old && (tx.maxFee * 10n < old.maxFee * 11n || tx.tip * 10n < old.tip * 11n))
+      return rejected("replacement transaction underpriced");
+    this.mempool = [...this.mempool.filter((t) => t !== old), tx];
+    this.sent.push({ at: this.now, call: tx.call });
+    if (this.automine) this.mine();
   }
 
   private result(method: string, params: unknown[]): unknown {
@@ -169,49 +330,77 @@ export class StubChain {
         return numberToHex(this.chainId);
       case "eth_blockNumber":
         return number;
-      case "eth_getBlockByNumber":
+      case "eth_getBlockByNumber": {
+        const at = String(params[0]).startsWith("0x") ? BigInt(params[0] as Hex) : this.block();
         return {
-          number,
+          number: numberToHex(at),
           hash: HASH,
-          timestamp: numberToHex(CLOSE + this.now),
-          baseFeePerGas: "0x1",
+          timestamp: numberToHex(BigInt(GENESIS) + at),
+          baseFeePerGas: numberToHex(this.baseFee),
+          gasLimit: numberToHex(2n ** 50n),
           transactions: [],
         };
+      }
       case "eth_getBalance":
         return numberToHex(10n ** 18n);
       case "eth_getTransactionCount":
-        return numberToHex(this.sent.length);
+        return numberToHex(this.nonce + (params[1] === "pending" ? this.mempool.length : 0));
       case "eth_maxPriorityFeePerGas":
         return "0x0";
-      case "eth_estimateGas":
-        return "0x30000";
-      case "eth_sendRawTransaction":
-        return HASH;
+      case "eth_estimateGas": {
+        const { to, data } = params[0] as { to: Address; data?: Hex };
+        if (!data) return "0x5208";
+        const { functionName, args = [] } = this.decode(to, data);
+        const error = this.revert(functionName, args, to);
+        if (error) return new Refusal(error);
+        const { head, tail } = this.queue;
+        return functionName === "processQueue"
+          ? numberToHex(30_000 + Math.min(Number(args[0]), tail - head) * QUEUE_ITEM_GAS)
+          : "0x30000";
+      }
+      case "eth_getTransactionByHash": {
+        const known = [...this.mempool, ...this.mined].some((t) => t.hash === params[0]);
+        return known ? { hash: params[0], type: "0x2", blockNumber: null } : null;
+      }
       case "eth_getTransactionReceipt":
-        return { status: "0x1", gasUsed: "0x20000", logs: [], blockNumber: number };
+        return this.receipts.get(params[0] as Hex) ?? null;
       case "eth_getLogs": {
-        const { fromBlock, toBlock } = params[0] as { fromBlock: Hex; toBlock: Hex };
+        const f = params[0] as {
+          fromBlock: Hex;
+          toBlock: Hex;
+          address?: Address[];
+          topics: Hex[][];
+        };
+        const from = f.address?.map((a) => a.toLowerCase());
         return this.logs
-          .filter((l) => l.block >= BigInt(fromBlock) && l.block <= BigInt(toBlock))
-          .map(({ block, ...l }, i) => ({
+          .filter((l) => l.block >= BigInt(f.fromBlock) && l.block <= BigInt(f.toBlock))
+          .filter((l) => !from || from.includes(l.address.toLowerCase()))
+          .filter((l) => f.topics[0]?.includes(l.topics[0] as Hex))
+          .map(({ block, ...l }) => ({
             ...l,
             blockNumber: numberToHex(block),
-            logIndex: numberToHex(i),
+            logIndex: numberToHex(this.logs.findIndex((x) => x.topics === l.topics)),
           }));
       }
       case "eth_call": {
         const { to, data } = params[0] as { to: Address; data: Hex };
+        this.blocksRead.add(String(params[1]));
         const { functionName, args = [] } = this.decode(to, data);
-        const abi = this.abi(to);
-        const { outputs } = getAbiItem({ abi, name: functionName }) as AbiFunction;
-        const value = this.read(functionName, args);
+        const error = this.revert(functionName, args, to);
+        if (error) return new Refusal(error);
+        const { outputs } = getAbiItem({ abi: this.abi(to), name: functionName }) as AbiFunction;
+        const value = this.read(functionName, args, to);
         return encode(outputs, outputs.length === 1 ? [value] : ((value ?? []) as unknown[]));
       }
     }
   }
 
+  private marketAt(to: Address | null | undefined): Day | undefined {
+    return [...this.days.values()].find((d) => d.market.toLowerCase() === to?.toLowerCase());
+  }
+
   private abi(to: Address): Abi {
-    const abi = ABIS[to.toLowerCase()];
+    const abi = ABIS[to.toLowerCase()] ?? (this.marketAt(to) ? iLMSRMarketAbi : undefined);
     if (!abi) throw new Error(`no contract at ${to}`);
     return abi;
   }
@@ -220,8 +409,32 @@ export class StubChain {
     return decodeFunctionData({ abi: this.abi(to), data });
   }
 
+  private dayAt(args: readonly unknown[]): Day | undefined {
+    return this.days.get(`${String(args[0]).toLowerCase()}:${Number(args[1])}`);
+  }
+
+  /** The contracts' refusals that matter here. */
+  private revert(name: string, args: readonly unknown[], to: Address): RpcError | undefined {
+    if (name === "claimable" && to.toLowerCase() === this.unreadableClaims?.toLowerCase())
+      return { code: -32603, message: "Internal error" };
+    const errorName =
+      name === "settleClose" && this.dayAt(args)?.close.final_
+        ? "AlreadyFinal"
+        : name === "sweep" && !this.marketAt(to)?.live
+          ? "AlreadySwept"
+          : undefined;
+    return errorName
+      ? {
+          code: 3,
+          message: "execution reverted",
+          data: encodeErrorResult({ abi: ERROR_ABI, errorName, args: [] } as never),
+        }
+      : undefined;
+  }
+
   /** What the contracts answer; anything left out is zero. */
-  private read(name: string, args: readonly unknown[]): unknown {
+  private read(name: string, args: readonly unknown[], to: Address): unknown {
+    const m = this.marketAt(to);
     switch (name) {
       case "calendar":
       case "allowList":
@@ -236,42 +449,73 @@ export class StubChain {
       case "asset":
         return { clFeed: FEED, listed: this.listed };
       case "dayInfo": {
-        const dayId = Number(args[1]);
-        if (!this.listedDays.has(dayId)) return undefined;
-        const s = calendar.sessionFor(calendar.isoOf(dayId));
+        const d = this.dayAt(args);
+        if (!d) return undefined;
+        const s = calendar.sessionFor(calendar.isoOf(d.dayId));
         return {
           createdTs: 1n,
           openTs: BigInt(s?.openTs ?? 0),
           closeTs: BigInt(s?.closeTs ?? 0),
           clFeed: FEED,
-          markets: dayId === D ? [MARKET] : [],
+          markets: [d.market],
         };
       }
       case "closeResult":
-        return Number(args[1]) === D ? this.close : undefined;
+        return this.dayAt(args)?.close;
       case "config":
-        return { haltTs: BigInt(CLOSE - 600) };
+        return { haltTs: this.haltOf(m?.dayId ?? D) };
       case "state":
-        return BigInt(this.market.state);
-      case "marketInfo":
-        return [0n, 0n, 0n, this.market.live, false];
+        return BigInt(m?.state ?? 0);
+      case "claimable":
+        return m?.claimable.get(String(args[0]).toLowerCase()) ?? 0n;
+      case "marketInfo": {
+        const about = this.marketAt(args[0] as Address);
+        return [0n, 0n, 0n, about?.live ?? false, false];
+      }
       case "finalInfo":
-        return [0n, BigInt(this.close.dayVoid)];
-      // The feed's only round, 60 s before the bell.
+        return [0n, BigInt(m?.close.dayVoid ?? 0)];
+      case "queueHead":
+        return BigInt(this.queue.head);
+      case "queueTail":
+        return BigInt(this.queue.tail);
+      case "maturedQueuePending":
+        return this.queue.head < this.queue.tail;
       case "latestRoundData":
       case "getRoundData":
-        return [ROUND_1, 18_812_000_000n, BigInt(CLOSE - 60), BigInt(CLOSE - 60), ROUND_1];
+        return [ROUND_1, 18_812_000_000n, BigInt(this.round), BigInt(this.round), ROUND_1];
     }
   }
 
-  /** What an accepted transaction changes. A test calls it for a transaction of somebody else. */
-  apply(call: string): void {
-    if (call === "settleClose")
-      this.close = { final_: true, roundId: ROUND, price8: 18_812_000_000n, dayVoid: 0 };
-    if (call === "voidExpired") this.close = { final_: true, roundId: 0n, price8: 0n, dayVoid: 6 };
-    if (call === "settleMarkets") this.market.state = this.close.dayVoid ? 2 : 1;
-    if (call === "sweep") this.market.live = false;
-    if (call === "listDay") this.listedDays.add(D + 2);
+  private haltOf(dayId: number): bigint {
+    return BigInt((calendar.sessionFor(calendar.isoOf(dayId))?.closeTs ?? 0) - 600);
   }
+
+  /** What a mined transaction changes; its events. A test calls it for a transaction of somebody else, by default on
+   *  day D of the only token. */
+  apply(
+    call: string,
+    args: readonly unknown[] = [this.tokens[0], D],
+    to: Address = this.day().market,
+  ): Log[] {
+    const d = this.dayAt(args);
+    const m = this.marketAt(to);
+    if (call === "settleClose" && d)
+      d.close = { final_: true, roundId: ROUND, price8: 18_812_000_000n, dayVoid: 0 };
+    if (call === "voidExpired" && d)
+      d.close = { final_: true, roundId: 0n, price8: 0n, dayVoid: 6 };
+    if (call === "settleMarkets" && d) d.state = d.close.dayVoid ? 2 : 1;
+    if (call === "sweep" && m) m.live = false;
+    if (call === "claimMany" && m)
+      for (const a of args[0] as Address[]) m.claimable.delete(a.toLowerCase());
+    if (call === "listDay") this.openDay(args[0] as Address, Number(args[1]));
+    if (call !== "processQueue") return [];
+    const n = Math.min(Number(args[0]), this.queue.tail - this.queue.head);
+    return Array.from({ length: n }, () =>
+      this.event(C.pool, housePoolAbi, "WithdrawProcessed", { id: BigInt(this.queue.head++) }),
+    );
+  }
+}
+class Refusal {
+  constructor(readonly error: RpcError) {}
 }
 const ROUND_1 = (1n << 64n) | 1n;

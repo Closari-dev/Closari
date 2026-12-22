@@ -8,7 +8,6 @@ import {
   mockProxyAbi,
   settlementOracleAbi,
   stockTokenAllowListAbi,
-  withErrors,
 } from "./abis.ts";
 import { findCloseRound } from "./chainlink.ts";
 import type { KeeperConfig } from "./config.ts";
@@ -16,8 +15,11 @@ import { BENIGN, classify, revertName, STALE_HINT } from "./errors.ts";
 import type { MockIo, MockRounds } from "./mock-rounds.ts";
 import type { Action } from "./planner.ts";
 import type { DaySnap, Snapshot } from "./snapshot.ts";
+import { dayTag } from "./stuck.ts";
+import { type Call, FeeCapError, type Receipt, TxInFlight, TxSender } from "./tx.ts";
 
-export type ExecStatus = "sent" | "skipped" | "retry" | "alert" | "reverted";
+/** `pending`: sent, but without a receipt yet; its result follows from resume() in a later tick. */
+export type ExecStatus = "sent" | "skipped" | "retry" | "alert" | "reverted" | "pending";
 export type ExecResult = {
   action: Action;
   status: ExecStatus;
@@ -31,6 +33,8 @@ export type ExecResult = {
   deferredAccounts?: Address[];
   /** processQueue only: the WithdrawProcessed events in the receipt (0: the queue did not move). */
   processed?: number;
+  /** processQueue only: how many requests the batch asked for; fewer processed means the queue stopped. */
+  asked?: number;
   /** settleClose skipped: no round at or before the bell can be found (the feed wrote none, or reverts). */
   noRound?: boolean;
 };
@@ -53,23 +57,14 @@ export const HINT_TRIES = 3;
 /** The pause before each re-search, so the proxy (or a lagging RPC node) can settle first. */
 export const HINT_RETRY_MS = 2_000;
 
-type Call = {
-  address: Address;
-  abi: Abi;
-  functionName: string;
-  args: readonly unknown[];
-};
-type Receipt = { status: string; gasUsed: bigint; logs: unknown[]; hash: Hex };
+/** processQueue: no batch may need more gas than a quarter of the block's limit, nor than this. An Orbit chain's header
+ *  names a limit far above the 32 M gas that one transaction can use there. */
+export const QUEUE_GAS_MAX = 8_000_000n;
 
-/** viem's generics want literal ABIs; the executor builds calls at run time, so it talks to the clients loosely. */
 type Loose = {
-  simulateContract(p: Record<string, unknown>): Promise<{ request: Record<string, unknown> }>;
-  estimateContractGas(p: Record<string, unknown>): Promise<bigint>;
   readContract(p: Record<string, unknown>): Promise<unknown>;
-  waitForTransactionReceipt(p: { hash: Hex; timeout: number }): Promise<Omit<Receipt, "hash">>;
-  estimateFeesPerGas(): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }>;
+  getBlock(): Promise<{ gasLimit: bigint }>;
 };
-type LooseWallet = { writeContract(p: Record<string, unknown>): Promise<Hex> };
 
 const CLAIM_DEFERRED = iLMSRMarketAbi.filter(
   (i) => i.type === "event" && i.name === "ClaimDeferred",
@@ -105,21 +100,52 @@ class StaleReceipt extends Error {
 
 export class Executor {
   private readonly c: Loose;
-  private readonly w: LooseWallet;
+  private readonly tx: TxSender;
 
   constructor(private readonly d: ExecutorDeps) {
     this.c = d.clients.client as unknown as Loose;
-    this.w = d.clients.wallet as unknown as LooseWallet;
+    this.tx = new TxSender(d);
   }
 
-  async run(a: Action, s: Snapshot): Promise<ExecResult> {
+  /** A transaction is out without a receipt: run() sends nothing until resume() has seen its nonce used. */
+  get busy(): boolean {
+    return this.tx.busy;
+  }
+
+  /** Before a tick's actions: follows up the transaction in flight. The result of its action once it is mined. */
+  async resume(deadline: number): Promise<ExecResult | null> {
+    const landed = await this.tx.resume(deadline);
+    if (!landed) return null;
+    const { action, call, receipt } = landed;
+    try {
+      return await this.outcome(action, call, receipt);
+    } catch (e) {
+      if (!(e instanceof StaleReceipt)) throw e;
+      // The next plan searches for the round again.
+      const { hash, gasUsed } = receipt;
+      return { action, status: "skipped", hash, gasUsed, error: e.message, errorName: e.errorName };
+    }
+  }
+
+  /** Runs one action. No receipt is waited for past `deadline` (Date.now() milliseconds); a transaction that is still
+   *  out then is `pending`. */
+  async run(a: Action, s: Snapshot, deadline = Number.POSITIVE_INFINITY): Promise<ExecResult> {
+    if (this.busy) return { action: a, status: "pending" };
     const tries = a.kind === "settleClose" ? HINT_TRIES : 1;
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.attempt(a, s);
+        const { call, asked } = await this.build(a, s, deadline);
+        const r = await this.outcome(a, call, await this.tx.send(call, a, deadline));
+        return asked === undefined ? r : { ...r, asked };
       } catch (e) {
+        if (e instanceof TxInFlight) return { action: a, status: "pending", hash: e.hash };
         const name = e instanceof StaleReceipt ? e.errorName : revertName(e);
-        if (attempt < tries && name !== undefined && STALE_HINT.has(name)) {
+        if (
+          attempt < tries &&
+          name !== undefined &&
+          STALE_HINT.has(name) &&
+          Date.now() < deadline
+        ) {
           // The proxy moved between the search and the call: search again under the contract's rule.
           this.d.log("warn", "settleClose hint went stale; searching again", {
             action: a.kind,
@@ -130,14 +156,13 @@ export class Executor {
           if (wait > 0) await new Promise((r) => setTimeout(r, wait));
           continue;
         }
-        return this.failed(a, e);
+        return this.failed(a, e, s);
       }
     }
   }
 
-  private async attempt(a: Action, s: Snapshot): Promise<ExecResult> {
-    const call = await this.build(a, s);
-    const receipt = await this.send(call, a);
+  /** What a mined transaction did. Throws StaleReceipt for a settleClose whose hint went stale before it was mined. */
+  private async outcome(a: Action, call: Call, receipt: Receipt): Promise<ExecResult> {
     if (receipt.status !== "success") {
       // Lost a race inside the block (the other keeper's transaction landed earlier): not an alert.
       const now = await this.revertNow(call);
@@ -180,7 +205,7 @@ export class Executor {
     return { action: a, status: "reverted", hash: receipt.hash, gasUsed: receipt.gasUsed };
   }
 
-  private failed(a: Action, e: unknown): ExecResult {
+  private failed(a: Action, e: unknown, s: Snapshot): ExecResult {
     if (e instanceof NoRound)
       return {
         action: a,
@@ -190,11 +215,16 @@ export class Executor {
       };
     if (e instanceof StaleReceipt)
       return { ...this.reverted(a, e.receipt), errorName: e.errorName };
+    // TxSender has raised txFeeCap.
+    if (e instanceof FeeCapError)
+      return { action: a, status: "retry", error: e.message, errorName: e.name };
     const k = classify(e);
     if (k.cls === "alert") {
       // The name without the text of `Error(<text>)`: with the text, every new one would open a new alert.
       const name = /^\w+/.exec(k.name ?? "")?.[0] ?? "unknown";
-      this.d.alerts.raise("action", `${a.kind}:${name}`, "keeper action failed", {
+      // An empty wallet is one problem, whatever could not be sent for it.
+      const where = name === "InsufficientFunds" ? "" : dayTag(a, s);
+      this.d.alerts.raise("action", `${a.kind}:${name}${where}`, "keeper action failed", {
         action: a,
         error: k.message,
         errorName: k.name,
@@ -214,7 +244,40 @@ export class Executor {
     return d;
   }
 
-  private async build(a: Action, s: Snapshot): Promise<Call> {
+  private async build(
+    a: Action,
+    s: Snapshot,
+    deadline: number,
+  ): Promise<{ call: Call; asked?: number }> {
+    if (a.kind === "processQueue") return this.queueBatch(a.maxItems);
+    return { call: await this.callFor(a, s, deadline) };
+  }
+
+  /** As many requests as fit the gas of one batch, at most `most`. A request takes about 60,000 to 100,000 gas, so the
+   *  estimate decides. processQueue stops by itself at a request that is not matured or that the pool cannot pay. */
+  private async queueBatch(most: number): Promise<{ call: Call; asked: number }> {
+    const batch = (n: number): Call => ({
+      address: this.d.contracts.pool,
+      abi: housePoolAbi,
+      functionName: "processQueue",
+      args: [BigInt(n)],
+    });
+    const quarter = (await this.c.getBlock()).gasLimit / 4n;
+    const room = quarter < QUEUE_GAS_MAX ? quarter : QUEUE_GAS_MAX;
+    let n = most;
+    for (let gas = 0n; n > 1; ) {
+      gas = await this.tx.gasFor(batch(n));
+      if (gas <= room) break;
+      n = Math.max(1, Math.min(n - 1, Number((BigInt(n) * room) / gas)));
+    }
+    return { call: batch(n), asked: n };
+  }
+
+  private async callFor(
+    a: Exclude<Action, { kind: "processQueue" }>,
+    s: Snapshot,
+    deadline: number,
+  ): Promise<Call> {
     const k = this.d.contracts;
     const oracle = (functionName: string, args: readonly unknown[]): Call => ({
       address: k.oracle,
@@ -226,7 +289,7 @@ export class Executor {
       case "settleClose": {
         const d = this.day(s, a.token, a.dayId);
         if (this.d.rounds)
-          await this.d.rounds.ensureClose(this.mockIo(), d.clFeed, {
+          await this.d.rounds.ensureClose(this.mockIo(deadline), d.clFeed, {
             token: d.token,
             dayId: d.dayId,
             closeTs: d.closeTs,
@@ -250,13 +313,6 @@ export class Executor {
         };
       case "sweep":
         return { address: a.market, abi: iLMSRMarketAbi, functionName: "sweep", args: [] };
-      case "processQueue":
-        return {
-          address: k.pool,
-          abi: housePoolAbi,
-          functionName: "processQueue",
-          args: [BigInt(a.maxItems)],
-        };
       case "listDay": {
         if (this.d.rounds) {
           const asset = (await this.c.readContract({
@@ -265,7 +321,7 @@ export class Executor {
             functionName: "asset",
             args: [a.token],
           })) as { clFeed: Address };
-          await this.d.rounds.ensureFresh(this.mockIo(), asset.clFeed, s.now);
+          await this.d.rounds.ensureFresh(this.mockIo(deadline), asset.clFeed, s.now);
         }
         // Non-payable, no price data (spec §8): the factory reads the proxy's latest round itself.
         return {
@@ -302,11 +358,11 @@ export class Executor {
   }
 
   /** Mock mode only: rounds are written with the keeper's own key through MockProxy.setRound. */
-  private mockIo(): MockIo {
+  private mockIo(deadline: number): MockIo {
     return {
       reader: this.d.clients.client,
       write: async (feed, w) => {
-        const receipt = await this.send(
+        const receipt = await this.tx.send(
           {
             address: feed,
             abi: mockProxyAbi,
@@ -314,6 +370,7 @@ export class Executor {
             args: [w.roundId, w.answer, BigInt(w.updatedAt)],
           },
           null,
+          deadline,
         );
         if (receipt.status !== "success")
           throw new Error(`mock setRound reverted on ${feed} (tx ${receipt.hash})`);
@@ -325,53 +382,10 @@ export class Executor {
    *  ("" when it does not decode or the simulation fails otherwise). */
   private async revertNow(call: Call): Promise<string | undefined> {
     try {
-      await this.simulate(call);
+      await this.tx.simulate(call);
       return undefined;
     } catch (e) {
       return revertName(e) ?? "";
-    }
-  }
-
-  private simulate(call: Call) {
-    return this.c.simulateContract({
-      ...call,
-      abi: withErrors(call.abi),
-      account: this.d.clients.account,
-    });
-  }
-
-  private async send(call: Call, a: Action | null): Promise<Receipt> {
-    const { request } = await this.simulate(call);
-    const gas = await this.c.estimateContractGas({
-      ...call,
-      abi: withErrors(call.abi),
-      account: this.d.clients.account,
-    });
-    const fees: Record<string, bigint> = {};
-    if (this.d.cfg.maxFeeGwei !== undefined) {
-      const cap = this.d.cfg.maxFeeGwei * 1_000_000_000n;
-      const est = await this.c.estimateFeesPerGas();
-      const max = est.maxFeePerGas < cap ? est.maxFeePerGas : cap;
-      fees.maxFeePerGas = max;
-      fees.maxPriorityFeePerGas = est.maxPriorityFeePerGas < max ? est.maxPriorityFeePerGas : max;
-    }
-    const hash = await this.w.writeContract({ ...request, gas: (gas * 12n) / 10n, ...fees });
-    const timer = setTimeout(
-      () =>
-        this.d.alerts.raise("txPending", null, "keeper transaction pending for over 60 s", {
-          hash,
-          action: a?.kind,
-        }),
-      60_000,
-    );
-    try {
-      const receipt = await this.c.waitForTransactionReceipt({
-        hash,
-        timeout: this.d.cfg.txTimeoutSeconds * 1_000,
-      });
-      return { ...receipt, hash };
-    } finally {
-      clearTimeout(timer);
     }
   }
 }

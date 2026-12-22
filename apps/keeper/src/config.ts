@@ -1,4 +1,4 @@
-import { type AlertWebhooks, alertWebhooks, envReader } from "@closari/service";
+import { type AlertWebhooks, alertWebhooks, envReader, ServiceConfigError } from "@closari/service";
 import type { Address, Hex } from "viem";
 
 export type KeeperConfig = {
@@ -7,7 +7,8 @@ export type KeeperConfig = {
   privateKey: Hex;
   factory: Address;
   tokens?: Address[];
-  startBlock: bigint;
+  /** Unset: 0. On chain 4663 it must be set. */
+  startBlock?: bigint;
   /** Anvil only: write the local MockProxy feeds' rounds (spec §11.1). */
   mockRounds: boolean;
   alertWebhooks: AlertWebhooks;
@@ -28,10 +29,9 @@ export type KeeperConfig = {
   reservedAlertBps: number;
 };
 
-export class ConfigError extends Error {
+export class ConfigError extends ServiceConfigError {
   constructor(problems: string[]) {
-    super(`keeper configuration: ${problems.join("; ")}`);
-    this.name = "ConfigError";
+    super("keeper", problems);
   }
 }
 
@@ -39,6 +39,8 @@ export class ConfigError extends Error {
 export const DEPRECATED_KEYS = ["PRICE_SOURCE", "HERMES_URL"] as const;
 /** Mock rounds write into MockProxy feeds, which exist only on a local anvil chain (DeployLocal). */
 export const MOCK_CHAIN_ID = 31337;
+/** The chain real money is on. */
+export const LIVE_CHAIN_ID = 4663;
 
 /** Reads the keeper's settings from the environment (M4 spec §7). Secrets never appear in error messages. A
  *  deprecated key gets a one-line warning (its name, never its value). */
@@ -54,6 +56,9 @@ export function loadConfig(
         `keeper configuration: ${k} is ignored: settlement reads each asset's Chainlink proxy on every chain; MOCK_ROUNDS is for a local anvil chain only`,
       );
 
+  if (env.RPC_URL_2 !== undefined)
+    warn("keeper configuration: RPC_URL_2 is deprecated: rename it to RPC_URL_SECONDARY");
+
   const rpcUrl = req("RPC_URL");
   const key = req("KEEPER_PRIVATE_KEY");
   if (key && !/^0x[0-9a-fA-F]{64}$/.test(key))
@@ -65,18 +70,18 @@ export function loadConfig(
 
   const cfg: KeeperConfig = {
     rpcUrl,
-    rpcUrl2: str("RPC_URL_2"),
+    rpcUrl2: str("RPC_URL_SECONDARY") ?? str("RPC_URL_2"),
     privateKey: key as Hex,
     factory,
     tokens,
-    startBlock: big("START_BLOCK", 0n) ?? 0n,
+    startBlock: big("START_BLOCK"),
     mockRounds: bool("MOCK_ROUNDS", false),
     alertWebhooks: alertWebhooks(r),
     actionDelaySeconds: int("ACTION_DELAY_SECONDS", 0),
     tickSeconds: int("TICK_SECONDS", 5, 1),
     listWaitSeconds: int("LIST_WAIT_SECONDS", 9_000),
     listEarlyClose: bool("LIST_EARLY_CLOSE", false),
-    maxQueueItems: int("MAX_QUEUE_ITEMS", 50, 1),
+    maxQueueItems: int("MAX_QUEUE_ITEMS", 150, 1),
     claimTraders: bool("CLAIM_TRADERS", true),
     claimChunk: int("CLAIM_CHUNK", 100, 1),
     claimMaxAgeDays: int("CLAIM_MAX_AGE_DAYS", 90),
@@ -92,10 +97,25 @@ export function loadConfig(
   return cfg;
 }
 
-/** MOCK_ROUNDS on any chain but anvil would try MockProxy.setRound on real proxies, alert, and never settle. */
-export function assertMockChain(cfg: Pick<KeeperConfig, "mockRounds">, chainId: number): void {
+/** What can only be checked once the RPC has named its chain. Mock rounds on any chain but anvil would try
+ *  MockProxy.setRound on real proxies, alert, and never settle. On 4663 one RPC is not enough, and a scan from block 0
+ *  would take hours. Names every problem, and no value. */
+export function assertChain(
+  cfg: Pick<KeeperConfig, "mockRounds" | "rpcUrl" | "rpcUrl2" | "startBlock">,
+  chainId: number,
+): void {
+  const problems: string[] = [];
   if (cfg.mockRounds && chainId !== MOCK_CHAIN_ID)
-    throw new ConfigError([
+    problems.push(
       `MOCK_ROUNDS=true needs the local anvil chain (${MOCK_CHAIN_ID}); this RPC serves chain ${chainId}`,
-    ]);
+    );
+  if (chainId === LIVE_CHAIN_ID) {
+    if (cfg.rpcUrl2 === undefined)
+      problems.push(`RPC_URL_SECONDARY is required on chain ${LIVE_CHAIN_ID}`);
+    else if (cfg.rpcUrl2 === cfg.rpcUrl)
+      problems.push("RPC_URL_SECONDARY must be another RPC than RPC_URL");
+    if (cfg.startBlock === undefined)
+      problems.push(`START_BLOCK is required on chain ${LIVE_CHAIN_ID}`);
+  }
+  if (problems.length) throw new ConfigError(problems);
 }

@@ -191,7 +191,9 @@ function planWith(
   const primary = cfg.actionDelaySeconds === 0;
 
   if (primary && s.pool.tradedLive === 0n && s.pool.maturedQueuePending) {
-    push({ kind: "processQueue", maxItems: cfg.maxQueueItems, due: 0 });
+    // The queue's length, not only its matured part: the contract stops at a request that is not matured.
+    const maxItems = Math.max(1, Math.min(cfg.maxQueueItems, s.pool.queued));
+    push({ kind: "processQueue", maxItems, due: 0 });
   }
 
   const listed = new Set(s.tokens.filter((t) => t.listed).map((t) => t.token));
@@ -241,4 +243,17 @@ function planWith(
     }
   }
   return out;
+}
+
+const SETTLING: ReadonlySet<Action["kind"]> = new Set(["settleClose", "voidExpired", "settle"]);
+
+/** A plan in the order it is run. A tick can end before its plan does (keeper.ts, TICK_BUDGET_MS), and a settleClose is
+ *  tried again after at most two minutes, so tokens whose tries are slow to fail could keep the others out of every
+ *  tick. Among the steps that settle a day, those with fewer failed tries go ahead, and of those settleClose, whose
+ *  window closes. */
+export function runOrder(planned: Action[], tries: (key: string) => number): Action[] {
+  const settling = planned.filter((a) => SETTLING.has(a.kind));
+  const later = (a: Action) => Number(a.kind !== "settleClose");
+  settling.sort((a, b) => tries(actionKey(a)) - tries(actionKey(b)) || later(a) - later(b));
+  return [...settling, ...planned.filter((a) => !SETTLING.has(a.kind))];
 }

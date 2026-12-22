@@ -209,9 +209,39 @@ export const ALERT_CODES = {
   txPending: {
     severity: "critical",
     raisedBy: ["keeper"],
-    meaning: "A keeper transaction has had no receipt for 60 seconds.",
+    meaning:
+      "A keeper transaction has had no receipt for 60 seconds, and the keeper sends nothing else until its nonce is used.",
     action:
-      "Look up the hash in the alert on both RPCs, and raise MAX_FEE_GWEI and restart the keeper if its fee is too low to be mined.",
+      "Look up the hash in the alert on both RPCs; the keeper replaces the transaction by itself, so step in only if the alert comes back after an hour.",
+  },
+  txFeeCap: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning:
+      "MAX_FEE_GWEI is too low to send, or to replace a stuck transaction, so the keeper settles nothing.",
+    action: "Raise MAX_FEE_GWEI in the keeper's env file and restart the keeper.",
+  },
+  noTokens: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning: "The keeper knows no token, neither from TOKENS nor from the allow-list's events.",
+    action:
+      "Set START_BLOCK to the block of the allow-list's earliest AssetSet or before it, or name the tokens in TOKENS, and restart the keeper.",
+  },
+  logSyncFailed: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning:
+      "The keeper cannot read event logs: it goes on settling the tokens it knows, while trader claims and deferred payouts wait.",
+    action:
+      "Check the log limits and the status of the keeper's RPCs; the keeper reads on from where it stopped.",
+  },
+  rpcDown: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning: "One of the keeper's two RPCs has not answered for three ticks in a row.",
+    action:
+      "Check that RPC's status and key, because the keeper has nothing to fall back on until it answers again.",
   },
   action: {
     severity: "warn",

@@ -41,7 +41,7 @@ describe("an action that keeps failing", () => {
     k.run(sweep, 1, { errorName: "TimeoutError" });
     expect(k.fired()).toHaveLength(1);
     expect(k.fired()[0]).toMatchObject({
-      alert: "action:sweep:stuck",
+      alert: `action:sweep:stuck:${T1}:${D}`,
       action: "sweep",
       key: `sweep:${m.address}`,
       token: T1,
@@ -84,16 +84,26 @@ describe("an action that keeps failing", () => {
     expect(k.fired()).toEqual([]);
     k.run(settle(T1), 1);
     k.run(settle(T2), 1);
-    // One key, so one alert an hour for both.
-    expect(k.fired().map((l) => l.token)).toEqual([T1]);
-    k.stuck.keep([actionKey(settle(T1))]);
-    expect(k.resolved()).toEqual([]);
-    // T1 is done while T2 is stuck: T2's next failure says so at once.
-    k.run(settle(T2), STUCK_AFTER);
+    // Each token has a key of its own.
+    const key = (token: string) => `action:settle:stuck:${token}:${D}`;
+    expect(k.fired().map((l) => l.alert)).toEqual([key(T1), key(T2)]);
+    // T1 is done while T2 is stuck: only T1's alert ends.
     k.stuck.keep([actionKey(settle(T2))]);
-    expect(k.resolved().map((l) => l.token)).toEqual([T1]);
+    expect(k.resolved().map((l) => l.alert)).toEqual([key(T1)]);
     k.run(settle(T2), 1);
-    expect(k.fired().map((l) => l.token)).toEqual([T1, T2]);
+    expect(k.fired()).toHaveLength(2);
+  });
+
+  test("the markets of one day share an alert: seven stuck sweeps are not seven", () => {
+    const k = setup();
+    const other = market(1, { state: 1 });
+    const both = snap({ days: [day({ markets: [m, other], marketCount: 2 })] });
+    for (let i = 0; i < STUCK_AFTER; i++)
+      for (const x of [m, other]) {
+        const a: Action = { kind: "sweep", market: x.address, traded: false, due: 0 };
+        k.stuck.record(a, { action: a, status: "retry" }, both);
+      }
+    expect(k.fired().map((l) => l.alert)).toEqual([`action:sweep:stuck:${T1}:${D}`]);
   });
 
   test("it repeats once an hour; after it was resolved a new run of failures alerts at once", () => {

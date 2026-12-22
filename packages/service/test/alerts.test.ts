@@ -274,6 +274,22 @@ describe("the sink's routing", () => {
     expect(k.sink.raise("action", "sweep:stuck", "m")).toBe(false);
   });
 
+  test("the sink forgets keys after a month and keeps the latest thousand alerts", () => {
+    let now = 0;
+    const sink = createAlerts({ log: () => {}, clock: () => now });
+    const once = () => sink.raise("dayVoid", "a", "m", {}, { once: true });
+    expect([once(), once()]).toEqual([true, false]);
+    now += 10 * 86_400;
+    sink.raise("balance", null, "m");
+    expect(once()).toBe(false);
+    now += 21 * 86_400;
+    sink.raise("balance", null, "m");
+    expect(once()).toBe(true);
+    for (let i = 0; i < 1_500; i++) sink.raise("dayVoid", String(i), "m");
+    expect(sink.sent).toHaveLength(1_000);
+    expect(sink.sent.at(-1)?.key).toBe("dayVoid:1499");
+  });
+
   test("a code that is not in the table is a type error (this file is type-checked)", () => {
     // @ts-expect-error: not in ALERT_CODES
     const code: AlertCode = "notACode";
