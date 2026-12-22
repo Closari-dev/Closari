@@ -266,6 +266,14 @@ export const ALERT_CODES = {
     action:
       "Clear the cause of the refusal before the next open; for NoMarketsOpened the pool is too small, so deposit, or lower the budgets.",
   },
+  nextDayUnlisted: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The next session opens in less than 6 hours, or is open, and a listed token has no day in it: the keeper is gone, or it could not list.",
+    action:
+      "Check that the keeper runs and read its listDay lines; until the open anybody can call listDay(token, dayId) from a funded account.",
+  },
   marketNotSwept: {
     severity: "critical",
     raisedBy: ["keeper"],

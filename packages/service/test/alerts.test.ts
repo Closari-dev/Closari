@@ -350,7 +350,7 @@ describe("the sink's routing", () => {
     expect(await raise()).toEqual([false, false]);
     now = 60;
     expect(await raise()).toEqual([true, true]);
-    expect(posts.sort()).toEqual(["reserved", "noDayFinal:a"]);
+    expect(posts.sort()).toEqual(["noDayFinal:a", "reserved"]);
     // It got through: once is once, and an hour is an hour.
     now = 200;
     expect(await raise()).toEqual([false, false]);

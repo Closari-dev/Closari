@@ -82,6 +82,7 @@ describe("ALERT_CODES", () => {
         "keeperStalled",
         "dayNotListed",
         "marketNotSwept",
+        "nextDayUnlisted",
         // Ingestion that stands still or misses data, and a silent monitor.
         "noAssets",
         "startBlockAfterAssets",
