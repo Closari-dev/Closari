@@ -10,6 +10,8 @@ const ADDRESS = /(?<![0-9a-z])0x[0-9a-f]{40}(?![0-9a-z])/gi;
 
 /** `name:password@host`, with or without a scheme before it. */
 const CREDENTIALS = /[^\s/"'@:]+:(?!\/\/)[^\s"'@]+@[a-z0-9[]/i;
+/** The scheme of a copy target without a password, `sftp:user@host:/path`, which reads like `name:password@host`. */
+const COPY_SCHEME = /(?<![\w.-])(?:sftp|scp|ssh|rsync):(?=[\w.-]+@[\w.-]+:\/)/gi;
 /** A URL, or a host name with a path. Group 1 is the host, 2 the path, 3 what follows it. */
 const URL_LIKE =
   /(?:[a-z][a-z0-9+.-]*:\/\/|(?<![\w.-])(?=[\w-]+(?:\.[\w-]+)+(?::\d+)?[/?#]))([^\s"'<>/?#]*)([^\s"'<>?#]*)([^\s"'<>]*)/gi;
@@ -39,6 +41,13 @@ function isKey(piece: string): boolean {
   return random.length >= 2 || random.some((run) => run.length >= 8);
 }
 
+/** A variable's name: capitals, digits and an underscore. A long part of letters and digits is a key all the same. */
+const isVariableName = (text: string): boolean =>
+  /^[A-Z][A-Z0-9]*_[A-Z0-9_]*$/.test(text) &&
+  !text.split("_").some((run) => run.length >= 20 && LETTER_AND_DIGIT.test(run));
+/** A field that names a variable, as it stands in a manifest file. */
+const VARIABLE_FIELD = /"\w*Env"\s*:\s*"(\w+)"/g;
+
 /** In a URL a key may be shorter, and in its path it may have no digit. */
 const isKeyInHost = (piece: string): boolean =>
   piece.split(/[-_]+/).some((run) => run.length >= 16 && LETTER_AND_DIGIT.test(run));
@@ -54,10 +63,12 @@ function urlHoldsKey([, host = "", path = "", rest = ""]: RegExpMatchArray): boo
 }
 
 /**
- * Why `text` looks like a secret, or null. The reason never quotes the text. It may be one value or a whole manifest file.
- * Rather too much is refused than too little; a hash is written `sha256:<64 hex>`.
+ * Why `text` looks like a secret, or null. The reason never quotes the text. It may be the value of `field`, or a whole
+ * manifest file. The search finds common forms, not all: it misses a few percent of random keys and every bare key under
+ * 20 characters, and it refuses some harmless text. A hash is written `sha256:<64 hex>`.
  */
-export function secretIn(text: string): string | null {
+export function secretIn(text: string, field = ""): string | null {
+  const namesVariable = field.endsWith("Env");
   const unlabelled = text.replace(LABELLED_HASH, " ");
   if (/[0-9a-f]{64}/i.test(unlabelled) || /-----BEGIN [A-Z ]*PRIVATE KEY/.test(text))
     return 'looks like a private key; a secret stays out of this file (a hash is written "sha256:…")';
@@ -67,10 +78,18 @@ export function secretIn(text: string): string | null {
     if (words === PHRASE_LENGTH)
       return "looks like a recovery phrase; a secret stays out of this file";
   }
-  const rest = unlabelled.replace(ADDRESS, " ");
+  if (namesVariable && isVariableName(text)) return null;
+  const rest = unlabelled
+    .replace(ADDRESS, " ")
+    .replace(COPY_SCHEME, " ")
+    .replace(VARIABLE_FIELD, (all, name: string) => (isVariableName(name) ? " " : all));
+  const advice =
+    namesVariable || field === "explorerUrl"
+      ? "name the environment variable that holds it instead"
+      : "leave it out, or reword it if it is none";
   if (CREDENTIALS.test(rest) || [...rest.matchAll(URL_LIKE)].some(urlHoldsKey))
-    return "looks like a URL with credentials; name the environment variable that holds it instead";
+    return `looks like a URL with credentials; ${advice}`;
   if (pieces(rest).some(isKey) || rest.split(/[^\w+/-]+/).some(isRandom))
-    return "looks like a key; name the environment variable that holds it instead";
+    return `looks like a key; ${advice}`;
   return null;
 }

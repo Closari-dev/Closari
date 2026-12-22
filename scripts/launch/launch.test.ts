@@ -137,6 +137,11 @@ const SECRETS: [string, string][] = [
   ["a mixed-case token without a digit alone", "qRsT".repeat(8)],
   ["a private key cut in two", `${"4f".repeat(16)} ${"4f".repeat(16)}`],
   ["an explorer's key alone", "K7M2Q9".repeat(6)],
+  ["a password in a copy target", `closari:${"pass"}@backup.example.net:/srv/closari`],
+  ["a password behind a scheme", `sftp:closari:${"pass"}@backup.example.net:/srv/closari`],
+  ["a key as the user of a copy target", `sftp:${TOKEN}@backup.example.net:/srv/closari`],
+  ["a user with symbols, like a password", `sftp:${"pa$s!"}@backup.example.net:/srv/closari`],
+  ["a password behind a scheme without a path", `sftp:${"pass"}@backup.example.net`],
   // One row per rule that no other rule covers: letters and digits stand in blocks here, unlike in most keys.
   ["a UUID of few letters", `${ABC}-1111-4111-a111-${"1".repeat(12)}`],
   ["groups that start with a digit", ["7", "8", "9", "1"].map((n) => `${n}abcd`).join("-")],
@@ -182,6 +187,10 @@ const PLAIN = [
   "BUSL-1.1",
   "PagerDuty, then Better Stack",
   "on-call: ops@example.org",
+  "closari@backup.example.net",
+  "closari@backup.example.net:/srv/closari",
+  "sftp:closari@backup.example.net:/srv/closari",
+  "weekly to rsync:closari@backup.example.net:/srv/closari, encrypted",
   "@example_ops on Telegram",
   "https://social.example.org/@example",
   "https://rpc.example.org:8545",
@@ -365,6 +374,55 @@ describe("shape", () => {
   test("a variable's name may be long, with digits or without", () => {
     for (const name of ["CLOSARI_RPC_4663_ARCHIVE_URL", "WALLETCONNECTPROJECTID"])
       expect(faultsOf((m) => (m.chain.rpcEnv = name))).toBe("");
+  });
+
+  test("a variable's name with an underscore is not taken for a key in its field, nor in the file's text", () => {
+    for (const name of [
+      "WALLETCONNECT_V2PROJECTID",
+      "CLOSARI_RPC4663ARCHIVE_URL",
+      "RPC_4663_2ND_PROVIDER_1ST_KEY",
+    ]) {
+      const raw = completeJson();
+      raw.chain.rpcEnv = name;
+      raw.service.walletConnectProjectIdEnv = name;
+      expect(() => parseManifest(raw)).not.toThrow();
+      for (const indent of [0, 2]) expect(secretIn(JSON.stringify(raw, null, indent))).toBeNull();
+      // Elsewhere the same text may be a key.
+      expect(faultsOf((m) => (m.service.hotSpare = name))).toContain(
+        "service.hotSpare: looks like",
+      );
+      expect(secretIn(JSON.stringify({ hotSpare: name }))).toBeString();
+    }
+  });
+
+  test("a key in a variable's field is refused, also behind an underscore", () => {
+    for (const key of [
+      `KEY_${"K7M2Q9".repeat(6)}`,
+      PHRASE.toUpperCase().replaceAll(" ", "_"),
+      `KEY_${KEY.toUpperCase()}`,
+      TOKEN,
+      `KEY_${TOKEN}`,
+    ]) {
+      expect(faultsOf((m) => (m.chain.rpcEnv = key))).toContain("\n  chain.rpcEnv: looks like a");
+      expect(secretIn(JSON.stringify({ rpcEnv: key }))).toBeString();
+    }
+  });
+
+  test("the reason names a variable only where the manifest has a field for one", () => {
+    const url = `https://rpc.example.org/v2/${TOKEN}`;
+    for (const value of [url, TOKEN]) {
+      const spare = faultsOf((m) => (m.service.hotSpare = value));
+      expect(spare).toContain("leave it out, or reword it if it is none");
+      expect(spare).not.toContain("variable");
+      const variable = faultsOf((m) => (m.chain.rpcEnv = value));
+      expect(variable).toMatch(
+        /rpcEnv: looks like .*; name the environment variable that holds it/,
+      );
+    }
+    const explorer = faultsOf((m) => (m.chain.verification.explorerUrl = url));
+    expect(explorer).toMatch(
+      /explorerUrl: looks like .*; name the environment variable that holds it/,
+    );
   });
 
   test("every fault is named at once, each on its own line", () => {
@@ -655,7 +713,7 @@ describe("rules", () => {
         m.bounties = { close: "5000000", batch: "5000000", listing: "5000000" };
         m.pool.limits = { maxBudgetBps: 200, maxReservedBps: 5_000, exitFeeBps: 100 };
         m.template = {
-          strikeBps: [-9_999, -3, -2, -1, 1, 2, 3, 9_999],
+          strikeBps: [-9_950, -300, -200, -100, 0, 100, 200, 9_999],
           edgeBps: [-9_999, -6_000, -3_000, 0, 3_000, 6_000, 9_999],
         };
         Object.assign(m.assets.NVDA, { tieBandBps: 25, volBps: 25 });
@@ -747,6 +805,16 @@ describe("rules", () => {
       },
       "multisigs.owner.owners",
       /the deployer/,
+      team,
+    ],
+    [
+      "the staking deployer as a signer",
+      (m) => {
+        m.clsr.stakingDeployer = CHECKSUMMED;
+        m.multisigs.seed.owners[0] = LOWER;
+      },
+      "multisigs.seed.owners",
+      /the staking deployer/,
       team,
     ],
     [
@@ -968,7 +1036,7 @@ describe("rules", () => {
     // template
     [
       "nine strikes",
-      (m) => (m.template.strikeBps = [1, 2, 3, 4, 5, 6, 7, 8, 9]),
+      (m) => (m.template.strikeBps = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((x) => x * 100)),
       "template.strikeBps",
       /at most 8/,
       team,
@@ -1002,6 +1070,20 @@ describe("rules", () => {
       team,
     ],
     ["two equal edges", (m) => (m.template.edgeBps = [150, 150]), "template.edgeBps", /rise/, team],
+    [
+      "strikes that can round to one tick",
+      (m) => (m.template.strikeBps = [-50, -25, 25, 50, 150]),
+      "template.strikeBps",
+      /^-50 and -25, -25 and 25, 25 and 50 are too close/,
+      team,
+    ],
+    [
+      "a lowest strike that rounds to zero",
+      (m) => (m.template.strikeBps = [-9_951, 1]),
+      "template.strikeBps",
+      /^-9951 rounds to zero/,
+      team,
+    ],
     [
       "edges too close for a 50 bps tie band",
       (m) => (m.template.edgeBps = [-150, -50, 50, 150]),
@@ -1411,7 +1493,7 @@ describe("rules", () => {
   });
 });
 
-describe("RANGE edges against the factory's own bucket rule", () => {
+describe("the template against core's strike code", () => {
   const TICK = 50_000_000n;
   /** Whether MarketFactory._createMarkets skips the RANGE market: no edge left, or _narrowBucket. */
   const skipped = (price8: bigint, edgeBps: number[], band: number): boolean => {
@@ -1421,10 +1503,27 @@ describe("RANGE edges against the factory's own bucket rule", () => {
       e.some((x, j) => j > 0 && (x - (e[j - 1] as bigint)) * 10_000n < 3n * BigInt(band) * x)
     );
   };
-  /** Prices from 50 USD, the lowest that the rule covers: close together there, and in uneven steps up to 1,000 USD. */
+  /** Whether it skips an ABOVE market: a strike rounds to zero, or onto the one before it. */
+  const collapses = (price8: bigint, strikeBps: number[]): boolean =>
+    strikes.positional(price8, strikeBps, TICK).includes(0n);
+  /** Prices from 50 USD, the lowest that the rules cover: close together there, and in uneven steps up to 1,000 USD. */
   const near = Array.from({ length: 400 }, (_, i) => 5_000_000_000n + BigInt(i) * 1_300_007n);
   const prices = [...near];
   for (let p = 5_600_000_000n; p < 100_000_000_000n; p += 7_000_001n + p / 100n) prices.push(p);
+  /** The same pseudo-random numbers in every run. */
+  const numbers = () => {
+    let state = 1;
+    return (below: number) => {
+      state = (state * 48_271) % 2_147_483_647;
+      return state % below;
+    };
+  };
+  /** Up to `most` rising entries, close together or far apart. */
+  const rising = (random: (below: number) => number, most: number): number[] => {
+    const scale = [150, 400, 1_200, 9_999][random(4)] as number;
+    const list = Array.from({ length: 1 + random(most) }, () => random(2 * scale + 1) - scale);
+    return [...new Set(list)].sort((a, b) => a - b);
+  };
   const accepted = (edgeBps: number[], band: number): boolean => {
     const m = syntheticManifest((raw) => {
       raw.template.edgeBps = edgeBps;
@@ -1432,6 +1531,40 @@ describe("RANGE edges against the factory's own bucket rule", () => {
     });
     return !manifestProblems(m).some((p) => p.item === "template.edgeBps");
   };
+  const strikesAccepted = (strikeBps: number[]): boolean => {
+    const m = syntheticManifest((raw) => (raw.template.strikeBps = strikeBps));
+    return !manifestProblems(m).some((p) => p.item === "template.strikeBps");
+  };
+
+  test("no accepted manifest has a strike skipped at any price from 50 USD up", () => {
+    const random = numbers();
+    const count = { accepted: 0, refusedAndSkipped: 0 };
+    for (let i = 0; i < 600; i++) {
+      const strikeBps = rising(random, 8);
+      const at = prices.find((p) => collapses(p, strikeBps));
+      if (strikesAccepted(strikeBps)) {
+        count.accepted++;
+        expect([strikeBps, at]).toEqual([strikeBps, undefined]);
+      } else if (at !== undefined) count.refusedAndSkipped++;
+    }
+    expect(count.accepted).toBeGreaterThan(100);
+    expect(count.refusedAndSkipped).toBeGreaterThan(100);
+  });
+
+  test("the strike rule is exact: 1 bp under its bounds, a strike is skipped at 50 USD or just above", () => {
+    expect(strikesAccepted([100, 200])).toBe(true);
+    expect(strikesAccepted([100, 199])).toBe(false);
+    expect(collapses(5_024_920_744n, [100, 199])).toBe(true);
+    expect(strikesAccepted([-9_950])).toBe(true);
+    expect(collapses(5_000_000_000n, [-9_950])).toBe(false);
+    expect(strikesAccepted([-9_951])).toBe(false);
+    expect(collapses(5_000_000_000n, [-9_951])).toBe(true);
+  });
+
+  test("strikes are not judged while one of them is a placeholder", () => {
+    const m = syntheticManifest((raw) => (raw.template.strikeBps = [-50, "REPLACE", 25]));
+    expect(manifestProblems(m).map((p) => p.item)).toEqual(["template.strikeBps[1]"]);
+  });
 
   test("edges are not judged while one of them is a placeholder", () => {
     const items = (edgeBps: unknown[]) => {
@@ -1443,17 +1576,11 @@ describe("RANGE edges against the factory's own bucket rule", () => {
   });
 
   test("no accepted manifest has its RANGE market skipped at any price from 50 USD up", () => {
-    let state = 1;
-    const random = (below: number) => {
-      state = (state * 48_271) % 2_147_483_647;
-      return state % below;
-    };
+    const random = numbers();
     const count = { accepted: 0, refusedAndSkipped: 0 };
     for (let i = 0; i < 600; i++) {
       const band = 25 + random(176);
-      const scale = [150, 400, 1_200, 9_999][random(4)] as number;
-      const edges = Array.from({ length: 1 + random(7) }, () => random(2 * scale + 1) - scale);
-      const edgeBps = [...new Set(edges)].sort((a, b) => a - b);
+      const edgeBps = rising(random, 7);
       const at = prices.find((p) => skipped(p, edgeBps, band));
       if (accepted(edgeBps, band)) {
         count.accepted++;
@@ -1569,7 +1696,11 @@ describe("the schema file and the command", () => {
       writeFileSync(path, JSON.stringify(completeJson()));
       const complete = call("--check", path);
       expect(complete.code).toBe(0);
-      expect(complete.text).toEndWith("\nthe launch manifest is complete");
+      const limits = [
+        "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key under 20 characters. Read the file before you pass it on.",
+        "RANGE edges were checked for prices of 50 USD and above.",
+      ];
+      expect(complete.text).toEndWith(`\nthe launch manifest is complete\n${limits.join("\n")}`);
       const one = completeJson();
       one.timelock.delaySeconds = 1;
       writeFileSync(path, JSON.stringify(one));

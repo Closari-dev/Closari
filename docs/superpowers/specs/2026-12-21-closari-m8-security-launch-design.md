@@ -465,15 +465,20 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   switch-over of the shared host.
 - **Two kinds of fault.** An unknown key, a key given twice, a wrong type, a malformed or zero address, and anything that
   looks like a private key, a recovery phrase, a URL with credentials or another key refuse the file. The file's own text is
-  searched too, because reading JSON drops the earlier of two equal keys. The search may refuse too much, never an address, a
-  date, a variable's name or a labelled hash. A value still marked `REPLACE`, or one that breaks a rule, is listed with who
-  supplies it, all at once. A report hash is written `sha256:<64 hex digits>`.
+  searched too, because reading JSON drops the earlier of two equal keys. A value still marked `REPLACE`, or one that breaks
+  a rule, is listed with who supplies it, all at once. A report hash is written `sha256:<64 hex digits>`.
+- **Limits of the search for secrets.** The search for secrets finds common forms, not all of them. It misses a few percent
+  of random keys and every bare key under 20 characters. Read the file before you pass it on. The other way round, it refuses
+  some harmless text, such as a server name with several groups that mix digits and letters, or a contact written
+  `name:user@host`; such text is reworded. An address, a date and a labelled hash always pass. So does a variable's name in an
+  `...Env` field when it has an underscore and no part of 20 or more characters that mixes letters and digits. In a backup
+  target, `user@host:/path` passes, with or without `sftp:`, `scp:`, `ssh:` or `rsync:` before it; with a password it does not.
 - **Rules.** Fees, bounties, pool limits, template, tie band and volatility within the contracts' bounds; token, feed and
   tick as pinned in `contracts/config/assets.4663.json`; canary budgets at or below the launch budgets; the signed fee split
   and halt equal to the code's; and:
   - the timelock delay is 48 hours to 30 days;
-  - each multisig asks for 2 signatures or more, and neither itself nor the deployer is among its signers; the owner and
-    guardian multisigs share no signer, and the owner multisig is no guardian signer;
+  - each multisig asks for 2 signatures or more, and neither itself, the deployer nor the staking deployer is among its
+    signers; the owner and guardian multisigs share no signer, and the owner multisig is no guardian signer;
   - the two RPC variables differ, and so do the two webhook variables; the explorer's URL and the variable of its key are
     given together or not at all;
   - tiers rise strictly and each is 1 $CLSR or more, in base units;
@@ -483,11 +488,15 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
     and hold the launch date and the latest possible canary day: the newest session whose close, plus the timelock delay, is
     not after the opening of the launch day;
   - the replay window ends on the newest full trading day that is 7 days or more before the launch date (§6.2).
+- **Strikes against the tick.** The factory skips an ABOVE market whose strike rounds to zero, or to the same tick as the
+  strike before it. Neighbouring strikes must be a whole tick apart at a reference price of 50 USD, which is 100 bps with the
+  0.50 USD tick. Then they differ at every price from 50 USD up; under it the check says nothing.
 - **RANGE edges against the tie band.** The factory skips a RANGE market when an inner bucket is narrower than three tie
   bands, measured on edges rounded to the tick. For every asset and every two neighbouring edges, the manifest asks for that
   width at a reference price of 50 USD, with a whole tick taken off for the rounding. Edges that pass there pass at every
   higher price; the factory also takes lower prices, and there the check says nothing. With edges at ±1.5%, a tie band of
-  50 bps passes, and one of 100 bps does not.
+  50 bps passes, and one of 100 bps does not. The rule errs on the safe side: with a band of 50 bps it refuses edges at
+  ±1.25%, which the factory skips only at prices under 40 USD, and at ±1%, which it skips only under 100 USD.
 - **Amounts.** `--check` prints every amount in whole USDG, CLSR or ETH next to its field, so that a wrong number of zeros
   shows. The seed is 10,000,000 USDG at most.
 - **Least and largest budget.** A market opens only when its liquidity reaches 100 shares, and an opening price may be as low

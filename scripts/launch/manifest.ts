@@ -36,11 +36,14 @@ const MAX_SEED = 10_000_000_000_000n;
 /** What the seed has to spare over the least that the pool's limits ask for: the pool's value moves with the markets. */
 const SEED_MARGIN_PERCENT = 10;
 /**
- * The lowest reference price for which the RANGE edges are checked against the tie bands: 50 USD. Under it the tick rounds
- * more coarsely, and the factory may skip a RANGE market that this check accepted. Edges that pass here pass at every
- * higher price.
+ * The lowest reference price for which the template is checked: 50 USD. Under it the tick rounds more coarsely, and the
+ * factory may skip a market that this check accepted. Strikes and edges that pass here pass at every higher price.
  */
 const LEAST_REFERENCE_PRICE8 = 5_000_000_000n;
+const AT_LEAST_PRICE = "at a reference price of 50 USD";
+/** Half a strike tick, and the price of a template entry at the lowest reference price; both times 20,000, to be whole. */
+const HALF_TICK = 10_000n * BigInt(pinnedAssets.tickPrice8);
+const priceAt = (bps: number): bigint => 2n * LEAST_REFERENCE_PRICE8 * BigInt(10_000 + bps);
 /** Every value a template entry may take lies strictly between minus this and this (MarketFactory._checkBps). */
 const TEMPLATE_BPS_LIMIT = 10_000;
 /**
@@ -312,7 +315,7 @@ export const manifestSchema = section({
 }).superRefine(
   (manifest, ctx) => {
     for (const [path, value] of leaves(manifest)) {
-      const reason = typeof value === "string" ? secretIn(value) : null;
+      const reason = typeof value === "string" ? secretIn(value, String(path.at(-1))) : null;
       if (reason) ctx.addIssue({ code: "custom", path, message: reason });
     }
   },
@@ -507,7 +510,7 @@ function checkVariables({ chain, service }: LaunchManifest, { team }: Collector)
     );
 }
 
-function checkMultisigs({ deployer, multisigs }: LaunchManifest, { team }: Collector) {
+function checkMultisigs({ deployer, clsr, multisigs }: LaunchManifest, { team }: Collector) {
   for (const [role, { address, owners, threshold }] of Object.entries(multisigs)) {
     const signers = filled(owners).map((a) => a.toLowerCase());
     if (new Set(signers).size < signers.length)
@@ -516,6 +519,11 @@ function checkMultisigs({ deployer, multisigs }: LaunchManifest, { team }: Colle
       team(`multisigs.${role}.owners`, "lists the multisig as its own signer");
     if (signers.some((s) => same(s, deployer)))
       team(`multisigs.${role}.owners`, "lists the deployer, which is retired after the deploy");
+    if (signers.some((s) => same(s, clsr.stakingDeployer)))
+      team(
+        `multisigs.${role}.owners`,
+        "lists the staking deployer, which is retired after its use",
+      );
     if (!isPlaceholder(threshold) && threshold < 2)
       team(`multisigs.${role}.threshold`, "must be 2 or more: one key alone must not be enough");
     if (!isPlaceholder(owners) && !isPlaceholder(threshold) && threshold > owners.length)
@@ -673,6 +681,40 @@ function checkTemplate({ template: { strikeBps, edgeBps } }: LaunchManifest, { t
   list("template.edgeBps", edgeBps, FACTORY.MAX_EDGES);
 }
 
+/** Each entry of a list with the one before it. Entries that do not rise are named on their own. */
+const neighbours = (bps: readonly number[]): [low: number, high: number][] =>
+  bps.flatMap((high, i): [number, number][] => {
+    const low = bps[i - 1];
+    return low === undefined || low >= high ? [] : [[low, high]];
+  });
+const pairList = (pairs: [number, number][]): string =>
+  pairs.map(([low, high]) => `${low} and ${high}`).join(", ");
+const roundsToZero = (bps: number | undefined): bps is number =>
+  bps !== undefined && bps > -TEMPLATE_BPS_LIMIT && priceAt(bps) < HALF_TICK;
+
+/**
+ * StrikeMath.positional: a strike that rounds to zero, or onto the tick of the one before it, opens no market. Two strikes
+ * that are a whole tick apart never share one.
+ */
+function checkStrikes({ template: { strikeBps } }: LaunchManifest, { team }: Collector) {
+  if (isPlaceholder(strikeBps)) return;
+  const strikes = filled(strikeBps);
+  if (strikes.length < strikeBps.length) return;
+  const item = "template.strikeBps";
+  const [lowest] = strikes;
+  if (roundsToZero(lowest))
+    team(item, `${lowest} rounds to zero ${AT_LEAST_PRICE}, and its market does not open`);
+  const close = neighbours(strikes).filter(
+    ([low, high]) => priceAt(high) - priceAt(low) < 2n * HALF_TICK,
+  );
+  if (close.length)
+    team(
+      item,
+      `${pairList(close)} are too close: ${AT_LEAST_PRICE} they are less than a tick apart, and the factory ` +
+        `opens one market instead of two when both round to the same tick`,
+    );
+}
+
 /**
  * MarketFactory._narrowBucket: a RANGE market with an inner bucket under three tie bands is skipped. The factory measures
  * the edges after it rounds them to the tick, which moves each by half a tick at most, so a bucket may be up to a tick
@@ -682,23 +724,16 @@ function checkRange({ template: { edgeBps }, assets }: LaunchManifest, { team }:
   if (isPlaceholder(edgeBps)) return;
   const edges = filled(edgeBps);
   if (edges.length < edgeBps.length) return;
-  const at = "at a reference price of 50 USD";
-  // Prices times 20,000, so that half a tick is a whole number.
-  const halfTick = 10_000n * BigInt(pinnedAssets.tickPrice8);
-  const edge = (bps: number) => 2n * LEAST_REFERENCE_PRICE8 * BigInt(10_000 + bps);
   const [only] = edges;
-  if (edges.length === 1 && only !== undefined && edge(only) < halfTick)
-    team("template.edgeBps", `${only} rounds to zero ${at}, and no RANGE market opens`);
+  if (edges.length === 1 && roundsToZero(only))
+    team("template.edgeBps", `${only} rounds to zero ${AT_LEAST_PRICE}, and no RANGE market opens`);
   const tooClose = (band: number): string =>
-    edges
-      .flatMap((high, i) => {
-        const low = edges[i - 1];
-        if (low === undefined || low >= high) return []; // edges that do not rise are named on their own
-        const width = edge(high) - edge(low) - 2n * halfTick;
-        const wide = width * 10_000n >= 3n * BigInt(band) * (edge(high) - halfTick);
-        return wide ? [] : [`${low} and ${high}`];
-      })
-      .join(", ");
+    pairList(
+      neighbours(edges).filter(([low, high]) => {
+        const width = priceAt(high) - priceAt(low) - 2n * HALF_TICK;
+        return width * 10_000n < 3n * BigInt(band) * (priceAt(high) - HALF_TICK);
+      }),
+    );
   const tickers = new Map<string, string[]>();
   for (const [ticker, { tieBandBps: band }] of Object.entries(assets)) {
     // A band outside the contract's bounds is named on its own.
@@ -711,7 +746,7 @@ function checkRange({ template: { edgeBps }, assets }: LaunchManifest, { team }:
     team(
       "template.edgeBps",
       `${pairs} are too close for the tie band of ${of.join(", ")}: the factory opens no RANGE market with a ` +
-        `bucket under three tie bands, here ${at} and with the tick's rounding`,
+        `bucket under three tie bands, here ${AT_LEAST_PRICE} and with the tick's rounding`,
     );
 }
 
@@ -868,6 +903,7 @@ export function manifestProblems(m: LaunchManifest): Problem[] {
     checkBountiesAndPool,
     checkSeed,
     checkTemplate,
+    checkStrikes,
     checkRange,
     checkAssets,
     checkCanary,
@@ -922,6 +958,13 @@ function amountLines(m: LaunchManifest): string[] {
   });
 }
 
+/** What a complete manifest was not checked for, for the person who signs it. */
+const LIMITS = [
+  "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key " +
+    "under 20 characters. Read the file before you pass it on.",
+  "RANGE edges were checked for prices of 50 USD and above.",
+];
+
 function check(path: string, print: (line: string) => void): number {
   let manifest: LaunchManifest;
   try {
@@ -935,6 +978,7 @@ function check(path: string, print: (line: string) => void): number {
   const problems = manifestProblems(manifest);
   if (problems.length === 0) {
     print("the launch manifest is complete");
+    for (const line of LIMITS) print(line);
     return 0;
   }
   for (const p of problems) print(problemLine(p));
