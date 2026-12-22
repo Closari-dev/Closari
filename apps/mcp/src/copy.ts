@@ -221,7 +221,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_get_pool: {
     title: "House pool",
     description:
-      "The house pool: free and reserved USDG, both NAVs, NAV per share, limits, the withdrawal queue and past changes in NAV per share over stated windows. The pool can lose; no rate of growth is promised.",
+      "The house pool, funded by its users: free and reserved USDG, both NAVs, NAV per share, limits, the withdrawal queue, the opening progress, the most the newest listed day can cost, and the measured pool return of the last 7 and 30 days. The pool can lose; no rate of growth is promised. A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it. The summary gives the delay in force.",
   },
   closari_get_status: {
     title: "Status",

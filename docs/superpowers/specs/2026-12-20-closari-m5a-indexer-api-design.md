@@ -453,7 +453,7 @@ sets `resolved_at`.
 | `GET /v1/positions/:account` | `positions.get` | Open positions, claimable amounts (live `claimable`), deferred claims (Backend §4.5) | M5b, M6 |
 | `GET /v1/accounts/:account` | `accounts.get` | Positions, claimable, P&L, staking (`matureOf`, `pendingOf`, `discountBps`, tier), CLSR-LP balance and its value at both NAVs, `owedWithdrawal`, queued requests, relays used today | M5b |
 | `POST /v1/claims/build` | `claims.build` | `claim(account)` calldata per market with something claimable (anyone may send it) | M5b, M6 |
-| `GET /v1/pool` | `pool.get` | Free cash, reserved, both NAVs, NAV per share at each, limits, queue (head, length, estimate), deposit freeze from, changes in NAV per share over 7 and 30 days and since start (never annualised) | M5b |
+| `GET /v1/pool` | `pool.get` | Free cash, reserved, both NAVs, NAV per share at each, limits, queue (head, length, estimate), deposit freeze from, changes in NAV per share over 7 and 30 days and since start (never annualised). M8c: the pool return over 7 and 30 days between moments without an open traded market, the most the newest listed day can cost, the opening progress, the timelock's `minDelay()` (null when the read fails) | M5b |
 | `POST /v1/pool/build` | `pool.build` | `deposit` (direct calldata, or EIP-3009 typed data for `depositWithAuthorization` with the bound nonce), `withdrawInstant`, `requestWithdraw`, `claimWithdrawal` | M5b |
 | `GET /v1/builders/:address` | `builders.get` | Accruals per market, claimable markets, `claimBuilder` calldata | M5b, M6 |
 | `GET /v1/intents/:intentId` | `trades.intent` | A built or relayed intent: `stored`, `modeCurrent` (the signing mode is still the current one), `executed` (its nonce is used, by a trade or a cancellation, read at one pinned block; null when unknown), `deadline` (null once purged) and its `relay` row (`relayId`, `txHash`, `status`, `errorCode`, `createdAt`) | M5b, M6 |
@@ -737,6 +737,7 @@ response says `phase: "pre-launch"` and counts from the first indexed block.
 | `GAS_MARGIN_BPS` (2,500; values below 2,000 are refused) | D34 |
 | `USDG_EIP712_NAME`, `USDG_EIP712_VERSION` | D35 override |
 | `RELAYER_PRIVATE_KEY`, `RELAY_ENABLED` (true), `RELAY_PER_ACCOUNT_DAY` (20), `RELAY_DAILY_MAX` (500), `RELAY_DAILY_GAS_WEI`, `RELAY_MIN_BALANCE_WEI`, `MAX_FEE_GWEI` | §8.4; the key lives only in env |
+| `POOL_OPENING_USDG` | Optional (M8c): the pool size at which markets open, in base units; unset, `opening` is null |
 | `ALERT_WEBHOOK_URL` | API-side alerts |
 
 Secrets (`DATABASE_URL` passwords, the relayer key, the webhook URL) come only from env files outside the

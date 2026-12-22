@@ -225,6 +225,26 @@ describe("api fixtures", () => {
     expect(keys(typed.account.data.lp)).toEqual(
       ["balance", "owedWithdrawal", "valueAtNavDeposit", "valueAtNavInstant"].sort(),
     );
+    expect(keys(typed.pool.data)).toEqual(
+      [
+        "block",
+        "freeCash",
+        "reserved",
+        "navInstant",
+        "navDeposit",
+        "totalSupply",
+        "navPerShareInstant",
+        "navPerShareDeposit",
+        "limits",
+        "queue",
+        "depositFreezeFrom",
+        "changes",
+        "poolReturn",
+        "dayLoss",
+        "opening",
+        "timelock",
+      ].sort(),
+    );
     expect(keys(typed.builder.data)).toEqual(["accruals", "builder", "call", "claimable"]);
     expect(keys(typed.status.data)).toEqual(
       ["alerts", "builds", "geofence", "indexer", "relay", "settlement", "usdg"].sort(),
