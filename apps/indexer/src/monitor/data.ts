@@ -13,6 +13,7 @@ import type {
   SettledRound,
   VoidLoss,
 } from "./checks.ts";
+import { rpcTimelockChain, type TimelockChain, timelockOf } from "./timelock.ts";
 
 /** Every read is pinned to `block` (the indexer's cursor): one block's state, the one the database holds. */
 export type MonitorChain = {
@@ -20,6 +21,8 @@ export type MonitorChain = {
   markets(addresses: Address[], block: bigint): Promise<Omit<MarketLive, "returned">[]>;
   /** Both RPC heads; absent in stubs (the indexer's last tick is used). */
   heads?(): Promise<{ primary: bigint; secondary: bigint | null; secondaryDown: boolean }>;
+  /** The factory's timelock; absent in stubs, which then skip its checks. */
+  timelock?: TimelockChain;
   /** The Chainlink proxies, at the head (spec §11.6); absent in stubs, which then skip the feed checks. */
   feeds?: FeedChain;
 };
@@ -112,6 +115,7 @@ export function rpcMonitorChain(
     client.readContract({ address, abi, functionName, args, blockNumber } as never) as Promise<T>;
   return {
     feeds: rpcFeedChain(client),
+    timelock: rpcTimelockChain(client, timelockOf(client, c.factory)),
     async heads() {
       const primary = await client.getBlockNumber({ cacheTime: 0 });
       const secondary = client2

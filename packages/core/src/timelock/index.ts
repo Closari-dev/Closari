@@ -83,7 +83,8 @@ export type TimelockContracts = {
 const pct = (bps: number) => `${bps / 100}%`;
 const signed = (bps: number) => `${bps > 0 ? "+" : ""}${pct(bps)}`;
 const usdg = (x: bigint) => `${formatUnits(x, 6)} USDG`;
-function duration(s: bigint): string {
+/** "1 h 30 min". */
+export function duration(s: bigint): string {
   const [h, min, sec] = [s / 3_600n, (s % 3_600n) / 60n, s % 60n];
   const parts = [h && `${h} h`, min && `${min} min`, sec && `${sec} s`];
   return parts.filter(Boolean).join(" ") || "0";

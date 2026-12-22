@@ -74,4 +74,11 @@ describe("loadIndexerConfig", () => {
     expect(msg).toContain("RPC_BATCH_SIZE");
     expect(msg).not.toContain("s3cret");
   });
+  test("TIMELOCK_FINAL_DELAY_BY is a day that exists", () => {
+    const by = (x: string) => loadIndexerConfig({ ...base, TIMELOCK_FINAL_DELAY_BY: x });
+    expect(loadIndexerConfig(base).timelockFinalDelayBy).toBeUndefined();
+    expect(by("2027-01-18").timelockFinalDelayBy).toBe("2027-01-18");
+    for (const bad of ["soon", "2027-02-30", "18.01.2027"])
+      expect(() => by(bad)).toThrow(/TIMELOCK_FINAL_DELAY_BY must be a day/);
+  });
 });

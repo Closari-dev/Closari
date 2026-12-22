@@ -42,6 +42,9 @@ export function alertWebhooks(env: Pick<EnvReader, "str">): AlertWebhooks {
 const HOUR = 3_600;
 const keyOf = (code: AlertCode, suffix: string | null) =>
   suffix === null ? code : `${code}:${suffix}`;
+/** The pauses before a failed post is tried again. A key posts once an hour, so one lost request must not be all that
+ *  anybody hears: the timelock's delay is an hour too in the launch period. */
+const POST_AGAIN_MS = [2_000, 10_000, 30_000] as const;
 /** All that is logged of a failed post or store call: its message can hold the webhook or the database URL. */
 const errorName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
 
@@ -50,6 +53,7 @@ export function createAlerts(opts: {
   webhooks?: AlertWebhooks;
   fetch?: typeof fetch;
   clock?: () => number;
+  postAgainMs?: readonly number[];
 }): AlertSink {
   const last = new Map<string, number>();
   const onceSeen = new Set<string>();
@@ -60,15 +64,25 @@ export function createAlerts(opts: {
   async function post(severity: Severity, key: string, body: Record<string, unknown>) {
     const url = severity === "info" ? undefined : opts.webhooks?.[severity];
     if (!url) return;
-    try {
-      await fetchFn(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: stringifyLine(body),
-        signal: AbortSignal.timeout(5_000),
+    for (const pause of [...(opts.postAgainMs ?? POST_AGAIN_MS), null]) {
+      let error: string;
+      try {
+        const r = await fetchFn(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: stringifyLine(body),
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (r.ok) return;
+        error = `HTTP ${r.status}`;
+      } catch (e) {
+        error = errorName(e);
+      }
+      opts.log("warn", "alert webhook failed", { alert: key, error });
+      if (pause === null) return;
+      await new Promise<void>((next) => {
+        setTimeout(next, pause).unref?.();
       });
-    } catch (e) {
-      opts.log("warn", "alert webhook failed", { alert: key, error: errorName(e) });
     }
   }
 

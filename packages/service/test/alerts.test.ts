@@ -232,6 +232,46 @@ describe("the sink's routing", () => {
     },
   );
 
+  test("a post that fails, or that the webhook refuses, is tried again until it is taken", async () => {
+    const answers = [
+      () => Promise.reject(new TypeError("no route")),
+      () => Promise.resolve(new Response("slow down", { status: 429 })),
+      () => Promise.resolve(new Response()),
+    ];
+    let posts = 0;
+    const lines: string[] = [];
+    const sink = createAlerts({
+      log: jsonLogger((l) => lines.push(l)),
+      webhooks: { critical: BOTH },
+      postAgainMs: [1, 1, 1],
+      fetch: (() => (answers[posts++] as () => Promise<Response>)()) as never,
+    });
+    sink.raise("noDayFinal", "0xt:5", "m");
+    while (posts < 3) await Bun.sleep(1);
+    await Bun.sleep(20);
+    expect(posts).toBe(3);
+    expect(parsed(lines).flatMap((l) => (l.level === "warn" ? [l.error] : []))).toEqual([
+      "TypeError",
+      "HTTP 429",
+    ]);
+  });
+
+  test("a post that nobody takes is given up after its last try", async () => {
+    let posts = 0;
+    const sink = createAlerts({
+      log: () => {},
+      webhooks: { critical: BOTH },
+      postAgainMs: [1, 1],
+      fetch: (async () => {
+        posts++;
+        return new Response("", { status: 500 });
+      }) as never,
+    });
+    sink.raise("noDayFinal", "0xt:5", "m");
+    await Bun.sleep(50);
+    expect(posts).toBe(3);
+  });
+
   test("resolve ends a raised key and lets it fire again at once; the code's other keys stay", () => {
     const k = setup({});
     k.sink.raise("action", "settle:stuck", "m");

@@ -347,6 +347,40 @@ export const ALERT_CODES = {
     action: "Read the indexer's log for failed ticks or refused pages and check its RPC's limits.",
   },
 
+  // The timelock (launch design §8.3).
+  timelockProposed: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "A proposal of the timelock waits, and anyone can execute it from the time in the alert on.",
+    action:
+      "Compare its calls with a change the owner multisig announced, and have the owner or the guardian multisig cancel it before that time if they differ.",
+  },
+  timelockNoDelay: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The timelock has no delay although the setup is over, so any change takes effect at once.",
+    action:
+      "Have the guardian pause listing, and have the owner multisig set the delay through the timelock now.",
+  },
+  timelockUnexecuted: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The waiting time of a timelock proposal is over, and it is neither executed nor cancelled.",
+    action:
+      "Execute it if it is still wanted, or have the owner or the guardian multisig cancel it, because anyone can execute it at any time.",
+  },
+  timelockDelayShort: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The timelock's delay is under 48 hours after the last day set for that in TIMELOCK_FINAL_DELAY_BY, or that day is not set.",
+    action:
+      "Have the owner multisig set the final delay through the timelock, or put the day from the launch manifest into the indexer's environment.",
+  },
+
   // The services themselves.
   monitorStale: {
     severity: "critical",

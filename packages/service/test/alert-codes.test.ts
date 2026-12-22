@@ -74,6 +74,9 @@ describe("ALERT_CODES", () => {
         "feedAccessController",
         "feedPhaseChange",
         "txPending",
+        // Settings that change soon, or without a wait.
+        "timelockProposed",
+        "timelockNoDelay",
         // Ingestion that stands still or misses data, and a silent monitor.
         "noAssets",
         "startBlockAfterAssets",
