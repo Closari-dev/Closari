@@ -564,22 +564,38 @@ Rules added by the final review (2026-12-22):
 - **A reader that cannot answer is not a failed check.** The reader's latest block is read once, before the chain
   checks. When the RPC does not answer, or its latest block is before `finalBlock`, no chain check runs: a node that
   lags answers zeros for rounds it has not seen, which would read as a false record. `rpc` stays `none`, a note says
-  which of the two it was, and the level and `ok` are those of the record alone.
+  which of the two it was, and the level and `ok` are those of the record alone. The MCP server waits 5 seconds at most
+  for the whole chain part; a read that has not answered by then counts as failed, never as absent.
 - **A record without a market is refused** (level 0, malformed). The factory lists no day without an open market
   (`NoMarketsOpened`), and every market check passes on an empty list.
 - **The markets are the record's word.** At every level a note says that the market list and the markets' on-chain
   states come from the record and were not read from the chain.
 - **Phase end.** At level 1 the record does not show whether the old phase had a later round before the bell. A note
   says so; level 2 reads that round.
+- **Comparing two verifications** (a run in a browser or in the MCP server against the server's). They are compared up
+  to the level this run could reach with what it read. A lower level here, a different `ok` or a different recompute
+  disagrees. A higher level here, with both sides passing, agrees. A check that failed on the server above this run's
+  reach is said as such, never as a match.
 
-Level wording for the site (no banned word, no overstatement):
+Level wording for the site (no banned word, no overstatement). The sentence depends on how the day ended and on whether
+the checks passed, not on the level alone (amended by the final review, 2026-12-22; `levelText` in core):
 
-| Level | Sentence |
-|---|---|
-| 0 | "Not checked. Only the settlement event was read; which Chainlink round was used is not checked." |
-| 1 | "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone." |
-| 2 | "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed through this site's network connection." |
-| 3 | "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled." |
+| Level | Day or result | Sentence |
+|---|---|---|
+| 0 | no check ran | "Not checked. Only the settlement event was read; which Chainlink round was used is not checked." |
+| 1 | settled at a price | "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone." |
+| 1 | voided by a guard | "Rule-checked. The round in this record is the last Chainlink round written at or before the bell. A guard refused that round, so the day is void and no outcome is computed from the price. This was checked on the record alone." |
+| 1 | expired | "Rule-checked. Nobody settled the close in time, so there is no round, and every market of the day voids. This was checked on the record alone." |
+| 2 | settled at a price | "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by this browser." On the API's result: "by Closari's indexer." |
+| 3 | settled at a price | "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled." |
+| 2, 3 | voided by a guard | The sentence of the level, then "A guard refused that round, so the day is void and no outcome is computed from the price." |
+| 0 | a check failed | "Checks failed. At least one check on this record did not pass, so what it says about the day is not confirmed." |
+| 1 | a check failed | "Checks failed. This record passes every check on its own, but it does not match what this browser read from the Chainlink feed." |
+| 2 | a check failed | "Checks failed. This record matches the rounds that this browser read from the Chainlink feed, but not the feed or the token as they stood when the day settled." |
+
+The failed sentences name the indexer in the same way on the API's result. A day without a settlement price has no
+outcome: the recompute line reads "Every market recomputed as void: matches the on-chain result", and on a guard-voided
+day the Close panel calls the stored number the price of the refused round, never the settlement price.
 
 ### 11.6 Monitor (indexer)
 
@@ -906,7 +922,7 @@ anvil-only).
 | P9 | `refRoundId` | 0 on the previous-close path; the proxy's latest round id on the bootstrap path |
 | P10 | Keeper mock mode | `MOCK_ROUNDS=true` replaces `PRICE_SOURCE=mock` and runs on chain 31337 only (the keeper warns on the deprecated `PRICE_SOURCE` and `HERMES_URL`); `MockRounds` replaces `MockSource`; tests force `NO_PRICE` with a reverting proxy, because a stale feed settles `STALE` instead of expiring |
 | P11 | Database | `close_settlements` (event rows) beside `close_rounds` (evidence); `settlements` keeps `kind` (always 0) and drops the cross-check columns, `first_submit_ts` and `tx`; `assets` drops `budget_up_down`; `0002` empties the chain tables and the cursor so the indexer resyncs from `START_BLOCK`; schema version 3 |
-| P12 | Shared copy | The §11.9 text, the settlement-page note and the four level sentences live once in `@closari/core`; the API, MCP and site import them |
+| P12 | Shared copy | The §11.9 text, the settlement-page note and the level sentences live once in `@closari/core`; the API, MCP and site import them |
 | P13 | Expired days | A `voidExpired` day carries no round and is checked at level 1 at most |
 | P14 | D10 feed check | `bun run --cwd packages/core feed-check`, run in CI's fork job; the factor-of-2 item needs `--closes <file>` and is reported as not measured without it |
 | P15 | Asset config | `config/assets.4663.json` drops `pythId` and `pythIdNote` and gains `"tieBandBps": 50` |

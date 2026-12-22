@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { proof } from "@closari/core";
-import type { PublicClient } from "viem";
-import type { Envelope, Settlement, Status } from "../../src/live/api/types.ts";
+import type { Envelope, Status } from "../../src/live/api/types.ts";
 import {
   afterText,
   ageText,
@@ -17,10 +16,9 @@ import {
   checkInBrowser,
   disagreement,
   guardRows,
-  LEVEL_TEXT,
   levelHeading,
-  levelText,
   OFFLINE_NOTE,
+  priceRows,
   proofCell,
   RECOMPUTE_CELL,
   recomputeCell,
@@ -32,62 +30,15 @@ import {
   winnerLabel,
 } from "../../src/live/proof.ts";
 import statusFixture from "../fixtures/api/status.json" with { type: "json" };
-import fixture from "../fixtures/settlement.json" with { type: "json" };
+import {
+  badPriceRecord,
+  expiredRecord,
+  fakeClient,
+  refusedRecord,
+  settledRecord,
+} from "../fixtures/settlement-records.ts";
 
-const clone = (): Settlement => structuredClone(fixture) as unknown as Settlement;
-type Tuple = readonly [bigint, bigint, bigint, bigint, bigint];
-
-/** A client that answers the fixture's feed from a table of rounds, as core's viemChainReader reads it (viem's
- *  decoded tuples). An unknown round answers zeros, as an OCR aggregator does. */
-function fakeClient(
-  b: Settlement,
-  o: {
-    code?: string;
-    fail?: boolean;
-    nextAt?: number;
-    readsFail?: boolean;
-    nextFails?: boolean;
-  } = {},
-) {
-  const r = b.close.round;
-  const after = b.close.after;
-  if (!r || after?.kind !== "next")
-    throw new Error("the fixture has a close round and a next round");
-  const nextAt = BigInt(o.nextAt ?? after.updatedAt);
-  const rounds = new Map<bigint, Tuple>([
-    [
-      BigInt(r.roundId),
-      [
-        BigInt(r.roundId),
-        BigInt(r.answer),
-        BigInt(r.startedAt),
-        BigInt(r.updatedAt),
-        BigInt(r.roundId),
-      ],
-    ],
-    [
-      BigInt(after.roundId),
-      [BigInt(after.roundId), BigInt(r.answer), nextAt, nextAt, BigInt(after.roundId)],
-    ],
-  ]);
-  const latest = BigInt(after.roundId);
-  return {
-    getCode: async () => {
-      if (o.fail) throw new Error("network down");
-      return o.code ?? "0x6080";
-    },
-    getBlockNumber: async () => 1_300n,
-    readContract: async (c: { functionName: string; args?: readonly unknown[] }) => {
-      // A transport failure (not a revert): core's reader rethrows it and the verifier leaves the check unrun.
-      if (o.readsFail) throw new Error("fetch failed: https://rpc.example.test/key-123");
-      if (c.functionName === "latestRoundData") return rounds.get(latest);
-      const id = c.args?.[0] as bigint;
-      if (o.nextFails && id === latest)
-        throw new Error("fetch failed: https://rpc.example.test/key-123");
-      return rounds.get(id) ?? ([id, 0n, 0n, 0n, id] as const);
-    },
-  } as unknown as PublicClient;
-}
+const clone = settledRecord;
 
 describe("checkInBrowser", () => {
   test("on the record alone the fixture is level 1 and every outcome recomputes", async () => {
@@ -154,26 +105,7 @@ describe("checkInBrowser", () => {
   });
 
   test("an expired day: nothing to read, so the chain run is skipped and says why", async () => {
-    const b = clone();
-    b.close = {
-      ...b.close,
-      finalKind: "expired",
-      dayVoid: "NO_PRICE",
-      price8: "0",
-      round: null,
-      after: null,
-      guards: null,
-      latestRoundIdAtSettle: null,
-    };
-    b.markets = b.markets.map((m) => ({
-      ...m,
-      state: "VOIDED",
-      winner: null,
-      voidReason: "NO_PRICE",
-      settlePrice8: null,
-      recomputed: null,
-    }));
-    const c = await checkInBrowser(b, fakeClient(clone()));
+    const c = await checkInBrowser(await expiredRecord(), fakeClient(clone()));
     expect([c.offline.level, c.offline.ok]).toEqual([1, true]);
     expect([c.chain, c.skipped]).toEqual([null, "expired"]);
   });
@@ -202,6 +134,22 @@ describe("checkInBrowser", () => {
     expect(down.offline.level).toBe(1);
   });
 
+  test("a network connection that is silent or behind the settlement block: skipped, never a failed check", async () => {
+    const b = clone();
+    // The contract at the feed answered; the latest block did not.
+    const silent = await checkInBrowser(b, fakeClient(b, { headFails: true }));
+    expect([silent.chain, silent.skipped, silent.offline.level]).toEqual([null, "unreachable", 1]);
+    const settledAt = BigInt(b.close.finalBlock ?? 0);
+    const behind = await checkInBrowser(b, fakeClient(b, { head: settledAt - 1n }));
+    expect([behind.chain, behind.skipped, behind.offline.level]).toEqual([null, "behind", 1]);
+    expect(CHAIN_SKIPPED_TEXT.behind).toBe(
+      "The chain check did not run: this site's network connection is behind the block in which the day settled. Try again in a moment.",
+    );
+    const api = { ...(b.verification as proof.Verification), level: 2 as const };
+    for (const c of [silent, behind]) expect(disagreement(api, c)).toBeNull();
+    expect((await checkInBrowser(b, fakeClient(b, { head: settledAt }))).chain?.level).toBe(2);
+  });
+
   test("a close price one unit off fails the price and the recompute", async () => {
     const b = clone();
     b.close.price8 = (BigInt(b.close.price8) + 1n).toString();
@@ -219,20 +167,7 @@ describe("checkInBrowser", () => {
 
 describe("wording", () => {
   const overclaim = /proven|guarantee|trustless|secure|safe|verified on-chain|official close/i;
-  test("the level sentences are core's (spec §11.5) and claim no more than was checked", () => {
-    expect(LEVEL_TEXT[0]).toBe(
-      "Not checked. Only the settlement event was read; which Chainlink round was used is not checked.",
-    );
-    expect(LEVEL_TEXT[1]).toBe(
-      "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone.",
-    );
-    expect(LEVEL_TEXT[2]).toBe(
-      "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed through this site's network connection.",
-    );
-    expect(LEVEL_TEXT[3]).toBe(
-      "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled.",
-    );
-    for (const l of [0, 1, 2, 3] as const) expect(levelText(l)).toBe(LEVEL_TEXT[l]);
+  test("the notes claim no more than was checked", () => {
     for (const s of [
       OFFLINE_NOTE,
       CHAIN_NOTE,
@@ -250,14 +185,45 @@ describe("wording", () => {
     expect(levelHeading(2, false)).toBe("Reached level 2");
   });
 
-  test("recompute lines", () => {
-    expect(recomputeText(true)).toBe(
+  test("recompute lines: an outcome only on a day with a price, and nothing when none ran", () => {
+    expect(recomputeText(true, "price")).toBe(
       "Outcome recomputed from the price: matches the on-chain result",
     );
-    expect(recomputeText(false)).toBe(
+    expect(recomputeText(false, "price")).toBe(
       "Outcome recomputed from the price: differs from the on-chain result",
     );
-    expect(recomputeText(null)).toBe("Not final yet");
+    for (const end of ["refused", "expired"] as const) {
+      expect(recomputeText(true, end)).toBe(
+        "Every market recomputed as void: matches the on-chain result",
+      );
+      expect(recomputeText(false, end)).toBe(
+        "Every market recomputed as void: differs from the on-chain result",
+      );
+    }
+    for (const end of ["price", "refused", "expired"] as const)
+      expect(recomputeText(null, end)).toBe("Not recomputed");
+  });
+
+  test("a price is the settlement price only when the day settled at it", async () => {
+    expect(priceRows(clone())).toEqual([
+      ["Settlement price, token terms", "$190.15"],
+      ["Share-price equivalent", "$190.00 (display only)"],
+    ]);
+    expect(priceRows(await expiredRecord())).toEqual([
+      ["Settlement price, token terms", "None: the day expired"],
+      ["Share-price equivalent", "—"],
+    ]);
+    expect(priceRows(await refusedRecord())).toEqual([
+      ["Settlement price, token terms", "None: a guard refused the round"],
+      ["Price of the refused round, token terms", "$190.15"],
+      ["Share-price equivalent", "$190.00 (display only)"],
+    ]);
+    // The oracle stores 0 for an answer that is zero, negative or above the int64 range.
+    expect(priceRows(await badPriceRecord())).toEqual([
+      ["Settlement price, token terms", "None: a guard refused the round"],
+      ["Price of the refused round, token terms", "None: the answer is not a usable price"],
+      ["Share-price equivalent", "—"],
+    ]);
   });
 
   test("proof cells name the level, and a failure as such", () => {
@@ -384,15 +350,20 @@ describe("disagreement", () => {
     expect(disagreement(server({ level: 3, rpc: "archive" }), browser(run(), chain))).toBeNull();
   });
 
-  test("different levels within reach", () => {
+  test("a higher level here than on the API, with both sides passing, agrees", () => {
     const chain = run({ level: 2, rpc: "current", checks: READ });
-    expect(disagreement(server(), browser(run(), chain))).toBe(
-      "The API reported level 1; this browser reached level 2.",
-    );
+    expect(disagreement(server(), browser(run(), chain))).toBeNull();
+  });
+
+  test("a lower level than the API's within reach", () => {
     // A chain check that ran and failed (not a failed read): a real finding, compared at level 2.
     const failed = run({ level: 1, ok: false, rpc: "current", checks: [["chain.after", false]] });
     expect(disagreement(server({ level: 2, rpc: "current" }), browser(run(), failed))).toBe(
       "The API reported level 2; this browser reached level 1.",
+    );
+    // The same finding against an API that read nothing from the chain: the overall results differ.
+    expect(disagreement(server(), browser(run(), failed))).toBe(
+      "The API and this browser disagree on whether every check passed.",
     );
   });
 
@@ -400,9 +371,20 @@ describe("disagreement", () => {
     expect(disagreement(server({ recomputeOk: false }), browser(run()))).toBe(
       "The API and this browser disagree on the recomputed outcome.",
     );
-    expect(disagreement(server({ ok: false }), browser(run()))).toBe(
+    expect(disagreement(server({ level: 0, ok: false }), browser(run()))).toBe(
       "The API and this browser disagree on whether every check passed.",
     );
+  });
+
+  test("a failed check on the API above this browser's reach is named, never hidden", () => {
+    const text = "The API reports a failed check that did not run in this browser.";
+    // The API's chain check failed; this browser had the record alone.
+    expect(disagreement(server({ ok: false, rpc: "current" }), browser(run()))).toBe(text);
+    // The API's check at the settlement block failed; this browser reached level 2, or level 1.
+    const archive = server({ level: 2, ok: false, recomputeOk: false, rpc: "archive" });
+    const chain = run({ level: 2, rpc: "current", checks: READ });
+    expect(disagreement(archive, browser(run(), chain))).toBe(text);
+    expect(disagreement(archive, browser(run()))).toBe(text);
   });
 
   test("agreement, or nothing from the API to compare", () => {

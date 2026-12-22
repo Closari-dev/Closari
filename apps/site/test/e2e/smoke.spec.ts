@@ -419,14 +419,16 @@ test("10. settlement page: the browser checks the record, and the chain where it
   await expect(rule).toContainText(settlement.FEED_STEP_NOTE);
   const check = panel(page, "Browser check");
   await check.getByRole("button", { name: "Check in this browser" }).click();
-  // Level 1 on the record alone, on both stacks (core's LEVEL_TEXT[1]).
+  // Level 1 on the record alone, on both stacks (core's levelText).
   await expect(check).toContainText(
     "Rule-checked. The round in this record is the last Chainlink round written at or before the bell",
     { timeout: 30_000 },
   );
   if (REAL) {
-    // The indexer's bundle names the anvil feed: level 2 through the site's RPC (core's LEVEL_TEXT[2]).
-    await expect(check).toContainText("Rule-checked against the chain.");
+    // The indexer's bundle names the anvil feed: level 2 through the site's RPC, read by this browser.
+    await expect(check).toContainText(
+      "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by this browser.",
+    );
     // The reads happened, so the note says what was read (never claimed when the feed could not be read).
     await expect(check).toContainText("This check read the close round");
     await expect(check).not.toContainText("could not read part of the Chainlink feed");

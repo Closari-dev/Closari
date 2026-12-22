@@ -1,5 +1,7 @@
 // Shared settlement copy (Chainlink settlement spec §11.9 and §11.5). The API, MCP server and site import these
 // strings; they never say "official close".
+import type { VoidReasonName } from "./enums.ts";
+
 export const SETTLEMENT_RULE =
   "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.";
 export const HALT_RULE =
@@ -11,10 +13,54 @@ export const CLOSE_RULE_TEXT = `${SETTLEMENT_RULE} ${HALT_RULE} ${VOID_RULE}`;
 /** The settlement page's addition (§11.9). */
 export const FEED_STEP_NOTE =
   "The feed writes a new round when the price moves 0.5%, or once a day. Between rounds the market can move up to that much, which is why a market whose strike is that close is voided instead of decided.";
-/** Verification level sentences (§11.5). */
-export const LEVEL_TEXT: Readonly<Record<0 | 1 | 2 | 3, string>> = {
-  0: "Not checked. Only the settlement event was read; which Chainlink round was used is not checked.",
-  1: "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone.",
-  2: "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed through this site's network connection.",
-  3: "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled.",
+
+/** How a day ended, for the texts: at a price, at a round that a guard refused, or expired without a round. */
+export type DayEnd = "price" | "refused" | "expired";
+export type CloseView = { finalKind: "settled" | "expired" | null; dayVoid: VoidReasonName };
+export function dayEnd(c: CloseView): DayEnd {
+  if (c.finalKind === "expired") return "expired";
+  return c.dayVoid === "NONE" ? "price" : "refused";
+}
+
+/** Who read the Chainlink feed for a verification: a visitor's browser, or the indexer (the result the API serves). */
+export type FeedReader = "browser" | "indexer";
+const FEED_READER: Readonly<Record<FeedReader, string>> = {
+  browser: "this browser",
+  indexer: "Closari's indexer",
 };
+
+const ON_RECORD = "This was checked on the record alone.";
+const REFUSED =
+  "A guard refused that round, so the day is void and no outcome is computed from the price.";
+
+/** The verification level sentence (§11.5). It depends on what the day was and on whether the checks passed, not on
+ *  the level alone: a failed record is never "not checked", and a void day claims no outcome from a price. */
+export function levelText(
+  v: { level: 0 | 1 | 2 | 3; ok: boolean } & CloseView,
+  by: FeedReader,
+): string {
+  const who = FEED_READER[by];
+  const end = dayEnd(v);
+  if (!v.ok) {
+    // The failed check belongs to the level after the one reached: the feed after 1, the settlement block after 2.
+    if (v.level === 1)
+      return `Checks failed. This record passes every check on its own, but it does not match what ${who} read from the Chainlink feed.`;
+    if (v.level === 2)
+      return `Checks failed. This record matches the rounds that ${who} read from the Chainlink feed, but not the feed or the token as they stood when the day settled.`;
+    return "Checks failed. At least one check on this record did not pass, so what it says about the day is not confirmed.";
+  }
+  if (v.level === 0)
+    return "Not checked. Only the settlement event was read; which Chainlink round was used is not checked.";
+  // An expired day has no round, so nothing is ever read from the feed for it (level 1 at most).
+  if (end === "expired")
+    return `Rule-checked. Nobody settled the close in time, so there is no round, and every market of the day voids. ${ON_RECORD}`;
+  if (v.level === 1)
+    return end === "refused"
+      ? `Rule-checked. The round in this record is the last Chainlink round written at or before the bell. ${REFUSED} ${ON_RECORD}`
+      : `Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. ${ON_RECORD}`;
+  const read =
+    v.level === 2
+      ? `Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by ${who}.`
+      : "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled.";
+  return end === "refused" ? `${read} ${REFUSED}` : read;
+}

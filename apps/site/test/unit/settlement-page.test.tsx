@@ -1,0 +1,124 @@
+// The settlement page's panels as a visitor reads them (Chainlink settlement spec §11.5, §11.8), rendered to text.
+import { describe, expect, test } from "bun:test";
+import { proof } from "@closari/core";
+import type { ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { type Live, LiveContext } from "../../src/app/context.ts";
+import { BrowserPanel, NoRecord, SettlementRecord } from "../../src/app/Settlement.tsx";
+import type { Settlement } from "../../src/live/api/types.ts";
+import { checkInBrowser } from "../../src/live/proof.ts";
+import {
+  expiredRecord,
+  failedRecord,
+  fakeClient,
+  malformedRecord,
+  refusedRecord,
+  settledRecord,
+  verified,
+} from "../fixtures/settlement-records.ts";
+
+const live = { cfg: { explorerUrl: null } } as unknown as Live;
+const text = (el: ReactElement): string =>
+  renderToStaticMarkup(<LiveContext.Provider value={live}>{el}</LiveContext.Provider>)
+    .replace(/<[^>]+>/g, " ")
+    .replaceAll("&#x27;", "'")
+    .replace(/\s+/g, " ");
+/** The page's record: the Close, round, guard and market panels and the API's verification. */
+const page = (b: Settlement) =>
+  text(<SettlementRecord b={b} reader={fakeClient(settledRecord())} />);
+/** The browser panel after a check through `client` (null: on the record alone). */
+const panel = async (b: Settlement, client = fakeClient(settledRecord())) =>
+  text(
+    <BrowserPanel
+      b={b}
+      run={{ kind: "done", result: await checkInBrowser(b, client) }}
+      onRun={() => {}}
+    />,
+  );
+const NO_OUTCOME = "Outcome recomputed from the price";
+const VOID_LINE = "Every market recomputed as void: matches the on-chain result";
+
+describe("settlement page", () => {
+  test("a day settled at a price", async () => {
+    const t = page(settledRecord());
+    expect(t).toContain("Settlement price, token terms $190.15");
+    expect(t).toContain(
+      "Level 1 Rule-checked. The round in this record is the last Chainlink round",
+    );
+    expect(t).toContain("Outcome recomputed from the price: matches the on-chain result");
+  });
+
+  test("an expired day: nobody settled the close, no price and no outcome", async () => {
+    const b = await expiredRecord();
+    for (const t of [page(b), await panel(b)]) {
+      expect(t).toContain(
+        "Level 1 Rule-checked. Nobody settled the close in time, so there is no round, and every market of the day voids.",
+      );
+      expect(t).toContain(VOID_LINE);
+      expect(t).not.toContain(NO_OUTCOME);
+      expect(t).not.toContain("every outcome recomputes");
+    }
+    expect(page(b)).toContain("Settlement price, token terms None: the day expired");
+  });
+
+  test("a guard-voided day: the number is the refused round's price, never the settlement price", async () => {
+    const b = await refusedRecord();
+    const t = page(b);
+    expect(t).toContain("Settlement price, token terms None: a guard refused the round");
+    expect(t).toContain("Price of the refused round, token terms $190.15");
+    expect(t).toContain(
+      "A guard refused that round, so the day is void and no outcome is computed from the price. This was checked on the record alone.",
+    );
+    for (const s of [t, await panel(b, fakeClient(b))]) {
+      expect(s).toContain(VOID_LINE);
+      expect(s).not.toContain(NO_OUTCOME);
+      expect(s).not.toContain("every outcome recomputes");
+    }
+  });
+
+  test("a record that was checked and failed says that checks failed, never 'Not checked'", async () => {
+    const b = await failedRecord();
+    for (const t of [page(b), await panel(b)]) {
+      expect(t).toContain("Reached level 0 Checks failed.");
+      expect(t).not.toContain("Not checked");
+    }
+  });
+
+  test("a malformed record says 'Not recomputed', not 'Not final yet'", async () => {
+    const t = await panel(await malformedRecord());
+    expect(t).toContain("Reached level 0 Checks failed.");
+    expect(t).toContain("Not recomputed");
+    expect(t).not.toContain("Not final yet");
+  });
+
+  test("level 0 without any check stays 'Not checked'", () => {
+    const b = settledRecord();
+    const v = b.verification as proof.Verification;
+    const t = page({ ...b, verification: { ...v, level: 0, checks: {}, recomputeOk: null } });
+    expect(t).toContain("Level 0 Not checked. Only the settlement event was read");
+    expect(t).toContain("Not recomputed");
+  });
+
+  test("level 2 names who read the feed: the indexer on the API's panel, this browser on its own", async () => {
+    const plain = settledRecord();
+    const b = await verified(plain, proof.viemChainReader(fakeClient(plain), false));
+    const api = page(b);
+    expect(api).toContain("were read from the Chainlink feed by Closari's indexer.");
+    expect(api).not.toContain("by this browser");
+    const mine = await panel(b);
+    expect(mine).toContain("were read from the Chainlink feed by this browser.");
+    expect(mine).not.toContain("by Closari's indexer");
+    expect(mine).not.toContain("Disagreement");
+  });
+
+  test("the verifier line names a block only when the chain was read", async () => {
+    expect(page(await expiredRecord())).toContain("Verifier core-chainlink-3, chain reads: none.");
+    const plain = settledRecord();
+    const b = await verified(plain, proof.viemChainReader(fakeClient(plain), false));
+    expect(page(b)).toContain("chain reads: current, at block 1,300.");
+  });
+
+  test("a day without a record: not settled yet, or none for this token and date", () => {
+    expect(text(<NoRecord />)).toContain("Not settled yet, or no record for this token and date.");
+  });
+});
