@@ -43,6 +43,54 @@ import {
   wakeEnv,
   wakeFindings,
 } from "./check-static.ts";
+import { ciRunsTheList, testedPaths, unlistedTests } from "./check-test-list.ts";
+
+describe("test list", () => {
+  const scripts = {
+    "test:ts":
+      "bun test scripts/checks packages/core apps/a/test/unit && bun test packages/db/test --timeout 120000",
+    "services:test": "bun test packages/db/test apps/a/test/db --timeout 600000",
+    lint: "biome check apps/b/test",
+  };
+
+  test("reads the folders of every `bun test` in a script, without flags and their values", () => {
+    expect(testedPaths(scripts["test:ts"])).toEqual([
+      "scripts/checks",
+      "packages/core",
+      "apps/a/test/unit",
+      "packages/db/test",
+    ]);
+    expect(testedPaths(scripts.lint)).toEqual([]);
+  });
+
+  test("names the tests that no root script runs", () => {
+    const listed = [
+      "scripts/checks/checks.test.ts",
+      "packages/core/test/x.test.ts",
+      "packages/db/test/db.test.ts",
+      "apps/a/test/unit/deep/y.test.tsx",
+      "apps/a/test/db/z.test.ts",
+    ];
+    expect(unlistedTests(scripts, listed)).toEqual([]);
+    const missing = [
+      "apps/b/test/unit/new.test.ts", // a workspace nobody listed
+      "apps/b/test/new.test.ts",
+      "apps/a/test/unit2/new.test.ts", // a folder that only starts like a listed one
+      "apps/b/test/db/new.test.ts", // a database test without a script
+    ];
+    expect(unlistedTests(scripts, [...listed, ...missing])).toEqual(missing);
+  });
+
+  test("a unit test that only another script runs is missing from test:ts", () => {
+    const s = { "test:ts": "bun test packages/core", "services:test": "bun test apps/a/test/unit" };
+    expect(unlistedTests(s, ["apps/a/test/unit/y.test.ts"])).toHaveLength(1);
+  });
+
+  test("CI must run the root script, not a list of its own", () => {
+    expect(ciRunsTheList("    steps:\n      - run: bun run test:ts\n")).toBe(true);
+    expect(ciRunsTheList("      - run: bun test scripts/checks packages\n")).toBe(false);
+  });
+});
 
 describe("listable day (deploy.sh, before a devnet reset)", () => {
   // Monday 2026-12-21 closes at 16:00 ET, Thursday 24 at 13:00; Friday 25 is a holiday.

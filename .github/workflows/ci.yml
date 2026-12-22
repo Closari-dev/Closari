@@ -23,7 +23,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run lint
       - run: bun run typecheck
-      - run: bun test scripts/checks scripts/release packages apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit
+      # The database tests in it skip here; the services job runs them.
+      - run: bun run test:ts
       - run: bun run checks
       - run: bun run --cwd packages/db drift
       - run: bun run contracts:build && bun run abi:check
