@@ -47,6 +47,15 @@ export const ALERT_CODES = {
       "Have the guardian pause listing, then compare the pool's balances with freeCash, owedTotal and queuedShares on chain.",
   },
 
+  poolUnbooked: {
+    severity: "info",
+    raisedBy: ["monitor"],
+    meaning:
+      "The pool holds more USDG than its books count, because somebody sent it by a plain transfer. No value moves until it is booked.",
+    action:
+      "If the team sent it, call bookTransfer() from the pool's depositor address; anything else can stay where it is.",
+  },
+
   // Settlement.
   recomputeMismatch: {
     severity: "critical",

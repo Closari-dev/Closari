@@ -61,7 +61,7 @@ The keeper (`apps/keeper`) runs the daily cycle against the devnet with `MOCK_RO
 
 1. Copy `infra/shared-host/keeper.env.example` to a file outside the repository (mode 600) and fill in `KEEPER_PRIVATE_KEY` (an anvil test key with no role) and `FACTORY_ADDRESS` (from `devnet/deploy.log`). For several tokens, redeploy the devnet with `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY` in the environment of `deploy.sh`.
 2. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `infra/shared-host/closari-keeper.service`, install it in `/etc/systemd/system/`, then `sudo systemctl enable --now closari-keeper`.
-3. Logs are JSON lines: `journalctl -u closari-keeper -f`. Alert lines have `"level":"error"` and an `alert` key; [Alerts](#alerts) says how to forward them and what each one means.
+3. Logs are JSON lines: `journalctl -u closari-keeper -f`. Alert lines have `"level":"error"` (an info: `"level":"info"`) and an `alert` key; [Alerts](#alerts) says how to forward them and what each one means.
 
 Gas: the keeper's end-to-end run writes its figures to `apps/keeper/gas-report.local.json`, and `security/triage.md` records the measured `settleClose` and `listDay` gas; a day for 12 tokens is about 12 × (`listDay` + `settleClose` + `settleMarkets`) + 7 × 12 × (`distribute` or `sweep`) + claims. A hot spare is the same service with its own key and `ACTION_DELAY_SECONDS=20`, installed under its own unit name (for example `closari-keeper-spare.service`) with its own env file. A spare on the same host shares the primary's failure domain (host, network, RPC): prefer separate infrastructure.
 
@@ -93,7 +93,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
 5. To reset the devnet (`REDEPLOY=1`), stop the services first: `sudo systemctl stop closari-indexer closari-api`. `deploy.sh` refuses `REDEPLOY=1` while either unit is active. Then run `REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`: the env files get the new factory and start block and the indexer resets its chain tables (`bun run indexer -- --reset`). Afterwards `sudo systemctl start closari-indexer closari-api`.
 6. A reorg deeper than `REORG_WINDOW` stops ingestion with the critical alert `reorgBeyondWindow`; after checking the chain, `infra/shared-host/with-env.sh /opt/closari/indexer.env bun run indexer -- --resync-from <block>` rewinds there and lifts the stop.
 7. Relay kill switch: `infra/shared-host/with-env.sh /opt/closari/api.env bun run --cwd apps/api relay:pause` (and `relay:resume`), or `RELAY_ENABLED=false` in the env file and a restart. The API also pauses itself after 5 consecutive reverted relays or when the relayer's balance falls below `RELAY_MIN_BALANCE_WEI`, with an alert.
-8. Alerts: JSON log lines with `"level":"error"` and an `alert` key (`journalctl -u closari-indexer -f`, `journalctl -u closari-api -f`), the `alerts` table, and `GET /api/v1/status` (open alerts and those resolved in the last 7 days). [Alerts](#alerts) says how to forward them and what each one means; `apps/indexer/README.md` says more about the settlement-record and feed alerts, and gives the SQL that re-queues a record stopped by `proofLevelStuck`.
+8. Alerts: JSON log lines with `"level":"error"` (an info: `"level":"info"`) and an `alert` key (`journalctl -u closari-indexer -f`, `journalctl -u closari-api -f`), the `alerts` table, and `GET /api/v1/status` (open alerts and those resolved in the last 7 days). [Alerts](#alerts) says how to forward them and what each one means; `apps/indexer/README.md` says more about the settlement-record and feed alerts, and gives the SQL that re-queues a record stopped by `proofLevelStuck`.
 
 #### Devnet redeploy after the Chainlink settlement change (M8s)
 
@@ -194,6 +194,7 @@ The body is one JSON object with `alert` (the key: the code, often followed by t
 | `streamListen` | warn | api | The stream's LISTEN connection to Postgres went silent, and the API is opening it again. | Check Postgres and its connection limit if the alert stays open or comes back. |
 | `streamCapacity` | warn | api | More than 80% of the allowed stream connections are in use. | Look for one client that holds many connections in the proxy's log, and plan a second API instance if the load is real. |
 | `proxyNoRealIp` | warn | api | A trusted proxy sent no X-Real-IP, so its clients share one rate-limit bucket. | Set X-Real-IP in the proxy as infra/shared-host/nginx-closari-api.conf does, then restart the API. |
+| `poolUnbooked` | info | monitor | The pool holds more USDG than its books count, because somebody sent it by a plain transfer. No value moves until it is booked. | If the team sent it, call bookTransfer() from the pool's depositor address; anything else can stay where it is. |
 | `proofLevelSameBlock` | info | monitor | A day's settlement record is final at level 2 with a note, because the settlement block itself changed the feed's latest round. | Nothing is needed: the record is final and is not rebuilt. |
 
 <!-- alert-table: end -->

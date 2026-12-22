@@ -16,8 +16,10 @@ import {
   medianStepBps,
   poolReserve,
   poolSolvency,
+  poolUnbooked,
   settledPhaseChangeAt,
   stepWindowStart,
+  UNBOOKED_MIN,
   voidLossStop,
 } from "../../src/monitor/checks.ts";
 import { A } from "../support/index.ts";
@@ -90,10 +92,20 @@ describe("monitor rules (spec §7)", () => {
       navInstant: 100n,
     };
     expect(poolSolvency(p)).toEqual([]);
+    // More than the books hold is no shortfall, however much it is.
+    expect(poolSolvency({ ...p, usdgBalance: p.usdgBalance + 10n ** 12n })).toEqual([]);
     expect(keys(poolSolvency({ ...p, usdgBalance: 99n, lpHeld: 4n }))).toEqual([
       "poolSolvency:usdg",
       "poolSolvency:lp",
     ]);
+    // It is an info from 1 USDG on: anybody can send dust.
+    expect(poolUnbooked(p)).toBeNull();
+    expect(poolUnbooked({ ...p, usdgBalance: 99n })).toBeNull();
+    expect(poolUnbooked({ ...p, usdgBalance: 100n + UNBOOKED_MIN - 1n })).toBeNull();
+    expect(poolUnbooked({ ...p, usdgBalance: 100n + UNBOOKED_MIN })).toMatchObject({
+      key: "poolUnbooked",
+      detail: { amount: UNBOOKED_MIN },
+    });
     expect(poolReserve(p, 3_500)).toBeNull();
     expect(poolReserve({ ...p, reserved: 36n }, 3_500)?.key).toBe("poolReserve");
   });
