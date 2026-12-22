@@ -435,3 +435,10 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
 - Affects: M4 keeper (listing cutoff), M5a and M5b (halt texts, the state between 9:30 and the result, deposits), M6 (halt
   texts, deposit tools), M7 (who may deposit, the cap), M8 deploy (`HousePool`'s fifth constructor argument, limits), M8a
   replay (the halt).
+
+### 2026-12-23 — IMarketFactory.DayInfo.openTs: comment only
+
+- Change: NatSpec only, no ABI change. The comment said `openTs` is for "display and calendar only". Since C36 it is every
+  market's `haltTs`: trading ends then.
+- Why: the comment was wrong after the entry before this one (review of the launch version).
+- Affects: nobody; readers of the source.

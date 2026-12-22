@@ -137,6 +137,19 @@ export const housePoolAbi = [
   },
   {
     "type": "function",
+    "name": "MIN_SHARES_TO_BOOK",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "QUEUE_MATURITY",
     "inputs": [],
     "outputs": [
@@ -258,6 +271,19 @@ export const housePoolAbi = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "bookTransfer",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -1181,6 +1207,19 @@ export const housePoolAbi = [
   },
   {
     "type": "event",
+    "name": "TransferBooked",
+    "inputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "WithdrawClaimed",
     "inputs": [
       {
@@ -1421,6 +1460,11 @@ export const housePoolAbi = [
   {
     "type": "error",
     "name": "Slippage",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TooFewShares",
     "inputs": []
   },
   {

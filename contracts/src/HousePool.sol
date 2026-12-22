@@ -40,11 +40,17 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     error FeesFirst();
     /// @notice Only `depositor` may put money into the pool for shares. Declared here because IHousePool is frozen.
     error NotDepositor();
+    /// @notice bookTransfer: fewer than MIN_SHARES_TO_BOOK shares exist, so the dead shares, which nobody owns, would
+    ///         take a real part of the money for good. Deposit, then book.
+    error TooFewShares();
+    /// @notice USDG that reached the pool by a plain transfer now counts as its cash. No shares were minted.
+    event TransferBooked(uint256 amount);
 
     bytes32 public constant DEPOSIT_TYPEHASH =
         keccak256("ClosariDeposit(address from,uint256 assets,address receiver,uint256 minShares,bytes32 salt)");
     address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
     uint256 public constant DEAD_SHARES = 1_000;
+    uint256 public constant MIN_SHARES_TO_BOOK = 1e6; // the dead shares are then at most 0.1%
     uint64 public constant FREEZE_BEFORE_HALT = 1_800;
     uint64 public constant QUEUE_MATURITY = 24 hours;
     /// @dev One market may take up to 5% of the pool. Set for a pool that its own team funds (`depositor`): a pool open
@@ -354,6 +360,22 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         if (shares == 0 || shares < minShares) revert Slippage();
         freeCash += assets;
         _mint(receiver, shares);
+    }
+
+    /// @notice Only the depositor. Books USDG that reached the pool by a plain transfer, which does not count by
+    ///         itself. Nothing to book reverts ZeroAmount.
+    /// @dev Mints no shares: the money goes to the shares that exist, queued ones included, so it needs no freeze and
+    ///      nobody gains a claim by it. Budgets are out in the markets and payouts still owed are left out, so what is
+    ///      above both was never counted. The cash never goes down here, not even if USDG's issuer took a balance.
+    function bookTransfer() external nonReentrant returns (uint256 amount) {
+        if (msg.sender != depositor) revert NotDepositor();
+        if (totalSupply() < MIN_SHARES_TO_BOOK) revert TooFewShares();
+        uint256 counted = freeCash + owedTotal;
+        uint256 balance = IUSDG(USDG).balanceOf(address(this));
+        if (balance <= counted) revert ZeroAmount();
+        amount = balance - counted;
+        freeCash += amount;
+        emit TransferBooked(amount);
     }
 
     function _depositNonce(address from, uint256 assets, address receiver, uint256 minShares, bytes32 salt)

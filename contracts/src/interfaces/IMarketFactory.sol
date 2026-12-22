@@ -12,7 +12,7 @@ interface IMarketFactory {
 
     struct DayInfo {
         uint64 createdTs;
-        uint64 openTs; // snapshotted from the calendar at listing; display and calendar only (C29)
+        uint64 openTs; // snapshotted from the calendar at listing; every market's haltTs: trading ends then (C36)
         uint64 closeTs; // snapshotted from the calendar at listing; never re-read
         address clFeed; // the asset's Chainlink proxy, snapshotted at listing; never re-read
         uint16 tieBandBps; // the asset's tie band, snapshotted at listing; never re-read
