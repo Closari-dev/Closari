@@ -503,11 +503,11 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   shows. The opening amount and a team deposit are 10,000,000 USDG at most each. It also prints the largest budget that the
   opening amount carries, what the launch day can cost the pool at most, and the pool that the launch budgets need.
 - **Small launch profile** (the example): NVDA, TSLA and PLTR; strikes at ±1.5% and one RANGE market with edges at ±1.5%, so
-  three markets per stock; 140 USDG per market on the launch day, 250 USDG after it; pool limits of 200 and 5,000 bps, which
-  are the contract's caps, so there is nothing left to raise. AMD and MU join when the pool carries them (§8.7).
-- **A day costs 20% of the pool at most** (user decision, 2026-12-22), because the pool's users carry it. A market never costs
-  more than its budget, so the budgets of one day count. The launch day costs 1,260 of 7,700 USDG at most, 16.4%. No contract
-  enforces the 20%: `maxReservedBps` allows 50%. The manifest refuses more, for the launch day and for the budgets after it.
+  three markets per stock; 140 USDG per market on the launch day, 250 USDG after it; pool limits of 200 bps per
+  market (the contract's cap) and 2,000 bps for all open ones. AMD and MU join when the pool carries them (§8.7).
+- **A day costs 20% of the pool at most** (controller default, 2026-12-22), because the pool's users carry it. A market never costs
+  more than its budget, so the budgets of one day count. The launch day costs 1,260 of 7,700 USDG at most, 16.4%. The contract
+  holds it: `maxReservedBps` is 2,000 at the launch (its cap is 5,000). The manifest refuses more as well, for the launch day and for the budgets after it.
 - **Least budget, per stock.** A market opens only when its liquidity reaches 100 shares, and that depends on its lowest
   opening price. A wild stock spreads its prices, a calm one does not, so the manifest works the least budget out from each
   stock's `volBps` and the template. For the profile's three markets, measured with the contract's own `PriorMath` and rounded up to a cent: AMD and MU
@@ -631,20 +631,20 @@ team item. The live launch check confirms that every address shows verified sour
 9. **End of the launch-period fee** on D+14: proposed ahead of it by the delay in force, 48 h if step 8 is done.
 
 Growing with the pool. Stocks, then budgets and strikes rise with what the users put in, and one day never costs more than 20%
-of the pool. For three markets per stock, pool limits of 200 and 5,000 bps and 10% to spare (`poolCarries` in
+of the pool. For three markets per stock, pool limits of 200 and 2,000 bps and 10% to spare (`poolCarries` in
 `scripts/launch/pool.ts`):
 
 | Pool, USDG | Budget per market, USDG | Stocks at most | Most a day can cost, USDG | Of the pool |
 | --- | --- | --- | --- | --- |
 | 7,700 | 140 | 3 | 1,260 | 16% |
-| 8,400 | 140 | 4 | 1,680 | 20% |
-| 10,500 | 140 | 5 | 2,100 | 20% |
+| 9,240 | 140 | 4 | 1,680 | 18% |
+| 11,550 | 140 | 5 | 2,100 | 18% |
 | 13,750 | 250 | 3 | 2,250 | 16% |
-| 18,750 | 250 | 5 | 3,750 | 20% |
+| 20,625 | 250 | 5 | 3,750 | 18% |
 | 27,500 | 500 | 3 | 4,500 | 16% |
-| 37,500 | 500 | 5 | 7,500 | 20% |
-| 75,000 | 1,000 | 5 | 15,000 | 20% |
-| 150,000 | 2,000 | 5 | 30,000 | 20% |
+| 41,250 | 500 | 5 | 7,500 | 18% |
+| 82,500 | 1,000 | 5 | 15,000 | 18% |
+| 165,000 | 2,000 | 5 | 30,000 | 18% |
 
 The cost is what traders win if every market goes against the pool, fees not counted. The stocks join in the order NVDA, TSLA,
 PLTR, AMD, MU; calmer ones need larger budgets (§8.1). More strikes cost stocks: with six strikes and a RANGE market, a pool of
@@ -883,7 +883,7 @@ user broadcast.
   guardian's right to cancel away and set the delay back to 0. Markets listed after that settle on that feed, and the pool
   pays. An hour is short for depositors too: free cash can leave at once, the part that backs markets cannot. The same
   holds after the launch period with 48 hours instead of one. What limits it:
-  - the hard caps in the contracts: one market gets 2% of the pool at most, and all open ones together 50%, which can be lost
+  - the hard caps in the contracts: one market gets 2% of the pool at most, and all open ones together 50% (the launch sets 20%), which can be lost
     again the next day; fees, bounties and the split have caps of their own; a day already listed keeps its feed;
   - the guardian's cancel, which only helps if someone sees the proposal within the hour, so every proposal must raise an
     alert that reaches the guardian's signers;

@@ -697,7 +697,7 @@ describe("the example", () => {
     expect(Object.keys(m.assets)).toEqual(["NVDA", "TSLA", "PLTR"]);
     expect(m.template).toEqual({ strikeBps: [-150, 150], edgeBps: [-150, 150] });
     expect(m.canary).toEqual({ budgetAbove: "140000000", budgetRange: "140000000" });
-    expect(m.pool.limits).toMatchObject({ maxBudgetBps: 200, maxReservedBps: 5_000 });
+    expect(m.pool.limits).toMatchObject({ maxBudgetBps: 200, maxReservedBps: 2_000 });
     expect(m.pool.openingAmount).toBe("7700000000");
     expect(m.pool.teamDeposit).toBeUndefined();
     expect(m.multisigs.seed).toBeUndefined();
@@ -1558,9 +1558,9 @@ describe("rules", () => {
       ]);
       const what = problems[0]?.what;
       expect(what).toStartWith("needed at launch, for the canary budgets: ");
-      expect(what).toMatch(/ 7700000000, .* 9 markets needs 2772000000; .* 10% .* 6300000000/);
-      // Both limits stand at the contract's caps: there is nothing to raise.
-      expect(what).not.toContain("a higher pool.limits");
+      expect(what).toMatch(/ 7700000000, .* 9 markets needs 6930000000 .*; .* 10% .* 6300000000/);
+      // The limit per market stands at the contract's cap, the one for a day at 20%: only the second can be raised.
+      expect(what).not.toContain("a higher pool.limits.maxBudgetBps");
     });
 
     test("for the budgets after the launch day is needed later: 13,750 USDG for 250 USDG a market", () => {
@@ -1569,11 +1569,11 @@ describe("rules", () => {
       expect(problems.map((p) => p.later)).toEqual([true]);
       expect(problems[0]?.what).toStartWith("needed before the budgets are raised: ");
       expect(problems[0]?.what).toMatch(
-        / 13750000000, .* 9 markets needs 4950000000; .* 11250000000/,
+        / 13750000000, .* 9 markets needs 12375000000 .*; .* 11250000000/,
       );
     });
 
-    test("lets a day cost 20% of the pool at most: a fourth stock needs 8,400 USDG, a fifth 10,500", () => {
+    test("lets a day cost 20% of the pool at most: a fourth stock needs 9,240 USDG, a fifth 11,550", () => {
       const add =
         (...tickers: string[]) =>
         (m: RawManifest) => {
@@ -1581,16 +1581,14 @@ describe("rules", () => {
             m.assets[t] = { ...m.assets.TSLA, ...PINNED.assets[t], volBps: 320 };
         };
       for (const [stocks, amount] of [
-        [["AMD"], 8_400_000_000n],
-        [["AMD", "MU"], 10_500_000_000n],
+        [["AMD"], 9_240_000_000n],
+        [["AMD", "MU"], 11_550_000_000n],
       ] as [string[], bigint][]) {
         const at = (n: bigint) => opening(String(n), add(...stocks)).filter((p) => !p.later);
         expect(at(amount)).toEqual([]);
         const problems = at(amount - 1n);
         expect(problems.map((p) => [p.item, p.owner])).toEqual([["pool.openingAmount", team]]);
-        expect(problems[0]?.what).toMatch(
-          new RegExp(`a day may cost 20% of the pool at most, which needs ${amount} `),
-        );
+        expect(problems[0]?.what).toContain(`${3 * (3 + stocks.length)} markets needs ${amount} (`);
       }
     });
 
@@ -1639,7 +1637,7 @@ describe("rules", () => {
 
   describe("what a pool carries", () => {
     const template = { strikeBps: [-150, 150], edgeBps: [-150, 150] };
-    const limits = { maxBudgetBps: 200, maxReservedBps: 5_000 };
+    const limits = { maxBudgetBps: 200, maxReservedBps: 2_000 };
     /** In the order in which the stocks join. */
     const vols = {
       ...{ NVDA: 300, TSLA: 380, PLTR: 410, AMD: 320, MU: 320, META: 220, AMZN: 190 },
@@ -1659,14 +1657,14 @@ describe("rules", () => {
       const usdg = (n: number) => n.toLocaleString("en-US");
       for (const [pool, budget] of [
         [7_700, 140],
-        [8_400, 140],
-        [10_500, 140],
+        [9_240, 140],
+        [11_550, 140],
         [13_750, 250],
-        [18_750, 250],
+        [20_625, 250],
         [27_500, 500],
-        [37_500, 500],
-        [75_000, 1_000],
-        [150_000, 2_000],
+        [41_250, 500],
+        [82_500, 1_000],
+        [165_000, 2_000],
       ] as const) {
         const [, stocks = 0, cost = 0] = carries(pool, at(budget));
         const share = `${Math.round((100 * cost) / pool)}%`;
@@ -1682,10 +1680,10 @@ describe("rules", () => {
         poolCarries(usdg * 1_000_000n, { template, limits, vols, ...at(140) }).stocks;
       expect(carries(7_700)).toEqual([140, 3, 1_260]);
       expect(stocks(7_700n)).toEqual(["NVDA", "TSLA", "PLTR"]);
-      expect(stocks(8_399n)).toHaveLength(3);
-      expect(stocks(8_400n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD"]);
-      expect(stocks(10_499n)).toHaveLength(4);
-      expect(stocks(10_500n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD", "MU"]);
+      expect(stocks(9_239n)).toHaveLength(3);
+      expect(stocks(9_240n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD"]);
+      expect(stocks(11_549n)).toHaveLength(4);
+      expect(stocks(11_550n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD", "MU"]);
       // META needs 140.33 USDG, so no larger pool adds it at this budget.
       expect(stocks(100_000n)).toHaveLength(5);
     });
@@ -1699,12 +1697,13 @@ describe("rules", () => {
 
     test("20% of the pool limits the stocks, and the budget when even one stock is too many; so does the reserve limit", () => {
       expect(carries(110_000)).toEqual([2_000, 3, 18_000]);
+      const caps = { maxBudgetBps: 200, maxReservedBps: 5_000 };
       const seven = { strikeBps: [-500, -300, -150, 150, 300, 500], edgeBps: [-150, 150] };
-      expect(carries(110_000, { template: seven })).toEqual([2_000, 1, 14_000]);
+      expect(carries(110_000, { template: seven, limits: caps })).toEqual([2_000, 1, 14_000]);
       const wide = { strikeBps: [-700, -600, ...seven.strikeBps], edgeBps: [], ...{} };
-      expect(carries(5_000_000, { template: wide })[0]).toBe(90_900);
+      expect(carries(5_000_000, { template: wide, limits: caps })[0]).toBe(90_900);
       const twelve = { strikeBps: Array.from({ length: 12 }, (_, i) => i * 100), edgeBps: [] };
-      expect(carries(1_100_000, { template: twelve })).toEqual([18_330, 1, 219_960]);
+      expect(carries(1_100_000, { template: twelve, limits: caps })).toEqual([18_330, 1, 219_960]);
       const tight = { maxBudgetBps: 200, maxReservedBps: 300 };
       expect(carries(110_000, { limits: tight })).toEqual([1_000, 1, 3_000]);
     });
@@ -1713,7 +1712,7 @@ describe("rules", () => {
       const day = Array.from({ length: 9 }, () => 140_000_000n);
       expect(poolNeeded(day, limits)).toEqual({
         forLargest: 7_700_000_000n,
-        forDay: 2_772_000_000n,
+        forDay: 6_930_000_000n,
         forShare: 6_300_000_000n,
         cost: 1_260_000_000n,
       });

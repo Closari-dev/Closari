@@ -22,7 +22,7 @@
   },
   "bounties": { "close": "2000000", "batch": "1000000", "listing": "1000000" },
   "pool": {
-    "limits": { "maxBudgetBps": 200, "maxReservedBps": 5000, "exitFeeBps": 25 },
+    "limits": { "maxBudgetBps": 200, "maxReservedBps": 2000, "exitFeeBps": 25 },
     "openingAmount": "7700000000",
     "bountyFund": "REPLACE"
   },
