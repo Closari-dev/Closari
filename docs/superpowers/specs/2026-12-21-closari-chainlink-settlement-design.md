@@ -113,7 +113,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C37 | No listing in the last hour before the halt | `listDay` reverts `TooLate` when `block.timestamp + 3,600 ≥ openTs` (`NO_LISTING_BEFORE_HALT`). Replaces C35's cutoff | launch decision, 2026-12-23 |
 | C38 | One depositor | Only `HousePool.depositor()` may deposit, as `msg.sender` of `deposit` or as `from` of `depositWithAuthorization`; everybody else gets `NotDepositor`. It is a constructor argument and cannot be changed. The team funds the pool. Shares, exits and the queue stay as they were | M7 §3.4 (anyone); launch decision, 2026-12-23 |
 | C39 | Budget cap | The hard cap of `maxBudgetBps` is 500 (one market may take up to 5% of the pool). It holds for a pool that its own team funds: a pool open to others must not use this version's limits without a new decision | M7 §3.1 (200); launch decision, 2026-12-23 |
-| C40 | USDG sent by a plain transfer | `HousePool.bookTransfer()`, for the depositor only, books it as the pool's cash and mints no shares. It needs at least 1e6 shares (`TooFewShares`) and something to book (`ZeroAmount`). §8.1 | such USDG was lost; launch decision, 2026-12-23 |
+| C40 | USDG sent by a plain transfer | `HousePool.bookTransfer()`, for the depositor only, books it as the pool's cash and mints no shares. It needs at least 1e6 shares (`TooFewShares`) and something to book (`ZeroAmount`). The team always leaves at least 1,000,000 shares in the pool. §8.1 | such USDG was lost; launch decision, 2026-12-23 |
 
 ## 4. The close rule
 
@@ -471,7 +471,14 @@ others can hold shares, but nobody else can put money in.
   deposits are frozen. Budgets in the markets and payouts still owed are never counted. It refuses while fewer than 1e6
   shares exist, because the 1,000 dead shares, which nobody owns, would take a real part of the money: deposit, then book.
   That order also keeps a stranger's gift out of the deposit's price; booked before it, the gift raises the price of a
-  share, and `minShares` holds.
+  share, and `minShares` holds. Nothing in the middle of a payout can book: the call is `nonReentrant` with the pool's
+  other calls.
+- **Always leave at least 1,000,000 shares in the pool** (about 1 USDG at the opening price), also after a test deposit.
+  "Deposit, then book" has one exception: after everybody has left by instant exits, the 0.25% exit fee belongs to the
+  1,000 dead shares. Each of them is then expensive, a new deposit mints few shares, and it takes about 2.5 times the
+  amount withdrawn before 1e6 shares exist again. Nothing is lost by it, but a plain transfer cannot be booked until then.
+  With 1,000,000 shares left in, a booking always works. Whoever wants to leave completely uses the queue, which takes no
+  fee; after that a deposit of 2 USDG is enough.
 
 **The budget cap (C39).** One market may take up to 5% of the pool, and all live markets together at most 50%. The most a
 market can lose is its budget, whatever the pool's size (M2 §3), so the cap decides how large the pool must be, not
@@ -540,7 +547,8 @@ during the session voids at the averages of the hour before the open, and withou
 the depositor deposits, directly or by signature, in the unit tests and in the pool campaign; a signed deposit relayed late
 is bounded; fees, sweeps and plain transfers mint no shares; the budget cap refuses 501. A plain transfer (C40): booked by
 the depositor alone, exact to the unit beside budgets and owed payouts, during the freeze and with a queue, refused
-without shares and with nothing to book, never lowering the cash; the pool campaign checks after every step that the
+without shares and with nothing to book, refused from inside a payout (`test/HousePoolReentrancy.t.sol`), never lowering the
+cash; the pool campaign checks after every step that the
 pool's balance is its cash, what it owes and the gifts nobody has booked.
 
 ## 10. Interfaces
