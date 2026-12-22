@@ -300,17 +300,16 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
       ),
     ];
     const store = alertStore(t.sql);
-    const keys = [...findings.map((x) => x.key), `proofLevelStuck:${S.token}:${S.day}`];
+    // The two the bundle job raises itself.
+    const own = ["proofLevelStuck", "proofBuildFailing"].map((code) => ({
+      key: `${code}:${S.token}:${S.day}`,
+      code,
+    }));
+    const keys = [...findings, ...own].map((x) => x.key);
     for (const x of findings)
       await store.upsert({ ...x, source: "monitor", detail: x.detail ?? {} });
-    await store.upsert({
-      key: `proofLevelStuck:${S.token}:${S.day}`,
-      code: "proofLevelStuck",
-      severity: "warn",
-      source: "indexer",
-      msg: "stuck",
-      detail: {},
-    });
+    for (const x of own)
+      await store.upsert({ ...x, severity: "warn", source: "indexer", msg: "stuck", detail: {} });
     await t.sql`update proof_bundles set level = 1`;
     try {
       const app = createApp(testDeps(t.sql));
@@ -325,6 +324,7 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
         "feedStale:warn",
         "feedStepAboveBand:warn",
         "feedUnreadable:warn",
+        "proofBuildFailing:warn",
         "proofLevelSameBlock:info",
         "proofLevelSameBlock:warn",
         "proofLevelShortfall:warn",

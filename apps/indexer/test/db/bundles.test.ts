@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
 import { iLMSRMarketAbi, proof, settlement, settlementOracleAbi } from "@closari/core";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import type { Address, Log } from "viem";
@@ -116,6 +116,13 @@ const stored = async (t: TestDb) =>
     rpc: string;
     bundle: proof.Bundle & { incomplete?: true; reason?: string };
   };
+const builtAt = async (t: TestDb) =>
+  String((await t.sql`select built_at::text as b from proof_bundles`)[0]?.b);
+/** The days with a stored rebuild count. */
+const shortStates = async (t: TestDb) =>
+  (
+    await t.sql`select count(*)::int as n from service_state where key like 'indexer.proofShort:%'`
+  )[0]?.n;
 
 describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)", () => {
   const dbs: TestDb[] = [];
@@ -204,7 +211,7 @@ describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)"
   });
 
   test("an expired day: no round, final kind expired, level 1, every market recomputes as NO_PRICE", async () => {
-    const { t } = await seeded({ logs: scenarioExpiredLogs() });
+    const { t, ix } = await seeded({ logs: scenarioExpiredLogs() });
     dbs.push(t);
     const row = await stored(t);
     expect([row.level, row.verify_ok, row.recompute_ok]).toEqual([1, true, true]);
@@ -219,6 +226,10 @@ describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)"
     });
     expect(row.bundle.markets.every((m) => m.voidReason === "NO_PRICE")).toBe(true);
     expect((await t.sql`select count(*)::int as n from close_rounds`)[0]?.n).toBe(0);
+    // It is built from the database alone, so building it again gives the same result: never queued, whatever it says.
+    await t.sql`update proof_bundles set verify_ok = false, built_at = now() - interval '7 hours'`;
+    await bundleJob.run(ix);
+    expect((await stored(t)).verify_ok).toBe(false);
   });
 
   test("a listing whose reads were unavailable gives an incomplete bundle with a reason, never zeros", async () => {
@@ -353,10 +364,142 @@ describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)"
     await bundleJob.run(ix);
     expect(await verifierOf()).toBe(proof.VERIFIER_VERSION);
     expect((await t.sql`select verify_ok from proof_bundles`)[0]?.verify_ok).toBe(true);
-    // Same verifier: nothing is rebuilt.
-    await t.sql`update proof_bundles set verify_ok = false`;
+    const old = async () => {
+      await t.sql`update proof_bundles set built_at = now() - interval '7 hours'`;
+      return builtAt(t);
+    };
+    // Same verifier and nothing wrong with it: not rebuilt.
+    let was = await old();
     await bundleJob.run(ix);
-    expect((await t.sql`select verify_ok from proof_bundles`)[0]?.verify_ok).toBe(false);
+    expect(await builtAt(t)).toBe(was);
+    // Incomplete: the reads it lacks are the listing's, so a rebuild would store the same.
+    await t.sql`update listings set reads_unavailable = true`;
+    await t.sql`delete from proof_bundles`;
+    await bundleJob.run(ix);
+    expect((await stored(t)).bundle.incomplete).toBe(true);
+    was = await old();
+    await bundleJob.run(ix);
+    expect(await builtAt(t)).toBe(was);
+  });
+
+  test("a round the node does not know yet: the failed record is built again and ends verified, with no open alert", async () => {
+    // A node behind the one the settlement was read from answers zeros for the close round, as OCR does.
+    const evidence = scenarioEvidence();
+    const key = `${S.clFeed.toLowerCase()}|${S.closeRound}`;
+    const round = evidence.state.rounds.get(key) as proof.RoundData;
+    evidence.state.rounds.delete(key);
+    const { t, ix } = await seeded({ evidence });
+    dbs.push(t);
+    expect([(await stored(t)).level, (await stored(t)).verify_ok]).toEqual([0, false]);
+    await monitorAlerts(ix);
+    expect(await proofAlerts(t)).toEqual([`proofUnverifiable:${S.token}:${S.day}:warn`]);
+    // The node knows the round now. Within the delay nothing is rebuilt; after it the record passes.
+    evidence.state.rounds.set(key, round);
+    await bundleJob.run(ix);
+    expect((await stored(t)).verify_ok).toBe(false);
+    await t.sql`update proof_bundles set built_at = now() - interval '6 minutes'`;
+    await bundleJob.run(ix);
+    const row = await stored(t);
+    expect([row.level, row.verify_ok, row.recompute_ok]).toEqual([2, true, true]);
+    expect((await t.sql`select count(*)::int as n from close_rounds`)[0]?.n).toBe(3);
+    await monitorAlerts(ix);
+    expect(
+      await t.sql`select key from alerts where resolved_at is null and (key like 'proof%' or key like 'recompute%')`,
+    ).toHaveLength(0);
+    expect(await shortStates(t)).toBe(0);
+  });
+
+  test("a real mismatch is built again at most 8 times, then left with its alerts open", async () => {
+    const { t, ix } = await seeded({
+      edit: async (db) => {
+        await db.sql`update markets set settle_price8 = settle_price8 + 1 where slot = 0`;
+      },
+    });
+    dbs.push(t);
+    const mismatch = [
+      `proofUnverifiable:${S.token}:${S.day}:warn`,
+      `recompute:${S.token}:${S.day}:critical`,
+    ];
+    await monitorAlerts(ix);
+    expect(await proofAlerts(t)).toEqual(mismatch);
+    let rebuilds = 0;
+    for (let i = 0; i < SHORT_REBUILD_CAP + 3; i++) {
+      await t.sql`update proof_bundles set built_at = now() - interval '7 hours'`;
+      const was = await builtAt(t);
+      await bundleJob.run(ix);
+      if ((await builtAt(t)) !== was) rebuilds += 1;
+    }
+    expect(rebuilds).toBe(SHORT_REBUILD_CAP);
+    const row = await stored(t);
+    expect([row.verify_ok, row.recompute_ok]).toEqual([false, false]);
+    await monitorAlerts(ix);
+    expect(await proofAlerts(t)).toEqual(mismatch);
+    const stuck =
+      await t.sql`select key, severity, msg from alerts where code = 'proofLevelStuck' and resolved_at is null`;
+    expect(stuck.map((a) => [a.key, a.severity])).toEqual([
+      [`proofLevelStuck:${S.token}:${S.day}`, "warn"],
+    ]);
+    expect(String(stuck[0]?.msg)).toContain("fails a check");
+  });
+
+  test("a day whose build keeps failing raises proofBuildFailing at its third failure in a row, until it builds", async () => {
+    const evidence = scenarioEvidence();
+    const { t, ix } = await seeded({ evidence });
+    dbs.push(t);
+    const alert = async () =>
+      (
+        await t.sql`select key, severity, source, detail from alerts
+          where code = 'proofBuildFailing' and resolved_at is null`
+      )[0];
+    let clock = Date.now();
+    /** Ten-second ticks for `seconds`; per failed tick, whether the alert was open after it. */
+    const ticks = async (seconds: number, ctx: IndexerCtx) => {
+      const openAfter: boolean[] = [];
+      let inARow = 0;
+      let longest = 0;
+      for (let s = 0; s < seconds; s += 10) {
+        clock += 10_000;
+        setSystemTime(new Date(clock));
+        const failed = await bundleJob.run(ctx).then(
+          () => false,
+          () => true,
+        );
+        inARow = failed ? inARow + 1 : 0;
+        longest = Math.max(longest, inARow);
+        if (failed) openAfter.push((await alert()) !== undefined);
+      }
+      return { openAfter, longest };
+    };
+    try {
+      await t.sql`delete from proof_bundles`;
+      evidence.state.fail.add(S.closeRound);
+      const hour = await ticks(3_600, ix);
+      // 0 s, 30 s, 90 s, 210 s, ...: the day is in backoff on the tick after each failure, and that tick passes. So the
+      // loop never counts two failures in a row (jobFailed:bundles stays silent), and the day's own count alerts.
+      expect(hour.longest).toBe(1);
+      expect(hour.openAfter).toEqual([false, false, true, true, true, true, true, true]);
+      expect(await alert()).toMatchObject({
+        key: `proofBuildFailing:${S.token}:${S.day}`,
+        severity: "warn",
+        source: "indexer",
+        detail: { token: S.token, dayId: S.day, failures: 8, error: "Error" },
+      });
+      evidence.state.fail.clear();
+      await ticks(900, ix);
+      expect((await stored(t)).level).toBe(2);
+      expect(await alert()).toBeUndefined();
+      // The count is in memory and the alert is stored: a restart between them leaves nothing open once the day builds.
+      await t.sql`delete from proof_bundles`;
+      evidence.state.fail.add(S.closeRound);
+      await ticks(120, ix);
+      expect((await alert())?.detail).toMatchObject({ failures: 3 });
+      evidence.state.fail.clear();
+      await ticks(10, await testCtx(t, scenarioReader(), { evidence }));
+      expect((await stored(t)).level).toBe(2);
+      expect(await alert()).toBeUndefined();
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("an RPC read that fails while verifying stops at level 1: a level shortfall, never the critical recompute alert", async () => {
