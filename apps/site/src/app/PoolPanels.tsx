@@ -5,8 +5,7 @@ import { bpsToPct, etDateTime, formatShares, formatUsdg } from "../live/format.t
 import { lossView, navPerShareText, openingView, returnLines } from "../live/lp.ts";
 import { type Figure, Figures, Panel } from "./PageParts.tsx";
 
-/** "3,200.00 USDG so far" under a bar; the landing page shows the same. */
-export function OpeningProgress({ view }: { view: NonNullable<ReturnType<typeof openingView>> }) {
+function OpeningProgress({ view }: { view: NonNullable<ReturnType<typeof openingView>> }) {
   return (
     <>
       <p className="live-opening-lead">

@@ -383,6 +383,35 @@ for (const [name, width, height] of [
   });
 }
 
+test("7c. the landing page and the menu lead to the pool, with the opening progress", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const opening = { amount: "7150000000", heldAmount: "3200000000", listed: false };
+  await withPool(page, { opening });
+  await page.goto("/");
+  const entry = page.getByRole("main").getByRole("link", { name: /Users fund every market/ });
+  await expect(entry).toContainText("3,200.00 of 7,150.00 USDG to open", {
+    timeout: 30_000,
+  });
+  await entry.click();
+  await expect(page).toHaveURL(/\/pool$/);
+  await expect(panel(page, "Opening")).toBeVisible();
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  const menu = page.getByRole("navigation", { name: "Mobile" });
+  await menu.getByRole("link", { name: /Pool/ }).click();
+  await expect(page).toHaveURL(/\/pool$/);
+
+  // Once a market has been listed only the sentence stays.
+  await withPool(page, { opening: { ...opening, listed: true } });
+  await page.goto("/");
+  await expect(entry).toBeVisible({ timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
+  await expect(entry.getByRole("progressbar")).toHaveCount(0);
+});
+
 test("8. staking: stake 1000 CLSR (warming up), then unstake 500", async ({ page }) => {
   await page.goto("/staking");
   await connect(page);
