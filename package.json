@@ -15,6 +15,7 @@
     "typecheck": "bun run --cwd packages/core typecheck && bun run --cwd apps/keeper typecheck && bun run --cwd packages/service typecheck && bun run --cwd packages/db typecheck && bun run --cwd apps/indexer typecheck && bun run --cwd apps/api typecheck && bun run --cwd apps/mcp typecheck && bun run --cwd apps/testnet typecheck && bun run --cwd apps/site typecheck",
     "db:migrate": "bun run --cwd packages/db migrate",
     "testnet": "bun run apps/testnet/src/main.ts",
+    "testnet:mirror": "bun run apps/testnet/src/mirror/main.ts",
     "services:test": "bun test packages/db/test apps/indexer/test/db apps/api/test/db --timeout 600000",
     "services:e2e": "bun test apps/api/test/e2e --timeout 1200000",
     "testnet:e2e": "bun test apps/testnet/test/e2e --timeout 600000",

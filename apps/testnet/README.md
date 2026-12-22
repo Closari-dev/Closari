@@ -26,6 +26,10 @@ JSON-RPC, single or a batch of up to 20. `src/methods.ts` is the whole list of m
 
 Payments run one at a time, and the chain id is asked before each. A browser may call it from `SITE_ORIGINS` only. `FAUCET_STATE_FILE` keeps the day's list over a restart, as keyed hashes; a new test chain starts a new list. Without `FAUCET_PRIVATE_KEY` the faucet is off.
 
+## Price mirror
+
+`src/mirror/main.ts` is a second program with its own unit and key: every 15 s it reads the listed tickers' Chainlink proxies on chain 4663 (`contracts/config/assets.4663.json`), and copies each new round to the ticker's stand-in feed, oldest to newest, with the same answer and `updatedAt`. It never writes a round older than the stand-in's latest or one ahead of the local chain's time, and it asks for the chain id before each write. At its very start on a chain it replaces the made-up prices. `--start-prices NVDA,TSLA` prints the real prices for `DeployLocal`. Install steps: `infra/README.md`, "Real prices on the test network".
+
 ## Limits
 
 Per client address and minute: `RPC_PER_MINUTE` (a read costs 1 to 10), `SEND_PER_MINUTE` transactions and 10 faucet requests. `SEND_PER_MINUTE_TOTAL` counts all visitors together, and `MAX_INFLIGHT` requests at most work on the node at once. The client address is `X-Real-IP`, and only from a peer in `TRUSTED_PROXY_CIDRS`.

@@ -31,11 +31,11 @@ RELAYER_KEY_DEVNET=0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cb
 export PATH=$FOUNDRY_BIN:$HOME/.bun/bin:$PATH
 
 if [ "$REDEPLOY" = "1" ]; then
-  for u in closari-indexer closari-api closari-testnet; do
+  for u in closari-indexer closari-api closari-testnet closari-price-mirror; do
     st=$(systemctl show -p ActiveState --value "$u" 2>/dev/null || echo inactive)
     if [ -n "$st" ] && [ "$st" != "inactive" ] && [ "$st" != "failed" ]; then
       echo "REDEPLOY=1 resets the devnet chain, and $u is $st against it. Stop the units that use it first:"
-      echo "  sudo systemctl stop closari-testnet closari-indexer closari-api"
+      echo "  sudo systemctl stop closari-testnet closari-price-mirror closari-indexer closari-api"
       echo "then run this again, and start them once it has finished."
       exit 1
     fi
@@ -200,8 +200,11 @@ SQL
     setenv "$f" FACTORY_ADDRESS "$FACTORY"
   done
   setenv "$BASE/indexer.env" START_BLOCK "$START"
-  # The public gateway's env file is made by hand (infra/README.md); an existing one gets the new factory.
-  if [ -f "$BASE/testnet.env" ]; then setenv "$BASE/testnet.env" FACTORY_ADDRESS "$FACTORY"; fi
+  # The env files of the public gateway and the price mirror are made by hand (infra/README.md); existing ones get the
+  # new factory.
+  for svc in testnet mirror; do
+    if [ -f "$BASE/$svc.env" ]; then setenv "$BASE/$svc.env" FACTORY_ADDRESS "$FACTORY"; fi
+  done
   grep -q '^RELAYER_PRIVATE_KEY=0x' "$BASE/api.env" || setenv "$BASE/api.env" RELAYER_PRIVATE_KEY "$RELAYER_KEY_DEVNET"
 
   log "M5a: migrations"
