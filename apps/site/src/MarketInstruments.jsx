@@ -7,7 +7,10 @@ import {
   pctOffset,
   price,
   strikeLevels,
+  sampleNow,
 } from "./markets";
+import { clockPoints, dayProgress } from "./live/clock.ts";
+import { etTime } from "./live/format.ts";
 
 export function StrikeBoard({ market, account }) {
   return (
@@ -72,6 +75,26 @@ export function ExecutionPreview({ before, q }) {
   );
 }
 
+/** The three moments of a market's life on a line, in ET and on the reader's own clock. */
+export function MarketClock({ market, now }) {
+  return (
+    <>
+      <div className="session-line">
+        <i style={{ width: dayProgress(now, market) * 100 + "%" }} />
+      </div>
+      <div className="clock-points">
+        {clockPoints(market).map((p) => (
+          <span key={p.label}>
+            <b>{p.time}</b>
+            {p.label}
+            {p.local && <small>{p.local} your time</small>}
+          </span>
+        ))}
+      </div>
+    </>
+  );
+}
+
 export function SessionStrip({ account }) {
   const positions = Object.values(account.positions).filter(
     (p) => p.shares > 0,
@@ -88,7 +111,7 @@ export function SessionStrip({ account }) {
         <i />
         <span>Paper session</span>
         <strong>
-          14:42 <small>ET</small>
+          {etTime(sampleNow).replace(" ET", "")} <small>ET</small>
         </strong>
         <small>Nov 18, 2026 · frozen</small>
       </div>
@@ -135,8 +158,8 @@ export function MarketTerms({ market, account }) {
           ["Liquidity parameter", money(market.b) + " shares"],
           ["Paper volume", money(volume) + " USDG"],
           ["Listing multiplier", asset.multiplier.toFixed(6) + "×"],
-          ["Base fee at 14:42", "0.50%"],
-          ["Late fee ramp", "15:20–15:50 ET"],
+          ["Base fee at 07:42", "0.50%"],
+          ["Extra fee", "09:00–09:30 ET"],
         ].map(([k, v]) => (
           <div key={k}>
             <dt>{k}</dt>
@@ -145,8 +168,8 @@ export function MarketTerms({ market, account }) {
         ))}
       </dl>
       <p>
-        The 30-minute ramp adds up to 2.50% at the halt. Staking discounts apply
-        only to the base fee.
+        In the last 30 minutes of trading an extra fee rises to 2.50%. Staking
+        discounts apply only to the base fee.
       </p>
       {format === "Range" && (
         <p>
@@ -168,7 +191,7 @@ export function SettlementStatus() {
     <div className="proof-panel">
       <div className="proof-heading">
         <span className="status-lamp" />
-        Awaiting the bell <small>Paper session</small>
+        Trading, waiting for the close <small>Paper session</small>
       </div>
       <dl>
         {[
@@ -186,8 +209,8 @@ export function SettlementStatus() {
         The closing record names the last Chainlink round written at or
         before the bell and the round after it. The price is the Chainlink
         price at the bell, accurate to ±0.5%; a strike or edge within 0.5% of
-        it voids the market. At this pre-close snapshot, the record and payout
-        are pending.
+        it voids the market. Trading ends at 9:30 ET and the result comes after
+        the close, so at this moment of the sample day both are pending.
       </p>
       <a href="/docs/settlement">Read the settlement rules ↗</a>
     </div>

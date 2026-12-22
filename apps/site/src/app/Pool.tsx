@@ -1,4 +1,4 @@
-import { housePoolAbi } from "@closari/core";
+import { housePoolAbi, poolCopy } from "@closari/core";
 import { useState } from "react";
 import { errorText } from "../live/api/client.ts";
 import type { Account, Pool as PoolData } from "../live/api/types.ts";
@@ -6,117 +6,27 @@ import { flowErrorText } from "../live/desk.ts";
 import {
   bpsToPct,
   etDateTime,
-  etTime,
   formatShares,
   formatUsdg,
   parseUsdg,
   plainUnits,
 } from "../live/format.ts";
-import { geoBlockedText, requireAllowed } from "../live/geo.ts";
-import {
-  depositGate,
-  heldShares,
-  instantRoom,
-  previewDeposit,
-  previewInstant,
-} from "../live/lp.ts";
-import { claimWithdrawal, deposit, requestWithdraw, withdrawInstant } from "../live/tx/flows.ts";
+import { geoBlockedText } from "../live/geo.ts";
+import { heldShares, instantRoom, previewInstant } from "../live/lp.ts";
+import { claimWithdrawal, requestWithdraw, withdrawInstant } from "../live/tx/flows.ts";
 import { SLIPPAGE_DEFAULT_BPS } from "../live/tx/order.ts";
-import { ERROR_TEXT, TxError } from "../live/tx/send.ts";
+import { TxError } from "../live/tx/send.ts";
 import AmountForm, { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
-import { useApi, useBlockTime, useStreamChannel } from "./hooks.ts";
+import { useApi, useStreamChannel } from "./hooks.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
-import { ConnectPrompt, Empty, Figures, Page, Panel } from "./PageParts.tsx";
-import { DepositRisk, Opening, PoolInfo } from "./PoolPanels.tsx";
+import { Empty, Figures, Page, Panel } from "./PageParts.tsx";
+import { PoolInfo } from "./PoolPanels.tsx";
 
 const REFRESH_MS = 30_000;
 const SLIP = SLIPPAGE_DEFAULT_BPS;
 const NO_FREE_CASH =
   "The pool does not have enough free cash for this instant withdrawal: queued withdrawals are paid first. A queued withdrawal has no exit fee.";
-
-function Deposit({ pool, reload }: { pool: PoolData | null; reload(): void }) {
-  const { geo, contracts, contractsError } = useLive();
-  const blockTs = useBlockTime();
-  const [raw, setRaw] = useState("");
-  const act = useAction(reload);
-  const assets = parseUsdg(raw);
-  const gate = depositGate(pool?.depositFreezeFrom ?? null, blockTs);
-  const preview =
-    pool && assets !== null
-      ? previewDeposit(assets, BigInt(pool.navDeposit), BigInt(pool.totalSupply))
-      : null;
-
-  // The region sentence first, then the freeze.
-  let blocked = geoBlockedText(geo, "deposit");
-  if (blocked === null && gate.kind === "frozen") {
-    blocked = "Deposits are paused while today's markets trade.";
-  } else if (blocked === null && gate.kind === "unknown") {
-    blocked = "Reading the latest block…";
-  }
-
-  let reason: string | null = null;
-  if (contractsError) reason = "Contract addresses could not be read from the network.";
-  else if (!contracts) reason = "Reading contract addresses from the network…";
-  else if (!pool) reason = "Reading the pool…";
-  else if (assets === null && raw !== "") reason = "Enter an amount of USDG, up to 6 decimals.";
-  else if (preview && "error" in preview) reason = ERROR_TEXT[preview.error] ?? null;
-
-  return (
-    <Panel title="Deposit">
-      <AmountForm
-        id="pool-deposit"
-        label="USDG to deposit"
-        unit="USDG"
-        value={raw}
-        onChange={(v) => {
-          setRaw(v);
-          act.clear();
-        }}
-        preview={
-          preview && "shares" in preview && assets !== null
-            ? [
-                {
-                  label: "Pool shares, at the API's deposit NAV",
-                  value: formatShares(preview.shares),
-                },
-                { label: "Approval, if needed", value: `Exactly ${formatUsdg(assets)}` },
-              ]
-            : []
-        }
-        note={
-          <>
-            {gate.kind === "pausing" && (
-              <p className="live-note">
-                Deposits pause from {etTime(gate.from)} while today's markets trade.
-              </p>
-            )}
-            <p className="live-note">
-              The site re-reads the pool on chain before sending and asks for at least the shares at
-              a {bpsToPct(SLIP)} limit below that.
-            </p>
-            <DepositRisk pool={pool} />
-          </>
-        }
-        blocked={blocked}
-        reason={reason}
-        action="Deposit"
-        busy={act.busy}
-        disabled={assets === null}
-        outcome={act.outcome}
-        onSubmit={() => {
-          if (assets === null) return;
-          void act.run(async (d, onStep) => {
-            requireAllowed(geo, "deposit");
-            await deposit(d, assets, SLIP, onStep);
-            setRaw("");
-            return `Deposited ${formatUsdg(assets)}.`;
-          });
-        }}
-      />
-    </Panel>
-  );
-}
 
 function instantError(e: unknown): string {
   if (e instanceof TxError && e.errorName === "InsufficientFreeCash") return NO_FREE_CASH;
@@ -302,8 +212,8 @@ function Position({ account }: { account: Account }) {
       <Figures
         rows={[
           ["Pool shares", formatShares(BigInt(lp.balance))],
-          ["Value at the instant NAV", formatUsdg(BigInt(lp.valueAtNavInstant))],
-          ["Value at the deposit NAV", formatUsdg(BigInt(lp.valueAtNavDeposit))],
+          ["Value, open markets at their worst case", formatUsdg(BigInt(lp.valueAtNavInstant))],
+          ["Value, open markets at their best case", formatUsdg(BigInt(lp.valueAtNavDeposit))],
         ]}
       />
       {requests.length > 0 && (
@@ -336,6 +246,40 @@ function Position({ account }: { account: Account }) {
         </div>
       )}
     </Panel>
+  );
+}
+
+/** Only for an account that holds pool shares, has a queued request or is owed a payout: the ways out. */
+function Holder({
+  account,
+  held,
+  owed,
+  pool,
+  reload,
+}: {
+  account: Account | null;
+  held: bigint;
+  owed: bigint;
+  pool: PoolData | null;
+  reload(): void;
+}) {
+  return (
+    <div className="live-page-grid live-pool-holder">
+      <div className="live-col">
+        {account ? (
+          <Position account={account} />
+        ) : (
+          <Panel title="Your pool shares">
+            <Figures rows={[["Pool shares, read on chain", formatShares(held)]]} />
+          </Panel>
+        )}
+        {held > 0n && <p className="live-risk">{poolCopy.EXITS_SHIFT_RISK}</p>}
+      </div>
+      <div className="live-col live-actions">
+        {owed > 0n && <Owed owed={owed} reload={reload} />}
+        {held > 0n && <Withdraw pool={pool} held={held} reload={reload} />}
+      </div>
+    </div>
   );
 }
 
@@ -389,51 +333,37 @@ export default function Pool(_props: { route: string }) {
   };
   const p = pool.data;
   const held = heldShares(acct.data?.lp.balance, lpChain.data);
+  const owes = owed.data !== null && owed.data > 0n;
+  const queued = (acct.data?.queuedRequests.length ?? 0) > 0;
+  // Pool shares are read on chain and from the API; only when both fail is it unknown whether there are any.
+  const unread = account !== null && held === null && !!acct.error && !!lpChain.error;
 
   return (
     <Page
       title="House pool"
-      intro="The pool is the USDG that funds every Closari market. Its depositors share its result: 80% of the trading fees, minus what traders win."
+      intro={`Every market gets its budget from one pool of USDG. ${poolCopy.POOL_FUNDING}`}
     >
-      {p && <Opening pool={p} />}
-      <div className="live-page-grid live-pool-grid">
-        <div className="live-col live-actions">
-          {owed.data !== null && owed.data !== undefined && owed.data > 0n && (
-            <Owed owed={owed.data} reload={reloadAll} />
-          )}
-          <Deposit pool={p} reload={reloadAll} />
-          <Withdraw pool={p} held={held} reload={reloadAll} />
-        </div>
-        <div className="live-col">
-          {account ? (
-            acct.data ? (
-              <Position account={acct.data} />
-            ) : (
-              <Panel title="Your pool shares">
-                {lpChain.data !== null && lpChain.data !== undefined && (
-                  <Figures rows={[["Pool shares, read on chain", formatShares(lpChain.data)]]} />
-                )}
-                <Empty>
-                  {acct.error
-                    ? `Account details: ${errorText(acct.error)}`
-                    : "Loading account details…"}
-                </Empty>
-              </Panel>
-            )
-          ) : (
-            <Panel title="Your pool shares">
-              <ConnectPrompt />
-            </Panel>
-          )}
-          {p ? (
-            <PoolInfo pool={p} />
-          ) : (
-            <Panel title="Pool return">
-              <Empty>{pool.error ? errorText(pool.error) : "Loading…"}</Empty>
-            </Panel>
-          )}
-        </div>
-      </div>
+      {unread && (
+        <p className="live-warn live-page-warn">
+          Your pool shares could not be read. Try again soon.
+        </p>
+      )}
+      {account && (owes || queued || (held !== null && held > 0n)) && (
+        <Holder
+          account={acct.data}
+          held={held ?? 0n}
+          owed={owed.data ?? 0n}
+          pool={p}
+          reload={reloadAll}
+        />
+      )}
+      {p ? (
+        <PoolInfo pool={p} />
+      ) : (
+        <Panel title="Size">
+          <Empty>{pool.error ? errorText(pool.error) : "Loading…"}</Empty>
+        </Panel>
+      )}
     </Page>
   );
 }

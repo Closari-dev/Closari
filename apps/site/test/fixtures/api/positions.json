@@ -10,7 +10,7 @@
         "state": "TRADING",
         "winner": null,
         "voidReason": null,
-        "haltTs": 1795639800,
+        "haltTs": 1795617000,
         "outcome": 1,
         "shares": "100000000",
         "feesPaid": "418000",

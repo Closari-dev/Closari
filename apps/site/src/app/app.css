@@ -114,82 +114,6 @@
   color: var(--muted);
 }
 
-/* The pool's opening progress: a bar in the panels' border and accent. */
-.live-progress {
-  appearance: none;
-  display: block;
-  width: 100%;
-  height: 12px;
-  margin: 12px 0 8px;
-  overflow: hidden;
-  background: var(--well);
-  border: 1px solid var(--outline);
-  border-radius: 6px;
-}
-.live-progress::-webkit-progress-bar {
-  background: transparent;
-}
-.live-progress::-webkit-progress-value {
-  background: var(--green);
-}
-.live-progress::-moz-progress-bar {
-  background: var(--green);
-}
-/* The landing page's pool entry, under the definition. */
-.hero-pool {
-  display: grid;
-  justify-items: start;
-  width: fit-content;
-  max-width: 45ch;
-  margin-top: 8px;
-  color: var(--scene-ink);
-  pointer-events: auto;
-}
-.hero-pool .bracket {
-  min-height: 0;
-  margin-right: 4px;
-}
-.hero-pool-text {
-  font:
-    450 clamp(12px, 1vw, 15px) / 1.35 Geist,
-    sans-serif;
-}
-.hero-pool .live-progress {
-  height: 9px;
-  margin: 6px 0 4px;
-}
-@media (max-width: 809px) {
-  /* Beside the cube, like the definition; the wash is as tall as the text. */
-  .hero-pool {
-    max-width: min(38ch, calc(100vw - 118px));
-  }
-  .hero-pool-text {
-    line-height: 1.25;
-  }
-  .gallery:has(.hero-pool)::after {
-    height: 330px;
-    background: linear-gradient(
-      0deg,
-      var(--bg) 0%,
-      color-mix(in srgb, var(--bg) 88%, transparent) 66%,
-      transparent
-    );
-  }
-}
-@media (max-height: 620px) and (min-width: 701px) {
-  .hero-pool {
-    margin-top: 5px;
-  }
-  .hero-pool-text {
-    font-size: 11px;
-  }
-}
-/* The live header has one more entry than the paper one. */
-@media (min-width: 810px) and (max-width: 940px) {
-  .site-head > nav .cursor-block {
-    display: none;
-  }
-}
 /* Connect dialog: the terminal's review-modal frame with a wallet list. */
 .review-modal.live-connect h2 {
   font-size: 30px;
@@ -344,10 +268,10 @@
   background: var(--fg);
 }
 /* On the landing page the header lies over the scene, from the top of the page. */
-.live-testnet-banner ~ .site-head.over-home {
+.banner-slot:has(.live-testnet-banner) ~ .site-head.over-home {
   top: 30px;
 }
-.live-testnet-banner ~ .gallery {
+.banner-slot:has(.live-testnet-banner) ~ .gallery {
   height: calc(100svh - 30px);
 }
 .live-testnet {
@@ -370,10 +294,10 @@
   .live-testnet-banner {
     height: 42px;
   }
-  .live-testnet-banner ~ .site-head.over-home {
+  .banner-slot:has(.live-testnet-banner) ~ .site-head.over-home {
     top: 42px;
   }
-  .live-testnet-banner ~ .gallery {
+  .banner-slot:has(.live-testnet-banner) ~ .gallery {
     height: calc(100svh - 42px);
   }
 }
@@ -518,6 +442,39 @@ a.live-hash {
   margin: 0 0 12px;
   font: 11px var(--mono);
   color: var(--muted);
+}
+.terminal .live-desk-next {
+  display: inline-block;
+  margin-top: 6px;
+  font: 600 12px var(--mono);
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.live-desk-ended {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 16px;
+  padding: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.live-desk-ended h3 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.ticket a.ticket-cta {
+  margin-top: 14px;
+}
+.review-modal > p.live-review-status {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--fg);
 }
 .live-desk-refusal {
   display: grid;

@@ -3,8 +3,10 @@ import { historyPoints } from "./markets";
 const left = 6,
   top = 14,
   bottom = 24;
+// Minutes of the sample day in ET; the listing, the evening before, is below zero.
 function clock(minutes) {
-  return Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0");
+  const m = ((minutes % 1440) + 1440) % 1440;
+  return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0");
 }
 export default function Chart({ market, outcome, last }) {
   const [period, setPeriod] = useState("Day"),
@@ -50,8 +52,8 @@ export default function Chart({ market, outcome, last }) {
   const active =
       at === null ? points.length - 1 : Math.min(at, points.length - 1),
     isScrub = at !== null;
-  const start = period === "1H" ? 822 : period === "3H" ? 702 : 570,
-    end = 882;
+  const end = 462, // 07:42, the sample moment
+    start = period === "1H" ? end - 60 : period === "3H" ? end - 180 : -468;
   function scrub(e) {
     const box = svg.current.getBoundingClientRect(),
       v = ((e.clientX - box.left) / box.width) * W;

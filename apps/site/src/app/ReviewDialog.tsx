@@ -1,3 +1,4 @@
+import { poolCopy } from "@closari/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Hex } from "viem";
 import {
@@ -446,6 +447,7 @@ export default function ReviewDialog({
           {error}
         </p>
       )}
+      <p className="live-review-status">{poolCopy.CONTRACT_REVIEW}</p>
       {body}
     </dialog>
   );
