@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { CHANNEL } from "@closari/db";
+import { CHANNEL, refreshPrice1m } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { acct, type Chain, deployLocal, startAnvil } from "@closari/keeper/anvil";
 import type { Address } from "viem";
@@ -109,6 +109,10 @@ describe.skipIf(noPg())("reorg on anvil (spec §12)", () => {
     const fresh = await db();
     const ix2 = await openIndexer(cfg(fresh.url), { log });
     await ix2.tick();
+    // The chart table follows the trades: a refresh that ran before the re-ingested trades of the same minute shows
+    // them only after its next run. rewind.test.ts covers the indexer's own refresh; here both sides are brought up.
+    for (const { sql } of [t, fresh])
+      expect(await refreshPrice1m(sql, null, { attempts: 100, backoffMs: 50 })).toBe(true);
     expect(await dump(t.sql)).toEqual(await dump(fresh.sql));
     await ix.close();
     await ix2.close();
