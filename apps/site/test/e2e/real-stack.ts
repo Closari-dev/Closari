@@ -1,5 +1,6 @@
 // The smoke's real backend (`bun run site:e2e:real`): the M5a indexer and API instead of the stub.
 //   18701  anvil: setupChain with `settledDay`, so the day before the smoke's day is final with a proof bundle.
+//   18707  the test network's gateway, the RPC the site is built with.
 //   18706  the M5a API (openApi, StreamHub, serveApi, as apps/api/src/main.ts runs them), with a relayer key
 //          (anvil account 3, no role) and GEOFENCE_MODE=header.
 //   18702  a loopback proxy standing in for the production nginx: it sets X-Real-IP, and the trusted country
@@ -26,6 +27,7 @@ import { serveApi } from "../../../api/src/serve.ts";
 import { StreamHub } from "../../../api/src/stream.ts";
 import { pauseRelay, resumeRelay } from "../../../api/src/trade/relay-state.ts";
 import { setupChain } from "./chain-setup.ts";
+import { startGateway } from "./gateway.ts";
 
 export const ANVIL_PORT = 18701;
 export const API_PORT = 18702;
@@ -80,6 +82,7 @@ let db: TestDb | null = null;
 let ix: Indexer | null = null;
 let api: Api | null = null;
 let proxy: Server<unknown> | null = null;
+let gateway: Awaited<ReturnType<typeof startGateway>> | null = null;
 let indexing = false;
 let stopMonitor: (() => Promise<void>) | null = null;
 let stopping = false;
@@ -88,6 +91,7 @@ async function stop(code: number): Promise<never> {
     stopping = true;
     indexing = false;
     proxy?.stop(true);
+    gateway?.stop(true);
     if (api) await stopApi(api).catch(() => {});
     await stopMonitor?.().catch(() => {});
     await ix?.close().catch(() => {});
@@ -125,6 +129,8 @@ try {
       `DeployLocal factory ${chain.factory} differs from VITE_CLOSARI_FACTORY ${expected} in env/devnet/.env.devnet`,
     );
   }
+
+  gateway = await startGateway(chain.chain, chain.factory);
 
   db = await freshDatabase();
   const t = db;

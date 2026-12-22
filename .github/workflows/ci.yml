@@ -166,6 +166,8 @@ jobs:
       - run: bun run site:build:live
       # The proof verifier stays out of the first page in the live build (loaded on demand).
       - run: node apps/site/verification/bundle-check.mjs --live
+      # The same build for chain 4663 carries nothing of the test network.
+      - run: bun run site:check:mainnet
       - run: bun run site:build
       # site:check includes the paper bundle check: one JS chunk, no wallet code, connect-src 'self'.
       - run: bun run site:check

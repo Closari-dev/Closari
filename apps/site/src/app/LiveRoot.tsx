@@ -17,6 +17,7 @@ import { createWalletDiscovery } from "../live/wallet/discovery.ts";
 import { createSession } from "../live/wallet/session.ts";
 import ConnectDialog from "./ConnectDialog.tsx";
 import { type Live, LiveContext } from "./context.ts";
+import { TestBanner } from "./TestNetwork.tsx";
 import TxTracker from "./TxTracker.tsx";
 import "./app.css";
 
@@ -219,6 +220,7 @@ export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children:
 
   return (
     <LiveContext.Provider value={value}>
+      <TestBanner />
       {children}
       <ConnectDialog open={connectOpen} onClose={closeConnect} discovery={discovery} />
       <TxTracker />

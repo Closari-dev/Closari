@@ -68,6 +68,7 @@ const cfg: LiveConfig = {
   rpcUrl: "http://127.0.0.1:18701",
   factory: contracts.factory,
   explorerUrl: null,
+  faucetUrl: null,
   builder: BUILDER,
   walletConnectProjectId: null,
 };

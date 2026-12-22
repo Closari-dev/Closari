@@ -53,6 +53,7 @@ import LiveChart from "./LiveChart.tsx";
 import LiveLedger, { type Tab } from "./LiveLedger.tsx";
 import LiveTicket from "./LiveTicket.tsx";
 import ReviewDialog, { type ReviewItem } from "./ReviewDialog.tsx";
+import { TestMoney } from "./TestNetwork.tsx";
 import "../terminal.css";
 
 const POLL_MS = 10_000;
@@ -289,6 +290,7 @@ export default function LiveDesk({ route }: { route: string }) {
   return (
     <main className="terminal" style={style}>
       <GeoBanner />
+      <TestMoney />
       <Rail day={day} sel={sel} current={ticker} />
       {picked ? (
         <Desk

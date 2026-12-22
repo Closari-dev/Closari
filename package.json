@@ -6,6 +6,7 @@
     "site:dev": "bun run --cwd apps/site dev",
     "site:build": "bun run --cwd apps/site build",
     "site:build:live": "bun run --cwd apps/site build:live",
+    "site:check:mainnet": "VITE_CLOSARI_CHAIN_ID=4663 bun run --cwd apps/site build:live && node apps/site/verification/bundle-check.mjs --mainnet",
     "site:preview": "node apps/site/serve-preview.mjs",
     "site:check": "node apps/site/verification/domain-check.mjs && node apps/site/verification/daily-market-check.mjs && node apps/site/verification/bundle-check.mjs",
     "site:e2e": "bun run site:build:live && node node_modules/@playwright/test/cli.js test -c apps/site/test/e2e/playwright.config.ts",
