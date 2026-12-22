@@ -87,6 +87,18 @@ describe("Payouts", () => {
     expect((await k.read()).claims[0]?.accounts).toContain(a);
   });
 
+  test("a thousand accounts that cannot be read do not keep the turn from the ones after them", async () => {
+    const k = setup();
+    const n = READS_PER_TICK + 1;
+    k.discovery.traders.set(M.address, new Set(Array.from({ length: n }, (_, i) => account(i))));
+    for (let i = 0; i < READS_PER_TICK; i++) k.broken.add(key(M.address, account(i)));
+    k.owed.set(key(M.address, account(READS_PER_TICK)), 7n);
+    expect((await k.read()).claims).toEqual([]);
+    expect((await k.read()).claims).toEqual([
+      { market: M.address, accounts: [account(READS_PER_TICK)] },
+    ]);
+  });
+
   test("a market that still trades is not asked, an older day only for claims that were refused", async () => {
     const k = setup();
     const trading = market(1);

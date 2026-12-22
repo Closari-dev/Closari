@@ -148,8 +148,9 @@ describe("I1: reading that takes longer than the tick", () => {
       await k.keeper.tick();
       c.now += 5;
     }
-    expect(k.calls()).toContain("sweep");
     expect(k.calls()).toContain("listDay");
+    // In the tick that sweeps, the payouts come after the sweep.
+    expect(k.calls().indexOf("claimMany")).toBeGreaterThan(k.calls().indexOf("sweep"));
     for (let i = 0; i < 150 && c.day().claimable.size > 0; i++) {
       await k.keeper.tick();
       c.now += 5;
@@ -236,6 +237,15 @@ describe("I3: states that must page somebody", () => {
     await k.keeper.tick();
     expect(k.critical().filter((x) => x.startsWith("balance"))).toEqual(["balance:empty"]);
     expect(k.keys().filter((x) => x.startsWith("action:"))).toEqual([]);
+    // Over once a transaction has gone out, not before.
+    const over = () =>
+      k.lines.filter((l) => l.msg === "alert resolved" && l.alert === "balance:empty").length;
+    expect(over()).toBe(0);
+    c.fail = {};
+    c.now += 120;
+    await k.keeper.tick();
+    expect(k.calls()).toContain("settleClose");
+    expect(over()).toBe(1);
   }, 30_000);
 });
 
