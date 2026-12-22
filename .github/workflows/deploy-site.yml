@@ -28,14 +28,19 @@ jobs:
         env:
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
-        # The key is tied to the web root on the host (rrsync, infra/README.md): there "/" is that folder, and a plain
-        # command is refused. With a key that is not tied, "/" with --delete would be the whole host: stop before that.
+        # The key is tied to the web root on the host (rrsync, infra/README.md): there "./" is that folder, and a plain
+        # command is refused with a line of rrsync's own. Only that line lets the job go on: a key that runs commands,
+        # a host that does not answer or any other reply stops it, because --delete would empty the wrong folder.
         run: |
-          if ssh "$VPS_USER@$VPS_HOST" true; then
-            echo "::error::the deploy key runs commands on the host: tie it to the web root (infra/README.md, step 1)"
-            exit 1
-          fi
-          rsync -az --delete apps/site/dist/ "$VPS_USER@$VPS_HOST:/"
+          reply=$(ssh "$VPS_USER@$VPS_HOST" true 2>&1) || true
+          case "$reply" in
+            *rrsync*) ;;
+            *)
+              echo "::error::no proof that the deploy key is tied to the web root (infra/README.md, step 1): nothing was sent"
+              exit 1
+              ;;
+          esac
+          rsync -az --delete apps/site/dist/ "$VPS_USER@$VPS_HOST:./"
       - name: remove ssh key
         if: always()
         run: rm -f ~/.ssh/id_ed25519
