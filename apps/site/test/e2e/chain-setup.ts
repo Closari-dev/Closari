@@ -9,6 +9,7 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
+  settlement,
 } from "@closari/core";
 import { createKeeper, type Keeper } from "@closari/keeper";
 import {
@@ -120,7 +121,8 @@ export type SetupOptions = {
 
 /**
  * SETTLED_DAY_ID from its morning (DeployLocal listed NVDA and traded on it): the keeper lists the other tokens,
- * then, from the close, settles, distributes and sweeps every market. Leaves the chain at T0.
+ * then, once settlement opens (more than SETTLE_DELAY after the close), settles, distributes and sweeps every
+ * market. Leaves the chain at T0.
  */
 async function settleDay(
   chain: Chain,
@@ -139,7 +141,7 @@ async function settleDay(
     "session",
     [SETTLED_DAY_ID],
   );
-  await chain.at(Number(s.closeTs) + 1);
+  await chain.at(Number(s.closeTs) + settlement.SETTLE_DELAY + 1);
   const markets: Address[] = [];
   for (const t of TICKERS) {
     const list = await read<readonly Address[]>(factory, marketFactoryAbi, "marketsOf", [

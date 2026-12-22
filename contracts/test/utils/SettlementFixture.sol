@@ -13,6 +13,8 @@ abstract contract SettlementFixture is Fixture {
     address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     uint64 internal constant FC = FRI_CLOSE;
     uint64 internal constant FO = FRI_OPEN;
+    /// @dev The earliest second in which FRI can settle: SETTLE_DELAY (300 s) has passed since the bell (spec C31).
+    uint64 internal constant FS = FC + 301;
 
     MockUSDG internal usdg;
     SettlementOracle internal so;
@@ -87,10 +89,10 @@ abstract contract SettlementFixture is Fixture {
         _settleAs(keeper, rid);
     }
 
-    /// @dev A round at `s` one minute before the bell, settled by the keeper five seconds after it.
+    /// @dev A round at `s` one minute before the bell, settled by the keeper as soon as settlement opens.
     function _closeAt(int256 s) internal returns (uint80 rid) {
         rid = _roundAt(s, FC - 60);
-        if (block.timestamp < FC + 5) vm.warp(FC + 5);
+        if (block.timestamp < FS) vm.warp(FS);
         _settle(rid);
     }
 

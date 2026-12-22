@@ -290,7 +290,7 @@ const documents = {
     sections: [
       [
         "Halt and observation",
-        "The regular-session halt is 15:50 ET. The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print.",
+        "The regular-session halt is 15:50 ET. The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print. Settlement opens five minutes after the bell, at 16:05 ET (13:05 on early-close days). The wait gives every round written by the bell time to show on the feed.",
       ],
       [
         "One source",

@@ -5,7 +5,8 @@ import { BaseError, HttpRequestError, RpcRequestError, TimeoutError } from "viem
 export { revertName, safeErrorText, TICK_FAIL_ALERT, tickHealth };
 export type ErrorClass = "benign" | "retry" | "alert";
 
-/** The state moved on (another settler, the spare, a race), or the block was still at the bell: nothing to do. */
+/** The state moved on (another settler, the spare, a race), or the block was still before settlement opens or before
+ *  the previous close: nothing to do. */
 export const BENIGN: ReadonlySet<string> = new Set([
   "AlreadyFinal",
   "AlreadyListed",

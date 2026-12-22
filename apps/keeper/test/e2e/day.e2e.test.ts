@@ -6,6 +6,7 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
+  settlement,
   settlementOracleAbi,
 } from "@closari/core";
 import { type Contracts, discoverContracts, jsonLogger } from "@closari/service";
@@ -87,6 +88,9 @@ const cfgFor = (i: number, extra: Partial<KeeperConfig> = {}): KeeperConfig => (
   }),
   ...extra,
 });
+
+/** Seconds after the bell at which settlement has just opened: the earliest valid second is closeTs + 301 (C31). */
+const OPENS = settlement.SETTLE_DELAY + 5;
 
 /** Chain time with nothing sent before the keeper counts as idle: longer than the spare's 20 s delay, which leaves
  *  a gap between its own close and the settlement that becomes ready 20 s after it is seen. */
@@ -225,9 +229,26 @@ describe("keeper on anvil over seven trading days", () => {
     await write(acct(0), usdg, usdgAbi, "setFrozen", [RECEIVER.address, true]);
   }, 300_000);
 
-  test("the bell: close, settle, distribute, sweep untraded first, queue, then every payout", async () => {
+  test("after the bell nothing settles until SETTLE_DELAY has passed: no plan, and the contract refuses", async () => {
     const s = await session(DAY.WED);
     await chain.at(s.closeTs + 5);
+    const waiting = await primary.tick();
+    expect(waiting.results.filter((r) => r.action.kind === "settleClose")).toEqual([]);
+    const nvda = tokens.NVDA as Address;
+    const early = await primary.execute({
+      kind: "settleClose",
+      token: nvda,
+      dayId: DAY.WED,
+      due: 0,
+    });
+    expect([early.status, early.errorName]).toEqual(["skipped", "TooEarly"]);
+    for (const t of Object.values(tokens))
+      expect((await closeResult(t, DAY.WED)).final_).toBe(false);
+  }, 300_000);
+
+  test("settlement opens: close, settle, distribute, sweep (untraded before traded), queue, then every payout", async () => {
+    const s = await session(DAY.WED);
+    await chain.at(s.closeTs + OPENS);
     const rs = await idle(primary);
     noAlerts(rs);
     for (const t of Object.values(tokens)) {
@@ -278,10 +299,10 @@ describe("keeper on anvil over seven trading days", () => {
     for (const t of Object.values(tokens))
       await buy(TRADER_A, (await markets(t, DAY.MON))[0] as Address, 1, 5_000_000n);
     spare = await createKeeper(cfgFor(5, { actionDelaySeconds: 20 }), { rounds, log });
-    await chain.at(s.closeTs + 10);
+    await chain.at(s.closeTs + OPENS + 5);
     const early = await spare.tick();
     expect(early.results.filter((r) => r.action.kind === "settleClose")).toEqual([]);
-    await chain.at(s.closeTs + 25);
+    await chain.at(s.closeTs + OPENS + 20);
     const late = await idle(spare);
     noAlerts(late);
     // The spare covers the time-critical steps only: trader payouts (claimMany), like the queue, the treasury and LP
@@ -320,7 +341,7 @@ describe("keeper on anvil over seven trading days", () => {
     noAlerts(await idle(primary));
     for (const t of Object.values(tokens))
       await buy(TRADER_B, (await markets(t, DAY.TUE))[1] as Address, 0, 5_000_000n);
-    await chain.at(s.closeTs + 5);
+    await chain.at(s.closeTs + OPENS);
     noAlerts(await idle(primary));
     rounds.plan = undefined;
     const r = await closeResult(nvda, DAY.TUE);
@@ -344,7 +365,7 @@ describe("keeper on anvil over seven trading days", () => {
       Object.values(tokens).map((t) => feedOf(chain.client, c.allowList, t)),
     );
     for (const f of feeds) await write(acct(0), f, mockProxyAbi, "setRevertAll", [true]);
-    await chain.at(s.closeTs + 5);
+    await chain.at(s.closeTs + OPENS);
     const during = await idle(primary);
     noAlerts(during);
     expect(during.filter((r) => r.action.kind === "settleClose" && r.status === "sent")).toEqual(

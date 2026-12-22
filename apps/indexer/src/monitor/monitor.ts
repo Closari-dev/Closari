@@ -289,10 +289,10 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
    *  next walk, and an open step alert waits for it. */
   const steps = new Map<Address, { at: number; bps: number }>();
   /** Spec §11.6. Runs every 5 minutes at any hour (only the feed-age alert is limited to the trading window), so an
-   *  aggregator switch during a day's settle window, (C, C + 2 h], is seen within minutes and stays raised for a day;
-   *  the settlement records catch a switch the poll missed (spec §16). A feed that cannot be read holds back no other
-   *  feed and keeps its own open alerts as they are; the run still fails at its end, so a read that keeps failing
-   *  raises `jobFailed:monitor.feeds`. */
+   *  aggregator switch between the bell and the end of a day's settle window, (C, C + 2 h], is seen within minutes and
+   *  stays raised for a day; the settlement records catch a switch the poll missed (spec §16). A feed that cannot be
+   *  read holds back no other feed and keeps its own open alerts as they are; the run still fails at its end, so a read
+   *  that keeps failing raises `jobFailed:monitor.feeds`. */
   const feeds: Job = {
     name: "monitor.feeds",
     everyMs: 300_000,

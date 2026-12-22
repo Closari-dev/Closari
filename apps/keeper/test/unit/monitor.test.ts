@@ -20,7 +20,7 @@ const quiet = () => createAlerts({ log: () => {}, clock: () => 0 });
 const base = { prevNow: null, newTrades: [], blockTime: async () => 0, head2: null, forced: [] };
 
 describe("monitor", () => {
-  test("no DayFinal by close + 120 s, day voids with their reason and a tie-zone share above 25%", async () => {
+  test("no DayFinal 120 s after settlement opened, day voids with their reason and a tie-zone share above 25%", async () => {
     const a = quiet();
     const pending = day({ token: T2 });
     const v = finishedDay({ close: expired() });
@@ -37,18 +37,20 @@ describe("monitor", () => {
       ),
     });
     await runMonitor(
-      { ...base, s: snap({ now: CLOSE + 121, days: [pending, v, ties, one] }) },
+      { ...base, s: snap({ now: CLOSE + 420, days: [pending, v, ties, one] }) },
       mcfg,
       a,
     );
     const keys = a.sent.map((x) => x.key);
-    expect(keys).toContain(`noDayFinal:${T2}:${D}`);
+    expect(a.sent.find((x) => x.key === `noDayFinal:${T2}:${D}`)?.msg).toBe(
+      "no DayFinal by the bell + 420 s (settlement opens at the bell + 300 s)",
+    );
     expect(keys).not.toContain(`noDayFinal:${T1}:${D}`);
     expect(a.sent.find((x) => x.key === `dayVoid:${T1}:${D}`)?.msg).toBe("day void: NO_PRICE");
     expect(keys).toContain(`tieZone:${T1}:${D - 1}`);
     expect(keys).not.toContain(`tieZone:${T1}:${D - 2}`);
     const early = quiet();
-    await runMonitor({ ...base, s: snap({ now: CLOSE + 119, days: [pending] }) }, mcfg, early);
+    await runMonitor({ ...base, s: snap({ now: CLOSE + 419, days: [pending] }) }, mcfg, early);
     expect(early.sent).toEqual([]);
   });
 

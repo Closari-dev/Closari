@@ -6,6 +6,9 @@ import type { Action } from "./planner.ts";
 import type { Snapshot } from "./snapshot.ts";
 import { VoidReason } from "./time.ts";
 
+/** Seconds after the bell at which a day without DayFinal alerts: 120 s after settlement opens (SETTLE_DELAY, C31). */
+const NO_FINAL_SEC = settlement.SETTLE_DELAY + 120;
+
 /** The void reason's name; a number the enum does not know (a newer contract) still alerts. */
 function reasonName(n: number): string {
   try {
@@ -49,8 +52,13 @@ export async function runMonitor(
   for (const d of s.days) {
     const tag = `${d.token}:${d.dayId}`;
     const info = { token: d.token, dayId: d.dayId };
-    if (!d.close.final && s.now >= d.closeTs + 120 && s.now <= d.closeTs + 86_400)
-      alerts.raise(`noDayFinal:${tag}`, "no DayFinal by the bell + 120 s", info, { once: true });
+    if (!d.close.final && s.now >= d.closeTs + NO_FINAL_SEC && s.now <= d.closeTs + 86_400)
+      alerts.raise(
+        `noDayFinal:${tag}`,
+        `no DayFinal by the bell + ${NO_FINAL_SEC} s (settlement opens at the bell + ${settlement.SETTLE_DELAY} s)`,
+        info,
+        { once: true },
+      );
     if (d.close.final && d.close.dayVoid !== VoidReason.NONE)
       alerts.raise(
         `dayVoid:${tag}`,

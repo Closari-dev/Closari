@@ -55,14 +55,6 @@ library PriorMath {
         p[m] = prev;
     }
 
-    function uniform(uint256 n) internal pure returns (uint256[] memory p) {
-        p = new uint256[](n);
-        for (uint256 i; i < n; ++i) {
-            p[i] = 1e18 / n;
-        }
-        p[0] += 1e18 - (1e18 / n) * n;
-    }
-
     /// @dev Raises each entry to PRIOR_MIN and moves the difference to the largest entry, so Σ = 1e18 exactly.
     ///      PRIOR_MIN·(n−1) ≤ 0.14 and the largest entry of a distribution over n ≤ 8 buckets with k floored entries
     ///      exceeds (1 − 0.02k)/(n − k), so the largest stays ≥ PRIOR_MIN.

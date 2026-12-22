@@ -2,7 +2,7 @@
 
 The Closari keeper (M4 spec `docs/superpowers/specs/2026-12-18-closari-m4-keeper-design.md`). It holds no role: everything it does, anyone can do. Each tick it reads the chain, plans the due actions and sends them one at a time:
 
-1. closes: `settleClose(token, dayId, roundId)` once the bell has passed, with the close round found by a binary search through the asset's Chainlink proxy (`findCloseRound`; the previous phase when the current one opened after the bell); `voidExpired` when no round can be found by the end of the settle window; then `settleMarkets`;
+1. closes: `settleClose(token, dayId, roundId)` as soon as settlement opens, more than 5 minutes (`SETTLE_DELAY`, 300 s) after the bell, with the close round found by a binary search through the asset's Chainlink proxy (`findCloseRound`; the previous phase when the current one opened after the bell); `voidExpired` when no round can be found by the end of the settle window; then `settleMarkets`;
 2. `FeeRouter.distribute` for every resolved market with fees, then `sweep` (untraded markets first, traded last), then `HousePool.processQueue`;
 3. `listDay` for the next day once the earlier days are finished (or 2.5 h after the previous close, with an alert); early-close days only with `LIST_EARLY_CLOSE=true`;
 4. pushes: its own `claimBounty`, `claimTreasury`, deferred LP payouts (`claimWithdrawal`) and trader claims (`claimMany`). A hot spare (`ACTION_DELAY_SECONDS` > 0) skips `processQueue`, `claimWithdrawal`, `claimMany` and `claimTreasury`, and acts on anything else only once it has been plannable for that many seconds.

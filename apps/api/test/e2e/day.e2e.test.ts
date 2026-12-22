@@ -11,6 +11,7 @@ import {
   iLMSRMarketAbi,
   marketFactoryAbi,
   proof,
+  settlement,
   settlementOracleAbi,
 } from "@closari/core";
 import { refreshPrice1m } from "@closari/db";
@@ -391,7 +392,7 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
     expect(monitorMarketReads).toBeGreaterThan(0);
   }, 300_000);
 
-  test("the bell: NVDA closes on an ABOVE strike (tie zone), TSLA from the mock walk; settlement, distribution, sweeps, claims", async () => {
+  test("settlement opens: NVDA closes on an ABOVE strike (tie zone), TSLA from the mock walk; settlement, distribution, sweeps, claims", async () => {
     const s = await session();
     const nvda = tokens.NVDA as Address;
     let edge = 0n;
@@ -404,7 +405,7 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
     }
     expect(edge).toBeGreaterThan(0n);
     rounds.plan = (req) => (req.dayId === WED && req.token === nvda ? { price8: edge } : undefined);
-    await chain.at(s.closeTs + 5);
+    await chain.at(s.closeTs + settlement.SETTLE_DELAY + 5);
     await idle();
     rounds.plan = undefined;
     for (const t of Object.values(tokens)) {

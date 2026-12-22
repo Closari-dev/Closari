@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { settlement as S, strikes } from "../src/index.ts";
 
 const V = S.VoidReason;
@@ -9,6 +11,28 @@ const round = (p: bigint, n: bigint, updatedAt: number, answer = 10_000_000_000n
   answer,
   startedAt: updatedAt,
   updatedAt,
+});
+
+describe("the settle window (spec §4.3, C31)", () => {
+  const ORACLE = join(
+    import.meta.dir,
+    "..",
+    "..",
+    "..",
+    "contracts",
+    "src",
+    "SettlementOracle.sol",
+  );
+  const solidity = (name: string): number => {
+    const m = new RegExp(`\\bconstant ${name} = ([\\d_]+);`).exec(readFileSync(ORACLE, "utf8"));
+    if (!m?.[1]) throw new Error(`SettlementOracle.sol has no constant ${name}`);
+    return Number(m[1].replaceAll("_", ""));
+  };
+  test("SETTLE_DELAY and SETTLE_WINDOW are the contract's constants", () => {
+    expect(S.SETTLE_DELAY).toBe(solidity("SETTLE_DELAY"));
+    expect(S.SETTLE_WINDOW).toBe(solidity("SETTLE_WINDOW"));
+    expect([S.SETTLE_DELAY, S.SETTLE_WINDOW]).toEqual([300, 7_200]);
+  });
 });
 
 describe("round ids", () => {

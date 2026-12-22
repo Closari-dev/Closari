@@ -12,6 +12,7 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
+  settlement,
   settlementOracleAbi,
 } from "@closari/core";
 import { createKeeper, type Keeper } from "@closari/keeper";
@@ -409,7 +410,7 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
       "session",
       [DAY],
     );
-    await chain.at(Number(s.closeTs) + 5);
+    await chain.at(Number(s.closeTs) + settlement.SETTLE_DELAY + 5);
     await idle(keeper);
     const close = await read<{ final_: boolean }>(c.oracle, settlementOracleAbi, "closeResult", [
       nvda,

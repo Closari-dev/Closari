@@ -1,5 +1,5 @@
-// Oracle and factory timing (Chainlink settlement spec §4.3, M1 §4.4). Code constants on chain.
-export const SETTLE_WINDOW = 7_200;
+// Listing and session timing (M1 §4.4): code constants on chain. When a day can settle (SETTLE_DELAY, SETTLE_WINDOW)
+// comes from @closari/core's settlement rules.
 /** listDay refuses at or after closeTs − LIST_CUTOFF (halt 600 s before the close, plus 3,600 s). */
 export const LIST_CUTOFF = 4_200;
 /** A regular session (09:30–16:00 ET); anything shorter is an early close. */

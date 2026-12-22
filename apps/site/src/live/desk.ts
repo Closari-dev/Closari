@@ -348,6 +348,19 @@ export function stateBadge(
   return null;
 }
 
+/** The settlement panel's heading. The bell passes at least five minutes before a day can settle (settlement spec
+ *  §4.3), so a halted market waits for the bell and then for settlement. */
+export function settlementHeading(
+  v: Parameters<typeof stateBadge>[0] & { closeTs: number },
+  blockTs: number | null,
+): string {
+  const badge = stateBadge(v, blockTs);
+  if (badge !== "Halted") return badge ?? "Trading";
+  return blockTs !== null && blockTs >= v.closeTs
+    ? "Halted, awaiting settlement"
+    : "Halted, awaiting the bell";
+}
+
 /** Elapsed share of the session (0..1) at the block time. */
 export function sessionProgress(blockTs: number | null, openTs: number, closeTs: number): number {
   if (blockTs === null || closeTs <= openTs) return 0;

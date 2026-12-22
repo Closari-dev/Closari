@@ -2,6 +2,10 @@
 // settlement spec §4, §6, §8). Exact bigint arithmetic, as SettlementOracle and MarketFactory.
 import { type KindName, VoidReason, type VoidReasonName, voidReasonName } from "./enums.ts";
 
+/** SettlementOracle.SETTLE_DELAY: settleClose needs block.timestamp > closeTs + SETTLE_DELAY, so the earliest valid
+ *  second is closeTs + 301 (C31). */
+export const SETTLE_DELAY = 300;
+/** SettlementOracle.SETTLE_WINDOW, counted from closeTs: settleClose's last valid second is closeTs + 7,200. */
 export const SETTLE_WINDOW = 7_200;
 /** Constants.CL_STALE_MAX: the 24 h heartbeat plus 15 minutes (C8). */
 export const CL_STALE_MAX = 87_300;
@@ -123,7 +127,9 @@ export function rangeBucketNarrow(edges8: readonly bigint[], bandBps: number): b
   return false;
 }
 
-/** §8 bootstrap reference guards, in the factory's order: price, staleness, scale. */
+/** The guards of a listing reference read from the feed (§8), in the factory's order: price, staleness, scale. The
+ *  factory reads the feed when there is no usable close in the last 3 trading days, or when the token's multiplier
+ *  has changed since that close's day was listed (C32). */
 export function bootstrapReference(i: {
   answer: bigint;
   updatedAt: number;

@@ -30,4 +30,6 @@ A feed that cannot be read (an RPC error) holds back no other feed; three failed
 | `proofLevelShortfall`  | warn         | A record passed every check it ran but stopped below the level the indexer's RPC should reach (a read failed); it is rebuilt with a backoff |
 | `proofLevelSameBlock`  | info or warn | A record stopped at level 2 because the settlement block itself changed the feed's latest round (info) or the token's state (warn)          |
 | `proofLevelStuck`      | warn         | A record that failed a check or stopped below the expected level reached the rebuild cap (8); see the SQL above to queue it again           |
-| `proofBuildFailing`    | warn         | A day's record failed to build three times in a row (its evidence could not be read); it resolves when the day builds or is no longer due                       |
+| `proofBuildFailing`    | warn         | A day's record failed to build three times in a row (its evidence could not be read); it resolves when the day builds or is no longer due   |
+
+After a `feedPhaseChange`, also run the feed check (`RPC_4663=<url> bun run --cwd packages/core feed-check`). It fails a proxy that the new aggregator treats as its SVR proxy: new rounds stay hidden from such a proxy until a cutoff has passed, and settlement covers a cutoff of at most 300 s, as long as fewer than the aggregator's `maxSyncIterations` newer rounds (20 on NVDA's) are still hidden (settlement spec §4.1, C31).

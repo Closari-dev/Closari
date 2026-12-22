@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Yes/no and range markets on where tokenized stocks close, on Robinhood Chain.<br>
-  Settled automatically at the bell, in USDG.</b>
+  Settled automatically after the bell, in USDG.</b>
 </p>
 
 <p align="center">
@@ -28,15 +28,15 @@
 
 Every trading day Closari lists a fresh set of markets on where the most liquid Robinhood Chain stock tokens will
 close. Each market asks whether the token will close above or below a strike, or inside a price range. An
-always-on market maker quotes every market, so there is no order book to wait on. At the bell a published formula
-settles each market from the token's Chainlink price feed: the Chainlink price at the bell, accurate to ±0.5%.
-Each winning share pays **1 USDG**.
+always-on market maker quotes every market, so there is no order book to wait on. More than five minutes after the bell, a
+published formula settles each market from the token's Chainlink price feed: the Chainlink price at the bell, accurate
+to ±0.5%. Each winning share pays **1 USDG**.
 
 | | |
 |---|---|
 | **Underlying** | Robinhood Chain stock tokens. Launch set: SPY, QQQ, NVDA, TSLA, AAPL, META, AMZN, MSFT, GOOGL, AMD, PLTR, MU |
 | **Markets per day** | 7 per token (84 at launch): six strikes at ±1.5/3/5%, one three-bucket range ladder |
-| **Trading** | Around the clock from listing until **15:50 ET**, then a halt, then settlement at the **16:00 ET** bell |
+| **Trading** | Around the clock from listing until **15:50 ET**, then a halt. The bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
 | **Collateral** | USDG in, USDG out. Payouts are claim-based, so one frozen wallet never blocks anyone else |
@@ -62,7 +62,8 @@ every strike.
 | Until 15:20 | Trading around the clock at the 0.50% base fee |
 | 15:20 – 15:50 | The fee ramps up linearly, by up to an extra 2.50% |
 | **15:50** | Trading halts |
-| **After 16:00:00** | Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
+| **16:00** | The bell. The last Chainlink round written at or before it sets the price |
+| **After 16:05:00** | Settlement opens. The five-minute wait gives every round written by the bell time to show on the feed. Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
 | Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDG each |
 
 **What "close" means here.** Closari's close is **its own settlement price**: the Chainlink price at the bell,

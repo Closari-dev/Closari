@@ -15,7 +15,7 @@ export const statusGet = proc({
   path: "/status",
   cls: "read",
   description:
-    "Indexer progress, open and recent alerts, settlement of the last 5 trading days (final or not, close round age at the bell, verification level), USDG mode, relay state, geofence mode and build ids",
+    "Indexer progress, open and recent alerts, settlement of the last 5 trading days (close round age at the bell, verification level, and whether it is final: a day is not final from the bell until it is settled, which opens 5 minutes later), USDG mode, relay state, geofence mode and build ids",
   input: z.object({}),
   async run(ctx) {
     const sql = ctx.deps.sql;
@@ -46,7 +46,7 @@ export const statusGet = proc({
       order by resolved_at desc, key limit ${RESOLVED_MAX}`;
     const cursorTs = enc.ts(cur?.ts);
     // Every token-day that is settled or whose close has passed, so that a day nobody settled is listed as not final
-    // (settlement spec §11.7). The clock is the indexed block's: an index that lags behind a bell cannot tell whether
+    // (settlement spec §11.7). Every healthy day is not final for at least 5 minutes after its bell. The clock is the indexed block's: an index that lags behind a bell cannot tell whether
     // that day is settled. A listing whose dayInfo could not be read has its close from the calendar.
     const settle = await sql<
       {
