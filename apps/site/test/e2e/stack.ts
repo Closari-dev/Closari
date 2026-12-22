@@ -1,10 +1,11 @@
-// The smoke's backend: anvil on 18701 (setupChain) and the stub API on 18702. Prints READY; SIGINT or
-// SIGTERM stops both. Started by playwright.config.ts, or by hand: `bun apps/site/test/e2e/stack.ts`.
+// The smoke's backend: anvil on 18701 (setupChain), the stub API on 18702 and the test network's gateway on 18707,
+// the RPC the site is built with. Prints READY; SIGINT or SIGTERM stops all. Started by playwright.config.ts, or by hand: `bun apps/site/test/e2e/stack.ts`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { keyOf } from "@closari/keeper/anvil";
 import { getAddress } from "viem";
 import { setupChain } from "./chain-setup.ts";
+import { startGateway } from "./gateway.ts";
 import { startStubApi } from "./stub-api.ts";
 
 export const ANVIL_PORT = 18701;
@@ -20,11 +21,13 @@ function envFactory(): string {
 
 let anvil: { stop(): Promise<void> } | null = null;
 let api: ReturnType<typeof startStubApi> | null = null;
+let gateway: Awaited<ReturnType<typeof startGateway>> | null = null;
 let stopping = false;
 async function stop(code: number): Promise<never> {
   if (!stopping) {
     stopping = true;
     api?.stop();
+    gateway?.stop(true);
     await anvil?.stop();
   }
   process.exit(code);
@@ -45,6 +48,7 @@ try {
       `DeployLocal factory ${chain.factory} differs from VITE_CLOSARI_FACTORY ${expected} in env/devnet/.env.devnet`,
     );
   }
+  gateway = await startGateway(chain.chain, chain.factory);
   api = startStubApi({
     rpc: chain.rpc,
     factory: chain.factory,

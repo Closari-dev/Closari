@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { getAddress } from "viem";
 import type { AlertRow, StatusSettlement } from "../live/api/types.ts";
 import { isTxHash, shortAddress } from "../live/format.ts";
-import { ageText, proofCell, recomputeCell, voidText } from "../live/proof.ts";
+import { ageText, proofCell, statusRecomputeCell, voidText } from "../live/proof.ts";
 import { SEVERITY_TEXT, settlementPath } from "../live/records.ts";
 import { useLive } from "./context.ts";
 import "./records.css";
@@ -159,7 +159,7 @@ export function SettlementTable({ rows, caption }: { rows: StatusSettlement[]; c
               <td>{s.final ? "Final" : "Not final"}</td>
               <td>{voidText(s.dayVoid)}</td>
               <td>{proofCell(s.proofLevel, s.verifyOk)}</td>
-              <td>{recomputeCell(s.recomputeMatches)}</td>
+              <td>{statusRecomputeCell(s)}</td>
             </tr>
           ))}
         </tbody>

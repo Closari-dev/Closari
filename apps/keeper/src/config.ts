@@ -1,4 +1,11 @@
-import { envReader } from "@closari/service";
+import {
+  type AlertWebhooks,
+  alertWebhooks,
+  envReader,
+  LIVE_CHAIN_ID,
+  MOCK_CHAIN_ID,
+  ServiceConfigError,
+} from "@closari/service";
 import type { Address, Hex } from "viem";
 
 export type KeeperConfig = {
@@ -7,10 +14,11 @@ export type KeeperConfig = {
   privateKey: Hex;
   factory: Address;
   tokens?: Address[];
-  startBlock: bigint;
+  /** Unset: 0. On chain 4663 it must be set. */
+  startBlock?: bigint;
   /** Anvil only: write the local MockProxy feeds' rounds (spec §11.1). */
   mockRounds: boolean;
-  alertWebhookUrl?: string;
+  alertWebhooks: AlertWebhooks;
   actionDelaySeconds: number;
   tickSeconds: number;
   listWaitSeconds: number;
@@ -24,21 +32,21 @@ export type KeeperConfig = {
   rpcBatchSize: number;
   txTimeoutSeconds: number;
   maxFeeGwei?: bigint;
-  minBalanceWei: bigint;
+  /** What the wallet keeps for settling. Unset: see reserveOf. */
+  minBalanceWei?: bigint;
   reservedAlertBps: number;
 };
 
-export class ConfigError extends Error {
+export class ConfigError extends ServiceConfigError {
   constructor(problems: string[]) {
-    super(`keeper configuration: ${problems.join("; ")}`);
-    this.name = "ConfigError";
+    super("keeper", problems);
   }
 }
 
 /** Settings removed with the Pyth price source (Chainlink settlement spec §11.1): warned about, never read. */
 export const DEPRECATED_KEYS = ["PRICE_SOURCE", "HERMES_URL"] as const;
 /** Mock rounds write into MockProxy feeds, which exist only on a local anvil chain (DeployLocal). */
-export const MOCK_CHAIN_ID = 31337;
+export { MOCK_CHAIN_ID };
 
 /** Reads the keeper's settings from the environment (M4 spec §7). Secrets never appear in error messages. A
  *  deprecated key gets a one-line warning (its name, never its value). */
@@ -46,12 +54,16 @@ export function loadConfig(
   env: Record<string, string | undefined>,
   warn: (msg: string) => void = (m) => console.warn(m),
 ): KeeperConfig {
-  const { problems, str, req, int, big, bool, addr } = envReader(env);
+  const r = envReader(env);
+  const { problems, str, req, int, big, bool, addr } = r;
   for (const k of DEPRECATED_KEYS)
     if (env[k] !== undefined)
       warn(
         `keeper configuration: ${k} is ignored: settlement reads each asset's Chainlink proxy on every chain; MOCK_ROUNDS is for a local anvil chain only`,
       );
+
+  if (env.RPC_URL_2 !== undefined)
+    warn("keeper configuration: RPC_URL_2 is deprecated: rename it to RPC_URL_SECONDARY");
 
   const rpcUrl = req("RPC_URL");
   const key = req("KEEPER_PRIVATE_KEY");
@@ -64,18 +76,18 @@ export function loadConfig(
 
   const cfg: KeeperConfig = {
     rpcUrl,
-    rpcUrl2: str("RPC_URL_2"),
+    rpcUrl2: str("RPC_URL_SECONDARY") ?? str("RPC_URL_2"),
     privateKey: key as Hex,
     factory,
     tokens,
-    startBlock: big("START_BLOCK", 0n) ?? 0n,
+    startBlock: big("START_BLOCK"),
     mockRounds: bool("MOCK_ROUNDS", false),
-    alertWebhookUrl: str("ALERT_WEBHOOK_URL"),
+    alertWebhooks: alertWebhooks(r),
     actionDelaySeconds: int("ACTION_DELAY_SECONDS", 0),
     tickSeconds: int("TICK_SECONDS", 5, 1),
     listWaitSeconds: int("LIST_WAIT_SECONDS", 9_000),
     listEarlyClose: bool("LIST_EARLY_CLOSE", false),
-    maxQueueItems: int("MAX_QUEUE_ITEMS", 50, 1),
+    maxQueueItems: int("MAX_QUEUE_ITEMS", 150, 1),
     claimTraders: bool("CLAIM_TRADERS", true),
     claimChunk: int("CLAIM_CHUNK", 100, 1),
     claimMaxAgeDays: int("CLAIM_MAX_AGE_DAYS", 90),
@@ -84,17 +96,51 @@ export function loadConfig(
     rpcBatchSize: int("RPC_BATCH_SIZE", 100, 1),
     txTimeoutSeconds: int("TX_TIMEOUT_SECONDS", 120, 1),
     maxFeeGwei: big("MAX_FEE_GWEI"),
-    minBalanceWei: big("MIN_BALANCE_WEI", 10_000_000_000_000_000n) ?? 10_000_000_000_000_000n,
+    minBalanceWei: big("MIN_BALANCE_WEI"),
     reservedAlertBps: int("RESERVED_ALERT_BPS", 3_500),
   };
+  if (cfg.maxFeeGwei === 0n) problems.push("MAX_FEE_GWEI must be at least 1");
   if (problems.length) throw new ConfigError(problems);
   return cfg;
 }
 
-/** MOCK_ROUNDS on any chain but anvil would try MockProxy.setRound on real proxies, alert, and never settle. */
-export function assertMockChain(cfg: Pick<KeeperConfig, "mockRounds">, chainId: number): void {
+/** Settling, sweeping and listing five stocks takes about this much gas a day. */
+const GAS_OF_A_DAY = 50_000_000n;
+
+/** The gas money kept for settling: MIN_BALANCE_WEI, or on chain 4663 one day of five stocks at MAX_FEE_GWEI, and 0.01
+ *  ETH elsewhere. */
+export function reserveOf(
+  cfg: Pick<KeeperConfig, "minBalanceWei" | "maxFeeGwei">,
+  chainId: number,
+): bigint {
+  if (cfg.minBalanceWei !== undefined) return cfg.minBalanceWei;
+  return chainId === LIVE_CHAIN_ID && cfg.maxFeeGwei !== undefined
+    ? GAS_OF_A_DAY * cfg.maxFeeGwei * 1_000_000_000n
+    : 10_000_000_000_000_000n;
+}
+
+/** What can only be checked once the RPC has named its chain. Mock rounds on any chain but anvil would try
+ *  MockProxy.setRound on real proxies, alert, and never settle. On 4663 one RPC is not enough, and a scan from block 0
+ *  would take hours; without MAX_FEE_GWEI nothing limits what a transaction may cost. Names every problem, and no
+ *  value. */
+export function assertChain(
+  cfg: Pick<KeeperConfig, "mockRounds" | "rpcUrl" | "rpcUrl2" | "startBlock" | "maxFeeGwei">,
+  chainId: number,
+): void {
+  const problems: string[] = [];
   if (cfg.mockRounds && chainId !== MOCK_CHAIN_ID)
-    throw new ConfigError([
+    problems.push(
       `MOCK_ROUNDS=true needs the local anvil chain (${MOCK_CHAIN_ID}); this RPC serves chain ${chainId}`,
-    ]);
+    );
+  if (chainId === LIVE_CHAIN_ID) {
+    if (cfg.rpcUrl2 === undefined)
+      problems.push(`RPC_URL_SECONDARY is required on chain ${LIVE_CHAIN_ID}`);
+    else if (cfg.rpcUrl2 === cfg.rpcUrl)
+      problems.push("RPC_URL_SECONDARY must be another RPC than RPC_URL");
+    if (cfg.startBlock === undefined)
+      problems.push(`START_BLOCK is required on chain ${LIVE_CHAIN_ID}`);
+    if (cfg.maxFeeGwei === undefined)
+      problems.push(`MAX_FEE_GWEI is required on chain ${LIVE_CHAIN_ID}`);
+  }
+  if (problems.length) throw new ConfigError(problems);
 }

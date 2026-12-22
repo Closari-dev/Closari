@@ -139,7 +139,6 @@ export const MARKET_HANDLERS: Record<string, Handler> = {
         pc.findings.push({
           code: "lateTrade",
           key: `lateTrade:${ev.address}:${ev.tx}:${ev.logIndex}`,
-          severity: "critical",
           msg: "a trade at or after the market's halt time (I7)",
           detail: { market: ev.address, tx: ev.tx, ts, haltTs: meta.haltTs },
         });

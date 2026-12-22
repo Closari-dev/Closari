@@ -3,12 +3,15 @@
 //                                                         and a CSP whose connect-src is 'self' only
 //   node apps/site/verification/bundle-check.mjs --live   live build: the proof verifier is only in a chunk
 //                                                         loaded on demand, never with the first page
-// Both: no server code (hono, tRPC, zod) in any chunk. The site imports the API's types only (src/live/api/types.ts).
+//   node apps/site/verification/bundle-check.mjs --mainnet   a live build for chain 4663: as --live, and nothing of the
+//                                                         test network (its strip, its faucet) in any chunk
+// All: no server code (hono, tRPC, zod) in any chunk. The site imports the API's types only (src/live/api/types.ts).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 
 const dist = new URL("../dist/", import.meta.url);
-const live = process.argv.includes("--live");
+const mainnet = process.argv.includes("--mainnet");
+const live = mainnet || process.argv.includes("--live");
 const html = readFileSync(new URL("index.html", dist), "utf8");
 const assets = new URL("assets/", dist);
 const chunks = readdirSync(assets).filter((f) => f.endsWith(".js"));
@@ -30,6 +33,17 @@ const SERVER_MARKERS = [
 for (const [f, js] of text) {
   for (const [lib, marker] of SERVER_MARKERS) {
     assert.ok(!js.includes(marker), `${f} carries ${lib} code (${marker})`);
+  }
+}
+
+// The words of src/app/TestNetwork.tsx and src/live/faucet.ts. The check must be able to fail, so a build for the test
+// network has to carry them.
+const TEST_NETWORK = ["Real prices, test money", "Get test money", "The faucet does not answer"];
+if (live) {
+  for (const words of TEST_NETWORK) {
+    const holders = chunks.filter((f) => text.get(f).includes(words));
+    if (mainnet) assert.equal(holders.length, 0, `"${words}" is in a build for 4663: ${holders.join(", ")}`);
+    else assert.ok(holders.length > 0, `"${words}" is missing from the test network's build`);
   }
 }
 
@@ -63,6 +77,6 @@ if (!live) {
     assert.ok(!first.has(f), `the verifier chunk ${f} is not loaded with the first page`);
   }
   console.log(
-    `live bundle ok: verifier in ${holders.join(", ")}, first page ${first.size} chunks, no server code`,
+    `${mainnet ? "4663" : "live"} bundle ok: verifier in ${holders.join(", ")}, first page ${first.size} chunks, no server code`,
   );
 }

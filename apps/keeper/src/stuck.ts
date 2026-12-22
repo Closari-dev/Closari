@@ -7,7 +7,12 @@ import type { Snapshot } from "./snapshot.ts";
 /** Retries in a row that alert. The waits between them add up to 5.5 minutes for settleClose and 7.5 for the rest. */
 export const STUCK_AFTER = 5;
 
-type Run = { failures: number; about: Record<string, unknown>; raised: boolean };
+type Run = {
+  failures: number;
+  about: Record<string, unknown>;
+  suffix: string;
+  raised: boolean;
+};
 
 /** The token and day an action works on, where it has one. */
 function dayOf(a: Action, s: Snapshot): { token?: Address; dayId?: number } {
@@ -16,6 +21,18 @@ function dayOf(a: Action, s: Snapshot): { token?: Address; dayId?: number } {
   const d = s.days.find((x) => x.markets.some((m) => m.address === a.market));
   return d ? { token: d.token, dayId: d.dayId } : {};
 }
+
+/** `:<token>:<day>` for an alert key, so that two tokens with the same trouble are two alerts; "" without a day. */
+export function dayTag(a: Action, s: Snapshot): string {
+  const { token, dayId } = dayOf(a, s);
+  return token === undefined ? "" : `:${token}:${dayId}`;
+}
+
+/** What a refusal means for the operator, where its name does not say it. */
+export const adviceFor = (errorName?: string): string =>
+  errorName === "NoMarketsOpened"
+    ? ": the pool is too small for any market: deposit, or lower the budgets"
+    : "";
 
 /** Actions that fail again and again in a way that is only retried. A node that answers every read and refuses one call
  *  fails no tick, and `noDayFinal` ends with the close: without this alert the day's markets could stay unsettled with
@@ -36,17 +53,23 @@ export class StuckActions {
     const run = this.runs.get(key) ?? {
       failures: 0,
       about: { action: a.kind, key, ...dayOf(a, s) },
+      suffix: `${a.kind}:stuck${dayTag(a, s)}`,
       raised: false,
     };
     this.runs.set(key, run);
     run.failures++;
     if (run.failures < STUCK_AFTER) return;
     // The class of the failure only: its text can be the node's. The sink lets a key through once an hour.
-    const fired = this.alerts.raise(`action:${a.kind}:stuck`, "keeper action keeps failing", {
-      ...run.about,
-      failures: run.failures,
-      errorName: r.errorName ?? "unknown",
-    });
+    const fired = this.alerts.raise(
+      "action",
+      run.suffix,
+      `keeper action keeps failing${adviceFor(r.errorName)}`,
+      {
+        ...run.about,
+        failures: run.failures,
+        errorName: r.errorName ?? "unknown",
+      },
+    );
     run.raised ||= fired;
   }
 
@@ -59,6 +82,6 @@ export class StuckActions {
   private end(key: string): void {
     const run = this.runs.get(key);
     this.runs.delete(key);
-    if (run?.raised) this.alerts.resolve(`action:${run.about.action}:stuck`, run.about);
+    if (run?.raised) this.alerts.resolve("action", run.suffix, run.about);
   }
 }

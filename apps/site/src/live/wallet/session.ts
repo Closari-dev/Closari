@@ -24,6 +24,8 @@ export type Session = {
   reconnect(): Promise<void>;
   disconnect(): void;
   switchChain(): Promise<void>;
+  /** Asks the wallet to add the configured chain with the site's public RPC URL. True once it did. */
+  addChain(): Promise<boolean>;
   walletClient(): WalletClient | null;
 };
 export const STORAGE_KEY = "closari.wallet.rdns";
@@ -141,6 +143,28 @@ export function createSession(
     return "ok";
   }
 
+  async function addTo(provider: Eip1193): Promise<boolean> {
+    try {
+      await provider.request({
+        method: "wallet_addEthereumChain",
+        params: [
+          {
+            chainId: toHex(cfg.chainId),
+            chainName: CHAIN_NAMES[cfg.chainId],
+            nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+            rpcUrls: [cfg.rpcUrl],
+            blockExplorerUrls: cfg.explorerUrl ? [cfg.explorerUrl] : undefined,
+          },
+        ],
+      });
+      set({ error: null });
+      return true;
+    } catch (e) {
+      set({ error: walletErrorText(e) });
+      return false;
+    }
+  }
+
   const find = (rdns: string) => discovery.list().find((w) => w.info.rdns === rdns);
 
   return {
@@ -202,23 +226,11 @@ export function createSession(
         await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId }] });
       } catch (e) {
         if (!codesOf(e).includes(4902)) return set({ error: walletErrorText(e) });
-        try {
-          await provider.request({
-            method: "wallet_addEthereumChain",
-            params: [
-              {
-                chainId,
-                chainName: CHAIN_NAMES[cfg.chainId],
-                nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-                rpcUrls: [cfg.rpcUrl],
-                blockExplorerUrls: cfg.explorerUrl ? [cfg.explorerUrl] : undefined,
-              },
-            ],
-          });
-        } catch (e2) {
-          set({ error: walletErrorText(e2) });
-        }
+        await addTo(provider);
       }
+    },
+    async addChain() {
+      return active ? addTo(active.provider) : false;
     },
     walletClient() {
       if (st.status !== "connected" || !st.account || !active) return null;

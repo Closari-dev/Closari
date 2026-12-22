@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { calendar } from "@closari/core";
+import type { Listener, ListenerEvents } from "@closari/db";
 import { ApiError } from "../../src/errors.ts";
 import { channelsOf, isChannel, STREAM_LIMITS, StreamHub, type WsData } from "../../src/stream.ts";
 
@@ -22,6 +23,10 @@ const fakeWs = (data: Partial<WsData> = {}, buffered = 0) => {
 };
 
 describe("stream routing and limits (spec §8.5)", () => {
+  afterEach(() => {
+    jest.useRealTimers(); // the tests of the gap interval run on a simulated clock
+  });
+
   test("channel names", () => {
     for (const c of [
       `trades:${M}`,
@@ -306,43 +311,6 @@ describe("stream routing and limits (spec §8.5)", () => {
     expect(w.state.closed?.[0]).toBe(1008);
   });
 
-  test("the watchdog: no ping within the timeout relistens, announces the gap and raises a warning", async () => {
-    let listens = 0;
-    let onlisten: (() => void) | undefined;
-    let unlistens = 0;
-    const raised: string[] = [];
-    const sql = Object.assign(() => Promise.resolve([]), {
-      listen: async (_c: string, _n: unknown, ol: () => void) => {
-        listens++;
-        onlisten = ol;
-        ol();
-        return { unlisten: async () => void unlistens++ };
-      },
-    });
-    const deps = {
-      sql,
-      log() {},
-      alerts: { raise: async (...a: string[]) => void raised.push(a[0] as string) },
-    } as never;
-    const hub = new StreamHub(deps, {
-      pingMs: 20,
-      pingTimeoutMs: 50,
-      heartbeatMs: 10_000,
-      reorgWindow: 64,
-    });
-    await hub.start();
-    const w = fakeWs();
-    hub.open(w.ws);
-    await hub.onNotify('{"type":"pool","block":100}');
-    await Bun.sleep(200);
-    await hub.stop();
-    expect(listens).toBeGreaterThanOrEqual(2);
-    expect(unlistens).toBeGreaterThanOrEqual(1);
-    expect(raised).toContain("streamListen");
-    expect(w.sent).toContainEqual({ type: "reorg", fromBlock: 36 });
-    void onlisten;
-  });
-
   test("a market whose day read hangs is dropped after the timeout with a warning and a gap reorg; the chain moves on", async () => {
     const sql = (() => new Promise(() => {})) as never;
     const logs: string[] = [];
@@ -360,7 +328,10 @@ describe("stream routing and limits (spec §8.5)", () => {
       { type: "reorg", fromBlock: 3 },
       { type: "reorg", fromBlock: 36 },
     ]);
-    expect(logs.some((l) => l.includes("could not be read"))).toBe(true);
+    expect(logs).toEqual([
+      "stream: a market's day could not be read; the message is dropped",
+      "stream notifications may have been missed: a market message was dropped",
+    ]);
   });
 
   test("a market whose day read fails is dropped with a gap reorg too", async () => {
@@ -374,6 +345,7 @@ describe("stream routing and limits (spec §8.5)", () => {
   });
 
   test("gap announcements are rate limited but trailing: a second gap within the interval is sent when it ends", async () => {
+    jest.useFakeTimers();
     const sql = (() => new Promise(() => {})) as never;
     const hub = new StreamHub({ sql, log() {} } as never, {
       dateTimeoutMs: 1,
@@ -384,120 +356,35 @@ describe("stream routing and limits (spec §8.5)", () => {
     hub.open(w.ws);
     await hub.onNotify('{"type":"pool","block":100}');
     const reorgs = () => w.sent.filter((m) => m.type === "reorg");
-    const t0 = Date.now();
-    await hub.dispatch({ type: "market", market: M, block: 95 } as never); // gap from 90, sent now
-    await hub.dispatch({ type: "market", market: M, block: 80 } as never); // within the interval: from 80
-    await hub.dispatch({ type: "market", market: M, block: 97 } as never); // merged: still from 80
-    await hub.dispatch({ type: "pool", block: 100 } as never);
+    void hub.dispatch({ type: "market", market: M, block: 95 } as never); // gap from 90, sent now
+    void hub.dispatch({ type: "market", market: M, block: 80 } as never); // within the interval: from 80
+    void hub.dispatch({ type: "market", market: M, block: 97 } as never); // merged: still from 80
+    void hub.dispatch({ type: "pool", block: 100 } as never);
+    await pass(140, 1);
     expect(reorgs()).toEqual([{ type: "reorg", fromBlock: 90 }]);
-    while (reorgs().length < 2 && Date.now() - t0 < 3_000) await Bun.sleep(10);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(140);
+    await pass(20, 1);
     expect(reorgs()).toEqual([
       { type: "reorg", fromBlock: 90 },
       { type: "reorg", fromBlock: 80 },
     ]);
-    await Bun.sleep(300); // nothing else is pending
+    await pass(300); // nothing else is pending
     expect(reorgs()).toHaveLength(2);
     await hub.stop();
   });
 
   test("stop() cancels a trailing gap", async () => {
+    jest.useFakeTimers();
     const sql = (() => new Promise(() => {})) as never;
     const hub = new StreamHub({ sql, log() {} } as never, { dateTimeoutMs: 1, gapEveryMs: 50 });
     const w = fakeWs();
     hub.open(w.ws);
-    await hub.dispatch({ type: "market", market: M, block: 1 } as never);
-    await hub.dispatch({ type: "market", market: M, block: 2 } as never);
-    await hub.dispatch({ type: "pool", block: 2 } as never);
+    void hub.dispatch({ type: "market", market: M, block: 1 } as never);
+    void hub.dispatch({ type: "market", market: M, block: 2 } as never);
+    void hub.dispatch({ type: "pool", block: 2 } as never);
+    await pass(10, 1);
     await hub.stop();
-    await Bun.sleep(150);
+    await pass(150);
     expect(w.sent.filter((m) => m.type === "reorg")).toHaveLength(1);
-  });
-
-  test("a failed re-listen is retried after pingTimeoutMs / 4, not after another timeout", async () => {
-    let listens = 0;
-    let fail = false;
-    const at: number[] = [];
-    const listen = Object.assign(
-      async (_c: string, _n: unknown, ol: () => void) => {
-        listens++;
-        at.push(Date.now());
-        if (fail) throw new Error("connection refused");
-        ol();
-        return { unlisten: async () => {} };
-      },
-      { channels: { closari: { stale: true } } as Record<string, unknown> },
-    );
-    const sql = Object.assign(() => Promise.resolve([]), { listen });
-    const logs: string[] = [];
-    const deps = {
-      sql,
-      log: (_l: string, m: string) => logs.push(m),
-      alerts: { raise: async () => {} },
-    } as never;
-    // The regular watchdog runs far apart: only the retry timer can make the second attempt soon.
-    const hub = new StreamHub(deps, { pingMs: 10_000, pingTimeoutMs: 400, heartbeatMs: 10_000 });
-    await hub.start();
-    fail = true;
-    (hub as unknown as { lastPing: number }).lastPing = 0;
-    const t0 = Date.now();
-    await hub.watchdog(); // fails: the stale channel entry is dropped, a retry is due in 100 ms
-    expect(listen.channels.closari).toBeUndefined();
-    expect(logs).toContain("stream re-listen failed");
-    fail = false;
-    while (listens < 3 && Date.now() - t0 < 2_000) await Bun.sleep(5);
-    expect(listens).toBe(3);
-    expect((at[2] as number) - (at[1] as number)).toBeGreaterThanOrEqual(90);
-    expect((at[2] as number) - (at[1] as number)).toBeLessThan(400);
-    await hub.stop();
-  });
-
-  test("a re-listen stuck behind a dead connection times out: the listen client is discarded and the next attempt succeeds", async () => {
-    let hang = false;
-    let ended = 0;
-    let listens = 0;
-    const late: (() => void)[] = [];
-    const listen = Object.assign(
-      async (_c: string, _n: unknown, ol: () => void) => {
-        listens++;
-        if (hang) {
-          // Never settles until the old client is ended.
-          await new Promise<void>((_, reject) => late.push(() => reject(new Error("ended"))));
-        }
-        ol();
-        return { unlisten: async () => {} };
-      },
-      {
-        sql: {
-          end: async () => {
-            ended++;
-            for (const f of late.splice(0)) f();
-          },
-        },
-        channels: { closari: {} } as Record<string, unknown>,
-      },
-    );
-    const sql = Object.assign(() => Promise.resolve([]), { listen });
-    const logs: string[] = [];
-    const deps = {
-      sql,
-      log: (_l: string, m: string) => logs.push(m),
-      alerts: { raise: async () => {}, clear: async () => {} },
-    } as never;
-    const hub = new StreamHub(deps, { pingMs: 10_000, pingTimeoutMs: 80, heartbeatMs: 10_000 });
-    await hub.start();
-    hang = true;
-    (hub as unknown as { lastPing: number }).lastPing = 0;
-    await hub.watchdog(); // times out after 80 ms
-    expect(logs).toContain("stream re-listen failed");
-    expect(ended).toBe(1);
-    expect((listen as { sql?: unknown }).sql).toBeUndefined();
-    expect(listen.channels).toEqual({});
-    hang = false;
-    const t0 = Date.now();
-    while (listens < 3 && Date.now() - t0 < 2_000) await Bun.sleep(5);
-    expect(listens).toBe(3); // the retry, 20 ms later
-    await hub.stop();
   });
 
   test("a capacity warning above 80 % of the connections, resolved below 70 %", () => {
@@ -520,5 +407,343 @@ describe("stream routing and limits (spec §8.5)", () => {
     expect(calls).toHaveLength(1);
     hub.close(all[2]?.ws as never); // 6 < 7
     expect(calls).toEqual(["raise:streamCapacity", "clear:streamCapacity"]);
+  });
+});
+
+/** The hub's LISTEN connections without a database: each call of `listen` opens one. */
+function fakeListen() {
+  type Conn = { on: ListenerEvents; at: number; ended: number };
+  const conns: Conn[] = [];
+  /** What the connections opened from now on do. */
+  const next = {
+    does: "answer" as "answer" | "answer late" | "refuse" | "hang",
+    lateMs: 0,
+    /** Runs this many promise steps (one or more: never within `listen` itself) after the connection was opened. */
+    after: null as { steps: number; run: (on: ListenerEvents) => void } | null,
+    endHangs: false,
+  };
+  const listen = (on: ListenerEvents): Listener => {
+    const conn: Conn = { on, at: Date.now(), ended: 0 };
+    conns.push(conn);
+    let abort: (e: Error) => void = () => {};
+    const ready = new Promise<void>((resolve, reject) => {
+      abort = reject;
+      if (next.does === "answer") resolve();
+      if (next.does === "answer late") setTimeout(resolve, next.lateMs);
+      if (next.does === "refuse") reject(new Error("connection refused"));
+    });
+    ready.catch(() => {});
+    const { after, endHangs } = next;
+    if (after)
+      void (async () => {
+        for (let i = 0; i < after.steps; i++) await null;
+        after.run(on);
+      })();
+    return {
+      ready,
+      end: () => {
+        conn.ended++;
+        abort(new Error("ended"));
+        return endHangs ? new Promise(() => {}) : Promise.resolve();
+      },
+    };
+  };
+  return { conns, next, listen };
+}
+
+/** Moves the simulated clock on, letting promises settle at every step. */
+async function pass(ms: number, step = 50) {
+  for (let left = ms; left > 0; left -= step) {
+    jest.advanceTimersByTime(Math.min(step, left));
+    for (let i = 0; i < 20; i++) await null;
+  }
+}
+
+describe("the stream's LISTEN connection, on a simulated clock with the default limits (spec §7.1)", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /** A hub with one client. Postgres sends the watchdog's pings back while `pings.answered`. */
+  function setup() {
+    const { conns, next, listen } = fakeListen();
+    const logs: string[] = [];
+    const alerts: string[] = [];
+    const pings = { answered: true, sent: 0 };
+    const deps = {
+      listen,
+      sql: async (_query: unknown, _channel: string, payload: string) => {
+        pings.sent++;
+        if (pings.answered) conns.at(-1)?.on.onNotify(payload);
+        return [];
+      },
+      meta: async () => ({ indexedBlock: 1, headBlock: 1 }),
+      log: (_level: string, msg: string) => void logs.push(msg),
+      alerts: {
+        raise: async (key: string) => void alerts.push(`raise ${key}`),
+        clear: async (key: string) => void alerts.push(`clear ${key}`),
+      },
+    } as never;
+    const hub = new StreamHub(deps);
+    const w = fakeWs({ subs: new Set(["pool"]) });
+    hub.open(w.ws);
+    const pool = (block: number) => JSON.stringify({ type: "pool", block });
+    return {
+      hub,
+      conns,
+      next,
+      logs,
+      alerts,
+      pings,
+      pool,
+      hear: (block: number) => conns.at(-1)?.on.onNotify(pool(block)),
+      /** The connection in use closes by itself. */
+      lose: () => conns.at(-1)?.on.onClose(new Error("closed")),
+      blocks: () => w.sent.filter((m) => m.type === "pool").map((m) => m.block),
+      reorgs: () => w.sent.filter((m) => m.type === "reorg"),
+      /** When each try after the connection was lost started, counted from then. */
+      triesSince: (t0: number, from = 1) => conns.slice(from).map((c) => c.at - t0),
+    };
+  }
+  const apart = (at: number[]) =>
+    at.slice(1).map((x, i) => ({ from: at[i] as number, ms: x - (at[i] as number) }));
+
+  test("start() fails when the LISTEN is refused, never answered or cut off, and leaves no connection open", async () => {
+    const a = setup();
+    a.next.does = "refuse";
+    await expect(a.hub.start()).rejects.toThrow("refused");
+    expect(a.conns.map((c) => c.ended)).toEqual([1]);
+    const b = setup();
+    b.next.does = "hang";
+    const failed = b.hub.start().then(
+      () => null,
+      (e: unknown) => e,
+    );
+    await pass(STREAM_LIMITS.relistenSlowMs);
+    expect(String(await failed)).toContain("timed out");
+    expect(b.conns.map((c) => c.ended)).toEqual([1]);
+    const c = setup();
+    c.next.does = "hang";
+    c.next.after = { steps: 1, run: (on) => on.onClose(new Error("closed")) };
+    await expect(c.hub.start()).rejects.toThrow("ended");
+    await pass(60_000); // it failed, so nothing listens again behind its caller's back
+    expect(c.conns.map((x) => x.ended)).toEqual([1]);
+  });
+
+  test("a connection whose pings come back is kept", async () => {
+    const h = setup();
+    await h.hub.start();
+    await pass(600_000, 1_000);
+    expect(h.conns).toHaveLength(1);
+    expect(h.pings.sent).toBe(20);
+    expect([h.alerts, h.reorgs(), h.logs]).toEqual([[], [], []]);
+    await h.hub.stop();
+    expect(h.conns[0]?.ended).toBe(1);
+  });
+
+  test("no ping within the timeout: the silent connection is ended, a new one listens, the gap is announced; the ping that comes back clears the warning", async () => {
+    const h = setup();
+    await h.hub.start();
+    h.hear(100);
+    h.pings.answered = false;
+    await pass(STREAM_LIMITS.pingTimeoutMs);
+    expect([h.conns.length, h.alerts]).toEqual([1, []]);
+    await pass(STREAM_LIMITS.pingMs + 100);
+    expect(h.conns.map((c) => c.ended)).toEqual([1, 0]);
+    expect(h.alerts).toEqual(["raise streamListen"]);
+    expect(h.reorgs()).toEqual([{ type: "reorg", fromBlock: 36 }]);
+    h.hear(101);
+    await pass(100);
+    expect(h.blocks()).toEqual([100, 101]);
+    h.pings.answered = true;
+    await pass(STREAM_LIMITS.pingMs);
+    expect(h.alerts).toEqual(["raise streamListen", "clear streamListen"]);
+    expect(h.conns).toHaveLength(2);
+    await h.hub.stop();
+  });
+
+  test("a connection that closes is replaced at once, with one gap and no warning", async () => {
+    const h = setup();
+    await h.hub.start();
+    h.hear(100);
+    await pass(10_000);
+    h.lose();
+    await pass(50);
+    expect(h.conns.map((c) => c.ended)).toEqual([1, 0]);
+    h.hear(101);
+    await pass(60_000);
+    expect(h.blocks()).toEqual([100, 101]);
+    expect(h.reorgs()).toEqual([{ type: "reorg", fromBlock: 36 }]);
+    expect([h.conns.length, h.alerts]).toEqual([2, []]);
+    await h.hub.stop();
+  });
+
+  test("the database goes away: tries at most 2 s apart for the opening minute, slower after it, and one gap when it is back", async () => {
+    const h = setup();
+    await h.hub.start();
+    h.hear(100);
+    await pass(10_000);
+    h.next.does = "refuse";
+    const t0 = Date.now();
+    h.lose();
+    await pass(180_000);
+    const at = h.triesSince(t0);
+    expect(at[0]).toBeLessThanOrEqual(50);
+    const minute = apart(at).filter((x) => x.from < 60_000);
+    expect(minute.length).toBeGreaterThanOrEqual(30);
+    expect(Math.max(...minute.map((x) => x.ms))).toBeLessThanOrEqual(2_000);
+    const later = apart(at).filter((x) => x.from > 62_000);
+    expect(later.length).toBeGreaterThan(3);
+    expect(Math.min(...later.map((x) => x.ms))).toBeGreaterThan(2_000);
+    expect(h.conns.every((c) => c.ended === 1)).toBe(true);
+    expect(h.reorgs()).toEqual([]);
+    h.next.does = "answer";
+    await pass(STREAM_LIMITS.relistenSlowMs);
+    expect(h.conns.at(-1)?.ended).toBe(0);
+    const n = h.conns.length;
+    await pass(120_000);
+    expect(h.conns).toHaveLength(n);
+    expect(h.reorgs()).toEqual([{ type: "reorg", fromBlock: 36 }]);
+    await h.hub.stop();
+  });
+
+  test("the computer's clock was set back an hour before the connection is lost: it is still replaced within 2 s", async () => {
+    const h = setup();
+    await h.hub.start();
+    await pass(10_000);
+    jest.setSystemTime(Date.now() - 3_600_000);
+    h.lose();
+    await pass(2_000);
+    expect(h.conns.map((c) => c.ended)).toEqual([1, 0]);
+    expect(h.reorgs()).toHaveLength(1);
+    await h.hub.stop();
+  });
+
+  test("a try that hangs is cut when the next is due: still at most 2 s apart, and none is left open", async () => {
+    const h = setup();
+    await h.hub.start();
+    await pass(10_000);
+    h.next.does = "hang";
+    const t0 = Date.now();
+    h.lose();
+    await pass(20_000);
+    const at = h.triesSince(t0);
+    expect(at.length).toBeGreaterThanOrEqual(10);
+    expect(Math.max(...apart(at).map((x) => x.ms))).toBeLessThanOrEqual(2_000);
+    expect(h.conns.slice(0, -1).every((c) => c.ended === 1)).toBe(true);
+    h.next.does = "answer";
+    await pass(2_000);
+    expect(h.reorgs()).toHaveLength(1);
+    await h.hub.stop();
+  });
+
+  test("a database that is up but takes 5 s to answer is listened to again once the opening minute is over", async () => {
+    const h = setup();
+    await h.hub.start();
+    await pass(10_000);
+    Object.assign(h.next, { does: "answer late", lateMs: 5_000 });
+    h.lose();
+    await pass(STREAM_LIMITS.relistenQuickMs);
+    expect(h.reorgs()).toEqual([]);
+    await pass(STREAM_LIMITS.relistenSlowMs + 5_000);
+    expect(h.reorgs()).toHaveLength(1);
+    await h.hub.stop();
+  });
+
+  test("an outage longer than the ping timeout raises the warning once and sends no pings; the ping after it clears the warning", async () => {
+    const h = setup();
+    await h.hub.start();
+    await pass(10_000);
+    h.next.does = "refuse";
+    h.lose();
+    await pass(300_000);
+    expect(h.alerts).toEqual(["raise streamListen"]);
+    expect(h.pings.sent).toBe(0);
+    h.next.does = "answer";
+    await pass(STREAM_LIMITS.relistenSlowMs + STREAM_LIMITS.pingMs);
+    expect(h.alerts).toEqual(["raise streamListen", "clear streamListen"]);
+    expect(h.reorgs()).toHaveLength(1);
+    await h.hub.stop();
+  });
+
+  test("what an older connection still reports is ignored", async () => {
+    const h = setup();
+    await h.hub.start();
+    h.hear(100);
+    const old = h.conns[0]?.on as ListenerEvents;
+    h.lose();
+    await pass(2_000);
+    old.onNotify(h.pool(200));
+    old.onClose(new Error("closed again"));
+    await pass(5_000);
+    h.hear(101);
+    await pass(50);
+    expect(h.conns).toHaveLength(2);
+    expect(h.blocks()).toEqual([100, 101]);
+    expect(h.reorgs()).toHaveLength(1);
+    await h.hub.stop();
+  });
+
+  test("the gap counts from the last block before the loss, also when a newer one arrives before it is announced", async () => {
+    const h = setup();
+    await h.hub.start();
+    h.hear(100);
+    await pass(10_000);
+    h.next.after = { steps: 1, run: (on) => on.onNotify(h.pool(5_000)) };
+    h.lose();
+    await pass(100);
+    expect(h.blocks()).toEqual([100, 5_000]);
+    expect(h.reorgs()).toEqual([{ type: "reorg", fromBlock: 36 }]);
+    await h.hub.stop();
+  });
+
+  test("a connection that closes right after its LISTEN is replaced, whatever the moment", async () => {
+    for (let steps = 1; steps <= 12; steps++) {
+      const h = setup();
+      await h.hub.start();
+      await pass(10_000);
+      h.next.after = { steps, run: (on) => on.onClose(new Error("closed")) };
+      h.lose();
+      await pass(50);
+      h.next.after = null;
+      await pass(10_000);
+      expect([steps, h.conns.map((c) => c.ended)]).toEqual([steps, [1, 1, 0]]);
+      expect(h.reorgs().length).toBeGreaterThan(0);
+      await h.hub.stop();
+    }
+  });
+
+  test("stop() during an outage, between two tries or in the middle of one: no further try, no gap, nothing left open", async () => {
+    for (const does of ["refuse", "hang"] as const) {
+      const h = setup();
+      await h.hub.start();
+      await pass(10_000);
+      h.next.does = does;
+      h.lose();
+      await pass(4_000);
+      expect(h.conns.at(-1)?.ended).toBe(does === "refuse" ? 1 : 0); // between two tries; in the middle of one
+      await h.hub.stop();
+      const n = h.conns.length;
+      h.next.does = "answer";
+      await pass(60_000);
+      expect([does, h.conns.length]).toEqual([does, n]);
+      expect(h.conns.every((c) => c.ended === 1)).toBe(true);
+      expect(h.reorgs()).toEqual([]);
+    }
+  });
+
+  test("stop() does not wait for a connection that never closes", async () => {
+    const h = setup();
+    h.next.endHangs = true;
+    await h.hub.start();
+    let stopped = false;
+    void h.hub.stop().then(() => {
+      stopped = true;
+    });
+    await pass(STREAM_LIMITS.stopTimeoutMs);
+    expect(stopped).toBe(true);
   });
 });

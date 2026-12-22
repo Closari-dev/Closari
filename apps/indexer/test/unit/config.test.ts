@@ -19,6 +19,14 @@ describe("loadIndexerConfig", () => {
     ]);
     expect(c.launchDate).toBeUndefined();
   });
+  test("ALERT_WEBHOOK_URL_CRITICAL and _WARN, each falling back to ALERT_WEBHOOK_URL", () => {
+    const ALERT_WEBHOOK_URL = "https://hook.example/both";
+    const ALERT_WEBHOOK_URL_WARN = "https://hook.example/warn";
+    expect(loadIndexerConfig(base).alertWebhooks).toEqual({});
+    expect(
+      loadIndexerConfig({ ...base, ALERT_WEBHOOK_URL, ALERT_WEBHOOK_URL_WARN }).alertWebhooks,
+    ).toEqual({ critical: ALERT_WEBHOOK_URL, warn: ALERT_WEBHOOK_URL_WARN });
+  });
   test("START_BLOCK is required on every chain (D8)", () => {
     const { START_BLOCK: _, ...rest } = base;
     expect(() => loadIndexerConfig(rest)).toThrow(/START_BLOCK is required/);
@@ -50,5 +58,27 @@ describe("loadIndexerConfig", () => {
     expect(() => loadIndexerConfig({ ...base, RPC_ARCHIVE: "yes" })).toThrow(
       /RPC_ARCHIVE must be true or false/,
     );
+  });
+  test("a malformed DATABASE_URL is refused with the other problems, and nothing of it is shown", () => {
+    let msg = "";
+    try {
+      loadIndexerConfig({
+        ...base,
+        DATABASE_URL: "postgres://closari:s3cret/b@127.0.0.1:18632/closari",
+        RPC_BATCH_SIZE: "0",
+      });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("DATABASE_URL must be a postgres://");
+    expect(msg).toContain("RPC_BATCH_SIZE");
+    expect(msg).not.toContain("s3cret");
+  });
+  test("TIMELOCK_FINAL_DELAY_BY is a day that exists", () => {
+    const by = (x: string) => loadIndexerConfig({ ...base, TIMELOCK_FINAL_DELAY_BY: x });
+    expect(loadIndexerConfig(base).timelockFinalDelayBy).toBeUndefined();
+    expect(by("2027-01-18").timelockFinalDelayBy).toBe("2027-01-18");
+    for (const bad of ["soon", "2027-02-30", "18.01.2027"])
+      expect(() => by(bad)).toThrow(/TIMELOCK_FINAL_DELAY_BY must be a day/);
   });
 });

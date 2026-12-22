@@ -49,6 +49,7 @@ export function DepositRisk({ pool }: { pool: Pool | null }) {
         <b>You can lose part or all of a deposit.</b> The pool return can be negative, and no
         insurance covers it. {poolCopy.CONTRACT_REVIEW}
       </p>
+      <p>{poolCopy.EXITS_SHIFT_RISK}</p>
       <p>
         While markets hold reserved budgets, a withdrawal can have to wait in the queue. If the
         issuer of USDG pauses the coin, nobody can deposit or withdraw until it resumes.
@@ -130,6 +131,7 @@ export function Loss({ pool }: { pool: Pool }) {
           The pool return can be negative, on one day and over a month: many markets can lose on the
           same day. No insurance covers the pool. {poolCopy.CONTRACT_REVIEW}
         </p>
+        <p>{poolCopy.EXITS_SHIFT_RISK}</p>
         <p>
           A market is listed only while all reserved budgets stay within{" "}
           {bpsToPct(pool.limits.maxReservedBps)} of the pool. Reserved USDG cannot be withdrawn: an

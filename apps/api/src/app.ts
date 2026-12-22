@@ -39,7 +39,7 @@ export function createApp(deps: ApiDeps, procs = ALL_PROCS): Hono<Env> {
         "a trusted proxy sent no X-Real-IP: its clients share one rate-limit bucket until the proxy sets it (a loopback health check without X-Real-IP also triggers this)";
       deps.log("warn", msg);
       deps.alerts
-        .raise("proxyNoRealIp", "proxyNoRealIp", "warn", msg)
+        .raise("proxyNoRealIp", "proxyNoRealIp", msg)
         .catch((e) => deps.log("warn", "alert failed", { error: safeErrorText(e) }));
     }
     c.set("client", client);

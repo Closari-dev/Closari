@@ -1,14 +1,18 @@
-import { createAlerts, jsonLogger } from "@closari/service";
-import { ConfigError, loadConfig } from "./config.ts";
+import { createAlerts, jsonLogger, ServiceConfigError } from "@closari/service";
+import { checkKeeper } from "./check.ts";
+import { loadConfig } from "./config.ts";
 import { safeErrorText, tickHealth } from "./errors.ts";
 import { createKeeper } from "./keeper.ts";
+
+// Before anything starts: a check opens no port, sends nothing and writes nothing.
+if (process.argv.includes("--check")) process.exit(await checkKeeper(process.env, process.argv));
 
 const log = jsonLogger();
 
 /** A failed start ends the process with one line and exit code 1, never with the error itself: viem's full message
  *  holds the RPC URL, and with it a provider key. A ConfigError names settings, not their values: it says so in full. */
 function refuse(e: unknown): never {
-  const known = e instanceof ConfigError;
+  const known = e instanceof ServiceConfigError;
   log("error", known ? "keeper refused to start" : "keeper failed to start", {
     error: known ? e.message : safeErrorText(e),
   });
@@ -17,7 +21,7 @@ function refuse(e: unknown): never {
 
 async function start() {
   const cfg = loadConfig(process.env);
-  const alerts = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
+  const alerts = createAlerts({ log, webhooks: cfg.alertWebhooks });
   return { cfg, alerts, keeper: await createKeeper(cfg, { log, alerts }) };
 }
 
@@ -37,6 +41,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
+const watchdog = setInterval(() => keeper.watch(), 30_000);
 let failures = 0;
 while (!stopping) {
   try {
@@ -54,7 +59,8 @@ while (!stopping) {
     // safeErrorText, never String(e): viem's full message can hold the RPC URL and its provider key.
     const error = safeErrorText(e);
     log("error", "tick failed", { error, failures });
-    if (h.alert) alerts.raise("tickFailed", "keeper ticks failing", { error, failures });
+    if (h.alert) alerts.raise("tickFailed", null, "keeper ticks failing", { error, failures });
   }
   await Bun.sleep(cfg.tickSeconds * 1_000);
 }
+clearInterval(watchdog);

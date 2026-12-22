@@ -187,7 +187,7 @@ describe("wording", () => {
     const price = { finalKind: "settled", dayVoid: "NONE", anyFinal: true } as const;
     const refused = { ...price, dayVoid: "STALE" } as const;
     const expired = { finalKind: "expired", dayVoid: "NO_PRICE", anyFinal: true } as const;
-    const at = (recomputeOk: boolean | null, level: 1 | 2 | 3 = 2) => ({ level, recomputeOk });
+    const at = (recomputeOk: boolean | null, flagsRead = false) => ({ flagsRead, recomputeOk });
     expect(recomputeText(at(true), price)).toBe(
       "Outcome recomputed from the price: matches the on-chain result",
     );
@@ -200,7 +200,7 @@ describe("wording", () => {
       expect(recomputeText(at(true), { ...refused, dayVoid })).toMatch(
         /^This record says that an? /,
       );
-      expect(recomputeText(at(true, 3), { ...refused, dayVoid })).toBe(
+      expect(recomputeText(at(true, true), { ...refused, dayVoid })).toBe(
         "Every market recomputed as void: matches the on-chain result",
       );
     }
@@ -331,6 +331,7 @@ describe("disagreement", () => {
     level: 1,
     ok: true,
     checks: [],
+    flagsRead: false,
     notes: [],
     recomputeOk: true,
     rpc: "none",

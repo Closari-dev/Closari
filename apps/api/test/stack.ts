@@ -134,6 +134,7 @@ export async function startStack(port: number, env: Record<string, string> = {})
       RPC_URL: chain.rpc,
       FACTORY_ADDRESS: factory,
       RELAYER_PRIVATE_KEY: keyOf(5),
+      RELAY_PUBLIC_TEST_ACCOUNTS: "true",
       ...env,
     };
     const deps = await openApi(loadApiConfig(fullEnv), { log: () => {} });

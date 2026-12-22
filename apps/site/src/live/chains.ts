@@ -3,7 +3,7 @@ import type { ChainId, LiveConfig } from "./config.ts";
 
 export const CHAIN_NAMES: Readonly<Record<ChainId, string>> = {
   4663: "Robinhood Chain",
-  31337: "Local devnet",
+  31337: "Closari test network",
 };
 
 export function chainFor(cfg: LiveConfig): Chain {
@@ -19,5 +19,5 @@ export function chainFor(cfg: LiveConfig): Chain {
 }
 
 export function networkLabel(cfg: LiveConfig): string {
-  return cfg.chainId === 31337 ? "Local devnet \u00b7 test tokens" : CHAIN_NAMES[cfg.chainId];
+  return cfg.chainId === 31337 ? "Test network" : CHAIN_NAMES[cfg.chainId];
 }

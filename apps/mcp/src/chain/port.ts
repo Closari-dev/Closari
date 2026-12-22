@@ -61,19 +61,17 @@ function rawRevertName(e: unknown): string | undefined {
 }
 
 /** Every chain error as a fixed code (D33): a decoded revert is SIMULATION_REVERTED with its name only; anything
- *  else is CHAIN_UNAVAILABLE. The error's own text never passes: it can hold the RPC URL.
+ *  else is CHAIN_UNAVAILABLE, a node's internal error (-32603) too, which viem reports as a revert with the node's text
+ *  as its reason. The error's own text never passes: it can hold the RPC URL.
  *
  *  `details.absent` is core's `proof.isRevert` on the original error: true only for the contract's own answer (a
- *  revert or an empty return), never for out of gas or a node's gas cap, which viem can also report as a revert with
- *  a reason. Only the settlement verifier reads it (ChainReader.proofReader); tool output leaves it out (errors.ts). */
+ *  revert or an empty return), false for a revert known by its data alone. Only the settlement verifier reads it (ChainReader.proofReader); tool output leaves it out (errors.ts). */
 export function chainFailure(e: unknown): ApiFailure {
   if (e instanceof ApiFailure) return e;
-  const name = revertName(e) ?? rawRevertName(e);
+  const absent = proof.isRevert(e);
+  const name = (absent ? revertName(e) : undefined) ?? rawRevertName(e);
   if (name)
-    return new ApiFailure("SIMULATION_REVERTED", CHAIN_REVERTED, 0, {
-      error: name,
-      absent: proof.isRevert(e),
-    });
+    return new ApiFailure("SIMULATION_REVERTED", CHAIN_REVERTED, 0, { error: name, absent });
   return new ApiFailure("CHAIN_UNAVAILABLE", MCP_MESSAGES.CHAIN_UNAVAILABLE, 0);
 }
 

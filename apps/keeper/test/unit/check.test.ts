@@ -1,0 +1,93 @@
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { contractAt, fakeRpc } from "@closari/service/testing";
+
+const HOOK = "https://hooks.check.invalid/services/T0k3nT0k3n";
+const KEY = `0x${"5e".repeat(32)}`;
+const a = fakeRpc({ path: "/v2/Pr0viderKey1" });
+const b = fakeRpc({ path: "/v2/Pr0viderKey2", hostname: "localhost" });
+afterAll(() => {
+  for (const r of [a, b]) r.stop();
+});
+beforeEach(() => {
+  for (const r of [a, b]) {
+    Object.assign(r, { chainId: 4663, age: 1, balance: 10n ** 18n, deployed: true, broken: false });
+    r.asked.clear();
+  }
+});
+const env = (over: Record<string, string> = {}) => ({
+  RPC_URL: a.url,
+  RPC_URL_SECONDARY: b.url,
+  KEEPER_PRIVATE_KEY: KEY,
+  FACTORY_ADDRESS: contractAt(0xf0),
+  START_BLOCK: "900",
+  MAX_FEE_GWEI: "1",
+  ALERT_WEBHOOK_URL: HOOK,
+  ...over,
+});
+async function check(env: Record<string, string>, ...args: string[]) {
+  const p = Bun.spawn(
+    [process.execPath, join(import.meta.dir, "../../src/main.ts"), "--check", ...args],
+    {
+      env: { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "", ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [out, err, code] = await Promise.all([
+    new Response(p.stdout).text(),
+    new Response(p.stderr).text(),
+    p.exited,
+  ]);
+  return { out, err, code, missing: out.split(/\r?\n/).filter((l) => l.startsWith("  MISSING")) };
+}
+
+describe("keeper --check", () => {
+  test("passes, ends, sends nothing, and shows no setting", async () => {
+    const r = await check(env(), "4663");
+    expect([r.missing, r.err, r.code]).toEqual([[], "", 0]);
+    expect(r.out).toContain("keeper check passed");
+    expect(r.out).toMatch(/gas money of 0x[0-9a-fA-F]{40} \(1\.0000 ETH\)/);
+    expect(r.out).not.toMatch(/Pr0vider|T0k3n|5e5e5e|check\.invalid/);
+    for (const x of [a, b])
+      expect([...x.asked].filter((m) => /send|Transaction|getLogs/.test(m))).toEqual([]);
+  }, 30_000);
+
+  test("names everything that does not hold in one run", async () => {
+    b.age = 600;
+    a.balance = 49n * 10n ** 15n;
+    const r = await check(env({ ALERT_WEBHOOK_URL: "" }), "4663");
+    expect(r.code).toBe(1);
+    expect(r.missing).toHaveLength(3);
+    expect(r.missing[0]).toMatch(/RPC_URL_SECONDARY: its newest block is 60\d s old/);
+    expect(r.missing[1]).toContain("ALERT_WEBHOOK_URL_CRITICAL is not set");
+    expect(r.missing[2]).toContain("it holds 0.0490 ETH and needs 0.0500 ETH");
+  }, 30_000);
+
+  test("the wanted chain decides which settings are needed, whatever the RPC serves", async () => {
+    a.chainId = b.chainId = 31337;
+    const { MAX_FEE_GWEI: _, ...rest } = env();
+    const r = await check(rest, "4663");
+    expect(r.missing[0]).toContain("MAX_FEE_GWEI is required on chain 4663");
+    const wrong = await check(env(), "4663");
+    expect(wrong.missing.join()).toContain("RPC_URL: it serves chain 31337, not 4663");
+    expect((await check(env(), "mainnet")).missing.join()).toContain("must be a chain id");
+  }, 30_000);
+
+  test("a key that belongs to another service", async () => {
+    const r = await check(env({ DATABASE_URL: "postgres://closari_api:x1x2x3@h/closari" }), "4663");
+    expect(r.missing[0]).toContain("DATABASE_URL is not the keeper's");
+    expect(r.out).not.toContain("x1x2x3");
+  }, 30_000);
+
+  test("the devnet without a chain id", async () => {
+    // Its clock is not the wall's, it has one RPC, and nobody is paged.
+    Object.assign(a, { chainId: 31337, age: 90_000 });
+    const r = await check({
+      RPC_URL: a.url,
+      KEEPER_PRIVATE_KEY: KEY,
+      FACTORY_ADDRESS: contractAt(0xf0),
+    });
+    expect([r.missing, r.code]).toEqual([[], 0]);
+  }, 30_000);
+});

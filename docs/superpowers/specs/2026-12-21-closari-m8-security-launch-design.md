@@ -96,7 +96,7 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D24 | Pool seed | Not part of the deploy. The seed multisig deposits after the configuration executes, starting with canary budgets | DeployLocal seeds from the deployer |
 | D25 | Dry runs | CI: a 4663 fork at `latest` on the public RPC, the example manifest, stub multisigs, no broadcast to 4663, then the post-deploy and post-config checks. Before the real broadcast: the same run with the real manifest on a host that reaches 4663 | none |
 | D26 | Canary day | The Backend §11 one-day dry run is a mainnet day with 50 USDG budgets after the real deploy; budgets rise through the timelock only after every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn | Backend §11 M8 acceptance; amended by the Chainlink settlement design |
-| D27 | Production host | Production services run on a dedicated host, not the shared devnet host, under a non-sudo service user with systemd hardening. Signed container images are deferred after launch; a deploy is a pinned commit with a frozen lockfile | Backend §10 containers |
+| D27 | Production host | Amended 2026-12-21 by the user: production runs on the shared host and replaces the devnet there once it is validated; there is no dedicated host. The two never run together, and each keeps its data (`infra/shared-host/production`). The services run under a non-sudo service user with systemd hardening. Signed container images are deferred after launch; a deploy is a pinned commit with a frozen lockfile | Backend §10 containers |
 | D28 | Deploy user (M1 (e)) | The site deploy key gets an `rrsync` forced command limited to the web root; the `deploy` user leaves the `docker` group; required reviewers on the `production` environment (a GitHub UI step for the team) | M1 open decision (e), carried by M4 |
 | D29 | Backend upgrade | Hono 5 and postgres.js 4. The stream gets its own single-connection LISTEN client, so it no longer reaches into postgres.js internals on any version. If postgres.js 4 blocks this, stay on 3.4.x and record why | M5a P8 |
 | D30 | Confirmations | On 4663 the indexer refuses `CONFIRMATIONS=0` unless `RPC_PINNED_BACKEND=true` (the operator states the RPC is one node). The 4663 default comes from measurement (§7.2) | M5a D11 and the Task 4 risk |
@@ -440,7 +440,10 @@ From M4 §10, all done in M8b (D41):
 ### 7.8 Host, deploy user and CI
 
 - Production units run as a `closari` service user with no sudo and systemd hardening (`ProtectSystem=strict`,
-  `NoNewPrivileges`, `PrivateTmp`, memory limits), on a dedicated host (D27). The shared host stays the devnet.
+  `NoNewPrivileges`, `PrivateTmp`, a system call filter, memory limits), on the shared host in place of the devnet
+  (D27, amended). `prepare-mainnet.sh` sets everything up beside the running devnet, `switch-to-mainnet.sh` replaces it
+  and refuses unless every service's `--check` passes, `switch-to-devnet.sh` is the way back. nginx and the MCP server
+  reach the API from loopback addresses of their own, because other projects run on the same host.
 - M1 (e) (D28): `infra/README.md` documents the `rrsync` forced command for the site key, removes `deploy` from the
   `docker` group, and lists the GitHub settings the team must set (required reviewers on `production`, branch
   protection).
@@ -636,7 +639,7 @@ sign-off are team items.
 | Production domains, DNS and TLS for site, API and MCP | team | yes |
 | RPC providers: an archive primary and a second provider | team | yes |
 | Explorer API access for verification | team | yes |
-| Dedicated production host; hot-spare host on separate infrastructure | team | yes |
+| The shared host switched over to mainnet (D27, amended); hot-spare host on separate infrastructure | team | yes |
 | Keeper, spare and relayer ETH; bounty fund; relayer caps | team | yes |
 | Alert routes (on-call channel) and uptime provider; backup target | team | yes |
 | Real-wallet manual test run on the devnet (M5b §12) | team | yes |
@@ -763,7 +766,7 @@ user broadcast.
 - Legal review of the access list; the geo and ASN data source and its licence.
 - Engaging, paying and coordinating the external reviewer; the sign-off.
 - The WalletConnect project id; domains, DNS and TLS; RPC providers (archive and second); explorer access.
-- Provisioning the production and spare hosts; the on-call channel; the uptime provider; the backup target.
+- The go-ahead for the switch on the shared host; provisioning the spare host, on separate infrastructure; the on-call channel; the uptime provider; the backup target.
 - Funding the keeper, spare, relayer and bounty balance.
 - GitHub settings: required reviewers on `production`, branch protection, secrets.
 - The launch-day market check of Backend §13 item 4, and any public claim that depends on it.

@@ -696,8 +696,9 @@ describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)"
     // Not a shortfall ("a read failed" would be false): its own alert, warn because the token state (the void at the
     // bell) was not confirmed at level 3. Nothing is stuck in a rebuild loop.
     await monitorAlerts(ix);
-    expect(await proofAlerts(t)).toEqual([`proofLevelSameBlock:${S.token}:${S.day}:warn`]);
-    const [sb] = await t.sql`select msg, detail from alerts where code = 'proofLevelSameBlock'`;
+    expect(await proofAlerts(t)).toEqual([`proofLevelSameBlockToken:${S.token}:${S.day}:warn`]);
+    const [sb] =
+      await t.sql`select msg, detail from alerts where code = 'proofLevelSameBlockToken'`;
     expect(String(sb?.msg)).toContain("the settlement block itself changed");
     expect(sb?.detail).toMatchObject({ unset: "token", level: 2 });
     expect(

@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# The whole switch to mainnet and back on a machine that is thrown away afterwards (a CI runner): the real scripts, systemd,
+# nginx, database container and services, against a made-up chain 4663 (rehearsal-rpc.ts). It shows what test.sh cannot:
+# that Bun runs under every limit of the units.
+#
+#   CLOSARI_REHEARSAL=disposable infra/shared-host/production/rehearse.sh
+#
+# It creates a user and writes to /etc, /opt and /var: never run it on a machine that is kept. Needs passwordless sudo.
+# The logs are the runner's, not root's.
+# shellcheck disable=SC2024
+set -euo pipefail
+if [ "${CLOSARI_REHEARSAL:-}" != disposable ] || [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "only on a disposable CI runner"
+  exit 1
+fi
+SRC=$(cd "$(dirname "$0")/../../.." && pwd)
+MAIN=/opt/closari-mainnet
+REPO=$MAIN/repo
+HERE=$REPO/infra/shared-host/production
+RPC_PORT=18999
+WEB_PORT=18680
+FACTORY=0x00000000000000000000000000000000000000f0
+UNITS=(closari-mainnet-indexer closari-mainnet-api closari-mainnet-mcp closari-mainnet-keeper)
+step() { printf '\n######## %s\n' "$*"; }
+fail() { echo "FAIL: $*"; exit 1; }
+# has <text> <part>. Not "command | grep -q": grep ends at the match, and with pipefail the command's broken pipe would count.
+has() { [[ $1 == *"$2"* ]]; }
+show() {
+  local u
+  for u in "${UNITS[@]}"; do
+    echo "---- $u"
+    systemctl status "$u" --no-pager --lines 0 2>/dev/null | head -n 5 || true
+    sudo journalctl -u "$u" -n 25 --no-pager -o cat 2>/dev/null || true
+  done
+}
+passed=0
+ended() { [ "$passed" = 1 ] || show; }
+trap ended EXIT
+
+step "What the operator brings: the checkout, Bun, the dependencies, the site build, the deployment"
+sudo install -d -o "$(id -un)" "$MAIN" "$MAIN/bin"
+git clone --quiet --no-local "$SRC" "$REPO"
+install -m 755 "$(readlink -f "$(command -v bun)")" "$MAIN/bin/bun"
+(cd "$REPO" && bun install --frozen-lockfile)
+mkdir -p "$REPO/apps/site/dist/assets"
+echo '<!doctype html><title>rehearsal</title>' >"$REPO/apps/site/dist/index.html"
+echo "export const factory='$FACTORY'" >"$REPO/apps/site/dist/assets/index.js"
+echo 'add_header X-Rehearsal "mainnet" always;' >"$REPO/apps/site/dist/security-headers.conf"
+printf '{"chainId":4663,"addresses":{"factory":"%s"},"block":900,"staking":null}\n' "$FACTORY" >"$REPO/contracts/deployments/4663.json"
+
+step "A chain, and a devnet and a vhost as the host has them"
+echo "127.0.0.1 rpc-a.test rpc-b.test alerts.test" | sudo tee -a /etc/hosts >/dev/null
+bun run "$SRC/infra/shared-host/production/rehearsal-rpc.ts" "$RPC_PORT" >"$RUNNER_TEMP/rpc.log" 2>&1 &
+printf '[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=multi-user.target\n' |
+  sudo tee /etc/systemd/system/closari-devnet.service >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl enable --now --quiet closari-devnet
+sudo install -d /etc/nginx/closari/devnet /var/www/closari
+echo devnet | sudo tee /var/www/closari/index.html >/dev/null
+echo 'location = /api/v1/status { return 200 "devnet"; }' | sudo tee /etc/nginx/closari/devnet/locations.conf >/dev/null
+echo 'add_header X-Rehearsal "devnet" always;' | sudo tee /etc/nginx/closari/devnet/headers.conf >/dev/null
+sudo ln -sfn /var/www/closari /etc/nginx/closari/devnet/site
+sudo ln -sfn devnet /etc/nginx/closari/active
+sudo tee /etc/nginx/sites-enabled/closari >/dev/null <<EOF
+map \$http_upgrade \$closari_connection_upgrade { default upgrade; '' close; }
+server {
+    listen 127.0.0.1:$WEB_PORT;
+    root /etc/nginx/closari/active/site;
+    include /etc/nginx/closari/active/locations.conf;
+    location / {
+        include /etc/nginx/closari/active/headers.conf;
+        try_files \$uri /index.html;
+    }
+}
+EOF
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t
+sudo systemctl start nginx
+sudo systemctl reload nginx
+
+step "Prepare"
+sudo "$HERE/prepare-mainnet.sh" --dry-run
+if id closari >/dev/null 2>&1; then fail "the dry run created the user"; fi
+sudo "$HERE/prepare-mainnet.sh"
+
+step "The settings: made-up keys, two hosts for the RPCs"
+set_key() { # <file> <key> <value>
+  sudo sed -i "s|^$2=.*|$2=$3|" "/etc/closari/$1.env"
+}
+for s in indexer api keeper; do set_key "$s" RPC_URL "http://rpc-a.test:$RPC_PORT/v2/rehearsal"; done
+for s in indexer keeper; do set_key "$s" RPC_URL_SECONDARY "http://rpc-b.test:$RPC_PORT/v2/rehearsal"; done
+for s in indexer api keeper; do
+  set_key "$s" ALERT_WEBHOOK_URL_CRITICAL https://alerts.test/critical
+  set_key "$s" ALERT_WEBHOOK_URL_WARN https://alerts.test/warn
+done
+set_key indexer CONFIRMATIONS 0
+set_key indexer REORG_WINDOW 64
+set_key indexer LAUNCH_DATE 2026-12-23
+set_key indexer TIMELOCK_FINAL_DELAY_BY 2026-12-30
+set_key api POOL_OPENING_USDG 1000000
+set_key api RELAYER_PRIVATE_KEY "0x$(openssl rand -hex 32)"
+set_key keeper KEEPER_PRIVATE_KEY "0x$(openssl rand -hex 32)"
+set_key mcp MCP_ALLOWED_HOSTS localhost,127.0.0.1
+
+step "Without a backup the switch refuses, and the devnet goes on"
+if echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/refused.log" 2>&1; then fail "it did not refuse"; fi
+grep -q "a backup of the mainnet database" "$RUNNER_TEMP/refused.log" || fail "it does not name the backup"
+[ "$(grep -c '^  MISSING' "$RUNNER_TEMP/refused.log")" = 2 ] || { cat "$RUNNER_TEMP/refused.log"; fail "something else is missing too"; }
+systemctl is-active --quiet closari-devnet || fail "the devnet was stopped"
+
+step "Both backups, by their own unit, over ssh to this machine"
+age-keygen -o "$RUNNER_TEMP/backup.key" 2>/dev/null
+sudo sed -i "s|^BACKUP_AGE_RECIPIENT=.*|BACKUP_AGE_RECIPIENT=$(age-keygen -y "$RUNNER_TEMP/backup.key")|" /etc/closari/backup.env
+sudo sed -i "s|^BACKUP_TARGET=.*|BACKUP_TARGET=$(id -un)@127.0.0.1:./|" /etc/closari/backup.env
+sudo ssh-keygen -q -t ed25519 -N '' -f /etc/closari/backup/id_ed25519
+mkdir -p "$HOME/closari-copies" ~/.ssh
+printf 'restrict,command="/usr/bin/rrsync %s" %s\n' "$HOME/closari-copies" "$(sudo cat /etc/closari/backup/id_ed25519.pub)" >>~/.ssh/authorized_keys
+chmod 700 ~/.ssh
+chmod 600 ~/.ssh/authorized_keys
+sudo systemctl start ssh
+ssh-keyscan -t ed25519 127.0.0.1 2>/dev/null | sudo tee /etc/closari/backup/known_hosts >/dev/null
+for kind in nightly weekly; do
+  sudo systemctl start "closari-backup@$kind" || { sudo journalctl -u "closari-backup@$kind" -n 30 --no-pager -o cat; fail "the $kind backup"; }
+  age -d -i "$RUNNER_TEMP/backup.key" -o "$RUNNER_TEMP/$kind.dump" "$HOME"/closari-copies/closari-$kind-*.dump.age
+  [ "$(head -c 5 "$RUNNER_TEMP/$kind.dump")" = PGDMP ] || fail "the $kind copy is no dump"
+done
+sudo systemctl enable --now --quiet closari-backup-nightly.timer closari-backup-weekly.timer
+
+step "The switch, with each service's own check under its unit's limits"
+echo 4663 | sudo "$HERE/switch-to-mainnet.sh"
+
+step "The services run, and go on running"
+sleep 30
+for u in "${UNITS[@]}"; do
+  systemctl is-active --quiet "$u" || fail "$u does not run"
+  [ "$(systemctl show -p NRestarts --value "$u")" = 0 ] || fail "$u was restarted"
+  pid=$(systemctl show -p MainPID --value "$u")
+  grep -q '^Seccomp:[[:space:]]*2' "/proc/$pid/status" || fail "$u has no system call filter"
+  grep -q '^CapEff:[[:space:]]*0000000000000000' "/proc/$pid/status" || fail "$u holds a capability"
+  echo "$u: $(systemctl show -p MemoryCurrent --value "$u" | awk '{ printf "%d MB", $1 / 1048576 }')"
+done
+if systemctl is-active --quiet closari-devnet; then fail "the devnet still runs"; fi
+if has "$(sudo journalctl -u closari-mainnet-keeper -o cat)" '"tick failed"'; then fail "the keeper's ticks fail"; fi
+
+step "nginx serves mainnet"
+site=http://127.0.0.1:$WEB_PORT
+has "$(curl -fsS -D "$RUNNER_TEMP/headers" "$site/terminal/nvda")" rehearsal || fail "not the mainnet site"
+grep -qi '^x-rehearsal: mainnet' "$RUNNER_TEMP/headers" || fail "not the mainnet headers"
+status=$(curl -fsS "$site/api/v1/status")
+[[ $status =~ \"cursor\":\ *[0-9]+ ]] || fail "the API does not answer through nginx"
+# The made-up chain has no token, and the critical alert about that is the one thing that is wrong.
+has "$status" '"health":"noAssets"' || { echo "${status:0:300}"; fail "health does not say what is wrong, or says more"; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$site/testnet/rpc")" = 404 ] || fail "/testnet/ is still served"
+answer=$(curl -fsS -X POST "$site/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Host: localhost' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rehearsal","version":"0"}}}')
+has "$answer" serverInfo || fail "the MCP server does not answer through nginx"
+
+step "What a broken-into service could reach"
+inside() { # a command with the keeper's user and limits
+  local props=() line
+  while IFS= read -r line; do props+=(-p "$line"); done < <(
+    sed -n '/^\[Service\]/,/^\[/p' "$HERE/closari-mainnet-keeper.service" | grep -E '^[A-Z][A-Za-z]+=' | grep -vE '^(Exec|Restart)'
+  )
+  sudo systemd-run --quiet --wait --pipe --collect "${props[@]}" "$@"
+}
+# shellcheck disable=SC2016 # for the shell inside
+inside /bin/sh -c 'test -n "$RPC_URL"' || fail "the stand-in for a service does not start"
+if inside /bin/cat /etc/closari/api.env >/dev/null 2>&1; then fail "it reads the settings files"; fi
+if inside /bin/ls "$MAIN/pgdata" >/dev/null 2>&1; then fail "it reads the database's files"; fi
+if inside /usr/bin/touch "$REPO/x" 2>/dev/null; then fail "it writes to the checkout"; fi
+if inside /bin/ls /run/docker.sock >/dev/null 2>&1; then fail "it sees Docker's socket"; fi
+
+step "The devnet's deploy script keeps off"
+if "$REPO/infra/shared-host/deploy.sh" example.invalid; then fail "deploy.sh did not refuse"; fi
+
+step "Repeated while mainnet runs: its own ports are no obstacle"
+echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/repeat.log" 2>&1 || { cat "$RUNNER_TEMP/repeat.log"; fail "the repeated switch"; }
+
+step "And back"
+echo "stop mainnet" | sudo "$HERE/switch-to-devnet.sh"
+systemctl is-active --quiet closari-devnet || fail "the devnet does not run"
+for u in "${UNITS[@]}"; do if systemctl is-active --quiet "$u"; then fail "$u still runs"; fi; done
+[ "$(curl -fsS "$site/api/v1/status")" = devnet ] || fail "nginx does not serve the devnet"
+
+step "Forward once more: the data is still there"
+echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/again.log" 2>&1 || { cat "$RUNNER_TEMP/again.log"; fail "the second switch"; }
+[[ $(curl -fsS "$site/api/v1/status") =~ \"cursor\":\ *[0-9]+ ]] || fail "the API does not answer after the second switch"
+passed=1
+echo
+echo "rehearsal passed"

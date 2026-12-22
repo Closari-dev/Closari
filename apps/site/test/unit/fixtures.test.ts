@@ -247,7 +247,7 @@ describe("api fixtures", () => {
     );
     expect(keys(typed.builder.data)).toEqual(["accruals", "builder", "call", "claimable"]);
     expect(keys(typed.status.data)).toEqual(
-      ["alerts", "builds", "geofence", "indexer", "relay", "settlement", "usdg"].sort(),
+      ["alerts", "builds", "geofence", "health", "indexer", "relay", "settlement", "usdg"].sort(),
     );
     expect(keys(typed.status.data.alerts)).toEqual(["open", "resolved7d"]);
     expect(keys(typed.stats.data)).toEqual(

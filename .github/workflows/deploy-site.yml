@@ -28,12 +28,19 @@ jobs:
         env:
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: rsync -az --delete apps/site/dist/ "$VPS_USER@$VPS_HOST:/srv/closari/site/"
-      - name: reload caddy
-        env:
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: ssh "$VPS_USER@$VPS_HOST" "cd /srv/closari/infra && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile"
+        # The key is tied to the web root on the host (rrsync, infra/README.md): there "./" is that folder, and a plain
+        # command is refused with a line of rrsync's own. Only that line lets the job go on: a key that runs commands,
+        # a host that does not answer or any other reply stops it, because --delete would empty the wrong folder.
+        run: |
+          reply=$(ssh "$VPS_USER@$VPS_HOST" true 2>&1) || true
+          case "$reply" in
+            *rrsync*) ;;
+            *)
+              echo "::error::no proof that the deploy key is tied to the web root (infra/README.md, step 1): nothing was sent"
+              exit 1
+              ;;
+          esac
+          rsync -az --delete apps/site/dist/ "$VPS_USER@$VPS_HOST:./"
       - name: remove ssh key
         if: always()
         run: rm -f ~/.ssh/id_ed25519

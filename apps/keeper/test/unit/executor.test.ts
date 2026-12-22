@@ -11,15 +11,17 @@ import {
   type Hex,
   HttpRequestError,
   parseAbi,
+  TransactionNotFoundError,
 } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { ERROR_ABI, housePoolAbi } from "../../src/abis.ts";
 import { Executor, HINT_RETRY_MS, HINT_TRIES } from "../../src/executor.ts";
 import type { Action } from "../../src/planner.ts";
-import { addr, CLOSE, day, snap } from "./fixtures.ts";
+import { addr, CLOSE, D, day, snap, T1 } from "./fixtures.ts";
 
 const POOL = addr(0xb001);
 const MARKET = addr(0x1000);
-const HASH = `0x${"11".repeat(32)}` as Hex;
+const ACCOUNT = privateKeyToAccount(`0x${"11".repeat(32)}`);
 
 function reverted(errorName: string) {
   const data = encodeErrorResult({ abi: ERROR_ABI, errorName, args: [] } as never);
@@ -50,6 +52,7 @@ function harness(
 ) {
   const alerts = createAlerts({ log: jsonLogger(() => {}), clock: () => 0 });
   let n = 0;
+  let nonce = 0;
   const calls: Record<string, unknown>[] = [];
   const client = {
     readContract: read,
@@ -61,11 +64,19 @@ function harness(
       return { request: p };
     },
     estimateContractGas: async () => 100_000n,
-    waitForTransactionReceipt: async () => ({ ...receipt, gasUsed: 90_000n }),
+    getBlock: async () => ({ baseFeePerGas: 1n, gasLimit: 2n ** 50n }),
+    estimateMaxPriorityFeePerGas: async () => 0n,
+    getTransactionCount: async () => nonce,
+    getTransaction: async ({ hash }: { hash: Hex }) => {
+      throw new TransactionNotFoundError({ hash });
+    },
+    sendRawTransaction: async () => {
+      nonce++;
+    },
+    getTransactionReceipt: async () => ({ ...receipt, gasUsed: 90_000n }),
   };
-  const wallet = { writeContract: async () => HASH };
   const ex = new Executor({
-    clients: { client, wallet, account: { address: addr(0xc0) }, chainId: 31337 } as never,
+    clients: { client, account: ACCOUNT, chainId: 31337 } as never,
     contracts: { pool: POOL } as never,
     rounds: null,
     log: jsonLogger(() => {}),
@@ -73,7 +84,7 @@ function harness(
     cfg: { txTimeoutSeconds: 30 } as never,
     hintRetryMs,
   });
-  return { ex, alerts, simulations: () => n, calls };
+  return { ex, alerts, client, simulations: () => n, calls };
 }
 
 const MASK = (1n << 64n) - 1n;
@@ -117,7 +128,7 @@ describe("executor", () => {
     expect(await h.ex.run(sweep, snap())).toMatchObject({
       status: "skipped",
       errorName: "AlreadySwept",
-      hash: HASH,
+      hash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
       gasUsed: 90_000n,
     });
     expect(h.simulations()).toBe(2);
@@ -206,8 +217,7 @@ describe("executor", () => {
       ],
       proxy(mined),
     );
-    const c3 = h3.ex as unknown as { c: { waitForTransactionReceipt: () => Promise<unknown> } };
-    c3.c.waitForTransactionReceipt = async () => ({
+    h3.client.getTransactionReceipt = async () => ({
       status: receipts++ === 0 ? "reverted" : "success",
       logs: [],
       gasUsed: 1n,
@@ -235,7 +245,9 @@ describe("executor", () => {
       errorName: "BadRound",
     });
     expect(h.simulations()).toBe(HINT_TRIES);
-    expect(h.alerts.sent.map((x) => x.key)).toEqual(["action:settleClose:BadRound"]);
+    expect(h.alerts.sent.map((x) => x.key)).toEqual([
+      `action:settleClose:BadRound:${d.token}:${d.dayId}`,
+    ]);
     // Other actions are not retried in place.
     const other = harness({ status: "success", logs: [] }, [reverted("BadRound"), null]);
     expect((await other.ex.run(sweep, snap())).status).toBe("alert");
@@ -308,7 +320,7 @@ describe("listDay while the asset's feed cannot be read", () => {
     for (const read of [answers, down]) {
       const h = harness(ok, [listing()], read);
       expect((await h.ex.run(a, snap())).status).toBe("alert");
-      expect(h.alerts.sent.map((x) => x.key)).toEqual(["action:listDay:Error"]);
+      expect(h.alerts.sent.map((x) => x.key)).toEqual([`action:listDay:Error:${T1}:${D + 2}`]);
     }
   });
 

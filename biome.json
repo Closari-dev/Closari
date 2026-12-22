@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
-    "includes": ["packages/**", "scripts/**", "apps/keeper/**", "apps/indexer/**", "apps/api/**", "apps/mcp/**", "apps/replay/**", "apps/site/src/live/**", "apps/site/src/app/**", "apps/site/test/**", "apps/site/vite.config.ts", "!**/node_modules", "!packages/core/src/abi", "!packages/db/drizzle"]
+    "includes": ["packages/**", "scripts/**", "apps/keeper/**", "apps/indexer/**", "apps/api/**", "apps/mcp/**", "apps/replay/**", "apps/testnet/**", "apps/site/src/live/**", "apps/site/src/app/**", "apps/site/test/**", "apps/site/vite.config.ts", "infra/**/*.ts", "!**/node_modules", "!packages/core/src/abi", "!packages/db/drizzle"]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "linter": { "enabled": true, "rules": { "recommended": true } }

@@ -14,7 +14,7 @@ export const getPool = defineTool({
     // Read from the chain by the API. An API without the field, or a failed read, gives no number.
     const t = (r.data as { timelock?: { minDelaySeconds?: unknown } | null }).timelock;
     const delay = typeof t?.minDelaySeconds === "number" ? t.minDelaySeconds : null;
-    const summary = `House pool state. ${poolCopy.delayText(delay)} ${poolCopy.CONTRACT_REVIEW}`;
+    const summary = `House pool state. ${poolCopy.delayText(delay)} ${poolCopy.EXITS_SHIFT_RISK} ${poolCopy.CONTRACT_REVIEW}`;
     return { summary, data: r.data, meta: r.meta };
   },
 });

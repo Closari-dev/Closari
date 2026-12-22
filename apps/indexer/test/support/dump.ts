@@ -1,4 +1,5 @@
 import { CHAIN_TABLES, type Sql } from "@closari/db";
+import { aggregateDue } from "../../src/aggregate.ts";
 
 /** Per table, the columns that depend on when a process ran (wall clock, or the block a job happened to run at).
  *  Chain columns of the same name (settlements, close_settlements and close_rounds `updated_at`) are compared. */
@@ -21,6 +22,9 @@ export async function dump(
   sql: Sql,
   tables: readonly string[] = DUMP_TABLES,
 ): Promise<Record<string, string[]>> {
+  // It would compare now and then, and fail now and then: price_1m is refreshed in the background.
+  if (tables.includes("price_1m") && (await aggregateDue(sql)))
+    throw new Error("a refresh of price_1m is due: wait for aggregateRefreshed(ix) before dump()");
   const out: Record<string, string[]> = {};
   for (const t of tables) {
     const where = t === "pool_snapshots" ? "where trigger = 'event'" : "";

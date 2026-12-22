@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import { AGGREGATE_FROM } from "../../src/aggregate.ts";
 import { firstCatchUpChecks } from "../../src/indexer.ts";
 import { checkMeta, MetaMismatchError, resetChainTables } from "../../src/meta.ts";
 import { A, SCENARIO as S, seedScenario, stubReader, testCtx } from "../support/index.ts";
@@ -53,7 +54,7 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     const d = await freshDatabase();
     try {
       const ix = await seedScenario(d);
-      await ix.alerts.raise("noAssets", "noAssets", "critical", "x");
+      await ix.alerts.raise("noAssets", "noAssets", "x");
       await firstCatchUpChecks(ix);
       const [a] =
         await d.sql`select resolved_at is not null as resolved from alerts where key = 'noAssets'`;
@@ -67,7 +68,7 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     const d = await freshDatabase();
     try {
       const ix = await seedScenario(d);
-      await ix.alerts.raise("x", "x", "warn", "m");
+      await ix.alerts.raise("noAssets", "noAssets", "m");
       await d.sql`insert into service_state (key, value) values ('indexer.halted', '{"block":1}')`;
       await d.sql`insert into service_state (key, value) values ('relay.paused', 'false')`;
       await d.sql`insert into api_keys (key_hash, key_prefix) values ('\\x01', 'cls_abcd')`;
@@ -75,7 +76,8 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
       for (const tb of ["trades", "markets", "indexer_cursor", "block_hashes", "indexer_meta"])
         expect((await d.sql.unsafe(`select count(*)::int as n from ${tb}`))[0]?.n).toBe(0);
       expect((await d.sql`select count(*)::int as n from alerts`)[0]?.n).toBe(0);
-      expect((await d.sql`select key from service_state`).map((r) => r.key)).toEqual([
+      expect((await d.sql`select key from service_state order by 1`).map((r) => r.key)).toEqual([
+        AGGREGATE_FROM, // price_1m still shows the trades that are gone: its refresh is due
         "relay.paused",
       ]);
       expect((await d.sql`select count(*)::int as n from api_keys`)[0]?.n).toBe(1);

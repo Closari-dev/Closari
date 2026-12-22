@@ -359,6 +359,10 @@ describe("chain errors (D33): fixed codes, never the error text or the URL", () 
 const PORT = 18_840;
 const rpcCalls: { method: string; params: unknown[] }[] = [];
 let rpcMode: "ok" | "down" = "ok";
+const HALTED = encodeErrorResult({ abi: iLMSRMarketAbi, errorName: "Halted" });
+/** What the node answers to eth_call and, when it is not the default, to eth_estimateGas. */
+const REVERTS = { code: 3, message: "execution reverted", data: HALTED as string | undefined };
+let callError = REVERTS;
 const rpc = Bun.serve({
   hostname: "127.0.0.1",
   port: PORT,
@@ -381,13 +385,11 @@ const rpc = Bun.serve({
         case "eth_getBlockByNumber":
           return ok({ number: "0x3e8", timestamp: "0x6b49d200", hash: pad("0x01", { size: 32 }) });
         case "eth_call":
-          return err(
-            3,
-            "execution reverted",
-            encodeErrorResult({ abi: iLMSRMarketAbi, errorName: "Halted" }),
-          );
+          return err(callError.code, callError.message, callError.data);
         case "eth_estimateGas":
-          return ok("0x5208");
+          return callError === REVERTS
+            ? ok("0x5208")
+            : err(callError.code, callError.message, callError.data);
         case "eth_getLogs": {
           const p = b.params[0] as { fromBlock: string; toBlock: string };
           if (BigInt(p.toBlock) - BigInt(p.fromBlock) + 1n > 100n)
@@ -405,6 +407,34 @@ afterAll(() => rpc.stop(true));
 
 describe("viemPort (a real viem client against a local stand-in)", () => {
   const url = `http://127.0.0.1:${PORT}/v2/rpc-secret-key`;
+  const both = async (e: typeof callError) => {
+    rpcMode = "ok";
+    callError = e;
+    try {
+      const port = viemPort(url, { timeoutMs: 2_000 });
+      return [
+        await failure(port.read({ address: M1, abi: iLMSRMarketAbi, functionName: "state" })),
+        await failure(port.estimateGas({ from: OWNER, to: M1, data: "0x" })),
+      ].map((f) => [f.code, f.details?.error]);
+    } finally {
+      callError = REVERTS;
+      rpcCalls.length = 0;
+    }
+  };
+  test.each(["Internal error", "header not found", "gas required exceeds allowance (50000000)"])(
+    "a node's internal error (-32603, %s) is CHAIN_UNAVAILABLE, not a revert",
+    async (message) => {
+      const down = ["CHAIN_UNAVAILABLE", undefined];
+      expect(await both({ code: -32603, message, data: undefined })).toEqual([down, down]);
+    },
+  );
+  test("a revert whose data comes under -32603 is still the contract's answer", async () => {
+    const halted = ["SIMULATION_REVERTED", "Halted"];
+    expect(await both({ code: -32603, message: "execution reverted", data: HALTED })).toEqual([
+      halted,
+      halted,
+    ]);
+  });
   test("reads, head, gas and chain id; reverts decode; outages are CHAIN_UNAVAILABLE without the URL", async () => {
     rpcMode = "ok";
     const port = viemPort(url, { timeoutMs: 2_000 });

@@ -29,7 +29,7 @@ import {
   parseAbiItem,
 } from "viem";
 import { isRevert } from "../src/proof/reader.ts";
-import { safeErrorText } from "./safe-error.ts";
+import { hideUrl, safeErrorText } from "./safe-error.ts";
 
 /** The launch tick ($0.50) from `contracts/config/assets.4663.json`, the default for the scale guard. */
 export const LAUNCH_TICK_PRICE8 = 50_000_000n;
@@ -418,6 +418,7 @@ if (import.meta.main) {
     console.error("RPC_4663 is not set");
     process.exit(1);
   }
+  hideUrl(rpc);
   try {
     process.exit(await main(rpc));
   } catch (e) {

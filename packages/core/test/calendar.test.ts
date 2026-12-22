@@ -60,8 +60,8 @@ describe("NYSE calendar", () => {
     expect(s).not.toBeNull();
     if (!s) return;
     expect(s.openTs).toBe(1795444200);
-    expect(haltTs(s)).toBe(1795467600 - 600);
-    expect(rampStartTs(s)).toBe(1795467600 - 600 - 1800);
+    expect(haltTs(s)).toBe(1795444200); // trading ends at the open
+    expect(rampStartTs(s)).toBe(1795444200 - 1800);
   });
 
   test("day ids round-trip and ranges are bounded", () => {

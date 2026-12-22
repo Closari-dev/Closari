@@ -5,6 +5,7 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import { ApiClient, type Forward } from "./api/client.ts";
+import { fetchFrom } from "./api/source.ts";
 import { type ChainReader, chainReaderFor } from "./chain/reader.ts";
 import { API_KEY_RE, type McpConfig } from "./config.ts";
 import { inCidrs, isIp, normalizeIp } from "./http/cidr.ts";
@@ -61,6 +62,7 @@ export function createHttpApp(
   const log = o.log ?? jsonLogger((l) => process.stderr.write(`${l}\n`));
   const chain = o.chain !== undefined ? o.chain : chainReaderFor(cfg, log);
   const breaker = new ApiBreaker();
+  const apiFetch = o.fetch ?? (cfg.apiSource ? fetchFrom(cfg.apiSource) : undefined);
   const handler = createMcpHandler(
     (ctx) => {
       const caller = decodeCaller(ctx.requestInfo?.headers.get(CALLER_HEADER) ?? null);
@@ -71,7 +73,7 @@ export function createHttpApp(
         apiKey: caller.apiKey,
         forward: { ip: caller.ip, country: caller.country, region: caller.region, asn: caller.asn },
         headerNames: cfg.outHeaders,
-        fetch: o.fetch,
+        fetch: apiFetch,
       });
       return createServer({ api, cfg, log, chain, breaker });
     },

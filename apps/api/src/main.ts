@@ -1,8 +1,12 @@
 import { jsonLogger, safeErrorText } from "@closari/service";
+import { checkApi } from "./check.ts";
 import { type ApiConfig, loadApiConfig } from "./config.ts";
 import { type ApiDeps, openApi, SchemaTooOldError } from "./deps.ts";
 import { serveApi } from "./serve.ts";
 import { StreamHub } from "./stream.ts";
+
+// Before anything starts: a check opens no port, sends nothing and writes nothing.
+if (process.argv.includes("--check")) process.exit(await checkApi(process.env, process.argv));
 
 const log = jsonLogger();
 

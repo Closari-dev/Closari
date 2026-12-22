@@ -1,0 +1,23 @@
+{
+  "name": "@closari/testnet",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "start": "bun run src/main.ts",
+    "mirror": "bun run src/mirror/main.ts"
+  },
+  "dependencies": {
+    "@closari/api": "workspace:*",
+    "@closari/core": "workspace:*",
+    "@closari/service": "workspace:*",
+    "viem": "2.58.4"
+  },
+  "devDependencies": {
+    "@closari/keeper": "workspace:*"
+  }
+}

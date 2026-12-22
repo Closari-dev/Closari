@@ -1,5 +1,6 @@
 export * from "./aggregates.ts";
 export * from "./alerts.ts";
+export * from "./check.ts";
 export * from "./client.ts";
 export * from "./codec.ts";
 export * from "./error-text.ts";

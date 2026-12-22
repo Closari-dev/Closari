@@ -20,6 +20,7 @@ export const STRICT_WORKSPACES = [
   "apps/site",
   "apps/mcp",
   "apps/replay",
+  "apps/testnet",
 ];
 
 export type PkgDeps = { path: string; deps: Record<string, string>; strict: boolean };

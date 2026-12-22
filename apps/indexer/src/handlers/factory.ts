@@ -72,7 +72,6 @@ export const FACTORY_HANDLERS: Record<string, Handler> = {
         pc.findings.push({
           code: "readUnavailable",
           key: `readUnavailable:dayInfo:${ev.tx}:${ev.logIndex}`,
-          severity: "warn",
           msg: "dayInfo returned no data for a listed day: the listing is stored flagged, without the factory's fields",
           detail: { token, dayId, block: ev.block },
         });
@@ -109,7 +108,6 @@ export const FACTORY_HANDLERS: Record<string, Handler> = {
         pc.findings.push({
           code: "startBlockAfterAssets",
           key: `startBlockAfterAssets:${token}`,
-          severity: "critical",
           msg: "a listed token was never seen in AssetSet: START_BLOCK is after the asset setup",
           detail: { token, dayId },
         });

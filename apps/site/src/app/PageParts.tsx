@@ -3,6 +3,7 @@ import { networkLabel } from "../live/chains.ts";
 import { useLive } from "./context.ts";
 import GeoBanner from "./GeoBanner.tsx";
 import NetworkGuard from "./NetworkGuard.tsx";
+import { TestMoney } from "./TestNetwork.tsx";
 import "../terminal.css";
 import "./pages.css";
 
@@ -27,6 +28,7 @@ export function Page({
         <h1>{title}</h1>
         {intro && <p className="live-page-intro">{intro}</p>}
       </header>
+      <TestMoney />
       {children}
     </main>
   );

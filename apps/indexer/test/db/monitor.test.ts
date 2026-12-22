@@ -55,7 +55,7 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
     const log = () => {};
     const sink = createAlerts({
       log,
-      webhookUrl: "https://hook.example",
+      webhooks: { critical: "https://hook.example", warn: "https://hook.example" },
       fetch: (async (_u: string | URL | Request, init?: RequestInit) => {
         posts.push(JSON.parse(String(init?.body)));
         return new Response("ok");
@@ -213,7 +213,7 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
       ],
     });
     await cheap.run(ix);
-    expect(await open()).toContain(`lateSettlement:${S.token}:${S.day + 7}:warn`);
+    expect(await open()).toContain(`lateSettlement:${S.token}:${S.day + 7}:critical`);
   });
 
   test("a trade at or after haltTs is stored and its finding is a critical alert", async () => {
@@ -238,7 +238,7 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
         ),
       ],
     });
-    for (const f of r.findings) await ix.alerts.raise(f.code, f.key, f.severity, f.msg, f.detail);
+    for (const f of r.findings) await ix.alerts.raise(f.code, f.key, f.msg, f.detail);
     const rows = await t.sql`select code, severity from alerts where code = 'lateTrade'`;
     expect(Array.from(rows)).toEqual([{ code: "lateTrade", severity: "critical" }]);
   });

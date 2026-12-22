@@ -5,7 +5,8 @@ import type { LiveConfig } from "../config.ts";
 export function createReader(cfg: LiveConfig, transport?: Transport): PublicClient {
   return createPublicClient({
     chain: chainFor(cfg),
-    transport: transport ?? http(cfg.rpcUrl, { batch: true }),
+    // 20 calls in one request: the test network's gateway takes no larger batch.
+    transport: transport ?? http(cfg.rpcUrl, { batch: { batchSize: 20 } }),
     pollingInterval: 1000,
   }) as PublicClient;
 }
