@@ -5,7 +5,7 @@ import type { StateName, VoidReasonName } from "./enums.ts";
 export const SETTLEMENT_RULE =
   "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.";
 export const HALT_RULE =
-  "Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day).";
+  "Trading ends at each market's haltTs, when the US market opens on that day (9:30 ET); the result follows after the close.";
 export const VOID_RULE =
   "The market is voided if a strike or range edge lies within 0.5% of the settlement price; if a split, dividend or other corporate action touches the stock token that day, or its price feed is paused; if the last round is more than about a day old, or is more than double or less than half the day's reference price; or if no usable round is recorded within two hours of the bell. A voided market pays every position at its void prices (its 60-minute average before the halt), not at cost. A guardian can also void a market before its halt, after an unscheduled exchange closure; its void prices are then the average over its whole trading life.";
 /** §11.9, exactly: tool descriptions, API copy and the site footnote. */
