@@ -707,7 +707,11 @@ describe("rules", () => {
   test("a value on its bound is allowed", () => {
     expect(
       problemsOf((m) => {
-        m.timelock.delaySeconds = 2_592_000;
+        m.timelock = {
+          launchDelaySeconds: 3_600,
+          delaySeconds: 2_592_000,
+          finalDelayBy: "2027-03-03",
+        };
         Object.assign(m.fees, { baseFeeBps: 200, rampMaxBps: 500 });
         m.fees.launchPeriod = { baseFeeBps: 200, endDate: "2027-03-19" };
         m.bounties = { close: "5000000", batch: "5000000", listing: "5000000" };
@@ -726,6 +730,8 @@ describe("rules", () => {
       }),
     ).toEqual([]);
     expect(problemsOf((m) => (m.fees.launchPeriod.endDate = "2027-02-18"))).toEqual([]);
+    expect(problemsOf((m) => (m.timelock.launchDelaySeconds = 172_800))).toEqual([]);
+    expect(problemsOf((m) => (m.timelock.finalDelayBy = "2027-02-18"))).toEqual([]);
     expect(problemsOf((m) => (m.template.strikeBps = []))).toEqual([]);
     expect(problemsOf((m) => (m.template.edgeBps = []))).toEqual([]);
   });
@@ -887,6 +893,41 @@ describe("rules", () => {
       team,
     ],
     // timelock
+    [
+      "a launch delay one second under an hour",
+      (m) => (m.timelock.launchDelaySeconds = 3_599),
+      "timelock.launchDelaySeconds",
+      /3600 \(1 hour\) to 172800 \(48 hours\)/,
+      team,
+    ],
+    [
+      "no launch delay",
+      (m) => (m.timelock.launchDelaySeconds = 0),
+      "timelock.launchDelaySeconds",
+      /3600/,
+      team,
+    ],
+    [
+      "a launch delay one second over 48 hours",
+      (m) => (m.timelock.launchDelaySeconds = 172_801),
+      "timelock.launchDelaySeconds",
+      /172800/,
+      team,
+    ],
+    [
+      "a final delay due on the launch day",
+      (m) => (m.timelock.finalDelayBy = "2027-02-17"),
+      "timelock.finalDelayBy",
+      /1 to 14 days after the launch date, 2027-02-17/,
+      team,
+    ],
+    [
+      "a final delay due 15 days after the launch",
+      (m) => (m.timelock.finalDelayBy = "2027-03-04"),
+      "timelock.finalDelayBy",
+      /1 to 14 days after the launch date, 2027-02-17/,
+      team,
+    ],
     [
       "a delay one second under 48 hours",
       (m) => (m.timelock.delaySeconds = 172_799),
@@ -1345,6 +1386,7 @@ describe("rules", () => {
         ["pool.seedAmount", team, undefined],
         ["pool.seedAmount", team, true],
       ]);
+      expect(problems[0]?.what).toStartWith("needed at launch, for the canary budgets: ");
       const canary = problems[0]?.what;
       expect(canary).toMatch(/canary.* 58666666667 .* 84 markets .* 92400000000 .*10% /);
       expect(canary).toContain("a higher pool.limits.maxBudgetBps, at most 200");
@@ -1414,6 +1456,7 @@ describe("rules", () => {
     for (const signoff of Object.values(m.signoffs) as RawManifest[]) signoff.date = "2026-10-01";
     m.signoffs.replay.windowEnd = windowEnd;
     m.fees.launchPeriod.endDate = calendar.isoOf(calendar.dayIdOf(date) + 14);
+    m.timelock.finalDelayBy = calendar.isoOf(calendar.dayIdOf(date) + 14);
     m.calendar.quarters = quarters;
   };
   const dates: [string, string, string, string[], RegExp, Problem["owner"]][] = [
@@ -1465,28 +1508,21 @@ describe("rules", () => {
     }
   });
 
-  test("the quarter of the latest possible canary day is needed too: its close, then the delay, before the launch day opens", () => {
-    // Apr 1 is a Thursday. Mar 30 closes under 48 hours before it opens, so the canary day is Mar 29 at the latest.
-    const problems = problemsOf(launchOn("2027-04-01", "2027-03-25", ["2027Q2"]));
-    expect(problems.map((p) => [p.item, p.owner])).toEqual([["calendar.quarters", team]]);
-    expect(problems[0]?.what).toMatch(/2027Q1.*canary day.*2027-03-29/);
-    expect(problemsOf(launchOn("2027-04-01", "2027-03-25", ["2027Q1", "2027Q2"]))).toEqual([]);
-    // Apr 5 is a Monday, and Friday Apr 2 closes more than 48 hours before it opens.
-    expect(problemsOf(launchOn("2027-04-05", "2027-03-29", ["2027Q2"]))).toEqual([]);
-    // A longer delay moves the canary day back into the quarter before.
-    const longer = problemsOf((m) => {
-      launchOn("2027-04-06", "2027-03-30", ["2027Q2"])(m);
-      m.timelock.delaySeconds = 7 * 86_400;
+  test("the launch day is the canary day, so its quarter is enough, whatever the delays", () => {
+    // Apr 1 opens a quarter: nothing before it is needed.
+    const launch = launchOn("2027-04-01", "2027-03-25", ["2027Q2"]);
+    expect(problemsOf(launch)).toEqual([]);
+    const longest = problemsOf((m) => {
+      launch(m);
+      Object.assign(m.timelock, { launchDelaySeconds: 172_800, delaySeconds: 2_592_000 });
     });
-    expect(longer.map((p) => p.item)).toEqual(["calendar.quarters"]);
-    expect(longer[0]?.what).toMatch(/2027-03-29/);
+    expect(longest).toEqual([]);
   });
 
-  test("a launch so early that the table holds no canary day and no replay end for it is for the tooling", () => {
+  test("a launch so early that the table holds no replay end for it is for the tooling", () => {
     const problems = problemsOf(launchOn("2026-11-03", "2026-10-27", ["2026Q4"]));
     expect(problems.map((p) => [p.item, p.owner])).toEqual([
       ["calendar.quarters[0]", tooling],
-      ["calendar.quarters", tooling],
       ["signoffs.replay.windowEnd", tooling],
     ]);
   });
@@ -1506,12 +1542,13 @@ describe("rules", () => {
       m.canary.budgetRange = "2000000001";
       m.bounties.close = "5000001";
       m.fees.baseFeeBps = 201;
-      m.timelock.delaySeconds = 1;
+      Object.assign(m.timelock, { launchDelaySeconds: 1, delaySeconds: 1 });
       m.multisigs.owner.owners = [synthetic(0x41), "REPLACE", synthetic(0x32)];
     });
     expect(problems.map((p) => [p.item, p.owner])).toEqual([
       ["multisigs.owner.owners[1]", team],
       ["multisigs.guardian.owners", team],
+      ["timelock.launchDelaySeconds", team],
       ["timelock.delaySeconds", team],
       ["fees.baseFeeBps", team],
       ["bounties.close", team],

@@ -25,8 +25,11 @@ export const SCHEMA_PATH = join(import.meta.dir, "../../infra/launch/manifest.sc
 const PINNED_FILE = "contracts/config/assets.4663.json";
 const PINNED: Readonly<Record<string, { token: string; clFeed: string }>> = pinnedAssets.assets;
 
+/** The timelock starts with no delay; the setup batch ends by setting the launch delay, and one later call the final one. */
+const MIN_LAUNCH_DELAY = 3_600;
 const MIN_TIMELOCK_DELAY = 172_800;
 const MAX_TIMELOCK_DELAY = 30 * 86_400;
+const FINAL_DELAY_MAX_DAYS = 14;
 const REPLAY_ENDS_DAYS_BEFORE_LAUNCH = 7;
 const LAUNCH_PERIOD_MAX_DAYS = 30;
 /** One $CLSR. A lower tier is taken for an amount in whole tokens. */
@@ -181,8 +184,14 @@ export const manifestSchema = section({
     seed: multisig("pool-seeding"),
   }),
   timelock: section({
+    launchDelaySeconds: whole(0).describe(
+      `timelock delay from the setup batch until the final one, ${MIN_LAUNCH_DELAY} to ${MIN_TIMELOCK_DELAY} seconds`,
+    ),
     delaySeconds: whole(0).describe(
-      `timelock delay, ${MIN_TIMELOCK_DELAY} to ${MAX_TIMELOCK_DELAY} seconds`,
+      `final timelock delay, once the launch is stable, ${MIN_TIMELOCK_DELAY} to ${MAX_TIMELOCK_DELAY} seconds`,
+    ),
+    finalDelayBy: date.describe(
+      `latest day for the final delay, 1 to ${FINAL_DELAY_MAX_DAYS} days after the launch date`,
     ),
   }),
   clsr: section({
@@ -244,8 +253,8 @@ export const manifestSchema = section({
     ).describe("quarters whose sessions the launch batch sets"),
   }),
   canary: section({
-    budgetAbove: amount.describe("canary budget of each ABOVE market, USDG base units"),
-    budgetRange: amount.describe("canary budget of the RANGE market, USDG base units"),
+    budgetAbove: amount.describe("budget of each ABOVE market on the launch day, USDG base units"),
+    budgetRange: amount.describe("budget of the RANGE market on the launch day, USDG base units"),
   }),
   signoffs: section({
     feeSplit: signed("the fee split", {
@@ -548,13 +557,26 @@ function checkMultisigs({ deployer, clsr, multisigs }: LaunchManifest, { team }:
     );
 }
 
-const isDelay = (seconds: number | Placeholder): seconds is number =>
-  !isPlaceholder(seconds) && seconds >= MIN_TIMELOCK_DELAY && seconds <= MAX_TIMELOCK_DELAY;
-function checkTimelock({ timelock: { delaySeconds } }: LaunchManifest, { team }: Collector) {
-  if (!isPlaceholder(delaySeconds) && !isDelay(delaySeconds))
+function checkTimelock({ timelock, launchDate }: LaunchManifest, { team }: Collector) {
+  const { launchDelaySeconds, delaySeconds, finalDelayBy } = timelock;
+  const outside = (seconds: number | Placeholder, least: number, most: number) =>
+    !isPlaceholder(seconds) && (seconds < least || seconds > most);
+  if (outside(launchDelaySeconds, MIN_LAUNCH_DELAY, MIN_TIMELOCK_DELAY))
+    team(
+      "timelock.launchDelaySeconds",
+      `must be ${MIN_LAUNCH_DELAY} (1 hour) to ${MIN_TIMELOCK_DELAY} (48 hours), in seconds`,
+    );
+  if (outside(delaySeconds, MIN_TIMELOCK_DELAY, MAX_TIMELOCK_DELAY))
     team(
       "timelock.delaySeconds",
       `must be ${MIN_TIMELOCK_DELAY} (48 hours) to ${MAX_TIMELOCK_DELAY} (30 days), in seconds`,
+    );
+  if (isPlaceholder(launchDate) || isPlaceholder(finalDelayBy)) return;
+  const days = calendar.dayIdOf(finalDelayBy) - calendar.dayIdOf(launchDate);
+  if (days < 1 || days > FINAL_DELAY_MAX_DAYS)
+    team(
+      "timelock.finalDelayBy",
+      `must be 1 to ${FINAL_DELAY_MAX_DAYS} days after the launch date, ${launchDate}`,
     );
 }
 
@@ -657,7 +679,7 @@ function checkSeed({ pool, template, assets, canary }: LaunchManifest, collect: 
   const problem = { item: "pool.seedAmount", owner: "team" } as const;
   const forCanary = shortfall(tokens.map(() => canary));
   if (forCanary)
-    problems.push({ ...problem, what: `too small for the canary budgets: ${forCanary}` });
+    problems.push({ ...problem, what: `needed at launch, for the canary budgets: ${forCanary}` });
   const forLaunch = shortfall(tokens);
   if (forLaunch)
     problems.push({
@@ -880,17 +902,6 @@ function checkCalendar(m: LaunchManifest, { team, tooling }: Collector) {
     team("calendar.quarters", "must follow each other, oldest to newest, each listed once");
   if (!quarters.includes(quarterOf(day)))
     team("launchDate", `${day} is in ${quarterOf(day)}, which calendar.quarters does not list`);
-  if (!session) return;
-  // The budgets rise through the timelock, after the canary day closes and before the launch day opens.
-  const { delaySeconds } = m.timelock;
-  const delay = isDelay(delaySeconds) ? delaySeconds : MIN_TIMELOCK_DELAY;
-  const canary = sessionUpTo(session.dayId - 1, (s) => s.closeTs + delay <= session.openTs);
-  if (!canary) tooling("calendar.quarters", `cannot be checked: the canary day is before ${TABLE}`);
-  else if (quarterOf(canary.iso) !== quarterOf(day) && !quarters.includes(quarterOf(canary.iso)))
-    team(
-      "calendar.quarters",
-      `must list ${quarterOf(canary.iso)} too: the canary day is ${canary.iso} at the latest`,
-    );
 }
 
 /** Everything that is missing or wrong in a manifest, all at once, in the order of its sections. */

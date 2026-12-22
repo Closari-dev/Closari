@@ -383,6 +383,20 @@
     "timelock": {
       "type": "object",
       "properties": {
+        "launchDelaySeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "timelock delay from the setup batch until the final one, 3600 to 172800 seconds"
+        },
         "delaySeconds": {
           "anyOf": [
             {
@@ -395,11 +409,27 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "timelock delay, 172800 to 2592000 seconds"
+          "description": "final timelock delay, once the launch is stable, 172800 to 2592000 seconds"
+        },
+        "finalDelayBy": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "latest day for the final delay, 1 to 14 days after the launch date"
         }
       },
       "required": [
-        "delaySeconds"
+        "launchDelaySeconds",
+        "delaySeconds",
+        "finalDelayBy"
       ],
       "additionalProperties": false
     },
@@ -998,7 +1028,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "canary budget of each ABOVE market, USDG base units"
+          "description": "budget of each ABOVE market on the launch day, USDG base units"
         },
         "budgetRange": {
           "anyOf": [
@@ -1011,7 +1041,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "canary budget of the RANGE market, USDG base units"
+          "description": "budget of the RANGE market on the launch day, USDG base units"
         }
       },
       "required": [

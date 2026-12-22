@@ -13,7 +13,7 @@
     "treasury": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
     "seed": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" }
   },
-  "timelock": { "delaySeconds": 172800 },
+  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "finalDelayBy": "REPLACE" },
   "clsr": { "stakingDeployer": "REPLACE", "token": null, "symbol": "CLSR", "holder": null },
   "staking": { "tiers": null },
   "fees": {

@@ -89,13 +89,13 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D17 | Halt time | The report computes the "decided by 15:50" rates (§6.6) for the ±1.5% ABOVE strikes and for RANGE markets, and recommends 15:50 or 15:30. The team signs it off. The external review proceeds at 15:50; a later change of `HALT_BEFORE_CLOSE` is a one-constant delta review | Backend §13 item 13; halt is a code constant |
 | D18 | Replay home | A new Bun workspace, `@closari/replay` (`apps/replay`); data in `replay/datasets/<id>/`, reports in `replay/reports/` | none |
 | D19 | Address method | A fresh deployer EOA at nonce 0 and plain `CREATE` at fixed nonces, libraries included. Every address is predicted from the deployer address before broadcast and committed | Backend §10 asks for CREATE2 salts; M1 §4.2 shows the calendar-factory cycle cannot use CREATE2 |
-| D20 | Roles at deploy | The timelock is initialised in the deploy itself: 48 h delay, no admin, proposer the owner multisig, executor open to anyone, cancellers the owner and guardian multisigs. Guardian, treasury and token recipient are constructor values. The deployer never holds a role, so there is nothing to renounce; the post-deploy check still proves it | Backend §8 "deploy, wire, renounce"; M1 obligation 7 |
-| D21 | Launch configuration | Calendar, assets (each with its `tieBandBps`), the template (no UP/DOWN), fees, bounties (close and batch), staking tiers, pool limits and listing bounty go through the timelock as one generated multisig batch, executable 48 h after it is proposed | DeployLocal uses a 0-delay timelock; amended by the Chainlink settlement design |
+| D20 | Roles at deploy | The timelock is initialised in the deploy itself: no delay yet (the setup batch of D21 ends by setting it), no admin, proposer the owner multisig, executor open to anyone, cancellers the owner and guardian multisigs. Guardian, treasury and token recipient are constructor values. The deployer never holds a role, so there is nothing to renounce; the post-deploy check still proves it | Backend §8 "deploy, wire, renounce"; M1 obligation 7 |
+| D21 | Launch configuration | Calendar, assets (each with its `tieBandBps`), the template (no UP/DOWN), fees, bounties (close and batch), staking tiers, pool limits and listing bounty go through the timelock as one generated multisig batch, proposed and executed right after the deploy, before any outside money is in the contracts. Its last call sets the timelock's delay to 1 hour for the launch period. One later call sets the final 48 hours, once the launch is stable and at most 14 days after it | User decision, 2026-12-22: the launch must not take a week (was: 48 h from the start); amended by the Chainlink settlement design |
 | D22 | Parameters | All deploy and launch values come from a launch manifest kept outside the repository; the repository holds its schema and a placeholder example (§8.1). Code constants (fee split, halt, caps, windows) are asserted against the manifest's sign-off, never set | none |
 | D23 | Fresh multisigs | The deploy refuses unless each multisig has code, nonce 0, the manifest's owners and threshold (proposal 3-of-5 owner, 2-of-4 guardian) and no owner shared with the other | Backend §8 "fails if either multisig has been used" |
 | D24 | Pool seed | Not part of the deploy. The seed multisig deposits after the configuration executes, starting with canary budgets | DeployLocal seeds from the deployer |
 | D25 | Dry runs | CI: a 4663 fork at `latest` on the public RPC, the example manifest, stub multisigs, no broadcast to 4663, then the post-deploy and post-config checks. Before the real broadcast: the same run with the real manifest on a host that reaches 4663 | none |
-| D26 | Canary day | The Backend §11 one-day dry run is a mainnet day with 400 USDG budgets per market after the real deploy (amended from 50 USDG, which is under the factory's least liquidity and opens no market, §8.1); budgets rise through the timelock only after every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn | Backend §11 M8 acceptance; amended by the Chainlink settlement design |
+| D26 | Canary day | The Backend §11 one-day dry run is the public launch day itself, with 400 USDG budgets per market (amended from 50 USDG, which is under the factory's least liquidity and opens no market, §8.1). There is no separate day before the launch. Budgets rise through the timelock the same evening, one hour after the proposal, and only after every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn | Backend §11 M8 acceptance; amended by the Chainlink settlement design |
 | D27 | Production host | Production services run on a dedicated host, not the shared devnet host, under a non-sudo service user with systemd hardening. Signed container images are deferred after launch; a deploy is a pinned commit with a frozen lockfile | Backend §10 containers |
 | D28 | Deploy user (M1 (e)) | The site deploy key gets an `rrsync` forced command limited to the web root; the `deploy` user leaves the `docker` group; required reviewers on the `production` environment (a GitHub UI step for the team) | M1 open decision (e), carried by M4 |
 | D29 | Backend upgrade | Hono 5 and postgres.js 4. The stream gets its own single-connection LISTEN client, so it no longer reaches into postgres.js internals on any version. If postgres.js 4 blocks this, stay on 3.4.x and record why | M5a P8 |
@@ -448,7 +448,7 @@ From M4 §10, all done in M8b (D41):
   The real manifest lives outside the repository; `LAUNCH_MANIFEST` gives its path. Secrets never go in it: it
   names environment variables, and the live check reads them.
 - Sections: chain (id 4663, RPC variable names, explorer); deployer address; multisigs (owner, guardian, treasury,
-  $CLSR distribution, seed) with owners and thresholds; timelock delay (172,800 s, refused if lower); token supply;
+  $CLSR distribution, seed) with owners and thresholds; timelock delays; token supply;
   staking tiers; fees (base, ramp, and the launch-period base fee with its end date); bounties (close, batch,
   listing); pool limits, seed amount and bounty-fund amount; template (strike and edge bps); assets per ticker
   (token, `clFeed`, tick, `tieBandBps`, two budgets, `volBps`); calendar quarters; canary budgets;
@@ -480,7 +480,9 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
 - **Rules.** Fees, bounties, pool limits, template, tie band and volatility within the contracts' bounds; token, feed and
   tick as pinned in `contracts/config/assets.4663.json`; canary budgets at or below the launch budgets; the signed fee split
   and halt equal to the code's; and:
-  - the timelock delay is 48 hours to 30 days;
+  - the timelock has two delays: `launchDelaySeconds`, 1 hour to 48 hours, from the setup batch on, and `delaySeconds`, 48
+    hours to 30 days, once the launch is stable. `finalDelayBy`, the latest day for the second, is 1 to 14 days after the
+    launch date;
   - each multisig asks for 2 signatures or more, and neither itself, the deployer nor the staking deployer is among its
     signers; the owner and guardian multisigs share no signer, and the owner multisig is no guardian signer;
   - the two RPC variables differ, and so do the two webhook variables; the explorer's URL and the variable of its key are
@@ -489,8 +491,7 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   - the launch-period base fee is not above the base fee, and it ends 1 to 30 days after the launch date;
   - no sign-off is dated after the launch date;
   - the launch date is a full trading day inside core's calendar table. The listed quarters follow each other without a gap
-    and hold the launch date and the latest possible canary day: the newest session whose close, plus the timelock delay, is
-    not after the opening of the launch day;
+    and hold the launch date, which is also the canary day (D26);
   - the replay window ends on the newest full trading day that is 7 days or more before the launch date (§6.2).
 - **Strikes against the tick.** The factory skips an ABOVE market whose strike rounds to zero, or to the same tick as the
   strike before it. Neighbouring strikes must be a whole tick apart at a reference price of 50 USD, which is 100 bps with the
@@ -542,8 +543,16 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
 
 - `LaunchConfig.s.sol` writes, from the manifest, one timelock `propose` call for the owner multisig as a
   transaction-builder JSON file: calendar sessions for the launch quarter, every asset, the template, fees,
-  bounties, staking tiers, pool limits and the listing bounty, all in one ERC-7821 batch. After 48 h anyone executes
-  it.
+  bounties, staking tiers, pool limits and the listing bounty, all in one ERC-7821 batch, and last
+  `Timelock.setMinDelay(launchDelaySeconds)`.
+- **Setup without a wait.** While the delay is 0, `propose` with delay 0 and `execute` work in the same block, also inside
+  one multisig transaction. Checked with a forge test on solady's `Timelock` and every call of the batch: 3.4 million gas
+  for 12 assets and 62 sessions, calldata not counted. If one call fails, all of them are undone and the delay stays 0.
+- **A new delay does not reach older proposals.** The timelock stores the time from which a proposal can be executed when it
+  is made. A proposal left over from the setup stays executable at once, by anyone, whatever the delay is later. So nothing
+  else is proposed while the delay is 0, and after both delay changes the check asks that no proposal is pending. The
+  owner or the guardian multisig cancels one that is.
+- Two later batches: the assets with the real budgets, and the one call that sets the final delay.
 - The guardian batch: `setSkip` for known ex-dividend and split dates (D46) from a team-supplied file, and
   `setListingPaused(true)` kept ready for incidents.
 - `apps/calendar` (D46): `calendar batch --quarter 2027Q2` builds the next quarter's sessions from core's tables and
@@ -552,13 +561,15 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
 ### 8.4 Checks
 
 - `test/fork/PostDeploy.t.sol` reads `deployments/4663.json` and the manifest, and asserts: every link and immutable
-  (the `_checkWiring` list of `DeployLocal`, extended); the timelock's delay, roles (no admin, proposer, open
+  (the `_checkWiring` list of `DeployLocal`, extended); the timelock's delay (0 until the setup batch), roles (no admin, proposer, open
   executor, cancellers) and that the deployer holds none; guardian, treasury, token supply and recipient; every code
   constant against the manifest's sign-offs (fee split 8,000 / 1,000 / 500 / 500, `HALT_BEFORE_CLOSE`, the caps,
   `CL_STALE_MAX`, `JUMP_FACTOR`, the band bounds `MIN_TIE_BAND_BPS` and `MAX_TIE_BAND_BPS`, `SETTLE_DELAY`,
   `SETTLE_WINDOW`); runtime code hashes equal to a reproducible local build
   (`bytecode_hash = "none"`); no asset listed and no session set before the batch.
-- `test/fork/PostConfig.t.sol` asserts, after the batch executes, that every configured value equals the manifest.
+- `test/fork/PostConfig.t.sol` asserts, after the batch executes, that every configured value equals the manifest, that
+  the timelock's delay is the one of the phase (never 0), and that no proposal is pending. It passes before money goes into
+  the pool and before anything is announced.
 - Both run in the dry runs and against the real deployment, and are the Backend §11 acceptance "post-deploy test
   proves the deployer has no roles and every parameter matches the spec".
 
@@ -567,7 +578,7 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
 - CI job `deploy-dry-run` (D25): anvil forks 4663 at `latest` from the public RPC; the example manifest's multisigs
   are etched with a minimal Safe-like stub at fresh addresses (owners, threshold, nonce 0); `DeployMainnet` runs
   against the fork node without `--broadcast` and then with broadcast to the local fork only; `PostDeploy` runs; the
-  launch batch is proposed and executed after a 48 h warp; `PostConfig` runs; a day is listed against a real proxy
+  setup batch is proposed and executed in one block; `PostConfig` runs; a day is listed against a real proxy
   at `latest` (no fixture needed).
 - Before the real broadcast, the operator repeats the run on a host that reaches 4663 with the real manifest. The
   runbook gives the commands; the output and the predicted file are attached to the go decision.
@@ -586,16 +597,25 @@ team item. The live launch check confirms that every address shows verified sour
    report gates met; review sign-off recorded; dry run on the real manifest passed; predicted addresses reviewed.
 2. **Deploy.** The user broadcasts `DeployMainnet` from the fresh deployer on a hardware or offline signer. Then
    `PostDeploy`, verification, and the deployer key is retired.
-3. **Configure.** The owner multisig proposes the launch batch with canary budgets (400 USDG per market, D26); 48 h
-   later anyone executes; `PostConfig`; the treasury funds the bounty balance; the seed multisig deposits. The seed must
+3. **Configure.** Right after the deploy the owner multisig proposes and executes the setup batch with canary budgets (400
+   USDG per market, D26), in one transaction. `PostConfig` passes: the delay is now 1 hour and no proposal is pending. Only
+   then the treasury funds the bounty balance and the seed multisig deposits. The seed must
    reach the canary amount of §8.1, which has 10% to spare, before the opening day is listed: the factory skips every
    market the pool refuses.
 4. **Services.** Indexer from the deploy block, API, keeper and hot spare on separate infrastructure, MCP; status
    page shows the cursor at the head; `launch:check --live` passes.
-5. **Canary day.** One trading day at canary budgets, 400 USDG per market. Pass: every token-day settles from a round
-   with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn. Then the pool is brought to the launch
-   amount of §8.1, with the same 10% to spare, and the owner multisig proposes the real budgets (48 h).
-6. **Launch day D.** `LAUNCH_DATE` set; the launch-period base fee in force; its end proposed 48 h ahead of D+14.
+5. **Launch day D, the canary day.** `LAUNCH_DATE` set; the launch-period base fee in force; canary budgets, 400 USDG per
+   market. Pass: every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above
+   warn.
+6. **Raise the budgets, the same evening.** The keeper lists the next day as soon as the last one is final, and a listed day
+   keeps its budgets. So the guardian pauses listings before D closes. After the pass the pool is brought to the launch
+   amount of §8.1, with the same 10% to spare, the owner multisig proposes the real budgets, and one hour later anyone
+   executes. Then the guardian resumes listings, at the latest 70 minutes before the next close. Without the pause the next day
+   still runs at canary budgets, and the real ones count from the day after.
+7. **Final delay.** Once the launch is stable, and by `finalDelayBy` at the latest, the owner multisig proposes the 48 hours;
+   one hour later anyone executes. `PostConfig` passes again, with no older proposal pending (§8.3). The site, the funds guide,
+   the MCP text and the README then say 48 hours.
+8. **End of the launch-period fee** on D+14: proposed ahead of it by the delay in force, 48 h if step 7 is done.
 
 `infra/runbook-incidents.md`:
 
@@ -605,7 +625,8 @@ team item. The live launch check confirms that every address shows verified sour
 - **Services.** Relay kill switch, keeper stop, API geofence to `strict`, site banner.
 - **Safety stops** (Backend §12): a recompute mismatch, an I1, I2 or I7 alert, the day-void stop or the void-loss
   stop: pause listings, then investigate.
-- **Bad proposal.** The owner or guardian multisig cancels it inside the 48 h window.
+- **Bad proposal.** The owner or guardian multisig cancels it before it can be executed: within one hour during the launch
+  period, within 48 h after it. Every proposal must raise an alert at once, or nobody knows that the hour has started.
 - **Rollback.** Contracts are immutable. A logic fault means pause listings, let live markets end, deploy a new
   version with a new manifest, and point services at it; old markets run to completion.
 - **Wind-down** (Backend §12): pause listings, markets settle, the queue empties at exact NAV, the keeper pushes
@@ -771,7 +792,7 @@ merge row are what it added.
 | Chainlink gates | Fork round location on the real SPY and NVDA proxies; the proxy shape and the aggregator agreeing with its proxy on every launch proxy; a bootstrap listing against a real proxy at `latest`; the D10 feed check on recorded answers (unit) and live in the fork job |
 | Replay | §6.8 |
 | Services | Upgrade suites; RLS role tests (the API cannot write indexer rows or keys); snapshot consistency under a concurrent indexer commit; index presence; alert-code literal check; config refusals on 4663; keeper pre-4663 items each with a unit or e2e test; restore drill |
-| Deploy | `DeployMainnet` refusals (wrong chain, nonce not 0, used multisig, shared owner, wrong threshold, codehash mismatch, delay under 48 h); prediction equals deployment; `PostDeploy` and `PostConfig` on the CI dry run; a planted wrong value in each manifest section fails `PostConfig` |
+| Deploy | `DeployMainnet` refusals (wrong chain, nonce not 0, used multisig, shared owner, wrong threshold, codehash mismatch, delays outside the manifest's rules); the setup batch proposed and executed in one block; `PostConfig` fails while the delay is 0 or a proposal is pending; prediction equals deployment; `PostDeploy` and `PostConfig` on the CI dry run; a planted wrong value in each manifest section fails `PostConfig` |
 | Launch check | The example manifest gives the exact refusal list; a complete synthetic manifest passes offline |
 | CI jobs | `static-analysis` adds Wake and the triage gate; `checks` adds `bun audit`; `services` adds `mcp:e2e`; new `deploy-dry-run`; `release.yml` manual; nightly adds the newest-day replay (D53) |
 
@@ -822,8 +843,18 @@ user broadcast.
 - **Single API instance** and a hot relayer key at launch (D39); mitigated by the kill switches and caps.
 - **Multisig on 4663.** Whether the usual multisig contracts are deployed on 4663 is unconfirmed (U); if not, the
   team deploys them, and D23's checks still apply.
-- **Timelock delay.** Configuration lands at least 48 h after deploy, and every later change also waits 48 h; the
-  launch date must allow for the canary day and the budget change.
+- **Timelock delay.** Accepted by the user on 2026-12-22 for a launch without a week of waiting. During the launch period
+  whoever controls the owner multisig can change parameters after one hour, and pool deposits are open to anyone. In that
+  hour's proposal they can give a listed token a price feed of their own, raise the pool's limits to the caps, take the
+  guardian's right to cancel away and set the delay back to 0. Markets listed after that settle on that feed, and the pool
+  pays. An hour is short for depositors too: free cash can leave at once, the part that backs markets cannot. The same
+  holds after the launch period with 48 hours instead of one. What limits it:
+  - the hard caps in the contracts: one market gets 2% of the pool at most, and all open ones together 50%, which can be lost
+    again the next day; fees, bounties and the split have caps of their own; a day already listed keeps its feed;
+  - the guardian's cancel, which only helps if someone sees the proposal within the hour, so every proposal must raise an
+    alert that reaches the guardian's signers;
+  - the text next to the deposit form, which says that the delay is 1 hour now;
+  - `finalDelayBy`, the latest date for the 48 hours. No contract enforces it: the monitor alerts when it has passed.
 - **WalletConnect** widens the CSP when enabled; D47 limits it to that build.
 - **Legal risk** stays real and is not removed by the access list (Overview §10).
 - **Settlement precision** (Chainlink settlement design §16). The price is accurate to about ±0.5% of the market at
@@ -838,7 +869,7 @@ user broadcast.
 - **Feed operator control.** The proxy owner can switch aggregators (a new phase, possibly mis-scaled at the start:
   covered by the jump and scale guards and the phase alert), set an access controller (reads would revert, every
   day would end `NO_PRICE`: a critical alert, and listings pause), or change the deviation threshold (the step-size
-  alert and a timelocked band change, 48 h behind).
+  alert and a timelocked band change, one hour behind in the launch period and 48 h after it).
 - **Aggregator switch inside the settle window.** If the proxy owner switches aggregator after the bell and before
   the day settles, and the new aggregator already holds rounds at or before the bell, the stored price depends on
   whether the settlement lands before or after the switch. I18 holds (chain state at the settling block, never the
