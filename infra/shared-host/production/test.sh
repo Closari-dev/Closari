@@ -4,6 +4,8 @@
 # write down how they were called.
 #
 #   docker run --rm --network none -v "$PWD:/src:ro" ubuntu:24.04 bash /src/infra/shared-host/production/test.sh
+# ok() takes the result of the condition before it.
+# shellcheck disable=SC2319
 set -uo pipefail
 [ -f /.dockerenv ] || { echo "only in a disposable container"; exit 1; }
 SRC=$(cd "$(dirname "$0")" && pwd)
@@ -42,7 +44,7 @@ echo "systemctl $*" >>/tmp/calls
 u=${!#}; f=/tmp/units/${u%.service}
 case $1 in
   list-unit-files) [ -e "$f" ] || [ -e "/etc/systemd/system/$u" ] && echo "$u enabled" ;;
-  is-active) [ "$(cat "$f" 2>/dev/null)" = active ] ;;
+  is-active | is-enabled) [ "$(cat "$f" 2>/dev/null)" = active ] ;;
   disable) echo inactive >"$f" ;;
   enable) echo active >"$f" ;;
 esac
@@ -253,6 +255,12 @@ grep -q 'server { }' /etc/nginx/sites-enabled/otherproject; ok "another project'
 run_script switch-to-mainnet.sh 4663
 ok "a second run ends well" "$CODE"
 grep -q closari-devnet /var/lib/closari-switch/devnet-units; ok "it still knows what ran before the switch" $?
+
+# ---- the devnet's deploy script keeps off
+OUT=$(PATH="$BIN:$PATH" bash "$SRC/../deploy.sh" example.invalid 2>&1)
+CODE=$?
+[ "$CODE" = 1 ]; ok "deploy.sh refuses while mainnet is set up" $?
+has "and it names the way back" "switch-to-devnet.sh"
 
 # ---- the way back
 run_script switch-to-devnet.sh 4663

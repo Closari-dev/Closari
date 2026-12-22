@@ -30,6 +30,16 @@ PERMIT2=0x000000000022D473030F116dDEE9F6B43aC78BA3
 RELAYER_KEY_DEVNET=0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356 # anvil test account 7 (public)
 export PATH=$FOUNDRY_BIN:$HOME/.bun/bin:$PATH
 
+# Mainnet and the devnet use the same ports and the same memory: while mainnet is set up to run here, this script would
+# start the devnet beside it.
+for u in closari-mainnet-indexer closari-mainnet-api closari-mainnet-mcp closari-mainnet-keeper; do
+  if systemctl is-enabled --quiet "$u" 2>/dev/null || systemctl is-active --quiet "$u" 2>/dev/null; then
+    echo "$u is set up on this host, which serves mainnet: nothing was changed."
+    echo "The way back to the devnet is infra/shared-host/production/switch-to-devnet.sh."
+    exit 1
+  fi
+done
+
 if [ "$REDEPLOY" = "1" ]; then
   for u in closari-indexer closari-api closari-testnet closari-price-mirror; do
     st=$(systemctl show -p ActiveState --value "$u" 2>/dev/null || echo inactive)

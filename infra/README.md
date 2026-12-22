@@ -103,7 +103,7 @@ Every alert has a code with one severity. Each service posts its alerts to a web
 - `ALERT_WEBHOOK_URL_WARN` gets the warn ones: the same day is soon enough.
 - `ALERT_WEBHOOK_URL` stands in for either of the two that is not set. An `info` alert is never posted.
 
-The body is one JSON object with `alert` (the key: the code, often followed by the token, day or market it is about), `code`, `severity`, `msg` and the alert's own fields. A webhook URL is a secret: it belongs in the env files only, and the services never log it. A post that fails, or that the webhook answers with an error status, is tried once more; each failure is an `alert webhook failed` line in the log.
+The body is one JSON object with `alert` (the key: the code, often followed by the token, day or market it is about), `code`, `severity`, `msg` and the alert's own fields. A webhook URL is a secret: it belongs in the env files only, and the services never log it. A post that fails, or that the webhook answers with an error status, is tried again after 2, 10 and 30 seconds; each failure is an `alert webhook failed` line in the log. When all four tries failed, the alert is posted again once its check raises it a minute later or more.
 
 <!-- alert-table: generated from ALERT_CODES by `bun run scripts/docs/alert-table.ts --write` -->
 

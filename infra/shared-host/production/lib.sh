@@ -1,4 +1,6 @@
 # shellcheck shell=bash
+# The names below are for the scripts that read this file.
+# shellcheck disable=SC2034
 # Shared by prepare-mainnet.sh, switch-to-mainnet.sh and switch-to-devnet.sh. The host also serves other projects:
 # nothing here touches a unit or a container whose name does not start with "closari-", and no vhost is edited.
 
