@@ -1,4 +1,14 @@
-import { alertStore, openDb, SCHEMA_VERSION, type Sql, schemaVersion } from "@closari/db";
+import {
+  alertStore,
+  CHANNEL,
+  type Listener,
+  type ListenerEvents,
+  openDb,
+  openListener,
+  SCHEMA_VERSION,
+  type Sql,
+  schemaVersion,
+} from "@closari/db";
 import {
   AlertBook,
   buildId,
@@ -31,6 +41,8 @@ const PURGE_EVERY_MS = 600_000;
 export type ApiDeps = {
   cfg: ApiConfig;
   sql: Sql;
+  /** Opens a connection of its own that listens for the indexer's notifications (the stream hub's). */
+  listen(on: ListenerEvents): Listener;
   chainId: number;
   contracts: ServiceContracts;
   chain: ApiChain;
@@ -94,6 +106,7 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   const deps: ApiDeps = {
     cfg,
     sql: h.sql,
+    listen: (on) => openListener(cfg.databaseUrl, CHANNEL, on, { app: "closari-api-stream" }),
     chainId: rc.chainId,
     contracts,
     chain,

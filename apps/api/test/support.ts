@@ -1,4 +1,4 @@
-import { alertStore, type Sql } from "@closari/db";
+import { alertStore, CHANNEL, openListener, type Sql } from "@closari/db";
 import { CONTRACTS, SCENARIO as S } from "@closari/indexer/testing";
 import { AlertBook, createAlerts } from "@closari/service";
 import type { Address } from "viem";
@@ -45,6 +45,7 @@ export function stubChain(over: Partial<ApiChain> = {}): ApiChain {
   };
 }
 
+/** A test that starts a stream hub passes the URL of its database in `env`: the hub listens on its own connection. */
 export function testDeps(
   sql: Sql,
   over: Partial<ApiDeps> = {},
@@ -61,6 +62,7 @@ export function testDeps(
   return {
     cfg,
     sql,
+    listen: (on) => openListener(cfg.databaseUrl, CHANNEL, on),
     chainId: 31337,
     contracts: CONTRACTS,
     chain,
