@@ -14,6 +14,7 @@ fs_permissions = [
   { access = "read", path = "./test/vectors" },
   { access = "read", path = "./deployments" },
   { access = "read", path = "./config" },
+  { access = "read", path = "./launch" },
   { access = "read", path = "./test/fixtures" },
 ]
 
