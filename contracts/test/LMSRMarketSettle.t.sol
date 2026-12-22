@@ -158,7 +158,7 @@ contract LMSRMarketSettleTest is MarketFixture {
     function testFuzz_voidPrices_sumAtMostOne(uint256 s1, uint256 s2, uint256 dt) public {
         LMSRMarket r = _market(IMarketFactory.Kind.RANGE, _uniform(4), BUDGET);
         vm.warp(HALT - 3000);
-        _buy(r, alice, 1, bound(s1, 1e6, 300e6)); // inside the last hour: ≤ b/4 ≈ 360 shares per account
+        _buy(r, alice, 1, bound(s1, 1e6, 300e6)); // inside the void window
         vm.warp(HALT - bound(dt, 1, 2000));
         _buy(r, bob, 3, bound(s2, 1e6, 300e6));
         vm.warp(HALT);

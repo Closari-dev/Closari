@@ -100,7 +100,7 @@ contract LMSRMarketPropsTest is MarketFixture {
     /// Cumulatives equal a reference integration of the piecewise-constant floored prices.
     function test_twap_checkpoint_exact() public {
         LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
-        uint64[5] memory at = [CREATED + 50, OPEN - 10, OPEN + 60, HALT - 7_200, HALT - 3_600];
+        uint64[5] memory at = [CREATED + 50, HALT - 9_000, HALT - 7_200, HALT - 3_601, HALT - 3_600];
         uint256[2] memory ref;
         uint64 last = CREATED;
         uint256[] memory p = m.prices();

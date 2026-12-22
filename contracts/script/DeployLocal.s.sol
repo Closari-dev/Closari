@@ -156,7 +156,7 @@ contract DeployLocal is Script {
         address predFactory = vm.computeCreateAddress(deployer, n + 5);
         dep.calendar = new ExchangeCalendar(address(dep.timelock), predFactory);
         dep.allowList = new StockTokenAllowList(beacon, codehash, address(dep.timelock));
-        dep.pool = new HousePool(dep.usdg, predRouter, predFactory, address(dep.timelock));
+        dep.pool = new HousePool(dep.usdg, predRouter, predFactory, address(dep.timelock), deployer);
         dep.router =
             new FeeRouter(dep.usdg, address(dep.pool), predFactory, predOracle, address(dep.timelock), multisig);
         dep.oracle = new SettlementOracle(predFactory, address(dep.router), address(dep.timelock));
@@ -246,6 +246,7 @@ contract DeployLocal is Script {
         require(dep.pool.factory() == address(dep.factory), "pool factory");
         require(dep.pool.router() == address(dep.router), "pool router");
         require(dep.pool.timelock() == address(dep.timelock), "pool timelock");
+        require(dep.pool.depositor() == deployer, "pool depositor");
         require(address(dep.router.pool()) == address(dep.pool), "router pool");
         require(address(dep.router.factory()) == address(dep.factory), "router factory");
         require(dep.router.oracle() == address(dep.oracle), "router oracle");
@@ -322,17 +323,17 @@ contract DeployLocal is Script {
         tl.execute(MODE, exec);
     }
 
-    /// @dev First day that listDay accepts now: has a session, now < open (TooLate), and the previous
+    /// @dev First day that listDay accepts now: has a session, now + 1 h < open (TooLate), and the previous
     ///      trading day's close has passed (TooEarly, interface change 2026-11-21).
     function _nextListableDay(ExchangeCalendar cal) internal view returns (uint32) {
         uint32 today = uint32(block.timestamp / 86_400);
         for (uint32 d = today; d < today + 10; ++d) {
             IExchangeCalendar.Session memory s = cal.session(d);
-            if (s.closeTs == 0 || block.timestamp >= s.openTs) continue;
+            if (s.closeTs == 0 || block.timestamp + 3_600 >= s.openTs) continue;
             uint32 prev = cal.prevTradingDay(d, 10);
             if (prev == 0 || cal.session(prev).closeTs <= block.timestamp) return d;
         }
-        revert("no listable day in the next 10 days (now may be during a session)");
+        revert("no listable day in the next 10 days (now may be between an hour before an open and that day's close)");
     }
 
     function _cfg() internal view returns (string memory) {

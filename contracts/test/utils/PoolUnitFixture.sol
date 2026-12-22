@@ -17,6 +17,8 @@ abstract contract PoolUnitFixture is Test {
     address internal factory = makeAddr("factory");
     address internal router = makeAddr("router");
     address internal timelock = makeAddr("timelock");
+    uint256 internal constant DEPOSITOR_PK = 0x5EED;
+    address internal depositor = vm.addr(DEPOSITOR_PK);
     address internal lp1 = makeAddr("lp1");
     address internal lp2 = makeAddr("lp2");
     address internal lp3 = makeAddr("lp3");
@@ -33,7 +35,7 @@ abstract contract PoolUnitFixture is Test {
     function setUp() public virtual {
         vm.warp(T0);
         usdg = new MockUSDG();
-        hp = new HousePool(address(usdg), router, factory, timelock);
+        hp = new HousePool(address(usdg), router, factory, timelock, depositor);
         _track(lp1);
         _track(lp2);
         _track(lp3);
@@ -45,12 +47,13 @@ abstract contract PoolUnitFixture is Test {
         actors.push(who);
     }
 
+    /// @dev The depositor pays (M9 H3) and `who` receives the shares.
     function _deposit(address who, uint256 assets) internal returns (uint256 shares) {
         _track(who);
-        usdg.mint(who, assets);
-        vm.prank(who);
+        usdg.mint(depositor, assets);
+        vm.prank(depositor);
         usdg.approve(address(hp), assets);
-        vm.prank(who);
+        vm.prank(depositor);
         shares = hp.deposit(assets, who, 0);
         gDeposited += assets;
         _checkLedger();

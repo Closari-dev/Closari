@@ -29,7 +29,7 @@ contract FeeRouterTest is Test {
         usdg = new MockUSDG();
         fac = new StubFactory();
         address predictedRouter = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
-        hp = new HousePool(address(usdg), predictedRouter, address(fac), timelock);
+        hp = new HousePool(address(usdg), predictedRouter, address(fac), timelock, address(this));
         fr = new FeeRouter(address(usdg), address(hp), address(fac), oracle, timelock, treasury);
         assertEq(address(fr), predictedRouter, "router address prediction");
     }

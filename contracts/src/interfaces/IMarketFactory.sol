@@ -71,13 +71,13 @@ interface IMarketFactory {
     error NoMarketsOpened(address token, uint32 dayId);
 
     /// @notice Permissionless and non-payable. Lists all template markets for (token, dayId). Requires:
-    ///         !listingPaused; asset listed & genuine; session exists; now < openTs (TooLate); now >= closeTs of the
-    ///         previous trading day (looked up within 10 days; no bound if none exists); not listed yet; not skipped;
-    ///         !oraclePaused(); no pending multiplier change with effectiveAt <= closeTs + 3600; pool has no matured
-    ///         unprocessed withdrawals (QueuePending) and its deposits are not frozen, so every traded market of an
-    ///         earlier day is swept (SweepsPending, declared in MarketFactory); the previous trading day, if it was
-    ///         listed, is final (PreviousDayNotFinal). Reference: the asset proxy's latestRoundData() with 0 < answer
-    ///         <= int64 max (BadReferencePrice), updatedAt <= now and now - updatedAt <= CL_STALE_MAX
+    ///         !listingPaused; asset listed & genuine; session exists; now + 3600 < openTs (TooLate); now >= closeTs
+    ///         of the previous trading day (looked up within 10 days; no bound if none exists); not listed yet; not
+    ///         skipped; !oraclePaused(); no pending multiplier change with effectiveAt <= closeTs + 3600; pool has no
+    ///         matured unprocessed withdrawals (QueuePending) and its deposits are not frozen, so every traded market
+    ///         of an earlier day is swept (SweepsPending, declared in MarketFactory); the previous trading day, if it
+    ///         was listed, is final (PreviousDayNotFinal). Reference: the asset proxy's latestRoundData() with 0 <
+    ///         answer <= int64 max (BadReferencePrice), updatedAt <= now and now - updatedAt <= CL_STALE_MAX
     ///         (ReferenceStale), 20 × tickPrice8 <= answer <= 1,000,000 × tickPrice8 and, when the previous trading
     ///         day was listed and is not void, half its close <= answer <= twice its close (BadReferencePrice). A
     ///         close is never the reference itself. Reverts NoMarketsOpened if every template market is skipped, and
@@ -105,6 +105,7 @@ interface IMarketFactory {
     function setListingPaused(bool paused) external;
     /// @notice onlyGuardian. Per (token, dayId) listing skip; tokens[i] pairs with dayIds[i].
     function setSkip(address[] calldata tokens, uint32[] calldata dayIds, bool skip) external;
-    /// @notice onlyGuardian. Voids a market before its haltTs only (unscheduled closure).
+    /// @notice onlyGuardian. Voids a market before its haltTs only, which is the session's open: for an exchange
+    ///         closure known before it. A closure during the session has no guardian void (nobody can trade then).
     function guardianVoid(address market, bytes32 reasonHash) external;
 }

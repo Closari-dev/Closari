@@ -42,13 +42,9 @@ contract PoolE2ETest is PoolFixture {
         usdg.approve(address(fr), 100e6);
         fr.fundBounty(100e6);
 
-        // A second LP joins before the day and queues its exit.
-        usdg.mint(lp2, 10_000e6);
-        vm.prank(lp2);
-        usdg.approve(address(hp), 10_000e6);
+        // A second holder gets shares before the day and queues its exit.
         vm.warp(FRI_OPEN - 3 hours);
-        vm.prank(lp2);
-        uint256 s2 = hp.deposit(10_000e6, lp2, 0);
+        uint256 s2 = _lpDeposit(lp2, 10_000e6);
         deposited += 10_000e6;
         assertEq(s2, 10_000e6);
         vm.prank(lp2);

@@ -47,7 +47,7 @@ contract MarketFactoryListDayTest is Fixture {
         assertEq(above.edges[0], 19_100_000_000); // +1.5% of $188.12 → $191.00
         assertEq(above.openTs, FRI_OPEN);
         assertEq(above.closeTs, FRI_CLOSE);
-        assertEq(above.haltTs, FRI_CLOSE - 600);
+        assertEq(above.haltTs, FRI_OPEN, "trading ends when the session opens (M9 H1)");
         assertEq(above.createdTs, block.timestamp);
         assertEq(above.multiplierSnapshot, 1e18);
         assertEq(above.budget, BUDGET);
@@ -101,7 +101,7 @@ contract MarketFactoryListDayTest is Fixture {
     }
 
     function test_listingBoundary_lastAllowedSecond() public {
-        vm.warp(FRI_OPEN - 1);
+        vm.warp(FRI_OPEN - 3_601);
         _listAt(FRI, NVDA_PRICE);
         assertTrue(factory.hasMarkets(FRI));
     }
@@ -466,10 +466,11 @@ contract MarketFactoryListDayTest is Fixture {
         factory.listDay(address(nvda), FRI);
     }
 
-    /// Opening prices assume a full day of volatility, so a day cannot be listed once its session has opened.
-    function test_listing_endsWhenTheSessionOpens() public {
-        uint64[3] memory late = [FRI_OPEN, FRI_OPEN + 1, FRI_CLOSE - 1];
-        for (uint256 i; i < 3; ++i) {
+    /// No listing in the last hour before the halt (M9 H2): every market has a full fee ramp and a full 60-minute void
+    /// average, and nobody lists a day whose night is already known.
+    function test_listing_endsOneHourBeforeTheOpen() public {
+        uint64[4] memory late = [FRI_OPEN - 3_600, FRI_OPEN - 1, FRI_OPEN, FRI_CLOSE - 1];
+        for (uint256 i; i < 4; ++i) {
             vm.warp(late[i]);
             _post(NVDA_PRICE);
             vm.expectRevert(abi.encodeWithSelector(IMarketFactory.TooLate.selector, FRI));
@@ -477,6 +478,19 @@ contract MarketFactoryListDayTest is Fixture {
         }
         vm.warp(FRI_CLOSE); // that day is lost, the next one lists
         assertEq(_listAt(MON, NVDA_PRICE).length, 7);
+    }
+
+    /// An early close moves the bell, not the open: trading ends at the same minute (M9 H1).
+    function test_earlyCloseDay_haltsAtItsOpen() public {
+        uint32[] memory d = new uint32[](1);
+        IExchangeCalendar.Session[] memory e = new IExchangeCalendar.Session[](1);
+        (d[0], e[0]) = (FRI, IExchangeCalendar.Session(FRI_OPEN, FRI_OPEN + 12_600));
+        vm.prank(timelock);
+        calendar.setSessions(d, e);
+        ILMSRMarket.Config memory c = MockMarket(_listFri()[0]).config();
+        assertEq(c.openTs, FRI_OPEN);
+        assertEq(c.haltTs, FRI_OPEN);
+        assertEq(c.closeTs, FRI_OPEN + 12_600);
     }
 
     function test_refusals_depositsFrozen() public {
