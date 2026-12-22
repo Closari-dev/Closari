@@ -5,11 +5,13 @@ import { join } from "node:path";
 import {
   housePoolAbi,
   iUSDGAbi,
+  lMSRMarketAbi,
+  marketFactoryAbi,
   safeErrorText,
   stockTokenAllowListAbi,
   timelock,
 } from "@closari/core";
-import { formatUnits, type PublicClient } from "viem";
+import { type Address, formatUnits, isAddressEqual, type PublicClient } from "viem";
 import {
   BATCH_USAGE,
   type Batch,
@@ -28,6 +30,7 @@ import { PINNED } from "./input.ts";
 import { type Open, openDeployment } from "./open.ts";
 import { pendingLine, pendingProposals } from "./post-config.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
+import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
 
 /** Under contracts/. A rehearsal's files have a folder of their own, so that nobody signs one of them. */
 const folderOf = (mode: Open["mode"]) => (mode === "local" ? "launch/local" : "launch");
@@ -70,7 +73,7 @@ export function outOfOrder(
   chain: Pick<ChainState, "delay" | "pool">,
   pending: readonly { id: string }[],
 ): string | null {
-  if (kind.name === "pause") return null; // always possible
+  if (kind.name === "pause" || kind.name === "void") return null; // always possible
   const isSetUp = chain.delay > 0n;
   if (kind.name === "setup")
     return isSetUp
@@ -88,6 +91,39 @@ export function outOfOrder(
   if (kind.name === "fund" && chain.pool.supply === TEST_DEPOSIT)
     return "take a part of the test deposit back before the rest goes in: that shows the way out works";
   return null;
+}
+
+/** Each market of a void as the chain has it, and the chain's time. A market that cannot be voided stops the command. */
+async function readMarkets(
+  { client, manifest, deployment, block: blockNumber }: Open,
+  addresses: readonly Address[],
+): Promise<{ markets: VoidMarket[]; now: bigint }> {
+  const { timestamp: now } = await client.getBlock({ blockNumber });
+  const tickers = Object.entries(manifest.assets);
+  const markets = await Promise.all(
+    addresses.map(async (address) => {
+      const isOurs = await client.readContract({
+        address: deployment.addresses.factory,
+        abi: marketFactoryAbi,
+        functionName: "isMarket",
+        args: [address],
+        blockNumber,
+      });
+      if (!isOurs) return null;
+      const market = { address, abi: lMSRMarketAbi, blockNumber } as const;
+      const [{ token, dayId, haltTs }, state] = await Promise.all([
+        client.readContract({ ...market, functionName: "config" }),
+        client.readContract({ ...market, functionName: "state" }),
+      ]);
+      const ticker = tickers.find(([, asset]) => isAddressEqual(asset.token, token))?.[0] ?? token;
+      return { address, ticker, dayId, haltTs, isOpen: state === 0 };
+    }),
+  );
+  const problems = markets
+    .map((market, i) => voidProblem(market, addresses[i] as Address, now))
+    .filter((problem) => problem !== null);
+  if (problems.length) throw new Error(problems.join("\n"));
+  return { markets: markets as VoidMarket[], now };
 }
 
 /** What the checks must find once the batch has run: the phase the chain is in, moved on by the batch. */
@@ -130,6 +166,7 @@ export async function makeBatch(
   for (const p of pending) print(pendingLine(p));
   const problem = outOfOrder(kind, chain, pending);
   if (problem) throw new Error(problem);
+  const voided = kind.name === "void" ? await readMarkets(open, kind.markets) : null;
   const batch = buildBatch(kind, manifest, deployment.addresses, hash, chain);
 
   // The same calls from the same account on a copy of the chain, and then every check on the result.
@@ -141,8 +178,8 @@ export async function makeBatch(
     ...{ sender: batch.from.address, to, data, wait: String(batch.wait), laterTo, laterData },
   });
   const env = { ...(await phaseAfter(kind, open, chain.delay)), LAUNCH_REHEARSAL: rehearsal };
-  // The guardian can always stop the listing, also when a value is wrong: then only the call itself is tried.
-  const only = kind.name === "pause" ? "test_showsThePool" : undefined;
+  // The guardian can always stop the listing or a market, also when a value is wrong: only the call itself is tried.
+  const only = kind.name === "pause" || kind.name === "void" ? "test_showsThePool" : undefined;
   if (!(await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print, only)))
     throw new Error("the batch fails on a copy of the chain, so no file was written: see above");
 
@@ -174,6 +211,10 @@ export async function makeBatch(
   }
   if (kind.name === "setup")
     print("If it fails when it is signed, nothing is left behind: make a new file and sign that.");
+  if (voided && kind.name === "void") {
+    print("");
+    for (const line of voidSteps(voided.markets, kind.reason, voided.now)) print(line);
+  }
   if (["test-deposit", "fund", "top-up", "book", "resume"].includes(kind.name))
     print(`the pool has    ${formatUnits(chain.pool.freeCash, 6)} USDG of free cash now`);
   if (["test-deposit", "fund", "top-up"].includes(kind.name))

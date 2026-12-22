@@ -18,6 +18,7 @@ import {
   encodeFunctionData,
   getAddress,
   type Hex,
+  isAddress,
   isAddressEqual,
   keccak256,
   parseUnits,
@@ -27,6 +28,7 @@ import {
 import { type CompleteManifest, launchSessions, PINNED } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
 import type { Addresses } from "./predict.ts";
+import { reasonHash, reasonProblem } from "./void.ts";
 
 /** ERC-7821 with an optional second part, which holds a predecessor and a salt (solady's Timelock). */
 export const MODE: Hex = "0x0100000000007821000100000000000000000000000000000000000000000000";
@@ -44,7 +46,10 @@ const PLAIN = [
   "pause",
   "resume",
 ] as const;
-export type Kind = { name: (typeof PLAIN)[number] } | { name: "top-up"; amount: bigint };
+export type Kind =
+  | { name: (typeof PLAIN)[number] }
+  | { name: "top-up"; amount: bigint }
+  | { name: "void"; markets: Address[]; reason: string };
 
 /** What a batch depends on, read from the chain at one block. */
 export type ChainState = {
@@ -289,6 +294,20 @@ export function buildBatch(
   const direct = { name: kind.name, wait: 0n, later: [], id: null };
   const money = poolBatch(kind, m, a, chain);
   if (money) return { ...direct, ...money };
+  if (kind.name === "void") {
+    const args = [reasonHash(kind.reason)] as const;
+    return {
+      ...direct,
+      from: { role: "guardian", address: m.multisigs.guardian.address },
+      transactions: kind.markets.map((market) =>
+        send(a.factory, marketFactoryAbi, "guardianVoid", [market, ...args]),
+      ),
+      words: kind.markets.map(
+        (market) =>
+          `Market ${market} becomes void: every share is paid at its average price, and the fees come back.`,
+      ),
+    };
+  }
   if (kind.name === "pause" || kind.name === "resume") {
     const pause = kind.name === "pause";
     return {
@@ -383,7 +402,9 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --top-up <USDG>      more money for the pool, in whole USDG
              --book               count USDG that was sent to the pool with a plain transfer
   treasury   --bounties           the fund that pays for listing and settling
-  guardian   --pause, --resume    no new markets, or new markets again`;
+  guardian   --pause, --resume    no new markets, or new markets again
+             --void <market>[,<market>] --reason "<text>"
+                                  end markets before their trading ends, with the reason that is published`;
 
 /** Reads the command line; a text is what is wrong with it. */
 export function parseBatchArgs(
@@ -391,6 +412,7 @@ export function parseBatchArgs(
 ): { kind: Kind; manifest: string | undefined } | string {
   const kinds: Kind[] = [];
   let manifest: string | undefined;
+  let reason: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     const plain = PLAIN.find((name) => arg === `--${name}` && name !== "budgets");
@@ -409,8 +431,20 @@ export function parseBatchArgs(
       const amount = argv[++i] ?? "";
       if (!/^[1-9][0-9]{0,6}$/.test(amount)) return "--top-up takes whole USDG, such as 1500";
       kinds.push({ name: "top-up", amount: parseUnits(amount, 6) });
-    } else return `unknown argument ${arg}`;
+    } else if (arg === "--void") {
+      const markets = (argv[++i] ?? "").split(",");
+      if (!markets.every((market) => isAddress(market)))
+        return "--void takes the address of a market, or several with commas between them";
+      const all = [...new Set(markets.map((market) => getAddress(market)))];
+      kinds.push({ name: "void", markets: all, reason: "" });
+    } else if (arg === "--reason") reason = argv[++i] ?? "";
+    else return `unknown argument ${arg}`;
   }
   const [kind] = kinds;
+  if (kind?.name === "void") {
+    const problem = reasonProblem(reason ?? "");
+    if (problem) return `${problem}. Give it with --reason "<text>"`;
+    kind.reason = reason as string;
+  } else if (reason !== undefined) return "--reason goes with --void";
   return kind && kinds.length === 1 ? { kind, manifest } : "say what the batch is for, one thing";
 }

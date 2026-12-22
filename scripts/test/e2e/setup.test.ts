@@ -2,11 +2,13 @@
 // approve it, the Safe executes it through the multi-send contract that its app uses, and launch:post-config looks at the
 // result. Against a local node with chain id 4663. Needs `forge build`.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { housePoolAbi, marketFactoryAbi, timelock } from "@closari/core";
+import { calendar, housePoolAbi, marketFactoryAbi, timelock } from "@closari/core";
 import {
+  type Abi,
   type Address,
   concat,
   encodeFunctionData,
@@ -273,6 +275,63 @@ describe("the money", () => {
       await make({ name: "pause" });
       await expect(make({ name: "resume" })).rejects.toThrow("fails on a copy of the chain");
       writeManifest(safes);
+    },
+    5 * MINUTES,
+  );
+});
+
+describe("the launch day", () => {
+  const DAY = "2027-02-10";
+  const session = calendar.sessionsBetween(DAY, DAY)[0] as calendar.Session;
+  const listed: Address[] = [];
+
+  test(
+    "is listed by anybody, in full, with the pool's opening amount",
+    async () => {
+      const now = BigInt(session.openTs - 6 * 3_600);
+      await node.test.setNextBlockTimestamp({ timestamp: now });
+      const { abi } = built("MockProxy");
+      for (const { token, clFeed } of Object.values(m.assets)) {
+        await node.send(clFeed, abi, "push", [18_812_000_000n, now]);
+        await node.send(a.factory, marketFactoryAbi as Abi, "listDay", [token, session.dayId]);
+        const read = { address: a.factory, abi: marketFactoryAbi } as const;
+        const args = [token, session.dayId] as const;
+        listed.push(
+          ...(await node.client.readContract({ ...read, functionName: "marketsOf", args })),
+        );
+      }
+      expect(listed).toHaveLength(9);
+      const read = { address: a.pool, abi: housePoolAbi, functionName: "reserved" } as const;
+      expect(await node.client.readContract(read)).toBe(1_260_000_000n);
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "one market is voided by the guardian with a reason that anybody can check",
+    async () => {
+      const reason = "The exchange stays closed today, announced at 6:40 ET.";
+      const market = listed[0] as Address;
+      const stranger = a.pool;
+      const kind = (markets: Address[]) => ({ name: "void", markets, reason }) as const;
+      await expect(make(kind([market, stranger]))).rejects.toThrow("not a market of our factory");
+      const { files } = await make(kind([market]));
+      expect(said()).toContain(
+        `NVDA, trading day ${DAY}, market \`${market}\`. Reason: "${reason}"`,
+      );
+      const { blockNumber } = await sign("guardian", files[0] as string);
+      const [event] = await node.client.getContractEvents({
+        ...{ address: a.factory, abi: marketFactoryAbi, eventName: "GuardianVoided" },
+        fromBlock: blockNumber,
+      });
+      const hash = spawnSync("cast", ["keccak", reason], { encoding: "utf8" }).stdout.trim();
+      expect(event?.args).toEqual({ market, reasonHash: hash as Hex });
+      expect(said()).toContain(hash);
+      await expect(make(kind([market]))).rejects.toThrow("void already");
+
+      await node.test.setNextBlockTimestamp({ timestamp: BigInt(session.openTs) });
+      await node.test.mine({ blocks: 1 });
+      await expect(make(kind([listed[1] as Address]))).rejects.toThrow("has ended");
     },
     5 * MINUTES,
   );

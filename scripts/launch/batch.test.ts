@@ -12,9 +12,12 @@ import {
 import {
   type Abi,
   type Address,
+  decodeAbiParameters,
   decodeFunctionData,
+  getAddress,
   type Hex,
   keccak256,
+  parseAbiParameters,
   stringToHex,
   zeroHash,
 } from "viem";
@@ -26,6 +29,7 @@ import {
   type Kind,
   MODE,
   parseBatchArgs,
+  proposal,
   timelockCalls,
 } from "./batch.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
@@ -33,6 +37,14 @@ import { outOfOrder } from "./make-batch.ts";
 import { parsePhase, pendingProposals, proposedIds } from "./post-config.ts";
 import { predict } from "./predict.ts";
 import { type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
+import {
+  reasonHash,
+  reasonProblem,
+  type VoidMarket,
+  voidEntry,
+  voidProblem,
+  voidSteps,
+} from "./void.ts";
 
 const address = (byte: number) => synthetic(byte) as Address;
 const manifest = (change?: (raw: RawManifest) => void) =>
@@ -148,6 +160,17 @@ describe("the setup batch", () => {
     expect([config.baseFeeBps, config.rampMaxBps]).toEqual([25, 250]);
     expect(config.tiers).toEqual([]);
     expect(launchInput(manifest(launched), HASH).config.tiers).toHaveLength(3);
+    // Tiers that wait in the manifest for a token are not on the chain yet.
+    const early = manifest(
+      (raw) => (raw.staking.tiers = ["1", "2", "3"].map((t) => t + "0".repeat(21))),
+    );
+    expect(launchInput(early, HASH).config.tiers).toEqual([]);
+  });
+
+  test("keeps strikes and range edges apart", () => {
+    const of = manifest((raw) => (raw.template = { strikeBps: [-200, 100], edgeBps: [-300, 300] }));
+    const { words } = make({ name: "setup" }, chain({ delay: 0n }), of);
+    expect(words[4]).toMatch(/strikes at -2%, \+1% and range edges at -3%, \+3%/);
   });
 });
 
@@ -190,7 +213,15 @@ describe("the owner's later batches", () => {
     expect(none).toThrow("nothing changes");
   });
 
-  test("the salt ties a proposal to its manifest and its step", () => {
+  test("a proposal waits for no other one, and its salt ties it to its manifest and its step", () => {
+    const { executionData } = proposal([], "budgets", HASH);
+    const [, opData] = decodeAbiParameters(
+      parseAbiParameters("(address,uint256,bytes)[], bytes"),
+      executionData,
+    );
+    const [predecessor, salt] = decodeAbiParameters(parseAbiParameters("bytes32, bytes32"), opData);
+    expect(predecessor).toBe(zeroHash);
+    expect(salt).not.toBe(zeroHash);
     const id = (hash: Hex, name: "budgets" | "final-delay") =>
       buildBatch({ name }, m, a, hash, chain()).id;
     expect(id(HASH, "budgets")).toBe(id(HASH, "budgets"));
@@ -309,6 +340,7 @@ describe("the order of the steps", () => {
     for (const name of ["budgets", "final-delay", "fund", "test-deposit", "resume"] as const)
       expect(says({ name }, before)).toContain("the setup comes before");
     expect(says({ name: "pause" }, before, 1)).toBeNull();
+    expect(says({ name: "void", markets: [], reason: "" }, before, 1)).toBeNull();
     for (const name of ["budgets", "final-delay", "tiers"] as const) {
       expect(says({ name }, {})).toBeNull();
       expect(says({ name }, {}, 1)).toContain("a proposal is pending");
@@ -416,6 +448,77 @@ describe("proposals that wait in the timelock", () => {
     }
     // One that answers nothing is an error, never "nothing pending".
     await expect(proposedIds(node(all, 0).client, at, 10n, 999n)).rejects.toThrow("too long");
+  });
+});
+
+describe("a guardian void", () => {
+  const [x, y] = [address(0x81), address(0x82)];
+  const market = (change: Partial<VoidMarket> = {}): VoidMarket => ({
+    ...{ address: x, ticker: "NVDA", dayId: calendar.dayIdOf("2026-12-28") },
+    ...{ haltTs: 1_798_468_200n, isOpen: true }, // 2026-12-28, 14:30 UTC
+    ...change,
+  });
+  const NOW = 1_798_459_200n; // 12:00 UTC
+  const REASON = "NYSE announced at 6:40 ET that it stays closed today (weather).";
+
+  test("is signed by the guardian, one call for each market, with the hash of the exact text", () => {
+    const { from, transactions, words } = make({ name: "void", markets: [x, y], reason: REASON });
+    expect(from.address).toBe(m.multisigs.guardian.address);
+    // `cast keccak "<the text>"`, which docs/guardian-voids.md tells readers to run.
+    const hash = keccak256(new TextEncoder().encode(REASON));
+    const abi = marketFactoryAbi;
+    expect(transactions.map(({ data }) => decodeFunctionData({ abi, data }))).toEqual(
+      [x, y].map((at) => ({ functionName: "guardianVoid", args: [at, hash] })) as never,
+    );
+    expect(transactions.every(({ to }) => to === a.factory)).toBe(true);
+    expect(words).toHaveLength(2);
+  });
+
+  test("gives the entry for the public list, and the time that is left", () => {
+    expect(voidEntry(market(), REASON, NOW)).toBe(
+      `- **2026-12-28**: NVDA, trading day 2026-12-28, market \`${getAddress(x)}\`. ` +
+        `Reason: "${REASON}" \`reasonHash\`: \`${reasonHash(REASON)}\``,
+    );
+    const early = market({ address: y, haltTs: 1_798_464_600n });
+    const steps = voidSteps([market(), early], REASON, NOW);
+    expect(steps.filter((line) => line.startsWith("- **"))).toHaveLength(2);
+    expect(steps.at(-1)).toContain("before 2026-12-28T13:30:00Z");
+    expect(steps.findIndex((l) => l.startsWith("1. Publish"))).toBeLessThan(
+      steps.findIndex((l) => l.startsWith("2. Then sign")),
+    );
+  });
+
+  test("is refused for another contract, after the end of trading, and twice", () => {
+    expect(voidProblem(market(), x, NOW)).toBeNull();
+    expect(voidProblem(market(), x, 1_798_468_199n)).toBeNull();
+    expect(voidProblem(market(), x, 1_798_468_200n)).toContain("has ended");
+    expect(voidProblem(null, x, NOW)).toContain("not a market of our factory");
+    expect(voidProblem(market({ isOpen: false }), x, NOW)).toContain("void already");
+  });
+
+  test("needs a reason that a shell and Markdown leave as it is", () => {
+    expect(reasonProblem(REASON)).toBeNull();
+    for (const empty of ["", "  "]) expect(reasonProblem(empty)).toContain("is empty");
+    for (const spaces of [" a", "a ", "a  b"]) expect(reasonProblem(spaces)).toContain("space");
+    expect(reasonProblem("0xabcd")).toContain("hashed as bytes");
+    for (const c of ['"', "`", "$", "\\", "!", "*", "_", "<", "|", "\n", "\t", "–", "é", "’"])
+      expect(reasonProblem(`a${c}b`)).toContain("may not hold");
+    expect(reasonProblem("a".repeat(500))).toBeNull();
+    expect(reasonProblem("a".repeat(501))).toContain("longer");
+  });
+
+  test("its command line", () => {
+    const read = (...argv: string[]) => parseBatchArgs(argv);
+    expect(read("--void", `${x},${y},${x}`, "--reason", REASON)).toEqual({
+      kind: { name: "void", markets: [getAddress(x), getAddress(y)], reason: REASON },
+      manifest: undefined,
+    });
+    expect(read("--void", x)).toContain("the reason is empty");
+    expect(read("--void", x, "--reason")).toContain("the reason is empty");
+    expect(read("--void", x, "--reason", "a_b")).toContain("may not hold");
+    for (const wrong of ["", "0x12", `${x},`])
+      expect(read("--void", wrong, "--reason", REASON)).toContain("address of a market");
+    expect(read("--pause", "--reason", REASON)).toContain("goes with --void");
   });
 });
 
