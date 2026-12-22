@@ -143,6 +143,11 @@ setenv() {
   mv "$t" "$1"
 }
 
+# url_part <file>: the password in the file, percent-encoded for its place in a URL.
+url_part() {
+  bun -e 'process.stdout.write(encodeURIComponent((await Bun.stdin.text()).replace(/\n+$/, "")))' <"$1"
+}
+
 if [ "$WITH_M5A" = "1" ]; then
   log "M5a: Permit2 code on the devnet (D52)"
   cast rpc anvil_setCode "$PERMIT2" "0x$(tr -d '\n' <"$REPO/contracts/test/fixtures/permit2.runtime.hex" | sed 's/^0x//')" --rpc-url "$RPC" >/dev/null
@@ -175,18 +180,10 @@ if [ "$WITH_M5A" = "1" ]; then
     sleep 1
   done
   [ "$ready" = "1" ] || { echo "closari-postgres did not become ready (docker logs closari-postgres)"; exit 1; }
-  # The SQL (with the role passwords) travels on stdin, never as an argument.
-  docker exec -i closari-postgres psql -v ON_ERROR_STOP=1 -U postgres -d closari >/dev/null <<SQL
-CREATE EXTENSION IF NOT EXISTS timescaledb;
-DO \$\$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_indexer') THEN CREATE ROLE closari_indexer LOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_api') THEN CREATE ROLE closari_api LOGIN; END IF;
-END \$\$;
-ALTER ROLE closari_indexer PASSWORD '$(cat "$M5A/indexer.password")';
-ALTER ROLE closari_api PASSWORD '$(cat "$M5A/api.password")';
-ALTER DATABASE closari OWNER TO closari_indexer;
-ALTER SCHEMA public OWNER TO closari_indexer;
-SQL
+  # The passwords reach psql through the environment: never an argument, never the SQL's text (10-roles.sh).
+  INDEXER_DB_PASSWORD=$(cat "$M5A/indexer.password") API_DB_PASSWORD=$(cat "$M5A/api.password") \
+    docker exec -i -e INDEXER_DB_PASSWORD -e API_DB_PASSWORD -e POSTGRES_USER=postgres -e POSTGRES_DB=closari \
+    closari-postgres sh -s <"$REPO/infra/postgres-init/10-roles.sh" >/dev/null
 
   log "M5a: env files (mode 600, outside the repository)"
   FACTORY=$(grep -oE 'factory +0x[0-9a-fA-F]{40}' "$STATE/deploy.log" 2>/dev/null | awk '{print $2}' | tail -1 || true)
@@ -196,7 +193,7 @@ SQL
     f=$BASE/$svc.env
     [ -f "$f" ] || install -m 600 "$REPO/infra/shared-host/$svc.env.example" "$f"
     chmod 600 "$f"
-    setenv "$f" DATABASE_URL "postgres://closari_$svc:$(cat "$M5A/$svc.password")@127.0.0.1:$PG_PORT/closari"
+    setenv "$f" DATABASE_URL "postgres://closari_$svc:$(url_part "$M5A/$svc.password")@127.0.0.1:$PG_PORT/closari"
     setenv "$f" FACTORY_ADDRESS "$FACTORY"
   done
   setenv "$BASE/indexer.env" START_BLOCK "$START"
@@ -205,10 +202,10 @@ SQL
   grep -q '^RELAYER_PRIVATE_KEY=0x' "$BASE/api.env" || setenv "$BASE/api.env" RELAYER_PRIVATE_KEY "$RELAYER_KEY_DEVNET"
 
   log "M5a: migrations"
-  (set -a && . "$BASE/indexer.env" && set +a && bun run db:migrate)
+  "$REPO/infra/shared-host/with-env.sh" "$BASE/indexer.env" bun run db:migrate
   if [ "$REDEPLOY" = "1" ]; then
     log "M5a: REDEPLOY=1: reset the indexer's chain tables for the new deployment"
-    (set -a && . "$BASE/indexer.env" && set +a && bun run indexer -- --reset)
+    "$REPO/infra/shared-host/with-env.sh" "$BASE/indexer.env" bun run indexer -- --reset
   fi
   echo "M5a files ready: $BASE/indexer.env, $BASE/api.env; install the units by hand (infra/README.md, \"Indexer and API\")"
 fi

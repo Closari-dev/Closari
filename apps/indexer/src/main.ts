@@ -1,4 +1,4 @@
-import { openDb } from "@closari/db";
+import { dbErrorText, openDb } from "@closari/db";
 import { jsonLogger, safeErrorText, tickHealth } from "@closari/service";
 import { refreshDue } from "./aggregate.ts";
 import { loadIndexerConfig } from "./config.ts";
@@ -9,11 +9,11 @@ import { ForkBelowError, resyncFrom } from "./reorg.ts";
 const log = jsonLogger();
 
 /** Operator errors (configuration, another deployment's database, a newer schema) end the process with one clear
- *  line and exit code 1, not a stack trace. */
+ *  line and exit code 1, not a stack trace. Any other failure is named with its code, such as ECONNREFUSED or 28P01. */
 function refuse(e: unknown): never {
   const known = e instanceof StartupError || e instanceof MetaMismatchError;
   log("error", known ? "indexer refused to start" : "indexer failed to start", {
-    error: e instanceof Error && (known || e.name === "ConfigError") ? e.message : safeErrorText(e),
+    error: e instanceof Error && (known || e.name === "ConfigError") ? e.message : dbErrorText(e),
   });
   process.exit(1);
 }

@@ -97,6 +97,10 @@ describe("a failed start prints no RPC key, database password or signer key", ()
     120_000,
   );
 
+  test("the indexer says why its database cannot be reached", async () => {
+    await expectRefusal("apps/indexer/src/main.ts", [], envOf(CLOSED), "(ECONNREFUSED)");
+  }, 120_000);
+
   // With a slash left as it is in the password, the part before it stands where a host is expected. No name server and
   // no RPC may be asked anything then: the settings are checked before anything else.
   test.each([
