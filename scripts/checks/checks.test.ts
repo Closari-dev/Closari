@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nginxHeaders } from "../../apps/site/security-headers.mjs";
+import { DEPLOY_SECONDS, dayForReset, listableDay } from "../../infra/shared-host/listable-day.ts";
+import { etToUtcSeconds } from "../../packages/core/src/calendar/nyse.ts";
 import { apiCopyHits, copyStrings } from "./check-api-copy.ts";
 import { bannedIn } from "./check-banned-words.ts";
 import {
@@ -41,6 +43,34 @@ import {
   wakeEnv,
   wakeFindings,
 } from "./check-static.ts";
+
+describe("listable day (deploy.sh, before a devnet reset)", () => {
+  // Monday 2026-12-21 closes at 16:00 ET, Thursday 24 at 13:00; Friday 25 is a holiday.
+  const day = (now: number) => listableDay(now)?.iso ?? null;
+
+  test("a trading day until 70 minutes before its close, then none until that close", () => {
+    expect(day(etToUtcSeconds("2026-12-21", 9, 0))).toBe("2026-12-21");
+    expect(day(etToUtcSeconds("2026-12-21", 14, 50) - 1)).toBe("2026-12-21");
+    expect(day(etToUtcSeconds("2026-12-21", 14, 50))).toBeNull();
+    expect(day(etToUtcSeconds("2026-12-21", 16, 0) - 1)).toBeNull();
+    expect(day(etToUtcSeconds("2026-12-21", 16, 0))).toBe("2026-12-22");
+  });
+
+  test("an early close moves the window; a weekend or a holiday lists the next session", () => {
+    expect(day(etToUtcSeconds("2026-12-24", 11, 50) - 1)).toBe("2026-12-24");
+    expect(day(etToUtcSeconds("2026-12-24", 11, 50))).toBeNull();
+    expect(day(etToUtcSeconds("2026-12-24", 13, 0))).toBe("2026-12-28");
+    expect(day(etToUtcSeconds("2026-12-26", 12, 0))).toBe("2026-12-28");
+  });
+
+  test("a reset needs a day when it starts and when the deploy ends", () => {
+    const cutoff = etToUtcSeconds("2026-12-21", 14, 50);
+    expect(dayForReset(cutoff - DEPLOY_SECONDS - 1)?.iso).toBe("2026-12-21");
+    expect(dayForReset(cutoff - DEPLOY_SECONDS)).toBeNull();
+    expect(dayForReset(etToUtcSeconds("2026-12-21", 15, 55))).toBeNull();
+    expect(dayForReset(etToUtcSeconds("2026-12-21", 16, 0))?.iso).toBe("2026-12-22");
+  });
+});
 
 describe("multiplier rule (I11)", () => {
   test("flags multiplier arithmetic outside PriceMath", () => {
