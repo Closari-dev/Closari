@@ -176,7 +176,7 @@ test("1b. a live build's paper links open the paper terminal, whose own links st
   page,
 }) => {
   await page.goto("/field/faq");
-  const links = page.getByRole("link", { name: /^Open the paper terminal/ });
+  const links = page.getByRole("link", { name: /Open the paper terminal/ });
   await expect(links).toHaveCount(2); // the chapter's and the footer's
   for (const link of await links.all()) await expect(link).toHaveAttribute("href", "/paper/nvda");
   await links.last().click();
