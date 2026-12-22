@@ -472,6 +472,7 @@ export const SETTLEMENT_TEXT = {
   onRecord: "on the record alone",
   againstChain: "against the chain",
   chainUnread: "the Chainlink feed could not be read here, so the chain checks did not run",
+  chainBehind: "the configured RPC is behind the settlement block, so the chain checks did not run",
   noRound: "no close round",
   checkFailed: "check failed",
   checksFailed: "checks failed",
@@ -480,6 +481,7 @@ export const SETTLEMENT_TEXT = {
   notRecomputed: "outcomes were not recomputed",
   matches: "matches the server",
   mismatch: "does not match the server",
+  serverFailed: "the server reports a failed check that did not run here",
   noServer: "the server has no verification",
 } as const;
 

@@ -1,4 +1,4 @@
-import { proof } from "@closari/core";
+import { proof, settlement } from "@closari/core";
 import { z } from "zod";
 import type { Settlement } from "../api/types.ts";
 import { FIELD, plural, SETTLEMENT_TEXT as ST, VERIFY_FAILED } from "../copy.ts";
@@ -17,6 +17,9 @@ export type LocalVerification = {
   /** True only when this run read the Chainlink feed (every chain check ran, or one ran and failed); false on the
    *  record alone or when the feed reads failed (the notes say which). */
   chainRead: boolean;
+  /** Why nothing was read through a configured RPC: it did not answer for its latest block, or that block is before
+   *  the settlement block. */
+  chainUnread: proof.ChainUnread | null;
   notes: string[];
   checks: Record<string, boolean>;
   markets: unknown[];
@@ -46,28 +49,68 @@ export function reachOf(local: Pick<LocalView, "rpc" | "checks">): 1 | 2 {
   return ran || failed ? 2 : 1;
 }
 
-/**
- * Whether the server's verification agrees with this run, compared up to the level this run could reach: level 1
- * on the record alone or when the feed could not be read, level 2 when the chain reader read it. This server never
- * reads at the settlement block (level 3).
- */
+/** Why the server's verification and this run do not agree, or null (core's rule), compared up to the level this run
+ *  could reach. This server never reads at the settlement block (level 3). */
+const difference = (server: NonNullable<ServerView>, local: LocalView) =>
+  settlement.verificationDifference(server, local, reachOf(local));
+
+/** Whether the server's verification agrees with this run; a server without one never does. */
 export function matchesServer(server: ServerView, local: LocalView): boolean {
-  if (server === null) return false;
-  const reach = reachOf(local);
-  if (Math.min(server.level, reach) !== local.level) return false;
-  if (server.recomputeOk !== local.recomputeOk) return false;
-  return server.level > reach || server.ok === local.ok;
+  return server !== null && difference(server, local) === null;
+}
+
+/** The summary's word on the server's verification. A check that failed there above this run's reach is said as such:
+ *  this run cannot repeat it, so it neither matches nor disagrees. */
+function serverText(server: ServerView, local: LocalView): string {
+  if (server === null) return ST.noServer;
+  const d = difference(server, local);
+  if (d === null) return ST.matches;
+  return d === "serverFailed" ? ST.serverFailed : ST.mismatch;
+}
+
+/** The longest wait for the whole chain part of a check; past it the result is the record's own. */
+export const CHAIN_CHECK_TIMEOUT_MS = 5_000;
+
+/** The reader with one deadline over all its reads together. Past it every read, waiting or new, fails, so the
+ *  verifier leaves the checks that needed it unrun, with a note; a check that already failed stays failed. */
+function withDeadline(
+  r: proof.ChainReader,
+  ms: number,
+): { reader: proof.ChainReader; stop(): void } {
+  let late = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      late = true;
+      reject(Object.assign(new Error(), { shortMessage: `no answer within ${ms / 1_000} s` }));
+    }, ms);
+  });
+  deadline.catch(() => {}); // it can pass while no read is waiting
+  const within = <T>(read: () => Promise<T>): Promise<T> =>
+    late ? deadline : Promise.race([read(), deadline]);
+  return {
+    reader: {
+      archive: r.archive,
+      getRoundData: (feed, id, block) => within(() => r.getRoundData(feed, id, block)),
+      latestRoundData: (feed, block) => within(() => r.latestRoundData(feed, block)),
+      tokenState: (token, block) => within(() => r.tokenState(token, block)),
+      blockNumber: () => within(() => r.blockNumber()),
+    },
+    stop: () => clearTimeout(timer),
+  };
 }
 
 /** Spec D13 and the Chainlink settlement spec (C21): core's verifier on the served record, on the record alone or,
- *  with the chain reader of CLOSARI_RPC_URL, against the asset's Chainlink proxy at the latest block. */
+ *  with the chain reader of CLOSARI_RPC_URL, against the asset's Chainlink proxy at the latest block. A silent RPC
+ *  holds it up for CHAIN_CHECK_TIMEOUT_MS at most. */
 export async function localVerification(
   data: Settlement,
   reader?: proof.ChainReader,
 ): Promise<LocalVerification> {
   const { summary: _summary, ...bundle } = data;
+  const capped = reader && withDeadline(reader, CHAIN_CHECK_TIMEOUT_MS);
   try {
-    const v = await proof.verifyBundle(bundle as unknown as proof.Bundle, reader);
+    const v = await proof.verifyBundle(bundle as unknown as proof.Bundle, capped?.reader);
     return {
       level: v.level,
       ok: v.ok,
@@ -75,6 +118,7 @@ export async function localVerification(
       matchesServer: matchesServer(data.verification, v),
       rpc: v.rpc,
       chainRead: reachOf(v) === 2,
+      chainUnread: v.chainUnread,
       notes: v.notes,
       checks: v.checks,
       markets: v.markets,
@@ -88,12 +132,24 @@ export async function localVerification(
       matchesServer: false,
       rpc: reader ? "current" : "none",
       chainRead: false,
+      chainUnread: null,
       notes: [VERIFY_FAILED],
       checks: {},
       markets: [],
       verifier: proof.VERIFIER_VERSION,
     };
+  } finally {
+    capped?.stop();
   }
+}
+
+/** Where the checks ran. Never "against the chain" unless the feed was read. */
+function whereText(lv: LocalVerification): string {
+  if (lv.chainRead) return ST.againstChain;
+  if (lv.chainUnread === "behind") return `${ST.onRecord} (${ST.chainBehind})`;
+  return lv.chainUnread !== null || lv.rpc !== "none"
+    ? `${ST.onRecord} (${ST.chainUnread})`
+    : ST.onRecord;
 }
 
 export const getSettlement = defineTool({
@@ -114,17 +170,10 @@ export const getSettlement = defineTool({
     if (!(i.verify ?? true)) return { summary: `${head}.`, data: d, meta: r.meta };
     const lv = await localVerification(d, chain?.proofReader());
     const failed = Object.values(lv.checks).filter((x) => !x).length;
-    // Never says "against the chain" unless the feed was read.
-    const where =
-      lv.rpc === "none"
-        ? ST.onRecord
-        : lv.chainRead
-          ? ST.againstChain
-          : `${ST.onRecord} (${ST.chainUnread})`;
     const tail =
       lv.level === null
         ? VERIFY_FAILED
-        : `checked here at level ${lv.level} ${where}: ${lv.ok ? ST.checksPassed : failed > 0 ? plural(failed, ST.checkFailed, ST.checksFailed) : ST.checksFailed}; ${lv.recomputeOk === null ? ST.notRecomputed : lv.recomputeOk ? ST.recomputes : ST.noRecompute}; ${d.verification === null ? ST.noServer : lv.matchesServer ? ST.matches : ST.mismatch}`;
+        : `checked here at level ${lv.level} ${whereText(lv)}: ${lv.ok ? ST.checksPassed : failed > 0 ? plural(failed, ST.checkFailed, ST.checksFailed) : ST.checksFailed}; ${lv.recomputeOk === null ? ST.notRecomputed : lv.recomputeOk ? ST.recomputes : ST.noRecompute}; ${serverText(d.verification, { ...lv, level: lv.level })}`;
     return {
       summary: `${head}; ${tail}.`,
       data: d,
