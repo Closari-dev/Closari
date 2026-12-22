@@ -114,6 +114,8 @@ export class StubChain {
   /** The keeper's wallet, and what each processQueue takes out of it. */
   balance = 10n ** 18n;
   costOfBatch = 0n;
+  /** So many more balance reads are answered, and the ones after them fail. */
+  failBalanceAfter = Number.POSITIVE_INFINITY;
   /** Refuses a transaction behind a missing nonce, as an Orbit node does. */
   refusesGaps = false;
   /** When the feed wrote its only round: 60 s before the bell of day D. */
@@ -376,7 +378,9 @@ export class StubChain {
         };
       }
       case "eth_getBalance":
-        return numberToHex(this.balance);
+        return this.failBalanceAfter-- > 0
+          ? numberToHex(this.balance)
+          : new Refusal({ code: -32000, message: "no state" });
       case "eth_getTransactionCount":
         return numberToHex(params[1] === "pending" ? this.pendingNonce() : this.nonce);
       case "eth_maxPriorityFeePerGas":

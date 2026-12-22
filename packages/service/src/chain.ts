@@ -84,6 +84,8 @@ export function guard(
     transport: guarded as Transport,
     avoid: (on) => {
       avoided = on;
+      // Whoever wants it asked knows better than its last failure.
+      if (!on) restUntil = 0;
     },
   };
 }

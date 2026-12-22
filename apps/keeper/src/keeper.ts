@@ -215,8 +215,13 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     return synced;
   };
 
-  /** The wallet holds more than what is kept for settling. Asked before each payment: a tick can send hundreds. */
-  const canPay = async () => (await clients.client.getBalance({ address })) >= rules.reserveWei;
+  /** The wallet holds more than what is kept for settling. Asked before each payment: a tick can send hundreds. Without
+   *  an answer nothing is paid. */
+  const canPay = () =>
+    clients.client.getBalance({ address }).then(
+      (balance) => balance >= rules.reserveWei,
+      () => false,
+    );
 
   type Done = { planned: Action[]; results: ExecResult[] };
   const runOne = async (a: Action, s: Snapshot, deadline: number, done: Done) => {

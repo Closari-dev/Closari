@@ -93,6 +93,20 @@ describe("guard", () => {
     expect(k.asked).toEqual({ primary: 3, second: 5 });
   });
 
+  test("an RPC that is wanted again is asked at once, although it failed a moment ago", async () => {
+    let down = true;
+    const k = setup(() => (down ? new HttpRequestError({ url, status: 503 }) : undefined));
+    await k.ask();
+    down = false;
+    await k.ask();
+    expect(k.asked).toEqual({ primary: 1, second: 2 });
+    // It has just named the newest block, and the other one is behind.
+    k.primary.avoid(false);
+    k.second.avoid(true);
+    await k.ask();
+    expect(k.asked).toEqual({ primary: 2, second: 2 });
+  });
+
   test("an RPC that is avoided is not asked at all, even when the other one fails", async () => {
     const k = setup(() => undefined);
     k.primary.avoid(true);

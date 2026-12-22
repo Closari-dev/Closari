@@ -269,6 +269,23 @@ describe("I4: gas is kept back for settling", () => {
     expect(k.count("processQueue")).toBe(3);
   }, 30_000);
 
+  test("a balance that cannot be read stops a payment, not the listing after it", async () => {
+    const c = new StubChain();
+    c.now = 600;
+    const k = await boot(c);
+    while (c.day().live) await k.keeper.tick();
+    c.queue.tail = 1;
+    c.now += 9_000; // the listing no longer waits for the queue
+    // The snapshot reads the balance; the question before a payment comes after it and is not answered.
+    c.failBalanceAfter = 1;
+    await k.keeper.tick();
+    expect(k.calls()).toContain("listDay");
+    expect(k.calls()).not.toContain("processQueue");
+    c.failBalanceAfter = Number.POSITIVE_INFINITY;
+    await k.keeper.tick();
+    expect(k.calls()).toContain("processQueue");
+  }, 30_000);
+
   test("the default on chain 4663 is a day of five stocks at MAX_FEE_GWEI", async () => {
     for (const [gwei, reserve] of [
       ["1", 5n * 10n ** 16n],
