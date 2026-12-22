@@ -36,6 +36,15 @@ abstract contract PoolFixture is SettlementFixture {
         hp.deposit(SEED, seeder, 0);
     }
 
+    /// @dev The one depositor (the seeder, M9 H3) pays; `who` receives the shares.
+    function _lpDeposit(address who, uint256 amount) internal returns (uint256 shares) {
+        usdg.mint(seeder, amount);
+        vm.startPrank(seeder);
+        usdg.approve(address(hp), amount);
+        shares = hp.deposit(amount, who, 0);
+        vm.stopPrank();
+    }
+
     /// @dev Exactly two contracts. The pool takes the router at the next nonce; the router takes the oracle that
     ///      `_deployOracle` creates next. Both take the predicted factory.
     function _deployPoolAndRouter(address predictedFactory, address predictedOracle)
@@ -44,7 +53,7 @@ abstract contract PoolFixture is SettlementFixture {
         returns (address, address)
     {
         address predictedRouter = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
-        hp = new HousePool(address(usdg), predictedRouter, predictedFactory, timelock);
+        hp = new HousePool(address(usdg), predictedRouter, predictedFactory, timelock, seeder);
         fr = new FeeRouter(address(usdg), address(hp), predictedFactory, predictedOracle, timelock, treasury);
         require(address(fr) == predictedRouter, "router address prediction");
         return (address(hp), address(fr));

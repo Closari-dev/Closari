@@ -151,7 +151,7 @@ Only in a tick that planned no distribution. `sweep()` for every final market st
 
 ### 5.6 Listing
 
-For each token, the next day D with a session, not listed, not skipped (`isSkipped`), listing not paused, the asset listed, `now ≥` the previous trading day's `closeTs`, `now < openTs(D)` (until 2026-12-22 `closeTs(D) − 4,200`; Chainlink settlement design C35), and not an early-close day unless allowed. `listDay` is planned when either:
+For each token, the next day D with a session, not listed, not skipped (`isSkipped`), listing not paused, the asset listed, `now ≥` the previous trading day's `closeTs`, `now < openTs(D) − 3,600` (`calendar.LISTING_ENDS_BEFORE_OPEN`; until 2026-12-22 `closeTs(D) − 4,200`; Chainlink settlement design C37), and not an early-close day unless allowed. `listDay` is planned when either:
 
 - the tick planned nothing from §5.1–§5.5 for any day before D, or
 - `now ≥ closeTs(D−1) + LIST_WAIT_SECONDS` (default 9,000, the 2.5 h of Backend §6 F1): it lists anyway and raises an alert naming the step still pending. The chain's own gates still protect the LPs: `maturedQueuePending`, and since 2026-12-22 `SweepsPending` while a traded market is unswept (Chainlink settlement design C34), so at the deadline the keeper can pass over untraded markets and unfinished days without trades only.

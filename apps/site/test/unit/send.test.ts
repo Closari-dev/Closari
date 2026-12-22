@@ -67,11 +67,11 @@ describe("decodeRevert", () => {
     });
   });
   test("decodes an error from another contract against the union of core ABIs", () => {
-    // DepositsFrozen is a HousePool error, not in the market ABI the call used
-    const data = encodeErrorResult({ abi: housePoolAbi, errorName: "DepositsFrozen" });
+    // InsufficientFreeCash is a HousePool error, not in the market ABI the call used
+    const data = encodeErrorResult({ abi: housePoolAbi, errorName: "InsufficientFreeCash" });
     expect(decodeRevert(revertOf(data))).toEqual({
-      name: "DepositsFrozen",
-      text: ERROR_TEXT.DepositsFrozen as string,
+      name: "InsufficientFreeCash",
+      text: ERROR_TEXT.InsufficientFreeCash as string,
     });
   });
   test("an unknown selector gives name null and shows the selector", () => {
@@ -85,16 +85,11 @@ describe("decodeRevert", () => {
       expect(v.endsWith(".")).toBe(true);
       expect(v.length).toBeLessThan(140);
     }
-    for (const k of ["Halted", "Slippage", "CorporateActionVisible", "LateHourCap"]) {
+    for (const k of ["Halted", "Slippage", "CorporateActionVisible"]) {
       expect(ERROR_TEXT[k]).toBeDefined();
     }
     expect(ERROR_TEXT.AwaitingOpen).toBeUndefined(); // that market kind is gone (Chainlink settlement spec §5)
-    for (const k of [
-      "PriceOutOfBounds",
-      "DepositsFrozen",
-      "InsufficientFreeCash",
-      "InsufficientStake",
-    ]) {
+    for (const k of ["PriceOutOfBounds", "InsufficientFreeCash", "InsufficientStake"]) {
       expect(ERROR_TEXT[k]).toBeDefined();
     }
   });

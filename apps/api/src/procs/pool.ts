@@ -1,4 +1,4 @@
-import { calendar } from "@closari/core";
+import { calendar, poolCopy } from "@closari/core";
 import { tsParam } from "@closari/db";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
@@ -15,13 +15,14 @@ export const poolGet = proc({
   path: "/pool",
   cls: "read",
   description:
-    "Free cash, reserved, both NAVs and NAV per share, limits, the queue, the deposit freeze, past changes in NAV per share over stated windows (never annualised), the pool return of the last 7 and 30 days between moments when every traded market was settled, the most the pool can lose on the newest listed day, the opening amount and the timelock delay in force",
+    "Free cash, reserved, both NAVs and NAV per share, limits, the queue, past changes in NAV per share over stated windows (never annualised), the pool return of the last 7 and 30 days between moments when every traded market was settled, the most the pool can lose on the newest listed day, who funds the pool and the timelock delay in force",
   input: z.object({}),
   async run(ctx) {
     const sql = ctx.deps.sql;
-    const [p, minDelay] = await Promise.all([
+    const [p, minDelay, depositor] = await Promise.all([
       ctx.deps.chain.pool(),
       ctx.deps.chain.minDelay().catch(() => null),
+      ctx.deps.chain.depositor().catch(() => null),
     ]);
     const nps = (nav: bigint, supply: bigint) => (supply > 0n ? (nav * E6) / supply : null);
     const nowI = nps(p.navInstant, p.totalSupply);
@@ -79,9 +80,6 @@ export const poolGet = proc({
     const [day] = await sql<{ day_id: number; n: string; budget: string }[]>`
       select day_id, count(*)::text as n, sum(budget)::text as budget from markets
       where day_id = (select max(day_id) from markets) group by day_id`;
-    const opening = ctx.deps.cfg.poolOpeningUsdg;
-    // Queued shares are on their way out, so they do not count towards the opening.
-    const held = p.navInstant > p.queuedAssetsEstimate ? p.navInstant - p.queuedAssetsEstimate : 0n;
     return ok(ctx, {
       block: Number(p.block),
       freeCash: enc.big(p.freeCash),
@@ -99,7 +97,6 @@ export const poolGet = proc({
         estimate: enc.big(p.queuedAssetsEstimate),
         owedTotal: enc.big(p.owedTotal),
       },
-      depositFreezeFrom: p.freezeFrom,
       changes: {
         days7: await at("7 days"),
         days30: await at("30 days"),
@@ -115,10 +112,8 @@ export const poolGet = proc({
       dayLoss: day
         ? { date: calendar.isoOf(day.day_id), markets: Number(day.n), budget: day.budget }
         : null,
-      opening:
-        opening === undefined
-          ? null
-          : { amount: opening.toString(), heldAmount: held.toString(), listed: !!day },
+      // The contract refuses a deposit from any other address. Null: the read failed.
+      funding: { depositor, note: poolCopy.POOL_FUNDING },
       timelock: { minDelaySeconds: minDelay },
     });
   },

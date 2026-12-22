@@ -204,14 +204,14 @@ describe("listing", () => {
     expect(
       plan(snap({ now, tokens: [{ token: T2, listed: false }], candidates: [cand()] }), CFG, MEM),
     ).toEqual([]);
-    expect(plan(snap({ now: mon.openTs, candidates: [cand()] }), CFG, MEM)).toEqual([]);
+    expect(plan(snap({ now: mon.openTs - 3_600, candidates: [cand()] }), CFG, MEM)).toEqual([]);
   });
 
-  test("the cutoff: listing allowed one second before the open, refused from the open on", () => {
-    expect(kinds(plan(snap({ now: mon.openTs - 1, candidates: [cand()] }), CFG, MEM))).toEqual([
+  test("the cutoff: no listing from one hour before the open on", () => {
+    expect(kinds(plan(snap({ now: mon.openTs - 3_601, candidates: [cand()] }), CFG, MEM))).toEqual([
       "listDay",
     ]);
-    for (const now of [mon.openTs, mon.openTs + 1, mon.closeTs - 1])
+    for (const now of [mon.openTs - 3_600, mon.openTs, mon.closeTs - 1])
       expect(plan(snap({ now, candidates: [cand()] }), CFG, MEM)).toEqual([]);
   });
 

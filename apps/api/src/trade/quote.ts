@@ -18,6 +18,7 @@ export type MarketMeta = {
   bWad: bigint;
   openTs: number;
   haltTs: number;
+  closeTs: number;
 };
 export type Quote = {
   block: number;
@@ -49,8 +50,9 @@ export async function marketMeta(sql: Sql, market: Address): Promise<MarketMeta>
       b_wad: string;
       open_ts: string;
       halt_ts: string;
+      close_ts: string;
     }[]
-  >`select token, day_id, kind, n, b_wad::text, open_ts, halt_ts from markets
+  >`select token, day_id, kind, n, b_wad::text, open_ts, halt_ts, close_ts from markets
     where address = ${Buffer.from(market.slice(2), "hex")}`;
   if (!m) throw new ApiError("NOT_FOUND", { market });
   return {
@@ -62,7 +64,15 @@ export async function marketMeta(sql: Sql, market: Address): Promise<MarketMeta>
     bWad: BigInt(m.b_wad),
     openTs: secs(m.open_ts),
     haltTs: secs(m.halt_ts),
+    closeTs: secs(m.close_ts),
   };
+}
+
+/** From haltTs on the contract takes no trade; the result follows after closeTs, hours later. */
+export const haltedError = (m: MarketMeta) =>
+  new ApiError("MARKET_HALTED", { market: m.address, haltTs: m.haltTs, closeTs: m.closeTs });
+export function assertNotHalted(m: MarketMeta, now: number): void {
+  if (now >= m.haltTs) throw haltedError(m);
 }
 
 type Settled<T> = { ok: true; v: T } | { ok: false; e: unknown };
@@ -114,8 +124,7 @@ export async function quoteAt(
   ]);
   // The state is checked first: a final market's quote can revert, and that is MARKET_NOT_TRADING.
   if (Number(value(state)) !== 0) throw new ApiError("MARKET_NOT_TRADING", { market: m.address });
-  if (head.timestamp >= m.haltTs)
-    throw new ApiError("MARKET_HALTED", { market: m.address, haltTs: m.haltTs });
+  assertNotHalted(m, head.timestamp);
   const before = value(prices);
   const [gross, fee] = value(q);
   const after = lmsr.pricesAfter(before, m.bWad, i.outcome, i.shares, i.side === "buy");

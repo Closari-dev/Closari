@@ -1,0 +1,18 @@
+[
+  {"dayId":20769,"iso":"2026-11-12","openTs":1794493800,"closeTs":1794517200,"early":false,"listed":false},
+  {"dayId":20770,"iso":"2026-11-13","openTs":1794580200,"closeTs":1794603600,"early":false,"listed":false},
+  {"dayId":20773,"iso":"2026-11-16","openTs":1794839400,"closeTs":1794862800,"early":false,"listed":false},
+  {"dayId":20774,"iso":"2026-11-17","openTs":1794925800,"closeTs":1794949200,"early":false,"listed":true},
+  {"dayId":20775,"iso":"2026-11-18","openTs":1795012200,"closeTs":1795035600,"early":false,"listed":true},
+  {"dayId":20776,"iso":"2026-11-19","openTs":1795098600,"closeTs":1795122000,"early":false,"listed":true},
+  {"dayId":20777,"iso":"2026-11-20","openTs":1795185000,"closeTs":1795208400,"early":false,"listed":true},
+  {"dayId":20780,"iso":"2026-11-23","openTs":1795444200,"closeTs":1795467600,"early":false,"listed":true},
+  {"dayId":20781,"iso":"2026-11-24","openTs":1795530600,"closeTs":1795554000,"early":false,"listed":true},
+  {"dayId":20782,"iso":"2026-11-25","openTs":1795617000,"closeTs":1795640400,"early":false,"listed":true},
+  {"dayId":20784,"iso":"2026-11-27","openTs":1795789800,"closeTs":1795802400,"early":true,"listed":false},
+  {"dayId":20787,"iso":"2026-11-30","openTs":1796049000,"closeTs":1796072400,"early":false,"listed":true},
+  {"dayId":20788,"iso":"2026-12-01","openTs":1796135400,"closeTs":1796158800,"early":false,"listed":true},
+  {"dayId":20789,"iso":"2026-12-02","openTs":1796221800,"closeTs":1796245200,"early":false,"listed":true},
+  {"dayId":20790,"iso":"2026-12-03","openTs":1796308200,"closeTs":1796331600,"early":false,"listed":true},
+  {"dayId":20791,"iso":"2026-12-04","openTs":1796394600,"closeTs":1796418000,"early":false,"listed":true}
+]

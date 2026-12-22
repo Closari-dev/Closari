@@ -39,7 +39,7 @@ const NO_RECORD = "Not settled yet, or no record for this token and date.";
 const NO_ROUND_EXPIRED =
   "No round: nobody settled the close within 2 hours of the bell, so the day expired as a void.";
 const NO_ROUND = "This record carries no close round.";
-const STATE_TEXT = { TRADING: "Trading", RESOLVED: "Resolved", VOIDED: "Voided" } as const;
+const STATE_TEXT = { TRADING: "Not final yet", RESOLVED: "Resolved", VOIDED: "Voided" } as const;
 
 function timeText(ts: number | null): string {
   return ts === null ? "—" : `${etDateTime(ts)} (unix ${ts})`;

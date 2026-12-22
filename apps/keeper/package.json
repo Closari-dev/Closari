@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/keeper.ts",
+    "./chainlink": "./src/chainlink.ts",
     "./config": "./src/config.ts",
     "./mock": "./src/mock-rounds.ts",
     "./anvil": "./test/e2e/anvil.ts"

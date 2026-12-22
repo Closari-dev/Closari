@@ -4,12 +4,11 @@ import { setState } from "@closari/db";
 import { noPg } from "@closari/db/testing";
 import { send, usdgAbi } from "@closari/indexer/testing";
 import { acct, PERMIT2 } from "@closari/keeper/anvil";
-import { revertName, withErrors } from "@closari/service";
 import {
-  type Abi,
   type Address,
   BaseError,
   createWalletClient,
+  decodeFunctionData,
   type Hex,
   http,
   parseAbi,
@@ -19,7 +18,7 @@ import { foundry } from "viem/chains";
 import { createApp } from "../../src/app.ts";
 import { loadApiConfig } from "../../src/config.ts";
 import { type ApiDeps, openApi } from "../../src/deps.ts";
-import { FALLBACK_GAS } from "../../src/trade/build.ts";
+import { buildTrade, FALLBACK_GAS } from "../../src/trade/build.ts";
 import {
   eip3009TypedData,
   type IntentJson,
@@ -209,6 +208,28 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(
       await err(post(s, "/v1/trades/relay", { intentId: build.intentId, signature })),
     ).toMatchObject({ code: "RELAY_DUPLICATE" });
+  });
+
+  test("a buy signed before the halt and relayed after it says that trading has ended, not that its deadline passed", async () => {
+    const { build, signature } = await signedBuy(acct(9));
+    const mkt = Buffer.from(m0.slice(2), "hex");
+    const at = (await s.deps.chain.head()).timestamp;
+    const [m] = await s.t.sql<
+      { halt_ts: string }[]
+    >`select halt_ts from markets where address = ${mkt}`;
+    await s.t
+      .sql`update markets set halt_ts = to_timestamp(${String(at)}::double precision) where address = ${mkt}`;
+    try {
+      const signed = { intentId: build.intentId, signature };
+      const stale = { ...(build.intent as Record<string, unknown>), deadline: "1" };
+      for (const body of [signed, { intent: stale, mode: "eip3009", signature }])
+        expect(await err(post(s, "/v1/trades/relay", body))).toMatchObject({
+          code: "MARKET_HALTED",
+          details: { haltTs: at },
+        });
+    } finally {
+      await s.t.sql`update markets set halt_ts = ${m?.halt_ts as string} where address = ${mkt}`;
+    }
   });
 
   test("a bad signature, an expired intent, an unknown market and a sell", async () => {
@@ -1007,97 +1028,37 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     });
   });
 
-  test("pool build: deposit by EIP-3009 end to end, a past deadline refused, and the withdrawal calls", async () => {
-    const owner = acct(6);
-    const from = owner.address;
-    expect(
-      await err(
-        post(s, "/v1/pool/build", { kind: "deposit", from, assets: 5_000_000n, deadline: 0 }),
-      ),
-    ).toMatchObject({ code: "BAD_REQUEST", details: { field: "deadline" } });
-    const past = Number((await s.chain.client.getBlock()).timestamp) - 10;
-    expect(
-      await err(
-        post(s, "/v1/pool/build", { kind: "deposit", from, assets: 5_000_000n, deadline: past }),
-      ),
-    ).toMatchObject({ code: "BAD_REQUEST", details: { field: "deadline" } });
-    const d = await data(
-      post(s, "/v1/pool/build", { kind: "deposit", from, assets: 100_000_000n }),
-    );
-    expect((d.call as { to: string }).to).toBe(s.c.pool);
-    const auth = d.authorization as {
-      typedData: { message: { to: string; value: string } };
-      depositWithAuthorization: { to: Address; args: string[] };
-    };
-    expect([auth.typedData.message.to, auth.typedData.message.value]).toEqual([
-      s.c.pool,
-      "100000000",
-    ]);
-    const sig = parseSignature(await owner.signTypedData(auth.typedData as never));
-    const [f, assets, receiver, minShares, validAfter, validBefore, salt] =
-      auth.depositWithAuthorization.args;
-    const lp = () =>
-      s.chain.client.readContract({
-        address: s.c.pool,
-        abi: housePoolAbi,
-        functionName: "balanceOf",
-        args: [from],
-      });
-    const before = await lp();
-    const depositArgs = [
-      f,
-      BigInt(assets as string),
-      receiver,
-      BigInt(minShares as string),
-      BigInt(validAfter as string),
-      BigInt(validBefore as string),
-      salt,
-      Number(sig.v),
-      sig.r,
-      sig.s,
-    ];
-    const why = await s.chain.client
-      .simulateContract({
-        address: s.c.pool,
-        abi: withErrors(housePoolAbi as Abi),
-        functionName: "depositWithAuthorization",
-        args: depositArgs,
-        account: acct(0).address,
-      })
-      .then(
-        () => null,
-        (e) => revertName(e) ?? "unknown",
-      );
-    expect(why).toBeNull();
-    // Anyone may submit it: here anvil account 0.
-    await send(
-      s.chain,
-      acct(0),
-      auth.depositWithAuthorization.to,
-      housePoolAbi,
-      "depositWithAuthorization",
+  test("pool build: the holder's exits, and no deposit: the pool takes none from the public", async () => {
+    const holder = acct(6).address;
+    const to = acct(7).address;
+    for (const [body, functionName, args] of [
       [
-        f,
-        BigInt(assets as string),
-        receiver,
-        BigInt(minShares as string),
-        BigInt(validAfter as string),
-        BigInt(validBefore as string),
-        salt,
-        Number(sig.v),
-        sig.r,
-        sig.s,
+        { kind: "withdrawInstant", owner: holder, shares: 1_000n, minAssets: 990n },
+        "withdrawInstant",
+        [1_000n, holder, 990n],
       ],
-    );
-    expect((await lp()) > before).toBe(true);
-    for (const body of [
-      { kind: "withdrawInstant", owner: from, shares: 1_000n },
-      { kind: "requestWithdraw", owner: from, shares: 1_000n },
-      { kind: "claimWithdrawal", receiver: from },
-    ]) {
+      [
+        { kind: "requestWithdraw", owner: holder, shares: 1_000n, receiver: to },
+        "requestWithdraw",
+        [1_000n, to],
+      ],
+      [{ kind: "claimWithdrawal", receiver: holder }, "claimWithdrawal", [holder]],
+    ] as const) {
       const w = await data(post(s, "/v1/pool/build", body));
-      expect((w.call as { to: string; data: string }).data.startsWith("0x")).toBe(true);
+      const call = w.call as { to: string; data: Hex; value: string };
+      expect([w.kind, call.to, call.value]).toEqual([body.kind, s.c.pool, "0"]);
+      expect(decodeFunctionData({ abi: housePoolAbi, data: call.data })).toEqual({
+        functionName,
+        args,
+      } as never);
     }
+    const refused = await post(s, "/v1/pool/build", {
+      kind: "deposit",
+      from: holder,
+      assets: 100_000_000n,
+    });
+    expect(refused.status).toBe(400);
+    expect(await err(refused)).toMatchObject({ code: "BAD_REQUEST" });
   });
 
   test("the USDG domain match and its override (D35)", async () => {
@@ -1165,5 +1126,148 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(
       await err(call(s.app, `/v1/markets/${old?.a}/quote?outcome=0&shares=1000000&side=buy`)),
     ).toMatchObject({ code: "MARKET_NOT_TRADING" });
+  });
+
+  // From here on the chain's clock moves to the open of the listed day: these tests stay the last of the file.
+  describe("around the open, when trading ends (M9 H1)", () => {
+    let open: number;
+    let close: number;
+    let late: { intentId: string; signature: Hex };
+    let early: { number: bigint; timestamp: number };
+    const at = async (ts: number) => {
+      await s.chain.at(ts);
+      await Bun.sleep(300); // the API keeps a head for 250 ms
+    };
+    const quote = (side: "buy" | "sell") =>
+      call(s.app, `/v1/markets/${m0}/quote?outcome=1&shares=1000000&side=${side}`);
+    const build = (body: Record<string, unknown> = {}) =>
+      post(s, "/v1/trades/build", {
+        market: m0,
+        owner: acct(6).address,
+        outcome: 1,
+        side: "buy",
+        shares: 1_000_000n,
+        ...body,
+      });
+    const signed = async () => {
+      const x = await signedBuy(acct(6));
+      return {
+        deadline: Number((x.build.intent as { deadline: string }).deadline),
+        order: { intentId: x.build.intentId as string, signature: x.signature },
+      };
+    };
+    const rowsOf = async (intentId: string) =>
+      (
+        await s.t
+          .sql`select id from relays where intent_id = ${Buffer.from(intentId.slice(2), "hex")}`
+      ).length;
+    const halted = () => ({
+      code: "MARKET_HALTED",
+      details: { market: m0, haltTs: open, closeTs: close },
+    });
+
+    beforeAll(async () => {
+      const c = await s.chain.client.readContract({
+        address: m0,
+        abi: iLMSRMarketAbi,
+        functionName: "config",
+      });
+      open = Number(c.openTs);
+      close = Number(c.closeTs);
+      expect(Number(c.haltTs)).toBe(open);
+      await resumeRelay(s.t.sql);
+    });
+
+    test("in the last two minutes: the higher fee is in the quote, the deadline stays before the halt, and a relay lands", async () => {
+      await at(open - 90);
+      early = await s.deps.chain.head();
+      const q = await data(quote("buy"));
+      const [gross, fee] = (await s.chain.client.readContract({
+        address: m0,
+        abi: iLMSRMarketAbi,
+        functionName: "quoteBuy",
+        args: [1, 1_000_000n, ZERO],
+        blockNumber: BigInt(q.block as number),
+      })) as readonly [bigint, bigint];
+      expect([q.rampActive, q.gross, q.fee]).toEqual([true, gross.toString(), fee.toString()]);
+      const x = await signed();
+      expect(x.deadline).toBe(open - 1);
+      const r = await data(post(s, "/v1/trades/relay", x.order));
+      expect(await waitMined(r.relayId as number)).toBe("mined");
+    });
+
+    test("in the last seconds a relay could be mined after the halt, at the relayer's cost: it is refused", async () => {
+      await at(open - 20);
+      const x = await signed();
+      late = x.order;
+      for (const left of [6, 1]) {
+        await at(open - left);
+        expect(await err(post(s, "/v1/trades/relay", x.order))).toMatchObject(halted());
+      }
+      expect([await rowsOf(x.order.intentId), await relayReverts(s.t.sql)]).toEqual([0, 0]);
+      // The last second has a quote and leaves a trade no time: the caller's deadline is not what is wrong.
+      expect(await data(quote("sell"))).toMatchObject({ rampActive: true, blockTs: open - 1 });
+      for (const body of [{}, { side: "sell" }, { mode: "direct" }, { deadline: open + 60 }])
+        expect(await err(build(body))).toMatchObject(halted());
+      expect(await err(build({ deadline: open - 30 }))).toMatchObject({
+        code: "BAD_REQUEST",
+        details: { field: "deadline" },
+      });
+    });
+
+    test("a relay that waits for its turn is checked again when it comes", async () => {
+      const real = s.deps.services.relay as RelayService;
+      const heads = [open - 60, open];
+      let sent = 0;
+      const sender = Object.assign(Object.create(real.sender), {
+        broadcast: async () => {
+          sent += 1;
+        },
+      });
+      const head = async () => ({ number: 1n, timestamp: heads.shift() ?? open });
+      const service = new RelayService({ ...s.deps, chain: { ...s.deps.chain, head } }, sender);
+      const e = await service.relay({ ...late, intentId: late.intentId as Hex }).then(
+        () => null,
+        (x: { code?: string }) => x.code,
+      );
+      expect([e, sent, heads.length, await rowsOf(late.intentId)]).toEqual([
+        "MARKET_HALTED",
+        0,
+        0,
+        0,
+      ]);
+    });
+
+    test("from the open until the result: no quote, build or relay, and the market's state is still TRADING", async () => {
+      for (const ts of [open, open + 3 * 3_600, close + 60]) {
+        await at(ts);
+        for (const r of [
+          quote("buy"),
+          quote("sell"),
+          build(),
+          build({ side: "sell" }),
+          build({ mode: "direct" }),
+          post(s, "/v1/trades/relay", late),
+        ])
+          expect(await err(r)).toMatchObject(halted());
+        const m = await data(call(s.app, `/v1/markets/${m0}`));
+        expect(m).toMatchObject({ state: "TRADING", live: { state: "TRADING" }, haltTs: open });
+        const claims = await data(post(s, "/v1/claims/build", { account: acct(6).address }));
+        expect(claims.calls).toEqual([]);
+      }
+      expect([await rowsOf(late.intentId), await relayReverts(s.t.sql)]).toEqual([0, 0]);
+      // The open can come between a build's quote and its simulation.
+      const deps = { ...s.deps, chain: { ...s.deps.chain, head: async () => early } };
+      const crossing = buildTrade(deps, {
+        market: m0,
+        owner: acct(6).address,
+        outcome: 1,
+        side: "buy",
+        shares: 1_000_000n,
+        slippageBps: 50,
+        mode: "auto",
+      });
+      expect(await crossing.catch((e: unknown) => e)).toMatchObject(halted());
+    });
   });
 });

@@ -18,8 +18,8 @@ contract PoolFeeCaptureTest is PoolFixture {
 
     function setUp() public override {
         super.setUp();
-        usdg.mint(attacker, D);
-        vm.prank(attacker);
+        usdg.mint(seeder, D); // the depositor pays (M9 H3), the shares go to the attacker
+        vm.prank(seeder);
         usdg.approve(address(hp), type(uint256).max);
     }
 
@@ -57,7 +57,7 @@ contract PoolFeeCaptureTest is PoolFixture {
     /// @dev One transaction: sweep every final market (ending the freeze), deposit, distribute, exit at once.
     function bundleInstant(address[] memory mk) external returns (int256 profit) {
         _sweepAll(mk);
-        vm.prank(attacker);
+        vm.prank(seeder);
         uint256 sh = hp.deposit(D, attacker, 0);
         _distributeAll(mk);
         vm.prank(attacker);
@@ -68,7 +68,7 @@ contract PoolFeeCaptureTest is PoolFixture {
     /// @dev One transaction: sweep every final market, deposit, queue the exit, distribute.
     function bundleQueue(address[] memory mk) external {
         _sweepAll(mk);
-        vm.prank(attacker);
+        vm.prank(seeder);
         uint256 sh = hp.deposit(D, attacker, 0);
         vm.prank(attacker);
         hp.requestWithdraw(sh, attacker);
@@ -119,7 +119,7 @@ contract PoolFeeCaptureTest is PoolFixture {
         for (uint256 i; i + 1 < mk.length; ++i) {
             LMSRMarket(mk[i]).sweep();
         }
-        vm.prank(attacker);
+        vm.prank(seeder);
         vm.expectRevert(IHousePool.DepositsFrozen.selector);
         hp.deposit(D, attacker, 0); // one traded market is still live
         LMSRMarket(mk[mk.length - 1]).sweep();
@@ -136,7 +136,7 @@ contract PoolFeeCaptureTest is PoolFixture {
         hp.setLimits(75, 4_000, exitFeeBps);
         address[] memory mk = _tradeDay();
         _distributeThenSweep(mk);
-        vm.prank(attacker);
+        vm.prank(seeder);
         uint256 sh = hp.deposit(D, attacker, 0);
         vm.prank(attacker);
         uint256 out = hp.withdrawInstant(sh, attacker, 0);
@@ -158,7 +158,7 @@ contract PoolFeeCaptureTest is PoolFixture {
         uint256 seederValue0 = hp.balanceOf(seeder) * hp.navInstant() / hp.totalSupply();
         _distributeThenSweep(mk);
         assertGt(hp.balanceOf(seeder) * hp.navInstant() / hp.totalSupply(), seederValue0, "the fees went to the LPs");
-        vm.prank(attacker);
+        vm.prank(seeder);
         uint256 sh = hp.deposit(D, attacker, 0);
         vm.prank(attacker);
         hp.requestWithdraw(sh, attacker);

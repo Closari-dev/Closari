@@ -5,6 +5,7 @@ import {
   COVERED_FROM,
   COVERED_TO,
   isoOf,
+  LISTING_ENDS_BEFORE_OPEN,
   type Session,
   sessionFor,
 } from "../../packages/core/src/calendar/nyse.ts";
@@ -19,13 +20,13 @@ function sessionOn(dayId: number): Session | null {
   return iso < COVERED_FROM || iso > COVERED_TO ? null : sessionFor(iso);
 }
 
-/** The day that `_nextListableDay` finds at `now` (unix seconds): its session has not opened, and the trading day
- *  before it has closed. */
+/** The day that `_nextListableDay` finds at `now` (unix seconds): its session opens in more than an hour, and the
+ *  trading day before it has closed. */
 export function listableDay(now: number): Session | null {
   const today = Math.floor(now / 86_400);
   for (let d = today; d < today + DAYS; d++) {
     const s = sessionOn(d);
-    if (!s || now >= s.openTs) continue;
+    if (!s || now + LISTING_ENDS_BEFORE_OPEN >= s.openTs) continue;
     let prev: Session | null = null;
     for (let p = d - 1; p >= d - DAYS && !prev; p--) prev = sessionOn(p);
     if (!prev || prev.closeTs <= now) return s;
@@ -45,7 +46,7 @@ if (import.meta.main) {
     const close = sessionOn(Math.floor(now / 86_400))?.closeTs;
     const when = close ? `after today's close (${new Date(close * 1000).toISOString()})` : "later";
     console.error(
-      `DeployLocal finds no day to list now: a day can be listed only before its session opens, the next one from the close on, and the deploy takes some minutes. Run this again ${when}.`,
+      `DeployLocal finds no day to list now: a day can be listed only until an hour before its session opens, the next one from the close on, and the deploy takes some minutes. Run this again ${when}.`,
     );
     process.exit(1);
   }

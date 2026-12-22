@@ -25,7 +25,7 @@ const row = (o: Partial<MarketRow> = {}): MarketRow => ({
   void_prices_wad: null,
   settle_price8: null,
   open_ts: "2026-11-25T14:30:00.000Z",
-  halt_ts: "2026-11-25T20:50:00.000Z",
+  halt_ts: "2026-11-25T14:30:00.000Z",
   close_ts: "2026-11-25T21:00:00.000Z",
   created_ts: "2026-11-25T12:00:00.000Z",
   tie_band_bps: 50,
@@ -67,7 +67,11 @@ describe("market encoding (Chainlink settlement spec §11.7, §11.9)", () => {
       expect(s.toLowerCase()).not.toContain("pyth");
       expect(s.toLowerCase()).not.toContain("official close");
     }
-    expect(m.rule.halt).toBe(haltRule(m.haltTs));
+    // Between the halt and the result a market stands still for hours: the rule names both moments.
+    expect(m.rule.halt).toBe(
+      "Trading ends at 2026-11-25T14:30:00.000Z, when the US market opens on that day. The result follows after the close at 2026-11-25T21:00:00.000Z.",
+    );
+    expect(m.rule.halt).toBe(haltRule(m.haltTs, m.closeTs));
     // §11.7: the whole §11.9 text, core's constant, next to the parts.
     expect(m.rule.text).toBe(settlement.CLOSE_RULE_TEXT);
     expect(m.rule.text).toContain(settlement.HALT_RULE);
@@ -104,7 +108,7 @@ describe("position encoding", () => {
     state: 0,
     winner: null,
     void_reason: null,
-    halt_ts: "2026-11-25 20:50:00+00",
+    halt_ts: "2026-11-25 14:30:00+00",
     outcome: 1,
     shares: "1000000",
     fees_paid: "0",

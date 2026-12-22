@@ -1,5 +1,5 @@
 // Spec D37: recovery mode end to end on anvil with no Closari API. A day is listed (DeployLocal), the user buys
-// directly, an LP deposits, the keeper settles the day from mock Chainlink rounds, and through recovery mode the user reads
+// directly, the pool's depositor funds an LP, the keeper settles the day from mock Chainlink rounds, and through recovery mode the user reads
 // positions, sells on a trading market, claims, and the LP withdraws (queued, instant and the owed payout); the user
 // also unstakes. Every transaction the MCP builds is sent with the user's own key. Nothing answers as the API: a
 // listener on the API URL counts requests, and none may arrive.
@@ -60,7 +60,7 @@ const usdgAbi = parseAbi([
   "function setFrozen(address account, bool v)",
 ]);
 
-const DEPLOYER = acct(0);
+const DEPLOYER = acct(0); // also the only account the pool takes deposits from (M9 H3)
 const MULTISIG = acct(1); // DeployLocal's distribution multisig: it holds the whole CLSR supply
 const FUNDER = acct(3);
 const USER = acct(6);
@@ -213,7 +213,7 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     expect(binary.length).toBeGreaterThanOrEqual(2);
     [marketA, marketB] = binary as [Address, Address];
 
-    for (const a of [USER, LP, FUNDER])
+    for (const a of [USER, DEPLOYER, FUNDER])
       await write(DEPLOYER, c.usdg, usdgAbi, "mint", [a.address, 1_000_000n * E6]);
     await write(FUNDER, c.usdg, usdgAbi, "approve", [c.router, MAX]);
     await write(FUNDER, c.router, feeRouterAbi, "fundBounty", [100n * E6]);
@@ -278,7 +278,7 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     apiListener?.stop(true);
   });
 
-  test("1–2: the user buys directly in two markets and the LP deposits", async () => {
+  test("1–2: the user buys directly in two markets and the depositor funds the LP", async () => {
     await write(USER, c.usdg, usdgAbi, "approve", [marketA, MAX]);
     await write(USER, c.usdg, usdgAbi, "approve", [marketB, MAX]);
     const buy = (m: Address, outcome: number, shares: bigint) =>
@@ -288,8 +288,8 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     await buy(marketA, 0, 10n * E6);
     await buy(marketB, 1, 15n * E6);
     await buy(marketB, 0, 5n * E6);
-    await write(LP, c.usdg, usdgAbi, "approve", [c.pool, MAX]);
-    await write(LP, c.pool, housePoolAbi, "deposit", [10_000n * E6, LP.address, 0n]);
+    await write(DEPLOYER, c.usdg, usdgAbi, "approve", [c.pool, MAX]);
+    await write(DEPLOYER, c.pool, housePoolAbi, "deposit", [10_000n * E6, LP.address, 0n]);
     expect(await lpOf(LP.address)).toBeGreaterThan(5_000n * E6);
   }, 300_000);
 
@@ -404,13 +404,24 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     await write(DEPLOYER, c.usdg, usdgAbi, "setFrozen", [RECEIVER.address, true]);
   }, 120_000);
 
-  test("6: the keeper closes and settles the day; the queue is processed into an owed payout", async () => {
-    const s = await read<{ openTs: bigint; closeTs: bigint }>(
-      c.calendar,
-      exchangeCalendarAbi,
-      "session",
-      [DAY],
+  const session = () =>
+    read<{ openTs: bigint; closeTs: bigint }>(c.calendar, exchangeCalendarAbi, "session", [DAY]);
+
+  test("5b: from the open until the result a sell is refused, and the positions wait", async () => {
+    await chain.at(Number((await session()).openTs));
+    const sell = { address: marketA, owner: USER.address, outcome: 1, shares: "1", side: "sell" };
+    expect(await refused("closari_build_trade", sell)).toBe("MARKET_HALTED");
+    const p = await call("closari_get_positions", { account: USER.address });
+    const shown = (p.display as { positions: { state: string; openForTrading: boolean }[] })
+      .positions;
+    expect(shown.map((x) => [x.state, x.openForTrading])).toEqual(
+      Array.from({ length: 4 }, () => ["TRADING", false]),
     );
+    expect(p.data.claimable).toEqual([]);
+  }, 120_000);
+
+  test("6: the keeper closes and settles the day; the queue is processed into an owed payout", async () => {
+    const s = await session();
     await chain.at(Number(s.closeTs) + settlement.SETTLE_DELAY + 5);
     await idle(keeper);
     const close = await read<{ final_: boolean }>(c.oracle, settlementOracleAbi, "closeResult", [
@@ -439,7 +450,7 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     const pos = p.data.positions as { state: string }[];
     expect(pos.every((x) => x.state !== "TRADING")).toBe(true);
     expect((p.data.claimable as unknown[]).length).toBe(2);
-    // A sell after the halt is refused.
+    // A sell after the result is refused as well.
     expect(
       await refused("closari_build_trade", {
         address: marketB,

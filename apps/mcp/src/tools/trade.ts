@@ -1,4 +1,4 @@
-import { iLMSRMarketAbi } from "@closari/core";
+import { iLMSRMarketAbi, poolCopy } from "@closari/core";
 import { type Address, zeroAddress } from "viem";
 import { z } from "zod";
 import { ApiFailure, type BuildBody } from "../api/client.ts";
@@ -83,7 +83,8 @@ async function sellFromChain(deps: ToolDeps, i: TradeInput): Promise<ToolOutput>
   if (m.stateName !== "TRADING")
     throw tradeFailure("MARKET_NOT_TRADING", RECOVERY_TEXT.marketNotTrading);
   const haltTs = Number(m.config.haltTs);
-  if (head.timestamp >= haltTs) throw tradeFailure("MARKET_HALTED", RECOVERY_TEXT.marketHalted);
+  // The last second before the halt leaves no deadline.
+  if (head.timestamp >= haltTs - 1) throw tradeFailure("MARKET_HALTED", RECOVERY_TEXT.marketHalted);
   if (i.outcome >= Number(m.config.n))
     throw new ToolInputError(
       "outcome",
@@ -161,7 +162,7 @@ async function sellFromChain(deps: ToolDeps, i: TradeInput): Promise<ToolOutput>
     gasSource,
   };
   return {
-    summary: `Built a sell of ${fromBase(shares)} shares of outcome ${i.outcome} (${label}, direct) from the chain at block ${head.number}.`,
+    summary: `Built a sell of ${fromBase(shares)} shares of outcome ${i.outcome} (${label}, direct) from the chain at block ${head.number}. ${poolCopy.CONTRACT_REVIEW}`,
     data,
     display: {
       outcomeLabel: label,
@@ -236,7 +237,7 @@ async function tradeFromApi({ api, cfg }: ToolDeps, i: TradeInput): Promise<Tool
   const r = await api.buildTrade(body);
   const b = r.data;
   return {
-    summary: `Built a ${b.quote.side} of ${fromBase(b.intent.shares)} shares of outcome ${b.intent.outcome} (${b.mode}). Intent ${b.intentId}.`,
+    summary: `Built a ${b.quote.side} of ${fromBase(b.intent.shares)} shares of outcome ${b.intent.outcome} (${b.mode}). Intent ${b.intentId}. ${poolCopy.CONTRACT_REVIEW}`,
     data: b,
     meta: r.meta,
     display: {

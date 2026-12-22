@@ -1,3 +1,4 @@
+import { calendar } from "@closari/core";
 import { type Contracts, limiter } from "@closari/service";
 import type { Address, PublicClient } from "viem";
 import {
@@ -112,17 +113,18 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 type Reader = (a: object) => Promise<unknown>;
 type Reads = { ctx: SnapshotCtx; read: Reader };
 
-/** `sessions` are trading days in dayId order. Past: the last `lookback` whose open has passed. Future: those still
- *  listable (now < openTs), each with the previous session's close (0 if none in view). */
+/** `sessions` are trading days in dayId order. Future: those still listable, until an hour before their open (settlement
+ *  spec C37), each with the previous session's close (0 if none in view). Past: the last `lookback` of the others. */
 export function dayWindow(
   sessions: Session[],
   now: number,
   lookback = 5,
 ): { past: Session[]; future: (Session & { prevCloseTs: number })[] } {
-  const past = sessions.filter((s) => s.openTs <= now).slice(-lookback);
+  const listable = (s: Session) => now < s.openTs - calendar.LISTING_ENDS_BEFORE_OPEN;
+  const past = sessions.filter((s) => !listable(s)).slice(-lookback);
   const future: (Session & { prevCloseTs: number })[] = [];
   sessions.forEach((s, i) => {
-    if (now < s.openTs)
+    if (listable(s))
       future.push({ ...s, prevCloseTs: i > 0 ? (sessions[i - 1]?.closeTs ?? 0) : 0 });
   });
   return { past, future };

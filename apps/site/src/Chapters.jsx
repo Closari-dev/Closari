@@ -3,6 +3,29 @@ import React, { useId, useState } from "react";
 import { chapters, faq, roadmap } from "./stories";
 import { Accordion, Bracket, Icon } from "./shared";
 import { universe, contract, quote, money } from "./markets";
+import { etClockTs, localClock } from "./live/format.ts";
+const etNow = (hhmm) => localClock(etClockTs(hhmm, Date.now() / 1000));
+/** A label such as "09:30 ET" with the reader's own time beside it; any other label as it is. */
+function TimeLabel({ label }) {
+  const at = /^(\d\d:\d\d) ET$/.exec(label);
+  const local = at && etNow(at[1]);
+  return (
+    <>
+      {label}
+      {local && " · " + local + " your time"}
+    </>
+  );
+}
+/** The day's three times on the reader's clock; nothing for a reader on New York time. */
+export function LocalTimes() {
+  if (!etNow("09:30")) return null;
+  return (
+    <p className="local-times">
+      On your clock: trading ends at {etNow("09:30")}, the US market closes at{" "}
+      {etNow("16:00")}, and the result comes about {etNow("16:05")}.
+    </p>
+  );
+}
 const folio = (n) => String(n).padStart(2, "0");
 export function Questions() {
   const [query, setQuery] = useState("");
@@ -21,6 +44,7 @@ export function Questions() {
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
+      <LocalTimes />
       {[...new Set(answers.map(([, , group]) => group))].map((group) => (
         <section className="question-group" key={group}>
           <h3>{group}</h3>
@@ -61,10 +85,12 @@ export function Roadmap() {
         ))}
       </div>
       <div className="phase-content" key={phase}>
-        <p className="eyebrow">{current[0]} / Planned</p>
+        <p className="eyebrow">
+          {current[0]} / {phase === roadmap.length - 1 ? "Next" : "Built"}
+        </p>
         <h3>{current[1]}</h3>
         <p>{current[2]}</p>
-        <small>How we’ll test it</small>
+        <small>The test it has to pass</small>
         <p>{current[3]}</p>
         <button
           className="bracket"
@@ -214,22 +240,24 @@ function Study({ story }) {
     case "settlement":
       content = (
         <>
-          <span className="sheet-kicker">Regular session / ET</span>
+          <span className="sheet-kicker">
+            <TimeLabel label={["09:30", "16:00", "18:00"][setting] + " ET"} />
+          </span>
           <strong className="sheet-number">
-            {["15:50", "16:00", "18:00"][setting]}
+            {["09:30", "16:00", "18:00"][setting]}
           </strong>
           <div className="sheet-rule" />
           <p>
             {
               [
-                "Buying and selling halt. The market keeps its reserved budget.",
+                "Buying and selling end when the US market opens. The market keeps its reserved budget.",
                 "The last Chainlink round written at or before the bell sets the price, accurate to ±0.5%.",
                 "If nobody settled a stock within two hours of the bell, or a guard refused its price, its markets void for the day.",
               ][setting]
             }
           </p>
           <div className="sheet-choices">
-            {["Halt", "Bell", "Deadline"].map((s, i) => (
+            {["Trading ends", "Bell", "Deadline"].map((s, i) => (
               <button
                 key={s}
                 aria-pressed={setting === i}
@@ -243,10 +271,10 @@ function Study({ story }) {
       );
       break;
     case "liquidity": {
-      const cap = setting === 0 ? 40 : 0.75;
+      const cap = setting === 0 ? 50 : 5;
       content = (
         <>
-          <span className="sheet-kicker">Proposed pool limit</span>
+          <span className="sheet-kicker">Pool limit at the launch</span>
           <strong className="sheet-number">
             {cap}
             <small>%</small>
@@ -256,8 +284,8 @@ function Study({ story }) {
           </div>
           <p>
             {setting === 0
-              ? "A pool worth 100,000 USDG could reserve up to 40,000 USDG across all its open markets."
-              : "In that same 100,000 USDG pool, one market could receive up to 750 USDG."}
+              ? "A pool of 10,000 USDG can reserve up to 5,000 USDG across all its open markets."
+              : "In that same 10,000 USDG pool, one market can receive up to 500 USDG."}
           </p>
           <div className="sheet-choices">
             {["All open markets", "One market"].map((name, i) => (
@@ -370,7 +398,9 @@ export default function Chapter({ story }) {
                   className="reading-note"
                   key={title}
                 >
-                  <span className="note-label">{label}</span>
+                  <span className="note-label">
+                    <TimeLabel label={label} />
+                  </span>
                   <div>
                     <h3>{title}</h3>
                     <p>{body}</p>

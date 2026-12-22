@@ -200,7 +200,7 @@ type RawPool = Data<Out["pool"]["get"]>;
 /** procs/pool.ts change: `since` is a pool_snapshots ts, a not-null column. */
 export type PoolChange = Narrow<NonNullable<RawPool["changes"]["days7"]>, { since: number }>;
 /** procs/pool.ts. The amounts are read on chain as bigints (never null); NAV per share is NAV x 1e6 / totalSupply,
- *  null when the supply is 0. `depositFreezeFrom` is null when no freeze is set. `changes.note` is the API's fixed
+ *  null when the supply is 0. `funding.depositor` is null when it could not be read. `changes.note` is the API's fixed
  *  sentence: past changes, not annualised, not a forecast. */
 export type Pool = Narrow<
   RawPool,

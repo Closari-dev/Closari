@@ -63,6 +63,28 @@ describe("markets", () => {
     expect(levelOf({ ...(partial[0] as ApiMarket), slot: 9 }, partial)).toBeNull();
     expect(levelOf(market({ kind: "RANGE" }), [])).toBeNull();
   });
+  test("the launch template: two strikes and a range", () => {
+    const at = (p: number, slot: number) =>
+      market({ slot, edges8: [((REF * BigInt(10_000 + p)) / 10_000n).toString()] });
+    const [low, high] = [at(-150, 0), at(150, 1)];
+    const range = market({ kind: "RANGE", outcomes: 3, slot: 2, edges8: ["1", "2"] });
+    const day = [range, high, low];
+    expect([low, high].map((m) => levelOf(m, day))).toEqual([-150, 150]);
+    const q = { ticker: "NVDA", format: "Strike" as const, level: null, address: null };
+    expect(pickMarket(day, q)).toBe(high);
+    expect(pickMarket(day, { ...q, level: -150 })).toBe(low);
+    // One strike was skipped at the listing: the range's slot still tells the template.
+    expect(levelOf(low, [low, range])).toBe(-150);
+    expect(levelOf(high, [high, range])).toBe(150);
+    expect(pickMarket([low, range], q)).toBe(low);
+    // A strike that a link names and the day does not have stays missing.
+    expect(pickMarket(day, { ...q, level: 300 })).toBeNull();
+  });
+  test("a day without its +1.5% strike opens on the nearest one", () => {
+    const partial = [0, 2, 5].map((i) => ({ ...(aboves[i] as ApiMarket), slot: i }));
+    const q = { ticker: "NVDA", format: "Strike" as const, level: null, address: null };
+    expect(pickMarket(partial, q)).toBe(partial[1] as ApiMarket);
+  });
   test("ABOVE view", () => {
     const eq = units.shareEquivalent(19_000_000_000n, BigInt(MULT));
     const m = market({ edges8: ["19000000000"], edgesShareEquivalent8: [eq.toString()] });

@@ -19,6 +19,7 @@ export const STRICT_WORKSPACES = [
   "apps/api",
   "apps/site",
   "apps/mcp",
+  "apps/replay",
   "apps/testnet",
 ];
 

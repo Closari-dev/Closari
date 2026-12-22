@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { poolCopy } from "@closari/core";
 import { RULE_TEXT, TOOL_NAMES } from "../../src/copy.ts";
 import { connect } from "../support.ts";
 
@@ -34,6 +35,16 @@ describe("the tool catalogue (spec §4, §7)", () => {
     expect(
       tools.find((t) => t.name === "closari_relay_signed_trade")?.annotations?.destructiveHint,
     ).toBe(true);
+    await s.close();
+  });
+  test("the tools that build and send a trade say that the contracts had no external review", async () => {
+    const s = await connect([]);
+    const { tools } = await s.client.listTools();
+    const saying = tools.filter((t) => t.description?.includes(poolCopy.CONTRACT_REVIEW));
+    expect(saying.map((t) => t.name)).toEqual([
+      "closari_build_trade",
+      "closari_relay_signed_trade",
+    ]);
     await s.close();
   });
   test("the recovery tools sit after closari_build_claim", () => {

@@ -1,0 +1,138 @@
+# Settlement replay
+
+Checks, before launch, that the code settles the way the published rule says (M8 spec §6). A dataset holds the Chainlink
+rounds, token states and blocks of a number of trading days. Two replays run on it, one with `@closari/core` and one
+through the contracts, and every value they give for every token-day must be the same.
+
+```
+bun run replay generate         # write replay/datasets/synthetic
+bun run replay verify [id]      # check one dataset, or all of them
+bun run replay collect          # read a dataset from chain 4663
+bun run replay run <id>         # every step below, in order
+bun run replay reference <id>   # replay the dataset with @closari/core
+bun run replay prepare <id>     # look up the round ids the keeper would settle with
+bun run replay logic <id>       # replay it through the contracts (needs forge)
+bun run replay compare <id>     # compare the two replays value by value
+bun run replay simulate <id>    # trade the dataset's days, and see what the pool gains or loses
+bun run replay report <id>      # write replay/reports/<id>.md and .json
+```
+
+The steps take a profile after the id and write to `replay/out/<id>/<profile>/`, which git ignores. `production` (the
+default) is the template that the factory is deployed with, at the configured budget. `launch` is the small profile of the
+launch day: the strikes at 1.5% and the range, 140 USDG for each market. Both use each stock's configured volatility.
+
+A collected dataset is about 2 MB for 30 days and stays out of the repository (`replay/datasets/20*/`). Its `manifest.json`
+holds the sha256 of every other file, so the hash of that one file names the whole dataset. Two real days of one stock are
+committed for the tests, in `replay/datasets/sample`.
+
+## Collecting
+
+```
+bun run replay collect [--end <day>] [--days 30] [--tickers NVDA,TSLA] [--max-calls 5000] [--max-archive-calls 200]
+```
+
+Without options: the newest 30 full trading days and every ticker of `contracts/config/assets.4663.json`.
+
+- Rounds and block times come from `RPC_4663`, or from the public RPC when it is not set. Token states come from
+  `RPC_4663_ARCHIVE`, with one call per block for all tickers: two calls for each day. Without it they stay `unknown`.
+- Calls go out one at a time with a pause after each. A failed call is tried again with growing waits. The run prints how
+  many calls it made and stops at the limits. No URL is ever printed or stored.
+- What was read is kept in `replay/out/<id>/collected.jsonl`. The same command goes on after an interruption, and a run
+  with more tickers reads only what is new.
+- A day is listed at the last block stamped at most 420 s after the bell before, and settled at the last block of the
+  earliest second from 301 s after its own bell. The chain writes several blocks in a second: after the last one, every
+  round with that `updatedAt` is there.
+- The dataset goes to `replay/datasets/<id>` only when `verifyDataset` finds nothing wrong with it.
+
+To run it where the repository is not installed, bundle it into one file and say where `replay/` is:
+
+```
+bun build apps/replay/src/cli.ts --target=bun --outfile=replay.js
+REPLAY_ROOT=. bun replay.js collect
+```
+
+## The replays
+
+- **Reference** (`src/reference.ts`): the rules come from core's functions. Tests pass wrong rules to it, to prove that the
+  synthetic dataset would show each mistake.
+- **Hints** (`src/prepare.ts`): the keeper's own `findCloseRound`, on the feed as the settling block sees it.
+- **Logic** (`contracts/test/ReplayLogic.t.sol`): the real pool, router, staking, factory, markets and oracle, with a mock
+  feed and a mock token per ticker. It reads the dataset's files itself and takes only the hints from here, so a mistake in
+  this workspace cannot reach both sides. A round appears on its feed once the clock passes its `updatedAt`. When the hint
+  settles nothing, it tries every round of the feed before it lets the day expire. Nobody trades in it.
+- **Comparison** (`src/compare.ts`): fails on any difference, and when it compared fewer token-days than the dataset has.
+  Where a token state is `unknown`, both replays go on with a token that does nothing, and the comparison says on how many
+  token-days the corporate-action and pause guards were not measured.
+
+## A dataset
+
+`replay/datasets/<window end>/`, all public data. Every bigint is a decimal string.
+
+| File                       | Holds                                                                                                                                                                                                                                   |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `manifest.json`            | Window, tickers with their tick and tie band, sources, collector version, RPC kind, sha256 of every other file. Synthetic data also lists its cases with their expected results, and the token-days it leaves out on purpose (`missed`) |
+| `sessions.json`            | Every session from three before the window to its end. Early closes are in the list with `listed: false`: they get no markets, so no close bounds the listing of the day after one                                                      |
+| `blocks.json`              | For each listed day, the listing block and the settling block, with their timestamps                                                                                                                                                    |
+| `chainlink/<ticker>.jsonl` | Every round from the opening of the earliest session, by round id, and the opening round of every phase                                                                                                                                 |
+| `tokens/<ticker>.jsonl`    | For each listed day, the token's state at those two blocks, or `unknown`                                                                                                                                                                |
+
+- The settling block is the earliest one more than 300 s after the bell, because the contract settles no sooner and its
+  guards read the token in that call. A pause or a multiplier change between the bell and that block counts.
+- A round is visible in a block when its `updatedAt` is at or before the block's timestamp. The current phase is
+  the highest one with a visible round, even when an older phase's aggregator wrote the last round.
+- When a phase opened before the dataset starts, its round ids jump once, right after its opening round. The rounds in
+  the gap exist on chain but were not collected: code that searches rounds by id must not take them for missing.
+- A token-day in `missed` must not be listed. It has no token line, and no close bounds the next day's reference. Only synthetic
+  data can have any.
+- Prices are token prices, as the feed writes them: share price times the token's multiplier. A share split does not
+  move them. No price is ever multiplied by a multiplier.
+
+`verifyDataset` checks the manifest, which has no hash of its own: at least one ticker, none twice, every value present
+and within the contract's limits, and only paths inside the dataset. It recomputes every hash. Then it checks what a hash
+cannot show: gaps in the round ids, days or blocks that are missing or out of place, and a ticker without a single
+token-day. Rounds left out before a feed's earliest one or after its last one leave no gap. For collected data it
+therefore also checks the edges of the collector's walk, and that in every listing and settling block the proxy gave the
+same latest round as the dataset has.
+
+It also gives the number of token-days the dataset covers, and `verify` prints it. A step that compares results must fail
+when it has fewer.
+
+## The simulation
+
+`bun run replay simulate <id> [launch|production] [--opening 5000] [--below 4060] [--to 5000]` lets one skilled trader trade every market of the
+dataset's days from the listing until the session opens. He sees every feed round at once and moves each price to the fair
+one whenever that pays after fees and gas. The rules are `LMSRMarket`'s, and every market is booked with core's exact cost
+function. It prints the pool's result by day, how long a pool of a given size could have listed, the top-ups it needed
+when it is filled up to `--to` whenever it is under `--below` after a day, and the budget gate: no market
+may be able to cost more than its budget, at any moment and whatever the result.
+
+It is a simulation on days that are over and says nothing about other days. It leaves out that the token trades around the
+clock while the feed moves in steps of 0.5%, that there are several traders, and traders who aim at a void market.
+
+## The report
+
+`bun run replay report <id>` writes every gate of M8 spec §6.6 with its value, limit and result, for the launch profile and
+for the production one. The budget gate comes from the simulation. Run both profiles before it. A gate without data is "not measured" and does not pass. The report
+names the dataset by the hash of its `manifest.json` and the contracts by the git tree of `contracts/src`. It refuses to run
+on uncommitted code, and does not count a replay that ran on other contracts or data.
+
+## The window
+
+`windowEnding(iso, days)` takes the newest full trading days on or before a date; early closes, weekends and holidays do
+not count. `launchWindowEnd` is 7 days before the launch date, or the full trading day before that. `rehearsalEnd` is the
+newest day whose settle window has passed, so that none of its results can still change.
+
+## The synthetic dataset
+
+Twelve days (2026-11-17 to 2026-12-04) of three made-up tickers. SYNA covers the seconds around the bell, the tie bands
+and the heartbeat; SYNB covers phase changes, listings after void days and a late listing after an overnight move; SYNC
+covers a 3:1 split, two dividend steps, a missed day over which the token moves 5% and a refused listing. It is not market
+data.
+
+A day's reference is always the feed's latest round when the day is listed. The close of the trading day directly before,
+when that day was listed and is not void, only bounds it: less than half of it, or more than twice, refuses the listing.
+
+The results in `src/synthetic.ts` were worked out by hand, with the arithmetic next to each day. The tests replay the
+files with `@closari/core` and compare. They also run wrong versions of each rule and check that exactly the days planted
+for it change. When a test disagrees with a hand-written result, find out which of the two is wrong before changing
+either.

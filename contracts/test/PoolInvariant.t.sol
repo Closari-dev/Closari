@@ -194,7 +194,16 @@ contract PoolHandler is Test {
         bool dust = nav == 0 || amt * hp.totalSupply() / nav == 0; // a deposit that would mint nothing
         if (frozen) ++frozenAttempts;
         else if (!dust) ++depositAttempts;
-        vm.prank(who);
+        address payer = actors[N - 1]; // the pool's one depositor (M9 H3); `who` receives the shares
+        if (who != payer) {
+            vm.prank(who);
+            try hp.deposit(amt, who, 0) {
+                _fail("someone else's deposit was accepted");
+            } catch (bytes memory e) {
+                if (_sel(e) != HousePool.NotDepositor.selector) _fail("someone else's deposit was refused wrongly");
+            }
+        }
+        vm.prank(payer);
         try hp.deposit(amt, who, 0) {
             if (frozen || dust) _fail("deposit succeeded when it had to be refused");
             deposited += amt;
@@ -351,7 +360,8 @@ contract PoolHandler is Test {
     }
 
     function warp(uint256 dt) external tick {
-        uint256 target = block.timestamp + bound(dt, 0, 2 hours);
+        // the day trades for three hours before its open: small steps until then, so the campaign trades
+        uint256 target = block.timestamp + bound(dt, 0, block.timestamp < haltOf[friday[0]] ? 10 minutes : 2 hours);
         // most warps stop an hour after the close so the day usually settles; one in ten may run past the void deadline
         if (dt % 10 != 0 && target > fc + 3600) target = block.timestamp > fc + 3600 ? block.timestamp : fc + 3600;
         vm.warp(target);

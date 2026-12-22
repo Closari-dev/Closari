@@ -11,16 +11,16 @@
 
 <p align="center">
   <a href="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml"><img src="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-M1--M7%20merged%3B%20M8%20next-6c7bd9" alt="Status: M1 to M7 merged; M8 next">
+  <img src="https://img.shields.io/badge/status-preparing%20the%20launch-6c7bd9" alt="Status: preparing the launch">
   <img src="https://img.shields.io/badge/deployed-no-lightgrey" alt="Not deployed">
   <img src="https://img.shields.io/badge/chain-Robinhood%20Chain%204663-23375a" alt="Robinhood Chain 4663">
 </p>
 
 > [!IMPORTANT]
-> Closari is in development. **Nothing is deployed**, no contract has had an external security review, and the
-> figures below are design proposals that will change after the 30-day settlement replay. The website in this repo
-> is a paper-trading preview with illustrative prices by default. A separate build can connect a wallet to a local
-> devnet; it is not published.
+> **No Closari contract is on Robinhood Chain yet.** The contracts have not had an external review yet. A public test
+> network runs with real prices and test money. The website in this repo is a paper-trading terminal with illustrative
+> prices by default; a separate build connects a wallet to the network it is configured for. The fees, sizes and strikes
+> below can change for new markets.
 
 ---
 
@@ -34,9 +34,9 @@ to ±0.5%. Each winning share pays **1 USDG**.
 
 | | |
 |---|---|
-| **Underlying** | Robinhood Chain stock tokens. Launch set: SPY, QQQ, NVDA, TSLA, AAPL, META, AMZN, MSFT, GOOGL, AMD, PLTR, MU |
-| **Markets per day** | 7 per token (84 at launch): six strikes at ±1.5/3/5%, one three-bucket range ladder |
-| **Trading** | Around the clock from listing until **15:50 ET**, then a halt. The bell is at **16:00 ET** and settlement opens at **16:05 ET** |
+| **Underlying** | Robinhood Chain stock tokens. At launch: NVDA, TSLA and PLTR. The paper terminal also shows SPY, QQQ, AAPL, META, AMZN, MSFT, GOOGL, AMD and MU |
+| **Markets per day** | At launch 3 per token: strikes at ±1.5% and one three-bucket range ladder. The paper terminal shows 7 per token, with strikes at ±1.5/3/5% |
+| **Trading** | Around the clock from listing until **9:30 ET**, when the US market opens on that day. The result comes after the close: the bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
 | **Collateral** | USDG in, USDG out. Payouts are claim-based, so one frozen wallet never blocks anyone else |
@@ -59,10 +59,11 @@ to every strike.
 
 | Day D (Eastern Time) | What happens |
 |---|---|
-| Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment. The last chance is just before day D's session opens at 9:30 |
-| Until 15:20 | Trading around the clock at the 0.50% base fee |
-| 15:20 – 15:50 | The fee ramps up linearly, by up to an extra 2.50% |
-| **15:50** | Trading halts |
+| Once D−1 is settled | Anyone can list day D: the strikes and the range are centred on the token's Chainlink price at that moment. The last chance is just before 8:30 on day D, an hour before its trading ends |
+| Until 9:00 | Trading around the clock, over a weekend too, at the 0.50% base fee. |
+| 9:00 – 9:30 | The fee rises in a straight line, by up to an extra 2.50% |
+| **9:30** | Trading ends as the US market opens, on early-close days too |
+| 9:30 – 16:00 | The US session. Nobody can buy or sell; every position waits for the result |
 | **16:00** | The bell. The last Chainlink round written at or before it sets the price |
 | **After 16:05:00** | Settlement opens. The five-minute wait gives every round written by the bell time to show on the feed. Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
 | Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDG each |
@@ -78,7 +79,7 @@ corporate action touches the token, if the token's oracle is paused, if the feed
 or jumps by a factor of 2 from the reference, or if nobody settles within two hours. On a void, every share redeems
 at its outcome's **time-weighted price over the last 60 minutes of trading**, and **every fee paid in that market
 comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
-set aside. A guardian can also void a market before its halt, after an unscheduled exchange closure; its void prices
+set aside. A guardian can also void a market before its trading ends, after an unscheduled exchange closure; its void prices
 are then the average over its whole trading life.
 
 ## <img src="apps/site/public/chapter-icons/liquidity.webp" width="36" align="center"> The house pool and fees
@@ -88,19 +89,19 @@ is the most that market can ever cost the pool. The market maker (a fixed-b loga
 the loss at `b · ln(n)`, and Closari sets `b = budget ÷ ln(n)`. A yes/no market with a 2,000 USDG budget therefore
 has b ≈ 2,885 shares and can lose at most 2,000 USDG, whatever traders do.
 
-The team does not fund the pool. Its users do: anyone can deposit USDG for pool shares, and the depositors carry the
-result, which is 80% of the trading fees, minus what traders win. Pool shares can fall. The pool page shows the
-measured pool return of the last 7 and 30 days once there is history, and never a rate or a forecast. Markets open
-when the pool reaches its opening amount; until then a deposit can be withdrawn at any time.
+The Closari team funds the pool. It takes no deposits from anyone else: the contract refuses every other address. The
+pool receives 80% of the trading fees and carries what traders win. It can lose on a day; a winning share is paid all
+the same, from the USDG its own market holds. The pool page shows the size of the pool, what is reserved, the most a
+day can cost it and the measured result of the last 7 and 30 days, never a rate or a forecast.
 
-A change to the contracts' settings (the pool's limits and exit fee, the fees and sizes of new markets) waits in a
-timelock before it takes effect: 1 hour during the launch period, 48 hours after it. The pool page shows the delay in
-force, read from the chain. A short delay leaves depositors less time to withdraw before a change.
+A change to the contracts' settings (the pool's limits, the fees and sizes of new markets) waits in a timelock before it
+takes effect: 1 hour during the launch period, 48 hours after it. The pool page shows the delay in force, read from the
+chain.
 
 | Fees (proposals) | |
 |---|---|
 | Base fee | 0.50% of trade value, on buys and sells |
-| Late ramp | From 15:20 ET, rises linearly to an extra 2.50% at the halt |
+| Extra fee | From 9:00 ET, rises in a straight line to 2.50% when trading ends at 9:30 ET |
 | Hard caps in code | Base ≤ 2.00%, ramp ≤ 5.00% |
 | On a void | All fees paid in that market are refunded |
 | Fee split (fixed in code) | 80% house pool · 10% treasury · 5% settlement bounties · 5% builder rebates |
@@ -118,7 +119,7 @@ flowchart LR
         TL --> MF[MarketFactory]
         AL -- "codehash + beacon" --> ST[(Stock tokens)]
         CAL --> MF
-        MF -- "7 clones / token / day" --> MK[LMSRMarket]
+        MF -- "clones per token and day" --> MK[LMSRMarket]
         MF -- allocate budget --> HP[HousePool]
         MK -- fees --> FR["FeeRouter 80/10/5/5"]
         FR --> HP
@@ -163,8 +164,8 @@ both. The config is read at build time:
 If any required value is missing or invalid the build is a paper build. `apps/site/env/devnet/.env.devnet` holds
 loopback values for a local devnet; `bun run site:build:live` builds with it.
 
-Pages in a live build: the terminal, **portfolio** (positions, fills, estimated and final P&L), **pool** (deposit,
-withdraw, queue), **staking** ($CLSR tiers and API keys), **settlements** (per-market settlement detail), **status**
+Pages in a live build: the terminal, **portfolio** (positions, fills, estimated and final P&L), **pool** (its
+size, what a day can cost it and its result; withdrawals for an account that holds pool shares), **staking** ($CLSR tiers and API keys), **settlements** (per-market settlement detail), **status**
 (service state, halts and relay), and **stats**. Two pages are in every build, paper or live: **recovery** (keep
 access to your funds: Closari never holds keys and cannot restore a lost one) and **if Closari stops** (each exit
 that lives in the contracts, with the contract, function and who may call it). The network is shown in the header
@@ -188,8 +189,8 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 | **M5b** | Wallet-connected site on the public API | ✅ built and merged |
 | **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | ✅ built and merged |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
-| M8s | Settlement source: Chainlink only (the price at the bell, accurate to ±0.5%), no UP/DOWN markets | built on `m8` |
-| M8 | Security pass, 30-day settlement replay, external review, mainnet | next |
+| **M8s** | Settlement source: Chainlink only (the price at the bell, accurate to ±0.5%), no UP/DOWN markets | ✅ built and merged |
+| **M8** | Launch on Robinhood Chain: a small pool funded by the team, three stocks, small budgets. The contracts have not had an external review yet | in work |
 
 Open design decisions are tracked in the
 [M1 design spec](docs/superpowers/specs/2026-11-21-closari-monorepo-m1-design.md) under "Open decisions before M2/M7".
@@ -203,8 +204,8 @@ Open design decisions are tracked in the
   a day a market can resolve on the other side of a strike from the print.
 - **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,
   the day voids. The feed's operator can change its aggregator or its update threshold.
-- **The house pool can lose**, up to the full budget of every market on a given day. If others withdraw after a day's
-  markets are listed, the share of those who stay in that day's possible loss grows, up to their whole deposit.
+- **The house pool can lose**, up to the full budget of every market on a given day. The team funds it and carries that
+  loss. It takes no deposits from anyone else.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
   If it froze a Closari market, no new day could be listed until it ends the freeze.
 - **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).

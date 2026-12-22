@@ -214,7 +214,7 @@ describe("keeper on anvil over seven trading days", () => {
       expect((await dayInfo(t, DAY.WED)).createdTs).toBeGreaterThan(0n);
   }, 300_000);
 
-  test("trades, an LP deposit and a queued withdrawal to a receiver that is then frozen", async () => {
+  test("trades, a deposit for an LP and a queued withdrawal to a receiver that is then frozen", async () => {
     for (const t of Object.values(tokens)) {
       const ms = await markets(t, DAY.WED);
       for (const m of ms.slice(0, 6)) {
@@ -222,8 +222,10 @@ describe("keeper on anvil over seven trading days", () => {
         await buy(TRADER_B, m, 0, 10_000_000n);
       }
     }
-    await write(LP, usdg, usdgAbi, "approve", [c.pool, 2n ** 255n]);
-    await write(LP, c.pool, housePoolAbi, "deposit", [10_000_000_000n, LP.address, 0n]);
+    // The pool takes deposits from its depositor only (the deployer here); the shares go to the LP.
+    await write(acct(0), usdg, usdgAbi, "mint", [acct(0).address, 10_000_000_000n]);
+    await write(acct(0), usdg, usdgAbi, "approve", [c.pool, 2n ** 255n]);
+    await write(acct(0), c.pool, housePoolAbi, "deposit", [10_000_000_000n, LP.address, 0n]);
     const shares = await read<bigint>(c.pool, housePoolAbi, "balanceOf", [LP.address]);
     await write(LP, c.pool, housePoolAbi, "requestWithdraw", [shares / 2n, RECEIVER.address]);
     await write(acct(0), usdg, usdgAbi, "setFrozen", [RECEIVER.address, true]);
@@ -294,7 +296,7 @@ describe("keeper on anvil over seven trading days", () => {
 
   test("Monday: the primary stops before the bell and the spare finishes the day; a duplicate is harmless", async () => {
     const s = await session(DAY.MON);
-    await chain.at(s.openTs + 5);
+    await chain.at(s.openTs - 1_800); // trading ends when the session opens
     noAlerts(await idle(primary));
     for (const t of Object.values(tokens))
       await buy(TRADER_A, (await markets(t, DAY.MON))[0] as Address, 1, 5_000_000n);
@@ -337,7 +339,7 @@ describe("keeper on anvil over seven trading days", () => {
       req.token.toLowerCase() === nvda.toLowerCase() && req.dayId === DAY.TUE
         ? { price8: strike }
         : undefined;
-    await chain.at(s.openTs + 5);
+    await chain.at(s.openTs - 1_800); // trading ends when the session opens
     noAlerts(await idle(primary));
     for (const t of Object.values(tokens))
       await buy(TRADER_B, (await markets(t, DAY.TUE))[1] as Address, 0, 5_000_000n);
@@ -357,7 +359,7 @@ describe("keeper on anvil over seven trading days", () => {
 
   test("Wednesday: every feed reverts: voidExpired voids the day, and Thursday is listed once they answer", async () => {
     const s = await session(DAY.WED2);
-    await chain.at(s.openTs + 5);
+    await chain.at(s.openTs - 1_800); // trading ends when the session opens
     noAlerts(await idle(primary));
     for (const t of Object.values(tokens))
       await buy(TRADER_B, (await markets(t, DAY.WED2))[0] as Address, 1, 5_000_000n);

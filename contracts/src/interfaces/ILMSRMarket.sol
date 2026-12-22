@@ -24,7 +24,7 @@ interface ILMSRMarket {
     error ZeroShares();
     error TradeTooLarge();
     error PriceOutOfBounds();
-    error LateHourCap();
+    error LateHourCap(); // retired, never thrown: trading ends when the session opens
     error InsufficientShares();
     error Slippage();
     error WrongMarket();
@@ -46,7 +46,7 @@ interface ILMSRMarket {
         int64[] edges; // token-terms price8, strictly increasing; ABOVE: 1, RANGE: n-1 (UPDOWN is reserved: BadConfig)
         uint64 createdTs;
         uint64 openTs;
-        uint64 haltTs;
+        uint64 haltTs; // no trade from here on; the factory sets the session's open
         uint64 closeTs;
         uint256 multiplierSnapshot;
         uint256 bWad;

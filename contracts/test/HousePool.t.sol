@@ -15,7 +15,7 @@ contract HousePoolTest is PoolUnitFixture {
     using stdStorage for StdStorage;
 
     uint64 internal constant HALT = T0 + 1 days;
-    uint256 internal constant SIGNER_PK = 0x5EED;
+    uint256 internal constant SIGNER_PK = DEPOSITOR_PK;
     uint256 internal constant VA = T0 - 1;
     uint256 internal constant VB = T0 + 1 hours;
     address internal relayer = makeAddr("relayer");
@@ -47,13 +47,15 @@ contract HousePoolTest is PoolUnitFixture {
 
     function test_constructorRejectsZero() public {
         vm.expectRevert(HousePool.ZeroAddress.selector);
-        new HousePool(address(0), router, factory, timelock);
+        new HousePool(address(0), router, factory, timelock, depositor);
         vm.expectRevert(HousePool.ZeroAddress.selector);
-        new HousePool(address(usdg), address(0), factory, timelock);
+        new HousePool(address(usdg), address(0), factory, timelock, depositor);
         vm.expectRevert(HousePool.ZeroAddress.selector);
-        new HousePool(address(usdg), router, address(0), timelock);
+        new HousePool(address(usdg), router, address(0), timelock, depositor);
         vm.expectRevert(HousePool.ZeroAddress.selector);
-        new HousePool(address(usdg), router, factory, address(0));
+        new HousePool(address(usdg), router, factory, address(0), depositor);
+        vm.expectRevert(HousePool.ZeroAddress.selector);
+        new HousePool(address(usdg), router, factory, timelock, address(0));
     }
 
     // ------------------------------------------------------------ deposits and pricing
@@ -67,36 +69,38 @@ contract HousePoolTest is PoolUnitFixture {
     }
 
     function test_firstDeposit_tooSmall() public {
-        usdg.mint(lp1, 1_000);
-        vm.prank(lp1);
+        usdg.mint(depositor, 1_000);
+        vm.prank(depositor);
         usdg.approve(address(hp), 1_000);
-        vm.prank(lp1);
+        vm.prank(depositor);
         vm.expectRevert(IHousePool.FirstDepositTooSmall.selector);
         hp.deposit(1_000, lp1, 0);
     }
 
     function test_deposit_emits() public {
-        usdg.mint(lp1, 5_000e6);
-        vm.prank(lp1);
+        usdg.mint(depositor, 5_000e6);
+        vm.prank(depositor);
         usdg.approve(address(hp), 5_000e6);
         vm.expectEmit(true, true, false, true, address(hp));
-        emit IHousePool.Deposit(lp1, lp2, 5_000e6, 5_000e6 - 1_000);
-        vm.prank(lp1);
+        emit IHousePool.Deposit(depositor, lp2, 5_000e6, 5_000e6 - 1_000);
+        vm.prank(depositor);
         hp.deposit(5_000e6, lp2, 0);
         gDeposited += 5_000e6;
         _checkLedger();
     }
 
     function test_deposit_argumentChecks() public {
+        vm.startPrank(depositor);
         vm.expectRevert(IHousePool.ZeroAmount.selector);
         hp.deposit(0, lp1, 0);
         vm.expectRevert(HousePool.ZeroAddress.selector);
         hp.deposit(1e6, address(0), 0);
+        vm.stopPrank();
         _deposit(lp1, 10_000e6);
-        usdg.mint(lp2, 1e6);
-        vm.prank(lp2);
+        usdg.mint(depositor, 1e6);
+        vm.prank(depositor);
         usdg.approve(address(hp), 1e6);
-        vm.prank(lp2);
+        vm.prank(depositor);
         vm.expectRevert(IHousePool.Slippage.selector);
         hp.deposit(1e6, lp2, 1e6 + 1);
     }
@@ -104,10 +108,10 @@ contract HousePoolTest is PoolUnitFixture {
     function test_deposit_zeroShares_reverts() public {
         _deposit(lp1, 10_000e6);
         _addFees(30_000e6); // 4 base units of value per share: 3 base units buy 0 shares
-        usdg.mint(lp2, 3);
-        vm.prank(lp2);
+        usdg.mint(depositor, 3);
+        vm.prank(depositor);
         usdg.approve(address(hp), 3);
-        vm.prank(lp2);
+        vm.prank(depositor);
         vm.expectRevert(IHousePool.Slippage.selector);
         hp.deposit(3, lp2, 0);
     }
@@ -115,10 +119,10 @@ contract HousePoolTest is PoolUnitFixture {
     function test_deposit_poolInsolvent() public {
         _deposit(lp1, 10_000e6);
         stdstore.target(address(hp)).sig("freeCash()").checked_write(uint256(0));
-        usdg.mint(lp2, 1e6);
-        vm.prank(lp2);
+        usdg.mint(depositor, 1e6);
+        vm.prank(depositor);
         usdg.approve(address(hp), 1e6);
-        vm.prank(lp2);
+        vm.prank(depositor);
         vm.expectRevert(IHousePool.PoolInsolvent.selector);
         hp.deposit(1e6, lp2, 0);
     }
@@ -374,7 +378,7 @@ contract HousePoolTest is PoolUnitFixture {
         _sweep(v, 750e6);
         assertEq(hp.tradedLiveMarkets(), 1, "the resolved market still holds the window shut");
         vm.warp(HALT);
-        vm.prank(lp2);
+        vm.prank(depositor);
         vm.expectRevert(IHousePool.DepositsFrozen.selector);
         hp.deposit(1e6, lp2, 0);
         r.setFinal(ILMSRMarket.State.Resolved, 0); // distributed
@@ -424,22 +428,22 @@ contract HousePoolTest is PoolUnitFixture {
         vm.warp(HALT - 1_801);
         _deposit(lp2, 1_000e6);
         vm.warp(HALT - 1_800);
-        usdg.mint(lp2, 1_000e6);
-        vm.prank(lp2);
+        usdg.mint(depositor, 1_000e6);
+        vm.prank(depositor);
         usdg.approve(address(hp), 1_000e6);
-        vm.prank(lp2);
+        vm.prank(depositor);
         vm.expectRevert(IHousePool.DepositsFrozen.selector);
         hp.deposit(1_000e6, lp2, 0);
         _withdraw(lp1, 1_000e6); // instant exits stay open during the freeze
         _sweep(a, 760e6);
-        vm.prank(lp2);
+        vm.prank(depositor);
         vm.expectRevert(IHousePool.DepositsFrozen.selector);
         hp.deposit(1_000e6, lp2, 0); // one traded market is still live
         vm.warp(HALT + 1 hours);
         _sweep(b, 700e6);
         assertEq(hp.freezeFrom(), type(uint64).max);
         assertEq(hp.windowOpenedAt(), HALT + 1 hours);
-        vm.prank(lp2);
+        vm.prank(depositor);
         hp.deposit(1_000e6, lp2, 0); // the untraded u does not keep deposits frozen
         gDeposited += 1_000e6;
         _checkLedger();
@@ -460,29 +464,113 @@ contract HousePoolTest is PoolUnitFixture {
         hp.setLimits(1, 1, 1);
         vm.startPrank(timelock);
         vm.expectRevert(IHousePool.BadLimits.selector);
-        hp.setLimits(201, 4_000, 25);
+        hp.setLimits(501, 4_000, 25);
         vm.expectRevert(IHousePool.BadLimits.selector);
         hp.setLimits(75, 5_001, 25);
         vm.expectRevert(IHousePool.BadLimits.selector);
         hp.setLimits(75, 4_000, 101);
         vm.expectEmit(false, false, false, true, address(hp));
-        emit IHousePool.LimitsSet(200, 5_000, 100);
-        hp.setLimits(200, 5_000, 100);
+        emit IHousePool.LimitsSet(500, 5_000, 100);
+        hp.setLimits(500, 5_000, 100);
         vm.stopPrank();
         (uint16 a, uint16 b, uint16 c) = hp.limits();
-        assertEq(a, 200);
+        assertEq(a, 500);
         assertEq(b, 5_000);
         assertEq(c, 100);
+    }
+
+    // ------------------------------------------------------------ one depositor (M9 H3)
+
+    function test_onlyTheDepositorDeposits() public {
+        assertEq(hp.depositor(), depositor);
+        address[3] memory others = [lp1, factory, timelock];
+        for (uint256 i; i < 3; ++i) {
+            usdg.mint(others[i], 10_000e6);
+            vm.startPrank(others[i]);
+            usdg.approve(address(hp), type(uint256).max);
+            vm.expectRevert(HousePool.NotDepositor.selector);
+            hp.deposit(10_000e6, others[i], 0);
+            vm.expectRevert(HousePool.NotDepositor.selector);
+            hp.deposit(10_000e6, depositor, 0); // naming the depositor as the receiver does not help
+            vm.stopPrank();
+        }
+        assertEq(hp.totalSupply(), 0);
+        _deposit(lp1, 10_000e6); // the depositor may name any receiver
+        assertEq(hp.balanceOf(lp1), 10_000e6 - 1_000);
+    }
+
+    /// Whoever relays it, a signed deposit takes the USDG of `from`, so `from` has to be the depositor.
+    function test_depositWithAuthorization_onlyFromTheDepositor() public {
+        _deposit(lp1, 10_000e6);
+        uint256 pk = 0xBAD;
+        address other = vm.addr(pk);
+        usdg.mint(other, 1_000e6);
+        Auth memory a = Auth(other, 1_000e6, other, 0, bytes32(uint256(1)));
+        (uint8 v, bytes32 r, bytes32 s) = _signAs(pk, a);
+        vm.expectRevert(HousePool.NotDepositor.selector);
+        _submit(a, v, r, s);
+        vm.prank(depositor); // the depositor as the relayer changes nothing
+        vm.expectRevert(HousePool.NotDepositor.selector);
+        hp.depositWithAuthorization(a.from, a.assets, a.receiver, a.minShares, VA, VB, a.salt, v, r, s);
+        assertEq(usdg.balanceOf(other), 1_000e6);
+    }
+
+    /// A relayer picks the second inside the signed window and nothing else: a price worse than `minShares`, a closed
+    /// pool and an expired window all refuse, and the USDG moves only into the pool, for the signed receiver's shares.
+    function test_depositWithAuthorization_relayedLate_isBounded() public {
+        _deposit(lp1, 10_000e6);
+        address signer = vm.addr(SIGNER_PK);
+        usdg.mint(signer, 1_000e6);
+        Auth memory a = Auth(signer, 1_000e6, lp2, 1_000e6, bytes32(uint256(3)));
+        (uint8 v, bytes32 r, bytes32 s) = _sign(a);
+        uint256 snap = vm.snapshotState();
+
+        _addFees(1e6); // the price of a share has risen since the signature
+        vm.expectRevert(IHousePool.Slippage.selector);
+        _submit(a, v, r, s);
+        vm.revertToState(snap);
+
+        StubPoolMarket m = _stub(T0 + 1_800); // a traded market whose halt is near: deposits are frozen
+        _allocate(m, 75e6);
+        _mark(m, -1, 0);
+        vm.expectRevert(IHousePool.DepositsFrozen.selector);
+        _submit(a, v, r, s);
+        vm.revertToState(snap);
+
+        vm.warp(VB); // no longer before `validBefore`
+        vm.expectRevert(MockUSDG.AuthorizationExpired.selector);
+        _submit(a, v, r, s);
+        assertEq(usdg.balanceOf(signer), 1_000e6);
+    }
+
+    /// Fees, swept markets and USDG sent to the pool mint no shares: a deposit is the only way to get new ones.
+    function test_otherMoney_mintsNoShares() public {
+        _deposit(lp1, 100_000e6);
+        uint256 supply = hp.totalSupply();
+        _addFees(1_000e6);
+        StubPoolMarket m = _stub(HALT);
+        _allocate(m, 750e6);
+        _mark(m, -1e6, 1e6);
+        _sweep(m, 900e6);
+        usdg.mint(lp2, 500e6);
+        vm.prank(lp2);
+        usdg.transfer(address(hp), 500e6);
+        assertEq(hp.totalSupply(), supply);
+        assertEq(hp.freeCash(), 100_000e6 + 1_000e6 + 150e6, "a plain transfer is not booked");
     }
 
     // ------------------------------------------------------------ deposits by signature
 
     function _sign(Auth memory a) internal view returns (uint8, bytes32, bytes32) {
+        return _signAs(SIGNER_PK, a);
+    }
+
+    function _signAs(uint256 pk, Auth memory a) internal view returns (uint8, bytes32, bytes32) {
         bytes32 nonce = keccak256(abi.encode(hp.DEPOSIT_TYPEHASH(), a.from, a.assets, a.receiver, a.minShares, a.salt));
         bytes32 structHash = keccak256(
             abi.encode(usdg.RECEIVE_WITH_AUTHORIZATION_TYPEHASH(), a.from, address(hp), a.assets, VA, VB, nonce)
         );
-        return vm.sign(SIGNER_PK, keccak256(abi.encodePacked("\x19\x01", usdg.DOMAIN_SEPARATOR(), structHash)));
+        return vm.sign(pk, keccak256(abi.encodePacked("\x19\x01", usdg.DOMAIN_SEPARATOR(), structHash)));
     }
 
     function _submit(Auth memory a, uint8 v, bytes32 r, bytes32 s) internal returns (uint256) {

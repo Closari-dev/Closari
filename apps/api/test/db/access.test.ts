@@ -63,7 +63,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
   const BUY = { market: S.m0, owner: S.alice, outcome: 1, side: "buy", shares: "1000000" };
   const RELAY = { intentId: `0x${"11".repeat(32)}`, signature: "0x12" };
 
-  test("blocked: buy build, relay, deposit build — with the 451 body", async () => {
+  test("blocked: buy build and relay, with the 451 body", async () => {
     const a = app();
     const r1 = await post(a, "/v1/trades/build", BUY, US);
     expect(r1.status).toBe(451);
@@ -76,10 +76,6 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       },
     });
     expect((await post(a, "/v1/trades/relay", RELAY, US)).status).toBe(451);
-    expect(
-      (await post(a, "/v1/pool/build", { kind: "deposit", from: S.alice, assets: "1000000" }, US))
-        .status,
-    ).toBe(451);
     // tRPC: the nearest code, with the API code and 451 in error.data.
     const tr = await post(a, "/trpc/trades.build", BUY, US);
     const body = (await tr.json()) as { error: { data: { apiCode: string; httpStatus: number } } };
@@ -113,6 +109,8 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       mode: "header",
     });
     expect(String(g.data.note)).toContain("mitigation, not a defence");
+    // No deposit is built here for anybody, so none is in the scope (M9 H3).
+    expect(g.data.scope).toEqual(["trades.build for buys", "trades.relay"]);
   });
 
   test("a header from an untrusted peer is ignored; strict mode blocks a missing header", async () => {

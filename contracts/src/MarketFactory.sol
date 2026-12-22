@@ -53,6 +53,7 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     ///         are closed. Declared here because IMarketFactory is frozen.
     error SweepsPending();
 
+    uint64 internal constant NO_LISTING_BEFORE_HALT = 3_600; // at least VOID_TWAP_WINDOW and RAMP_WINDOW (M9 H2)
     uint32 internal constant CALENDAR_LOOKBACK = 10;
     uint256 internal constant REF_MIN_TICKS = 20; // scale guard: $10 at a $0.50 tick (spec §8)
     uint256 internal constant REF_MAX_TICKS = 1_000_000; // $500,000 at a $0.50 tick
@@ -141,8 +142,9 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         if (s.closeTs == 0) revert NoSession(dayId);
         uint32 prev = calendar.prevTradingDay(dayId, CALENDAR_LOOKBACK);
         if (prev != 0 && block.timestamp < calendar.session(prev).closeTs) revert TooEarly(dayId);
-        // Opening prices assume a full day of volatility: none is left to list once the session has opened (N3, §8).
-        if (block.timestamp >= s.openTs) revert TooLate(dayId);
+        // Trading ends at the open. A later listing would cut the fee ramp and the void average short, and its lister
+        // would know most of the night already (M9 H2).
+        if (block.timestamp + NO_LISTING_BEFORE_HALT >= s.openTs) revert TooLate(dayId);
         uint256 mult = _checkCorporateActions(token, s.closeTs);
         if (pool.maturedQueuePending()) revert QueuePending();
         // A new day traded before the last sweep would keep deposits and the queue closed for another day.
@@ -306,7 +308,7 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         c.edges = sp.edges;
         c.createdTs = day.createdTs;
         c.openTs = day.openTs;
-        c.haltTs = day.closeTs - Constants.HALT_BEFORE_CLOSE;
+        c.haltTs = day.openTs; // trading ends when the session opens, early-close days included (M9 H1)
         c.closeTs = day.closeTs;
         c.multiplierSnapshot = day.multiplierSnapshot;
         c.bWad = bWad;

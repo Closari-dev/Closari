@@ -74,7 +74,7 @@ describe("monitor", () => {
     const read: bigint[] = [];
     const blockTime = async (bn: bigint) => {
       read.push(bn);
-      return CLOSE - 600 + Number(bn) - 80;
+      return OPEN + Number(bn) - 80;
     };
     const late = async (history: bigint, ...blocks: bigint[]) => {
       const a = quiet();
@@ -92,7 +92,7 @@ describe("monitor", () => {
     expect(await late(0n, ...Array.from({ length: 79 }, (_, i) => BigInt(i + 1)))).toEqual([]);
     expect(read).toEqual([79n]);
     // Before the halt nothing is read at all.
-    const early = snap({ ...s, now: CLOSE - 601 });
+    const early = snap({ ...s, now: OPEN - 1 });
     await runMonitor({ ...base, s: early, newTrades: trades(70n), blockTime }, mcfg, quiet());
     expect(read).toEqual([79n]);
   });
@@ -186,7 +186,7 @@ describe("monitor", () => {
     );
   });
 
-  describe("a session that opened without a token's day", () => {
+  describe("a day that nobody listed in time", () => {
     const missed = { token: T1, dayId: D, openTs: OPEN, closeTs: CLOSE, skipped: false };
     const run = async (
       o: Partial<Snapshot> = {},
@@ -194,7 +194,7 @@ describe("monitor", () => {
       cfg: Partial<typeof mcfg> = {},
     ) => {
       const a = quiet();
-      const s = snap({ now: OPEN + 5, unlisted: [missed], ...o });
+      const s = snap({ now: OPEN - 3_595, unlisted: [missed], ...o });
       await runMonitor({ ...base, s, ...inp }, { ...mcfg, ...cfg }, a);
       return a.sent;
     };
@@ -205,12 +205,12 @@ describe("monitor", () => {
       expect(await run({}, { refusal })).toEqual([
         {
           key: `dayNotListed:${T1}:${D}`,
-          msg: "the session opened without this day, and it can no longer be listed: the pool is too small for any market: deposit, or lower the budgets",
+          msg: "nobody listed this day by an hour before its session, and it can no longer be listed: the pool is too small for any market: deposit, or lower the budgets",
         },
       ]);
       const [other] = await run({}, { refusal: () => "SweepsPending" });
       expect(other?.msg).toBe(
-        "the session opened without this day, and it can no longer be listed",
+        "nobody listed this day by an hour before its session, and it can no longer be listed",
       );
     });
 
@@ -223,9 +223,9 @@ describe("monitor", () => {
       expect(await run({ unlisted: [early] }, {}, { listEarlyClose: true })).toHaveLength(1);
     });
 
-    test("nor for a token that joined after the open; when that cannot be read, it alerts", async () => {
-      expect(await run({}, { tokenSince: async () => OPEN })).toEqual([]);
-      expect(await run({}, { tokenSince: async () => OPEN - 1 })).toHaveLength(1);
+    test("nor for a token that joined too late; when that cannot be read, it alerts", async () => {
+      expect(await run({}, { tokenSince: async () => OPEN - 3_600 })).toEqual([]);
+      expect(await run({}, { tokenSince: async () => OPEN - 3_601 })).toHaveLength(1);
       const failing = async () => {
         throw new Error("no such block");
       };

@@ -247,7 +247,7 @@ describe("a day that was not listed", () => {
   const openOf = (dayId: number) =>
     (calendar.sessionFor(calendar.isoOf(dayId))?.openTs ?? 0) - CLOSE;
 
-  test("alerts at the open with the last refusal, every hour until the bell, after a restart too", async () => {
+  test("alerts when listing ends with the last refusal, every hour until the bell, after a restart too", async () => {
     const chain = new StubChain();
     const k = await start({}, {}, chain);
     chain.refuse.listDay = "NoMarketsOpened";
@@ -258,11 +258,11 @@ describe("a day that was not listed", () => {
     const lines = () => k.lines.map((l) => JSON.parse(l));
     const stuck = lines().find((l) => l.alert === `action:listDay:stuck:${T}:${FRI}`);
     expect(stuck?.msg).toContain("deposit, or lower the budgets");
-    chain.now = openOf(FRI) - 5;
+    chain.now = openOf(FRI) - 3_600 - 5;
     await k.keeper.tick();
     const key = `dayNotListed:${T}:${FRI}`;
     expect(k.keys()).not.toContain(key);
-    chain.now = openOf(FRI) + 5;
+    chain.now = openOf(FRI) - 3_600;
     await k.keeper.tick();
     expect(lines().find((l) => l.alert === key)).toMatchObject({
       severity: "critical",
@@ -289,7 +289,7 @@ describe("a day that was not listed", () => {
   test("a day that was listed raises nothing", async () => {
     const k = await start();
     await k.quiet();
-    k.chain.now = openOf(FRI) + 5;
+    k.chain.now = openOf(FRI) - 3_600;
     await k.keeper.tick();
     expect(k.keys().filter((x) => x.startsWith("dayNotListed"))).toEqual([]);
   }, 30_000);
