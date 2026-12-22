@@ -415,7 +415,8 @@ test("10. settlement page: the browser checks the record, and the chain where it
   await page.goto(`/settlements/NVDA/${SETTLED_DATE}`);
   // The whole §11.9 rule (settlement, halt and void sentences), then the feed-step note.
   const rule = panel(page, "How this price is set");
-  await expect(rule).toContainText(settlement.CLOSE_RULE_TEXT, { timeout: 30_000 });
+  for (const part of [settlement.SETTLEMENT_RULE, settlement.HALT_RULE, settlement.VOID_RULE])
+    await expect(rule).toContainText(part, { timeout: 30_000 });
   await expect(rule).toContainText(settlement.FEED_STEP_NOTE);
   const check = panel(page, "Browser check");
   await check.getByRole("button", { name: "Check in this browser" }).click();

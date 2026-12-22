@@ -7,7 +7,7 @@ export const SETTLEMENT_RULE =
 export const HALT_RULE =
   "Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day).";
 export const VOID_RULE =
-  "If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.";
+  "The market is voided if a strike or range edge lies within 0.5% of the settlement price; if a split, dividend or other corporate action touches the stock token that day, or its price feed is paused; if the last round is more than about a day old, or is more than double or less than half the day's reference price; or if no usable round is recorded within two hours of the bell. A voided market pays every position at its void prices (its 60-minute average before the halt), not at cost.";
 /** §11.9, exactly: tool descriptions, API copy and the site footnote. */
 export const CLOSE_RULE_TEXT = `${SETTLEMENT_RULE} ${HALT_RULE} ${VOID_RULE}`;
 /** The settlement page's addition (§11.9). */

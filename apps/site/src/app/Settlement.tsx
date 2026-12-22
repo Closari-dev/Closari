@@ -353,7 +353,11 @@ export function SettlementRecord({ b, reader }: { b: Bundle; reader: PublicClien
   return (
     <div className="live-col">
       <Panel title="How this price is set">
-        <p>{settlement.CLOSE_RULE_TEXT}</p>
+        <div className="live-rule">
+          <p>{settlement.SETTLEMENT_RULE}</p>
+          <p>{settlement.HALT_RULE}</p>
+          <p>{settlement.VOID_RULE}</p>
+        </div>
         <p className="live-note">{settlement.FEED_STEP_NOTE}</p>
       </Panel>
       <Panel title="Close">

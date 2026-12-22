@@ -64,12 +64,14 @@ export const RECOMPUTE_CELL = {
 } as const;
 
 /** The recompute line under a run's checks; null when none ran. A day without a settlement price has no outcome: what
- *  was recomputed is the void of every market. */
+ *  was recomputed is the void of every market. A mismatch can be the price, the day's void or an outcome, and the
+ *  failed checks above the line say which. */
 export function recomputeText(ok: boolean | null, end: settlement.DayEnd): string {
   if (ok === null) return RECOMPUTE_CELL.none;
+  if (!ok) return "Recomputed price, void or outcome: differs from the on-chain result";
   const what =
     end === "price" ? "Outcome recomputed from the price" : "Every market recomputed as void";
-  return `${what}: ${ok ? "matches" : "differs from"} the on-chain result`;
+  return `${what}: matches the on-chain result`;
 }
 
 /** A settlement row's recompute cell; null means not recomputed or the record is unverifiable. */

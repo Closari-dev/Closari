@@ -108,10 +108,10 @@ export function failedRecord(): Promise<Settlement> {
   return verified(b);
 }
 
-/** A record the verifier cannot read: nothing is recomputed. */
+/** A record the verifier refuses to read (a tie band no market can have): nothing is recomputed. */
 export function malformedRecord(): Promise<Settlement> {
   const b = settledRecord();
-  b.close.price8 = "abc";
+  b.tieBandBps = 500;
   return verified(b);
 }
 

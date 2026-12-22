@@ -1,6 +1,6 @@
 // The settlement page's panels as a visitor reads them (Chainlink settlement spec §11.5, §11.8), rendered to text.
 import { describe, expect, test } from "bun:test";
-import { proof } from "@closari/core";
+import { proof, settlement } from "@closari/core";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type Live, LiveContext } from "../../src/app/context.ts";
@@ -18,10 +18,14 @@ import {
 } from "../fixtures/settlement-records.ts";
 
 const live = { cfg: { explorerUrl: null } } as unknown as Live;
+const markup = (el: ReactElement): string =>
+  renderToStaticMarkup(<LiveContext.Provider value={live}>{el}</LiveContext.Provider>).replaceAll(
+    "&#x27;",
+    "'",
+  );
 const text = (el: ReactElement): string =>
-  renderToStaticMarkup(<LiveContext.Provider value={live}>{el}</LiveContext.Provider>)
+  markup(el)
     .replace(/<[^>]+>/g, " ")
-    .replaceAll("&#x27;", "'")
     .replace(/\s+/g, " ");
 /** The page's record: the Close, round, guard and market panels and the API's verification. */
 const page = (b: Settlement) =>
@@ -39,6 +43,14 @@ const NO_OUTCOME = "Outcome recomputed from the price";
 const VOID_LINE = "Every market recomputed as void: matches the on-chain result";
 
 describe("settlement page", () => {
+  test("the shared rule, whole, in a paragraph each for the price, the halt and the voids", () => {
+    const b = settledRecord();
+    expect(page(b)).toContain(settlement.CLOSE_RULE_TEXT);
+    const html = markup(<SettlementRecord b={b} reader={fakeClient(b)} />);
+    for (const rule of [settlement.SETTLEMENT_RULE, settlement.HALT_RULE, settlement.VOID_RULE])
+      expect(html).toContain(`<p>${rule}</p>`);
+  });
+
   test("a day settled at a price", async () => {
     const t = page(settledRecord());
     expect(t).toContain("Settlement price, token terms $190.15");
@@ -81,14 +93,19 @@ describe("settlement page", () => {
     for (const t of [page(b), await panel(b)]) {
       expect(t).toContain("Reached level 0 Checks failed.");
       expect(t).not.toContain("Not checked");
+      // Every market still resolves the same way: only the price is off, so no line blames the outcomes.
+      expect(t).toContain("Recomputed price, void or outcome: differs from the on-chain result");
+      expect(t).not.toContain(NO_OUTCOME);
     }
   });
 
   test("a malformed record says 'Not recomputed', not 'Not final yet'", async () => {
-    const t = await panel(await malformedRecord());
-    expect(t).toContain("Reached level 0 Checks failed.");
-    expect(t).toContain("Not recomputed");
-    expect(t).not.toContain("Not final yet");
+    const b = await malformedRecord();
+    for (const t of [page(b), await panel(b)]) {
+      expect(t).toContain("Reached level 0 Checks failed.");
+      expect(t).toContain("Not recomputed");
+      expect(t).not.toContain("Not final yet");
+    }
   });
 
   test("level 0 without any check stays 'Not checked'", () => {

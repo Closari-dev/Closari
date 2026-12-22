@@ -595,7 +595,9 @@ the checks passed, not on the level alone (amended by the final review, 2026-12-
 
 The failed sentences name the indexer in the same way on the API's result. A day without a settlement price has no
 outcome: the recompute line reads "Every market recomputed as void: matches the on-chain result", and on a guard-voided
-day the Close panel calls the stored number the price of the refused round, never the settlement price.
+day the Close panel calls the stored number the price of the refused round, never the settlement price. A recompute that
+does not match reads "Recomputed price, void or outcome: differs from the on-chain result" on every day; the failed
+checks say which of the three differs.
 
 ### 11.6 Monitor (indexer)
 
@@ -642,9 +644,11 @@ Shared rule text (MCP tool descriptions, API copy, site footnote):
 > Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last
 > Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token
 > terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell
-> (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement
-> price, the market is voided and every position is paid at the market's void prices (its 60-minute average before
-> the halt), not at cost.
+> (15:50 ET on a full day). The market is voided if a strike or range edge lies within 0.5% of the settlement price;
+> if a split, dividend or other corporate action touches the stock token that day, or its price feed is paused; if the
+> last round is more than about a day old, or is more than double or less than half the day's reference price; or if no
+> usable round is recorded within two hours of the bell. A voided market pays every position at its void prices (its
+> 60-minute average before the halt), not at cost.
 
 The settlement page adds: "The feed writes a new round when the price moves 0.5%, or once a day. Between rounds the
 market can move up to that much, which is why a market whose strike is that close is voided instead of decided."

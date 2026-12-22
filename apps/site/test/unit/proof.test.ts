@@ -189,19 +189,18 @@ describe("wording", () => {
     expect(recomputeText(true, "price")).toBe(
       "Outcome recomputed from the price: matches the on-chain result",
     );
-    expect(recomputeText(false, "price")).toBe(
-      "Outcome recomputed from the price: differs from the on-chain result",
-    );
     for (const end of ["refused", "expired"] as const) {
       expect(recomputeText(true, end)).toBe(
         "Every market recomputed as void: matches the on-chain result",
       );
-      expect(recomputeText(false, end)).toBe(
-        "Every market recomputed as void: differs from the on-chain result",
-      );
     }
-    for (const end of ["price", "refused", "expired"] as const)
+    for (const end of ["price", "refused", "expired"] as const) {
+      // The price, the day's void or an outcome can differ: the failed checks say which.
+      expect(recomputeText(false, end)).toBe(
+        "Recomputed price, void or outcome: differs from the on-chain result",
+      );
       expect(recomputeText(null, end)).toBe("Not recomputed");
+    }
   });
 
   test("a price is the settlement price only when the day settled at it", async () => {
