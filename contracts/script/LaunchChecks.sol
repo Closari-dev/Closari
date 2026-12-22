@@ -100,16 +100,23 @@ abstract contract LaunchChecks is CommonBase {
 
     // ------------------------------------------------------------------ multisigs
 
-    /// @dev D23: each multisig is a plain, unused Safe with the manifest's owners and threshold, and the owner and
-    ///      guardian multisigs share no signer.
+    /// @dev D23: before the deploy no multisig has sent anything.
     function _checkMultisigs(LaunchInput.Input memory i) internal view {
+        _checkSafes(i);
+        for (uint256 k; k < i.multisigs.length; ++k) {
+            uint256 used = ISafe(i.multisigs[k].at).nonce();
+            if (used != 0) revert MultisigUsed(i.multisigs[k].role, used);
+        }
+    }
+
+    /// @dev At any time each multisig is a plain Safe with the manifest's owners and threshold, and the owner and guardian
+    ///      multisigs share no signer.
+    function _checkSafes(LaunchInput.Input memory i) internal view {
         for (uint256 k; k < i.multisigs.length; ++k) {
             LaunchInput.Multisig memory m = i.multisigs[k];
             if (m.at.code.length == 0) revert MultisigWithoutCode(m.role, m.at);
             string memory fault = _safeFault(i.safe, m.at);
             if (bytes(fault).length != 0) revert MultisigNotPlain(m.role, fault);
-            uint256 used = ISafe(m.at).nonce();
-            if (used != 0) revert MultisigUsed(m.role, used);
             if (!_sameSet(ISafe(m.at).getOwners(), m.owners)) revert MultisigOwnersDiffer(m.role);
             uint256 threshold = ISafe(m.at).getThreshold();
             if (threshold != m.threshold) revert MultisigThresholdDiffers(m.role, threshold);

@@ -10,11 +10,15 @@ optimizer = true
 optimizer_runs = 10000
 via_ir = false
 bytecode_hash = "none"
+# Forge would keep chain state on the disk by chain id and block number, for local nodes too. A rehearsal has the live
+# chain's id, so its state could answer for the live chain later.
+no_storage_caching = true
 fs_permissions = [
   { access = "read", path = "./test/vectors" },
   { access = "read", path = "./deployments" },
   { access = "read", path = "./config" },
   { access = "read", path = "./launch" },
+  { access = "read", path = "./launch-rehearsal" },
   { access = "read", path = "./test/fixtures" },
   # The settlement replay (test/ReplayLogic.t.sol): reads a dataset, writes its results to a git-ignored folder.
   { access = "read", path = "../replay/datasets" },

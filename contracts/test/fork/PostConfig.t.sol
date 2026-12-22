@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
+import {LaunchChecks} from "../../script/LaunchChecks.sol";
 import {ConfigChecks, LaunchConfig} from "../../script/LaunchConfig.sol";
 import {LaunchInput} from "../../script/LaunchInput.sol";
+import {FeeRouter} from "../../src/FeeRouter.sol";
 import {HousePool} from "../../src/HousePool.sol";
 import {MarketFactory} from "../../src/MarketFactory.sol";
 import {IUSDG} from "../../src/interfaces/external/IUSDG.sol";
@@ -13,7 +15,7 @@ import {Test, console2} from "forge-std/Test.sol";
 ///         itself. With LAUNCH_REHEARSAL, the name of a file, it makes that file's calls before it checks: this is how
 ///         `bun run launch:batch` tries a batch on a copy of the chain before anybody signs it. Without a deployment it
 ///         skips; REQUIRE_DEPLOYMENT makes that a failure.
-contract PostConfigTest is Test, ConfigChecks {
+contract PostConfigTest is Test, ConfigChecks, LaunchChecks {
     string internal missing;
     string internal inputJson;
     string internal deployedJson;
@@ -85,6 +87,12 @@ contract PostConfigTest is Test, ConfigChecks {
         _checkConstants(input, d);
     }
 
+    /// @dev Nobody has given a multisig a module, a guard, another owner or another threshold.
+    function test_theMultisigsAreAsTheManifestSays() public onlyDeployed {
+        (LaunchInput.Input memory input,) = _read();
+        _checkSafes(input);
+    }
+
     /// @dev No judgement: the pool may be funded before or after this runs. `launch:check --live` compares the amount.
     ///      Money that is in the balance and not in the free cash, with no market open, was sent the wrong way.
     function test_showsThePool() public onlyDeployed {
@@ -94,6 +102,7 @@ contract PostConfigTest is Test, ConfigChecks {
         console2.log("pool: its USDG balance          :", IUSDG(input.usdg.at).balanceOf(d.pool));
         console2.log("pool: shares of the depositor   :", pool.balanceOf(pool.depositor()));
         console2.log("pool: its only depositor        :", pool.depositor());
+        console2.log("bounty fund, USDG base units    :", FeeRouter(d.router).bountyFund());
         console2.log("listing is paused               :", MarketFactory(d.factory).listingPaused());
     }
 

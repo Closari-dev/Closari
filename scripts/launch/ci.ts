@@ -14,25 +14,25 @@ export type WorkflowRun = {
   status: string;
   conclusion: string | null;
   run_number: number;
-  head_repository: { full_name: string } | null;
+  head_repository: { id: number } | null;
 };
 
 /** `owner/name` of a GitHub remote, in any of git's spellings; null for another host. */
 export const repositoryOf = (remote: string): string | null =>
   /github\.com[^/:]*[/:]([\w.-]+\/[\w.-]+?)(\.git)?\/?$/.exec(remote.trim())?.[1] ?? null;
 
-/** What keeps this commit from being deployed, from the runs that GitHub lists for it; null when CI has accepted it. */
+/**
+ * What keeps this commit from being deployed, from the runs that GitHub lists for it; null when CI has accepted it.
+ * `repository` is GitHub's number for it, which stays when the repository gets another name or owner.
+ */
 export function runsProblem(
   runs: readonly WorkflowRun[],
   commit: string,
-  repository: string,
+  repository: number,
 ): string | null {
   const own = runs
     .filter(
-      (r) =>
-        r.head_sha === commit &&
-        r.event === "push" &&
-        r.head_repository?.full_name.toLowerCase() === repository.toLowerCase(),
+      (r) => r.head_sha === commit && r.event === "push" && r.head_repository?.id === repository,
     )
     .sort((a, b) => b.run_number - a.run_number);
   const [last] = own;
@@ -44,7 +44,6 @@ export function runsProblem(
     : `CI did not accept ${short}: it ended with ${last.conclusion}`;
 }
 
-type Answer = { workflow_runs?: WorkflowRun[] };
 export type Fetch = (url: string) => Promise<Response>;
 /** Asks GitHub about the commit. Anything that cannot be read is a problem, never a pass. */
 export async function ciProblem(
@@ -53,25 +52,30 @@ export async function ciProblem(
   get: Fetch = (url) => fetch(url, { signal: AbortSignal.timeout(20_000) }),
   viaGh: (path: string) => string | null = askGh,
 ): Promise<string | null> {
-  const repository = repositoryOf(remote);
-  if (!repository) return "the remote `origin` is not on GitHub, so CI's verdict cannot be read";
-  const path = `repos/${repository}/actions/workflows/${WORKFLOW}/runs?head_sha=${commit}&per_page=50`;
-  const read = async (): Promise<Answer | null> => {
+  const name = repositoryOf(remote);
+  if (!name) return "the remote `origin` is not on GitHub, so CI's verdict cannot be read";
+  const read = async (path: string): Promise<unknown> => {
     try {
       const response = await get(`https://api.github.com/${path}`);
-      if (response.ok) return (await response.json()) as Answer;
+      if (response.ok) return await response.json();
     } catch {}
     try {
       const text = viaGh(path);
-      return text ? (JSON.parse(text) as Answer) : null;
+      return text ? JSON.parse(text) : null;
     } catch {
       return null;
     }
   };
-  const runs = (await read())?.workflow_runs;
-  if (!Array.isArray(runs))
-    return "CI's verdict on this commit cannot be read from GitHub: try again in some minutes";
-  return runsProblem(runs, commit, repository);
+  const unread =
+    "CI's verdict on this commit cannot be read from GitHub: try again in some minutes";
+  // An old name of the repository leads to the same number.
+  const repository = (await read(`repos/${name}`)) as { id?: unknown } | null;
+  if (typeof repository?.id !== "number") return unread;
+  const answer = (await read(
+    `repositories/${repository.id}/actions/workflows/${WORKFLOW}/runs?head_sha=${commit}&per_page=50`,
+  )) as { workflow_runs?: WorkflowRun[] } | null;
+  const runs = answer?.workflow_runs;
+  return Array.isArray(runs) ? runsProblem(runs, commit, repository.id) : unread;
 }
 
 function askGh(path: string): string | null {

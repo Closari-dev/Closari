@@ -48,7 +48,7 @@ A workflow file cannot set these:
 On a host where another web server already owns ports 80/443, skip the Caddy stack and use `infra/shared-host/`:
 
 1. Install Bun at the version in `.bun-version` for the deploying user; that user needs sudo, and the host needs nginx and certbot.
-2. `sudo install -d -o $USER /opt/closari && git clone --recurse-submodules https://github.com/Panda-Dev-WEB3/Closari.git /opt/closari/repo`
+2. `sudo install -d -o $USER /opt/closari && git clone --recurse-submodules https://github.com/Closari-dev/Closari.git /opt/closari/repo`
 3. Point the domain at the host, then `/opt/closari/repo/infra/shared-host/deploy.sh <domain>`.
 
 The script installs Foundry v1.8.1 under `/opt/closari/toolchain`, builds, publishes `apps/site/dist` to `/var/www/closari`, adds an nginx vhost (certbot adds TLS on first install), and runs `closari-devnet.service`: anvil on `127.0.0.1:18545` (never exposed), with the contracts deployed once by `DeployLocal.s.sol` (the real pool, fee router, token, staking, oracle, factory and `LMSRMarket`; the pool is seeded with 300,000 test USDG; each token gets a mock Chainlink proxy with one round at deploy time; addresses in `/opt/closari/devnet/deploy.log`). To update, `git pull` and run the script again.
@@ -321,7 +321,7 @@ A code change never authorizes a switch: run this only on the team's go-ahead.
 **Once, before the launch day**
 
 1. nginx. The site's vhost must take what differs between the two networks from one link. Make `/etc/nginx/closari/devnet/` with three things: `locations.conf` with the `/api/`, `/mcp` and `/testnet/` locations that stand in the vhost today; `headers.conf` with the `add_header` lines that its locations repeat; and `site`, a link to `/var/www/closari`. Then `sudo ln -s devnet /etc/nginx/closari/active`. In the vhost, replace those lines: `root /etc/nginx/closari/active/site;`, once `include /etc/nginx/closari/active/locations.conf;`, and in every location `include /etc/nginx/closari/active/headers.conf;`. `sudo nginx -t && sudo systemctl reload nginx`, and check that the site, `/api/v1/status` and `/testnet/rpc` answer as before.
-2. The checkout, in the commit to launch: `sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin`, `git clone https://github.com/Panda-Dev-WEB3/Closari.git /opt/closari-mainnet/repo`, `git checkout <commit>` and `bun install --frozen-lockfile` in it, and `install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun`. `prepare-mainnet.sh` then gives all of it to root.
+2. The checkout, in the commit to launch: `sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin`, `git clone https://github.com/Closari-dev/Closari.git /opt/closari-mainnet/repo`, `git checkout <commit>` and `bun install --frozen-lockfile` in it, and `install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun`. `prepare-mainnet.sh` then gives all of it to root.
 3. `sudo /opt/closari-mainnet/repo/infra/shared-host/production/prepare-mainnet.sh`.
 4. Fill in the empty keys of `/etc/closari/*.env`, in an editor (`sudoedit`), never in a command. `production.env.example` explains each one.
 5. Try the webhooks. No check does that, because a check sends nothing. This posts one message to each, prints the answers (200 or 204), and both must appear in the channel and on a phone:

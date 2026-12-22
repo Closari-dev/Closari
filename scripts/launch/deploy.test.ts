@@ -642,14 +642,14 @@ describe("a multisig's creation", () => {
 
 describe("CI's verdict", () => {
   const COMMIT = "ab".repeat(20);
-  const REPOSITORY = "Owner/Name";
+  const REPOSITORY = 77;
   const run = (change: Partial<WorkflowRun> = {}): WorkflowRun => ({
     head_sha: COMMIT,
     event: "push",
     status: "completed",
     conclusion: "success",
     run_number: 5,
-    head_repository: { full_name: "owner/name" },
+    head_repository: { id: REPOSITORY },
     ...change,
   });
   const verdict = (...runs: WorkflowRun[]) => runsProblem(runs, COMMIT, REPOSITORY);
@@ -659,7 +659,7 @@ describe("CI's verdict", () => {
     expect(verdict()).toContain("has not run on abababa: push it");
     expect(verdict(run({ head_sha: "cd".repeat(20) }))).toContain("has not run");
     expect(verdict(run({ event: "pull_request" }))).toContain("has not run");
-    expect(verdict(run({ head_repository: { full_name: "else/name" } }))).toContain("has not run");
+    expect(verdict(run({ head_repository: { id: 78 } }))).toContain("has not run");
     expect(verdict(run({ head_repository: null }))).toContain("has not run");
     expect(verdict(run({ status: "in_progress", conclusion: null }))).toContain("still running");
     expect(verdict(run({ conclusion: "failure" }))).toContain("ended with failure");
@@ -675,33 +675,52 @@ describe("CI's verdict", () => {
       "ssh://git@github.com/Owner/Name.git",
       "git@github.com-key:Owner/Name.git\n",
     ])
-      expect(repositoryOf(remote)).toBe(REPOSITORY);
+      expect(repositoryOf(remote)).toBe("Owner/Name");
     expect(repositoryOf("git@example.org:Owner/Name.git")).toBeNull();
   });
 
-  test("that cannot be read is no pass", async () => {
+  /** GitHub, which knows the repository by two names since it was renamed. */
+  const github = (answer: unknown, status = 200) => {
     const asked: string[] = [];
-    const answers =
-      (body: unknown, status = 200) =>
-      async (url: string) => {
-        asked.push(url);
-        return Response.json(body, { status });
-      };
-    const remote = "git@github.com:Owner/Name.git";
-    const none = () => null;
-    const ok = { workflow_runs: [run()] };
-    expect(await ciProblem(remote, COMMIT, answers(ok), none)).toBeNull();
-    expect(asked[0]).toBe(
-      `https://api.github.com/repos/Owner/Name/actions/workflows/ci.yml/runs?head_sha=${COMMIT}&per_page=50`,
+    const get = async (url: string) => {
+      const path = url.replace("https://api.github.com/", "");
+      asked.push(path);
+      if (/^repos\/(Owner|New-Owner)\/Name$/.test(path)) return Response.json({ id: REPOSITORY });
+      if (/^repositories\/77\/actions\/workflows\/ci\.yml\/runs\?/.test(path))
+        return Response.json(answer, { status });
+      return Response.json({ message: "Not Found" }, { status: 404 });
+    };
+    return { get, asked };
+  };
+  const OLD = "git@github.com:Owner/Name.git";
+  const none = () => null;
+  const ok = { workflow_runs: [run()] };
+
+  test("is found under the old and the new name of a renamed repository", async () => {
+    for (const remote of [OLD, "https://github.com/New-Owner/Name"]) {
+      const { get, asked } = github(ok);
+      expect(await ciProblem(remote, COMMIT, get, none)).toBeNull();
+      expect(asked[1]).toBe(
+        `repositories/77/actions/workflows/ci.yml/runs?head_sha=${COMMIT}&per_page=50`,
+      );
+    }
+    const { get } = github(ok);
+    expect(await ciProblem("git@github.com:Else/Name.git", COMMIT, get, none)).toContain(
+      "cannot be read",
     );
-    const limited = answers({ message: "API rate limit exceeded" }, 403);
-    expect(await ciProblem(remote, COMMIT, limited, none)).toContain("cannot be read");
-    expect(await ciProblem(remote, COMMIT, limited, () => JSON.stringify(ok))).toBeNull();
-    expect(await ciProblem(remote, COMMIT, limited, () => "not JSON")).toContain("cannot be read");
-    expect(await ciProblem(remote, COMMIT, answers({}), none)).toContain("cannot be read");
+  });
+
+  test("that cannot be read is no pass", async () => {
+    const limited = github({ message: "API rate limit exceeded" }, 403).get;
+    const viaGh = (path: string) => JSON.stringify(path.startsWith("repos/") ? { id: 77 } : ok);
+    expect(await ciProblem(OLD, COMMIT, limited, none)).toContain("cannot be read");
+    expect(await ciProblem(OLD, COMMIT, limited, viaGh)).toBeNull();
+    expect(await ciProblem(OLD, COMMIT, limited, () => "not JSON")).toContain("cannot be read");
+    expect(await ciProblem(OLD, COMMIT, github({}).get, none)).toContain("cannot be read");
     const offline = () => Promise.reject(new Error("offline"));
-    expect(await ciProblem(remote, COMMIT, offline, none)).toContain("cannot be read");
-    expect(await ciProblem("git@example.org:a/b.git", COMMIT, answers(ok))).toContain(
+    expect(await ciProblem(OLD, COMMIT, offline, none)).toContain("cannot be read");
+    expect(await ciProblem(OLD, COMMIT, offline, viaGh)).toBeNull();
+    expect(await ciProblem("git@example.org:a/b.git", COMMIT, github(ok).get)).toContain(
       "not on GitHub",
     );
   });
