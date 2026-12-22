@@ -27,6 +27,12 @@ A tick starts no action, and waits for no receipt, after 60 seconds, so tokens w
 
 Event logs tell the keeper its tokens, the traders to pay and the payouts that were refused. When they cannot be read, the alert `logSyncFailed` fires after three failed reads, the keeper goes on settling the tokens it knows, and claims wait. After a restart it knows only the tokens in `TOKENS` until the logs are readable; without any token the alert `noTokens` fires every hour.
 
+## Days that cannot be listed
+
+A day can be listed until its session opens. When a session opens without the day of a token that should have had one (on the allow-list since before the open, not skipped, listing not paused), the critical alert `dayNotListed:<token>:<day>` gives the last refusal and repeats every hour until the bell. `NoMarketsOpened` means that the pool is too small for any market: deposit, or lower the budgets.
+
+A traded market that is not swept keeps the pool closed for every new day (`SweepsPending`). The keeper looks after the last five sessions of its tokens. When the pool counts a traded market that is not among them, the keeper goes back ten days per tick to `START_BLOCK`, over every token that was ever on the allow-list, also those that `TOKENS` leaves out, and then expires, settles and sweeps what it finds. A market that is still not swept three hours after its bell, or ten minutes after it was found, is named by the critical alert `marketNotSwept:<market>`. The traders of such an old day claim by themselves: the keeper pushes claims for recent days only.
+
 Run: `bun run keeper` with the environment from `infra/shared-host/keeper.env.example` (all settings: spec §7). Tests: `bun test apps/keeper/test/unit`; end to end on anvil (needs `anvil` and `forge`): `bun run keeper:e2e`.
 
 On anvil set `MOCK_ROUNDS=true`: before it settles a day the keeper writes that day's rounds into the local `MockProxy` feeds (a walk within ±2% of the reference, a round per 0.5% step and the close round 30 s before the bell), and before a listing it gives a feed silent for 20 h a fresh round.

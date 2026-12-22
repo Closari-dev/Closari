@@ -279,6 +279,11 @@ describe("a day that was not listed", () => {
     const again = await start({}, {}, chain);
     await again.keeper.tick();
     expect(again.keys()).toContain(key);
+
+    // After the bell the day is over, listed or not.
+    chain.now = (calendar.sessionFor(calendar.isoOf(FRI))?.closeTs ?? 0) - CLOSE + 5;
+    await k.keeper.tick();
+    expect(k.keys().filter((x) => x === key)).toHaveLength(2);
   }, 60_000);
 
   test("a day that was listed raises nothing", async () => {

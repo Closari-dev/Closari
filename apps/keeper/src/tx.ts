@@ -359,7 +359,7 @@ export class TxSender {
 
   /** The receipt of whichever version was mined. */
   private async receiptOf(p: Pending): Promise<Mined | null> {
-    for (const version of p.versions.toReversed()) {
+    for (const version of [...p.versions].reverse()) {
       try {
         const r = await this.c.getTransactionReceipt({ hash: version.hash });
         return { version, receipt: { ...r, hash: version.hash } };
