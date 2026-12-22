@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { settlement } from "@closari/core";
 import { createAlerts, jsonLogger } from "@closari/service";
+import { getAddress } from "viem";
 import { loadConfig } from "../../src/config.ts";
 import { createKeeper } from "../../src/keeper.ts";
+import { D, T1 } from "./fixtures.ts";
 import { FACTORY, StubChain } from "./stub-chain.ts";
 
 const END = settlement.SETTLE_WINDOW;
@@ -59,4 +61,35 @@ describe("the keeper's loop", () => {
     },
     30_000,
   );
+});
+
+describe("a token taken off the allow-list while its day is live", () => {
+  /** The keeper's transactions and alerts from `from` to `to`, after an AssetSet with `listed`. The next session
+   *  after the fixture's day is an early close, so the listed token lists it only with LIST_EARLY_CLOSE. */
+  async function dayOf(o: { listed: boolean; restart?: boolean }, from: number, to: number) {
+    const k = await start({ LIST_EARLY_CLOSE: "true" });
+    if (!o.restart) await k.run(-3_600, -3_600);
+    k.chain.now = -3_570;
+    k.chain.setListed(o.listed);
+    await k.run(from, to);
+    return { calls: k.chain.sent.map((x) => x.call), alerts: k.alerts.sent.map((a) => a.key) };
+  }
+
+  test("its day is still settled and swept; only a token on the list gets a new day", async () => {
+    const finished = ["settleClose", "settleMarkets", "sweep"];
+    expect((await dayOf({ listed: true }, 600, 900)).calls).toEqual([...finished, "listDay"]);
+    expect((await dayOf({ listed: false }, 600, 900)).calls).toEqual(finished);
+  }, 30_000);
+
+  test("a keeper started after that finds the day too", async () => {
+    const { calls } = await dayOf({ listed: false, restart: true }, 600, 900);
+    expect(calls).toEqual(["settleClose", "settleMarkets", "sweep"]);
+  }, 30_000);
+
+  test("its day is still watched, and expires when the settle window has closed", async () => {
+    const { calls, alerts } = await dayOf({ listed: false }, END + 10, END + 300);
+    expect(calls).toEqual(["voidExpired", "settleMarkets", "sweep"]);
+    const day = `${getAddress(T1)}:${D}`;
+    expect(alerts).toEqual([`noDayFinal:${day}`, `dayVoid:${day}`]);
+  }, 30_000);
 });

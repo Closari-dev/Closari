@@ -208,7 +208,7 @@ Each alert is a JSON log line at level `error`, and is POSTed to `ALERT_WEBHOOK_
 | `RPC_URL`, `RPC_URL_2` | JSON-RPC endpoint; optional second endpoint for the head check |
 | `KEEPER_PRIVATE_KEY` | Signer key; env only, never in a file in the repository |
 | `FACTORY_ADDRESS` | Everything else is read from the factory and oracle |
-| `TOKENS` | Optional comma list; default: the listed tokens from the allow-list's `AssetSet` logs |
+| `TOKENS` | Optional comma list; default: every token in the allow-list's `AssetSet` logs, listed or not, so the days of a delisted token are finished; only a listed token gets a new day |
 | `START_BLOCK` | First block for log scans (default 0) |
 | `PRICE_SOURCE` | `hermes` or `mock` |
 | `HERMES_URL`, `HERMES_API_KEY`, `HERMES_API_KEY_HEADER` | Hermes endpoint; the key is optional; the header defaults to `Authorization: Bearer` |

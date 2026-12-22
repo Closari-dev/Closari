@@ -21,15 +21,16 @@ export type TradeSeen = { market: Address; owner: Address; blockNumber: bigint }
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 
-/** What the keeper learns from logs (M4 spec §4.2): listing blocks and markets, listed tokens, traders, deferred
- *  claims and deferred LP receivers. In memory only; a restart rescans from START_BLOCK. */
+/** What the keeper learns from logs (M4 spec §4.2): listing blocks and markets, the allow-list's tokens, traders,
+ *  deferred claims and deferred LP receivers. In memory only; a restart rescans from START_BLOCK. */
 export class Discovery {
   cursor: bigint;
   readonly markets = new Map<Address, { token: Address; dayId: number }>();
   readonly traders = new Map<Address, Set<Address>>();
   readonly deferredClaims = new Map<Address, Set<Address>>();
   readonly deferredReceivers = new Set<Address>();
-  readonly assets = new Map<Address, boolean>();
+  /** Every token ever in an AssetSet, listed or not: a token taken off the list can have a day that is not finished. */
+  readonly tokens = new Set<Address>();
   private readonly factory: Address;
   private readonly allowList: Address;
   private readonly pool: Address;
@@ -65,11 +66,7 @@ export class Discovery {
           }
           break;
         case "AssetSet":
-          if (at === this.allowList)
-            this.assets.set(
-              getAddress(a.token as Address),
-              Boolean((a.asset as { listed: boolean }).listed),
-            );
+          if (at === this.allowList) this.tokens.add(getAddress(a.token as Address));
           break;
         case "Trade":
           if (this.markets.has(at)) {
@@ -110,10 +107,6 @@ export class Discovery {
       from = end + 1n;
     }
     return trades;
-  }
-
-  listedTokens(): Address[] {
-    return [...this.assets].filter(([, listed]) => listed).map(([t]) => t);
   }
 }
 

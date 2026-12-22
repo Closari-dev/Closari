@@ -39,11 +39,11 @@ describe("Discovery.apply", () => {
     expect([...(d.traders.get(M1) ?? [])]).toEqual([ALICE]);
     expect([...(d.deferredClaims.get(M2) ?? [])]).toEqual([ALICE]);
     expect([...d.deferredReceivers]).toEqual([ALICE]);
-    expect(d.listedTokens()).toEqual([T]);
+    expect([...d.tokens]).toEqual([T]);
     expect(trades).toEqual([{ market: M1, owner: ALICE, blockNumber: 5n }]);
   });
 
-  test("an asset unlisted later drops out; sync scans in chunks and moves the cursor", async () => {
+  test("an asset unlisted later stays known; sync scans in chunks and moves the cursor", async () => {
     const d = new Discovery({ factory: F, allowList: AL, pool: P }, 10n);
     const ranges: [bigint, bigint][] = [];
     const client = {
@@ -77,7 +77,7 @@ describe("Discovery.apply", () => {
       [30n, 34n],
     ]);
     expect(d.cursor).toBe(34n);
-    expect(d.listedTokens()).toEqual([]);
+    expect([...d.tokens]).toEqual([T]);
     await d.sync(client, 34n, 10n);
     expect(ranges.length).toBe(3); // nothing new
   });
