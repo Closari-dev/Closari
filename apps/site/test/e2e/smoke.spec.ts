@@ -125,9 +125,9 @@ async function connect(page: Page): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Connect wallet" });
   await dialog.getByRole("button", { name: "Test wallet" }).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole("button", { name: "Switch to Local devnet" }).first().click();
+  await page.getByRole("button", { name: "Switch to Closari test network" }).first().click();
   await expect(page.getByRole("button", { name: `Wallet ${TRADER}` })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Switch to Local devnet" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Switch to Closari test network" })).toHaveCount(0);
 }
 
 const ticket = (page: Page) => page.getByRole("complementary", { name: "Order ticket" });
@@ -169,7 +169,7 @@ test("1. the paper desk in a live build makes no request to anvil or the API", a
   await expect(page.getByRole("button", { name: "Connect wallet" })).toHaveCount(0);
   await page.waitForLoadState("networkidle");
   await page.waitForTimeout(2_000);
-  expect(urls.filter((u) => u.includes(":18701") || u.includes(":18702"))).toEqual([]);
+  expect(urls.filter((u) => /:1870[127]/.test(u))).toEqual([]);
 });
 
 test("1b. a live build's paper links open the paper terminal, whose own links stay on it", async ({

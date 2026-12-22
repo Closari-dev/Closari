@@ -8,6 +8,8 @@ export type LiveConfig = {
   rpcUrl: string;
   factory: Address;
   explorerUrl: string | null;
+  /** The test network's faucet: chain 31337 only, on the RPC's own origin (the one the CSP allows). */
+  faucetUrl: string | null;
   builder: Address;
   walletConnectProjectId: string | null;
 };
@@ -33,6 +35,9 @@ function httpUrl(v: string | undefined): string | null {
     return null;
   }
 }
+
+const sameOrigin = (url: string | null, other: string): string | null =>
+  url && new URL(url).origin === new URL(other).origin ? url : null;
 
 function address(v: string | undefined): Address | null {
   if (!v) return null;
@@ -71,6 +76,7 @@ export function parseConfig(env: EnvLike): SiteConfig {
     rpcUrl,
     factory,
     explorerUrl: httpUrl(env.VITE_CLOSARI_EXPLORER_URL),
+    faucetUrl: id === 31337 ? sameOrigin(httpUrl(env.VITE_CLOSARI_FAUCET_URL), rpcUrl) : null,
     builder: address(env.VITE_CLOSARI_BUILDER) ?? zeroAddress,
     walletConnectProjectId: env.VITE_WALLETCONNECT_PROJECT_ID?.trim() || null,
   };

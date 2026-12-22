@@ -3,7 +3,6 @@ import type { Address } from "viem";
 import type { Finding } from "../context.ts";
 
 export const HEAD_GAP_BLOCKS = 20n;
-export const SECONDARY_DOWN_KEY = "secondaryRpcDown";
 export const LAG_HOLD_MS = 120_000;
 
 export function headGap(primary: bigint, secondary: bigint | null): Finding | null {
@@ -13,7 +12,6 @@ export function headGap(primary: bigint, secondary: bigint | null): Finding | nu
     ? {
         code: "headGap",
         key: "headGap",
-        severity: "warn",
         msg: "the two RPC heads are more than 20 blocks apart",
         detail: { primary, secondary },
       }
@@ -23,9 +21,8 @@ export function headGap(primary: bigint, secondary: bigint | null): Finding | nu
 export function secondaryDown(down: boolean): Finding | null {
   return down
     ? {
-        code: SECONDARY_DOWN_KEY,
-        key: SECONDARY_DOWN_KEY,
-        severity: "warn",
+        code: "secondaryRpcDown",
+        key: "secondaryRpcDown",
         msg: "the second RPC did not answer: the head gap cannot be measured",
       }
     : null;
@@ -44,7 +41,6 @@ export class LagTracker {
       ? {
           code: "indexerLag",
           key: "indexerLag",
-          severity: "warn",
           msg: "the indexer is behind the head",
           detail: { cursor, head },
         }
@@ -66,7 +62,6 @@ export function dayVoidRolling(days: DayVoids[]): Finding | null {
     ? {
         code: "dayVoids7d",
         key: "dayVoids7d",
-        severity: "warn",
         msg: "day-void rate above 10% over the last 7 trading days",
         detail: { voided: v, finals: f },
       }
@@ -80,7 +75,6 @@ export function dayVoidStop(days: DayVoids[]): Finding | null {
     ? {
         code: "dayVoidStop",
         key: "dayVoidStop",
-        severity: "critical",
         msg: "safety stop: day voids above 10% on 3 consecutive trading days",
         detail: { days: w.map((d) => d.dayId) },
       }
@@ -100,7 +94,6 @@ export function voidLossStop(days: VoidLoss[]): Finding | null {
     return {
       code: "voidLossStop",
       key: "voidLossStop",
-      severity: "critical",
       msg: "safety stop: void losses above 25% of their budgets over 5 trading days",
       detail: { from: w[0]?.dayId, budget, loss },
     };
@@ -123,7 +116,6 @@ export function poolSolvency(p: PoolLive): Finding[] {
     out.push({
       code: "poolSolvency",
       key: "poolSolvency:usdg",
-      severity: "critical",
       msg: "pool USDG balance below free cash plus owed payouts",
       detail: { ...p },
     });
@@ -131,7 +123,6 @@ export function poolSolvency(p: PoolLive): Finding[] {
     out.push({
       code: "poolSolvency",
       key: "poolSolvency:lp",
-      severity: "critical",
       msg: "pool holds fewer LP shares than are queued",
       detail: { lpHeld: p.lpHeld, queuedShares: p.queuedShares },
     });
@@ -147,7 +138,6 @@ export function poolReserve(
     ? {
         code: "poolReserve",
         key: "poolReserve",
-        severity: "warn",
         msg: "reserved capital above the alert share of the instant NAV",
         detail: { reserved: p.reserved, navInstant: p.navInstant, bps },
       }
@@ -173,7 +163,6 @@ export function marketInvariants(m: MarketLive): Finding[] {
     out.push({
       code: "i1",
       key: `i1:${m.address}`,
-      severity: "critical",
       msg: "I1: market cash below its liability",
       detail: { market: m.address, cash: m.cash, liability: m.liability },
     });
@@ -182,7 +171,6 @@ export function marketInvariants(m: MarketLive): Finding[] {
     out.push({
       code: "i2",
       key: `i2:${m.address}`,
-      severity: "critical",
       msg: "I2: market USDG balance does not cover cash and fees",
       detail: { market: m.address, balance: m.balance, cash: m.cash, feeEscrow: m.feeEscrow },
     });
@@ -198,7 +186,6 @@ export function lateSettlement(
     .map((d) => ({
       code: "lateSettlement",
       key: `lateSettlement:${d.token}:${d.dayId}`,
-      severity: "warn" as const,
       msg: "no final close 30 minutes after the bell",
       detail: { token: d.token, dayId: d.dayId },
     }));
@@ -226,8 +213,9 @@ export type BundleRow = {
  *  stopped below the expected level (`proofLevelShortfall`, warn), which is what an RPC read failure gives (the
  *  verifier leaves those checks unset). A shortfall never raises the critical alert. A day that stopped at level 2 only
  *  because the settlement block itself changed the feed or the token state is final at that level with a note: it is
- *  not a shortfall but its own alert, `proofLevelSameBlock` (info for the feed's latest round, warn for the token state,
- *  since then the void at the bell was not confirmed at level 3). */
+ *  not a shortfall but an alert of its own: `proofLevelSameBlock` (info) for the feed's latest round,
+ *  `proofLevelSameBlockToken` (warn) for the token state, since then the void at the bell was not confirmed at
+ *  level 3. */
 export function bundleFindings(rows: BundleRow[], minLevel: 2 | 3): Finding[] {
   const out: Finding[] = [];
   for (const r of rows) {
@@ -235,7 +223,6 @@ export function bundleFindings(rows: BundleRow[], minLevel: 2 | 3): Finding[] {
       out.push({
         code: "recomputeMismatch",
         key: `recompute:${r.token}:${r.dayId}`,
-        severity: "critical",
         msg: "a final close or market outcome differs from the reference recompute",
         detail: { token: r.token, dayId: r.dayId },
       });
@@ -243,26 +230,30 @@ export function bundleFindings(rows: BundleRow[], minLevel: 2 | 3): Finding[] {
       out.push({
         code: "proofUnverifiable",
         key: `proofUnverifiable:${r.token}:${r.dayId}`,
-        severity: "warn",
         msg: "the settlement record of a day failed a check or could not be built",
         detail: { token: r.token, dayId: r.dayId, level: r.level },
       });
-    else if (!r.expired && r.level < minLevel && r.sameBlock !== null)
-      out.push({
-        code: "proofLevelSameBlock",
-        key: `proofLevelSameBlock:${r.token}:${r.dayId}`,
-        severity: r.sameBlock === "token" ? "warn" : "info",
-        msg:
-          r.sameBlock === "token"
-            ? "the settlement block itself changed the token's corporate-action or pause state: the record is final at level 2 with a note, and the void at the bell is not confirmed at level 3"
-            : "the settlement block itself changed the feed's latest round: the record is final at level 2 with a note",
-        detail: { token: r.token, dayId: r.dayId, level: r.level, unset: r.sameBlock },
-      });
-    else if (!r.expired && r.level < minLevel)
+    else if (!r.expired && r.level < minLevel && r.sameBlock !== null) {
+      const detail = { token: r.token, dayId: r.dayId, level: r.level, unset: r.sameBlock };
+      out.push(
+        r.sameBlock === "token"
+          ? {
+              code: "proofLevelSameBlockToken",
+              key: `proofLevelSameBlockToken:${r.token}:${r.dayId}`,
+              msg: "the settlement block itself changed the token's corporate-action or pause state: the record is final at level 2 with a note, and the void at the bell is not confirmed at level 3",
+              detail,
+            }
+          : {
+              code: "proofLevelSameBlock",
+              key: `proofLevelSameBlock:${r.token}:${r.dayId}`,
+              msg: "the settlement block itself changed the feed's latest round: the record is final at level 2 with a note",
+              detail,
+            },
+      );
+    } else if (!r.expired && r.level < minLevel)
       out.push({
         code: "proofLevelShortfall",
         key: `proofLevel:${r.token}:${r.dayId}`,
-        severity: "warn",
         msg: "a day's settlement passed every check run but was not verified to the level the indexer's RPC should reach (a read failed)",
         detail: { token: r.token, dayId: r.dayId, level: r.level, minLevel },
       });
@@ -325,7 +316,6 @@ export function stepFinding(r: FeedRow, medianStepBps: number): Finding | null {
     ? {
         code: "feedStepAboveBand",
         key: `feedStepAboveBand:${r.feed}`,
-        severity: "warn",
         msg: "a feed's median step over the last 5 trading days is above its tie band",
         detail: {
           token: r.token,
@@ -346,7 +336,6 @@ export function feedFindings(rows: FeedState[], now: number, inSession: boolean)
       out.push({
         code: "feedUnreadable",
         key: `feedUnreadable:${r.feed}`,
-        severity: "warn",
         msg: "a listed asset's Chainlink proxy reverts on latestRoundData",
         detail,
       });
@@ -354,7 +343,6 @@ export function feedFindings(rows: FeedState[], now: number, inSession: boolean)
       out.push({
         code: "feedStale",
         key: `feedStale:${r.feed}`,
-        severity: "warn",
         msg: "a listed asset's Chainlink feed has not written a round for 20 hours",
         detail: { ...detail, updatedAt: r.updatedAt },
       });
@@ -362,7 +350,6 @@ export function feedFindings(rows: FeedState[], now: number, inSession: boolean)
       out.push({
         code: "feedAccessController",
         key: `feedAccessController:${r.feed}`,
-        severity: "critical",
         msg: "a Chainlink proxy has an access controller: the oracle may no longer read it",
         detail: { ...detail, accessController: r.accessController },
       });
@@ -375,7 +362,6 @@ export function feedFindings(rows: FeedState[], now: number, inSession: boolean)
       out.push({
         code: "feedPhaseChange",
         key: `feedPhaseChange:${r.feed}`,
-        severity: "warn",
         msg: "a Chainlink proxy moved to a new aggregator phase: check its earliest rounds",
         detail: {
           ...detail,

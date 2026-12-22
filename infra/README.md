@@ -4,28 +4,44 @@ Nothing here runs until someone with access does the steps below. M1 serves only
 
 ## One-time VPS setup (Ubuntu 24.04+)
 
-1. Create a non-root `deploy` user with SSH-key login only:
-   `adduser --disabled-password deploy && install -d -m 700 -o deploy -g deploy /home/deploy/.ssh`, then write the CI deploy public key to `/home/deploy/.ssh/authorized_keys` and run `chown deploy:deploy /home/deploy/.ssh/authorized_keys && chmod 600 /home/deploy/.ssh/authorized_keys` (sshd's StrictModes rejects looser ownership or modes). In `/etc/ssh/sshd_config` set `PasswordAuthentication no` and `PermitRootLogin no`, then `systemctl reload ssh`.
-   **Before reloading sshd or enabling ufw, confirm in a second terminal that a new SSH login as `deploy` works, and keep the root session open until then.**
+1. Create a non-root `deploy` user with SSH-key login only. It is for the site's files and nothing else: no `sudo`, not in the `docker` group (that group is root under another name). People log in with accounts of their own.
+   `adduser --disabled-password deploy && install -d -m 700 -o deploy -g deploy /home/deploy/.ssh`, then write the CI deploy public key to `/home/deploy/.ssh/authorized_keys` in one line that ties it to the web root:
+
+       restrict,command="/usr/bin/rrsync -wo /srv/closari/site" ssh-ed25519 AAAA... closari-site-deploy
+
+   `rrsync` comes with Ubuntu's `rsync` package. Whoever holds this key can write files below that folder and nothing else: no shell, no other command, no forwarding, no reading. Then run `chown deploy:deploy /home/deploy/.ssh/authorized_keys && chmod 600 /home/deploy/.ssh/authorized_keys` (sshd's StrictModes rejects looser ownership or modes). `ssh deploy@<host> id` with the key must answer with an error of `rrsync`, not with an id. In `/etc/ssh/sshd_config` set `PasswordAuthentication no` and `PermitRootLogin no`, then `systemctl reload ssh`.
+   **Before reloading sshd or enabling ufw, confirm in a second terminal that a new SSH login with your own account works, and keep the root session open until then.**
 2. Firewall: `ufw default deny incoming && ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp && ufw enable`.
 3. Updates and brute-force protection: `apt install unattended-upgrades fail2ban && dpkg-reconfigure -plow unattended-upgrades`.
-4. Docker Engine + Compose plugin from Docker's apt repository; add `deploy` to the `docker` group.
-5. `mkdir -p /srv/closari/site /srv/closari/infra && chown -R deploy: /srv/closari`.
+4. Docker Engine + Compose plugin from Docker's apt repository. On a host set up before this rule: `gpasswd -d deploy docker`, and `chown -R root: /srv/closari/infra`.
+5. `mkdir -p /srv/closari/site /srv/closari/infra && chown deploy: /srv/closari/site`. Only the site belongs to `deploy`.
 6. Copy `infra/docker-compose.yml`, `infra/Caddyfile` and an `infra/.env` (from `.env.example`, with the real domain) to `/srv/closari/infra/`.
-7. Point the domain's A/AAAA records at the VPS, then `cd /srv/closari/infra && docker compose up -d`. Caddy obtains TLS automatically.
+7. Point the domain's A/AAAA records at the VPS, then `cd /srv/closari/infra && sudo docker compose up -d`. Caddy obtains TLS automatically.
 
 ## Deploying the site
 
-GitHub → Actions → `deploy-site` → Run workflow. It needs these repository secrets (Settings → Secrets and variables → Actions):
+GitHub → Actions → `deploy-site` → Run workflow. It needs these secrets of the environment `production` (Settings → Environments → `production`), not of the repository: there every workflow on every branch could read them.
 
 | Secret | Value |
 |---|---|
 | `VPS_HOST` | VPS hostname or IP |
 | `VPS_USER` | `deploy` |
-| `VPS_SSH_KEY` | private key whose public half is in `deploy`'s `authorized_keys` |
+| `VPS_SSH_KEY` | private key whose public half is in `deploy`'s `authorized_keys`, made for this only |
 | `VPS_KNOWN_HOSTS` | output of `ssh-keyscan -t ed25519 <VPS_HOST>` (pins the host key) |
 
-The workflow builds `apps/site`, rsyncs `dist/` to `/srv/closari/site/` and reloads Caddy. Roll back by re-running it on an earlier commit.
+The workflow builds `apps/site` and rsyncs `dist/` into the web root. It stops when the key is not tied to the web root as in step 1 above. Caddy serves the new files at once; only a change of the `Caddyfile` needs a reload, by hand: `sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`. Roll back by re-running it on an earlier commit.
+
+On the shared host nothing uses this workflow: the scripts there run under a person's account, and publish the site themselves. Leave the four secrets out, and keep no CI key in any `authorized_keys`. The account that runs `deploy.sh` with `WITH_M5A=1` needs Docker access for the devnet; take it out of the `docker` group before mainnet (`sudo gpasswd -d <account> docker`), whose scripts run with `sudo`.
+
+### GitHub settings (the team, in the web interface)
+
+A workflow file cannot set these:
+
+- Settings → Environments → `production`: **required reviewers**, at least one, with "Prevent self-review" when two people have access; deployment branches: `main` only; the four secrets above.
+- Settings → Rules → a ruleset for `main`: a pull request before merging with one approval; the jobs of `ci` as required status checks (`checks`, `contracts`, `fork`, `keeper`, `services`, `host`, `static-analysis`, `site`, `site-e2e`); no force push; no deletion.
+- Settings → Actions → General: approval for every run from an outside contributor's fork; the workflow token read-only; "Allow GitHub Actions to create and approve pull requests" off.
+- Settings → Code security: secret scanning with push protection, and private vulnerability reporting.
+- Every account with write access: two-factor authentication with an app or a key, not by SMS.
 
 ## Shared host (existing nginx on 80/443)
 
@@ -45,7 +61,7 @@ The keeper (`apps/keeper`) runs the daily cycle against the devnet with `MOCK_RO
 
 1. Copy `infra/shared-host/keeper.env.example` to a file outside the repository (mode 600) and fill in `KEEPER_PRIVATE_KEY` (an anvil test key with no role) and `FACTORY_ADDRESS` (from `devnet/deploy.log`). For several tokens, redeploy the devnet with `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY` in the environment of `deploy.sh`.
 2. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `infra/shared-host/closari-keeper.service`, install it in `/etc/systemd/system/`, then `sudo systemctl enable --now closari-keeper`.
-3. Logs are JSON lines: `journalctl -u closari-keeper -f`. Alert lines have `"level":"error"` and an `alert` key; set `ALERT_WEBHOOK_URL` to forward them.
+3. Logs are JSON lines: `journalctl -u closari-keeper -f`. Alert lines have `"level":"error"` and an `alert` key; [Alerts](#alerts) says how to forward them and what each one means.
 
 Gas: the keeper's end-to-end run writes its figures to `apps/keeper/gas-report.local.json`, and `security/triage.md` records the measured `settleClose` and `listDay` gas; a day for 12 tokens is about 12 × (`listDay` + `settleClose` + `settleMarkets`) + 7 × 12 × (`distribute` or `sweep`) + claims. A hot spare is the same service with its own key and `ACTION_DELAY_SECONDS=20`, installed under its own unit name (for example `closari-keeper-spare.service`) with its own env file. A spare on the same host shares the primary's failure domain (host, network, RPC): prefer separate infrastructure.
 
@@ -54,16 +70,17 @@ Gas: the keeper's end-to-end run writes its figures to `apps/keeper/gas-report.l
 The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + TimescaleDB, keeps derived tables, builds settlement proof bundles and runs the monitor; the API (`apps/api`) serves `/v1` (REST), `/trpc` and `WS /v1/stream` on `127.0.0.1:18620`. Neither is installed by a plain `deploy.sh` run.
 
 1. `WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>` (the deploy user needs Docker access; the script checks and says so) starts the `closari-postgres` container (published on `127.0.0.1:18632` only, 512 MB with no extra swap, explicit worker limits), reading the superuser password from a bind-mounted file, creates the `closari_indexer` and `closari_api` roles with random passwords, writes `/opt/closari/indexer.env` and `/opt/closari/api.env` (mode 600; `FACTORY_ADDRESS`, `START_BLOCK` and, on the devnet, the relayer's anvil test key), places Permit2's code on the devnet and applies the migrations as `closari_indexer`. On a devnet that already runs contracts deployed before M5a, make the first install `REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`: it resets the chain and deploys the current contracts, and `indexer.env` and `api.env` get the `FACTORY_ADDRESS` and `START_BLOCK` of that deployment. The addresses can change: copy the new factory from `/opt/closari/devnet/deploy.log` into the env files that the script does not write (keeper, MCP). No secret is ever passed as a command argument: passwords live in `/opt/closari/m5a/*.password` and the env files (all mode 600) and reach Postgres through a file and stdin. An existing but stopped `closari-postgres` is started again. It never touches other containers or vhosts.
-2. Dry run before enabling the units, each command in a subshell so the env file stays out of your shell:
+2. Dry run before enabling the units, in `/opt/closari/repo`. `with-env.sh` reads an env file as systemd does. Never source one (`. file`): the shell runs it, and prints a line it cannot read, with the password or webhook URL in it.
 
-       (set -a; . /opt/closari/indexer.env; set +a; bun run db:migrate)           # as closari_indexer: "schema version 3"
-       (set -a; . /opt/closari/indexer.env; set +a; timeout 120 bun run apps/indexer/src/main.ts)  # its first catch-up; timeout stops it
-       (set -a; . /opt/closari/api.env; set +a; NODE_ENV=production timeout 30 bun run apps/api/src/main.ts) &
+       E=infra/shared-host/with-env.sh
+       $E /opt/closari/indexer.env bun run db:migrate                            # as closari_indexer: "schema version 3"
+       $E /opt/closari/indexer.env timeout 120 bun run apps/indexer/src/main.ts  # its opening catch-up; timeout stops it
+       NODE_ENV=production $E /opt/closari/api.env timeout 30 bun run apps/api/src/main.ts &
        sleep 5; curl -s http://127.0.0.1:18620/v1/status
 
    `db:migrate` must report the schema version without an error (a permission error means the database or its
-   `public` schema is not owned by `closari_indexer`). The API has no check-only mode: it starts in the foreground and
-   the `timeout` stops it. A start-up failure (configuration, an older schema, an unreachable RPC or database) is one
+   `public` schema is not owned by `closari_indexer`). The API starts in the foreground and the `timeout` stops it;
+   `--check` only looks ([What a service checks by itself](#what-a-service-checks-by-itself)). A start-up failure (configuration, an older schema, an unreachable RPC or database) is one
    JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 3 and no open
    critical alert.
 
@@ -74,9 +91,9 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
 3. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `closari-indexer.service` and `closari-api.service`, install both in `/etc/systemd/system/`, first check that no dry-run process is left (`pgrep -fa 'apps/(indexer|api)/src/main.ts'` prints nothing), then `sudo systemctl enable --now closari-indexer closari-api`. Start the indexer first: it migrates; the API refuses an older schema.
 4. Add the two locations of `infra/shared-host/nginx-closari-api.conf` (and the one-line `map` it names, in the `http` context) to the site's HTTPS server block by hand, copying any server-level `add_header` lines into them, `sudo nginx -t && sudo systemctl reload nginx`. Check: `curl -s https://<domain>/api/v1/status` shows the cursor at the head and no open critical alert.
 5. To reset the devnet (`REDEPLOY=1`), stop the services first: `sudo systemctl stop closari-indexer closari-api`. `deploy.sh` refuses `REDEPLOY=1` while either unit is active. Then run `REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`: the env files get the new factory and start block and the indexer resets its chain tables (`bun run indexer -- --reset`). Afterwards `sudo systemctl start closari-indexer closari-api`.
-6. A reorg deeper than `REORG_WINDOW` stops ingestion with the critical alert `reorgBeyondWindow`; after checking the chain, `set -a; . /opt/closari/indexer.env; set +a; bun run indexer -- --resync-from <block>` rewinds there and lifts the stop.
-7. Relay kill switch: `set -a; . /opt/closari/api.env; set +a; bun run --cwd apps/api relay:pause` (and `relay:resume`), or `RELAY_ENABLED=false` in the env file and a restart. The API also pauses itself after 5 consecutive reverted relays or when the relayer's balance falls below `RELAY_MIN_BALANCE_WEI`, with an alert.
-8. Alerts: JSON log lines with `"level":"error"` and an `alert` key (`journalctl -u closari-indexer -f`, `journalctl -u closari-api -f`), the `alerts` table, and `GET /api/v1/status` (open alerts and those resolved in the last 7 days). Set `ALERT_WEBHOOK_URL` to forward them (once per key per hour). The settlement-record and feed alerts (`proofLevelShortfall`, `proofLevelSameBlock`, `proofLevelStuck`, `proofBuildFailing`, `feedUnreadable`, `feedStale`, `feedPhaseChange`, `feedAccessController`, `feedStepAboveBand`) are described in `apps/indexer/README.md`, which also gives the SQL that re-queues a record stopped by `proofLevelStuck`.
+6. A reorg deeper than `REORG_WINDOW` stops ingestion with the critical alert `reorgBeyondWindow`; after checking the chain, `infra/shared-host/with-env.sh /opt/closari/indexer.env bun run indexer -- --resync-from <block>` rewinds there and lifts the stop.
+7. Relay kill switch: `infra/shared-host/with-env.sh /opt/closari/api.env bun run --cwd apps/api relay:pause` (and `relay:resume`), or `RELAY_ENABLED=false` in the env file and a restart. The API also pauses itself after 5 consecutive reverted relays or when the relayer's balance falls below `RELAY_MIN_BALANCE_WEI`, with an alert.
+8. Alerts: JSON log lines with `"level":"error"` and an `alert` key (`journalctl -u closari-indexer -f`, `journalctl -u closari-api -f`), the `alerts` table, and `GET /api/v1/status` (open alerts and those resolved in the last 7 days). [Alerts](#alerts) says how to forward them and what each one means; `apps/indexer/README.md` says more about the settlement-record and feed alerts, and gives the SQL that re-queues a record stopped by `proofLevelStuck`.
 
 #### Devnet redeploy after the Chainlink settlement change (M8s)
 
@@ -84,7 +101,7 @@ M8s changed the contracts (`DeployLocal` deploys `MockProxy` feeds and no Pyth, 
 
 1. Update the checkout: `cd /opt/closari/repo && git fetch origin && git checkout main && git pull --ff-only && bun install --frozen-lockfile`.
 2. Stop every Closari service: `sudo systemctl stop closari-keeper closari-mcp closari-api closari-indexer`.
-3. Redeploy the contracts: `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`, then read the new factory with `grep -oE 'factory +0x[0-9a-fA-F]{40}' /opt/closari/devnet/deploy.log | tail -1`. Do not start it between 14:50 and 16:00 ET on a trading day (11:50 and 13:00 on an early-close day): the deploy finds no day to list then. The script checks this before it resets the chain, with ten minutes to spare for the deploy, and stops without a reset. It also builds the paper site and publishes it to `/var/www/closari`, over a live build if one is there. The script resets the chain, deploys with on-demand mining, writes the new `FACTORY_ADDRESS` and `START_BLOCK` into `indexer.env` and `api.env`, applies the migrations (`0002` included) as `closari_indexer` and resets the indexer's chain tables.
+3. Redeploy the contracts: `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`, then read the new factory with `grep -oE 'factory +0x[0-9a-fA-F]{40}' /opt/closari/devnet/deploy.log | tail -1`. Do not start it between 09:20 and 16:00 ET on a trading day (13:00 on an early-close day): a day can be listed only before its session opens, so the deploy finds none then. The script checks this before it resets the chain, with ten minutes to spare for the deploy, and stops without a reset. It also builds the paper site and publishes it to `/var/www/closari`, over a live build if one is there. The script resets the chain, deploys with on-demand mining, writes the new `FACTORY_ADDRESS` and `START_BLOCK` into `indexer.env` and `api.env`, applies the migrations (`0002` included) as `closari_indexer` and resets the indexer's chain tables.
 4. Edit the keeper's env file (outside the repository): delete `PRICE_SOURCE` (and any `HERMES_*` line), add `MOCK_ROUNDS=true`, and set `FACTORY_ADDRESS` to the new factory. If `TOKENS` or `START_BLOCK` is set there, delete the line or give it the new deployment's value: both still name the old chain.
 5. In the MCP env file, set `CLOSARI_FACTORY` (and `CLOSARI_START_BLOCK`) to the new deployment if recovery mode is configured there.
 6. In `indexer.env`, set `RPC_ARCHIVE=false` for this devnet: anvil keeps the state of about the last 4,000 blocks only, less than six hours at one block every 5 s. `true` is for an RPC that serves the state of every block since `START_BLOCK`.
@@ -94,10 +111,99 @@ M8s changed the contracts (`DeployLocal` deploys `MockProxy` feeds and no Pyth, 
 
 Memory: Postgres 512 MB plus 384 MB per unit keeps M5a near 1.3 GB at most. On a shared host the footprint stays this small on purpose: the container has a memory limit, `max_connections=30` and explicit worker limits (`max_worker_processes=8`, `timescaledb.max_background_workers=2`), and only `closari-*` containers and units are touched.
 
+#### Alerts
+
+Every alert has a code with one severity. Each service posts its alerts to a webhook, at most once per key per hour:
+
+- `ALERT_WEBHOOK_URL_CRITICAL` gets the critical ones: someone should look at once.
+- `ALERT_WEBHOOK_URL_WARN` gets the warn ones: the same day is soon enough.
+- `ALERT_WEBHOOK_URL` stands in for either of the two that is not set. An `info` alert is never posted.
+
+The body is one JSON object with `alert` (the key: the code, often followed by the token, day or market it is about), `code`, `severity`, `msg` and the alert's own fields. A webhook URL is a secret: it belongs in the env files only, and the services never log it. A post that fails, or that the webhook answers with an error status, is tried again after 2, 10 and 30 seconds; each failure is an `alert webhook failed` line in the log. When all four tries failed, the alert is posted again once its check raises it a minute later or more.
+
+<!-- alert-table: generated from ALERT_CODES by `bun run scripts/docs/alert-table.ts --write` -->
+
+| Code | Severity | Raised by | Meaning | What to do |
+| --- | --- | --- | --- | --- |
+| `i1` | critical | monitor | A trading market's cash is below its liability (I1). | Have the guardian pause listing, then read the market's cash() and liability() on chain to confirm it. |
+| `i2` | critical | monitor | A market's USDG balance does not cover its cash and fees (I2). | Have the guardian pause listing, then compare the market's USDG balance with cash() and feeEscrow() on chain. |
+| `lateTrade` | critical | keeper, indexer | A trade was mined at or after its market's halt time (I7). | Have the guardian pause listing, then compare the time of the trade's block with the market's haltTs. |
+| `poolSolvency` | critical | monitor | The pool holds less USDG than its free cash plus the payouts it owes, or fewer LP shares than are queued. | Have the guardian pause listing, then compare the pool's balances with freeCash, owedTotal and queuedShares on chain. |
+| `recomputeMismatch` | critical | monitor | A final close or a market outcome differs from the reference recompute of its settlement record. | Have the guardian pause listing (a safety stop), then compare the day's record in /v1/settlements with the chain. |
+| `dayVoidStop` | critical | monitor | Day voids were above 10% on each of the last 3 trading days (a safety stop). | Have the guardian pause listing until the reasons of the void days are understood and fixed. |
+| `voidLossStop` | critical | monitor | The pool lost more than 25% of the budgets of voided markets over the last 5 trading days (a safety stop). | Have the guardian pause listing, then look for accounts that trade shortly before foreseeable voids. |
+| `noDayFinal` | critical | keeper | The keeper sees no final close for a day 7 minutes after the bell, 2 minutes after settlement opened. | Read the keeper's settleClose lines for the token, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell. |
+| `lateSettlement` | critical | monitor | The indexer sees no final close for a listed day 30 minutes after the bell. | Check that the keeper runs and has gas, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell. |
+| `feedUnreadable` | critical | monitor | A listed asset's Chainlink proxy reverts on latestRoundData, so its days cannot settle. | Call latestRoundData on the proxy through another RPC, and while it reverts have the guardian skip the token's coming days. |
+| `feedAccessController` | critical | monitor | A listed asset's Chainlink proxy has an access controller, so the oracle may no longer read it. | Check that the oracle can still read the proxy, and if it cannot, have the guardian skip the token's coming days. |
+| `feedPhaseChange` | critical | monitor | A listed asset's Chainlink proxy moved to a new aggregator within the last day. | Check the new aggregator's earliest rounds and run the feed check (`bun run --cwd packages/core feed-check`) before the next bell. |
+| `calendar` | critical | keeper | The on-chain session of today or tomorrow differs from the NYSE table. | Compare both with the NYSE calendar, then correct the on-chain calendar through the timelock or have the guardian skip the day. |
+| `txPending` | critical | keeper | A keeper transaction has had no receipt for 60 seconds, and the keeper sends nothing else until its nonce is used. | Look up the hash in the alert on both RPCs; the keeper replaces the transaction by itself, so step in only if the alert comes back after an hour. |
+| `txFeeCap` | critical | keeper | MAX_FEE_GWEI is too low to send, or to replace a stuck transaction, so the keeper settles nothing. | Raise MAX_FEE_GWEI in the keeper's env file and restart the keeper. |
+| `noTokens` | critical | keeper | The keeper knows no token, neither from TOKENS nor from the allow-list's events. | Set START_BLOCK to the block of the allow-list's earliest AssetSet or before it, or name the tokens in TOKENS, and restart the keeper. |
+| `dayNotListed` | critical | keeper | A session opened without a token's day, which can no longer be listed; the alert names the last refusal. | Clear the cause of the refusal before the next open; for NoMarketsOpened the pool is too small, so deposit, or lower the budgets. |
+| `nextDayUnlisted` | critical | monitor | The next session opens in less than 6 hours, or is open, and a listed token has no day in it: the keeper is gone, or it could not list. | Check that the keeper runs and read its listDay lines; until the open anybody can call listDay(token, dayId) from a funded account. |
+| `marketNotSwept` | critical | keeper | A traded market of an earlier day is not swept, and until it is the pool takes no new day (SweepsPending). | Read the keeper's lines for the market in the alert, then simulate settleMarkets, distribute and sweep for it by hand to see what refuses. |
+| `balance` | critical | keeper | The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI): it only settles, sweeps and lists, and pays nobody. With `empty` in the key it cannot pay for a transaction at all. | Send ETH for gas to the keeper's address. |
+| `headStale` | critical | keeper | The newest block that the keeper's RPCs know is more than 2 minutes old: the nodes stand still, or the chain does. | Compare the head with a block explorer, and point RPC_URL at another provider if only the keeper's nodes stand still. |
+| `keeperStalled` | critical | keeper | For 5 minutes no tick of the keeper has succeeded on a current block, so nothing is settled, swept or listed. | Read the keeper's latest error lines, check both RPCs, and restart the keeper; a day that nobody settles within 2 hours of the bell is void. |
+| `noAssets` | critical | indexer | The catch-up found no AssetSet event since START_BLOCK, so the indexer knows no tokens. | Set START_BLOCK to the deployment block and rebuild the tables with `bun run indexer -- --reset`. |
+| `startBlockAfterAssets` | critical | indexer | A listed token never appeared in an AssetSet event since START_BLOCK. | Set START_BLOCK to the deployment block and rebuild the tables with `bun run indexer -- --reset`. |
+| `logsUnpageable` | critical | indexer | eth_getLogs keeps failing for a single block, and ingestion cannot get past it. | Check the RPC provider's status and limits, and point RPC_URL at another provider if it still refuses the block. |
+| `logDecodeFailed` | critical | indexer | This build cannot decode a log of a Closari contract, and ingestion cannot get past it. | Check that the deployed contracts and the running build match, then deploy the indexer build that knows the log. |
+| `reorgBeyondWindow` | critical | indexer | A reorg is deeper than REORG_WINDOW, and ingestion has stopped. | Check the chain on another node, then run `bun run indexer -- --resync-from <block>`, which rewinds there and lifts the stop. |
+| `timelockProposed` | critical | monitor | A proposal of the timelock waits, and anyone can execute it from the time in the alert on. | Compare its calls with a change the owner multisig announced, and have the owner or the guardian multisig cancel it before that time if they differ. |
+| `timelockNoDelay` | critical | monitor | The timelock has no delay although the setup is over, so any change takes effect at once. | Have the guardian pause listing, and have the owner multisig set the delay through the timelock now. |
+| `monitorStale` | critical | api | The monitor has not completed a run for 5 minutes, so a missing monitor alert means nothing. | Check that the indexer process runs, read its log for failed monitor jobs, and restart it. |
+| `dayVoid` | warn | keeper | A token's day ended void, and with it all its markets; the alert names the reason. | Check the reason against the feed, the token and the calendar of that day. |
+| `dayVoids7d` | warn | monitor | More than 10% of the token-days of the last 7 trading days ended void. | Review the reasons of the void days before 3 such days in a row raise the safety stop dayVoidStop. |
+| `tieZone` | warn | keeper | More than a quarter of a day's markets voided in their tie band. | Review the token's strike distances if this happens on several days. |
+| `proofUnverifiable` | warn | monitor | The settlement record of a day failed a check or could not be completed. | Read the failed check in the day's /v1/settlements record and compare it with the chain; the indexer rebuilds a settled day's record by itself. |
+| `proofLevelShortfall` | warn | monitor | A day's settlement record passed every check it ran but stopped below the expected level, because a read failed. | Check the indexer's RPC and wait for the rebuilds; proofLevelStuck follows if they do not help. |
+| `proofLevelStuck` | warn | indexer | A day's settlement record is still short after 8 rebuilds, and the indexer has stopped rebuilding it. | Restart the indexer on an RPC that serves historical state, or run the SQL that the alert carries to queue the day again. |
+| `proofLevelSameBlockToken` | warn | monitor | A day's settlement record is final at level 2, because the settlement block itself changed the token's corporate-action or pause state: a void at the bell is not confirmed at level 3. | Read the token's multiplier and pause state just before the settlement block and check that the day's outcome fits them. |
+| `proofBuildFailing` | warn | indexer | A day's settlement record failed to build three times in a row. | Read the error in the alert, which is usually an RPC that cannot serve the feed's rounds, and fix or replace that RPC. |
+| `feedStale` | warn | monitor | During the session, a listed asset's feed has not written a round for 20 hours. | Compare the feed's page at Chainlink with the market price, and have the guardian skip the token's next day if the feed has stopped. |
+| `feedStepAboveBand` | warn | monitor | A feed's median step over the last 5 trading days is above 125% of the asset's tie band. | Check the feed's deviation threshold at Chainlink, and widen the asset's tie band through the timelock if the threshold has changed. |
+| `multiplierPending` | warn | monitor | A listed token has a multiplier change pending for today or tomorrow. | Check the corporate action behind it, and have the guardian skip the day it takes effect. |
+| `logSyncFailed` | warn | keeper | The keeper cannot read event logs: it goes on settling the tokens it knows, while trader claims and deferred payouts wait. | Check the log limits and the status of the keeper's RPCs; the keeper reads on from where it stopped. |
+| `rpcDown` | warn | keeper | One of the keeper's two RPCs has not answered for three ticks in a row. | Check that RPC's status and key, because the keeper has nothing to fall back on until it answers again. |
+| `action` | warn | keeper | A keeper action failed for a reason that waiting does not cure (the key ends in the error's name), or it failed five times in a row (the key ends in `stuck`). | Top up the keeper's ETH for InsufficientFunds, check the RPC for a stuck action, and for any other error simulate the call by hand. |
+| `reverted` | warn | keeper | A keeper transaction was mined and reverted. | Look up the hash in the alert for the reason; the keeper tries the action again by itself. |
+| `listForced` | warn | keeper | The keeper listed a day at the wait deadline while steps of an earlier day were pending. | Find the pending steps named in the alert in the keeper's log and clear what holds them up. |
+| `reserved` | warn | keeper | The keeper sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV. | Check that finished markets are swept, and list fewer or smaller markets if the share stays high. |
+| `poolReserve` | warn | monitor | The monitor sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV. | Check that finished markets are swept, and list fewer or smaller markets if the share stays high. |
+| `rpcHead` | warn | keeper | The heads of the keeper's two RPCs have been 10 seconds or more apart for three ticks; from 30 seconds on the keeper leaves the older one alone. | Compare both with a block explorer and replace the RPC that lags or follows another branch. |
+| `headGap` | warn | monitor | The heads of the indexer's two RPCs are more than 20 blocks apart. | Compare both with a block explorer and replace the RPC that lags or follows another branch. |
+| `secondaryRpcDown` | warn | monitor | The indexer's second RPC did not answer, so the head gap cannot be measured. | Check the second RPC's address in the env file and its provider's status page. |
+| `reorgNearWindow` | warn | indexer | The indexer repaired a reorg at or below the lower edge of REORG_WINDOW. | Check how deep reorgs get on the chain and raise REORG_WINDOW if this can repeat. |
+| `readUnavailable` | warn | indexer | The RPC had no data for a read that belongs to an event, so the row is stored with a flag and without those fields. | Point RPC_URL at a node that serves historical state, then run `bun run indexer -- --resync-from <block>` with the block in the alert. |
+| `positionMismatch` | warn | indexer | An account's indexed shares differed from shares() on chain and were computed again. | Compare the position in the API with shares() on chain, and rebuild the tables with `bun run indexer -- --reset` if they still differ. |
+| `indexerLag` | warn | monitor | The indexer has been more than LAG_ALERT_BLOCKS behind the head for 2 minutes. | Read the indexer's log for failed ticks or refused pages and check its RPC's limits. |
+| `timelockUnexecuted` | warn | monitor | The waiting time of a timelock proposal is over, and it is neither executed nor cancelled. | Execute it if it is still wanted, or have the owner or the guardian multisig cancel it, because anyone can execute it at any time. |
+| `timelockDelayShort` | warn | monitor | The timelock's delay is under 48 hours after the last day set for that in TIMELOCK_FINAL_DELAY_BY, or that day is not set. | Have the owner multisig set the final delay through the timelock, or put the day from the launch manifest into the indexer's environment. |
+| `priceMirrorSilent` | warn | testnet | The real prices of the tokens in the alert have not reached the test network for 5 minutes, so its prices stand still. | Read the mirror's log, and check that SOURCE_RPC_URL answers and that the test network makes blocks. |
+| `priceMirrorLow` | warn | testnet | The price mirror's key has little test ETH left to write prices with. | Send test ETH to the address in the alert. |
+| `monitorCheckFailed` | warn | monitor | A monitor check failed three times in a row, so what it watches is not being watched. | Read the error in the alert, which usually points at the RPC or the database. |
+| `jobFailed` | warn | indexer | A periodic job of the indexer or its monitor failed three times in a row. | Read the error in the alert, which usually points at the RPC or the database. |
+| `tickFailed` | warn | keeper, indexer | Three ticks in a row failed: the keeper or the indexer is getting no work done. | Read the error in the alert, fix the RPC or the database it points at, and check that ticks pass again. |
+| `relayAutoPaused` | warn | api | The API paused relaying by itself, after reverted relays in a row or for a low relayer balance. | Fix the reason named in the alert, then run `bun run --cwd apps/api relay:resume`, which also resolves it. |
+| `relayFeeCap` | warn | api | MAX_FEE_GWEI is below the base fee, so relays are refused. | Wait for fees to fall, or raise MAX_FEE_GWEI in the API's env file and restart it. |
+| `usdgProbeFailed` | warn | api | The API could not tell whether USDG supports EIP-3009 and keeps the previous mode. | Check the API's RPC if the alert stays open. |
+| `usdgModeChanged` | warn | api | The way to sign USDG payments changed between EIP-3009 and Permit2. | Check the USDG contract for an upgrade that explains the change and confirm the new mode fits it. |
+| `streamListen` | warn | api | The stream's LISTEN connection to Postgres went silent, and the API is opening it again. | Check Postgres and its connection limit if the alert stays open or comes back. |
+| `streamCapacity` | warn | api | More than 80% of the allowed stream connections are in use. | Look for one client that holds many connections in the proxy's log, and plan a second API instance if the load is real. |
+| `proxyNoRealIp` | warn | api | A trusted proxy sent no X-Real-IP, so its clients share one rate-limit bucket. | Set X-Real-IP in the proxy as infra/shared-host/nginx-closari-api.conf does, then restart the API. |
+| `proofLevelSameBlock` | info | monitor | A day's settlement record is final at level 2 with a note, because the settlement block itself changed the feed's latest round. | Nothing is needed: the record is final and is not rebuilt. |
+
+<!-- alert-table: end -->
+
 #### Proxy headers and trust
 
 - The API reads the client address (`X-Real-IP`) and the country, region and ASN headers only from peers in `TRUSTED_PROXY_CIDRS`; `X-Forwarded-For` is never used. **The proxy must overwrite all four on every request** so a client's copy cannot pass through: `infra/shared-host/nginx-closari-api.conf` sets `X-Real-IP` to `$remote_addr` and the three geo headers to empty, and the Caddyfile does the same with `header_up X-Real-IP {remote_host}` and `header_up -X-Closari-…`. Never replace one of those lines with a pass-through.
-- The default `TRUSTED_PROXY_CIDRS` is loopback (`127.0.0.1/32,::1/128`). On a shared host that makes **every local process a trusted proxy**: any of them can send its own `X-Real-IP` or country header. That is acceptable only while the host runs nothing hostile; otherwise narrow the list to the proxy's own address, and keep the API on loopback. In Compose it is Caddy's fixed address (`172.30.18.10/32`) and the API listens on the private network only.
+- The default `TRUSTED_PROXY_CIDRS` is loopback (`127.0.0.1/32,::1/128`). On a shared host that makes **every local process a trusted proxy**: any of them can send its own `X-Real-IP` or country header. That is the devnet's setting.
+- **Mainnet on the shared host** trusts two addresses and not all of loopback. nginx connects from `127.0.18.10` (`proxy_bind` in `production/nginx-locations.conf`), our MCP server calls the API from `127.0.18.11` (`MCP_API_SOURCE_ADDRESS`), the API has `TRUSTED_PROXY_CIDRS=127.0.18.10/32,127.0.18.11/32` and the MCP server `MCP_TRUSTED_PROXY_CIDRS=127.0.18.10/32`. A connection from any other address, `127.0.0.1` included, counts as itself, whatever its headers say. Both addresses are loopback, so they need no setup on the host. What remains: Linux lets every local process pick its loopback source address, so a hostile one that knows these two could still claim to be the proxy. It would gain a false client address for the rate limits and a false country header, and nothing else: no key, no signature and no right depends on either.
+- In Compose the trusted peer is Caddy's fixed address (`172.30.18.10/32`) and the API listens on the private network only.
 - IPv6: the site's HTTPS server block must listen on `[::]:443` as well, and the domain's AAAA record must point at the host. IPv6 clients are rate-limited per `/64`.
 - Do not log `Sec-WebSocket-Protocol` (nor `Authorization`) in any proxy access log: a browser client sends its API key in it. nginx's `combined` format does not log them, and the Caddyfile deletes them from its JSON access log. `/api/v1/stream` is proxied with the WebSocket upgrade headers and a one-hour read timeout.
 - This host has no geo source, so the country header is empty and, in `GEOFENCE_MODE=header`, a missing country passes. The geofence is a mitigation, not a defence. Set the headers from a GeoIP lookup when one exists.
@@ -121,7 +227,7 @@ The offline verifier needs no trust anchors. A settlement bundle is Chainlink ro
 
 #### Docker Compose stack (dedicated VPS)
 
-`docker-compose.yml` also runs `postgres`, `indexer` and `api` next to Caddy, with `/api/*` routed to the API. Put the three passwords in `infra/.env` (random hex), set `RPC_URL` in `indexer.env` and `api.env` to an address the containers can reach (`127.0.0.1` inside a container is the container itself, not the host), run `chmod 600 infra/.env infra/indexer.env infra/api.env`, create `indexer.env` and `api.env` beside it from the shared-host templates (leave out `DATABASE_URL`, `API_HOST`, `API_PORT` and `TRUSTED_PROXY_CIDRS`, which Compose sets), and clone the repository to `/srv/closari/repo` with `bun install --frozen-lockfile` run on the host. `postgres-init/10-roles.sh` runs only on an empty data volume. IPv6: with Docker's default setup, IPv6 clients reach Caddy through the userland proxy and all appear as one address, so they share one rate bucket (and `X-Real-IP` is that address). Enable IPv6 in the Docker daemon (`ipv6` and `ip6tables`) to give them their own addresses, or accept the shared bucket.
+`docker-compose.yml` also runs `postgres`, `indexer` and `api` next to Caddy, with `/api/*` routed to the API. Put the three passwords in `infra/.env` (random hex: they also stand in a URL, where other characters would have to be percent-encoded), set `RPC_URL` in `indexer.env` and `api.env` to an address the containers can reach (`127.0.0.1` inside a container is the container itself, not the host), run `chmod 600 infra/.env infra/indexer.env infra/api.env`, create `indexer.env` and `api.env` beside it from the shared-host templates (leave out `DATABASE_URL`, `API_HOST`, `API_PORT` and `TRUSTED_PROXY_CIDRS`, which Compose sets), and clone the repository to `/srv/closari/repo` with `bun install --frozen-lockfile` run on the host. `postgres-init/10-roles.sh` runs only on an empty data volume. IPv6: with Docker's default setup, IPv6 clients reach Caddy through the userland proxy and all appear as one address, so they share one rate bucket (and `X-Real-IP` is that address). Enable IPv6 in the Docker daemon (`ipv6` and `ip6tables`) to give them their own addresses, or accept the shared bucket.
 
 ### MCP server (M6)
 
@@ -150,6 +256,141 @@ For an agent that runs the server locally (stdio), no service or proxy is involv
 
 The Compose `mcp` service and the install on the devnet follow the M5a API install, and happen on the user's go-ahead. A code change alone never authorizes a deploy.
 
+### Public test network
+
+The gateway (`apps/testnet`) lets visitors read the devnet, send their own signed transactions and get test money. It is the only way in: anvil stays on `127.0.0.1:18545` and must never be proxied, because it obeys anybody who can reach it. `deploy.sh` does not install the gateway. What it takes and refuses: `apps/testnet/README.md`. Everything on this network is test money with no real value.
+
+1. Limit what anvil may use of the shared host: `sudo install -D -m 644 infra/shared-host/closari-devnet-limits.conf /etc/systemd/system/closari-devnet.service.d/limits.conf && sudo systemctl daemon-reload && sudo systemctl restart closari-devnet`. Check with `systemctl show closari-devnet -p MemoryMax -p CPUQuotaPerSecUSec`.
+2. Copy `infra/shared-host/testnet.env.example` to `/opt/closari/testnet.env` (mode 600). Fill in `FACTORY_ADDRESS` (from `/opt/closari/devnet/deploy.log`) and `SITE_ORIGINS` (every origin the site is served from). Give the faucet a key of its own without printing it: delete the empty `FAUCET_PRIVATE_KEY=` line, then `printf 'FAUCET_PRIVATE_KEY=0x%s\n' "$(openssl rand -hex 32)" >> /opt/closari/testnet.env`.
+3. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `infra/shared-host/closari-testnet.service`, install it in `/etc/systemd/system/`, then `sudo systemctl daemon-reload && sudo systemctl enable --now closari-testnet`. The log line `testnet gateway started` (`journalctl -u closari-testnet -n 5`) names the faucet's address. A refusal to start is one line that says why.
+4. Give the faucet test ETH, from the host: `cast rpc anvil_setBalance <faucet address> 0x21e19e0c9bab2400000 --rpc-url http://127.0.0.1:18545` (10,000 test ETH, close to 200,000 payments). It mints its test USDG itself.
+5. Add the two zone lines and the location of `infra/shared-host/nginx-closari-testnet.conf` by hand, then `sudo nginx -t && sudo systemctl reload nginx`.
+6. Check from another computer. `eth_chainId` answers `0x7a69`; the other two must answer with error `-32601`:
+
+       rpc() { curl -s https://<domain>/testnet/rpc -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[]}"; echo; }
+       rpc eth_chainId; rpc anvil_nodeInfo; rpc eth_accounts
+
+   `curl -m 5 http://<domain>:18545` must fail to connect.
+7. Build the site with `VITE_CLOSARI_CHAIN_ID=31337`, `VITE_CLOSARI_RPC_URL=https://<domain>/testnet/rpc` and `VITE_CLOSARI_FAUCET_URL=https://<domain>/testnet/faucet` (next section).
+
+After `REDEPLOY=1` every balance is gone, the faucet's and the price mirror's too. `deploy.sh` refuses to reset while `closari-testnet` or `closari-price-mirror` runs: stop them with the indexer and the API. Afterwards check `FACTORY_ADDRESS` in `testnet.env` and `mirror.env` (`WITH_M5A=1` writes it), give both keys test ETH again (their addresses stay the same), start the mirror, then the keeper, and the gateway last. The faucet's list of the day starts anew with the new chain.
+
+Switches: `sudo systemctl stop closari-testnet` closes the network to visitors at once and leaves the keeper, the indexer and the API running. An empty `FAUCET_PRIVATE_KEY` and a restart closes the faucet only.
+
+The API's relay is a second way to the chain. On chain 31337 it refuses signed trades of anvil's ten public accounts, whose keys everyone knows.
+
+Watch while it is public: `du -h /opt/closari/devnet/state.json`, `systemctl status closari-devnet closari-testnet` (memory), and `journalctl -u closari-testnet` for `"level":"error"` (a faucet with too little test ETH says so). anvil never forgets a block, so its memory and `state.json` only grow, by about 40 MB and 30 MB a day without visitors (measured on a development machine). Transactions add about four times their size to the file, 180 MB a day at the most with the default `SEND_PER_DAY_TOTAL`, and the whole file is written every minute. A `REDEPLOY=1` starts small again.
+
+#### Real prices on the test network
+
+The price mirror (`closari-price-mirror`, `apps/testnet/src/mirror`) copies every new round of the real Chainlink feeds on chain 4663 to the devnet's stand-in feeds, with the same price and time. The keeper then runs as on the real chain, with `MOCK_ROUNDS=false`. The mirror only reads chain 4663 and writes on chain 31337 only.
+
+1. Copy `infra/shared-host/mirror.env.example` to `/opt/closari/mirror.env` (mode 600), fill in `FACTORY_ADDRESS`, and give it a key of its own as in step 2 above: delete the empty `MIRROR_PRIVATE_KEY=` line, then `printf 'MIRROR_PRIVATE_KEY=0x%s\n' "$(openssl rand -hex 32)" >> /opt/closari/mirror.env`.
+2. Fill the placeholders in `infra/shared-host/closari-price-mirror.service` and install it in `/etc/systemd/system/`.
+3. **Stop the keeper.** The mirror and a keeper in mock mode must never run together: the keeper would write made-up rounds over the real ones. Do not switch between a bell and the settlement of that day. In the keeper's env file set `MOCK_ROUNDS=false`; nothing else changes.
+4. `sudo systemctl daemon-reload && sudo systemctl enable --now closari-price-mirror`. The line `price mirror started` names its address. Give it test ETH: `cast rpc anvil_setBalance <address> 0x21e19e0c9bab2400000 --rpc-url http://127.0.0.1:18545`.
+5. Wait for the line `price mirror up to date` (`journalctl -u closari-price-mirror -f`), then start the keeper. At its very start the mirror replaces made-up prices with the real ones; later it only adds rounds.
+
+At a fresh deploy the feeds can start at the real prices, which gives the day that the deploy lists a real reference. A day whose close is not within a factor of 2 of its reference voids. `SOURCE_RPC_URL=<rpc of 4663> bun run --silent testnet:mirror --start-prices NVDA,TSLA,SPY` prints one `CLOSARI_LOCAL_PRICE8_<T>=<price>` line per ticker; put them in the environment of `deploy.sh`.
+
+If the real feed or its RPC does not answer, the mirror writes nothing, tries again after longer pauses (up to 2 minutes) and logs the alert `priceMirrorSilent` after 5 minutes. The prices then stand still. Once it answers again, the mirror catches up round by round, so the last round at or before a bell is there if it is back within the 5 minutes before settlement opens. After a longer silence over a bell the day may settle on the last copied round. Without the mirror and with `MOCK_ROUNDS=false` the days void once the last round is too old.
+
+### Mainnet on the shared host
+
+Mainnet runs on the same host as the devnet and takes its place: the two never run together. `infra/shared-host/production/` holds four units (`closari-mainnet-indexer`, `-api`, `-mcp`, `-keeper`), a database container of their own (`closari-mainnet-postgres`, `127.0.0.1:18633`) and three scripts. Each has a `--dry-run` that changes nothing and names everything that is missing:
+
+| Script | What it does |
+| --- | --- |
+| `prepare-mainnet.sh` | Beside the running devnet: the user `closari`, the folders, the database, the env files, the migrations, nginx's files. Serves nothing. Can be run again at any time |
+| `switch-to-mainnet.sh` | Runs every service's `--check`, asks for the chain id, stops the devnet and the public test network, starts mainnet, points nginx at it |
+| `switch-to-devnet.sh` | The way back |
+
+The services run as `closari`: no login, no sudo, not in the `docker` group, no capability, a read-only file system, a system call filter, and memory limits that stay under 1.5 GB with the database. The env files in `/etc/closari` belong to root (mode 640, group `closari`), and the services themselves cannot open them. What remains: all four run as one user, so a service that is broken into can read the environment of the other three from `/proc`. The two keys there, the keeper's and the relayer's, hold gas money only and have no role. No other project's vhost, container or unit is touched.
+
+A code change never authorizes a switch: run this only on the team's go-ahead.
+
+**Once, before the launch day**
+
+1. nginx. The site's vhost must take what differs between the two networks from one link. Make `/etc/nginx/closari/devnet/` with three things: `locations.conf` with the `/api/`, `/mcp` and `/testnet/` locations that stand in the vhost today; `headers.conf` with the `add_header` lines that its locations repeat; and `site`, a link to `/var/www/closari`. Then `sudo ln -s devnet /etc/nginx/closari/active`. In the vhost, replace those lines: `root /etc/nginx/closari/active/site;`, once `include /etc/nginx/closari/active/locations.conf;`, and in every location `include /etc/nginx/closari/active/headers.conf;`. `sudo nginx -t && sudo systemctl reload nginx`, and check that the site, `/api/v1/status` and `/testnet/rpc` answer as before.
+2. The checkout, in the commit to launch: `sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin`, `git clone https://github.com/Panda-Dev-WEB3/Closari.git /opt/closari-mainnet/repo`, `git checkout <commit>` and `bun install --frozen-lockfile` in it, and `install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun`. `prepare-mainnet.sh` then gives all of it to root.
+3. `sudo /opt/closari-mainnet/repo/infra/shared-host/production/prepare-mainnet.sh`.
+4. Fill in the empty keys of `/etc/closari/*.env`, in an editor (`sudoedit`), never in a command. `production.env.example` explains each one.
+5. The backup ([Backups](#backups)), and one run of it: without one the switch refuses.
+
+**After the contracts are deployed on chain 4663**
+
+6. Put the deploy's `contracts/deployments/4663.json` and the live site build for its factory (`apps/site/dist`, [build variables](#site-security-headers-and-live-build-variables)) into the checkout, and run `prepare-mainnet.sh` again: it writes the factory and its block into the env files and installs the site.
+7. `sudo .../switch-to-mainnet.sh --dry-run`, until nothing is `MISSING`.
+8. `sudo .../switch-to-mainnet.sh`. It runs each service's own check under its unit's limits, then asks for `4663`. A failure on the way names the way back.
+9. From another computer: the site; `https://<domain>/api/v1/status` starts with `"health":"ok"` within a few minutes; `https://<domain>/testnet/rpc` answers 404.
+
+`deploy.sh` refuses to run while a mainnet unit is enabled. An update of mainnet: `git fetch` and `git checkout <commit>` in the checkout as root, `bun install --frozen-lockfile`, `prepare-mainnet.sh`, then `sudo systemctl restart closari-mainnet-indexer`, and once `/v1/status` answers with the new build, the other three.
+
+**The way back** is `sudo .../switch-to-devnet.sh`. The contracts on chain 4663 go on without this host: no keeper of ours settles from then on, and a day that nobody settles within 2 hours of the bell is void. The data of both networks stays where it is, so a second switch goes on from there.
+
+#### Backups
+
+Everything on the chain can be read again from the chain. What cannot are the four tables that only the API writes: the API keys, their stake links, the trade intents and the relays. So there are two kinds of backup, both from `infra/backup/backup.sh`:
+
+| Kind | When | What |
+| --- | --- | --- |
+| nightly | 02:30 UTC | the API's four tables |
+| weekly | Sunday 04:30 UTC | the whole database, a shorter way back than reading the chain again |
+
+A dump goes straight from `pg_dump` into `age`, which encrypts it to a public key, and then over ssh to another host. It is never on a disk in the clear, and the private key is not on this host. Both sides keep 14 days, and the newest two of each kind for ever: a pause, or an empty disk here, never empties the other side. A run that worked writes `/var/lib/closari-backup/last-success` (time, file, size). `switch-to-mainnet.sh` and the launch check want it younger than 26 hours. A run that failed posts `backupFailed` to its webhook. A timer that no longer runs says nothing: look at the stamp now and then.
+
+Setup, after `prepare-mainnet.sh` (which installs the units and `/etc/closari/backup.env`):
+
+1. On a computer that is **not** this host: `age-keygen -o closari-backup.key`. Keep the file in two safe places. Whoever loses it loses every backup, and whoever has it can read them all. Its public key (`age1...`) goes into `BACKUP_AGE_RECIPIENT`.
+2. On this host: `sudo apt install age rsync`, then `sudo ssh-keygen -t ed25519 -N '' -f /etc/closari/backup/id_ed25519`.
+3. On the other host, with another provider: a user of its own with `restrict,command="/usr/bin/rrsync /srv/closari-backup" <the public key>` in its `authorized_keys`. `BACKUP_TARGET` is then `<user>@<host>:./`, where `./` means that folder. A target without a folder is refused: with a key that is not tied it would be the root of the other host. This host can also delete there, so let the other side keep snapshots of the folder that this key cannot reach: somebody who takes this host over must not be able to take the backups along.
+4. `ssh-keyscan -t ed25519 <host>` from this host, compare it with the fingerprint that the other provider shows, and write it to `/etc/closari/backup/known_hosts`.
+5. Run both once, then start the timers:
+
+       sudo systemctl start closari-backup@nightly && sudo systemctl start closari-backup@weekly
+       cat /var/lib/closari-backup/last-success
+       sudo systemctl enable --now closari-backup-nightly.timer closari-backup-weekly.timer
+
+   What went wrong is in `journalctl -u closari-backup@nightly -n 30`.
+
+Restore. The key stays on the computer it is on, and the dump goes through a pipe:
+
+    age -d -i closari-backup.key <file> | ssh <host> sudo /opt/closari-mainnet/repo/infra/backup/restore.sh <weekly|nightly> closari-mainnet-postgres closari
+
+- **The API's tables only** (the usual case on a new host): `prepare-mainnet.sh` makes an empty, migrated database; restore the nightly backup into it, then start the indexer, which reads the chain again from `START_BLOCK`. That needs an archive RPC. Settings that live in `service_state` start anew: pause the relay again if it was paused.
+- **Everything:** restore the weekly backup beside the database that is there, as `closari_restored` (the last word of the command above; `restore.sh` creates it). Nothing is dropped, and the old database stays until the new one has proven itself. When it is complete:
+
+       sudo systemctl stop closari-mainnet-keeper closari-mainnet-mcp closari-mainnet-api closari-mainnet-indexer
+       P="sudo docker exec closari-mainnet-postgres psql -X -U postgres -c"
+       $P 'alter database closari rename to closari_before' && $P 'alter database closari_restored rename to closari'
+       sudo systemctl start closari-mainnet-indexer closari-mainnet-api closari-mainnet-mcp closari-mainnet-keeper
+
+  Is a rename refused because somebody uses the database, wait a few seconds and repeat it: Timescale's worker looks in now and then. The indexer goes on from there. The API's tables are then up to a week old: for newer ones, take the way above. Drop `closari_before` days later, by hand.
+
+`restore.sh` refuses a database that has something in it. CI does all of this on every push: it backs up a filled database, restores both kinds, compares every table, and runs the API's database tests on restored databases. That proves the scripts, not your files: once a quarter, restore the newest weekly file on another computer.
+
+#### What a service checks by itself
+
+`bun run apps/<service>/src/main.ts --check [chain id]` (`indexer`, `api`, `keeper`; for the MCP server `apps/mcp/src/main-http.ts --check`, which reads its settings only) says whether the service would start and could do its work, line by line, and ends with exit code 0 or 1. It looks at the settings, the chain id, the age of the newest block and the factory on every RPC, the contracts behind the factory, the database's schema, the user's rights and the deployment it was filled from, the webhooks' settings, and the gas money of the keeper and the relayer. It sends no transaction, posts to no webhook, writes nothing, opens no port, and shows no setting's value. By hand, with an env file: `infra/shared-host/with-env.sh <env file> bun run apps/api/src/main.ts --check`.
+
+#### The check from outside
+
+Every alert comes from this host. When the host, its network or a node is gone, or the keeper has died while the indexer's node stands still, nobody here says so. An uptime provider must therefore ask from outside, every minute:
+
+- `GET https://<domain>/api/v1/status` must answer 200 within 10 seconds **and contain `"health":"ok"`**. Page the critical channel after 3 failures in a row.
+- `GET https://<domain>/` must answer 200.
+
+`health` stands at the start of the body. It is `ok`, or it names what is wrong, separated by commas:
+
+| Word | Meaning |
+| --- | --- |
+| `headOld` | The API's node did not answer, or its newest block is more than 2 minutes old on the wall clock |
+| `indexOld` | The newest indexed block is more than 5 minutes old, or there is none |
+| `monitorStale` | The monitor's checks, or its watch of the timelock, have completed no run for 5 minutes |
+| a code from [Alerts](#alerts) | A critical alert of the indexer, its monitor or the API is open |
+
+The keeper's own alerts go to its webhook only and are not in `health`. A keeper that is gone shows there as `lateSettlement` (30 minutes after the bell) or `nextDayUnlisted` (from 6 hours before the open). A proposal in the timelock (`timelockProposed`) is left out too: it is open for the 48 hours that a planned change waits, and has its own post on the critical webhook. On the devnet the age of blocks is not judged.
+
 ### Site security headers and live build variables
 
 Every `apps/site` build writes `dist/security-headers.conf`: nginx `add_header ... always;` lines for the Content-Security-Policy and the other headers, produced by `apps/site/security-headers.mjs` (the same builder serves the dev and preview servers). A paper build gets `connect-src 'self'`. A live build adds exactly its API origin, the matching websocket origin and its RPC origin, so the file is specific to that build: include it in the vhost in place of the paper lines in `infra/shared-host/nginx-closari.conf` (an `add_header` inside a location replaces the server-level set, so repeat it in every location). The inline theme script is allowed by its SHA-256 hash, which changes if that script changes, so always use the file from the build you publish.
@@ -162,6 +403,7 @@ A live build reads these at build time (`VITE_` values are public, never put a s
 | `VITE_CLOSARI_CHAIN_ID` | `4663`, or `31337` for the devnet |
 | `VITE_CLOSARI_RPC_URL` | `https://<rpc-host>` |
 | `VITE_CLOSARI_FACTORY` | `MarketFactory` address |
+| `VITE_CLOSARI_FAUCET_URL` | Optional, chain 31337 only: the test network's faucet, on the same origin as the RPC URL |
 | `VITE_CLOSARI_EXPLORER_URL` | Optional explorer base URL |
 | `VITE_CLOSARI_BUILDER` | Optional builder address |
 | `VITE_WALLETCONNECT_PROJECT_ID` | Reserved, unused in M5b |

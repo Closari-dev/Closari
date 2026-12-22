@@ -62,8 +62,13 @@ describe.skipIf(noPg())("feed alerts (spec §11.6)", () => {
     await t?.drop();
   });
 
-  test("three jobs: cheap, sweep and feeds", () => {
-    expect(jobs.map((j) => j.name)).toEqual(["monitor.cheap", "monitor.sweep", "monitor.feeds"]);
+  test("four jobs: cheap, sweep, feeds and timelock", () => {
+    expect(jobs.map((j) => j.name)).toEqual([
+      "monitor.cheap",
+      "monitor.sweep",
+      "monitor.feeds",
+      "monitor.timelock",
+    ]);
   });
 
   test("a feed older than 20 h inside the session is warn; fresh, or outside the session, it clears", async () => {
@@ -92,7 +97,7 @@ describe.skipIf(noPg())("feed alerts (spec §11.6)", () => {
   test("a phase change is warn for a day, then clears", async () => {
     feed.latest = { ...feed.latest, roundId: (2n << 64n) | 1n };
     await feeds.run(ix);
-    expect(await open()).toEqual([`feedPhaseChange:${S.clFeed}:warn`]);
+    expect(await open()).toEqual([`feedPhaseChange:${S.clFeed}:critical`]);
     now += 86_400;
     feed.latest = { ...feed.latest, updatedAt: now - 60 };
     await feeds.run(ix);
@@ -121,14 +126,14 @@ describe.skipIf(noPg())("feed alerts (spec §11.6)", () => {
     expect(inTradingWindow(now)).toBe(false);
     feed.latest = { ...feed.latest, roundId: (3n << 64n) | 1n, updatedAt: now - 60 };
     await feeds.run(ix);
-    expect(await open()).toEqual([`feedPhaseChange:${S.clFeed}:warn`]);
+    expect(await open()).toEqual([`feedPhaseChange:${S.clFeed}:critical`]);
     now += 5_400; // the end of the settle window, and on into the night: still raised
     feed.latest = { ...feed.latest, updatedAt: now - 60 };
     await feeds.run(ix);
     now += 36_000;
     feed.latest = { ...feed.latest, updatedAt: now - 60 };
     await feeds.run(ix);
-    expect(await open()).toEqual([`feedPhaseChange:${S.clFeed}:warn`]);
+    expect(await open()).toEqual([`feedPhaseChange:${S.clFeed}:critical`]);
   });
 });
 

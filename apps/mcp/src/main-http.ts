@@ -29,6 +29,12 @@ export function startHttp(env: Record<string, string | undefined> = process.env)
 
 if (import.meta.main) {
   try {
+    // Only the settings: the API it calls may not be up yet. Changes nothing and listens nowhere.
+    if (process.argv.includes("--check")) {
+      loadMcpConfig(process.env, "http");
+      process.stderr.write("mcp check passed\n");
+      process.exit(0);
+    }
     const h = startHttp();
     for (const sig of ["SIGINT", "SIGTERM"] as const)
       process.on(sig, () => {

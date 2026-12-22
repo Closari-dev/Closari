@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assertMockChain, ConfigError, loadConfig, MOCK_CHAIN_ID } from "../../src/config.ts";
+import { assertChain, ConfigError, loadConfig, MOCK_CHAIN_ID } from "../../src/config.ts";
 
 const KEY = `0x${"11".repeat(32)}`;
 const FACTORY = "0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE";
@@ -18,7 +18,7 @@ describe("loadConfig", () => {
     expect(c.tickSeconds).toBe(5);
     expect(c.listWaitSeconds).toBe(9_000);
     expect(c.listEarlyClose).toBe(false);
-    expect(c.maxQueueItems).toBe(50);
+    expect(c.maxQueueItems).toBe(150);
     expect(c.claimTraders).toBe(true);
     expect(c.claimChunk).toBe(100);
     expect(c.claimMaxAgeDays).toBe(90);
@@ -28,11 +28,20 @@ describe("loadConfig", () => {
     expect(c.rpcBatchSize).toBe(100);
     expect(c.txTimeoutSeconds).toBe(120);
     expect(c.reservedAlertBps).toBe(3_500);
-    expect(c.startBlock).toBe(0n);
+    expect(c.startBlock).toBeUndefined();
     expect(c.mockRounds).toBe(true);
     expect(loadConfig({ ...base, MOCK_ROUNDS: undefined }).mockRounds).toBe(false);
     expect("priceSource" in c).toBe(false);
     expect(c.tokens).toBeUndefined();
+  });
+
+  test("ALERT_WEBHOOK_URL_CRITICAL and _WARN, each falling back to ALERT_WEBHOOK_URL", () => {
+    const ALERT_WEBHOOK_URL = "https://hook.example/both";
+    const ALERT_WEBHOOK_URL_WARN = "https://hook.example/warn";
+    expect(loadConfig(base).alertWebhooks).toEqual({});
+    expect(
+      loadConfig({ ...base, ALERT_WEBHOOK_URL, ALERT_WEBHOOK_URL_WARN }).alertWebhooks,
+    ).toEqual({ critical: ALERT_WEBHOOK_URL, warn: ALERT_WEBHOOK_URL_WARN });
   });
 
   test("overrides and lists", () => {
@@ -103,11 +112,60 @@ describe("loadConfig", () => {
     expect(none).toEqual([]);
   });
 
+  test("RPC_URL_SECONDARY is the second RPC; RPC_URL_2 still works, with a line that names no value", () => {
+    const lines: string[] = [];
+    const load = (env: Record<string, string>) =>
+      loadConfig({ ...base, ...env }, (m) => lines.push(m));
+    expect(load({ RPC_URL_SECONDARY: "http://b.invalid" }).rpcUrl2).toBe("http://b.invalid");
+    expect(lines).toEqual([]);
+    expect(load({ RPC_URL_2: "http://old.invalid/k3y" }).rpcUrl2).toBe("http://old.invalid/k3y");
+    expect(lines).toEqual([
+      "keeper configuration: RPC_URL_2 is deprecated: rename it to RPC_URL_SECONDARY",
+    ]);
+    expect(
+      load({ RPC_URL_2: "http://old.invalid", RPC_URL_SECONDARY: "http://b.invalid" }).rpcUrl2,
+    ).toBe("http://b.invalid");
+  });
+
   test("MOCK_ROUNDS is refused on any chain but local anvil", () => {
-    expect(MOCK_CHAIN_ID).toBe(31337);
-    expect(() => assertMockChain({ mockRounds: true }, 31337)).not.toThrow();
-    expect(() => assertMockChain({ mockRounds: false }, 4663)).not.toThrow();
-    expect(() => assertMockChain({ mockRounds: true }, 4663)).toThrow(ConfigError);
-    expect(() => assertMockChain({ mockRounds: true }, 4663)).toThrow(/MOCK_ROUNDS.*4663/);
+    const mock = {
+      mockRounds: true,
+      rpcUrl: "http://a.invalid",
+      rpcUrl2: "http://b.invalid",
+      startBlock: 1n,
+      maxFeeGwei: 1n,
+    };
+    expect(() => assertChain(mock, MOCK_CHAIN_ID)).not.toThrow();
+    for (const id of [1, 4663]) expect(() => assertChain(mock, id)).toThrow(ConfigError);
+    expect(() => assertChain({ ...mock, mockRounds: false }, 4663)).not.toThrow();
+  });
+
+  test("chain 4663 needs a second RPC, START_BLOCK and MAX_FEE_GWEI: one refusal names what is missing, and no value", () => {
+    const problems = (env: Record<string, string>, id = 4663) => {
+      try {
+        assertChain(
+          loadConfig({ ...base, MOCK_ROUNDS: "false", ...env }, () => {}),
+          id,
+        );
+        return "";
+      } catch (e) {
+        expect(e).toBeInstanceOf(ConfigError);
+        return (e as Error).message;
+      }
+    };
+    const none = problems({ RPC_URL: "https://rpc.example/v2/k3y" });
+    expect(none).toBe(
+      "keeper configuration: RPC_URL_SECONDARY is required on chain 4663; START_BLOCK is required on chain 4663; MAX_FEE_GWEI is required on chain 4663",
+    );
+    expect(problems({ RPC_URL_SECONDARY: "http://b.invalid" })).not.toContain("RPC_URL_SECONDARY");
+    expect(problems({ START_BLOCK: "5" })).not.toContain("START_BLOCK");
+    expect(problems({ MAX_FEE_GWEI: "1" })).not.toContain("MAX_FEE_GWEI");
+    const rest = { START_BLOCK: "5", MAX_FEE_GWEI: "1" };
+    expect(problems({ RPC_URL_SECONDARY: base.RPC_URL, ...rest })).toBe(
+      "keeper configuration: RPC_URL_SECONDARY must be another RPC than RPC_URL",
+    );
+    expect(problems({ RPC_URL_2: "http://b.invalid", ...rest })).toBe("");
+    // Any other chain starts without them.
+    expect(problems({}, MOCK_CHAIN_ID)).toBe("");
   });
 });

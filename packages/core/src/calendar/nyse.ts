@@ -89,5 +89,6 @@ export function sessionsBetween(fromIso: string, toIso: string): Session[] {
   return out;
 }
 
-export const haltTs = (s: Session): number => s.closeTs - 600;
-export const rampStartTs = (s: Session): number => s.closeTs - 600 - 1800;
+/** Trading in a day's markets ends when that day's session opens (M9 H1). */
+export const haltTs = (s: Session): number => s.openTs;
+export const rampStartTs = (s: Session): number => haltTs(s) - 1800;

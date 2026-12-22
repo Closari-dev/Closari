@@ -35,9 +35,8 @@ export async function pauseRelay(
   await setState(sql, RELAY_PAUSED, true);
   await resetReverts(sql);
   await alerts?.raise(
-    AUTO_PAUSE_PREFIX,
+    "relayAutoPaused",
     `${AUTO_PAUSE_PREFIX}:${reason}`,
-    "warn",
     "relaying paused automatically",
     { reason, ...detail },
   );

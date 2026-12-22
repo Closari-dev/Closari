@@ -1,4 +1,4 @@
-import { alertStore, type Sql } from "@closari/db";
+import { alertStore, CHANNEL, openListener, type Sql } from "@closari/db";
 import { CONTRACTS, SCENARIO as S } from "@closari/indexer/testing";
 import { AlertBook, createAlerts } from "@closari/service";
 import type { Address } from "viem";
@@ -46,13 +46,14 @@ export function stubChain(over: Partial<ApiChain> = {}): ApiChain {
   };
 }
 
+/** A test that starts a stream hub passes the URL of its database in `env`: the hub listens on its own connection. */
 export function testDeps(
   sql: Sql,
   over: Partial<ApiDeps> = {},
   env: Record<string, string> = {},
 ): ApiDeps {
   const cfg = loadApiConfig({
-    DATABASE_URL: "unused",
+    DATABASE_URL: "postgres://unused@127.0.0.1:1/unused",
     RPC_URL: "unused",
     FACTORY_ADDRESS: CONTRACTS.factory,
     ...env,
@@ -62,6 +63,7 @@ export function testDeps(
   return {
     cfg,
     sql,
+    listen: (on) => openListener(cfg.databaseUrl, CHANNEL, on),
     chainId: 31337,
     contracts: CONTRACTS,
     chain,

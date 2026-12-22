@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { ALERT_CODES } from "@closari/service";
+import type { Finding } from "../../src/context.ts";
 import {
   bundleFindings,
   dayVoidRolling,
@@ -23,6 +25,8 @@ import { A } from "../support/index.ts";
 const keys = (fs: ({ key: string } | null)[]) =>
   fs.filter((f): f is { key: string } => f !== null).map((f) => f.key);
 
+const severity = (f: Finding | null) => f && ALERT_CODES[f.code].severity;
+
 describe("monitor rules (spec §7)", () => {
   test("head gap: more than 20 blocks apart", () => {
     expect(headGap(100n, 80n)).toBeNull();
@@ -34,7 +38,7 @@ describe("monitor rules (spec §7)", () => {
     const l = new LagTracker();
     expect(l.check(0n, 301n, 0, 300)).toBeNull();
     expect(l.check(0n, 301n, 119_999, 300)).toBeNull();
-    expect(l.check(0n, 301n, 120_000, 300)?.severity).toBe("warn");
+    expect(severity(l.check(0n, 301n, 120_000, 300))).toBe("warn");
     expect(l.check(1n, 301n, 130_000, 300)).toBeNull();
     expect(l.check(0n, 400n, 140_000, 300)).toBeNull(); // the clock restarted
   });
@@ -45,7 +49,7 @@ describe("monitor rules (spec §7)", () => {
     expect(dayVoidRolling(calm)).toBeNull();
     expect(dayVoidStop(calm)).toBeNull();
     const rolling = [...calm.slice(0, 6), d(7, 10, 2)];
-    expect(dayVoidRolling(rolling)?.severity).toBe("warn");
+    expect(severity(dayVoidRolling(rolling))).toBe("warn");
     expect(dayVoidStop(rolling)).toBeNull();
     const stop = [
       d(1, 10, 0),
@@ -56,7 +60,7 @@ describe("monitor rules (spec §7)", () => {
       d(6, 10, 2),
       d(7, 10, 2),
     ];
-    expect(dayVoidStop(stop)?.severity).toBe("critical");
+    expect(severity(dayVoidStop(stop))).toBe("critical");
     expect(dayVoidRolling([d(0, 10, 9), ...calm])).toBeNull(); // only the last 7 trading days count
   });
 
@@ -148,7 +152,7 @@ describe("monitor rules (spec §7)", () => {
       ],
       2,
     );
-    expect(fs.map((f) => [f.key, f.severity])).toEqual([
+    expect(fs.map((f) => [f.key, severity(f)])).toEqual([
       [`recompute:${A(1)}:5`, "critical"],
       [`proofUnverifiable:${A(2)}:5`, "warn"],
       [`proofUnverifiable:${A(3)}:5`, "warn"],
@@ -165,7 +169,7 @@ describe("monitor rules (spec §7)", () => {
         (f) => f.code,
       ),
     ).toEqual(["proofUnverifiable"]);
-    // Stopped at level 2 by the settlement block itself: never a shortfall, its own code; warn when the token state
+    // Stopped at level 2 by the settlement block itself: never a shortfall, a code of its own; warn when the token state
     // (the void at the bell) is the unset check, info when only the feed's latest round is.
     const sb = bundleFindings(
       [
@@ -174,9 +178,9 @@ describe("monitor rules (spec §7)", () => {
       ],
       3,
     );
-    expect(sb.map((f) => [f.code, f.key, f.severity])).toEqual([
+    expect(sb.map((f) => [f.code, f.key, severity(f)])).toEqual([
       ["proofLevelSameBlock", `proofLevelSameBlock:${A(8)}:5`, "info"],
-      ["proofLevelSameBlock", `proofLevelSameBlock:${A(9)}:5`, "warn"],
+      ["proofLevelSameBlockToken", `proofLevelSameBlockToken:${A(9)}:5`, "warn"],
     ]);
     expect(sb.every((f) => !f.msg.includes("read failed"))).toBe(true);
   });
@@ -196,7 +200,7 @@ describe("monitor rules (spec §7)", () => {
       settledPhaseChangeAt: null,
     };
     const keys = (s: Partial<FeedState>, now: number, session: boolean) =>
-      feedFindings([{ ...base, ...s }], now, session).map((f) => `${f.key}:${f.severity}`);
+      feedFindings([{ ...base, ...s }], now, session).map((f) => `${f.key}:${severity(f)}`);
     expect(keys({}, 1_000_000 + 72_000, true)).toEqual([]);
     expect(keys({}, 1_000_000 + 72_001, true)).toEqual([`feedStale:${A(0xc1)}:warn`]);
     expect(keys({}, 1_000_000 + 72_001, false)).toEqual([]);
@@ -205,13 +209,13 @@ describe("monitor rules (spec §7)", () => {
     ]);
     expect(
       keys({ lastPhase: { phase: 2, changedAt: 1_000_000 } }, 1_000_000 + 86_399, false),
-    ).toEqual([`feedPhaseChange:${A(0xc1)}:warn`]);
+    ).toEqual([`feedPhaseChange:${A(0xc1)}:critical`]);
     expect(
       keys({ lastPhase: { phase: 2, changedAt: 1_000_000 } }, 1_000_000 + 86_400, false),
     ).toEqual([]);
     // A settlement whose evidence shows a phase switch (seen from the chain records, even with no live sighting).
     expect(keys({ settledPhaseChangeAt: 1_000_000 }, 1_000_000 + 86_399, false)).toEqual([
-      `feedPhaseChange:${A(0xc1)}:warn`,
+      `feedPhaseChange:${A(0xc1)}:critical`,
     ]);
     expect(keys({ settledPhaseChangeAt: 1_000_000 }, 1_000_000 + 86_400, false)).toEqual([]);
     expect(keys({ medianStepBps: 62.5 }, 1_000_000, false)).toEqual([]);
@@ -221,9 +225,9 @@ describe("monitor rules (spec §7)", () => {
     expect(
       keys({ medianStepBps: null, updatedAt: null, accessController: null }, 9e9, true),
     ).toEqual([]);
-    // A proxy whose latestRoundData reverts: its own warn, at any hour.
+    // A proxy whose latestRoundData reverts: its own alert, at any hour.
     const reverts = { unreadable: true, updatedAt: null, phase: null, lastPhase: null };
-    expect(keys(reverts, 9e9, false)).toEqual([`feedUnreadable:${A(0xc1)}:warn`]);
+    expect(keys(reverts, 9e9, false)).toEqual([`feedUnreadable:${A(0xc1)}:critical`]);
     // What was not read is not over: the open alerts under these keys stay. An age matters in the session only.
     const unmeasured = (s: Partial<FeedState>, session: boolean) =>
       feedUnmeasured([{ ...base, ...s }], session).map((k) => k.replace(`:${A(0xc1)}`, ""));

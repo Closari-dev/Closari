@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ReservedSql } from "postgres";
 import type { Sql } from "./client.ts";
 
 export const SCHEMA_VERSION = 3;
@@ -80,10 +81,10 @@ export async function migrate(sql: Sql, opts: { lockTimeoutMs?: number } = {}): 
   }
 }
 
-async function applyGrants(conn: Sql): Promise<void> {
+async function applyGrants(conn: ReservedSql): Promise<void> {
   const have = await conn<
     { rolname: string }[]
-  >`select rolname from pg_roles where rolname = any(${conn.array(ROLES)})`;
+  >`select rolname from pg_roles where rolname = any(${ROLES}::text[])`;
   const missing = ROLES.filter((r) => !have.some((h) => h.rolname === r));
   if (missing.length && process.env.NODE_ENV !== "test")
     console.warn(`migrate: roles not found, their grants were skipped: ${missing.join(", ")}`);

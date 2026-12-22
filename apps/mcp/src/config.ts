@@ -1,6 +1,6 @@
 import { envReader, ServiceConfigError } from "@closari/service";
 import type { Address } from "viem";
-import { type Cidr, parseCidr } from "./http/cidr.ts";
+import { type Cidr, isIp, parseCidr } from "./http/cidr.ts";
 
 export type Transport = "stdio" | "http";
 export type HeaderNames = { country: string; region: string; asn: string };
@@ -17,6 +17,8 @@ export type McpConfig = {
   factory: Address | null;
   startBlock: bigint;
   apiUrl: string;
+  /** The local address that calls to the API come from; null: the system chooses. */
+  apiSource: string | null;
   apiKey: string | null;
   timeoutMs: number;
   builder: Address | null;
@@ -72,6 +74,9 @@ export function loadMcpConfig(
   } catch {
     p.push("CLOSARI_API_URL must be an http or https URL");
   }
+  const apiSource = r.str("MCP_API_SOURCE_ADDRESS") ?? null;
+  if (apiSource !== null && !isIp(apiSource))
+    p.push("MCP_API_SOURCE_ADDRESS must be an IP address");
   const key = r.str("CLOSARI_API_KEY");
   if (key !== undefined && transport === "http")
     p.push("CLOSARI_API_KEY is for stdio only; a hosted endpoint forwards each caller's own key");
@@ -110,6 +115,7 @@ export function loadMcpConfig(
     factory,
     startBlock,
     apiUrl,
+    apiSource,
     apiKey: transport === "stdio" && key !== undefined && API_KEY_RE.test(key) ? key : null,
     timeoutMs,
     builder,

@@ -1,5 +1,5 @@
 import { CHANNEL, encodeNotify, schema, upsertAlertIn } from "@closari/db";
-import { mapLimit, type Page } from "@closari/service";
+import { alertRow, mapLimit, type Page } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
 import type { Hex } from "viem";
 import { type Finding, type IndexerCtx, newTouched, type PageCtx } from "./context.ts";
@@ -98,15 +98,7 @@ async function ingest(ix: IndexerCtx, page: Page): Promise<IngestResult> {
     for (const e of events) await handlerFor(e).apply(e, pc, tx);
     for (const step of ix.derive) await step.apply(tx, pc, events);
     // Findings are committed with the page: a crash after the commit cannot lose them.
-    for (const f of pc.findings)
-      await upsertAlertIn(tx, {
-        key: f.key,
-        code: f.code,
-        severity: f.severity,
-        source: "indexer",
-        msg: f.msg,
-        detail: f.detail ?? {},
-      });
+    for (const f of pc.findings) await upsertAlertIn(tx, alertRow("indexer", f));
     const end = headers.get(Number(page.to)) as { hash: Hex };
     await setCursor(tx, page.to, end.hash);
     for (const n of pc.notes)

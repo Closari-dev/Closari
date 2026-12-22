@@ -7,6 +7,10 @@ export const CONTRACT_REVIEW = "The contracts have not had an external review ye
 export const EXITS_SHIFT_RISK =
   "If others withdraw after a day's markets are listed, your share of that day's possible loss grows, up to your whole deposit.";
 
+/** Who funds the pool (M9 H3): the contract refuses every other depositor. */
+export const POOL_FUNDING =
+  "The Closari team funds the pool. It takes no deposits from anyone else.";
+
 /** The timelock delay by phase. Documents name both; a live text puts the delay read from the chain before it. */
 export const DELAY_PLAN = "The plan is 1 hour during the launch period and 48 hours after it.";
 

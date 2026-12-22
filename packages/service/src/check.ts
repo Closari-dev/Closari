@@ -1,0 +1,195 @@
+// `main.ts --check [chain id]`: would the service start with these settings, and do its work? Each part says how it went on a
+// line of its own. A check changes nothing: it sends no transaction, posts to no webhook and only reads the database. No
+// line holds a value of a setting: the operator pastes them into a chat.
+import { type Address, createPublicClient, http, type PublicClient } from "viem";
+import type { AlertWebhooks } from "./alerts.ts";
+import { type Contracts, discoverContracts } from "./chain.ts";
+import { ServiceConfigError } from "./env.ts";
+import { safeErrorText } from "./errors.ts";
+
+/** Robinhood Chain. */
+export const LIVE_CHAIN_ID = 4663;
+/** anvil: its clock is whatever a test sets it to. */
+export const MOCK_CHAIN_ID = 31337;
+/** The newest block may be this old on the wall clock. */
+export const FRESH_S = 120;
+
+/** What does not hold, in words of our own: it is shown as it is. */
+export class CheckFailure extends Error {}
+
+/** Collects the parts of one check. */
+export class SelfCheck {
+  private failed = 0;
+
+  constructor(
+    private readonly service: string,
+    private readonly write: (line: string) => void = (line) => console.log(line),
+  ) {}
+
+  /** Runs one part. `note` adds what it found to its line. Undefined when it failed: a part that needs its result is left
+   *  out by the caller, for its cause is on the list already. */
+  async part<T extends object | true>(
+    what: string,
+    run: (note: (text: string) => void) => T | Promise<T>,
+    textOf: (e: unknown) => string = safeErrorText,
+  ): Promise<T | undefined> {
+    const notes: string[] = [];
+    try {
+      const value = await run((text) => notes.push(text));
+      this.write(`  ok       ${what}${notes.length ? ` (${notes.join(", ")})` : ""}`);
+      return value;
+    } catch (e) {
+      const ours = e instanceof CheckFailure || e instanceof ServiceConfigError;
+      this.failed += 1;
+      this.write(`  MISSING  ${what}: ${ours ? e.message : textOf(e)}`);
+      return undefined;
+    }
+  }
+
+  /** The last line and the exit code. */
+  done(): 0 | 1 {
+    this.write(
+      this.failed
+        ? `${this.service} check: ${this.failed} of these do not hold`
+        : `${this.service} check passed`,
+    );
+    return this.failed ? 1 : 0;
+  }
+}
+
+/** The chain id after `--check`, when there is one. */
+export function wantedChain(argv: readonly string[]): number | undefined {
+  const id = argv[argv.indexOf("--check") + 1];
+  if (id === undefined) return undefined;
+  if (!/^[1-9]\d{0,14}$/.test(id))
+    throw new CheckFailure("the argument after --check must be a chain id");
+  return Number(id);
+}
+
+export type ChainCheck = { chainId: number; client: PublicClient; contracts: Contracts };
+
+/** Every RPC by itself: it serves the wanted chain, knows a block of the last two minutes and has the factory. Then the
+ *  contracts that the factory names. */
+export async function checkChain(
+  check: SelfCheck,
+  o: {
+    rpcUrl: string;
+    rpcUrl2?: string;
+    /** The service uses a second RPC, so it must have one on the live chain. */
+    needsSecond: boolean;
+    factory: Address;
+    startBlock?: bigint;
+    wanted?: number;
+    now?: () => number;
+  },
+): Promise<ChainCheck | undefined> {
+  const now = o.now ?? Date.now;
+  const one = (name: string, url: string) =>
+    check.part(name, async (note) => {
+      const client = createPublicClient({
+        transport: http(url, { retryCount: 1, timeout: 8_000 }),
+      }) as PublicClient;
+      const chainId = await client.getChainId();
+      note(`chain ${chainId}`);
+      if (o.wanted !== undefined && chainId !== o.wanted)
+        throw new CheckFailure(`it serves chain ${chainId}, not ${o.wanted}`);
+      const head = await client.getBlock();
+      const age = Math.floor(now() / 1_000) - Number(head.timestamp);
+      if (chainId !== MOCK_CHAIN_ID) {
+        if (age > FRESH_S) throw new CheckFailure(`its newest block is ${age} s old`);
+        note(`newest block ${head.number}, ${Math.max(0, age)} s old`);
+      }
+      const code = await client.getCode({ address: o.factory });
+      if (!code || code === "0x")
+        throw new CheckFailure("there is no contract at FACTORY_ADDRESS on it");
+      if (o.startBlock !== undefined && o.startBlock > head.number)
+        throw new CheckFailure(`START_BLOCK is after its newest block ${head.number}`);
+      return { chainId, client };
+    });
+  const first = await one("RPC_URL", o.rpcUrl);
+  if (o.rpcUrl2 !== undefined) {
+    const second = await one("RPC_URL_SECONDARY", o.rpcUrl2);
+    const [url, url2] = [o.rpcUrl, o.rpcUrl2];
+    if (first && second)
+      await check.part("two different RPCs for one chain", () => {
+        if (first.chainId !== second.chainId)
+          throw new CheckFailure(`they serve chains ${first.chainId} and ${second.chainId}`);
+        if (first.chainId === LIVE_CHAIN_ID && hostOf(url) === hostOf(url2))
+          throw new CheckFailure("they have the same host, so they fail together");
+        return true;
+      });
+  } else if (o.needsSecond && (o.wanted ?? first?.chainId) === LIVE_CHAIN_ID)
+    await check.part("RPC_URL_SECONDARY", () => {
+      throw new CheckFailure(`it is not set, and chain ${LIVE_CHAIN_ID} needs one`);
+    });
+  if (!first) return undefined;
+  const contracts = await check.part("the factory's contracts", () =>
+    discoverContracts(first.client, o.factory),
+  );
+  return contracts && { ...first, contracts };
+}
+
+const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname.toLowerCase() : url);
+
+/** Both severities have somewhere to go. Nothing is posted. */
+export function checkWebhooks(
+  check: SelfCheck,
+  hooks: AlertWebhooks,
+  chainId: number | undefined,
+): Promise<true | undefined> {
+  return check.part<true>("the alert webhooks (nothing was posted)", (note) => {
+    const problems: string[] = [];
+    for (const severity of ["critical", "warn"] as const) {
+      const name = `ALERT_WEBHOOK_URL_${severity.toUpperCase()}`;
+      const url = hooks[severity];
+      if (url === undefined) {
+        if (chainId === LIVE_CHAIN_ID) problems.push(`${name} is not set`);
+        else note(`none for ${severity}`);
+      } else if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol))
+        problems.push(`${name} is not a URL`);
+      else if (chainId === LIVE_CHAIN_ID && new URL(url).protocol !== "https:")
+        problems.push(`${name} must be https`);
+    }
+    if (problems.length) throw new CheckFailure(problems.join("; "));
+    return true;
+  });
+}
+
+/** An account that pays for transactions holds at least `least`. */
+export function checkWallet(
+  check: SelfCheck,
+  o: { what: string; client: PublicClient; address: Address; least: bigint },
+): Promise<true | undefined> {
+  return check.part<true>(`${o.what} ${o.address}`, async (note) => {
+    const eth = (wei: bigint) => `${(Number(wei) / 1e18).toFixed(4)} ETH`;
+    const balance = await o.client.getBalance({ address: o.address });
+    if (balance < o.least)
+      throw new CheckFailure(`it holds ${eth(balance)} and needs ${eth(o.least)}`);
+    note(eth(balance));
+    return true as const;
+  });
+}
+
+/** Runs a whole check and gives the exit code. One that hangs is a failure too: whoever waits for it must hear of it. */
+export async function runCheck(
+  service: string,
+  run: (check: SelfCheck) => Promise<void>,
+  opts: { write?: (line: string) => void; timeoutMs?: number } = {},
+): Promise<0 | 1> {
+  const check = new SelfCheck(service, opts.write);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    const ms = opts.timeoutMs ?? 50_000;
+    timer = setTimeout(() => reject(new CheckFailure(`it did not end within ${ms / 1_000} s`)), ms);
+  });
+  try {
+    await Promise.race([run(check), late]);
+  } catch (e) {
+    await check.part("the check itself", () => {
+      throw e;
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  return check.done();
+}

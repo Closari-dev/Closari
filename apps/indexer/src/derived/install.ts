@@ -1,6 +1,7 @@
+import { aggregateJob } from "../aggregate.ts";
 import type { IndexerCtx } from "../context.ts";
 import { bundleJob } from "../proofs/job.ts";
-import { aggregateJob, reconcile } from "../reorg.ts";
+import { reconcile } from "../reorg.ts";
 import { actionsStep } from "./actions.ts";
 import { poolStep, poolTickJob } from "./pool.ts";
 import { positionCheckJob } from "./positions-check.ts";

@@ -30,17 +30,46 @@ PERMIT2=0x000000000022D473030F116dDEE9F6B43aC78BA3
 RELAYER_KEY_DEVNET=0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356 # anvil test account 7 (public)
 export PATH=$FOUNDRY_BIN:$HOME/.bun/bin:$PATH
 
-if [ "$REDEPLOY" = "1" ]; then
-  for u in closari-indexer closari-api; do
-    st=$(systemctl show -p ActiveState --value "$u" 2>/dev/null || echo inactive)
-    if [ -n "$st" ] && [ "$st" != "inactive" ] && [ "$st" != "failed" ]; then
-      echo "REDEPLOY=1 resets the devnet chain, and $u is $st against it. Stop the M5a units first:"
-      echo "  sudo systemctl stop closari-indexer closari-api"
-      echo "then run this again, and start them once it has finished."
+# Mainnet and the devnet use the same ports and the same memory: this script starts the devnet, so it goes on only when systemd
+# says of each mainnet unit that it does not exist, or neither runs nor starts at boot. No answer is not a yes.
+for u in closari-mainnet-indexer closari-mainnet-api closari-mainnet-mcp closari-mainnet-keeper; do
+  st=$(systemctl show -p LoadState -p ActiveState -p UnitFileState "$u.service" 2>/dev/null | tr '\n' ' ') || st=
+  case $st in
+    *LoadState=not-found*) ;;
+    *ActiveState=inactive*UnitFileState=disabled* | *ActiveState=failed*UnitFileState=disabled*) ;;
+    *)
+      echo "$u is set up on this host, which serves mainnet, or systemd does not say: nothing was changed."
+      echo "The way back to the devnet is infra/shared-host/production/switch-to-devnet.sh."
       exit 1
-    fi
+      ;;
+  esac
+done
+
+if [ "$REDEPLOY" = "1" ]; then
+  for u in closari-indexer closari-api closari-testnet closari-price-mirror; do
+    st=$(systemctl show -p ActiveState --value "$u" 2>/dev/null) || st="in an unknown state"
+    case $st in
+      inactive | failed) ;;
+      *)
+        echo "REDEPLOY=1 resets the devnet chain, and $u is ${st:-in an unknown state} against it. Stop the units that use it first:"
+        echo "  sudo systemctl stop closari-testnet closari-price-mirror closari-indexer closari-api"
+        echo "then run this again, and start them once it has finished."
+        exit 1
+        ;;
+    esac
   done
 fi
+
+# The site is copied with --delete, which empties what it is pointed at: only a folder below the root that does not exist, is
+# empty, or holds a Closari site already.
+web_is_ours() {
+  local inside
+  case $WEB in *..* | *//* | */) return 1 ;; /?*/?*) ;; *) return 1 ;; esac
+  [ -e "$WEB" ] || return 0
+  inside=$(ls -A "$WEB") || return 1
+  [ -z "$inside" ] || grep -qi closari "$WEB/index.html"
+}
+web_is_ours || { echo "$WEB holds something else than a Closari site: nothing was changed"; exit 1; }
 
 # Docker is checked before anything is changed, so a host without Docker access never gets a wiped devnet.
 if [ "$WITH_M5A" = "1" ]; then
@@ -138,9 +167,14 @@ fi
 setenv() {
   local t
   t=$(umask 077 && mktemp "$1.XXXXXX")
-  { grep -v "^$2=" "$1" || true; printf '%s=%s\n' "$2" "$3"; } >"$t"
+  { grep -v "^$2=" "$1" || [ $? = 1 ]; printf '%s=%s\n' "$2" "$3"; } >"$t"
   chmod 600 "$t"
   mv "$t" "$1"
+}
+
+# url_part <file>: the password in the file, percent-encoded for its place in a URL.
+url_part() {
+  bun -e 'process.stdout.write(encodeURIComponent((await Bun.stdin.text()).replace(/\n+$/, "")))' <"$1"
 }
 
 if [ "$WITH_M5A" = "1" ]; then
@@ -175,18 +209,10 @@ if [ "$WITH_M5A" = "1" ]; then
     sleep 1
   done
   [ "$ready" = "1" ] || { echo "closari-postgres did not become ready (docker logs closari-postgres)"; exit 1; }
-  # The SQL (with the role passwords) travels on stdin, never as an argument.
-  docker exec -i closari-postgres psql -v ON_ERROR_STOP=1 -U postgres -d closari >/dev/null <<SQL
-CREATE EXTENSION IF NOT EXISTS timescaledb;
-DO \$\$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_indexer') THEN CREATE ROLE closari_indexer LOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_api') THEN CREATE ROLE closari_api LOGIN; END IF;
-END \$\$;
-ALTER ROLE closari_indexer PASSWORD '$(cat "$M5A/indexer.password")';
-ALTER ROLE closari_api PASSWORD '$(cat "$M5A/api.password")';
-ALTER DATABASE closari OWNER TO closari_indexer;
-ALTER SCHEMA public OWNER TO closari_indexer;
-SQL
+  # The passwords reach psql through the environment: never an argument, never the SQL's text (10-roles.sh).
+  INDEXER_DB_PASSWORD=$(cat "$M5A/indexer.password") API_DB_PASSWORD=$(cat "$M5A/api.password") \
+    docker exec -i -e INDEXER_DB_PASSWORD -e API_DB_PASSWORD -e POSTGRES_USER=postgres -e POSTGRES_DB=closari \
+    closari-postgres sh -s <"$REPO/infra/postgres-init/10-roles.sh" >/dev/null
 
   log "M5a: env files (mode 600, outside the repository)"
   FACTORY=$(grep -oE 'factory +0x[0-9a-fA-F]{40}' "$STATE/deploy.log" 2>/dev/null | awk '{print $2}' | tail -1 || true)
@@ -196,17 +222,22 @@ SQL
     f=$BASE/$svc.env
     [ -f "$f" ] || install -m 600 "$REPO/infra/shared-host/$svc.env.example" "$f"
     chmod 600 "$f"
-    setenv "$f" DATABASE_URL "postgres://closari_$svc:$(cat "$M5A/$svc.password")@127.0.0.1:$PG_PORT/closari"
+    setenv "$f" DATABASE_URL "postgres://closari_$svc:$(url_part "$M5A/$svc.password")@127.0.0.1:$PG_PORT/closari"
     setenv "$f" FACTORY_ADDRESS "$FACTORY"
   done
   setenv "$BASE/indexer.env" START_BLOCK "$START"
+  # The env files of the public gateway and the price mirror are made by hand (infra/README.md); existing ones get the
+  # new factory.
+  for svc in testnet mirror; do
+    if [ -f "$BASE/$svc.env" ]; then setenv "$BASE/$svc.env" FACTORY_ADDRESS "$FACTORY"; fi
+  done
   grep -q '^RELAYER_PRIVATE_KEY=0x' "$BASE/api.env" || setenv "$BASE/api.env" RELAYER_PRIVATE_KEY "$RELAYER_KEY_DEVNET"
 
   log "M5a: migrations"
-  (set -a && . "$BASE/indexer.env" && set +a && bun run db:migrate)
+  "$REPO/infra/shared-host/with-env.sh" "$BASE/indexer.env" bun run db:migrate
   if [ "$REDEPLOY" = "1" ]; then
     log "M5a: REDEPLOY=1: reset the indexer's chain tables for the new deployment"
-    (set -a && . "$BASE/indexer.env" && set +a && bun run indexer -- --reset)
+    "$REPO/infra/shared-host/with-env.sh" "$BASE/indexer.env" bun run indexer -- --reset
   fi
   echo "M5a files ready: $BASE/indexer.env, $BASE/api.env; install the units by hand (infra/README.md, \"Indexer and API\")"
 fi

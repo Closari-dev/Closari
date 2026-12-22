@@ -1,6 +1,6 @@
 import postgres from "postgres";
 import { type Db, openDb, type Sql } from "./client.ts";
-import { migrate } from "./migrate.ts";
+import { migrate, SCHEMA_VERSION, schemaVersion } from "./migrate.ts";
 
 export const TEST_PG = process.env.TEST_DATABASE_URL;
 let warned = false;
@@ -19,6 +19,17 @@ export function noPg(): boolean {
 
 export type TestDb = { url: string; sql: Sql; db: Db; drop(): Promise<void> };
 
+/** The restore drill (infra/backup/drill.sh) names a script here that fills the database given to it from a backup: the tests
+ *  then run on restored databases instead of migrated ones. */
+const RESTORE = process.env.TEST_RESTORE;
+async function restore(script: string, name: string, sql: Sql): Promise<void> {
+  const p = Bun.spawn(["bash", script, name], { stdout: "ignore", stderr: "pipe" });
+  const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+  if (code !== 0) throw new Error(`the restore into ${name} failed: ${err}`);
+  const v = await schemaVersion(sql);
+  if (v !== SCHEMA_VERSION) throw new Error(`the restored database has schema version ${v}`);
+}
+
 /** A new database with TimescaleDB, migrated unless `migrate: false`; `drop()` removes it. */
 export async function freshDatabase(opts: { migrate?: boolean } = {}): Promise<TestDb> {
   if (!TEST_PG) throw new Error("TEST_DATABASE_URL is not set");
@@ -36,7 +47,7 @@ export async function freshDatabase(opts: { migrate?: boolean } = {}): Promise<T
   };
   try {
     await h.sql`create extension if not exists timescaledb`;
-    if (opts.migrate !== false) await migrate(h.sql);
+    if (opts.migrate !== false) await (RESTORE ? restore(RESTORE, name, h.sql) : migrate(h.sql));
   } catch (e) {
     await drop();
     throw e;

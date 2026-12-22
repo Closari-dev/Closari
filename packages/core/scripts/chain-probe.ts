@@ -2,9 +2,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Address, createPublicClient, type Hex, http, keccak256, parseAbi } from "viem";
-import { safeErrorText } from "./safe-error.ts";
+import { hideUrl, safeErrorText } from "./safe-error.ts";
 
 const RPC = process.env.RPC_4663 ?? "https://rpc.mainnet.chain.robinhood.com";
+hideUrl(RPC);
 const client = createPublicClient({ transport: http(RPC, { retryCount: 3 }) });
 const assets = JSON.parse(
   readFileSync(

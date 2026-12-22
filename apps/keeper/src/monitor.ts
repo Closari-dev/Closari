@@ -1,10 +1,12 @@
 import { calendar, settlement } from "@closari/core";
-import type { AlertSink } from "@closari/service";
+import type { AlertSink, RpcName } from "@closari/service";
+import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { TradeSeen } from "./discovery.ts";
 import type { Action } from "./planner.ts";
-import type { Snapshot } from "./snapshot.ts";
-import { VoidReason } from "./time.ts";
+import { dayKey, type Snapshot } from "./snapshot.ts";
+import { adviceFor } from "./stuck.ts";
+import { isEarlyClose, VoidReason } from "./time.ts";
 
 /** Seconds after the bell at which a day without DayFinal alerts: 120 s after settlement opens (SETTLE_DELAY, C31). */
 const NO_FINAL_SEC = settlement.SETTLE_DELAY + 120;
@@ -18,15 +20,77 @@ function reasonName(n: number): string {
   }
 }
 
+export type Head = { number: bigint; timestamp: bigint };
+/** The head of each RPC, read at the same moment; null: no answer in time. Undefined with one RPC. */
+export type Heads = Record<RpcName, Head | null> | undefined;
+
 export type MonitorInput = {
   s: Snapshot;
-  /** The previous tick's block time; null on the first tick (history is not checked for late trades). */
-  prevNow: number | null;
+  /** The head when the keeper started: trades up to it are history, which is not checked. */
+  history: bigint;
   newTrades: TradeSeen[];
   blockTime: (bn: bigint) => Promise<number>;
-  head2: bigint | null;
   forced: Action[];
+  /** Why the last listDay of a day (dayKey) was refused. */
+  refusal: (key: string) => string | undefined;
+  /** When a token was put on the allow-list; undefined when no log says. */
+  tokenSince: (token: Address) => Promise<number | undefined>;
+  /** When an old day was found (old-days.ts); undefined for a recent one. */
+  foundAt: (key: string) => number | undefined;
+  /** The pool counts a traded market that is nowhere to be found. */
+  marketMissing: boolean;
 };
+
+/** A traded market is normally swept minutes after its close, and at the latest once its settle window has closed and
+ *  the day has expired. This many seconds after the bell, it is stuck. */
+const SWEPT_BY = settlement.SETTLE_WINDOW + 3_600;
+/** An old day is found and swept within a few ticks. */
+const OLD_SWEPT_BY = 600;
+
+/** Consecutive ticks before a silent RPC, or a gap between the two heads, alerts. */
+const LASTING = 3;
+/** Seconds between the two heads that are worth an alert, and from which on the older one is not asked any more. */
+const GAP_ALERT = 10;
+const GAP_AVOID = 30;
+
+/** Compares the keeper's two RPCs with each other, and says when one of them has stopped answering: the other one hides
+ *  that otherwise. */
+export class RpcWatch {
+  private readonly missed = { primary: 0, secondary: 0 };
+  private apart = 0;
+
+  constructor(private readonly alerts: AlertSink) {}
+
+  /** Returns the RPC to leave alone in this tick: one whose head is far behind, or that did not name it in time. */
+  check(heads: Heads): RpcName | null {
+    if (!heads) return null;
+    for (const which of ["primary", "secondary"] as const) {
+      if (heads[which] !== null) {
+        this.missed[which] = 0;
+        this.alerts.resolve("rpcDown", which);
+      } else if (++this.missed[which] >= LASTING)
+        this.alerts.raise("rpcDown", which, `the ${which} RPC does not answer`, {
+          ticks: this.missed[which],
+        });
+    }
+    const { primary, secondary } = heads;
+    if (primary === null) return secondary === null ? null : "primary";
+    if (secondary === null) return "secondary";
+    const ahead = Number(primary.timestamp - secondary.timestamp);
+    const gap = Math.abs(ahead);
+    this.apart = gap >= GAP_ALERT ? this.apart + 1 : 0;
+    if (this.apart >= LASTING)
+      this.alerts.raise("rpcHead", null, "the heads of the two RPCs are far apart", {
+        seconds: gap,
+        behind: ahead > 0 ? "secondary" : "primary",
+        head: primary.number,
+        head2: secondary.number,
+      });
+    else if (gap < GAP_ALERT) this.alerts.resolve("rpcHead", null);
+    if (gap <= GAP_AVOID) return null;
+    return ahead > 0 ? "secondary" : "primary";
+  }
+}
 
 /** Today's and tomorrow's on-chain sessions against @closari/core's NYSE table (Backend §4.1 calendarGuard). */
 export function calendarMismatches(s: Snapshot): string[] {
@@ -45,7 +109,7 @@ export function calendarMismatches(s: Snapshot): string[] {
 /** The alert checks that send no transaction (M4 spec §6.2). */
 export async function runMonitor(
   inp: MonitorInput,
-  cfg: Pick<KeeperConfig, "minBalanceWei" | "reservedAlertBps">,
+  cfg: Pick<KeeperConfig, "reservedAlertBps" | "listEarlyClose"> & { reserveWei: bigint },
   alerts: AlertSink,
 ): Promise<void> {
   const { s } = inp;
@@ -54,14 +118,16 @@ export async function runMonitor(
     const info = { token: d.token, dayId: d.dayId };
     if (!d.close.final && s.now >= d.closeTs + NO_FINAL_SEC && s.now <= d.closeTs + 86_400)
       alerts.raise(
-        `noDayFinal:${tag}`,
+        "noDayFinal",
+        tag,
         `no DayFinal by the bell + ${NO_FINAL_SEC} s (settlement opens at the bell + ${settlement.SETTLE_DELAY} s)`,
         info,
         { once: true },
       );
     if (d.close.final && d.close.dayVoid !== VoidReason.NONE)
       alerts.raise(
-        `dayVoid:${tag}`,
+        "dayVoid",
+        tag,
         `day void: ${reasonName(d.close.dayVoid)}`,
         { ...info, reason: d.close.dayVoid },
         { once: true },
@@ -72,57 +138,99 @@ export async function runMonitor(
     // and 25% of RANGE markets).
     if (final.length > 0 && final.length === d.markets.length && ties * 4 > final.length)
       alerts.raise(
-        `tieZone:${tag}`,
+        "tieZone",
+        tag,
         "tie-zone voids above 25% of the day's markets",
         { ...info, ties, markets: final.length },
         { once: true },
       );
   }
 
-  if (inp.prevNow !== null) {
-    const halts = new Map(
-      s.days.flatMap((d) => d.markets.map((m) => [m.address, m.haltTs] as const)),
-    );
-    for (const t of inp.newTrades) {
-      const halt = halts.get(t.market);
-      if (halt === undefined || halt > s.now) continue;
-      const ts = halt <= inp.prevNow ? inp.prevNow : await inp.blockTime(t.blockNumber);
-      if (ts >= halt)
+  for (const d of s.days) {
+    const found = inp.foundAt(dayKey(d.token, d.dayId));
+    for (const m of d.markets) {
+      if (!m.live || !m.traded) alerts.resolve("marketNotSwept", m.address);
+      else if (s.now >= Math.max(d.closeTs + SWEPT_BY, (found ?? 0) + OLD_SWEPT_BY))
         alerts.raise(
-          `lateTrade:${t.market}:${t.blockNumber}`,
-          "trade at or after the halt (I7)",
-          { market: t.market, block: t.blockNumber },
-          { once: true },
+          "marketNotSwept",
+          m.address,
+          "a traded market is not swept: until it is, no day can be listed",
+          { token: d.token, dayId: d.dayId, market: m.address, state: m.state },
         );
     }
   }
+  if (inp.marketMissing)
+    alerts.raise(
+      "marketNotSwept",
+      null,
+      "the pool counts a traded market that is not swept, and the keeper cannot find it: no day can be listed",
+      { tradedLiveMarkets: s.pool.tradedLive },
+    );
+  else alerts.resolve("marketNotSwept", null);
 
-  if (s.balance < cfg.minBalanceWei)
-    alerts.raise("balance", "keeper balance low", { balance: s.balance });
+  const listed = new Set(s.tokens.filter((t) => t.listed).map((t) => t.token));
+  for (const u of s.unlisted) {
+    if (!listed.has(u.token) || u.skipped || s.listingPaused) continue;
+    if (!cfg.listEarlyClose && isEarlyClose(u.openTs, u.closeTs)) continue;
+    // A token that joined after the open could not have been listed. When that cannot be read, better one alert more.
+    const since = await inp.tokenSince(u.token).catch(() => undefined);
+    if (since !== undefined && since >= u.openTs) continue;
+    const refusal = inp.refusal(dayKey(u.token, u.dayId));
+    alerts.raise(
+      "dayNotListed",
+      `${u.token}:${u.dayId}`,
+      `the session opened without this day, and it can no longer be listed${adviceFor(refusal)}`,
+      { token: u.token, dayId: u.dayId, lastRefusal: refusal ?? "none seen by this keeper" },
+    );
+  }
+
+  const halts = new Map(
+    s.days.flatMap((d) => d.markets.map((m) => [m.address, m.haltTs] as const)),
+  );
+  const blocks = new Map<Address, Set<bigint>>();
+  for (const t of inp.newTrades) {
+    if (t.blockNumber <= inp.history || (halts.get(t.market) ?? s.now + 1) > s.now) continue;
+    blocks.set(t.market, (blocks.get(t.market) ?? new Set()).add(t.blockNumber));
+  }
+  // From each market's last trade back to one before its halt: after a gap in the logs there can be thousands.
+  for (const [market, seen] of blocks)
+    for (const block of [...seen].sort((a, b) => (a < b ? 1 : -1))) {
+      if ((await inp.blockTime(block)) < (halts.get(market) as number)) break;
+      alerts.raise(
+        "lateTrade",
+        `${market}:${block}`,
+        "trade at or after the halt (I7)",
+        { market, block },
+        { once: true },
+      );
+    }
+
+  if (s.balance < cfg.reserveWei)
+    alerts.raise("balance", null, "the keeper's gas money is down to what it keeps for settling", {
+      balance: s.balance,
+      reserve: cfg.reserveWei,
+    });
+  else alerts.resolve("balance", null);
   if (
     s.pool.navInstant > 0n &&
     s.pool.reserved * 10_000n > BigInt(cfg.reservedAlertBps) * s.pool.navInstant
   )
-    alerts.raise("reserved", "pool reserved above the alert level", {
+    alerts.raise("reserved", null, "pool reserved above the alert level", {
       reserved: s.pool.reserved,
       navInstant: s.pool.navInstant,
     });
-  if (inp.head2 !== null) {
-    const gap = inp.head2 > s.blockNumber ? inp.head2 - s.blockNumber : s.blockNumber - inp.head2;
-    if (gap > 20n)
-      alerts.raise("rpcHead", "the two RPCs disagree on the head block", {
-        head: s.blockNumber,
-        head2: inp.head2,
-      });
-  }
   for (const m of calendarMismatches(s))
-    alerts.raise(`calendar:${m.split(" ")[1]}`, "calendar session differs from the NYSE table", {
-      detail: m,
-    });
+    alerts.raise(
+      "calendar",
+      m.split(" ")[1] ?? null,
+      "calendar session differs from the NYSE table",
+      { detail: m },
+    );
   for (const a of inp.forced) {
     if (a.kind === "listDay")
       alerts.raise(
-        `listForced:${a.token}:${a.dayId}`,
+        "listForced",
+        `${a.token}:${a.dayId}`,
         "listed at the wait deadline with steps still pending",
         { token: a.token, dayId: a.dayId, pending: a.pending },
         { once: true },

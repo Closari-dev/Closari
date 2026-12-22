@@ -200,8 +200,17 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
         proofLevel: 2,
         verifyOk: true,
         recomputeMatches: true,
+        marketsFinal: true,
+        flagsRead: false,
       },
     ]);
+    // Between settleClose and settleMarkets the close is final and a market still trades.
+    await t.sql`update markets set state = 0 where address = ${Buffer.from(S.m0.slice(2), "hex")}`;
+    const [between] = (
+      (await json(call(app, "/v1/status"))).data as { settlement: Record<string, unknown>[] }
+    ).settlement;
+    expect([between?.final, between?.marketsFinal]).toEqual([true, false]);
+    await t.sql`update markets set state = 1 where address = ${Buffer.from(S.m0.slice(2), "hex")}`;
     const stats = (await json(call(app, "/v1/stats"))).data as {
       phase: string;
       value: { uniqueWallets: number };

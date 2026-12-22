@@ -1,5 +1,5 @@
 import { proof } from "@closari/core";
-import { alertStore, migrate, openDb, refreshPrice1m, type Sql, setState } from "@closari/db";
+import { alertStore, migrate, openDb, type Sql, setState } from "@closari/db";
 import {
   AlertBook,
   buildId,
@@ -14,6 +14,7 @@ import {
   safeErrorText,
 } from "@closari/service";
 import { getAddress } from "viem";
+import { markAggregateDue } from "./aggregate.ts";
 import type { IndexerConfig } from "./config.ts";
 import type { IndexerCtx } from "./context.ts";
 import { LogDecodeError } from "./decode.ts";
@@ -24,6 +25,7 @@ import { loadKnown } from "./known.ts";
 import { checkMeta, getCursor, isHalted } from "./meta.ts";
 import { rpcMonitorChain } from "./monitor/data.ts";
 import { monitorJobs, startMonitor } from "./monitor/monitor.ts";
+import { nextListingJob } from "./monitor/next-listing.ts";
 import { requeueCapped } from "./proofs/job.ts";
 import { chainReader, probeArchive, type Reader } from "./reader.ts";
 import { assetsConfigPath, loadAssetsConfig, TickerBook } from "./tickers.ts";
@@ -122,7 +124,6 @@ export async function firstCatchUpChecks(ix: IndexerCtx): Promise<void> {
     await ix.alerts.raise(
       "noAssets",
       "noAssets",
-      "critical",
       "no AssetSet seen since START_BLOCK: the token list is empty",
     );
   else await ix.alerts.clear("noAssets");
@@ -166,7 +167,7 @@ export async function openIndexer(
     });
     await setState(h.sql, "launchDate", cfg.launchDate ?? null);
     await setState(h.sql, "indexer.build", buildId());
-    const sink = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl, fetch: deps.fetch });
+    const sink = createAlerts({ log, webhooks: cfg.alertWebhooks, fetch: deps.fetch });
     const alerts = new AlertBook(sink, alertStore(h.sql), "indexer", log);
     const reader = deps.reader ?? chainReader(rc.client, contracts, log);
     const archive = await decideArchive({
@@ -215,17 +216,14 @@ export async function openIndexer(
           void alerts.raise(
             "logsUnpageable",
             "logsUnpageable",
-            "critical",
             "eth_getLogs fails for a single block",
             { block, attempts: n },
           );
       },
     });
     installDerived(ctx);
-    const monitor = monitorJobs(
-      rpcMonitorChain(rc.client, contracts, rc.client2),
-      cfg.monitorEveryMs,
-    );
+    const chain = rpcMonitorChain(rc.client, contracts, rc.client2);
+    const monitor = [...monitorJobs(chain, cfg.monitorEveryMs), nextListingJob(chain)];
     const built = buildIndexer(ctx, pager, rc, h.sql, () => h.close());
     built.startMonitor = () => startMonitor(ctx, monitor);
     return built;
@@ -265,7 +263,6 @@ export function buildIndexer(
           await ctx.alerts.raise(
             "jobFailed",
             `jobFailed:${j.name}`,
-            "warn",
             "a periodic indexer job keeps failing",
             { job: j.name, error: safeErrorText(e) },
           );
@@ -329,7 +326,7 @@ export function buildIndexer(
           r = await ingestPage(ctx, page);
         } catch (e) {
           if (e instanceof LogDecodeError)
-            await ctx.alerts.raise("logDecodeFailed", "logDecodeFailed", "critical", e.message, {
+            await ctx.alerts.raise("logDecodeFailed", "logDecodeFailed", e.message, {
               address: e.address,
               block: e.block,
               logIndex: e.logIndex,
@@ -337,8 +334,7 @@ export function buildIndexer(
           throw e;
         }
         // The alert rows were committed with the page; only the log line and the webhook are left.
-        for (const f of r.findings)
-          ctx.alerts.sink.raise(f.key, f.msg, { code: f.code, severity: f.severity, ...f.detail });
+        for (const f of r.findings) ctx.alerts.sink.raiseKey(f.code, f.key, f.msg, f.detail);
         cursor = page.to;
         pages += 1;
         events += r.events;
@@ -347,7 +343,7 @@ export function buildIndexer(
         caughtUp = true;
         await firstCatchUpChecks(ctx);
         // A backfill writes far behind the aggregate's refresh policy: rebuild it once the initial catch-up is done.
-        await refreshPrice1m(sql, null);
+        await markAggregateDue(ctx.db, 0);
       }
       await runJobs();
       return { head, target, cursor, pages, events, halted: false };

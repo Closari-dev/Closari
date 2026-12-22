@@ -1,0 +1,162 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { isPostgresUrl } from "@closari/service";
+
+// The host's shell scripts handle passwords, webhook URLs and keys. None of them may print one, or run a part of one as
+// a command, whatever it is made of.
+const ROOT = join(import.meta.dir, "..", "..");
+const HOST = join(ROOT, "infra", "shared-host");
+const dir = mkdtempSync(join(tmpdir(), "closari-host-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const unix = (p: string) => p.replaceAll("\\", "/");
+const ran = join(dir, "ran");
+/** Each part would show, run or end something if a shell or SQL read it. */
+const HOSTILE = `s3cret'"; touch ${unix(ran)}; echo (x) $(touch ${unix(ran)}) \`touch ${unix(ran)}\` & # \\n %41 $HOME`;
+
+async function sh(args: string[], env: Record<string, string> = {}, stdin = "") {
+  const p = Bun.spawn(["bash", ...args], {
+    cwd: ROOT,
+    env: { ...process.env, ...env },
+    stdin: new TextEncoder().encode(stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(p.stdout).text(),
+    new Response(p.stderr).text(),
+    p.exited,
+  ]);
+  return { out, err, code };
+}
+
+describe("with-env.sh: an env file is read, never run", () => {
+  const WITH_ENV = unix(join(HOST, "with-env.sh"));
+  const file = (text: string) => {
+    const p = join(dir, `${crypto.randomUUID()}.env`);
+    writeFileSync(p, text);
+    return unix(p);
+  };
+  const show = [
+    "bun",
+    "-e",
+    "console.log(JSON.stringify([process.env.A, process.env.B, process.env.C]))",
+  ];
+
+  test("a value arrives as it is written, and no part of it is run or printed", async () => {
+    const r = await sh([WITH_ENV, file(`# a comment\n\nA=${HOSTILE}\r\nB=x=y=z\nC=`), ...show]);
+    expect([r.err, r.code]).toEqual(["", 0]);
+    expect(JSON.parse(r.out)).toEqual([HOSTILE, "x=y=z", ""]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test("one pair of quotes around a value is left out, as systemd does", async () => {
+    const r = await sh([WITH_ENV, file(`A="in two words"\nB='$HOME'\nC="`), ...show]);
+    expect(JSON.parse(r.out)).toEqual(["in two words", "$HOME", '"']);
+  });
+
+  test.each(["s3cret (no name)", "MY KEY=s3cret", "1A=s3cret", "=s3cret"])(
+    "a line that is no setting (%s) stops it: the line's number, not its text",
+    async (line) => {
+      const r = await sh([WITH_ENV, file(`A=1\n${line}\n`), "echo", "started"]);
+      expect(r.code).toBe(1);
+      expect(r.out).toBe("");
+      expect(r.err).toContain("line 2 is not KEY=value");
+      expect(r.err).not.toContain("s3cret");
+    },
+  );
+
+  test("the command's exit code is passed on; a missing file or command says how it is used", async () => {
+    expect((await sh([WITH_ENV, file("A=1"), "bash", "-c", "exit 7"])).code).toBe(7);
+    expect((await sh([WITH_ENV, file("A=1")])).err).toContain("usage:");
+    expect((await sh([WITH_ENV, unix(join(dir, "none.env")), "echo", "started"])).out).toBe("");
+  });
+});
+
+describe("10-roles.sh: the passwords never enter the SQL text or an argument", () => {
+  const ROLES = unix(join(ROOT, "infra", "postgres-init", "10-roles.sh"));
+  // A psql that prints all it is given and fails, as the real one does with a line it cannot parse.
+  const bin = join(dir, "bin");
+  const psql = join(bin, "psql");
+  const env = (over: Record<string, string> = {}) => ({
+    PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH}`,
+    POSTGRES_USER: "postgres",
+    POSTGRES_DB: "closari",
+    INDEXER_DB_PASSWORD: HOSTILE,
+    API_DB_PASSWORD: `api-${HOSTILE}`,
+    ...over,
+  });
+
+  test("whatever psql prints of its input holds none of them", async () => {
+    await Bun.write(psql, '#!/bin/sh\necho "args: $*" >&2\ncat >&2\nexit 3\n');
+    chmodSync(psql, 0o755);
+    const r = await sh([ROLES], env());
+    expect(r.code).toBe(3);
+    expect(r.err).toContain("ALTER ROLE closari_indexer PASSWORD :'indexer_password'");
+    expect(r.err).toContain("ALTER ROLE closari_api PASSWORD :'api_password'");
+    expect(r.out + r.err).not.toContain("s3cret");
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test("a password that is not set stops it by name", async () => {
+    const r = await sh([ROLES], env({ API_DB_PASSWORD: "" }));
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain("API_DB_PASSWORD");
+    expect(r.out + r.err).not.toContain("s3cret");
+  });
+});
+
+describe("deploy.sh", () => {
+  const text = readFileSync(join(HOST, "deploy.sh"), "utf8");
+
+  test("it writes a DATABASE_URL that the services accept, whatever the password", async () => {
+    const fn = /^url_part\(\) \{[\s\S]*?^\}/m.exec(text)?.[0] ?? "";
+    const f = join(dir, "x.password");
+    for (const password of ["a/b?c#d@e:f%g", "o'n(e);", HOSTILE]) {
+      writeFileSync(f, `${password}\n`);
+      const r = await sh(["-c", `${fn}\nurl_part "${unix(f)}"`]);
+      expect([r.err, r.code]).toEqual(["", 0]);
+      const url = `postgres://closari_api:${r.out}@127.0.0.1:18632/closari`;
+      expect(isPostgresUrl(url)).toBe(true);
+      expect(decodeURIComponent(/closari_api:([^@]*)@/.exec(url)?.[1] ?? "")).toBe(password);
+    }
+  });
+
+  test("no script and no README command runs an env file as shell code, or puts a password into SQL", () => {
+    const readme = readFileSync(join(ROOT, "infra", "README.md"), "utf8");
+    const production = join(HOST, "production");
+    const scripts = readdirSync(production).filter((f) => f.endsWith(".sh"));
+    expect(scripts).toContain("prepare-mainnet.sh");
+    const mainnet = scripts.map((f) => readFileSync(join(production, f), "utf8"));
+    for (const t of [text, readme, ...mainnet]) {
+      expect(t).not.toMatch(/set -a/);
+      expect(t).not.toMatch(/(^|[\s;(&`])(\.|source) +\S*\.env\b/m);
+    }
+    for (const t of [text, ...mainnet]) expect(t).not.toMatch(/PASSWORD '/);
+  });
+});
+
+test("the programs of the workspaces are executable: bun install makes them so, and git would call that a local change", () => {
+  const git = (...args: string[]) =>
+    Bun.spawnSync(["git", ...args], { cwd: ROOT })
+      .stdout.toString()
+      .trim()
+      .split("\n");
+  const programs = git("ls-files", "*package.json").flatMap((f) => {
+    const { bin } = JSON.parse(readFileSync(join(ROOT, f), "utf8")) as {
+      bin?: Record<string, string>;
+    };
+    return Object.values(bin ?? {}).map((b) => unix(join(f, "..", b)));
+  });
+  expect(programs).toContain("apps/mcp/src/stdio.ts");
+  for (const line of git("ls-files", "-s", "--", ...programs)) expect(line).toStartWith("100755 ");
+});

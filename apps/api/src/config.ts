@@ -1,4 +1,4 @@
-import { envReader, ServiceConfigError } from "@closari/service";
+import { type AlertWebhooks, alertWebhooks, envReader, ServiceConfigError } from "@closari/service";
 import type { Address, Hex } from "viem";
 import { parseCidr } from "./client.ts";
 
@@ -26,13 +26,14 @@ export type ApiConfig = {
   usdgEip712Version?: string;
   relayerPrivateKey?: Hex;
   relayEnabled: boolean;
+  relayPublicTestAccounts: boolean;
   relayPerAccountDay: number;
   relayDailyMax: number;
   relayMaxGas: bigint;
   relayDailyGasWei: bigint;
   relayMinBalanceWei?: bigint;
   maxFeeGwei?: bigint;
-  alertWebhookUrl?: string;
+  alertWebhooks: AlertWebhooks;
   rpcBatchSize: number;
   /** The pool size at which markets open (USDG base units); unset: no opening progress is served. */
   poolOpeningUsdg?: bigint;
@@ -46,7 +47,7 @@ const list = (v: string | undefined) =>
         .filter(Boolean)
     : [];
 
-/** Spec §10.2. Secrets (DATABASE_URL, RELAYER_PRIVATE_KEY, ALERT_WEBHOOK_URL) never appear in messages. */
+/** Spec §10.2. Secrets (DATABASE_URL, RELAYER_PRIVATE_KEY, the ALERT_WEBHOOK_URL variables) never appear in messages. */
 export function loadApiConfig(env: Record<string, string | undefined>): ApiConfig {
   const r = envReader(env);
   const f = r.req("FACTORY_ADDRESS");
@@ -69,7 +70,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
   if (poolOpeningUsdg !== undefined && poolOpeningUsdg < 1_000_000n)
     r.problems.push("POOL_OPENING_USDG must be in base units (6 decimals), at least 1000000");
   const cfg: ApiConfig = {
-    databaseUrl: r.req("DATABASE_URL"),
+    databaseUrl: r.postgres("DATABASE_URL"),
     rpcUrl: r.req("RPC_URL"),
     factory: f ? r.addr("FACTORY_ADDRESS", f) : ("0x" as Address),
     host: r.str("API_HOST") ?? "127.0.0.1",
@@ -85,6 +86,8 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     usdgEip712Version: r.str("USDG_EIP712_VERSION"),
     relayerPrivateKey: key && /^0x[0-9a-fA-F]{64}$/.test(key) ? (key as Hex) : undefined,
     relayEnabled: r.bool("RELAY_ENABLED", true),
+    // Local test runs trade with anvil's public accounts. Never set it where strangers can reach the API.
+    relayPublicTestAccounts: r.bool("RELAY_PUBLIC_TEST_ACCOUNTS", false),
     relayPerAccountDay: r.int("RELAY_PER_ACCOUNT_DAY", 20, 1),
     relayDailyMax,
     relayMaxGas,
@@ -94,7 +97,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
       r.big("RELAY_DAILY_GAS_WEI") ?? BigInt(relayDailyMax) * relayMaxGas * RELAY_TYPICAL_FEE_WEI,
     relayMinBalanceWei: r.big("RELAY_MIN_BALANCE_WEI"),
     maxFeeGwei: r.big("MAX_FEE_GWEI"),
-    alertWebhookUrl: r.str("ALERT_WEBHOOK_URL"),
+    alertWebhooks: alertWebhooks(r),
     rpcBatchSize: r.int("RPC_BATCH_SIZE", 100, 1),
     poolOpeningUsdg,
   };

@@ -3,6 +3,7 @@ import { alertStore, tsParam } from "@closari/db";
 import { ensureRoles, freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { bundleFindings, feedFindings } from "@closari/indexer";
 import { CONTRACTS, SCENARIO as S, seedFull } from "@closari/indexer/testing";
+import { alertRow } from "@closari/service";
 import { z } from "zod";
 import { createApp } from "../../src/app.ts";
 import { rpcChain } from "../../src/chain.ts";
@@ -281,6 +282,8 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
         proofLevel: null,
         verifyOk: null,
         recomputeMatches: null,
+        marketsFinal: false,
+        flagsRead: false,
       });
     } finally {
       await t.sql`delete from listings where log_index >= 1000`;
@@ -353,15 +356,13 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
     ];
     const store = alertStore(t.sql);
     // The two the bundle job raises itself.
-    const own = ["proofLevelStuck", "proofBuildFailing"].map((code) => ({
+    const own = (["proofLevelStuck", "proofBuildFailing"] as const).map((code) => ({
       key: `${code}:${S.token}:${S.day}`,
       code,
     }));
     const keys = [...findings, ...own].map((x) => x.key);
-    for (const x of findings)
-      await store.upsert({ ...x, source: "monitor", detail: x.detail ?? {} });
-    for (const x of own)
-      await store.upsert({ ...x, severity: "warn", source: "indexer", msg: "stuck", detail: {} });
+    for (const x of findings) await store.upsert(alertRow("monitor", x));
+    for (const x of own) await store.upsert(alertRow("indexer", { ...x, msg: "stuck" }));
     await t.sql`update proof_bundles set level = 1`;
     try {
       const app = createApp(testDeps(t.sql));
@@ -372,13 +373,13 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
         .sort();
       expect(codes).toEqual([
         "feedAccessController:critical",
-        "feedPhaseChange:warn",
+        "feedPhaseChange:critical",
         "feedStale:warn",
         "feedStepAboveBand:warn",
-        "feedUnreadable:warn",
+        "feedUnreadable:critical",
         "proofBuildFailing:warn",
         "proofLevelSameBlock:info",
-        "proofLevelSameBlock:warn",
+        "proofLevelSameBlockToken:warn",
         "proofLevelShortfall:warn",
         "proofLevelStuck:warn",
         "proofUnverifiable:warn",

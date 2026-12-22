@@ -47,6 +47,15 @@ The gate matches at `Contract.function` level: a second finding of the same dete
 | Known issue (M8s), accepted | Feed operator control | `SettlementOracle.settleClose`, `MarketFactory.listDay`, `StockTokenAllowList.setAsset` | Accepted | The proxy owner can switch aggregators (a new phase, possibly mis-scaled at its start: covered by the jump and scale guards and the `feedPhaseChange` alert), set an access controller (every read would revert, so every day ends `NO_PRICE` through `voidExpired`: the `feedAccessController` alert is critical and listings pause), or change the deviation threshold (the `feedStepAboveBand` alert and a timelocked band change, 48 h behind). Listed for the external review. |
 | Known issue (M8s), accepted | Rounds written after the bell | `SettlementOracle.settleClose` | Accepted | The close round is chosen by `updatedAt` (the block time of the write), not `startedAt`: a round observed before 16:00 and written after it does not count. With a median write delay of 12 s this happens on a few days a month and moves the price by one step at most. The rule makes the close round fixed once the bell has passed (I18). Listed for the external review. |
 
+## npm advisories (M8b)
+
+CI runs `bun audit --audit-level high`. A finding is fixed, or accepted with a row here and an `--ignore <advisory>` in the CI step.
+
+| Package | Advisory | Decision | Reason |
+|---|---|---|---|
+| `vite` 7.2.2 | GHSA-v2wj-q39q-566r, GHSA-p9ff-h696-f583, GHSA-587h-7wmj-h5pm (high), GHSA-p4f5-76q4-ffq7 (critical) | Fixed: 7.3.8 | All four are about the development server, which no host runs. It also builds the site, so it is not left behind |
+| `ws` 8.21.0, through `viem` | GHSA-37g9-w4hg-h9qr (high) | Fixed: 8.23.0, by an override in `package.json` | The services call their nodes over HTTP, so nothing opens this socket. Remove the override once `viem` asks for 8.23.0 or later |
+
 ## Coverage per-file exceptions
 
 `scripts/checks/check-coverage.ts` holds every file in `contracts/src` (vendor, interfaces and `lib/Constants.sol`, which has no code, excepted) to 90% lines and 90% branches, besides the 95% overall gate, and fails on a source file the lcov does not list. A file listed here is held to the floors in its row instead, and the row pins the measured hit/found counts exactly: any change in either count (more branches, fewer hits, or a fix) fails until the row is updated or removed. A row for a file at or above 90% on both, or absent from the lcov, fails as stale. Figures from `bun run --cwd contracts coverage` (fixed seed `0x4d32`) on 2026-12-22. `src/ClsrToken.sol` had a row until its two constructor reverts were split into one test each (`test_constructorRejectsZeroSupply`, `test_constructorRejectsZeroRecipient`): the file now measures 2 of 2 branches.

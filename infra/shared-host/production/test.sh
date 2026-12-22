@@ -1,0 +1,367 @@
+#!/usr/bin/env bash
+# Tests prepare-mainnet.sh, switch-to-mainnet.sh and switch-to-devnet.sh. Only for a disposable container: it writes to
+# /etc, /opt and /var. The user, files and permissions are real; systemd, Docker, nginx, git, bun and curl are stand-ins that
+# write down how they were called.
+#
+#   docker run --rm --network none -v "$PWD:/src:ro" ubuntu:24.04 bash /src/infra/shared-host/production/test.sh
+# ok() takes the result of the condition before it.
+# shellcheck disable=SC2319
+set -uo pipefail
+# It deletes whole folders below: a container alone is no proof, one without any of them is.
+if [ ! -f /.dockerenv ] || [ -e /etc/nginx ] || [ -e /etc/closari ] || [ -e /opt/closari-mainnet ] || [ -e /var/www ]; then
+  echo "only in a fresh disposable container"
+  exit 1
+fi
+SRC=$(cd "$(dirname "$0")" && pwd)
+CALLS=/tmp/calls
+SYS=/tmp/units     # one file per unit; its content is "active" or "inactive"
+BIN=/tmp/bin
+SECRET=5ecretValue0123456789
+FACTORY=0x1111111111111111111111111111111111111111
+passed=0
+failed=0
+
+ok() { if [ "$2" = 0 ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAIL: $1"; fi; }
+has() { printf '%s' "$OUT" | grep -qF -- "$2"; ok "$1" $?; }
+hasnt() { ! printf '%s' "$OUT" | grep -qF -- "$2"; ok "$1" $?; }
+called() { grep -qF -- "$2" "$CALLS"; ok "$1" $?; }
+not_called() { ! grep -qE -- "$2" "$CALLS"; ok "$1" $?; }
+# The line number of a call; the order of two calls.
+line() { grep -nF -- "$1" "$CALLS" | head -n 1 | cut -d: -f1; }
+before() { local a b; a=$(line "$2"); b=$(line "$3"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; ok "$1" $?; }
+# run_script <name> <input> [args]: runs it, keeps its output in OUT and its exit code in CODE.
+run_script() {
+  local name=$1 input=$2
+  shift 2
+  : >"$CALLS"
+  OUT=$(printf '%s\n' "$input" | PATH="$BIN:$PATH" bash "$HERE/$name" "$@" 2>&1)
+  CODE=$?
+}
+CHANGES='^(systemctl (enable|disable|start|stop|reload|daemon)|docker (run|start|stop|rm|update)|systemd-run|useradd)'
+
+stub() { cat >"$BIN/$1"; chmod +x "$BIN/$1"; }
+make_stubs() {
+  mkdir -p "$BIN" "$SYS"
+  stub systemctl <<'E'
+#!/usr/bin/env bash
+echo "systemctl $*" >>/tmp/calls
+u=${!#}; f=/tmp/units/${u%.service}
+[ ! -e /tmp/systemd-silent ] || exit 1
+state=$(cat "$f" 2>/dev/null)
+case $1 in
+  show)
+    if [ -z "$state" ] && [ ! -e "/etc/systemd/system/$u" ]; then printf 'LoadState=not-found\nActiveState=inactive\nUnitFileState=\n'
+    elif [ "$state" = active ]; then printf 'LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n'
+    else printf 'LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n'; fi ;;
+  is-active | is-enabled) [ "$state" = active ] ;;
+  disable) [ -e "/tmp/stays-up/${u%.service}" ] || echo inactive >"$f" ;;
+  enable) echo active >"$f" ;;
+esac
+E
+  stub docker <<'E'
+#!/usr/bin/env bash
+echo "docker $*" >>/tmp/calls
+case "$1 $2" in
+  "info ") [ ! -e /tmp/docker-silent ] ;;
+  "container inspect") [ -e "/tmp/containers/$3" ] ;;
+  "run -d") mkdir -p /tmp/containers; touch /tmp/containers/closari-mainnet-postgres ;;
+  "exec -i") cat >/tmp/sql; echo "$INDEXER_DB_PASSWORD $API_DB_PASSWORD" >/tmp/sql-env ;;
+esac
+E
+  stub nginx <<'E'
+#!/usr/bin/env bash
+echo "nginx $* active=$(readlink /etc/nginx/closari/active)" >>/tmp/calls
+[ "$(readlink /etc/nginx/closari/active)" != "$(cat /tmp/nginx-refuses 2>/dev/null)" ]
+E
+  stub git <<'E'
+#!/usr/bin/env bash
+case "$*" in *status*) [ ! -e /tmp/git-silent ] || exit 128; cat /tmp/git-status 2>/dev/null; true ;; *rev-parse*) echo abc123 ;; esac
+E
+  stub curl <<'E'
+#!/usr/bin/env bash
+echo "curl $*" >>/tmp/calls
+[ -e /tmp/api-down ] && exit 7
+echo "{\"data\":{\"indexer\":{\"cursor\":12345}},\"meta\":{\"apiVersion\":\"1\",\"chainId\":$(cat /tmp/api-chain 2>/dev/null || echo 4663),\"indexedBlock\":1}}"
+E
+  stub systemd-run <<'E'
+#!/usr/bin/env bash
+echo "systemd-run $*" >>/tmp/calls
+! grep -qsF "$(printf '%s' "$*" | grep -oE 'apps/[a-z]+' | head -n 1)" /tmp/check-fails
+E
+  stub openssl <<'E'
+#!/usr/bin/env bash
+od -An -N24 -tx1 /dev/urandom | tr -d ' \n'
+E
+  stub ss <<'E'
+#!/usr/bin/env bash
+cat /tmp/listening 2>/dev/null || true
+E
+  stub sleep <<'E'
+#!/usr/bin/env bash
+exit 0
+E
+}
+
+# The host as it is today: the devnet and its services run, beside another project's.
+fresh_host() {
+  rm -rf /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
+    /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
+  userdel closari 2>/dev/null
+  mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-enabled /etc/systemd/system
+  for u in testnet price-mirror mcp api indexer devnet; do echo active >"$SYS/closari-$u"; done
+  echo inactive >"$SYS/closari-keeper"
+  echo active >"$SYS/otherproject"
+  touch /tmp/containers/closari-postgres /tmp/containers/otherproject-db
+  mkdir -p /etc/nginx/closari/devnet
+  echo '# devnet' >/etc/nginx/closari/devnet/locations.conf
+  ln -s devnet /etc/nginx/closari/active
+  echo 'include /etc/nginx/closari/active/locations.conf;' >/etc/nginx/sites-enabled/closari
+  echo 'server { }' >/etc/nginx/sites-enabled/otherproject
+}
+# What the operator brings: the checkout, Bun and the site build.
+checkout() {
+  local r=/opt/closari-mainnet/repo s
+  mkdir -p "$r/.git" "$r/node_modules" "$r/contracts/deployments" "$r/apps/site/dist/assets" /opt/closari-mainnet/bin "$r/infra/shared-host"
+  cp -r "$SRC" "$r/infra/shared-host/"
+  cp -r "$SRC/../../postgres-init" "$r/infra/"
+  for s in indexer api keeper; do mkdir -p "$r/apps/$s/src"; echo 'if (argv.includes("--check"))' >"$r/apps/$s/src/main.ts"; done
+  cp -r "$SRC/../../backup" "$r/infra/"
+  mkdir -p "$r/apps/mcp/src"
+  echo 'if (argv.includes("--check"))' >"$r/apps/mcp/src/main-http.ts"
+  echo 1.4.2 >"$r/.bun-version"
+  printf '#!/bin/sh\necho 1.4.2\n' >/opt/closari-mainnet/bin/bun
+  chmod +x /opt/closari-mainnet/bin/bun
+  echo '<html>' >"$r/apps/site/dist/index.html"
+  echo "const f='$FACTORY'" >"$r/apps/site/dist/assets/a.js"
+  echo 'add_header X y always;' >"$r/apps/site/dist/security-headers.conf"
+  printf '{\n "chainId": 4663,\n "addresses": {"factory": "%s"},\n "block": 777,\n "transactions": {"factory": "0x%064d"},\n "staking": {"block": 999}\n}\n' \
+    "$FACTORY" 0 >"$r/contracts/deployments/4663.json"
+  HERE=$r/infra/shared-host/production
+}
+fill_env() {
+  local f
+  for f in /etc/closari/*.env; do sed -i -E "s|^([A-Z0-9_]+)=\$|\1=$SECRET|" "$f"; done
+  backed_up
+}
+backed_up() {
+  mkdir -p /var/lib/closari-backup
+  echo stamp | tee /var/lib/closari-backup/last-success >/var/lib/closari-backup/last-success-weekly
+  echo active | tee "$SYS/closari-backup-nightly.timer" >"$SYS/closari-backup-weekly.timer"
+}
+ready_host() { fresh_host; checkout; run_script prepare-mainnet.sh ''; fill_env; }
+everything() { find /etc /opt /var/www /var/lib "$SYS" /tmp/containers -printf '%p %m %u %g %s %T@ %l\n' 2>/dev/null | sort | md5sum; }
+
+make_stubs
+HERE=$SRC
+
+# ---- a dry run changes nothing and names what is missing, on a host with nothing on it and on a ready one
+fresh_host
+for s in prepare-mainnet.sh switch-to-mainnet.sh switch-to-devnet.sh; do
+  was=$(everything)
+  run_script "$s" '' --dry-run
+  ok "$s --dry-run ends well on an unprepared host" "$CODE"
+  [ "$was" = "$(everything)" ]; ok "$s --dry-run changes no file" $?
+  not_called "$s --dry-run calls nothing that changes something" "$CHANGES"
+done
+run_script switch-to-mainnet.sh '' --dry-run
+has "the dry run names a missing deployment" "MISSING  contracts/deployments/4663.json"
+has "the dry run shows that the test network stops" "would run: systemctl disable --now closari-testnet"
+# Nothing equals nothing: on a host without any of it, no check may pass for want of something to compare.
+for what in "/opt/closari-mainnet/bin/bun" "the user closari" "closari is in none" "the site build" "the checkout has no local" \
+  "this build's keeper has a --check"; do has "missing on an unprepared host: $what" "MISSING  $what"; done
+run_script switch-to-mainnet.sh '' --now
+[ "$CODE" != 0 ]; ok "an unknown argument is refused" $?
+
+# ---- without what must hold, nothing changes
+was=$(everything)
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "an unprepared host is refused" $?
+has "it says that nothing was changed" "nothing was changed"
+[ "$was" = "$(everything)" ]; ok "a refusal changes no file" $?
+not_called "a refusal calls nothing that changes something" "$CHANGES"
+
+# ---- prepare
+fresh_host
+checkout
+run_script prepare-mainnet.sh ''
+ok "prepare ends well" "$CODE"
+[ "$(getent passwd closari | cut -d: -f7)" = /usr/sbin/nologin ]; ok "closari cannot log in" $?
+for s in indexer api mcp keeper; do
+  [ "$(stat -c '%U:%G:%a' "/etc/closari/$s.env")" = root:closari:640 ]; ok "$s.env is root:closari 640" $?
+done
+E=/etc/closari
+grep -q '^KEEPER_PRIVATE_KEY=' $E/keeper.env && ! grep -q KEEPER_PRIVATE_KEY $E/api.env $E/mcp.env $E/indexer.env
+ok "only the keeper gets the keeper's key" $?
+grep -q '^RELAYER_PRIVATE_KEY=' $E/api.env && ! grep -q RELAYER_PRIVATE_KEY $E/keeper.env $E/mcp.env $E/indexer.env
+ok "only the API gets the relayer's key" $?
+[ "$(grep -c '^FACTORY_ADDRESS=' $E/keeper.env)" = 1 ] && grep -qx "FACTORY_ADDRESS=$FACTORY" $E/keeper.env
+ok "the factory's address is written once, and is not its transaction" $?
+grep -qx START_BLOCK=777 $E/indexer.env; ok "START_BLOCK is the deploy's block, not staking's" $?
+pw=$(cat $E/postgres/api)
+grep -qx "DATABASE_URL=postgres://closari_api:$pw@127.0.0.1:18633/closari" $E/api.env; ok "the API gets its own database role" $?
+! grep -qF "$pw" "$CALLS" && ! printf '%s' "$OUT" | grep -qF "$pw"; ok "no password is in an argument or in the output" $?
+grep -q 'ALTER ROLE closari_api PASSWORD' /tmp/sql && ! grep -qF "$pw" /tmp/sql; ok "the roles' SQL holds no password" $?
+[ "$(cat /tmp/sql-env)" = "$(cat $E/postgres/indexer) $pw" ]; ok "the passwords reach it in the environment" $?
+[ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "prepare leaves nginx with the devnet" $?
+not_called "prepare starts and stops no service" 'systemctl (enable|disable|start|stop)'
+sum=$(cat $E/*.env $E/postgres/* | md5sum)
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 0 ] && [ "$sum" = "$(cat $E/*.env $E/postgres/* | md5sum)" ]; ok "a second run keeps every password and setting" $?
+
+[ "$(stat -c %a /etc/closari/backup.env)" = 600 ] && [ -e "/etc/systemd/system/closari-backup@.service" ]
+ok "the backup's settings are root's alone, and its unit is there" $?
+
+# ---- an empty key is named; no value is ever shown
+backed_up
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "empty keys are refused" $?
+has "the empty keys are named" "KEEPER_PRIVATE_KEY"
+hasnt "a password is not shown" "$pw"
+
+# ---- each thing that must hold is checked: break it on a ready host, and the switch refuses before any change
+refuses() {
+  local what=$1 says=$2
+  shift 2
+  ready_host
+  "$@"
+  run_script switch-to-mainnet.sh 4663
+  [ "$CODE" = 1 ]; ok "refused: $what" $?
+  has "named: $what" "$says"
+  not_called "unchanged: $what" '^(systemctl (enable|disable|reload)|docker (run|start|stop))'
+  hasnt "no secret shown: $what" "$SECRET"
+}
+R=/opt/closari-mainnet/repo
+refuses "no deployment" "4663.json" rm $R/contracts/deployments/4663.json
+refuses "local changes" "no local changes ( M apps/x.ts)" sh -c 'echo " M apps/x.ts" >/tmp/git-status'
+refuses "a git that does not answer" "git does not answer" touch /tmp/git-silent
+refuses "another Bun" ".bun-version" sh -c "echo 9.9.9 >$R/.bun-version"
+refuses "a checkout others can write" "writable by nobody else" chmod o+w $R/apps
+refuses "an env file that everybody reads" "keeper.env, root:closari" chmod 644 $E/keeper.env
+refuses "another factory" "api.env names the deployed factory" sed -i 's/^FACTORY_ADDRESS=.*/FACTORY_ADDRESS=0x2/' $E/api.env
+refuses "another start block" "indexer.env starts at" sed -i 's/^START_BLOCK=.*/START_BLOCK=1/' $E/indexer.env
+refuses "the devnet's RPC" "keeper.env has nothing of the devnet" sed -i 's|^RPC_URL=.*|RPC_URL=http://127.0.0.1:18545|' $E/keeper.env
+refuses "closari in the docker group" "none of the groups" sh -c 'groupadd -f docker; usermod -aG docker closari'
+refuses "a deployment without a factory" "api.env names the deployed factory" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^FACTORY_ADDRESS=.*/FACTORY_ADDRESS=/' $E/api.env"
+refuses "a deployment without a block" "keeper.env starts at" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^START_BLOCK=.*/START_BLOCK=/' $E/keeper.env"
+refuses "a site built for another factory" "site build" sh -c 'echo x >/var/www/closari-mainnet/assets/a.js'
+refuses "a vhost that does not include the link" "vhost includes" sh -c 'echo >/etc/nginx/sites-enabled/closari'
+refuses "no way back for nginx" "the way back" rm /etc/nginx/closari/devnet/locations.conf
+refuses "a folder where the link should be" "active is a link" sh -c 'rm /etc/nginx/closari/active; mkdir /etc/nginx/closari/active'
+refuses "a systemd that does not answer" "systemd says of every unit" touch /tmp/systemd-silent
+refuses "a Docker that does not answer" "Docker" touch /tmp/docker-silent
+refuses "no backup yet" "a backup of the mainnet database" rm /var/lib/closari-backup/last-success
+refuses "an old backup" "in the last 26 hours" touch -d '27 hours ago' /var/lib/closari-backup/last-success
+refuses "no weekly backup yet" "and a weekly one" rm /var/lib/closari-backup/last-success-weekly
+refuses "a backup that does not go on" "the timers of the backup" sh -c "echo inactive >$SYS/closari-backup-weekly.timer"
+refuses "a service without --check" "this build's keeper has a --check" sh -c "echo >$R/apps/keeper/src/main.ts"
+refuses "a check that fails" "api --check passes" sh -c 'echo apps/api >/tmp/check-fails'
+
+# ---- the checks run as the services do
+ready_host
+run_script switch-to-mainnet.sh 31337
+[ "$CODE" = 1 ]; ok "another chain id stops the switch" $?
+called "the check runs with the unit's user" "-p User=closari"
+called "the check runs with the unit's env file" "-p EnvironmentFile=/etc/closari/keeper.env"
+called "the check is told which chain" "apps/keeper/src/main.ts --check 4663"
+called "the check runs with the unit's system call filter" "-p SystemCallFilter=~@privileged"
+not_called "without the chain id nothing changes" '^(systemctl (enable|disable|reload)|docker (run|start|stop))'
+
+# ---- the switch
+run_script switch-to-mainnet.sh 4663
+ok "the switch ends well" "$CODE"
+before "the price mirror stops too" "disable --now closari-price-mirror" "disable --now closari-devnet"
+before "the gateway stops before the devnet" "disable --now closari-testnet" "disable --now closari-devnet"
+before "the devnet is down before mainnet starts" "disable --now closari-devnet" "enable --now closari-mainnet-indexer"
+before "the devnet's database stops too" "docker stop closari-postgres" "docker start closari-mainnet-postgres"
+before "the API answers before the keeper starts" "curl" "enable --now closari-mainnet-keeper"
+before "nginx follows last" "enable --now closari-mainnet-keeper" "systemctl reload nginx"
+[ "$(readlink /etc/nginx/closari/active)" = mainnet ]; ok "nginx serves mainnet" $?
+[ "$(cat $SYS/otherproject)" = active ]; ok "another project's unit still runs" $?
+not_called "nothing of another project is touched" 'otherproject'
+grep -q 'server { }' /etc/nginx/sites-enabled/otherproject; ok "another project's vhost is as it was" $?
+! grep -q closari-keeper /var/lib/closari-switch/devnet-units; ok "a unit that did not run is not remembered" $?
+echo "LISTEN 0 512 127.0.0.1:18620 0.0.0.0:*" >/tmp/listening # mainnet's own API, by now
+run_script switch-to-mainnet.sh 4663
+ok "a second run ends well" "$CODE"
+rm /tmp/listening
+grep -q closari-devnet /var/lib/closari-switch/devnet-units; ok "it still knows what ran before the switch" $?
+
+# ---- what a silent or half-stopped host does on the way
+ready_host
+mkdir -p /tmp/stays-up
+touch /tmp/stays-up/closari-api
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "a devnet service that does not stop ends the switch" $?
+has "and it is named" "closari-api is still"
+not_called "then mainnet does not start" 'enable --now closari-mainnet'
+[ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "and nginx stays with the devnet" $?
+ready_host
+echo "LISTEN 0 512 127.0.0.1:18620 0.0.0.0:*" >/tmp/listening
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "a port that somebody still holds ends the switch" $?
+has "and it is named" "still listens on port 18620"
+not_called "then mainnet does not start either" 'enable --now closari-mainnet'
+ready_host
+echo 31337 >/tmp/api-chain
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "the devnet's API does not pass for mainnet's" $?
+not_called "then no keeper starts and nginx is not switched" 'enable --now closari-mainnet-keeper|systemctl reload'
+
+# ---- prepare keeps what is served when the new build is not whole
+ready_host
+rm /opt/closari-mainnet/repo/apps/site/dist/index.html
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 1 ] && [ -s /var/www/closari-mainnet/index.html ]; ok "half a site build replaces nothing" $?
+ready_host
+echo "const f='0x2222222222222222222222222222222222222222'" >/opt/closari-mainnet/repo/apps/site/dist/assets/a.js
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 1 ] && grep -q "$FACTORY" /var/www/closari-mainnet/assets/a.js; ok "nor does a build for other contracts" $?
+
+# ---- the devnet's deploy script keeps off
+ready_host
+run_script switch-to-mainnet.sh 4663
+OUT=$(PATH="$BIN:$PATH" bash "$SRC/../deploy.sh" example.invalid 2>&1)
+CODE=$?
+[ "$CODE" = 1 ]; ok "deploy.sh refuses while mainnet is set up" $?
+has "and it names the way back" "switch-to-devnet.sh"
+touch /tmp/systemd-silent
+OUT=$(PATH="$BIN:$PATH" bash "$SRC/../deploy.sh" example.invalid 2>&1)
+CODE=$?
+[ "$CODE" = 1 ]; ok "deploy.sh refuses when systemd does not answer" $?
+has "and says so" "systemd does not say"
+rm /tmp/systemd-silent
+
+# ---- the way back
+run_script switch-to-devnet.sh 4663
+[ "$CODE" = 1 ]; ok "the way back wants its own words" $?
+run_script switch-to-devnet.sh "stop mainnet"
+ok "the way back ends well" "$CODE"
+before "mainnet stops before the devnet starts" "disable --now closari-mainnet-indexer" "enable --now closari-devnet"
+before "the devnet starts before its indexer" "enable --now closari-devnet" "enable --now closari-indexer"
+before "the gateway comes back too" "enable --now closari-devnet" "enable --now closari-testnet"
+not_called "what did not run before stays off" 'enable --now closari-keeper'
+[ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "nginx serves the devnet again" $?
+ready_host
+run_script switch-to-mainnet.sh 4663
+rm /var/lib/closari-switch/devnet-units
+run_script switch-to-devnet.sh "stop mainnet"
+[ "$CODE" = 0 ]; ok "without the list of what ran, the way back ends well" $?
+called "then the chain starts" "enable --now closari-devnet"
+not_called "and no service that nobody can vouch for" 'enable --now closari-(keeper|price-mirror|api|testnet)'
+
+# ---- failures on the way
+ready_host
+echo mainnet >/tmp/nginx-refuses
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "when nginx refuses, the link goes back" $?
+has "and the way back is named" "switch-to-devnet.sh"
+not_called "nginx is not reloaded with a bad configuration" 'systemctl reload'
+ready_host
+touch /tmp/api-down
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ]; ok "an API that does not answer stops the switch" $?
+not_called "then the keeper is not started and nginx not switched" 'enable --now closari-mainnet-keeper|systemctl reload'
+has "the way back is named then too" "switch-to-devnet.sh"
+
+echo "$passed passed, $failed failed"
+[ "$failed" = 0 ]

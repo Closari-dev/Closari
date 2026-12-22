@@ -369,7 +369,7 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
     else if (reader && head !== null) {
       rpc = "current";
       verifiedAtBlock = Number(head);
-      await chainChecks(b, reader, checks, notes);
+      await chainChecks(b, reader, head, checks, notes);
       if (all(LEVEL2)) {
         level = 2;
         if (reader.archive && c.finalBlock !== null) {
@@ -532,12 +532,20 @@ async function attempt<T>(
   }
 }
 
-/** Level 2: rounds never change once written, so current state shows the same round and its successor. The phases
- *  come from the record (the round id and latestRoundIdAtSettle), never from today's phaseId: an aggregator switch
- *  after settlement changes nothing here. A check whose read failed stays unset, so the level stops at 1. */
+/** The pause before a read is tried once more. Behind a load balancer the node that answers can be a few blocks behind
+ *  the one that gave the head, and catches up in this time. */
+const AGAIN_MS = 300;
+
+/** Level 2: rounds never change once written, so current state shows the same round and its successor. Every read is
+ *  made at `head`, one state for the whole verification: a node that has not reached that block fails instead of
+ *  answering that it knows no such round. Every round a sound record names was there at the settlement, so one that is
+ *  absent at `head` is a failed check. The phases come from the record (the round id and latestRoundIdAtSettle), never
+ *  from today's phaseId: an aggregator switch after settlement changes nothing here. A check whose read failed stays
+ *  unset, so the level stops at 1. */
 async function chainChecks(
   b: Bundle,
   reader: ChainReader,
+  head: bigint,
   checks: Record<string, boolean>,
   notes: string[],
 ): Promise<void> {
@@ -546,8 +554,16 @@ async function chainChecks(
   const after = c.after as AfterEvidence;
   const C = b.closeTs;
   const rid = BigInt(r.roundId);
+  const twice = async <T>(f: () => Promise<T>): Promise<T> => {
+    try {
+      return await f();
+    } catch {
+      await new Promise((r) => setTimeout(r, AGAIN_MS));
+      return f();
+    }
+  };
   const read = (id: bigint) =>
-    attempt(notes, `Round ${id}`, () => reader.getRoundData(b.clFeed, id));
+    attempt(notes, `Round ${id}`, () => twice(() => reader.getRoundData(b.clFeed, id, head)));
   const got = await read(rid);
   if (got !== undefined)
     checks["chain.round"] =
@@ -574,7 +590,7 @@ async function chainChecks(
           : opening !== null && opening.updatedAt === f.updatedAt;
   } else {
     const now = await attempt(notes, "The feed's latest round", () =>
-      reader.latestRoundData(b.clFeed),
+      twice(() => reader.latestRoundData(b.clFeed, head)),
     );
     if (now !== undefined)
       checks["chain.phase"] = now !== null && phaseOf(now.roundId) >= phaseOf(rid);

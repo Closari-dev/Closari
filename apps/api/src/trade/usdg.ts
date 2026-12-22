@@ -120,7 +120,6 @@ export class UsdgService {
       await this.o.alerts.raise(
         "usdgProbeFailed",
         "usdgProbeFailed",
-        "warn",
         "the USDG EIP-3009 probe failed; the previous mode stays",
       );
       await setState(this.o.sql, "usdg.mode", {
@@ -138,7 +137,6 @@ export class UsdgService {
       await this.o.alerts.raise(
         "usdgModeChanged",
         "usdgModeChanged",
-        "warn",
         "the USDG signing mode changed",
         { from: this.mode, to: r },
       );
