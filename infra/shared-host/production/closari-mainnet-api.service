@@ -4,9 +4,8 @@
 Description=Closari API (chain 4663)
 Wants=network-online.target
 After=network-online.target docker.service closari-mainnet-indexer.service
-# A start that fails is tried again for hours (a provider or the database can be away that long), but not for ever.
-StartLimitIntervalSec=86400
-StartLimitBurst=200
+# Tried again for as long as it takes: after a night without its provider the service must come back by itself.
+StartLimitIntervalSec=0
 
 [Service]
 User=closari
@@ -17,10 +16,7 @@ Environment=BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
 EnvironmentFile=/etc/closari/api.env
 ExecStart=/opt/closari-mainnet/bin/bun run apps/api/src/main.ts
 Restart=always
-RestartSec=10
-# From systemd 254 on the waits grow to five minutes; older versions ignore these two lines.
-RestartSteps=6
-RestartMaxDelaySec=300
+RestartSec=30
 # The host is shared: the four services and the database (512M) stay under 1.5 GB together.
 MemoryMax=256M
 TasksMax=128
