@@ -17,6 +17,12 @@ import {LibClone} from "solady/utils/LibClone.sol";
 import {ReentrancyGuard} from "solady/utils/ReentrancyGuard.sol";
 import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
 
+/// @dev The one HousePool view the listing needs beyond the frozen IHousePool.
+interface IPoolFreeze {
+    /// @notice Deposits are refused from this moment on; type(uint64).max while no traded market is live.
+    function freezeFrom() external view returns (uint64);
+}
+
 /// @notice Permissionless daily listing of template markets per stock token (Backend §3.3, audit fixes included).
 contract MarketFactory is IMarketFactory, ReentrancyGuard {
     struct Params {
@@ -43,8 +49,10 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
     }
 
     error ZeroAddress();
+    /// @notice listDay: a traded market of an earlier day is not swept yet, so the pool's deposits and withdrawal queue
+    ///         are closed. Declared here because IMarketFactory is frozen.
+    error SweepsPending();
 
-    uint64 internal constant NO_LISTING_BEFORE_HALT = 3_600;
     uint32 internal constant CALENDAR_LOOKBACK = 10;
     uint256 internal constant REF_MIN_TICKS = 20; // scale guard: $10 at a $0.50 tick (spec §8)
     uint256 internal constant REF_MAX_TICKS = 1_000_000; // $500,000 at a $0.50 tick
@@ -133,9 +141,12 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         if (s.closeTs == 0) revert NoSession(dayId);
         uint32 prev = calendar.prevTradingDay(dayId, CALENDAR_LOOKBACK);
         if (prev != 0 && block.timestamp < calendar.session(prev).closeTs) revert TooEarly(dayId);
-        if (block.timestamp + Constants.HALT_BEFORE_CLOSE + NO_LISTING_BEFORE_HALT >= s.closeTs) revert TooLate(dayId);
+        // Opening prices assume a full day of volatility: none is left to list once the session has opened (N3, §8).
+        if (block.timestamp >= s.openTs) revert TooLate(dayId);
         uint256 mult = _checkCorporateActions(token, s.closeTs);
         if (pool.maturedQueuePending()) revert QueuePending();
+        // A new day traded before the last sweep would keep deposits and the queue closed for another day.
+        if (block.timestamp >= IPoolFreeze(address(pool)).freezeFrom()) revert SweepsPending();
         (int256 ref8, uint80 refRound) = _reference(token, prev, a);
 
         day.createdTs = uint64(block.timestamp);
@@ -173,7 +184,7 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         view
         returns (int256 ref8, uint80 refRound)
     {
-        int256 prevClose8;
+        int256 prevClose8 = 0;
         if (_days[token][prev].createdTs != 0) {
             ISettlementOracle.CloseResult memory r = oracle.closeResult(token, prev);
             if (!r.final_) revert PreviousDayNotFinal(token, prev);
@@ -248,6 +259,13 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         return false;
     }
 
+    /// @dev The pool has no room for this budget yet. Skipping the market would fix the day without it for good, so
+    ///      the whole listing reverts with the pool's own error and the day stays listable.
+    function _clearsBySweepOrQueue(bytes memory err) internal pure returns (bool) {
+        bytes4 sel = bytes4(err);
+        return sel == IHousePool.ReserveCapExceeded.selector || sel == IHousePool.QueueFirst.selector;
+    }
+
     function _open(Spec memory sp) internal returns (address m) {
         uint256[] memory prior = _prior(sp);
         uint256 b = PriorMath.liquidity(sp.budget, prior);
@@ -261,6 +279,11 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         try pool.allocate(m, sp.budget) {}
         catch (bytes memory err) {
             if (err.length == 0) revert AllocationFailed();
+            if (_clearsBySweepOrQueue(err)) {
+                assembly ("memory-safe") {
+                    revert(add(err, 0x20), mload(err))
+                }
+            }
             isMarket[m] = false;
             _skipped(sp, SKIP_POOL_REFUSED);
             return address(0);

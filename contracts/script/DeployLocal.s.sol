@@ -314,17 +314,17 @@ contract DeployLocal is Script {
         tl.execute(MODE, exec);
     }
 
-    /// @dev First day that listDay accepts now: has a session, now < close - 4200 (TooLate), and the previous
+    /// @dev First day that listDay accepts now: has a session, now < open (TooLate), and the previous
     ///      trading day's close has passed (TooEarly, interface change 2026-11-21).
     function _nextListableDay(ExchangeCalendar cal) internal view returns (uint32) {
         uint32 today = uint32(block.timestamp / 86_400);
         for (uint32 d = today; d < today + 10; ++d) {
             IExchangeCalendar.Session memory s = cal.session(d);
-            if (s.closeTs == 0 || block.timestamp + 4_200 >= s.closeTs) continue;
+            if (s.closeTs == 0 || block.timestamp >= s.openTs) continue;
             uint32 prev = cal.prevTradingDay(d, 10);
             if (prev == 0 || cal.session(prev).closeTs <= block.timestamp) return d;
         }
-        revert("no listable day in the next 10 days (now may be between a close-4200 cutoff and the close)");
+        revert("no listable day in the next 10 days (now may be during a session)");
     }
 
     function _cfg() internal view returns (string memory) {

@@ -11,7 +11,7 @@ import {
 } from "./abis.ts";
 import type { KeeperConfig } from "./config.ts";
 import type { Discovery } from "./discovery.ts";
-import { LIST_CUTOFF, State, utcDay } from "./time.ts";
+import { State, utcDay } from "./time.ts";
 
 export type Session = { dayId: number; openTs: number; closeTs: number };
 export type CloseSnap = {
@@ -114,7 +114,7 @@ type Reader = (a: unknown) => Promise<unknown>;
 const reader = (client: PublicClient): Reader => client.readContract.bind(client) as Reader;
 
 /** `sessions` are trading days in dayId order. Past: the last `lookback` whose open has passed. Future: those still
- *  listable (now < closeTs − LIST_CUTOFF), each with the previous session's close (0 if none in view). */
+ *  listable (now < openTs), each with the previous session's close (0 if none in view). */
 export function dayWindow(
   sessions: Session[],
   now: number,
@@ -123,7 +123,7 @@ export function dayWindow(
   const past = sessions.filter((s) => s.openTs <= now).slice(-lookback);
   const future: (Session & { prevCloseTs: number })[] = [];
   sessions.forEach((s, i) => {
-    if (now < s.closeTs - LIST_CUTOFF)
+    if (now < s.openTs)
       future.push({ ...s, prevCloseTs: i > 0 ? (sessions[i - 1]?.closeTs ?? 0) : 0 });
   });
   return { past, future };
