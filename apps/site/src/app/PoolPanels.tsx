@@ -5,6 +5,7 @@ import type { Pool } from "../live/api/types.ts";
 import { bpsToPct, formatShares, formatUsdg } from "../live/format.ts";
 import { lossView, navPerShareText, returnLines } from "../live/lp.ts";
 import { type Figure, Figures, Panel } from "./PageParts.tsx";
+import { AddressText } from "./RecordParts.tsx";
 
 function Size({ pool }: { pool: Pool }) {
   const loss = lossView(pool);
@@ -80,6 +81,16 @@ function Contracts({ pool }: { pool: Pool }) {
       <div className="live-prose">
         <p>
           <b>{poolCopy.CONTRACT_REVIEW}</b>
+        </p>
+        <p>
+          {pool.funding.depositor === null ? (
+            "The one address that can put money into the pool could not be read from the chain."
+          ) : (
+            <>
+              The one address that can put money into the pool:{" "}
+              <AddressText address={pool.funding.depositor} />
+            </>
+          )}
         </p>
         <p>{poolCopy.delayText(pool.timelock.minDelaySeconds)}</p>
         <p>

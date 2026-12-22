@@ -198,27 +198,40 @@ test("2. terminal: connect, switch chain, live prices and a quote at a block", a
   await expect(ticket(page).getByText(/Quote at block \d+/)).toBeVisible();
 });
 
-/** A state the devnet's day is not in: the API's market answers with trading ended ten minutes ago, and the same
- *  markets listed for `NEXT` as well. */
+/** A state the devnet's day is not in: the API's market answers with trading ended ten minutes ago, and the day after
+ *  listed too, as copies of the same markets under addresses of their own. */
 const NEXT = "2026-11-27";
 async function withEndedDay(page: Page): Promise<void> {
   const now = Number((await reader.getBlock()).timestamp);
-  type Row = Record<string, unknown>;
+  type Row = Record<string, unknown> & { address: string };
   const list = (await (await fetch(`${API}/v1/markets?date=${DATE}&limit=200`)).json()) as {
     data: Row[];
   };
+  // The copy of a market: its address with another ending digit.
+  const copyOf = (a: string) => a.slice(0, -1) + (a.endsWith("0") ? "1" : "0");
+  const originals = new Map(list.data.map((m) => [copyOf(m.address).toLowerCase(), m.address]));
   const over = (m: Row): Row => ({ ...m, haltTs: now - 600 });
-  const later = (m: Row): Row => ({ ...m, date: NEXT, haltTs: now + 90_000 });
+  const later = (m: Row): Row => ({
+    ...m,
+    address: copyOf(m.address),
+    date: NEXT,
+    haltTs: now + 90_000,
+  });
   await page.route(/\/v1\/markets\?/, async (route) => {
     const date = new URL(route.request().url()).searchParams.get("date");
     const [today, next] = [list.data.map(over), list.data.map(later)];
     const data = date === NEXT ? next : date ? today : [...today, ...next];
     await route.fulfill({ json: { ...list, data, nextCursor: null } });
   });
-  await page.route(/\/v1\/markets\/0x[0-9a-fA-F]{40}$/, async (route) => {
-    const response = await route.fetch();
+  // One market's own answers: the copy's come from its original.
+  await page.route(/\/v1\/markets\/0x[0-9a-fA-F]{40}/, async (route) => {
+    const url = route.request().url();
+    const asked = /0x[0-9a-fA-F]{40}/.exec(url)?.[0] ?? "";
+    const original = originals.get(asked.toLowerCase());
+    const response = await route.fetch({ url: url.replace(asked, original ?? asked) });
+    if (!url.endsWith(asked)) return route.fulfill({ response });
     const body = (await response.json()) as { data: Row };
-    const data = page.url().includes(`date=${NEXT}`) ? later(body.data) : over(body.data);
+    const data = original ? later(body.data) : over(body.data);
     await route.fulfill({ response, json: { ...body, data } });
   });
 }
@@ -358,8 +371,10 @@ test("5b. the relay refuses a signed order (RELAY_FEE_CAP): sent once from the w
 test("7. pool: nothing to deposit; an account with pool shares can queue a withdrawal", async ({
   page,
 }) => {
+  // Connected on the terminal: the pool page asks a visitor for nothing, not even for the right network.
+  await openTerminal(page);
   await page.goto("/pool");
-  await connect(page);
+  await expect(page.getByRole("button", { name: `Wallet ${TRADER}` })).toBeVisible();
   await expect(page.getByText("It takes no deposits from anyone else.")).toBeVisible();
   await expect(panel(page, "Size")).toContainText("Size of the pool", { timeout: 30_000 });
   await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);

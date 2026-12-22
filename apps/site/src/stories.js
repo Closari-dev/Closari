@@ -92,7 +92,7 @@ export const chapters = [
     alt: "A domed exchange bell with a coral plunger.",
     heading: "From the end of trading to a result",
     intro:
-      "A news ticker may show a different close. Closari’s proposed rule reads the stock token’s Chainlink feed at the bell, in token terms. The timetable below follows a regular US trading day, in Eastern time.",
+      "A news ticker may show a different close. Closari reads the stock token’s Chainlink feed at the bell, in token terms. The timetable below follows a regular US trading day, in Eastern time.",
     notes: [
       [
         "09:30 ET",

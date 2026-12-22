@@ -8,6 +8,7 @@ import {
   lMSRMarketAbi,
   lmsr,
   marketFactoryAbi,
+  poolCopy,
   settlement,
   units,
 } from "@closari/core";
@@ -77,12 +78,14 @@ const SETTLEMENT_RULE = settlement.SETTLEMENT_RULE;
 const VOID_RULE = settlement.VOID_RULE;
 const price2 = (p8: bigint) =>
   `${p8 / 100_000_000n}.${(p8 % 100_000_000n).toString().padStart(8, "0").slice(0, 2)}`;
+const iso = (ts: number) => new Date(ts * 1_000).toISOString();
 function ruleOf(
   kind: Kind,
   ticker: string,
   date: string,
   edges: readonly bigint[],
   haltTs: number,
+  closeTs: number,
 ): MarketRule {
   const outcome =
     kind === "ABOVE"
@@ -92,7 +95,7 @@ function ruleOf(
     text: settlement.CLOSE_RULE_TEXT,
     settlement: SETTLEMENT_RULE,
     outcome,
-    halt: `Trading halts at ${new Date(haltTs * 1_000).toISOString()}.`,
+    halt: `Trading ends at ${iso(haltTs)}, when the US market opens on that day. The result follows after the close at ${iso(closeTs)}.`,
     void: VOID_RULE,
   };
 }
@@ -373,7 +376,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       lastPricesWad: (mine.length ? prices : cfg.priorWad).map(s),
       volume: s(volume),
       trades: mine.length,
-      rule: ruleOf(kind, l.ticker, date, cfg.edges, Number(cfg.haltTs)),
+      rule: ruleOf(kind, l.ticker, date, cfg.edges, Number(cfg.haltTs), Number(cfg.closeTs)),
       tieBand: {
         bps: l.day.tieBandBps,
         zones8: zones.map(([lo, hi]) => [s(lo), s(hi)] as [string, string]),
@@ -722,7 +725,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       queued,
       estimate,
       owedTotal,
-      freezeFrom,
+      depositor,
     ] = await Promise.all([
       r<bigint>("freeCash"),
       r<bigint>("reserved"),
@@ -735,7 +738,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       r<bigint>("queuedShares"),
       r<bigint>("queuedAssetsEstimate"),
       r<bigint>("owedTotal"),
-      r<bigint>("freezeFrom"),
+      r<Address>("depositor"),
     ]);
     const markets = await allMarkets();
     const budgets = markets.reduce((sum, m) => sum + BigInt(m.budget), 0n);
@@ -779,8 +782,6 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         estimate: s(estimate),
         owedTotal: s(owedTotal),
       },
-      // M5a chain.ts pool(): HousePool's unset freezeFrom (type(uint64).max, NO_FREEZE) is sent as null.
-      depositFreezeFrom: freezeFrom === 2n ** 64n - 1n ? null : Number(freezeFrom),
       changes: {
         days7: null,
         days30: null,
@@ -794,7 +795,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       },
       // The stub's chain lists one day.
       dayLoss: { date, markets: markets.length, budget: s(budgets) },
-      opening: null,
+      funding: { depositor, note: poolCopy.POOL_FUNDING },
       // DeployLocal's timelock has no delay.
       timelock: { minDelaySeconds: 0 },
     };

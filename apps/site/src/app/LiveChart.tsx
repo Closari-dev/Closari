@@ -70,6 +70,7 @@ export default function LiveChart({
   if (t1 <= t0) t1 = t0 + 60;
   // A market trades from one close to the next open, over a weekend too: the axis names the day.
   const stamp = (ts: number) => (sameDay(t0, t1) ? clock(ts) : `${etWeekday(ts)} ${clock(ts)}`);
+  const ticks = sameDay(t0, t1) || W >= 420 ? FRACTIONS : ([0, 0.5, 1] as const);
   const x = (ts: number) => left + ((ts - t0) / (t1 - t0)) * (W - left - right);
   const y = (v: number) => top + ((hi - v) / span) * (H - top - bottom);
   const line = points
@@ -222,12 +223,12 @@ export default function LiveChart({
                 : "No trades yet"}
           </text>
         )}
-        {FRACTIONS.map((v, i) => (
+        {ticks.map((v) => (
           <text
             key={v}
             x={left + (W - left - right) * v}
             y={H - 3}
-            textAnchor={i === 0 ? "start" : i === 4 ? "end" : "middle"}
+            textAnchor={v === 0 ? "start" : v === 1 ? "end" : "middle"}
           >
             {stamp(Math.round(t0 + (t1 - t0) * v))}
           </text>
