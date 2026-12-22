@@ -47,6 +47,17 @@ const edit = (f: (b: B) => void): B => {
   return b;
 };
 
+/** The close is the last round of phase 1, and phase 2 opened after the bell. */
+const phaseEndBundle = (): B =>
+  edit((x) => {
+    const opening = settlement.roundIdOf(2n, 1n).toString();
+    x.close.after = {
+      kind: "phaseEnd",
+      nextPhaseFirst: { roundId: opening, updatedAt: CLOSE_TS + 10 },
+    };
+    x.close.latestRoundIdAtSettle = opening;
+  });
+
 describe("round evidence, level 1 (offline)", () => {
   test("a settled day: every rule check passes and the outcomes recompute", async () => {
     const v = await proof.verifyBundle(settledBundle());
@@ -455,6 +466,59 @@ describe("levels 2 and 3 (a stub reader)", () => {
       ]);
       const absent = await proof.verifyBundle(settledBundle(), lagging(BigInt(FINAL_BLOCK)));
       expect([absent.level, absent.ok, absent.checks["chain.round"]]).toEqual([1, false, false]);
+    });
+
+    describe("behind a load balancer, each read may reach another node", () => {
+      const HEAD = BigInt(FINAL_BLOCK) + 40n;
+      /** `behind` answers as a node that has not reached the block it is asked about: with an error. */
+      const balanced = (b: proof.Bundle, behind: (nth: number) => boolean) => {
+        const r = stubReader(b, { block: HEAD });
+        const asked: (bigint | undefined)[] = [];
+        const route = <A extends unknown[], T>(at: number, f: (...a: A) => Promise<T>) => {
+          return async (...a: A) => {
+            asked.push(a[at] as bigint | undefined);
+            if (behind(asked.length)) throw new Error("header not found");
+            return f(...a);
+          };
+        };
+        r.getRoundData = route(2, r.getRoundData);
+        r.latestRoundData = route(1, r.latestRoundData);
+        return { r, asked };
+      };
+
+      test("every read is made at the one block that was read as the head", async () => {
+        for (const b of [settledBundle(), phaseEndBundle()]) {
+          const { r, asked } = balanced(b, () => false);
+          const v = await proof.verifyBundle(b, r);
+          expect([v.level, v.ok, v.verifiedAtBlock]).toEqual([2, true, Number(HEAD)]);
+          expect(asked).toHaveLength(3);
+          expect(new Set(asked)).toEqual(new Set([HEAD]));
+        }
+      });
+
+      test("a node that is behind is asked once more, and has caught up by then", async () => {
+        const { r, asked } = balanced(settledBundle(), (n) => n === 1 || n === 3);
+        const v = await proof.verifyBundle(settledBundle(), r);
+        expect([v.level, v.ok, asked.length]).toEqual([2, true, 5]);
+        expect(v.notes.join(" ")).not.toContain("could not be read");
+      });
+
+      test("a node that stays behind leaves the check unread, never failed", async () => {
+        const { r } = balanced(settledBundle(), () => true);
+        const v = await proof.verifyBundle(settledBundle(), r);
+        expect([v.level, v.ok, v.recomputeOk, chainKeys(v)]).toEqual([1, true, true, []]);
+        expect(v.notes.join(" ")).toContain(`Round ${ROUND_ID} could not be read`);
+      });
+
+      test("the head's own answer that a round of the record is absent is still a failed check", async () => {
+        // Every round a sound record names was there at the settlement, so it is in every state after it.
+        for (const none of [null, zero(NEXT_ID)]) {
+          const rounds = { [NEXT_ID.toString()]: none };
+          const b = settledBundle();
+          const v = await proof.verifyBundle(b, stubReader(b, { block: HEAD, rounds }));
+          expect([v.level, v.ok, v.checks["chain.after"]]).toEqual([1, false, false]);
+        }
+      });
     });
 
     test("a record that fails on its own is not read at all: no head read, no note about the RPC", async () => {
