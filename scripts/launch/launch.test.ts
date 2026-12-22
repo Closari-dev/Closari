@@ -92,6 +92,7 @@ const KEY = "4f".repeat(32);
 const TOKEN = `aB3${"xY7z".repeat(6)}`;
 const UUID = `${"3f".repeat(4)}-${"3f".repeat(2)}-4f3f-${"8f".repeat(2)}-${"3f".repeat(6)}`;
 const PHRASE = `${"test ".repeat(11)}junk`;
+const ABC = "abcd".repeat(2);
 const SECRETS: [string, string][] = [
   ["a private key", `0x${KEY}`],
   ["a private key without 0x", KEY],
@@ -136,6 +137,14 @@ const SECRETS: [string, string][] = [
   ["a mixed-case token without a digit alone", "qRsT".repeat(8)],
   ["a private key cut in two", `${"4f".repeat(16)} ${"4f".repeat(16)}`],
   ["an explorer's key alone", "K7M2Q9".repeat(6)],
+  // One row per rule that no other rule covers: letters and digits stand in blocks here, unlike in most keys.
+  ["a UUID of few letters", `${ABC}-1111-4111-a111-${"1".repeat(12)}`],
+  ["groups that start with a digit", `7${ABC}-8${ABC}-9${ABC}`],
+  ["one long group that starts with a digit", `${ABC}${ABC}-3${ABC}`],
+  ["a 16-character key in blocks in a path", `https://rpc.example.org/v2/${ABC}12345678`],
+  ["a 16-character key in blocks in the host name", `https://${ABC}12345678.rpc.example.org`],
+  ["a lower-case token in a path", `https://hooks.example.org/T0/B0/${"abcd".repeat(5)}`],
+  ["a mixed token in blocks in a path", `https://rpc.example.org/A${ABC}-B${ABC}-12345678`],
 ];
 const PLAIN = [
   "sha256:".concat(KEY),
@@ -505,6 +514,14 @@ describe("reading the file", () => {
     ]);
     expect(faults('"launchDate":', '"calendar":{"quarters":[]},"launchDate":')).toEqual([
       "calendar: is given twice",
+    ]);
+  });
+
+  test("a key given twice inside a list is named by its place, next to every other fault", () => {
+    const text = faultsOfText('"owners":["0x31', '"owners":[{"a":[1,2]},{"b":1,"b":2},"0x31');
+    expect(text.split("\n  ").slice(1)).toEqual([
+      "multisigs.owner.owners[1].b: is given twice",
+      "multisigs.owner.owners: must be a list of addresses",
     ]);
   });
 
@@ -1416,6 +1433,15 @@ describe("RANGE edges against the factory's own bucket rule", () => {
     return !manifestProblems(m).some((p) => p.item === "template.edgeBps");
   };
 
+  test("edges are not judged while one of them is a placeholder", () => {
+    const items = (edgeBps: unknown[]) => {
+      const m = syntheticManifest((raw) => (raw.template.edgeBps = edgeBps));
+      return manifestProblems(m).map((p) => p.item);
+    };
+    expect(items([-9_999, "REPLACE"])).toEqual(["template.edgeBps[1]"]);
+    expect(items([-50, "REPLACE", 50])).toEqual(["template.edgeBps[1]"]);
+  });
+
   test("no accepted manifest has its RANGE market skipped at any price from 50 USD up", () => {
     let state = 1;
     const random = (below: number) => {
@@ -1444,7 +1470,8 @@ describe("RANGE edges against the factory's own bucket rule", () => {
       (_, i) => 5_000_000_000n + BigInt(i) * 1_300_007n,
     );
     for (const band of [25, 50, 75, 100, 150, 200]) {
-      let width = 15;
+      let width = Math.ceil(1.5 * band); // three tie bands between the edges, before the tick's rounding
+      expect(accepted([-width, width], band)).toBe(false);
       while (!accepted([-width, width], band)) width++;
       expect(upTo300.some((p) => skipped(p, [-width, width], band))).toBe(false);
       const nearer = upTo300.some((p) => skipped(p, [15 - width, width - 15], band));
