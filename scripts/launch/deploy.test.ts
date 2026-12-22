@@ -197,6 +197,8 @@ describe("forge", () => {
   test("builds with the settings of foundry.toml alone", () => {
     expect(environmentProblem({ PATH: "x", RPC_4663: "x" }, false)).toBeNull();
     expect(environmentProblem({ FOUNDRY_OPTIMIZER_RUNS: "1" }, false)).toContain("FOUNDRY_OPT");
+    // Windows does not tell the cases apart.
+    expect(environmentProblem({ foundry_profile: "x" }, false)).toContain("foundry_profile");
     expect(environmentProblem({ foundry_profile: "x", DAPP_SRC: "x" }, false)).toContain(
       "DAPP_SRC",
     );
