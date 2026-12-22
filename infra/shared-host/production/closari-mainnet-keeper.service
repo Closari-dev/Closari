@@ -1,0 +1,60 @@
+# The keeper on chain 4663. Its env file holds the keeper's key: gas money, no role.
+# Installed and started by switch-to-mainnet.sh, which also runs the service's --check with exactly these limits.
+[Unit]
+Description=Closari keeper (chain 4663)
+Wants=network-online.target
+After=network-online.target docker.service
+# A start that fails is tried again for hours (a provider or the database can be away that long), but not for ever.
+StartLimitIntervalSec=86400
+StartLimitBurst=200
+
+[Service]
+User=closari
+Group=closari
+WorkingDirectory=/opt/closari-mainnet/repo
+Environment=NODE_ENV=production
+Environment=BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+EnvironmentFile=/etc/closari/keeper.env
+ExecStart=/opt/closari-mainnet/bin/bun run apps/keeper/src/main.ts
+Restart=always
+RestartSec=10
+# From systemd 254 on the waits grow to five minutes; older versions ignore these two lines.
+RestartSteps=6
+RestartMaxDelaySec=300
+# It finishes the tick it is in, which takes a minute at most.
+TimeoutStopSec=120
+# The host is shared: the four services and the database (512M) stay under 1.5 GB together.
+MemoryMax=192M
+TasksMax=128
+# Limits. bun compiles at run time, so MemoryDenyWriteExecute cannot be set; everything else that systemd offers against a
+# broken-into service is. The settings in /etc/closari are read by systemd before the service starts: the service itself
+# cannot open them, nor anything of the devnet.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectProc=invisible
+InaccessiblePaths=/etc/closari -/opt/closari -/opt/closari-mainnet/pgdata -/run/docker.sock
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Mainnet replaces the devnet on the shared host: stops and disables the devnet, its services and the public test network
+# (their data stays), installs and starts the units for chain 4663, and points nginx at them. The way back is
+# switch-to-devnet.sh. Run prepare-mainnet.sh before, and read infra/README.md, "Mainnet on the shared host".
+#
+#   sudo infra/shared-host/production/switch-to-mainnet.sh --dry-run    what it would do; changes nothing
+#   sudo infra/shared-host/production/switch-to-mainnet.sh
+#
+# It refuses unless everything below holds, and names everything that does not. It never touches another project's vhost,
+# container or unit.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=infra/shared-host/production/lib.sh
+. "$HERE/lib.sh"
+parse_args "$@"
+need_root
+
+# Every comparison below fails when a side of it is missing: nothing must not equal nothing.
+same() { [ -n "$1" ] && [ "$1" = "$2" ]; }
+lower() { tr '[:upper:]' '[:lower:]'; }
+owned_by_root() { [ -d "$1" ] && [ "$(stat -c %U "$1")" = root ] && [ -z "$(find "$1" -maxdepth 1 -perm /022 -not -type l -print -quit)" ]; }
+clean_checkout() { [ -d "$REPO/.git" ] && [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]; }
+right_bun() { same "$("$BUN" --version)" "$(cat "$REPO/.bun-version")"; }
+no_groups() { id closari && [ -z "$(id -nG closari | tr ' ' '\n' | grep -xE 'docker|sudo|adm|wheel' || true)" ]; }
+no_login() { [ "$(getent passwd closari | cut -d: -f7)" = /usr/sbin/nologin ]; }
+env_mode() { [ "$(stat -c '%U:%G:%a' "$ENVS/$1.env")" = root:closari:640 ]; }
+# A key left empty in the example is one to fill in: the names are shown, never a value.
+empty_keys() { grep -oE '^[A-Z0-9_]+=[[:space:]]*$' "$ENVS/$1.env" | tr -d '= ' | paste -sd ' ' -; }
+no_devnet_value() { ! grep -qE '^(MOCK_ROUNDS=true|RPC_URL(_SECONDARY)?=http://(127\.0\.0\.1|localhost))' "$ENVS/$1.env"; }
+same_factory() { same "$(env_value "$1" FACTORY_ADDRESS | lower)" "$(deployed_factory | lower)"; }
+same_block() { same "$(env_value "$1" START_BLOCK)" "$(deployed_block)"; }
+# main.ts without a --check of its own would ignore the argument and start the service.
+has_check() { grep -q -- '"--check"' "$REPO/$(entry "$1")"; }
+site_built() { [ -f "$WEB/index.html" ] && [ -n "$(deployed_factory)" ] && grep -rqi --include='*.js' "$(deployed_factory)" "$WEB/assets"; }
+vhost_includes() { grep -rqsF "include $NGX/active/locations.conf;" /etc/nginx/sites-enabled/; }
+backup_works() { [ -f /var/lib/closari-backup/last-success ]; }
+
+entry() { if [ "$1" = mcp ]; then say apps/mcp/src/main-http.ts; else say "apps/$1/src/main.ts"; fi; }
+
+# A service's own --check, as the service will run: its user, its env file and every limit of its unit.
+service_check() {
+  local props=() line
+  while IFS= read -r line; do props+=(-p "$line"); done < <(
+    sed -n '/^\[Service\]/,/^\[/p' "$HERE/closari-mainnet-$1.service" | grep -E '^[A-Z][A-Za-z]+=' | grep -vE '^(Exec|Restart)'
+  )
+  systemd-run --quiet --wait --pipe --collect -p RuntimeMaxSec=60 "${props[@]}" "$BUN" run "$(entry "$1")" --check
+}
+
+step "What must hold"
+need "the checkout $REPO, owned by root and writable by nobody else" owned_by_root "$REPO"
+need "the checkout has no local changes" clean_checkout
+need "contracts/deployments/4663.json (the mainnet deploy wrote it)" test -s "$DEPLOYED"
+need "$BUN in the version of .bun-version" right_bun
+need "the dependencies are installed" test -d "$REPO/node_modules"
+need "the user closari, without a login shell" no_login
+need "closari is in none of the groups docker, sudo, adm and wheel" no_groups
+need "the database container $PG_MAINNET" container_exists "$PG_MAINNET"
+need "the site build for chain 4663 in $WEB, with the deployed factory in it" site_built
+need "nginx: $NGX/mainnet/locations.conf" test -s "$NGX/mainnet/locations.conf"
+need "nginx: $NGX/mainnet/headers.conf" test -s "$NGX/mainnet/headers.conf"
+need "nginx: $NGX/devnet/locations.conf, the way back" test -s "$NGX/devnet/locations.conf"
+need "nginx: the site's vhost includes $NGX/active/locations.conf" vhost_includes
+need "nginx: the configuration as it is now is valid" nginx -t
+need "a backup of the mainnet database that worked" backup_works
+for s in "${SERVICES[@]}"; do
+  need "$ENVS/$s.env, root:closari, mode 640" env_mode "$s"
+  if [ -r "$ENVS/$s.env" ]; then
+    empty=$(empty_keys "$s" || true)
+    need "$s.env has a value for every key${empty:+ (empty: $empty)}" test -z "$empty"
+    need "$s.env has nothing of the devnet in it" no_devnet_value "$s"
+    if [ "$s" != mcp ]; then need "$s.env names the deployed factory" same_factory "$s"; fi
+    case $s in indexer | keeper) need "$s.env starts at the deployment's block" same_block "$s" ;; esac
+  fi
+  need "this build's $s has a --check" has_check "$s"
+done
+
+if [ ${#PROBLEMS[@]} -eq 0 ] || [ "$DRY" = 1 ]; then
+  step "Each service's own check, with its unit's user and limits"
+  for s in "${SERVICES[@]}"; do
+    if [ "$DRY" = 1 ]; then
+      say "  would run: $(entry "$s") --check"
+    elif service_check "$s"; then
+      say "  ok       $s --check"
+    else
+      say "  MISSING  $s --check passes"
+      PROBLEMS+=("$s --check passes")
+    fi
+  done
+fi
+
+if [ ${#PROBLEMS[@]} -gt 0 ]; then
+  step "${#PROBLEMS[@]} of these do not hold"
+  printf '  - %s\n' "${PROBLEMS[@]}"
+  [ "$DRY" = 1 ] || die "nothing was changed"
+fi
+
+step "Mainnet replaces the devnet and the public test network"
+if [ -d "$REPO/.git" ]; then say "  commit $(git -C "$REPO" rev-parse HEAD 2>/dev/null || say unknown)"; fi
+if [ -s "$DEPLOYED" ]; then say "  factory $(deployed_factory), block $(deployed_block)"; fi
+confirm 4663
+
+# From here on a failure leaves the host between the two: say how to go on.
+between() { say; say "STOP: the switch did not finish. The devnet's data is untouched. Go back with $HERE/switch-to-devnet.sh, or fix the cause and run this again." >&2; }
+trap between ERR
+
+step "Stop the devnet, its services and the public test network; their data stays"
+run install -d -m 755 "$STATE"
+if [ "$DRY" = 0 ] && [ ! -s "$STATE/devnet-units" ]; then
+  for u in "${DEVNET_UNITS[@]}"; do if unit_runs "$u"; then say "$u"; fi; done >"$STATE/devnet-units"
+fi
+for u in "${DEVNET_UNITS[@]}"; do if [ "$DRY" = 1 ] || unit_exists "$u"; then stop_unit "$u"; fi; done
+stop_container "$PG_DEVNET"
+
+step "Install and start the units for chain 4663"
+for s in "${SERVICES[@]}"; do run install -m 644 "$HERE/closari-mainnet-$s.service" /etc/systemd/system/; done
+run systemctl daemon-reload
+start_container "$PG_MAINNET"
+start_unit closari-mainnet-indexer
+start_unit closari-mainnet-api
+wait_api 60 || { between; exit 1; }
+start_unit closari-mainnet-mcp
+start_unit closari-mainnet-keeper
+
+step "Serve it: the site, /api/ and /mcp for mainnet, and nothing under /testnet/"
+point_nginx mainnet || { between; exit 1; }
+trap - ERR
+
+step "Done"
+say "Check from another computer: the site, https://<domain>/api/v1/status (cursor near the head, no critical alert),"
+say "https://<domain>/testnet/rpc (404), and journalctl -u closari-mainnet-keeper -n 20. Then run launch:check --live."
