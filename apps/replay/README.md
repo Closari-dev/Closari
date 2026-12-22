@@ -99,10 +99,11 @@ when it has fewer.
 
 ## The simulation
 
-`bun run replay simulate <id> [launch|production] [--opening 8500]` lets one skilled trader trade every market of the
+`bun run replay simulate <id> [launch|production] [--opening 5000] [--below 4060] [--to 5000]` lets one skilled trader trade every market of the
 dataset's days from the listing until the session opens. He sees every feed round at once and moves each price to the fair
 one whenever that pays after fees and gas. The rules are `LMSRMarket`'s, and every market is booked with core's exact cost
-function. It prints the pool's result by day, what a pool of a given size could have listed, and the budget gate: no market
+function. It prints the pool's result by day, how long a pool of a given size could have listed, the top-ups it needed
+when it is filled up to `--to` whenever it is under `--below` after a day, and the budget gate: no market
 may be able to cost more than its budget, at any moment and whatever the result.
 
 It is a simulation on days that are over and says nothing about other days. It leaves out that the token trades around the

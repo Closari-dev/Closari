@@ -6,6 +6,8 @@ import { PROFILES } from "../../src/settings.ts";
 import {
   budgetGate,
   byDay,
+  type Funding,
+  leastPool,
   type MarketResult,
   poolPlan,
   simulate,
@@ -90,21 +92,38 @@ describe("the simulation on the synthetic days", () => {
 describe("the pool over the days", () => {
   const days = [-1_000, 400, -900, 100, -700].map((result, i) => ({ iso: `day ${i + 1}`, result }));
 
+  const plan = (opening: number, more: Partial<Funding> = {}) =>
+    poolPlan(days, { opening, least: 7_000, below: 7_000, to: opening, ...more });
+
   test("the least opening amount, by hand", () => {
     // Before each listing the pool has moved by 0, -1000, -600, -1500 and -1400: 1,500 over the least at the most. What the
     // last day costs does not matter for these five listings.
-    expect(poolPlan(days, 8_500, 7_000).needed).toBe(8_500);
-    expect(poolPlan(days, 8_500, 7_000)).toMatchObject({ lists: 5, stopsOn: null, end: 6_400 });
+    expect(plan(8_500)).toMatchObject({ needed: 8_500, lists: 5, stopsOn: null, end: 6_400 });
   });
 
   test("a pool that is too small stops, and stays where it is", () => {
-    expect(poolPlan(days, 8_000, 7_000)).toMatchObject({ lists: 3, stopsOn: "day 4", end: 6_500 });
+    expect(plan(8_000)).toMatchObject({ lists: 3, stopsOn: "day 4", end: 6_500 });
   });
 
-  test("top-ups bring it back to the opening amount", () => {
+  test("top-ups bring it back to the amount asked for", () => {
     // 8,000, then 7,000, 7,400, 6,500: a top-up of 1,500 before day 4.
-    expect(poolPlan(days, 8_000, 7_000).topUps).toEqual([{ iso: "day 4", amount: 1_500 }]);
-    expect(poolPlan(days, 8_500, 7_000).topUps).toEqual([]);
+    expect(plan(8_000).topUps).toEqual([{ iso: "day 4", amount: 1_500 }]);
+    expect(plan(8_500).topUps).toEqual([]);
+  });
+
+  test("a higher mark fills up earlier, but not before the opening listing", () => {
+    // 7,500 is under the mark of 7,600, but it is the opening amount. Then 6,500: to 9,000. After it 9,400, 8,500, 8,600.
+    expect(plan(7_500, { below: 7_600, to: 9_000 }).topUps).toEqual([
+      { iso: "day 2", amount: 2_500 },
+    ]);
+    // Too small to list at all: filled up before the opening listing.
+    expect(plan(6_000, { to: 9_000 }).topUps[0]).toEqual({ iso: "day 1", amount: 3_000 });
+  });
+
+  test("the pool that a day needs: the limit for one market, or the one for all of them", () => {
+    expect(leastPool(PROFILES.launch, 9)).toBe(2_800); // 140 / 5%, over 1,260 / 50% = 2,520
+    expect(leastPool(PROFILES.launch, 15)).toBe(4_200); // 2,100 / 50%
+    expect(leastPool(PROFILES.production, 7)).toBeCloseTo(266_666.67, 1); // 2,000 / 0.75%
   });
 
   test("a day adds up its markets, with the pool's part of the fees", () => {

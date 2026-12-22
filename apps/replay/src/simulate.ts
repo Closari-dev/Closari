@@ -419,16 +419,22 @@ export type PoolPlan = {
   stopsOn: string | null;
   /** The pool at the end of those days. */
   end: number;
-  /** With a top-up to the opening amount whenever it is too small: how often, on which days, and how much in all. */
+  /** With top-ups: before which listing, and how much. */
   topUps: { iso: string; amount: number }[];
 };
+export type Funding = {
+  opening: number;
+  /** What the pool has to hold at the listing. Under it the factory refuses every market. */
+  least: number;
+  /** Top-ups: whenever the pool is under `below` after a day, it is filled up to `to`. */
+  below: number;
+  to: number;
+};
 
-/** The pool from `opening` USDG over these days. It lists only when it holds `least` at the listing: the factory refuses
- *  every market whose budget is over the pool's limit, and a pool that does not list neither loses nor gains. */
+/** The pool over these days. One that does not list neither loses nor gains. */
 export function poolPlan(
   days: readonly { iso: string; result: number }[],
-  opening: number,
-  least: number,
+  { opening, least, below, to }: Funding,
 ): PoolPlan {
   let [total, needed] = [0, least];
   for (const { result } of days) {
@@ -437,15 +443,24 @@ export function poolPlan(
   }
   let [pool, lists] = [opening, 0];
   while (lists < days.length && pool >= least) pool += days[lists++]?.result ?? 0;
-  const plan = { needed, lists, stopsOn: days[lists]?.iso ?? null, end: pool };
   const topUps: PoolPlan["topUps"] = [];
   let kept = opening;
-  for (const { iso, result } of days) {
-    if (kept < least) {
-      topUps.push({ iso, amount: opening - kept });
-      kept = opening;
+  for (const [i, { iso, result }] of days.entries()) {
+    if (kept < least || (i > 0 && kept < below)) {
+      topUps.push({ iso, amount: to - kept });
+      kept = to;
     }
     kept += result;
   }
-  return { ...plan, topUps };
+  return { needed, lists, stopsOn: days[lists]?.iso ?? null, end: pool, topUps };
 }
+
+/** The pool that the factory needs for a day of `markets` markets (HousePool.allocate): each budget within
+ *  `maxBudgetBps` of the pool, and all of them together within `maxReservedBps`. */
+export const leastPool = (s: Settings, markets: number): number => {
+  const budget = Number(s.budget) / UNIT;
+  return Math.max(
+    (budget * 10_000) / s.maxBudgetBps,
+    (budget * markets * 10_000) / s.maxReservedBps,
+  );
+};

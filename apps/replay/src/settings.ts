@@ -13,6 +13,8 @@ export type Settings = {
   baseFeeBps: number;
   /** The largest part of the pool, in bps, that one market's budget may take (HousePool.limits). */
   maxBudgetBps: number;
+  /** The largest part of it that all budgets together may take. */
+  maxReservedBps: number;
   /** The report's gate for ABOVE markets void in the tie zone (M8 spec §6.6). */
   aboveTieLimit: number;
 };
@@ -25,6 +27,7 @@ export const PROFILES: Record<Profile, Settings> = {
     budget: BigInt(config.budget),
     baseFeeBps: 50,
     maxBudgetBps: 75,
+    maxReservedBps: 4_000,
     aboveTieLimit: 0.08,
   },
   /** The small profile of the launch day: the strikes at 1.5% and the range, 140 USDG for each market. */
@@ -34,7 +37,8 @@ export const PROFILES: Record<Profile, Settings> = {
     budget: 140_000_000n,
     stocks: ["NVDA", "TSLA", "PLTR"],
     baseFeeBps: 25,
-    maxBudgetBps: 200,
+    maxBudgetBps: 500,
+    maxReservedBps: 5_000,
     aboveTieLimit: 0.1,
   },
 };

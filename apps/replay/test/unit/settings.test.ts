@@ -46,7 +46,8 @@ describe("the profiles", () => {
       budget: 140_000_000n,
       stocks: ["NVDA", "TSLA", "PLTR"],
       baseFeeBps: 25,
-      maxBudgetBps: 200,
+      maxBudgetBps: 500,
+      maxReservedBps: 5_000,
       aboveTieLimit: 0.1,
     });
     expect([volBpsOf("NVDA"), volBpsOf("PLTR"), volBpsOf("SYNA")]).toEqual([300, 410, 300]);
