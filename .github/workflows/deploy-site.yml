@@ -28,12 +28,8 @@ jobs:
         env:
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: rsync -az --delete apps/site/dist/ "$VPS_USER@$VPS_HOST:/srv/closari/site/"
-      - name: reload caddy
-        env:
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: ssh "$VPS_USER@$VPS_HOST" "cd /srv/closari/infra && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile"
+        # The key is tied to the web root on the host (rrsync, infra/README.md): "/" is that folder.
+        run: rsync -az --delete apps/site/dist/ "$VPS_USER@$VPS_HOST:/"
       - name: remove ssh key
         if: always()
         run: rm -f ~/.ssh/id_ed25519
