@@ -82,15 +82,15 @@ contract MarketFactoryListDayTest is Fixture {
         }
     }
 
-    /// I11: the feed answers in token terms; the bootstrap reference is never multiplied.
-    function test_bootstrapReference_isNeverMultiplied() public {
+    /// I11: the feed answers in token terms; the reference is never multiplied.
+    function test_reference_isNeverMultiplied() public {
         nvda.setMultiplier(1_000_775_159_164_630_595);
         _listFri();
         assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, NVDA_PRICE);
         assertEq(factory.dayInfo(address(nvda), FRI).multiplierSnapshot, 1_000_775_159_164_630_595);
     }
 
-    function test_bootstrapReference_readsTheCurrentPhase() public {
+    function test_reference_readsTheCurrentPhase() public {
         vm.warp(FRI_OPEN - 3 hours);
         uint80 first2 = uint80((uint256(2) << 64) | 1);
         feed.setRound(first2, 19_000_000_000, block.timestamp); // a new aggregator took over
@@ -99,16 +99,77 @@ contract MarketFactoryListDayTest is Fixture {
         assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 19_000_000_000);
     }
 
-    // ---------- the day directly before has no usable close (spec §8, C15) ----------
+    function test_listingBoundary_lastAllowedSecond() public {
+        vm.warp(FRI_CLOSE - 4201);
+        _listAt(FRI, NVDA_PRICE);
+        assertTrue(factory.hasMarkets(FRI));
+    }
 
-    /// A void day stores the price it saw, and the day before it may have a good close: neither is a reference. The
-    /// feed has a newer price than both. Every reason the oracle gives a day, and a close without a price.
-    function test_voidedPreviousDay_readsTheFeed_neverAnOlderClose() public {
-        _thuClosedAt(18_000_000_000);
-        _list(FRI);
-        assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 18_000_000_000, "THU is directly before FRI");
+    function test_caScheduledAfterWindow_isAllowed() public {
+        nvda.schedule(1.01e18, FRI_CLOSE + 3601);
+        _listFri();
+        assertTrue(factory.hasMarkets(FRI));
+    }
+
+    // ---------- the reference and the day directly before (spec §8, C15, C32) ----------
+
+    function _assertMonReference(int64 ref8, uint80 rid) internal view {
+        IMarketFactory.DayInfo memory mon = factory.dayInfo(address(nvda), MON);
+        assertEq(mon.refPrice8, ref8);
+        assertEq(mon.refRoundId, rid);
+        assertEq(mon.multiplierSnapshot, nvda.uiMultiplier());
+    }
+
+    /// The reference is the feed's latest round, not the close of the day before: the token has traded since. A close
+    /// is a token price, which a split does not move, so the multiplier plays no part.
+    function test_reference_isTheLatestRound_whateverTheMultiplierDid() public {
+        _listFri();
+        _finalClose(FRI, 19_000_000_000, ISettlementOracle.VoidReason.NONE);
         vm.warp(MON_OPEN - 3 hours);
-        uint80 rid = _post(19_100_000_000);
+        _post(18_700_000_000); // an older round
+        uint80 rid = _post(18_900_000_000);
+        // unchanged, one wei, a dividend, 10:1, 1:10
+        uint256[5] memory next = [uint256(1e18), 1e18 + 1, 1.01e18, 10e18, 0.1e18];
+        for (uint256 i; i < next.length; ++i) {
+            uint256 snap = vm.snapshotState();
+            nvda.setMultiplier(next[i]);
+            _list(MON);
+            _assertMonReference(18_900_000_000, rid);
+            vm.revertToState(snap);
+        }
+    }
+
+    /// The close of the day before bounds the feed's answer: at least half of it and at most twice, both inclusive, for
+    /// an even and an odd close.
+    function test_previousClose_boundsTheAnswer_byAFactorOfTwo() public {
+        _listFri();
+        vm.warp(MON_OPEN - 3 hours);
+        uint256 snap = vm.snapshotState();
+        int64[2] memory close = [int64(19_000_000_000), 19_000_000_001];
+        for (uint256 k; k < 2; ++k) {
+            int64 half = close[k] / 2 + close[k] % 2;
+            int64[2] memory good = [half, close[k] * 2];
+            int64[2] memory bad = [half - 1, close[k] * 2 + 1];
+            for (uint256 i; i < 2; ++i) {
+                _finalClose(FRI, close[k], ISettlementOracle.VoidReason.NONE);
+                _post(bad[i]);
+                vm.expectRevert(IMarketFactory.BadReferencePrice.selector);
+                factory.listDay(address(nvda), MON);
+                uint80 rid = _post(good[i]);
+                _list(MON);
+                _assertMonReference(good[i], rid);
+                vm.revertToState(snap);
+            }
+        }
+    }
+
+    /// A void day stores the price it saw, and the day before it may have a good close: neither bounds the feed's
+    /// answer. Every reason the oracle gives a day, and a close without a price; the feed is at three times both.
+    function test_voidedPreviousDay_boundsNothing() public {
+        _thuClosedAt(18_000_000_000);
+        _listAt(FRI, 18_000_000_000);
+        vm.warp(MON_OPEN - 3 hours);
+        uint80 rid = _post(54_000_000_000);
         ISettlementOracle.VoidReason[6] memory v = [
             ISettlementOracle.VoidReason.CORP_ACTION,
             ISettlementOracle.VoidReason.ORACLE_PAUSED,
@@ -119,18 +180,35 @@ contract MarketFactoryListDayTest is Fixture {
         ];
         for (uint256 i; i < v.length; ++i) {
             uint256 snap = vm.snapshotState();
-            _finalClose(FRI, v[i] == ISettlementOracle.VoidReason.NONE ? int64(0) : int64(18_500_000_000), v[i]);
+            _finalClose(FRI, v[i] == ISettlementOracle.VoidReason.NONE ? int64(0) : int64(18_000_000_000), v[i]);
             _list(MON);
-            _assertMonReference(19_100_000_000, rid);
+            _assertMonReference(54_000_000_000, rid);
             vm.revertToState(snap);
         }
     }
 
-    /// The day before was not listed and the feed has not written since: the listing waits for the next round.
-    function test_unlistedPreviousDay_staleFeed_waitsForARound() public {
-        _thuClosedAt(18_000_000_000); // the feed's last round: THU_OPEN - 3 hours
+    /// A real move beyond a factor of 2 between a close and the listing costs one day: MON cannot be listed, and TUE,
+    /// whose day before was not listed, lists at the new price.
+    function test_moveBeyondTwo_beforeTheListing_costsOneDay() public {
+        _listFri();
+        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.NONE);
         vm.warp(MON_OPEN - 3 hours);
-        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, uint256(THU_OPEN - 3 hours)));
+        _post(NVDA_PRICE * 3);
+        vm.expectRevert(IMarketFactory.BadReferencePrice.selector);
+        factory.listDay(address(nvda), MON);
+        vm.warp(MON_CLOSE);
+        uint80 rid = _post(NVDA_PRICE * 3);
+        _list(TUE);
+        assertEq(factory.dayInfo(address(nvda), TUE).refPrice8, NVDA_PRICE * 3);
+        assertEq(factory.dayInfo(address(nvda), TUE).refRoundId, rid);
+    }
+
+    /// A good close does not stand in for a feed that has not written: the listing waits for the next round.
+    function test_finalPreviousClose_staleFeed_waitsForARound() public {
+        _listFri(); // the feed's last round: FRI_OPEN - 3 hours
+        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.NONE);
+        vm.warp(MON_OPEN - 3 hours);
+        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, uint256(FRI_OPEN - 3 hours)));
         factory.listDay(address(nvda), MON);
         uint80 rid = _post(18_900_000_000);
         _list(MON);
@@ -150,102 +228,14 @@ contract MarketFactoryListDayTest is Fixture {
         _assertMonReference(18_900_000_000, rid);
     }
 
-    function test_listingBoundary_lastAllowedSecond() public {
-        vm.warp(FRI_CLOSE - 4201);
-        _listAt(FRI, NVDA_PRICE);
-        assertTrue(factory.hasMarkets(FRI));
-    }
-
-    function test_caScheduledAfterWindow_isAllowed() public {
-        nvda.schedule(1.01e18, FRI_CLOSE + 3601);
-        _listFri();
-        assertTrue(factory.hasMarkets(FRI));
-    }
-
-    // ---------- the reference after a multiplier change (spec §8, C32) ----------
-
-    function _assertMonReference(int64 ref8, uint80 rid) internal view {
-        IMarketFactory.DayInfo memory mon = factory.dayInfo(address(nvda), MON);
-        assertEq(mon.refPrice8, ref8);
-        assertEq(mon.refRoundId, rid);
-        assertEq(mon.multiplierSnapshot, nvda.uiMultiplier());
-    }
-
-    function test_previousClose_sameMultiplier_isUsedAsStored() public {
-        nvda.setMultiplier(1_000_775_159_164_630_595);
-        _listFri();
-        _finalClose(FRI, 19_000_000_000, ISettlementOracle.VoidReason.NONE);
-        vm.warp(MON_OPEN - 3 hours);
-        _post(19_500_000_000); // not read
-        _list(MON);
-        _assertMonReference(19_000_000_000, 0);
-    }
-
-    /// The stored close is a token price, and a split does not move the token price: restating the close by the change
-    /// of the multiplier would list the day at N times the price. The feed's latest round is right after any change.
-    function test_previousClose_multiplierChanged_readsTheFeed() public {
-        _listFri();
-        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.NONE);
-        vm.warp(MON_OPEN - 3 hours);
-        uint80 rid = _post(18_900_000_000);
-        uint256[4] memory next = [uint256(1e18) + 1, 1.01e18, 10e18, 0.1e18]; // one wei, a dividend, 10:1, 1:10
-        for (uint256 i; i < next.length; ++i) {
-            uint256 snap = vm.snapshotState();
-            nvda.setMultiplier(next[i]);
-            _list(MON);
-            _assertMonReference(18_900_000_000, rid);
-            vm.revertToState(snap);
-        }
-    }
-
-    function test_previousClose_multiplierChanged_staleFeed_waitsForARound() public {
-        _listFri(); // the feed's last round: FRI_OPEN - 3 hours
-        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.NONE);
-        nvda.setMultiplier(10e18);
-        vm.warp(MON_OPEN - 3 hours);
-        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, uint256(FRI_OPEN - 3 hours)));
-        factory.listDay(address(nvda), MON);
-        uint80 rid = _post(18_900_000_000);
-        _list(MON);
-        _assertMonReference(18_900_000_000, rid);
-    }
-
-    function test_previousClose_settledUnderTheNewMultiplier_isUsedAgain() public {
-        _thuClosedAt(18_000_000_000);
-        nvda.setMultiplier(10e18);
-        uint80 rid = _post(18_100_000_000);
-        _list(FRI);
-        assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 18_100_000_000);
-        assertEq(factory.dayInfo(address(nvda), FRI).refRoundId, rid);
-        _finalClose(FRI, 18_200_000_000, ISettlementOracle.VoidReason.NONE);
-        vm.warp(MON_OPEN - 3 hours);
-        _post(18_300_000_000); // not read
-        _list(MON);
-        _assertMonReference(18_200_000_000, 0);
-    }
-
-    /// An older close under the current multiplier is not newer information than the feed.
-    function test_previousClose_multiplierChanged_neverFallsBackToAnOlderDay() public {
-        _thuClosedAt(18_000_000_000);
-        nvda.setMultiplier(1.01e18);
-        _post(18_100_000_000);
-        _list(FRI);
-        _finalClose(FRI, 18_200_000_000, ISettlementOracle.VoidReason.NONE);
-        nvda.setMultiplier(1e18); // the step is taken back: Thursday's snapshot again
-        vm.warp(MON_OPEN - 3 hours);
-        uint80 rid = _post(18_300_000_000);
-        _list(MON);
-        _assertMonReference(18_300_000_000, rid);
-    }
-
-    // ---------- the bootstrap reference guards (spec §8) ----------
+    // ---------- the guards on the round (spec §8) ----------
 
     function _expectListRevert(bytes memory err) internal {
         vm.expectRevert(err);
         factory.listDay(address(nvda), FRI);
     }
 
-    function test_bootstrap_badPrice_zeroNegativeAboveInt64() public {
+    function test_reference_badPrice_zeroNegativeAboveInt64() public {
         vm.warp(FRI_OPEN - 3 hours);
         int256[3] memory bad = [int256(0), int256(-1), int256(type(int64).max) + 1];
         for (uint256 i; i < 3; ++i) {
@@ -254,7 +244,7 @@ contract MarketFactoryListDayTest is Fixture {
         }
     }
 
-    function test_bootstrap_staleOrFromTheFuture() public {
+    function test_reference_staleOrFromTheFuture() public {
         vm.warp(FRI_OPEN - 3 hours);
         uint256 old = block.timestamp - 87_301;
         feed.push(NVDA_PRICE, old);
@@ -264,7 +254,7 @@ contract MarketFactoryListDayTest is Fixture {
         _expectListRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, ahead));
     }
 
-    function test_bootstrap_scaleGuard() public {
+    function test_reference_scaleGuard() public {
         vm.warp(FRI_OPEN - 3 hours);
         feed.push(20 * int256(uint256(TICK)) - 1, block.timestamp); // just under $10
         _expectListRevert(abi.encodeWithSelector(IMarketFactory.BadReferencePrice.selector));
@@ -272,7 +262,7 @@ contract MarketFactoryListDayTest is Fixture {
         _expectListRevert(abi.encodeWithSelector(IMarketFactory.BadReferencePrice.selector));
     }
 
-    function test_bootstrap_inclusiveBoundariesList() public {
+    function test_reference_inclusiveBoundariesList() public {
         vm.warp(FRI_OPEN - 3 hours);
         int256[3] memory price = [20 * int256(uint256(TICK)), 1_000_000 * int256(uint256(TICK)), int256(NVDA_PRICE)];
         uint256[3] memory at = [block.timestamp, block.timestamp, block.timestamp - 87_300];
@@ -341,34 +331,40 @@ contract MarketFactoryListDayTest is Fixture {
     }
 
     function test_collapsedStrikes_andSingleEdgeRange() public {
-        _thuClosedAt(100_000_000); // $1.00 at a $0.50 tick, from the previous close (no scale guard there)
-        address[] memory m = _list(FRI);
-        assertTrue(m[0] != address(0));
-        for (uint256 i = 1; i < 6; ++i) {
-            assertEq(m[i], address(0));
+        vm.warp(FRI_OPEN - 3 hours);
+        address[] memory m = _listAt(FRI, 1_000_000_000); // 20 ticks, the lowest price that lists
+        for (uint256 i; i < 6; ++i) {
+            // -5%, -1.5% and +3% give $9.50, $10.00 and $10.50; the strike after each rounds to the same price
+            assertEq(m[i] != address(0), i % 2 == 0);
         }
         ILMSRMarket.Config memory range = MockMarket(m[6]).config();
-        assertEq(range.n, 2);
-        assertEq(range.edges[0], 100_000_000);
+        assertEq(range.n, 2, "both edges round to $10.00");
+        assertEq(range.edges[0], 1_000_000_000);
     }
 
     function test_noEdges_skipsRangeKeepsAbove() public {
         int16[] memory s = new int16[](1);
         s[0] = 9_000;
         int16[] memory e = new int16[](2);
-        (e[0], e[1]) = (-150, 150);
+        (e[0], e[1]) = (-9_950, -9_900);
         vm.prank(timelock);
         factory.setTemplate(s, e);
-        _thuClosedAt(20_000_000); // $0.20: the +90% strike rounds to $0.50, both edges to 0
+        vm.warp(FRI_OPEN - 3 hours);
+        _post(1_000_000_000); // $10.00: the +90% strike is $19.00, both edges round to 0
         vm.expectEmit(true, true, false, true);
         emit IMarketFactory.MarketSkipped(address(nvda), FRI, 1, 4);
         address[] memory m = _list(FRI);
-        assertEq(MockMarket(m[0]).config().edges[0], 50_000_000);
+        assertEq(MockMarket(m[0]).config().edges[0], 1_900_000_000);
         assertEq(m[1], address(0));
     }
 
     function test_everyMarketSkipped_revertsNoMarketsOpened() public {
-        _thuClosedAt(10_000_000); // $0.10: every strike and edge rounds to 0
+        int16[] memory bps = new int16[](2);
+        (bps[0], bps[1]) = (-9_950, -9_900);
+        vm.prank(timelock);
+        factory.setTemplate(bps, bps);
+        vm.warp(FRI_OPEN - 3 hours);
+        _post(1_000_000_000); // $10.00: every strike and edge rounds to 0
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.NoMarketsOpened.selector, address(nvda), FRI));
         _list(FRI);
     }
@@ -546,7 +542,7 @@ contract MarketFactoryListDayTest is Fixture {
     // ---------- fuzz ----------
 
     function testFuzz_strikesFollowStrikeMath(int64 price) public {
-        price = int64(bound(price, 1e9, 1e12)); // $10 – $10,000, inside the bootstrap scale guard
+        price = int64(bound(price, 1e9, 1e12)); // $10 – $10,000, inside the scale guard
         vm.warp(FRI_OPEN - 3 hours);
         address[] memory m = _listAt(FRI, price);
         (int16[] memory bps,) = factory.template();

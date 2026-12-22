@@ -22,7 +22,7 @@ export const BENIGN: ReadonlySet<string> = new Set([
   "NotFinal",
 ]);
 
-/** Expected to clear by itself: wait and try again. ReferenceStale: a bootstrap listing before the feed's next
+/** Expected to clear by itself: wait and try again. ReferenceStale: a listing before the feed's next
  *  round. Every other revert is an alert, BadRound and PhaseMismatch included once the executor's own re-search
  *  has failed (the hint disagrees with the contract). */
 export const RETRY: ReadonlySet<string> = new Set([

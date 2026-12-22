@@ -264,7 +264,7 @@ export class Executor {
           })) as { clFeed: Address };
           await this.d.rounds.ensureFresh(this.mockIo(), asset.clFeed, s.now);
         }
-        // Non-payable, no price data (spec §8): the factory reads the previous close or the proxy itself.
+        // Non-payable, no price data (spec §8): the factory reads the proxy's latest round itself.
         return {
           address: k.factory,
           abi: marketFactoryAbi,

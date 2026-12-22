@@ -110,7 +110,7 @@ fi
 if [ "$(cast nonce "$DEPLOYER" --rpc-url "$RPC")" = "0" ]; then
   log "deploy contracts (DeployLocal: real market, oracle, pool, router, token and staking; mock Chainlink feeds and stock token)"
   # The devnet mines a block every 5 s (closari-devnet.service). DeployLocal sends a long run of transactions that it
-  # simulated at one block time (mock rounds stamped with that time, the listable day, the bootstrap listing): mine on
+  # simulated at one block time (mock rounds stamped with that time, the listable day, the listing's reference): mine on
   # demand while deploying so each lands at once, then restore the 5 s interval.
   cast rpc evm_setIntervalMining 0 --rpc-url "$RPC" >/dev/null
   cast rpc evm_setAutomine true --rpc-url "$RPC" >/dev/null

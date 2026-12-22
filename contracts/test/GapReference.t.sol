@@ -6,9 +6,10 @@ import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
 import {ISettlementOracle} from "../src/interfaces/ISettlementOracle.sol";
 import {ListingRuns} from "./utils/ListingRuns.sol";
 
-/// @notice After a day without a usable close the feed has the right price, and an older close does not (Chainlink
-///         settlement spec §8, C15). Real pool, router, markets and oracle: each case must end like the same trades on
-///         a listing from the right reference.
+/// @notice The strikes are set around the feed's price at the listing, whatever happened since the last close
+///         (Chainlink settlement spec §8, C15). Real pool, router, markets and oracle: a listing after a missed day,
+///         after a void day or hours after the close must end like the same trades on a listing from the right
+///         reference.
 contract GapReferenceTest is ListingRuns {
     enum Friday {
         Settled, // the run to compare with: FRI is listed and settles at the new price
@@ -26,8 +27,7 @@ contract GapReferenceTest is ListingRuns {
         int256 pool; // the pool's USDG over the day
     }
 
-    /// @dev Lists `d` as soon as the day before is over, buys one side of every market five hours before the bell, and
-    ///      settles at `price`.
+    /// @dev Lists `d` now, buys one side of every market five hours before the bell, and settles at `price`.
     function _tradedDay(uint32 d, uint64 close, bool up, int256 price) internal returns (Day memory r) {
         r.trader = -int256(usdg.balanceOf(alice));
         r.pool = -int256(usdg.balanceOf(address(hp)));
@@ -48,6 +48,8 @@ contract GapReferenceTest is ListingRuns {
         assertEq(a.edges, right.edges, string.concat(name, ": strikes"));
         assertEq(a.trader, right.trader, string.concat(name, ": trader"));
         assertEq(a.pool, right.pool, string.concat(name, ": pool"));
+        assertGt(a.refRound, 0, string.concat(name, ": the reference is a round"));
+        assertGt(right.refRound, 0, string.concat(name, ": the reference is a round"));
     }
 
     /// @dev THU settles at $188.12, the token moves to `price` during FRI, and MON is traded.
@@ -92,7 +94,6 @@ contract GapReferenceTest is ListingRuns {
             Day memory right = _mondayAfter(Friday.Settled, price);
             vm.revertToState(snap);
             assertEq(right.ref, price);
-            assertEq(right.refRound, 0, "a close on FRI is the reference");
             assertLt(right.trader, -1_000e6, "NO on every market loses on the right strikes");
             for (uint256 how = 1; how <= uint256(type(Friday).max); ++how) {
                 string memory name =
@@ -100,8 +101,36 @@ contract GapReferenceTest is ListingRuns {
                 Day memory got = _mondayAfter(Friday(how), price);
                 vm.revertToState(snap);
                 _assertSame(got, right, name);
-                assertGt(got.refRound, 0, string.concat(name, ": the reference is a round"));
             }
+        }
+    }
+
+    /// @dev THU settles at `thu` and is swept. The token trades at `price` overnight, and FRI is listed late, three
+    ///      hours before the open.
+    function _listedNextMorning(int256 thu, int256 price) internal returns (Day memory) {
+        usdg.mint(alice, 1_000_000e6);
+        _finish(_listAt(THU, thu), THU, THU_CLOSE, thu);
+        vm.warp(FRI_OPEN - 3 hours - 60);
+        _post(price);
+        vm.warp(FRI_OPEN - 3 hours);
+        return _tradedDay(FRI, FRI_CLOSE, price > NVDA_PRICE, price);
+    }
+
+    /// A listing may be hours late: no keeper runs overnight, listing is paused in the evening, the withdrawal queue
+    /// blocks it, or the day before settles late. The day before has a good close, but the token has moved since, for
+    /// example after earnings, and strikes around that close would hand the pool's budgets to the obvious side.
+    function test_lateListing_afterAnOvernightMove_listsAtTheMovedPrice() public {
+        uint256 snap = vm.snapshotState();
+        int256[6] memory move = [int256(-300), -500, -1_000, 300, 500, 1_000];
+        for (uint256 i; i < move.length; ++i) {
+            int256 price = NVDA_PRICE * (10_000 + move[i]) / 10_000;
+            Day memory right = _listedNextMorning(price, price);
+            vm.revertToState(snap);
+            assertEq(right.ref, price);
+            assertLt(right.trader, -1_000e6, "the obvious side loses on the right strikes");
+            Day memory got = _listedNextMorning(NVDA_PRICE, price);
+            vm.revertToState(snap);
+            _assertSame(got, right, string.concat("overnight ", vm.toString(move[i]), " bps"));
         }
     }
 
@@ -133,8 +162,6 @@ contract GapReferenceTest is ListingRuns {
             assertEq(friVoid, uint8(ISettlementOracle.VoidReason.BAD_PRICE), name);
             _assertSame(got[0], right[0], string.concat(name, ", MON"));
             _assertSame(got[1], right[1], string.concat(name, ", TUE"));
-            assertGt(got[0].refRound, 0, string.concat(name, ": MON lists from the feed"));
-            assertEq(got[1].refRound, 0, string.concat(name, ": TUE is back on the previous close"));
         }
     }
 }

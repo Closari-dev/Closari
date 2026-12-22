@@ -63,7 +63,6 @@ contract SplitReferenceTest is ListingRuns {
         assertEq(uint8(plain.split), uint8(ISettlementOracle.VoidReason.NONE), "no split: no void");
         assertEq(plain.ref[0], NVDA_PRICE);
         assertEq(plain.ref[1], MON_PRICE);
-        assertEq(uint256(plain.refRound[0]) + plain.refRound[1], 0, "no split: both references are previous closes");
         assertLt(plain.trader, -1_000e6, "NO on every market loses on the right strikes");
 
         uint256[2][3] memory split = [[uint256(10), 1], [uint256(3), 2], [uint256(1), 2]];
@@ -76,8 +75,8 @@ contract SplitReferenceTest is ListingRuns {
                 assertEq(s.ref[j], plain.ref[j], string.concat(name, "reference"));
                 assertEq(uint8(s.dayVoid[j]), uint8(plain.dayVoid[j]), string.concat(name, "day void"));
             }
-            assertGt(s.refRound[0], 0, string.concat(name, "D+1 takes its reference from the feed"));
-            assertEq(s.refRound[1], 0, string.concat(name, "D+2 is back on the previous close"));
+            assertEq(s.refRound[0], plain.refRound[0], string.concat(name, "D+1 reference round"));
+            assertEq(s.refRound[1], plain.refRound[1], string.concat(name, "D+2 reference round"));
             assertEq(s.edges, plain.edges, string.concat(name, "strikes"));
             assertEq(s.trader, plain.trader, string.concat(name, "trader"));
             assertEq(s.pool, plain.pool, string.concat(name, "pool"));

@@ -9,7 +9,7 @@ import {SettlementFixture} from "./utils/SettlementFixture.sol";
 /// @notice One day end to end with the real factory, markets and oracle; then the next day lists from the oracle's
 ///         close with no feed read (M1 obligation 1).
 contract SettlementE2ETest is SettlementFixture {
-    function test_listTradeCloseSettleClaimSweep_thenNextDayListsFromTheClose() public {
+    function test_listTradeCloseSettleClaimSweep_thenNextDayLists() public {
         address[] memory mk = _listAndFund();
         assertEq(mk.length, 7);
         LMSRMarket above = LMSRMarket(mk[3]); // +150 bps strike, 191.00
@@ -38,10 +38,11 @@ contract SettlementE2ETest is SettlementFixture {
         assertEq(range.claim(alice), 10e6);
 
         vm.warp(MON_OPEN - 3 hours);
+        uint80 rid = _post(s + 1);
         vm.prank(lister);
         factory.listDay(address(nvda), MON);
         IMarketFactory.DayInfo memory mon = factory.dayInfo(address(nvda), MON);
-        assertEq(mon.refPrice8, s);
-        assertEq(mon.refRoundId, 0, "a previous close carries no round id");
+        assertEq(mon.refPrice8, s + 1, "the latest round, not the close");
+        assertEq(mon.refRoundId, rid);
     }
 }

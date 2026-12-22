@@ -103,7 +103,7 @@ export class MockRounds {
     return writes.length;
   }
 
-  /** Before a listing: a feed with no round in MOCK_FRESH_SEC gets one at `now` with its last answer, so a bootstrap
+  /** Before a listing: a feed with no round in MOCK_FRESH_SEC gets one at `now` with its last answer, so the
    *  reference (spec §8) is fresh. True when a round was written. */
   async ensureFresh(io: MockIo, feed: Address, now: number): Promise<boolean> {
     const latest = await readLatest(io.reader, feed);

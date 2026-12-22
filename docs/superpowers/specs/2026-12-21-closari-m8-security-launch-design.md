@@ -123,7 +123,7 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D51 | Chainlink cross-check | Retired: Chainlink is the settlement source (Chainlink settlement design C1). Whether to contact the feed operator is a team choice and does not block launch | Backend §13 item 7 |
 | D52 | Fork block | CI pins `FORK_BLOCK` once an archive RPC secret exists; until then fork tests run at `latest` | M1 §7.1 |
 | D53 | Nightly replay | The nightly job replays the newest trading day with the public RPC; it adds token state when the archive RPC secret exists | Backend §10 item 10; amended by the Chainlink settlement design |
-| D54 | Listing after a void streak | Retired: the listing reference falls back to the proxy's latest round behind staleness and scale guards, so no listing waits for the session (Chainlink settlement design §8) | M4 §10 Hermes-mode item |
+| D54 | Listing after a void streak | Retired: the listing reference is always the proxy's latest round, behind its guards, so no listing waits for the session (Chainlink settlement design §8) | M4 §10 Hermes-mode item |
 
 ## 4. Sub-milestones and order
 
@@ -284,9 +284,8 @@ the public RPC, as the fork job already shows. The collectors use the scan's sma
 ### 6.4 Layers
 
 1. **TypeScript reference** (`apps/replay` on `@closari/core`): per token-day in order, the close round by rule,
-   the guards, strikes from the listing reference (the settlement of the trading day directly before, or the feed's round
-   when that day has no usable close or the multiplier has changed, settlement design C15 and C32) through core's strike
-   reference, each market's outcome or void.
+   the guards, strikes from the listing reference (the feed's latest round at the day's listing, settlement design C15)
+   through core's strike reference, each market's outcome or void.
 2. **Logic replay** (`contracts/test/ReplayLogic.t.sol`, no RPC): the real system with `MockProxy` fed the
    dataset's rounds and phases; lists each day, warps past the bell and the settle delay (`SETTLE_DELAY`, 300 s),
    settles with the hint the keeper's `findCloseRound` would give, writes every result to `replay/out/`.
@@ -523,7 +522,8 @@ team item. The live launch check confirms that every address shows verified sour
 2. **Deploy.** The user broadcasts `DeployMainnet` from the fresh deployer on a hardware or offline signer. Then
    `PostDeploy`, verification, and the deployer key is retired.
 3. **Configure.** The owner multisig proposes the launch batch with canary budgets (50 USDG per market, D26); 48 h
-   later anyone executes; `PostConfig`; the treasury funds the bounty balance; the seed multisig deposits.
+   later anyone executes; `PostConfig`; the treasury funds the bounty balance; the seed multisig deposits. Every tick
+   leaves the token well above 20 ticks (settlement design §8): below that it cannot list, and a new tick takes 48 h.
 4. **Services.** Indexer from the deploy block, API, keeper and hot spare on separate infrastructure, MCP; status
    page shows the cursor at the head; `launch:check --live` passes.
 5. **Canary day.** One trading day at canary budgets. Pass: every token-day settles from a round with no void other
@@ -538,6 +538,14 @@ team item. The live launch check confirms that every address shows verified sour
 - **Services.** Relay kill switch, keeper stop, API geofence to `strict`, site banner.
 - **Safety stops** (Backend §12): a recompute mismatch, an I1, I2 or I7 alert, the day-void stop or the void-loss
   stop: pause listings, then investigate.
+- **A listing is refused.** `ReferenceStale`: the feed has not written for 87,300 s; over a weekend wait for Sunday
+  20:00 ET, on a weekday check the feed. `BadReferencePrice`: compare the answer with the market. Below 20 ticks: propose
+  a smaller tick (48 h). Beyond a factor of 2 of the previous close: after a real move nothing is needed, the next day
+  lists; with a wrong feed the guardian skips the days (`setSkip`) until it is right.
+- **After a `BAD_PRICE` void.** No close bounds the next listing. Check the feed at once, and skip the next day while its
+  answer is wrong.
+- **A split of a listed token.** Read the feed's rounds around it before the next day is listed (`security/triage.md`,
+  "The feed's rounds across a split"); skip that day until this is done.
 - **Bad proposal.** The owner or guardian multisig cancels it inside the 48 h window.
 - **Rollback.** Contracts are immutable. A logic fault means pause listings, let live markets end, deploy a new
   version with a new manifest, and point services at it; old markets run to completion.
@@ -561,7 +569,7 @@ team item.
 | `README.md` | What Closari is, the commit pin and tag, how to build and run every suite, toolchain versions |
 | `scope.md` | In-scope files with line counts and sha256 (D44); out of scope: vendored interfaces, mocks, `DeployLocal`, services unless chosen |
 | `threat-model.md` | Actors, trust assumptions and T1 to T13 restated for the code as built (a public paraphrase of Backend §7 and §8) |
-| `known-issues.md` | Every accepted residual: the `triage.md` rows (coverage artefacts, buy gas, `CL_GAS` stipend, an aggregator switch inside the settle window, an SVR cutoff above the settle delay, a listing held back after a day without a usable close, delisting needing a live feed, the launch token's own rules, and the open assumption about a feed's rounds across a split), LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, the ±0.5% precision of the Chainlink price at the bell, the higher void rates (Chainlink settlement design §6.3), a single source with no cross-check, the proxy owner's power over the feed (aggregator changes, an access controller, the deviation threshold), the `updatedAt` rule excluding rounds observed before the bell but written after it, an aggregator address registered as a feed (rejected by the proxy-shape check), sequencer timestamps, USDG issuer controls, the indexer owner's privileges |
+| `known-issues.md` | Every accepted residual: the `triage.md` rows (coverage artefacts, buy gas, `CL_GAS` stipend, an aggregator switch inside the settle window, an SVR cutoff above the settle delay, a listing held back by the reference guards, delisting needing a live feed, the launch token's own rules, and the open assumption about a feed's rounds across a split), LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, the ±0.5% precision of the Chainlink price at the bell, the higher void rates (Chainlink settlement design §6.3), a single source with no cross-check, the proxy owner's power over the feed (aggregator changes, an access controller, the deviation threshold), the `updatedAt` rule excluding rounds observed before the bell but written after it, an aggregator address registered as a feed (rejected by the proxy-shape check), sequencer timestamps, USDG issuer controls, the indexer owner's privileges |
 | `invariants.md` | I1 to I17: statement, where asserted, which suite and handler |
 | `outcome-labels.md` | The §5.6 audit table |
 | `deployment-diff.md` | `DeployLocal` against `DeployMainnet`: mocks replaced, timelock delay and roles, seed moved out, supply and parameters from the manifest, predicted addresses |
@@ -701,7 +709,7 @@ merge row are what it added.
 | Static | `check-static.ts` unit tests on sample Slither and Wake reports: a triaged finding passes, an untriaged medium fails, a changed location fails |
 | Coverage | Per-file floor on a sample lcov: one file under 90% fails even when the total passes |
 | Outcome labels | The vector file in core, site, API and MCP suites |
-| Chainlink gates | Fork round location on the real SPY and NVDA proxies; the proxy shape and the aggregator agreeing with its proxy on every launch proxy; a bootstrap listing against a real proxy at `latest`; the D10 feed check on recorded answers (unit) and live in the fork job |
+| Chainlink gates | Fork round location on the real SPY and NVDA proxies; the proxy shape and the aggregator agreeing with its proxy on every launch proxy; a listing against a real proxy at `latest`; the D10 feed check on recorded answers (unit) and live in the fork job |
 | Replay | §6.8 |
 | Services | Upgrade suites; RLS role tests (the API cannot write indexer rows or keys); snapshot consistency under a concurrent indexer commit; index presence; alert-code literal check; config refusals on 4663; keeper pre-4663 items each with a unit or e2e test; restore drill |
 | Deploy | `DeployMainnet` refusals (wrong chain, nonce not 0, used multisig, shared owner, wrong threshold, codehash mismatch, delay under 48 h); prediction equals deployment; `PostDeploy` and `PostConfig` on the CI dry run; a planted wrong value in each manifest section fails `PostConfig` |
@@ -788,7 +796,8 @@ user broadcast.
   test. A decommissioned proxy can be delisted only by pointing the asset at another live proxy in the same call
   (`triage.md`, "Delisting needs a live feed").
 - **Heartbeat and schedule.** A feed that stops for more than about 24 h voids the day `STALE`. Feeds do not write
-  from Friday 20:00 to Sunday 20:00 ET; no close falls in that gap, but a bootstrap listing can wait for Sunday.
+  from Friday 20:00 to Sunday 20:00 ET; no close falls in that gap, but a listing made in it can have to wait for
+  Sunday evening.
 - **Write delay.** A round observed before the bell and written after it does not count. One step at most.
 - **Template and gates.** The template and void gates are controller defaults fitted to one 117-day window; the
   replay on the launch window can move them through the timelock before launch.

@@ -16,7 +16,7 @@ interface IMarketFactory {
         uint64 closeTs; // snapshotted from the calendar at listing; never re-read
         address clFeed; // the asset's Chainlink proxy, snapshotted at listing; never re-read
         uint16 tieBandBps; // the asset's tie band, snapshotted at listing; never re-read
-        uint80 refRoundId; // the proxy round of a bootstrap reference; 0 when the reference is a previous close
+        uint80 refRoundId; // the proxy round that refPrice8 is the answer of
         uint256 multiplierSnapshot; // token.uiMultiplier() at listing, 1e18
         int64 refPrice8; // token-terms reference used for strikes
         address[] markets; // positional by template index; address(0) = not listed
@@ -74,11 +74,10 @@ interface IMarketFactory {
     /// now >= closeTs of the previous trading day (looked up within 10 days; no bound if none exists);
     /// not listed yet; not skipped; !oraclePaused(); no pending multiplier change with effectiveAt <= closeTs + 3600;
     /// pool has no matured unprocessed withdrawals; the previous trading day, if it was listed, is final
-    /// (PreviousDayNotFinal). Reference: that day's close if the day was listed and is not void and the token's
-    /// multiplier has not changed since it was listed. In every other case, never an older close, the asset proxy's
-    /// latestRoundData() with 0 < answer <= int64 max (BadReferencePrice), updatedAt <= now and
-    /// now - updatedAt <= CL_STALE_MAX (ReferenceStale) and 20 × tickPrice8 <= answer <= 1,000,000 × tickPrice8
-    /// (BadReferencePrice).
+    /// (PreviousDayNotFinal). Reference: the asset proxy's latestRoundData() with 0 < answer <= int64 max
+    /// (BadReferencePrice), updatedAt <= now and now - updatedAt <= CL_STALE_MAX (ReferenceStale),
+    /// 20 × tickPrice8 <= answer <= 1,000,000 × tickPrice8 and, when the previous trading day was listed and is not
+    /// void, half its close <= answer <= twice its close (BadReferencePrice). A close is never the reference itself.
     /// Reverts NoMarketsOpened if every template market is skipped; no bounty is paid and the day stays listable.
     function listDay(address token, uint32 dayId) external returns (address[] memory markets);
 

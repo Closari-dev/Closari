@@ -47,7 +47,7 @@ to ±0.5%. Each winning share pays **1 USDG**.
 chance on YES. Buying 100 YES costs 62.41 USDG plus a 0.50% fee (62.72 USDG in total). If NVDA settles above
 $191.00, the shares pay 100.00 USDG.
 
-**A range ladder.** _"Where will TSLA close today?"_ Three buckets around the previous settlement price,
+**A range ladder.** _"Where will TSLA close today?"_ Three buckets around the token's price when the day was listed,
 **under $394 · $394–$406 · $406 and over**. The bucket the settlement price lands in pays 1 USDG per share.
 
 Strikes are quoted per **token**, which is what the chain's price feeds track. Tokens fold in dividends through a
@@ -58,7 +58,7 @@ every strike.
 
 | Day D (Eastern Time) | What happens |
 |---|---|
-| After D−1 closes | Anyone can list day D: 7 markets per token, strikes centred on the last settlement price |
+| After D−1 closes | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment |
 | Until 15:20 | Trading around the clock at the 0.50% base fee |
 | 15:20 – 15:50 | The fee ramps up linearly, by up to an extra 2.50% |
 | **15:50** | Trading halts |

@@ -170,10 +170,10 @@ describe("listing (spec §6.4, §8)", () => {
     expect(S.rangeBucketNarrow([9_850_000_000n, 10_000_000_000n], 50)).toBe(false); // exactly three bands
     expect(S.rangeBucketNarrow([10_000_000_000n], 50)).toBe(false);
   });
-  test("bootstrap reference guards: price, then staleness, then scale", () => {
+  test("listing reference guards: price, then staleness, then scale", () => {
     const t = 50_000_000n;
     const r = (answer: bigint, updatedAt = C - 60) =>
-      S.bootstrapReference({ answer, updatedAt, now: C, tickPrice8: t });
+      S.listingReference({ answer, updatedAt, now: C, tickPrice8: t, prevClose8: null });
     expect(r(18_812_000_000n)).toBeNull();
     expect(r(0n)).toBe("BadReferencePrice");
     expect(r(S.INT64_MAX + 1n)).toBe("BadReferencePrice");
@@ -184,6 +184,24 @@ describe("listing (spec §6.4, §8)", () => {
     expect(r(1_000_000_000n)).toBeNull();
     expect(r(50_000_000_000_000n)).toBeNull();
     expect(r(50_000_000_000_001n)).toBe("BadReferencePrice");
+  });
+  test("listing reference: the previous close bounds the answer by a factor of 2, inclusive", () => {
+    const r = (answer: bigint, prevClose8: bigint | null) =>
+      S.listingReference({
+        answer,
+        updatedAt: C - 60,
+        now: C,
+        tickPrice8: 50_000_000n,
+        prevClose8,
+      });
+    const close = 19_000_000_001n;
+    expect(r(17_000_000_000n, close)).toBeNull(); // a move, never replaced by the close
+    expect(r(9_500_000_000n, close)).toBe("BadReferencePrice");
+    expect(r(9_500_000_001n, close)).toBeNull();
+    expect(r(9_500_000_000n, close - 1n)).toBeNull(); // half of an even close, exactly
+    expect(r(38_000_000_002n, close)).toBeNull();
+    expect(r(38_000_000_003n, close)).toBe("BadReferencePrice");
+    expect(r(38_000_000_003n, null)).toBeNull(); // the day before was not listed or is void
   });
 });
 

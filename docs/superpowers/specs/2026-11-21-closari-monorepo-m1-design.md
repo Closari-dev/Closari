@@ -127,10 +127,10 @@ After M1, changing an interface needs an "Interface change" entry appended to th
   7. `!oraclePaused()`;
   8. no pending multiplier change with `effectiveAt ≤ closeTs + 3600`;
   9. the pool has no matured, unprocessed queue;
-  10. the reference walk looks back up to 3 trading days: a listed day that is not final reverts `PreviousDayNotFinal`; a final day with `dayVoid == NONE` gives the reference; a voided or unlisted day is skipped (superseded 2026-12-22 by the Chainlink settlement design §8 and C15: one day back only, the trading day directly before; when it has no usable close, the proxy's latest round). If no reference is found, `refPythUpdate` is parsed and must have `|publishTime − now| ≤ 120 s` and `conf/price ≤ 0.5%`.
+  10. the reference walk looks back up to 3 trading days: a listed day that is not final reverts `PreviousDayNotFinal`; a final day with `dayVoid == NONE` gives the reference; a voided or unlisted day is skipped (superseded 2026-12-22 by the Chainlink settlement design §8 and C15: the reference is always the proxy's latest round; the trading day directly before must be final if it was listed, and its close only bounds the answer by a factor of 2). If no reference is found, `refPythUpdate` is parsed and must have `|publishTime − now| ≤ 120 s` and `conf/price ≤ 0.5%`.
   11. at least one template market opens, else `NoMarketsOpened` (see Interface change log).
 - **Snapshots into `DayInfo`:** `createdTs`, `openTs`, `closeTs`, `pythId`, `clFeed`, `multiplierSnapshot = uiMultiplier()` and `refPrice8`. Nothing in `DayInfo` is re-read later (I17).
-- **Reference price:** `ref = prevClose.price8 × currentMultiplier / prevSnapshot`. This is the factory's one allowed use of a multiplier in arithmetic, together with `_toTokenTerms` in M3 (I11). Superseded 2026-12-22 by the Chainlink settlement design §8 and C32: a close is a token price, which a share split does not move, so the close of the trading day directly before is used as stored while the multiplier is the one that day was listed with. In every other case the reference is the Chainlink proxy's latest round. No multiplier appears in contract arithmetic.
+- **Reference price:** `ref = prevClose.price8 × currentMultiplier / prevSnapshot`. This is the factory's one allowed use of a multiplier in arithmetic, together with `_toTokenTerms` in M3 (I11). Superseded 2026-12-22 by the Chainlink settlement design §8 and C32: the reference is always the Chainlink proxy's latest round, a token price, which a share split does not move. No multiplier appears in contract arithmetic.
 - **Strikes** come from `lib/StrikeMath.sol`: `roundHalfUp(ref × (10_000 + k) / 10_000, tickPrice8)`. Duplicates collapse, and the result must be strictly increasing. RANGE uses `edgeBps`, giving `n = edges + 1` buckets. UPDOWN has no edge at listing.
 - **Clones:** `LibClone.cloneDeterministic(marketImpl, keccak256(abi.encode(token, dayId, index)))`, then `initialize(Config, pool, oracle, router, staking)`. Each market gets `budget` from its `Asset` field for its kind and `b = floor(budget × 1e18 / (lnWad(n) + 1))`.
 - **Budgets:** for each template index, the factory calls `pool.allocate(predicted, budget)` inside `try`/`catch`, using the predicted clone address. Only if that succeeds does it deploy and initialise the clone. A refused allocation leaves no clone, and that index stays empty. Indices are positional, so every address remains predictable. The rest of the day still lists. A view `predictMarket(token, dayId, index)` exposes the addresses before listing.
@@ -394,3 +394,16 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
   C15; found by the review of the C32 change).
 - Affects: M4 keeper (a listing after a day without a usable close needs a fresh round, `ReferenceStale` until then),
   M8a replay (the same token-days take their reference from the feed, with that round's id in `refRoundId`).
+
+### 2026-12-22 — IMarketFactory.listDay and DayInfo.refRoundId: comments only, the reference is always the feed's round
+
+- Change: NatSpec only, no ABI change. Replaces the reference rule of the two entries before this one. `listDay`: the
+  reference is always the asset proxy's latest round, with the guards as they were. The close of the trading day directly
+  before only bounds it: when that day was listed and is not void, an answer below half or above twice its close reverts
+  `BadReferencePrice`. `PreviousDayNotFinal` stays. `refRoundId` is the reference's round in every listing, never 0.
+- Why: a listing can be hours late, and the close of the day before is then hours old. After an overnight move of 5% a
+  trader who bought the obvious side of every market still took the pool's budgets (Chainlink settlement spec §8, C15).
+  No multiplier is compared any more: a token price does not jump in a split (C32).
+- Affects: M4 keeper (every listing needs a round at most 87,300 s old), M5a bundles and the verifier (`refRoundId` is
+  never 0 on a day listed under this rule; no reader treats 0 in a special way), M5b and M6 texts that say the strikes
+  are set around the previous close, M8a replay (the reference of a token-day is the latest round at its listing).
