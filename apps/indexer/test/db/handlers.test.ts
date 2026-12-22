@@ -188,7 +188,7 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
 
   test("a trade at or after haltTs is stored and raises lateTrade (I7)", async () => {
     const ix = await testCtx(t, scenarioReader());
-    const late = 3_000; // T0 + 36,000 s is after haltTs = close − 600
+    const late = 750; // T0 + 9,000 s is the open: haltTs, the earliest second without trading
     const r = await ingestPage(ix, {
       from: BigInt(S.lastBlock + 1),
       to: BigInt(late),
