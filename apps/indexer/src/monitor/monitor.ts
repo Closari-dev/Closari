@@ -7,8 +7,11 @@ import {
   bundleFindings,
   dayVoidRolling,
   dayVoidStop,
+  FEED_ALERTS,
+  type FeedRow,
   type FeedState,
   feedFindings,
+  feedUnmeasured,
   headGap,
   inTradingWindow,
   LagTracker,
@@ -19,6 +22,7 @@ import {
   poolSolvency,
   secondaryDown,
   settledPhaseChangeAt,
+  stepFinding,
   stepWindowStart,
   voidLossStop,
 } from "./checks.ts";
@@ -83,9 +87,14 @@ export class MonitorRun {
     this.ix.alerts.sink.raise(f.key, f.msg, { code: f.code, severity: f.severity, ...f.detail });
   }
 
-  /** Raises every finding, then resolves this prefix's open alerts that were not raised now (spec D27). */
-  async raiseAndSettle(prefix: string, findings: (Finding | null)[]): Promise<void> {
-    const active = new Set<string>();
+  /** Raises every finding, then resolves this prefix's open alerts that were not raised now (spec D27), except those in
+   *  `unmeasured`: this run cannot tell whether they are over. */
+  async raiseAndSettle(
+    prefix: string,
+    findings: (Finding | null)[],
+    unmeasured: Iterable<string> = [],
+  ): Promise<void> {
+    const active = new Set(unmeasured);
     for (const f of findings) {
       if (!f) continue;
       active.add(f.key);
@@ -150,7 +159,7 @@ async function trackPhase(
   if (next !== prev) await setState(ix.sql, phaseKey(feed), next);
   return next;
 }
-/** Median steps are measured at most hourly: walking 5 trading days of rounds costs up to 2,000 reads per feed. */
+/** A feed's median step is measured at most hourly: walking 5 trading days of rounds costs up to 2,000 reads. */
 const STEP_EVERY_S = 3_600;
 const STEP_MAX_READS = 2_000;
 
@@ -276,11 +285,14 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
       );
     },
   };
-  let stepsAt = 0;
-  const steps = new Map<Address, number | null>();
+  /** Each feed's last measured step and the head's time then. In memory only: after a restart no step is known until the
+   *  next walk, and an open step alert waits for it. */
+  const steps = new Map<Address, { at: number; bps: number }>();
   /** Spec §11.6. Runs every 5 minutes at any hour (only the feed-age alert is limited to the trading window), so an
    *  aggregator switch during a day's settle window, (C, C + 2 h], is seen within minutes and stays raised for a day;
-   *  the settlement records catch a switch the poll missed (spec §16). */
+   *  the settlement records catch a switch the poll missed (spec §16). A feed that cannot be read holds back no other
+   *  feed and keeps its own open alerts as they are; the run still fails at its end, so a read that keeps failing
+   *  raises `jobFailed:monitor.feeds`. */
   const feeds: Job = {
     name: "monitor.feeds",
     everyMs: 300_000,
@@ -298,39 +310,66 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
       const now = (await ix.reader.block(heads.primary > 0n ? heads.primary : cur.block)).timestamp;
       const run = new MonitorRun(ix);
       await run.load();
-      // Steps are measured only once the database has caught up with the chain, at most hourly.
-      const measure = now - stepsAt >= STEP_EVERY_S && (await inSync(ix, cur.block, heads.primary));
-      const since = stepWindowStart(now);
-      const states: FeedState[] = [];
-      for (const r of await feedRows(ix)) {
-        const latest = await fc.latest(r.feed);
-        const phase = latest ? Number(latest.roundId >> 64n) : null;
-        if (measure)
-          steps.set(r.feed, medianStepBps(await fc.answersSince(r.feed, since, STEP_MAX_READS)));
-        states.push({
-          ...r,
-          unreadable: latest === null,
-          updatedAt: latest?.updatedAt ?? null,
-          phase,
-          accessController: await fc.accessController(r.feed),
-          medianStepBps: steps.get(r.feed) ?? null,
-          lastPhase: phase === null ? null : await trackPhase(ix, r.feed, phase, now),
-          settledPhaseChangeAt: settledPhaseChangeAt(await settledRounds(ix, r.token, r.feed)),
+      let failure: unknown;
+      const failed = (r: FeedRow, read: string, e: unknown) => {
+        ix.log("error", "feed read failed", {
+          ticker: r.ticker,
+          feed: r.feed,
+          read,
+          error: safeErrorText(e),
         });
+        failure ??= e;
+      };
+      const rows = await feedRows(ix);
+      const inSession = inTradingWindow(now);
+      const states: FeedState[] = [];
+      const unmeasured = new Set<string>();
+      for (const r of rows) {
+        try {
+          const latest = await fc.latest(r.feed);
+          const phase = latest ? Number(latest.roundId >> 64n) : null;
+          states.push({
+            ...r,
+            unreadable: latest === null,
+            updatedAt: latest?.updatedAt ?? null,
+            phase,
+            accessController: await fc.accessController(r.feed),
+            medianStepBps: steps.get(r.feed)?.bps ?? null,
+            lastPhase: phase === null ? null : await trackPhase(ix, r.feed, phase, now),
+            settledPhaseChangeAt: settledPhaseChangeAt(await settledRounds(ix, r.token, r.feed)),
+          });
+        } catch (e) {
+          failed(r, "state", e);
+          for (const code of FEED_ALERTS) unmeasured.add(`${code}:${r.feed}`);
+        }
       }
-      if (measure) stepsAt = now;
-      const fs = feedFindings(states, now, inTradingWindow(now));
-      for (const p of [
-        "feedUnreadable:",
-        "feedStale:",
-        "feedAccessController:",
-        "feedPhaseChange:",
-        "feedStepAboveBand:",
-      ])
+      for (const key of feedUnmeasured(states, inSession)) unmeasured.add(key);
+      const fs = feedFindings(states, now, inSession);
+      for (const code of FEED_ALERTS)
         await run.raiseAndSettle(
-          p,
-          fs.filter((f) => f.key.startsWith(p)),
+          `${code}:`,
+          fs.filter((f) => f.code === code),
+          unmeasured,
         );
+      // The steps come last, so a slow or failing walk holds back no alert above. Only once the database has caught up
+      // with the chain, and at most hourly per feed; a walk that failed, or found no step, is tried again next run.
+      if (await inSync(ix, cur.block, heads.primary)) {
+        const since = stepWindowStart(now);
+        for (const r of rows) {
+          if (now - (steps.get(r.feed)?.at ?? 0) < STEP_EVERY_S) continue;
+          try {
+            const bps = medianStepBps(await fc.answersSince(r.feed, since, STEP_MAX_READS));
+            if (bps === null) continue;
+            steps.set(r.feed, { at: now, bps });
+            const f = stepFinding(r, bps);
+            if (f) await run.raise(f);
+            else await run.resolve(`feedStepAboveBand:${r.feed}`);
+          } catch (e) {
+            failed(r, "steps", e);
+          }
+        }
+      }
+      if (failure !== undefined) throw failure;
     },
   };
   return [cheap, sweep, feeds];

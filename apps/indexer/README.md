@@ -18,6 +18,8 @@ Every final day gets a settlement record (Chainlink round evidence), verified at
 
 The monitor reads each listed asset's Chainlink proxy on its own loop and checks every settlement record. Alert lines carry the code below; `GET /v1/status` lists the open ones.
 
+A feed that cannot be read (an RPC error) holds back no other feed; three failed runs in a row raise `jobFailed:monitor.feeds`. A feed alert resolves only when the feed is measured again: while its proxy cannot be read, or its step has not been measured since a restart, its open alerts stay as they are.
+
 | Code                   | Severity     | Raised when                                                                                                                                 |
 | ---------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `feedUnreadable`       | warn         | The proxy reverts on `latestRoundData`                                                                                                      |
