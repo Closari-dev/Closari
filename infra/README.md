@@ -173,7 +173,7 @@ Switches: `sudo systemctl stop closari-testnet` closes the network to visitors a
 
 The API's relay is a second way to the chain. On chain 31337 it refuses signed trades of anvil's ten public accounts, whose keys everyone knows.
 
-Watch while it is public: `du -h /opt/closari/devnet/state.json`, `systemctl status closari-devnet closari-testnet` (memory), and `journalctl -u closari-testnet` for `"level":"error"` (a faucet with too little test ETH says so). anvil never forgets a block, so its memory and `state.json` only grow; a `REDEPLOY=1` starts small again.
+Watch while it is public: `du -h /opt/closari/devnet/state.json`, `systemctl status closari-devnet closari-testnet` (memory), and `journalctl -u closari-testnet` for `"level":"error"` (a faucet with too little test ETH says so). anvil never forgets a block, so its memory and `state.json` only grow, by about 40 MB and 30 MB a day without visitors (measured on a development machine). Transactions add about four times their size to the file, 180 MB a day at the most with the default `SEND_PER_DAY_TOTAL`, and the whole file is written every minute. A `REDEPLOY=1` starts small again.
 
 #### Real prices on the test network
 

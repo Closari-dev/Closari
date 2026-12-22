@@ -21,6 +21,8 @@ export type TestnetConfig = {
   rpcPerMinute: number;
   sendPerMinute: number;
   sendPerMinuteTotal: number;
+  sendPerDay: number;
+  sendPerDayTotal: number;
   maxInflight: number;
   logRangeMax: number;
   maxTxGas: bigint;
@@ -83,6 +85,8 @@ export function loadTestnetConfig(env: Record<string, string | undefined>): Test
     rpcPerMinute: r.int("RPC_PER_MINUTE", 600, 200),
     sendPerMinute: r.int("SEND_PER_MINUTE", 20, 20),
     sendPerMinuteTotal: r.int("SEND_PER_MINUTE_TOTAL", 120, 20),
+    sendPerDay: r.int("SEND_PER_DAY", 300, 1),
+    sendPerDayTotal: r.int("SEND_PER_DAY_TOTAL", 20_000, 1),
     maxInflight: r.int("MAX_INFLIGHT", 6, 1),
     logRangeMax: r.int("LOG_RANGE_MAX", 5_000, 1),
     maxTxGas,

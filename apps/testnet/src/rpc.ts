@@ -3,6 +3,7 @@ import type { RateLimiter } from "@closari/api/limits";
 import { type Logger, safeErrorText } from "@closari/service";
 import type { Hex } from "viem";
 import type { TestnetConfig } from "./config.ts";
+import type { DayCount } from "./day-count.ts";
 import { badParams, CODE, RpcError, refused } from "./errors.ts";
 import { type LogRequest, METHODS } from "./methods.ts";
 import { checkRawTx } from "./raw-tx.ts";
@@ -18,11 +19,18 @@ const NONCE_AHEAD = 8;
 export type RpcDeps = {
   cfg: Pick<
     TestnetConfig,
-    "rpcPerMinute" | "sendPerMinute" | "sendPerMinuteTotal" | "logRangeMax" | "maxTxGas"
+    | "rpcPerMinute"
+    | "sendPerMinute"
+    | "sendPerMinuteTotal"
+    | "sendPerDay"
+    | "sendPerDayTotal"
+    | "logRangeMax"
+    | "maxTxGas"
   >;
   node: Pick<Upstream, "request">;
   gate: Gate;
   limiter: RateLimiter;
+  days: DayCount;
   targets: Pick<Targets, "check">;
   log: Logger;
   now: () => number;
@@ -71,9 +79,7 @@ export async function handleRpc(
     if (!one.ok) return limited(one.retryAfter);
     if (sends === 0) return null;
     const mine = d.limiter.take(client, "send", d.cfg.sendPerMinute, sends);
-    if (!mine.ok) return limited(mine.retryAfter);
-    const all = d.limiter.take("*", "send", d.cfg.sendPerMinuteTotal, sends);
-    return all.ok ? null : limited(all.retryAfter);
+    return mine.ok ? null : limited(mine.retryAfter);
   };
   if (text === null)
     return (
@@ -120,7 +126,7 @@ export async function handleRpc(
       const result = await d.gate.run(client, async () => {
         if (d.now() > deadline)
           throw new RpcError(CODE.LIMIT, "The test network is busy. Try again in a moment.");
-        return answer(d, i.method, i.params, budget);
+        return answer(d, client, i.method, i.params, budget);
       });
       out.push({ jsonrpc: "2.0", id: i.id, result });
     } catch (e) {
@@ -144,6 +150,7 @@ function limited(retryAfter: number): RpcReply {
 
 async function answer(
   d: RpcDeps,
+  client: string,
   method: string,
   params: readonly unknown[],
   budget: Budget,
@@ -154,7 +161,7 @@ async function answer(
   if (plan.kind === "local") return plan.result;
   if (plan.kind === "forward") return d.node.request(method, plan.params, budget);
   if (plan.kind === "logs") return logs(d, plan.request, budget);
-  return send(d, plan.raw);
+  return send(d, client, plan.raw);
 }
 
 async function logs(d: RpcDeps, q: LogRequest, budget: Budget): Promise<unknown> {
@@ -179,11 +186,25 @@ async function logs(d: RpcDeps, q: LogRequest, budget: Budget): Promise<unknown>
   return d.node.request("eth_getLogs", [{ ...span, ...rest }], budget);
 }
 
-async function send(d: RpcDeps, raw: Hex): Promise<unknown> {
+async function send(d: RpcDeps, client: string, raw: Hex): Promise<unknown> {
   const tx = await checkRawTx(raw, d.cfg.maxTxGas);
   await d.targets.check(tx.to, tx.data);
   const next = Number(await d.node.request("eth_getTransactionCount", [tx.from, "pending"]));
   if (tx.nonce > next + NONCE_AHEAD)
     throw refused(`its nonce is too high; the next one is ${next}`);
+  const balance = BigInt((await d.node.request("eth_getBalance", [tx.from, "latest"])) as string);
+  // The node's own words, which wallets and the site know.
+  if (balance < tx.cost) throw refused("insufficient funds for gas * price + value");
+  // These limits count only what would be sent: junk must not use up what all visitors share.
+  const day = d.days.take(client, d.cfg.sendPerDay, d.cfg.sendPerDayTotal);
+  if (day === "client")
+    throw new RpcError(CODE.LIMIT, "This connection has sent its transactions for today.");
+  if (day === "all")
+    throw new RpcError(
+      CODE.LIMIT,
+      "The test network has taken today's transactions. Come back tomorrow.",
+    );
+  const all = d.limiter.take("*", "send", d.cfg.sendPerMinuteTotal, 1);
+  if (!all.ok) throw new RpcError(CODE.LIMIT, "The test network is busy. Try again in a minute.");
   return d.node.request("eth_sendRawTransaction", [tx.raw]);
 }
