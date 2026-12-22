@@ -1,4 +1,4 @@
-import { isPostgresUrl, POSTGRES_URL_RULE, ServiceConfigError } from "@closari/service";
+import { hideUrl, isPostgresUrl, POSTGRES_URL_RULE, ServiceConfigError } from "@closari/service";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { jsonSafe } from "./codec.ts";
@@ -10,6 +10,7 @@ export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** postgres.js 4 guesses at a malformed URL and connects somewhere (see isPostgresUrl), so it never gets one. */
 function checked(url: string): string {
+  hideUrl(url);
   if (!isPostgresUrl(url))
     throw new ServiceConfigError("database", [`DATABASE_URL ${POSTGRES_URL_RULE}`]);
   return url;

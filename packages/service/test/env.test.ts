@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { envReader, isPostgresUrl, ServiceConfigError } from "../src/env.ts";
+import { safeErrorText } from "../src/errors.ts";
 
 describe("envReader", () => {
   test("reads values and collects every problem", () => {
@@ -69,5 +70,27 @@ describe("a Postgres URL", () => {
     const r = envReader({});
     expect(r.postgres("DATABASE_URL")).toBe("");
     expect(r.problems).toEqual(["DATABASE_URL is required"]);
+  });
+});
+
+describe("a URL that a service reads from its settings", () => {
+  test("no error text shows a part of it, whichever setting it is and whoever reads it", () => {
+    const r = envReader({
+      RPC_URL: "https://one.envtest.invalid/v2/0neS3cretKey",
+      ALERT_WEBHOOK_URL: " https://two.envtest.invalid/hook/Tw0S3cretKey ",
+      DATABASE_URL: "postgres://closari:Thr33S3cret@db.envtest.invalid:5432/closari",
+      SITE_NOTE: "see https://four.envtest.invalid/F0urS3cretKey",
+      UNREAD_URL: "https://five.envtest.invalid/F1veUnreadKey",
+    });
+    r.req("RPC_URL");
+    r.str("ALERT_WEBHOOK_URL");
+    r.postgres("DATABASE_URL");
+    r.str("SITE_NOTE");
+    const text = safeErrorText({
+      shortMessage:
+        "one.envtest.invalid/v2/0neS3cretKey two.envtest.invalid Tw0S3cretKey Thr33S3cret F0urS3cretKey F1veUnreadKey",
+    });
+    expect(text).not.toMatch(/0neS3|Tw0S3|Thr33|F0urS3|one\.env|two\.env/);
+    expect(text).toContain("F1veUnreadKey"); // nobody read it
   });
 });

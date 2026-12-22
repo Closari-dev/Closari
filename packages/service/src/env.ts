@@ -1,3 +1,4 @@
+import { hideUrl } from "@closari/core";
 import { type Address, getAddress, isAddress } from "viem";
 
 export type EnvReader = {
@@ -33,6 +34,8 @@ export function envReader(env: Record<string, string | undefined>): EnvReader {
   const problems: string[] = [];
   const str = (k: string) => {
     const v = env[k]?.trim();
+    // Whatever a node or a webhook answers later: no error text may show a part of it.
+    if (v && (v.includes("://") || /(^|_)URL(_|$)/.test(k))) hideUrl(v);
     return v ? v : undefined;
   };
   const req = (k: string) => {
