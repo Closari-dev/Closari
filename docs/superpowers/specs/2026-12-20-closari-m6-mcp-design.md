@@ -26,6 +26,8 @@ build trades and claims, and relay a signed trade. Every tool is a thin wrapper 
 ## 2. Decisions taken
 
 > Superseded by the Chainlink settlement design (`2026-12-21-closari-chainlink-settlement-design.md`): D13 (the verifier levels, §11.5).
+>
+> Amended by the same design: D32. In `api` mode with the chain configured, `closari_get_settlement` also reads the day's Chainlink feed, to check the record against it (§11.5). It waits at most 5 seconds; a feed that cannot be read never fails the API path.
 
 Every row is a controller default.
 

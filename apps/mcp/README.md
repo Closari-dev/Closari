@@ -144,7 +144,7 @@ Closari holds no recovery power. A user reaches their funds without any Closari 
 **Modes.** `CLOSARI_MODE` (or `--recovery` on stdio) sets one of three:
 
 - `auto` (default): the API is tried before the chain. When it is unreachable, times out, or a gateway answers 502, 503 or 504 for it (the client retries a read once on a network error or a 502 or 503, never on a timeout), and the chain is configured, the tool runs from the chain, and the API is then skipped for 60 seconds. The result says why. A buy ignores the 60-second skip: `closari_build_trade` with `side: "buy"` always tries the API and gives `RECOVERY_EXITS_ONLY` only when its own API attempt finds the API down.
-- `api`: the API for every tool that has an API path. The chain is read only by the chain-only tools (`closari_build_unstake`, `closari_recovery_info`), which need no API and report mode `recovery`, and, when the chain is configured, by `closari_build_lp_withdraw` for the pool's LP share decimals (see below).
+- `api`: the API for every tool that has an API path. The chain is read only by the chain-only tools (`closari_build_unstake`, `closari_recovery_info`), which need no API and report mode `recovery`, and, when the chain is configured, by `closari_build_lp_withdraw` for the pool's LP share decimals (see below) and by `closari_get_settlement`, which checks the record against the Chainlink feed.
 - `recovery`: the API is never called. `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` are required; a missing one is a start-up error.
 
 Recovery mode is meant to run locally, for the user. A hosted endpoint normally leaves `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` unset: if an operator sets them, the RPC's quota is shared by every caller of that endpoint.

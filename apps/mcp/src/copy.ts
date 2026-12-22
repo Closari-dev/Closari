@@ -327,7 +327,7 @@ export const RECOVERY_TEXT = {
   apiSkipped: "Not checked: recovery mode never calls the Closari API.",
   modeRecovery: "CLOSARI_MODE is recovery, so the Closari API is never called",
   modeApi:
-    "CLOSARI_MODE is api, so the chain is used only by the chain-only tools and, when it is configured, for the LP share decimals",
+    "CLOSARI_MODE is api, so the chain is used only by the chain-only tools and, when it is configured, for the LP share decimals and to check a settlement record against the Chainlink feed",
   modeAutoUp: "the Closari API answers",
   modeAutoDownNoChain: "the Closari API could not be reached and the chain is not configured",
   settledToClaim: "to claim",
@@ -410,7 +410,7 @@ export const SAFETY_NETS = [
     contract: "Settlement oracle",
     function: "settleClose(token, dayId, roundId)",
     whoMayCall:
-      "Anyone, with no fee and no price data. roundId is the last round of the token's Chainlink proxy (clFeed in the factory's dayInfo) written at or before the session close (its updatedAt at or before closeTs), in the proxy's current phase or, when that phase has no round by then, the phase before it; read it with latestRoundData and getRoundData on the proxy. Any other round id reverts. The caller receives the close bounty",
+      "Anyone, with no fee and no price data. roundId is the last round of the token's Chainlink proxy (clFeed in the factory's dayInfo) written at or before the session close (its updatedAt at or before closeTs), in the proxy's current phase or, when that phase has no round by then, the phase before it; read it with latestRoundData and getRoundData on the proxy. Any other round id reverts. The fee router credits the caller a close bounty as far as the bounty fund allows; the caller collects it with claimBounty",
     when: "After the session close until 2 hours after it, while the day is not final; the day is final at once",
   },
   {
