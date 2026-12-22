@@ -325,6 +325,8 @@ test("8. staking: stake 1000 CLSR (warming up), then unstake 500", async ({ page
   await stakeButton.click();
   await expectConfirmed(page, "Approve CLSR");
   await expectConfirmed(page, "Stake");
+  // The amount in the contract's Staked event.
+  await expect(stake).toContainText("Staked 1,000.00 CLSR. It counts after the 7-day warm-up.");
   const mine = panel(page, "Your stake");
   await expect(mine.getByRole("definition").filter({ hasText: /1,000/ }).first()).toBeVisible({
     timeout: 30_000,
@@ -337,6 +339,7 @@ test("8. staking: stake 1000 CLSR (warming up), then unstake 500", async ({ page
   await expect(unstakeButton).toBeEnabled({ timeout: 30_000 });
   await unstakeButton.click();
   await expectConfirmed(page, "Unstake");
+  await expect(unstake).toContainText("500.00 CLSR left your stake.");
   await expect(mine).toContainText(/Warming up\s*500/, { timeout: 30_000 });
 });
 
@@ -476,6 +479,41 @@ test("11. status shows the indexer lag and the relay state; stats the pre-launch
   await expect(nvda).toContainText("Matches the on-chain result");
   await page.goto("/stats");
   await expect(page.getByText("Notice · Pre-launch")).toBeVisible({ timeout: 30_000 });
+});
+
+test("11b. the settlements form opens on the last final day and keeps the date the reader picks", async ({
+  page,
+}) => {
+  // The API's own answer plus a day after its bell that nobody has settled yet; `settled` then makes it final.
+  const WAITING = "2026-11-27";
+  let settled = false;
+  await page.clock.install();
+  await page.route(`${API}/v1/status`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: { settlement: Record<string, unknown>[] } };
+    const nvda = body.data.settlement.find((s) => s.ticker === "NVDA");
+    body.data.settlement.push({ ...nvda, date: WAITING, final: settled });
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/settlements");
+  const form = page.getByRole("form", { name: "Find a settlement" });
+  const date = form.getByLabel("Trading day");
+  const waiting = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: `NVDA settlement for ${WAITING}` }) });
+  await expect(waiting).toContainText("Not final", { timeout: 30_000 });
+  await expect(date).toHaveValue(SETTLED_DATE);
+
+  // The next refresh (every 30 s) brings a newer final day: the picked date stays.
+  await date.fill("2026-11-20");
+  settled = true;
+  await page.clock.fastForward(31_000);
+  await expect(waiting).not.toContainText("Not final", { timeout: 30_000 });
+  await expect(date).toHaveValue("2026-11-20");
+  await date.fill(SETTLED_DATE);
+  await form.getByRole("button", { name: "Open settlement" }).click();
+  await expect(page).toHaveURL(new RegExp(`/settlements/nvda/${SETTLED_DATE}$`));
+  await expect(panel(page, "How this price is set")).toBeVisible({ timeout: 30_000 });
 });
 
 test("12. the preview sends a CSP that allows the API's stream", async ({ page, request }) => {

@@ -16,10 +16,12 @@ import { geoBlockedText, requireAllowed } from "../live/geo.ts";
 import {
   apiKeyHash,
   restakeWarning,
+  stakedText,
   TIER_DISCOUNT_BPS,
   TIERS_UNSET,
   tierOf,
   tiersUnset,
+  unstakedText,
   unstakeWarning,
   WARMUP_SECONDS,
   warmupEnd,
@@ -205,9 +207,9 @@ function StakeForm({ mine, reload }: { mine: Mine | null; reload(): void }) {
           if (amount === null) return;
           void act.run(async (d, onStep) => {
             requireAllowed(geo, "stake");
-            await stake(d, amount, onStep);
+            const credited = await stake(d, amount, onStep);
             setRaw("");
-            return `Staked ${formatClsr(amount)}. It counts after the 7-day warm-up.`;
+            return stakedText(credited);
           });
         }}
       />
@@ -269,7 +271,7 @@ function UnstakeForm({ mine, reload }: { mine: Mine | null; reload(): void }) {
           void act.run(async (d, onStep) => {
             await unstake(d, amount, onStep);
             setRaw("");
-            return `Unstaked ${formatClsr(amount)}.`;
+            return unstakedText(amount);
           });
         }}
       />

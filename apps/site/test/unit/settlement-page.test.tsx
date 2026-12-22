@@ -5,7 +5,8 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type Live, LiveContext } from "../../src/app/context.ts";
 import { BrowserPanel, NoRecord, SettlementRecord } from "../../src/app/Settlement.tsx";
-import type { Settlement } from "../../src/live/api/types.ts";
+import { Picker } from "../../src/app/Settlements.tsx";
+import type { Settlement, StatusSettlement } from "../../src/live/api/types.ts";
 import { checkInBrowser } from "../../src/live/proof.ts";
 import {
   expiredRecord,
@@ -41,6 +42,24 @@ const panel = async (b: Settlement, client = fakeClient(settledRecord())) =>
   );
 const NO_OUTCOME = "Outcome recomputed from the price";
 const VOID_LINE = "Every market recomputed as void: matches the on-chain result";
+
+describe("find a settlement", () => {
+  const row = (date: string, final: boolean) =>
+    ({ ticker: "NVDA", date, final }) as StatusSettlement;
+
+  test("between a bell and the settlement, the form opens on the last final day", () => {
+    const html = markup(<Picker rows={[row("2026-11-27", false), row("2026-11-25", true)]} />);
+    expect(html).toContain('value="2026-11-25"');
+    expect(html).not.toContain("2026-11-27");
+    expect(html).not.toContain("disabled");
+  });
+
+  test("with no final day the date is empty and the button waits for one", () => {
+    const html = markup(<Picker rows={[row("2026-11-27", false)]} />);
+    expect(html).toContain('type="date" required="" value=""');
+    expect(html).toContain("disabled");
+  });
+});
 
 describe("settlement page", () => {
   test("the shared rule, whole, in a paragraph each for the price, the halt and the voids", () => {

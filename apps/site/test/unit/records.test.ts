@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { AlertRow, Stats } from "../../src/live/api/types.ts";
+import type { AlertRow, Stats, StatusSettlement } from "../../src/live/api/types.ts";
 import {
   dayRows,
   ethText,
   lagText,
+  latestFinalDay,
   PRE_LAUNCH,
   parseSettlementRoute,
   rateText,
@@ -139,5 +140,27 @@ describe("settlement routes", () => {
     expect(parseSettlementRoute("/settlements/nvda/25-11-2026")).toBeNull();
     expect(parseSettlementRoute("/settlements/nv%2fda/2026-11-25")).toBeNull();
     expect(parseSettlementRoute("/settlements")).toBeNull();
+  });
+
+  const row = (ticker: string | null, date: string, final: boolean) =>
+    ({ ticker, date, final }) as StatusSettlement;
+
+  test("the default day is the token's newest final day, never one that waits for settlement", () => {
+    const rows = [
+      row("NVDA", "2026-11-24", true),
+      row("NVDA", "2026-11-27", false),
+      row("NVDA", "2026-11-25", true),
+      row("TSLA", "2026-11-27", true),
+      row(null, "2026-11-30", true),
+    ];
+    expect(latestFinalDay(rows, "NVDA")).toBe("2026-11-25");
+    // One token's close can be final before another's on the same day.
+    expect(latestFinalDay(rows, "TSLA")).toBe("2026-11-27");
+    expect(latestFinalDay(rows, "SPY")).toBeNull();
+  });
+
+  test("no final day: no default", () => {
+    expect(latestFinalDay([row("NVDA", "2026-11-27", false)], "NVDA")).toBeNull();
+    expect(latestFinalDay([], "NVDA")).toBeNull();
   });
 });
