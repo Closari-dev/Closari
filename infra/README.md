@@ -45,7 +45,7 @@ The keeper (`apps/keeper`) runs the daily cycle against the devnet with `MOCK_RO
 
 1. Copy `infra/shared-host/keeper.env.example` to a file outside the repository (mode 600) and fill in `KEEPER_PRIVATE_KEY` (an anvil test key with no role) and `FACTORY_ADDRESS` (from `devnet/deploy.log`). For several tokens, redeploy the devnet with `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY` in the environment of `deploy.sh`.
 2. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `infra/shared-host/closari-keeper.service`, install it in `/etc/systemd/system/`, then `sudo systemctl enable --now closari-keeper`.
-3. Logs are JSON lines: `journalctl -u closari-keeper -f`. Alert lines have `"level":"error"` and an `alert` key; set `ALERT_WEBHOOK_URL` to forward them.
+3. Logs are JSON lines: `journalctl -u closari-keeper -f`. Alert lines have `"level":"error"` and an `alert` key; [Alerts](#alerts) says how to forward them and what each one means.
 
 Gas: the keeper's end-to-end run writes its figures to `apps/keeper/gas-report.local.json`, and `security/triage.md` records the measured `settleClose` and `listDay` gas; a day for 12 tokens is about 12 × (`listDay` + `settleClose` + `settleMarkets`) + 7 × 12 × (`distribute` or `sweep`) + claims. A hot spare is the same service with its own key and `ACTION_DELAY_SECONDS=20`, installed under its own unit name (for example `closari-keeper-spare.service`) with its own env file. A spare on the same host shares the primary's failure domain (host, network, RPC): prefer separate infrastructure.
 
@@ -76,7 +76,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
 5. To reset the devnet (`REDEPLOY=1`), stop the services first: `sudo systemctl stop closari-indexer closari-api`. `deploy.sh` refuses `REDEPLOY=1` while either unit is active. Then run `REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`: the env files get the new factory and start block and the indexer resets its chain tables (`bun run indexer -- --reset`). Afterwards `sudo systemctl start closari-indexer closari-api`.
 6. A reorg deeper than `REORG_WINDOW` stops ingestion with the critical alert `reorgBeyondWindow`; after checking the chain, `set -a; . /opt/closari/indexer.env; set +a; bun run indexer -- --resync-from <block>` rewinds there and lifts the stop.
 7. Relay kill switch: `set -a; . /opt/closari/api.env; set +a; bun run --cwd apps/api relay:pause` (and `relay:resume`), or `RELAY_ENABLED=false` in the env file and a restart. The API also pauses itself after 5 consecutive reverted relays or when the relayer's balance falls below `RELAY_MIN_BALANCE_WEI`, with an alert.
-8. Alerts: JSON log lines with `"level":"error"` and an `alert` key (`journalctl -u closari-indexer -f`, `journalctl -u closari-api -f`), the `alerts` table, and `GET /api/v1/status` (open alerts and those resolved in the last 7 days). Set `ALERT_WEBHOOK_URL` to forward them (once per key per hour). The settlement-record and feed alerts (`proofLevelShortfall`, `proofLevelSameBlock`, `proofLevelStuck`, `proofBuildFailing`, `feedUnreadable`, `feedStale`, `feedPhaseChange`, `feedAccessController`, `feedStepAboveBand`) are described in `apps/indexer/README.md`, which also gives the SQL that re-queues a record stopped by `proofLevelStuck`.
+8. Alerts: JSON log lines with `"level":"error"` and an `alert` key (`journalctl -u closari-indexer -f`, `journalctl -u closari-api -f`), the `alerts` table, and `GET /api/v1/status` (open alerts and those resolved in the last 7 days). [Alerts](#alerts) says how to forward them and what each one means; `apps/indexer/README.md` says more about the settlement-record and feed alerts, and gives the SQL that re-queues a record stopped by `proofLevelStuck`.
 
 #### Devnet redeploy after the Chainlink settlement change (M8s)
 
@@ -93,6 +93,78 @@ M8s changed the contracts (`DeployLocal` deploys `MockProxy` feeds and no Pyth, 
 9. Check: `schemaVersion` is 3, the cursor is near the head, and no critical alert is open. Five minutes after the next bell, when settlement opens, the keeper log shows `settleClose` for each token, and `/v1/settlements/NVDA/<date>` serves a record at level 1 or above. A live site build must point at the new factory (`VITE_CLOSARI_FACTORY`); publishing it stays a separate step.
 
 Memory: Postgres 512 MB plus 384 MB per unit keeps M5a near 1.3 GB at most. On a shared host the footprint stays this small on purpose: the container has a memory limit, `max_connections=30` and explicit worker limits (`max_worker_processes=8`, `timescaledb.max_background_workers=2`), and only `closari-*` containers and units are touched.
+
+#### Alerts
+
+Every alert has a code with one severity. Each service posts its alerts to a webhook, at most once per key per hour:
+
+- `ALERT_WEBHOOK_URL_CRITICAL` gets the critical ones: someone should look at once.
+- `ALERT_WEBHOOK_URL_WARN` gets the warn ones: the same day is soon enough.
+- `ALERT_WEBHOOK_URL` stands in for either of the two that is not set. An `info` alert is never posted.
+
+The body is one JSON object with `alert` (the key: the code, often followed by the token, day or market it is about), `code`, `severity`, `msg` and the alert's own fields. A webhook URL is a secret: it belongs in the env files only, and the services never log it.
+
+<!-- alert-table: generated from ALERT_CODES by `bun run scripts/docs/alert-table.ts --write` -->
+
+| Code | Severity | Raised by | Meaning | What to do |
+| --- | --- | --- | --- | --- |
+| `i1` | critical | monitor | A trading market's cash is below its liability (I1). | Have the guardian pause listing, then read the market's cash() and liability() on chain to confirm it. |
+| `i2` | critical | monitor | A market's USDG balance does not cover its cash and fees (I2). | Have the guardian pause listing, then compare the market's USDG balance with cash() and feeEscrow() on chain. |
+| `lateTrade` | critical | keeper, indexer | A trade was mined at or after its market's halt time (I7). | Have the guardian pause listing, then compare the time of the trade's block with the market's haltTs. |
+| `poolSolvency` | critical | monitor | The pool holds less USDG than its free cash plus the payouts it owes, or fewer LP shares than are queued. | Have the guardian pause listing, then compare the pool's balances with freeCash, owedTotal and queuedShares on chain. |
+| `recomputeMismatch` | critical | monitor | A final close or a market outcome differs from the reference recompute of its settlement record. | Have the guardian pause listing (a safety stop), then compare the day's record in /v1/settlements with the chain. |
+| `dayVoidStop` | critical | monitor | Day voids were above 10% on each of the last 3 trading days (a safety stop). | Have the guardian pause listing until the reasons of the void days are understood and fixed. |
+| `voidLossStop` | critical | monitor | The pool lost more than 25% of the budgets of voided markets over the last 5 trading days (a safety stop). | Have the guardian pause listing, then look for accounts that trade shortly before foreseeable voids. |
+| `noDayFinal` | critical | keeper | The keeper sees no final close for a day 7 minutes after the bell, 2 minutes after settlement opened. | Read the keeper's settleClose lines for the token, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell. |
+| `lateSettlement` | critical | monitor | The indexer sees no final close for a listed day 30 minutes after the bell. | Check that the keeper runs and has gas, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell. |
+| `feedUnreadable` | critical | monitor | A listed asset's Chainlink proxy reverts on latestRoundData, so its days cannot settle. | Call latestRoundData on the proxy through another RPC, and while it reverts have the guardian skip the token's coming days. |
+| `feedAccessController` | critical | monitor | A listed asset's Chainlink proxy has an access controller, so the oracle may no longer read it. | Check that the oracle can still read the proxy, and if it cannot, have the guardian skip the token's coming days. |
+| `feedPhaseChange` | critical | monitor | A listed asset's Chainlink proxy moved to a new aggregator within the last day. | Check the new aggregator's earliest rounds and run the feed check (`bun run --cwd packages/core feed-check`) before the next bell. |
+| `txPending` | critical | keeper | A keeper transaction has had no receipt for 60 seconds. | Look up the hash in the alert on both RPCs, and raise MAX_FEE_GWEI and restart the keeper if its fee is too low to be mined. |
+| `noAssets` | critical | indexer | The catch-up found no AssetSet event since START_BLOCK, so the indexer knows no tokens. | Set START_BLOCK to the deployment block and rebuild the tables with `bun run indexer -- --reset`. |
+| `startBlockAfterAssets` | critical | indexer | A listed token never appeared in an AssetSet event since START_BLOCK. | Set START_BLOCK to the deployment block and rebuild the tables with `bun run indexer -- --reset`. |
+| `logsUnpageable` | critical | indexer | eth_getLogs keeps failing for a single block, and ingestion cannot get past it. | Check the RPC provider's status and limits, and point RPC_URL at another provider if it still refuses the block. |
+| `logDecodeFailed` | critical | indexer | This build cannot decode a log of a Closari contract, and ingestion cannot get past it. | Check that the deployed contracts and the running build match, then deploy the indexer build that knows the log. |
+| `reorgBeyondWindow` | critical | indexer | A reorg is deeper than REORG_WINDOW, and ingestion has stopped. | Check the chain on another node, then run `bun run indexer -- --resync-from <block>`, which rewinds there and lifts the stop. |
+| `monitorStale` | critical | api | The monitor has not completed a run for 5 minutes, so a missing monitor alert means nothing. | Check that the indexer process runs, read its log for failed monitor jobs, and restart it. |
+| `dayVoid` | warn | keeper | A token's day ended void, and with it all its markets; the alert names the reason. | Check the reason against the feed, the token and the calendar of that day. |
+| `dayVoids7d` | warn | monitor | More than 10% of the token-days of the last 7 trading days ended void. | Review the reasons of the void days before 3 such days in a row raise the safety stop dayVoidStop. |
+| `tieZone` | warn | keeper | More than a quarter of a day's markets voided in their tie band. | Review the token's strike distances if this happens on several days. |
+| `proofUnverifiable` | warn | monitor | The settlement record of a day failed a check or could not be completed. | Read the failed check in the day's /v1/settlements record and compare it with the chain; the indexer rebuilds a settled day's record by itself. |
+| `proofLevelShortfall` | warn | monitor | A day's settlement record passed every check it ran but stopped below the expected level, because a read failed. | Check the indexer's RPC and wait for the rebuilds; proofLevelStuck follows if they do not help. |
+| `proofLevelStuck` | warn | indexer | A day's settlement record is still short after 8 rebuilds, and the indexer has stopped rebuilding it. | Restart the indexer on an RPC that serves historical state, or run the SQL that the alert carries to queue the day again. |
+| `proofLevelSameBlockToken` | warn | monitor | A day's settlement record is final at level 2, because the settlement block itself changed the token's corporate-action or pause state: a void at the bell is not confirmed at level 3. | Read the token's multiplier and pause state just before the settlement block and check that the day's outcome fits them. |
+| `proofBuildFailing` | warn | indexer | A day's settlement record failed to build three times in a row. | Read the error in the alert, which is usually an RPC that cannot serve the feed's rounds, and fix or replace that RPC. |
+| `feedStale` | warn | monitor | During the session, a listed asset's feed has not written a round for 20 hours. | Compare the feed's page at Chainlink with the market price, and have the guardian skip the token's next day if the feed has stopped. |
+| `feedStepAboveBand` | warn | monitor | A feed's median step over the last 5 trading days is above 125% of the asset's tie band. | Check the feed's deviation threshold at Chainlink, and widen the asset's tie band through the timelock if the threshold has changed. |
+| `multiplierPending` | warn | monitor | A listed token has a multiplier change pending for today or tomorrow. | Check the corporate action behind it, and have the guardian skip the day it takes effect. |
+| `calendar` | warn | keeper | The on-chain session of today or tomorrow differs from the NYSE table. | Compare both with the NYSE calendar, then correct the on-chain calendar through the timelock or have the guardian skip the day. |
+| `action` | warn | keeper | A keeper action failed for a reason that waiting does not cure (the key ends in the error's name), or it failed five times in a row (the key ends in `stuck`). | Top up the keeper's ETH for InsufficientFunds, check the RPC for a stuck action, and for any other error simulate the call by hand. |
+| `reverted` | warn | keeper | A keeper transaction was mined and reverted. | Look up the hash in the alert for the reason; the keeper tries the action again by itself. |
+| `listForced` | warn | keeper | The keeper listed a day at the wait deadline while steps of an earlier day were pending. | Find the pending steps named in the alert in the keeper's log and clear what holds them up. |
+| `balance` | warn | keeper | The keeper's ETH balance is below MIN_BALANCE_WEI. | Send ETH for gas to the keeper's address. |
+| `reserved` | warn | keeper | The keeper sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV. | Check that finished markets are swept, and list fewer or smaller markets if the share stays high. |
+| `poolReserve` | warn | monitor | The monitor sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV. | Check that finished markets are swept, and list fewer or smaller markets if the share stays high. |
+| `rpcHead` | warn | keeper | The heads of the keeper's two RPCs are more than 20 blocks apart. | Compare both with a block explorer and replace the RPC that lags or follows another branch. |
+| `headGap` | warn | monitor | The heads of the indexer's two RPCs are more than 20 blocks apart. | Compare both with a block explorer and replace the RPC that lags or follows another branch. |
+| `secondaryRpcDown` | warn | monitor | The indexer's second RPC did not answer, so the head gap cannot be measured. | Check the second RPC's address in the env file and its provider's status page. |
+| `reorgNearWindow` | warn | indexer | The indexer repaired a reorg at or below the lower edge of REORG_WINDOW. | Check how deep reorgs get on the chain and raise REORG_WINDOW if this can repeat. |
+| `readUnavailable` | warn | indexer | The RPC had no data for a read that belongs to an event, so the row is stored with a flag and without those fields. | Point RPC_URL at a node that serves historical state, then run `bun run indexer -- --resync-from <block>` with the block in the alert. |
+| `positionMismatch` | warn | indexer | An account's indexed shares differed from shares() on chain and were computed again. | Compare the position in the API with shares() on chain, and rebuild the tables with `bun run indexer -- --reset` if they still differ. |
+| `indexerLag` | warn | monitor | The indexer has been more than LAG_ALERT_BLOCKS behind the head for 2 minutes. | Read the indexer's log for failed ticks or refused pages and check its RPC's limits. |
+| `monitorCheckFailed` | warn | monitor | A monitor check failed three times in a row, so what it watches is not being watched. | Read the error in the alert, which usually points at the RPC or the database. |
+| `jobFailed` | warn | indexer | A periodic job of the indexer or its monitor failed three times in a row. | Read the error in the alert, which usually points at the RPC or the database. |
+| `tickFailed` | warn | keeper, indexer | Three ticks in a row failed: the keeper or the indexer is getting no work done. | Read the error in the alert, fix the RPC or the database it points at, and check that ticks pass again. |
+| `relayAutoPaused` | warn | api | The API paused relaying by itself, after reverted relays in a row or for a low relayer balance. | Fix the reason named in the alert, then run `bun run --cwd apps/api relay:resume`, which also resolves it. |
+| `relayFeeCap` | warn | api | MAX_FEE_GWEI is below the base fee, so relays are refused. | Wait for fees to fall, or raise MAX_FEE_GWEI in the API's env file and restart it. |
+| `usdgProbeFailed` | warn | api | The API could not tell whether USDG supports EIP-3009 and keeps the previous mode. | Check the API's RPC if the alert stays open. |
+| `usdgModeChanged` | warn | api | The way to sign USDG payments changed between EIP-3009 and Permit2. | Check the USDG contract for an upgrade that explains the change and confirm the new mode fits it. |
+| `streamListen` | warn | api | The stream's LISTEN connection to Postgres went silent, and the API is opening it again. | Check Postgres and its connection limit if the alert stays open or comes back. |
+| `streamCapacity` | warn | api | More than 80% of the allowed stream connections are in use. | Look for one client that holds many connections in the proxy's log, and plan a second API instance if the load is real. |
+| `proxyNoRealIp` | warn | api | A trusted proxy sent no X-Real-IP, so its clients share one rate-limit bucket. | Set X-Real-IP in the proxy as infra/shared-host/nginx-closari-api.conf does, then restart the API. |
+| `proofLevelSameBlock` | info | monitor | A day's settlement record is final at level 2 with a note, because the settlement block itself changed the feed's latest round. | Nothing is needed: the record is final and is not rebuilt. |
+
+<!-- alert-table: end -->
 
 #### Proxy headers and trust
 
