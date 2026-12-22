@@ -1,5 +1,5 @@
 // Every fixed user-facing string of the MCP server (spec §7, §8). Checked by scripts/checks/check-mcp-copy.ts.
-import { settlement } from "@closari/core";
+import { poolCopy, settlement } from "@closari/core";
 import type { ApiCode, McpCode } from "./api/client.ts";
 
 /** Ends every tool description (spec §7; Backend §11 M6: the halt and void wording on every tool). */
@@ -62,7 +62,7 @@ export const RELAY_IN_PROGRESS =
   "A relay of this intent may be in progress; check closari_get_intent_status again shortly; do not send a direct trade.";
 
 export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
-  GEO_BLOCKED: `This applies to buys, relays and pool deposits from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
+  GEO_BLOCKED: `This applies to buys and relays from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
   RATE_LIMITED: `A free API key raises the limit: create one with closari_create_api_key. ${APIKEY_USE}`,
   RELAY_DISABLED: DIRECT_INSTEAD,
   RELAY_ACCOUNT_CAP: DIRECT_INSTEAD,
@@ -222,8 +222,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   },
   closari_get_pool: {
     title: "House pool",
-    description:
-      "The house pool, funded by its users: free and reserved USDG, both NAVs, NAV per share, limits, the withdrawal queue, the opening progress, the most the newest listed day can cost, and the measured pool return of the last 7 and 30 days. The pool can lose; no rate of growth is promised. A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it. The summary gives the delay in force.",
+    description: `The house pool: free and reserved USDG, both NAVs, NAV per share, limits, the withdrawal queue, the most the newest listed day can cost, and the measured pool return of the last 7 and 30 days. ${poolCopy.POOL_FUNDING} The pool can lose; no rate of growth is promised. A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it. The summary gives the delay in force.`,
   },
   closari_get_status: {
     title: "Status",
@@ -338,6 +337,8 @@ export const RECOVERY_TEXT = {
   modeAutoDownNoChain: "the Closari API could not be reached and the chain is not configured",
   settledToClaim: "to claim",
   settledNothing: "nothing to claim (claimed or lost)",
+  /** Pool shares are transferable, so a holder need not be the team. */
+  poolExits: `${poolCopy.POOL_FUNDING} Whoever holds its LP shares can still withdraw, queue a withdrawal and claim what the pool owes.`,
   claimMany:
     "claimMany(accounts) on a market claims for several accounts at once; this server lists it but does not build it.",
 } as const;

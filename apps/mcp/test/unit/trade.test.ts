@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ERROR_HINTS,
   FIELD,
   INTENT_NEXT,
   outcomeLabel,
@@ -179,6 +180,10 @@ describe("closari_build_trade", () => {
     );
     await s.close();
   });
+  test("the geofence hint names what the API builds: no pool deposit among it", () => {
+    expect(ERROR_HINTS.GEO_BLOCKED).toStartWith("This applies to buys and relays from");
+  });
+
   test("GEO_BLOCKED is plain (D7)", async () => {
     const s = await connect([build(GEO, 451)], { tools });
     const r = await s.client.callTool({

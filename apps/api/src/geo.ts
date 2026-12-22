@@ -8,7 +8,7 @@ export type GeoDecision = {
   blocked: boolean;
   reason: "country" | "region" | "asn" | "noCountry" | null;
 };
-export type GeoScope = "buy" | "relay" | "deposit";
+export type GeoScope = "buy" | "relay";
 
 /** Values proxies send when they do not know the country (XX) or the client is on Tor (T1): no country. */
 const PLACEHOLDER_COUNTRIES = new Set(["XX", "T1"]);
@@ -42,7 +42,7 @@ export function geoDecision(
   return { blocked: false, reason: null };
 }
 
-/** New exposure only: buys, relays and deposits. Reads, sells, claims and withdrawals never call this. */
+/** New exposure only: buys and relays. Reads, sells, claims and withdrawals never call this. */
 export function assertOpen(ctx: Ctx, scope: GeoScope): void {
   const d = geoDecision(ctx.deps.cfg, ctx.client);
   if (d.blocked) throw new ApiError("GEO_BLOCKED", { scope, reason: d.reason });

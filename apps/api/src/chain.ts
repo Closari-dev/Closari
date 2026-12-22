@@ -1,6 +1,6 @@
 import { clsrStakingAbi, housePoolAbi, iLMSRMarketAbi } from "@closari/core";
 import type { ServiceContracts } from "@closari/service";
-import { type Address, type PublicClient, parseAbi } from "viem";
+import { type Address, getAddress, type PublicClient, parseAbi } from "viem";
 
 export type PoolLiveRead = {
   block: bigint;
@@ -39,9 +39,13 @@ export type ApiChain = {
   tiers(): Promise<bigint[]>;
   /** The timelock's minimum delay in seconds. Throws when it cannot be read. */
   minDelay(): Promise<number>;
+  /** The only address the pool takes deposits from. Throws when it cannot be read. */
+  depositor(): Promise<Address>;
 };
 
 const timelockAbi = parseAbi(["function minDelay() view returns (uint256)"]);
+/** Declared by HousePool itself, not by its frozen interface (M9 H3). */
+const depositorAbi = parseAbi(["function depositor() view returns (address)"]);
 
 /** The discount (and rate) tier: how many set thresholds the mature stake reaches; unset thresholds give 0. */
 export function tierOf(mature: bigint, tiers: readonly bigint[]): number {
@@ -50,6 +54,7 @@ export function tierOf(mature: bigint, tiers: readonly bigint[]): number {
 
 export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
   let timelock: Address | null = null;
+  let depositor: Address | null = null;
   let head: { at: number; v: Promise<{ number: bigint; timestamp: number }> } | null = null;
   const r = <T>(
     address: Address,
@@ -155,6 +160,11 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
       // The pool's timelock address is immutable: once read, it is kept.
       timelock ??= await r<Address>(c.pool, housePoolAbi, "timelock");
       return Number(await r<bigint>(timelock, timelockAbi, "minDelay"));
+    },
+    async depositor() {
+      // Immutable as well.
+      depositor ??= getAddress(await r<Address>(c.pool, depositorAbi, "depositor"));
+      return depositor;
     },
   };
   return chain;

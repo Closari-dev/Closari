@@ -56,6 +56,7 @@ Every function below is on a contract you can call from any wallet. None needs C
 
 Notes.
 
+- The Closari team funds the house pool. It takes no deposits from anyone else. Whoever holds pool shares can still withdraw, queue a withdrawal and claim what the pool owes, as the table says.
 - From a market's halt until its result after the close, its shares can be neither sold nor claimed. That is about 6.5 hours on a full session day. If nobody settles the day, the safety nets below give the result.
 - Shares in a market are tied to the address that bought them. `claim(account)` can be sent by anyone, but the USDG always goes to `account`.
 - Contract amounts are in base units. USDG and pool shares have 6 decimals, so 1 pool share is `1000000`. The staked token has the decimals its own `decimals()` reports.

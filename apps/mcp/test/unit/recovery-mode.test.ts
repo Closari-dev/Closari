@@ -1,7 +1,14 @@
 // Task 11 (spec D31–D35, §8b): the exits built from the chain. The API is mocked as unreachable (or refused, in
 // recovery mode) and the chain is the fake port: no network.
 import { describe, expect, test } from "bun:test";
-import { calendar, clsrStakingAbi, housePoolAbi, iLMSRMarketAbi, settlement } from "@closari/core";
+import {
+  calendar,
+  clsrStakingAbi,
+  housePoolAbi,
+  iLMSRMarketAbi,
+  poolCopy,
+  settlement,
+} from "@closari/core";
 import {
   type Address,
   decodeFunctionData,
@@ -879,6 +886,9 @@ describe("closari_recovery_info (D34, §8b)", () => {
     });
     // For hours between the open and the result no exit from a market works: the tool says so.
     expect(x.data.notes).toContain(RECOVERY_TEXT.heldUntilResult);
+    // The team funds the pool; whoever holds LP shares keeps every exit.
+    expect(x.data.notes).toContain(RECOVERY_TEXT.poolExits);
+    expect(RECOVERY_TEXT.poolExits).toStartWith(poolCopy.POOL_FUNDING);
     expect(x.data.exits).toEqual(JSON.parse(JSON.stringify(EXIT_TABLE)));
     expect(x.data.safetyNets).toEqual(JSON.parse(JSON.stringify(SAFETY_NETS)));
     for (const e of [...EXIT_TABLE, ...SAFETY_NETS]) {

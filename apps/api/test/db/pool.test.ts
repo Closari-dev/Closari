@@ -1,10 +1,12 @@
-// GET /v1/pool: the fields behind the pool page (return, the day's most loss, opening progress, delay in force).
+// GET /v1/pool: the fields behind the pool page (return, the day's most loss, who funds it, delay in force).
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { poolCopy } from "@closari/core";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { CONTRACTS, seedFull } from "@closari/indexer/testing";
+import { getAddress } from "viem";
 import { createApp } from "../../src/app.ts";
 import { rpcChain } from "../../src/chain.ts";
-import { call, NOW, stubChain, testDeps } from "../support.ts";
+import { call, NOW, testDeps } from "../support.ts";
 
 const DAY = 86_400;
 const E6 = 1_000_000n;
@@ -13,7 +15,7 @@ type Pool = {
   freeCash: string;
   poolReturn: { days7: Window; days30: Window; note: string };
   dayLoss: { date: string; markets: number; budget: string } | null;
-  opening: { amount: string; heldAmount: string; listed: boolean } | null;
+  funding: { depositor: string | null; note: string };
   timelock: { minDelaySeconds: number | null };
 };
 
@@ -33,12 +35,8 @@ describe.skipIf(noPg())("the pool page's fields", () => {
     await empty.sql`delete from pool_snapshots`;
   });
 
-  const get = async (
-    t: TestDb,
-    chain: Parameters<typeof stubChain>[0] = {},
-    env: Record<string, string> = {},
-  ): Promise<Pool> => {
-    const app = createApp(testDeps(t.sql, { chain: stubChain(chain) }, env));
+  const get = async (t: TestDb): Promise<Pool> => {
+    const app = createApp(testDeps(t.sql));
     const r = await call(app, "/v1/pool");
     expect(r.status).toBe(200);
     return ((await r.json()) as { data: Pool }).data;
@@ -90,24 +88,7 @@ describe.skipIf(noPg())("the pool page's fields", () => {
     }
   });
 
-  test("opening: absent without the setting; queued withdrawals do not count; listed once a market exists", async () => {
-    const env = { POOL_OPENING_USDG: "7150000000" };
-    expect((await get(empty)).opening).toBeNull();
-    const p = await stubChain().pool();
-    const pool = async () => ({
-      ...p,
-      navInstant: 3_000n * E6,
-      queuedAssetsEstimate: 400n * E6,
-    });
-    expect((await get(empty, { pool }, env)).opening).toEqual({
-      amount: "7150000000",
-      heldAmount: "2600000000",
-      listed: false,
-    });
-    expect((await get(seeded, { pool }, env)).opening?.listed).toBe(true);
-  });
-
-  test("the delay in force is read from the pool's timelock; a failed read is null and hides nothing else", async () => {
+  test("the delay in force and the only depositor are read from the chain; a failed read is null and hides nothing else", async () => {
     const reads: string[] = [];
     const client = (fail: boolean) =>
       ({
@@ -119,6 +100,10 @@ describe.skipIf(noPg())("the pool page's fields", () => {
             if (fail) throw new Error("no answer");
             return 172_800n;
           }
+          if (q.functionName === "depositor") {
+            if (fail) throw new Error("no answer");
+            return `0x${"de".repeat(20)}`;
+          }
           if (q.functionName === "limits") return [75, 4_000, 25];
           return 0n;
         },
@@ -128,10 +113,18 @@ describe.skipIf(noPg())("the pool page's fields", () => {
       const r = await call(app, "/v1/pool");
       return ((await r.json()) as { data: Pool }).data;
     };
-    expect((await at(false)).timelock).toEqual({ minDelaySeconds: 172_800 });
+    const read = await at(false);
+    expect(read.timelock).toEqual({ minDelaySeconds: 172_800 });
+    expect(read.funding).toEqual({
+      depositor: getAddress(`0x${"de".repeat(20)}`),
+      note: poolCopy.POOL_FUNDING,
+    });
+    expect("opening" in read).toBe(false);
+    expect(reads).toContain(`depositor@${CONTRACTS.pool}`);
     expect(reads).toContain(`timelock@${CONTRACTS.pool}`);
     expect(reads).toContain(`minDelay@0x${"71".repeat(20)}`);
     const failed = await at(true);
     expect([failed.timelock.minDelaySeconds, failed.freeCash]).toEqual([null, "0"]);
+    expect(failed.funding).toEqual({ depositor: null, note: poolCopy.POOL_FUNDING });
   });
 });
