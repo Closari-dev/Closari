@@ -11,10 +11,11 @@ export const SETTLE_WINDOW = 7_200;
 export const CL_STALE_MAX = 87_300;
 /** Constants.CA_AFTER: a scheduled multiplier change up to an hour after the bell voids the day. */
 export const CA_AFTER = 3_600;
+/** SettlementOracle.JUMP_FACTOR (C9) and MarketFactory's bound on the listing reference (C15). */
 export const JUMP_FACTOR = 2n;
 export const MIN_TIE_BAND_BPS = 25;
 export const MAX_TIE_BAND_BPS = 200;
-/** Bootstrap scale guard: 20 to 1,000,000 ticks (spec §8). */
+/** Scale guard of the listing reference: 20 to 1,000,000 ticks (spec §8). */
 export const REF_MIN_TICKS = 20n;
 export const REF_MAX_TICKS = 1_000_000n;
 export const INT64_MAX = 2n ** 63n - 1n;
@@ -127,18 +128,22 @@ export function rangeBucketNarrow(edges8: readonly bigint[], bandBps: number): b
   return false;
 }
 
-/** The guards of a listing reference read from the feed (§8), in the factory's order: price, staleness, scale. The
- *  factory reads the feed when there is no usable close in the last 3 trading days, or when the token's multiplier
- *  has changed since that close's day was listed (C32). */
-export function bootstrapReference(i: {
+/** The guards on a listing reference, in the factory's order: price, staleness, scale, then the previous close (§8,
+ *  C15). The reference is always the feed's latest round at the listing. `prevClose8` is the close of the trading day
+ *  directly before, null when that day was not listed or is void: it bounds the answer and is never the reference. */
+export function listingReference(i: {
   answer: bigint;
   updatedAt: number;
   now: number;
   tickPrice8: bigint;
+  prevClose8: bigint | null;
 }): "BadReferencePrice" | "ReferenceStale" | null {
   if (i.answer <= 0n || i.answer > INT64_MAX) return "BadReferencePrice";
   if (i.updatedAt > i.now || i.now - i.updatedAt > CL_STALE_MAX) return "ReferenceStale";
   if (i.answer < REF_MIN_TICKS * i.tickPrice8 || i.answer > REF_MAX_TICKS * i.tickPrice8)
+    return "BadReferencePrice";
+  const c = i.prevClose8 ?? 0n;
+  if (c > 0n && (i.answer * JUMP_FACTOR < c || i.answer > c * JUMP_FACTOR))
     return "BadReferencePrice";
   return null;
 }
