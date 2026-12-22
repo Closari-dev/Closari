@@ -18,6 +18,9 @@ coverage/
 !apps/site/env/devnet/.env.devnet
 __pycache__/
 .DS_Store
+replay/out/
+# Collected datasets: public data, published beside the replay report and not kept in the repository.
+replay/datasets/20*/
 
 # Internal working documents (briefs, handoff notes, implementation plans, ledgers): local only, never pushed
 docs/internal/

@@ -1,0 +1,14 @@
+{
+  "name": "@closari/replay",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@closari/core": "workspace:*",
+    "@closari/keeper": "workspace:*",
+    "viem": "2.58.4"
+  }
+}

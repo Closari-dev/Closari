@@ -1,0 +1,173 @@
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { join } from "node:path";
+import { readDataset } from "../../src/dataset.ts";
+import { buildReport, type Mismatches, renderReport, type Section } from "../../src/report.ts";
+
+setDefaultTimeout(60_000);
+
+const d = readDataset(join(import.meta.dir, "../../../../replay/datasets/synthetic"));
+const source = {
+  dataset: { id: "synthetic", manifestSha256: "ab".repeat(32) },
+  contracts: { commit: "c".repeat(40), tree: "d".repeat(40) },
+};
+const same: Mismatches = { count: 0, tokenDays: 35 };
+const report = (logic: Mismatches = same, fork: Mismatches = same, data = d) =>
+  buildReport(data, source, { launch: { logic, fork }, production: { logic, fork } });
+/** One report for the tests that change nothing: each one simulates every market again. */
+const BASE = report();
+const production = (r = BASE) => r.sections[1] as Section;
+const gateOf = (s: Section, id: string) => {
+  const g = s.gates.find((x) => x.id === id);
+  if (!g) throw new Error(`no gate ${id}`);
+  return g;
+};
+
+// SYNA has 12 listed days, SYNB 12, SYNC 10: one is missed and one is refused. Void: SYNA Dec 4 (STALE); SYNB Nov 20
+// (BAD_PRICE), Nov 23 (NO_PRICE), Nov 24 (ORACLE_PAUSED), Dec 1 (CORP_ACTION); SYNC Nov 18 and Dec 1 (CORP_ACTION), Dec 3
+// (BAD_PRICE). That leaves 26 days with 6 ABOVE markets and a range each.
+describe("the gates on the synthetic dataset, counted by hand", () => {
+  test("token-days closed from a round, and day voids", () => {
+    const closed = gateOf(production(), "closed-from-a-round");
+    expect(closed).toMatchObject({
+      basis: "30 of 34 listed token-days",
+      limit: 0.99,
+      status: "fail",
+    });
+    expect(closed.value).toBeCloseTo(30 / 34, 12);
+    // The four without a usable round, and the pause. The three corporate actions do not count.
+    expect(gateOf(production(), "day-voids")).toMatchObject({
+      basis: "5 of 34 listed token-days",
+      status: "fail",
+    });
+  });
+
+  test("ties, all of them SYNA's: 8 strikes and 4 ranges", () => {
+    expect(gateOf(production(), "above-ties")).toMatchObject({
+      basis: "8 of 156 markets",
+      limit: 0.08,
+      status: "pass",
+    });
+    expect(gateOf(production(), "range-ties")).toMatchObject({
+      basis: "4 of 26 markets",
+      limit: 0.3,
+      status: "pass",
+    });
+  });
+
+  test("by stock", () => {
+    const [a, b, c] = production().byStock;
+    expect(a).toEqual({
+      ticker: "SYNA",
+      tokenDays: 12,
+      refused: {},
+      dayVoids: { STALE: ["2026-12-04"] },
+      skippedMarkets: 0,
+      above: { markets: 66, ties: 8 },
+      range: { markets: 11, ties: 4 },
+    });
+    expect(b?.dayVoids).toEqual({
+      BAD_PRICE: ["2026-11-20"],
+      NO_PRICE: ["2026-11-23"],
+      ORACLE_PAUSED: ["2026-11-24"],
+      CORP_ACTION: ["2026-12-01"],
+    });
+    expect(c?.refused).toEqual({ BadReferencePrice: 1 });
+    expect(c?.tokenDays).toBe(11);
+  });
+
+  test("decided when trading ends at the open", () => {
+    // 26 days without a void, two near strikes and a range each. Of the strikes 4 tie, of the ranges 4.
+    const { above, range } = production().decided;
+    expect(above).toMatchObject({ markets: 52, resolved: 48 });
+    expect(range).toMatchObject({ markets: 26, resolved: 22 });
+    // By hand for one day: SYNA on 2026-11-17 alone, strikes 98.5 and 101.5. The feed moves in a straight line from 100
+    // to 101.20, 5,400 s before the bell, so at the open it is between the two and outside both tie zones: all three
+    // winners of the close at 100.60 are given already.
+    const one = structuredClone(d);
+    one.manifest.tickers = one.manifest.tickers.slice(0, 1);
+    one.tokens.SYNA = one.tokens.SYNA?.slice(0, 1) ?? [];
+    const alone = production(report(same, same, one)).decided;
+    expect(alone).toEqual({
+      above: { markets: 2, resolved: 2, decided: 2 },
+      range: { markets: 1, resolved: 1, decided: 1 },
+    });
+  });
+
+  test("the feeds: SYNB changes its aggregator six times and SYNC once", () => {
+    const { phaseChanges, ageAtBell } = BASE.rounds;
+    expect(phaseChanges).toBe(7);
+    expect(ageAtBell).toMatchObject({ longest: 87_301, longestOn: "SYNA 2026-12-04" });
+  });
+});
+
+describe("a gate passes only on data", () => {
+  test("a comparison that did not run is not measured, and a difference fails", () => {
+    const none = production(report({ missing: "not run" }));
+    expect(gateOf(none, "logic-mismatches")).toMatchObject({
+      value: null,
+      status: "not measured",
+      basis: "not run",
+    });
+    expect(gateOf(production(), "logic-mismatches").status).toBe("pass");
+    const one = production(report(same, { count: 1, tokenDays: 35 }));
+    expect(gateOf(one, "fork-mismatches").status).toBe("fail");
+  });
+
+  test("the budget gate comes from the simulation, and a profile passes only as a whole", () => {
+    expect(gateOf(production(), "pool-loss-above-budget")).toMatchObject({
+      value: 0,
+      status: "pass",
+    });
+    expect(gateOf(production(), "pool-loss-above-budget").basis).toStartWith(
+      "238 simulated markets",
+    );
+    // All 34 listed days, 7 markets each: a day that ends void is traded as well.
+    // Two gates of the synthetic data fail on purpose, and the launch profile has none of its stocks.
+    expect(BASE.passed).toEqual({ launch: false, production: false });
+  });
+
+  test("unknown token states leave the day voids unmeasured, and are listed", () => {
+    const blind = structuredClone(d);
+    const [day] = blind.tokens.SYNA ?? [];
+    if (day) day.settlement = "unknown";
+    const r = report(same, same, blind);
+    expect(gateOf(production(r), "day-voids")).toMatchObject({
+      value: null,
+      status: "not measured",
+    });
+    expect(r.unknownTokenDays).toEqual(["SYNA 2026-11-17"]);
+  });
+
+  test("the launch profile has its own stocks, and nothing is measured without them", () => {
+    const [launch] = BASE.sections;
+    expect(launch?.stocks).toEqual(["NVDA", "TSLA", "PLTR"]);
+    expect(gateOf(launch as Section, "above-ties")).toMatchObject({
+      limit: 0.1,
+      value: null,
+      status: "not measured",
+    });
+  });
+});
+
+test("the text names every gate, its result and the sources, and has no hole in it", () => {
+  const r = report({ count: 2, tokenDays: 35 }, { missing: "the fork replay has not run" });
+  const text = renderReport(r);
+  for (const g of production(r).gates) expect(text).toContain(`| ${g.name} |`);
+  expect(text).toContain("| 2 | at most 0 | **fail** | 35 token-days, every value |");
+  expect(text).toContain(
+    "| not measured | at most 0 | **not measured** | the fork replay has not run |",
+  );
+  expect(text).toContain(
+    "- **The production profile:** 3 of 7 gates pass, 3 fail, 1 not measured.",
+  );
+  expect(text).toContain(
+    "The team funds the pool. The pool's simulated result is not part of this report.",
+  );
+  expect(text).toContain("| Decided at 9:30, of those with a winner |");
+  expect(text).toContain(source.dataset.manifestSha256);
+  expect(text).toContain(source.contracts.tree);
+  expect(text.indexOf("## The launch profile")).toBeLessThan(
+    text.indexOf("## The production profile"),
+  );
+  expect(text).not.toMatch(/NaN|undefined|null|Infinity/);
+});
