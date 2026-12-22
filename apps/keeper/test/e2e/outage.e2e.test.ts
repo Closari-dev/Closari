@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { exchangeCalendarAbi, settlement, settlementOracleAbi } from "@closari/core";
+import {
+  exchangeCalendarAbi,
+  marketFactoryAbi,
+  settlement,
+  settlementOracleAbi,
+} from "@closari/core";
 import { type Contracts, discoverContracts, jsonLogger } from "@closari/service";
 import type { Address } from "viem";
 import { loadConfig } from "../../src/config.ts";
@@ -97,6 +102,21 @@ const settled = async (dayId: number) =>
       ),
     )
   ).every((r) => r.final_);
+/** Both tokens have the day. */
+const listed = async (dayId: number) =>
+  (
+    await Promise.all(
+      Object.values(tokens).map(
+        (token) =>
+          chain.client.readContract({
+            address: c.factory,
+            abi: marketFactoryAbi,
+            functionName: "dayInfo",
+            args: [token, dayId],
+          }) as Promise<{ createdTs: bigint }>,
+      ),
+    )
+  ).every((d) => d.createdTs > 0n);
 const closeOf = async (dayId: number) =>
   Number(
     (
@@ -143,8 +163,9 @@ describe("a keeper through an outage of its node", () => {
 
   test("a node that serves no logs: the closes of the tokens it knows settle all the same", async () => {
     const k = await keeperOf(5);
-    await chain.at(T0 + 3 * 86_400); // Saturday: Monday can be listed
-    await until(k, async () => (await k.tick()).results.length === 0);
+    // Saturday: Monday is listed, once Wednesday is swept (until then the factory refuses, and the keeper waits).
+    await chain.at(T0 + 3 * 86_400);
+    await until(k, () => listed(MON));
     refused.add("eth_getLogs");
     try {
       await chain.at((await closeOf(MON)) + OPENS);
