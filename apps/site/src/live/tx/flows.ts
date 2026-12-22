@@ -4,6 +4,7 @@ import {
   type Address,
   decodeEventLog,
   type Hex,
+  parseEventLogs,
   parseSignature,
   type TransactionReceipt,
   type WalletClient,
@@ -700,14 +701,23 @@ export async function claimWithdrawal(d: FlowDeps, onStep: OnStep): Promise<Hex 
   );
 }
 
-export async function stake(d: FlowDeps, amount: bigint, onStep: OnStep): Promise<Hex> {
-  await ensureAllowance(d, d.contracts.clsr, d.contracts.staking, amount, onStep);
-  return send(
+/** The amount that the contract credited (its Staked event); null when the receipt does not show the event. */
+export async function stake(d: FlowDeps, amount: bigint, onStep: OnStep): Promise<bigint | null> {
+  const { clsr, staking } = d.contracts;
+  await ensureAllowance(d, clsr, staking, amount, onStep);
+  const receipt = await sendCall(
     d,
-    { address: d.contracts.staking, abi: clsrStakingAbi, functionName: "stake", args: [amount] },
+    { address: staking, abi: clsrStakingAbi, functionName: "stake", args: [amount] },
     "Stake",
     onStep,
   );
+  const [staked] = parseEventLogs({
+    abi: clsrStakingAbi,
+    eventName: "Staked",
+    args: { account: d.account },
+    logs: receipt.logs.filter((log) => sameAddr(log.address, staking)),
+  });
+  return staked?.args.amount ?? null;
 }
 
 export function unstake(d: FlowDeps, amount: bigint, onStep: OnStep): Promise<Hex> {

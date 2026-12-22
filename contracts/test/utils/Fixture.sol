@@ -145,7 +145,7 @@ abstract contract Fixture is Test {
         allowList.setAsset(address(nvda), _asset(listed, budget));
     }
 
-    /// @dev The next round of the feed's current phase, written now: what a bootstrap listing reads.
+    /// @dev The next round of the feed's current phase, written now: what a listing reads.
     function _post(int256 price8) internal returns (uint80) {
         return feed.push(price8, block.timestamp);
     }
@@ -155,7 +155,7 @@ abstract contract Fixture is Test {
         return factory.listDay(address(nvda), dayId);
     }
 
-    /// @dev A bootstrap listing at `price8`.
+    /// @dev A listing at `price8`.
     function _listAt(uint32 dayId, int256 price8) internal returns (address[] memory) {
         _post(price8);
         return _list(dayId);
@@ -166,8 +166,8 @@ abstract contract Fixture is Test {
         return _listAt(FRI, NVDA_PRICE);
     }
 
-    /// @dev THU listed by bootstrap and final at `close8` (mock oracle), then the clock at FRI_OPEN − 3 h: FRI's
-    ///      reference is THU's close, the previous-close path, which has no scale guard (spec §8).
+    /// @dev THU listed and final at `close8` (mock oracle), then the clock at FRI_OPEN − 3 h: THU's close bounds FRI's
+    ///      reference (spec §8).
     function _thuClosedAt(int64 close8) internal {
         vm.warp(THU_OPEN - 3 hours);
         _listAt(THU, NVDA_PRICE);

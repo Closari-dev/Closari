@@ -9,6 +9,9 @@ export type AlertSink = {
     fields?: Record<string, unknown>,
     opts?: { once?: boolean },
   ): boolean;
+  /** The condition behind a raised key has ended: logs that at info (no webhook post) and forgets when the key last
+   *  fired, so that the next raise fires at once. Nothing for a key that is not raised, or was raised with `once`. */
+  resolve(key: string, fields?: Record<string, unknown>): void;
   sent: { key: string; msg: string }[];
 };
 
@@ -54,6 +57,9 @@ export function createAlerts(opts: {
         );
       }
       return true;
+    },
+    resolve(key, fields = {}) {
+      if (last.delete(key)) opts.log("info", "alert resolved", { alert: key, ...fields });
     },
   };
 }

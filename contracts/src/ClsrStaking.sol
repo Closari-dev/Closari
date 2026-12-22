@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {IClsrStaking} from "./interfaces/IClsrStaking.sol";
+import {ERC20} from "solady/tokens/ERC20.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
 import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
@@ -42,14 +43,25 @@ contract ClsrStaking is IClsrStaking, ReentrancyGuardTransient {
         return false; // 4663 supports TSTORE
     }
 
+    /// @dev Credits what arrives, measured on this contract's balance, and never more than `amount`. The launch token
+    ///      comes from elsewhere: with a token that takes a cut on transfers, crediting `amount` would owe stakers
+    ///      more than the contract holds, and the last one out could not unstake. What reaches the contract
+    ///      beyond `amount` (a raise of all balances, a callback that sends tokens) is credited to nobody. The
+    ///      account is read and written after the transfer; `nonReentrant` keeps a token callback out of `stake` and
+    ///      `unstake`, and until then every view shows the old stake. The balance is read with a call that reverts
+    ///      when it fails: a failed read taken as 0 would credit the staker with tokens of others.
     function stake(uint256 amount) external nonReentrant {
         if (amount == 0) revert ZeroAmount();
+        uint256 held = ERC20(token).balanceOf(address(this));
+        token.safeTransferFrom(msg.sender, address(this), amount);
+        uint256 received = ERC20(token).balanceOf(address(this)) - held;
+        if (received == 0) revert ZeroAmount();
+        if (received > amount) received = amount;
         Account memory a = _settled(_accounts[msg.sender]);
-        a.pending = SafeCastLib.toUint128(uint256(a.pending) + amount);
+        a.pending = SafeCastLib.toUint128(uint256(a.pending) + received);
         a.pendingSince = uint64(block.timestamp);
         _accounts[msg.sender] = a;
-        token.safeTransferFrom(msg.sender, address(this), amount);
-        emit Staked(msg.sender, amount);
+        emit Staked(msg.sender, received);
     }
 
     function unstake(uint256 amount) external nonReentrant {

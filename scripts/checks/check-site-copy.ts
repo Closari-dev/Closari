@@ -1,4 +1,5 @@
-// Overview §14 copy rules over every UI string in apps/site/src: string literals, template text and JSX text.
+// Overview §14 copy rules and retired wording, over every UI string in apps/site/src: string literals, template text
+// and JSX text.
 // Comments and identifiers are not copy; check-banned-words.ts covers identifiers.
 import { readFileSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -40,6 +41,16 @@ export const SITE_PHRASES: readonly string[] = [
   "rate of return",
   "first prediction market",
 ];
+/** Wording of the design that the Chainlink settlement replaced: signed price updates that somebody submits in a window,
+ *  a market on the day's move, and eight markets per token. */
+export const RETIRED_PHRASES: readonly string[] = [
+  "submitted price",
+  "submission window",
+  "signed update",
+  "move from the open",
+  "ninety-six",
+  "fallback submission",
+];
 export type Hit = { line: number; text: string; hit: string };
 
 const KINDS: Record<string, ts.ScriptKind> = {
@@ -55,7 +66,8 @@ function hitsIn(text: string): string[] {
   for (const w of lower.split(/[^a-z0-9]+/))
     if (SITE_WORDS.has(w) && !found.includes(w)) found.push(w);
   const flat = lower.replace(/\s+/g, " ");
-  for (const p of SITE_PHRASES) if (flat.includes(p) && !found.includes(p)) found.push(p);
+  for (const p of [...SITE_PHRASES, ...RETIRED_PHRASES])
+    if (flat.includes(p) && !found.includes(p)) found.push(p);
   return found;
 }
 
@@ -131,7 +143,7 @@ if (import.meta.main) {
     process.exit(1);
   }
   if (bad) {
-    console.error(`site copy (Overview §14): ${bad} hit(s)`);
+    console.error(`site copy (Overview §14, retired wording): ${bad} hit(s)`);
     process.exit(1);
   }
   console.log("site copy clean");

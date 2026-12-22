@@ -3,9 +3,10 @@ pragma solidity 0.8.28;
 
 import {ERC20} from "solady/tokens/ERC20.sol";
 
-/// @notice $CLSR: a fixed-supply ERC-20 with EIP-2612 (M7 spec §5). The constructor mints the whole supply once to the
-///         distribution multisig. No owner, mint, admin burn, pause or blocklist exists. It confers base-fee discounts
-///         through ClsrStaking only; it receives no fees.
+/// @notice The $CLSR stand-in for local chains and tests: a fixed-supply ERC-20 with EIP-2612 (M7 spec §5). The launch
+///         token comes from elsewhere, and ClsrStaking does not rely on it behaving like this one. The constructor
+///         mints the whole supply once to the distribution multisig. No owner, mint, admin burn, pause or blocklist
+///         exists. It confers base-fee discounts through ClsrStaking only; it receives no fees.
 contract ClsrToken is ERC20 {
     error ZeroAmount();
     error ZeroAddress();

@@ -8,14 +8,17 @@ Run: `bun run indexer` with the environment from `infra/shared-host/indexer.env.
 
 Every final day gets a settlement record (Chainlink round evidence), verified at level 2 from current chain state, or at level 3 at the settlement block when the primary RPC serves historical state.
 
-- `RPC_ARCHIVE`: unset, the indexer probes the RPC at start. `true` or `false` overrides the probe. On chain 4663 an RPC without historical state refuses to start unless `RPC_ARCHIVE=false` is set explicitly (level 3 is expected there); the refusal names the variable and never the URL.
-- A record that passed every check it ran but stopped below the expected level is built again with a backoff (5 minutes, doubling, at most every 6 hours), at most 8 times per day. The count is kept in `service_state` (`indexer.proofShort:<token>:<day>`), so a restart does not reset it. At the cap the day is no longer rebuilt and one warn alert, `proofLevelStuck:<token>:<day>`, is raised.
+- `RPC_ARCHIVE`: unset, the indexer probes the RPC at start: it asks for state at `START_BLOCK`. `true` or `false` overrides the probe. On chain 4663 an RPC without historical state refuses to start unless `RPC_ARCHIVE=false` is set explicitly (level 3 is expected there); the refusal names the variable and never the URL.
+- A settled day's record that failed a check (for example, the node did not know a round yet) or stopped below the expected level is short: it is built again with a backoff (5 minutes, doubling, at most every 6 hours), at most 8 times per day. Its alerts stay open meanwhile and resolve once a rebuild passes. Incomplete records and expired days' records are not rebuilt, because they come from the database alone. The count is kept in `service_state` (`indexer.proofShort:<token>:<day>`), so a restart does not reset it. At the cap the day is no longer rebuilt and one warn alert, `proofLevelStuck:<token>:<day>`, is raised.
 - The way back from the cap: a start on an archive RPC (`RPC_ARCHIVE=true`, or a probe that finds historical state) queues every capped day again and resolves their stuck alerts. To queue every short day again by hand, run `delete from service_state where key like 'indexer.proofShort:%'`.
+- A record that cannot be built (its evidence could not be read) is tried again with a backoff (30 seconds, doubling, at most every 15 minutes) until it builds. The third failure in a row raises `proofBuildFailing:<token>:<day>`, which resolves when the day builds.
 - A day that stopped at level 2 only because the settlement block itself changed the feed's latest round or the token's state is final at level 2 with a note and is not rebuilt: the monitor raises `proofLevelSameBlock` (info for the feed, warn for the token state, whose void at the bell was not confirmed at level 3) instead of `proofLevelShortfall`.
 
 ## Feed and settlement-record alerts
 
 The monitor reads each listed asset's Chainlink proxy on its own loop and checks every settlement record. Alert lines carry the code below; `GET /v1/status` lists the open ones.
+
+A feed that cannot be read (an RPC error) holds back no other feed; three failed runs in a row raise `jobFailed:monitor.feeds`. A feed alert resolves only when the feed is measured again: while its proxy cannot be read, or its step has not been measured since a restart, its open alerts stay as they are. `feedStale` also resolves when the session ends.
 
 | Code                   | Severity     | Raised when                                                                                                                                 |
 | ---------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -26,4 +29,7 @@ The monitor reads each listed asset's Chainlink proxy on its own loop and checks
 | `feedStepAboveBand`    | warn         | The feed's median step over the last 5 trading days is above 125% of its tie band (the feed's deviation threshold may have changed)         |
 | `proofLevelShortfall`  | warn         | A record passed every check it ran but stopped below the level the indexer's RPC should reach (a read failed); it is rebuilt with a backoff |
 | `proofLevelSameBlock`  | info or warn | A record stopped at level 2 because the settlement block itself changed the feed's latest round (info) or the token's state (warn)          |
-| `proofLevelStuck`      | warn         | A short record reached the rebuild cap (8); see the SQL above to queue it again                                                             |
+| `proofLevelStuck`      | warn         | A record that failed a check or stopped below the expected level reached the rebuild cap (8); see the SQL above to queue it again           |
+| `proofBuildFailing`    | warn         | A day's record failed to build three times in a row (its evidence could not be read); it resolves when the day builds or is no longer due   |
+
+After a `feedPhaseChange`, also run the feed check (`RPC_4663=<url> bun run --cwd packages/core feed-check`). It fails a proxy that the new aggregator treats as its SVR proxy: new rounds stay hidden from such a proxy until a cutoff has passed, and settlement covers a cutoff of at most 300 s, as long as fewer than the aggregator's `maxSyncIterations` newer rounds (20 on NVDA's) are still hidden (settlement spec §4.1, C31).

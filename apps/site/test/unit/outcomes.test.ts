@@ -47,7 +47,7 @@ function market(over: Partial<ApiMarket>): ApiMarket {
     baseFeeBps: 50,
     rampMaxBps: 0,
     state: "TRADING",
-    // Distinct prices so an index mix-up shows: outcome 0 (No / Down) 0.30, outcome 1 (Yes / Up) 0.70.
+    // Distinct prices so an index mix-up shows: outcome 0 (No) 0.30, outcome 1 (Yes) 0.70.
     lastPricesWad: ["300000000000000000", "700000000000000000"],
     trades: 0,
     createdTs: 900,

@@ -14,7 +14,7 @@ export function StrikeBoard({ market, account }) {
     <nav className="strike-board" aria-label="Daily strike markets">
       <div className="instrument-label">
         <span>Strike ladder</span>
-        <span>Prior token close {price(market.reference)}</span>
+        <span>Token price at listing {price(market.reference)}</span>
       </div>
       <div className="strike-keys">
         {strikeLevels.map((level) => {

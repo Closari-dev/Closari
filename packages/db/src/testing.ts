@@ -5,9 +5,11 @@ import { migrate } from "./migrate.ts";
 export const TEST_PG = process.env.TEST_DATABASE_URL;
 let warned = false;
 
-/** True (and a one-time message) when Postgres-backed tests must skip. */
+/** True (and a one-time message) when Postgres-backed tests must skip. Throws where REQUIRE_DB is set (CI's services
+ *  job): there a skipped suite would hide a broken setup. */
 export function noPg(): boolean {
   if (TEST_PG) return false;
+  if (process.env.REQUIRE_DB) throw new Error("REQUIRE_DB is set, but TEST_DATABASE_URL is not");
   if (!warned) {
     warned = true;
     console.warn("TEST_DATABASE_URL is not set: Postgres-backed tests are skipped");

@@ -67,7 +67,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         _listAndFund();
         uint80 rid = _roundAt(P, FC - 60);
         vm.warp(FC);
-        _expectSettleRevert(rid, ISettlementOracle.TooEarly.selector); // block.timestamp must exceed closeTs
+        _expectSettleRevert(rid, ISettlementOracle.TooEarly.selector); // the bell itself
         vm.warp(FC + 7_201);
         _expectSettleRevert(rid, ISettlementOracle.TooLate.selector);
         vm.warp(FC + 7_200);
@@ -75,10 +75,27 @@ contract SettlementOracleCloseTest is SettlementFixture {
         assertTrue(_close().final_);
     }
 
+    /// §4.3, C31: settlement opens SETTLE_DELAY (300 s) after the bell; the earliest valid second is C + 301.
+    function test_timing_opensSettleDelayAfterTheBell() public {
+        _listAndFund();
+        uint80 rid = _roundAt(P, FC - 60);
+        uint64[3] memory early = [FC + 1, FC + 299, FC + 300];
+        for (uint256 i; i < 3; ++i) {
+            vm.warp(early[i]);
+            _expectSettleRevert(rid, ISettlementOracle.TooEarly.selector);
+        }
+        assertEq(so.SETTLE_DELAY(), 300);
+        assertEq(FS, FC + 301);
+        vm.warp(FC + 301);
+        _settle(rid);
+        assertTrue(_close().final_);
+        assertEq(_close().roundId, rid);
+    }
+
     function test_settle_finalAtOnce_eventsAndBountyToTheCaller() public {
         _listAndFund();
         uint80 rid = _roundAt(P, FC - 60);
-        vm.warp(FC + 1);
+        vm.warp(FS);
         vm.expectEmit(true, true, false, true, address(so));
         emit ISettlementOracle.CloseSettled(address(nvda), FRI, rid, P, FC - 60, rid, NONE);
         vm.expectEmit(true, true, false, true, address(so));
@@ -133,7 +150,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 r3 = _roundAt(P, FC - 120);
         uint80 r4 = _roundAt(P + 1, FC - 60);
         uint80 r5 = _roundAt(P + 2, FC + 5); // written after the bell
-        vm.warp(FC + 10);
+        vm.warp(FS);
         _expectSettleRevert(r3, ISettlementOracle.BadRound.selector); // r4 is also at or before the bell
         _expectSettleRevert(r5, ISettlementOracle.BadRound.selector); // after the bell
         _expectSettleRevert(_id(1, 6), ISettlementOracle.BadRound.selector); // beyond the latest round
@@ -145,7 +162,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
     function test_hint_roundZero_andPhaseZero() public {
         _listAndFund();
         _roundAt(P, FC - 60);
-        vm.warp(FC + 5);
+        vm.warp(FS);
         _expectSettleRevert(0, ISettlementOracle.BadRound.selector);
         _expectSettleRevert(_id(1, 0), ISettlementOracle.BadRound.selector);
         _expectSettleRevert(_id(0, 3), ISettlementOracle.PhaseMismatch.selector);
@@ -154,7 +171,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
     function test_hint_roundWrittenExactlyAtTheBell_counts() public {
         _listAndFund();
         uint80 rid = _roundAt(P, FC);
-        vm.warp(FC + 1);
+        vm.warp(FS);
         _settle(rid);
         assertEq(_close().updatedAt, FC);
     }
@@ -165,7 +182,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         _listAndFund();
         uint80 r3 = _roundAt(P, FC - 60);
         uint80 r4 = _roundAt(P + 1, FC);
-        vm.warp(FC + 1);
+        vm.warp(FS);
         _expectSettleRevert(r3, ISettlementOracle.BadRound.selector);
         _settle(r4);
         assertEq(_close().roundId, r4);
@@ -178,7 +195,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 r3 = _roundAt(P, FC - 300);
         uint80 r4 = _id(1, 4);
         feed.setRoundFull(r4, P + 9, FC - 2, FC + 10);
-        vm.warp(FC + 20);
+        vm.warp(FS);
         _expectSettleRevert(r4, ISettlementOracle.BadRound.selector);
         _settle(r3);
         assertEq(_close().price8, P);
@@ -190,7 +207,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         _listAndFund();
         uint80 r3 = _roundAt(P, FC - 60);
         feed.addPhase(); // a new aggregator with no round yet
-        vm.warp(FC + 5);
+        vm.warp(FS);
         _expectSettleRevert(_id(1, 2), ISettlementOracle.BadRound.selector); // r3 is later and before the bell
         _expectSettleRevert(_id(2, 1), ISettlementOracle.BadRound.selector); // the current phase has no round
         _settle(r3); // round 4 of phase 1 was never written: the old aggregator answers zeros
@@ -201,7 +218,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         _listAndFund();
         uint80 r3 = _roundAt(P, FC - 60);
         feed.setRound(_id(2, 1), P, FC + 100);
-        vm.warp(FC + 200);
+        vm.warp(FS);
         _expectSettleRevert(_id(2, 1), ISettlementOracle.BadRound.selector);
         _settle(r3);
         assertEq(_close().roundId, r3);
@@ -214,7 +231,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 r3 = _roundAt(P, FC - 60);
         uint80 first2 = _id(2, 1);
         feed.setRound(first2, P + 2, FC);
-        vm.warp(FC + 1);
+        vm.warp(FS);
         _expectSettleRevert(r3, ISettlementOracle.PhaseMismatch.selector);
         _settle(first2);
         assertEq(_close().roundId, first2);
@@ -228,7 +245,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 r3 = _roundAt(P, FC - 60);
         _roundAt(P + 5, FC + 50);
         feed.setRound(_id(2, 1), P + 9, FC + 100);
-        vm.warp(FC + 200);
+        vm.warp(FS);
         _settle(r3);
         assertEq(_close().roundId, r3);
         assertEq(_close().price8, P);
@@ -239,7 +256,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 r3 = _roundAt(P, FC - 120);
         uint80 first2 = _id(2, 1);
         feed.setRound(first2, P + 3, FC - 30); // the aggregator changed before the bell
-        vm.warp(FC + 5);
+        vm.warp(FS);
         _expectSettleRevert(r3, ISettlementOracle.PhaseMismatch.selector);
         _settle(first2);
         assertEq(_close().price8, P + 3);
@@ -250,7 +267,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 r3 = _roundAt(P, FC - 60);
         feed.setRound(_id(2, 1), P, FC + 100);
         feed.setRound(_id(3, 1), P, FC + 200); // two aggregator changes after the bell
-        vm.warp(FC + 300);
+        vm.warp(FS);
         _expectSettleRevert(r3, ISettlementOracle.PhaseMismatch.selector);
         _expectSettleRevert(_id(2, 1), ISettlementOracle.BadRound.selector);
         _expectSettleRevert(_id(3, 1), ISettlementOracle.BadRound.selector);
@@ -264,7 +281,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 r3 = _roundAt(P, FC - 60);
         feed.setRevertOnMissing(true); // phase 1 behaves like an older aggregator
         feed.setRound(_id(2, 1), P, FC + 100);
-        vm.warp(FC + 200);
+        vm.warp(FS);
         _settle(r3);
         assertTrue(_close().final_);
         assertEq(_close().roundId, r3);
@@ -278,7 +295,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 r4 = _roundAt(P, FC - 60);
         feed.setRound(_id(2, 1), P, FC + 100);
         feed.phaseAggregators(1).setRevertOnMissing(true);
-        vm.warp(FC + 200);
+        vm.warp(FS);
         _expectSettleRevert(r3, ISettlementOracle.BadRound.selector); // round 4 exists and is before the bell
         _settle(r4); // round 5 of phase 1 reverts: absent
         assertEq(_close().roundId, r4);
@@ -289,7 +306,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 r3 = _roundAt(P, FC - 120);
         uint80 r4 = _roundAt(P, FC - 60);
         feed.setRound(_id(2, 1), P, FC + 100);
-        vm.warp(FC + 200);
+        vm.warp(FS);
         _expectSettleRevert(r3, ISettlementOracle.BadRound.selector);
         _settle(r4);
         assertEq(_close().roundId, r4);
@@ -299,7 +316,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         _listAndFund();
         uint80 rid = _roundAt(P, FC - 60);
         feed.setRevertAll(true);
-        vm.warp(FC + 5);
+        vm.warp(FS);
         vm.prank(keeper);
         vm.expectRevert(bytes("proxy disabled"));
         so.settleClose(address(nvda), FRI, rid);
@@ -315,7 +332,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
         uint80 wrong = _roundAt(P, FC - 120);
         uint80 right = _roundAt(P, FC - 60);
         feed.setRound(_id(2, 1), P, FC + 100);
-        vm.warp(FC + 200);
+        vm.warp(FS);
         bool sawGuard;
         for (uint256 g = 40_000; g <= 700_000; g += 3_000) {
             uint256 snap = vm.snapshotState();
@@ -330,6 +347,63 @@ contract SettlementOracleCloseTest is SettlementFixture {
         assertTrue(sawGuard, "the guard fires for a starved call");
         _settle(right);
         assertEq(_close().roundId, right);
+    }
+
+    // ------------------------------------------------------------ a feed that hides new rounds (§4.1, C31)
+
+    /// Behind a proxy that its aggregator treats as the SVR proxy, with a 300 s cutoff: right after the bell the close
+    /// round is still hidden and the round before it looks like the latest, so a call then would settle the wrong one.
+    /// At the earliest valid second every round written at or before the bell is visible, and only the true one settles.
+    function test_visibility_closeRoundHiddenAtTheBell_isVisibleWhenSettlementOpens() public {
+        _listAndFund();
+        uint80 before = _roundAt(P, FC - 600);
+        uint80 closeRound = _roundAt(P + 1, FC);
+        feed.setVisibilityDelay(300);
+        vm.warp(FC + 1);
+        (uint80 latest,,,,) = feed.latestRoundData();
+        assertEq(latest, before, "right after the bell the proxy still shows the round before the close round");
+        _expectSettleRevert(before, ISettlementOracle.TooEarly.selector);
+        vm.warp(FC + 301);
+        _expectSettleRevert(before, ISettlementOracle.BadRound.selector);
+        _settle(closeRound);
+        assertEq(_close().roundId, closeRound);
+        assertEq(_close().price8, P + 1);
+    }
+
+    /// The same behind a new aggregator: its only round before the bell is hidden at the bell, so its phase looks empty
+    /// and the last round of the phase before it would pass.
+    function test_visibility_newPhaseHiddenAtTheBell_isVisibleWhenSettlementOpens() public {
+        _listAndFund();
+        uint80 old = _roundAt(P, FC - 600);
+        uint80 closeRound = _id(2, 1);
+        feed.setRound(closeRound, P + 1, FC - 30);
+        feed.setVisibilityDelay(300);
+        vm.warp(FC + 1);
+        (uint80 latest,,,,) = feed.latestRoundData();
+        assertEq(latest, _id(2, 0), "right after the bell the new phase looks empty");
+        _expectSettleRevert(old, ISettlementOracle.TooEarly.selector);
+        vm.warp(FC + 301);
+        _expectSettleRevert(old, ISettlementOracle.PhaseMismatch.selector);
+        _settle(closeRound);
+        assertEq(_close().roundId, closeRound);
+        assertEq(_close().price8, P + 1);
+    }
+
+    /// The documented limit, not desired behaviour (spec §4.1, security/triage.md): with a cutoff above SETTLE_DELAY the
+    /// close round is still hidden at the earliest valid second, so the round before it settles. The contract cannot
+    /// see this; the feed check (D10) and the phase-change alert are what would show such a proxy.
+    function test_visibility_documentedLimit_cutoffAboveSettleDelay_settlesTheRoundBefore() public {
+        _listAndFund();
+        uint80 before = _roundAt(P, FC - 600);
+        uint80 closeRound = _roundAt(P + 1, FC);
+        feed.setVisibilityDelay(301);
+        vm.warp(FC + 301);
+        _expectSettleRevert(closeRound, ISettlementOracle.BadRound.selector); // hidden: beyond the latest round shown
+        _settle(before);
+        assertEq(_close().roundId, before);
+        vm.warp(FC + 302);
+        (uint80 latest,,,,) = feed.latestRoundData();
+        assertEq(latest, closeRound, "visible one second too late");
     }
 
     // ------------------------------------------------------------ guards (§4.4)
@@ -378,7 +452,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
     /// before the bell, so that round is also the close round.
     function _closeFromListingRoundOfAge(uint256 age) internal {
         uint80 rid = _listAndFundFromRoundAt(P, FC - age);
-        vm.warp(FC + 5);
+        vm.warp(FS);
         _settle(rid);
         assertEq(_close().roundId, rid);
     }
@@ -414,7 +488,7 @@ contract SettlementOracleCloseTest is SettlementFixture {
     /// Guards 1 and 2 before 4, end to end on a consistent feed (a stale close round that is the listing's round).
     function test_guard_order_endToEnd() public {
         uint80 rid = _listAndFundFromRoundAt(P, FC - 87_301);
-        vm.warp(FC + 5);
+        vm.warp(FS);
         uint256 snap = vm.snapshotState();
         nvda.setMultiplier(2e18);
         nvda.setOraclePaused(true);

@@ -41,9 +41,12 @@ export async function loadBundle(
 export type BuildResult = {
   level: number;
   verifyOk: boolean;
-  /** null: no recompute ran (an incomplete bundle). */
+  /** null: no recompute ran (an incomplete or malformed bundle). */
   recomputeOk: boolean | null;
   rpc: proof.Verification["rpc"];
+  /** A settled day, built from rounds read from the chain. False for an incomplete bundle and an expired day: both come
+   *  from the database alone, so building them again gives the same result. */
+  settled: boolean;
   /** The level stopped at 2 only on same-block level-3 notes: fixed by chain history (proof.sameBlockShortfall). */
   sameBlock?: boolean;
 };
@@ -105,7 +108,7 @@ async function storeIncomplete(
     builtAt: new Date(),
   };
   await store(ix, [], row);
-  return { level: 0, verifyOk: false, recomputeOk: null, rpc: "none" };
+  return { level: 0, verifyOk: false, recomputeOk: null, rpc: "none", settled: false };
 }
 
 type Role = "close" | "next" | "latest" | "phaseFirst";
@@ -397,6 +400,7 @@ export async function buildBundle(
     verifyOk: v.ok,
     recomputeOk: v.recomputeOk,
     rpc: v.rpc,
+    settled: close.finalKind === "settled",
     sameBlock: proof.sameBlockShortfall(v),
   };
 }

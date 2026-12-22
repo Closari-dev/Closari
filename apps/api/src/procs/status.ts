@@ -1,5 +1,5 @@
 import { calendar, settlement } from "@closari/core";
-import { getState, schemaVersion, toAddress } from "@closari/db";
+import { getState, schemaVersion, toAddress, tsParam } from "@closari/db";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
 import { RELAY_COUNTED } from "../trade/relay.ts";
@@ -15,7 +15,7 @@ export const statusGet = proc({
   path: "/status",
   cls: "read",
   description:
-    "Indexer progress, open and recent alerts, settlement of the last 5 trading days (close round age at the bell, verification level), USDG mode, relay state, geofence mode and build ids",
+    "Indexer progress, open and recent alerts, settlement of the last 5 trading days (close round age at the bell, verification level, and whether it is final: a day is not final from the bell until it is settled, which opens 5 minutes later), USDG mode, relay state, geofence mode and build ids",
   input: z.object({}),
   async run(ctx) {
     const sql = ctx.deps.sql;
@@ -44,31 +44,38 @@ export const statusGet = proc({
       select key, code, severity, source, first_seen, last_seen, count, resolved_at from alerts
       where resolved_at is not null and resolved_at > now() - interval '7 days'
       order by resolved_at desc, key limit ${RESOLVED_MAX}`;
-    const days = await sql<
-      { day_id: number }[]
-    >`select distinct day_id from settlements where kind = 0 order by day_id desc limit 5`;
-    const settle = days.length
-      ? await sql<
-          {
-            token: Buffer;
-            ticker: string | null;
-            day_id: number;
-            final: boolean;
-            day_void: number;
-            age: number | null;
-            level: number | null;
-            verify_ok: boolean | null;
-            recompute_ok: boolean | null;
-          }[]
-        >`
-          select s.token, a.ticker, s.day_id, s.final, s.day_void,
-            (extract(epoch from l.close_ts) - extract(epoch from s.updated_at))::int as age,
-            pb.level, pb.verify_ok, pb.recompute_ok
-          from settlements s left join assets a on a.token = s.token
-          left join listings l on l.token = s.token and l.day_id = s.day_id
-          left join proof_bundles pb on pb.token = s.token and pb.day_id = s.day_id
-          where s.kind = 0 and s.day_id in ${sql(days.map((d) => d.day_id))} order by s.day_id desc, a.ticker`
-      : [];
+    const cursorTs = enc.ts(cur?.ts);
+    // Every token-day that is settled or whose close has passed, so that a day nobody settled is listed as not final
+    // (settlement spec §11.7). Every healthy day is not final for at least 5 minutes after its bell. The clock is the indexed block's: an index that lags behind a bell cannot tell whether
+    // that day is settled. A listing whose dayInfo could not be read has its close from the calendar.
+    const settle = await sql<
+      {
+        token: Buffer;
+        ticker: string | null;
+        day_id: number;
+        final: boolean;
+        day_void: number;
+        age: number | null;
+        level: number | null;
+        verify_ok: boolean | null;
+        recompute_ok: boolean | null;
+      }[]
+    >`
+      with days as (
+        select token, day_id from settlements where kind = 0
+        union
+        select l.token, l.day_id from listings l left join calendar_days c on c.day_id = l.day_id
+        where coalesce(l.close_ts, c.close_ts) <= ${tsParam(sql, cursorTs ?? ctx.deps.now())}
+      )
+      select d.token, a.ticker, d.day_id, coalesce(s.final, false) as final, coalesce(s.day_void, 0) as day_void,
+        (extract(epoch from l.close_ts) - extract(epoch from s.updated_at))::int as age,
+        pb.level, pb.verify_ok, pb.recompute_ok
+      from days d left join assets a on a.token = d.token
+      left join settlements s on s.token = d.token and s.day_id = d.day_id and s.kind = 0
+      left join listings l on l.token = d.token and l.day_id = d.day_id
+      left join proof_bundles pb on pb.token = d.token and pb.day_id = d.day_id
+      where d.day_id in (select distinct day_id from days order by day_id desc limit 5)
+      order by d.day_id desc, a.ticker, d.token`;
     const usdg = await getState<{ mode: string; at: number; reason?: string }>(sql, "usdg.mode");
     const paused = (await getState<boolean>(sql, "relay.paused")) === true;
     const today = new Date(ctx.deps.now() * 1_000).toISOString().slice(0, 10);
@@ -87,7 +94,6 @@ export const statusGet = proc({
       count: a.count,
       resolvedAt: enc.ts(a.resolved_at),
     });
-    const cursorTs = enc.ts(cur?.ts);
     return ok(ctx, {
       indexer: {
         cursor: cursorBlock,
@@ -109,7 +115,7 @@ export const statusGet = proc({
         date: calendar.isoOf(s.day_id),
         final: s.final,
         dayVoid: settlement.voidReasonName(s.day_void),
-        /** Seconds between the close round's write and the bell; null for a day that expired. */
+        /** Seconds between the close round's write and the bell; null for a day that expired or is not final. */
         roundAgeAtBellSec: s.age,
         proofLevel: s.level,
         verifyOk: s.verify_ok,

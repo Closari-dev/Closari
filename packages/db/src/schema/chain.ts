@@ -105,7 +105,7 @@ export const listings = pgTable(
     multiplier: uint("multiplier").notNull(),
     /** The day's tie band (DayInfo.tieBandBps); null when dayInfo could not be read. */
     tieBandBps: integer("tie_band_bps"),
-    /** The bootstrap reference round (DayListed.refRoundId); 0 on the previous-close path. */
+    /** The feed round the reference came from (DayListed.refRoundId). */
     refRoundId: uint("ref_round_id").notNull(),
     clFeed: address("cl_feed"),
     createdTs: tz("created_ts"),

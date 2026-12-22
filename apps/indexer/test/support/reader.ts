@@ -1,4 +1,4 @@
-import type { Address, Hex } from "viem";
+import { type Address, BaseError, type Hex } from "viem";
 import type {
   DayInfoRead,
   MarketConfigRead,
@@ -8,6 +8,12 @@ import type {
   TxRead,
 } from "../../src/reader.ts";
 import { A, blockHash, T0 } from "./logs.ts";
+
+/** What viem throws for anvil's answer to a read at a block it holds no state for: pruned, or not reached yet. */
+export const outOfRange = (height: number, requested: number) =>
+  new BaseError("Invalid parameters were provided to the RPC method.", {
+    details: `BlockOutOfRangeError: block height is ${height} but requested was ${requested}`,
+  });
 
 export const SENDER = A(0x5e);
 export type StubState = {

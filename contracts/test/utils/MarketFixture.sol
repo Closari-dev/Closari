@@ -9,6 +9,7 @@ import {MockHousePool} from "../mocks/MockHousePool.sol";
 import {MockStaking} from "../mocks/MockStaking.sol";
 import {MockStockToken} from "../mocks/MockStockToken.sol";
 import {MockUSDG} from "../mocks/MockUSDG.sol";
+import {UniformPrior} from "./UniformPrior.sol";
 import {Test} from "forge-std/Test.sol";
 import {LibClone} from "solady/utils/LibClone.sol";
 
@@ -42,7 +43,7 @@ abstract contract MarketFixture is Test {
     }
 
     function _uniform(uint256 n) internal pure returns (uint256[] memory) {
-        return PriorMath.uniform(n);
+        return UniformPrior.wad(n);
     }
 
     function _config(IMarketFactory.Kind kind, uint256[] memory prior, uint96 budget)

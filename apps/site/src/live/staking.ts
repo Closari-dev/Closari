@@ -40,6 +40,17 @@ export function restakeWarning(pending: bigint): string | null {
   return `Adding stake restarts the 7-day warm-up for the ${formatClsr(pending)} still warming up.`;
 }
 
+/** `credited` is the Staked event's amount: a token that takes a cut on transfers credits less than was sent. */
+export function stakedText(credited: bigint | null): string {
+  const what = credited === null ? "Stake confirmed" : `Staked ${formatClsr(credited)}`;
+  return `${what}. It counts after the 7-day warm-up.`;
+}
+
+/** ClsrStaking.unstake takes exactly `amount` from the stake; the wallet can receive less. */
+export function unstakedText(amount: bigint): string {
+  return `${formatClsr(amount)} left your stake.`;
+}
+
 /** keyHash for ClosariApiKey: SHA-256 of the key's UTF-8 bytes, as 0x hex. */
 export async function apiKeyHash(key: string): Promise<Hex> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));

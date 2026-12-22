@@ -37,7 +37,7 @@ Design: `docs/superpowers/specs/2026-12-20-closari-m6-mcp-design.md`.
 
 Every tool description ends with the same rule text:
 
-> Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.
+> Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). The market is voided if a strike or range edge lies within 0.5% of the settlement price; if a split, dividend or other corporate action touches the stock token that day, or its price feed is paused; if the last round is more than about a day old, or is more than double or less than half the day's reference price; or if no usable round is recorded within two hours of the bell. A voided market pays every position at its void prices (its 60-minute average before the halt), not at cost. A guardian can also void a market before its halt, after an unscheduled exchange closure; its void prices are then the average over its whole trading life.
 
 ## Run it
 
@@ -144,7 +144,7 @@ Closari holds no recovery power. A user reaches their funds without any Closari 
 **Modes.** `CLOSARI_MODE` (or `--recovery` on stdio) sets one of three:
 
 - `auto` (default): the API is tried before the chain. When it is unreachable, times out, or a gateway answers 502, 503 or 504 for it (the client retries a read once on a network error or a 502 or 503, never on a timeout), and the chain is configured, the tool runs from the chain, and the API is then skipped for 60 seconds. The result says why. A buy ignores the 60-second skip: `closari_build_trade` with `side: "buy"` always tries the API and gives `RECOVERY_EXITS_ONLY` only when its own API attempt finds the API down.
-- `api`: the API for every tool that has an API path. The chain is read only by the chain-only tools (`closari_build_unstake`, `closari_recovery_info`), which need no API and report mode `recovery`, and, when the chain is configured, by `closari_build_lp_withdraw` for the pool's LP share decimals (see below).
+- `api`: the API for every tool that has an API path. The chain is read only by the chain-only tools (`closari_build_unstake`, `closari_recovery_info`), which need no API and report mode `recovery`, and, when the chain is configured, by `closari_build_lp_withdraw` for the pool's LP share decimals (see below) and by `closari_get_settlement`, which checks the record against the Chainlink feed.
 - `recovery`: the API is never called. `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` are required; a missing one is a start-up error.
 
 Recovery mode is meant to run locally, for the user. A hosted endpoint normally leaves `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` unset: if an operator sets them, the RPC's quota is shared by every caller of that endpoint.

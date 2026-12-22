@@ -172,7 +172,7 @@ export async function openIndexer(
     const archive = await decideArchive({
       override: cfg.rpcArchive,
       chainId: rc.chainId,
-      probe: () => probeArchive(rc.client),
+      probe: () => probeArchive(rc.client, cfg.startBlock),
       log,
     });
     // A recovered archive RPC retries the days whose rebuilds were capped (proofs/job.ts).

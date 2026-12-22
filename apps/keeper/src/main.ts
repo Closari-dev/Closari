@@ -1,12 +1,27 @@
 import { createAlerts, jsonLogger } from "@closari/service";
-import { loadConfig } from "./config.ts";
+import { ConfigError, loadConfig } from "./config.ts";
 import { safeErrorText, tickHealth } from "./errors.ts";
 import { createKeeper } from "./keeper.ts";
 
 const log = jsonLogger();
-const cfg = loadConfig(process.env);
-const alerts = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
-const keeper = await createKeeper(cfg, { log, alerts });
+
+/** A failed start ends the process with one line and exit code 1, never with the error itself: viem's full message
+ *  holds the RPC URL, and with it a provider key. A ConfigError names settings, not their values: it says so in full. */
+function refuse(e: unknown): never {
+  const known = e instanceof ConfigError;
+  log("error", known ? "keeper refused to start" : "keeper failed to start", {
+    error: known ? e.message : safeErrorText(e),
+  });
+  process.exit(1);
+}
+
+async function start() {
+  const cfg = loadConfig(process.env);
+  const alerts = createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
+  return { cfg, alerts, keeper: await createKeeper(cfg, { log, alerts }) };
+}
+
+const { cfg, alerts, keeper } = await start().catch(refuse);
 log("info", "keeper started", {
   address: keeper.address,
   factory: cfg.factory,

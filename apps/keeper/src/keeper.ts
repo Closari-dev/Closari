@@ -1,3 +1,4 @@
+import { settlement } from "@closari/core";
 import {
   type AlertSink,
   type Contracts,
@@ -23,6 +24,7 @@ import {
   plannableKeys,
 } from "./planner.ts";
 import { dayKey, newCache, type Snapshot, takeSnapshot } from "./snapshot.ts";
+import { StuckActions } from "./stuck.ts";
 import { State, utcDay } from "./time.ts";
 
 export type KeeperOptions = { rounds?: MockRounds; log?: Logger; alerts?: AlertSink };
@@ -47,6 +49,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const discovery = new Discovery(contracts, cfg.startBlock);
   const cache = newCache();
   const backoff = new Map<string, Backoff>();
+  const stuck = new StuckActions(alerts);
   const doneDays = new Set<string>();
   const gas = new Map<string, bigint[]>();
   const blockTimes = new Map<bigint, number>();
@@ -87,9 +90,15 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const record = (a: Action, r: ExecResult, s: Snapshot) => {
     const now = s.now;
     const key = actionKey(a);
-    setBackoff(key, nextBackoff(a, r, backoff.get(key), now, s.pool));
+    const day =
+      a.kind === "settleClose"
+        ? s.days.find((d) => d.token === a.token && d.dayId === a.dayId)
+        : undefined;
+    const settleEnd = day && day.closeTs + settlement.SETTLE_WINDOW;
+    setBackoff(key, nextBackoff(a, r, backoff.get(key), now, s.pool, settleEnd));
     // claimMany: a deferral backs off that account (claimKey), a payment clears it (spec §5.7).
     for (const [k, v] of claimBackoffs(a, r, backoff, now)) setBackoff(k, v);
+    stuck.record(a, r, s);
     if (r.status === "sent" && r.gasUsed !== undefined)
       gas.set(a.kind, [...(gas.get(a.kind) ?? []), r.gasUsed]);
     if (r.status === "sent" && a.kind === "claimTreasury") treasuryDay = utcDay(now);
@@ -131,7 +140,9 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         firstSeen,
       };
       // The hot spare's delay runs from when an action first became plannable (spec §2, hot spare).
-      firstSeen = nextFirstSeen(firstSeen, plannableKeys(s, cfg, mem), s.now);
+      const due = plannableKeys(s, cfg, mem);
+      firstSeen = nextFirstSeen(firstSeen, due, s.now);
+      stuck.keep(due);
       const planned = plan(s, cfg, { ...mem, firstSeen });
       const results: ExecResult[] = [];
       for (const a of planned) {

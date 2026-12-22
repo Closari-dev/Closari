@@ -26,17 +26,18 @@ try {
 const argv = process.argv.slice(2);
 
 if (argv.includes("--reset")) {
-  const h = openDb(cfg.databaseUrl, { max: 1, app: "closari-indexer-reset" });
+  let h: ReturnType<typeof openDb> | undefined;
   try {
+    h = openDb(cfg.databaseUrl, { max: 1, app: "closari-indexer-reset" });
     await migrateOrRefuse(h.sql);
     await resetChainTables(h.sql);
     // The aggregate's source rows are gone: drop what it materialised from them.
     await refreshPrice1m(h.sql, null);
+    await h.close();
   } catch (e) {
-    await h.close().catch(() => {});
+    await h?.close().catch(() => {});
     refuse(e);
   }
-  await h.close();
   log(
     "info",
     "chain tables reset; restart the indexer with the new FACTORY_ADDRESS and START_BLOCK",

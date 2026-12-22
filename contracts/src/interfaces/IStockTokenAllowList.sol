@@ -23,8 +23,9 @@ interface IStockTokenAllowList {
     /// @dev token.codehash == PROXY_CODEHASH (the 283-byte proxy embeds the beacon) and the beacon has an implementation.
     function isGenuine(address token) external view returns (bool);
     /// @notice onlyTimelock; reverts unless isGenuine(token), tickPrice8 != 0, clFeed has code, clFeed.decimals() == 8,
-    ///         clFeed.latestRoundData() answers with answer > 0, tieBandBps is within [25, 200] and, when listed,
-    ///         volBps ∈ [25, 2000].
+    ///         clFeed has the proxy shape (phaseId() and aggregator() non-zero, phaseAggregators(phaseId()) ==
+    ///         aggregator()), clFeed.latestRoundData() answers with answer > 0, tieBandBps is within [25, 200] and, when
+    ///         listed, volBps ∈ [25, 2000].
     function setAsset(address token, Asset calldata a) external;
     function asset(address token) external view returns (Asset memory);
 }

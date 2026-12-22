@@ -52,7 +52,7 @@ Every function below is on a contract you can call from any wallet. None needs C
 | House pool | `withdrawInstant(shares, receiver, minAssets)` | The pool share owner | When free cash, after the queued requests that rank ahead, covers the amount. It pays at once, less the exit fee. `minAssets` is your floor |
 | House pool | `requestWithdraw(shares, receiver)` | The pool share owner | Any time. The shares move into the pool and the request cannot be cancelled. It is paid in queue order, with no exit fee, once it has matured (see "Safety nets") |
 | House pool | `claimWithdrawal(receiver)` | Anyone. The payout goes to `receiver` | While `owedWithdrawal(receiver)` is above zero |
-| Staking | `unstake(amount)` | The staker | Any time. Pending stake (still warming up) is taken before mature stake |
+| Staking | `unstake(amount)` | The staker | Any time, except while the CLSR token itself refuses transfers (a pause or a blocklist). Pending stake (still warming up) is taken before mature stake |
 
 Notes.
 
@@ -70,7 +70,7 @@ You need one address: the factory (`<factory address>`). Everything else comes f
 | The settlement oracle | `oracle()` |
 | The staking contract | `staking()` |
 | The markets of one stock token on one day | `marketsOf(token, dayId)` (a list in template order; address zero means that slot was not listed). `dayId` is the day number of the trading date, counted from 1970-01-01 |
-| Every market ever listed | The factory's `DayListed(token, dayId, refPrice8, multiplier, markets)` logs. `isMarket(address)` confirms that an address is a market the factory made |
+| Every market ever listed | The factory's `DayListed(token, dayId, refPrice8, refRoundId, multiplier, markets)` logs. `isMarket(address)` confirms that an address is a market the factory made |
 | The markets where you hold shares | The `Trade` logs of each market, filtered by the indexed `owner` topic, or `shares(you, outcome)` on each market from `DayListed` |
 
 The pool's `USDG()` gives the USDG token address, and the staking contract's `token()` gives the CLSR token.
@@ -83,7 +83,7 @@ The keeper normally lists days, settles each day's close from its Chainlink roun
 
 | Contract | Function | Who may call | When |
 |---|---|---|---|
-| Settlement oracle | `settleClose(token, dayId, roundId)` | Anyone. No fee and no price data: `roundId` names a Chainlink round, which the oracle checks against the feed. The caller receives the close bounty | After the session close (`closeTs`) until 2 hours (7,200 s) after it, while the day is not final. The day is final at once. `roundId` must be the last round of the token's Chainlink proxy (`clFeed` in the factory's `dayInfo(token, dayId)`) written at or before `closeTs`; any other id reverts. To find it, read `latestRoundData()` on the proxy and step back with `getRoundData(roundId)` until `updatedAt` is at or before `closeTs`. Round ids are `phase << 64 \| n`: if round 1 of the current phase was written after `closeTs`, look in the phase before it |
+| Settlement oracle | `settleClose(token, dayId, roundId)` | Anyone. No fee and no price data: `roundId` names a Chainlink round, which the oracle checks against the feed. The fee router credits the caller a close bounty as far as the bounty fund allows; the caller collects it with `claimBounty` | More than 5 minutes (300 s) after the session close (`closeTs`), until 2 hours (7,200 s) after it, while the day is not final. The day is final at once. `roundId` must be the last round of the token's Chainlink proxy (`clFeed` in the factory's `dayInfo(token, dayId)`) written at or before `closeTs`; any other id reverts. To find it, read `latestRoundData()` on the proxy and step back with `getRoundData(roundId)` until `updatedAt` is at or before `closeTs`. Round ids are `phase << 64 \| n`: if round 1 of the current phase was written after `closeTs`, look in the phase before it |
 | Settlement oracle | `voidExpired(token, dayId)` | Anyone | When the day is not final and more than 2 hours (7,200 s) have passed since the session close. The day is then final as a void (`NO_PRICE`) |
 | Settlement oracle | `settleMarkets(token, dayId, from, to)` | Anyone | Once the day's close is final. It resolves or voids the day's markets in the index range `from` to `to` (exclusive), skipping markets that are already final |
 | Fee router (`router()` on the factory) | `distribute(market)` | Anyone | On a market that has resolved, before its `sweep`. It pulls the market's fee escrow and splits it. A voided market has no distribution: its fees are refunded in `claim`. A second call does nothing |
@@ -148,7 +148,7 @@ Recovery mode reads the contracts through any RPC and gives you **unsigned** tra
 
 5. Each build tool gives a transaction with `to`, `data` and `value`. Review it, then send it from your own wallet (use a wallet or tool that can send a transaction with custom data, or sign it with your own script). Nothing is sent until you do it.
 
-If you set `CLOSARI_MODE` to `auto` (the default) and also give the RPC and the factory, the server uses the Closari API while it answers and moves to the chain when it does not. `recovery` never calls the API. `api` uses the API for every tool that has an API path; it reads the chain only for the two chain-only tools and, when the chain is configured, for the pool's share decimals in an LP withdrawal.
+If you set `CLOSARI_MODE` to `auto` (the default) and also give the RPC and the factory, the server uses the Closari API while it answers and moves to the chain when it does not. `recovery` never calls the API. `api` uses the API for every tool that has an API path; it reads the chain only for the two chain-only tools and, when the chain is configured, for the pool's share decimals in an LP withdrawal and for the Chainlink feed that `closari_get_settlement` checks a record against.
 
 ## Do the same with a wallet or a block explorer, without the MCP
 
@@ -159,6 +159,6 @@ Every exit is a normal contract call. On a block explorer's "Write contract" pag
 3. **Sell before the halt.** On a market that still trades, read `shares(<your address>, outcome)`, read `quoteSell(outcome, shares, <your address>)` for the gross amount and the fee, then write `sell(outcome, shares, minNet, deadline, 0x0000000000000000000000000000000000000000)`. Set `minNet` below the quote's gross less its fee, and `deadline` to a Unix time before the halt.
 4. **Pool shares.** On the pool, read `balanceOf(<your address>)`. For an instant exit, check `freeCash()` and `queuedAssetsEstimate()` and write `withdrawInstant(shares, receiver, minAssets)`. Otherwise write `requestWithdraw(shares, receiver)`. When the pool owes you, read `owedWithdrawal(<receiver>)` and write `claimWithdrawal(<receiver>)`.
 5. **Stake.** On the staking contract, read `matureOf(<your address>)` and `pendingOf(<your address>)`, then write `unstake(amount)`.
-6. **Finish a day nobody settled.** Use the safety-net table above, in this order: on the settlement oracle (`oracle()` on the factory) finalize or void the day and call `settleMarkets`; then on the fee router (`router()` on the factory) call `distribute(market)` for each resolved market; then call `sweep()` on each market; then call `processQueue(maxItems)` on the pool. Every market that traded must be swept before `processQueue` runs, and a resolved market cannot be swept before its `distribute`.
+6. **Finish a day nobody settled.** Use the safety-net table above, in this order: on the settlement oracle (`oracle()` on the factory) call `settleClose` within the settle window (from more than 5 minutes until 2 hours after the close; an earlier call reverts `TooEarly`), or `voidExpired` after it, and then `settleMarkets`; then on the fee router (`router()` on the factory) call `distribute(market)` for each resolved market; then call `sweep()` on each market; then call `processQueue(maxItems)` on the pool. Every market that traded must be swept before `processQueue` runs, and a resolved market cannot be swept before its `distribute`.
 
 A transaction that the contract refuses fails with a named error. The error name tells you what the contract needs (for example `NotFinal` for a claim before the market is final, or `Halted` for a sell after the halt).

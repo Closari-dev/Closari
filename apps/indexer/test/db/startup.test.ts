@@ -107,6 +107,25 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     }
   });
 
+  test("an unreachable RPC: one line, exit 1, no stack and no URL with its key", async () => {
+    const key = `k3y${crypto.randomUUID().replaceAll("-", "")}`;
+    const env = {
+      DATABASE_URL: t.url,
+      RPC_URL: `http://127.0.0.1:1/v2/${key}`,
+      FACTORY_ADDRESS: S.c.factory,
+      START_BLOCK: "1",
+    };
+    for (const args of [[], ["--resync-from", "1"]]) {
+      const r = await run(args, env);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("indexer failed to start");
+      expect(r.out).toContain("HTTP request failed.");
+      expect(r.out).not.toContain(key);
+      expect(r.out).not.toContain("127.0.0.1:1");
+      expect(r.out.trim().split("\n")).toHaveLength(1);
+    }
+  }, 60_000);
+
   test("a bad configuration exits 1 with the problems, not a stack", async () => {
     const r = await run([], {
       DATABASE_URL: "postgres://u:s3cret@127.0.0.1:1/x",

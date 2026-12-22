@@ -48,17 +48,19 @@ export const money = (value) =>
 // The launch strike template (Chainlink settlement spec C13), in bps from the reference; +1.5% by default.
 export const strikeLevels = [-500, -300, -150, 150, 300, 500];
 export const defaultLevel = 150;
+// One trading day of the launch template: every strike level and one range market on each token.
+export const dailyMarkets = universe.length * (strikeLevels.length + 1);
 export const pctOffset = (level) =>
   (level > 0 ? "+" : "−") + Math.abs(level / 100) + "%";
 
-// The NVDA vignette in the brief specifies a $190 strike. This paper prior
-// close makes $190 its +1.5% listing. All sample listings use a one-cent tick.
+// The NVDA vignette in the brief specifies a $190 strike. This paper listing
+// price makes $190 its +1.5% strike. All sample listings use a one-cent tick.
 const tickPrice = (reference, bps) =>
   Math.floor((Math.round(reference * 100) * (10000 + bps) + 5000) / 10000) /
   100;
 export function contract(asset, format, listing = "example") {
   const { ticker, chance, multiplier } = asset;
-  const priorClose = ticker === "NVDA" ? 187.19 : asset.strike;
+  const listingPrice = ticker === "NVDA" ? 187.19 : asset.strike;
   const old = listing === "example";
   const offset =
     format === "Strike" && !old
@@ -66,7 +68,7 @@ export function contract(asset, format, listing = "example") {
         ? listing
         : defaultLevel
       : null;
-  const reference = old ? asset.strike : priorClose;
+  const reference = old ? asset.strike : listingPrice;
   const strike =
     offset !== null
       ? tickPrice(reference, offset)
@@ -86,7 +88,7 @@ export function contract(asset, format, listing = "example") {
   const dailyAlias =
     format === "Strike"
       ? ticker === "NVDA" && (old || offset === defaultLevel)
-      : asset.strike === priorClose;
+      : asset.strike === listingPrice;
   const identity =
     old || dailyAlias
       ? ticker + "|" + format
@@ -129,10 +131,12 @@ export function marketPath(market, outcome) {
     params.set("level", String(market.offset));
   if (outcome !== undefined) params.set("outcome", String(outcome));
   const query = params.toString();
+  // A live build gives /terminal to the live desk and keeps this one at /paper, so links on /paper stay there.
+  const desk = globalThis.location?.pathname.startsWith("/paper")
+    ? "/paper/"
+    : "/terminal/";
   return (
-    "/terminal/" +
-    market.asset.ticker.toLowerCase() +
-    (query ? "?" + query : "")
+    desk + market.asset.ticker.toLowerCase() + (query ? "?" + query : "")
   );
 }
 export function chances(market, inventory = []) {

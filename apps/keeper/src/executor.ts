@@ -191,12 +191,15 @@ export class Executor {
     if (e instanceof StaleReceipt)
       return { ...this.reverted(a, e.receipt), errorName: e.errorName };
     const k = classify(e);
-    if (k.cls === "alert")
-      this.d.alerts.raise(`action:${a.kind}:${k.name ?? "unknown"}`, "keeper action failed", {
+    if (k.cls === "alert") {
+      // The name without the text of `Error(<text>)`: with the text, every new one would open a new alert.
+      const name = /^\w+/.exec(k.name ?? "")?.[0] ?? "unknown";
+      this.d.alerts.raise(`action:${a.kind}:${name}`, "keeper action failed", {
         action: a,
         error: k.message,
         errorName: k.name,
       });
+    }
     return {
       action: a,
       status: k.cls === "benign" ? "skipped" : k.cls,
@@ -264,7 +267,7 @@ export class Executor {
           })) as { clFeed: Address };
           await this.d.rounds.ensureFresh(this.mockIo(), asset.clFeed, s.now);
         }
-        // Non-payable, no price data (spec §8): the factory reads the previous close or the proxy itself.
+        // Non-payable, no price data (spec §8): the factory reads the proxy's latest round itself.
         return {
           address: k.factory,
           abi: marketFactoryAbi,

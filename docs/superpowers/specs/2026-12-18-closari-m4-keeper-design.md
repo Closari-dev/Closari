@@ -28,7 +28,7 @@ M4 makes the daily cycle run without a human:
 | Early-close days (M1 open decision c) | The keeper does not list a day whose session is shorter than 6 h 30 min unless `LIST_EARLY_CLOSE=true` (Backend §4.3: no listing until the 13:00 feed behaviour has been seen live). Anyone else can still list; the guardian's `setSkip` stays the on-chain block. Decided 2026-12-18 |
 | Keeper shape | A reconciling loop: each tick reads chain state, a pure planner returns the due actions, an executor sends them one at a time. No database, no Redis: this supersedes the BullMQ worker set in Backend §4.1 for M4. A restart or missed tick catches up, because the contracts refuse every repeat. Decided 2026-12-18 |
 | Time | The keeper's clock is the latest block's timestamp, never the wall clock, so it agrees with the contracts and anvil time jumps drive the tests |
-| Hot spare (Backend §4.1) | The same keeper with its own key and `ACTION_DELAY_SECONDS=20`: it plans an action only once it has been due, and plannable in its own snapshots, for that long (`now ≥ max(due, firstSeen) + delay`), so it acts only when the primary has not. Counting from the first plannable tick matters for state-gated steps (a listing is due at the previous close, a sweep at the close's finality). Duplicate submissions are harmless; a receipt that reverted because the other keeper landed first is re-simulated and, on a benign error, logged as skipped without an alert |
+| Hot spare (Backend §4.1) | The same keeper with its own key and `ACTION_DELAY_SECONDS=20`: it plans an action only once it has been due, and plannable in its own snapshots, for that long (`now ≥ max(due, firstSeen) + delay`), so it acts only when the primary has not. The delay is served once per action: a wait after a failed try does not start it again. Counting from the first plannable tick matters for state-gated steps (a listing is due at the previous close, a sweep at the close's finality). Duplicate submissions are harmless; a receipt that reverted because the other keeper landed first is re-simulated and, on a benign error, logged as skipped without an alert |
 | Optional pushes | All three: deferred LP payouts (`claimWithdrawal`), the treasury share (`claimTreasury`) and trader claims (`claimMany`), plus the keeper's own `claimBounty`. Decided 2026-12-18 |
 | Trader discovery | From `Trade` and `ClaimDeferred` logs; the M5 indexer may replace it later |
 | Listing order (M1 open decision b) | Settle, distribute, sweep (untraded first, traded last), `processQueue`, then `listDay`. The keeper waits for that pipeline at most until the previous close plus 2.5 h (Backend §6 F1), so one stuck step cannot block every listing (§5.6) |
@@ -195,6 +195,7 @@ The first attempt sends an empty reference update; on `ReferenceUpdateRequired` 
 - When `RPC_URL_2` is set: the two RPCs' head blocks more than 20 apart.
 - Calendar guard: today's and tomorrow's on-chain sessions differ from `@closari/core`'s NYSE table.
 - A listing made at the wait deadline (§5.6), and any action in the alert class (§6.1).
+- An action in the retry class that failed five times in a row (`action:<kind>:stuck`), until it succeeds or is no longer due.
 - Three consecutive failed ticks (`tickFailed`). Logs and alerts carry viem's short message or the error's name, never the full message, which can hold the RPC or webhook URL.
 
 Each alert is a JSON log line at level `error`, and is POSTed to `ALERT_WEBHOOK_URL` when set. A repeated alert is sent at most once per hour per key.
@@ -208,7 +209,7 @@ Each alert is a JSON log line at level `error`, and is POSTed to `ALERT_WEBHOOK_
 | `RPC_URL`, `RPC_URL_2` | JSON-RPC endpoint; optional second endpoint for the head check |
 | `KEEPER_PRIVATE_KEY` | Signer key; env only, never in a file in the repository |
 | `FACTORY_ADDRESS` | Everything else is read from the factory and oracle |
-| `TOKENS` | Optional comma list; default: the listed tokens from the allow-list's `AssetSet` logs |
+| `TOKENS` | Optional comma list; default: every token in the allow-list's `AssetSet` logs, listed or not, so the days of a delisted token are finished; only a listed token gets a new day |
 | `START_BLOCK` | First block for log scans (default 0) |
 | `PRICE_SOURCE` | `hermes` or `mock` |
 | `HERMES_URL`, `HERMES_API_KEY`, `HERMES_API_KEY_HEADER` | Hermes endpoint; the key is optional; the header defaults to `Authorization: Bearer` |

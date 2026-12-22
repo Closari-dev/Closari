@@ -62,6 +62,12 @@ contract MockProxy {
         phaseAggregators[phaseId].setRevertOnMissing(v);
     }
 
+    /// @notice Hides each round of the current phase until `k` seconds after its write, as if this proxy were its
+    ///         aggregator's SVR proxy (see MockAggregator.visibilityDelay).
+    function setVisibilityDelay(uint64 k) external {
+        phaseAggregators[phaseId].setVisibilityDelay(k);
+    }
+
     function setAccessController(address c) external {
         accessController = c;
     }
@@ -75,6 +81,6 @@ contract MockProxy {
     }
 
     function latestRoundData() external view returns (uint80, int256, uint256, uint256, uint80) {
-        return getRoundData(uint80((uint256(phaseId) << 64) | phaseAggregators[phaseId].latestRound()));
+        return getRoundData(uint80((uint256(phaseId) << 64) | phaseAggregators[phaseId].latestVisibleRound()));
     }
 }

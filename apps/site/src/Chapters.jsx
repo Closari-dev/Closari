@@ -224,7 +224,7 @@ function Study({ story }) {
               [
                 "Buying and selling halt. The market keeps its reserved budget.",
                 "The last Chainlink round written at or before the bell sets the price, accurate to ±0.5%.",
-                "If a stock still has no usable submitted price, its markets void for the day.",
+                "If nobody settled a stock within two hours of the bell, or a guard refused its price, its markets void for the day.",
               ][setting]
             }
           </p>
