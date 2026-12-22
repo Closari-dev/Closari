@@ -174,7 +174,7 @@ are a later step (call it M8d), planned once the review report exists.
 
 One file per contract in `security/self-audit/`: `ExchangeCalendar`, `StockTokenAllowList`, `MarketFactory`,
 `LMSRMarket`, `SettlementOracle`, `HousePool`, `FeeRouter`, `ClsrToken`, `ClsrStaking`, plus `libraries.md` for
-`Constants`, `LMSRMath`, `MarketSettlement`, `PriceMath`, `PriorMath`, `StrikeMath` and `TryTransfer`. Each file
+`Constants`, `LMSRMath`, `MarketSettlement`, `PriorMath`, `StrikeMath` and `TryTransfer`. Each file
 answers the same headings, with file and line references:
 
 1. **External surface.** Every external or public function: who may call it, its guard, state written, external
@@ -284,7 +284,8 @@ the public RPC, as the fork job already shows. The collectors use the scan's sma
 ### 6.4 Layers
 
 1. **TypeScript reference** (`apps/replay` on `@closari/core`): per token-day in order, the close round by rule,
-   the guards, strikes from the previous settlement through core's strike reference, each market's outcome or void.
+   the guards, strikes from the listing reference (the previous settlement, or the feed's round after a multiplier change,
+   settlement design C32) through core's strike reference, each market's outcome or void.
 2. **Logic replay** (`contracts/test/ReplayLogic.t.sol`, no RPC): the real system with `MockProxy` fed the
    dataset's rounds and phases; lists each day, warps past the bell and the settle delay (`SETTLE_DELAY`, 300 s),
    settles with the hint the keeper's `findCloseRound` would give, writes every result to `replay/out/`.

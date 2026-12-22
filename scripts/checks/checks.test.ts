@@ -43,11 +43,18 @@ import {
 } from "./check-static.ts";
 
 describe("multiplier rule (I11)", () => {
-  test("flags multiplier arithmetic outside PriceMath", () => {
+  test("flags multiplier arithmetic in every file", () => {
     expect(
       multiplierViolations("src/X.sol", "uint256 p = price * uiMultiplier / 1e18;"),
     ).toHaveLength(1);
     expect(multiplierViolations("src/X.sol", "x = a / day.multiplierSnapshot;")).toHaveLength(1);
+    // The library that once restated a close by the change of the multiplier (settlement spec C32) has no exemption.
+    expect(
+      multiplierViolations(
+        "src/lib/PriceMath.sol",
+        "return price8 * multiplierNow / multiplierThen;",
+      ),
+    ).toHaveLength(1);
   });
   test("flags evasive forms", () => {
     for (const l of [
@@ -58,18 +65,12 @@ describe("multiplier rule (I11)", () => {
     ])
       expect(multiplierViolations("src/X.sol", l)).toHaveLength(1);
   });
-  test("allows assignments, comparisons, comments and PriceMath", () => {
+  test("allows assignments, comparisons and comments", () => {
     expect(multiplierViolations("src/X.sol", "day.multiplierSnapshot = mult;")).toHaveLength(0);
     expect(
       multiplierViolations("src/X.sol", "if (t.newUIMultiplier() != mult) revert X();"),
     ).toHaveLength(0);
     expect(multiplierViolations("src/X.sol", "// price * multiplier / 1e18")).toHaveLength(0);
-    expect(
-      multiplierViolations(
-        "src/lib/PriceMath.sol",
-        "return share8 * int256(multiplierWad) / 1e18;",
-      ),
-    ).toHaveLength(0);
   });
 });
 

@@ -130,7 +130,7 @@ After M1, changing an interface needs an "Interface change" entry appended to th
   10. the reference walk looks back up to 3 trading days: a listed day that is not final reverts `PreviousDayNotFinal`; a final day with `dayVoid == NONE` gives the reference; a voided or unlisted day is skipped. If no reference is found, `refPythUpdate` is parsed and must have `|publishTime − now| ≤ 120 s` and `conf/price ≤ 0.5%`.
   11. at least one template market opens, else `NoMarketsOpened` (see Interface change log).
 - **Snapshots into `DayInfo`:** `createdTs`, `openTs`, `closeTs`, `pythId`, `clFeed`, `multiplierSnapshot = uiMultiplier()` and `refPrice8`. Nothing in `DayInfo` is re-read later (I17).
-- **Reference price:** `ref = prevClose.price8 × currentMultiplier / prevSnapshot`. This is the factory's one allowed use of a multiplier in arithmetic, together with `_toTokenTerms` in M3 (I11).
+- **Reference price:** `ref = prevClose.price8 × currentMultiplier / prevSnapshot`. This is the factory's one allowed use of a multiplier in arithmetic, together with `_toTokenTerms` in M3 (I11). Superseded 2026-12-22 by the Chainlink settlement design §8 and C32: a close is a token price, which a share split does not move, so it is used as stored while the multiplier is the one its day was listed with. After a change the reference is the Chainlink proxy's latest round. No multiplier appears in contract arithmetic.
 - **Strikes** come from `lib/StrikeMath.sol`: `roundHalfUp(ref × (10_000 + k) / 10_000, tickPrice8)`. Duplicates collapse, and the result must be strictly increasing. RANGE uses `edgeBps`, giving `n = edges + 1` buckets. UPDOWN has no edge at listing.
 - **Clones:** `LibClone.cloneDeterministic(marketImpl, keccak256(abi.encode(token, dayId, index)))`, then `initialize(Config, pool, oracle, router, staking)`. Each market gets `budget` from its `Asset` field for its kind and `b = floor(budget × 1e18 / (lnWad(n) + 1))`.
 - **Budgets:** for each template index, the factory calls `pool.allocate(predicted, budget)` inside `try`/`catch`, using the predicted clone address. Only if that succeeds does it deploy and initialise the clone. A refused allocation leaves no clone, and that index stays empty. Indices are positional, so every address remains predictable. The rest of the day still lists. A view `predictMarket(token, dayId, index)` exposes the addresses before listing.
@@ -187,7 +187,7 @@ After M1, changing an interface needs an "Interface change" entry appended to th
 5. `forge coverage`, 95% or more for line and branch coverage on `src/` (mocks and scripts excluded)
 6. Slither (`--fail-medium`). Any high or medium finding fails the run unless it is listed in `security/triage.md`. Aderyn was retired upstream (its repository is archived as "Retired and no longer maintained"; the npm package and binaries are withdrawn), so CI runs Slither only. `scripts/checks/check-aderyn.ts` is kept for a supplied report. **M8 must choose a second static analyser.**
 7. `forge snapshot --check`. Fails on a gas regression over 5%
-8. Grep tests: `uiMultiplier`/`multiplierSnapshot` in arithmetic only where allowed (I11). The banned words from Overview §14 must not appear in identifiers or API strings
+8. Grep tests: `uiMultiplier`/`multiplierSnapshot` in arithmetic only where allowed (I11; since 2026-12-22 nowhere in `contracts/src`, Chainlink settlement design C32). The banned words from Overview §14 must not appear in identifiers or API strings
 9. Gitleaks. The forge-std submodule commit, vendored-file hashes and npm pins must match `DEPENDENCIES.lock`. The ABI-generation diff must be clean
 10. `bun run site:build`
 
@@ -208,7 +208,7 @@ Public repo `Panda-Dev-WEB3/Closari`. Repository settings: branch protection on 
 | Area | Tests |
 |---|---|
 | Calendar | Early closes 2026-11-27 and 2026-12-24. DST edges 2026-11-01 and 2027-03-14. Rejection of wrong lengths, out-of-day sessions and `openTs ≥ closeTs`. Lock on listed days. `onlyTimelock`. `prevTradingDay` across weekends and holidays |
-| Strikes | All 12 assets from the shared vector. Round-half-up at tick boundaries. Duplicate collapse. Strictly increasing. Multiplier rescale |
+| Strikes | All 12 assets from the shared vector. Round-half-up at tick boundaries. Duplicate collapse. Strictly increasing. Multiplier rescale (superseded 2026-12-22 by the Chainlink settlement design C32: the close is never rescaled) |
 | AllowList (fork) | `isGenuine` true for NVDA, SPY and SOXX; false for USDG and for a look-alike made by `vm.etch`-ing NVDA's 283-byte proxy code with a different embedded beacon (SBXSTK and ACME are not deployed by the stock-token factory and have no known address). Each launch feed has `decimals() == 8` and `description()` of `"RH<TICKER> / USD"` or `"Robinhood <TICKER> / USD"` (six launch feeds use the latter) |
 | `listDay` refusals | One test per check in §4.4, plus the second-listing refusal |
 | `listDay` success | Predicted addresses match. `DayInfo` snapshot fields are unaffected by later timelock edits (I17). 8 markets with the right `Config`/`b`. Refused budget skips only that market. Bounty credited once. `hasMarkets` is set |
@@ -369,3 +369,16 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
   address; corrected 2026-12-21: the 4663 aggregators answer direct reads, so the shape check does the rejecting
   (spec §2, C16). No interface signature changes.
 - Affects: M5a indexer (`AssetSet`), M8 manifest and launch batch.
+
+### 2026-12-22 — IMarketFactory.listDay and IStockTokenAllowList.setAsset: comments only
+
+- Change: NatSpec only, no ABI change. `listDay`: a previous close is the reference only while the token's multiplier
+  is the one that day was listed with; after a change the reference is the asset proxy's latest round. `setAsset`: the
+  comment names the proxy-shape check (`phaseId()` and `aggregator()` non-zero, `phaseAggregators(phaseId())` equal to
+  `aggregator()`), which the contract has made since M8s.
+- Why: the reference rule was wrong after a share split. A stored close is a token price, which a split does not move;
+  the factory restated it by the change of the multiplier, so after an N:1 split the reference was N times too high
+  (Chainlink settlement spec §8, C32; found by the final review of M8s). The `setAsset` comment left out one of the
+  checks (C16).
+- Affects: M8a replay (a token-day listed after a multiplier change takes its reference from the feed, with that
+  round's id in `refRoundId`), M8c launch check (each configured proxy must have the shape).

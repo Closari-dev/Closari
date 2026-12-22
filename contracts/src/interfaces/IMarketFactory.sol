@@ -73,10 +73,10 @@ interface IMarketFactory {
     /// Requires: !listingPaused; asset listed & genuine; session exists; now < closeTs - 600 - 3600;
     /// now >= closeTs of the previous trading day (looked up within 10 days; no bound if none exists);
     /// not listed yet; not skipped; !oraclePaused(); no pending multiplier change with effectiveAt <= closeTs + 3600;
-    /// pool has no matured unprocessed withdrawals. Reference: the last final, non-void close within 3 trading days
-    /// (rescaled by the current multiplier), else the asset proxy's latestRoundData() with 0 < answer <= int64 max
-    /// (BadReferencePrice), updatedAt <= now and now - updatedAt <= CL_STALE_MAX (ReferenceStale) and
-    /// 20 × tickPrice8 <= answer <= 1,000,000 × tickPrice8 (BadReferencePrice).
+    /// pool has no matured unprocessed withdrawals. Reference: the last final, non-void close within 3 trading days if
+    /// the token's multiplier has not changed since that day was listed, else the asset proxy's latestRoundData() with
+    /// 0 < answer <= int64 max (BadReferencePrice), updatedAt <= now and now - updatedAt <= CL_STALE_MAX
+    /// (ReferenceStale) and 20 × tickPrice8 <= answer <= 1,000,000 × tickPrice8 (BadReferencePrice).
     /// Reverts NoMarketsOpened if every template market is skipped; no bounty is paid and the day stays listable.
     function listDay(address token, uint32 dayId) external returns (address[] memory markets);
 
