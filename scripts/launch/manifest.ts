@@ -951,10 +951,24 @@ function daysOf(quarter: string): [string, string] {
 
 function checkCalendar(m: LaunchManifest, { team, tooling }: Collector) {
   const { quarters } = m.calendar;
+  const { setupDate } = m.timelock;
+  /** The days that the setup batch sets in a quarter: none that is over, so the quarter of the setup counts from then on. */
+  const needed = (quarter: string): [string, string] => {
+    const [from, to] = daysOf(quarter);
+    return isPlaceholder(setupDate) || setupDate < from || setupDate > to
+      ? [from, to]
+      : [setupDate, to];
+  };
   if (!isPlaceholder(quarters))
-    for (const [i, quarter] of quarters.entries())
-      if (!isPlaceholder(quarter) && !inTable(...daysOf(quarter)))
-        tooling(`calendar.quarters[${i}]`, `${quarter} is not wholly inside ${TABLE}`);
+    for (const [i, quarter] of quarters.entries()) {
+      if (isPlaceholder(quarter)) continue;
+      const [from, to] = needed(quarter);
+      if (!inTable(from, to))
+        tooling(
+          `calendar.quarters[${i}]`,
+          `${quarter} is not wholly inside ${TABLE}: ${from} to ${to} is needed`,
+        );
+    }
 
   const day = m.launchDate;
   if (isPlaceholder(day)) return;

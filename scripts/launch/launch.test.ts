@@ -1793,6 +1793,30 @@ describe("rules", () => {
     expect(longest).toEqual([]);
   });
 
+  test("the quarter of the setup counts from the setup day on: a launch on 2026-12-28 is possible", () => {
+    // Core's table starts on 2026-11-01, inside that quarter.
+    const launch = launchOn("2026-12-28", "2026-12-21", ["2026Q4", "2027Q1"]);
+    expect(problemsOf(launch)).toEqual([]);
+    const withSetup = (setupDate: string) =>
+      problemsOf((m) => {
+        launch(m);
+        m.timelock.setupDate = setupDate;
+        m.timelock.finalDelayBy = calendar.isoOf(calendar.dayIdOf(setupDate) + 14);
+      });
+    expect(withSetup("2026-12-24")).toEqual([]);
+    expect(withSetup("2026-11-01")).toEqual([]);
+    const [early, ...more] = withSetup("2026-10-31");
+    expect(more).toEqual([]);
+    expect(early).toMatchObject({ item: "calendar.quarters[0]", owner: tooling });
+    expect(early?.what).toContain("2026-10-31 to 2026-12-31");
+    // The quarter after it is still needed in full, and so is one before the setup.
+    const later = problemsOf((m) => {
+      launch(m);
+      m.calendar.quarters = ["2026Q4", "2027Q1", "2027Q2", "2027Q3", "2027Q4", "2028Q1"];
+    });
+    expect(later.map(({ item }) => item)).toEqual(["calendar.quarters[5]"]);
+  });
+
   test("a launch so early that the table holds no replay end for it is for the tooling", () => {
     const problems = problemsOf(launchOn("2026-11-03", "2026-10-27", ["2026Q4"]));
     expect(problems.map((p) => [p.item, p.owner])).toEqual([
