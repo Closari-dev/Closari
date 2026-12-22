@@ -28,7 +28,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+              "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
             },
             {
               "type": "string",
@@ -41,7 +41,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+              "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
             },
             {
               "type": "string",
@@ -84,7 +84,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+                  "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
                 },
                 {
                   "type": "string",
@@ -1554,7 +1554,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+              "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
             },
             {
               "type": "string",
@@ -1570,7 +1570,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+                  "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
                 },
                 {
                   "type": "string",
@@ -1583,7 +1583,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+                  "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
                 },
                 {
                   "type": "string",

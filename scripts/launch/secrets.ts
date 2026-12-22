@@ -4,10 +4,10 @@ import { english } from "viem/accounts";
 const PHRASE_WORDS: ReadonlySet<string> = new Set(english);
 const PHRASE_LENGTH = 12;
 
-/** A piece of a URL that reads as a key: 20 or more letters and digits, or as many in mixed case with - and _, or a
- *  UUID. It holds a digit, and is not an address. Words joined by dashes, as in a page's address, are not a key. */
+/** A piece of a URL that reads as a key: 20 or more letters and digits without a break; as many with - and _, in mixed
+ *  case and with a digit; or a UUID. An address is not a key, nor are words joined by dashes, as in a page's address. */
 const KEY_PIECE =
-  /^(?!0x[0-9a-fA-F]{40}$)(?=.*[0-9])(?:[a-zA-Z0-9]{20,}|(?=.*[a-z])(?=.*[A-Z])[\w-]{20,}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$/;
+  /^(?!0x[0-9a-fA-F]{40}$)(?:[a-zA-Z0-9]{20,}|(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])[\w-]{20,}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$/;
 const KEY_NAME = /key|token|secret|auth|pass|sig/i;
 
 function urlHoldsKey(url: string): boolean {

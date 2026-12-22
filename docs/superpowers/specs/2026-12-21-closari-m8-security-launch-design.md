@@ -459,7 +459,8 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   the distribution multisig. `token` and `holder` are both an address, or both `null` while the token is not launched;
   mainnet may launch in either order. The staking tiers may be `null` only while the token is. `stakingDeployer` is a
   second fresh account, never the deployer: its contract at nonce 0 is the staking contract.
-- **Verification.** `chain.verification` is Sourcify, always, and the explorer as well when its URL is given.
+- **Verification.** `chain.verification` is Sourcify, always, and the explorer as well when its URL and the variable
+  that holds its API key are given.
 - **Host.** `service.host` is `"shared"`. The hot spare keeps its own field, and the sign-offs gain the rehearsed
   switch-over of the shared host.
 - **Two kinds of fault.** An unknown key, a wrong type, a malformed or zero address, and anything that looks like a

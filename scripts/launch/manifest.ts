@@ -91,8 +91,9 @@ const BPS_LIST = "must be a list of whole numbers of basis points";
 const bpsList = open(z.array(open(z.int(BPS_LIST), BPS_LIST)), BPS_LIST);
 const DATE = "must be a date, such as 2027-02-17";
 const date = open(z.iso.date(DATE), DATE);
+// Some explorers' keys are capitals and digits only, so a long run of both without a break is not taken for a name.
 const env = matching(
-  /^[A-Z][A-Z0-9_]{1,62}$/,
+  /^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$/,
   "must be the name of an environment variable, such as RPC_4663, never its value",
 );
 const host = matching(

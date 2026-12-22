@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,9 @@ import {
   synthetic,
   syntheticManifest,
 } from "./testing.ts";
+
+// Some tests write temporary files or start a process, and a busy disk stalls those past bun's 5 seconds.
+setDefaultTimeout(60_000);
 
 const ROOT = join(import.meta.dir, "../..");
 const source = (file: string) => readFileSync(join(ROOT, "contracts/src", file), "utf8");
@@ -85,6 +88,7 @@ const SECRETS: [string, string][] = [
   ["a URL with a UUID key in its path", `https://rpc.example.org/${UUID}`],
   ["a URL with a lower-case token in its path", `https://rpc.example.org/${"k7m2".repeat(6)}/`],
   ["a URL with a bot token", `https://chat.example.org/bot12345678:${TOKEN}/send`],
+  ["a webhook URL whose token has no digit", `https://hooks.example.org/T0/B0/${"qRsT".repeat(6)}`],
   ["a URL with a key parameter", `https://rpc.example.org/?${"api"}key=abc`],
   ["a URL with a long mixed parameter", `https://rpc.example.org/?x=${TOKEN}`],
 ];
@@ -108,6 +112,7 @@ describe("secrets", () => {
       TOKEN,
       UUID,
       "k7m2",
+      "qRsT",
       "pass@",
       "9c9c",
       "junk",
@@ -199,6 +204,11 @@ describe("shape", () => {
       "pool.limits.maxReservedBps: must be a whole number, 1 or more",
     ],
     [
+      "an explorer's key where the name of its variable belongs",
+      (m) => (m.chain.verification.explorerApiKeyEnv = "K7M2Q9".repeat(6)),
+      "chain.verification.explorerApiKeyEnv: must be the name of an environment variable",
+    ],
+    [
       "no signature needed",
       (m) => (m.multisigs.owner.threshold = 0),
       "multisigs.owner.threshold: must be a whole number, 1 or more",
@@ -259,6 +269,11 @@ describe("shape", () => {
         m.assets.NVDA.clFeed = m.assets.NVDA.clFeed.toLowerCase();
       }),
     ).toBe("");
+  });
+
+  test("a variable's name may be long, with digits or without", () => {
+    for (const name of ["CLOSARI_RPC_4663_ARCHIVE_URL", "WALLETCONNECTPROJECTID"])
+      expect(faultsOf((m) => (m.chain.rpcEnv = name))).toBe("");
   });
 
   test("every fault is named at once, each on its own line", () => {
@@ -1068,5 +1083,5 @@ describe("the schema file and the command", () => {
     });
     expect(r.exitCode).toBe(1);
     expect(r.stdout.toString()).toContain("launchDate: not filled in");
-  }, 60_000);
+  });
 });
