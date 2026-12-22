@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { migrate, openDb, type Sql } from "../src/index.ts";
+import { migrate, openDb, refreshPrice1m, type Sql } from "../src/index.ts";
 import { ensureRoles, freshDatabase, noPg, ownedDatabase, type TestDb } from "../src/testing.ts";
 
 /** How one layout runs a statement as a role, creates a table as the owner, and migrates again. */
@@ -131,10 +131,13 @@ describe.skipIf(noPg())(
     });
 
     test("the indexer can refresh the aggregate it owns", async () => {
-      await conn("closari_indexer").unsafe(
-        "call refresh_continuous_aggregate('price_1m', null, null)",
-      );
-    });
+      // As the indexer does it. The policy's opening run comes right after the migration and may still be going.
+      const done = await refreshPrice1m(conn("closari_indexer"), null, {
+        attempts: 30,
+        backoffMs: 100,
+      });
+      expect(done).toBe(true);
+    }, 60_000);
 
     // Awaited inside: a postgres.js query runs only when awaited, and `expect().rejects` does not await it.
     roleAssertions(() => ({

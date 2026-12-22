@@ -14,14 +14,9 @@ import {
 } from "../live/format.ts";
 import { geoBlockedText, requireAllowed } from "../live/geo.ts";
 import {
-  changeLines,
   depositGate,
   heldShares,
   instantRoom,
-  NO_HISTORY,
-  navPerShareText,
-  PAST_NOT_FORECAST,
-  POOL_RISK,
   previewDeposit,
   previewInstant,
 } from "../live/lp.ts";
@@ -32,60 +27,13 @@ import AmountForm, { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
 import { useApi, useBlockTime, useStreamChannel } from "./hooks.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
-import { ConnectPrompt, Empty, type Figure, Figures, Page, Panel } from "./PageParts.tsx";
+import { ConnectPrompt, Empty, Figures, Page, Panel } from "./PageParts.tsx";
+import { DepositRisk, Opening, PoolInfo } from "./PoolPanels.tsx";
 
 const REFRESH_MS = 30_000;
 const SLIP = SLIPPAGE_DEFAULT_BPS;
 const NO_FREE_CASH =
   "The pool does not have enough free cash for this instant withdrawal: queued withdrawals are paid first. A queued withdrawal has no exit fee.";
-
-function poolFigures(p: PoolData): Figure[] {
-  const rows: Figure[] = [
-    ["Free cash", formatUsdg(BigInt(p.freeCash))],
-    ["Reserved for live markets", formatUsdg(BigInt(p.reserved))],
-    ["NAV, instant basis", formatUsdg(BigInt(p.navInstant))],
-    ["NAV, deposit basis", formatUsdg(BigInt(p.navDeposit))],
-    ["NAV per share, instant basis", navPerShareText(p.navPerShareInstant)],
-    ["NAV per share, deposit basis", navPerShareText(p.navPerShareDeposit)],
-    ["Pool shares outstanding", formatShares(BigInt(p.totalSupply))],
-    ["Max budget per market, of instant NAV", bpsToPct(p.limits.maxBudgetBps)],
-    ["Max reserved, of instant NAV", bpsToPct(p.limits.maxReservedBps)],
-    ["Exit fee, instant withdrawal", bpsToPct(p.limits.exitFeeBps)],
-    ["Queue head", `Request #${p.queue.head}`],
-    ["Queue length", `${p.queue.length} requests`],
-    ["Queued shares", formatShares(BigInt(p.queue.queuedShares))],
-    ["Queue estimate at instant NAV", formatUsdg(BigInt(p.queue.estimate))],
-    ["Owed payouts, all accounts", formatUsdg(BigInt(p.queue.owedTotal))],
-  ];
-  if (p.depositFreezeFrom !== null && Number.isSafeInteger(p.depositFreezeFrom))
-    rows.push(["Deposit freeze from", etDateTime(p.depositFreezeFrom)]);
-  return rows;
-}
-
-function Changes({ pool }: { pool: PoolData | null }) {
-  return (
-    <Panel title="Change in NAV per share (deposit basis)" className="live-changes">
-      {pool ? (
-        <>
-          <ul className="live-change-list">
-            {changeLines(pool.changes).map((c) => (
-              <li key={c.label}>
-                <span>
-                  {c.label}: <b>{c.value}</b>
-                </span>
-                {c.value !== NO_HISTORY && <small>{PAST_NOT_FORECAST}</small>}
-              </li>
-            ))}
-          </ul>
-          <p className="live-note">{pool.changes.note}</p>
-        </>
-      ) : (
-        <Empty>Loading…</Empty>
-      )}
-      <p className="live-risk">{POOL_RISK}</p>
-    </Panel>
-  );
-}
 
 function Deposit({ pool, reload }: { pool: PoolData | null; reload(): void }) {
   const { geo, contracts, contractsError } = useLive();
@@ -147,6 +95,7 @@ function Deposit({ pool, reload }: { pool: PoolData | null; reload(): void }) {
               The site re-reads the pool on chain before sending and asks for at least the shares at
               a {bpsToPct(SLIP)} limit below that.
             </p>
+            <DepositRisk pool={pool} />
           </>
         }
         blocked={blocked}
@@ -444,23 +393,18 @@ export default function Pool(_props: { route: string }) {
   return (
     <Page
       title="House pool"
-      intro="The pool funds each market's budget. Figures come from the Closari API; the site re-reads the pool on chain before it sends anything."
+      intro="The pool is the USDG that funds every Closari market. Its depositors share its result: 80% of the trading fees, minus what traders win."
     >
-      <div className="live-page-grid">
+      {p && <Opening pool={p} />}
+      <div className="live-page-grid live-pool-grid">
+        <div className="live-col live-actions">
+          {owed.data !== null && owed.data !== undefined && owed.data > 0n && (
+            <Owed owed={owed.data} reload={reloadAll} />
+          )}
+          <Deposit pool={p} reload={reloadAll} />
+          <Withdraw pool={p} held={held} reload={reloadAll} />
+        </div>
         <div className="live-col">
-          <Panel title="Pool figures">
-            {p ? (
-              <>
-                <Figures rows={poolFigures(p)} />
-                <p className="live-note">At block {p.block}.</p>
-              </>
-            ) : pool.error ? (
-              <Empty>{errorText(pool.error)}</Empty>
-            ) : (
-              <Empty>Loading…</Empty>
-            )}
-          </Panel>
-          <Changes pool={p} />
           {account ? (
             acct.data ? (
               <Position account={acct.data} />
@@ -481,13 +425,13 @@ export default function Pool(_props: { route: string }) {
               <ConnectPrompt />
             </Panel>
           )}
-        </div>
-        <div className="live-col live-actions">
-          {owed.data !== null && owed.data !== undefined && owed.data > 0n && (
-            <Owed owed={owed.data} reload={reloadAll} />
+          {p ? (
+            <PoolInfo pool={p} />
+          ) : (
+            <Panel title="Pool return">
+              <Empty>{pool.error ? errorText(pool.error) : "Loading…"}</Empty>
+            </Panel>
           )}
-          <Deposit pool={p} reload={reloadAll} />
-          <Withdraw pool={p} held={held} reload={reloadAll} />
         </div>
       </div>
     </Page>

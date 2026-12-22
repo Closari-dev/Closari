@@ -934,6 +934,11 @@ export const marketFactoryAbi = [
   },
   {
     "type": "error",
+    "name": "SweepsPending",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "TooEarly",
     "inputs": [
       {

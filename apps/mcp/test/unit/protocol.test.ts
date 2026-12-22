@@ -13,6 +13,25 @@ const tools = [getPool, getStatus, getStats, checkAccess, createApiKey];
 const KEY = `cls_${"Q".repeat(43)}`;
 
 describe("protocol tools", () => {
+  test("the pool summary says the timelock delay in force, or that it could not be read", async () => {
+    for (const [data, want] of [
+      [{ timelock: { minDelaySeconds: 3_600 } }, "waits at least 1 hour before it takes effect"],
+      [
+        { timelock: { minDelaySeconds: 172_800 } },
+        "waits at least 48 hours before it takes effect",
+      ],
+      [{ timelock: { minDelaySeconds: null } }, "could not be read from the chain"],
+      [{ freeCash: "1" }, "could not be read from the chain"],
+    ] as const) {
+      const s = await connect([{ method: "GET", path: "/v1/pool", body: env(data) }], {
+        tools: [getPool],
+      });
+      const r = await s.client.callTool({ name: "closari_get_pool", arguments: {} });
+      expect(textOf(r)).toContain(want);
+      await s.close();
+    }
+  });
+
   test("pool, status and stats pass through", async () => {
     const s = await connect(
       [

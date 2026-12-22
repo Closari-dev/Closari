@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   HYPERTABLES,
   migrate,
+  pastConcurrentRefresh,
   REORG_DELETES,
   refreshPrice1m,
   SCHEMA_VERSION,
@@ -87,12 +88,17 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
   test("I-1: the refresh policy keeps backfilled history (day-old and 10-minute-old points both bucket)", async () => {
     const [job] = await t.sql<{ job_id: number }[]>`
       select job_id from timescaledb_information.jobs where proc_name = 'policy_refresh_continuous_aggregate'`;
-    await t.sql.unsafe(`call run_job(${job?.job_id})`); // moves the watermark to now - 1 minute
+    // Timescale runs the job by itself too.
+    const runPolicy = async () => {
+      const run = () => t.sql.unsafe(`call run_job(${job?.job_id})`);
+      expect(await pastConcurrentRefresh(run, { attempts: 30, backoffMs: 100 })).toBe(true);
+    };
+    await runPolicy(); // moves the watermark to now - 1 minute
     const before = await bucketCount(t);
     const now = Math.floor(Date.now() / 1000);
     await point(t, now - 86_400, "10", 0, 2);
     await point(t, now - 600, "20", 0, 3);
-    await t.sql.unsafe(`call run_job(${job?.job_id})`);
+    await runPolicy();
     expect(await bucketCount(t)).toBe(before + 2);
     const [m] = await t.sql<{ n: string }[]>`
       select count(*)::text as n from price_1m where market = ${M} and bucket < now() - interval '1 hour'`;

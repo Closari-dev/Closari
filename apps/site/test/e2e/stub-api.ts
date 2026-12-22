@@ -737,6 +737,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       r<bigint>("owedTotal"),
       r<bigint>("freezeFrom"),
     ]);
+    const markets = await allMarkets();
+    const budgets = markets.reduce((sum, m) => sum + BigInt(m.budget), 0n);
     const per = (nav: bigint) => (supply === 0n ? null : (nav * 1_000_000n) / supply);
     const instant = per(navInstant);
     const deposit = per(navDeposit);
@@ -785,6 +787,16 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         sinceStart,
         note: "past changes over the stated windows; not annualised and not a forecast",
       },
+      poolReturn: {
+        days7: null,
+        days30: null,
+        note: "measured between two moments when every traded market was settled; not annualised and not a forecast",
+      },
+      // The stub's chain lists one day.
+      dayLoss: { date, markets: markets.length, budget: s(budgets) },
+      opening: null,
+      // DeployLocal's timelock has no delay.
+      timelock: { minDelaySeconds: 0 },
     };
     return res;
   }

@@ -542,6 +542,14 @@ team item. The live launch check confirms that every address shows verified sour
   20:00 ET, on a weekday check the feed. `BadReferencePrice`: compare the answer with the market. Below 20 ticks: propose
   a smaller tick (48 h). Beyond a factor of 2 of the previous close: after a real move nothing is needed, the next day
   lists; with a wrong feed the guardian skips the days (`setSkip`) until it is right.
+  `SweepsPending`, `ReserveCapExceeded` or `QueueFirst`: yesterday is not finished in the pool. Settle or, after 18:00
+  ET, void the day that is left, then distribute, sweep and process the queue; anyone can send each step. If everything
+  is swept, the pool is too small for a full day: deposit, or lower the budgets (48 h). `TooLate`: the session has opened,
+  the day is lost.
+- **After an oracle pause.** The latest round is the one held from before the pause. Keep listing paused until the feed
+  has written a new one.
+- **Early-close days.** The keeper leaves them out, but anyone can list them. The guardian skips each one (`setSkip`) that
+  should not trade; the next is 2026-12-24.
 - **After a `BAD_PRICE` void.** No close bounds the next listing. Check the feed at once, and skip the next day while its
   answer is wrong.
 - **A split of a listed token.** Read the feed's rounds around it before the next day is listed (`security/triage.md`,
@@ -569,7 +577,7 @@ team item.
 | `README.md` | What Closari is, the commit pin and tag, how to build and run every suite, toolchain versions |
 | `scope.md` | In-scope files with line counts and sha256 (D44); out of scope: vendored interfaces, mocks, `DeployLocal`, services unless chosen |
 | `threat-model.md` | Actors, trust assumptions and T1 to T13 restated for the code as built (a public paraphrase of Backend §7 and §8) |
-| `known-issues.md` | Every accepted residual: the `triage.md` rows (coverage artefacts, buy gas, `CL_GAS` stipend, an aggregator switch inside the settle window, an SVR cutoff above the settle delay, a listing held back by the reference guards, delisting needing a live feed, the launch token's own rules, and the open assumption about a feed's rounds across a split), LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, the ±0.5% precision of the Chainlink price at the bell, the higher void rates (Chainlink settlement design §6.3), a single source with no cross-check, the proxy owner's power over the feed (aggregator changes, an access controller, the deviation threshold), the `updatedAt` rule excluding rounds observed before the bell but written after it, an aggregator address registered as a feed (rejected by the proxy-shape check), sequencer timestamps, USDG issuer controls, the indexer owner's privileges |
+| `known-issues.md` | Every accepted residual: the `triage.md` rows (coverage artefacts, buy gas, `CL_GAS` stipend, an aggregator switch inside the settle window, an SVR cutoff above the settle delay, a listing held back by the reference guards, by an unswept day or by a full pool, delisting needing a live feed, the launch token's own rules, and the open assumption about a feed's rounds across a split), LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, the ±0.5% precision of the Chainlink price at the bell, the higher void rates (Chainlink settlement design §6.3), a single source with no cross-check, the proxy owner's power over the feed (aggregator changes, an access controller, the deviation threshold), the `updatedAt` rule excluding rounds observed before the bell but written after it, an aggregator address registered as a feed (rejected by the proxy-shape check), sequencer timestamps, USDG issuer controls, the indexer owner's privileges |
 | `invariants.md` | I1 to I17: statement, where asserted, which suite and handler |
 | `outcome-labels.md` | The §5.6 audit table |
 | `deployment-diff.md` | `DeployLocal` against `DeployMainnet`: mocks replaced, timelock delay and roles, seed moved out, supply and parameters from the manifest, predicted addresses |
