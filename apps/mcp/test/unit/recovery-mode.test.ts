@@ -436,6 +436,7 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
       gasLimit: data.direct.gas,
     });
     expect(x.nextSteps).toEqual([NEXT_STEPS.directSell]);
+    expect(textOf(r)).toContain(`from the chain at block 1000. ${poolCopy.CONTRACT_REVIEW}\n`);
     expect(
       textOf(r).startsWith(
         "[recovery mode] Built a sell of 2 shares of outcome 1 (yes, above the strike, direct)",

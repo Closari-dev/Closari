@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { poolCopy } from "@closari/core";
 import {
   ERROR_HINTS,
   FIELD,
@@ -80,7 +81,7 @@ describe("closari_build_trade", () => {
     expect(sc.nextSteps[1]).toContain("closari_relay_signed_trade");
     expect(
       textOf(r).startsWith(
-        `Built a buy of 100 shares of outcome 1 (eip3009). Intent ${BUILD_EIP3009.intentId}.`,
+        `Built a buy of 100 shares of outcome 1 (eip3009). Intent ${BUILD_EIP3009.intentId}. ${poolCopy.CONTRACT_REVIEW}\n`,
       ),
     ).toBe(true);
     await s.close();

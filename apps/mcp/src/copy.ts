@@ -162,13 +162,11 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   },
   closari_build_trade: {
     title: "Build a trade",
-    description:
-      "Builds a buy or sell for the owner and gives an intent id, EIP-712 typed data for the owner's wallet to sign (EIP-3009 or Permit2) and a direct transaction the owner can send instead. Sells are direct only. In recovery mode, sells are built from the chain without the Closari API, and buys are refused. This server signs nothing and holds no key.",
+    description: `Builds a buy or sell for the owner and gives an intent id, EIP-712 typed data for the owner's wallet to sign (EIP-3009 or Permit2) and a direct transaction the owner can send instead. Sells are direct only. In recovery mode, sells are built from the chain without the Closari API, and buys are refused. This server signs nothing and holds no key. ${poolCopy.CONTRACT_REVIEW}`,
   },
   closari_relay_signed_trade: {
     title: "Relay a signed buy",
-    description:
-      "Sends a buy that the owner signed from closari_build_trade. The relayer pays the gas and cannot change any field of the trade. Daily relay caps apply.",
+    description: `Sends a buy that the owner signed from closari_build_trade. The relayer pays the gas and cannot change any field of the trade. Daily relay caps apply. ${poolCopy.CONTRACT_REVIEW}`,
   },
   closari_get_positions: {
     title: "Positions",
