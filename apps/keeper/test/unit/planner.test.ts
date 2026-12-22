@@ -108,6 +108,7 @@ describe("distribute, sweep, queue", () => {
           snap({
             pool: {
               tradedLive,
+              tradedElsewhere: 0,
               maturedQueuePending: matured,
               reserved: 0n,
               navInstant: 1n,
@@ -172,6 +173,7 @@ describe("listing", () => {
         snap({
           pool: {
             tradedLive: 0n,
+            tradedElsewhere: 0,
             maturedQueuePending: true,
             reserved: 0n,
             navInstant: 1n,
@@ -239,7 +241,7 @@ describe("pushes, delay and backoff", () => {
     expect(a.map((x) => (x.kind === "claimMany" ? x.accounts.length : 0))).toEqual([0, 2, 1, 1]);
   });
 
-  test("below the reserve nothing is sent but what settles, sweeps and lists", () => {
+  test("below the reserve only what settles, sweeps and lists is sent, and the queue down to half of it", () => {
     const pool = { ...snap().pool, maturedQueuePending: true, queued: 80 };
     const s = snap({
       now: CLOSE + 4_000,
@@ -250,7 +252,10 @@ describe("pushes, delay and backoff", () => {
       days: [day({ close: settled() }), day({ token: T2 })],
     });
     const cfg = { ...CFG, reserveWei: 100n };
-    expect(new Set(kinds(plan(s, cfg, MEM)))).toEqual(new Set(["settle", "settleClose"]));
+    const at = (balance: bigint) => kinds(plan({ ...s, balance }, cfg, MEM)).sort();
+    expect(at(49n)).toEqual(["settle", "settleClose"]);
+    expect(at(50n)).toEqual(["processQueue", "settle", "settleClose"]);
+    expect(at(99n)).toEqual(["processQueue", "settle", "settleClose"]);
     expect(kinds(plan({ ...s, balance: 100n }, cfg, MEM))).toEqual(
       expect.arrayContaining(["processQueue", "claimBounty", "claimTreasury"]),
     );
@@ -341,6 +346,7 @@ describe("pushes, delay and backoff", () => {
       treasuryOwed: 1n,
       pool: {
         tradedLive: 0n,
+        tradedElsewhere: 0,
         maturedQueuePending: true,
         reserved: 0n,
         navInstant: 1n,
@@ -408,6 +414,7 @@ describe("pushes, delay and backoff", () => {
       treasuryOwed: 1n,
       pool: {
         tradedLive: 0n,
+        tradedElsewhere: 0,
         maturedQueuePending: true,
         reserved: 0n,
         navInstant: 1n,

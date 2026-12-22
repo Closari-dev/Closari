@@ -1,14 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import {
-  type Address,
-  createPublicClient,
-  custom,
-  fallback,
-  HttpRequestError,
-  type PublicClient,
-  RpcRequestError,
-} from "viem";
-import { connect, discoverAll, guard, RPC_REST_MS, readPermit2 } from "../src/chain.ts";
+import type { Address, PublicClient } from "viem";
+import { connect, discoverAll, readPermit2 } from "../src/chain.ts";
 
 const a = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 
@@ -45,92 +37,6 @@ describe("discoverAll", () => {
   });
 });
 
-describe("guard", () => {
-  const url = "https://rpc.example";
-  function setup(fail: () => Error | undefined) {
-    let now = 0;
-    const asked = { primary: 0, second: 0 };
-    const rpc = (name: "primary" | "second", e: () => Error | undefined) =>
-      custom(
-        {
-          request: async () => {
-            asked[name]++;
-            const x = e();
-            if (x) throw x;
-            return "0x1";
-          },
-        },
-        { retryCount: 0 },
-      );
-    const primary = guard(rpc("primary", fail), RPC_REST_MS, () => now);
-    const second = guard(
-      rpc("second", () => undefined),
-      0,
-    );
-    const client = createPublicClient({
-      transport: fallback([primary.transport, second.transport], { retryCount: 0 }),
-    });
-    return {
-      asked,
-      primary,
-      second,
-      ask: () => client.getChainId(),
-      later: (ms: number) => {
-        now += ms;
-      },
-    };
-  }
-
-  test("an RPC that did not answer is left alone for a while; the second one answers meanwhile", async () => {
-    let down = true;
-    const k = setup(() => (down ? new HttpRequestError({ url, status: 503 }) : undefined));
-    for (let i = 0; i < 5; i++) expect(await k.ask()).toBe(1);
-    expect(k.asked).toEqual({ primary: 1, second: 5 });
-    down = false;
-    k.later(RPC_REST_MS);
-    await k.ask();
-    await k.ask();
-    expect(k.asked).toEqual({ primary: 3, second: 5 });
-  });
-
-  test("an RPC that is wanted again is asked at once, although it failed a moment ago", async () => {
-    let down = true;
-    const k = setup(() => (down ? new HttpRequestError({ url, status: 503 }) : undefined));
-    await k.ask();
-    down = false;
-    await k.ask();
-    expect(k.asked).toEqual({ primary: 1, second: 2 });
-    // It has just named the newest block, and the other one is behind.
-    k.primary.avoid(false);
-    k.second.avoid(true);
-    await k.ask();
-    expect(k.asked).toEqual({ primary: 2, second: 2 });
-  });
-
-  test("an RPC that is avoided is not asked at all, even when the other one fails", async () => {
-    const k = setup(() => undefined);
-    k.primary.avoid(true);
-    await k.ask();
-    expect(k.asked).toEqual({ primary: 0, second: 1 });
-    k.second.avoid(true);
-    await expect(k.ask()).rejects.toThrow("behind the other one");
-    k.primary.avoid(false);
-    await k.ask();
-    expect(k.asked).toEqual({ primary: 1, second: 1 });
-  });
-
-  test("an answer with an error in it, or a refused size, is no reason to leave it alone", async () => {
-    for (const e of [
-      new RpcRequestError({ body: {}, url, error: { code: -32000, message: "header not found" } }),
-      new HttpRequestError({ url, status: 413 }),
-    ]) {
-      const k = setup(() => e);
-      for (let i = 0; i < 3; i++) await k.ask();
-      expect(k.asked.primary).toBe(3);
-    }
-  });
-});
-
 describe("connect", () => {
   test("with two RPCs, one request to a dead primary is enough to go to the second one", async () => {
     let asked = 0;
@@ -159,8 +65,8 @@ describe("connect", () => {
         rpcBatchSize: 10,
       });
       expect(c.chainId).toBe(31337);
-      // One for the comparison of the two, one for the client.
-      expect(asked).toBe(2);
+      // Once, for the comparison of the two.
+      expect(asked).toBe(1);
     } finally {
       primary.stop(true);
       second.stop(true);

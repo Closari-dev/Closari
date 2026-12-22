@@ -17,8 +17,9 @@ PG_MAINNET=closari-mainnet-postgres
 PG_PORT=18633
 API=http://127.0.0.1:18620
 
-# In the order in which they stop; they start in the opposite one.
-DEVNET_UNITS=(closari-testnet closari-price-mirror closari-mcp closari-keeper closari-api closari-indexer closari-devnet)
+# In the order in which they stop; they start in the opposite one: the chain, its index and API, the price mirror, and only then
+# the keeper, which settles on the mirror's prices. The public gateway is the last one up.
+DEVNET_UNITS=(closari-testnet closari-mcp closari-keeper closari-price-mirror closari-api closari-indexer closari-devnet)
 MAINNET_UNITS=(closari-mainnet-keeper closari-mainnet-mcp closari-mainnet-api closari-mainnet-indexer)
 SERVICES=(indexer api mcp keeper)
 
@@ -118,6 +119,19 @@ proved_down() {
 
 # Callers have asked "docker info" before: a container that inspect does not find then does not exist.
 container_exists() { docker container inspect "$1" >/dev/null 2>&1; }
+container_runs() {
+  local r
+  r=$(docker container inspect -f '{{.State.Running}}' "$1" 2>/dev/null) || die "Docker does not say whether $1 runs"
+  case $r in true) return 0 ;; false) return 1 ;; *) die "Docker does not say whether $1 runs" ;; esac
+}
+# -h 127.0.0.1: the image's temporary start-up server listens on a socket only.
+database_answers() {
+  for _ in $(seq 90); do
+    if docker exec "$1" pg_isready -h 127.0.0.1 -U postgres -d closari >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
 # A container that was stopped by hand stays stopped after a reboot (--restart unless-stopped).
 stop_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then run docker stop "$1"; fi; }
 start_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then run docker start "$1"; fi; }
@@ -136,7 +150,7 @@ point_nginx() {
   if [ "$DRY" = 1 ]; then say "  would point $NGX/active at $to, test the nginx configuration and reload it"; return 0; fi
   was=$(readlink "$NGX/active" || true)
   link_active "$to" || return 1
-  if nginx -t && systemctl reload nginx; then
+  if nginx -t && reload_nginx; then
     say "  $NGX/active -> $to"
     return 0
   fi
@@ -150,14 +164,37 @@ link_active() {
   [ "$(readlink "$NGX/active")" = "$1" ]
 }
 
-# Waits until mainnet's API answers and its indexer has a cursor. The chain id is part of it: the devnet's API uses the same port.
+# The workers of nginx that take connections. One that was told to stop has "is shutting down" behind its name.
+nginx_workers() {
+  local master
+  master=$(systemctl show -p MainPID --value nginx) || return 1
+  [[ $master =~ ^[1-9][0-9]*$ ]] || return 1
+  ps -o pid=,args= --ppid "$master" | awk 'NF == 4 && $2 " " $3 " " $4 == "nginx: worker process" { print $1 }' | sort
+}
+# "systemctl reload" comes back before nginx has changed over: for a moment the old workers still answer, from the old
+# configuration. This waits until none of them takes connections any more.
+reload_nginx() {
+  local old now
+  old=$(nginx_workers) || return 1
+  systemctl reload nginx || return 1
+  for _ in $(seq 40); do
+    sleep 0.25
+    now=$(nginx_workers) || continue
+    if [ -n "$now" ] && [ -z "$(comm -12 <(printf '%s\n' "$old") <(printf '%s\n' "$now"))" ]; then return 0; fi
+  done
+  say "  nginx did not change over to the new configuration within 10 s" >&2
+  return 1
+}
+
+# wait_api <chain id> <tries>: waits until the API on this host answers for that chain and its indexer has a cursor. The chain
+# id matters: both networks use the same port.
 wait_api() {
-  local tries=$1 body
-  if [ "$DRY" = 1 ]; then say "  would wait for $API/v1/status to show an indexed block of chain 4663"; return 0; fi
+  local chain=$1 tries=$2 body
+  if [ "$DRY" = 1 ]; then say "  would wait for $API/v1/status to show an indexed block of chain $chain"; return 0; fi
   for _ in $(seq "$tries"); do
     body=$(curl -fsS -m 5 "$API/v1/status" 2>/dev/null || true)
-    if [[ $body =~ \"chainId\":\ *4663[,}] ]] && [[ $body =~ \"cursor\":\ *[0-9]+ ]]; then
-      say "  the API answers for chain 4663 and the indexer has a cursor"
+    if [[ $body =~ \"chainId\":\ *${chain}[,}] ]] && [[ $body =~ \"cursor\":\ *[0-9]+ ]]; then
+      say "  the API answers for chain $chain and the indexer has a cursor"
       return 0
     fi
     sleep 5

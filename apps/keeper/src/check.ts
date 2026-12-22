@@ -39,11 +39,15 @@ export function checkKeeper(
           assertChain(cfg, chain.chainId);
           return true;
         });
+      const reserve = reserveOf(cfg, chain.chainId);
+      const live = chain.chainId === LIVE_CHAIN_ID;
       await checkWallet(check, {
         what: "gas money of",
         client: chain.client,
         address: privateKeyToAddress(cfg.privateKey),
-        least: chain.chainId === LIVE_CHAIN_ID ? reserveOf(cfg, chain.chainId) : 1n,
+        least: live ? reserve : 1n,
+        // At the reserve itself it pays nobody any more. Twice as much leaves room for that.
+        better: live ? 2n * reserve : undefined,
       });
     },
     { write },

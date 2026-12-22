@@ -98,34 +98,63 @@ describe("monitor", () => {
   });
 
   describe("the two RPCs", () => {
-    const at = (timestamp: bigint) => ({ number: timestamp, timestamp });
-    const heads = (primary: bigint | null, secondary: bigint | null) => ({
-      primary: primary === null ? null : at(primary),
-      secondary: secondary === null ? null : at(secondary),
+    const NOW = 100_000;
+    /** Heads by their age in seconds; null: silent. */
+    const heads = (primary: number | null, secondary: number | null) => {
+      const at = (age: number | null) =>
+        age === null ? null : { number: BigInt(NOW - age), timestamp: BigInt(NOW - age) };
+      return { primary: at(primary), secondary: at(secondary) };
+    };
+    const left = (h: Parameters<RpcWatch["check"]>[0], now: number | null = NOW) =>
+      new RpcWatch(quiet()).check(h, now);
+
+    test("both answer: the one more than 30 seconds behind is left alone", () => {
+      expect(left(undefined)).toBeNull();
+      expect(left(heads(30, 0))).toBeNull();
+      expect(left(heads(31, 0))).toBe("primary");
+      expect(left(heads(0, 31))).toBe("secondary");
+      // Both stand still: the newer one, and the head's own alert says the rest.
+      expect(left(heads(5_000, 4_000))).toBe("primary");
     });
 
-    test("the one to leave alone: more than 30 seconds behind, or without an answer", () => {
-      const w = new RpcWatch(quiet());
-      expect(w.check(undefined)).toBeNull();
-      expect(w.check(heads(100n, 130n))).toBeNull();
-      expect(w.check(heads(100n, 131n))).toBe("primary");
-      expect(w.check(heads(131n, 100n))).toBe("secondary");
-      expect(w.check(heads(null, 100n))).toBe("primary");
-      expect(w.check(heads(100n, null))).toBe("secondary");
-      expect(w.check(heads(null, null))).toBeNull();
+    test("one is silent: passed over for one that is current, asked when the other one stands still", () => {
+      expect(left(heads(null, 120))).toBe("primary");
+      expect(left(heads(120, null))).toBe("secondary");
+      expect(left(heads(null, 121))).toBe("secondary");
+      expect(left(heads(121, null))).toBe("primary");
+      expect(left(heads(null, null))).toBeNull();
+      // Where the chain does not keep the time nobody can tell: whoever answers is taken for current.
+      expect(left(heads(null, 5_000), null)).toBe("primary");
+    });
+
+    test("a head more than a minute ahead counts for nothing, unless both are: then this clock is behind", () => {
+      expect(left(heads(0, -60))).toBe("primary"); // 60 s newer, and still believed
+      expect(left(heads(0, -61))).toBe("secondary");
+      expect(left(heads(-3_600, 5_000))).toBe("primary");
+      expect(left(heads(null, -3_600))).toBeNull();
+      expect(left(heads(-3_600, -3_601))).toBeNull();
+    });
+
+    test("one of another chain is never used, and is named at once", () => {
+      const a = quiet();
+      const w = new RpcWatch(a);
+      expect(w.check({ ...heads(null, null), secondary: "otherChain" }, NOW)).toBe("secondary");
+      expect(w.check({ ...heads(5_000, 5_000), primary: "otherChain" }, NOW)).toBe("primary");
+      expect(a.sent.map((x) => x.key)).toEqual(["rpcDown:secondary", "rpcDown:primary"]);
+      expect(a.sent[0]?.msg).toContain("another chain");
     });
 
     test("one that is silent for three ticks is reported, and after an answer the count starts again", () => {
       const a = quiet();
       const w = new RpcWatch(a);
       const silent = (n: number) => {
-        for (let i = 0; i < n; i++) w.check(heads(null, 200n));
+        for (let i = 0; i < n; i++) w.check(heads(null, 0), NOW);
       };
       silent(2);
       expect(a.sent).toEqual([]);
       silent(1);
       expect(a.sent.map((x) => x.key)).toEqual(["rpcDown:primary"]);
-      w.check(heads(200n, 200n));
+      w.check(heads(0, 0), NOW);
       silent(2);
       expect(a.sent).toHaveLength(1);
       silent(1);
@@ -139,6 +168,7 @@ describe("monitor", () => {
       balance: 1n,
       pool: {
         tradedLive: 0n,
+        tradedElsewhere: 0,
         maturedQueuePending: false,
         reserved: 36n,
         navInstant: 100n,

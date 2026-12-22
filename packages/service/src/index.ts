@@ -9,3 +9,4 @@ export * from "./errors.ts";
 export * from "./known-accounts.ts";
 export * from "./log.ts";
 export * from "./logs.ts";
+export * from "./two-rpcs.ts";

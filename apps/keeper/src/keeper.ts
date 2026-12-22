@@ -17,7 +17,7 @@ import { assertChain, type KeeperConfig, MOCK_CHAIN_ID, reserveOf } from "./conf
 import { Discovery } from "./discovery.ts";
 import { type ExecResult, Executor } from "./executor.ts";
 import { MockRounds } from "./mock-rounds.ts";
-import { type Head, type Heads, RpcWatch, runMonitor } from "./monitor.ts";
+import { type Head, type Heads, RpcWatch, runMonitor, STALE_AFTER_S } from "./monitor.ts";
 import { OldDays } from "./old-days.ts";
 import { Payouts } from "./payouts.ts";
 import {
@@ -29,6 +29,7 @@ import {
   plan,
   plannableKeys,
   planPayouts,
+  queueFloor,
   runOrder,
 } from "./planner.ts";
 import { dayKey, LOOKBACK_DAYS, newCache, type Snapshot, takeSnapshot } from "./snapshot.ts";
@@ -42,8 +43,6 @@ import { DAY, isEarlyClose, State, utcDay } from "./time.ts";
 export const TICK_BUDGET_MS = 60_000;
 /** That one action may wait this long for its receipt. */
 const ONE_ACTION_MS = 10_000;
-/** The newest block may be this old on the wall clock before the keeper calls its nodes, or the chain, stopped. */
-const STALE_AFTER_S = 120;
 /** No good tick for this long: the keeper is not doing its work, whatever the reason. */
 const STALLED_AFTER_MS = 300_000;
 /** A tick waits this long for the event logs. After that it settles with what is known, and the read goes on. */
@@ -55,6 +54,8 @@ export type KeeperOptions = {
   alerts?: AlertSink;
   tickBudgetMs?: number;
   syncWaitMs?: number;
+  /** How long an RPC has to name its newest block (default 3 s). */
+  headTimeoutMs?: number;
   /** The wall clock in milliseconds (default Date.now). */
   now?: () => number;
 };
@@ -79,7 +80,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const alerts = opts.alerts ?? createAlerts({ log, webhooks: cfg.alertWebhooks });
   const budgetMs = opts.tickBudgetMs ?? TICK_BUDGET_MS;
   const syncWaitMs = opts.syncWaitMs ?? SYNC_WAIT_MS;
-  const clients = await connect(cfg);
+  const clients = await connect(cfg, { headTimeoutMs: opts.headTimeoutMs });
   assertChain({ ...cfg, mockRounds: cfg.mockRounds || opts.rounds !== undefined }, clients.chainId);
   const contracts = await discoverContracts(clients.client, cfg.factory);
   const rounds = opts.rounds ?? (cfg.mockRounds ? new MockRounds() : null);
@@ -126,13 +127,32 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     };
   };
   const readHeads = async (): Promise<Heads> => {
-    if (!clients.pair) return undefined;
-    const [primary, secondary] = await Promise.all(
-      [clients.pair.primary, clients.pair.secondary].map(
-        (c): Promise<Head | null> => c.getBlock().catch(() => null),
-      ),
-    );
-    return { primary: primary ?? null, secondary: secondary ?? null };
+    const { pair } = clients;
+    if (!pair) return undefined;
+    const read = async (which: "primary" | "secondary"): Promise<Head | null | "otherChain"> => {
+      const said = await Promise.all([pair[which].getChainId(), pair[which].getBlock()]).catch(
+        () => null,
+      );
+      const right = said?.[0] === clients.chainId;
+      // One that was silent has to name its chain before it is used.
+      pair.proven(which, right);
+      return said && (right ? said[1] : "otherChain");
+    };
+    const [primary, secondary] = await Promise.all([read("primary"), read("secondary")]);
+    return { primary, secondary };
+  };
+  /** Whether a head is of the present. Says so when it is not. */
+  const isFresh = (head: Head): boolean => {
+    const age = Math.floor(wall() / 1_000) - Number(head.timestamp);
+    if (!keepsTime || age <= STALE_AFTER_S) {
+      alerts.resolve("headStale", null);
+      return true;
+    }
+    alerts.raise("headStale", null, "the newest block the keeper can see is old", {
+      block: head.number,
+      seconds: age,
+    });
+    return false;
   };
   const snapshotAt = (
     head: { number: bigint; timestamp: bigint },
@@ -217,11 +237,13 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
 
   /** The wallet holds more than what is kept for settling. Asked before each payment: a tick can send hundreds. Without
    *  an answer nothing is paid. */
-  const canPay = () =>
-    clients.client.getBalance({ address }).then(
-      (balance) => balance >= rules.reserveWei,
+  const canPay = (a: Action) => {
+    const least = a.kind === "processQueue" ? queueFloor(rules.reserveWei) : rules.reserveWei;
+    return clients.client.getBalance({ address }).then(
+      (balance) => balance >= least,
       () => false,
     );
+  };
 
   type Done = { planned: Action[]; results: ExecResult[] };
   const runOne = async (a: Action, s: Snapshot, deadline: number, done: Done) => {
@@ -258,14 +280,14 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         });
         return false;
       }
-      if (!ESSENTIAL.has(a.kind) && !(await canPay())) continue;
+      if (!ESSENTIAL.has(a.kind) && !(await canPay(a))) continue;
       let r = await runOne(a, s, Math.max(deadline, Date.now() + ONE_ACTION_MS), done);
       // A long queue goes on in further batches, as long as each is processed whole.
       if (a.kind !== "processQueue") continue;
       let left = s.pool.queued;
       while (r.status === "sent" && r.processed && r.processed === r.asked) {
         left -= r.processed;
-        if (left <= 0 || Date.now() >= deadline || !(await canPay())) break;
+        if (left <= 0 || Date.now() >= deadline || !(await canPay(a))) break;
         const maxItems = Math.min(cfg.maxQueueItems, left);
         r = await runOne({ ...a, maxItems }, s, deadline, done);
       }
@@ -283,7 +305,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     payoutKeys = planned.map(actionKey);
     for (const a of planned) {
       if (waits(actionKey(a))) continue;
-      if (executor.busy || Date.now() >= deadline || !(await canPay())) return;
+      if (executor.busy || Date.now() >= deadline || !(await canPay(a))) return;
       done.planned.push(a);
       const r = await runOne(a, s, deadline, done);
       if (a.kind !== "claimMany" || r.status !== "sent") continue;
@@ -363,21 +385,21 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     const failures: unknown[] = [];
     // Which RPC knows the present? Everything in this tick goes there.
     const heads = await readHeads();
-    clients.pair?.avoid(watch.check(heads));
+    clients.pair?.avoid(watch.check(heads, keepsTime ? Math.floor(wall() / 1_000) : null));
     try {
       landed ??= await executor.resume(deadline);
     } catch (e) {
       log("warn", "the transaction in flight was not checked", { error: safeErrorText(e) });
     }
-    const head = await clients.client.getBlock();
-    const age = Math.floor(wall() / 1_000) - Number(head.timestamp);
-    const fresh = !keepsTime || age <= STALE_AFTER_S;
-    if (fresh) alerts.resolve("headStale", null);
-    else
-      alerts.raise("headStale", null, "the newest block the keeper can see is old", {
-        block: head.number,
-        seconds: age,
-      });
+    const head = await clients.client.getBlock().catch((e) => {
+      // Nobody answers who may be asked. How old the newest block is that somebody named is worth a word, but no tick.
+      const [newest] = [heads?.primary, heads?.secondary]
+        .filter((h) => h !== undefined && h !== null && h !== "otherChain")
+        .sort((a, b) => Number(b.timestamp - a.timestamp));
+      if (newest) isFresh(newest);
+      throw e;
+    });
+    const fresh = isFresh(head);
     history ??= head.number;
     const synced = await syncLogs(head.number);
 

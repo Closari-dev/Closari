@@ -68,6 +68,7 @@ export function snap(o: Partial<Snapshot> = {}): Snapshot {
     unlisted: [],
     pool: {
       tradedLive: 0n,
+      tradedElsewhere: 0,
       maturedQueuePending: false,
       reserved: 0n,
       navInstant: 300_000_000_000n,

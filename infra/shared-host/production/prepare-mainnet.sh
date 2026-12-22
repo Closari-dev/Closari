@@ -92,13 +92,7 @@ fi
 if [ "$DRY" = 1 ]; then
   say "  would wait for it, create the roles closari_indexer and closari_api, and make the indexer the owner"
 else
-  # -h 127.0.0.1: the image's temporary start-up server listens on a socket only.
-  ready=0
-  for _ in $(seq 90); do
-    if docker exec "$PG_MAINNET" pg_isready -h 127.0.0.1 -U postgres -d closari >/dev/null 2>&1; then ready=1; break; fi
-    sleep 1
-  done
-  [ "$ready" = 1 ] || die "$PG_MAINNET did not become ready (docker logs $PG_MAINNET)"
+  database_answers "$PG_MAINNET" || die "$PG_MAINNET did not become ready (docker logs $PG_MAINNET)"
   # The passwords reach psql through the environment: never an argument, never the SQL's text, which Postgres would log.
   INDEXER_DB_PASSWORD=$(cat "$PASSWORDS/indexer") API_DB_PASSWORD=$(cat "$PASSWORDS/api") \
     docker exec -i -e INDEXER_DB_PASSWORD -e API_DB_PASSWORD -e POSTGRES_USER=postgres -e POSTGRES_DB=closari \
