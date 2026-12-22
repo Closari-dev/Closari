@@ -6,12 +6,12 @@
 
 <p align="center">
   <b>Yes/no and range markets on where tokenized stocks close, on Robinhood Chain.<br>
-  Settled automatically at the bell, in USDG.</b>
+  Settled automatically after the bell, in USDG.</b>
 </p>
 
 <p align="center">
   <a href="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml"><img src="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-M1--M5a%20merged%3B%20M5b%20and%20M6%20built%2C%20merging%20next%3B%20M8%20next-6c7bd9" alt="Status: M1 to M5a merged; M5b and M6 built, merging next; M8 next">
+  <img src="https://img.shields.io/badge/status-M1--M7%20merged%3B%20M8%20next-6c7bd9" alt="Status: M1 to M7 merged; M8 next">
   <img src="https://img.shields.io/badge/deployed-no-lightgrey" alt="Not deployed">
   <img src="https://img.shields.io/badge/chain-Robinhood%20Chain%204663-23375a" alt="Robinhood Chain 4663">
 </p>
@@ -28,15 +28,15 @@
 
 Every trading day Closari lists a fresh set of markets on where the most liquid Robinhood Chain stock tokens will
 close. Each market asks whether the token will close above or below a strike, or inside a price range. An
-always-on market maker quotes every market, so there is no order book to wait on. At the bell a published formula
-settles each market from the token's Chainlink price feed: the Chainlink price at the bell, accurate to ±0.5%.
-Each winning share pays **1 USDG**.
+always-on market maker quotes every market, so there is no order book to wait on. More than five minutes after the bell, a
+published formula settles each market from the token's Chainlink price feed: the Chainlink price at the bell, accurate
+to ±0.5%. Each winning share pays **1 USDG**.
 
 | | |
 |---|---|
 | **Underlying** | Robinhood Chain stock tokens. Launch set: SPY, QQQ, NVDA, TSLA, AAPL, META, AMZN, MSFT, GOOGL, AMD, PLTR, MU |
 | **Markets per day** | 7 per token (84 at launch): six strikes at ±1.5/3/5%, one three-bucket range ladder |
-| **Trading** | Around the clock from listing until **15:50 ET**, then a halt, then settlement at the **16:00 ET** bell |
+| **Trading** | Around the clock from listing until **15:50 ET**, then a halt. The bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
 | **Collateral** | USDG in, USDG out. Payouts are claim-based, so one frozen wallet never blocks anyone else |
@@ -47,36 +47,39 @@ Each winning share pays **1 USDG**.
 chance on YES. Buying 100 YES costs 62.41 USDG plus a 0.50% fee (62.72 USDG in total). If NVDA settles above
 $191.00, the shares pay 100.00 USDG.
 
-**A range ladder.** _"Where will TSLA close today?"_ Three buckets around the previous settlement price,
+**A range ladder.** _"Where will TSLA close today?"_ Three buckets around the day's reference price,
 **under $394 · $394–$406 · $406 and over**. The bucket the settlement price lands in pays 1 USDG per share.
 
-Strikes are quoted per **token**, which is what the chain's price feeds track. Tokens fold in dividends through a
-multiplier, so they sit within about 0.2% of the share price, and the app shows the share-price equivalent next to
-every strike.
+Strikes are quoted per **token**, which is what the chain's price feeds track. One token tracks one share plus
+reinvested dividends, so today the two prices are close (0.4% apart at most on the launch list). The token price does
+not move in a share split: after one, a token stands for several shares. The app shows the share-price equivalent next
+to every strike.
 
 ## <img src="apps/site/public/chapter-icons/settlement.webp" width="36" align="center"> A trading day
 
 | Day D (Eastern Time) | What happens |
 |---|---|
-| After D−1 closes | Anyone can list day D: 7 markets per token, strikes centred on the last settlement price |
+| Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the day's reference price |
 | Until 15:20 | Trading around the clock at the 0.50% base fee |
 | 15:20 – 15:50 | The fee ramps up linearly, by up to an extra 2.50% |
 | **15:50** | Trading halts |
-| **After 16:00:00** | Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
+| **16:00** | The bell. The last Chainlink round written at or before it sets the price |
+| **After 16:05:00** | Settlement opens. The five-minute wait gives every round written by the bell time to show on the feed. Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
 | Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDG each |
 
 **What "close" means here.** Closari's close is **its own settlement price**: the Chainlink price at the bell,
 accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on
-early-close days), in token terms. It is _not_ the exchange's closing print, and it can differ from the number
-quoted in the news by up to about 0.5%, because the feed writes a new round only when the price moves 0.5%, or once
-a day.
+early-close days), in token terms. It is _not_ the exchange's closing print. It can differ from the number quoted in
+the news, usually by less than 0.5%, because the feed writes a new round only when the price moves 0.5%, or once a
+day.
 
 **When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
 corporate action touches the token, if the token's oracle is paused, if the feed's round is older than about a day
 or jumps by a factor of 2 from the reference, or if nobody settles within two hours. On a void, every share redeems
 at its outcome's **time-weighted price over the last 60 minutes of trading**, and **every fee paid in that market
 comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
-set aside.
+set aside. A guardian can also void a market before its halt, after an unscheduled exchange closure; its void prices
+are then the average over its whole trading life.
 
 ## <img src="apps/site/public/chapter-icons/liquidity.webp" width="36" align="center"> The house pool and fees
 
@@ -176,8 +179,8 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 | **M3** | `SettlementOracle`: settlement, voids, claims (its price source was replaced in M8s) | ✅ built and merged |
 | **M4** | Keeper | ✅ built and merged |
 | **M5a** | Indexer, public API and monitor | ✅ built and merged |
-| M5b | Wallet-connected site on the public API | built, merging next |
-| **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | built, merging next |
+| **M5b** | Wallet-connected site on the public API | ✅ built and merged |
+| **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | ✅ built and merged |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
 | M8s | Settlement source: Chainlink only (the price at the bell, accurate to ±0.5%), no UP/DOWN markets | built on `m8` |
 | M8 | Security pass, 30-day settlement replay, external review, mainnet | next |
@@ -188,7 +191,10 @@ Open design decisions are tracked in the
 ## Honest boundaries
 
 - **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, accurate to ±0.5%, in
-  token terms. On a few days a month it lands on the other side of a strike from the exchange's closing print.
+  token terms. Measured over the launch list without SPY, it differed from the exchange's print by more than 0.5% on
+  about 2.5% of token-days, by 0.74% at most
+  ([§12 of the settlement design](docs/superpowers/specs/2026-12-21-closari-chainlink-settlement-design.md)). On such
+  a day a market can resolve on the other side of a strike from the print.
 - **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,
   the day voids. The feed's operator can change its aggregator or its update threshold.
 - **The house pool can lose**, up to the full budget of every market on a given day.
@@ -221,11 +227,21 @@ Setup: Bun 1.4.2 (`.bun-version`), Foundry 1.8.1 (`.foundry-version`), Node 24.
     bun run site:build && bun run site:preview      # http://127.0.0.1:4173/
     bun run contracts:test
 
-Checks (as CI runs them):
+Checks (as CI runs them; it also scans the history for secrets with gitleaks):
 
-    bun run lint && bun run typecheck && bun test scripts/checks packages
-    bun run checks                                  # dependency pins, I11 multiplier rule, banned words
+    bun run lint && bun run typecheck
+    bun run test:ts                                 # every unit test; the database tests skip without TEST_DATABASE_URL
+    bun run checks                                  # dependency pins, I11 multiplier rule, banned words, copy, test list
+    bun run --cwd packages/db drift                 # the schema and its migrations agree
     bun run contracts:build && bun run abi:check
+    bun run contracts:test                          # and in contracts: fmt:check, test:ffi, snapshot:check, coverage
+    bun run static                                  # Slither and Wake against the triage file
+    bun run keeper:e2e                              # the daily cycle on anvil
+    bun run services:test && bun run services:e2e   # indexer and API; TEST_DATABASE_URL names a TimescaleDB server
+    bun run mcp:e2e                                 # the MCP server on the same stack, and its recovery mode on anvil
+    bun run site:build:live && node apps/site/verification/bundle-check.mjs --live
+    bun run site:build && bun run site:check
+    bun run site:e2e                                # Playwright on anvil
 
 Fork tests run against Robinhood Chain (4663). `RPC_4663` defaults to the public RPC, which serves state only for
 recent blocks, so `FORK_BLOCK` (a pinned block) needs an archive RPC; without it the tests run at `latest`.

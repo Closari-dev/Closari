@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import type { AlertRow, Stats } from "../../src/live/api/types.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SettlementTable } from "../../src/app/RecordParts.tsx";
+import type { AlertRow, Stats, StatusSettlement } from "../../src/live/api/types.ts";
 import {
   dayRows,
   ethText,
   lagText,
+  latestFinalDay,
   PRE_LAUNCH,
   parseSettlementRoute,
   rateText,
@@ -125,6 +129,53 @@ const emptySafety: Stats["safety"] = {
   recomputeMismatches: 0,
 };
 
+describe("settlement table", () => {
+  const final: StatusSettlement = {
+    token: "0x0000000000000000000000000000000000007001",
+    ticker: "NVDA",
+    date: "2026-11-24",
+    final: true,
+    dayVoid: "NONE",
+    roundAgeAtBellSec: 600,
+    proofLevel: 2,
+    verifyOk: true,
+    recomputeMatches: true,
+  };
+  /** The table's body rows, each as the text of its cells. */
+  const cells = (rows: StatusSettlement[]) =>
+    [
+      ...renderToStaticMarkup(createElement(SettlementTable, { rows })).matchAll(
+        /<tr><td>.*?<\/tr>/g,
+      ),
+    ].map(([tr]) =>
+      [...tr.matchAll(/<td>(.*?)<\/td>/g)].map((m) => (m[1] ?? "").replace(/<[^>]*>/g, "")),
+    );
+
+  test("a day nobody settled is a row that says so, with no age, proof or recompute", () => {
+    const unsettled: StatusSettlement = {
+      ...final,
+      date: "2026-11-25",
+      final: false,
+      roundAgeAtBellSec: null,
+      proofLevel: null,
+      verifyOk: null,
+      recomputeMatches: null,
+    };
+    expect(cells([final, unsettled])).toEqual([
+      ["2026-11-25", "NVDA", "—", "Not final", "None", "Not checked yet", "Not recomputed"],
+      [
+        "2026-11-24",
+        "NVDA",
+        "600 s (10 min)",
+        "Final",
+        "None",
+        "Level 2, checked against the chain",
+        "Matches the on-chain result",
+      ],
+    ]);
+  });
+});
+
 describe("settlement routes", () => {
   test("paths round-trip", () => {
     expect(settlementPath("NVDA", "2026-11-25")).toBe("/settlements/nvda/2026-11-25");
@@ -139,5 +190,27 @@ describe("settlement routes", () => {
     expect(parseSettlementRoute("/settlements/nvda/25-11-2026")).toBeNull();
     expect(parseSettlementRoute("/settlements/nv%2fda/2026-11-25")).toBeNull();
     expect(parseSettlementRoute("/settlements")).toBeNull();
+  });
+
+  const row = (ticker: string | null, date: string, final: boolean) =>
+    ({ ticker, date, final }) as StatusSettlement;
+
+  test("the default day is the token's newest final day, never one that waits for settlement", () => {
+    const rows = [
+      row("NVDA", "2026-11-24", true),
+      row("NVDA", "2026-11-27", false),
+      row("NVDA", "2026-11-25", true),
+      row("TSLA", "2026-11-27", true),
+      row(null, "2026-11-30", true),
+    ];
+    expect(latestFinalDay(rows, "NVDA")).toBe("2026-11-25");
+    // One token's close can be final before another's on the same day.
+    expect(latestFinalDay(rows, "TSLA")).toBe("2026-11-27");
+    expect(latestFinalDay(rows, "SPY")).toBeNull();
+  });
+
+  test("no final day: no default", () => {
+    expect(latestFinalDay([row("NVDA", "2026-11-27", false)], "NVDA")).toBeNull();
+    expect(latestFinalDay([], "NVDA")).toBeNull();
   });
 });

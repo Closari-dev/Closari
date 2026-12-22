@@ -10,7 +10,6 @@ import {ISettlementOracle} from "./interfaces/ISettlementOracle.sol";
 import {IStockTokenAllowList} from "./interfaces/IStockTokenAllowList.sol";
 import {IStockToken} from "./interfaces/external/IStockToken.sol";
 import {Constants} from "./lib/Constants.sol";
-import {PriceMath} from "./lib/PriceMath.sol";
 import {PriorMath} from "./lib/PriorMath.sol";
 import {StrikeMath} from "./lib/StrikeMath.sol";
 import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
@@ -165,8 +164,9 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
         }
     }
 
-    /// @dev Last final, non-void close within 3 trading days (rescaled to today's multiplier); a listed day that is
-    ///      not final blocks; otherwise the asset proxy's latest round (Chainlink settlement spec §8).
+    /// @dev The last final, non-void close within 3 trading days, if that day was listed with today's multiplier; else
+    ///      the asset proxy's latest round. A listed day that is not final blocks. A close is a token price, and a share
+    ///      split does not move the token price, so a close is never restated (Chainlink settlement spec §8, C32).
     function _reference(address token, uint32 dayId, IStockTokenAllowList.Asset memory a, uint256 mult)
         internal
         view
@@ -181,7 +181,8 @@ contract MarketFactory is IMarketFactory, ReentrancyGuard {
             ISettlementOracle.CloseResult memory r = oracle.closeResult(token, d);
             if (!r.final_) revert PreviousDayNotFinal(token, d);
             if (r.dayVoid == ISettlementOracle.VoidReason.NONE && r.price8 > 0) {
-                return (PriceMath.rescale(r.price8, mult, prev.multiplierSnapshot), 0);
+                if (prev.multiplierSnapshot != mult) break; // a split or dividend step since that close: read the feed
+                return (int256(r.price8), 0);
             }
         }
         return _referenceFromFeed(a.clFeed, a.tickPrice8);

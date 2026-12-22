@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { settlement as S, strikes } from "../src/index.ts";
 
 const V = S.VoidReason;
@@ -9,6 +11,28 @@ const round = (p: bigint, n: bigint, updatedAt: number, answer = 10_000_000_000n
   answer,
   startedAt: updatedAt,
   updatedAt,
+});
+
+describe("the settle window (spec §4.3, C31)", () => {
+  const ORACLE = join(
+    import.meta.dir,
+    "..",
+    "..",
+    "..",
+    "contracts",
+    "src",
+    "SettlementOracle.sol",
+  );
+  const solidity = (name: string): number => {
+    const m = new RegExp(`\\bconstant ${name} = ([\\d_]+);`).exec(readFileSync(ORACLE, "utf8"));
+    if (!m?.[1]) throw new Error(`SettlementOracle.sol has no constant ${name}`);
+    return Number(m[1].replaceAll("_", ""));
+  };
+  test("SETTLE_DELAY and SETTLE_WINDOW are the contract's constants", () => {
+    expect(S.SETTLE_DELAY).toBe(solidity("SETTLE_DELAY"));
+    expect(S.SETTLE_WINDOW).toBe(solidity("SETTLE_WINDOW"));
+    expect([S.SETTLE_DELAY, S.SETTLE_WINDOW]).toEqual([300, 7_200]);
+  });
 });
 
 describe("round ids", () => {
@@ -183,17 +207,11 @@ describe("enums", () => {
 describe("copy (spec §11.9, §11.5)", () => {
   test("the shared rule text is the spec's paragraph, sentence for sentence", () => {
     expect(S.CLOSE_RULE_TEXT).toBe(
-      "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement price, the market is voided and every position is paid at the market's void prices (its 60-minute average before the halt), not at cost.",
+      "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell (15:50 ET on a full day). The market is voided if a strike or range edge lies within 0.5% of the settlement price; if a split, dividend or other corporate action touches the stock token that day, or its price feed is paused; if the last round is more than about a day old, or is more than double or less than half the day's reference price; or if no usable round is recorded within two hours of the bell. A voided market pays every position at its void prices (its 60-minute average before the halt), not at cost. A guardian can also void a market before its halt, after an unscheduled exchange closure; its void prices are then the average over its whole trading life.",
     );
     expect(S.CLOSE_RULE_TEXT.toLowerCase()).not.toContain("official close");
   });
-  test("level sentences and the feed-step note, exactly as the spec words them", () => {
-    expect(S.LEVEL_TEXT).toEqual({
-      0: "Not checked. Only the settlement event was read; which Chainlink round was used is not checked.",
-      1: "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone.",
-      2: "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed through this site's network connection.",
-      3: "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled.",
-    });
+  test("the feed-step note, exactly as the spec words it", () => {
     expect(S.FEED_STEP_NOTE).toBe(
       "The feed writes a new round when the price moves 0.5%, or once a day. Between rounds the market can move up to that much, which is why a market whose strike is that close is voided instead of decided.",
     );
@@ -201,5 +219,154 @@ describe("copy (spec §11.9, §11.5)", () => {
   test("the launch template (C13)", () => {
     expect(strikes.LAUNCH_STRIKE_BPS).toEqual([-500, -300, -150, 150, 300, 500]);
     expect(strikes.LAUNCH_EDGE_BPS).toEqual([-150, 150]);
+  });
+});
+
+describe("levelText (spec §11.5)", () => {
+  const priced = { finalKind: "settled", dayVoid: "NONE", anyFinal: true } as const;
+  const refused = { finalKind: "settled", dayVoid: "STALE", anyFinal: true } as const;
+  const expired = { finalKind: "expired", dayVoid: "NO_PRICE", anyFinal: true } as const;
+  const GUARDS = ["CORP_ACTION", "ORACLE_PAUSED", "BAD_PRICE", "STALE"] as const;
+  const LEVELS = [0, 1, 2, 3] as const;
+
+  test("a day settled at a price", () => {
+    const at = (level: 0 | 1 | 2 | 3, by: S.FeedReader = "indexer") =>
+      S.levelText({ level, ok: true, ...priced }, by);
+    expect(at(0)).toBe(
+      "Not checked. Only the settlement event was read; which Chainlink round was used is not checked.",
+    );
+    expect(at(1)).toBe(
+      "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone.",
+    );
+    expect(at(2)).toBe(
+      "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by Closari's indexer.",
+    );
+    expect(at(2, "browser")).toBe(
+      "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by this browser.",
+    );
+    expect(at(3)).toBe(
+      "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled.",
+    );
+  });
+
+  test("an expired day: nobody settled the close, so there is no round and every market voids", () => {
+    expect(S.levelText({ level: 1, ok: true, ...expired }, "indexer")).toBe(
+      "Rule-checked. Nobody settled the close in time, so there is no round, and every market of the day voids. This was checked on the record alone.",
+    );
+  });
+
+  test("a day voided by a guard: the round was found, a guard refused it, no outcome from the price", () => {
+    expect(S.levelText({ level: 1, ok: true, ...refused }, "indexer")).toBe(
+      "Rule-checked. The round in this record is the last Chainlink round written at or before the bell. A guard refused that round, so the day is void and no outcome is computed from the price. This was checked on the record alone.",
+    );
+    expect(S.levelText({ level: 2, ok: true, ...refused }, "browser")).toBe(
+      "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by this browser. A guard refused that round, so the day is void and no outcome is computed from the price.",
+    );
+    for (const dayVoid of GUARDS)
+      for (const level of [1, 2, 3] as const) {
+        const t = S.levelText({ ...refused, level, ok: true, dayVoid }, "indexer");
+        const unread = level < 3 && (dayVoid === "CORP_ACTION" || dayVoid === "ORACLE_PAUSED");
+        expect(t.includes("A guard refused that round")).toBe(!unread);
+        expect(t.includes("This record says that")).toBe(unread);
+        expect(t).not.toContain("every outcome recomputes");
+      }
+  });
+
+  test("a corporate-action or pause void below level 3 is what the record says, not a check", () => {
+    const at = (level: 1 | 2 | 3, dayVoid: "CORP_ACTION" | "ORACLE_PAUSED") =>
+      S.levelText({ ...refused, level, ok: true, dayVoid }, "browser");
+    expect(at(1, "CORP_ACTION")).toBe(
+      "Rule-checked. The round in this record is the last Chainlink round written at or before the bell. This record says that a corporate action voided the day, so no outcome is computed from the price. Only level 3 reads that from the chain. This was checked on the record alone.",
+    );
+    expect(at(2, "ORACLE_PAUSED")).toBe(
+      "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by this browser. This record says that an oracle pause voided the day, so no outcome is computed from the price. Only level 3 reads that from the chain.",
+    );
+    expect(at(3, "ORACLE_PAUSED")).toBe(
+      "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled. A guard refused that round, so the day is void and no outcome is computed from the price.",
+    );
+  });
+
+  test("before any market is final, no outcome is said to recompute", () => {
+    expect(S.levelText({ ...priced, anyFinal: false, level: 1, ok: true }, "indexer")).toBe(
+      "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, and its guards pass. No market is final yet. This was checked on the record alone.",
+    );
+  });
+
+  test("recordView: how the day ended and whether a market is final", () => {
+    const close = { finalKind: "settled", dayVoid: "NONE" } as const;
+    const view = (...states: ("TRADING" | "RESOLVED" | "VOIDED")[]) =>
+      S.recordView({ close, markets: states.map((state) => ({ state })) });
+    expect(view("TRADING", "TRADING")).toEqual({ ...close, anyFinal: false });
+    expect(view("TRADING", "VOIDED").anyFinal).toBe(true);
+    expect(view("RESOLVED").anyFinal).toBe(true);
+  });
+
+  test("a record that was checked and failed says so at every level, never 'Not checked'", () => {
+    const fail = (level: 0 | 1 | 2 | 3) => S.levelText({ level, ok: false, ...priced }, "browser");
+    expect(fail(0)).toBe(
+      "Checks failed. At least one check on this record did not pass, so what it says about the day is not confirmed.",
+    );
+    expect(fail(1)).toBe(
+      "Checks failed. This record passes every check on its own, but it does not match what this browser read from the Chainlink feed.",
+    );
+    expect(fail(2)).toBe(
+      "Checks failed. This record matches the rounds that this browser read from the Chainlink feed, but not the feed or the token as they stood when the day settled.",
+    );
+    for (const level of LEVELS)
+      for (const day of [priced, refused, expired]) {
+        const t = S.levelText({ level, ok: false, ...day }, "indexer");
+        expect(t.startsWith("Checks failed.")).toBe(true);
+        expect(t).not.toMatch(/not checked|rule-checked|recomputes/i);
+      }
+  });
+
+  test("no sentence claims more than was checked", () => {
+    for (const level of LEVELS)
+      for (const ok of [true, false])
+        for (const day of [priced, refused, expired])
+          expect(S.levelText({ level, ok, ...day }, "browser")).not.toMatch(
+            /proven|guarantee|trustless|secure|safe|verified on-chain|official close/i,
+          );
+  });
+});
+
+describe("verificationDifference: the server's stored verification against a run elsewhere", () => {
+  const v = (level: number, ok = true, recomputeOk: boolean | null = true) => ({
+    level,
+    ok,
+    recomputeOk,
+  });
+  const diff = S.verificationDifference;
+  test("compared only up to the level the run could reach", () => {
+    expect(diff(v(1), v(1), 1)).toBeNull();
+    expect(diff(v(3), v(1), 1)).toBeNull();
+    expect(diff(v(3), v(2), 2)).toBeNull();
+  });
+  test("a higher level here, with both sides passing, agrees", () => {
+    expect(diff(v(1), v(2), 2)).toBeNull();
+    expect(diff(v(0), v(1), 1)).toBeNull();
+  });
+  test("a lower level than the server's within reach disagrees", () => {
+    expect(diff(v(2), v(1, false), 2)).toBe("level");
+    expect(diff(v(1), v(0, false, false), 1)).toBe("level");
+  });
+  test("a failed server check above this run's reach is its own answer, never agreement", () => {
+    // The server's chain check failed; this run had the record alone.
+    expect(diff(v(1, false), v(1), 1)).toBe("serverFailed");
+    // The server failed at the settlement block (its recompute too); this run read the feed at the latest block.
+    expect(diff(v(2, false), v(2), 2)).toBe("serverFailed");
+    expect(diff(v(2, false, false), v(2), 2)).toBe("serverFailed");
+    expect(diff(v(2, false), v(1), 1)).toBe("serverFailed");
+  });
+  test("a different recompute or a different overall result within reach disagrees", () => {
+    expect(diff(v(1, true, false), v(1), 1)).toBe("recompute");
+    expect(diff(v(1, true, null), v(1), 1)).toBe("recompute");
+    expect(diff(v(0, false), v(1), 1)).toBe("ok");
+    expect(diff(v(1, false), v(2), 2)).toBe("ok");
+    expect(diff(v(1), v(1, false), 2)).toBe("ok");
+  });
+  test("the same failed check on both sides agrees", () => {
+    expect(diff(v(0, false, false), v(0, false, false), 1)).toBeNull();
+    expect(diff(v(1, false), v(1, false), 2)).toBeNull();
   });
 });

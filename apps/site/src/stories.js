@@ -1,3 +1,4 @@
+import { PAPER_DESK } from "./live/env.ts";
 export const chapters = [
   {
     slug: "technology",
@@ -81,7 +82,7 @@ export const chapters = [
         "If the settlement price is within 0.5% of $190, the market voids. The 100 shares redeem at the time-weighted Yes price over the final hour of trading, or the shorter trading life. The 0.31 USDG fee comes back as well.",
       ],
     ],
-    link: ["Open this paper ticket", "/terminal/nvda"],
+    link: ["Open this ticket", "/terminal/nvda"],
   },
   {
     slug: "settlement",
@@ -104,13 +105,13 @@ export const chapters = [
         "The price is the last Chainlink round for the stock token written at or before the bell: the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange’s closing print. The early-close bell is 13:00 ET.",
       ],
       [
-        "Guards",
-        "Decide whether the price is usable",
-        "A corporate action, an oracle pause, a zero answer, a round more than about a day old, or an answer more than twice or less than half the previous close voids that stock’s markets for the day. A strike or range edge within 0.5% of the price voids that market.",
+        "16:05 ET",
+        "Settlement opens",
+        "Anyone can settle the day once more than five minutes have passed since the bell. The wait gives every round written by the bell time to show on the feed. The same step decides whether the price is usable. A corporate action, an oracle pause, a zero answer, a round more than about a day old, or an answer more than twice or less than half the day’s reference price voids that stock’s markets for the day. A strike or range edge within 0.5% of the price voids that market. On an early-close day settlement opens at 13:05 ET.",
       ],
       [
         "18:00 ET",
-        "The submission window closes",
+        "The settle window closes",
         "Two hours after the bell, a stock nobody has settled voids for the day. Even with a valid price, a strike or a bucket edge within 0.5% of it voids that particular market. The full rules cover corporate actions and unscheduled closures.",
       ],
     ],
@@ -151,7 +152,7 @@ export const chapters = [
     intro:
       "Start with the task in front of you, or search a term from your ticket. The examples use the same paper account and sample session you see in the terminal.",
     notes: [],
-    link: ["Open the paper terminal", "/terminal/nvda"],
+    link: ["Open the paper terminal", PAPER_DESK],
   },
   {
     slug: "roadmap",
@@ -238,8 +239,8 @@ export const roadmap = [
   [
     "M4",
     "Keeper",
-    "The keeper collects signed updates and submits them. A second process needs to finish the job if the first goes offline at the bell.",
-    "Stop the primary keeper during a simulated twelve-token session. Its standby must finish settlement, including fallback submissions.",
+    "The keeper finds the Chainlink round for the bell and submits its id. A standby finishes the job if the primary goes offline.",
+    "Stop the primary keeper during a simulated twelve-token session. Its standby must finish settlement.",
   ],
   [
     "M5",

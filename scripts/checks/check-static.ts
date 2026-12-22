@@ -336,7 +336,7 @@ export const FOUNDRY_BUILD = {
 };
 
 /** Slither's "analyzed (N contracts with M detectors)": N is what the build gave it, pinned. */
-export const SLITHER_CONTRACTS = 39; // 38 + IEACProxyShape (StockTokenAllowList.sol, the C16 proxy-shape check)
+export const SLITHER_CONTRACTS = 38; // 37 + IEACProxyShape (StockTokenAllowList.sol, C16); PriceMath left with C32
 
 export function foundryConfigErrors(text: string): string[] {
   let parsed: unknown;

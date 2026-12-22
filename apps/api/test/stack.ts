@@ -6,6 +6,7 @@ import {
   housePoolAbi,
   iLMSRMarketAbi,
   marketFactoryAbi,
+  settlement,
 } from "@closari/core";
 import { freshDatabase, type TestDb } from "@closari/db/testing";
 import { type Indexer, loadIndexerConfig, openIndexer } from "@closari/indexer";
@@ -86,14 +87,15 @@ export async function startStack(port: number, env: Record<string, string> = {})
       }
       return false;
     };
-    // The first day (listed by DeployLocal) is settled after its close, so the stack holds final markets too.
+    // The earliest day (listed by DeployLocal) is settled as soon as settlement opens, more than SETTLE_DELAY after
+    // its close, so the stack holds final markets too.
     const first = await chain.client.readContract({
       address: c.calendar,
       abi: exchangeCalendarAbi,
       functionName: "session",
       args: [FIRST_DAY],
     });
-    await chain.at(Number(first.closeTs) + 1);
+    await chain.at(Number(first.closeTs) + settlement.SETTLE_DELAY + 1);
     const firstMarkets = await listed(chain, factory, FIRST_DAY);
     // Settled and swept: a traded market that is not swept keeps pool deposits frozen.
     const firstDone = async () =>

@@ -99,17 +99,6 @@ contract MarketFactoryListDayTest is Fixture {
         assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 19_000_000_000);
     }
 
-    function test_previousFinalClose_isRescaledByCurrentMultiplier() public {
-        _listFri();
-        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.NONE);
-        nvda.setMultiplier(1.01e18); // dividend step after Friday's close
-        vm.warp(MON_OPEN - 3 hours);
-        _list(MON);
-        assertEq(factory.dayInfo(address(nvda), MON).refPrice8, 19_000_120_000);
-        assertEq(factory.dayInfo(address(nvda), MON).multiplierSnapshot, 1.01e18);
-        assertEq(factory.dayInfo(address(nvda), MON).refRoundId, 0);
-    }
-
     function test_walksPastVoidedDayToEarlierFinal() public {
         _thuClosedAt(18_000_000_000);
         _list(FRI); // reference from Thursday
@@ -140,6 +129,83 @@ contract MarketFactoryListDayTest is Fixture {
         nvda.schedule(1.01e18, FRI_CLOSE + 3601);
         _listFri();
         assertTrue(factory.hasMarkets(FRI));
+    }
+
+    // ---------- the reference after a multiplier change (spec §8, C32) ----------
+
+    function _assertMonReference(int64 ref8, uint80 rid) internal view {
+        IMarketFactory.DayInfo memory mon = factory.dayInfo(address(nvda), MON);
+        assertEq(mon.refPrice8, ref8);
+        assertEq(mon.refRoundId, rid);
+        assertEq(mon.multiplierSnapshot, nvda.uiMultiplier());
+    }
+
+    function test_previousClose_sameMultiplier_isUsedAsStored() public {
+        nvda.setMultiplier(1_000_775_159_164_630_595);
+        _listFri();
+        _finalClose(FRI, 19_000_000_000, ISettlementOracle.VoidReason.NONE);
+        vm.warp(MON_OPEN - 3 hours);
+        _post(19_500_000_000); // not read
+        _list(MON);
+        _assertMonReference(19_000_000_000, 0);
+    }
+
+    /// The stored close is a token price, and a split does not move the token price: restating the close by the change
+    /// of the multiplier would list the day at N times the price. The feed's latest round is right after any change.
+    function test_previousClose_multiplierChanged_readsTheFeed() public {
+        _listFri();
+        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.NONE);
+        vm.warp(MON_OPEN - 3 hours);
+        uint80 rid = _post(18_900_000_000);
+        uint256[4] memory next = [uint256(1e18) + 1, 1.01e18, 10e18, 0.1e18]; // one wei, a dividend, 10:1, 1:10
+        for (uint256 i; i < next.length; ++i) {
+            uint256 snap = vm.snapshotState();
+            nvda.setMultiplier(next[i]);
+            _list(MON);
+            _assertMonReference(18_900_000_000, rid);
+            vm.revertToState(snap);
+        }
+    }
+
+    function test_previousClose_multiplierChanged_staleFeed_waitsForARound() public {
+        _listFri(); // the feed's last round: FRI_OPEN - 3 hours
+        _finalClose(FRI, NVDA_PRICE, ISettlementOracle.VoidReason.NONE);
+        nvda.setMultiplier(10e18);
+        vm.warp(MON_OPEN - 3 hours);
+        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, uint256(FRI_OPEN - 3 hours)));
+        factory.listDay(address(nvda), MON);
+        uint80 rid = _post(18_900_000_000);
+        _list(MON);
+        _assertMonReference(18_900_000_000, rid);
+    }
+
+    function test_previousClose_settledUnderTheNewMultiplier_isUsedAgain() public {
+        _thuClosedAt(18_000_000_000);
+        nvda.setMultiplier(10e18);
+        uint80 rid = _post(18_100_000_000);
+        _list(FRI);
+        assertEq(factory.dayInfo(address(nvda), FRI).refPrice8, 18_100_000_000);
+        assertEq(factory.dayInfo(address(nvda), FRI).refRoundId, rid);
+        _finalClose(FRI, 18_200_000_000, ISettlementOracle.VoidReason.NONE);
+        vm.warp(MON_OPEN - 3 hours);
+        _post(18_300_000_000); // not read
+        _list(MON);
+        _assertMonReference(18_200_000_000, 0);
+    }
+
+    /// The walk stops at the newest close under another multiplier. An older close under the current one is not newer
+    /// information than the feed.
+    function test_previousClose_multiplierChanged_neverFallsBackToAnOlderDay() public {
+        _thuClosedAt(18_000_000_000);
+        nvda.setMultiplier(1.01e18);
+        _post(18_100_000_000);
+        _list(FRI);
+        _finalClose(FRI, 18_200_000_000, ISettlementOracle.VoidReason.NONE);
+        nvda.setMultiplier(1e18); // the step is taken back: Thursday's snapshot again
+        vm.warp(MON_OPEN - 3 hours);
+        uint80 rid = _post(18_300_000_000);
+        _list(MON);
+        _assertMonReference(18_300_000_000, rid);
     }
 
     // ---------- the bootstrap reference guards (spec §8) ----------

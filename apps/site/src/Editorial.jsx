@@ -1,6 +1,13 @@
 import { InstrumentIcon } from "./InstrumentIcon";
 import React, { useEffect, useState } from "react";
-import { universe, formats, price, contract, defaultLevel } from "./markets";
+import {
+  universe,
+  formats,
+  price,
+  contract,
+  defaultLevel,
+  dailyMarkets,
+} from "./markets";
 import { chapters, articles } from "./stories";
 import Chapter, { Questions } from "./Chapters";
 import { Icon, Bracket } from "./shared";
@@ -33,8 +40,9 @@ function Markets({ route }) {
         Markets<sup>(12)</sup>
       </h1>
       <p className="lead">
-        Ninety-six daily markets on twelve stock tokens. Closari uses an oracle
-        price at the bell, which can differ from the exchange’s closing print.
+        {dailyMarkets} daily markets on {universe.length} stock tokens. Closari
+        uses an oracle price at the bell, which can differ from the exchange’s
+        closing print.
       </p>
       <div className="market-controls">
         <div className="filter-group" aria-label="Market format">
@@ -257,9 +265,8 @@ function Protocol() {
           gives a closing price a question to answer.
         </p>
         <p>
-          Take a position above a strike, inside a range, or on the move from
-          the open. The proposed market maker quotes shares in USDG until the
-          ten-minute halt before the bell.
+          Take a position above a strike or inside a range. The proposed market
+          maker quotes shares in USDG until the ten-minute halt before the bell.
         </p>
       </div>
       <figure className="hall-panorama">
@@ -290,7 +297,7 @@ const documents = {
     sections: [
       [
         "Halt and observation",
-        "The regular-session halt is 15:50 ET. The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print.",
+        "The regular-session halt is 15:50 ET. The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print. Settlement opens five minutes after the bell, at 16:05 ET (13:05 on early-close days). The wait gives every round written by the bell time to show on the feed.",
       ],
       [
         "One source",
@@ -298,7 +305,7 @@ const documents = {
       ],
       [
         "Guards and corporate actions",
-        "A specified multiplier change, an oracle pause, a zero or negative answer, a round more than about a day older than the bell, or an answer more than twice or less than half the previous close voids the stock's daily markets. A strike or interval edge within 0.5% of the settlement price voids that market.",
+        "A specified multiplier change, an oracle pause, a zero or negative answer, a round more than about a day older than the bell, or an answer more than twice or less than half the day's reference price voids the stock's daily markets. That reference is the close of the trading day before or, if that close cannot be used, the feed's latest round when the day was listed. A strike or interval edge within 0.5% of the settlement price voids that market.",
       ],
       [
         "No observation or unscheduled closure",

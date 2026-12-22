@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import type { Address } from "viem";
 import type { IndexerCtx } from "../../src/context.ts";
@@ -242,6 +242,196 @@ describe.skipIf(noPg())("feed reads at the head, apart from the safety checks", 
     } finally {
       release();
       await stop();
+    }
+  });
+});
+
+describe.skipIf(noPg())("one feed that cannot be read, next to others", () => {
+  const AAPL = A(0xc2); // sorts before NVDA, so it is read earlier
+  const NVDA = S.clFeed;
+  const HIGH = [10_000_000_000n, 10_070_000_000n, 10_000_000_000n]; // about 70 bps on a 50 bps band
+  const LOW = [10_000_000_000n, 10_052_000_000n, 10_000_000_000n];
+  type Read = "latest" | "accessController" | "answersSince";
+  let t: TestDb;
+  let ix: IndexerCtx;
+  let now = 0;
+  /** What each feed answers; `fail` holds the reads that throw, as `<feed>.<read>`. */
+  let fail = new Set<string>();
+  let latest = new Map<Address, FeedRead | null>();
+  let controller = new Map<Address, Address | null>();
+  let answers = new Map<Address, bigint[]>();
+  let walks: Address[] = [];
+  const read = (feed: Address, what: Read) => {
+    if (what === "answersSince") walks.push(feed);
+    if (fail.has(`${feed}.${what}`)) throw new Error("HTTP request failed: 429");
+  };
+  const job = () =>
+    monitorJobs({
+      ...chain,
+      feeds: {
+        latest: async (f: Address) => {
+          read(f, "latest");
+          return latest.get(f) ?? null;
+        },
+        accessController: async (f: Address) => {
+          read(f, "accessController");
+          return controller.get(f) ?? null;
+        },
+        answersSince: async (f: Address) => {
+          read(f, "answersSince");
+          return answers.get(f) ?? [];
+        },
+      },
+    } as never)[2] as ReturnType<typeof monitorJobs>[number];
+  const open = async () =>
+    (
+      await t.sql`select key from alerts where source = 'monitor' and resolved_at is null and key like 'feed%'`
+    )
+      .map((r) => String(r.key))
+      .sort();
+  const round = (updatedAt: number, phase = 1n): FeedRead => ({
+    roundId: (phase << 64n) | 9n,
+    answer: 19_000_000_000n,
+    updatedAt,
+  });
+
+  beforeAll(async () => {
+    t = await freshDatabase();
+    ix = await testCtx(t, scenarioReader());
+    installDerived(ix);
+    await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+    await t.sql`insert into assets (token, ticker, ticker_source, cl_feed, tie_band_bps, tick_price8, budget_above,
+        budget_range, vol_bps, listed, asset_block)
+      select ${Buffer.from(A(0x7002).slice(2), "hex")}, 'AAPL', ticker_source, ${Buffer.from(AAPL.slice(2), "hex")},
+        tie_band_bps, tick_price8, budget_above, budget_range, vol_bps, true, asset_block from assets`;
+    ix.reader.block = async () => ({ hash: blockHash(S.lastBlock), timestamp: now });
+  });
+  afterAll(async () => {
+    await t?.drop();
+  });
+  beforeEach(async () => {
+    await t.sql`delete from alerts`;
+    await t.sql`delete from service_state where key like 'indexer.feedPhase:%'`;
+    now = S.open + 3_600; // inside Wednesday's session
+    ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
+    fail = new Set();
+    latest = new Map([AAPL, NVDA].map((f) => [f, round(now - 60)]));
+    controller = new Map([AAPL, NVDA].map((f) => [f, ZERO]));
+    answers = new Map([AAPL, NVDA].map((f) => [f, LOW]));
+    walks = [];
+  });
+
+  test("its latest round cannot be read: the others' alerts are raised, its own stay as they are, the job fails", async () => {
+    const feeds = job();
+    latest.set(AAPL, round(now - 72_001));
+    await feeds.run(ix);
+    expect(await open()).toEqual([`feedStale:${AAPL}`]);
+    // The stale feed writes again, but the read fails: not known, so the alert stays. NVDA's controller is critical.
+    latest.set(AAPL, round(now - 60));
+    fail.add(`${AAPL}.latest`);
+    controller.set(NVDA, A(0xac));
+    now += 300;
+    await expect(feeds.run(ix)).rejects.toThrow("429");
+    expect(await open()).toEqual([`feedAccessController:${NVDA}`, `feedStale:${AAPL}`]);
+    // NVDA's clears while AAPL still cannot be read; every run fails, so the loop raises jobFailed:monitor.feeds.
+    controller.set(NVDA, ZERO);
+    now += 300;
+    await expect(feeds.run(ix)).rejects.toThrow("429");
+    expect(await open()).toEqual([`feedStale:${AAPL}`]);
+    fail.clear();
+    now += 300;
+    await feeds.run(ix);
+    expect(await open()).toEqual([]);
+  });
+
+  test("its step walk fails: the others' alerts are raised and their steps measured once an hour; only it is walked again", async () => {
+    const feeds = job();
+    fail.add(`${AAPL}.answersSince`);
+    controller.set(NVDA, A(0xac));
+    answers.set(NVDA, HIGH);
+    await expect(feeds.run(ix)).rejects.toThrow("429");
+    expect(await open()).toEqual([`feedAccessController:${NVDA}`, `feedStepAboveBand:${NVDA}`]);
+    expect(walks).toEqual([AAPL, NVDA]);
+    for (let i = 0; i < 2; i++) {
+      now += 300;
+      await expect(feeds.run(ix)).rejects.toThrow("429");
+    }
+    expect(walks).toEqual([AAPL, NVDA, AAPL, AAPL]);
+    fail.clear();
+    now += 300;
+    await feeds.run(ix);
+    now += 300;
+    await feeds.run(ix);
+    expect(walks).toEqual([AAPL, NVDA, AAPL, AAPL, AAPL]);
+    // Each feed has its own hour: NVDA's ends 15 minutes before AAPL's.
+    now += 3_600 - 1_200;
+    await feeds.run(ix);
+    expect(walks.slice(5)).toEqual([NVDA]);
+  });
+
+  test("a step alert stays open until the step is measured again: after a restart, in a catch-up, on a failed or empty walk", async () => {
+    answers.set(NVDA, HIGH);
+    await job().run(ix);
+    const step = [`feedStepAboveBand:${NVDA}`];
+    expect(await open()).toEqual(step);
+    // A restart, with the database far behind the head: nothing is measured.
+    const restarted = job();
+    answers.set(NVDA, LOW);
+    ix.heads = { primary: 5_000n, secondary: null };
+    walks = [];
+    await restarted.run(ix);
+    expect([walks, await open()]).toEqual([[], step]);
+    ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
+    fail.add(`${NVDA}.answersSince`);
+    await expect(restarted.run(ix)).rejects.toThrow("429");
+    expect(await open()).toEqual(step);
+    // One round in the window (a new aggregator phase) gives no step: not a measurement either.
+    fail.clear();
+    answers.set(NVDA, [10_000_000_000n]);
+    await restarted.run(ix);
+    expect(await open()).toEqual(step);
+    answers.set(NVDA, LOW);
+    await restarted.run(ix);
+    expect(await open()).toEqual([]);
+  });
+
+  test("while a proxy reverts, its phase, age and controller alerts stay open; they clear when it answers", async () => {
+    const feeds = job();
+    await feeds.run(ix);
+    latest.set(NVDA, round(now - 72_001, 2n));
+    controller.set(NVDA, A(0xac));
+    await feeds.run(ix);
+    const three = ["feedAccessController", "feedPhaseChange", "feedStale"].map(
+      (c) => `${c}:${NVDA}`,
+    );
+    expect(await open()).toEqual(three);
+    latest.set(NVDA, null);
+    controller.set(NVDA, null);
+    now += 300;
+    await feeds.run(ix);
+    expect(await open()).toEqual([...three, `feedUnreadable:${NVDA}`]);
+    // A day later there is no session (Thanksgiving), so a round's age does not matter. The phase change is a day old,
+    // but a proxy that reverts does not say which phase it is in now.
+    now += 86_400;
+    await feeds.run(ix);
+    expect(await open()).toEqual([...three.slice(0, 2), `feedUnreadable:${NVDA}`]);
+    latest.set(NVDA, round(now - 60, 2n));
+    controller.set(NVDA, ZERO);
+    await feeds.run(ix);
+    expect(await open()).toEqual([]);
+  });
+
+  test("a delisted asset's feed alerts resolve, though the feed is no longer read", async () => {
+    const feeds = job();
+    latest.set(AAPL, null);
+    await feeds.run(ix);
+    expect(await open()).toEqual([`feedUnreadable:${AAPL}`]);
+    await t.sql`update assets set listed = false where ticker = 'AAPL'`;
+    try {
+      await feeds.run(ix);
+      expect(await open()).toEqual([]);
+    } finally {
+      await t.sql`update assets set listed = true where ticker = 'AAPL'`;
     }
   });
 });

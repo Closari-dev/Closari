@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 import {Constants} from "../src/lib/Constants.sol";
 import {PriorMath} from "../src/lib/PriorMath.sol";
+import {UniformPrior} from "./utils/UniformPrior.sol";
 import {Test} from "forge-std/Test.sol";
 import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 
@@ -21,10 +22,6 @@ contract PriorMathHarness {
 
     function liquidity(uint96 budget, uint256[] memory p) external pure returns (uint256) {
         return PriorMath.liquidity(budget, p);
-    }
-
-    function uniform(uint256 n) external pure returns (uint256[] memory) {
-        return PriorMath.uniform(n);
     }
 }
 
@@ -102,7 +99,7 @@ contract PriorMathTest is Test {
     }
 
     function test_liquidity_uniformMatchesLnN() public view {
-        uint256 b = h.liquidity(2_000e6, h.uniform(2));
+        uint256 b = h.liquidity(2_000e6, UniformPrior.wad(2));
         assertApproxEqAbs(b, 2_885_390_081, 1); // M1's b for n = 2
         assertLe(b * 693_147_180_559_945_310 / 1e18, 2_000e6);
     }
@@ -120,7 +117,7 @@ contract PriorMathTest is Test {
     }
 
     function test_liquidity_rangeBounds() public view {
-        uint256[] memory p = h.uniform(2);
+        uint256[] memory p = UniformPrior.wad(2);
         assertEq(h.liquidity(50e6, p), 0); // ≈72 shares < B_MIN
         assertGt(h.liquidity(100e6, p), 0); // ≈144 shares
         assertEq(h.liquidity(800_000e6, p), 0); // > B_MAX

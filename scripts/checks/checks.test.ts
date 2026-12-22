@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nginxHeaders } from "../../apps/site/security-headers.mjs";
+import { DEPLOY_SECONDS, dayForReset, listableDay } from "../../infra/shared-host/listable-day.ts";
+import { etToUtcSeconds } from "../../packages/core/src/calendar/nyse.ts";
 import { apiCopyHits, copyStrings } from "./check-api-copy.ts";
 import { bannedIn } from "./check-banned-words.ts";
 import {
@@ -41,13 +43,134 @@ import {
   wakeEnv,
   wakeFindings,
 } from "./check-static.ts";
+import { isBunTest, notInCi, testedPaths, unlistedTests } from "./check-test-list.ts";
+
+describe("test list", () => {
+  const scripts = {
+    "test:ts":
+      "bun test scripts/checks packages/core apps/a/test/unit && bun test packages/db/test --timeout 120000",
+    "services:test": "bun test packages/db/test apps/a/test/db --timeout 600000",
+    lint: "biome check apps/b/test",
+  };
+
+  test("reads the folders of every `bun test` in a script, without flags and their values", () => {
+    expect(testedPaths(scripts["test:ts"])).toEqual([
+      "scripts/checks",
+      "packages/core",
+      "apps/a/test/unit",
+      "packages/db/test",
+    ]);
+    expect(testedPaths(scripts.lint)).toEqual([]);
+  });
+
+  test("names the tests that no root script runs", () => {
+    const listed = [
+      "scripts/checks/checks.test.ts",
+      "packages/core/test/x.test.ts",
+      "packages/db/test/db.test.ts",
+      "apps/a/test/unit/deep/y.test.tsx",
+      "apps/a/test/db/z.test.ts",
+    ];
+    expect(unlistedTests(scripts, listed)).toEqual([]);
+    const missing = [
+      "apps/b/test/unit/new.test.ts", // a workspace nobody listed
+      "apps/b/test/new.test.ts",
+      "apps/a/test/unit2/new.test.ts", // a folder that only starts like a listed one
+      "apps/b/test/db/new.test.ts", // a database test without a script
+    ];
+    expect(unlistedTests(scripts, [...listed, ...missing])).toEqual(missing);
+  });
+
+  test("a unit test that only another script runs is missing from test:ts", () => {
+    const s = { "test:ts": "bun test packages/core", "services:test": "bun test apps/a/test/unit" };
+    expect(unlistedTests(s, ["apps/a/test/unit/y.test.ts"])).toHaveLength(1);
+  });
+
+  test("CI must run every root script with tests, not a list of its own", () => {
+    const step = (name: string) => `      - run: bun run ${name}\n`;
+    const ci = `    steps:\n${step("test:ts")}${step("services:test")}${step("site:e2e")}`;
+    expect(notInCi(scripts, ci)).toEqual([]);
+    expect(notInCi(scripts, `${step("test:ts")}${step("site:e2e")}`)).toEqual(["services:test"]);
+    expect(notInCi(scripts, "      - run: bun test scripts/checks packages\n")).toEqual([
+      "test:ts",
+      "services:test",
+      "site:e2e",
+    ]);
+    // A comment, or a script whose name only starts the same, runs nothing.
+    expect(notInCi({ a: "bun test x" }, `      # - run: bun run a\n${step("a:b")}`)).toContain("a");
+  });
+
+  test("this repository's own suites are all among them", () => {
+    const root = JSON.parse(
+      readFileSync(join(import.meta.dir, "..", "..", "package.json"), "utf8"),
+    );
+    expect(notInCi(root.scripts, "").sort()).toEqual([
+      "keeper:e2e",
+      "mcp:e2e",
+      "services:e2e",
+      "services:test",
+      "site:e2e",
+      "test:ts",
+    ]);
+  });
+
+  test("every file name that `bun test` picks up counts, except the Playwright specs", () => {
+    for (const ext of ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"])
+      for (const name of ["x.test", "x_test", "x.spec", "x_spec"])
+        expect(isBunTest(`apps/a/test/unit/${name}.${ext}`)).toBe(true);
+    for (const f of [
+      "apps/site/test/e2e/smoke.spec.ts",
+      "apps/a/src/test.ts",
+      "apps/a/src/latest.ts",
+      "apps/a/test/x.test.json",
+      "contracts/test/X.t.sol",
+    ])
+      expect(isBunTest(f)).toBe(false);
+    expect(isBunTest("apps/site/test/unit/x.spec.ts")).toBe(true);
+  });
+});
+
+describe("listable day (deploy.sh, before a devnet reset)", () => {
+  // Monday 2026-12-21 closes at 16:00 ET, Thursday 24 at 13:00; Friday 25 is a holiday.
+  const day = (now: number) => listableDay(now)?.iso ?? null;
+
+  test("a trading day until 70 minutes before its close, then none until that close", () => {
+    expect(day(etToUtcSeconds("2026-12-21", 9, 0))).toBe("2026-12-21");
+    expect(day(etToUtcSeconds("2026-12-21", 14, 50) - 1)).toBe("2026-12-21");
+    expect(day(etToUtcSeconds("2026-12-21", 14, 50))).toBeNull();
+    expect(day(etToUtcSeconds("2026-12-21", 16, 0) - 1)).toBeNull();
+    expect(day(etToUtcSeconds("2026-12-21", 16, 0))).toBe("2026-12-22");
+  });
+
+  test("an early close moves the window; a weekend or a holiday lists the next session", () => {
+    expect(day(etToUtcSeconds("2026-12-24", 11, 50) - 1)).toBe("2026-12-24");
+    expect(day(etToUtcSeconds("2026-12-24", 11, 50))).toBeNull();
+    expect(day(etToUtcSeconds("2026-12-24", 13, 0))).toBe("2026-12-28");
+    expect(day(etToUtcSeconds("2026-12-26", 12, 0))).toBe("2026-12-28");
+  });
+
+  test("a reset needs a day when it starts and when the deploy ends", () => {
+    const cutoff = etToUtcSeconds("2026-12-21", 14, 50);
+    expect(dayForReset(cutoff - DEPLOY_SECONDS - 1)?.iso).toBe("2026-12-21");
+    expect(dayForReset(cutoff - DEPLOY_SECONDS)).toBeNull();
+    expect(dayForReset(etToUtcSeconds("2026-12-21", 15, 55))).toBeNull();
+    expect(dayForReset(etToUtcSeconds("2026-12-21", 16, 0))?.iso).toBe("2026-12-22");
+  });
+});
 
 describe("multiplier rule (I11)", () => {
-  test("flags multiplier arithmetic outside PriceMath", () => {
+  test("flags multiplier arithmetic in every file", () => {
     expect(
       multiplierViolations("src/X.sol", "uint256 p = price * uiMultiplier / 1e18;"),
     ).toHaveLength(1);
     expect(multiplierViolations("src/X.sol", "x = a / day.multiplierSnapshot;")).toHaveLength(1);
+    // The library that once restated a close by the change of the multiplier (settlement spec C32) has no exemption.
+    expect(
+      multiplierViolations(
+        "src/lib/PriceMath.sol",
+        "return price8 * multiplierNow / multiplierThen;",
+      ),
+    ).toHaveLength(1);
   });
   test("flags evasive forms", () => {
     for (const l of [
@@ -58,18 +181,12 @@ describe("multiplier rule (I11)", () => {
     ])
       expect(multiplierViolations("src/X.sol", l)).toHaveLength(1);
   });
-  test("allows assignments, comparisons, comments and PriceMath", () => {
+  test("allows assignments, comparisons and comments", () => {
     expect(multiplierViolations("src/X.sol", "day.multiplierSnapshot = mult;")).toHaveLength(0);
     expect(
       multiplierViolations("src/X.sol", "if (t.newUIMultiplier() != mult) revert X();"),
     ).toHaveLength(0);
     expect(multiplierViolations("src/X.sol", "// price * multiplier / 1e18")).toHaveLength(0);
-    expect(
-      multiplierViolations(
-        "src/lib/PriceMath.sol",
-        "return share8 * int256(multiplierWad) / 1e18;",
-      ),
-    ).toHaveLength(0);
   });
 });
 
@@ -371,6 +488,26 @@ describe("site copy check, hyphens and attributes", () => {
   test("template middle and tail are scanned", () => {
     const src = ["const t = `a ", "$", "{x} partner ", "$", "{y} wagers`;"].join("");
     expect(copyHits("a.ts", src).map((h) => h.hit)).toEqual(["partner", "wagers"]);
+  });
+});
+
+describe("site copy check, retired wording", () => {
+  test("what the Chainlink settlement replaced is refused, across line breaks too", () => {
+    for (const phrase of [
+      "submitted price",
+      "submission window",
+      "signed update",
+      "move from the open",
+      "ninety-six",
+      "fallback submission",
+    ])
+      expect(copyHits("a.js", `const a = "The ${phrase}s of a day";`).map((h) => h.hit)).toEqual([
+        phrase,
+      ]);
+    expect(
+      copyHits("a.jsx", "const p = <p>or on the move from\n   the open</p>;").map((h) => h.hit),
+    ).toEqual(["move from the open"]);
+    expect(copyHits("a.jsx", "const p = <p>Ninety-six daily markets</p>;")).toHaveLength(1);
   });
 });
 

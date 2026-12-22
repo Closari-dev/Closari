@@ -361,9 +361,10 @@ contract PoolHandler is Test {
 
     function settle(uint256 r) external tick {
         if (settled) return;
-        if (block.timestamp < fc + 5) {
+        uint256 opens = fc + so.SETTLE_DELAY() + 1;
+        if (block.timestamp < opens) {
             if (!((trades >= 8 && r % 3 == 0) || calls >= 50)) return; // keep the trading phase deep, but always settle
-            vm.warp(fc + 5);
+            vm.warp(opens);
         }
         if (block.timestamp <= fc + 7_200) {
             try so.settleClose(nvda, fri, rid) {}

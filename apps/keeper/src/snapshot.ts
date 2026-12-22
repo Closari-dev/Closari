@@ -167,7 +167,8 @@ export async function takeSnapshot(
   const sessions = all.filter((s) => s.closeTs !== 0);
   const { past, future } = dayWindow(sessions, now);
 
-  const tokens = ctx.cfg.tokens ?? discovery.listedTokens();
+  // Listed or not: the planner lists only a token whose flag (read below) is set, and finishes every token's days.
+  const tokens = ctx.cfg.tokens ?? [...discovery.tokens];
   const [
     listedFlags,
     listingPaused,

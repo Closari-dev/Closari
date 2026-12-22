@@ -90,7 +90,10 @@ describe("loadConfig", () => {
     expect(warned[0]).toContain("PRICE_SOURCE");
     expect(warned[1]).toContain("HERMES_URL");
     for (const w of warned) {
-      expect(w).toContain("MOCK_ROUNDS");
+      // True on every chain: what settles, and where MOCK_ROUNDS exists. It replaces neither key on a live chain.
+      expect(w).toContain("is ignored: settlement reads each asset's Chainlink proxy");
+      expect(w).toContain("MOCK_ROUNDS is for a local anvil chain only");
+      expect(w).not.toContain("replaces");
       expect(w).not.toContain("SECRETKEY");
       expect(w).not.toContain("hermes.invalid");
       expect(w.includes("\n")).toBe(false);

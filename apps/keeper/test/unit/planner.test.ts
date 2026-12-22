@@ -30,11 +30,14 @@ const fri = { dayId: D + 2, openTs: 1_795_789_800, closeTs: 1_795_802_400 }; // 
 const mon = { dayId: D + 5, openTs: 1_796_049_000, closeTs: 1_796_072_400 };
 
 describe("close and settle", () => {
-  test("nothing at or before the bell; settleClose after it; voidExpired after SETTLE_WINDOW", () => {
+  test("nothing until SETTLE_DELAY after the bell; then settleClose; voidExpired after SETTLE_WINDOW", () => {
     const d = day();
-    expect(plan(snap({ now: CLOSE, days: [d] }), CFG, MEM)).toEqual([]);
-    expect(plan(snap({ now: CLOSE + 1, days: [d] }), CFG, MEM)).toEqual([
-      { kind: "settleClose", token: T1, dayId: D, due: CLOSE + 1 },
+    for (const now of [CLOSE, CLOSE + 1, CLOSE + 300]) {
+      expect(plan(snap({ now, days: [d] }), CFG, MEM)).toEqual([]);
+      expect(plannableKeys(snap({ now, days: [d] }), CFG, MEM)).toEqual([]);
+    }
+    expect(plan(snap({ now: CLOSE + 301, days: [d] }), CFG, MEM)).toEqual([
+      { kind: "settleClose", token: T1, dayId: D, due: CLOSE + 301 },
     ]);
     expect(kinds(plan(snap({ now: CLOSE + 7_200, days: [d] }), CFG, MEM))).toEqual(["settleClose"]);
     expect(plan(snap({ now: CLOSE + 7_201, days: [d] }), CFG, MEM)).toEqual([
@@ -44,13 +47,13 @@ describe("close and settle", () => {
 
   test("a final close with trading markets: one settle over every slot", () => {
     const d = day({ close: settled() });
-    expect(plan(snap({ now: CLOSE + 6, days: [d] }), CFG, MEM)).toEqual([
-      { kind: "settle", token: T1, dayId: D, count: 7, due: CLOSE + 1 },
+    expect(plan(snap({ now: CLOSE + 306, days: [d] }), CFG, MEM)).toEqual([
+      { kind: "settle", token: T1, dayId: D, count: 7, due: CLOSE + 301 },
     ]);
   });
 
-  test("closeFinalAt: a settled day from the bell, an expired one after SETTLE_WINDOW", () => {
-    expect(closeFinalAt(day({ close: settled() }))).toBe(CLOSE + 1);
+  test("closeFinalAt: a settled day from SETTLE_DELAY after the bell, an expired one after SETTLE_WINDOW", () => {
+    expect(closeFinalAt(day({ close: settled() }))).toBe(CLOSE + 301);
     expect(closeFinalAt(day({ close: expired() }))).toBe(CLOSE + 7_201);
   });
 });
@@ -63,7 +66,7 @@ describe("distribute, sweep, queue", () => {
       market(i, { state: 1, traded: i < 2, feeEscrow: i < 2 ? 1_000n : 0n }),
     );
     const a = plan(
-      snap({ now: CLOSE + 60, days: [day({ close: closed, markets: ms })] }),
+      snap({ now: CLOSE + 360, days: [day({ close: closed, markets: ms })] }),
       CFG,
       MEM,
     );
@@ -79,7 +82,7 @@ describe("distribute, sweep, queue", () => {
       }),
     );
     const a = plan(
-      snap({ now: CLOSE + 60, days: [day({ close: closed, markets: ms })] }),
+      snap({ now: CLOSE + 360, days: [day({ close: closed, markets: ms })] }),
       CFG,
       MEM,
     );
@@ -92,8 +95,8 @@ describe("distribute, sweep, queue", () => {
     const ms = [market(0, { state: 1, traded: true, feeEscrow: 10n }), market(1, { state: 1 })];
     const d = day({ close: closed, markets: ms, marketCount: 2 });
     const mem = { ...MEM, backoffUntil: new Map([[`distribute:${ms[0]?.address}`, CLOSE + 999]]) };
-    const a = plan(snap({ now: CLOSE + 60, days: [d] }), CFG, mem);
-    expect(a).toEqual([{ kind: "sweep", market: addr(0x1001), traded: false, due: CLOSE + 1 }]);
+    const a = plan(snap({ now: CLOSE + 360, days: [d] }), CFG, mem);
+    expect(a).toEqual([{ kind: "sweep", market: addr(0x1001), traded: false, due: CLOSE + 301 }]);
   });
 
   test("processQueue only with nothing traded live and a matured request", () => {
@@ -270,9 +273,9 @@ describe("pushes, delay and backoff", () => {
     const spare = { ...CFG, actionDelaySeconds: 20 };
     const key = `settleClose:${T1}:${D}`;
     const seen = (t: number) => ({ ...MEM, firstSeen: new Map([[key, t]]) });
-    // Seen right after the bell: due and seen time agree.
-    expect(plan(snap({ now: CLOSE + 20, days: [d] }), spare, seen(CLOSE + 1))).toEqual([]);
-    expect(kinds(plan(snap({ now: CLOSE + 21, days: [d] }), spare, seen(CLOSE + 1)))).toEqual([
+    // Seen in the second settlement opens: due and seen time agree.
+    expect(plan(snap({ now: CLOSE + 320, days: [d] }), spare, seen(CLOSE + 301))).toEqual([]);
+    expect(kinds(plan(snap({ now: CLOSE + 321, days: [d] }), spare, seen(CLOSE + 301)))).toEqual([
       "settleClose",
     ]);
     // Never seen before: not ready this tick, however long ago it was due.
@@ -340,9 +343,31 @@ describe("pushes, delay and backoff", () => {
     });
     expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, MEM)).toEqual(["claimBounty"]);
     expect(plannableKeys(s, CFG, MEM)).toEqual(plan(s, CFG, MEM).map(actionKey));
-    // A backed-off action is not plannable.
+    // An action that only waits for its next try keeps its key; plan() leaves it out.
     const mem = { ...MEM, backoffUntil: new Map([["claimBounty", CLOSE + 5_000]]) };
-    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual([]);
+    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual(["claimBounty"]);
+    expect(plan(s, CFG, mem).map(actionKey)).not.toContain("claimBounty");
+    // Once it is no longer due, its wait keeps nothing.
+    const paid = { ...s, bountyOwed: 0n };
+    expect(plannableKeys(paid, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual([]);
+  });
+
+  test("plannableKeys: a sweep tried before keeps its key while a distribution holds the sweeps back", () => {
+    const [fees, tried, fresh] = [
+      market(0, { state: 1, feeEscrow: 5n }),
+      market(1, { state: 1 }),
+      market(2, { state: 1 }),
+    ];
+    const s = snap({
+      now: CLOSE + 4_000,
+      days: [day({ close: settled(), markets: [fees, tried, fresh], marketCount: 3 })],
+    });
+    const key = `sweep:${tried.address}`;
+    for (const until of [CLOSE + 3_900, CLOSE + 4_100]) {
+      const mem = { ...MEM, backoffUntil: new Map([[key, until]]) };
+      expect(plan(s, CFG, mem).map(actionKey)).toEqual([`distribute:${fees.address}`]);
+      expect(plannableKeys(s, CFG, mem)).toEqual([`distribute:${fees.address}`, key]);
+    }
   });
 
   test("nextFirstSeen keeps known keys, stamps new ones and drops those no longer plannable", () => {
@@ -361,9 +386,9 @@ describe("pushes, delay and backoff", () => {
 
   test("a backed-off key is skipped until its time", () => {
     const d = day();
-    const mem = { ...MEM, backoffUntil: new Map([[`settleClose:${T1}:${D}`, CLOSE + 30]]) };
-    expect(plan(snap({ now: CLOSE + 29, days: [d] }), CFG, mem)).toEqual([]);
-    expect(kinds(plan(snap({ now: CLOSE + 30, days: [d] }), CFG, mem))).toEqual(["settleClose"]);
+    const mem = { ...MEM, backoffUntil: new Map([[`settleClose:${T1}:${D}`, CLOSE + 330]]) };
+    expect(plan(snap({ now: CLOSE + 329, days: [d] }), CFG, mem)).toEqual([]);
+    expect(kinds(plan(snap({ now: CLOSE + 330, days: [d] }), CFG, mem))).toEqual(["settleClose"]);
   });
 
   test("claims back off per account: a deferred account leaves its chunk until its time", () => {

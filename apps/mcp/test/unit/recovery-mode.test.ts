@@ -1,7 +1,7 @@
 // Task 11 (spec D31–D35, §8b): the exits built from the chain. The API is mocked as unreachable (or refused, in
 // recovery mode) and the chain is the fake port: no network.
 import { describe, expect, test } from "bun:test";
-import { calendar, clsrStakingAbi, housePoolAbi, iLMSRMarketAbi } from "@closari/core";
+import { calendar, clsrStakingAbi, housePoolAbi, iLMSRMarketAbi, settlement } from "@closari/core";
 import {
   type Address,
   decodeFunctionData,
@@ -836,6 +836,13 @@ describe("closari_build_unstake (D34)", () => {
 });
 
 describe("closari_recovery_info (D34, §8b)", () => {
+  test("the settleClose safety net says when settlement opens and ends, by the contract's own constants", () => {
+    const net = SAFETY_NETS.find((e) => e.function.startsWith("settleClose("));
+    expect(net?.when).toStartWith(
+      `More than ${settlement.SETTLE_DELAY / 60} minutes (${settlement.SETTLE_DELAY} s) after the session close, until ${settlement.SETTLE_WINDOW / 3_600} hours (${settlement.SETTLE_WINDOW.toLocaleString("en-US")} s) after it`,
+    );
+  });
+
   test("recovery mode: no API check; the chain, its contracts, the scanned range, the exits and the safety nets", async () => {
     const { s } = await recovery();
     const r = await run(s, "closari_recovery_info", {});
@@ -879,6 +886,10 @@ describe("closari_recovery_info (D34, §8b)", () => {
       "sweep",
       "processQueue",
     ]);
+    // The router credits what the fund holds and pays nothing by itself (FeeRouter.creditBounty, claimBounty).
+    expect(SAFETY_NETS[0].whoMayCall).toContain(
+      "credits the caller a close bounty as far as the bounty fund allows; the caller collects it with claimBounty",
+    );
     expect("account" in x.data).toBe(false);
     expect(s.calls.length).toBe(0);
     expect(
@@ -958,6 +969,10 @@ describe("closari_recovery_info (D34, §8b)", () => {
       chain: { configured: false },
       account: null,
     });
+    // Every chain read of api mode: the chain-only tools, the LP decimals and the settlement check.
+    expect(sc(r).data.why).toBe(
+      "CLOSARI_MODE is api, so the chain is used only by the chain-only tools and, when it is configured, for the LP share decimals and to check a settlement record against the Chainlink feed",
+    );
     expect(sc(r).nextSteps).toEqual([RECOVERY_TEXT.chainMissing]);
     expect(sc(r).mode).toBe("recovery");
     await n.close();

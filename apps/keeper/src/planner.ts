@@ -1,7 +1,10 @@
+import { settlement } from "@closari/core";
 import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { DaySnap, Snapshot } from "./snapshot.ts";
-import { isEarlyClose, LIST_CUTOFF, SETTLE_WINDOW, State, utcDay } from "./time.ts";
+import { isEarlyClose, LIST_CUTOFF, State, utcDay } from "./time.ts";
+
+const { SETTLE_DELAY, SETTLE_WINDOW } = settlement;
 
 export type Action =
   | { kind: "settleClose" | "voidExpired"; token: Address; dayId: number; due: number }
@@ -62,19 +65,21 @@ export function actionKey(a: Action): string {
   }
 }
 
+/** The earliest second the contract accepts settleClose: block.timestamp > closeTs + SETTLE_DELAY (spec §4.3, C31). */
+const settleFrom = (d: DaySnap): number => d.closeTs + SETTLE_DELAY + 1;
+
 /** When the day's close became (or becomes) final: due time for everything after settlement. A day settled from a
- *  round is final on the earliest valid settleClose, right after the bell (C6); an expired day after SETTLE_WINDOW. */
+ *  round is final on the earliest valid settleClose (C6); an expired day after SETTLE_WINDOW. */
 export function closeFinalAt(d: DaySnap): number {
-  return d.close.final && d.close.roundId === 0n ? d.closeTs + SETTLE_WINDOW + 1 : d.closeTs + 1;
+  return d.close.final && d.close.roundId === 0n ? d.closeTs + SETTLE_WINDOW + 1 : settleFrom(d);
 }
 
 function closeActions(d: DaySnap, now: number): Action[] {
   const id = { token: d.token, dayId: d.dayId };
   if (!d.close.final) {
-    // settleClose needs block.timestamp > closeTs (spec §4.3).
-    if (now <= d.closeTs) return [];
+    if (now < settleFrom(d)) return [];
     return now <= d.closeTs + SETTLE_WINDOW
-      ? [{ kind: "settleClose", ...id, due: d.closeTs + 1 }]
+      ? [{ kind: "settleClose", ...id, due: settleFrom(d) }]
       : [{ kind: "voidExpired", ...id, due: d.closeTs + SETTLE_WINDOW + 1 }];
   }
   return d.markets.some((m) => m.state === State.Trading)
@@ -106,14 +111,16 @@ export function plan(s: Snapshot, cfg: PlannerConfig, mem: PlannerMemory): Actio
   return planWith(s, cfg, mem, false);
 }
 
-/** The keys plan() would emit with every delay already served: the actions plannable now (backoff still applies).
- *  The keeper feeds them to nextFirstSeen before calling plan(). */
+/** The keys plan() would emit with every delay already served, and those of due actions that were tried before and
+ *  only wait for their next try: the spare's delay is served once, not again after every failure. The keeper feeds
+ *  them to nextFirstSeen before calling plan(). */
 export function plannableKeys(s: Snapshot, cfg: PlannerConfig, mem: PlannerMemory): string[] {
-  return planWith(s, cfg, mem, true).map(actionKey);
+  const waiting: Action[] = [];
+  return [...planWith(s, cfg, mem, true, waiting), ...waiting].map(actionKey);
 }
 
-/** First-plannable times after a tick: known keys keep their time, new keys get `now`, and keys no longer plannable
- *  are dropped. */
+/** First-plannable times after a tick: known keys keep their time, new keys get `now`, and keys no longer in `keys`
+ *  (plannableKeys) are dropped. */
 export function nextFirstSeen(
   prev: ReadonlyMap<string, number>,
   keys: Iterable<string>,
@@ -129,11 +136,19 @@ function planWith(
   cfg: PlannerConfig,
   mem: PlannerMemory,
   delayServed: boolean,
+  waiting: Action[] = [],
 ): Action[] {
   const out: Action[] = [];
+  /** Not now; a due action that was tried before still counts as waiting. */
+  const wait = (a: Action) => {
+    if (s.now >= a.due && mem.backoffUntil.has(actionKey(a))) waiting.push(a);
+  };
   const ready = (a: Action) => {
     const key = actionKey(a);
-    if ((mem.backoffUntil.get(key) ?? 0) > s.now) return false;
+    if ((mem.backoffUntil.get(key) ?? 0) > s.now) {
+      wait(a);
+      return false;
+    }
     if (delayServed) return s.now >= a.due;
     return s.now >= Math.max(a.due, mem.firstSeen.get(key) ?? s.now) + cfg.actionDelaySeconds;
   };
@@ -156,22 +171,20 @@ function planWith(
     }
   }
 
-  if (!distributed) {
-    const sweeps: Action[] = [];
-    for (const d of s.days) {
-      for (const m of d.markets) {
-        const needsFees = m.state === State.Resolved && m.feeEscrow > 0n;
-        if (m.state !== State.Trading && m.live && !needsFees) {
-          sweeps.push({ kind: "sweep", market: m.address, traded: m.traded, due: closeFinalAt(d) });
-        }
+  const sweeps: Action[] = [];
+  for (const d of s.days) {
+    for (const m of d.markets) {
+      const needsFees = m.state === State.Resolved && m.feeEscrow > 0n;
+      if (m.state !== State.Trading && m.live && !needsFees) {
+        sweeps.push({ kind: "sweep", market: m.address, traded: m.traded, due: closeFinalAt(d) });
       }
     }
-    // Untraded first, traded last: the last traded sweep opens the deposit window (M7 spec §2).
-    sweeps.sort(
-      (a, b) => Number(a.kind === "sweep" && a.traded) - Number(b.kind === "sweep" && b.traded),
-    );
-    sweeps.forEach(push);
   }
+  // Untraded first, traded last: the last traded sweep opens the deposit window (M7 spec §2).
+  sweeps.sort(
+    (a, b) => Number(a.kind === "sweep" && a.traded) - Number(b.kind === "sweep" && b.traded),
+  );
+  sweeps.forEach(distributed ? wait : push);
 
   // The hot spare (delay > 0) covers only the time-critical steps and its own bounty claim; the
   // due-0 pushes (queue, treasury, LP payouts, trader claims) are left to the primary.

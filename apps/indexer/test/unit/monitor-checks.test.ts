@@ -5,6 +5,7 @@ import {
   dayVoidStop,
   type FeedState,
   feedFindings,
+  feedUnmeasured,
   headGap,
   inTradingWindow,
   LagTracker,
@@ -221,9 +222,19 @@ describe("monitor rules (spec §7)", () => {
       keys({ medianStepBps: null, updatedAt: null, accessController: null }, 9e9, true),
     ).toEqual([]);
     // A proxy whose latestRoundData reverts: its own warn, at any hour.
-    expect(
-      keys({ unreadable: true, updatedAt: null, phase: null, lastPhase: null }, 9e9, false),
-    ).toEqual([`feedUnreadable:${A(0xc1)}:warn`]);
+    const reverts = { unreadable: true, updatedAt: null, phase: null, lastPhase: null };
+    expect(keys(reverts, 9e9, false)).toEqual([`feedUnreadable:${A(0xc1)}:warn`]);
+    // What was not read is not over: the open alerts under these keys stay. An age matters in the session only.
+    const unmeasured = (s: Partial<FeedState>, session: boolean) =>
+      feedUnmeasured([{ ...base, ...s }], session).map((k) => k.replace(`:${A(0xc1)}`, ""));
+    expect(unmeasured({}, true)).toEqual([]);
+    expect(unmeasured({ medianStepBps: null }, true)).toEqual(["feedStepAboveBand"]);
+    expect(unmeasured({ ...reverts, accessController: null }, true)).toEqual([
+      "feedStale",
+      "feedAccessController",
+      "feedPhaseChange",
+    ]);
+    expect(unmeasured(reverts, false)).toEqual(["feedPhaseChange"]);
   });
 
   test("a phase switch seen in the settlement records (spec §16)", () => {

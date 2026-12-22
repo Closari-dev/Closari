@@ -172,6 +172,20 @@ test("1. the paper desk in a live build makes no request to anvil or the API", a
   expect(urls.filter((u) => u.includes(":18701") || u.includes(":18702"))).toEqual([]);
 });
 
+test("1b. a live build's paper links open the paper terminal, whose own links stay on it", async ({
+  page,
+}) => {
+  await page.goto("/field/faq");
+  const links = page.getByRole("link", { name: /Open the paper terminal/ });
+  await expect(links).toHaveCount(2); // the chapter's and the footer's
+  for (const link of await links.all()) await expect(link).toHaveAttribute("href", "/paper/nvda");
+  await links.last().click();
+  await expect(page).toHaveURL(/\/paper\/nvda$/);
+  await page.getByRole("link", { name: /^−3% strike/ }).click();
+  await expect(page).toHaveURL(/\/paper\/nvda\?level=-300$/);
+  await expect(page.getByText("Paper", { exact: true }).first()).toBeVisible();
+});
+
 test("2. terminal: connect, switch chain, live prices and a quote at a block", async ({ page }) => {
   await openTerminal(page);
   await expect(ticket(page).getByRole("button", { name: /^Yes\s*\d+(\.\d+)?¢$/ })).toBeVisible();
@@ -311,6 +325,8 @@ test("8. staking: stake 1000 CLSR (warming up), then unstake 500", async ({ page
   await stakeButton.click();
   await expectConfirmed(page, "Approve CLSR");
   await expectConfirmed(page, "Stake");
+  // The amount in the contract's Staked event.
+  await expect(stake).toContainText("Staked 1,000.00 CLSR. It counts after the 7-day warm-up.");
   const mine = panel(page, "Your stake");
   await expect(mine.getByRole("definition").filter({ hasText: /1,000/ }).first()).toBeVisible({
     timeout: 30_000,
@@ -323,6 +339,7 @@ test("8. staking: stake 1000 CLSR (warming up), then unstake 500", async ({ page
   await expect(unstakeButton).toBeEnabled({ timeout: 30_000 });
   await unstakeButton.click();
   await expectConfirmed(page, "Unstake");
+  await expect(unstake).toContainText("500.00 CLSR left your stake.");
   await expect(mine).toContainText(/Warming up\s*500/, { timeout: 30_000 });
 });
 
@@ -415,18 +432,21 @@ test("10. settlement page: the browser checks the record, and the chain where it
   await page.goto(`/settlements/NVDA/${SETTLED_DATE}`);
   // The whole §11.9 rule (settlement, halt and void sentences), then the feed-step note.
   const rule = panel(page, "How this price is set");
-  await expect(rule).toContainText(settlement.CLOSE_RULE_TEXT, { timeout: 30_000 });
+  for (const part of [settlement.SETTLEMENT_RULE, settlement.HALT_RULE, settlement.VOID_RULE])
+    await expect(rule).toContainText(part, { timeout: 30_000 });
   await expect(rule).toContainText(settlement.FEED_STEP_NOTE);
   const check = panel(page, "Browser check");
   await check.getByRole("button", { name: "Check in this browser" }).click();
-  // Level 1 on the record alone, on both stacks (core's LEVEL_TEXT[1]).
+  // Level 1 on the record alone, on both stacks (core's levelText).
   await expect(check).toContainText(
     "Rule-checked. The round in this record is the last Chainlink round written at or before the bell",
     { timeout: 30_000 },
   );
   if (REAL) {
-    // The indexer's bundle names the anvil feed: level 2 through the site's RPC (core's LEVEL_TEXT[2]).
-    await expect(check).toContainText("Rule-checked against the chain.");
+    // The indexer's bundle names the anvil feed: level 2 through the site's RPC, read by this browser.
+    await expect(check).toContainText(
+      "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by this browser.",
+    );
     // The reads happened, so the note says what was read (never claimed when the feed could not be read).
     await expect(check).toContainText("This check read the close round");
     await expect(check).not.toContainText("could not read part of the Chainlink feed");
@@ -434,6 +454,26 @@ test("10. settlement page: the browser checks the record, and the chain where it
     // The stub's fixture names a feed with no contract on the stub's anvil: the chain run is skipped, and says so.
     await expect(check).toContainText("The chain check did not run");
   }
+});
+
+test("10b. a record that the indexer could not build shows its reason", async ({ page }) => {
+  await page.route(`${API}/v1/settlements/NVDA/${SETTLED_DATE}`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: Record<string, unknown> };
+    const { token, ticker, dayId, date, summary, verification } = body.data;
+    // The stub that apps/indexer stores (proofs/bundle.ts storeIncomplete): no close and no markets.
+    const data = { incomplete: true, reason: "no DayListed row is indexed for the day" };
+    await route.fulfill({
+      response,
+      json: { ...body, data: { ...data, token, ticker, dayId, date, summary, verification } },
+    });
+  });
+  await page.goto(`/settlements/NVDA/${SETTLED_DATE}`);
+  await expect(panel(page, "Settlement")).toContainText(
+    "Closari's indexer stored this record as incomplete: no DayListed row is indexed for the day.",
+    { timeout: 30_000 },
+  );
+  await expect(page.getByText("Bell at")).toHaveCount(0);
 });
 
 test("11. status shows the indexer lag and the relay state; stats the pre-launch banner", async ({
@@ -459,6 +499,41 @@ test("11. status shows the indexer lag and the relay state; stats the pre-launch
   await expect(nvda).toContainText("Matches the on-chain result");
   await page.goto("/stats");
   await expect(page.getByText("Notice · Pre-launch")).toBeVisible({ timeout: 30_000 });
+});
+
+test("11b. the settlements form opens on the last final day and keeps the date the reader picks", async ({
+  page,
+}) => {
+  // The API's own answer plus a day after its bell that nobody has settled yet; `settled` then makes it final.
+  const WAITING = "2026-11-27";
+  let settled = false;
+  await page.clock.install();
+  await page.route(`${API}/v1/status`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: { settlement: Record<string, unknown>[] } };
+    const nvda = body.data.settlement.find((s) => s.ticker === "NVDA");
+    body.data.settlement.push({ ...nvda, date: WAITING, final: settled });
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/settlements");
+  const form = page.getByRole("form", { name: "Find a settlement" });
+  const date = form.getByLabel("Trading day");
+  const waiting = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: `NVDA settlement for ${WAITING}` }) });
+  await expect(waiting).toContainText("Not final", { timeout: 30_000 });
+  await expect(date).toHaveValue(SETTLED_DATE);
+
+  // The next refresh (every 30 s) brings a newer final day: the picked date stays.
+  await date.fill("2026-11-20");
+  settled = true;
+  await page.clock.fastForward(31_000);
+  await expect(waiting).not.toContainText("Not final", { timeout: 30_000 });
+  await expect(date).toHaveValue("2026-11-20");
+  await date.fill(SETTLED_DATE);
+  await form.getByRole("button", { name: "Open settlement" }).click();
+  await expect(page).toHaveURL(new RegExp(`/settlements/nvda/${SETTLED_DATE}$`));
+  await expect(panel(page, "How this price is set")).toBeVisible({ timeout: 30_000 });
 });
 
 test("12. the preview sends a CSP that allows the API's stream", async ({ page, request }) => {

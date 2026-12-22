@@ -12,8 +12,7 @@ contract MarketFactoryPriorTest is Fixture {
         for (uint256 i; i < m.length; ++i) {
             if (m[i] == address(0)) continue;
             ILMSRMarket.Config memory c = MockMarket(m[i]).config();
-            uint256[] memory expect =
-                i == 7 ? PriorMath.uniform(2) : PriorMath.floorNormalize(PriorMath.raw(NVDA_PRICE, c.edges, 300));
+            uint256[] memory expect = PriorMath.floorNormalize(PriorMath.raw(NVDA_PRICE, c.edges, 300));
             for (uint256 j; j < c.n; ++j) {
                 assertEq(c.priorWad[j], expect[j]);
             }

@@ -11,12 +11,14 @@ import {Test} from "forge-std/Test.sol";
 
 /// @notice An adversarial settler on a live feed: any caller names any round id at any time; the feed keeps writing
 ///         rounds (before, exactly at and after the bell; the old aggregator also after a switch), changes aggregator
-///         (sometimes with an earliest round exactly at the bell, sometimes after the old one wrote past the bell) and
-///         its proxy may revert; anyone calls voidExpired and settleMarkets in any order. The handler records every
-///         round, so it knows the close round (spec §4.1). The expected round is computed in the same call as the
+///         (sometimes with an earliest round exactly at the bell, sometimes after the old one wrote past the bell), may
+///         hide each new round for up to SETTLE_DELAY as an aggregator does from its SVR proxy (C31), and its proxy may
+///         revert; anyone calls voidExpired and settleMarkets in any order. The handler records every round, hidden or
+///         not, so it knows the close round (spec §4.1). The expected round is computed in the same call as the
 ///         settlement, from the feed as it stands at that block: I18 is a function of chain state at the settling
 ///         block, so a switch inside the window may change the close round (spec §16, a known issue) and the model
-///         follows it.
+///         follows it. Half of the answers are wild and mostly end the day BAD_PRICE; the other half are near the day's
+///         reference, so that days also settle with a price, markets resolve and markets tie (`answerOf`).
 contract OracleHandler is Test {
     struct Rnd {
         uint16 phase;
@@ -33,8 +35,12 @@ contract OracleHandler is Test {
     address internal token;
     uint32 internal day;
     uint64 internal bell;
+    uint64 internal delay;
     uint64 internal window;
     Rnd[] internal rounds;
+    address[] internal markets;
+    int256 internal ref;
+    int256[] internal edges; // every edge of the day's markets
 
     bool public panicked;
     bool public unexpected; // a revert outside the oracle's interface (or the proxy's own, while it is down)
@@ -51,10 +57,11 @@ contract OracleHandler is Test {
     uint256 public switchesAtBell;
     uint256 public switchesAfterOldWroteAfterBell;
     uint256 public settledFromOldPhase;
+    uint256 public settledBehindACutoff;
 
     constructor(SettlementOracle so_, MockProxy feed_, address token_, uint32 day_, uint64 bell_) {
         (so, feed, token, day, bell) = (so_, feed_, token_, day_, bell_);
-        window = so_.SETTLE_WINDOW();
+        (delay, window) = (so_.SETTLE_DELAY(), so_.SETTLE_WINDOW());
         (uint80 latest,,,,) = feed_.latestRoundData();
         uint16 p = uint16(latest >> 64);
         for (uint64 n = 1; n <= uint64(latest); ++n) {
@@ -63,8 +70,43 @@ contract OracleHandler is Test {
         }
     }
 
+    /// @dev The day the answers are drawn around.
+    function setDay(address[] memory markets_, int256 ref_) external {
+        (markets, ref) = (markets_, ref_);
+        for (uint256 i; i < markets_.length; ++i) {
+            if (markets_[i] == address(0)) continue;
+            int64[] memory e = LMSRMarket(markets_[i]).config().edges;
+            for (uint256 j; j < e.length; ++j) {
+                edges.push(e[j]);
+            }
+        }
+    }
+
     function _id(uint16 p, uint64 n) internal pure returns (uint80) {
         return uint80((uint256(p) << 64) | n);
+    }
+
+    /// @notice The answer a drawn value stands for. Of eight, four are wild (−$10 to $100,000: mostly outside the jump
+    ///         guard, some zero or negative), three lie within ±6% of the reference, and one lies within 49 bps of a
+    ///         market's edge, where that market ties at the 50 bps band.
+    function answerOf(int256 raw) public view returns (int256) {
+        uint256 r = uint256(keccak256(abi.encode(raw)));
+        if (r % 8 < 4) return bound(raw, -1e9, 1e13);
+        if (r % 8 < 7) return ref * (9_400 + int256((r >> 8) % 1_201)) / 10_000;
+        return edges[(r >> 8) % edges.length] * (9_951 + int256((r >> 64) % 99)) / 10_000;
+    }
+
+    /// @notice How the day's markets stand now.
+    function outcomes() external view returns (uint256 resolved, uint256 ties, uint256 otherVoids) {
+        for (uint256 i; i < markets.length; ++i) {
+            if (markets[i] == address(0)) continue;
+            LMSRMarket m = LMSRMarket(markets[i]);
+            if (m.state() == ILMSRMarket.State.Trading) continue;
+            (, uint8 reason,) = m.finalInfo();
+            if (m.state() == ILMSRMarket.State.Resolved) ++resolved;
+            else if (reason == uint8(ISettlementOracle.VoidReason.TIE_ZONE)) ++ties;
+            else ++otherVoids;
+        }
     }
 
     // ------------------------------------------------------------ the feed
@@ -89,7 +131,7 @@ contract OracleHandler is Test {
         if (cur < 2) return;
         vm.warp(block.timestamp + bound(dt, 1, 45 minutes));
         uint64 n = feed.phaseAggregators(cur - 1).latestRound() + 1;
-        int256 a = bound(answer, -1e9, 1e13);
+        int256 a = answerOf(answer);
         feed.setRound(_id(cur - 1, n), a, block.timestamp);
         rounds.push(Rnd(cur - 1, n, uint64(block.timestamp), a));
     }
@@ -119,6 +161,11 @@ contract OracleHandler is Test {
         }
     }
 
+    /// @dev The current aggregator hides each round from this proxy for 0 to SETTLE_DELAY seconds after its write.
+    function hide(uint256 cutoff) external {
+        feed.setVisibilityDelay(uint64(bound(cutoff, 0, delay)));
+    }
+
     /// @dev Reads through the proxy revert (one call in four) or work again.
     function proxyDown(uint256 x) external {
         feed.setRevertAll(x % 4 == 0);
@@ -128,8 +175,16 @@ contract OracleHandler is Test {
         vm.warp(block.timestamp + bound(dt, 0, 2 hours));
     }
 
+    /// @dev To the second after the bell, the last second before settlement opens, or the earliest valid one. Only once
+    ///      the bell has rung: the other warps jump over these seconds, and this one must not cut the time before it.
+    function warpToTheOpening(uint256 sel) external {
+        uint256[3] memory at = [uint256(bell) + 1, uint256(bell) + delay, uint256(bell) + delay + 1];
+        uint256 t = at[bound(sel, 0, 2)];
+        if (block.timestamp >= bell && t > block.timestamp) vm.warp(t);
+    }
+
     function _push(int256 answer, uint256 at) internal {
-        int256 a = bound(answer, -1e9, 1e13);
+        int256 a = answerOf(answer);
         uint80 id = feed.push(a, at);
         rounds.push(Rnd(uint16(id >> 64), uint64(id), uint64(at), a));
     }
@@ -206,7 +261,7 @@ contract OracleHandler is Test {
     /// @dev One settleClose; `want` is the model's close round at this block.
     function _try(address caller, uint80 hint, uint80 want) internal returns (bool ok, bytes32 outcome) {
         bool wasFinal = so.closeResult(token, day).final_;
-        bool open = !wasFinal && !feed.revertAll() && block.timestamp > bell && block.timestamp <= bell + window;
+        bool open = !wasFinal && !feed.revertAll() && block.timestamp > bell + delay && block.timestamp <= bell + window;
         vm.prank(caller);
         try so.settleClose(token, day, hint) {
             ok = true;
@@ -215,6 +270,7 @@ contract OracleHandler is Test {
             if (wasFinal || want == 0 || hint != want || r.roundId != want) wrongRound = true;
             else _checkData(r, want);
             if (uint16(hint >> 64) != feed.phaseId()) ++settledFromOldPhase;
+            if (feed.phaseAggregators(uint16(hint >> 64)).visibilityDelay() != 0) ++settledBehindACutoff;
             outcome = keccak256(abi.encode(r));
         } catch (bytes memory e) {
             _check(e);
@@ -226,7 +282,7 @@ contract OracleHandler is Test {
 
     /// @dev The stored price8 and updatedAt are the hinted round's. updatedAt always; price8 is the answer whenever it
     ///      fits int64, void or not (spec §4.4), else 0 (BAD_PRICE). Checked on every settlement, guard voids included:
-    ///      most random answers fail the jump guard (BAD_PRICE) and still store the answer.
+    ///      an answer that fails the jump guard (BAD_PRICE) is still stored.
     function _checkData(ISettlementOracle.CloseResult memory r, uint80 want) internal {
         Rnd memory w = _round(want);
         int256 p = w.answer > 0 && w.answer <= type(int64).max ? w.answer : int256(0);
@@ -292,6 +348,7 @@ contract SettlementOracleInvariantTest is SettlementFixture {
         mk = _listAndFund();
         vm.warp(FC - 2 hours);
         h = new OracleHandler(so, feed, address(nvda), FRI, FC);
+        h.setDay(mk, NVDA_PRICE);
         targetContract(address(h));
     }
 
@@ -350,6 +407,37 @@ contract SettlementOracleInvariantTest is SettlementFixture {
         emit log_named_uint("switchesAtBell", h.switchesAtBell());
         emit log_named_uint("switchesAfterOldWroteAfterBell", h.switchesAfterOldWroteAfterBell());
         emit log_named_uint("settledFromOldPhase", h.settledFromOldPhase());
+        emit log_named_uint("settledBehindACutoff", h.settledBehindACutoff());
+    }
+
+    /// The draw reaches every kind of ending: of 64 drawn values, each written as the last round before the bell and
+    /// settled through the handler, a good share settles the day with a price, some markets resolve on both sides and
+    /// some tie, and wild answers still void days.
+    function test_handler_drawsResolvedTiedAndVoidedDays() public {
+        uint256 priced;
+        uint256 resolvedDays;
+        uint256 tiedDays;
+        uint256 snap = vm.snapshotState();
+        for (int256 raw; raw < 64; ++raw) {
+            h.warp(2 hours - 90);
+            h.write(60, raw); // FC − 30
+            h.warp(331); // the earliest valid second
+            h.settleTheCloseRound(1);
+            h.settleMarkets(0, 7);
+            _assertClean();
+            bool noVoid = so.closeResult(address(nvda), FRI).dayVoid == ISettlementOracle.VoidReason.NONE;
+            (uint256 resolved, uint256 ties, uint256 otherVoids) = h.outcomes();
+            assertEq(resolved + ties + otherVoids, 7, "every market is final");
+            assertEq(otherVoids, noVoid ? 0 : 7, "a day void takes every market, a priced day only ties");
+            vm.revertToState(snap);
+            if (noVoid) ++priced;
+            if (resolved != 0) ++resolvedDays;
+            if (ties != 0) ++tiedDays;
+        }
+        assertGe(priced, 24, "about half of the answers settle the day with a price");
+        assertLe(priced, 40, "and about half still void it");
+        assertGe(resolvedDays, 20);
+        assertGe(tiedDays, 6);
     }
 
     // ------------------------------------------------------------ the handler reaches the boundaries
@@ -364,14 +452,14 @@ contract SettlementOracleInvariantTest is SettlementFixture {
         assertEq(h.settled(), 1);
     }
 
-    /// The three boundaries the random walk must be able to produce, each driven through the handler and settled by
-    /// its exhaustive settler: a round exactly at the bell; an old phase that writes after the bell, then a switch
-    /// whose earliest round is exactly at the bell; an old phase that writes after the bell, then an empty switch (the
-    /// close round stays in the old phase).
+    /// The boundaries the random walk must be able to produce, each driven through the handler and settled by its
+    /// exhaustive settler: a round exactly at the bell; an old phase that writes after the bell, then a switch whose
+    /// earliest round is exactly at the bell; an old phase that writes after the bell, then an empty switch (the close
+    /// round stays in the old phase); a round exactly at the bell that is hidden for SETTLE_DELAY.
     function test_handler_reachesTheBoundaries() public {
         uint256 snap = vm.snapshotState();
         h.writeAtBell(1e10);
-        h.warp(60);
+        h.warp(301); // the earliest valid second
         h.settleEvery(1);
         _assertClean();
         assertEq(h.roundsAtBell(), 1);
@@ -384,6 +472,7 @@ contract SettlementOracleInvariantTest is SettlementFixture {
         h.write(60, 1e10); // FC − 30
         h.write(60, 1e10); // FC + 30, after the bell
         h.switchAt(1, 2e10); // phase 2's earliest round, exactly at the bell
+        h.warp(300);
         h.settleEvery(2);
         _assertClean();
         assertEq(h.switchesAtBell(), 1);
@@ -391,14 +480,30 @@ contract SettlementOracleInvariantTest is SettlementFixture {
         assertEq(so.closeResult(address(nvda), FRI).roundId, _id(2, 1));
         vm.revertToState(snap);
 
+        snap = vm.snapshotState();
         h.warp(2 hours - 90);
         h.write(60, 1e10); // FC − 30
         h.write(60, 1e10); // FC + 30
         h.newAggregator();
         h.write(60, 2e10); // phase 2 starts after the bell
+        h.warp(300);
         h.settleEvery(3);
         _assertClean();
         assertEq(h.settledFromOldPhase(), 1);
+        assertEq(so.closeResult(address(nvda), FRI).roundId, _id(1, 3));
+        vm.revertToState(snap);
+
+        h.hide(300); // SETTLE_DELAY itself
+        h.writeAtBell(1e10);
+        h.warp(300);
+        h.settleEvery(4); // C + 300: too early, whatever the hint
+        assertEq(h.settled(), 0);
+        (uint80 latest,,,,) = feed.latestRoundData();
+        assertEq(latest, _id(1, 2), "still hidden at C + 300");
+        h.warp(1);
+        h.settleEvery(4);
+        _assertClean();
+        assertEq(h.settledBehindACutoff(), 1);
         assertEq(so.closeResult(address(nvda), FRI).roundId, _id(1, 3));
     }
 }

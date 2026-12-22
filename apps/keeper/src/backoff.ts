@@ -15,6 +15,10 @@ const PAYOUTS = new Set<Action["kind"]>(["claimWithdrawal", "claimBounty", "clai
 const PAYOUT_BASE = 600;
 const PAYOUT_CAP = 86_400;
 
+/** No settleClose waits longer than this, whatever failed: a day still unsettled when its settle window closes voids,
+ *  price or not. */
+export const SETTLE_RETRY_CAP = 120;
+
 /** actionKey of processQueue. */
 const QUEUE_KEY = actionKey({ kind: "processQueue", maxItems: 0, due: 0 });
 
@@ -27,14 +31,18 @@ const grow = (base: number, cap: number, prev: Backoff | undefined, now: number)
  *  key on deferral; failures (retry, alert, reverted) still do. A sent processQueue that processed no request (the
  *  head request needs more than the pool's free cash: HousePool stops without reverting) waits 10 min, doubling to
  *  24 h, instead of sending the same no-op every tick. It records `pool` (the snapshot's free cash and queue head) so
- *  pruneQueueBackoff can end the wait as soon as the queue might move. A settleClose skipped for want of a round
- *  waits 30 s, doubling to 5 min. */
+ *  pruneQueueBackoff can end the wait as soon as the queue might move.
+ *  A settleClose (also one skipped for want of a round) waits at most SETTLE_RETRY_CAP, and at most half of what is
+ *  left of its settle window, whose last second is `settleEnd`: a wait never uses the window up, and tries get closer
+ *  together towards its end. `now` is the block time the tick started at, so a try that took minutes (no receipt) has
+ *  already served its wait. */
 export function nextBackoff(
   a: Action,
   r: ExecResult,
   prev: Backoff | undefined,
   now: number,
   pool?: QueuePool,
+  settleEnd?: number,
 ): Backoff | null {
   if (r.status === "sent") {
     if (a.kind === "processQueue") {
@@ -44,9 +52,14 @@ export function nextBackoff(
     }
     return r.deferred && PAYOUTS.has(a.kind) ? grow(PAYOUT_BASE, PAYOUT_CAP, prev, now) : null;
   }
-  if (r.status === "skipped") return r.noRound ? grow(30, 300, prev, now) : null;
-  if (r.status === "retry") return grow(30, 600, prev, now);
-  return grow(60, 1_800, prev, now);
+  if (r.status === "skipped" && !r.noRound) return null;
+  const b =
+    r.status === "alert" || r.status === "reverted"
+      ? grow(60, 1_800, prev, now)
+      : grow(30, 600, prev, now);
+  if (a.kind !== "settleClose") return b;
+  const half = settleEnd === undefined ? SETTLE_RETRY_CAP : Math.floor((settleEnd - now) / 2);
+  return { ...b, until: Math.min(b.until, now + Math.min(SETTLE_RETRY_CAP, Math.max(0, half))) };
 }
 
 /** Per-account backoffs after a sent claimMany (spec §5.7: payout backoff is per receiver or account). Each account

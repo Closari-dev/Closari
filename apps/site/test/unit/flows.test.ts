@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lMSRMarketAbi } from "@closari/core";
+import { clsrStakingAbi, lMSRMarketAbi } from "@closari/core";
 import {
   type Address,
   encodeAbiParameters,
@@ -222,6 +222,17 @@ function tradeLog(o: { market?: Address; owner?: Address; isBuy?: boolean; share
       ],
       [o.isBuy ?? true, o.shares ?? 100_000_000n, 60_000_000n, 2_400_000n, [1n, 2n]],
     ),
+  };
+}
+function stakedLog(amount: bigint, o: { address?: Address; account?: Address } = {}) {
+  return {
+    address: o.address ?? contracts.staking,
+    topics: encodeEventTopics({
+      abi: clsrStakingAbi,
+      eventName: "Staked",
+      args: { account: o.account ?? ACCOUNT },
+    }),
+    data: encodeAbiParameters([{ type: "uint256" }], [amount]),
   };
 }
 type Write = { address: Address; functionName: string; args: readonly unknown[]; gas: bigint };
@@ -950,6 +961,23 @@ describe("staking and builder", () => {
       [contracts.staking, "stake", [500n]],
     ]);
     expect(h.steps.find((s) => s.status === "wallet")?.label).toBe("Approve CLSR");
+  });
+  test("stake answers with the credited amount, below the typed one for a token that takes a cut", async () => {
+    const h = harness({
+      receiptLogs: [
+        // Not this stake: another contract's event, and another account's.
+        stakedLog(500n, { address: contracts.clsr }),
+        stakedLog(400n, { account: BUILDER }),
+        stakedLog(495n),
+      ],
+    });
+    expect(await stake(h.d, 500n, h.onStep)).toBe(495n);
+    expect(h.writes.at(-1)?.args).toEqual([500n]);
+  });
+  test("stake without its event answers null, never the typed amount", async () => {
+    const h = harness({ receiptLogs: [stakedLog(400n, { account: BUILDER })] });
+    expect(await stake(h.d, 500n, h.onStep)).toBeNull();
+    expect(h.steps.at(-1)?.status).toBe("confirmed");
   });
   test("unstake sends unstake(amount) with no approval", async () => {
     const h = harness();

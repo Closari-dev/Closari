@@ -40,7 +40,8 @@ export type SettlementMsg = {
   dayId: number;
   final: boolean;
   dayVoid: string;
-  price8: string;
+  /** The close price; null (never "0") for a day that expired without one. */
+  price8: string | null;
   /** The close round (CloseSettled.roundId); null for a day that expired without one. */
   roundId: string | null;
   block: number;

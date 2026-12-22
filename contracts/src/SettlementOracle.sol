@@ -15,6 +15,15 @@ import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.so
 ///         round and the contract checks that it is the only possible one, so the result never depends on the caller
 ///         (I18). Every other input comes from the factory's listing snapshot (I17).
 contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
+    /// @notice settleClose needs block.timestamp > closeTs + SETTLE_DELAY (spec §4.1, C31). A Chainlink aggregator hides
+    ///         new rounds from the proxy it treats as its SVR (Smart Value Recapture) proxy until a cutoff set by its
+    ///         owner has passed, so right after the bell the round before the true close could still look like the latest
+    ///         one, and a caller would choose the price by choosing the second. After the delay, every round written at
+    ///         or before the bell is visible for any cutoff up to SETTLE_DELAY, as long as fewer than the aggregator's
+    ///         maxSyncIterations newer rounds are still hidden (20 on NVDA's aggregator). A standard proxy has neither
+    ///         limit; every clFeed must be one.
+    uint64 public constant SETTLE_DELAY = 300;
+    /// @notice Counted from closeTs: settleClose works until then, voidExpired after it.
     uint64 public constant SETTLE_WINDOW = 7_200;
     uint96 public constant MAX_BOUNTY = 5e6;
     /// @notice The answer must lie within this factor of the day's refPrice8 (spec §4.4, guard 5).
@@ -68,11 +77,12 @@ contract SettlementOracle is ISettlementOracle, ReentrancyGuardTransient {
 
     // ------------------------------------------------------------------ close
 
-    /// @notice Spec §4.3: after the bell and within SETTLE_WINDOW, the hinted round is checked (§4.2), the guards run
-    ///         (§4.4), and the result is final at once. The caller earns the close bounty, also for a guard void.
+    /// @notice Spec §4.3: later than SETTLE_DELAY after the bell and within SETTLE_WINDOW of it, the hinted round is
+    ///         checked (§4.2), the guards run (§4.4), and the result is final at once. The caller is credited the close
+    ///         bounty, also for a guard void.
     function settleClose(address token, uint32 dayId, uint80 roundId) external nonReentrant {
         IMarketFactory.DayInfo memory d = _day(token, dayId);
-        if (block.timestamp <= d.closeTs) revert TooEarly();
+        if (block.timestamp <= d.closeTs + SETTLE_DELAY) revert TooEarly();
         if (block.timestamp > d.closeTs + SETTLE_WINDOW) revert TooLate();
         CloseResult storage r = _close[token][dayId].r;
         if (r.final_) revert AlreadyFinal();

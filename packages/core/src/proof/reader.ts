@@ -23,6 +23,12 @@ const row = (r: readonly [bigint, bigint, bigint, bigint, bigint]): RoundData =>
   updatedAt: Number(r[3]),
 });
 
+/** The patterns below read only the start of each text. A node can answer with a page of any length, and what real nodes
+ *  send names the failure within the opening few hundred characters. */
+const READ = 2_000;
+/** String(): a node's "message" is typed as text but can be anything. */
+const cut = (t: string | undefined): string => String(t ?? "").slice(0, READ);
+
 /** Out of gas or a gas cap: viem files "gas required exceeds allowance" under ExecutionRevertedError, and some nodes
  *  answer an eth_call that hit their gas cap with an internal error, which viem reads as a contract revert. Neither is
  *  the contract's answer. */
@@ -32,14 +38,26 @@ const GAS =
  *  internal error (-32603) of an eth_call as a ContractFunctionRevertedError carrying the node's message as its
  *  reason, so these must never read as the contract's answer (an absent round). */
 const NODE =
-  /header .*not found|missing trie node|unknown block|block .*not found|historical state|no state|state (is )?(not available|unavailable)|pruned|deadline exceeded|proof window|timed? ?out|rate limit|too many requests|try again later/i;
+  /missing trie node|unknown block|historical state|no state|state (is )?(not available|unavailable)|pruned|deadline exceeded|proof window|timed? ?out|rate limit|too many requests|try again later/i;
+/** "header … not found" or "block … not found" on one line. As a pattern of its own it would search the rest of the line
+ *  again for every "block" in it. */
+const notFound = (t: string): boolean =>
+  t.split(/[\n\r\u2028\u2029]/).some((line) => {
+    const at = line.search(/header |block /i);
+    return at >= 0 && /not found/i.test(line.slice(at));
+  });
 const REVERT = /revert/i;
-const textOf = (x: unknown): string =>
-  x instanceof BaseError
-    ? `${x.shortMessage} ${x.details ?? ""}`
-    : x instanceof Error
-      ? x.message
-      : "";
+/** Each part is cut by itself, so a long one hides nothing in the next. The reason is a part too: whatever REVERT reads
+ *  below, GAS and NODE read as well. */
+const textOf = (x: unknown): string => {
+  if (!(x instanceof BaseError)) return x instanceof Error ? cut(x.message) : "";
+  const reason = x instanceof ContractFunctionRevertedError ? `\n${cut(x.reason)}` : "";
+  return `${cut(x.shortMessage)} ${cut(x.details)}${reason}`;
+};
+const nodeFailure = (x: unknown): boolean => {
+  const t = textOf(x);
+  return GAS.test(t) || NODE.test(t) || notFound(t);
+};
 
 /** The contract's own revert, positively: non-empty revert data (raw or decoded), or a reason that says it reverted
  *  ("execution reverted", as a node answers a revert without data). The error's own message is not read: viem writes
@@ -47,22 +65,27 @@ const textOf = (x: unknown): string =>
 const contractAnswer = (x: ContractFunctionRevertedError): boolean =>
   (x.raw !== undefined && x.raw !== "0x" && x.raw.length > 2) ||
   x.data !== undefined ||
-  (x.reason !== undefined && REVERT.test(x.reason));
+  REVERT.test(cut(x.reason));
+
+/** viem makes an ExecutionRevertedError by looking through the node's whole text. When that text is longer than what is
+ *  read here, it counts only if the part that is read says "revert". */
+const revertRead = (x: ExecutionRevertedError): boolean =>
+  (x.details ?? "").length <= READ || REVERT.test(cut(x.details));
 
 /** A contract revert or an empty return: the round is absent. Only a ContractFunctionZeroDataError, an
  *  ExecutionRevertedError anywhere in the cause chain, or a ContractFunctionRevertedError with revert data or a revert
  *  reason counts. Anything else (a transport error, a rate limit, any other node message such as "header not found",
- *  a call that ran out of gas or hit the node's gas cap) is not: the caller rethrows it. The GAS and NODE patterns are
- *  a second guard over the whole chain. */
+ *  a call that ran out of gas or hit the node's gas cap) is not: the caller rethrows it. The gas and node patterns
+ *  are a second guard over the whole chain. */
 export function isRevert(e: unknown): boolean {
   if (!(e instanceof BaseError)) return false;
-  if (e.walk((x) => GAS.test(textOf(x)) || NODE.test(textOf(x))) !== null) return false;
+  if (e.walk(nodeFailure) !== null) return false;
   return (
     e.walk(
       (x) =>
         (x instanceof ContractFunctionRevertedError && contractAnswer(x)) ||
         x instanceof ContractFunctionZeroDataError ||
-        x instanceof ExecutionRevertedError,
+        (x instanceof ExecutionRevertedError && revertRead(x)),
     ) !== null
   );
 }
@@ -118,6 +141,6 @@ export function viemChainReader(client: PublicClient, archive: boolean): ChainRe
       ]);
       return { uiMultiplier, newUIMultiplier, effectiveAt, oraclePaused };
     },
-    blockNumber: () => client.getBlockNumber(),
+    blockNumber: () => client.getBlockNumber({ cacheTime: 0 }),
   };
 }

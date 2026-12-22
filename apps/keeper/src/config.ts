@@ -49,7 +49,9 @@ export function loadConfig(
   const { problems, str, req, int, big, bool, addr } = envReader(env);
   for (const k of DEPRECATED_KEYS)
     if (env[k] !== undefined)
-      warn(`keeper configuration: ${k} is ignored; MOCK_ROUNDS replaces it`);
+      warn(
+        `keeper configuration: ${k} is ignored: settlement reads each asset's Chainlink proxy on every chain; MOCK_ROUNDS is for a local anvil chain only`,
+      );
 
   const rpcUrl = req("RPC_URL");
   const key = req("KEEPER_PRIVATE_KEY");

@@ -62,7 +62,8 @@ export const ORACLE_HANDLERS: Record<string, Handler> = {
         dayId,
         final: true,
         dayVoid: settlement.voidReasonName(a.num("dayVoid")),
-        price8: a.big("price8").toString(),
+        // Without a CloseSettled the day expired: no price and no round, as in the settlements table.
+        price8: settled ? a.big("price8").toString() : null,
         roundId: settled ? settled.roundId.toString() : null,
         block: ev.block,
       });
