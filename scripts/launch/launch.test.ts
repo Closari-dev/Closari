@@ -139,7 +139,7 @@ const SECRETS: [string, string][] = [
   ["an explorer's key alone", "K7M2Q9".repeat(6)],
   // One row per rule that no other rule covers: letters and digits stand in blocks here, unlike in most keys.
   ["a UUID of few letters", `${ABC}-1111-4111-a111-${"1".repeat(12)}`],
-  ["groups that start with a digit", `7${ABC}-8${ABC}-9${ABC}`],
+  ["groups that start with a digit", ["7", "8", "9", "1"].map((n) => `${n}abcd`).join("-")],
   ["one long group that starts with a digit", `${ABC}${ABC}-3${ABC}`],
   ["a 16-character key in blocks in a path", `https://rpc.example.org/v2/${ABC}12345678`],
   ["a 16-character key in blocks in the host name", `https://${ABC}12345678.rpc.example.org`],
