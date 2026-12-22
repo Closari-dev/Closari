@@ -69,17 +69,22 @@ contract ReplayLogicTest is PoolFixture {
     string internal settings; // the profile, as JSON
     uint256 internal dayCount;
 
-    function test_replay_writesEveryTokenDay() public {
+    function test_replay_writesEveryTokenDay() public virtual {
         string memory id = vm.envOr("REPLAY", string(""));
         vm.skip(bytes(id).length == 0, "no dataset: bun run replay run <id>");
         data = string.concat(vm.projectRoot(), "/../replay/datasets/", id, "/");
         string memory profile = vm.envOr("REPLAY_PROFILE", string("production"));
         out = string.concat(vm.projectRoot(), "/../replay/out/", id, "/", profile, "/");
-        settings = vm.readFile(string.concat(out, "settings.json"));
-        if (!_same(profile, "production")) _setTemplate(); // production is what the factory is deployed with
+        _replay(_same(profile, "production"), "solidity.jsonl");
+    }
 
+    /// @dev Lists and settles every day of the dataset in `data` and writes the results to `file` in `out`.
+    function _replay(bool production, string memory file) internal {
+        settings = vm.readFile(string.concat(out, "settings.json"));
+        if (!production) _setTemplate(); // production is what the factory is deployed with
         Day[] memory day = _readDays();
         dayCount = day.length;
+        _begin(day);
         Asset[] memory assets = _readAssets(day);
         for (uint256 i; i < day.length; ++i) {
             _advance(assets, day, day[i].listedAt);
@@ -92,7 +97,23 @@ contract ReplayLogicTest is PoolFixture {
             }
         }
         _advance(assets, day, day[day.length - 1].closeTs + so.SETTLE_WINDOW() + 1);
-        _write(assets);
+        _write(assets, file);
+    }
+
+    // What the fork replay does in another way (test/fork/ReplayFork.t.sol).
+
+    function _begin(Day[] memory day) internal virtual {}
+
+    function _moveTo(uint64 ts) internal virtual {
+        vm.warp(ts);
+    }
+
+    function _afterListing(address[] memory markets) internal virtual {}
+
+    /// @dev The token and the feed of the ticker at `path` in the manifest `m`.
+    function _tokenAndFeed(string memory m, string memory path) internal virtual returns (address, address) {
+        MockProxy feed_ = new MockProxy(8, vm.parseJsonString(m, string.concat(path, ".ticker")));
+        return (address(new MockStockToken(1e18)), address(feed_));
     }
 
     function _setTemplate() internal {
@@ -115,7 +136,7 @@ contract ReplayLogicTest is PoolFixture {
     /// @dev Moves to `ts`. Each round appears on its feed only once the clock has passed its updatedAt. A day nobody could
     ///      settle ends through voidExpired as soon as its settle window is over.
     function _advance(Asset[] memory assets, Day[] memory day, uint64 ts) internal {
-        vm.warp(ts);
+        _moveTo(ts);
         for (uint256 k; k < assets.length; ++k) {
             Asset memory a = assets[k];
             _writeRounds(a);
@@ -127,7 +148,7 @@ contract ReplayLogicTest is PoolFixture {
 
     /// @dev In the order of their ids, so that a phase starts with its opening round. Rounds of a phase are in time order:
     ///      in the last phase, the one after the clock ends the search.
-    function _writeRounds(Asset memory a) internal {
+    function _writeRounds(Asset memory a) internal virtual {
         uint256 n = a.rounds.length;
         while (a.from < n && a.rounds[a.from].written) ++a.from;
         for (uint256 j = a.from; j < n; ++j) {
@@ -142,7 +163,7 @@ contract ReplayLogicTest is PoolFixture {
         }
     }
 
-    function _setToken(MockStockToken t, TokenState memory s) internal {
+    function _setToken(MockStockToken t, TokenState memory s) internal virtual {
         t.setMultiplier(s.multiplier);
         t.schedule(s.next, s.effectiveAt);
         t.setOraclePaused(s.paused);
@@ -158,6 +179,7 @@ contract ReplayLogicTest is PoolFixture {
             a.skips = _skips(markets.length);
             a.open = true;
             a.day = i;
+            _afterListing(markets);
         } catch (bytes memory err) {
             a.lines[i] = string.concat(_head(a, d, i), ',"refused":', _quote(_errorName(err)), "}");
         }
@@ -172,7 +194,11 @@ contract ReplayLogicTest is PoolFixture {
                 return;
             } catch {}
         }
-        // The day stays open until voidExpired. That is right only when no round at all can settle it.
+        _nothingSettles(a, d);
+    }
+
+    /// @dev The day stays open until voidExpired. That is right only when no round at all can settle it.
+    function _nothingSettles(Asset memory a, Day memory d) internal virtual {
         for (uint256 j; j < a.rounds.length; ++j) {
             if (!a.rounds[j].written) continue;
             try so.settleClose(address(a.token), d.dayId, a.rounds[j].id) {
@@ -307,8 +333,8 @@ contract ReplayLogicTest is PoolFixture {
         return _quote(vm.toString(v));
     }
 
-    function _write(Asset[] memory assets) internal {
-        string memory path = string.concat(out, "solidity.jsonl");
+    function _write(Asset[] memory assets, string memory file) internal {
+        string memory path = string.concat(out, file);
         vm.writeFile(path, "");
         for (uint256 k; k < assets.length; ++k) {
             for (uint256 i; i < dayCount; ++i) {
@@ -370,8 +396,8 @@ contract ReplayLogicTest is PoolFixture {
             string memory p = string.concat(".tickers", _index(k));
             Asset memory a = assets[k];
             a.ticker = vm.parseJsonString(m, string.concat(p, ".ticker"));
-            a.token = new MockStockToken(1e18);
-            a.feed = new MockProxy(8, a.ticker);
+            (address token, address feed_) = _tokenAndFeed(m, p);
+            (a.token, a.feed) = (MockStockToken(token), MockProxy(feed_));
             a.rounds = _readRounds(a.ticker);
             a.reads = _readTokenDays(a.ticker, day);
             a.lines = new string[](day.length);
