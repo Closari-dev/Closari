@@ -15,8 +15,9 @@ import {Vm} from "forge-std/Vm.sol";
 /// @notice The logic replay (M8 spec §6.4, layer 2). The real system with one MockProxy and one mock token per ticker:
 ///         every token-day of a dataset is listed, settled with the round id the keeper would send, and written to
 ///         replay/out/<id>/solidity.jsonl in the format of apps/replay/src/types.ts (DayResult). `bun run replay compare`
-///         then holds it against the TypeScript reference. It reads the dataset's own files: only the hints come from
-///         `bun run replay prepare`. Skipped without REPLAY=<dataset id>; `bun run replay run <id>` sets it.
+///         then holds it against the TypeScript reference. It reads the dataset's own files: only the hints and the
+///         settings of the profile come from `bun run replay prepare`. Skipped without REPLAY=<dataset id>;
+///         `bun run replay run <id> [profile]` sets it.
 contract ReplayLogicTest is PoolFixture {
     struct Day {
         string iso;
@@ -55,6 +56,7 @@ contract ReplayLogicTest is PoolFixture {
         MockStockToken token;
         MockProxy feed;
         Round[] rounds;
+        uint256 from; // every round before this one is written
         Reads[] reads; // by day
         string[] lines; // by day: the results
         uint8[] skips; // of the open day: the factory's reason per market, 0 when it was opened
@@ -64,13 +66,17 @@ contract ReplayLogicTest is PoolFixture {
 
     string internal data; // the dataset's folder
     string internal out; // the folder of its results
+    string internal settings; // the profile, as JSON
     uint256 internal dayCount;
 
     function test_replay_writesEveryTokenDay() public {
         string memory id = vm.envOr("REPLAY", string(""));
         vm.skip(bytes(id).length == 0, "no dataset: bun run replay run <id>");
         data = string.concat(vm.projectRoot(), "/../replay/datasets/", id, "/");
-        out = string.concat(vm.projectRoot(), "/../replay/out/", id, "/");
+        string memory profile = vm.envOr("REPLAY_PROFILE", string("production"));
+        out = string.concat(vm.projectRoot(), "/../replay/out/", id, "/", profile, "/");
+        settings = vm.readFile(string.concat(out, "settings.json"));
+        if (!_same(profile, "production")) _setTemplate(); // production is what the factory is deployed with
 
         Day[] memory day = _readDays();
         dayCount = day.length;
@@ -89,6 +95,21 @@ contract ReplayLogicTest is PoolFixture {
         _write(assets);
     }
 
+    function _setTemplate() internal {
+        int256[] memory s = vm.parseJsonIntArray(settings, ".strikeBps");
+        int256[] memory e = vm.parseJsonIntArray(settings, ".edgeBps");
+        int16[] memory strikeBps = new int16[](s.length);
+        int16[] memory edgeBps = new int16[](e.length);
+        for (uint256 i; i < s.length; ++i) {
+            strikeBps[i] = int16(s[i]);
+        }
+        for (uint256 i; i < e.length; ++i) {
+            edgeBps[i] = int16(e[i]);
+        }
+        vm.prank(timelock);
+        factory.setTemplate(strikeBps, edgeBps);
+    }
+
     // ------------------------------------------------------------------ the clock
 
     /// @dev Moves to `ts`. Each round appears on its feed only once the clock has passed its updatedAt. A day nobody could
@@ -104,11 +125,18 @@ contract ReplayLogicTest is PoolFixture {
         }
     }
 
-    /// @dev In the order of their ids, so that a phase starts with its opening round.
+    /// @dev In the order of their ids, so that a phase starts with its opening round. Rounds of a phase are in time order:
+    ///      in the last phase, the one after the clock ends the search.
     function _writeRounds(Asset memory a) internal {
-        for (uint256 j; j < a.rounds.length; ++j) {
+        uint256 n = a.rounds.length;
+        while (a.from < n && a.rounds[a.from].written) ++a.from;
+        for (uint256 j = a.from; j < n; ++j) {
             Round memory r = a.rounds[j];
-            if (r.written || r.updatedAt > block.timestamp) continue;
+            if (r.written) continue;
+            if (r.updatedAt > block.timestamp) {
+                if (r.id >> 64 == a.rounds[n - 1].id >> 64) break;
+                continue;
+            }
             r.written = true;
             a.feed.setRoundFull(r.id, r.answer, r.startedAt, r.updatedAt);
         }
@@ -267,6 +295,7 @@ contract ReplayLogicTest is PoolFixture {
         if (s == IMarketFactory.PreviousDayNotFinal.selector) return "PreviousDayNotFinal";
         if (s == IMarketFactory.CorporateActionPending.selector) return "CorporateActionPending";
         if (s == IMarketFactory.OraclePaused.selector) return "OraclePaused";
+        if (s == IMarketFactory.NoMarketsOpened.selector) return "NoMarketsOpened";
         return vm.toString(err);
     }
 
@@ -347,7 +376,8 @@ contract ReplayLogicTest is PoolFixture {
             a.reads = _readTokenDays(a.ticker, day);
             a.lines = new string[](day.length);
             _writeRounds(a); // setAsset needs a live answer: phase 1's opening round
-            IStockTokenAllowList.Asset memory asset = _asset(true, BUDGET);
+            IStockTokenAllowList.Asset memory asset = _asset(true, uint96(vm.parseJsonUint(settings, ".budget")));
+            asset.volBps = uint16(vm.parseJsonUint(settings, string.concat(".volBps.", a.ticker)));
             asset.clFeed = address(a.feed);
             asset.tickPrice8 = uint32(vm.parseJsonUint(m, string.concat(p, ".tickPrice8")));
             asset.tieBandBps = uint16(vm.parseJsonUint(m, string.concat(p, ".tieBandBps")));

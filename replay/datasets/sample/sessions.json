@@ -1,0 +1,7 @@
+[
+  {"dayId":20782,"iso":"2026-11-25","openTs":1795617000,"closeTs":1795640400,"early":false,"listed":false},
+  {"dayId":20784,"iso":"2026-11-27","openTs":1795789800,"closeTs":1795802400,"early":true,"listed":false},
+  {"dayId":20787,"iso":"2026-11-30","openTs":1796049000,"closeTs":1796072400,"early":false,"listed":false},
+  {"dayId":20788,"iso":"2026-12-01","openTs":1796135400,"closeTs":1796158800,"early":false,"listed":true},
+  {"dayId":20789,"iso":"2026-12-02","openTs":1796221800,"closeTs":1796245200,"early":false,"listed":true}
+]

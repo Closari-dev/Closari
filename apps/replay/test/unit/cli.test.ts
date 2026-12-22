@@ -52,7 +52,13 @@ describe("bun run replay", () => {
   });
 
   test("an unknown command prints the usage and fails", () => {
-    for (const args of [[], ["settle"], ["generate", "x"], ["run"], ["compare", "a", "b"]]) {
+    for (const args of [
+      [],
+      ["settle"],
+      ["generate", "x"],
+      ["run"],
+      ["compare", "synthetic", "b"],
+    ]) {
       const { code, err } = run(...args);
       expect(code).toBe(1);
       expect(err).toContain("usage: bun run replay");

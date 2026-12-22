@@ -1,6 +1,7 @@
 // The TypeScript reference (M8 spec §6.4, layer 1): what the published rule gives for every token-day of a dataset,
 // worked out with @closari/core's rule functions only. Times and reads are those of the day's two blocks.
 import { type proof, settlement, strikes } from "@closari/core";
+import { opens, PROFILES, type Settings, volBpsOf } from "./settings.ts";
 import type { Dataset, DayResult, Expected, Outcome, Ticker, TokenDay } from "./types.ts";
 import type { DatasetSession } from "./window.ts";
 
@@ -50,7 +51,9 @@ function tokenOf(t: TokenDay): { token: DayResult["token"]; listing: Token; sett
   return { token: "read", listing: t.listing, settling: t.settlement };
 }
 
+type Listed = Exclude<Expected, { refused: string }>;
 type DayInput = {
+  settings: Settings;
   spec: Ticker;
   session: DatasetSession;
   listedAt: number;
@@ -84,7 +87,7 @@ function refusal(i: DayInput, latest: Round | undefined, rules: Rules): string |
 }
 
 function replayDay(i: DayInput, rules: Rules): { expected: Expected; day: Past["day"] } {
-  const { spec, session, listing, settling } = i;
+  const { settings, spec, session, listing, settling } = i;
   const visible = (ts: number) => i.rounds.filter((r) => r.updatedAt <= ts);
   const latest = rules.listingRound(visible(i.listedAt), i.past);
   const refused = refusal(i, latest, rules);
@@ -92,8 +95,8 @@ function replayDay(i: DayInput, rules: Rules): { expected: Expected; day: Past["
     return { expected: { refused: refused ?? "BadReferencePrice" }, day: null };
 
   const tick = BigInt(spec.tickPrice8);
-  const above = strikes.positional(latest.answer, strikes.LAUNCH_STRIKE_BPS, tick);
-  const edges = strikes.compact(strikes.positional(latest.answer, strikes.LAUNCH_EDGE_BPS, tick));
+  const above = strikes.positional(latest.answer, settings.strikeBps, tick);
+  const edges = strikes.compact(strikes.positional(latest.answer, settings.edgeBps, tick));
 
   // The close, as the settling block sees it.
   const seen = visible(i.settledAt);
@@ -116,9 +119,15 @@ function replayDay(i: DayInput, rules: Rules): { expected: Expected; day: Past["
     const o = rules.outcome(kind, es, { price8, dayVoid }, spec.tieBandBps);
     return (o.winner ?? o.voidReason) as Outcome;
   };
-  // The factory's skip reasons: 1 a collapsed strike, 4 no edge left, 6 an inner bucket too narrow for the tie band.
-  const skippedRange =
-    edges.length === 0 ? 4 : settlement.rangeBucketNarrow(edges, spec.tieBandBps) ? 6 : null;
+  // The factory's skip reasons: 1 a collapsed strike, 4 no edge left, 6 an inner bucket too narrow for the tie band, and
+  // 2 a budget that gives the market too little liquidity.
+  const poor = (es: bigint[]) =>
+    opens(latest.answer, es, volBpsOf(spec.ticker), settings.budget) ? null : 2;
+  const skips = above.map((e) => (e === 0n ? 1 : poor([e])));
+  const narrow = settlement.rangeBucketNarrow(edges, spec.tieBandBps);
+  const skippedRange = edges.length === 0 ? 4 : narrow ? 6 : poor(edges);
+  if (skippedRange !== null && !skips.includes(null))
+    return { expected: { refused: "NoMarketsOpened" }, day: null };
   return {
     expected: {
       reference: { price8: String(latest.answer), roundId: String(latest.roundId) },
@@ -127,10 +136,12 @@ function replayDay(i: DayInput, rules: Rules): { expected: Expected; day: Past["
         price8: String(price8),
         dayVoid: settlement.voidReasonName(dayVoid),
       },
-      above: above.map((e) => ({
-        strike8: String(e),
-        outcome: e === 0n ? "SKIP_1" : outcome("ABOVE", [e]),
-      })),
+      above: above.map((e, k): Listed["above"][number] => {
+        const skip = skips[k] ?? null;
+        return skip === null
+          ? { strike8: String(e), outcome: outcome("ABOVE", [e]) }
+          : { strike8: "0", outcome: `SKIP_${skip}` };
+      }),
       range:
         skippedRange === null
           ? { edges8: edges.map(String), outcome: outcome("RANGE", edges) }
@@ -146,7 +157,11 @@ function replayDay(i: DayInput, rules: Rules): { expected: Expected; day: Past["
 }
 
 /** Every token-day of the dataset, by ticker and then by day. The token-days in `missed` are never listed. */
-export function replay(d: Dataset, rules: Rules = RULES): DayResult[] {
+export function replay(
+  d: Dataset,
+  rules: Rules = RULES,
+  settings: Settings = PROFILES.production,
+): DayResult[] {
   const out: DayResult[] = [];
   for (const spec of d.manifest.tickers) {
     const { ticker } = spec;
@@ -160,8 +175,10 @@ export function replay(d: Dataset, rules: Rules = RULES): DayResult[] {
         const { token, listing, settling } = tokenOf(tokens);
         const [listedAt, settledAt] = [blocks.listing.ts, blocks.settlement.ts];
         const rounds = d.rounds[ticker] ?? [];
-        const input = { spec, session, listedAt, settledAt, rounds, listing, settling, past };
-        const r = replayDay(input, rules);
+        const r = replayDay(
+          { settings, spec, session, listedAt, settledAt, rounds, listing, settling, past },
+          rules,
+        );
         out.push({ ticker, iso, token, ...r.expected });
         day = r.day;
       }

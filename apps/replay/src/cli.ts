@@ -8,8 +8,9 @@ import { type Asset, collect, openCache } from "./collect.ts";
 import { compare } from "./compare.ts";
 import { readDataset, verifyDataset, writeDataset } from "./dataset.ts";
 import { hints } from "./prepare.ts";
-import { replay } from "./reference.ts";
+import { RULES, replay } from "./reference.ts";
 import { checkChain, PUBLIC_RPC, pacedRpc, viemChain } from "./rpc.ts";
+import { isProfile, PROFILES, type Profile, volBpsOf } from "./settings.ts";
 import { syntheticDataset } from "./synthetic.ts";
 import { rehearsalEnd, windowEnding } from "./window.ts";
 
@@ -27,7 +28,8 @@ const USAGE = `usage: bun run replay <command>
   prepare <id>     look up the round ids the keeper would settle with
   logic <id>       replay it through the contracts, with forge
   compare <id>     compare the two replays value by value
-The steps write to replay/out/<id>.`;
+The last five take a profile after the id: ${Object.keys(PROFILES).join(" (the default) or ")}. They write to
+replay/out/<id>/<profile>.`;
 
 function generate(): number {
   const dir = join(DATASETS, "synthetic");
@@ -164,23 +166,27 @@ async function collectSafely(args: string[]): Promise<number> {
 const REFERENCE = "reference.jsonl";
 const HINTS = "hints.jsonl";
 const SOLIDITY = "solidity.jsonl";
+const SETTINGS = "settings.json";
 
-function writeLines(id: string, file: string, rows: readonly object[]): number {
-  mkdirSync(join(OUT, id), { recursive: true });
-  writeFileSync(join(OUT, id, file), rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
-  console.log(`${id}: ${file}, ${rows.length} token-days`);
+/** One dataset with one profile, and the folder of its results. */
+type Run = { id: string; profile: Profile; name: string; out: string };
+
+function writeLines({ name, out }: Run, file: string, rows: readonly object[]): number {
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, file), rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  console.log(`${name}: ${file}, ${rows.length} token-days`);
   return 0;
 }
-const readLines = (id: string, file: string): object[] =>
-  readFileSync(join(OUT, id, file), "utf8")
+const readLines = ({ out }: Run, file: string): object[] =>
+  readFileSync(join(out, file), "utf8")
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line));
 
 /** Runs contracts/test/ReplayLogic.t.sol, which writes solidity.jsonl. The one of an earlier run is removed before, so
  *  that a run that did nothing cannot pass. */
-function logic(id: string): number {
-  rmSync(join(OUT, id, SOLIDITY), { force: true });
+function logic({ id, profile, out }: Run): number {
+  rmSync(join(out, SOLIDITY), { force: true });
   // 35 token-days use 0.3 billion gas; forge stops a test at about 1 billion unless told otherwise.
   const forge = [
     "forge",
@@ -192,59 +198,79 @@ function logic(id: string): number {
   ];
   const { exitCode } = Bun.spawnSync(forge, {
     cwd: join(ROOT, "contracts"),
-    env: { ...process.env, REPLAY: id },
+    env: { ...process.env, REPLAY: id, REPLAY_PROFILE: profile },
     stdio: ["ignore", "inherit", "inherit"],
   });
   return exitCode;
 }
 
-function compareWithReference(id: string): number {
-  const missing = [REFERENCE, SOLIDITY].filter((f) => !existsSync(join(OUT, id, f)));
+function compareWithReference(run: Run): number {
+  const { id, profile, name } = run;
+  const missing = [REFERENCE, SOLIDITY].filter((f) => !existsSync(join(run.out, f)));
   if (missing.length > 0) {
-    console.error(`${id}: ${missing.join(" and ")} missing in replay/out/${id}`);
+    console.error(`${name}: ${missing.join(" and ")} missing in replay/out/${id}/${profile}`);
     return 1;
   }
   const { tokenDays } = verifyDataset(join(DATASETS, id));
-  const other = { name: "solidity", lines: readLines(id, SOLIDITY) };
-  const c = compare(readLines(id, REFERENCE), other, tokenDays);
+  const other = { name: "solidity", lines: readLines(run, SOLIDITY) };
+  const c = compare(readLines(run, REFERENCE), other, tokenDays);
   for (const error of c.errors) console.error(error);
   if (c.errors.length > 0) {
-    console.error(`${id}: the two replays do not agree, ${c.errors.length} errors`);
+    console.error(`${name}: the two replays do not agree, ${c.errors.length} errors`);
     return 1;
   }
-  console.log(`${id}: no difference on ${c.tokenDays} token-days, ${c.values} values`);
+  console.log(`${name}: no difference on ${c.tokenDays} token-days, ${c.values} values`);
   if (c.unmeasured > 0)
     console.log(
-      `${id}: corporate-action and pause guards not measured on ${c.unmeasured} token-days`,
+      `${name}: corporate-action and pause guards not measured on ${c.unmeasured} token-days`,
     );
   return 0;
 }
 
-const STEPS: Record<string, (id: string) => number | Promise<number>> = {
-  reference: (id) => writeLines(id, REFERENCE, replay(readDataset(join(DATASETS, id)))),
-  prepare: async (id) => writeLines(id, HINTS, await hints(readDataset(join(DATASETS, id)))),
+/** What the contracts need besides the dataset: the keeper's round ids, and the settings of the profile. */
+async function prepare(run: Run): Promise<number> {
+  const d = readDataset(join(DATASETS, run.id));
+  const { strikeBps, edgeBps, budget } = PROFILES[run.profile];
+  const volBps = Object.fromEntries(
+    d.manifest.tickers.map(({ ticker }) => [ticker, volBpsOf(ticker)]),
+  );
+  const code = writeLines(run, HINTS, await hints(d));
+  const settings = { strikeBps, edgeBps, budget: String(budget), volBps };
+  writeFileSync(join(run.out, SETTINGS), `${JSON.stringify(settings)}\n`);
+  return code;
+}
+
+const STEPS: Record<string, (run: Run) => number | Promise<number>> = {
+  reference: (run) =>
+    writeLines(
+      run,
+      REFERENCE,
+      replay(readDataset(join(DATASETS, run.id)), RULES, PROFILES[run.profile]),
+    ),
+  prepare,
   logic,
   compare: compareWithReference,
 };
 
 /** Every step starts with the dataset: nothing is replayed that does not verify. */
-async function steps(id: string, names: readonly string[]): Promise<number> {
+async function steps(id: string, profile: Profile, names: readonly string[]): Promise<number> {
   if (verify(id) !== 0) return 1;
+  const run = { id, profile, name: `${id} ${profile}`, out: join(OUT, id, profile) };
   for (const name of names) {
-    const code = (await STEPS[name]?.(id)) ?? 1;
+    const code = (await STEPS[name]?.(run)) ?? 1;
     if (code !== 0) return code;
   }
   return 0;
 }
 
 async function main([command = "", ...args]: string[]): Promise<number> {
-  const [id] = args;
+  const [id, profile = "production"] = args;
   if (command === "generate" && args.length === 0) return generate();
   if (command === "verify" && args.length <= 1) return verify(id);
   if (command === "collect") return collectSafely(args);
-  if (id !== undefined && args.length === 1) {
-    if (command === "run") return steps(id, Object.keys(STEPS));
-    if (Object.hasOwn(STEPS, command)) return steps(id, [command]);
+  if (id !== undefined && args.length <= 2 && isProfile(profile)) {
+    if (command === "run") return steps(id, profile, Object.keys(STEPS));
+    if (Object.hasOwn(STEPS, command)) return steps(id, profile, [command]);
   }
   console.error(USAGE);
   return 1;

@@ -15,7 +15,13 @@ bun run replay logic <id>       # replay it through the contracts (needs forge)
 bun run replay compare <id>     # compare the two replays value by value
 ```
 
-The steps write to `replay/out/<id>/`, which git ignores.
+The steps take a profile after the id and write to `replay/out/<id>/<profile>/`, which git ignores. `production` (the
+default) is the template that the factory is deployed with, at the configured budget. `launch` is the small profile of the
+launch day: the strikes at 1.5% and the range, 140 USDG for each market. Both use each stock's configured volatility.
+
+A collected dataset is about 2 MB for 30 days and stays out of the repository (`replay/datasets/20*/`). Its `manifest.json`
+holds the sha256 of every other file, so the hash of that one file names the whole dataset. Two real days of one stock are
+committed for the tests, in `replay/datasets/sample`.
 
 ## Collecting
 
