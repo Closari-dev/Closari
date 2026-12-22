@@ -176,16 +176,19 @@ function contentErrors(d: Dataset): string[] {
   if (roundsFrom > (sessions[0] as DatasetSession).openTs)
     errors.push(`${MANIFEST}: roundsFrom is later than the earliest session`);
   const listed = w.days.map((s) => s.iso);
-  const covers = (rows: readonly { iso: string }[] = []) =>
-    Bun.deepEquals(
-      rows.map((r) => r.iso),
-      listed,
-    );
-  if (covers(d.blocks)) errors.push(...blockErrors(d.blocks, sessions));
+  const missed = d.manifest.missed ?? [];
+  for (const { ticker, iso } of missed)
+    if (!listed.includes(iso) || !d.manifest.tickers.some((t) => t.ticker === ticker))
+      errors.push(
+        `${MANIFEST}: missed names ${ticker} ${iso}, which is not a token-day of this dataset`,
+      );
+  const isos = (rows: readonly { iso: string }[] = []) => rows.map((r) => r.iso);
+  if (Bun.deepEquals(isos(d.blocks), listed)) errors.push(...blockErrors(d.blocks, sessions));
   else errors.push("blocks.json: needs one entry for each listed day, in order");
   for (const { ticker } of d.manifest.tickers) {
     errors.push(...roundErrors(roundsFile(ticker), d.rounds[ticker] ?? [], roundsFrom));
-    if (!covers(d.tokens[ticker]))
+    const days = listed.filter((iso) => !missed.some((x) => x.ticker === ticker && x.iso === iso));
+    if (!Bun.deepEquals(isos(d.tokens[ticker]), days))
       errors.push(`${tokensFile(ticker)}: needs one line for each listed day, in order`);
   }
   return errors;

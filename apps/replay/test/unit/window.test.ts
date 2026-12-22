@@ -101,7 +101,7 @@ describe("sessionsForWindow", () => {
       ["2026-11-16", false],
       ["2026-11-17", true],
     ]);
-    // The early close stays in the list, unlisted: the contract's reference walk counts it as a trading day.
+    // The early close stays in the list, unlisted: the day after it cannot take a stored close as its reference.
     expect(rows.filter((s) => s.early).map((s) => [s.iso, s.listed])).toEqual([
       ["2026-11-27", false],
     ]);

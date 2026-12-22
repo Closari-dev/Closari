@@ -45,6 +45,9 @@ export type Manifest = {
   sources: { sessions: string; chainlink: string; tokens: string; blocks: string };
   collectorVersion: string;
   rpcKind: "none" | "current" | "archive";
+  /** Listed days on which one ticker got no markets: a replay must not list these token-days, and they have no token
+   *  line. Planted in synthetic data; a collected dataset has none. */
+  missed?: { ticker: string; iso: string }[];
   cases?: Case[];
   /** sha256 of every other file, by its path in the dataset. */
   files: Record<string, string>;

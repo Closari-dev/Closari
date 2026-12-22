@@ -19,9 +19,10 @@ type Rules = {
   close: (rounds: Round[], closeTs: number, phase: bigint) => Round | null;
   guards: (i: settlement.GuardInput) => number;
   scheduled: (t: proof.TokenState, snapshot: bigint, from: number, closeTs: number) => boolean;
-  /** The reference taken from a stored close, or null to read the feed. */
+  /** The reference taken from the close of the day before, or null to read the feed. */
   stored: (price8: bigint, snapshot: bigint, now: bigint) => bigint | null;
-  walk: number;
+  /** Days the reference passes over to reach an older close. The right rule passes over none. */
+  passOver: ("void" | "unlisted")[];
   tie: (s8: bigint, edge8: bigint, band: number) => boolean;
 };
 const RULES: Rules = {
@@ -32,9 +33,9 @@ const RULES: Rules = {
     t.newUIMultiplier !== snapshot &&
     t.effectiveAt >= BigInt(from) &&
     t.effectiveAt <= BigInt(closeTs + settlement.CA_AFTER),
-  // Settlement spec C32: a stored close counts only while the multiplier is the one its day was listed with.
+  // Settlement spec §8: a stored close counts only while the multiplier is the one its day was listed with.
   stored: (price8, snapshot, now) => (snapshot === now ? price8 : null),
-  walk: 3,
+  passOver: [],
   tie: settlement.tieZone,
 };
 
@@ -64,13 +65,17 @@ function replayDay(c: Case, rules: Rules): Expected {
   if (listed.newUIMultiplier !== snapshot)
     expect(listed.effectiveAt).toBeGreaterThan(session.closeTs + settlement.CA_AFTER);
   let reference: Expected["reference"] | null = null;
-  for (const s of d.sessions.slice(Math.max(0, i - rules.walk), i).reverse()) {
+  for (const s of d.sessions.slice(Math.max(0, i - 3), i).reverse()) {
     const e = cases.find((x) => x.ticker === c.ticker && x.iso === s.iso)?.expected.close;
-    if (!e) continue;
+    if (!e) {
+      if (rules.passOver.includes("unlisted")) continue;
+      break;
+    }
     // A day that nobody could settle is final only once voidExpired works: from closeTs + 7,201.
     if (e.dayVoid === "NO_PRICE")
       expect(blocks.listing.ts).toBeGreaterThan(s.closeTs + settlement.SETTLE_WINDOW + 1);
-    if (e.dayVoid !== "NONE" || e.price8 === "0") continue;
+    if (e.dayVoid !== "NONE" && rules.passOver.includes("void")) continue;
+    if (e.dayVoid !== "NONE") break;
     const p = rules.stored(BigInt(e.price8), known(tokenOn(s.iso)?.listing).uiMultiplier, snapshot);
     if (p !== null) reference = { price8: String(p), roundId: "0", closeOf: s.iso };
     break;
@@ -144,7 +149,7 @@ describe("the committed synthetic dataset", () => {
     expect(verifyDataset(DIR)).toEqual([]);
   });
 
-  test("covers 12 listed days and 3 tickers, each token-day with an expected result", () => {
+  test("covers 12 listed days and 3 tickers, each token-day with an expected result but one", () => {
     const days = d.sessions.filter((s) => s.listed).map((s) => s.iso);
     expect(days).toEqual([
       ...["2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24"],
@@ -152,9 +157,11 @@ describe("the committed synthetic dataset", () => {
     ]);
     const tickers = d.manifest.tickers.map((t) => t.ticker);
     expect(tickers).toEqual(["SYNA", "SYNB", "SYNC"]);
+    const all = tickers.flatMap((t) => days.map((iso) => `${t} ${iso}`));
     expect(cases.map((c) => `${c.ticker} ${c.iso}`)).toEqual(
-      tickers.flatMap((t) => days.map((iso) => `${t} ${iso}`)),
+      all.filter((x) => x !== "SYNC 2026-11-20"),
     );
+    expect(d.manifest.missed).toEqual([{ ticker: "SYNC", iso: "2026-11-20" }]);
   });
 
   test("settles at the earliest second the contract accepts, 301 s after the bell", () => {
@@ -208,6 +215,12 @@ describe("the planted cases", () => {
       "tie-range-upper-edge": ["SYNA 2026-11-19", "SYNA 2026-11-25", "SYNA 2026-12-03"],
       "tie-at-the-band-boundary": ["SYNA 2026-11-20", "SYNA 2026-11-25", "SYNA 2026-12-03"],
       "corporate-action-within-an-hour-after-the-bell": ["SYNB 2026-12-01"],
+      "reference-after-a-void-day": [
+        ...["SYNB 2026-11-23", "SYNB 2026-11-24", "SYNB 2026-11-25", "SYNB 2026-12-02"],
+        "SYNC 2026-12-04",
+      ],
+      "reference-after-an-early-close": ["SYNA 2026-11-30", "SYNB 2026-11-30", "SYNC 2026-11-30"],
+      "reference-after-a-missed-day": ["SYNC 2026-11-23"],
       "split-at-the-open": ["SYNC 2026-11-18"],
       "reference-after-the-split": ["SYNC 2026-11-19"],
       "dividend-step-after-listing": ["SYNC 2026-12-01"],
@@ -226,6 +239,13 @@ describe("the planted cases", () => {
         .filter(Boolean);
       expect(c.plants.filter((p) => p.startsWith("tie-strike-"))).toEqual(ties);
     }
+  });
+
+  test("over the missed day the token moves 5%, and the next reference has the move in it", () => {
+    const on = (iso: string) => cases.find((c) => c.ticker === "SYNC" && c.iso === iso)?.expected;
+    const before = BigInt(on("2026-11-19")?.close.price8 ?? 0);
+    const after = BigInt(on("2026-11-23")?.reference.price8 ?? 0);
+    expect(after * 100n).toBe(before * 105n);
   });
 
   for (const c of cases)
@@ -347,14 +367,28 @@ describe("the plants catch a wrong rule", () => {
   });
 
   test("a stored close used after the multiplier changed, as it is or multiplied", () => {
-    const after = ["SYNB 2026-12-02", "SYNC 2026-11-19", "SYNC 2026-11-24", "SYNC 2026-12-02"];
-    expect(wrongDays({ stored: (p) => p })).toEqual(after);
-    expect(wrongDays({ stored: (p, was, now) => (p * now) / was })).toEqual(after);
+    // After the split and the other steps the day before is void, so the feed is read in any case.
+    expect(wrongDays({ stored: (p) => p })).toEqual(["SYNC 2026-11-24"]);
+    expect(wrongDays({ stored: (p, was, now) => (p * now) / was })).toEqual(["SYNC 2026-11-24"]);
   });
 
-  test("a reference walk of two or four trading days", () => {
-    expect(wrongDays({ walk: 2 })).toEqual(["SYNB 2026-11-24"]);
-    expect(wrongDays({ walk: 4 })).toEqual(["SYNB 2026-11-25"]);
+  test("a stored close from before a void day or an unlisted day", () => {
+    expect(wrongDays({ passOver: ["void"] })).toEqual([
+      ...["SYNB 2026-11-23", "SYNB 2026-11-24", "SYNC 2026-12-04"],
+    ]);
+    expect(wrongDays({ passOver: ["unlisted"] })).toEqual([
+      ...["SYNA 2026-11-30", "SYNB 2026-11-30", "SYNC 2026-11-23", "SYNC 2026-11-30"],
+    ]);
+  });
+
+  test("a stored close from before the split, multiplied or not", () => {
+    const days = [
+      ...["SYNB 2026-11-23", "SYNB 2026-11-24", "SYNB 2026-12-02"],
+      ...["SYNC 2026-11-19", "SYNC 2026-11-24", "SYNC 2026-12-02", "SYNC 2026-12-04"],
+    ];
+    expect(wrongDays({ passOver: ["void"], stored: (p) => p })).toEqual(days);
+    const multiplied = (p: bigint, was: bigint, now: bigint) => (p * now) / was;
+    expect(wrongDays({ passOver: ["void"], stored: multiplied })).toEqual(days);
   });
 
   test("a scheduled change that is ignored, cut off a second early, or never cut off", () => {

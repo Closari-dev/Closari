@@ -6,6 +6,8 @@
 //
 // How to read the calculations
 //   Times are seconds from the day's bell (16:00 New York). -7 is seven seconds before it.
+//   Reference: the stored close of the trading day directly before, when that day was listed, is not void, and was listed
+//     with the multiplier of today. In every other case, the feed's latest round when the day is listed.
 //   Strikes: reference x 0.95, 0.97, 0.985, 1.015, 1.03, 1.05, each to the nearest 0.50, a half going up.
 //     "95.57 > 95.5" is that rounding. The RANGE edges are the two middle strikes, 0.985 and 1.015.
 //   Bands: an edge E ties for prices from E / 1.005 to E / 0.995, both ends included (50 bps of the price).
@@ -72,6 +74,8 @@ type Day = {
   /** CloseResult.price8 when it is not the close round's answer. */
   stored?: 0n;
 } & ({ above: Outcome[]; range: Outcome } | { dayVoid: settlement.VoidReasonName });
+/** A session on which the ticker got no markets: the one before the window, an early close, or a missed day. */
+type Idle = { iso: string; rounds: Planted[]; strikes?: undefined };
 
 type TokenChange = { day: string; at: number } & (
   | { multiplier: string; effectiveAt: number }
@@ -82,13 +86,13 @@ type Plan = {
   /** Phase 1 opened long before the window. Its opening round is kept, and the ids then jump to `nextRound`. */
   launchUsd: string;
   nextRound: bigint;
-  /** The earliest round of the dataset, and the feed's latest round when the opening day is listed. */
+  /** The earliest round of the dataset. */
   startUsd: string;
-  openingRef: Planted;
   multiplier: string;
   /** `at` and `effectiveAt` in seconds from the bell of `day`. */
   changes: TokenChange[];
-  days: Day[];
+  /** Every session from the one before the window to its end. */
+  days: (Day | Idle)[];
 };
 
 // ------------------------------------------------------------------ when days are listed
@@ -109,10 +113,10 @@ const SYNA: Plan = {
   launchUsd: "96.40",
   nextRound: 1_201n,
   startUsd: "98.90",
-  openingRef: ref(1, -1_200, "100"),
   multiplier: "1",
   changes: [],
   days: [
+    { iso: "2026-11-16", rounds: [ref(1, -1_200, "100")] },
     {
       // Nothing was listed before: the reference is the feed's latest round, 100.
       // The last round is written 7 s before the bell. The one before it, 101.20, would tie 101.5 (100.9950 to 102.0101).
@@ -206,13 +210,17 @@ const SYNA: Plan = {
       above: [1, 1, 1, T, T, 0],
       range: T,
     },
+    // The early close is not listed. The feed's latest round 6 minutes after its bell:
+    { iso: "2026-11-27", rounds: [ref(1, -1_200, "100.30")] },
     {
-      // Nov 26 is a holiday and Nov 27 closes early, so it was not listed: the reference is the close of Nov 25, 100.
-      // 105.30 ties 105 (104.4776 to 105.5276) and is above 103's band (to 103.5176).
+      // The trading day directly before, Nov 27, closed early and was not listed: the feed's latest round, 100.30. Not the
+      // close of Nov 25, 100.
+      // 95.285 > 95.5, 97.291 > 97.5, 98.7955 > 99, 101.8045 > 102, 103.309 > 103.5, 105.315 > 105.5.
+      // 105.30 ties 105.5 (104.9751 to 106.0302) and is above 103.5's band (to 104.0201).
       iso: "2026-11-30",
-      plants: ["reference-across-an-early-close", "tie-strike-plus-500"],
-      ref: ["100", "2026-11-25"],
-      strikes: "95 97 98.5 101.5 103 105",
+      plants: ["reference-after-an-early-close", "tie-strike-plus-500"],
+      ref: ["100.30", "feed"],
+      strikes: "95.5 97.5 99 102 103.5 105.5",
       rounds: [round(1, -5_000, "104.75"), close(1, -1_250, "105.30"), round(1, 800, "104.70")],
       above: [1, 1, 1, 1, 1, T],
       range: 2,
@@ -276,7 +284,6 @@ const SYNB: Plan = {
   launchUsd: "231.75",
   nextRound: 2_350n,
   startUsd: "247.10",
-  openingRef: ref(1, 210, "250"), // written after the Nov 16 bell, before the listing at 360
   multiplier: "1",
   changes: [
     // Announced after Nov 24 was listed, over before Nov 25 is.
@@ -286,6 +293,8 @@ const SYNB: Plan = {
     { day: "2026-12-01", at: -7_200, multiplier: "1.004", effectiveAt: HOUR },
   ],
   days: [
+    // Written after the bell, before the listing at 360.
+    { iso: "2026-11-16", rounds: [ref(1, 210, "250")] },
     {
       // 237.5, 242.5, 246.25 > 246.5 and 253.75 > 254 (halves of a tick go up), 257.5, 262.5.
       // 251 is above 246.5's band (to 247.7387) and below 254's (from 252.7363).
@@ -343,56 +352,60 @@ const SYNB: Plan = {
       rounds: [
         round(3, -1_800, "254.90"),
         close(4, -120, misscaled("254.60")),
-        round(4, 90, "254.60"),
+        ref(4, 90, "254.60"),
       ],
       dayVoid: "BAD_PRICE",
     },
     {
-      // Nov 20 is void, so the reference is the close of Nov 19 again, two trading days back: 254.
+      // Nov 20 is void: the feed's latest round, 254.60, right-scaled by then. Not the close of Nov 19, 254.
+      // 241.87 > 242, 246.962 > 247, 250.781 > 251, 258.419 > 258.5, 262.238 > 262, 267.33 > 267.5.
       // The last round before the bell is in phase 4. Phases 5 and 6 both open after the bell and before the earliest
       // settlement (301), so neither the current phase nor the one before it holds a round at or before the bell.
       // Nobody can settle; the day ends as NO_PRICE.
       iso: "2026-11-23",
-      plants: ["reference-over-a-void-day", "no-round-before-the-bell"],
-      ref: ["254", "2026-11-19"],
-      strikes: "241.5 246.5 250 258 261.5 266.5",
+      plants: ["reference-after-a-void-day", "no-round-before-the-bell"],
+      ref: ["254.60", "feed"],
+      strikes: "242 247 251 258.5 262 267.5",
       rounds: [
         round(4, -1_000, "255"),
         round(5, 40, "255.30"),
         round(6, 200, "255.60"),
-        round(6, 9_000, "254.25"),
+        ref(6, 9_000, "254.25"),
       ],
       dayVoid: "NO_PRICE",
     },
     {
-      // Nov 23 and Nov 20 are void; Nov 19 is the third trading day back, the last one the walk reads: 254.
+      // Nov 23 is void: the feed's latest round at the late listing, 254.25.
+      // 241.5375 > 241.5, 246.6225 > 246.5, 250.4363 > 250.5, 258.0638 > 258, 261.8775 > 262, 266.9625 > 267.
       // The token is paused 2 minutes after the bell. The settling call reads it: ORACLE_PAUSED. The price is stored.
       iso: "2026-11-24",
-      plants: ["reference-from-the-third-day-back", "oracle-paused-after-the-bell"],
-      ref: ["254", "2026-11-19"],
-      strikes: "241.5 246.5 250 258 261.5 266.5",
+      plants: ["reference-after-a-void-day", "oracle-paused-after-the-bell"],
+      ref: ["254.25", "feed"],
+      strikes: "241.5 246.5 250.5 258 262 267",
       rounds: [round(6, -8_600, "254.70"), close(6, -700, "256"), ref(6, 5_400, "256.80")],
       dayVoid: "ORACLE_PAUSED",
     },
     {
-      // Nov 24, 23 and 20 are all void and the walk ends there: the feed's latest round at the listing, 256.80.
+      // Nov 24 is void: the feed's latest round at the late listing, 256.80. Not the 256 that Nov 24 stored.
       // 243.96 > 244, 249.096 > 249, 252.948 > 253, 260.652 > 260.5, 264.504 > 264.5, 269.64 > 269.5.
       // 262.10 is above 260.5's band (to 261.8090) and below 264.5's (from 263.1841).
       iso: "2026-11-25",
-      plants: ["reference-after-three-void-days"],
+      plants: ["reference-after-a-void-day"],
       ref: ["256.80", "feed"],
       strikes: "244 249 253 260.5 264.5 269.5",
       rounds: [round(6, -9_400, "260.75"), close(6, -4_100, "262.10"), round(6, 1_700, "260.70")],
       above: [1, 1, 1, 1, 0, 0],
       range: 2,
     },
+    { iso: "2026-11-27", rounds: [ref(6, -1_200, "261.40")] },
     {
-      // 248.995 > 249, 254.237 > 254, 258.1685 > 258, 266.0315 > 266, 269.963 > 270, 275.205 > 275.
-      // 255.80 is above 254's band (to 255.2764) and below 258's (from 256.7164).
+      // Nov 27 was not listed: the feed's latest round after its bell, 261.40. Not the close of Nov 25, 262.10.
+      // 248.33 > 248.5, 253.558 > 253.5, 257.479 > 257.5, 265.321 > 265.5, 269.242 > 269, 274.47 > 274.5.
+      // 255.80 is above 253.5's band (to 254.7739) and below 257.5's (from 256.2189).
       iso: "2026-11-30",
-      plants: ["reference-across-an-early-close"],
-      ref: ["262.10", "2026-11-25"],
-      strikes: "249 254 258 266 270 275",
+      plants: ["reference-after-an-early-close"],
+      ref: ["261.40", "feed"],
+      strikes: "248.5 253.5 257.5 265.5 269 274.5",
       rounds: [round(6, -5_700, "257.15"), close(6, -2_050, "255.80"), round(6, 1_200, "254.45")],
       above: [1, 1, 0, 0, 0, 0],
       range: 0,
@@ -409,13 +422,13 @@ const SYNB: Plan = {
       dayVoid: "CORP_ACTION",
     },
     {
-      // Dec 1 is void, and Nov 30 was listed with the old multiplier: the reference is the feed's latest round, 257.40.
+      // Dec 1 is void: the feed's latest round at the late listing, 257.40.
       // 244.53 > 244.5, 249.678 > 249.5, 253.539 > 253.5, 261.261 > 261.5, 265.122 > 265, 270.27 > 270.5.
       // One unit above the band of 253.5: with E = 25,350,000,000 and S = 25,477,386,935, (S - E) x 10,000 =
       // 1,273,869,350,000 is more than 50 x S = 1,273,869,346,750. For S - 1 it is 1,273,869,340,000 against
       // 1,273,869,346,700, a tie. Below 261.5's band (from 260.1990).
       iso: "2026-12-02",
-      plants: ["reference-after-a-multiplier-change", "one-unit-above-the-band"],
+      plants: ["reference-after-a-void-day", "one-unit-above-the-band"],
       ref: ["257.40", "feed"],
       strikes: "244.5 249.5 253.5 261.5 265 270.5",
       rounds: [
@@ -453,14 +466,13 @@ const SYNB: Plan = {
   ],
 };
 
-// ------------------------------------------------------------------ SYNC: a split and two dividend steps
+// ------------------------------------------------------------------ SYNC: a split, two dividend steps, a missed day
 
 const SYNC: Plan = {
   ticker: "SYNC",
   launchUsd: "1084.50",
   nextRound: 877n,
   startUsd: "1187.20",
-  openingRef: ref(1, -2_600, "1200"),
   multiplier: "1.0125",
   changes: [
     // The 3:1 split: announced in the evening, after Nov 18 was listed; 63,000 s after the Nov 17 bell is 09:30.
@@ -471,6 +483,7 @@ const SYNC: Plan = {
     { day: "2026-11-30", at: 900, multiplier: "3.11374125", effectiveAt: 1_800 },
   ],
   days: [
+    { iso: "2026-11-16", rounds: [ref(1, -2_600, "1200")] },
     {
       // 1140, 1164, 1182, 1218, 1236, 1260. 1206 is above 1182's band (to 1187.9397), below 1218's (from 1211.9403).
       iso: "2026-11-17",
@@ -493,8 +506,7 @@ const SYNC: Plan = {
       dayVoid: "CORP_ACTION",
     },
     {
-      // Nov 18 is void and Nov 17 was listed with another multiplier: the feed's latest round, 1218.50. Not the stored
-      // 1206, and not 3 x 1206.
+      // Nov 18 is void: the feed's latest round, 1218.50. Not the 1206 stored on Nov 17, and not 3 x 1206.
       // 1157.575 > 1157.5, 1181.945 > 1182, 1200.2225 > 1200, 1236.7775 > 1237, 1255.055 > 1255, 1279.425 > 1279.5.
       // 1224 is above 1200's band (to 1206.0302) and below 1237's (from 1230.8458). With strikes from 1206 it would tie
       // 1224.
@@ -506,35 +518,30 @@ const SYNC: Plan = {
       above: [1, 1, 1, 0, 0, 0],
       range: 1,
     },
+    // Missed: nobody lists SYNC on this day, and the token rises 5% over it, from the close of 1224 to 1285.20.
     {
-      // 1162.8 > 1163, 1187.28 > 1187.5, 1205.64 > 1205.5, 1242.36 > 1242.5, 1260.72 > 1260.5, 1285.2 > 1285.
-      // The multiplier is the split's on both days, so stored closes count again.
-      // 1252 is above 1242.5's band (to 1248.7437) and below 1260.5's (from 1254.2289).
       iso: "2026-11-20",
-      plants: [],
-      ref: ["1224", "2026-11-19"],
-      strikes: "1163 1187.5 1205.5 1242.5 1260.5 1285",
-      rounds: [round(1, -7_500, "1245.50"), close(1, -2_750, "1252"), round(1, 1_950, "1258.40")],
-      above: [1, 1, 1, 1, 0, 0],
-      range: 2,
+      rounds: [round(1, -7_500, "1262.30"), round(1, -2_750, "1279.60"), ref(1, 250, "1285.20")],
     },
     {
-      // 1189.4 > 1189.5, 1214.44 > 1214.5, 1233.22 > 1233, 1270.78 > 1271, 1289.56 > 1289.5, 1314.6 > 1314.5.
+      // Nov 20 was missed: the feed's latest round, 1285.20, with the 5% in it. Not the close of Nov 19, 1224.
+      // 1220.94 > 1221, 1246.644 > 1246.5, 1265.922 > 1266, 1304.478 > 1304.5, 1323.756 > 1324, 1349.46 > 1349.5.
+      // 1256 is above 1246.5's band (to 1252.7638) and below 1266's (from 1259.7015): under both range edges. With
+      // strikes from 1224 the upper edge would be 1242.5, and the same price above both.
       // A new multiplier is scheduled, but for four hours after the bell: later than the hour that counts, so the day
-      // settles. 1250 is above 1233's band (to 1239.1960) and below 1271's (from 1264.6766).
-      // At 20:00 the step takes effect. The share went ex on another day, so the token's price jumps by the 2%, to
-      // 1275, and the next round, 1279, has the jump and a small move in it.
+      // settles. At 20:00 the step takes effect. The share went ex on another day, so the token's price jumps by the
+      // 2%, to 1281.12, and the next round, 1279, has the jump and a small move in it.
       iso: "2026-11-23",
-      plants: ["change-later-than-an-hour-after-the-bell"],
-      ref: ["1252", "2026-11-20"],
-      strikes: "1189.5 1214.5 1233 1271 1289.5 1314.5",
-      rounds: [round(1, -4_700, "1256.30"), close(1, -1_600, "1250"), ref(1, 14_420, "1279")],
-      above: [1, 1, 1, 0, 0, 0],
-      range: 1,
+      plants: ["reference-after-a-missed-day", "change-later-than-an-hour-after-the-bell"],
+      ref: ["1285.20", "feed"],
+      strikes: "1221 1246.5 1266 1304.5 1324 1349.5",
+      rounds: [round(1, -4_700, "1262.40"), close(1, -1_600, "1256"), ref(1, 14_420, "1279")],
+      above: [1, 1, 0, 0, 0, 0],
+      range: 0,
     },
     {
-      // Nov 23's close was stored with another multiplier: the feed's latest round, 1279. Not the stored 1250, which
-      // misses the jump, and not 1250 x 1.02 = 1275.
+      // Nov 23 is not void, but it was listed with another multiplier: the feed's latest round, 1279. Not the stored
+      // 1256, which misses the jump, and not 1256 x 1.02 = 1281.12.
       // 1215.05 > 1215, 1240.63 > 1240.5, 1259.815 > 1260, 1298.185 > 1298, 1317.37 > 1317.5, 1342.95 > 1343.
       // 1290 is above 1260's band (to 1266.3317) and below 1298's (from 1291.5423).
       iso: "2026-11-24",
@@ -556,14 +563,16 @@ const SYNC: Plan = {
       above: [1, 1, 0, 0, 0, 0],
       range: 0,
     },
+    { iso: "2026-11-27", rounds: [ref(1, -1_200, "1258")] },
     {
-      // 1198.9 > 1199, 1224.14 > 1224, 1243.07 > 1243, 1280.93 > 1281, 1299.86 > 1300, 1325.1 > 1325.
-      // 1260 is above 1243's band (to 1249.2462) and below 1281's (from 1274.6269).
+      // Nov 27 was not listed: the feed's latest round after its bell, 1258. Not the close of Nov 25, 1262.
+      // 1195.1 > 1195, 1220.26 > 1220.5, 1239.13 > 1239, 1276.87 > 1277, 1295.74 > 1295.5, 1320.9 > 1321.
+      // 1260 is above 1239's band (to 1245.2261) and below 1277's (from 1270.6468).
       // The day settles at 301 and Dec 1 is listed at 360, both before the dividend step at 1,800.
       iso: "2026-11-30",
-      plants: ["reference-across-an-early-close"],
-      ref: ["1262", "2026-11-25"],
-      strikes: "1199 1224 1243 1281 1300 1325",
+      plants: ["reference-after-an-early-close"],
+      ref: ["1258", "feed"],
+      strikes: "1195 1220.5 1239 1277 1295.5 1321",
       rounds: [round(1, -5_300, "1253.50"), close(1, -1_850, "1260"), round(1, 2_100, "1266.40")],
       above: [1, 1, 1, 0, 0, 0],
       range: 1,
@@ -579,7 +588,7 @@ const SYNC: Plan = {
       dayVoid: "CORP_ACTION",
     },
     {
-      // Dec 1 is void and Nov 30 was listed with the older multiplier: the feed's latest round, 1273.
+      // Dec 1 is void: the feed's latest round at the late listing, 1273.
       // 1209.35 > 1209.5, 1234.81 > 1235, 1253.905 > 1254, 1292.095 > 1292, 1311.19 > 1311, 1336.65 > 1336.5.
       // 1275.50 is above 1254's band (to 1260.3015) and below 1292's (from 1285.5721). With strikes from 1260 it would
       // tie 1279.
@@ -603,18 +612,19 @@ const SYNC: Plan = {
       rounds: [
         round(1, -2_400, "1277"),
         close(2, -240, misscaled("1278.40")),
-        round(2, 95, "1278.40"),
+        ref(2, 95, "1278.40"),
       ],
       stored: 0n,
       dayVoid: "BAD_PRICE",
     },
     {
-      // Dec 3 is void: the close of Dec 2 again, 1275.50, and the same strikes.
-      // 1283 is above 1256.5's band (to 1262.8141) and below 1294.5's (from 1288.0597).
+      // Dec 3 is void: the feed's latest round, 1278.40, right-scaled by then. Not the close of Dec 2, 1275.50.
+      // 1214.48 > 1214.5, 1240.048 > 1240, 1259.224 > 1259, 1297.576 > 1297.5, 1316.752 > 1317, 1342.32 > 1342.5.
+      // 1283 is above 1259's band (to 1265.3266) and below 1297.5's (from 1291.0448).
       iso: "2026-12-04",
-      plants: ["reference-over-a-void-day"],
-      ref: ["1275.50", "2026-12-02"],
-      strikes: "1211.5 1237 1256.5 1294.5 1314 1339.5",
+      plants: ["reference-after-a-void-day"],
+      ref: ["1278.40", "feed"],
+      strikes: "1214.5 1240 1259 1297.5 1317 1342.5",
       rounds: [round(2, -4_900, "1276.50"), close(2, -1_350, "1283"), round(2, 1_250, "1289.50")],
       above: [1, 1, 1, 0, 0, 0],
       range: 1,
@@ -628,8 +638,6 @@ const window = windowEnding("2026-12-04", 12);
 const sessions = sessionsForWindow(window);
 const roundsFrom = sessions[0]?.openTs as number;
 const bellOf = (iso: string): number => calendar.sessionFor(iso)?.closeTs as number;
-/** The session before the window: the opening day is listed after its bell. */
-const beforeWindow = sessions[sessions.findIndex((s) => s.listed) - 1]?.iso as string;
 /** 2026-07-06, 10:00 New York. */
 const LAUNCH_TS = 1_783_346_400;
 
@@ -682,14 +690,11 @@ function feedOf(plan: Plan): Feed {
 
   let last = { phase: 1n, updatedAt: roundsFrom + 600, answer: price8(plan.startUsd) };
   write(1n, last);
-  const days: Pick<Day, "iso" | "rounds" | "silent">[] = [
-    { iso: beforeWindow, rounds: [plan.openingRef] },
-    ...plan.days,
-  ];
-  days.forEach(({ iso, rounds: planted, silent }, i) => {
-    const before = days[i - 1]?.iso ?? "";
-    if (silent) closes.set(iso, closes.get(before) as bigint);
-    planted.forEach((r, k) => {
+  plan.days.forEach((day, i) => {
+    const { iso } = day;
+    const silent = day.strikes !== undefined && day.silent;
+    if (silent) closes.set(iso, closes.get(plan.days[i - 1]?.iso ?? "") as bigint);
+    day.rounds.forEach((r, k) => {
       const now = { phase: r.phase, updatedAt: bellOf(iso) + r.at, answer: r.answer };
       if (k === 0 && !silent) for (const p of between(last, now)) write(last.phase, p);
       const id = write(r.phase, now, r.seen === undefined ? undefined : bellOf(iso) + r.seen);
@@ -766,6 +771,7 @@ export function syntheticDataset(): Dataset {
     };
   });
   const plans = [SYNA, SYNB, SYNC];
+  const isListed = (iso: string) => window.days.some((s) => s.iso === iso);
   const feeds = new Map(plans.map((p) => [p, feedOf(p)]));
   const perTicker = <V>(value: (p: Plan) => V): Record<string, V> =>
     Object.fromEntries(plans.map((p) => [p.ticker, value(p)]));
@@ -786,9 +792,16 @@ export function syntheticDataset(): Dataset {
       },
       collectorVersion: "synthetic-1",
       rpcKind: "none",
+      missed: plans.flatMap((p) =>
+        p.days
+          .filter((day) => day.strikes === undefined && isListed(day.iso))
+          .map(({ iso }) => ({ ticker: p.ticker, iso })),
+      ),
       cases: plans.flatMap((p) =>
-        p.days.map((day, i) =>
-          caseOf(p, day, p.days[i - 1]?.iso ?? beforeWindow, feeds.get(p) as Feed),
+        p.days.flatMap((day, i) =>
+          day.strikes === undefined
+            ? []
+            : [caseOf(p, day, p.days[i - 1]?.iso ?? "", feeds.get(p) as Feed)],
         ),
       ),
     },
@@ -796,11 +809,13 @@ export function syntheticDataset(): Dataset {
     blocks,
     rounds: perTicker((p) => (feeds.get(p) as Feed).rounds),
     tokens: perTicker((p) =>
-      blocks.map((b) => ({
-        iso: b.iso,
-        listing: tokenAt(p, b.listing.ts),
-        settlement: tokenAt(p, b.settlement.ts),
-      })),
+      blocks
+        .filter((b) => p.days.some((day) => day.iso === b.iso && day.strikes !== undefined))
+        .map((b) => ({
+          iso: b.iso,
+          listing: tokenAt(p, b.listing.ts),
+          settlement: tokenAt(p, b.settlement.ts),
+        })),
     ),
   };
 }

@@ -232,6 +232,24 @@ describe("verifyDataset: contents that were already wrong when the hashes were t
     ]);
   });
 
+  test("a missed token-day has no token line, and must name a ticker and a listed day", () => {
+    const missed = (iso: string, ticker = "AAA", drop = true) =>
+      errorsOf((d) => {
+        d.manifest.missed = [{ ticker, iso }];
+        if (drop) d.tokens.AAA?.pop();
+      });
+    expect(missed("2026-11-18")).toEqual([]);
+    expect(missed("2026-11-18", "AAA", false)).toEqual([
+      "tokens/AAA.jsonl: needs one line for each listed day, in order",
+    ]);
+    expect(missed("2026-11-16", "AAA", false)).toEqual([
+      "manifest.json: missed names AAA 2026-11-16, which is not a token-day of this dataset",
+    ]);
+    expect(missed("2026-11-18", "BBB", false)).toEqual([
+      "manifest.json: missed names BBB 2026-11-18, which is not a token-day of this dataset",
+    ]);
+  });
+
   test("a settling block outside closeTs + 301 to closeTs + 7,200", () => {
     const settlesAt = (s: number) =>
       errorsOf((d) => {
