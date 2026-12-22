@@ -113,7 +113,7 @@ const exits = [
         contract: "Settlement oracle",
         fn: "settleClose(token, dayId, roundId)",
         file: "SettlementOracle.sol",
-        who: "Anyone. No fee and no price data: the call names a Chainlink round and the oracle checks it against the feed. The caller receives the close bounty.",
+        who: "Anyone. No fee and no price data: the call names a Chainlink round and the oracle checks it against the feed. The caller is credited a close bounty as far as the bounty fund allows, and collects it with `claimBounty`.",
         when: "After the session close (`closeTs`) until 2 hours (7,200 s) after it, while the day is not final. The day is final at once. `roundId` must be the last round of the token's Chainlink proxy (`clFeed` in the factory's `dayInfo(token, dayId)`) written at or before `closeTs`; any other id reverts. To find it, read `latestRoundData()` on the proxy and step back with `getRoundData(roundId)` until `updatedAt` is at or before `closeTs`. Round ids are `phase << 64 | n`; if round 1 of the current phase was written after `closeTs`, look in the phase before it. The price is the Chainlink price at the bell, accurate to ±0.5%.",
       },
       {

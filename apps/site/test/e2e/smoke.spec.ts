@@ -172,6 +172,20 @@ test("1. the paper desk in a live build makes no request to anvil or the API", a
   expect(urls.filter((u) => u.includes(":18701") || u.includes(":18702"))).toEqual([]);
 });
 
+test("1b. a live build's paper links open the paper terminal, whose own links stay on it", async ({
+  page,
+}) => {
+  await page.goto("/field/faq");
+  const links = page.getByRole("link", { name: /^Open the paper terminal/ });
+  await expect(links).toHaveCount(2); // the chapter's and the footer's
+  for (const link of await links.all()) await expect(link).toHaveAttribute("href", "/paper/nvda");
+  await links.last().click();
+  await expect(page).toHaveURL(/\/paper\/nvda$/);
+  await page.getByRole("link", { name: /^−3% strike/ }).click();
+  await expect(page).toHaveURL(/\/paper\/nvda\?level=-300$/);
+  await expect(page.getByText("Paper", { exact: true }).first()).toBeVisible();
+});
+
 test("2. terminal: connect, switch chain, live prices and a quote at a block", async ({ page }) => {
   await openTerminal(page);
   await expect(ticket(page).getByRole("button", { name: /^Yes\s*\d+(\.\d+)?¢$/ })).toBeVisible();

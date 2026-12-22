@@ -374,6 +374,26 @@ describe("site copy check, hyphens and attributes", () => {
   });
 });
 
+describe("site copy check, retired wording", () => {
+  test("what the Chainlink settlement replaced is refused, across line breaks too", () => {
+    for (const phrase of [
+      "submitted price",
+      "submission window",
+      "signed update",
+      "move from the open",
+      "ninety-six",
+      "fallback submission",
+    ])
+      expect(copyHits("a.js", `const a = "The ${phrase}s of a day";`).map((h) => h.hit)).toEqual([
+        phrase,
+      ]);
+    expect(
+      copyHits("a.jsx", "const p = <p>or on the move from\n   the open</p>;").map((h) => h.hit),
+    ).toEqual(["move from the open"]);
+    expect(copyHits("a.jsx", "const p = <p>Ninety-six daily markets</p>;")).toHaveLength(1);
+  });
+});
+
 describe("nginxHeaders", () => {
   test("refuses values that are unsafe inside an nginx string", () => {
     for (const v of ['a"b', "a\\b", "a$b"]) expect(() => nginxHeaders({ X: v })).toThrow();

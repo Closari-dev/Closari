@@ -48,6 +48,8 @@ export const money = (value) =>
 // The launch strike template (Chainlink settlement spec C13), in bps from the reference; +1.5% by default.
 export const strikeLevels = [-500, -300, -150, 150, 300, 500];
 export const defaultLevel = 150;
+// One trading day of the launch template: every strike level and one range market on each token.
+export const dailyMarkets = universe.length * (strikeLevels.length + 1);
 export const pctOffset = (level) =>
   (level > 0 ? "+" : "−") + Math.abs(level / 100) + "%";
 
@@ -129,10 +131,12 @@ export function marketPath(market, outcome) {
     params.set("level", String(market.offset));
   if (outcome !== undefined) params.set("outcome", String(outcome));
   const query = params.toString();
+  // A live build gives /terminal to the live desk and keeps this one at /paper, so links on /paper stay there.
+  const desk = globalThis.location?.pathname.startsWith("/paper")
+    ? "/paper/"
+    : "/terminal/";
   return (
-    "/terminal/" +
-    market.asset.ticker.toLowerCase() +
-    (query ? "?" + query : "")
+    desk + market.asset.ticker.toLowerCase() + (query ? "?" + query : "")
   );
 }
 export function chances(market, inventory = []) {
