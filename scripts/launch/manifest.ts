@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calendar, lmsr } from "@closari/core";
-import { type Address, isAddress } from "viem";
+import { type Address, formatUnits, isAddress } from "viem";
 import { z } from "zod";
 import pinnedAssets from "../../contracts/config/assets.4663.json";
 import { CAPS } from "./caps.ts";
@@ -26,7 +26,21 @@ const PINNED_FILE = "contracts/config/assets.4663.json";
 const PINNED: Readonly<Record<string, { token: string; clFeed: string }>> = pinnedAssets.assets;
 
 const MIN_TIMELOCK_DELAY = 172_800;
+const MAX_TIMELOCK_DELAY = 30 * 86_400;
 const REPLAY_ENDS_DAYS_BEFORE_LAUNCH = 7;
+const LAUNCH_PERIOD_MAX_DAYS = 30;
+/** One $CLSR. A lower tier is taken for an amount in whole tokens. */
+const MIN_TIER = 10n ** 18n;
+/** 10,000,000 USDG. More is taken for an amount in the wrong unit. */
+const MAX_SEED = 10_000_000_000_000n;
+/** What the seed has to spare over the least that the pool's limits ask for: the pool's value moves with the markets. */
+const SEED_MARGIN_PERCENT = 10;
+/**
+ * The lowest reference price for which the RANGE edges are checked against the tie bands: 50 USD. Under it the tick rounds
+ * more coarsely, and the factory may skip a RANGE market that this check accepted. Edges that pass here pass at every
+ * higher price.
+ */
+const LEAST_REFERENCE_PRICE8 = 5_000_000_000n;
 /** Every value a template entry may take lies strictly between minus this and this (MarketFactory._checkBps). */
 const TEMPLATE_BPS_LIMIT = 10_000;
 /**
@@ -40,6 +54,11 @@ export const MIN_BUDGET = BigInt(
     .ceil()
     .toFixed(0),
 );
+/**
+ * The largest budget with which the factory opens every market. A market has two outcomes or more, so its lowest opening
+ * price is 50% at most; a market whose b is above B_MAX is skipped as well.
+ */
+export const MAX_BUDGET = BigInt(lmsr.Dec.ln(2).mul(CORE.B_MAX.toString()).floor().toFixed(0));
 
 // ---------------------------------------------------------------------------------------------------------- shape
 
@@ -91,9 +110,8 @@ const BPS_LIST = "must be a list of whole numbers of basis points";
 const bpsList = open(z.array(open(z.int(BPS_LIST), BPS_LIST)), BPS_LIST);
 const DATE = "must be a date, such as 2027-02-17";
 const date = open(z.iso.date(DATE), DATE);
-// Some explorers' keys are capitals and digits only, so a long run of both without a break is not taken for a name.
 const env = matching(
-  /^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$/,
+  /^[A-Z][A-Z0-9_]{1,62}$/,
   "must be the name of an environment variable, such as RPC_4663, never its value",
 );
 const host = matching(
@@ -160,7 +178,9 @@ export const manifestSchema = section({
     seed: multisig("pool-seeding"),
   }),
   timelock: section({
-    delaySeconds: whole(0).describe(`timelock delay, ${MIN_TIMELOCK_DELAY} seconds or more`),
+    delaySeconds: whole(0).describe(
+      `timelock delay, ${MIN_TIMELOCK_DELAY} to ${MAX_TIMELOCK_DELAY} seconds`,
+    ),
   }),
   clsr: section({
     stakingDeployer: address.describe(
@@ -250,7 +270,7 @@ export const manifestSchema = section({
     replay: signed("the replay on the launch window", {
       reportHash: reportHash("the replay report"),
       windowEnd: date.describe(
-        `end of its window, ${REPLAY_ENDS_DAYS_BEFORE_LAUNCH} days before the launch date`,
+        `end of its window, the newest full trading day ${REPLAY_ENDS_DAYS_BEFORE_LAUNCH} days or more before the launch date`,
       ),
     }),
     realWalletTest: signed("the test run with real wallets", {}),
@@ -333,30 +353,63 @@ function faultLines(error: z.ZodError): string[] {
   return [...new Set(lines)];
 }
 
+const faulty = (lines: string[]) =>
+  new Error(`the launch manifest has faults:\n  ${lines.join("\n  ")}`);
+
 /** Checks the shape of a manifest. Throws with every fault at once; an error never repeats a value. */
 export function parseManifest(json: unknown): LaunchManifest {
   const parsed = manifestSchema.safeParse(json);
   if (parsed.success) return parsed.data;
-  throw new Error(`the launch manifest has faults:\n  ${faultLines(parsed.error).join("\n  ")}`);
+  throw faulty(faultLines(parsed.error));
 }
 
-/** Reads a manifest file and checks its shape. */
+/** The paths of the keys that an object of this JSON text holds twice. JSON.parse keeps the last one and hides the others. */
+function repeatedKeys(text: string): Path[] {
+  const found: Path[] = [];
+  /** The open objects and lists, each with the key or the index it is at. */
+  const around: { at: string | number; seen: Set<string> }[] = [];
+  for (const [token, colon] of text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}[\],]/g)) {
+    const inside = around.at(-1);
+    if (token === "{") around.push({ at: "", seen: new Set() });
+    else if (token === "[") around.push({ at: 0, seen: new Set() });
+    else if (token === "}" || token === "]") around.pop();
+    else if (token === ",") {
+      if (typeof inside?.at === "number") inside.at++;
+    } else if (colon && inside) {
+      const key: string = JSON.parse(token.slice(0, -colon.length));
+      inside.at = key;
+      if (inside.seen.has(key)) found.push(around.map(({ at }) => at));
+      inside.seen.add(key);
+    }
+  }
+  return found;
+}
+
+/**
+ * Reads a manifest file and checks its shape. The text itself is searched for secrets and for keys given twice, because
+ * nothing after JSON.parse sees what it drops.
+ */
 export function loadManifest(path: string): LaunchManifest {
   let content: string;
   try {
-    content = readFileSync(path, "utf8");
+    content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
   } catch (e) {
     const code = (e as { code?: unknown }).code;
     throw new Error(`cannot read the launch manifest ${path}: ${code ?? "unknown error"}`);
   }
+  const secret = secretIn(content);
+  const faults = secret ? [`manifest: ${secret}`] : [];
   let json: unknown;
   try {
-    json = JSON.parse(content.replace(/^\uFEFF/, ""));
+    json = JSON.parse(content);
   } catch {
     // The parser's own message quotes the text around the fault, which may be a secret.
-    throw new Error("the launch manifest is not valid JSON");
+    throw faulty([...faults, "manifest: is not valid JSON"]);
   }
-  return parseManifest(json);
+  for (const key of repeatedKeys(content)) faults.push(`${itemOf(key)}: is given twice`);
+  if (faults.length === 0) return parseManifest(json);
+  const { error } = manifestSchema.safeParse(json);
+  throw faulty([...new Set([...faults, ...(error ? faultLines(error) : [])])]);
 }
 
 const jsonSchema = () => z.toJSONSchema(manifestSchema, { target: "draft-07" });
@@ -415,8 +468,11 @@ function collector() {
       team(item, `${value} is outside the contract's bounds, ${least} to ${most}`);
   };
   const opensMarkets = (item: string, budget: string) => {
-    if (!isPlaceholder(budget) && BigInt(budget) < MIN_BUDGET)
+    if (isPlaceholder(budget)) return;
+    if (BigInt(budget) < MIN_BUDGET)
       team(item, `${budget} is too small: under ${MIN_BUDGET} the factory may skip markets`);
+    if (BigInt(budget) > MAX_BUDGET)
+      team(item, `${budget} is too large: above ${MAX_BUDGET} the factory may skip markets`);
   };
   return { problems, team, tooling, atMost, within, opensMarkets };
 }
@@ -434,11 +490,34 @@ const filled = <T>(list: readonly T[] | Placeholder): Exclude<T, Placeholder>[] 
     ? []
     : (list as readonly T[]).filter((v): v is Exclude<T, Placeholder> => !isPlaceholder(v));
 
-function checkMultisigs({ multisigs }: LaunchManifest, { team }: Collector) {
-  for (const [role, { owners, threshold }] of Object.entries(multisigs)) {
+function checkVariables({ chain, service }: LaunchManifest, { team }: Collector) {
+  const { explorerUrl, explorerApiKeyEnv } = chain.verification;
+  const { criticalWebhookEnv, warnWebhookEnv } = service.alerts;
+  if (same(chain.rpcEnv, chain.rpcSecondaryEnv))
+    team("chain.rpcSecondaryEnv", "must differ from chain.rpcEnv: it is another provider's URL");
+  if ((explorerUrl === undefined) !== (explorerApiKeyEnv === undefined))
+    team(
+      `chain.verification.${explorerUrl === undefined ? "explorerUrl" : "explorerApiKeyEnv"}`,
+      "is missing: the explorer's URL and the variable of its key are given together, or neither",
+    );
+  if (same(criticalWebhookEnv, warnWebhookEnv))
+    team(
+      "service.alerts.warnWebhookEnv",
+      "must differ from service.alerts.criticalWebhookEnv, which pages the on-call",
+    );
+}
+
+function checkMultisigs({ deployer, multisigs }: LaunchManifest, { team }: Collector) {
+  for (const [role, { address, owners, threshold }] of Object.entries(multisigs)) {
     const signers = filled(owners).map((a) => a.toLowerCase());
     if (new Set(signers).size < signers.length)
       team(`multisigs.${role}.owners`, "lists a signer twice");
+    if (signers.some((s) => same(s, address)))
+      team(`multisigs.${role}.owners`, "lists the multisig as its own signer");
+    if (signers.some((s) => same(s, deployer)))
+      team(`multisigs.${role}.owners`, "lists the deployer, which is retired after the deploy");
+    if (!isPlaceholder(threshold) && threshold < 2)
+      team(`multisigs.${role}.threshold`, "must be 2 or more: one key alone must not be enough");
     if (!isPlaceholder(owners) && !isPlaceholder(threshold) && threshold > owners.length)
       team(
         `multisigs.${role}.threshold`,
@@ -448,6 +527,8 @@ function checkMultisigs({ multisigs }: LaunchManifest, { team }: Collector) {
   const { owner, guardian } = multisigs;
   if (same(owner.address, guardian.address))
     team("multisigs.guardian.address", "is the owner multisig's address");
+  if (filled(guardian.owners).some((g) => same(g, owner.address)))
+    team("multisigs.guardian.owners", "lists the owner multisig as a signer");
   const ownerSigners = filled(owner.owners);
   const shared = filled(guardian.owners).filter((g) => ownerSigners.some((o) => same(g, o)));
   if (shared.length)
@@ -457,9 +538,14 @@ function checkMultisigs({ multisigs }: LaunchManifest, { team }: Collector) {
     );
 }
 
+const isDelay = (seconds: number | Placeholder): seconds is number =>
+  !isPlaceholder(seconds) && seconds >= MIN_TIMELOCK_DELAY && seconds <= MAX_TIMELOCK_DELAY;
 function checkTimelock({ timelock: { delaySeconds } }: LaunchManifest, { team }: Collector) {
-  if (!isPlaceholder(delaySeconds) && delaySeconds < MIN_TIMELOCK_DELAY)
-    team("timelock.delaySeconds", `must be ${MIN_TIMELOCK_DELAY} (48 hours) or more`);
+  if (!isPlaceholder(delaySeconds) && !isDelay(delaySeconds))
+    team(
+      "timelock.delaySeconds",
+      `must be ${MIN_TIMELOCK_DELAY} (48 hours) to ${MAX_TIMELOCK_DELAY} (30 days), in seconds`,
+    );
 }
 
 /** $CLSR may be missing: mainnet can launch before the token does. */
@@ -476,17 +562,29 @@ function checkStaking({ deployer, clsr, staking: { tiers } }: LaunchManifest, { 
     return;
   }
   const steps = filled(tiers).map((t) => BigInt(t));
-  if (steps.some((t, i) => t <= (steps[i - 1] ?? 0n)))
-    team("staking.tiers", "must rise strictly, with the lowest above zero");
+  if (steps.some((t, i) => t <= (steps[i - 1] ?? -1n))) team("staking.tiers", "must rise strictly");
+  if (steps.some((t) => t < MIN_TIER))
+    team("staking.tiers", `must each be ${MIN_TIER} (1 $CLSR) or more: they are in base units`);
 }
 
 function checkFees({ fees, launchDate }: LaunchManifest, { team, atMost }: Collector) {
   atMost("fees.baseFeeBps", fees.baseFeeBps, CORE.MAX_BASE_FEE_BPS);
   atMost("fees.rampMaxBps", fees.rampMaxBps, CORE.MAX_RAMP_BPS);
   atMost("fees.launchPeriod.baseFeeBps", fees.launchPeriod.baseFeeBps, CORE.MAX_BASE_FEE_BPS);
-  const { endDate } = fees.launchPeriod;
-  if (!isPlaceholder(launchDate) && !isPlaceholder(endDate) && endDate <= launchDate)
-    team("fees.launchPeriod.endDate", `must be after the launch date, ${launchDate}`);
+  const { baseFeeBps, endDate } = fees.launchPeriod;
+  if (!isPlaceholder(baseFeeBps) && !isPlaceholder(fees.baseFeeBps) && baseFeeBps > fees.baseFeeBps)
+    team(
+      "fees.launchPeriod.baseFeeBps",
+      `${baseFeeBps} is above the base fee, ${fees.baseFeeBps}, which takes over after it`,
+    );
+  if (isPlaceholder(launchDate) || isPlaceholder(endDate)) return;
+  const days = calendar.dayIdOf(endDate) - calendar.dayIdOf(launchDate);
+  if (days <= 0) team("fees.launchPeriod.endDate", `must be after the launch date, ${launchDate}`);
+  if (days > LAUNCH_PERIOD_MAX_DAYS)
+    team(
+      "fees.launchPeriod.endDate",
+      `must be ${LAUNCH_PERIOD_MAX_DAYS} days or less after the launch date, ${launchDate}`,
+    );
 }
 
 function checkBountiesAndPool({ bounties, pool }: LaunchManifest, { atMost }: Collector) {
@@ -503,16 +601,21 @@ function checkBountiesAndPool({ bounties, pool }: LaunchManifest, { atMost }: Co
  * HousePool.allocate: a market's budget stays within maxBudgetBps of the pool's value, and the sum of the open ones within
  * maxReservedBps. The factory skips a market that the pool refuses, so a seed that is too small lists only part of a day.
  */
-function checkSeed({ pool, template, assets, canary }: LaunchManifest, { problems }: Collector) {
+function checkSeed({ pool, template, assets, canary }: LaunchManifest, collect: Collector) {
+  const { problems, team } = collect;
   const { seedAmount, limits } = pool;
   const { maxBudgetBps, maxReservedBps } = limits;
   const { strikeBps, edgeBps } = template;
+  if (!isPlaceholder(seedAmount) && BigInt(seedAmount) > MAX_SEED)
+    team("pool.seedAmount", `must be ${MAX_SEED} (10,000,000 USDG) or less: USDG has 6 decimals`);
   if (isPlaceholder(seedAmount) || isPlaceholder(maxBudgetBps) || isPlaceholder(maxReservedBps))
     return;
   if (isPlaceholder(strikeBps) || isPlaceholder(edgeBps)) return;
-  /** The pool value at which `budget` is `bps` of it, rounded up. */
-  const valueFor = (budget: bigint, bps: number) =>
-    (budget * BigInt(POOL.BPS) + BigInt(bps) - 1n) / BigInt(bps);
+  /** The pool value at which `budget` is `bps` of it, with the margin, rounded up. */
+  const valueFor = (budget: bigint, bps: number) => {
+    const by = BigInt(bps) * 100n;
+    return (budget * BigInt(POOL.BPS) * BigInt(100 + SEED_MARGIN_PERCENT) + by - 1n) / by;
+  };
   /** What the seed falls short of when each token of a day gets one of `budgets`; null when it is enough. */
   const shortfall = (budgets: readonly LaunchManifest["canary"][]): string | null => {
     const day = budgets.flatMap((b) => [
@@ -532,7 +635,8 @@ function checkSeed({ pool, template, assets, canary }: LaunchManifest, { problem
     return (
       `the largest market needs a seed of ${forOne} (less with a higher pool.limits.maxBudgetBps, ` +
       `at most ${POOL.MAX_BUDGET_BPS_CAP}), and a full day of ${day.length} markets needs ${forDay} ` +
-      `(less with fewer launch tokens, or a higher pool.limits.maxReservedBps, at most ${POOL.MAX_RESERVED_BPS_CAP})`
+      `(less with fewer launch tokens, or a higher pool.limits.maxReservedBps, at most ${POOL.MAX_RESERVED_BPS_CAP}); ` +
+      `both amounts have ${SEED_MARGIN_PERCENT}% to spare`
     );
   };
   const tokens = Object.values(assets);
@@ -567,6 +671,48 @@ function checkTemplate({ template: { strikeBps, edgeBps } }: LaunchManifest, { t
     team("template", "needs at least one strike or edge");
   list("template.strikeBps", strikeBps, FACTORY.MAX_STRIKES);
   list("template.edgeBps", edgeBps, FACTORY.MAX_EDGES);
+}
+
+/**
+ * MarketFactory._narrowBucket: a RANGE market with an inner bucket under three tie bands is skipped. The factory measures
+ * the edges after it rounds them to the tick, which moves each by half a tick at most, so a bucket may be up to a tick
+ * narrower than the template says.
+ */
+function checkRange({ template: { edgeBps }, assets }: LaunchManifest, { team }: Collector) {
+  if (isPlaceholder(edgeBps)) return;
+  const edges = filled(edgeBps);
+  if (edges.length < edgeBps.length) return;
+  const at = "at a reference price of 50 USD";
+  // Prices times 20,000, so that half a tick is a whole number.
+  const halfTick = 10_000n * BigInt(pinnedAssets.tickPrice8);
+  const edge = (bps: number) => 2n * LEAST_REFERENCE_PRICE8 * BigInt(10_000 + bps);
+  const [only] = edges;
+  if (edges.length === 1 && only !== undefined && edge(only) < halfTick)
+    team("template.edgeBps", `${only} rounds to zero ${at}, and no RANGE market opens`);
+  const tooClose = (band: number): string =>
+    edges
+      .flatMap((high, i) => {
+        const low = edges[i - 1];
+        if (low === undefined || low >= high) return []; // edges that do not rise are named on their own
+        const width = edge(high) - edge(low) - 2n * halfTick;
+        const wide = width * 10_000n >= 3n * BigInt(band) * (edge(high) - halfTick);
+        return wide ? [] : [`${low} and ${high}`];
+      })
+      .join(", ");
+  const tickers = new Map<string, string[]>();
+  for (const [ticker, { tieBandBps: band }] of Object.entries(assets)) {
+    // A band outside the contract's bounds is named on its own.
+    if (isPlaceholder(band) || band < CORE.MIN_TIE_BAND_BPS || band > CORE.MAX_TIE_BAND_BPS)
+      continue;
+    const pairs = tooClose(band);
+    if (pairs) tickers.set(pairs, [...(tickers.get(pairs) ?? []), ticker]);
+  }
+  for (const [pairs, of] of tickers)
+    team(
+      "template.edgeBps",
+      `${pairs} are too close for the tie band of ${of.join(", ")}: the factory opens no RANGE market with a ` +
+        `bucket under three tie bands, here ${at} and with the tick's rounding`,
+    );
 }
 
 function checkAssets({ assets }: LaunchManifest, collect: Collector) {
@@ -629,11 +775,21 @@ function checkSignoffs({ signoffs, launchDate }: LaunchManifest, { team, tooling
       "signoffs.halt.secondsBeforeClose",
       `differs from the code, which halts ${CORE.HALT_BEFORE_CLOSE} seconds before the close`,
     );
-  if (isPlaceholder(launchDate) || isPlaceholder(replay.windowEnd)) return;
+  if (isPlaceholder(launchDate)) return;
+  for (const [what, { date }] of Object.entries(signoffs))
+    if (!isPlaceholder(date) && date > launchDate)
+      team(`signoffs.${what}.date`, `${date} is after the launch date, ${launchDate}`);
+  if (isPlaceholder(replay.windowEnd) || !inTable(launchDate, launchDate)) return;
+  const item = "signoffs.replay.windowEnd";
   const days = REPLAY_ENDS_DAYS_BEFORE_LAUNCH;
-  const end = calendar.isoOf(calendar.dayIdOf(launchDate) - days);
-  if (replay.windowEnd !== end)
-    team("signoffs.replay.windowEnd", `must be ${end}, ${days} days before the launch date`);
+  // The same day as launchWindowEnd in the replay (M8 spec §6.2).
+  const end = sessionUpTo(calendar.dayIdOf(launchDate) - days, (s) => !s.early);
+  if (!end) tooling(item, `cannot be checked: the right day is before ${TABLE}`);
+  else if (replay.windowEnd !== end.iso)
+    team(
+      item,
+      `must be ${end.iso}, the newest full trading day ${days} days or more before the launch date`,
+    );
 }
 
 const TABLE = `core's calendar table (${calendar.COVERED_FROM} to ${calendar.COVERED_TO})`;
@@ -641,6 +797,18 @@ const inTable = (from: string, to: string): boolean =>
   from >= calendar.COVERED_FROM && to <= calendar.COVERED_TO;
 const quarterOf = (iso: string): string =>
   `${iso.slice(0, 4)}Q${Math.ceil(Number(iso.slice(5, 7)) / 3)}`;
+/** The newest session that `fits`, on day `dayId` or before; null when the calendar table starts after it. */
+function sessionUpTo(
+  dayId: number,
+  fits: (s: calendar.Session) => boolean,
+): calendar.Session | null {
+  for (let d = dayId; ; d--) {
+    const iso = calendar.isoOf(d);
+    if (!inTable(iso, iso)) return null;
+    const session = calendar.sessionFor(iso);
+    if (session && fits(session)) return session;
+  }
+}
 /** Opening and last day of a quarter written like 2027Q1. */
 function daysOf(quarter: string): [string, string] {
   const year = Number(quarter.slice(0, 4));
@@ -665,9 +833,23 @@ function checkCalendar(m: LaunchManifest, { team, tooling }: Collector) {
   const session = calendar.sessionFor(day);
   if (!session) team("launchDate", `${day} is not a trading day`);
   else if (session.early) team("launchDate", `${day} closes early; it must be a full trading day`);
-  const undecided = isPlaceholder(quarters) || quarters.some(isPlaceholder);
-  if (!undecided && !quarters.includes(quarterOf(day)))
+  if (isPlaceholder(quarters) || quarters.some(isPlaceholder)) return;
+  const numbers = quarters.map((q) => 4 * Number(q.slice(0, 4)) + Number(q.slice(5)));
+  if (numbers.some((n, i) => i > 0 && n !== (numbers[i - 1] ?? 0) + 1))
+    team("calendar.quarters", "must follow each other, oldest to newest, each listed once");
+  if (!quarters.includes(quarterOf(day)))
     team("launchDate", `${day} is in ${quarterOf(day)}, which calendar.quarters does not list`);
+  if (!session) return;
+  // The budgets rise through the timelock, after the canary day closes and before the launch day opens.
+  const { delaySeconds } = m.timelock;
+  const delay = isDelay(delaySeconds) ? delaySeconds : MIN_TIMELOCK_DELAY;
+  const canary = sessionUpTo(session.dayId - 1, (s) => s.closeTs + delay <= session.openTs);
+  if (!canary) tooling("calendar.quarters", `cannot be checked: the canary day is before ${TABLE}`);
+  else if (quarterOf(canary.iso) !== quarterOf(day) && !quarters.includes(quarterOf(canary.iso)))
+    team(
+      "calendar.quarters",
+      `must list ${quarterOf(canary.iso)} too: the canary day is ${canary.iso} at the latest`,
+    );
 }
 
 /** Everything that is missing or wrong in a manifest, all at once, in the order of its sections. */
@@ -678,6 +860,7 @@ export function manifestProblems(m: LaunchManifest): Problem[] {
     if (isPlaceholder(value))
       collect.team(itemOf(path), `not filled in: ${describePath(path, root)}`);
   for (const check of [
+    checkVariables,
     checkMultisigs,
     checkTimelock,
     checkStaking,
@@ -685,6 +868,7 @@ export function manifestProblems(m: LaunchManifest): Problem[] {
     checkBountiesAndPool,
     checkSeed,
     checkTemplate,
+    checkRange,
     checkAssets,
     checkCanary,
     checkSignoffs,
@@ -717,18 +901,38 @@ export function completeManifest(
 // -------------------------------------------------------------------------------------------------------- command
 
 const USAGE = `usage: bun run launch:manifest --check [path]
-         lists what is missing or wrong; without a path it reads the file named by LAUNCH_MANIFEST
+         prints every amount, then lists what is missing or wrong; without a path it reads the file named by LAUNCH_MANIFEST
        bun run launch:manifest --schema [--write]
          prints the JSON Schema, or writes infra/launch/manifest.schema.json`;
 
+const UNITS: [fields: RegExp, symbol: string, decimals: number][] = [
+  [/^staking\.tiers\[/, "CLSR", 18],
+  [/^service\..*Wei$/, "ETH", 18],
+  [/^bounties\.|^canary\.|^pool\.(seedAmount|bountyFund)$|^assets\..*\.budget/, "USDG", 6],
+];
+/** Every amount in whole units next to its field, so that a wrong number of zeros shows. */
+function amountLines(m: LaunchManifest): string[] {
+  return leaves(m).flatMap(([path, value]) => {
+    const item = itemOf(path);
+    const [, symbol, decimals] = UNITS.find(([fields]) => fields.test(item)) ?? [];
+    if (!decimals || typeof value !== "string" || isPlaceholder(value)) return [];
+    const [units = "", fraction] = formatUnits(BigInt(value), decimals).split(".");
+    const grouped = units.replace(/\B(?=(\d{3})+$)/g, ",");
+    return [`  ${item}: ${grouped}${fraction ? `.${fraction}` : ""} ${symbol}`];
+  });
+}
+
 function check(path: string, print: (line: string) => void): number {
-  let problems: Problem[];
+  let manifest: LaunchManifest;
   try {
-    problems = manifestProblems(loadManifest(path));
+    manifest = loadManifest(path);
   } catch (e) {
     print((e as Error).message);
     return 1;
   }
+  print("amounts in whole units:");
+  for (const line of amountLines(manifest)) print(line);
+  const problems = manifestProblems(manifest);
   if (problems.length === 0) {
     print("the launch manifest is complete");
     return 0;

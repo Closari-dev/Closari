@@ -463,27 +463,47 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   that holds its API key are given.
 - **Host.** `service.host` is `"shared"`. The hot spare keeps its own field, and the sign-offs gain the rehearsed
   switch-over of the shared host.
-- **Two kinds of fault.** An unknown key, a wrong type, a malformed or zero address, and anything that looks like a
-  private key, a recovery phrase or a URL with credentials refuse the file. A value still marked `REPLACE`, or one that
-  breaks a rule, is listed with who supplies it, all at once. A report hash is written `sha256:<64 hex digits>`.
-- **Rules.** Timelock delay, fees, bounties, pool limits, template, tie band and volatility within the contracts'
-  bounds; tiers strictly rising; owner and guardian multisigs without a shared signer; token, feed and tick as pinned in
-  `contracts/config/assets.4663.json`; canary budgets at or below the launch budgets; the signed fee split and halt equal
-  to the code's; the launch date a full trading day inside the listed quarters and core's calendar table; the replay
-  window ending 7 days before it.
-- **Least budget.** A market opens only when its liquidity reaches 100 shares, and an opening price may be as low as 2%,
-  so 391.202301 USDG is the least budget that opens every market. The manifest refuses less. Measured with `PriorMath` on
-  the 84 markets of the example: 50 and 100 USDG open none, 150 opens 20, 300 opens 59. The canary budget is therefore
-  400 USDG per market (D26).
+- **Two kinds of fault.** An unknown key, a key given twice, a wrong type, a malformed or zero address, and anything that
+  looks like a private key, a recovery phrase, a URL with credentials or another key refuse the file. The file's own text is
+  searched too, because reading JSON drops the earlier of two equal keys. The search may refuse too much, never an address, a
+  date, a variable's name or a labelled hash. A value still marked `REPLACE`, or one that breaks a rule, is listed with who
+  supplies it, all at once. A report hash is written `sha256:<64 hex digits>`.
+- **Rules.** Fees, bounties, pool limits, template, tie band and volatility within the contracts' bounds; token, feed and
+  tick as pinned in `contracts/config/assets.4663.json`; canary budgets at or below the launch budgets; the signed fee split
+  and halt equal to the code's; and:
+  - the timelock delay is 48 hours to 30 days;
+  - each multisig asks for 2 signatures or more, and neither itself nor the deployer is among its signers; the owner and
+    guardian multisigs share no signer, and the owner multisig is no guardian signer;
+  - the two RPC variables differ, and so do the two webhook variables; the explorer's URL and the variable of its key are
+    given together or not at all;
+  - tiers rise strictly and each is 1 $CLSR or more, in base units;
+  - the launch-period base fee is not above the base fee, and it ends 1 to 30 days after the launch date;
+  - no sign-off is dated after the launch date;
+  - the launch date is a full trading day inside core's calendar table. The listed quarters follow each other without a gap
+    and hold the launch date and the latest possible canary day: the newest session whose close, plus the timelock delay, is
+    not after the opening of the launch day;
+  - the replay window ends on the newest full trading day that is 7 days or more before the launch date (§6.2).
+- **RANGE edges against the tie band.** The factory skips a RANGE market when an inner bucket is narrower than three tie
+  bands, measured on edges rounded to the tick. For every asset and every two neighbouring edges, the manifest asks for that
+  width at a reference price of 50 USD, with a whole tick taken off for the rounding. Edges that pass there pass at every
+  higher price; the factory also takes lower prices, and there the check says nothing. With edges at ±1.5%, a tie band of
+  50 bps passes, and one of 100 bps does not.
+- **Amounts.** `--check` prints every amount in whole USDG, CLSR or ETH next to its field, so that a wrong number of zeros
+  shows. The seed is 10,000,000 USDG at most.
+- **Least and largest budget.** A market opens only when its liquidity reaches 100 shares, and an opening price may be as low
+  as 2%, so 391.202301 USDG is the least budget that opens every market. The manifest refuses less. Measured with `PriorMath`
+  on the 84 markets of the example: 50 and 100 USDG open none, 150 opens 20, 300 opens 59. The canary budget is therefore
+  400 USDG per market (D26). Liquidity above 1,000,000 shares is refused as well, so no budget is above 693,147.180559 USDG.
 - **Seed.** The pool takes a market only while its budget is within `maxBudgetBps` of the pool's value and all open budgets
-  are within `maxReservedBps`. The seed must cover both for a full day at the canary budgets, or the manifest has a problem
-  that names the two amounts. The same check at the launch budgets is marked as needed before the budgets are raised, and
-  does not hold back the canary launch. With 12 tokens, 7 markets each and limits of 75 and 4,000 bps:
+  are within `maxReservedBps`. The seed must cover both for a full day at the canary budgets, with 10% to spare, or the
+  manifest has a problem that names the two amounts. The same check at the launch budgets is marked as needed before the
+  budgets are raised, and does not hold back the canary launch. With 12 tokens, 7 markets each and limits of 75 and
+  4,000 bps, the 10% included:
 
   | Budget per market | Largest market | Full day of 84 markets |
   | --- | --- | --- |
-  | 400 USDG (canary) | 53,333.34 USDG | 84,000 USDG |
-  | 2,000 USDG (launch) | 266,666.67 USDG | 420,000 USDG |
+  | 400 USDG (canary) | 58,666.67 USDG | 92,400 USDG |
+  | 2,000 USDG (launch) | 293,333.34 USDG | 462,000 USDG |
 
   A higher `maxBudgetBps` (the code allows 200) lowers the left amount; fewer launch tokens, or a higher `maxReservedBps`
   (the code allows 5,000), lower the right one.
@@ -554,12 +574,13 @@ team item. The live launch check confirms that every address shows verified sour
    `PostDeploy`, verification, and the deployer key is retired.
 3. **Configure.** The owner multisig proposes the launch batch with canary budgets (400 USDG per market, D26); 48 h
    later anyone executes; `PostConfig`; the treasury funds the bounty balance; the seed multisig deposits. The seed must
-   reach the canary amount of §8.1 before the opening day is listed: the factory skips every market the pool refuses.
+   reach the canary amount of §8.1, which has 10% to spare, before the opening day is listed: the factory skips every
+   market the pool refuses.
 4. **Services.** Indexer from the deploy block, API, keeper and hot spare on separate infrastructure, MCP; status
    page shows the cursor at the head; `launch:check --live` passes.
 5. **Canary day.** One trading day at canary budgets, 400 USDG per market. Pass: every token-day settles from a round
    with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn. Then the pool is brought to the launch
-   amount of §8.1, and the owner multisig proposes the real budgets (48 h).
+   amount of §8.1, with the same 10% to spare, and the owner multisig proposes the real budgets (48 h).
 6. **Launch day D.** `LAUNCH_DATE` set; the launch-period base fee in force; its end proposed 48 h ahead of D+14.
 
 `infra/runbook-incidents.md`:

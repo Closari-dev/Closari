@@ -11,6 +11,7 @@ export const CAPS = {
     MIN_TIE_BAND_BPS: 25,
     MAX_TIE_BAND_BPS: 200,
     B_MIN: 100_000_000n,
+    B_MAX: 1_000_000_000_000n,
   },
   "MarketFactory.sol": { MAX_STRIKES: 8, MAX_EDGES: 7, MAX_LISTING_BOUNTY: 5_000_000n },
   "SettlementOracle.sol": { MAX_BOUNTY: 5_000_000n },

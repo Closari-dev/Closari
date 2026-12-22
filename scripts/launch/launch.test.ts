@@ -2,12 +2,14 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { calendar, strikes } from "@closari/core";
 import { type Address, getAddress } from "viem";
 import { CAPS } from "./caps.ts";
 import {
   completeManifest,
   isPlaceholder,
   loadManifest,
+  MAX_BUDGET,
   MIN_BUDGET,
   manifestProblems,
   manifestSchema,
@@ -49,7 +51,7 @@ describe("numbers copied from the contracts", () => {
         read++;
       }
     }
-    expect(read).toBe(21);
+    expect(read).toBe(22);
   });
 
   test("a template entry lies strictly between -10,000 and 10,000 bps, as in _checkBps", () => {
@@ -66,12 +68,30 @@ describe("numbers copied from the contracts", () => {
     expect(b(MIN_BUDGET) >= CAPS["lib/Constants.sol"].B_MIN).toBe(true);
     expect(b(MIN_BUDGET - 1n) >= CAPS["lib/Constants.sol"].B_MIN).toBe(false);
   });
+
+  test("the largest budget: b = budget / ln 2 stays within B_MAX, and 0.01 USDG more does not", () => {
+    expect(MAX_BUDGET).toBe(693_147_180_559n);
+    // The cheapest outcome of a market opens at 50% at most: lnWad(2e18) = 0.693147180559945309e18.
+    const b = (budget: bigint) => (budget * 10n ** 18n) / (693_147_180_559_945_309n + 1n);
+    expect(b(MAX_BUDGET) <= CAPS["lib/Constants.sol"].B_MAX).toBe(true);
+    expect(b(MAX_BUDGET + 10_000n) <= CAPS["lib/Constants.sol"].B_MAX).toBe(false);
+  });
+
+  test("a RANGE market is skipped as in _narrowBucket: an inner bucket under three tie bands", () => {
+    expect(source("MarketFactory.sol")).toContain(
+      "if (width * 10_000 < 3 * uint256(band) * uint256(int256(e[j]))) return true;",
+    );
+  });
 });
 
+/** One address in both accepted spellings. */
+const LOWER = "0xabcdef0123456789abcdef0123456789abcdef01";
+const CHECKSUMMED = getAddress(LOWER);
 // Built at run time, so that no secret-shaped text stands in the repository.
 const KEY = "4f".repeat(32);
 const TOKEN = `aB3${"xY7z".repeat(6)}`;
 const UUID = `${"3f".repeat(4)}-${"3f".repeat(2)}-4f3f-${"8f".repeat(2)}-${"3f".repeat(6)}`;
+const PHRASE = `${"test ".repeat(11)}junk`;
 const SECRETS: [string, string][] = [
   ["a private key", `0x${KEY}`],
   ["a private key without 0x", KEY],
@@ -91,6 +111,31 @@ const SECRETS: [string, string][] = [
   ["a webhook URL whose token has no digit", `https://hooks.example.org/T0/B0/${"qRsT".repeat(6)}`],
   ["a URL with a key parameter", `https://rpc.example.org/?${"api"}key=abc`],
   ["a URL with a long mixed parameter", `https://rpc.example.org/?x=${TOKEN}`],
+  ["a phrase that ends with a period", `${PHRASE}.`],
+  ["a phrase in quotes", `"${PHRASE}"`],
+  ["a phrase in brackets", `backup (${PHRASE})`],
+  [
+    "a numbered phrase",
+    PHRASE.split(" ")
+      .map((w, i) => `${i + 1}. ${w}`)
+      .join(" "),
+  ],
+  ["a phrase joined by dashes", PHRASE.replaceAll(" ", "-")],
+  ["a phrase over lines", PHRASE.replaceAll(" ", "\r\n")],
+  ["a key in a path without https://", `rpc.example.org/v2/${TOKEN}`],
+  ["a user and a password without a scheme", `user:${"pass"}@db.example.org/closari`],
+  ["a webhook without a scheme", `hooks.example.org/services/T00/B00/${"qRsT".repeat(6)}`],
+  ["a key in the host name", `https://${"9c".repeat(16)}.rpc.example.org`],
+  ["a 16-character key in a path", `https://rpc.example.org/v2/${"k7m2".repeat(4)}`],
+  ["a lower-case token with dashes", `https://rpc.example.org/${"k7m2-".repeat(5)}x`],
+  ["a key after a #", `https://rpc.example.org/#${TOKEN}`],
+  ["a 32-digit hex key alone", "9c".repeat(16)],
+  ["a mixed-case token alone", TOKEN],
+  ["a mixed-case token in a sentence", `the token (${TOKEN}), rotated weekly`],
+  ["a base64 key alone", `${"aB3+xY7/".repeat(5)}qR==`],
+  ["a mixed-case token without a digit alone", "qRsT".repeat(8)],
+  ["a private key cut in two", `${"4f".repeat(16)} ${"4f".repeat(16)}`],
+  ["an explorer's key alone", "K7M2Q9".repeat(6)],
 ];
 const PLAIN = [
   "sha256:".concat(KEY),
@@ -100,6 +145,37 @@ const PLAIN = [
   "https://example.org/reports/2027-02-01-closari-external-review-final",
   `https://explorer.example.org/address/${getAddress(`0x${"ab".repeat(20)}`)}`,
   "the seed multisig's own USDG, moved from the treasury in one transfer after the vote",
+  LOWER,
+  CHECKSUMMED,
+  `${LOWER}, ${CHECKSUMMED}`,
+  "2027-02-17",
+  "2027-02-17T14:30:00Z",
+  "2027Q1",
+  "100000000000000000000000",
+  "RPC_URL_SECONDARY",
+  "VITE_WALLETCONNECT_PROJECT_ID",
+  "CLOSARI_RPC_4663_ARCHIVE_URL",
+  "WALLETCONNECTPROJECTID",
+  "Alchemy",
+  "QuickNode, archive plan",
+  "Chainstack (dedicated node, Frankfurt)",
+  "Hetzner AX102, FSN1-DC14",
+  "hetzner-fsn1-dc14-ax102",
+  "Amazon Web Services eu-central-1",
+  "s3.eu-central-1.amazonaws.com",
+  "Backblaze B2 eu-central-003, bucket closari-backups",
+  "MaxMind GeoLite2-Country",
+  "MaxMind-GeoLite2-Country",
+  "GitHub/GitLab/CircleCI",
+  "https://dev.maxmind.com/geoip/geolite2-free-geolocation-data",
+  "https://creativecommons.org/licenses/by-sa/4.0/",
+  "CC-BY-SA-4.0",
+  "BUSL-1.1",
+  "PagerDuty, then Better Stack",
+  "on-call: ops@example.org",
+  "@example_ops on Telegram",
+  "https://social.example.org/@example",
+  "https://rpc.example.org:8545",
 ];
 
 describe("secrets", () => {
@@ -113,6 +189,7 @@ describe("secrets", () => {
       UUID,
       "k7m2",
       "qRsT",
+      "K7M2",
       "pass@",
       "9c9c",
       "junk",
@@ -122,6 +199,11 @@ describe("secrets", () => {
   });
   test("names, addresses, labelled hashes and plain links are not secrets", () => {
     for (const v of PLAIN) expect([v, secretIn(v)]).toEqual([v, null]);
+  });
+  test("nor is the text of a manifest, spaced or not", () => {
+    for (const json of [exampleJson(), completeJson()])
+      for (const indent of [0, 2]) expect(secretIn(JSON.stringify(json, null, indent))).toBeNull();
+    expect(secretIn(readFileSync(EXAMPLE_PATH, "utf8"))).toBeNull();
   });
 });
 
@@ -206,7 +288,7 @@ describe("shape", () => {
     [
       "an explorer's key where the name of its variable belongs",
       (m) => (m.chain.verification.explorerApiKeyEnv = "K7M2Q9".repeat(6)),
-      "chain.verification.explorerApiKeyEnv: must be the name of an environment variable",
+      "chain.verification.explorerApiKeyEnv: looks like a key",
     ],
     [
       "no signature needed",
@@ -236,7 +318,7 @@ describe("shape", () => {
     ],
     [
       "a hash without its label",
-      (m) => (m.signoffs.replay.reportHash = "b2".repeat(16)),
+      (m) => (m.signoffs.replay.reportHash = "b2".repeat(6)),
       'signoffs.replay.reportHash: must be "sha256:"',
     ],
     [
@@ -373,8 +455,63 @@ describe("reading the file", () => {
       } catch (e) {
         text = (e as Error).message;
       }
-      expect(text).toBe("the launch manifest is not valid JSON");
+      expect(text).toStartWith("the launch manifest has faults:\n  manifest: looks like a private");
+      expect(text).toContain("\n  manifest: is not valid JSON");
+      expect(text).not.toContain(KEY);
     });
+    withFile("{", (path) =>
+      expect(() => loadManifest(path)).toThrow(
+        "the launch manifest has faults:\n  manifest: is not valid JSON",
+      ),
+    );
+  });
+
+  /** The faults of a file: the complete manifest with one piece of its text replaced. */
+  const faultsOfText = (from: string, to: string): string => {
+    const text = JSON.stringify(completeJson());
+    expect(text.split(from)).toHaveLength(2);
+    return withFile(
+      text.replace(from, () => to),
+      (path) => {
+        try {
+          loadManifest(path);
+          return "";
+        } catch (e) {
+          return (e as Error).message;
+        }
+      },
+    );
+  };
+
+  test("a secret that JSON.parse would drop is found in the file's text", () => {
+    const deployer = `"deployer":"${synthetic(0x11)}"`;
+    const text = faultsOfText(deployer, `"deployer":"0x${KEY}",${deployer}`);
+    expect(text).toContain("\n  manifest: looks like a private key");
+    expect(text).toContain("\n  deployer: is given twice");
+    expect(text).not.toContain(KEY);
+  });
+
+  test("a key given twice in one object is refused at every level, also in another spelling", () => {
+    const faults = (from: string, to: string) => faultsOfText(from, to).split("\n  ").slice(1);
+    const delay = '"delaySeconds":172800';
+    expect(faults(delay, `"delaySeconds":172800,${delay}`)).toEqual([
+      "timelock.delaySeconds: is given twice",
+    ]);
+    expect(faults(delay, `"\\u0064elaySeconds" : 1,${delay}`)).toEqual([
+      "timelock.delaySeconds: is given twice",
+    ]);
+    expect(faults('"assets":{', '"assets":{"NVDA":{"token":"REPLACE"},')).toEqual([
+      "assets.NVDA: is given twice",
+    ]);
+    expect(faults('"launchDate":', '"calendar":{"quarters":[]},"launchDate":')).toEqual([
+      "calendar: is given twice",
+    ]);
+  });
+
+  test("a key's name inside a text is not a second key", () => {
+    const by = '"licence":{"spdx":"MIT","by":"Example signer"';
+    const quoting = by.replace("Example signer", () => 'the \\"by\\": field, {date}: \\\\');
+    expect(faultsOfText(by, quoting)).toBe("");
   });
 
   test("a file that holds something else than an object is refused", () => {
@@ -472,9 +609,6 @@ describe("the example", () => {
   });
 });
 
-/** One address in both accepted spellings. */
-const LOWER = "0xabcdef0123456789abcdef0123456789abcdef01";
-const CHECKSUMMED = getAddress(LOWER);
 const LAUNCHED = {
   token: synthetic(0x71),
   holder: synthetic(0x72),
@@ -486,6 +620,9 @@ const launched = (m: RawManifest) => {
   m.staking.tiers = [...LAUNCHED.tiers];
 };
 
+/** The zeros of 18 decimals: `1${E18}` is 1 $CLSR. */
+const E18 = "0".repeat(18);
+
 describe("rules", () => {
   test("a complete manifest has no problem, with $CLSR launched or not", () => {
     expect(problemsOf(() => {})).toEqual([]);
@@ -495,20 +632,25 @@ describe("rules", () => {
   test("a value on its bound is allowed", () => {
     expect(
       problemsOf((m) => {
+        m.timelock.delaySeconds = 2_592_000;
         Object.assign(m.fees, { baseFeeBps: 200, rampMaxBps: 500 });
-        m.fees.launchPeriod = { baseFeeBps: 200, endDate: "2027-02-18" };
+        m.fees.launchPeriod = { baseFeeBps: 200, endDate: "2027-03-19" };
         m.bounties = { close: "5000000", batch: "5000000", listing: "5000000" };
         m.pool.limits = { maxBudgetBps: 200, maxReservedBps: 5_000, exitFeeBps: 100 };
         m.template = {
           strikeBps: [-9_999, -3, -2, -1, 1, 2, 3, 9_999],
-          edgeBps: [-9_999, -2, -1, 0, 1, 2, 9_999],
+          edgeBps: [-9_999, -6_000, -3_000, 0, 3_000, 6_000, 9_999],
         };
         Object.assign(m.assets.NVDA, { tieBandBps: 25, volBps: 25 });
         Object.assign(m.assets.TSLA, { tieBandBps: 200, volBps: 2_000 });
         m.canary = { budgetAbove: "391202301", budgetRange: "2000000000" };
         m.multisigs.owner.threshold = 5;
+        m.pool.seedAmount = "10000000000000";
+        m.signoffs.halt.date = "2027-02-17";
+        m.staking.tiers = ["1000000000000000000", "1000000000000000001", "1000000000000000002"];
       }),
     ).toEqual([]);
+    expect(problemsOf((m) => (m.fees.launchPeriod.endDate = "2027-02-18"))).toEqual([]);
     expect(problemsOf((m) => (m.template.strikeBps = []))).toEqual([]);
     expect(problemsOf((m) => (m.template.edgeBps = []))).toEqual([]);
   });
@@ -556,12 +698,99 @@ describe("rules", () => {
       /4 .*3 signers/,
       team,
     ],
+    [
+      "one signature for the owner multisig",
+      (m) => (m.multisigs.owner.threshold = 1),
+      "multisigs.owner.threshold",
+      /2 or more/,
+      team,
+    ],
+    [
+      "one signature for the pool-seeding multisig",
+      (m) => (m.multisigs.seed.threshold = 1),
+      "multisigs.seed.threshold",
+      /2 or more/,
+      team,
+    ],
+    [
+      "a multisig among its own signers",
+      (m) => {
+        m.multisigs.treasury.address = CHECKSUMMED;
+        m.multisigs.treasury.owners[1] = LOWER;
+      },
+      "multisigs.treasury.owners",
+      /its own signer/,
+      team,
+    ],
+    [
+      "the deployer as a signer",
+      (m) => {
+        m.deployer = CHECKSUMMED;
+        m.multisigs.owner.owners[2] = LOWER;
+      },
+      "multisigs.owner.owners",
+      /the deployer/,
+      team,
+    ],
+    [
+      "the owner multisig as a guardian signer",
+      (m) => {
+        m.multisigs.owner.address = CHECKSUMMED;
+        m.multisigs.guardian.owners[0] = LOWER;
+      },
+      "multisigs.guardian.owners",
+      /the owner multisig as a signer/,
+      team,
+    ],
+    // chain and services
+    [
+      "one variable for both RPCs",
+      (m) => (m.chain.rpcSecondaryEnv = m.chain.rpcEnv),
+      "chain.rpcSecondaryEnv",
+      /differ from chain\.rpcEnv/,
+      team,
+    ],
+    [
+      "an explorer without the variable of its key",
+      (m) => (m.chain.verification.explorerUrl = "https://explorer.example.org/api"),
+      "chain.verification.explorerApiKeyEnv",
+      /together/,
+      team,
+    ],
+    [
+      "an explorer's key variable without the explorer",
+      (m) => (m.chain.verification.explorerApiKeyEnv = "EXPLORER_API_KEY"),
+      "chain.verification.explorerUrl",
+      /together/,
+      team,
+    ],
+    [
+      "one webhook for critical alerts and warnings",
+      (m) => (m.service.alerts.warnWebhookEnv = m.service.alerts.criticalWebhookEnv),
+      "service.alerts.warnWebhookEnv",
+      /differ from service\.alerts\.criticalWebhookEnv/,
+      team,
+    ],
     // timelock
     [
       "a delay one second under 48 hours",
       (m) => (m.timelock.delaySeconds = 172_799),
       "timelock.delaySeconds",
       /172800/,
+      team,
+    ],
+    [
+      "a delay one second over 30 days",
+      (m) => (m.timelock.delaySeconds = 2_592_001),
+      "timelock.delaySeconds",
+      /2592000/,
+      team,
+    ],
+    [
+      "a delay in milliseconds",
+      (m) => (m.timelock.delaySeconds = 172_800_000),
+      "timelock.delaySeconds",
+      /2592000/,
       team,
     ],
     // $CLSR and staking
@@ -606,7 +835,7 @@ describe("rules", () => {
       "tiers that do not rise",
       (m) => {
         launched(m);
-        m.staking.tiers = ["1000", "3000", "2000"];
+        m.staking.tiers = [`1${E18}`, `3${E18}`, `2${E18}`];
       },
       "staking.tiers",
       /rise/,
@@ -614,16 +843,23 @@ describe("rules", () => {
     ],
     [
       "two equal tiers, also before the token exists",
-      (m) => (m.staking.tiers = ["1000", "1000", "2000"]),
+      (m) => (m.staking.tiers = [`1${E18}`, `1${E18}`, `2${E18}`]),
       "staking.tiers",
       /rise/,
       team,
     ],
     [
-      "a lowest tier of zero",
-      (m) => (m.staking.tiers = ["0", "1", "2"]),
+      "tiers in whole $CLSR",
+      (m) => (m.staking.tiers = ["1000", "10000", "100000"]),
       "staking.tiers",
-      /above zero/,
+      /1000000000000000000 /,
+      team,
+    ],
+    [
+      "a lowest tier one base unit under 1 $CLSR",
+      (m) => (m.staking.tiers = ["999999999999999999", `1${E18}`, `2${E18}`]),
+      "staking.tiers",
+      /1000000000000000000 /,
       team,
     ],
     // fees and bounties
@@ -642,10 +878,17 @@ describe("rules", () => {
       team,
     ],
     [
-      "a launch-period fee above the cap",
-      (m) => (m.fees.launchPeriod.baseFeeBps = 201),
+      "a launch-period fee above the base fee",
+      (m) => (m.fees.launchPeriod.baseFeeBps = 51),
       "fees.launchPeriod.baseFeeBps",
-      /201 .*200/,
+      /above the base fee, 50/,
+      team,
+    ],
+    [
+      "a launch period that ends 31 days after the launch",
+      (m) => (m.fees.launchPeriod.endDate = "2027-03-20"),
+      "fees.launchPeriod.endDate",
+      /30 days/,
       team,
     ],
     [
@@ -698,6 +941,13 @@ describe("rules", () => {
       /100/,
       team,
     ],
+    [
+      "a seed above 10,000,000 USDG, as an amount with 18 decimals is",
+      (m) => (m.pool.seedAmount = "10000000000001"),
+      "pool.seedAmount",
+      /10000000000000/,
+      team,
+    ],
     // template
     [
       "nine strikes",
@@ -708,7 +958,7 @@ describe("rules", () => {
     ],
     [
       "eight edges",
-      (m) => (m.template.edgeBps = [1, 2, 3, 4, 5, 6, 7, 8]),
+      (m) => (m.template.edgeBps = [-4, -3, -2, -1, 0, 1, 2, 3].map((x) => x * 1_000)),
       "template.edgeBps",
       /at most 7/,
       team,
@@ -735,6 +985,27 @@ describe("rules", () => {
       team,
     ],
     ["two equal edges", (m) => (m.template.edgeBps = [150, 150]), "template.edgeBps", /rise/, team],
+    [
+      "edges too close for a 50 bps tie band",
+      (m) => (m.template.edgeBps = [-150, -50, 50, 150]),
+      "template.edgeBps",
+      /-150 and -50, -50 and 50, 50 and 150 .*NVDA/,
+      team,
+    ],
+    [
+      "the 1.5% edges with one asset's band at 100 bps",
+      (m) => (m.assets.MU.tieBandBps = 100),
+      "template.edgeBps",
+      /-150 and 150 are too close for the tie band of MU:/,
+      team,
+    ],
+    [
+      "a lone edge that rounds to zero",
+      (m) => (m.template.edgeBps = [-9_999]),
+      "template.edgeBps",
+      /rounds? to zero/,
+      team,
+    ],
     [
       "no strike and no edge",
       (m) => (m.template = { strikeBps: [], edgeBps: [] }),
@@ -803,17 +1074,38 @@ describe("rules", () => {
     // calendar and canary
     [
       "a quarter past the calendar table",
-      (m) => m.calendar.quarters.push("2028Q1"),
-      "calendar.quarters[1]",
+      (m) => (m.calendar.quarters = ["2027Q1", "2027Q2", "2027Q3", "2027Q4", "2028Q1"]),
+      "calendar.quarters[4]",
       /2027-12-31/,
       tooling,
     ],
     [
       "a quarter that starts before the calendar table",
-      (m) => m.calendar.quarters.push("2026Q4"),
-      "calendar.quarters[1]",
+      (m) => m.calendar.quarters.unshift("2026Q4"),
+      "calendar.quarters[0]",
       /2026-11-01/,
       tooling,
+    ],
+    [
+      "quarters with a gap",
+      (m) => (m.calendar.quarters = ["2027Q1", "2027Q3"]),
+      "calendar.quarters",
+      /follow each other/,
+      team,
+    ],
+    [
+      "a quarter listed twice",
+      (m) => (m.calendar.quarters = ["2027Q1", "2027Q1"]),
+      "calendar.quarters",
+      /follow each other/,
+      team,
+    ],
+    [
+      "quarters out of order",
+      (m) => (m.calendar.quarters = ["2027Q2", "2027Q1"]),
+      "calendar.quarters",
+      /follow each other/,
+      team,
     ],
     [
       "a canary budget above one asset's budget",
@@ -858,6 +1150,13 @@ describe("rules", () => {
       /2027-02-10/,
       team,
     ],
+    [
+      "a sign-off dated after the launch",
+      (m) => (m.signoffs.legal.date = "2027-02-18"),
+      "signoffs.legal.date",
+      /after the launch date, 2027-02-17/,
+      team,
+    ],
   ];
   test.each(rows)("%s is one problem", (_, change, item, what, owner) => {
     const problems = problemsOf(change);
@@ -878,7 +1177,20 @@ describe("rules", () => {
     for (const p of problems) expect(p.what).toMatch(/391202301/);
   });
 
-  // HousePool.allocate: a budget × 10,000 ≤ maxBudgetBps × the pool's value, and the day's sum the same way.
+  test("a budget above what the factory takes is named, for the canary too", () => {
+    const over = "693147180560";
+    const items = (change: (m: RawManifest) => void) =>
+      problemsOf(change)
+        .filter((p) => p.what.includes("693147180559"))
+        .map((p) => p.item);
+    expect(items((m) => (m.assets.MU.budgetAbove = over))).toEqual(["assets.MU.budgetAbove"]);
+    expect(items((m) => (m.assets.MU.budgetRange = over))).toEqual(["assets.MU.budgetRange"]);
+    expect(items((m) => (m.canary.budgetAbove = over))).toEqual(["canary.budgetAbove"]);
+    expect(items((m) => (m.canary.budgetRange = over))).toEqual(["canary.budgetRange"]);
+    expect(items((m) => (m.assets.MU.budgetAbove = "693147180559"))).toEqual([]);
+  });
+
+  // HousePool.allocate: a budget × 10,000 ≤ maxBudgetBps × the pool's value, and the day's sum the same way; plus 10%.
   describe("the pool seed", () => {
     const seeded = (seedAmount: string, change: (m: RawManifest) => void = () => {}) =>
       problemsOf((m) => {
@@ -886,26 +1198,26 @@ describe("rules", () => {
         m.pool.seedAmount = seedAmount;
       });
 
-    test("that covers a full day at the launch budgets is enough, to the base unit", () => {
-      // 12 tokens × 7 markets × 2,000 USDG under 40%: 420,000 USDG. One market under 0.75%: 266,666.666667 USDG.
-      expect(seeded("420000000000")).toEqual([]);
-      const problems = seeded("419999999999");
+    test("that covers a full day at the launch budgets with 10% to spare is enough, to the base unit", () => {
+      // 12 tokens × 7 markets × 2,000 USDG under 40%: 420,000 USDG, and 10%. One market under 0.75%: 266,666.67, and 10%.
+      expect(seeded("462000000000")).toEqual([]);
+      const problems = seeded("461999999999");
       expect(problems.map((p) => [p.item, p.owner, p.later])).toEqual([
         ["pool.seedAmount", team, true],
       ]);
       expect(problems[0]?.what).toStartWith("needed before the budgets are raised: ");
-      expect(problems[0]?.what).toMatch(/ 266666666667 .* 84 markets .* 420000000000 /);
+      expect(problems[0]?.what).toMatch(/ 293333333334 .* 84 markets .* 462000000000 .*10% /);
     });
 
     test("that covers only the canary budgets holds back the raise, not the launch; one unit less holds back both", () => {
-      expect(seeded("84000000000").map((p) => p.later)).toEqual([true]);
-      const problems = seeded("83999999999");
+      expect(seeded("92400000000").map((p) => p.later)).toEqual([true]);
+      const problems = seeded("92399999999");
       expect(problems.map((p) => [p.item, p.owner, p.later])).toEqual([
         ["pool.seedAmount", team, undefined],
         ["pool.seedAmount", team, true],
       ]);
       const canary = problems[0]?.what;
-      expect(canary).toMatch(/canary.* 53333333334 .* 84 markets .* 84000000000 /);
+      expect(canary).toMatch(/canary.* 58666666667 .* 84 markets .* 92400000000 .*10% /);
       expect(canary).toContain("a higher pool.limits.maxBudgetBps, at most 200");
       expect(canary).toContain("fewer launch tokens");
     });
@@ -917,22 +1229,22 @@ describe("rules", () => {
         };
         m.canary = { budgetAbove: "400000000", budgetRange: "800000000" };
       };
-      expect(seeded("106666666667", one)).toEqual([]);
-      expect(seeded("106666666666", one)).toHaveLength(2);
+      expect(seeded("117333333334", one)).toEqual([]);
+      expect(seeded("117333333333", one)).toHaveLength(2);
       const strikesLargest = (m: RawManifest) => {
         one(m);
         const budgets = { budgetAbove: "800000000", budgetRange: "400000000" };
         Object.assign(m.assets.NVDA, budgets);
         m.canary = budgets;
       };
-      expect(seeded("106666666667", strikesLargest)).toEqual([]);
-      expect(seeded("106666666666", strikesLargest)).toHaveLength(2);
+      expect(seeded("117333333334", strikesLargest)).toEqual([]);
+      expect(seeded("117333333333", strikesLargest)).toHaveLength(2);
       const wider = (m: RawManifest) => {
         one(m);
         m.pool.limits.maxBudgetBps = 200;
       };
-      expect(seeded("40000000000", wider)).toEqual([]);
-      expect(seeded("39999999999", wider)).toHaveLength(2);
+      expect(seeded("44000000000", wider)).toEqual([]);
+      expect(seeded("43999999999", wider)).toHaveLength(2);
     });
 
     test("counts only the markets the template opens", () => {
@@ -940,12 +1252,12 @@ describe("rules", () => {
         m.template.edgeBps = [];
         m.canary.budgetRange = "2000000000";
       };
-      expect(seeded("360000000000", noRange)).toEqual([]);
+      expect(seeded("396000000000", noRange)).toEqual([]);
       // Six ABOVE markets a token at 400 USDG; the canary RANGE budget is not used.
-      expect(seeded("72000000000", noRange).map((p) => p.later)).toEqual([true]);
+      expect(seeded("79200000000", noRange).map((p) => p.later)).toEqual([true]);
       const noStrikes = (m: RawManifest) => (m.template.strikeBps = []);
-      expect(seeded("266666666667", noStrikes)).toEqual([]);
-      expect(seeded("266666666666", noStrikes)).toHaveLength(1);
+      expect(seeded("293333333334", noStrikes)).toEqual([]);
+      expect(seeded("293333333333", noStrikes)).toHaveLength(1);
     });
 
     test("is not judged while an amount it depends on is a placeholder", () => {
@@ -970,12 +1282,13 @@ describe("rules", () => {
   /** A launch date with everything that hangs on it moved along, so that only the date is at fault. */
   const launchOn = (date: string, windowEnd: string, quarters: string[]) => (m: RawManifest) => {
     m.launchDate = date;
+    for (const signoff of Object.values(m.signoffs) as RawManifest[]) signoff.date = "2026-10-01";
     m.signoffs.replay.windowEnd = windowEnd;
-    m.fees.launchPeriod.endDate = "2027-12-31";
+    m.fees.launchPeriod.endDate = calendar.isoOf(calendar.dayIdOf(date) + 14);
     m.calendar.quarters = quarters;
   };
   const dates: [string, string, string, string[], RegExp, Problem["owner"]][] = [
-    ["a Saturday", "2027-02-20", "2027-02-13", ["2027Q1"], /not a trading day/, team],
+    ["a Saturday", "2027-02-20", "2027-02-12", ["2027Q1"], /not a trading day/, team],
     ["an exchange holiday", "2027-02-15", "2027-02-08", ["2027Q1"], /not a trading day/, team],
     ["an early close", "2027-11-26", "2027-11-19", ["2027Q4"], /closes early/, team],
     [
@@ -995,13 +1308,57 @@ describe("rules", () => {
   });
 
   test("a launch date past the calendar table is for the tooling, with its quarter", () => {
-    const problems = problemsOf((m) => {
-      launchOn("2028-01-05", "2027-12-29", ["2028Q1"])(m);
-      m.fees.launchPeriod.endDate = "2028-01-19";
+    for (const [date, end] of [
+      ["2028-01-05", "2027-12-29"],
+      ["2028-03-01", "2028-02-23"],
+    ] as const)
+      expect(problemsOf(launchOn(date, end, ["2028Q1"])).map((p) => [p.item, p.owner])).toEqual([
+        ["calendar.quarters[0]", tooling],
+        ["launchDate", tooling],
+      ]);
+  });
+
+  test("the replay ends on the newest full trading day that is 7 days before the launch, or earlier", () => {
+    // The rule of launchWindowEnd in the replay's own code.
+    const rows: [string, string, string[]][] = [
+      ["2027-03-02", "2027-02-23", ["2027Q1"]],
+      ["2027-02-22", "2027-02-12", ["2027Q1"]], // Feb 15 is a holiday
+      ["2027-12-06", "2027-11-29", ["2027Q4"]],
+      ["2027-12-03", "2027-11-24", ["2027Q4"]], // Nov 26 closes early, Nov 25 is a holiday
+    ];
+    for (const [launch, end, quarters] of rows) {
+      expect([launch, problemsOf(launchOn(launch, end, quarters))]).toEqual([launch, []]);
+      const late = calendar.isoOf(calendar.dayIdOf(launch) - 7);
+      if (late === end) continue;
+      const problems = problemsOf(launchOn(launch, late, quarters));
+      expect(problems.map((p) => p.item)).toEqual(["signoffs.replay.windowEnd"]);
+      expect(problems[0]?.what).toContain(end);
+    }
+  });
+
+  test("the quarter of the latest possible canary day is needed too: its close, then the delay, before the launch day opens", () => {
+    // Apr 1 is a Thursday. Mar 30 closes under 48 hours before it opens, so the canary day is Mar 29 at the latest.
+    const problems = problemsOf(launchOn("2027-04-01", "2027-03-25", ["2027Q2"]));
+    expect(problems.map((p) => [p.item, p.owner])).toEqual([["calendar.quarters", team]]);
+    expect(problems[0]?.what).toMatch(/2027Q1.*canary day.*2027-03-29/);
+    expect(problemsOf(launchOn("2027-04-01", "2027-03-25", ["2027Q1", "2027Q2"]))).toEqual([]);
+    // Apr 5 is a Monday, and Friday Apr 2 closes more than 48 hours before it opens.
+    expect(problemsOf(launchOn("2027-04-05", "2027-03-29", ["2027Q2"]))).toEqual([]);
+    // A longer delay moves the canary day back into the quarter before.
+    const longer = problemsOf((m) => {
+      launchOn("2027-04-06", "2027-03-30", ["2027Q2"])(m);
+      m.timelock.delaySeconds = 7 * 86_400;
     });
+    expect(longer.map((p) => p.item)).toEqual(["calendar.quarters"]);
+    expect(longer[0]?.what).toMatch(/2027-03-29/);
+  });
+
+  test("a launch so early that the table holds no canary day and no replay end for it is for the tooling", () => {
+    const problems = problemsOf(launchOn("2026-11-03", "2026-10-27", ["2026Q4"]));
     expect(problems.map((p) => [p.item, p.owner])).toEqual([
       ["calendar.quarters[0]", tooling],
-      ["launchDate", tooling],
+      ["calendar.quarters", tooling],
+      ["signoffs.replay.windowEnd", tooling],
     ]);
   });
 
@@ -1037,6 +1394,65 @@ describe("rules", () => {
   });
 });
 
+describe("RANGE edges against the factory's own bucket rule", () => {
+  const TICK = 50_000_000n;
+  /** Whether MarketFactory._createMarkets skips the RANGE market: no edge left, or _narrowBucket. */
+  const skipped = (price8: bigint, edgeBps: number[], band: number): boolean => {
+    const e = strikes.compact(strikes.positional(price8, edgeBps, TICK));
+    return (
+      e.length === 0 ||
+      e.some((x, j) => j > 0 && (x - (e[j - 1] as bigint)) * 10_000n < 3n * BigInt(band) * x)
+    );
+  };
+  /** Prices from 50 USD, the lowest that the rule covers: close together there, and in uneven steps up to 1,000 USD. */
+  const near = Array.from({ length: 400 }, (_, i) => 5_000_000_000n + BigInt(i) * 1_300_007n);
+  const prices = [...near];
+  for (let p = 5_600_000_000n; p < 100_000_000_000n; p += 7_000_001n + p / 100n) prices.push(p);
+  const accepted = (edgeBps: number[], band: number): boolean => {
+    const m = syntheticManifest((raw) => {
+      raw.template.edgeBps = edgeBps;
+      for (const a of Object.values(raw.assets) as RawManifest[]) a.tieBandBps = band;
+    });
+    return !manifestProblems(m).some((p) => p.item === "template.edgeBps");
+  };
+
+  test("no accepted manifest has its RANGE market skipped at any price from 50 USD up", () => {
+    let state = 1;
+    const random = (below: number) => {
+      state = (state * 48_271) % 2_147_483_647;
+      return state % below;
+    };
+    const count = { accepted: 0, refusedAndSkipped: 0 };
+    for (let i = 0; i < 600; i++) {
+      const band = 25 + random(176);
+      const scale = [150, 400, 1_200, 9_999][random(4)] as number;
+      const edges = Array.from({ length: 1 + random(7) }, () => random(2 * scale + 1) - scale);
+      const edgeBps = [...new Set(edges)].sort((a, b) => a - b);
+      const at = prices.find((p) => skipped(p, edgeBps, band));
+      if (accepted(edgeBps, band)) {
+        count.accepted++;
+        expect([edgeBps, band, at]).toEqual([edgeBps, band, undefined]);
+      } else if (at !== undefined) count.refusedAndSkipped++;
+    }
+    expect(count.accepted).toBeGreaterThan(100);
+    expect(count.refusedAndSkipped).toBeGreaterThan(100);
+  });
+
+  test("the rule is close to the factory's: edges 15 bps nearer to zero than the least accepted are skipped at a price", () => {
+    const upTo300 = Array.from(
+      { length: 19_300 },
+      (_, i) => 5_000_000_000n + BigInt(i) * 1_300_007n,
+    );
+    for (const band of [25, 50, 75, 100, 150, 200]) {
+      let width = 15;
+      while (!accepted([-width, width], band)) width++;
+      expect(upTo300.some((p) => skipped(p, [-width, width], band))).toBe(false);
+      const nearer = upTo300.some((p) => skipped(p, [15 - width, width - 15], band));
+      expect([band, nearer]).toEqual([band, true]);
+    }
+  });
+});
+
 describe("a manifest for the tools", () => {
   test("completeManifest hands a finished manifest on and refuses one with problems, naming them", () => {
     const parsed = syntheticManifest(launched);
@@ -1061,8 +1477,8 @@ describe("a manifest for the tools", () => {
       );
   });
   test("a seed that covers only the canary budgets passes for those, and not for the launch budgets", () => {
-    const m = syntheticManifest((raw) => (raw.pool.seedAmount = "84000000000"));
-    expect(completeManifest(m, "canary").pool.seedAmount).toBe("84000000000");
+    const m = syntheticManifest((raw) => (raw.pool.seedAmount = "92400000000"));
+    expect(completeManifest(m, "canary").pool.seedAmount).toBe("92400000000");
     expect(() => completeManifest(m, "launch")).toThrow(/needed before the budgets are raised/);
   });
   test("isPlaceholder finds the mark anywhere in a value", () => {
@@ -1124,18 +1540,58 @@ describe("the schema file and the command", () => {
     try {
       const path = join(dir, "manifest.json");
       writeFileSync(path, JSON.stringify(completeJson()));
-      expect(call("--check", path)).toEqual({ code: 0, text: "the launch manifest is complete" });
+      const complete = call("--check", path);
+      expect(complete.code).toBe(0);
+      expect(complete.text).toEndWith("\nthe launch manifest is complete");
       const one = completeJson();
       one.timelock.delaySeconds = 1;
       writeFileSync(path, JSON.stringify(one));
-      expect(call("--check", path)).toEqual({
-        code: 1,
-        text: "team     timelock.delaySeconds: must be 172800 (48 hours) or more\n1 problem: 1 for the team, 0 for the tooling",
-      });
+      const oneProblem = call("--check", path);
+      expect(oneProblem.code).toBe(1);
+      expect(oneProblem.text).toMatch(
+        /\nteam {5}timelock\.delaySeconds: .*172800.*\n1 problem: 1 for the team, 0 for the tooling$/,
+      );
       writeFileSync(path, JSON.stringify({ ...completeJson(), extra: 1 }));
       const bad = call("--check", path);
       expect(bad.code).toBe(1);
       expect(bad.text).toContain("manifest: unknown key extra");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--check prints every amount in whole USDG, CLSR or ETH next to its field", () => {
+    const amounts = (v: unknown, at = ""): string[] => {
+      if (typeof v === "string") return /^[0-9]+$/.test(v) ? [at] : [];
+      if (typeof v !== "object" || v === null) return [];
+      const key = (k: string) => (Array.isArray(v) ? `${at}[${k}]` : at ? `${at}.${k}` : k);
+      return Object.entries(v).flatMap(([k, x]) => amounts(x, key(k)));
+    };
+    const raw = completeJson();
+    launched(raw);
+    raw.pool.seedAmount = "50000000000000000000000";
+    raw.bounties.close = "1500000";
+    const dir = mkdtempSync(join(tmpdir(), "closari-launch-"));
+    try {
+      const path = join(dir, "manifest.json");
+      writeFileSync(path, JSON.stringify(raw));
+      const lines = call("--check", path).text.split("\n");
+      const printed = lines.filter((l) => / (USDG|CLSR|ETH)$/.test(l));
+      expect(printed.map((l) => l.trim().split(": ")[0]).sort()).toEqual(amounts(raw).sort());
+      for (const line of [
+        "  staking.tiers[0]: 1,000 CLSR",
+        "  bounties.close: 1.5 USDG",
+        "  pool.seedAmount: 50,000,000,000,000,000 USDG",
+        "  assets.NVDA.budgetAbove: 2,000 USDG",
+        "  canary.budgetRange: 400 USDG",
+        "  service.relayer.dailyGasWei: 0.3 ETH",
+        "  service.keeper.fundingWei: 0.5 ETH",
+      ])
+        expect(printed).toContain(line);
+      // The example's placeholders are listed as problems, not as amounts.
+      const example = call("--check", EXAMPLE_PATH).text;
+      expect(example).toContain("  bounties.close: 2 USDG\n");
+      expect(example).not.toMatch(/^ {2}pool\.seedAmount/m);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

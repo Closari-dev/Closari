@@ -28,7 +28,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
+              "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
             },
             {
               "type": "string",
@@ -41,7 +41,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
+              "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
             },
             {
               "type": "string",
@@ -84,7 +84,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
+                  "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
                 },
                 {
                   "type": "string",
@@ -395,7 +395,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "timelock delay, 172800 seconds or more"
+          "description": "timelock delay, 172800 to 2592000 seconds"
         }
       },
       "required": [
@@ -1351,7 +1351,7 @@
                   "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
                 }
               ],
-              "description": "end of its window, 7 days before the launch date"
+              "description": "end of its window, the newest full trading day 7 days or more before the launch date"
             },
             "by": {
               "type": "string",
@@ -1554,7 +1554,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
+              "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
             },
             {
               "type": "string",
@@ -1570,7 +1570,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
+                  "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
                 },
                 {
                   "type": "string",
@@ -1583,7 +1583,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "pattern": "^(?!(?=.*[0-9])[A-Z0-9]{20,}$)[A-Z][A-Z0-9_]{1,62}$"
+                  "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
                 },
                 {
                   "type": "string",
