@@ -14,6 +14,7 @@ import {
 } from "./types.ts";
 import { type DatasetSession, sessionsForWindow, windowEnding } from "./window.ts";
 
+const { MIN_TIE_BAND_BPS: MIN_BAND, MAX_TIE_BAND_BPS: MAX_BAND } = settlement;
 const MANIFEST = "manifest.json";
 const roundsFile = (ticker: string) => `chainlink/${ticker}.jsonl`;
 const tokensFile = (ticker: string) => `tokens/${ticker}.jsonl`;
@@ -133,19 +134,81 @@ export function readDataset(dir: string): Dataset {
 
 // ------------------------------------------------------------------ verify
 
-/** Everything wrong with the dataset in `dir`; empty when it can be used. Recomputes every hash, then checks what a
- *  hash cannot show: gaps in the round ids, and days or blocks that are missing or out of place. Rounds left out before
- *  a feed's earliest one or after its last one leave no gap: the collector has to make sure of those. */
-export function verifyDataset(dir: string): string[] {
-  if (!existsSync(join(dir, MANIFEST))) return [`${MANIFEST}: missing`];
+/** `errors`: everything wrong with the dataset, empty when it can be used. `tokenDays`: how many token-days a replay of
+ *  it must give, 0 when there is an error. A later step that got fewer results has to fail. */
+export type Verdict = { errors: string[]; tokenDays: number };
+
+/** Checks the manifest, which has no hash of its own, and recomputes every hash. Then checks what a hash cannot show:
+ *  gaps in the round ids, days or blocks that are missing or out of place, and a ticker without a single token-day.
+ *  Rounds left out before a feed's earliest one or after its last one leave no gap: the collector has to make sure of
+ *  those. */
+export function verifyDataset(dir: string): Verdict {
+  const refused = (...errors: string[]): Verdict => ({ errors, tokenDays: 0 });
+  if (!existsSync(join(dir, MANIFEST))) return refused(`${MANIFEST}: missing`);
   try {
     const m = readJson(dir, MANIFEST) as Manifest;
-    if (m.format !== FORMAT) return [`${MANIFEST}: format ${m.format}, this code reads ${FORMAT}`];
-    const errors = fileErrors(dir, m);
-    return errors.length > 0 ? errors : contentErrors(readDataset(dir));
+    if (m.format !== FORMAT)
+      return refused(`${MANIFEST}: format ${m.format}, this code reads ${FORMAT}`);
+    const manifest = manifestErrors(m);
+    if (manifest.length > 0) return refused(...manifest);
+    const files = fileErrors(dir, m);
+    if (files.length > 0) return refused(...files);
+    const d = readDataset(dir);
+    const errors = contentErrors(d);
+    if (errors.length > 0) return refused(...errors);
+    // Each ticker has exactly one token line for each of its token-days: contentErrors made sure of it.
+    return { errors, tokenDays: Object.values(d.tokens).flat().length };
   } catch (e) {
-    return [e instanceof Error ? e.message : String(e)];
+    return refused(e instanceof Error ? e.message : String(e));
   }
+}
+
+const RPC_KINDS: readonly string[] = ["none", "current", "archive"] satisfies Manifest["rpcKind"][];
+const SOURCES = ["sessions", "chainlink", "tokens", "blocks"] as const;
+
+const isText = (v: unknown) => typeof v === "string" && v.trim() !== "";
+const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) > 0;
+/** Names joined by "/": no "..", no leading "/", no drive letter, no backslash. */
+const isPlainPath = (file: string) => file.split("/").every((p) => /^\w[\w.-]*$/.test(p));
+
+/** `m` is whatever the file held: its type is what these checks establish. */
+function manifestErrors(m: Manifest): string[] {
+  const errors: string[] = [];
+  const need = (ok: boolean, what: string) => {
+    if (!ok) errors.push(`${MANIFEST}: ${what}`);
+  };
+  const w = m.window;
+  need(
+    /^\d{4}-\d\d-\d\d$/.test(w?.end) && isCount(w.days) && isCount(w.roundsFrom),
+    "window needs an end date, a number of days and roundsFrom",
+  );
+  for (const name of SOURCES)
+    need(isText(m.sources?.[name]), `sources does not say where ${name} came from`);
+  need(isText(m.collectorVersion), "collectorVersion is missing");
+  need(RPC_KINDS.includes(m.rpcKind), "rpcKind must be none, current or archive");
+  const tickers = Array.isArray(m.tickers) ? m.tickers : [];
+  need(tickers.length > 0, "tickers must be a list with at least one ticker");
+  const seen = new Set<string>();
+  for (const { ticker, tickPrice8, tieBandBps } of tickers) {
+    need(
+      typeof ticker === "string" && /^[A-Z]{1,6}$/.test(ticker),
+      `${ticker} is not a ticker of one to six capital letters`,
+    );
+    need(!seen.has(ticker), `${ticker} is listed twice`);
+    seen.add(ticker);
+    need(
+      typeof tickPrice8 === "string" && /^[1-9]\d*$/.test(tickPrice8),
+      `${ticker} needs a positive tickPrice8`,
+    );
+    need(
+      Number.isInteger(tieBandBps) && tieBandBps >= MIN_BAND && tieBandBps <= MAX_BAND,
+      `${ticker} needs a tieBandBps from ${MIN_BAND} to ${MAX_BAND}`,
+    );
+  }
+  need(m.files !== undefined && m.files !== null, "files is missing");
+  for (const file of Object.keys(m.files ?? {}))
+    need(isPlainPath(file), `${file} is not a path inside the dataset`);
+  return errors;
 }
 
 function fileErrors(dir: string, m: Manifest): string[] {
@@ -177,6 +240,8 @@ function contentErrors(d: Dataset): string[] {
     errors.push(`${MANIFEST}: roundsFrom is later than the earliest session`);
   const listed = w.days.map((s) => s.iso);
   const missed = d.manifest.missed ?? [];
+  if (missed.length > 0 && d.manifest.rpcKind !== "none")
+    errors.push(`${MANIFEST}: only synthetic data can have missed token-days`);
   for (const { ticker, iso } of missed)
     if (!listed.includes(iso) || !d.manifest.tickers.some((t) => t.ticker === ticker))
       errors.push(
@@ -188,6 +253,7 @@ function contentErrors(d: Dataset): string[] {
   for (const { ticker } of d.manifest.tickers) {
     errors.push(...roundErrors(roundsFile(ticker), d.rounds[ticker] ?? [], roundsFrom));
     const days = listed.filter((iso) => !missed.some((x) => x.ticker === ticker && x.iso === iso));
+    if (days.length === 0) errors.push(`${MANIFEST}: ${ticker} has no token-day to replay`);
     if (!Bun.deepEquals(isos(d.tokens[ticker]), days))
       errors.push(`${tokensFile(ticker)}: needs one line for each listed day, in order`);
   }

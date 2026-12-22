@@ -146,7 +146,7 @@ describe("the committed synthetic dataset", () => {
   test("is what the generator writes, byte for byte, and verifies", () => {
     for (const [file, text] of renderDataset(syntheticDataset()))
       expect(readFileSync(join(DIR, file), "utf8") === text ? "same" : file).toBe("same");
-    expect(verifyDataset(DIR)).toEqual([]);
+    expect(verifyDataset(DIR)).toEqual({ errors: [], tokenDays: 35 });
   });
 
   test("covers 12 listed days and 3 tickers, each token-day with an expected result but one", () => {

@@ -1,5 +1,5 @@
 // bun run replay <command>: the settlement replay's tools (M8 spec §6).
-import { readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { verifyDataset, writeDataset } from "./dataset.ts";
 import { syntheticDataset } from "./synthetic.ts";
@@ -16,19 +16,28 @@ function generate(): number {
   return verify("synthetic");
 }
 
-function verify(id?: string): number {
-  const ids = id === undefined ? readdirSync(DATASETS).sort() : [id];
+export function verify(id?: string, datasets = DATASETS): number {
+  const all = () => (existsSync(datasets) ? readdirSync(datasets).sort() : []);
+  const ids = id === undefined ? all() : [id];
+  if (ids.length === 0) {
+    console.error("there is no dataset in replay/datasets");
+    return 1;
+  }
   let bad = 0;
   for (const name of ids) {
-    const errors = verifyDataset(join(DATASETS, name));
+    const { errors, tokenDays } = verifyDataset(join(datasets, name));
     if (errors.length > 0) bad += 1;
-    console.log(errors.length > 0 ? `${name}: ${errors.join(`\n${name}: `)}` : `${name}: ok`);
+    const found = errors.length > 0 ? errors : [`ok, ${tokenDays} token-days`];
+    for (const line of found) console.log(`${name}: ${line}`);
   }
   return bad > 0 ? 1 : 0;
 }
 
-const [command, ...args] = process.argv.slice(2);
-if (command === "generate" && args.length === 0) process.exit(generate());
-if (command === "verify" && args.length <= 1) process.exit(verify(args[0]));
-console.error(USAGE);
-process.exit(1);
+function main([command, ...args]: string[]): number {
+  if (command === "generate" && args.length === 0) return generate();
+  if (command === "verify" && args.length <= 1) return verify(args[0]);
+  console.error(USAGE);
+  return 1;
+}
+
+if (import.meta.main) process.exit(main(process.argv.slice(2)));

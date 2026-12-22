@@ -27,13 +27,19 @@ bun run replay verify [id]   # check one dataset, or all of them
   the highest one with a visible round, even when an older phase's aggregator wrote the last round.
 - When a phase opened before the dataset starts, its round ids jump once, right after its opening round. The rounds in
   the gap exist on chain but were not collected: code that searches rounds by id must not take them for missing.
-- A token-day in `missed` must not be listed. It has no token line, and the next day finds no stored close.
+- A token-day in `missed` must not be listed. It has no token line, and the next day finds no stored close. Only synthetic
+  data can have any.
 - Prices are token prices, as the feed writes them: share price times the token's multiplier. A share split does not
   move them. No price is ever multiplied by a multiplier.
 
-`verifyDataset` recomputes every hash, then checks what a hash cannot show: gaps in the round ids, and days or blocks that
-are missing or out of place. Rounds left out before a feed's earliest one or after its last one leave no gap, so the
-collector has to make sure of those.
+`verifyDataset` checks the manifest, which has no hash of its own: at least one ticker, none twice, every value present
+and within the contract's limits, and only paths inside the dataset. It recomputes every hash. Then it checks what a hash
+cannot show: gaps in the round ids, days or blocks that are missing or out of place, and a ticker without a single
+token-day. Rounds left out before a feed's earliest one or after its last one leave no gap, so the collector has to make
+sure of those.
+
+It also gives the number of token-days the dataset covers, and `verify` prints it. A step that compares results must fail
+when it has fewer.
 
 ## The window
 

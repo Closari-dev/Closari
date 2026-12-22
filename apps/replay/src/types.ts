@@ -46,7 +46,7 @@ export type Manifest = {
   collectorVersion: string;
   rpcKind: "none" | "current" | "archive";
   /** Listed days on which one ticker got no markets: a replay must not list these token-days, and they have no token
-   *  line. Planted in synthetic data; a collected dataset has none. */
+   *  line. For synthetic data only: with an `rpcKind` other than "none", verifyDataset refuses any. */
   missed?: { ticker: string; iso: string }[];
   cases?: Case[];
   /** sha256 of every other file, by its path in the dataset. */

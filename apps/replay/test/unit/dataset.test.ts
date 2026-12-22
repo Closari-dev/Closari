@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { settlement } from "@closari/core";
 import { readDataset, renderDataset, verifyDataset, writeDataset } from "../../src/dataset.ts";
 import type { Dataset, DayBlocks } from "../../src/types.ts";
@@ -76,8 +76,9 @@ describe("dataset files", () => {
     writeDataset(dir, tiny());
     const read = readDataset(dir);
     expect(read).toEqual(tiny());
-    expect(verifyDataset(dir)).toEqual([]);
-    expect(verifyDataset(`${dir}/`)).toEqual([]);
+    const good = { errors: [], tokenDays: 2 };
+    expect(verifyDataset(dir)).toEqual(good);
+    expect(verifyDataset(`${dir}/`)).toEqual(good);
     const { files } = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
     expect(Object.keys(files)).toEqual([
       "blocks.json",
@@ -124,7 +125,7 @@ function errorsOf(change: (d: Dataset) => void): string[] {
   const d = tiny();
   change(d);
   writeDataset(dir, d);
-  return verifyDataset(dir);
+  return verifyDataset(dir).errors;
 }
 
 describe("verifyDataset: files", () => {
@@ -137,19 +138,19 @@ describe("verifyDataset: files", () => {
     ] as const) {
       writeDataset(dir, tiny());
       alter(file, from, to);
-      expect(verifyDataset(dir)).toContain(`${file}: sha256 differs from the manifest`);
+      expect(verifyDataset(dir).errors).toContain(`${file}: sha256 differs from the manifest`);
     }
   });
 
   test("a missing file, a file the manifest does not list, a missing manifest", () => {
     writeDataset(dir, tiny());
     writeFileSync(join(dir, "tokens/BBB.jsonl"), "");
-    expect(verifyDataset(dir)).toEqual(["tokens/BBB.jsonl: not in the manifest"]);
+    expect(verifyDataset(dir).errors).toEqual(["tokens/BBB.jsonl: not in the manifest"]);
     rmSync(join(dir, "tokens/BBB.jsonl"));
     rmSync(join(dir, "tokens/AAA.jsonl"));
-    expect(verifyDataset(dir)).toEqual(["tokens/AAA.jsonl: missing"]);
+    expect(verifyDataset(dir).errors).toEqual(["tokens/AAA.jsonl: missing"]);
     rmSync(join(dir, "manifest.json"));
-    expect(verifyDataset(dir)).toEqual(["manifest.json: missing"]);
+    expect(verifyDataset(dir)).toEqual({ errors: ["manifest.json: missing"], tokenDays: 0 });
   });
 
   test("a manifest that leaves out one of the files its tickers need", () => {
@@ -158,13 +159,126 @@ describe("verifyDataset: files", () => {
     delete m.files["tokens/AAA.jsonl"];
     writeFileSync(join(dir, "manifest.json"), JSON.stringify(m));
     rmSync(join(dir, "tokens/AAA.jsonl"));
-    expect(verifyDataset(dir)).toEqual(["tokens/AAA.jsonl: not in the manifest"]);
+    expect(verifyDataset(dir).errors).toEqual(["tokens/AAA.jsonl: not in the manifest"]);
   });
 
   test("another format number", () => {
     writeDataset(dir, tiny());
     alter("manifest.json", '"format": 1', '"format": 2');
-    expect(verifyDataset(dir)).toEqual(["manifest.json: format 2, this code reads 1"]);
+    expect(verifyDataset(dir).errors).toEqual(["manifest.json: format 2, this code reads 1"]);
+  });
+});
+
+/** The errors after a change to the manifest alone. Every other file is there and matches its hash. */
+function errorsWith(change: (m: Record<string, unknown>) => void): string[] {
+  writeDataset(dir, tiny());
+  const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+  change(m);
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify(m));
+  return verifyDataset(dir).errors;
+}
+
+describe("verifyDataset: the manifest, which no hash covers", () => {
+  const AAA = { ticker: "AAA", tickPrice8: "50000000", tieBandBps: 50 };
+  const tickers = (...list: unknown[]) =>
+    errorsWith((m) => {
+      m.tickers = list;
+    });
+
+  test("no tickers", () => {
+    const refused = ["manifest.json: tickers must be a list with at least one ticker"];
+    expect(tickers()).toEqual(refused);
+    expect(errorsWith((m) => delete m.tickers)).toEqual(refused);
+  });
+
+  test("a ticker listed twice", () => {
+    expect(tickers(AAA, AAA)).toEqual(["manifest.json: AAA is listed twice"]);
+  });
+
+  test("a ticker with a name that is not one to six capital letters", () => {
+    for (const ticker of ["", "aaa", "../AAA", "AAA/B", "TOOLONG", 7, undefined])
+      expect(tickers(AAA, { ...AAA, ticker })).toEqual([
+        `manifest.json: ${ticker} is not a ticker of one to six capital letters`,
+      ]);
+  });
+
+  test("a tick that is not a positive decimal string", () => {
+    for (const tickPrice8 of [undefined, "0", "-50000000", "", "0.5", 50_000_000])
+      expect(tickers({ ...AAA, tickPrice8 })).toEqual([
+        "manifest.json: AAA needs a positive tickPrice8",
+      ]);
+  });
+
+  test("a tie band outside the contract's limits of 25 to 200", () => {
+    for (const tieBandBps of [undefined, 24, 201, 5_000, 50.5, "50"])
+      expect(tickers({ ...AAA, tieBandBps })).toEqual([
+        "manifest.json: AAA needs a tieBandBps from 25 to 200",
+      ]);
+    for (const tieBandBps of [25, 200]) expect(tickers({ ...AAA, tieBandBps })).toEqual([]);
+  });
+
+  test("a window that is missing or malformed", () => {
+    const window = { end: "2026-11-18", days: 2, roundsFrom: 1_794_493_800 };
+    for (const bad of [
+      undefined,
+      null,
+      { ...window, end: "18 Nov 2026" },
+      { ...window, days: 0 },
+      { ...window, days: 1.5 },
+      { ...window, days: "2" },
+      { ...window, roundsFrom: undefined },
+      { ...window, roundsFrom: 0 },
+    ])
+      expect(errorsWith((m) => Object.assign(m, { window: bad }))).toEqual([
+        "manifest.json: window needs an end date, a number of days and roundsFrom",
+      ]);
+  });
+
+  test("a source, a version or an RPC kind that is missing or malformed", () => {
+    for (const name of ["sessions", "chainlink", "tokens", "blocks"])
+      for (const text of [undefined, "", " ", 5]) {
+        const sources = { sessions: "s", chainlink: "c", tokens: "t", blocks: "b", [name]: text };
+        expect(errorsWith((m) => Object.assign(m, { sources }))).toEqual([
+          `manifest.json: sources does not say where ${name} came from`,
+        ]);
+      }
+    for (const collectorVersion of [undefined, "", 1])
+      expect(errorsWith((m) => Object.assign(m, { collectorVersion }))).toEqual([
+        "manifest.json: collectorVersion is missing",
+      ]);
+    for (const rpcKind of [undefined, "", "https"])
+      expect(errorsWith((m) => Object.assign(m, { rpcKind }))).toEqual([
+        "manifest.json: rpcKind must be none, current or archive",
+      ]);
+  });
+
+  test("a file entry that is not a plain path inside the dataset", () => {
+    // Each of these is there, with the right hash.
+    const outside = join(dir, "..", `${basename(dir)}-outside.json`);
+    writeFileSync(outside, "{}");
+    try {
+      const hash = new Bun.CryptoHasher("sha256").update("{}").digest("hex");
+      const up = `../${basename(outside)}`;
+      for (const path of [
+        up,
+        `tokens/../${up}`,
+        up.replaceAll("/", "\\"),
+        outside,
+        outside.replaceAll("\\", "/"),
+      ])
+        expect(errorsWith((m) => Object.assign(m.files as object, { [path]: hash }))).toEqual([
+          `manifest.json: ${path} is not a path inside the dataset`,
+        ]);
+    } finally {
+      rmSync(outside, { force: true });
+    }
+  });
+
+  test("no list of files", () => {
+    for (const files of [undefined, null])
+      expect(errorsWith((m) => Object.assign(m, { files }))).toEqual([
+        "manifest.json: files is missing",
+      ]);
   });
 });
 
@@ -248,6 +362,37 @@ describe("verifyDataset: contents that were already wrong when the hashes were t
     expect(missed("2026-11-18", "BBB", false)).toEqual([
       "manifest.json: missed names BBB 2026-11-18, which is not a token-day of this dataset",
     ]);
+  });
+
+  test("a ticker without a single token-day", () => {
+    const none = (d: Dataset) => {
+      d.manifest.missed = ["2026-11-17", "2026-11-18"].map((iso) => ({ ticker: "AAA", iso }));
+      d.tokens.AAA = [];
+    };
+    expect(errorsOf(none)).toEqual(["manifest.json: AAA has no token-day to replay"]);
+  });
+
+  test("a missed token-day in collected data", () => {
+    const missedOne = (rpcKind: Dataset["manifest"]["rpcKind"]) =>
+      errorsOf((d) => {
+        d.manifest.rpcKind = rpcKind;
+        d.manifest.missed = [{ ticker: "AAA", iso: "2026-11-18" }];
+        d.tokens.AAA?.pop();
+      });
+    const refused = ["manifest.json: only synthetic data can have missed token-days"];
+    expect(missedOne("current")).toEqual(refused);
+    expect(missedOne("archive")).toEqual(refused);
+    expect(missedOne("none")).toEqual([]);
+  });
+
+  test("token-days are counted for each ticker, without the missed ones", () => {
+    const d = tiny();
+    d.manifest.tickers.push({ ticker: "BBB", tickPrice8: "50000000", tieBandBps: 50 });
+    d.manifest.missed = [{ ticker: "BBB", iso: "2026-11-18" }];
+    d.rounds.BBB = aaa(d);
+    d.tokens.BBB = (d.tokens.AAA ?? []).slice(0, 1);
+    writeDataset(dir, d);
+    expect(verifyDataset(dir)).toEqual({ errors: [], tokenDays: 3 });
   });
 
   test("a settling block outside closeTs + 301 to closeTs + 7,200", () => {

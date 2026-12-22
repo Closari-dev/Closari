@@ -1,5 +1,8 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { verify } from "../../src/cli.ts";
 
 setDefaultTimeout(60_000); // each run starts a process
 
@@ -10,8 +13,25 @@ const run = (...args: string[]) => {
 
 describe("bun run replay", () => {
   test("verify checks one dataset or all of them", () => {
-    expect(run("verify", "synthetic")).toEqual({ code: 0, out: "synthetic: ok\n", err: "" });
-    expect(run("verify").out).toContain("synthetic: ok\n");
+    const out = "synthetic: ok, 35 token-days\n";
+    expect(run("verify", "synthetic")).toEqual({ code: 0, out, err: "" });
+    expect(run("verify").out).toContain(out);
+  });
+
+  test("verify without an id fails when there is no dataset at all", () => {
+    const empty = mkdtempSync(join(tmpdir(), "closari-replay-"));
+    const said = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(verify(undefined, empty)).toBe(1);
+      expect(verify(undefined, join(empty, "not-there"))).toBe(1);
+      expect(said.mock.calls).toEqual([
+        ["there is no dataset in replay/datasets"],
+        ["there is no dataset in replay/datasets"],
+      ]);
+    } finally {
+      said.mockRestore();
+      rmSync(empty, { recursive: true, force: true });
+    }
   });
 
   test("a dataset that is not there fails", () => {
