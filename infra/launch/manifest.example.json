@@ -10,8 +10,7 @@
   "multisigs": {
     "owner": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
     "guardian": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
-    "treasury": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
-    "seed": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" }
+    "treasury": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" }
   },
   "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "finalDelayBy": "REPLACE" },
   "clsr": { "stakingDeployer": "REPLACE", "token": null, "symbol": "CLSR", "holder": null },
@@ -23,21 +22,20 @@
   },
   "bounties": { "close": "2000000", "batch": "1000000", "listing": "1000000" },
   "pool": {
-    "limits": { "maxBudgetBps": 75, "maxReservedBps": 4000, "exitFeeBps": 25 },
-    "seedAmount": "REPLACE",
-    "seedSource": "REPLACE",
+    "limits": { "maxBudgetBps": 200, "maxReservedBps": 5000, "exitFeeBps": 25 },
+    "openingAmount": "7150000000",
     "bountyFund": "REPLACE"
   },
-  "template": { "strikeBps": [-500, -300, -150, 150, 300, 500], "edgeBps": [-150, 150] },
+  "template": { "strikeBps": [-150, 150], "edgeBps": [-150, 150] },
   "assets": {
-    "NVDA": {
-      "token": "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
-      "clFeed": "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15",
+    "PLTR": {
+      "token": "0x894e1ec2d74ffe5aef8dc8a9e84686accb964f2a",
+      "clFeed": "0x820ABedFF239034956B7A9d2F0a331f9F075eB4c",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
-      "volBps": 300,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
+      "volBps": 410,
+      "budgetAbove": "250000000",
+      "budgetRange": "250000000"
     },
     "TSLA": {
       "token": "0x322f0929c4625ed5bad873c95208d54e1c003b2d",
@@ -45,71 +43,8 @@
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 380,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
-    },
-    "SPY": {
-      "token": "0x117cc2133c37b721f49de2a7a74833232b3b4c0c",
-      "clFeed": "0x319724394D3A0e3669269846abE664Cd621f9f6A",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 100,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
-    },
-    "QQQ": {
-      "token": "0xd5f3879160bc7c32ebb4dc785f8a4f505888de68",
-      "clFeed": "0x80901d846d5D7B030F26B480776EE3b29374C2ae",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 125,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
-    },
-    "AAPL": {
-      "token": "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9",
-      "clFeed": "0x6B22A786bAa607d76728168703a39Ea9C99f2cD0",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 160,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
-    },
-    "META": {
-      "token": "0xc0d6457c16cc70d6790dd43521c899c87ce02f35",
-      "clFeed": "0x7C38C00C30BEe9378381E7B6135d7283356D71b1",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 220,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
-    },
-    "AMZN": {
-      "token": "0x12f190a9f9d7d37a250758b26824b97ce941bf54",
-      "clFeed": "0xD5a1508ceD74c084eBf3cBe853e2C968fB2a651C",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 190,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
-    },
-    "MSFT": {
-      "token": "0xe93237c50d904957cf27e7b1133b510c669c2e74",
-      "clFeed": "0x45C3C877C15E6BA2EBB19eA114Ea508d14C1Af2E",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 140,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
-    },
-    "GOOGL": {
-      "token": "0x2e0847e8910a9732eb3fb1bb4b70a580adad4fe3",
-      "clFeed": "0xF6f373a037c30F0e5010d854385cA89185AE638b",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 175,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
+      "budgetAbove": "250000000",
+      "budgetRange": "250000000"
     },
     "AMD": {
       "token": "0x86923f96303d656e4aa86d9d42d1e57ad2023fdc",
@@ -117,17 +52,8 @@
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 320,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
-    },
-    "PLTR": {
-      "token": "0x894e1ec2d74ffe5aef8dc8a9e84686accb964f2a",
-      "clFeed": "0x820ABedFF239034956B7A9d2F0a331f9F075eB4c",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 410,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
+      "budgetAbove": "250000000",
+      "budgetRange": "250000000"
     },
     "MU": {
       "token": "0xff080c8ce2e5feadaca0da81314ae59d232d4afd",
@@ -135,18 +61,27 @@
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 320,
-      "budgetAbove": "2000000000",
-      "budgetRange": "2000000000"
+      "budgetAbove": "250000000",
+      "budgetRange": "250000000"
+    },
+    "NVDA": {
+      "token": "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
+      "clFeed": "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15",
+      "tickPrice8": 50000000,
+      "tieBandBps": 50,
+      "volBps": 300,
+      "budgetAbove": "250000000",
+      "budgetRange": "250000000"
     }
   },
   "calendar": { "quarters": ["2027Q1"] },
-  "canary": { "budgetAbove": "400000000", "budgetRange": "400000000" },
+  "canary": { "budgetAbove": "130000000", "budgetRange": "130000000" },
   "signoffs": {
     "feeSplit": { "poolBps": 8000, "treasuryBps": 1000, "bountyBps": 500, "builderBps": 500, "by": "REPLACE", "date": "REPLACE" },
     "halt": { "secondsBeforeClose": 600, "by": "REPLACE", "date": "REPLACE" },
     "launchValues": { "by": "REPLACE", "date": "REPLACE" },
     "licence": { "spdx": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
-    "legal": { "geofenceSource": "REPLACE", "geofenceLicence": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
+    "legal": { "geofenceSource": "REPLACE", "geofenceLicence": "REPLACE", "coversPoolDeposits": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
     "externalReview": { "reportHash": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
     "replay": { "reportHash": "REPLACE", "windowEnd": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
     "realWalletTest": { "by": "REPLACE", "date": "REPLACE" },

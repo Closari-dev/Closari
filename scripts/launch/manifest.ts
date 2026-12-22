@@ -11,6 +11,18 @@ import { type Address, formatUnits, isAddress } from "viem";
 import { z } from "zod";
 import pinnedAssets from "../../contracts/config/assets.4663.json";
 import { CAPS } from "./caps.ts";
+import {
+  type Budgets,
+  dayBudgets,
+  type Limits,
+  largest,
+  leastBudgets,
+  MIN_BUDGET,
+  POOL_MARGIN_PERCENT,
+  poolCarries,
+  poolNeeded,
+  type Template,
+} from "./pool.ts";
 import { secretIn } from "./secrets.ts";
 
 const {
@@ -35,9 +47,7 @@ const LAUNCH_PERIOD_MAX_DAYS = 30;
 /** One $CLSR. A lower tier is taken for an amount in whole tokens. */
 const MIN_TIER = 10n ** 18n;
 /** 10,000,000 USDG. More is taken for an amount in the wrong unit. */
-const MAX_SEED = 10_000_000_000_000n;
-/** What the seed has to spare over the least that the pool's limits ask for: the pool's value moves with the markets. */
-const SEED_MARGIN_PERCENT = 10;
+const MAX_POOL_AMOUNT = 10_000_000_000_000n;
 /**
  * The lowest reference price for which the template is checked: 50 USD. Under it the tick rounds more coarsely, and the
  * factory may skip a market that this check accepted. Strikes and edges that pass here pass at every higher price.
@@ -49,17 +59,6 @@ const HALF_TICK = 10_000n * BigInt(pinnedAssets.tickPrice8);
 const priceAt = (bps: number): bigint => 2n * LEAST_REFERENCE_PRICE8 * BigInt(10_000 + bps);
 /** Every value a template entry may take lies strictly between minus this and this (MarketFactory._checkBps). */
 const TEMPLATE_BPS_LIMIT = 10_000;
-/**
- * The least budget with which the factory opens every market. PriorMath.liquidity gives b = budget / ln(1 / p) for the
- * lowest opening price p, no price is under PRIOR_MIN, and a market whose b is under B_MIN is skipped; a token whose
- * markets are all skipped makes listDay revert.
- */
-export const MIN_BUDGET = BigInt(
-  lmsr.Dec.ln(new lmsr.Dec(10).pow(18).div(CORE.PRIOR_MIN.toString()))
-    .mul(CORE.B_MIN.toString())
-    .ceil()
-    .toFixed(0),
-);
 /**
  * The largest budget with which the factory opens every market. A market has two outcomes or more, so its lowest opening
  * price is 50% at most; a market whose b is above B_MAX is skipped as well.
@@ -181,7 +180,7 @@ export const manifestSchema = section({
     owner: multisig("owner"),
     guardian: multisig("guardian"),
     treasury: multisig("treasury"),
-    seed: multisig("pool-seeding"),
+    seed: multisig("pool-seeding").optional(),
   }),
   timelock: section({
     launchDelaySeconds: whole(0).describe(
@@ -230,8 +229,12 @@ export const manifestSchema = section({
       maxReservedBps: whole(1).describe("largest sum of reserves, bps of the pool's value"),
       exitFeeBps: whole(0).describe("fee on an instant exit, bps"),
     }),
-    seedAmount: funds.describe("USDG the pool-seeding multisig deposits, base units"),
-    seedSource: text.describe("where the pool's opening money comes from"),
+    openingAmount: funds.describe(
+      "USDG the pool holds, from its users' deposits, before listing starts, base units",
+    ),
+    teamDeposit: funds
+      .optional()
+      .describe("USDG the pool-seeding multisig deposits, only if the team deposits, base units"),
     bountyFund: funds.describe("USDG the treasury puts behind the bounties, base units"),
   }),
   template: section({
@@ -275,6 +278,10 @@ export const manifestSchema = section({
     legal: signed("the legal review of the block list", {
       geofenceSource: text.describe("source of the country and network data"),
       geofenceLicence: text.describe("licence of that data"),
+      coversPoolDeposits: open(
+        z.literal(true),
+        "must be true: the pool takes deposits from anyone",
+      ).describe("true once the review also covers the pool, which takes deposits from the public"),
     }),
     externalReview: signed("the external review", {
       reportHash: reportHash("the external review report"),
@@ -459,7 +466,7 @@ export type Problem = {
   what: string;
   /** Who supplies the right value: the team, or this repository (its pinned files, tables and code). */
   owner: "team" | "tooling";
-  /** Set when the canary launch may go ahead without it: it is needed before the budgets are raised. */
+  /** Set when the launch day may go ahead without it: it is needed before the budgets are raised. */
   later?: true;
 };
 
@@ -479,10 +486,17 @@ function collector() {
     if (!isPlaceholder(value) && (value < least || value > most))
       team(item, `${value} is outside the contract's bounds, ${least} to ${most}`);
   };
-  const opensMarkets = (item: string, budget: string) => {
+  /** `stocks` get this budget; `least` is what each of them needs to open its markets of this kind. */
+  const opensMarkets = (item: string, budget: string, stocks: Record<string, bigint>) => {
     if (isPlaceholder(budget)) return;
-    if (BigInt(budget) < MIN_BUDGET)
-      team(item, `${budget} is too small: under ${MIN_BUDGET} the factory may skip markets`);
+    const short = Object.entries(stocks).filter(([, least]) => BigInt(budget) < least);
+    if (short.length) {
+      const least = largest(short.map(([, l]) => l));
+      team(
+        item,
+        `${budget} is too small: under ${least} the factory skips markets of ${short.map(([t]) => t).join(", ")}`,
+      );
+    }
     if (BigInt(budget) > MAX_BUDGET)
       team(item, `${budget} is too large: above ${MAX_BUDGET} the factory may skip markets`);
   };
@@ -520,7 +534,9 @@ function checkVariables({ chain, service }: LaunchManifest, { team }: Collector)
 }
 
 function checkMultisigs({ deployer, clsr, multisigs }: LaunchManifest, { team }: Collector) {
-  for (const [role, { address, owners, threshold }] of Object.entries(multisigs)) {
+  for (const [role, multisig] of Object.entries(multisigs)) {
+    if (!multisig) continue;
+    const { address, owners, threshold } = multisig;
     const signers = filled(owners).map((a) => a.toLowerCase());
     if (same(address, deployer) || same(address, clsr.stakingDeployer))
       team(`multisigs.${role}.address`, "is a deployer's address: one key, retired after its use");
@@ -633,58 +649,79 @@ function checkBountiesAndPool({ bounties, pool }: LaunchManifest, { atMost }: Co
   atMost("pool.limits.exitFeeBps", exitFeeBps, POOL.EXIT_FEE_BPS_CAP);
 }
 
+/** The template once it is filled in and in order; null while it has a problem of its own. */
+function templateOf({ template: { strikeBps, edgeBps } }: LaunchManifest): Template | null {
+  const lists = [strikeBps, edgeBps].map((list) => {
+    const bps = filled(list);
+    const inOrder = bps.every((b, i) => i === 0 || b > (bps[i - 1] as number));
+    const inside = bps.every((b) => Math.abs(b) < TEMPLATE_BPS_LIMIT);
+    return !isPlaceholder(list) && bps.length === list.length && inOrder && inside ? bps : null;
+  });
+  const [strikes, edges] = lists;
+  return strikes && edges ? { strikeBps: strikes, edgeBps: edges } : null;
+}
+const limitsOf = ({ pool: { limits } }: LaunchManifest): Limits | null => {
+  const { maxBudgetBps, maxReservedBps } = limits;
+  return isPlaceholder(maxBudgetBps) || isPlaceholder(maxReservedBps)
+    ? null
+    : { maxBudgetBps, maxReservedBps };
+};
+const budgetsOf = ({ budgetAbove, budgetRange }: LaunchManifest["canary"]): Budgets | null =>
+  isPlaceholder(budgetAbove) || isPlaceholder(budgetRange)
+    ? null
+    : { budgetAbove: BigInt(budgetAbove), budgetRange: BigInt(budgetRange) };
+/** What a day needs and can cost when every stock gets its `budgets`; null while a value it depends on is missing. */
+function dayOf(m: LaunchManifest, budgets: readonly LaunchManifest["canary"][]) {
+  const template = templateOf(m);
+  const limits = limitsOf(m);
+  const each = budgets.map(budgetsOf);
+  if (!template || !limits || !each.every((b): b is Budgets => b !== null)) return null;
+  const day = dayBudgets(template, each);
+  return { markets: day.length, ...poolNeeded(day, limits) };
+}
+const canaryDay = (m: LaunchManifest) =>
+  dayOf(
+    m,
+    Object.values(m.assets).map(() => m.canary),
+  );
+const launchDay = (m: LaunchManifest) => dayOf(m, Object.values(m.assets));
+
 /**
  * HousePool.allocate: a market's budget stays within maxBudgetBps of the pool's value, and the sum of the open ones within
- * maxReservedBps. The factory skips a market that the pool refuses, so a seed that is too small lists only part of a day.
+ * maxReservedBps. The factory skips a market that the pool refuses, so a pool that is too small lists only part of a day.
  */
-function checkSeed({ pool, template, assets, canary }: LaunchManifest, collect: Collector) {
-  const { problems, team } = collect;
-  const { seedAmount, limits } = pool;
-  const { maxBudgetBps, maxReservedBps } = limits;
-  const { strikeBps, edgeBps } = template;
-  if (!isPlaceholder(seedAmount) && BigInt(seedAmount) > MAX_SEED)
-    team("pool.seedAmount", `must be ${MAX_SEED} (10,000,000 USDG) or less: USDG has 6 decimals`);
-  if (isPlaceholder(seedAmount) || isPlaceholder(maxBudgetBps) || isPlaceholder(maxReservedBps))
-    return;
-  if (isPlaceholder(strikeBps) || isPlaceholder(edgeBps)) return;
-  /** The pool value at which `budget` is `bps` of it, with the margin, rounded up. */
-  const valueFor = (budget: bigint, bps: number) => {
-    const by = BigInt(bps) * 100n;
-    return (budget * BigInt(POOL.BPS) * BigInt(100 + SEED_MARGIN_PERCENT) + by - 1n) / by;
-  };
-  /** What the seed falls short of when each token of a day gets one of `budgets`; null when it is enough. */
-  const shortfall = (budgets: readonly LaunchManifest["canary"][]): string | null => {
-    const day = budgets.flatMap((b) => [
-      ...strikeBps.map(() => b.budgetAbove),
-      ...(edgeBps.length ? [b.budgetRange] : []),
-    ]);
-    if (day.some(isPlaceholder)) return null;
-    let largest = 0n;
-    let sum = 0n;
-    for (const budget of day.map((b) => BigInt(b))) {
-      if (budget > largest) largest = budget;
-      sum += budget;
-    }
-    const forOne = valueFor(largest, maxBudgetBps);
-    const forDay = valueFor(sum, maxReservedBps);
-    if (BigInt(seedAmount) >= forOne && BigInt(seedAmount) >= forDay) return null;
+function checkPool(m: LaunchManifest, { problems, team }: Collector) {
+  const { openingAmount, teamDeposit, limits } = m.pool;
+  for (const [key, amount] of Object.entries({ openingAmount, teamDeposit }))
+    if (amount !== undefined && !isPlaceholder(amount) && BigInt(amount) > MAX_POOL_AMOUNT)
+      team(`pool.${key}`, `must be ${MAX_POOL_AMOUNT} (10,000,000 USDG) or less, with 6 decimals`);
+  if ((teamDeposit === undefined) !== (m.multisigs.seed === undefined))
+    team(
+      teamDeposit === undefined ? "pool.teamDeposit" : "multisigs.seed",
+      "is missing: a deposit by the team and the multisig that sends it are given together, or neither",
+    );
+  if (isPlaceholder(openingAmount)) return;
+  const wayOut = (key: "maxBudgetBps" | "maxReservedBps", cap: number) =>
+    Number(limits[key]) < cap ? ` (less with a higher pool.limits.${key}, at most ${cap})` : "";
+  const shortfall = (day: ReturnType<typeof dayOf>): string | null => {
+    if (!day) return null;
+    const { forLargest, forDay, markets } = day;
+    if (BigInt(openingAmount) >= forLargest && BigInt(openingAmount) >= forDay) return null;
     return (
-      `the largest market needs a seed of ${forOne} (less with a higher pool.limits.maxBudgetBps, ` +
-      `at most ${POOL.MAX_BUDGET_BPS_CAP}), and a full day of ${day.length} markets needs ${forDay} ` +
-      `(less with fewer launch tokens, or a higher pool.limits.maxReservedBps, at most ${POOL.MAX_RESERVED_BPS_CAP}); ` +
-      `both amounts have ${SEED_MARGIN_PERCENT}% to spare`
+      `the largest market needs a pool of ${forLargest}${wayOut("maxBudgetBps", POOL.MAX_BUDGET_BPS_CAP)}, ` +
+      `and a full day of ${markets} markets needs ${forDay}${wayOut("maxReservedBps", POOL.MAX_RESERVED_BPS_CAP)}; ` +
+      `both amounts have ${POOL_MARGIN_PERCENT}% to spare`
     );
   };
-  const tokens = Object.values(assets);
-  const problem = { item: "pool.seedAmount", owner: "team" } as const;
-  const forCanary = shortfall(tokens.map(() => canary));
-  if (forCanary)
-    problems.push({ ...problem, what: `needed at launch, for the canary budgets: ${forCanary}` });
-  const forLaunch = shortfall(tokens);
-  if (forLaunch)
+  const problem = { item: "pool.openingAmount", owner: "team" } as const;
+  const atLaunch = shortfall(canaryDay(m));
+  if (atLaunch)
+    problems.push({ ...problem, what: `needed at launch, for the canary budgets: ${atLaunch}` });
+  const after = shortfall(launchDay(m));
+  if (after)
     problems.push({
       ...problem,
-      what: `needed before the budgets are raised: ${forLaunch}`,
+      what: `needed before the budgets are raised: ${after}`,
       later: true,
     });
 }
@@ -778,8 +815,28 @@ function checkRange({ template: { edgeBps }, assets }: LaunchManifest, { team }:
     );
 }
 
-function checkAssets({ assets }: LaunchManifest, collect: Collector) {
+/** The least budgets of each stock, by ticker. A stock whose volatility is missing or out of bounds is left out. */
+function leastOf(m: LaunchManifest): Record<string, Budgets> {
+  const template = templateOf(m);
+  if (!template) return {};
+  // MIN_BUDGET opens everything, so the priors are worked out only where a budget is under it.
+  const small = (b: LaunchManifest["canary"]) =>
+    [b.budgetAbove, b.budgetRange].some((x) => !isPlaceholder(x) && BigInt(x) < MIN_BUDGET);
+  return Object.fromEntries(
+    Object.entries(m.assets).flatMap(([ticker, a]) => {
+      const vol = a.volBps;
+      if (isPlaceholder(vol) || vol < CORE.MIN_VOL_BPS || vol > CORE.MAX_VOL_BPS) return [];
+      return small(a) || small(m.canary) ? [[ticker, leastBudgets(template, vol)]] : [];
+    }),
+  );
+}
+const ofKind = (least: Record<string, Budgets>, side: keyof Budgets): Record<string, bigint> =>
+  Object.fromEntries(Object.entries(least).map(([ticker, b]) => [ticker, b[side]]));
+
+function checkAssets(m: LaunchManifest, collect: Collector) {
+  const { assets } = m;
   const { team, tooling, within, opensMarkets } = collect;
+  const least = leastOf(m);
   if (Object.keys(assets).length === 0) team("assets", "needs at least one asset");
   for (const [ticker, a] of Object.entries(assets)) {
     const at = `assets.${ticker}`;
@@ -796,15 +853,19 @@ function checkAssets({ assets }: LaunchManifest, collect: Collector) {
     }
     within(`${at}.tieBandBps`, a.tieBandBps, CORE.MIN_TIE_BAND_BPS, CORE.MAX_TIE_BAND_BPS);
     within(`${at}.volBps`, a.volBps, CORE.MIN_VOL_BPS, CORE.MAX_VOL_BPS);
-    opensMarkets(`${at}.budgetAbove`, a.budgetAbove);
-    opensMarkets(`${at}.budgetRange`, a.budgetRange);
+    for (const side of ["budgetAbove", "budgetRange"] as const) {
+      const own = least[ticker]?.[side];
+      opensMarkets(`${at}.${side}`, a[side], own === undefined ? {} : { [ticker]: own });
+    }
   }
 }
 
-function checkCanary({ canary, assets }: LaunchManifest, { team, opensMarkets }: Collector) {
+function checkCanary(m: LaunchManifest, { team, opensMarkets }: Collector) {
+  const { canary, assets } = m;
+  const least = leastOf(m);
   for (const side of ["budgetAbove", "budgetRange"] as const) {
     const budget = canary[side];
-    opensMarkets(`canary.${side}`, budget);
+    opensMarkets(`canary.${side}`, budget, ofKind(least, side));
     if (isPlaceholder(budget)) continue;
     const lower = Object.entries(assets)
       .filter(([, a]) => !isPlaceholder(a[side]) && BigInt(budget) > BigInt(a[side]))
@@ -918,7 +979,7 @@ export function manifestProblems(m: LaunchManifest): Problem[] {
     checkStaking,
     checkFees,
     checkBountiesAndPool,
-    checkSeed,
+    checkPool,
     checkTemplate,
     checkStrikes,
     checkRange,
@@ -961,18 +1022,50 @@ const USAGE = `usage: bun run launch:manifest --check [path]
 const UNITS: [fields: RegExp, symbol: string, decimals: number][] = [
   [/^staking\.tiers\[/, "CLSR", 18],
   [/^service\..*Wei$/, "ETH", 18],
-  [/^bounties\.|^canary\.|^pool\.(seedAmount|bountyFund)$|^assets\..*\.budget/, "USDG", 6],
+  [
+    /^bounties\.|^canary\.|^pool\.(openingAmount|teamDeposit|bountyFund)$|^assets\..*\.budget/,
+    "USDG",
+    6,
+  ],
 ];
+/** An amount in whole units, such as 1,250.5. */
+function inUnits(amount: bigint, decimals: number): string {
+  const [units = "", fraction] = formatUnits(amount, decimals).split(".");
+  return `${units.replace(/\B(?=(\d{3})+$)/g, ",")}${fraction ? `.${fraction}` : ""}`;
+}
 /** Every amount in whole units next to its field, so that a wrong number of zeros shows. */
 function amountLines(m: LaunchManifest): string[] {
   return leaves(m).flatMap(([path, value]) => {
     const item = itemOf(path);
     const [, symbol, decimals] = UNITS.find(([fields]) => fields.test(item)) ?? [];
     if (!decimals || typeof value !== "string" || isPlaceholder(value)) return [];
-    const [units = "", fraction] = formatUnits(BigInt(value), decimals).split(".");
-    const grouped = units.replace(/\B(?=(\d{3})+$)/g, ",");
-    return [`  ${item}: ${grouped}${fraction ? `.${fraction}` : ""} ${symbol}`];
+    return [`  ${item}: ${inUnits(BigInt(value), decimals)} ${symbol}`];
   });
+}
+/** What the opening amount carries, and what a day can cost the pool. */
+function poolLines(m: LaunchManifest): string[] {
+  const usdg = (amount: bigint) => `${inUnits(amount, 6)} USDG`;
+  const template = templateOf(m);
+  const limits = limitsOf(m);
+  const pool = m.pool.openingAmount;
+  const now = canaryDay(m);
+  const after = launchDay(m);
+  const lines: string[] = [];
+  if (template && limits && !isPlaceholder(pool)) {
+    const { budget } = poolCarries(BigInt(pool), { template, limits, vols: {} });
+    lines.push(`A pool of ${usdg(BigInt(pool))} takes budgets of up to ${usdg(budget)} a market.`);
+  }
+  if (now)
+    lines.push(
+      `The launch day, ${now.markets} markets at the canary budgets, can cost the pool ${usdg(now.cost)} at most.`,
+    );
+  if (after) {
+    const needed = largest([after.forLargest, after.forDay]);
+    lines.push(
+      `The launch budgets need a pool of ${usdg(needed)}, and a day at them can cost it ${usdg(after.cost)} at most.`,
+    );
+  }
+  return lines;
 }
 
 /** What a complete manifest was not checked for, for the person who signs it. */
@@ -980,6 +1073,8 @@ const LIMITS = [
   "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key " +
     "under 20 characters. Read the file before you pass it on.",
   "Strikes and RANGE edges were checked for prices of 50 USD and above.",
+  "The least budgets are for strikes as the template says. Rounded to the tick, a market can need more, and then does not " +
+    "open that day.",
 ];
 
 function check(path: string, print: (line: string) => void): number {
@@ -991,14 +1086,18 @@ function check(path: string, print: (line: string) => void): number {
     return 1;
   }
   print("amounts in whole units:");
-  for (const line of amountLines(manifest)) print(line);
-  const problems = manifestProblems(manifest);
+  for (const line of [...amountLines(manifest), ...poolLines(manifest)]) print(line);
+  const all = manifestProblems(manifest);
+  const problems = all.filter((p) => !p.later);
+  const later = all.filter((p) => p.later);
+  for (const p of problems) print(problemLine(p));
+  if (later.length) print("needed later, not for the launch day:");
+  for (const p of later) print(problemLine(p));
   if (problems.length === 0) {
-    print("the launch manifest is complete");
+    print(`the launch manifest is complete${later.length ? " for the launch day" : ""}`);
     for (const line of LIMITS) print(line);
     return 0;
   }
-  for (const p of problems) print(problemLine(p));
   const count = problems.length;
   const forTeam = problems.filter((p) => p.owner === "team").length;
   print(
@@ -1007,7 +1106,7 @@ function check(path: string, print: (line: string) => void): number {
   return 1;
 }
 
-/** The command line. The result is the exit code: 0 done, 1 the manifest has faults or problems, 2 wrong usage. */
+/** The command line. The result is the exit code: 0 done, 1 the manifest has faults or problems for the launch day, 2 wrong usage. */
 export function run(
   argv: readonly string[],
   print: (line: string) => void,

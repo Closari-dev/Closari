@@ -10,7 +10,6 @@ import {
   isPlaceholder,
   loadManifest,
   MAX_BUDGET,
-  MIN_BUDGET,
   manifestProblems,
   manifestSchema,
   type Problem,
@@ -19,6 +18,7 @@ import {
   SCHEMA_PATH,
   schemaText,
 } from "./manifest.ts";
+import { leastBudget, leastBudgets, MIN_BUDGET, poolCarries, poolNeeded } from "./pool.ts";
 import { secretIn } from "./secrets.ts";
 import {
   completeJson,
@@ -289,7 +289,11 @@ describe("shape", () => {
       (m) => (m.assets.NVDA.budgetAbove = "9".repeat(29)),
       "assets.NVDA.budgetAbove: must be a whole",
     ],
-    ["a seed of zero", (m) => (m.pool.seedAmount = "0"), "pool.seedAmount: must be a whole"],
+    [
+      "an opening amount of zero",
+      (m) => (m.pool.openingAmount = "0"),
+      "pool.openingAmount: must be a whole",
+    ],
     ["a fraction of a bp", (m) => (m.fees.baseFeeBps = 12.5), "fees.baseFeeBps: must be a whole"],
     ["bps in quotes", (m) => (m.fees.baseFeeBps = "50"), "fees.baseFeeBps: must be a whole"],
     ["a negative fee", (m) => (m.fees.baseFeeBps = -1), "fees.baseFeeBps: must be a whole"],
@@ -349,7 +353,7 @@ describe("shape", () => {
       (m) => (m.chain.verification.explorerUrl = "http://e.example.org"),
       "chain.verification.explorerUrl: must be an https URL",
     ],
-    ["an empty text", (m) => (m.pool.seedSource = ""), "pool.seedSource: must be a text"],
+    ["an empty text", (m) => (m.service.hotSpare = ""), "service.hotSpare: must be a text"],
     [
       "a value where a variable's name belongs",
       (m) => (m.chain.rpcEnv = "https://rpc.example.org"),
@@ -440,7 +444,7 @@ describe("shape", () => {
 
   test("a secret fails wherever it stands, also next to other faults, and is never repeated", () => {
     const places: [string, (m: RawManifest, v: string) => void, string][] = [
-      ["a text", (m, v) => (m.pool.seedSource = v), "pool.seedSource"],
+      ["a text", (m, v) => (m.service.hotSpare = v), "service.hotSpare"],
       [
         "a text next to a placeholder",
         (m, v) => (m.service.backupTarget = `REPLACE ${v}`),
@@ -452,18 +456,18 @@ describe("shape", () => {
       [
         "a manifest with another fault",
         (m, v) => {
-          m.pool.seedSource = v;
+          m.service.hotSpare = v;
           delete m.timelock;
         },
-        "pool.seedSource",
+        "service.hotSpare",
       ],
       [
         "a section with an unknown key",
         (m, v) => {
           m.pool.extra = 1;
-          m.pool.seedSource = v;
+          m.service.hotSpare = v;
         },
-        "pool.seedSource",
+        "service.hotSpare",
       ],
     ];
     for (const [place, put, item] of places)
@@ -600,8 +604,20 @@ describe("reading the file", () => {
   });
 });
 
+/** Budgets that open every market whatever the template, and a pool for them: a changed value is then the only problem. */
+const roomy = (m: RawManifest) => {
+  m.canary = { budgetAbove: "400000000", budgetRange: "400000000" };
+  for (const a of Object.values(m.assets) as RawManifest[])
+    Object.assign(a, { budgetAbove: "2000000000", budgetRange: "2000000000" });
+  m.pool.openingAmount = "1000000000000";
+};
+const roomyManifest = (change: (raw: RawManifest) => void) =>
+  syntheticManifest((raw) => {
+    roomy(raw);
+    change(raw);
+  });
 const problemsOf = (change: (raw: RawManifest) => void): Problem[] =>
-  manifestProblems(syntheticManifest(change));
+  manifestProblems(roomyManifest(change));
 
 /** The paths of every placeholder in a JSON value, walked without the module's own code. */
 const placeholders = (v: unknown, at = ""): string[] => {
@@ -613,7 +629,10 @@ const placeholders = (v: unknown, at = ""): string[] => {
 describe("the example", () => {
   test("parses, and its problems are exactly its placeholders, all for the team, in section order", () => {
     const example = loadManifest(EXAMPLE_PATH);
-    const problems = manifestProblems(example);
+    // Its opening amount is enough for the launch day, not for the budgets after it.
+    const later = manifestProblems(example).filter((p) => p.later);
+    expect(later.map((p) => p.item)).toEqual(["pool.openingAmount"]);
+    const problems = manifestProblems(example).filter((p) => !p.later);
     const expected = placeholders(exampleJson());
     expect(expected.length).toBeGreaterThan(40);
     expect(problems.map((p) => p.item).sort()).toEqual([...expected].sort());
@@ -630,11 +649,6 @@ describe("the example", () => {
   test("covers every blocking team item of spec §10.2 that is a value", () => {
     const items = manifestProblems(loadManifest(EXAMPLE_PATH)).map((p) => p.item);
     const rows: Record<string, string[]> = {
-      "Pool seed amount, source and the seeding multisig": [
-        "pool.seedAmount",
-        "pool.seedSource",
-        "multisigs.seed.address",
-      ],
       "Fee split sign-off": ["signoffs.feeSplit.by"],
       Licence: ["signoffs.licence.spdx"],
       "Halt time sign-off": ["signoffs.halt.by"],
@@ -649,6 +663,7 @@ describe("the example", () => {
         "signoffs.legal.by",
         "signoffs.legal.geofenceSource",
         "signoffs.legal.geofenceLicence",
+        "signoffs.legal.coversPoolDeposits",
       ],
       "External review": ["signoffs.externalReview.reportHash", "signoffs.externalReview.by"],
       "Replay report on the launch window": [
@@ -676,6 +691,17 @@ describe("the example", () => {
       expect([row, wanted.filter((w) => !items.includes(w))]).toEqual([row, []]);
   });
 
+  test("is the small launch profile: five stocks, three markets each, 130 USDG a market, a pool of 7,150 USDG", () => {
+    const m = loadManifest(EXAMPLE_PATH);
+    expect(Object.keys(m.assets)).toEqual(["PLTR", "TSLA", "AMD", "MU", "NVDA"]);
+    expect(m.template).toEqual({ strikeBps: [-150, 150], edgeBps: [-150, 150] });
+    expect(m.canary).toEqual({ budgetAbove: "130000000", budgetRange: "130000000" });
+    expect(m.pool.limits).toMatchObject({ maxBudgetBps: 200, maxReservedBps: 5_000 });
+    expect(m.pool.openingAmount).toBe("7150000000");
+    expect(m.pool.teamDeposit).toBeUndefined();
+    expect(m.multisigs.seed).toBeUndefined();
+  });
+
   test("a $CLSR that is not launched yet is not a problem, but its staking deployer is needed", () => {
     const items = manifestProblems(loadManifest(EXAMPLE_PATH)).map((p) => p.item);
     expect(items.filter((i) => i.startsWith("clsr.") || i.startsWith("staking."))).toEqual([
@@ -695,6 +721,17 @@ const launched = (m: RawManifest) => {
   m.staking.tiers = [...LAUNCHED.tiers];
 };
 
+/** The pool-seeding multisig, for a team that deposits. */
+const SEED_MULTISIG = {
+  address: synthetic(0x24),
+  owners: [synthetic(0x61), synthetic(0x62), synthetic(0x63)],
+  threshold: 2,
+};
+const withDeposit = (m: RawManifest) => {
+  m.multisigs.seed = structuredClone(SEED_MULTISIG);
+  m.pool.teamDeposit = "1000000000";
+};
+
 /** The zeros of 18 decimals: `1${E18}` is 1 $CLSR. */
 const E18 = "0".repeat(18);
 
@@ -702,6 +739,10 @@ describe("rules", () => {
   test("a complete manifest has no problem, with $CLSR launched or not", () => {
     expect(problemsOf(() => {})).toEqual([]);
     expect(problemsOf(launched)).toEqual([]);
+    // Without that room, only the raise is still to come.
+    expect(manifestProblems(syntheticManifest()).map((p) => [p.item, p.later])).toEqual([
+      ["pool.openingAmount", true],
+    ]);
   });
 
   test("a value on its bound is allowed", () => {
@@ -724,7 +765,9 @@ describe("rules", () => {
         Object.assign(m.assets.TSLA, { tieBandBps: 200, volBps: 2_000 });
         m.canary = { budgetAbove: "391202301", budgetRange: "2000000000" };
         m.multisigs.owner.threshold = 5;
-        m.pool.seedAmount = "10000000000000";
+        m.multisigs.seed = SEED_MULTISIG;
+        m.pool.openingAmount = "10000000000000";
+        m.pool.teamDeposit = "10000000000000";
         m.signoffs.halt.date = "2027-02-17";
         m.staking.tiers = ["1000000000000000000", "1000000000000000001", "1000000000000000002"];
       }),
@@ -760,15 +803,15 @@ describe("rules", () => {
     ],
     [
       "a signer listed twice",
-      (m) => (m.multisigs.seed.owners[2] = m.multisigs.seed.owners[0]),
-      "multisigs.seed.owners",
+      (m) => (m.multisigs.treasury.owners[2] = m.multisigs.treasury.owners[0]),
+      "multisigs.treasury.owners",
       /twice/,
       team,
     ],
     [
       "a signer listed twice in two spellings",
-      (m) => m.multisigs.seed.owners.push(LOWER, CHECKSUMMED),
-      "multisigs.seed.owners",
+      (m) => m.multisigs.treasury.owners.push(LOWER, CHECKSUMMED),
+      "multisigs.treasury.owners",
       /twice/,
       team,
     ],
@@ -788,7 +831,10 @@ describe("rules", () => {
     ],
     [
       "one signature for the pool-seeding multisig",
-      (m) => (m.multisigs.seed.threshold = 1),
+      (m) => {
+        withDeposit(m);
+        m.multisigs.seed.threshold = 1;
+      },
       "multisigs.seed.threshold",
       /2 or more/,
       team,
@@ -817,9 +863,9 @@ describe("rules", () => {
       "the staking deployer as a signer",
       (m) => {
         m.clsr.stakingDeployer = CHECKSUMMED;
-        m.multisigs.seed.owners[0] = LOWER;
+        m.multisigs.treasury.owners[0] = LOWER;
       },
-      "multisigs.seed.owners",
+      "multisigs.treasury.owners",
       /the staking deployer/,
       team,
     ],
@@ -837,6 +883,7 @@ describe("rules", () => {
       "the staking deployer as the seed multisig",
       (m) => {
         m.clsr.stakingDeployer = CHECKSUMMED;
+        withDeposit(m);
         m.multisigs.seed.address = LOWER;
       },
       "multisigs.seed.address",
@@ -1098,10 +1145,34 @@ describe("rules", () => {
       team,
     ],
     [
-      "a seed above 10,000,000 USDG, as an amount with 18 decimals is",
-      (m) => (m.pool.seedAmount = "10000000000001"),
-      "pool.seedAmount",
+      "an opening amount above 10,000,000 USDG, as an amount with 18 decimals is",
+      (m) => (m.pool.openingAmount = "10000000000001"),
+      "pool.openingAmount",
       /10000000000000/,
+      team,
+    ],
+    [
+      "a team deposit above 10,000,000 USDG",
+      (m) => {
+        withDeposit(m);
+        m.pool.teamDeposit = "10000000000001";
+      },
+      "pool.teamDeposit",
+      /10000000000000/,
+      team,
+    ],
+    [
+      "a team deposit without the multisig that sends it",
+      (m) => (m.pool.teamDeposit = "1000000000"),
+      "multisigs.seed",
+      /together/,
+      team,
+    ],
+    [
+      "a pool-seeding multisig without a deposit",
+      (m) => (m.multisigs.seed = SEED_MULTISIG),
+      "pool.teamDeposit",
+      /together/,
       team,
     ],
     // template
@@ -1288,7 +1359,7 @@ describe("rules", () => {
       "a canary budget of 50 USDG, which opens no market",
       (m) => (m.canary.budgetAbove = "50000000"),
       "canary.budgetAbove",
-      /391202301/,
+      /118890000 .*PLTR, TSLA, AMD, MU, NVDA$/,
       team,
     ],
     // sign-offs
@@ -1335,16 +1406,107 @@ describe("rules", () => {
     expect(problems[0]?.owner).toBe(owner);
   });
 
-  test("a budget too small for every market is named for the asset and for the canary under it", () => {
-    const problems = problemsOf((m) => {
-      m.assets.MU.budgetRange = "391202300";
-      m.canary.budgetRange = "391202300";
+  describe("the least budget of each stock", () => {
+    /** Budgets in base units: measured with PriorMath.raw, floorNormalize and liquidity for the launch template. */
+    const MEASURED: Record<string, [vol: number, down: bigint, up: bigint, range: bigint]> = {
+      NVDA: [300, 116_316_386n, 118_883_788n, 118_883_788n],
+      TSLA: [380, 104_286_003n, 107_702_424n, 118_107_962n],
+      SPY: [100, 271_829_856n, 269_405_894n, 271_829_856n],
+      QQQ: [125, 216_701_467n, 215_772_932n, 216_701_467n],
+      AAPL: [160, 174_593_629n, 174_879_247n, 174_879_247n],
+      META: [220, 138_819_426n, 140_322_313n, 140_322_313n],
+      AMZN: [190, 153_272_242n, 154_245_025n, 154_245_025n],
+      MSFT: [140, 195_377_808n, 195_049_677n, 195_377_808n],
+      GOOGL: [175, 162_807_574n, 163_462_942n, 163_462_942n],
+      AMD: [320, 112_674_414n, 115_466_653n, 115_466_653n],
+      PLTR: [410, 101_095_011n, 104_804_129n, 125_350_256n],
+      MU: [320, 112_674_414n, 115_466_653n, 115_466_653n],
+    };
+
+    test("is the contract's own, rounded up by 0.02 USDG at most, never down", () => {
+      for (const [ticker, [vol, down, up, range]] of Object.entries(MEASURED))
+        for (const [bps, contract] of [
+          [[-150], down],
+          [[150], up],
+          [[-150, 150], range],
+        ] as [number[], bigint][]) {
+          const over = leastBudget(bps, vol) - contract;
+          expect([ticker, bps, over >= 0n && over <= 20_000n]).toEqual([ticker, bps, true]);
+        }
+      // The 2% floor under every opening price is the upper bound.
+      expect(leastBudget([3_000], 100)).toBe(MIN_BUDGET);
     });
-    expect(problems.map((p) => [p.item, p.owner])).toEqual([
-      ["assets.MU.budgetRange", team],
-      ["canary.budgetRange", team],
-    ]);
-    for (const p of problems) expect(p.what).toMatch(/391202301/);
+
+    test("is the largest one of its markets, for each kind", () => {
+      const { budgetAbove, budgetRange } = leastBudgets(
+        { strikeBps: [-150, 150], edgeBps: [-150, 150] },
+        410,
+      );
+      expect([budgetAbove, budgetRange]).toEqual([
+        leastBudget([150], 410),
+        leastBudget([-150, 150], 410),
+      ]);
+      expect(leastBudgets({ strikeBps: [], edgeBps: [] }, 410)).toEqual({
+        budgetAbove: 0n,
+        budgetRange: 0n,
+      });
+    });
+
+    const small = (change: (m: RawManifest) => void) =>
+      manifestProblems(syntheticManifest(change)).filter((p) => !p.later);
+    const pltr = leastBudget([-150, 150], 410);
+
+    test("is asked of the launch budgets and of the canary budgets, to the base unit", () => {
+      expect(
+        small((m) => {
+          m.assets.PLTR.budgetRange = String(pltr);
+          m.canary = { budgetAbove: "119000000", budgetRange: String(pltr) };
+        }),
+      ).toEqual([]);
+      const problems = small((m) => {
+        m.assets.PLTR.budgetRange = String(pltr - 1n);
+        m.canary = { budgetAbove: "119000000", budgetRange: String(pltr - 1n) };
+      });
+      expect(problems.map((p) => [p.item, p.owner])).toEqual([
+        ["assets.PLTR.budgetRange", team],
+        ["canary.budgetRange", team],
+      ]);
+      for (const p of problems) expect(p.what).toMatch(new RegExp(`${pltr} .*PLTR$`));
+    });
+
+    test("names every stock that a canary budget is too small for", () => {
+      const problems = small((m) => (m.canary.budgetRange = "118500000"));
+      expect(problems.map((p) => p.item)).toEqual(["canary.budgetRange"]);
+      expect(problems[0]?.what).toMatch(/ PLTR, NVDA$/);
+    });
+
+    test("rises when a calmer stock or a farther strike is added", () => {
+      const calm = small((m) => (m.assets.NVDA.volBps = 100));
+      expect(calm.map((p) => p.item)).toEqual([
+        "assets.NVDA.budgetAbove",
+        "assets.NVDA.budgetRange",
+        "canary.budgetAbove",
+        "canary.budgetRange",
+      ]);
+      const far = small((m) => (m.template.strikeBps = [-150, 150, 1_500]));
+      expect(new Set(far.map((p) => p.item))).toEqual(
+        new Set([
+          ...["PLTR", "TSLA", "AMD", "MU", "NVDA"].map((t) => `assets.${t}.budgetAbove`),
+          "canary.budgetAbove",
+        ]),
+      );
+    });
+
+    test("is not judged on values that are missing or wrong themselves", () => {
+      for (const change of [
+        (m: RawManifest) => (m.assets.PLTR.volBps = "REPLACE"),
+        (m: RawManifest) => (m.assets.PLTR.volBps = 1),
+        (m: RawManifest) => (m.template.edgeBps = [-150, "REPLACE"]),
+        (m: RawManifest) => (m.template.edgeBps = [150, -150]),
+        (m: RawManifest) => (m.template.strikeBps = [-10_000, 150]),
+      ])
+        expect(small(change)).toHaveLength(1);
+    });
   });
 
   test("a budget above what the factory takes is named, for the canary too", () => {
@@ -1361,74 +1523,59 @@ describe("rules", () => {
   });
 
   // HousePool.allocate: a budget × 10,000 ≤ maxBudgetBps × the pool's value, and the day's sum the same way; plus 10%.
-  describe("the pool seed", () => {
-    const seeded = (seedAmount: string, change: (m: RawManifest) => void = () => {}) =>
-      problemsOf((m) => {
-        change(m);
-        m.pool.seedAmount = seedAmount;
-      });
+  describe("the pool's opening amount", () => {
+    const opening = (openingAmount: string, change: (m: RawManifest) => void = () => {}) =>
+      manifestProblems(
+        syntheticManifest((m) => {
+          change(m);
+          m.pool.openingAmount = openingAmount;
+        }),
+      );
 
-    test("that covers a full day at the launch budgets with 10% to spare is enough, to the base unit", () => {
-      // 12 tokens × 7 markets × 2,000 USDG under 40%: 420,000 USDG, and 10%. One market under 0.75%: 266,666.67, and 10%.
-      expect(seeded("462000000000")).toEqual([]);
-      const problems = seeded("461999999999");
+    test("carries the launch day at 130 USDG a market with 10% to spare: 7,150 USDG, to the base unit", () => {
+      // One market under 2%: 6,500 USDG, and 10%. A day of 15 markets under 50%: 3,900 USDG, and 10%.
+      expect(opening("7150000000").map((p) => p.later)).toEqual([true]);
+      const problems = opening("7149999999");
       expect(problems.map((p) => [p.item, p.owner, p.later])).toEqual([
-        ["pool.seedAmount", team, true],
-      ]);
-      expect(problems[0]?.what).toStartWith("needed before the budgets are raised: ");
-      expect(problems[0]?.what).toMatch(/ 293333333334 .* 84 markets .* 462000000000 .*10% /);
-    });
-
-    test("that covers only the canary budgets holds back the raise, not the launch; one unit less holds back both", () => {
-      expect(seeded("92400000000").map((p) => p.later)).toEqual([true]);
-      const problems = seeded("92399999999");
-      expect(problems.map((p) => [p.item, p.owner, p.later])).toEqual([
-        ["pool.seedAmount", team, undefined],
-        ["pool.seedAmount", team, true],
+        ["pool.openingAmount", team, undefined],
+        ["pool.openingAmount", team, true],
       ]);
       expect(problems[0]?.what).toStartWith("needed at launch, for the canary budgets: ");
-      const canary = problems[0]?.what;
-      expect(canary).toMatch(/canary.* 58666666667 .* 84 markets .* 92400000000 .*10% /);
-      expect(canary).toContain("a higher pool.limits.maxBudgetBps, at most 200");
-      expect(canary).toContain("fewer launch tokens");
+      expect(problems[0]?.what).toMatch(/ 7150000000, .* 15 markets needs 4290000000; .* 10% /);
+      // Both limits stand at the contract's caps: there is nothing to raise.
+      expect(problems[0]?.what).not.toContain("a higher pool.limits");
     });
 
-    test("is held to the largest market where a day is small, and a higher limit lowers the amount", () => {
-      const one = (m: RawManifest) => {
-        m.assets = {
-          NVDA: { ...m.assets.NVDA, budgetAbove: "400000000", budgetRange: "800000000" },
-        };
-        m.canary = { budgetAbove: "400000000", budgetRange: "800000000" };
-      };
-      expect(seeded("117333333334", one)).toEqual([]);
-      expect(seeded("117333333333", one)).toHaveLength(2);
-      const strikesLargest = (m: RawManifest) => {
-        one(m);
-        const budgets = { budgetAbove: "800000000", budgetRange: "400000000" };
-        Object.assign(m.assets.NVDA, budgets);
-        m.canary = budgets;
-      };
-      expect(seeded("117333333334", strikesLargest)).toEqual([]);
-      expect(seeded("117333333333", strikesLargest)).toHaveLength(2);
-      const wider = (m: RawManifest) => {
-        one(m);
-        m.pool.limits.maxBudgetBps = 200;
-      };
-      expect(seeded("44000000000", wider)).toEqual([]);
-      expect(seeded("43999999999", wider)).toHaveLength(2);
+    test("for the budgets after the launch day is needed later: 13,750 USDG for 250 USDG a market", () => {
+      expect(opening("13750000000")).toEqual([]);
+      const problems = opening("13749999999");
+      expect(problems.map((p) => p.later)).toEqual([true]);
+      expect(problems[0]?.what).toStartWith("needed before the budgets are raised: ");
+      expect(problems[0]?.what).toMatch(/ 13750000000, .* 15 markets needs 8250000000; .* 10% /);
     });
 
-    test("counts only the markets the template opens", () => {
+    test("is held to the day's sum where that is larger, and a limit under its cap is named as a way out", () => {
+      const tight = (m: RawManifest) => {
+        m.pool.limits.maxBudgetBps = 150;
+        m.pool.limits.maxReservedBps = 1_000;
+      };
+      // 15 × 130 USDG under 10%: 19,500 USDG, and 10%.
+      expect(opening("21450000000", tight).map((p) => p.later)).toEqual([true]);
+      const [canary] = opening("21449999999", tight);
+      expect(canary?.later).toBeUndefined();
+      expect(canary?.what).toContain("a higher pool.limits.maxBudgetBps, at most 200");
+      expect(canary?.what).toContain("a higher pool.limits.maxReservedBps, at most 5000");
+    });
+
+    test("counts only the markets the template opens, each with its own budget", () => {
       const noRange = (m: RawManifest) => {
         m.template.edgeBps = [];
-        m.canary.budgetRange = "2000000000";
+        m.canary.budgetRange = "250000000";
       };
-      expect(seeded("396000000000", noRange)).toEqual([]);
-      // Six ABOVE markets a token at 400 USDG; the canary RANGE budget is not used.
-      expect(seeded("79200000000", noRange).map((p) => p.later)).toEqual([true]);
-      const noStrikes = (m: RawManifest) => (m.template.strikeBps = []);
-      expect(seeded("293333333334", noStrikes)).toEqual([]);
-      expect(seeded("293333333333", noStrikes)).toHaveLength(1);
+      expect(opening("7150000000", noRange).map((p) => p.later)).toEqual([true]);
+      const largerRange = (m: RawManifest) => (m.canary.budgetRange = "140000000");
+      expect(opening("7699999999", largerRange)).toHaveLength(2);
+      expect(opening("7700000000", largerRange)).toHaveLength(1);
     });
 
     test("is not judged while an amount it depends on is a placeholder", () => {
@@ -1439,14 +1586,73 @@ describe("rules", () => {
         (m) => (m.template.edgeBps = "REPLACE"),
       ];
       for (const change of changes)
-        expect(seeded("1", change).filter((p) => p.item === "pool.seedAmount")).toEqual([]);
-      const noCanary = seeded("1", (m) => (m.canary.budgetAbove = "REPLACE"));
-      expect(noCanary.filter((p) => p.item === "pool.seedAmount").map((p) => p.later)).toEqual([
+        expect(opening("1", change).filter((p) => p.item === "pool.openingAmount")).toEqual([]);
+      const noCanary = opening("1", (m) => (m.canary.budgetAbove = "REPLACE"));
+      expect(noCanary.filter((p) => p.item === "pool.openingAmount").map((p) => p.later)).toEqual([
         true,
       ]);
-      expect(problemsOf((m) => (m.pool.seedAmount = "REPLACE")).map((p) => p.what)).toEqual([
+      expect(opening("REPLACE").map((p) => p.what)).toEqual([
         expect.stringMatching(/^not filled in: /),
       ]);
+    });
+  });
+
+  describe("what a pool carries", () => {
+    const template = { strikeBps: [-150, 150], edgeBps: [-150, 150] };
+    const limits = { maxBudgetBps: 200, maxReservedBps: 5_000 };
+    const vols = {
+      ...{ PLTR: 410, TSLA: 380, AMD: 320, MU: 320, NVDA: 300, META: 220, AMZN: 190 },
+      ...{ GOOGL: 175, AAPL: 160, MSFT: 140, QQQ: 125, SPY: 100 },
+    };
+    const carries = (usdg: number, over: object = {}) => {
+      const c = poolCarries(BigInt(usdg) * 1_000_000n, { template, limits, vols, ...over });
+      return [Number(c.budget) / 1e6, c.stocks.length, Number(c.cost) / 1e6];
+    };
+
+    test("the table of the runbook (M8 spec §8.7)", () => {
+      const spec = readFileSync(
+        join(ROOT, "docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md"),
+        "utf8",
+      );
+      const usdg = (n: number) => n.toLocaleString("en-US");
+      for (const pool of [7_150, 11_000, 13_750, 27_500, 55_000, 110_000]) {
+        const [budget = 0, stocks = 0, cost = 0] = carries(pool);
+        expect(spec).toContain(`| ${usdg(pool)} | ${usdg(budget)} | ${stocks} | ${usdg(cost)} |`);
+      }
+    });
+
+    test("the launch profile: 130 USDG a market for the five stocks that open at it, 1,950 USDG a day at most", () => {
+      expect(carries(7_150)).toEqual([130, 5, 1_950]);
+      const c = poolCarries(7_150_000_000n, { template, limits, vols });
+      expect(c.stocks).toEqual(["AMD", "MU", "TSLA", "NVDA", "PLTR"]);
+    });
+
+    test("whole steps of 10 USDG; under the least budget nothing opens and nothing can be lost", () => {
+      expect(carries(7_149)).toEqual([120, 4, 1_440]);
+      expect(carries(3_000)).toEqual([50, 0, 0]);
+      expect(carries(0)).toEqual([0, 0, 0]);
+    });
+
+    test("the sum of a day limits the stocks, and the budget when even one stock is too many", () => {
+      // 50% of 100,000 USDG holds 25 markets of 2,000 USDG: 8 stocks of 3, or 3 stocks of 7.
+      expect(carries(110_000)).toEqual([2_000, 8, 48_000]);
+      const seven = { strikeBps: [-500, -300, -150, 150, 300, 500], edgeBps: [-150, 150] };
+      expect(carries(110_000, { template: seven })).toEqual([2_000, 3, 42_000]);
+      const tight = { maxBudgetBps: 200, maxReservedBps: 300 };
+      expect(carries(110_000, { limits: tight })).toEqual([1_000, 1, 3_000]);
+    });
+
+    test("agrees with the pool that a day needs", () => {
+      const day = Array.from({ length: 15 }, () => 130_000_000n);
+      expect(poolNeeded(day, limits)).toEqual({
+        forLargest: 7_150_000_000n,
+        forDay: 4_290_000_000n,
+        cost: 1_950_000_000n,
+      });
+      // An amount that does not come out even is rounded up.
+      expect(poolNeeded([130_000_000n], { ...limits, maxBudgetBps: 75 }).forLargest).toBe(
+        19_066_666_667n,
+      );
     });
   });
 
@@ -1592,14 +1798,14 @@ describe("the template against core's strike code", () => {
     return [...new Set(list)].sort((a, b) => a - b);
   };
   const accepted = (edgeBps: number[], band: number): boolean => {
-    const m = syntheticManifest((raw) => {
+    const m = roomyManifest((raw) => {
       raw.template.edgeBps = edgeBps;
       for (const a of Object.values(raw.assets) as RawManifest[]) a.tieBandBps = band;
     });
     return !manifestProblems(m).some((p) => p.item === "template.edgeBps");
   };
   const strikesAccepted = (strikeBps: number[]): boolean => {
-    const m = syntheticManifest((raw) => (raw.template.strikeBps = strikeBps));
+    const m = roomyManifest((raw) => (raw.template.strikeBps = strikeBps));
     return !manifestProblems(m).some((p) => p.item === "template.strikeBps");
   };
 
@@ -1629,13 +1835,13 @@ describe("the template against core's strike code", () => {
   });
 
   test("strikes are not judged while one of them is a placeholder", () => {
-    const m = syntheticManifest((raw) => (raw.template.strikeBps = [-50, "REPLACE", 25]));
+    const m = roomyManifest((raw) => (raw.template.strikeBps = [-50, "REPLACE", 25]));
     expect(manifestProblems(m).map((p) => p.item)).toEqual(["template.strikeBps[1]"]);
   });
 
   test("edges are not judged while one of them is a placeholder", () => {
     const items = (edgeBps: unknown[]) => {
-      const m = syntheticManifest((raw) => (raw.template.edgeBps = edgeBps));
+      const m = roomyManifest((raw) => (raw.template.edgeBps = edgeBps));
       return manifestProblems(m).map((p) => p.item);
     };
     expect(items([-9_999, "REPLACE"])).toEqual(["template.edgeBps[1]"]);
@@ -1676,7 +1882,7 @@ describe("the template against core's strike code", () => {
 
 describe("a manifest for the tools", () => {
   test("completeManifest hands a finished manifest on and refuses one with problems, naming them", () => {
-    const parsed = syntheticManifest(launched);
+    const parsed = roomyManifest(launched);
     const m = completeManifest(parsed, "launch");
     // The types are the point here: tsc refuses a value that may still be a placeholder, and takes a finished one.
     // @ts-expect-error a parsed manifest may still hold a placeholder
@@ -1697,9 +1903,9 @@ describe("a manifest for the tools", () => {
         /deployer: not filled in/,
       );
   });
-  test("a seed that covers only the canary budgets passes for those, and not for the launch budgets", () => {
-    const m = syntheticManifest((raw) => (raw.pool.seedAmount = "92400000000"));
-    expect(completeManifest(m, "canary").pool.seedAmount).toBe("92400000000");
+  test("an opening amount for the launch day only passes for the canary budgets, not for the launch budgets", () => {
+    const m = syntheticManifest();
+    expect(completeManifest(m, "canary").pool.openingAmount).toBe("7150000000");
     expect(() => completeManifest(m, "launch")).toThrow(/needed before the budgets are raised/);
   });
   test("isPlaceholder finds the mark anywhere in a value", () => {
@@ -1755,7 +1961,10 @@ describe("the schema file and the command", () => {
     const problems = manifestProblems(loadManifest(EXAMPLE_PATH));
     for (const p of problems)
       expect(example.text).toContain(`${p.owner.padEnd(7)}  ${p.item}: ${p.what}\n`);
-    expect(example.text).toContain(`${problems.length} problems`);
+    expect(example.text).toContain(`${problems.length - 1} problems`); // one is for later
+    expect(example.text).toContain(
+      "\nneeded later, not for the launch day:\nteam     pool.openingAmount: needed before the budgets are raised: ",
+    );
 
     const dir = mkdtempSync(join(tmpdir(), "closari-launch-"));
     try {
@@ -1766,15 +1975,28 @@ describe("the schema file and the command", () => {
       const limits = [
         "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key under 20 characters. Read the file before you pass it on.",
         "Strikes and RANGE edges were checked for prices of 50 USD and above.",
+        "The least budgets are for strikes as the template says. Rounded to the tick, a market can need more, and then does not open that day.",
       ];
-      expect(complete.text).toEndWith(`\nthe launch manifest is complete\n${limits.join("\n")}`);
+      const roomyPool = () => ({ ...completeJson().pool, openingAmount: "13750000000" });
+      expect(complete.text).toEndWith(
+        `\nthe launch manifest is complete for the launch day\n${limits.join("\n")}`,
+      );
+      expect(complete.text).toContain("\nneeded later, not for the launch day:\n");
+      for (const line of [
+        "A pool of 7,150 USDG takes budgets of up to 130 USDG a market.",
+        "The launch day, 15 markets at the canary budgets, can cost the pool 1,950 USDG at most.",
+        "The launch budgets need a pool of 13,750 USDG, and a day at them can cost it 3,750 USDG at most.",
+      ])
+        expect(complete.text.split("\n")).toContain(line);
+      writeFileSync(path, JSON.stringify({ ...completeJson(), pool: roomyPool() }));
+      expect(call("--check", path).text).toContain("\nthe launch manifest is complete\n");
       const one = completeJson();
       one.timelock.delaySeconds = 1;
       writeFileSync(path, JSON.stringify(one));
       const oneProblem = call("--check", path);
       expect(oneProblem.code).toBe(1);
       expect(oneProblem.text).toMatch(
-        /\nteam {5}timelock\.delaySeconds: .*172800.*\n1 problem: 1 for the team, 0 for the tooling$/,
+        /\nteam {5}timelock\.delaySeconds: .*172800.*\nneeded later.*\n.*\n1 problem: 1 for the team, 0 for the tooling$/,
       );
       writeFileSync(path, JSON.stringify({ ...completeJson(), extra: 1 }));
       const bad = call("--check", path);
@@ -1794,7 +2016,8 @@ describe("the schema file and the command", () => {
     };
     const raw = completeJson();
     launched(raw);
-    raw.pool.seedAmount = "50000000000000000000000";
+    withDeposit(raw);
+    raw.pool.openingAmount = "50000000000000000000000";
     raw.bounties.close = "1500000";
     const dir = mkdtempSync(join(tmpdir(), "closari-launch-"));
     try {
@@ -1806,9 +2029,10 @@ describe("the schema file and the command", () => {
       for (const line of [
         "  staking.tiers[0]: 1,000 CLSR",
         "  bounties.close: 1.5 USDG",
-        "  pool.seedAmount: 50,000,000,000,000,000 USDG",
-        "  assets.NVDA.budgetAbove: 2,000 USDG",
-        "  canary.budgetRange: 400 USDG",
+        "  pool.openingAmount: 50,000,000,000,000,000 USDG",
+        "  pool.teamDeposit: 1,000 USDG",
+        "  assets.NVDA.budgetAbove: 250 USDG",
+        "  canary.budgetRange: 130 USDG",
         "  service.relayer.dailyGasWei: 0.3 ETH",
         "  service.keeper.fundingWei: 0.5 ETH",
       ])
@@ -1816,7 +2040,7 @@ describe("the schema file and the command", () => {
       // The example's placeholders are listed as problems, not as amounts.
       const example = call("--check", EXAMPLE_PATH).text;
       expect(example).toContain("  bounties.close: 2 USDG\n");
-      expect(example).not.toMatch(/^ {2}pool\.seedAmount/m);
+      expect(example).not.toMatch(/^ {2}pool\.bountyFund/m);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
