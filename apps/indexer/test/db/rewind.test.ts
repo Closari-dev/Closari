@@ -9,6 +9,7 @@ import { reconcile, resyncFrom, rewind } from "../../src/reorg.ts";
 import {
   aggregateRefreshed,
   blockHash,
+  DUMP_TABLES,
   dump,
   SCENARIO as S,
   scenarioLogs,
@@ -56,8 +57,8 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
     const got: string[] = [];
     const sub = await a.t.sql.listen(CHANNEL, (p) => got.push(p));
     await rewind(a.ix, 21);
-    const rest = ({ price_1m: _, ...tables }: Awaited<ReturnType<typeof dump>>) => tables;
-    expect(rest(await dump(a.t.sql))).toEqual(rest(await dump(b20.t.sql)));
+    const rest = DUMP_TABLES.filter((x) => x !== "price_1m");
+    expect(await dump(a.t.sql, rest)).toEqual(await dump(b20.t.sql, rest));
     await waitFor(
       () => got.some((p) => p === JSON.stringify({ type: "reorg", fromBlock: 21 })),
       "the reorg notification",

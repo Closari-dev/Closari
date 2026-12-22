@@ -5,7 +5,7 @@ import { aggregateDue, aggregateJob, markAggregateDue } from "../../src/aggregat
 import type { IndexerCtx } from "../../src/context.ts";
 import { buildIndexer, JOB_FAIL_ALERT } from "../../src/indexer.ts";
 import { resetChainTables } from "../../src/meta.ts";
-import { aggregateRefreshed, scenarioReader, testCtx, waitFor } from "../support/index.ts";
+import { aggregateRefreshed, dump, scenarioReader, testCtx, waitFor } from "../support/index.ts";
 
 describe.skipIf(noPg())("price_1m: a refresh that is due is remembered until it succeeded", () => {
   const dbs: TestDb[] = [];
@@ -130,6 +130,42 @@ describe.skipIf(noPg())("price_1m: a refresh that is due is remembered until it 
     await remove(1);
     await aggregateRefreshed(ix);
     expect(await shown()).toEqual([2, 3]);
+  });
+
+  test("only a mark from before the refresh counts as done by it, however soon after it another one is set", async () => {
+    await point(1);
+    await point(2);
+    await policy();
+    await markAggregateDue(ix.db, HOURS_AGO);
+    // A rewind right after the job has handed over: its mark is new, and its rows are not in that refresh yet. Every
+    // query but the opening one is slow, so whatever the background reads by itself, it reads after the rewind.
+    let refreshes = 0;
+    let queries = 0;
+    const counted = through(async () => {
+      refreshes++;
+    });
+    const sql = new Proxy(counted.sql, {
+      apply: async (query, self, args) => {
+        if (queries++ > 0) await Bun.sleep(150);
+        return Reflect.apply(query, self, args);
+      },
+    });
+    await aggregateJob.run({ ...counted, sql });
+    await remove(1);
+    await markAggregateDue(ix.db, HOURS_AGO);
+    await waitFor(() => refreshes === 1, "the refresh that was handed over");
+    await Bun.sleep(500); // and what it does after it
+    expect(await aggregateDue(ix.sql)).toBe(true);
+    await aggregateRefreshed(ix);
+    expect(await shown()).toEqual([2]);
+  });
+
+  test("dump() refuses to compare price_1m while a refresh is due, so a forgotten wait always fails", async () => {
+    await markAggregateDue(ix.db, 0);
+    await expect(dump(ix.sql)).rejects.toThrow("aggregateRefreshed");
+    expect(Object.keys(await dump(ix.sql, ["trades"]))).toEqual(["trades"]);
+    await aggregateRefreshed(ix);
+    expect(Object.keys(await dump(ix.sql))).toContain("price_1m");
   });
 
   test("marks add up to the earliest time; 0 is the whole history", async () => {
