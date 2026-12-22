@@ -188,7 +188,7 @@ describe("a visitor with a fresh key", () => {
     }
   });
 
-  test("buys, sells and deposits in the pool", async () => {
+  test("buys and sells; the pool takes no deposit from a visitor", async () => {
     const deadline = 2n ** 63n;
     await write(c.usdg, usdgAbi, "approve", [market, maxUint256]);
     await write(market, lMSRMarketAbi, "buy", [1, 10n * SHARE, maxUint256, deadline, zeroAddress]);
@@ -200,10 +200,11 @@ describe("a visitor with a fresh key", () => {
       6n * SHARE,
     );
     await write(c.usdg, usdgAbi, "approve", [c.pool, 100_000_000n]);
-    await write(c.pool, housePoolAbi, "deposit", [100_000_000n, visitor.address, 0n]);
-    expect(await read<bigint>(c.pool, permitAbi, "balanceOf", [visitor.address])).toBeGreaterThan(
-      0n,
-    );
+    // Only the team's address may deposit (M9 H3), on the test network as on the real chain.
+    await expect(
+      write(c.pool, housePoolAbi, "deposit", [100_000_000n, visitor.address, 0n]),
+    ).rejects.toThrow("NotDepositor");
+    expect(await read<bigint>(c.pool, permitAbi, "balanceOf", [visitor.address])).toBe(0n);
   }, 120_000);
 
   test("reads the events of the chain", async () => {
