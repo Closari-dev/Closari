@@ -86,24 +86,27 @@ abstract contract LaunchFixture is Test {
         vm.etch(PERMIT2, vm.parseBytes(vm.trim(vm.readFile("test/fixtures/permit2.runtime.hex"))));
         deployCodeTo("MockBeacon.sol:MockBeacon", abi.encode(makeAddr("implementation")), BEACON);
 
+        _accounts();
+        input.usdg = LaunchInput.Pinned(USDG, USDG.codehash);
+        input.permit2 = LaunchInput.Pinned(PERMIT2, PERMIT2.codehash);
+        input.beacon = LaunchInput.Pinned(BEACON, BEACON.codehash);
+        _stock("NVDA", 18_812_000_000);
+        _stock("PLTR", 19_100_000_000);
+        input.stockToken = LaunchInput.Pinned(input.assets[0].token, input.assets[0].token.codehash);
+    }
+
+    /// @dev Everything in the input that is not an outside contract.
+    function _accounts() internal {
         input.manifestHash = keccak256("manifest");
         input.deployer = deployer;
         input.stakingDeployer = stakingDeployer;
         input.launchDelay = 1 hours;
         input.finalDelay = 48 hours;
-        input.usdg = LaunchInput.Pinned(USDG, USDG.codehash);
-        input.permit2 = LaunchInput.Pinned(PERMIT2, PERMIT2.codehash);
-        input.beacon = LaunchInput.Pinned(BEACON, BEACON.codehash);
         input.signed = LaunchInput.Signed(8_000, 1_000, 500, 500, 600);
         input.clsr.symbol = "CLSR";
-
         _multisig("owner", owner, 5, 3);
         _multisig("guardian", guardian, 4, 2);
         _multisig("treasury", treasury, 3, 2);
-
-        _stock("NVDA", 18_812_000_000);
-        _stock("PLTR", 19_100_000_000);
-        input.stockToken = LaunchInput.Pinned(input.assets[0].token, input.assets[0].token.codehash);
     }
 
     function _multisig(string memory role, address at, uint256 count, uint256 threshold) internal {

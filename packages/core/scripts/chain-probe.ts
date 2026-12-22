@@ -13,6 +13,14 @@ const assets = JSON.parse(
   ),
 ) as { proxyCodehash: Hex; beacon: Address; tokens: Record<string, Address> };
 
+/** The code that the deploy script asks for before it builds on these contracts (M8 spec §8.2). */
+const pinned = JSON.parse(
+  readFileSync(
+    join(import.meta.dir, "..", "..", "..", "contracts", "config", "chain.4663.json"),
+    "utf8",
+  ),
+) as Record<string, { address: Address; codeHash: Hex }>;
+
 const failures: string[] = [];
 const check = (ok: boolean, what: string) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
@@ -46,6 +54,10 @@ async function probe(): Promise<void> {
   for (const [name, address] of Object.entries(present)) {
     const code = await client.getCode({ address });
     check(!!code && code !== "0x", `${name} has code at ${address}`);
+  }
+  for (const [name, { address, codeHash }] of Object.entries(pinned)) {
+    const hash = keccak256((await client.getCode({ address })) ?? "0x");
+    check(hash === codeHash, `${name} has the pinned code hash (got ${hash})`);
   }
   const impl = await client.readContract({
     address: assets.beacon,

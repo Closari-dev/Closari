@@ -10,6 +10,7 @@ import {ClsrStaking} from "../src/ClsrStaking.sol";
 import {ClsrToken} from "../src/ClsrToken.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
+import {MockBeacon} from "./mocks/MockBeacon.sol";
 import {MockProxy} from "./mocks/MockProxy.sol";
 import {MockSafe} from "./mocks/MockSafe.sol";
 import {MockTaxToken} from "./mocks/MockTaxToken.sol";
@@ -442,6 +443,26 @@ contract DeployMainnetTest is LaunchFixture {
     }
 
     // ------------------------------------------------------------------ the checks after the deploy
+
+    /// @dev They are part of the simulated deploy: a value that only shows afterwards stops it before anything is sent.
+    function test_deploy_runsTheChecksOnItsOwnResult() public {
+        uint256 before = vm.snapshotState();
+        MockBeacon(BEACON).setImplementation(address(0));
+        _wrong("allow list: genuine NVDA");
+        script.deploy(input, deployer);
+        vm.revertToState(before);
+
+        before = vm.snapshotState();
+        input.signed.haltSeconds = 1_800;
+        _wrong("HALT_BEFORE_CLOSE");
+        script.deploy(input, deployer);
+        vm.revertToState(before);
+
+        input.stakingDeployer = guardian; // a contract at nonce 0
+        vm.setNonceUnsafe(guardian, 0);
+        _wrong("staking deployer: no role");
+        script.deploy(input, deployer);
+    }
 
     function _wrong(string memory what) internal {
         vm.expectRevert(abi.encodeWithSelector(DeployedChecks.WrongValue.selector, what));
