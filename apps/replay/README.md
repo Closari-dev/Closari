@@ -13,6 +13,7 @@ bun run replay reference <id>   # replay the dataset with @closari/core
 bun run replay prepare <id>     # look up the round ids the keeper would settle with
 bun run replay logic <id>       # replay it through the contracts (needs forge)
 bun run replay compare <id>     # compare the two replays value by value
+bun run replay simulate <id>    # trade the dataset's days, and see what the pool gains or loses
 bun run replay report <id>      # write replay/reports/<id>.md and .json
 ```
 
@@ -95,6 +96,17 @@ same latest round as the dataset has.
 
 It also gives the number of token-days the dataset covers, and `verify` prints it. A step that compares results must fail
 when it has fewer.
+
+## The simulation
+
+`bun run replay simulate <id> [launch|production] [--opening 8500]` lets one skilled trader trade every market of the
+dataset's days from the listing until the session opens. He sees every feed round at once and moves each price to the fair
+one whenever that pays after fees and gas. The rules are `LMSRMarket`'s, and every market is booked with core's exact cost
+function. It prints the pool's result by day, what a pool of a given size could have listed, and the budget gate: no market
+may be able to cost more than its budget, at any moment and whatever the result.
+
+It is a simulation on days that are over and says nothing about other days. It leaves out that the token trades around the
+clock while the feed moves in steps of 0.5%, that there are several traders, and traders who aim at a void market.
 
 ## The report
 

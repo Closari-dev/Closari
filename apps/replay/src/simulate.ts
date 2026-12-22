@@ -1,17 +1,17 @@
 // The trading simulation (M8 spec §6.5): what the pool gains or loses when somebody trades the replayed days. One skilled
-// trader sees every feed round and trades each market to its fair price whenever that pays after fees and gas. Beside it,
+// trader sees every feed round and trades each market to its fair price whenever that pays after fees and gas, from the
+// listing until the session opens, when trading ends (M9 H1). Beside it,
 // if asked for, uninformed trades with a random side and size. The rules are LMSRMarket's: the prior, the liquidity, the
 // fee with its ramp, the price limits, the halt, the refund of a void market. Everything here is a simulation on days that
 // are over. It says nothing about other days.
-import { lmsr, type settlement } from "@closari/core";
+import { calendar, lmsr, type settlement } from "@closari/core";
 import { RULES, replay } from "./reference.ts";
 import { type Settings, volBpsOf } from "./settings.ts";
 import type { Dataset, Outcome } from "./types.ts";
 import type { DatasetSession } from "./window.ts";
 
-/** LMSRMarket and Constants: seconds before the bell at which trading stops, the ramp before that, the time that a void
- *  market's prices are averaged over, and the lowest price of an outcome. */
-const HALT = 600;
+/** LMSRMarket and Constants: the seconds of the fee ramp before the halt, the time before the halt that a void market's
+ *  prices are averaged over, and the lowest price of an outcome. */
 const RAMP = 1_800;
 const VOID_WINDOW = 3_600;
 const P_MIN = 0.001;
@@ -36,7 +36,7 @@ export type Trading = {
   noise: { multiple: number; size: number; seed: number } | null;
 };
 export const TRADING: Trading = {
-  baseFeeBps: 25,
+  baseFeeBps: 50,
   rampMaxBps: 250,
   lag: 0,
   volFactor: 1,
@@ -205,24 +205,21 @@ function random(seed: number): () => number {
 }
 const seedOf = (text: string): number => Number(Bun.hash.crc32(text));
 
-/** Trades with a random side, a random size and a random time: four of five while the exchange is open. */
+/** Trades with a random side, a random size and a random time between the listing and the halt. */
 function noiseTrades(
   noise: NonNullable<Trading["noise"]>,
   name: string,
   budget: number,
   outcomes: number,
-  [listedAt, openTs, haltTs]: [number, number, number],
+  [from, to]: [number, number],
 ): { ts: number; k: number; usdg: number }[] {
   const next = random(seedOf(`${noise.seed} ${name}`));
   const count = Math.round((noise.multiple * budget) / noise.size);
-  return Array.from({ length: count }, () => {
-    const [from, to] = next() < 0.8 ? [openTs, haltTs] : [listedAt, openTs];
-    return {
-      ts: Math.floor(from + next() * (to - from)),
-      k: Math.floor(next() * outcomes),
-      usdg: -noise.size * Math.log(1 - next()),
-    };
-  }).sort((a, b) => a.ts - b.ts);
+  return Array.from({ length: count }, () => ({
+    ts: Math.floor(from + next() * (to - from)),
+    k: Math.floor(next() * outcomes),
+    usdg: -noise.size * Math.log(1 - next()),
+  })).sort((a, b) => a.ts - b.ts);
 }
 
 // ------------------------------------------------------------------ the days
@@ -258,7 +255,7 @@ function simulateMarket(
 ): MarketResult {
   const { ticker, session, bellBefore, listedAt, feed } = day;
   const { openTs, closeTs, iso } = session;
-  const haltTs = closeTs - HALT;
+  const haltTs = calendar.haltTs(session);
   const sigma = volBpsOf(ticker) / 10_000;
   const budget = Number(settings.budget) / UNIT;
   const raw = lmsr.rawPriorFast(priceAt(feed, listedAt), market.edges, sigma);
@@ -287,7 +284,7 @@ function simulateMarket(
 
   const name = `${ticker} ${iso} ${market.index}`;
   const noise = trading.noise
-    ? noiseTrades(trading.noise, name, budget, floored.length, [listedAt, openTs, haltTs])
+    ? noiseTrades(trading.noise, name, budget, floored.length, [listedAt, haltTs])
     : [];
   const looks = new Set<number>();
   if (trading.patient) looks.add(haltTs - RAMP);
@@ -296,8 +293,7 @@ function simulateMarket(
     for (const r of feed) looks.add(r.ts + trading.lag);
     for (const n of noise) looks.add(n.ts + trading.lag);
     // The volatility that is left shrinks between two rounds as well.
-    for (let ts = listedAt; ts < openTs; ts += 1_800) looks.add(ts);
-    for (let ts = openTs; ts < haltTs; ts += 300) looks.add(ts);
+    for (let ts = listedAt; ts < haltTs; ts += 900) looks.add(ts);
   }
   const times = [...looks].filter((ts) => ts >= listedAt && ts < day.until).sort((a, b) => a - b);
   let n = 0;
@@ -365,7 +361,7 @@ export function simulate(d: Dataset, settings: Settings, trading: Trading): Mark
     feeds.set(ticker, feed);
     // Only the rounds that somebody could trade on.
     const from = feed.findLastIndex((x) => x.ts <= listedAt - trading.lag);
-    const end = feed.findLastIndex((x) => x.ts < session.closeTs - HALT);
+    const end = feed.findLastIndex((x) => x.ts < calendar.haltTs(session));
     const token = d.tokens[ticker]?.find((t) => t.iso === iso);
     const [a, b] = [token?.listing, token?.settlement];
     const changed =
@@ -377,7 +373,7 @@ export function simulate(d: Dataset, settings: Settings, trading: Trading): Mark
       session,
       bellBefore: (d.sessions[i - 1] as DatasetSession).closeTs,
       listedAt,
-      until: Math.min(session.closeTs - HALT, changed),
+      until: Math.min(calendar.haltTs(session), changed),
       feed: feed.slice(Math.max(0, from), end + 1),
     };
     const usd = (price8: string) => Number(price8) / 1e8;
@@ -394,4 +390,62 @@ export function simulate(d: Dataset, settings: Settings, trading: Trading): Mark
     }
   }
   return out;
+}
+
+// ------------------------------------------------------------------ the pool over the days
+
+/** The pool's result of each day after its part of the fees, in USDG and in the order of the days. */
+export function byDay(rows: readonly MarketResult[]): { iso: string; result: number }[] {
+  const days = new Map<string, number>();
+  for (const r of rows) days.set(r.iso, (days.get(r.iso) ?? 0) + r.poolBeforeFees + r.poolFees);
+  return [...days]
+    .map(([iso, result]) => ({ iso, result }))
+    .sort((a, b) => (a.iso < b.iso ? -1 : 1));
+}
+
+/** The budget gate (M8 spec §6.6): how many markets could have cost the pool more than their budget, at any moment and
+ *  whatever the result, and the largest part of a budget that one could. */
+export const budgetGate = (rows: readonly MarketResult[]) => ({
+  markets: rows.length,
+  above: rows.filter((r) => Math.min(r.worstCase, r.poolBeforeFees) < -r.budget).length,
+  largest: Math.max(0, ...rows.map((r) => -Math.min(r.worstCase, r.poolBeforeFees) / r.budget)),
+});
+
+export type PoolPlan = {
+  /** The least opening amount with which the pool lists on every day without a top-up. */
+  needed: number;
+  /** Without a top-up: the days it lists on, and the day it is too small for, if there is one. */
+  lists: number;
+  stopsOn: string | null;
+  /** The pool at the end of those days. */
+  end: number;
+  /** With a top-up to the opening amount whenever it is too small: how often, on which days, and how much in all. */
+  topUps: { iso: string; amount: number }[];
+};
+
+/** The pool from `opening` USDG over these days. It lists only when it holds `least` at the listing: the factory refuses
+ *  every market whose budget is over the pool's limit, and a pool that does not list neither loses nor gains. */
+export function poolPlan(
+  days: readonly { iso: string; result: number }[],
+  opening: number,
+  least: number,
+): PoolPlan {
+  let [total, needed] = [0, least];
+  for (const { result } of days) {
+    needed = Math.max(needed, least - total);
+    total += result;
+  }
+  let [pool, lists] = [opening, 0];
+  while (lists < days.length && pool >= least) pool += days[lists++]?.result ?? 0;
+  const plan = { needed, lists, stopsOn: days[lists]?.iso ?? null, end: pool };
+  const topUps: PoolPlan["topUps"] = [];
+  let kept = opening;
+  for (const { iso, result } of days) {
+    if (kept < least) {
+      topUps.push({ iso, amount: opening - kept });
+      kept = opening;
+    }
+    kept += result;
+  }
+  return { ...plan, topUps };
 }

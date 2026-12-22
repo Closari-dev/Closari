@@ -12,6 +12,7 @@ import { RULES, replay } from "./reference.ts";
 import { buildReport, type Mismatches, renderReport, type Source, verdict } from "./report.ts";
 import { checkChain, PUBLIC_RPC, pacedRpc, viemChain } from "./rpc.ts";
 import { isProfile, PROFILES, type Profile, volBpsOf } from "./settings.ts";
+import { budgetGate, byDay, poolPlan, simulate, TRADING } from "./simulate.ts";
 import { syntheticDataset } from "./synthetic.ts";
 import { rehearsalEnd, windowEnding } from "./window.ts";
 
@@ -30,8 +31,10 @@ const USAGE = `usage: bun run replay <command>
   prepare <id>     look up the round ids the keeper would settle with
   logic <id>       replay it through the contracts, with forge
   compare <id>     compare the two replays value by value
+  simulate <id> [--opening <USDG>]
+                   what the pool gains or loses when a skilled trader trades the dataset's days
   report <id>      write replay/reports/<id>.md and .json from the runs of both profiles
-The five from run to compare take a profile after the id: ${Object.keys(PROFILES).join(" (the default) or ")}. They
+The steps from run to simulate take a profile after the id: ${Object.keys(PROFILES).join(" (the default) or ")}. They
 write to replay/out/<id>/<profile>.`;
 
 function generate(): number {
@@ -272,6 +275,65 @@ async function prepare(run: Run): Promise<number> {
   return code;
 }
 
+/** Prints the simulation and keeps every market's result in replay/out. Fails when a market could cost the pool more than
+ *  its budget: by the market's own arithmetic that cannot happen, so it would be a bug. */
+function simulation(id: string, profile: Profile, opening: number): number {
+  if (verify(id) !== 0) return 1;
+  const settings = PROFILES[profile];
+  const trading = { ...TRADING, baseFeeBps: settings.baseFeeBps };
+  const rows = simulate(readDataset(join(DATASETS, id)), settings, trading);
+  const out = join(OUT, id, profile);
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, "simulation.jsonl"), rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
+
+  const days = byDay(rows);
+  const results = days.map((x) => x.result);
+  const mean = results.reduce((a, b) => a + b, 0) / days.length;
+  const spread = results.reduce((a, x) => a + (x - mean) ** 2, 0) / Math.max(1, days.length - 1);
+  const worst = days.reduce((a, b) => (b.result < a.result ? b : a));
+  const gate = budgetGate(rows);
+  const least = (Number(settings.budget) / 1e6) * (10_000 / settings.maxBudgetBps);
+  const plan = poolPlan(days, opening, least);
+  const usdg = (x: number) => `${Math.round(x).toLocaleString("en-US")} USDG`;
+  const say = (line: string) => console.log(`${id} ${profile}: ${line}`);
+  say(
+    `simulation on ${days.length} days that are over, ${gate.markets} markets, one skilled trader`,
+  );
+  say(`the pool a day ${usdg(mean)}, standard error ${usdg(Math.sqrt(spread / days.length))}`);
+  say(
+    `worst day ${usdg(worst.result)} on ${worst.iso}, ${results.filter((x) => x < 0).length} days down`,
+  );
+  say(
+    `one market may take ${settings.maxBudgetBps / 100}% of the pool, so it lists with ${usdg(least)} or more`,
+  );
+  say(`to list on every day without a top-up it needed ${usdg(plan.needed)} at the start`);
+  say(
+    plan.stopsOn === null
+      ? `from ${usdg(opening)} it lists on every day and ends with ${usdg(plan.end)}`
+      : `from ${usdg(opening)} it lists on ${plan.lists} days and is too small on ${plan.stopsOn}, with ${usdg(plan.end)}`,
+  );
+  say(
+    `topped up to ${usdg(opening)} each time: ${plan.topUps.length} times, ${usdg(plan.topUps.reduce((a, x) => a + x.amount, 0))} in all`,
+  );
+  const passed = gate.above === 0;
+  say(
+    `budget gate ${passed ? "passed" : "FAILED"}: ${gate.above} markets above their budget, the most one could cost is ${(gate.largest * 100).toFixed(2)}% of it`,
+  );
+  return passed ? 0 : 1;
+}
+
+function simulateCommand([id, ...rest]: string[]): number | null {
+  const { values, positionals } = parseArgs({
+    args: rest,
+    allowPositionals: true,
+    options: { opening: { type: "string", default: "8500" } },
+  });
+  const [profile = "launch", ...more] = positionals;
+  const opening = Number(values.opening);
+  if (id === undefined || more.length > 0 || !isProfile(profile) || !(opening > 0)) return null;
+  return simulation(id, profile, opening);
+}
+
 /** The differences of one finished replay, when it ran on the contracts and the dataset that the report is about. */
 function mismatches(id: string, profile: Profile, file: string, now: Source): Mismatches {
   const out = join(OUT, id, profile);
@@ -342,6 +404,10 @@ async function main([command = "", ...args]: string[]): Promise<number> {
   if (command === "generate" && args.length === 0) return generate();
   if (command === "verify" && args.length <= 1) return verify(id);
   if (command === "collect") return collectSafely(args);
+  if (command === "simulate") {
+    const code = simulateCommand(args);
+    if (code !== null) return code;
+  }
   if (command === "report" && id !== undefined && args.length === 1) return report(id);
   if (id !== undefined && args.length <= 2 && isProfile(profile)) {
     if (command === "run") return steps(id, profile, Object.keys(STEPS));
