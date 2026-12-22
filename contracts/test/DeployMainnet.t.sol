@@ -47,6 +47,23 @@ contract SilentToken is ERC20 {
     }
 }
 
+/// @dev A plain token that counts its transfers.
+contract CountingToken is ClsrToken {
+    uint256 public moves;
+
+    constructor(address holder) ClsrToken(1e27, holder) {}
+
+    function transfer(address to, uint256 amount) public override returns (bool) {
+        ++moves;
+        return super.transfer(to, amount);
+    }
+
+    function transferFrom(address from, address to, uint256 amount) public override returns (bool) {
+        ++moves;
+        return super.transferFrom(from, to, amount);
+    }
+}
+
 /// @dev Delivers a pull in full and cuts a plain transfer: what an unstaker would lose.
 contract ExitCutToken is ERC20 {
     constructor(address holder) {
@@ -535,12 +552,11 @@ contract DeployMainnetTest is LaunchFixture {
     }
 
     function test_clsr_plainTokenPasses_andNothingOfItMoves() public {
-        ClsrToken token = new ClsrToken(1e27, makeAddr("holder"));
+        CountingToken token = new CountingToken(makeAddr("holder"));
         _clsr(address(token));
         script.deploy(input, deployer);
         assertEq(token.balanceOf(makeAddr("holder")), 1e27);
-        address staker = address(uint160(uint256(keccak256("closari.launch.transfer-check"))));
-        assertEq(token.allowance(makeAddr("holder"), staker), 0, "the state it tried is dropped");
+        assertEq(token.moves(), 0, "the state in which it was tried is dropped");
         assertEq(vm.getNonce(deployer), 11, "the check sent nothing");
     }
 
