@@ -203,8 +203,10 @@ Open design decisions are tracked in the
   a day a market can resolve on the other side of a strike from the print.
 - **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,
   the day voids. The feed's operator can change its aggregator or its update threshold.
-- **The house pool can lose**, up to the full budget of every market on a given day.
+- **The house pool can lose**, up to the full budget of every market on a given day. If others withdraw after a day's
+  markets are listed, the share of those who stay in that day's possible loss grows, up to their whole deposit.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
+  If it froze a Closari market, no new day could be listed until it ends the freeze.
 - **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).
 - **Access is restricted.** The front end, API, MCP server and relayer block the United States, Canada, the United
   Kingdom, the EU/EEA and other restricted or sanctioned jurisdictions. Contracts cannot be geofenced, and legal risk

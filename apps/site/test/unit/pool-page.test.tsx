@@ -85,6 +85,7 @@ describe("pool page", () => {
     expect(t).toContain("You can lose part or all of a deposit.");
     expect(t).toContain("no insurance covers it.");
     expect(t).toContain(poolCopy.CONTRACT_REVIEW);
+    expect(t).toContain(poolCopy.EXITS_SHIFT_RISK);
     expect(t).toContain("a withdrawal can have to wait in the queue");
     expect(t).toContain("pauses the coin, nobody can deposit or withdraw until it resumes");
     expect(t).toContain("waits at least 1 hour before it takes effect.");
