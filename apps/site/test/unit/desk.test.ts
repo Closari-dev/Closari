@@ -14,6 +14,7 @@ import {
   bAsShares,
   CONTRACTS_ERROR,
   CONTRACTS_LOADING,
+  chartEnd,
   defaultOutcome,
   feeShare,
   fillToProve,
@@ -23,6 +24,7 @@ import {
   HALTED,
   historyQuery,
   intentAnswer,
+  laterDay,
   laterTs,
   liveMarket,
   loadDay,
@@ -50,7 +52,6 @@ import {
   type SignedInput,
   SLIPPAGE_KEY,
   saveSlippage,
-  sessionProgress,
   settlementHeading,
   settlementPriceText,
   signedHash,
@@ -85,8 +86,15 @@ describe("parseSelection", () => {
   test("reads ticker, format, level, market and outcome", () => {
     const a = "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74";
     expect(parseSelection(`/terminal/tsla?format=Strike&level=-300&market=${a}&outcome=1`)).toEqual(
-      { ticker: "TSLA", format: "Strike", level: -300, address: a, outcome: 1 },
+      { ticker: "TSLA", format: "Strike", level: -300, address: a, outcome: 1, date: null },
     );
+  });
+  test("a day the link names", () => {
+    expect(parseSelection("/terminal/tsla?date=2026-11-27").date).toBe("2026-11-27");
+    expect(parseSelection("/terminal/tsla?date=tomorrow").date).toBeNull();
+    const path = terminalPath("TSLA", { format: "Strike", level: -150, date: "2026-11-27" });
+    expect(path).toBe("/terminal/tsla?level=-150&date=2026-11-27");
+    expect(terminalPath("TSLA", { date: null })).toBe("/terminal/tsla");
   });
   test("defaults and bad values", () => {
     expect(parseSelection("/terminal")).toEqual({
@@ -95,6 +103,7 @@ describe("parseSelection", () => {
       level: null,
       address: null,
       outcome: null,
+      date: null,
     });
     const s = parseSelection("/terminal/nvda?format=Range&level=100&market=0x12&outcome=-1");
     expect(s.format).toBe("Range");
@@ -172,6 +181,23 @@ describe("loadDay", () => {
     expect(await loadDay(apiOf(over).api, null)).toEqual(over);
     expect(await loadDay(apiOf([]).api, null)).toEqual([]);
   });
+  test("a day the link names is shown whatever its state; one without markets falls back", async () => {
+    const list = [ended(day(a)), withDate(b, next)];
+    const { api, asked } = apiOf(list);
+    expect(await loadDay(api, null, today)).toEqual(list.slice(0, 1));
+    expect(asked).toEqual([today]);
+    expect(await loadDay(api, null, "2027-01-04")).toEqual(list.slice(1));
+  });
+  test("laterDay: the next open day after one whose trading has ended, never that day itself", async () => {
+    const late = { ...withDate(c, next), haltTs: a.haltTs + 86_400 };
+    expect(await laterDay(apiOf([day(a), day(b)]).api, today, a.haltTs)).toBeNull();
+    expect(await laterDay(apiOf([day(a), late]).api, today, a.haltTs)).toEqual({
+      date: next,
+      tickers: [late.ticker],
+    });
+    // Its own trading has ended too: nothing to go to.
+    expect(await laterDay(apiOf([day(a), late]).api, today, late.haltTs)).toBeNull();
+  });
 });
 
 describe("rail", () => {
@@ -198,10 +224,16 @@ describe("rail", () => {
 
 describe("chart data", () => {
   test("history windows", () => {
-    expect(historyQuery("1H", 10_000, 1_000)).toEqual({ interval: "1m", from: 6_400 });
-    expect(historyQuery("3H", 20_000, 1_000)).toEqual({ interval: "1m", from: 9_200 });
-    expect(historyQuery("Session", 20_000, 1_000)).toEqual({ interval: "5m", from: 1_000 });
-    expect(historyQuery("1H", null, 1_000)).toEqual({ interval: "1m", from: 1_000 });
+    const m = { createdTs: 1_000, haltTs: 50_000 };
+    expect(historyQuery("1H", 10_000, m)).toEqual({ interval: "1m", from: 6_400 });
+    expect(historyQuery("3H", 20_000, m)).toEqual({ interval: "1m", from: 9_200 });
+    expect(historyQuery("3H", 2_000, m)).toEqual({ interval: "1m", from: 1_000 });
+    // From the listing: the trades all come before the session opens.
+    expect(historyQuery("All", 20_000, m)).toEqual({ interval: "5m", from: 1_000 });
+    expect(historyQuery("1H", null, m)).toEqual({ interval: "1m", from: 1_000 });
+    // Hours after the end of trading the last hour is still the last hour of trading.
+    expect(historyQuery("1H", 70_000, m)).toEqual({ interval: "1m", from: 46_400 });
+    expect([chartEnd(null, 50), chartEnd(40, 50), chartEnd(60, 50)]).toEqual([null, 40, 50]);
   });
   test("points for one outcome, oldest first, live point appended", () => {
     const h: History["points"] = [
@@ -439,12 +471,6 @@ describe("numbers", () => {
     expect(tradeCash({ side: "BUY", gross: "41800000", fee: "418000" })).toBe("−42.22 USDG");
     expect(tradeCash({ side: "SELL", gross: "41200000", fee: "418000" })).toBe("+40.78 USDG");
   });
-  test("session progress", () => {
-    expect(sessionProgress(null, 0, 100)).toBe(0);
-    expect(sessionProgress(50, 0, 100)).toBe(0.5);
-    expect(sessionProgress(500, 0, 100)).toBe(1);
-    expect(sessionProgress(-5, 0, 100)).toBe(0);
-  });
 });
 
 describe("trades", () => {
@@ -466,24 +492,24 @@ describe("stateBadge", () => {
     haltTs: 200,
     labels: ["No", "Yes"],
   };
-  test("halted, resolved, voided", () => {
+  test("trading ended, resolved, voided", () => {
     expect(stateBadge(v, 100)).toBeNull();
     expect(stateBadge(v, null)).toBeNull();
-    expect(stateBadge(v, 200)).toBe("Halted");
+    expect(stateBadge(v, 200)).toBe("Trading ended");
     expect(stateBadge({ ...v, state: "RESOLVED", winner: 1 }, 300)).toBe("Resolved: Yes");
     expect(stateBadge({ ...v, state: "VOIDED", voidReason: "ORACLE_STALE" }, 300)).toBe(
       "Voided: ORACLE_STALE",
     );
   });
 
-  test("settlementHeading: after the bell a halted market waits for settlement, not for the bell", () => {
+  test("settlementHeading: a market waits for the close, then for the result", () => {
     const m = { ...v, closeTs: 800 };
     expect(settlementHeading(m, null)).toBe("Trading");
     expect(settlementHeading(m, 199)).toBe("Trading");
-    expect(settlementHeading(m, 200)).toBe("Halted, awaiting the bell");
-    expect(settlementHeading(m, 799)).toBe("Halted, awaiting the bell");
-    expect(settlementHeading(m, 800)).toBe("Halted, awaiting settlement");
-    expect(settlementHeading(m, 1_100)).toBe("Halted, awaiting settlement");
+    expect(settlementHeading(m, 200)).toBe("Trading ended, waiting for the close");
+    expect(settlementHeading(m, 799)).toBe("Trading ended, waiting for the close");
+    expect(settlementHeading(m, 800)).toBe("Closed, waiting for the result");
+    expect(settlementHeading(m, 1_100)).toBe("Closed, waiting for the result");
     expect(settlementHeading({ ...m, state: "RESOLVED", winner: 0 }, 1_200)).toBe("Resolved: No");
   });
 });
@@ -570,8 +596,8 @@ describe("refusals and errors", () => {
       "Cancelled in the wallet",
     );
     expect(
-      flowErrorText(new TxError("revert", "Halted", "Trading has halted for this market.")),
-    ).toBe("Trading has halted for this market.");
+      flowErrorText(new TxError("revert", "Halted", "Trading has ended for this market.")),
+    ).toBe("Trading has ended for this market.");
     expect(flowErrorText(new ApiError("GEO_BLOCKED", 451, ""))).toBe(GEO_BUY);
     expect(flowErrorText(new Error("x"))).toBe("The request could not be completed.");
   });
@@ -613,7 +639,7 @@ describe("after an error", () => {
       requote: false,
     });
     expect(
-      afterError(new TxError("revert", "Halted", "Trading has halted for this market.")).kind,
+      afterError(new TxError("revert", "Halted", "Trading has ended for this market.")).kind,
     ).toBe("retry");
     const g = afterError(
       new GuardError("quote.bound", "The on-chain price moved past your limit."),

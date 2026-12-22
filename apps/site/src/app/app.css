@@ -519,6 +519,32 @@ a.live-hash {
   font: 11px var(--mono);
   color: var(--muted);
 }
+.terminal .live-desk-next {
+  display: inline-block;
+  margin-top: 6px;
+  font: 600 12px var(--mono);
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.live-desk-ended {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 16px;
+  padding: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.live-desk-ended h3 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.ticket a.ticket-cta {
+  margin-top: 14px;
+}
 .live-desk-refusal {
   display: grid;
   gap: 8px;

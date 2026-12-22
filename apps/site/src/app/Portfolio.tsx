@@ -1,8 +1,9 @@
 import type { Address } from "viem";
 import { errorText } from "../live/api/client.ts";
 import type { Account, BuilderInfo, DeferredClaim } from "../live/api/types.ts";
-import { terminalPath } from "../live/desk.ts";
-import { etDateTime, formatShares, formatUsdg, shortAddress } from "../live/format.ts";
+import { tradingEnded } from "../live/clock.ts";
+import { ENDED, terminalPath } from "../live/desk.ts";
+import { etDateTime, formatShares, formatUsdg, localClock, shortAddress } from "../live/format.ts";
 import { allows, geoBlockedText } from "../live/geo.ts";
 import { FORMAT_OF } from "../live/markets.ts";
 import {
@@ -17,7 +18,7 @@ import {
 import { claim, claimBuilder } from "../live/tx/flows.ts";
 import { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
-import { useApi } from "./hooks.ts";
+import { useApi, useBlockTime } from "./hooks.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
 import { ConnectPrompt, Empty, Figures, Page, Panel } from "./PageParts.tsx";
 
@@ -29,6 +30,7 @@ function signedUsdg(v: bigint): string {
 }
 
 function Positions({ account }: { account: Account }) {
+  const blockTs = useBlockTime();
   const held = account.positions.filter((p) => BigInt(p.shares) > 0n);
   return (
     <Panel title="Positions">
@@ -43,12 +45,13 @@ function Positions({ account }: { account: Account }) {
                 <th>Outcome</th>
                 <th>Shares</th>
                 <th>State</th>
-                <th>Trading halts</th>
+                <th>Trading ends</th>
               </tr>
             </thead>
             <tbody>
               {held.map((p) => {
                 const shares = BigInt(p.shares);
+                const local = localClock(p.haltTs);
                 const name = `${FORMAT_OF[p.kind]} · ${p.date}`;
                 return (
                   <tr key={`${p.market}:${p.outcome}`}>
@@ -68,8 +71,11 @@ function Positions({ account }: { account: Account }) {
                     </td>
                     <td>{outcomeLabel(p.kind, p.outcome)}</td>
                     <td>{formatShares(shares)}</td>
-                    <td>{STATE_TEXT[p.state]}</td>
-                    <td>{etDateTime(p.haltTs)}</td>
+                    <td>{tradingEnded(p, blockTs) ? ENDED : STATE_TEXT[p.state]}</td>
+                    <td>
+                      {etDateTime(p.haltTs)}
+                      {local && ` (${local} your time)`}
+                    </td>
                   </tr>
                 );
               })}

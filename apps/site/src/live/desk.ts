@@ -12,6 +12,7 @@ import {
   type Quote,
   type StreamMessage,
 } from "./api/types.ts";
+import { tradingEnded } from "./clock.ts";
 import { formatShares, formatUsdg, MINUS, price8ToUsd, WAD } from "./format.ts";
 import { GeoRefused } from "./geo.ts";
 import { type Format, LEVELS, outcomeName, pickMarket } from "./markets.ts";
@@ -30,9 +31,11 @@ export type Selection = {
   level: number | null;
   address: Address | null;
   outcome: number | null;
+  /** A trading day the link names; null: the day the desk picks. */
+  date: string | null;
 };
 
-/** `/terminal/<ticker>?format=&level=&market=&outcome=` → the selection. Bad values fall back.
+/** `/terminal/<ticker>?format=&level=&market=&outcome=&date=` → the selection. Bad values fall back.
  *  `outcome` is the on-chain outcome index (ABOVE 1 = Yes, RANGE ascending buckets),
  *  not a display position. */
 export function parseSelection(route: string): Selection {
@@ -46,12 +49,19 @@ export function parseSelection(route: string): Selection {
   const address = m !== null && /^0x[0-9a-fA-F]{40}$/.test(m) ? (m as Address) : null;
   const o = url.searchParams.get("outcome");
   const outcome = o !== null && /^[0-9]{1,2}$/.test(o) ? Number(o) : null;
-  return { ticker, format, level, address, outcome };
+  const d = url.searchParams.get("date");
+  const date = d !== null && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
+  return { ticker, format, level, address, outcome, date };
 }
 
 export function terminalPath(
   ticker: string,
-  q: { format?: Format; level?: number | null; market?: Address | null } = {},
+  q: {
+    format?: Format;
+    level?: number | null;
+    market?: Address | null;
+    date?: string | null;
+  } = {},
 ): string {
   const p = new URLSearchParams();
   if (q.format && q.format !== "Strike") p.set("format", q.format);
@@ -59,6 +69,7 @@ export function terminalPath(
     p.set("level", String(q.level));
   }
   if (q.market) p.set("market", q.market);
+  if (q.date) p.set("date", q.date);
   const s = p.toString();
   return `/terminal/${encodeURIComponent(ticker.toLowerCase())}${s ? `?${s}` : ""}`;
 }
@@ -78,12 +89,18 @@ export function marketsOfDay(list: ApiMarket[], which: "earliest" | "latest"): A
 /**
  * Every market of the day the desk shows (B23): the earliest day that still trades, or the latest one when none does.
  * The day comes whole, so a market that ends keeps its row and its result while others of the day still trade. `shown`
- * is the date on screen: as long as it trades, one request reads it again.
+ * is the date on screen: as long as it trades, one request reads it again. `wanted` is a day the link names: it is
+ * shown whatever its state, unless it has no markets.
  */
 export async function loadDay(
   api: Pick<ApiClient, "markets">,
   shown: string | null,
+  wanted: string | null = null,
 ): Promise<ApiMarket[]> {
+  if (wanted !== null) {
+    const day = await listMarkets(api, { date: wanted });
+    if (day.length > 0) return day;
+  }
   if (shown !== null) {
     const day = await listMarkets(api, { date: shown });
     if (day.some((m) => m.state === "TRADING")) return day;
@@ -93,6 +110,19 @@ export async function loadDay(
   if (trades) return listMarkets(api, { date: trades.date });
   // Newest day first: the first page holds the latest day.
   return marketsOfDay((await api.markets({ limit: MARKETS_PAGE })).data, "latest");
+}
+
+/** The next trading day whose markets are already open, or null: the way on from a day whose trading has ended. */
+export async function laterDay(
+  api: Pick<ApiClient, "markets">,
+  date: string,
+  blockTs: number | null,
+): Promise<{ date: string; tickers: string[] } | null> {
+  const open = (await listMarkets(api, { state: "TRADING" })).filter(
+    (m) => m.date > date && !tradingEnded(m, blockTs),
+  );
+  const day = marketsOfDay(open, "earliest");
+  return day[0] ? { date: day[0].date, tickers: [...new Set(day.map((m) => m.ticker))] } : null;
 }
 
 /** Tickers in the list, in the order of `known` first, then the rest alphabetically. */
@@ -161,19 +191,25 @@ export function settlementPriceText(m: Pick<ApiMarket, "state" | "settlePrice8">
   return m.settlePrice8 ? price8ToUsd(BigInt(m.settlePrice8)) : "Pending";
 }
 
-export type Period = "1H" | "3H" | "Session";
-export const PERIODS: readonly Period[] = ["1H", "3H", "Session"];
+export type Period = "1H" | "3H" | "All";
+export const PERIODS: readonly Period[] = ["1H", "3H", "All"];
 
-/** 1H and 3H: 1-minute bars back from the block time; Session: 5-minute bars from the open. */
+/** The chart's last moment: the block time, but not past the end of trading. */
+export const chartEnd = (blockTs: number | null, haltTs: number): number | null =>
+  blockTs === null ? null : Math.min(blockTs, haltTs);
+
+/** 1H and 3H: 1-minute bars back from the block time, or from the end of trading once it is past; All: 5-minute bars
+ *  from the listing. A day's markets trade before its session opens, so the window never starts at `openTs`. */
 export function historyQuery(
   period: Period,
   blockTs: number | null,
-  openTs: number,
+  m: { createdTs: number; haltTs: number },
 ): { interval: "1m" | "5m"; from: number } {
-  if (period === "Session" || blockTs === null) {
-    return { interval: period === "Session" ? "5m" : "1m", from: openTs };
+  const end = chartEnd(blockTs, m.haltTs);
+  if (period === "All" || end === null) {
+    return { interval: period === "All" ? "5m" : "1m", from: m.createdTs };
   }
-  return { interval: "1m", from: blockTs - (period === "1H" ? 3_600 : 10_800) };
+  return { interval: "1m", from: Math.max(m.createdTs, end - (period === "1H" ? 3_600 : 10_800)) };
 }
 
 export type Point = { ts: number; value: number };
@@ -204,7 +240,7 @@ export function withLive(points: Point[], live: Point | null): Point[] {
 
 export const NETWORK = "network";
 export const NOT_TRADING = "This market is not trading.";
-export const HALTED = "Trading has halted for this market.";
+export const HALTED = "Trading has ended for this market.";
 export const GEO_BUY = "New positions are not available from your region.";
 export const BAD_SHARES = "Enter 1–1,000,000 whole shares.";
 export const CONTRACTS_LOADING = "Reading contract addresses from the network…";
@@ -356,7 +392,8 @@ export function mergeTrades(a: ApiTrade[], b: ApiTrade[], limit = 50): ApiTrade[
   return out.slice(0, limit);
 }
 
-/** "Halted", "Resolved: <label>", "Voided: <reason>", or null while trading. */
+export const ENDED = "Trading ended";
+/** "Trading ended", "Resolved: <label>", "Voided: <reason>", or null while trading. */
 export function stateBadge(
   v: {
     state: MarketState;
@@ -372,27 +409,20 @@ export function stateBadge(
     return `Resolved: ${label ?? "pending"}`;
   }
   if (v.state === "VOIDED") return `Voided: ${v.voidReason ?? "no reason given"}`;
-  if (blockTs !== null && blockTs >= v.haltTs) return "Halted";
-  return null;
+  return tradingEnded(v, blockTs) ? ENDED : null;
 }
 
-/** The settlement panel's heading. The bell passes at least five minutes before a day can settle (settlement spec
- *  §4.3), so a halted market waits for the bell and then for settlement. */
+/** The settlement panel's heading. Trading ends hours before the close, and a day settles five minutes after it at
+ *  the earliest (settlement spec §4.3), so a market waits for the close and then for the result. */
 export function settlementHeading(
   v: Parameters<typeof stateBadge>[0] & { closeTs: number },
   blockTs: number | null,
 ): string {
   const badge = stateBadge(v, blockTs);
-  if (badge !== "Halted") return badge ?? "Trading";
+  if (badge !== ENDED) return badge ?? "Trading";
   return blockTs !== null && blockTs >= v.closeTs
-    ? "Halted, awaiting settlement"
-    : "Halted, awaiting the bell";
-}
-
-/** Elapsed share of the session (0..1) at the block time. */
-export function sessionProgress(blockTs: number | null, openTs: number, closeTs: number): number {
-  if (blockTs === null || closeTs <= openTs) return 0;
-  return Math.min(1, Math.max(0, (blockTs - openTs) / (closeTs - openTs)));
+    ? "Closed, waiting for the result"
+    : "Trading ended, waiting for the close";
 }
 
 export const SLIPPAGE_KEY = "closari.slippage.bps";

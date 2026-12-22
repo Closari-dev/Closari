@@ -102,6 +102,55 @@ export function etDateTime(ts: number): string {
   return `${f.year}-${f.month}-${f.day} ${f.hour}:${f.minute} ET`;
 }
 
+/** A moment on the clock of `zone` (the reader's own by default). */
+function clockIn(ts: number, zone?: string): { day: string; time: string } {
+  const f: Record<string, string> = {};
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ts * 1000));
+  for (const p of parts) f[p.type] = p.value;
+  return { day: f.weekday ?? "", time: `${f.hour}:${f.minute}` };
+}
+
+export const etWeekday = (ts: number): string => clockIn(ts, "America/New_York").day;
+
+/** The reader's clock at `ts`, with the weekday where it is another day than in New York; null where both agree. */
+export function localClock(ts: number, zone?: string): string | null {
+  const et = clockIn(ts, "America/New_York");
+  const here = clockIn(ts, zone);
+  if (here.day !== et.day) return `${here.day} ${here.time}`;
+  return here.time === et.time ? null : here.time;
+}
+
+/** "09:30 ET (16:30 your time)"; the ET time alone for a reader on New York time. */
+export function etWithLocal(ts: number, zone?: string): string {
+  const local = localClock(ts, zone);
+  return local === null ? etTime(ts) : `${etTime(ts)} (${local} your time)`;
+}
+
+/** When New York's clock shows `hhmm` on the date it has at `now`: a rule's time as a moment of today. */
+export function etClockTs(hhmm: string, now: number): number {
+  const utc = (f: Record<string, string>, h: number, m: number) =>
+    Date.UTC(Number(f.year), Number(f.month) - 1, Number(f.day), h, m) / 1000;
+  const [h = 0, m = 0] = hhmm.split(":").map(Number);
+  const guess = utc(etFields(now), h, m);
+  const shown = etFields(guess);
+  return 2 * guess - utc(shown, Number(shown.hour), Number(shown.minute));
+}
+
+/** How long until something: "2 d 17 h", "3 h 12 min", "12 min". */
+export function spanText(seconds: number): string {
+  const min = Math.floor(Math.max(0, seconds) / 60);
+  if (min < 1) return "less than a minute";
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return h < 48 ? `${h} h ${min % 60} min` : `${Math.floor(h / 24)} d ${h % 24} h`;
+}
+
 export function parseWholeShares(input: string): bigint | null {
   if (!/^[0-9]+$/.test(input)) return null;
   const n = BigInt(input);

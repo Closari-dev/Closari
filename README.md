@@ -36,7 +36,7 @@ to ±0.5%. Each winning share pays **1 USDG**.
 |---|---|
 | **Underlying** | Robinhood Chain stock tokens. Launch set: SPY, QQQ, NVDA, TSLA, AAPL, META, AMZN, MSFT, GOOGL, AMD, PLTR, MU |
 | **Markets per day** | 7 per token (84 at launch): six strikes at ±1.5/3/5%, one three-bucket range ladder |
-| **Trading** | Around the clock from listing until **15:50 ET**, then a halt. The bell is at **16:00 ET** and settlement opens at **16:05 ET** |
+| **Trading** | Around the clock from listing until **9:30 ET**, when the US market opens on that day. The result comes after the close: the bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
 | **Collateral** | USDG in, USDG out. Payouts are claim-based, so one frozen wallet never blocks anyone else |
@@ -60,9 +60,10 @@ to every strike.
 | Day D (Eastern Time) | What happens |
 |---|---|
 | Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment. The last chance is just before day D's session opens at 9:30 |
-| Until 15:20 | Trading around the clock at the 0.50% base fee |
-| 15:20 – 15:50 | The fee ramps up linearly, by up to an extra 2.50% |
-| **15:50** | Trading halts |
+| Until 9:00 | Trading around the clock, over a weekend too, at the 0.50% base fee. A day can no longer be listed in the last hour before 9:30 |
+| 9:00 – 9:30 | The fee rises in a straight line, by up to an extra 2.50% |
+| **9:30** | Trading ends as the US market opens, on early-close days too |
+| 9:30 – 16:00 | The US session. Nobody can buy or sell; every position waits for the result |
 | **16:00** | The bell. The last Chainlink round written at or before it sets the price |
 | **After 16:05:00** | Settlement opens. The five-minute wait gives every round written by the bell time to show on the feed. Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
 | Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDG each |
@@ -78,7 +79,7 @@ corporate action touches the token, if the token's oracle is paused, if the feed
 or jumps by a factor of 2 from the reference, or if nobody settles within two hours. On a void, every share redeems
 at its outcome's **time-weighted price over the last 60 minutes of trading**, and **every fee paid in that market
 comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
-set aside. A guardian can also void a market before its halt, after an unscheduled exchange closure; its void prices
+set aside. A guardian can also void a market before its trading ends, after an unscheduled exchange closure; its void prices
 are then the average over its whole trading life.
 
 ## <img src="apps/site/public/chapter-icons/liquidity.webp" width="36" align="center"> The house pool and fees
@@ -100,7 +101,7 @@ force, read from the chain. A short delay leaves depositors less time to withdra
 | Fees (proposals) | |
 |---|---|
 | Base fee | 0.50% of trade value, on buys and sells |
-| Late ramp | From 15:20 ET, rises linearly to an extra 2.50% at the halt |
+| Extra fee | From 9:00 ET, rises in a straight line to 2.50% when trading ends at 9:30 ET |
 | Hard caps in code | Base ≤ 2.00%, ramp ≤ 5.00% |
 | On a void | All fees paid in that market are refunded |
 | Fee split (fixed in code) | 80% house pool · 10% treasury · 5% settlement bounties · 5% builder rebates |

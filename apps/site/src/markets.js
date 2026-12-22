@@ -33,7 +33,15 @@ export const universe = [
 }));
 
 export const formats = ["Strike", "Range"];
-export const sampleTime = "14:42 ET";
+// The paper desk's frozen moment, Wed 2026-11-18 07:42 ET, and that day's three moments (unix seconds).
+const utc = (day, hour, minute) => Date.UTC(2026, 10, day, hour, minute) / 1000;
+export const sampleNow = utc(18, 12, 42);
+export const sampleDay = {
+  state: "TRADING",
+  createdTs: utc(17, 21, 12),
+  haltTs: utc(18, 14, 30),
+  closeTs: utc(18, 21, 0),
+};
 export const price = (value) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",

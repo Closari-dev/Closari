@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Editorial from "../../src/Editorial.jsx";
 import { contract, dailyMarkets, marketPath, strikeLevels, universe } from "../../src/markets.js";
 import { Footer, pages } from "../../src/shared.jsx";
-import { chapters, roadmap } from "../../src/stories.js";
+import { articles, chapters, roadmap } from "../../src/stories.js";
 
 const real = Object.getOwnPropertyDescriptor(globalThis, "location");
 /** The pages read the browser's location; bun has none. */
@@ -29,7 +29,34 @@ const text = (el: ReactElement): string =>
     .replace(/\s+/g, " ");
 const page = (route: string) => text(<Editorial route={route} />);
 
+/** Every public page that explains the markets. */
+const EVERY = [
+  "/markets",
+  "/protocol",
+  "/docs",
+  "/if-closari-stops",
+  "/recovery",
+  ...chapters.map((c) => c.href),
+  ...articles.map((a) => `/journal/${a.slug}`),
+  ...["settlement", "fees", "access", "privacy", "terms"].map((d) => `/docs/${d}`),
+];
+
 describe("public pages", () => {
+  test("trading ends when the US market opens, on every page; the old halt before the bell is gone", () => {
+    expect(page("/field/settlement")).toContain(
+      "Buying and selling end when the US market opens, on early-close days too.",
+    );
+    expect(page("/docs/settlement")).toContain("ends at 9:30 ET, when the US market opens");
+    expect(page("/docs/fees")).toContain("from 9:00 to 9:30 ET");
+    expect(page("/field/faq")).toContain("From shortly after the previous close until 9:30 ET");
+    expect(page("/protocol")).toContain("until the US market opens at 9:30 ET");
+    for (const route of EVERY)
+      expect([route, page(route)]).toEqual([
+        route,
+        expect.not.stringMatching(/15:50|15:20|12:50|ten.minute|10 minutes before|\bhalt\b/i),
+      ]);
+  });
+
   test("the market index counts the daily markets from the listing template", () => {
     expect(dailyMarkets).toBe(universe.length * (strikeLevels.length + 1));
     expect(page("/markets")).toContain("84 daily markets on 12 stock tokens.");

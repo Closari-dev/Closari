@@ -143,7 +143,7 @@ function deadlineAt(blockTs: number, haltTs: number): bigint {
   try {
     return deadlineFor(blockTs, haltTs);
   } catch {
-    throw new GuardError("intent.deadline", "Trading has halted for this market.");
+    throw new GuardError("intent.deadline", "Trading has ended for this market.");
   }
 }
 

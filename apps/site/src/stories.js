@@ -36,7 +36,7 @@ export const chapters = [
     alt: "A mechanical selector slides between three translucent outcome tabs.",
     heading: "Two ways to read the same close",
     intro:
-      "Each trading day, Closari’s design calls for seven markets per stock token. Six ask about individual strikes. The range market asks a different question about the same closing price.",
+      "The paper desk has seven markets per stock token each trading day. Six ask about individual strikes. The range market asks a different question about the same closing price.",
     notes: [
       [
         "NVDA",
@@ -90,14 +90,14 @@ export const chapters = [
     tag: "Oracle rules",
     deck: "Which price counts when the exchange rings the bell?",
     alt: "A domed exchange bell with a coral plunger.",
-    heading: "From the halt to a result",
+    heading: "From the end of trading to a result",
     intro:
-      "A news ticker may show a different close. Closari’s proposed rule reads the stock token’s Chainlink feed at the bell, in token terms. The timetable below follows a regular US trading session, in Eastern time.",
+      "A news ticker may show a different close. Closari’s proposed rule reads the stock token’s Chainlink feed at the bell, in token terms. The timetable below follows a regular US trading day, in Eastern time.",
     notes: [
       [
-        "15:50 ET",
-        "Trading stops",
-        "Buys and sells close ten minutes before the bell. Positions stay open, and the market keeps the USDG needed to settle them. On an early-close day the halt moves to 12:50 ET.",
+        "09:30 ET",
+        "Trading ends",
+        "Buying and selling end when the US market opens, on early-close days too. Positions stay open until the result, and the market keeps the USDG needed to pay them. In the last 30 minutes, from 9:00 ET, an extra fee rises to 2.50%.",
       ],
       [
         "16:00 ET",
@@ -196,8 +196,13 @@ export const faq = [
     "Using the terminal",
   ],
   [
-    "Can I sell before the close?",
-    "Yes. In the proposed regular session, you can sell shares back to the market maker until trading halts at 15:50 ET. The early-close cutoff is 12:50 ET. The paper desk lets you try a sale against shares you already hold.",
+    "When can I trade?",
+    "From shortly after the previous close until 9:30 ET, when the US market opens: evenings, nights and weekends included. In the last 30 minutes an extra fee rises to 2.50%. After 9:30 nobody can buy or sell in that day’s markets. The next day’s markets open after the result.",
+    "Trading and settlement",
+  ],
+  [
+    "Can I sell before the result?",
+    "Yes, until trading ends at 9:30 ET: you sell your shares back to the market maker. After that they stay as they are until the result, about 16:05 ET, or 13:05 ET on an early-close day. The paper desk lets you try a sale against shares you already hold.",
     "Trading and settlement",
   ],
   [
@@ -212,7 +217,7 @@ export const faq = [
   ],
   [
     "Do I need $CLSR to place a trade?",
-    "The proposed protocol lets you trade with USDG without holding $CLSR. Staking $CLSR would unlock access features and discounts on the base fee. The late-session surcharge still applies.",
+    "The proposed protocol lets you trade with USDG without holding $CLSR. Staking $CLSR would unlock access features and discounts on the base fee. The extra fee in the last 30 minutes still applies.",
     "Access and fees",
   ],
 ];
@@ -227,7 +232,7 @@ export const roadmap = [
   [
     "M2",
     "Market maker",
-    "Implement the inventory curve, fees, rounding and trading halt. A quote needs to survive the move from a screen to a signed order.",
+    "Implement the inventory curve, fees, rounding and the end of trading. A quote needs to survive the move from a screen to a signed order.",
     "Compare fills with a high-precision reference and check that the pool’s worst possible loss stays within its budget.",
   ],
   [
