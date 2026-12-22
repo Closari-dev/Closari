@@ -13,6 +13,7 @@ bun run replay reference <id>   # replay the dataset with @closari/core
 bun run replay prepare <id>     # look up the round ids the keeper would settle with
 bun run replay logic <id>       # replay it through the contracts (needs forge)
 bun run replay compare <id>     # compare the two replays value by value
+bun run replay fork <id>        # replay the launch stocks on an archive fork of the chain
 bun run replay simulate <id>    # trade the dataset's days, and see what the pool gains or loses
 bun run replay report <id>      # write replay/reports/<id>.md and .json
 ```
@@ -60,6 +61,12 @@ REPLAY_ROOT=. bun replay.js collect
   feed and a mock token per ticker. It reads the dataset's files itself and takes only the hints from here, so a mistake in
   this workspace cannot reach both sides. A round appears on its feed once the clock passes its `updatedAt`. When the hint
   settles nothing, it tries every round of the feed before it lets the day expire. Nobody trades in it.
+- **Fork** (`contracts/test/fork/ReplayFork.t.sol`): the logic replay on an archive fork of chain 4663, with the real feeds
+  and the real stock tokens. The system is deployed once and carried along while the fork rolls to each day's listing block
+  and settling block. `bun run replay fork <id>` runs it for the launch stocks over the newest 5 days with both profiles. It
+  needs `RPC_4663_ARCHIVE`. forge talks to a relay on the same machine (`src/relay.ts`), which counts the archive calls of
+  all runs together, stops at `--max-calls` (2,000) and keeps every answer about a past block in
+  `replay/out/<id>/fork/answers.jsonl`, so a second run costs almost nothing.
 - **Comparison** (`src/compare.ts`): fails on any difference, and when it compared fewer token-days than the dataset has.
   Where a token state is `unknown`, both replays go on with a token that does nothing, and the comparison says on how many
   token-days the corporate-action and pause guards were not measured.
