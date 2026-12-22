@@ -375,8 +375,7 @@
       "required": [
         "owner",
         "guardian",
-        "treasury",
-        "seed"
+        "treasury"
       ],
       "additionalProperties": false
     },
@@ -763,7 +762,7 @@
           ],
           "additionalProperties": false
         },
-        "seedAmount": {
+        "openingAmount": {
           "anyOf": [
             {
               "type": "string",
@@ -774,13 +773,20 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "USDG the pool-seeding multisig deposits, base units"
+          "description": "USDG the pool holds, from its users' deposits, before listing starts, base units"
         },
-        "seedSource": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200,
-          "description": "where the pool's opening money comes from"
+        "teamDeposit": {
+          "description": "USDG the pool-seeding multisig deposits, only if the team deposits, base units",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,27}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ]
         },
         "bountyFund": {
           "anyOf": [
@@ -798,8 +804,7 @@
       },
       "required": [
         "limits",
-        "seedAmount",
-        "seedSource",
+        "openingAmount",
         "bountyFund"
       ],
       "additionalProperties": false
@@ -1280,6 +1285,19 @@
               "maxLength": 200,
               "description": "licence of that data"
             },
+            "coversPoolDeposits": {
+              "anyOf": [
+                {
+                  "type": "boolean",
+                  "const": true
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "true once the review also covers the pool, which takes deposits from the public"
+            },
             "by": {
               "type": "string",
               "minLength": 1,
@@ -1304,6 +1322,7 @@
           "required": [
             "geofenceSource",
             "geofenceLicence",
+            "coversPoolDeposits",
             "by",
             "date"
           ],
