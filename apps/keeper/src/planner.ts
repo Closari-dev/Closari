@@ -1,7 +1,10 @@
+import { settlement } from "@closari/core";
 import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { DaySnap, Snapshot } from "./snapshot.ts";
-import { isEarlyClose, LIST_CUTOFF, SETTLE_WINDOW, State, utcDay } from "./time.ts";
+import { isEarlyClose, LIST_CUTOFF, State, utcDay } from "./time.ts";
+
+const { SETTLE_DELAY, SETTLE_WINDOW } = settlement;
 
 export type Action =
   | { kind: "settleClose" | "voidExpired"; token: Address; dayId: number; due: number }
@@ -62,19 +65,21 @@ export function actionKey(a: Action): string {
   }
 }
 
+/** The earliest second the contract accepts settleClose: block.timestamp > closeTs + SETTLE_DELAY (spec §4.3, C31). */
+const settleFrom = (d: DaySnap): number => d.closeTs + SETTLE_DELAY + 1;
+
 /** When the day's close became (or becomes) final: due time for everything after settlement. A day settled from a
- *  round is final on the earliest valid settleClose, right after the bell (C6); an expired day after SETTLE_WINDOW. */
+ *  round is final on the earliest valid settleClose (C6); an expired day after SETTLE_WINDOW. */
 export function closeFinalAt(d: DaySnap): number {
-  return d.close.final && d.close.roundId === 0n ? d.closeTs + SETTLE_WINDOW + 1 : d.closeTs + 1;
+  return d.close.final && d.close.roundId === 0n ? d.closeTs + SETTLE_WINDOW + 1 : settleFrom(d);
 }
 
 function closeActions(d: DaySnap, now: number): Action[] {
   const id = { token: d.token, dayId: d.dayId };
   if (!d.close.final) {
-    // settleClose needs block.timestamp > closeTs (spec §4.3).
-    if (now <= d.closeTs) return [];
+    if (now < settleFrom(d)) return [];
     return now <= d.closeTs + SETTLE_WINDOW
-      ? [{ kind: "settleClose", ...id, due: d.closeTs + 1 }]
+      ? [{ kind: "settleClose", ...id, due: settleFrom(d) }]
       : [{ kind: "voidExpired", ...id, due: d.closeTs + SETTLE_WINDOW + 1 }];
   }
   return d.markets.some((m) => m.state === State.Trading)

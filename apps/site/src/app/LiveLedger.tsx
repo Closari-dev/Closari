@@ -6,7 +6,7 @@ import {
   positionLabel,
   positionMark,
   rangeLookups,
-  stateBadge,
+  settlementHeading,
   terminalPath,
   tradeCash,
 } from "../live/desk.ts";
@@ -98,9 +98,7 @@ function Settlement({
   view: MarketView;
   blockTs: number | null;
 }) {
-  const badge = stateBadge(view, blockTs);
-  const heading =
-    m.state === "TRADING" ? (badge === "Halted" ? "Halted, awaiting the bell" : "Trading") : badge;
+  const heading = settlementHeading(view, blockTs);
   const rows: [string, string][] = [
     ["State", m.state.charAt(0) + m.state.slice(1).toLowerCase()],
     ["Bell", etDateTime(m.closeTs)],

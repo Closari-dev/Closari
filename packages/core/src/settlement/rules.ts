@@ -2,6 +2,10 @@
 // settlement spec §4, §6, §8). Exact bigint arithmetic, as SettlementOracle and MarketFactory.
 import { type KindName, VoidReason, type VoidReasonName, voidReasonName } from "./enums.ts";
 
+/** SettlementOracle.SETTLE_DELAY: settleClose needs block.timestamp > closeTs + SETTLE_DELAY, so the earliest valid
+ *  second is closeTs + 301 (C31). */
+export const SETTLE_DELAY = 300;
+/** SettlementOracle.SETTLE_WINDOW, counted from closeTs: settleClose's last valid second is closeTs + 7,200. */
 export const SETTLE_WINDOW = 7_200;
 /** Constants.CL_STALE_MAX: the 24 h heartbeat plus 15 minutes (C8). */
 export const CL_STALE_MAX = 87_300;

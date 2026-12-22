@@ -50,6 +50,7 @@ import {
   SLIPPAGE_KEY,
   saveSlippage,
   sessionProgress,
+  settlementHeading,
   signedHash,
   signedNext,
   signedOrderOpen,
@@ -388,6 +389,17 @@ describe("stateBadge", () => {
     expect(stateBadge({ ...v, state: "VOIDED", voidReason: "ORACLE_STALE" }, 300)).toBe(
       "Voided: ORACLE_STALE",
     );
+  });
+
+  test("settlementHeading: after the bell a halted market waits for settlement, not for the bell", () => {
+    const m = { ...v, closeTs: 800 };
+    expect(settlementHeading(m, null)).toBe("Trading");
+    expect(settlementHeading(m, 199)).toBe("Trading");
+    expect(settlementHeading(m, 200)).toBe("Halted, awaiting the bell");
+    expect(settlementHeading(m, 799)).toBe("Halted, awaiting the bell");
+    expect(settlementHeading(m, 800)).toBe("Halted, awaiting settlement");
+    expect(settlementHeading(m, 1_100)).toBe("Halted, awaiting settlement");
+    expect(settlementHeading({ ...m, state: "RESOLVED", winner: 0 }, 1_200)).toBe("Resolved: No");
   });
 });
 

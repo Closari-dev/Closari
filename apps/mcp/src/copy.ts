@@ -411,7 +411,7 @@ export const SAFETY_NETS = [
     function: "settleClose(token, dayId, roundId)",
     whoMayCall:
       "Anyone, with no fee and no price data. roundId is the last round of the token's Chainlink proxy (clFeed in the factory's dayInfo) written at or before the session close (its updatedAt at or before closeTs), in the proxy's current phase or, when that phase has no round by then, the phase before it; read it with latestRoundData and getRoundData on the proxy. Any other round id reverts. The caller receives the close bounty",
-    when: "After the session close until 2 hours after it, while the day is not final; the day is final at once",
+    when: "From 5 minutes after the session close until 2 hours after it, while the day is not final; the day is final at once",
   },
   {
     contract: "Settlement oracle",

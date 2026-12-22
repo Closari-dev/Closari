@@ -5,6 +5,11 @@
 // listing scale guard (20 to 1,000,000 ticks, spec §8) and, when a closes file from the replay dataset is given, lies
 // within a factor of 2 of that last close. Failing any check blocks launch. The 4663 aggregators answer direct reads
 // (they are not access-gated): reported, not a failure, since Closari reads only through the proxy.
+//
+// The proxy must also be a standard one (spec §4.1, C31). A 4663 aggregator (DualAggregator 1.0.0) serves two proxies and
+// holds the address of its SVR proxy as an immutable in its runtime code; it hides new rounds from that proxy until its
+// cutoff time has passed. A configured proxy whose own address is in its aggregator's code is that SVR proxy: a failure.
+//
 // Usage: RPC_4663=<url> bun run --cwd packages/core feed-check [--closes <file>]
 // where the file maps tickers to their last close in token terms, 8 decimals: { "NVDA": "18812000000", ... }.
 //
@@ -16,14 +21,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Address,
-  BaseError,
-  ContractFunctionRevertedError,
   createPublicClient,
+  type Hex,
   http,
   type PublicClient,
   parseAbi,
   parseAbiItem,
 } from "viem";
+import { isRevert } from "../src/proof/reader.ts";
 import { safeErrorText } from "./safe-error.ts";
 
 /** The launch tick ($0.50) from `contracts/config/assets.4663.json`, the default for the scale guard. */
@@ -62,6 +67,8 @@ export type FeedFacts = {
   updatedAt: number;
   /** The current aggregator's own latest round, read directly at the same block; null when that read reverts. */
   aggregatorLatest: { roundId: bigint; answer: bigint } | null;
+  /** The current aggregator's runtime code at the same block; undefined when the address has none. */
+  aggregatorCode: Hex | undefined;
 };
 
 export type FeedCheck = {
@@ -83,6 +90,10 @@ function shapeProblem(f: FeedFacts): string | undefined {
   return undefined;
 }
 
+/** True when `code` holds `a`: solc writes an address immutable into the runtime code as a 32-byte word. */
+const codeHolds = (code: Hex, a: Address): boolean =>
+  code.toLowerCase().includes(a.slice(2).toLowerCase());
+
 export function checkFeed(
   ticker: string,
   feed: Address,
@@ -100,6 +111,12 @@ export function checkFeed(
     problems.push(`access controller ${f.accessController} is set`);
   const shape = shapeProblem(f);
   if (shape) problems.push(shape);
+  if (f.aggregatorCode === undefined) problems.push(`aggregator ${f.aggregator} has no code`);
+  else if (codeHolds(f.aggregatorCode, feed))
+    problems.push(
+      `this proxy is the SVR proxy of its aggregator ${f.aggregator}: a new round stays hidden from it until the aggregator's cutoff has passed; use the feed's standard proxy (spec §4.1, C31)`,
+    );
+  else notes.push("standard proxy: its aggregator's code does not hold this proxy's address");
   if (f.aggregatorLatest === null) {
     notes.push("aggregator direct reads: closed (Closari reads through the proxy)");
     notMeasured.push("the aggregator's latest round against the proxy's (its direct read reverts)");
@@ -126,18 +143,16 @@ export function checkFeed(
   return { ticker, feed, problems, notMeasured, notes };
 }
 
-const reverted = (e: unknown): boolean =>
-  e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError) !== null;
-
 type RoundData = readonly [bigint, bigint, bigint, bigint, bigint];
 
 /**
- * The proxy's facts and its current aggregator's latest round, all read at one block so a round written between two
- * reads cannot make them disagree. A revert of the direct aggregator read is recorded as null; any other error (a
- * network failure, say) is thrown.
+ * The proxy's facts, its current aggregator's latest round and that aggregator's runtime code, all read at one block so
+ * a round written between two reads cannot make them disagree. The aggregator's own revert of the direct read is
+ * recorded as null; any other error is thrown (core's isRevert: a node failure such as "header not found", which viem
+ * files as a contract revert, is an error of the run, never a finding).
  */
 export async function readFacts(
-  client: Pick<PublicClient, "readContract" | "getBlockNumber">,
+  client: Pick<PublicClient, "readContract" | "getBlockNumber" | "getCode">,
   feed: Address,
 ): Promise<FeedFacts> {
   const blockNumber = await client.getBlockNumber();
@@ -175,8 +190,9 @@ export async function readFacts(
     })) as RoundData;
     aggregatorLatest = { roundId: a[0], answer: a[1] };
   } catch (e) {
-    if (!reverted(e)) throw e;
+    if (!isRevert(e)) throw e;
   }
+  const aggregatorCode = await client.getCode({ address: aggregator, blockNumber });
   return {
     decimals: Number(decimals),
     description,
@@ -188,6 +204,7 @@ export async function readFacts(
     answer: round[1],
     updatedAt: Number(round[3]),
     aggregatorLatest,
+    aggregatorCode,
   };
 }
 
@@ -202,7 +219,8 @@ export type RoundsClient = Pick<PublicClient, "readContract" | "getBlock" | "get
 
 type Round = readonly [bigint, bigint, bigint, bigint, bigint];
 
-/** A round read through the proxy, or "reverted" when the proxy (or the phase's aggregator behind it) reverts. */
+/** A round read through the proxy, or "reverted" when the proxy (or the phase's aggregator behind it) reverts. Any
+ *  other error is thrown, a node failure included (isRevert). */
 async function roundThroughProxy(
   client: RoundsClient,
   feed: Address,
@@ -216,7 +234,7 @@ async function roundThroughProxy(
       args: [id],
     })) as Round;
   } catch (e) {
-    if (!reverted(e)) throw e;
+    if (!isRevert(e)) throw e;
     return "reverted";
   }
 }

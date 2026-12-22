@@ -279,8 +279,8 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
   let stepsAt = 0;
   const steps = new Map<Address, number | null>();
   /** Spec §11.6. Runs every 5 minutes at any hour (only the feed-age alert is limited to the trading window), so an
-   *  aggregator switch during a day's settle window, (C, C + 2 h], is seen within minutes and stays raised for a day;
-   *  the settlement records catch a switch the poll missed (spec §16). */
+   *  aggregator switch between the bell and the end of a day's settle window, (C, C + 2 h], is seen within minutes and
+   *  stays raised for a day; the settlement records catch a switch the poll missed (spec §16). */
   const feeds: Job = {
     name: "monitor.feeds",
     everyMs: 300_000,

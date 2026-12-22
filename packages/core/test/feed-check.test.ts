@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { type Address, ContractFunctionRevertedError, HttpRequestError } from "viem";
+import {
+  type Address,
+  ContractFunctionRevertedError,
+  getContractError,
+  type Hex,
+  HttpRequestError,
+  InternalRpcError,
+  RpcRequestError,
+} from "viem";
+import { getCallError } from "viem/utils";
 import {
   checkFeed,
   checkRounds,
@@ -14,6 +23,38 @@ const FEED = "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15" as Address;
 const AGG = "0x00000000000000000000000000000000000a6600" as Address;
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const PHASE1 = 1n << 64n;
+/** Runtime code as solc writes it: an immutable address is a 32-byte word after a PUSH32 (7f). */
+const codeWith = (immutable: Address): Hex =>
+  `0x60806040527f${immutable.slice(2).toLowerCase().padStart(64, "0")}3314610040575f80fd`;
+const SVR_PROXY = "0x00000000000000000000000000000000000c8800" as Address;
+
+type Read = "latestRoundData" | "getRoundData";
+/** The contract's own revert, as a node answers one without data. */
+const contractRevert = (functionName: Read) =>
+  new ContractFunctionRevertedError({
+    abi: PROXY_ABI,
+    functionName,
+    message: "execution reverted",
+  });
+/** A node failure as readContract throws it: viem files any -32603 answer to an eth_call as a contract revert whose
+ *  reason is the node's message. */
+const nodeFailure = (functionName: Read) => {
+  const e = getContractError(
+    getCallError(
+      new InternalRpcError(
+        new RpcRequestError({
+          body: {},
+          error: { code: InternalRpcError.code, message: "header not found" },
+          url: "https://rpc.example.invalid",
+        }),
+      ),
+      {},
+    ),
+    { abi: PROXY_ABI, functionName, args: functionName === "getRoundData" ? [1n] : [] },
+  );
+  expect(e.walk((x) => x instanceof ContractFunctionRevertedError)).not.toBeNull();
+  return e;
+};
 
 const good = (over: Partial<FeedFacts> = {}): FeedFacts => ({
   decimals: 8,
@@ -26,8 +67,10 @@ const good = (over: Partial<FeedFacts> = {}): FeedFacts => ({
   answer: 18_812_000_000n,
   updatedAt: 1_795_000_000,
   aggregatorLatest: { roundId: 7n, answer: 18_812_000_000n },
+  aggregatorCode: codeWith(SVR_PROXY),
   ...over,
 });
+const STANDARD = "standard proxy: its aggregator's code does not hold this proxy's address";
 
 describe("D10 feed check", () => {
   test("a healthy launch feed passes; the dataset comparison is not measured without a closes file", () => {
@@ -74,7 +117,10 @@ describe("D10 feed check", () => {
 
   test("the aggregator's latest round and answer must be the proxy's, phase prefix removed; open reads are a note", () => {
     const ok = checkFeed("NVDA", FEED, good());
-    expect(ok.notes).toEqual(["aggregator direct reads: open (Closari reads through the proxy)"]);
+    expect(ok.notes).toEqual([
+      STANDARD,
+      "aggregator direct reads: open (Closari reads through the proxy)",
+    ]);
     expect(
       checkFeed("NVDA", FEED, good({ aggregatorLatest: { roundId: 8n, answer: 18_812_000_000n } }))
         .problems[0],
@@ -94,9 +140,31 @@ describe("D10 feed check", () => {
     const closed = checkFeed("NVDA", FEED, good({ aggregatorLatest: null }));
     expect(closed.problems).toEqual([]);
     expect(closed.notes).toEqual([
+      STANDARD,
       "aggregator direct reads: closed (Closari reads through the proxy)",
     ]);
     expect(closed.notMeasured[0]).toContain("its direct read reverts");
+  });
+
+  test("a proxy whose address is in its aggregator's code is that aggregator's SVR proxy: a problem", () => {
+    // Every launch aggregator holds the address of its own SVR proxy, a different proxy from the configured one.
+    const standard = checkFeed("NVDA", FEED, good());
+    expect(standard.problems).toEqual([]);
+    expect(standard.notes).toContain(STANDARD);
+    const svr = checkFeed("NVDA", FEED, good({ aggregatorCode: codeWith(FEED) }));
+    expect(svr.problems).toEqual([
+      `this proxy is the SVR proxy of its aggregator ${AGG}: a new round stays hidden from it until the aggregator's cutoff has passed; use the feed's standard proxy (spec §4.1, C31)`,
+    ]);
+    expect(svr.notes).not.toContain(STANDARD);
+    // The code is hex from a node: upper case is the same address.
+    const upper = `0x${codeWith(FEED).slice(2).toUpperCase()}` as Hex;
+    expect(checkFeed("NVDA", FEED, good({ aggregatorCode: upper })).problems).toHaveLength(1);
+  });
+
+  test("an aggregator without code cannot be told apart: a problem, never a standard proxy", () => {
+    const r = checkFeed("NVDA", FEED, good({ aggregatorCode: undefined }));
+    expect(r.problems).toEqual([`aggregator ${AGG} has no code`]);
+    expect(r.notes).not.toContain(STANDARD);
   });
 
   test("the answer must lie within a factor of 2 of the dataset's last close, inclusive", () => {
@@ -144,9 +212,15 @@ describe("D10 feed check", () => {
     args?: readonly unknown[];
     blockNumber?: bigint;
   };
-  const chainWith = (aggregatorRead: () => unknown, seen: Call[] = []) =>
+  type CodeCall = { address: Address; blockNumber?: bigint };
+  const chainWith = (
+    aggregatorRead: () => unknown,
+    seen: Call[] = [],
+    getCode: (c: CodeCall) => Promise<Hex | undefined> = async () => codeWith(SVR_PROXY),
+  ) =>
     ({
       getBlockNumber: async () => 123_456n,
+      getCode,
       readContract: async (c: Call) => {
         seen.push(c);
         if (c.address === AGG) return aggregatorRead();
@@ -168,18 +242,50 @@ describe("D10 feed check", () => {
     expect(checkFeed("NVDA", FEED, f).problems).toEqual([]);
   });
 
+  test("readFacts reads the aggregator's code at the same block; a failing getCode is thrown like any other read", async () => {
+    const aggregatorRound = () => [7n, 18_812_000_000n, 1_795_000_000n, 1_795_000_012n, 7n];
+    const codeCalls: CodeCall[] = [];
+    const f = await readFacts(
+      chainWith(aggregatorRound, [], async (c) => {
+        codeCalls.push(c);
+        return codeWith(FEED);
+      }),
+      FEED,
+    );
+    expect(codeCalls).toEqual([{ address: AGG, blockNumber: 123_456n }]);
+    expect(checkFeed("NVDA", FEED, f).problems[0]).toContain("is the SVR proxy of its aggregator");
+    const err = new HttpRequestError({ url: "https://rpc.example.invalid", details: "refused" });
+    await expect(
+      readFacts(
+        chainWith(aggregatorRound, [], async () => {
+          throw err;
+        }),
+        FEED,
+      ),
+    ).rejects.toBe(err);
+  });
+
   test("a reverting direct aggregator read is recorded as closed; a network failure is thrown", async () => {
     const closed = await readFacts(
       chainWith(() => {
-        throw new ContractFunctionRevertedError({
-          abi: PROXY_ABI,
-          functionName: "latestRoundData",
-        });
+        throw contractRevert("latestRoundData");
       }),
       FEED,
     );
     expect(closed.aggregatorLatest).toBeNull();
     const err = new Error("fetch failed");
+    await expect(
+      readFacts(
+        chainWith(() => {
+          throw err;
+        }),
+        FEED,
+      ),
+    ).rejects.toBe(err);
+  });
+
+  test("a node failure that viem files as a revert is thrown, never recorded as a closed aggregator read", async () => {
+    const err = nodeFailure("latestRoundData");
     await expect(
       readFacts(
         chainWith(() => {
@@ -240,6 +346,8 @@ const chain = (opts: {
   logs: { block: bigint; roundId: bigint; updatedAt: bigint }[];
   unknown?: "zeros" | "revert";
   oldPhaseReverts?: boolean;
+  /** Every getRoundData fails with this (a node failure, not the contract's answer). */
+  getRoundDataFails?: Error;
 }) => {
   const latestPhase = BigInt(Math.max(...Object.keys(opts.phases).map(Number)));
   const rounds = opts.phases[latestPhase.toString()] ?? [];
@@ -248,11 +356,9 @@ const chain = (opts: {
     const r = id & ((1n << 64n) - 1n);
     const list = opts.phases[p.toString()];
     const row = list?.[Number(r) - 1];
-    if (p < latestPhase && opts.oldPhaseReverts)
-      throw new ContractFunctionRevertedError({ abi: PROXY_ABI, functionName: "getRoundData" });
+    if (p < latestPhase && opts.oldPhaseReverts) throw contractRevert("getRoundData");
     if (!row || r === 0n) {
-      if (p < latestPhase && opts.unknown === "revert")
-        throw new ContractFunctionRevertedError({ abi: PROXY_ABI, functionName: "getRoundData" });
+      if (p < latestPhase && opts.unknown === "revert") throw contractRevert("getRoundData");
       return [id, 0n, 0n, 0n, 0n] as const;
     }
     return [id, row[0], row[1], row[2], id] as const;
@@ -267,7 +373,10 @@ const chain = (opts: {
     }) => {
       if (functionName === "latestRoundData")
         return round((latestPhase << 64n) | BigInt(rounds.length));
-      if (functionName === "getRoundData" && args) return round(args[0]);
+      if (functionName === "getRoundData" && args) {
+        if (opts.getRoundDataFails) throw opts.getRoundDataFails;
+        return round(args[0]);
+      }
       throw new Error(`unexpected ${functionName}`);
     },
     getBlock: async (a?: { blockNumber?: bigint }) => {
@@ -333,6 +442,17 @@ describe("round facts: updatedAt is the writing block's time; old phases stay re
     expect(
       (await checkRounds(chain({ phases: { "1": future }, logs: [] }), FEED, AGG)).problems[0],
     ).toContain("after the head block");
+  });
+
+  test("a node failure that viem files as a revert ends the run: it is never a missing round", async () => {
+    const err = nodeFailure("getRoundData");
+    await expect(
+      checkRounds(
+        chain({ phases: { "1": phase1 }, logs: writtenAt, getRoundDataFails: err }),
+        FEED,
+        AGG,
+      ),
+    ).rejects.toBe(err);
   });
 
   test("past phase 1, the old phase answers through the proxy; its unknown round gives zeros or reverts", async () => {
