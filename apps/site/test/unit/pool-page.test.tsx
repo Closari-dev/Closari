@@ -77,7 +77,18 @@ describe("pool page", () => {
     expect(at(null)).not.toContain("1 hour");
   });
 
+  test("the one address that can fund it, or that it could not be read", () => {
+    const at = (depositor: `0x${string}` | null) =>
+      text(<PoolInfo pool={pool({ funding: { ...pool().funding, depositor } })} />);
+    const address = "0x37D78FD1c9F2e50fD4BA1864A536486D6f0ebdCa";
+    expect(at(address)).toContain(`can put money into the pool: ${address}`);
+    expect(at(null)).toContain("could not be read from the chain");
+    expect(at(null)).not.toContain("0x");
+  });
+
   test("nothing on it invites a deposit", () => {
-    expect(text(<PoolInfo pool={pool()} />)).not.toMatch(/deposit|you receive|opening/i);
+    const el = <PoolInfo pool={pool()} />;
+    expect(text(el)).not.toMatch(/deposit|you receive|opening/i);
+    expect(renderToStaticMarkup(el)).not.toMatch(/<button|<form|<input/);
   });
 });

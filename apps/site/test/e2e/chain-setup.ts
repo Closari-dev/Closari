@@ -232,7 +232,8 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
     "session",
     [DAY_ID],
   );
-  await chain.at(Number(session.openTs) + 1_800); // 10:00 ET
+  // 08:00 ET: trading ends when the session opens at 09:30, and the extra fee starts at 09:00.
+  await chain.at(Number(session.openTs) - 5_400);
 
   const markets: Address[] = [];
   for (const t of TICKERS) {
