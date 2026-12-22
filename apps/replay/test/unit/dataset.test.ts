@@ -77,6 +77,7 @@ describe("dataset files", () => {
     const read = readDataset(dir);
     expect(read).toEqual(tiny());
     expect(verifyDataset(dir)).toEqual([]);
+    expect(verifyDataset(`${dir}/`)).toEqual([]);
     const { files } = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
     expect(Object.keys(files)).toEqual([
       "blocks.json",

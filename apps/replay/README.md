@@ -30,8 +30,9 @@ bun run replay verify [id]   # check one dataset, or all of them
 - Prices are token prices, as the feed writes them: share price times the token's multiplier. A share split does not
   move them. No price is ever multiplied by a multiplier.
 
-`verifyDataset` recomputes every hash, then checks what a hash cannot show: that no round, day or block is missing or
-out of place.
+`verifyDataset` recomputes every hash, then checks what a hash cannot show: gaps in the round ids, and days or blocks that
+are missing or out of place. Rounds left out before a feed's earliest one or after its last one leave no gap, so the
+collector has to make sure of those.
 
 ## The window
 

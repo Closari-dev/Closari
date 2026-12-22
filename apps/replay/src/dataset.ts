@@ -1,6 +1,6 @@
 // Reads, writes and verifies a replay dataset (M8 spec §6.3). The format is in types.ts.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { settlement } from "@closari/core";
 import {
   type BlockRef,
@@ -134,7 +134,8 @@ export function readDataset(dir: string): Dataset {
 // ------------------------------------------------------------------ verify
 
 /** Everything wrong with the dataset in `dir`; empty when it can be used. Recomputes every hash, then checks what a
- *  hash cannot show: that no round, day or block is missing or out of place. */
+ *  hash cannot show: gaps in the round ids, and days or blocks that are missing or out of place. Rounds left out before
+ *  a feed's earliest one or after its last one leave no gap: the collector has to make sure of those. */
 export function verifyDataset(dir: string): string[] {
   if (!existsSync(join(dir, MANIFEST))) return [`${MANIFEST}: missing`];
   try {
@@ -151,8 +152,7 @@ function fileErrors(dir: string, m: Manifest): string[] {
   const needed = m.tickers.flatMap(({ ticker }) => [roundsFile(ticker), tokensFile(ticker)]);
   const present = readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((f) => !f.isDirectory())
-    .map((f) => join(f.parentPath, f.name).slice(join(dir).length + 1))
-    .map((f) => f.replaceAll("\\", "/"))
+    .map((f) => relative(dir, join(f.parentPath, f.name)).replaceAll("\\", "/"))
     .filter((f) => f !== MANIFEST);
   const unlisted = new Set(["blocks.json", "sessions.json", ...needed, ...present]);
   const errors: string[] = [];
