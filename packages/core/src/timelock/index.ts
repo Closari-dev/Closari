@@ -1,0 +1,228 @@
+// What a proposal of the timelock would do, in words that its signers and the guardian's can judge. The timelock is
+// solady's (contracts/script): anyone may execute a proposal once its waiting time is over.
+import {
+  type Abi,
+  type Address,
+  decodeAbiParameters,
+  decodeFunctionData,
+  formatEther,
+  formatUnits,
+  getAddress,
+  type Hex,
+  isAddressEqual,
+  parseAbi,
+  zeroAddress,
+} from "viem";
+import {
+  clsrStakingAbi,
+  exchangeCalendarAbi,
+  feeRouterAbi,
+  housePoolAbi,
+  marketFactoryAbi,
+  settlementOracleAbi,
+  stockTokenAllowListAbi,
+} from "../abi/index.ts";
+import { isoOf } from "../calendar/nyse.ts";
+
+/** The delay once the launch period is over. A shorter one is meant for the launch only. */
+export const FINAL_DELAY_S = 172_800;
+
+export const timelockAbi = parseAbi([
+  "event Proposed(bytes32 indexed id, bytes32 mode, bytes executionData, uint256 readyTimestamp)",
+  "event Executed(bytes32 indexed id, bytes32 mode, bytes executionData)",
+  "event Cancelled(bytes32 indexed id)",
+  "event MinDelaySet(uint256 newMinDelay)",
+  "function minDelay() view returns (uint256)",
+  "function readyTimestamp(bytes32 id) view returns (uint256)",
+  "function operationState(bytes32 id) view returns (uint8)",
+  "function propose(bytes32 mode, bytes executionData, uint256 delay) returns (bytes32 id)",
+  "function execute(bytes32 mode, bytes executionData) payable",
+  "function cancel(bytes32 id)",
+  "function setMinDelay(uint256 newMinDelay)",
+  "function setRole(address holder, uint256 role, bool active) payable",
+]);
+/** `operationState`'s answers. */
+export const OPERATION = { unset: 0, waiting: 1, ready: 2, done: 3 } as const;
+
+export type TimelockCall = { to: Address; value: bigint; data: Hex };
+
+const BATCH = [
+  {
+    type: "tuple[]",
+    components: [
+      { name: "to", type: "address" },
+      { name: "value", type: "uint256" },
+      { name: "data", type: "bytes" },
+    ],
+  },
+] as const;
+
+/** The calls of a proposal's `executionData` (ERC-7821; the optional second part, a predecessor and a salt, is left
+ *  out). Null when they cannot be read: that is something to look into, not a proposal without calls. */
+export function callsOf(executionData: Hex): TimelockCall[] | null {
+  try {
+    return decodeAbiParameters(BATCH, executionData)[0].map((c) => ({ ...c }));
+  } catch {
+    return null;
+  }
+}
+
+export type TimelockContracts = {
+  timelock: Address;
+  factory: Address;
+  calendar: Address;
+  allowList: Address;
+  pool: Address;
+  oracle: Address;
+  router: Address;
+  staking: Address;
+  /** The assets in use, by token. */
+  assets: ReadonlyMap<Address, { ticker: string; feed: Address }>;
+};
+
+const pct = (bps: number) => `${bps / 100}%`;
+const signed = (bps: number) => `${bps > 0 ? "+" : ""}${pct(bps)}`;
+const usdg = (x: bigint) => `${formatUnits(x, 6)} USDG`;
+function duration(s: bigint): string {
+  const [h, min, sec] = [s / 3_600n, (s % 3_600n) / 60n, s % 60n];
+  const parts = [h && `${h} h`, min && `${min} min`, sec && `${sec} s`];
+  return parts.filter(Boolean).join(" ") || "0";
+}
+const ROLES = [
+  "to give and take the timelock's roles without a wait",
+  "to make the timelock's proposals",
+  "to execute the timelock's proposals",
+  "to cancel the timelock's proposals",
+];
+
+type Asset = {
+  clFeed: Address;
+  tickPrice8: number;
+  tieBandBps: number;
+  volBps: number;
+  budgetAbove: bigint;
+  budgetRange: bigint;
+  listed: boolean;
+};
+function asset([token, a]: [Address, Asset], c: TimelockContracts): string {
+  const now = [...c.assets].find(([t]) => isAddressEqual(t, token))?.[1];
+  const feed = !now
+    ? `price feed ${a.clFeed}`
+    : isAddressEqual(now.feed, a.clFeed)
+      ? `price feed ${a.clFeed} (unchanged)`
+      : `ANOTHER PRICE FEED, ${a.clFeed} instead of ${getAddress(now.feed)}`;
+  return [
+    `${now ? now.ticker : `A NEW ASSET, token ${token}`}: ${feed}`,
+    `tie band ${pct(a.tieBandBps)}`,
+    `volatility ${pct(a.volBps)}`,
+    `strike step ${formatUnits(BigInt(a.tickPrice8), 8)} USD`,
+    `budget per market ${usdg(a.budgetAbove)} (above) and ${usdg(a.budgetRange)} (range)`,
+    a.listed ? "listed." : "not listed any more.",
+  ].join(", ");
+}
+
+/** A sentence for each function that only the timelock may call. Capitals mark what weakens a protection. */
+export const SENTENCES: ReadonlyMap<string, (args: never, c: TimelockContracts) => string> =
+  new Map<string, (args: never, c: TimelockContracts) => string>([
+    [
+      "Timelock.setMinDelay",
+      ([s]: [bigint]) =>
+        s === 0n
+          ? "THE TIMELOCK'S DELAY BECOMES 0: later changes take effect at once."
+          : `The timelock's delay becomes ${duration(s)}.`,
+    ],
+    [
+      "Timelock.setRole",
+      ([who, role, active]: [Address, bigint, boolean]) => {
+        const what = ROLES[Number(role)];
+        return what
+          ? `${who} ${active ? "gets" : "LOSES"} the right ${what}.`
+          : `${who} ${active ? "gets" : "LOSES"} role ${role} of the timelock.`;
+      },
+    ],
+    ["StockTokenAllowList.setAsset", asset],
+    [
+      "HousePool.setLimits",
+      ([budget, reserved, exit]: number[]) =>
+        `Pool limits: at most ${pct(budget as number)} of the pool for one market and ${pct(reserved as number)} for all open ones; exit fee ${pct(exit as number)}.`,
+    ],
+    [
+      "MarketFactory.setFees",
+      ([base, ramp]: number[]) =>
+        `Trading fee: ${pct(base as number)}, and up to ${pct(ramp as number)} more before the halt.`,
+    ],
+    ["MarketFactory.setListingBounty", ([x]: [bigint]) => `Bounty for listing: ${usdg(x)}.`],
+    [
+      "MarketFactory.setTemplate",
+      ([strikes, edges]: [number[], number[]]) => {
+        const list = (x: number[]) => x.map(signed).join(", ") || "none";
+        return `Markets of a day: strikes at ${list(strikes)} and range edges at ${list(edges)} of the reference price.`;
+      },
+    ],
+    [
+      "SettlementOracle.setBounties",
+      ([close, batch]: [bigint, bigint]) =>
+        `Bounties: ${usdg(close)} for settling a close, ${usdg(batch)} for settling its markets.`,
+    ],
+    [
+      "FeeRouter.setTreasury",
+      ([to]: [Address]) => `The treasury's part of the fees goes to ${to}.`,
+    ],
+    [
+      "ClsrStaking.setTiers",
+      ([tiers]: [bigint[]]) => {
+        const [a, b, c] = tiers.map((x) => formatEther(x));
+        return `Staking tiers: ${a}, ${b} and ${c} CLSR.`;
+      },
+    ],
+    [
+      "ExchangeCalendar.setSessions",
+      ([days, sessions]: [number[], { closeTs: bigint }[]]) => {
+        const closed = sessions.filter((s) => s.closeTs === 0n).length;
+        const [from, to] = [Math.min(...days), Math.max(...days)];
+        const span = days.length ? ` from ${isoOf(from)} to ${isoOf(to)}` : "";
+        return `Trading calendar: ${days.length} days${span}, ${closed} of them closed.`;
+      },
+    ],
+  ] as [string, (args: never, c: TimelockContracts) => string][]);
+
+/** One call in words. A call that is not known is never left out: its address, function and value are given. */
+export function inWords(call: TimelockCall, c: TimelockContracts): string {
+  const to = getAddress(isAddressEqual(call.to, zeroAddress) ? c.timelock : call.to);
+  const contracts: [string, Address, Abi][] = [
+    ["Timelock", c.timelock, timelockAbi],
+    ["MarketFactory", c.factory, marketFactoryAbi],
+    ["ExchangeCalendar", c.calendar, exchangeCalendarAbi],
+    ["StockTokenAllowList", c.allowList, stockTokenAllowListAbi],
+    ["HousePool", c.pool, housePoolAbi],
+    ["SettlementOracle", c.oracle, settlementOracleAbi],
+    ["FeeRouter", c.router, feeRouterAbi],
+    ["ClsrStaking", c.staking, clsrStakingAbi],
+  ];
+  const [name, , abi] = contracts.find(([, at]) => isAddressEqual(at, to)) ?? [];
+  const sends = call.value > 0n ? ` It sends ${formatEther(call.value)} ETH.` : "";
+  try {
+    if (!name || !abi) throw new Error("not one of our contracts");
+    const { functionName, args = [] } = decodeFunctionData({ abi, data: call.data });
+    const sentence = SENTENCES.get(`${name}.${functionName}`);
+    return `${sentence ? sentence(args as never, c) : `${name}.${functionName}(${args.map(plain).join(", ")}).`}${sends}`;
+  } catch {
+    const what = call.data === "0x" ? "without data" : `function ${call.data.slice(0, 10)}`;
+    return `AN UNKNOWN CALL to ${name ?? to}, ${what}.${sends}`;
+  }
+}
+
+/** What a sentence says that weakens a protection, or that nobody can judge from here. */
+const ALARMS =
+  /^THE TIMELOCK'S DELAY BECOMES 0|LOSES the right| gets the right| role \d+ of the timelock|ANOTHER PRICE FEED|^AN UNKNOWN CALL|It sends /;
+
+/** At most `max` of the sentences in one text, those that name a danger on top, and how many are left out. */
+export function summary(sentences: readonly string[], max = 4): string {
+  const alarms = sentences.filter((s) => ALARMS.test(s));
+  const all = [...alarms, ...sentences.filter((s) => !ALARMS.test(s))];
+  const left = all.length - max;
+  return [...all.slice(0, max), ...(left > 0 ? [`And ${left} more.`] : [])].join(" ");
+}
+
+const plain = (x: unknown): string =>
+  typeof x === "object" && x !== null ? `(${Object.values(x).map(plain).join(", ")})` : String(x);

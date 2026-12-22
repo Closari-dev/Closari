@@ -6,4 +6,5 @@ export * as proof from "./proof/index.ts";
 export { safeErrorText } from "./safe-error.ts";
 export * as settlement from "./settlement/index.ts";
 export * as strikes from "./strikes/strikes.ts";
+export * as timelock from "./timelock/index.ts";
 export * as units from "./units.ts";
