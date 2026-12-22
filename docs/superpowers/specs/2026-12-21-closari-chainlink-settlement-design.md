@@ -78,7 +78,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C2 | Close rule | The close of day D is the answer of the last round, read through the proxy, with `updatedAt ≤ C`, where `C` is the day's snapshotted `closeTs` (16:00 ET, 13:00 on early-close days, from the exchange calendar) (§4.1) | M3 §9.3 |
 | C3 | Phase rule | The round comes from the newest phase that holds a round at or before `C`: the current phase, or the phase before it when the current phase's first round is after `C`. Older phases revert `PhaseMismatch` (§4.2) | M3 §9.3 (current phase only) |
 | C4 | Hint | The caller passes the round id. The contract verifies it and reverts on any other round. The result depends only on chain state and the day's snapshot, never on the caller (new invariant I18) | M3 tiers chosen by the caller |
-| C5 | Timing | `settleClose` needs `block.timestamp > C` and is open until `C + SETTLE_WINDOW` (7,200 s, unchanged). After that, `voidExpired` makes the day `NO_PRICE` | M3 §9.3 |
+| C5 | Timing | `settleClose` needs `block.timestamp > C + SETTLE_DELAY` (300 s, C31) and is open until `C + SETTLE_WINDOW` (7,200 s, unchanged, counted from `C`). After that, `voidExpired` makes the day `NO_PRICE` | M3 §9.3 |
 | C6 | Finality | Final on the first valid call. No tiers, no improvement window, no `finalizeClose` | M3 §9.5 |
 | C7 | Guards | In order: corporate action, oracle pause, `answer ≤ 0` or above `int64`, age `C − updatedAt > 87,300 s`, and the jump guard. The first that fails sets the day void (§4.4) | M3 §9.3 steps 3 to 7 |
 | C8 | Staleness | `Constants.CL_STALE_MAX = 87,300` s (the 24 h heartbeat plus 15 minutes), one definition shared by oracle and factory | task brief |
@@ -104,6 +104,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C28 | Database | One new numbered migration replaces the Pyth tables with round evidence tables. Devnet databases rebuild from `START_BLOCK` | M5a P4 |
 | C29 | `openTs` | Stays in `DayInfo` and `Config` for display and the calendar. No settlement logic reads it | none |
 | C30 | Precise settlement | Out of scope. A later oracle contract and factory deployment can replace this one; nothing here blocks that | User decision |
+| C31 | Settle delay | Settlement opens five minutes after the bell: `SETTLE_DELAY = 300` s, a code constant, so the earliest valid second is `C + 301`. A launch aggregator can hide a new round from the proxy it treats as its SVR proxy until a cutoff set by its owner has passed. After the delay every round written at or before the bell is visible for any cutoff up to 300 s, so a caller cannot choose the price by choosing the second (I18). The window still ends at `C + SETTLE_WINDOW`, and no interface changes. The D10 feed check fails a configured proxy that is its aggregator's SVR proxy (§4.1, §13.2, §16) | C5 as planned on 2026-12-21 (`block.timestamp > C`); final review of M8s, 2026-12-22 |
 
 ## 4. The close rule
 
@@ -118,11 +119,34 @@ For a listed (token, day) with snapshot `d = factory.dayInfo(token, dayId)` and 
 
 `updatedAt` is the block time at which Chainlink wrote the round. A round observed before `C` but written after it is
 not the close round; with a 12 s median write delay this happens on a few days a month and moves `S` by one step at
-most. Because `settleClose` needs `block.timestamp > C`, and block times on one chain never go back, no aggregator
+most. Because `settleClose` needs a block time after `C`, and block times on one chain never go back, no aggregator
 can write a round with `updatedAt ≤ C` after the call, so each phase's last round at or before `C` is fixed once `C`
 has passed. Which phase supplies the close round is not: `P` is read at the settling call, and an aggregator switch
 inside `(C, C + SETTLE_WINDOW]` to an aggregator that already holds rounds at or before `C` moves the close round to
 the new phase for a settlement that lands after the switch (§16, "Aggregator switch inside the settle window").
+
+**A round that is written is not always visible (C31).** The 4663 aggregators are `DualAggregator 1.0.0`, the type
+Chainlink uses for Smart Value Recapture (SVR). One aggregator serves two proxies and can answer them differently.
+Checked on 2026-12-22 against the verified source of the deployed contract (Sourcify, chain 4663, runtime match) and
+with a local test that runs that source:
+
+- **Standard proxy.** A round written at time `T` is readable as soon as `block.timestamp > T`. (Only a round sent
+  through the secondary path is hidden, and only within the same second.) So once `block.timestamp > C`, every round
+  with `updatedAt ≤ C` is visible and the rule above is exact. All 12 configured `clFeed` values are standard proxies.
+- **SVR proxy.** Its address is an immutable in the aggregator's code. A round written through the public path at time
+  `T` stays hidden from it until `T + cutoffTime < block.timestamp`: `latestRoundData()` answers with an earlier round,
+  and `getRoundData(id)` answers zeros for the hidden one. Every launch feed has an SVR proxy wired, no round has come
+  through the secondary path so far, and the cutoff time is 1 s on all 12. The aggregator's owner can change it with
+  `setCutoffTime`.
+- Chainlink's documentation lists Robinhood Chain among the SVR chains and says SVR is on by default for some feeds on
+  Base and Ink.
+
+If a new aggregator ever treated Closari's proxy as its SVR proxy, a `settleClose` sent right after the bell could pass
+with the round before the true close, because that round would still look like the latest one. The caller would then
+choose between two prices by choosing the second it settles in, which breaks I18. The oracle is immutable, so the
+protection is in the contract from the start: settlement opens only when `block.timestamp > C + SETTLE_DELAY`. By then
+every round with `updatedAt = T ≤ C` is visible on either kind of proxy for any cutoff up to `SETTLE_DELAY`, since
+`T + cutoffTime ≤ C + SETTLE_DELAY < block.timestamp`. A cutoff above 300 s is the limit of this protection (§16).
 
 ### 4.2 The hint and how the contract checks it
 
@@ -154,7 +178,7 @@ changes after it), nobody can settle and the day becomes `NO_PRICE` through `voi
 
 | Call | Requires | Effect |
 |---|---|---|
-| `settleClose` | listed (`NotListed`); `block.timestamp > C` (`TooEarly`); `block.timestamp ≤ C + SETTLE_WINDOW` (`TooLate`); not final (`AlreadyFinal`); a valid hint (§4.2) | Runs the guards (§4.4), stores the result, final at once, pays the close bounty to the caller, emits `CloseSettled` and `DayFinal` |
+| `settleClose` | listed (`NotListed`); `block.timestamp > C + SETTLE_DELAY` (`TooEarly`); `block.timestamp ≤ C + SETTLE_WINDOW` (`TooLate`); not final (`AlreadyFinal`); a valid hint (§4.2) | Runs the guards (§4.4), stores the result, final at once, pays the close bounty to the caller, emits `CloseSettled` and `DayFinal` |
 | `voidExpired` | listed; not final; `block.timestamp > C + SETTLE_WINDOW` (`TooEarly`) | Final with `NO_PRICE`, no bounty, emits `DayFinal` |
 | `settleMarkets` | a final close (`NotFinal`) | Unchanged from M3 §9.6 apart from the band (§6) and the UP/DOWN removal |
 
@@ -307,7 +331,7 @@ listing made over a weekend. M8 D54 (a void streak forcing a listing after the o
 
 | File | Change |
 |---|---|
-| `SettlementOracle.sol` | Rewritten close path: `settleClose` (§4), `voidExpired`, `settleMarkets` with the band; open path removed; no `IPyth`; constructor `(factory, router, timelock)`. Constants: `SETTLE_WINDOW = 7,200`, `MAX_BOUNTY = 5e6`, `CL_GAS = 200,000`, `JUMP_FACTOR = 2`. Removed: `CONF_MAX_BPS`, `CL_FRESH`, `CL_DIVERGE_BPS`, `IMPROVE_WINDOW`, `OPEN_WINDOW`. Storage per day: `CloseResult` plus `batchPaid` |
+| `SettlementOracle.sol` | Rewritten close path: `settleClose` (§4), `voidExpired`, `settleMarkets` with the band; open path removed; no `IPyth`; constructor `(factory, router, timelock)`. Constants: `SETTLE_DELAY = 300` (C31), `SETTLE_WINDOW = 7,200`, `MAX_BOUNTY = 5e6`, `CL_GAS = 200,000`, `JUMP_FACTOR = 2`. Removed: `CONF_MAX_BPS`, `CL_FRESH`, `CL_DIVERGE_BPS`, `IMPROVE_WINDOW`, `OPEN_WINDOW`. Storage per day: `CloseResult` plus `batchPaid` |
 | `MarketFactory.sol` | `Params.pyth` removed; `listDay` non-payable with the §8 reference; `DayInfo` changes (§10.2); template without `upDown`, `_setTemplate` requires a non-empty strike or edge list; skip reason 6; reason 5 never emitted; UP/DOWN never created |
 | `LMSRMarket.sol` | `setOpenReference`, the open checkpoint and the `AwaitingOpen` pause removed. `checkpoints()` keeps its shape: `ts[1]` is always 0 |
 | `lib/MarketSettlement.sol` | `validateConfig` rejects `Kind.UPDOWN`; the UP/DOWN void window goes; `checkVoid` accepts from the oracle `TIE_ZONE, CORP_ACTION, ORACLE_PAUSED, NO_PRICE, BAD_PRICE, STALE` at or after `haltTs`, `GUARDIAN` from the factory before it, and rejects 0, 1, 2, 7 and anything above 10 (`BadReason`) |
@@ -316,7 +340,7 @@ listing made over a weekend. M8 D54 (a void streak forcing a listing after the o
 | `lib/PriceMath.sol` | `to8`, `toTokenTerms` and `toTokenTermsConf` removed (no Pyth exponent or share-terms input left); `rescale` stays and is the only multiplier arithmetic (I11). `check-multiplier.ts` follows |
 | `lib/StrikeMath.sol` | Unchanged |
 | Remappings, `package.json`, vendored deps | `@pythnetwork` removed |
-| Mocks | `MockPyth` and `MockPythUnique` deleted. A `MockProxy` with phases routes ids to `MockAggregator`s, can return zeros or revert for unknown rounds, can change phase, and can gate direct aggregator reads like the real feeds |
+| Mocks | `MockPyth` and `MockPythUnique` deleted. A `MockProxy` with phases routes ids to `MockAggregator`s, can return zeros or revert for unknown rounds, can change phase, can gate direct aggregator reads, and can hide new rounds for a set time as an aggregator does from its SVR proxy (C31) |
 | `DeployLocal.s.sol` | No Pyth; one `MockProxy` per token; the oracle without `pyth`; bounties 2 and 1 USDG; template per C13; `tieBandBps = 50` |
 | Fork tests | Round location on the real SPY and NVDA proxies (kept from M3), the proxy shape on every launch proxy (`phaseAggregators(phaseId()) == aggregator()`, the aggregator's latest round and answer equal to the proxy's), and a bootstrap listing against a real proxy at `latest` |
 
@@ -330,6 +354,12 @@ bootstrap reference guards; `setAsset` rejecting an aggregator address and a ban
 and guard voids; `voidExpired`; I8, I14 and I18 in the oracle invariant suite with an adversarial settler that tries
 every round id; a fuzz test that any hint other than the close round reverts; the Smoke and SettlementE2E tests on
 the new path. Existing UP/DOWN tests are deleted, not skipped.
+
+For the settle delay (C31): `C + 300` reverts `TooEarly` and `C + 301` settles; a round written at the bell and hidden
+for 300 s is still missing from the proxy at `C + 1`, and at `C + 301` it settles while the round before it reverts
+`BadRound`, inside one phase and across a phase change; a cutoff above 300 s settles the round before it, named as the
+documented limit; a fuzz test that every cutoff up to `SETTLE_DELAY` gives the same close round; and an invariant
+handler that hides new rounds behind such a cutoff and settles at the opening second.
 
 ## 10. Interfaces
 
@@ -491,8 +521,8 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 
 ### 11.1 Keeper (`apps/keeper`)
 
-- **Close.** When the chain head's block time is past `C` and the day is not final: find the close round with
-  `findCloseRound(feed, C)` and send `settleClose(token, dayId, roundId)`. `findCloseRound` reads
+- **Close.** When the chain head's block time is past `C + SETTLE_DELAY` (C31) and the day is not final: find the close
+  round with `findCloseRound(feed, C)` and send `settleClose(token, dayId, roundId)`. `findCloseRound` reads
   `latestRoundData`, binary-searches the current phase on `updatedAt` (rounds are ordered), and, when the phase's
   first round is after `C`, searches the previous phase, whose last round it finds by an exponential then binary
   search on round existence through the proxy (the old aggregator cannot be read directly). It returns null when
@@ -501,8 +531,9 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
   jobs, `finalizeClose`, the listing retry on `ReferenceUpdateRequired`, `MOCK_DEFAULT_PRICE8`'s role as a Pyth base.
 - **Mock mode (anvil).** The keeper drives each `MockProxy`: a deterministic walk from the day's `refPrice8` (±2%),
   a round whenever the walk moves 0.5% and once at `C − 30 s`, so every devnet day has a close round.
-- **Alerts:** "no `DayFinal` by `C + 120 s`" replaces "no tier A close by `C + 60 s`"; every day void with its
-  reason; a `TIE_ZONE` share above 25% of a day's markets (up from 10%, reflecting §6.3); Hermes alerts removed.
+- **Alerts:** "no `DayFinal` by `C + 420 s`", which is 120 s after settlement opens (C31), replaces "no tier A close by
+  `C + 60 s`"; every day void with its reason; a `TIE_ZONE` share above 25% of a day's markets (up from 10%, reflecting
+  §6.3); Hermes alerts removed.
 - **Errors:** `BadRound` and `PhaseMismatch` are in the alert class (the hint logic disagrees with the contract);
   `TooEarly` stays benign; `ReferenceStale` is retry-later.
 - `apps/hermes` (`@closari/hermes`) is deleted, with its tests, its CI and `test:ts` entries, and its infra
@@ -511,7 +542,8 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 ### 11.2 `@closari/core`
 
 - `settlement/`: `closeRule` (the §4.1 selection over a list of rounds with phases), `guards` (§4.4 in order),
-  `tieZone(S, edge, bandBps)` (exact bigint), `marketOutcome` for ABOVE and RANGE, the listing reference guards.
+  `tieZone(S, edge, bandBps)` (exact bigint), `marketOutcome` for ABOVE and RANGE, the listing reference guards, and
+  the timing constants `SETTLE_DELAY` and `SETTLE_WINDOW`, which a test compares with the contract source.
   A shared vector file is read by both `bun test` and a Foundry test, as `strikes.json` is today.
 - `enums`: `VOID_REASONS` appends `STALE`; `TIERS` removed; `KINDS` keeps `UPDOWN` marked reserved;
   `SKIP_REASONS` marks 5 retired and adds 6 `RANGE_BUCKET_NARROW`.
@@ -575,7 +607,8 @@ Level wording for the site (no banned word, no overstatement):
 - **Feed age** (warn): during the trading window, a listed asset's latest round older than 20 h.
 - **Phase change** (warn): a proxy's phase id differs from the last seen value. The first rounds of a new aggregator
   may be mis-scaled; the jump guard and scale guard cover settlement and listing, and the alert asks an operator to
-  look.
+  look. The operator also runs the D10 feed check, which fails a proxy that the new aggregator treats as its SVR proxy
+  (C31).
 - **Access controller** (critical): a proxy's `accessController()` becomes non-zero, which could stop the oracle
   reading it.
 - **Step size** (warn): a feed's median step over the last 5 trading days above its `tieBandBps`, meaning the band
@@ -690,12 +723,12 @@ of both kinds and at the band's inclusive boundary, a corporate-action day, a da
 1. **TypeScript reference** (`apps/replay` on `@closari/core`): per token-day in order, the close round by rule,
    the guards, strikes from the previous settlement through core's strike reference, each market's outcome or void.
 2. **Logic replay** (`contracts/test/ReplayLogic.t.sol`, no RPC): the real system with `MockProxy` fed the dataset's
-   rounds and phases; lists each day, warps past the bell, settles with the hint the keeper's `findCloseRound` would
-   give, writes every result to `replay/out/`.
+   rounds and phases; lists each day, warps past `C + SETTLE_DELAY`, settles with the hint the keeper's
+   `findCloseRound` would give, writes every result to `replay/out/`.
 3. **Fork replay** (`contracts/test/fork/ReplayFork.t.sol`, archive RPC): deploys the system once on a 4663 fork,
    marks it persistent, and for each day rolls the fork to a block before the session to list against the real
-   proxy and real token, then to the first block after the bell to settle against the real proxy. It reproduces the
-   chain state the oracle would have seen, token state included, with no mocked calls. Skips without
+   proxy and real token, then to the earliest block after `C + SETTLE_DELAY` to settle against the real proxy. It
+   reproduces the chain state the oracle would have seen, token state included, with no mocked calls. Skips without
    `RPC_4663_ARCHIVE`.
 4. **Comparison** (`bun run replay compare`): layers 1 to 3 field by field (round id, price, guards, day void,
    per-market outcome, void price inputs). Any difference fails.
@@ -723,7 +756,7 @@ metrics, and the fork replay skips; rounds are always collectable. The launch ch
 | Row | Was | Becomes |
 |---|---|---|
 | D8 | Outcome labels for ABOVE, RANGE and UP/DOWN | ABOVE and RANGE only; the vector file drops UP/DOWN |
-| D10 | Pyth feed-id check against Hermes metadata | Chainlink feed check: for each asset, the proxy's `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the proxy shape (`phaseAggregators(phaseId()) == aggregator()`, both non-zero), the aggregator's latest round and answer equal to the proxy's (phase prefix removed; open direct reads are reported, not a failure), the latest answer passes the listing scale guard and fits `int64`, the latest answer is within a factor of 2 of the replay dataset's last close; failing it blocks launch |
+| D10 | Pyth feed-id check against Hermes metadata | Chainlink feed check: for each asset, the proxy's `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the proxy shape (`phaseAggregators(phaseId()) == aggregator()`, both non-zero), the aggregator's latest round and answer equal to the proxy's (phase prefix removed; open direct reads are reported, not a failure), the proxy is not its aggregator's SVR proxy (its address is not in the aggregator's runtime code, read at the same block; C31), the latest answer passes the listing scale guard and fits `int64`, the latest answer is within a factor of 2 of the replay dataset's last close; failing it blocks launch |
 | D11 | Real Pyth fixtures committed | Retired. Fork tests read the real proxies; a small committed round dump (public data) backs the offline core tests |
 | D13 | Four layers including real Pyth bytes on a fork | §13.1 layers |
 | D14 | Hermes or benchmarks for Pyth; Chainlink at current state; archive for token state | Chainlink rounds through the proxy with any RPC; archive for token state and the fork replay; no Hermes |
@@ -744,12 +777,13 @@ metrics, and the fork replay skips; rounds are always collectable. The launch ch
 - §7.6 drops the Hermes and D54 items.
 - §8.1 manifest: assets carry `clFeed`, tick, `tieBandBps`, two budgets and `volBps` (no `pythId`); template has no
   UP/DOWN switch; bounties are close and batch. §8.2: no Pyth code check; each proxy passes the D10 checks. §8.4:
-  `PostDeploy` asserts `CL_STALE_MAX`, `JUMP_FACTOR`, the band bounds and `SETTLE_WINDOW` instead of `CONF_MAX_BPS`
-  and `CL_DIVERGE_BPS`. §8.5: the dry run lists a day against a real proxy (no fixture needed). §8.7: the canary
-  criterion per D26.
+  `PostDeploy` asserts `CL_STALE_MAX`, `JUMP_FACTOR`, the band bounds, `SETTLE_DELAY` and `SETTLE_WINDOW` instead of
+  `CONF_MAX_BPS` and `CL_DIVERGE_BPS`. §8.5: the dry run lists a day against a real proxy (no fixture needed). §8.7: the
+  canary criterion per D26.
 - §9 `known-issues.md`: drops the 120 s listing reference and the batch-bounty edge; adds the ±0.5% precision, the
-  higher void rates (§6.3), a single source with no cross-check, the proxy owner's power to change aggregators, and
-  the `updatedAt` rule excluding rounds observed before the bell but written after it.
+  higher void rates (§6.3), a single source with no cross-check, the proxy owner's power to change aggregators, the
+  `updatedAt` rule excluding rounds observed before the bell but written after it, and an SVR cutoff above the settle
+  delay (§16).
 - §10: `--offline` drops "real Pyth fixtures and feed-id confirmation" and adds the D10 check output; `--live` drops
   "Hermes answers" and adds the D10 checks live; §10.2 drops the Hermes key item.
 - §12: "Pyth gates" becomes "Chainlink gates" (fork round location, proxy shape, bootstrap listing).
@@ -848,8 +882,17 @@ commit is pinned (M8 D2, D45).
   when the settlement lands: a settlement before the switch stores phase `P − 1`'s round; after the switch, old-phase
   hints revert `PhaseMismatch` and the stored price is phase `P`'s round. I18 as worded still holds (the result is a
   function of chain state at the settling block and the snapshot, never of the caller), but two settling blocks can
-  store two different prices. Mitigated by the keeper settling within seconds of the bell and by the phase-change
-  alert (§11.6). Listed in `security/triage.md` as a known issue.
+  store two different prices. A switch before settlement opens (`C + SETTLE_DELAY`) leaves no such choice: every
+  settlement lands after it. Mitigated by the keeper settling as soon as settlement opens, five minutes after the
+  bell, and by the phase-change alert (§11.6). Listed in `security/triage.md` as a known issue.
+- **An SVR cutoff above the settle delay.** `SETTLE_DELAY` covers a cutoff up to 300 s (§4.1, C31). If a new aggregator
+  treated Closari's own proxy as its SVR proxy and its cutoff were above 300 s, a round written just before the bell
+  would still be hidden at the earliest valid second, the round before it would settle, and the price would again
+  depend on the second of the call. No launch feed is in that position: every configured proxy is a standard one and
+  the cutoff is 1 s. The SVR proxy's address is fixed in the aggregator's code, so Closari's proxy can take that role
+  only through a new aggregator. What would show it is the phase-change alert (§11.6) and the D10 feed check, which
+  fails a proxy whose address is in its aggregator's code. A contract test states the limit. Listed in
+  `security/triage.md` as a known issue.
 - **Template and gates.** The new template and void gates are controller defaults fitted to one 117-day window; the
   replay on the launch window can move them through the timelock before launch.
 - **Rework.** Reviewed M3 to M6 code changes shortly before the external review. The task breakdown keeps each
@@ -876,20 +919,20 @@ commit is pinned (M8 D2, D45).
 
 ## 19. Planning rows (M8s)
 
-Readings made while planning M8s, where this spec was silent or did not match the code. Rows P5, P8 and P10 carry
-the corrections made while building (the 4663 aggregators answer direct reads, §2; the keeper's mock mode is
-anvil-only).
+Readings made while planning M8s, where this spec was silent or did not match the code. Rows P3, P5, P8 and P10 carry
+the corrections made while building and in the final review (settlement opens after `SETTLE_DELAY`, C31; the 4663
+aggregators answer direct reads, §2; the keeper's mock mode is anvil-only).
 
 | # | Topic | Adjustment |
 |---|---|---|
 | P1 | One switch task | Oracle, allow-list and factory interfaces change in one task: `DayInfo.pythId`, `PriceResult` and `Asset.pythId` couple them, so separate commits would not compile; the property suites and the market follow in their own tasks |
 | P2 | TypeScript red window | The ABIs change with the contracts; each service surface is green again after its own task, and the last task runs the whole repository |
-| P3 | `settleClose` order | `NotListed`, `TooEarly` (`now ≤ C`), `TooLate` (`now > C + SETTLE_WINDOW`), `AlreadyFinal`, then the hint (`BadRound`, `PhaseMismatch`, `ClGasTooLow`) |
+| P3 | `settleClose` order | `NotListed`, `TooEarly` (`now ≤ C + SETTLE_DELAY`), `TooLate` (`now > C + SETTLE_WINDOW`), `AlreadyFinal`, then the hint (`BadRound`, `PhaseMismatch`, `ClGasTooLow`) |
 | P4 | Current-phase next round | A hint `r < a` passes only when round `r + 1` has `updatedAt > C`; an absent next round inside the current phase is `BadRound` |
 | P5 | `setAsset` live answer | `latestRoundData()` in `try`; a revert or `answer ≤ 0` reverts `BadAsset()`; so does a feed without the proxy shape (C16 as corrected); a band outside [25, 200] also reverts `BadAsset()` |
 | P6 | Default template | The factory constructor sets the C13 template; `_setTemplate` requires a non-empty strike or edge list |
 | P7 | Skip reason 6 | Checked after the RANGE edges are compacted and before the market opens; only the RANGE market is skipped |
-| P8 | `MockProxy` | Round ids `(phase << 64) \| aggregatorRound`; one `MockAggregator` per phase (open to direct reads, like the 4663 aggregators); a write to the next phase starts it; `push` appends a round; switches for a reverting proxy and an aggregator that reverts on unknown rounds |
+| P8 | `MockProxy` | Round ids `(phase << 64) \| aggregatorRound`; one `MockAggregator` per phase (open to direct reads, like the 4663 aggregators); a write to the next phase starts it; `push` appends a round; switches for a reverting proxy, an aggregator that reverts on unknown rounds, and an aggregator that hides new rounds for a set time (C31) |
 | P9 | `refRoundId` | 0 on the previous-close path; the proxy's latest round id on the bootstrap path |
 | P10 | Keeper mock mode | `MOCK_ROUNDS=true` replaces `PRICE_SOURCE=mock` and runs on chain 31337 only (the keeper warns on the deprecated `PRICE_SOURCE` and `HERMES_URL`); `MockRounds` replaces `MockSource`; tests force `NO_PRICE` with a reverting proxy, because a stale feed settles `STALE` instead of expiring |
 | P11 | Database | `close_settlements` (event rows) beside `close_rounds` (evidence); `settlements` keeps `kind` (always 0) and drops the cross-check columns, `first_submit_ts` and `tx`; `assets` drops `budget_up_down`; `0002` empties the chain tables and the cursor so the indexer resyncs from `START_BLOCK`; schema version 3 |

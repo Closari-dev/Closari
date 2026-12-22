@@ -79,7 +79,7 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D7 | Self-audit | One checklist per contract (9) and one for the libraries, from the fixed template in §5.4, in `security/self-audit/` | none |
 | D8 | Outcome labels | One mapping, `outcomeLabel(kind, index, edges?)`, in `@closari/core`, for ABOVE and RANGE only. The site, the API copy and the MCP tools import it; a shared vector file (no UP/DOWN case) is asserted in each surface's tests | M5b found a reversed label; each surface had its own map; amended by the Chainlink settlement design |
 | D9 | Token pin | Re-run the beacon scan where 4663 is reachable and commit the new pin (224 or whatever the scan then finds). `scan --check` keeps warning on new tokens and failing on a changed launch token | M1 pin of 213 |
-| D10 | Chainlink feed check | For each asset, the proxy's `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the proxy shape (`phaseAggregators(phaseId()) == aggregator()`, both non-zero), the aggregator's latest round and answer equal to the proxy's (phase prefix removed; open direct reads are reported, not a failure), the latest answer passes the listing scale guard and fits `int64`, and lies within a factor of 2 of the replay dataset's last close; failing it blocks launch (`bun run --cwd packages/core feed-check`) | M3 "confirm before M8"; Pyth feed ids retired by the Chainlink settlement design |
+| D10 | Chainlink feed check | For each asset, the proxy's `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the proxy shape (`phaseAggregators(phaseId()) == aggregator()`, both non-zero), the aggregator's latest round and answer equal to the proxy's (phase prefix removed; open direct reads are reported, not a failure), the proxy is not its aggregator's SVR proxy (its address is not in the aggregator's runtime code, read at the same block; Chainlink settlement design C31), the latest answer passes the listing scale guard and fits `int64`, and lies within a factor of 2 of the replay dataset's last close; failing it blocks launch (`bun run --cwd packages/core feed-check`) | M3 "confirm before M8"; Pyth feed ids retired by the Chainlink settlement design |
 | D11 | Real Pyth fixtures | Retired. Fork tests read the real proxies; a small committed round dump (public data) backs the offline core tests | Chainlink settlement design §13.2 |
 | D12 | Buy gas | 262k against the 180k target is accepted. The four cold calls of the corporate-action stop are the T13 defence; the cost at 4663 gas prices is small. Recorded in `triage.md` | M2 and M3 "M8 decides" |
 | D13 | Replay definition | Four layers on one dataset (§6.4): the TypeScript reference, a logic replay in Solidity with `MockProxy` fed the dataset's rounds, a fork replay against the real proxies and tokens on a 4663 archive fork, and a field-by-field comparison; plus a trading simulation (§6.5) | Backend §9 "fork with real bytes, and/or the TS reference"; amended by the Chainlink settlement design |
@@ -207,7 +207,10 @@ Amended by the Chainlink settlement design (§13.3): the Pyth fixtures, feed ids
   shape (`phaseId()` and `aggregator()` non-zero, `phaseAggregators(phaseId()) == aggregator()`), the aggregator
   agreeing with its proxy (the same latest round, phase prefix removed, and answer), and a latest answer that is
   positive, fits `int64` and passes the listing scale guard. The 4663 aggregators are not access-gated: open direct
-  reads are reported, not a failure, since Closari reads only through the proxy. With `--closes <file>` (the replay
+  reads are reported, not a failure, since Closari reads only through the proxy. It also reads the aggregator's runtime
+  code at the same block: an aggregator hides new rounds from its SVR proxy until a cutoff has passed and holds that
+  proxy's address as an immutable, so a configured proxy whose own address is in the code fails the check, and any
+  other is noted as a standard proxy (Chainlink settlement design §4.1, C31). With `--closes <file>` (the replay
   dataset's last closes) it also checks that the latest answer lies within a factor of 2 of that close; without the
   file that item is reported as not measured. It runs in CI's fork job. Failing it blocks launch.
 - **Token pin (D9).** `scan` runs on a host that reaches 4663 (the shared host, or a `workflow_dispatch` job that
@@ -283,12 +286,12 @@ the public RPC, as the fork job already shows. The collectors use the scan's sma
 1. **TypeScript reference** (`apps/replay` on `@closari/core`): per token-day in order, the close round by rule,
    the guards, strikes from the previous settlement through core's strike reference, each market's outcome or void.
 2. **Logic replay** (`contracts/test/ReplayLogic.t.sol`, no RPC): the real system with `MockProxy` fed the
-   dataset's rounds and phases; lists each day, warps past the bell, settles with the hint the keeper's
-   `findCloseRound` would give, writes every result to `replay/out/`.
+   dataset's rounds and phases; lists each day, warps past the bell and the settle delay (`SETTLE_DELAY`, 300 s),
+   settles with the hint the keeper's `findCloseRound` would give, writes every result to `replay/out/`.
 3. **Fork replay** (`contracts/test/fork/ReplayFork.t.sol`, archive RPC): deploys the system once on a 4663 fork,
    marks it persistent, and for each day rolls the fork to a block before the session to list against the real
-   proxy and real token, then to the block after the bell to settle against the real proxy. It reproduces the
-   chain state the oracle would have seen, token state included, with no mocked calls. Skips without
+   proxy and real token, then to the earliest block after the settle delay to settle against the real proxy. It
+   reproduces the chain state the oracle would have seen, token state included, with no mocked calls. Skips without
    `RPC_4663_ARCHIVE`.
 4. **Comparison** (`bun run replay compare`): layers 1 to 3 field by field (round id, price, guards, day void,
    per-market outcome, void price inputs). Any difference fails.
@@ -486,7 +489,8 @@ From M4 §10, all done in M8b (D41):
   (the `_checkWiring` list of `DeployLocal`, extended); the timelock's delay, roles (no admin, proposer, open
   executor, cancellers) and that the deployer holds none; guardian, treasury, token supply and recipient; every code
   constant against the manifest's sign-offs (fee split 8,000 / 1,000 / 500 / 500, `HALT_BEFORE_CLOSE`, the caps,
-  `CL_STALE_MAX`, `JUMP_FACTOR`, the band bounds `MIN_TIE_BAND_BPS` and `MAX_TIE_BAND_BPS`, `SETTLE_WINDOW`); runtime code hashes equal to a reproducible local build
+  `CL_STALE_MAX`, `JUMP_FACTOR`, the band bounds `MIN_TIE_BAND_BPS` and `MAX_TIE_BAND_BPS`, `SETTLE_DELAY`,
+  `SETTLE_WINDOW`); runtime code hashes equal to a reproducible local build
   (`bytecode_hash = "none"`); no asset listed and no session set before the batch.
 - `test/fork/PostConfig.t.sol` asserts, after the batch executes, that every configured value equals the manifest.
 - Both run in the dry runs and against the real deployment, and are the Backend §11 acceptance "post-deploy test
@@ -555,7 +559,7 @@ team item.
 | `README.md` | What Closari is, the commit pin and tag, how to build and run every suite, toolchain versions |
 | `scope.md` | In-scope files with line counts and sha256 (D44); out of scope: vendored interfaces, mocks, `DeployLocal`, services unless chosen |
 | `threat-model.md` | Actors, trust assumptions and T1 to T13 restated for the code as built (a public paraphrase of Backend §7 and §8) |
-| `known-issues.md` | Every accepted residual: the `triage.md` rows (coverage artefacts, buy gas, `CL_GAS` stipend, an aggregator switch inside the settle window, delisting needing a live feed), LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, the ±0.5% precision of the Chainlink price at the bell, the higher void rates (Chainlink settlement design §6.3), a single source with no cross-check, the proxy owner's power over the feed (aggregator changes, an access controller, the deviation threshold), the `updatedAt` rule excluding rounds observed before the bell but written after it, an aggregator address registered as a feed (rejected by the proxy-shape check), sequencer timestamps, USDG issuer controls, the indexer owner's privileges |
+| `known-issues.md` | Every accepted residual: the `triage.md` rows (coverage artefacts, buy gas, `CL_GAS` stipend, an aggregator switch inside the settle window, an SVR cutoff above the settle delay, delisting needing a live feed), LP shares sent straight to the pool stay locked, the foreseeable-void residual (T13), void pays a time-weighted price, the ±0.5% precision of the Chainlink price at the bell, the higher void rates (Chainlink settlement design §6.3), a single source with no cross-check, the proxy owner's power over the feed (aggregator changes, an access controller, the deviation threshold), the `updatedAt` rule excluding rounds observed before the bell but written after it, an aggregator address registered as a feed (rejected by the proxy-shape check), sequencer timestamps, USDG issuer controls, the indexer owner's privileges |
 | `invariants.md` | I1 to I17: statement, where asserted, which suite and handler |
 | `outcome-labels.md` | The §5.6 audit table |
 | `deployment-diff.md` | `DeployLocal` against `DeployMainnet`: mocks replaced, timelock delay and roles, seed moved out, supply and parameters from the manifest, predicted addresses |
@@ -769,8 +773,12 @@ user broadcast.
 - **Aggregator switch inside the settle window.** If the proxy owner switches aggregator after the bell and before
   the day settles, and the new aggregator already holds rounds at or before the bell, the stored price depends on
   whether the settlement lands before or after the switch. I18 holds (chain state at the settling block, never the
-  caller); the keeper settles within seconds of the bell and the phase-change alert fires. A known issue in
-  `triage.md`.
+  caller); the keeper settles as soon as settlement opens, five minutes after the bell, and the phase-change alert
+  fires. A known issue in `triage.md`.
+- **An SVR cutoff above the settle delay.** The launch aggregators can hide a new round from their SVR proxy until a
+  cutoff has passed. Settlement opens 300 s after the bell (`SETTLE_DELAY`), which covers any cutoff up to 300 s. A
+  larger cutoff on Closari's own proxy would still hide a round at the earliest settlement; no launch proxy is an SVR
+  proxy, and the D10 check and the phase-change alert are what would show it. A known issue in `triage.md`.
 - **An aggregator registered as a feed.** The 4663 aggregators answer direct reads, so an aggregator address answers
   like its proxy but carries no phase; `setAsset` rejects it by the proxy shape (C16), and the D10 check repeats the
   test. A decommissioned proxy can be delisted only by pointing the asset at another live proxy in the same call

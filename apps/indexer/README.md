@@ -27,3 +27,5 @@ The monitor reads each listed asset's Chainlink proxy on its own loop and checks
 | `proofLevelShortfall`  | warn         | A record passed every check it ran but stopped below the level the indexer's RPC should reach (a read failed); it is rebuilt with a backoff |
 | `proofLevelSameBlock`  | info or warn | A record stopped at level 2 because the settlement block itself changed the feed's latest round (info) or the token's state (warn)          |
 | `proofLevelStuck`      | warn         | A short record reached the rebuild cap (8); see the SQL above to queue it again                                                             |
+
+After a `feedPhaseChange`, also run the feed check (`RPC_4663=<url> bun run --cwd packages/core feed-check`). It fails a proxy that the new aggregator treats as its SVR proxy: new rounds stay hidden from such a proxy until a cutoff has passed, and settlement covers a cutoff of at most 300 s (settlement spec C31).
