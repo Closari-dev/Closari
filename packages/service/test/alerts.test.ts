@@ -290,6 +290,72 @@ describe("the sink's routing", () => {
     expect(sink.sent.at(-1)?.key).toBe("dayVoid:1499");
   });
 
+  test("a warn that flaps is logged each time and posted once an hour; a critical one is posted each time", async () => {
+    let now = 0;
+    const posts: string[] = [];
+    const lines: string[] = [];
+    const sink = createAlerts({
+      log: jsonLogger((l) => lines.push(l)),
+      webhooks: { warn: WARN, critical: CRITICAL },
+      fetch: (async (_u: string, init?: RequestInit) => {
+        posts.push(JSON.parse(String(init?.body)).alert);
+        return new Response("ok");
+      }) as unknown as typeof fetch,
+      clock: () => now,
+    });
+    for (let i = 0; i < 20; i++) {
+      for (const code of ["rpcDown", "txPending"] as const) {
+        expect(sink.raise(code, null, "m")).toBe(true);
+        sink.resolve(code, null);
+      }
+      now += 20;
+    }
+    await Bun.sleep(1);
+    expect(posts.filter((p) => p === "rpcDown")).toHaveLength(1);
+    expect(posts.filter((p) => p === "txPending")).toHaveLength(20);
+    expect(parsed(lines).filter((l) => l.alert === "rpcDown" && l.level === "error")).toHaveLength(
+      20,
+    );
+    now += 3_600;
+    sink.raise("rpcDown", null, "m");
+    await Bun.sleep(1);
+    expect(posts.filter((p) => p === "rpcDown")).toHaveLength(2);
+  });
+
+  test("an alert that never got through is raised again a minute later, `once` or not", async () => {
+    let now = 0;
+    let up = false;
+    const posts: string[] = [];
+    const sink = createAlerts({
+      log: () => {},
+      webhooks: { critical: CRITICAL, warn: WARN },
+      fetch: (async (_u: string, init?: RequestInit) => {
+        if (up) posts.push(JSON.parse(String(init?.body)).alert);
+        return new Response("", { status: up ? 200 : 503 });
+      }) as unknown as typeof fetch,
+      clock: () => now,
+      retryMs: 0,
+    });
+    const raise = async () => {
+      const fired = [
+        sink.raise("noDayFinal", "a", "m", {}, { once: true }),
+        sink.raise("balance", null, "m"),
+      ];
+      await Bun.sleep(5);
+      return fired;
+    };
+    expect(await raise()).toEqual([true, true]);
+    up = true;
+    now = 59;
+    expect(await raise()).toEqual([false, false]);
+    now = 60;
+    expect(await raise()).toEqual([true, true]);
+    expect(posts.sort()).toEqual(["balance", "noDayFinal:a"]);
+    // It got through: once is once, and an hour is an hour.
+    now = 200;
+    expect(await raise()).toEqual([false, false]);
+  });
+
   test("a code that is not in the table is a type error (this file is type-checked)", () => {
     // @ts-expect-error: not in ALERT_CODES
     const code: AlertCode = "notACode";

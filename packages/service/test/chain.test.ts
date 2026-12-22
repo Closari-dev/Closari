@@ -8,7 +8,7 @@ import {
   type PublicClient,
   RpcRequestError,
 } from "viem";
-import { connect, discoverAll, RPC_REST_MS, readPermit2, restAfterFailure } from "../src/chain.ts";
+import { connect, discoverAll, guard, RPC_REST_MS, readPermit2 } from "../src/chain.ts";
 
 const a = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 
@@ -45,7 +45,7 @@ describe("discoverAll", () => {
   });
 });
 
-describe("restAfterFailure", () => {
+describe("guard", () => {
   const url = "https://rpc.example";
   function setup(fail: () => Error | undefined) {
     let now = 0;
@@ -62,14 +62,18 @@ describe("restAfterFailure", () => {
         },
         { retryCount: 0 },
       );
+    const primary = guard(rpc("primary", fail), RPC_REST_MS, () => now);
+    const second = guard(
+      rpc("second", () => undefined),
+      0,
+    );
     const client = createPublicClient({
-      transport: fallback(
-        [restAfterFailure(rpc("primary", fail), () => now), rpc("second", () => undefined)],
-        { retryCount: 0 },
-      ),
+      transport: fallback([primary.transport, second.transport], { retryCount: 0 }),
     });
     return {
       asked,
+      primary,
+      second,
       ask: () => client.getChainId(),
       later: (ms: number) => {
         now += ms;
@@ -87,6 +91,18 @@ describe("restAfterFailure", () => {
     await k.ask();
     await k.ask();
     expect(k.asked).toEqual({ primary: 3, second: 5 });
+  });
+
+  test("an RPC that is avoided is not asked at all, even when the other one fails", async () => {
+    const k = setup(() => undefined);
+    k.primary.avoid(true);
+    await k.ask();
+    expect(k.asked).toEqual({ primary: 0, second: 1 });
+    k.second.avoid(true);
+    await expect(k.ask()).rejects.toThrow("behind the other one");
+    k.primary.avoid(false);
+    await k.ask();
+    expect(k.asked).toEqual({ primary: 1, second: 1 });
   });
 
   test("an answer with an error in it, or a refused size, is no reason to leave it alone", async () => {

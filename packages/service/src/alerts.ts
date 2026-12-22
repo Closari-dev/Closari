@@ -22,7 +22,8 @@ export type AlertSink = {
     opts?: RaiseOptions,
   ): boolean;
   /** The condition behind a raised key has ended: logs that at info (no webhook post) and forgets when the key last
-   *  fired, so that the next raise fires at once. Nothing for a key that is not raised, or was raised with `once`. */
+   *  fired, so that the next raise fires at once; a warn is still posted at most once an hour. Nothing for a key that is
+   *  not raised, or was raised with `once`. */
   resolve(code: AlertCode, suffix: string | null, fields?: Record<string, unknown>): void;
   /** The latest alerts that fired, at most SENT_KEPT. */
   sent: { key: string; msg: string }[];
@@ -46,6 +47,8 @@ const FORGET = 30 * 86_400;
 const SENT_KEPT = 1_000;
 /** The wait before a post that failed is tried again, once. */
 const POST_RETRY_MS = 2_000;
+/** An alert whose posts all failed fires again when its check next raises it, this many seconds later or more. */
+const LOST_RETRY = 60;
 const keyOf = (code: AlertCode, suffix: string | null) =>
   suffix === null ? code : `${code}:${suffix}`;
 /** All that is logged of a failed post or store call: its message can hold the webhook or the database URL. */
@@ -61,6 +64,10 @@ export function createAlerts(opts: {
 }): AlertSink {
   const last = new Map<string, number>();
   const onceSeen = new Map<string, number>();
+  /** When a post of the key last got through. */
+  const posted = new Map<string, number>();
+  /** When every try to post the key failed: it may fire again soon after, `once` or not. */
+  const lost = new Map<string, number>();
   const fetchFn = opts.fetch ?? fetch;
   const clock = opts.clock ?? (() => Math.floor(Date.now() / 1000));
   const sent: { key: string; msg: string }[] = [];
@@ -68,6 +75,10 @@ export function createAlerts(opts: {
   async function post(severity: Severity, key: string, body: Record<string, unknown>) {
     const url = severity === "info" ? undefined : opts.webhooks?.[severity];
     if (!url) return;
+    // A warn that comes and goes is posted once an hour all the same; something critical is news every time.
+    if (severity === "warn" && clock() - (posted.get(key) ?? Number.NEGATIVE_INFINITY) < HOUR)
+      return;
+    posted.set(key, clock());
     for (const attempt of [1, 2]) {
       let error: string;
       try {
@@ -77,7 +88,10 @@ export function createAlerts(opts: {
           body: stringifyLine(body),
           signal: AbortSignal.timeout(5_000),
         });
-        if (r.ok) return;
+        if (r.ok) {
+          lost.delete(key);
+          return;
+        }
         error = `HTTP ${r.status}`;
       } catch (e) {
         error = errorName(e);
@@ -86,6 +100,8 @@ export function createAlerts(opts: {
       opts.log("warn", "alert webhook failed", { alert: key, error, attempt });
       if (attempt === 1) await Bun.sleep(opts.retryMs ?? POST_RETRY_MS);
     }
+    posted.delete(key);
+    lost.set(key, clock());
   }
 
   const sink: AlertSink = {
@@ -93,15 +109,18 @@ export function createAlerts(opts: {
     raise: (code, suffix, ...rest) => sink.raiseKey(code, keyOf(code, suffix), ...rest),
     raiseKey(code, key, msg, fields = {}, o = {}) {
       const now = clock();
+      const failed = lost.get(key);
+      const again = failed !== undefined && now - failed >= LOST_RETRY;
+      if (again) lost.delete(key);
       if (o.once) {
-        if (onceSeen.has(key)) return false;
+        if (onceSeen.has(key) && !again) return false;
         onceSeen.set(key, now);
       } else {
         const prev = last.get(key);
-        if (prev !== undefined && now - prev < HOUR) return false;
+        if (prev !== undefined && now - prev < HOUR && !again) return false;
         last.set(key, now);
       }
-      for (const seen of [last, onceSeen])
+      for (const seen of [last, onceSeen, posted, lost])
         for (const [k, at] of seen) if (now - at > FORGET) seen.delete(k);
       sent.push({ key, msg });
       if (sent.length > SENT_KEPT) sent.shift();

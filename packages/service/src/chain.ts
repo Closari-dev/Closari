@@ -25,12 +25,20 @@ export type Contracts = {
   router: Address;
 };
 
+export type RpcName = "primary" | "secondary";
 export type Clients = {
   /** Every read and send. With two RPCs it asks the second one whatever the primary fails to answer. */
   client: PublicClient;
   account: PrivateKeyAccount;
-  /** Each RPC on its own, to compare them; only when there are two. */
-  pair?: { primary: PublicClient; secondary: PublicClient };
+  /** Only when there are two. */
+  pair?: {
+    /** Each RPC on its own, to compare them. */
+    primary: PublicClient;
+    secondary: PublicClient;
+    /** `client` leaves this RPC alone, whatever it would answer, until the next call: a node that stands still answers
+     *  everything, about a time that is over. */
+    avoid(which: RpcName | null): void;
+  };
   chainId: number;
 };
 
@@ -43,26 +51,41 @@ const unanswered = (e: unknown): boolean =>
     (x) => x instanceof TimeoutError || (x instanceof HttpRequestError && x.status !== 413),
   ) !== null;
 
-/** `transport`, except that after a request it did not answer (no connection, an HTTP error, a timeout) the next ones
- *  fail at once for RPC_REST_MS. Behind viem's fallback a primary that hangs then costs one timeout now and then
- *  instead of one for every read. An answer with an error in it is an answer, and so is a refused response size. */
-export function restAfterFailure(transport: Transport, now: () => number = Date.now): Transport {
+export type Guarded = { transport: Transport; avoid(on: boolean): void };
+
+/** `transport`, except that its requests fail at once while it is avoided, and for `restMs` after one that it did not
+ *  answer (no connection, an HTTP error, a timeout). Behind viem's fallback a primary that hangs then costs one timeout
+ *  now and then instead of one for every read. An answer with an error in it is an answer, and so is a refused response
+ *  size. */
+export function guard(
+  transport: Transport,
+  restMs = RPC_REST_MS,
+  now: () => number = Date.now,
+): Guarded {
   let restUntil = 0;
-  return ((o: Parameters<Transport>[0]) => {
+  let avoided = false;
+  const guarded = (o: Parameters<Transport>[0]) => {
     const t = transport(o);
     return {
       ...t,
       request: async (...args: Parameters<typeof t.request>) => {
+        if (avoided) throw new Error("this RPC is behind the other one");
         if (now() < restUntil) throw new Error("this RPC did not answer a moment ago");
         try {
           return await t.request(...args);
         } catch (e) {
-          if (unanswered(e)) restUntil = now() + RPC_REST_MS;
+          if (unanswered(e)) restUntil = now() + restMs;
           throw e;
         }
       },
     };
-  }) as Transport;
+  };
+  return {
+    transport: guarded as Transport,
+    avoid: (on) => {
+      avoided = on;
+    },
+  };
 }
 
 /** The keeper's clients. Requests go through viem's batched JSON-RPC transport (anvil has no Multicall3). Two RPCs must
@@ -71,17 +94,27 @@ export async function connect(cfg: ConnectConfig): Promise<Clients> {
   const batched = (url: string, retryCount: number) =>
     http(url, { batch: { batchSize: cfg.rpcBatchSize }, retryCount });
   // With two, the second one is the primary's retry; only when both have failed is there another round.
-  const transport = cfg.rpcUrl2
-    ? fallback([restAfterFailure(batched(cfg.rpcUrl, 0)), batched(cfg.rpcUrl2, 0)], {
-        retryCount: 2,
-      })
+  // The second one never rests: after a blip of both there would be nobody left to ask.
+  const two = cfg.rpcUrl2
+    ? { primary: guard(batched(cfg.rpcUrl, 0)), secondary: guard(batched(cfg.rpcUrl2, 0), 0) }
+    : undefined;
+  const transport = two
+    ? fallback([two.primary.transport, two.secondary.transport], { retryCount: 2 })
     : batched(cfg.rpcUrl, 2);
   // One short try: these answer whether an RPC is there now, once a tick.
   const alone = (url: string) =>
     createPublicClient({ transport: http(url, { retryCount: 0, timeout: 3_000 }) }) as PublicClient;
-  const pair = cfg.rpcUrl2
-    ? { primary: alone(cfg.rpcUrl), secondary: alone(cfg.rpcUrl2) }
-    : undefined;
+  const pair =
+    two && cfg.rpcUrl2
+      ? {
+          primary: alone(cfg.rpcUrl),
+          secondary: alone(cfg.rpcUrl2),
+          avoid: (which: RpcName | null) => {
+            two.primary.avoid(which === "primary");
+            two.secondary.avoid(which === "secondary");
+          },
+        }
+      : undefined;
   if (pair) {
     const [a, b] = await Promise.all(
       [pair.primary, pair.secondary].map((c) => c.getChainId().catch(() => undefined)),
