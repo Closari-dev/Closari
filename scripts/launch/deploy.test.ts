@@ -4,8 +4,18 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Address, type Hex, keccak256, pad, stringToHex, zeroAddress } from "viem";
+import {
+  type Address,
+  encodeAbiParameters,
+  type Hex,
+  keccak256,
+  pad,
+  stringToHex,
+  toEventSelector,
+  zeroAddress,
+} from "viem";
 import scanned from "../../contracts/deployments/4663-assets.json";
+import { ciProblem, repositoryOf, runsProblem, type WorkflowRun } from "./ci.ts";
 import { type Contract, checkCode, compareCode, deployedContracts, expectedCode } from "./code.ts";
 import {
   checkFunds,
@@ -29,12 +39,15 @@ import { type Artifact, codeHashes, hashProblems, linkedCreation } from "./hashe
 import { type CompleteManifest, launchInput, PINNED, readManifest } from "./input.ts";
 import { predict, STEPS, samePrediction } from "./predict.ts";
 import {
+  checkHistory,
   type DeployStep,
   findTransactions,
   mainSteps,
   nextAction,
   readProgress,
+  stepInput,
 } from "./progress.ts";
+import { creationFault } from "./safe.ts";
 import { completeJson, type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
 
 const address = (byte: number) => synthetic(byte) as Address;
@@ -43,6 +56,12 @@ const STAKER = address(0x12);
 const TOKEN = address(0x99);
 const HOLDER = address(0x71);
 const PREDICTED = predict(DEPLOYER, STAKER);
+const VALUES = {
+  deployer: DEPLOYER,
+  owner: address(0x21),
+  guardian: address(0x22),
+  treasury: address(0x23),
+};
 
 let folder: string;
 beforeAll(() => {
@@ -324,92 +343,179 @@ describe("deploy", () => {
   });
 });
 
-describe("how far a deploy has come", () => {
-  const steps = mainSteps(PREDICTED.addresses, { deployer: DEPLOYER, guardian: address(0x22) });
-  type Chain = { latest: number; pending?: number; without?: number[]; delay?: bigint };
-  const at = ({ latest, pending = latest, without = [], delay = 0n }: Chain) => {
-    const missing = without.map((i) => steps[i]?.creates?.at);
-    return readProgress(
-      {
-        getTransactionCount: async ({ blockTag }: { blockTag: string }) =>
-          blockTag === "pending" ? pending : latest,
-        getCode: async ({ address: a }: { address: Address }) =>
-          missing.includes(a) ? undefined : "0x60",
-        readContract: async () => delay,
-      } as never,
-      DEPLOYER,
-      steps,
-    );
+/** A chain with these transactions, next to some of somebody else, as viem reads it. */
+type Tx = {
+  nonce: number;
+  block: number;
+  from?: Address;
+  to?: Address | null;
+  made?: Address | null;
+  ok?: boolean;
+  input?: Hex;
+};
+const HEAD = 5_000;
+function fakeChain(txs: Tx[], waiting = 0) {
+  const by = (block: bigint | undefined, tag?: string) =>
+    txs.filter((t) => tag === "pending" || t.block <= Number(block));
+  const full = (t: Tx, i: number) => ({
+    from: DEPLOYER,
+    to: null,
+    input: "0x",
+    ...t,
+    hash: `0x${i}`,
+  });
+  return {
+    getBlockNumber: async () => BigInt(HEAD),
+    getTransactionCount: async (q: { blockNumber?: bigint; blockTag?: string }) =>
+      by(q.blockNumber, q.blockTag).length + (q.blockTag === "pending" ? waiting : 0),
+    getCode: async (q: { address: Address; blockNumber: bigint }) =>
+      by(q.blockNumber).some((t) => t.ok !== false && t.made === q.address) ? "0x60" : undefined,
+    readContract: async (q: { address: Address; blockNumber: bigint }) =>
+      by(q.blockNumber).some((t) => t.ok !== false && t.to === q.address) ? 0n : 2n ** 256n - 1n,
+    getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({
+      transactions: [
+        { hash: "0xff", from: STAKER, nonce: 0 },
+        ...txs.map(full).filter((t) => t.block === Number(blockNumber)),
+      ],
+    }),
+    getTransaction: async ({ hash }: { hash: Hex }) => full(txs[Number(hash)] as Tx, Number(hash)),
+    getTransactionReceipt: async ({ hash }: { hash: Hex }) => {
+      const t = txs[Number(hash)] as Tx;
+      return { status: t.ok === false ? "reverted" : "success", contractAddress: t.made ?? null };
+    },
   };
-  const main = { goesOn: false, staking: false };
+}
+const STEPS_OF = mainSteps(PREDICTED.addresses, VALUES);
+/** The opening `count` transactions as the deploy sends them, one per block. */
+const sentWell = (count: number, change: Record<number, Partial<Tx>> = {}): Tx[] =>
+  STEPS_OF.slice(0, count).map(({ creates, call }, nonce) => ({
+    nonce,
+    block: 4_000 + nonce,
+    made: creates?.at ?? null,
+    to: call?.to ?? null,
+    ...change[nonce],
+  }));
 
-  test("is read from the chain", async () => {
-    expect(steps.map(({ key }) => key)).toEqual([...STEPS]);
-    expect(steps.map(({ creates }) => creates === null)).toEqual(STEPS.map((_, i) => i === 4));
-    expect(await at({ latest: 0 })).toEqual({ state: "sent", steps: 0 });
-    expect(await at({ latest: 7 })).toEqual({ state: "sent", steps: 7 });
-    expect(await at({ latest: 11 })).toEqual({ state: "sent", steps: 11 });
-    expect(await at({ latest: 13 })).toEqual({ state: "sent", steps: 11 }); // it sent its ETH on
-    expect(await at({ latest: 3, pending: 4 })).toEqual({ state: "pending" });
-    expect(await at({ latest: 7, without: [6] })).toEqual({ state: "failed", step: 6 });
-    expect(await at({ latest: 7, without: [7] })).toEqual({ state: "sent", steps: 7 });
-    expect(await at({ latest: 5, delay: 2n ** 256n - 1n })).toEqual({ state: "failed", step: 4 });
-    expect(await at({ latest: 4, delay: 2n ** 256n - 1n })).toEqual({ state: "sent", steps: 4 });
+describe("how far a deploy has come", () => {
+  const once = { tries: 1, waitMs: 0 };
+  const read = (client: object, atLeast = 0, patience = once) =>
+    readProgress(client as never, DEPLOYER, STEPS_OF, atLeast, patience);
+  const sent = (steps: number) => ({ state: "sent", steps, block: BigInt(HEAD) }) as const;
+
+  test("is read from the chain, at one block", async () => {
+    expect(STEPS_OF.map(({ key }) => key)).toEqual([...STEPS]);
+    expect(STEPS_OF.map(({ creates }) => creates === null)).toEqual(STEPS.map((_, i) => i === 4));
+    for (const n of [0, 1, 4, 5, 7, 11])
+      expect(await read(fakeChain(sentWell(n)))).toEqual(sent(n));
+    // It sent its ETH on.
+    const later = [...sentWell(11), { nonce: 11, block: 4_900, to: HOLDER }];
+    expect(await read(fakeChain(later))).toEqual(sent(11));
+    expect(await read(fakeChain(sentWell(3), 1))).toEqual({ state: "pending" });
+    const asked: unknown[] = [];
+    const client = fakeChain(sentWell(6));
+    const spy = new Proxy(client, {
+      get:
+        (target, name: keyof typeof client) => (q: { blockNumber?: bigint; blockTag?: string }) => {
+          if (name !== "getBlockNumber") asked.push(q.blockTag ?? q.blockNumber);
+          return (target[name] as (q: unknown) => unknown)(q);
+        },
+    });
+    await read(spy);
+    expect(new Set(asked)).toEqual(new Set([BigInt(HEAD), "pending"]));
+  });
+
+  test("has a failed step only when its transaction was found and says so", async () => {
+    const failed = (step: number, reason: string) => ({ state: "failed", step, reason }) as const;
+    expect(await read(fakeChain(sentWell(7, { 6: { ok: false } })))).toEqual(failed(6, "failed"));
+    expect(await read(fakeChain(sentWell(5, { 4: { ok: false } })))).toEqual(failed(4, "failed"));
+    const other = sentWell(7, { 6: { made: null, to: HOLDER } });
+    expect(await read(fakeChain(other))).toEqual(
+      failed(6, expect.stringContaining("made no contract")),
+    );
+    const elsewhere = sentWell(5, { 4: { to: HOLDER } });
+    expect(await read(fakeChain(elsewhere))).toEqual(failed(4, expect.stringContaining("went to")));
+  });
+
+  test("a node that is behind never makes a good deploy a failed one", async () => {
+    // The nonce comes from a node that has all of it, the code from one that does not.
+    const behind = { ...fakeChain(sentWell(11)), getCode: async () => undefined };
+    const unclear = { state: "unclear", step: 0 } as const;
+    expect(await read(behind)).toEqual(unclear);
+    const said = nextAction(unclear, STEPS_OF, { goesOn: true, staking: false });
+    expect(said).toContain("does not show the result of transaction 0 (priorMath) yet");
+    expect(said).not.toContain("new account");
+    // The same when it has no history to look the transaction up in.
+    const good = fakeChain(sentWell(11));
+    const noHistory = async (q: { blockNumber?: bigint; blockTag?: string }) => {
+      if (q.blockTag || q.blockNumber === BigInt(HEAD)) return 11;
+      throw new Error("missing trie node");
+    };
+    expect(await read({ ...behind, getTransactionCount: noHistory })).toEqual(unclear);
+
+    // It catches up: errors and old answers at the start do not count.
+    let calls = 0;
+    const slow = {
+      ...good,
+      getCode: async (q: { address: Address; blockNumber: bigint }) => {
+        calls++;
+        if (calls === 1) throw new Error("header not found");
+        return calls < 4 ? undefined : good.getCode(q);
+      },
+    };
+    expect(await read(slow, 11, { tries: 6, waitMs: 0 })).toEqual(sent(11));
+    const always = { ...good, getCode: () => Promise.reject(new Error("header not found")) };
+    await expect(read(always, 0, { tries: 3, waitMs: 0 })).rejects.toThrow("header not found");
+  });
+
+  test("waits for the steps that forge has reported", async () => {
+    let calls = 0;
+    const growing = (n: number) => fakeChain(sentWell(n));
+    const client = new Proxy(growing(9), {
+      get: (_, name: keyof ReturnType<typeof growing>) => {
+        if (name === "getBlockNumber") calls++;
+        return growing(calls < 3 ? 9 : 11)[name];
+      },
+    });
+    expect(await read(client, 11, { tries: 6, waitMs: 0 })).toEqual(sent(11));
+    expect(await read(growing(9), 11, { tries: 2, waitMs: 0 })).toEqual(sent(9));
   });
 
   test("says what to do", () => {
-    const next = (progress: Parameters<typeof nextAction>[0], run = main) =>
-      nextAction(progress, steps, run);
+    const main = { goesOn: false, staking: false };
     const goesOn = { ...main, goesOn: true };
-    expect(next({ state: "sent", steps: 0 })).toBeNull();
-    expect(next({ state: "sent", steps: 0 }, goesOn)).toContain("nothing was sent yet");
-    expect(next({ state: "sent", steps: 3 })).toContain("3 of 11");
-    expect(next({ state: "sent", steps: 3 }, goesOn)).toBeNull();
-    expect(next({ state: "sent", steps: 11 }, goesOn)).toBeNull();
+    const next = (progress: Parameters<typeof nextAction>[0], run = main) =>
+      nextAction(progress, STEPS_OF, run);
+    expect(next(sent(0))).toBeNull();
+    expect(next(sent(0), goesOn)).toContain("nothing was sent yet");
+    expect(next(sent(3))).toContain("3 of 11");
+    expect(next(sent(3), goesOn)).toBeNull();
+    expect(next(sent(11), goesOn)).toBeNull();
     expect(next({ state: "pending" }, goesOn)).toContain("still waiting");
-    const failed = next({ state: "failed", step: 2 }, goesOn);
+    const failed = next({ state: "failed", step: 2, reason: "failed" }, goesOn);
     expect(failed).toContain("transaction 2 (marketImpl) failed");
     expect(failed).toContain("a new account as the deployer");
     expect(failed).toContain("The staking deployer can stay");
-    const lost = next({ state: "failed", step: 0 }, { goesOn: true, staking: true });
-    expect(lost).toContain("lost for good");
+    const lost = { state: "failed", step: 0, reason: "failed" } as const;
+    expect(next(lost, { goesOn: true, staking: true })).toContain("lost for good");
+  });
+
+  test("needs a node that keeps the state of past blocks", async () => {
+    await checkHistory(fakeChain([]) as never, DEPLOYER);
+    const refuses = { getTransactionCount: () => Promise.reject(new Error("missing trie node")) };
+    const pruned = { ...fakeChain([]), ...refuses };
+    await expect(checkHistory(pruned as never, DEPLOYER)).rejects.toThrow("archive node");
   });
 });
 
 describe("the transactions of a deploy", () => {
   const { addresses } = PREDICTED;
-  const [opening, , , , initialize] = mainSteps(addresses, {
-    deployer: DEPLOYER,
-    guardian: address(0x22),
-  });
-  const steps = [opening, initialize] as DeployStep[];
-  type Tx = { from: Address; nonce: number; to: Address | null; made: Address | null; ok: boolean };
+  const steps = [STEPS_OF[0], STEPS_OF[4]] as DeployStep[];
   const good: Tx[] = [
-    { from: DEPLOYER, nonce: 0, to: null, made: addresses.priorMath, ok: true },
-    { from: DEPLOYER, nonce: 1, to: addresses.timelock, made: null, ok: true },
+    { nonce: 0, block: 10, made: addresses.priorMath, input: "0xAA" },
+    { nonce: 1, block: 12, to: addresses.timelock, input: "0xbb" },
   ];
-  /** Blocks 0 to `head`; the transactions are in the given blocks, next to one of somebody else. */
-  const find = (txs: Tx[], blocks: number[], head = 5_000) => {
-    const other = { hash: "0xff", from: STAKER, nonce: 0 };
-    const client = {
-      getBlockNumber: async () => BigInt(head),
-      getTransactionCount: async ({ blockNumber }: { blockNumber: bigint }) =>
-        blocks.filter((b) => BigInt(b) <= blockNumber).length,
-      getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({
-        transactions: [
-          other,
-          ...txs.flatMap((t, i) =>
-            blocks[i] === Number(blockNumber) ? [{ ...t, hash: `0x${i}` }] : [],
-          ),
-        ],
-      }),
-      getTransactionReceipt: async ({ hash }: { hash: Hex }) => ({
-        status: txs[Number(hash)]?.ok ? "success" : "reverted",
-        contractAddress: txs[Number(hash)]?.made,
-      }),
-    };
-    return findTransactions(client as never, DEPLOYER, steps);
-  };
+  const find = (txs: Tx[]) =>
+    findTransactions(fakeChain(txs) as never, DEPLOYER, steps, ["0xaa", "0xbb"], BigInt(HEAD));
   const changed = (i: number, change: Partial<Tx>) =>
     good.map((t, k) => (k === i ? { ...t, ...change } : t));
 
@@ -417,23 +523,184 @@ describe("the transactions of a deploy", () => {
     for (const blocks of [
       [4_000, 4_001],
       [4_000, 4_000],
-      [1, 5_000],
-      [4_999, 5_000],
-    ])
-      expect((await find(good, blocks)).map(({ block }) => block)).toEqual(blocks);
-    expect((await find(good, [10, 12])).map(({ hash }) => hash)).toEqual(["0x0", "0x1"]);
-    await expect(find(good.slice(0, 1), [10])).rejects.toThrow("--continue");
+      [1, HEAD],
+      [HEAD - 1, HEAD],
+    ]) {
+      const txs = good.map((t, i) => ({ ...t, block: blocks[i] as number }));
+      expect((await find(txs)).map(({ block }) => Number(block))).toEqual(blocks);
+    }
+    expect((await find(good)).map(({ hash }) => hash)).toEqual(["0x0", "0x1"]);
   });
 
-  test("are refused when anything differs from the prediction", async () => {
-    const blocks = [10, 12];
+  test("are refused when anything differs from the prediction, or from what this build would send", async () => {
     const { pool } = addresses;
-    await expect(find(changed(0, { made: pool }), blocks)).rejects.toThrow("was predicted");
-    await expect(find(changed(0, { made: null }), blocks)).rejects.toThrow("was predicted");
-    await expect(find(changed(1, { ok: false }), blocks)).rejects.toThrow("failed");
-    await expect(find(changed(1, { to: pool }), blocks)).rejects.toThrow("went to");
-    await expect(find(changed(1, { from: STAKER }), blocks)).rejects.toThrow("no transaction");
-    await expect(find(changed(1, { nonce: 9 }), blocks)).rejects.toThrow("no transaction");
+    await expect(find(changed(0, { made: pool }))).rejects.toThrow("was predicted");
+    await expect(find(changed(0, { made: null }))).rejects.toThrow("was predicted");
+    await expect(find(changed(1, { ok: false }))).rejects.toThrow("failed");
+    await expect(find(changed(1, { to: pool }))).rejects.toThrow("went to");
+    await expect(find(changed(1, { from: STAKER }))).rejects.toThrow("no transaction");
+    await expect(find(changed(1, { nonce: 9 }))).rejects.toThrow("no transaction");
+    // A value that only the constructor has seen, such as the pool's opening limits, shows in the input alone.
+    await expect(find(changed(0, { input: "0xab" }))).rejects.toThrow("other code or other values");
+  });
+
+  test("hold the build's code and the manifest's values", async () => {
+    const abi = [{ type: "constructor", inputs: [{ type: "address" }, { type: "address" }] }];
+    const artifact = { abi, bytecode: { object: "0x6001", linkReferences: {} } };
+    const out = join(folder, "inputs");
+    await Bun.write(
+      join(out, "ExchangeCalendar.sol/ExchangeCalendar.json"),
+      JSON.stringify(artifact),
+    );
+    const calendar = STEPS_OF.find(({ key }) => key === "calendar") as DeployStep;
+    const word = (a: Address) => pad(a).slice(2).toLowerCase();
+    expect(stepInput(calendar, {}, out).toLowerCase()).toBe(
+      `0x6001${word(addresses.timelock)}${word(addresses.factory)}`,
+    );
+    const { call } = STEPS_OF[4] as DeployStep;
+    for (const value of [VALUES.owner, VALUES.guardian, `0x${"03".repeat(20)}` as Address])
+      expect(call?.data).toContain(word(value));
+    const router = STEPS_OF.find(({ key }) => key === "router") as DeployStep;
+    expect(router.creates?.args.at(-1)).toBe(VALUES.treasury);
+  });
+});
+
+describe("a multisig's creation", () => {
+  const SAFE = address(0x5a);
+  const { factories, implementations, l2Setups } = PINNED.safe;
+  const at = (list: { addresses: string[] }, i: number) => list.addresses[i] as Address;
+  const topic = (a: Address) => pad(a);
+  const encode = (types: string[], values: unknown[]) =>
+    encodeAbiParameters(types.map((type) => ({ type })) as never, values as never);
+  const log = (from: Address, signature: string, topics: Hex[], data: Hex, tx = "0x01" as Hex) => ({
+    address: from,
+    topics: [toEventSelector(signature), ...topics] as [Hex, ...Hex[]],
+    data,
+    transactionHash: tx,
+  });
+  const created = (implementation = at(implementations, 4), factory = at(factories, 2), tx?: Hex) =>
+    log(
+      factory,
+      "ProxyCreation(address,address)",
+      [topic(SAFE)],
+      encode(["address"], [implementation]),
+      tx,
+    );
+  const setup = (initializer: Address = at(l2Setups, 1), tx?: Hex) =>
+    log(
+      SAFE,
+      "SafeSetup(address,address[],uint256,address,address)",
+      [topic(HOLDER)],
+      encode(["address[]", "uint256", "address", "address"], [[HOLDER], 1n, initializer, HOLDER]),
+      tx,
+    );
+  const changedTo = (implementation: Address) =>
+    log(SAFE, "ChangedMasterCopy(address)", [], encode(["address"], [implementation]));
+
+  test("by Safe's app passes, for every version", () => {
+    expect(creationFault(SAFE, [setup(), changedTo(at(implementations, 5)), created()])).toBeNull();
+    expect(creationFault(SAFE, [setup(zeroAddress), created(at(implementations, 5))])).toBeNull();
+    for (const [f, i] of [
+      [1, 2],
+      [1, 3],
+    ] as const)
+      expect(
+        creationFault(SAFE, [
+          setup(at(l2Setups, 0)),
+          created(at(implementations, i), at(factories, f)),
+        ]),
+      ).toBeNull();
+    // Version 1.3.0 has the proxy in the data.
+    const old = log(
+      at(factories, 0),
+      "ProxyCreation(address,address)",
+      [],
+      encode(["address", "address"], [SAFE, at(implementations, 1)]),
+    );
+    expect(creationFault(SAFE, [setup(zeroAddress), old])).toBeNull();
+  });
+
+  test("that could have hidden something is refused", () => {
+    const fault = (...logs: ReturnType<typeof log>[]) => creationFault(SAFE, logs);
+    expect(fault(setup())).toContain("no factory of Safe");
+    expect(fault(setup(), created(undefined, HOLDER))).toContain("no factory of Safe");
+    const another = { ...created(), topics: [created().topics[0], topic(HOLDER)] as [Hex, Hex] };
+    expect(fault(setup(), another)).toContain("no factory of Safe");
+    // Their own contract as the implementation, which writes what it likes and then sets the genuine one.
+    expect(fault(setup(zeroAddress), created(HOLDER))).toContain(`implementation ${HOLDER}`);
+    expect(fault(setup(HOLDER), created())).toContain(`ran the code at ${HOLDER}`);
+    expect(fault(setup(), changedTo(HOLDER), created())).toContain(`changed the implementation to`);
+    // Set up later, or twice in the logs: what ran in between is not known.
+    expect(fault(created())).toContain("not set up");
+    expect(fault(setup(zeroAddress, "0x02"), created())).toContain("not set up");
+    expect(fault(setup(), setup(), created())).toContain("not set up");
+  });
+});
+
+describe("CI's verdict", () => {
+  const COMMIT = "ab".repeat(20);
+  const REPOSITORY = "Owner/Name";
+  const run = (change: Partial<WorkflowRun> = {}): WorkflowRun => ({
+    head_sha: COMMIT,
+    event: "push",
+    status: "completed",
+    conclusion: "success",
+    run_number: 5,
+    head_repository: { full_name: "owner/name" },
+    ...change,
+  });
+  const verdict = (...runs: WorkflowRun[]) => runsProblem(runs, COMMIT, REPOSITORY);
+
+  test("counts for this commit, this repository and the newest run only", () => {
+    expect(verdict(run())).toBeNull();
+    expect(verdict()).toContain("has not run on abababa: push it");
+    expect(verdict(run({ head_sha: "cd".repeat(20) }))).toContain("has not run");
+    expect(verdict(run({ event: "pull_request" }))).toContain("has not run");
+    expect(verdict(run({ head_repository: { full_name: "else/name" } }))).toContain("has not run");
+    expect(verdict(run({ head_repository: null }))).toContain("has not run");
+    expect(verdict(run({ status: "in_progress", conclusion: null }))).toContain("still running");
+    expect(verdict(run({ conclusion: "failure" }))).toContain("ended with failure");
+    expect(verdict(run(), run({ run_number: 6, conclusion: "cancelled" }))).toContain("cancelled");
+    expect(verdict(run({ run_number: 4, conclusion: "failure" }), run())).toBeNull();
+  });
+
+  test("finds the repository in git's spellings", () => {
+    for (const remote of [
+      "git@github.com:Owner/Name.git",
+      "https://github.com/Owner/Name",
+      "https://user@github.com/Owner/Name.git",
+      "ssh://git@github.com/Owner/Name.git",
+      "git@github.com-key:Owner/Name.git\n",
+    ])
+      expect(repositoryOf(remote)).toBe(REPOSITORY);
+    expect(repositoryOf("git@example.org:Owner/Name.git")).toBeNull();
+  });
+
+  test("that cannot be read is no pass", async () => {
+    const asked: string[] = [];
+    const answers =
+      (body: unknown, status = 200) =>
+      async (url: string) => {
+        asked.push(url);
+        return Response.json(body, { status });
+      };
+    const remote = "git@github.com:Owner/Name.git";
+    const none = () => null;
+    const ok = { workflow_runs: [run()] };
+    expect(await ciProblem(remote, COMMIT, answers(ok), none)).toBeNull();
+    expect(asked[0]).toBe(
+      `https://api.github.com/repos/Owner/Name/actions/workflows/ci.yml/runs?head_sha=${COMMIT}&per_page=50`,
+    );
+    const limited = answers({ message: "API rate limit exceeded" }, 403);
+    expect(await ciProblem(remote, COMMIT, limited, none)).toContain("cannot be read");
+    expect(await ciProblem(remote, COMMIT, limited, () => JSON.stringify(ok))).toBeNull();
+    expect(await ciProblem(remote, COMMIT, limited, () => "not JSON")).toContain("cannot be read");
+    expect(await ciProblem(remote, COMMIT, answers({}), none)).toContain("cannot be read");
+    const offline = () => Promise.reject(new Error("offline"));
+    expect(await ciProblem(remote, COMMIT, offline, none)).toContain("cannot be read");
+    expect(await ciProblem("git@example.org:a/b.git", COMMIT, answers(ok))).toContain(
+      "not on GitHub",
+    );
   });
 });
 
@@ -456,6 +723,7 @@ describe("the code of a contract", () => {
   const contract: Contract = {
     name: "Example",
     at: address(0xc3),
+    args: [],
     immutables: [
       { name: "owner", value: DEPLOYER, getter: true },
       { name: "token", value: TOKEN, getter: true },
@@ -512,10 +780,7 @@ describe("the code of a contract", () => {
   });
 
   test("is read from the chain, and so is each getter", async () => {
-    const contracts = deployedContracts(PREDICTED.addresses, {
-      deployer: DEPLOYER,
-      guardian: address(0x22),
-    });
+    const contracts = deployedContracts(PREDICTED.addresses, VALUES);
     const calendar = contracts.filter(({ name }) => name === "ExchangeCalendar");
     const out = join(folder, "out");
     const two = { "7": [{ start: 0, length: 32 }], "8": [{ start: 32, length: 32 }] };

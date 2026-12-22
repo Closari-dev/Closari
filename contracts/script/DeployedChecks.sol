@@ -130,7 +130,6 @@ abstract contract DeployedChecks {
         _require(pool.FREEZE_BEFORE_HALT() == 1_800, "FREEZE_BEFORE_HALT");
 
         // Not readable on the chain: code.ts proves that the deployed code is this build's.
-        _require(Constants.HALT_BEFORE_CLOSE == s.haltSeconds, "HALT_BEFORE_CLOSE");
         _require(Constants.CL_STALE_MAX == 87_300, "CL_STALE_MAX");
         _require(Constants.MIN_TIE_BAND_BPS == 25 && Constants.MAX_TIE_BAND_BPS == 200, "tie band bounds");
         _require(Constants.MAX_BASE_FEE_BPS == 200 && Constants.MAX_RAMP_BPS == 500, "fee caps");

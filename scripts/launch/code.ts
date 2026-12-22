@@ -21,32 +21,62 @@ import {
   size,
 } from "viem";
 import { type Artifact, readArtifact } from "./hashes.ts";
-import { PINNED, readManifest } from "./input.ts";
+import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { type Addresses, CONTRACTS_DIR } from "./predict.ts";
 
 type Ref = { start: number; length: number };
 /** An immutable: its getter, or a name in words when it has none, and the value it must hold. */
 type Immutable = { name: string; value: Hex; getter: boolean };
-export type Contract = { name: string; at: Address; immutables: Immutable[] };
+export type Contract = {
+  name: string;
+  at: Address;
+  /** What its constructor takes. */
+  args: readonly unknown[];
+  immutables: Immutable[];
+};
 export type Mismatch = { contract: string; what: string; expected: string; actual: string };
 type LibraryAddresses = { PriorMath: Address; MarketSettlement: Address };
 
 const read = (name: string, value: Hex): Immutable => ({ name, value, getter: true });
 
+/** The manifest's accounts that the main deploy writes into the contracts for good. */
+export type DeployValues = {
+  deployer: Address;
+  owner: Address;
+  guardian: Address;
+  treasury: Address;
+};
+export const deployValues = (m: CompleteManifest): DeployValues => ({
+  deployer: m.deployer,
+  owner: m.multisigs.owner.address,
+  guardian: m.multisigs.guardian.address,
+  treasury: m.multisigs.treasury.address,
+});
+
 /**
  * Every contract of the main deploy, with its immutables in the order in which the source declares them. The compiler
  * numbers them in that order, which is how they are matched. A wrong order here fails the comparison; it cannot pass it.
  */
-export function deployedContracts(
-  a: Addresses,
-  from: { deployer: Address; guardian: Address },
-): Contract[] {
+export function deployedContracts(a: Addresses, from: DeployValues): Contract[] {
   const { usdg, permit2, beacon, stockToken } = PINNED;
-  const contract = (name: string, at: Address, immutables: Immutable[] = []) => ({
-    name,
-    at,
-    immutables,
-  });
+  /** `args` are the constructor's values; most contracts keep exactly these as their immutables. */
+  const contract = (
+    name: string,
+    at: Address,
+    immutables: Immutable[] = [],
+    args: readonly unknown[] = immutables.map(({ value }) => value),
+  ) => ({ name, at, args, immutables });
+  const factory: Immutable[] = [
+    read("calendar", a.calendar),
+    read("allowList", a.allowList),
+    read("pool", a.pool),
+    read("oracle", a.oracle),
+    read("router", a.router),
+    read("staking", a.staking),
+    read("marketImpl", a.marketImpl),
+    read("timelock", a.timelock),
+    read("guardian", from.guardian),
+  ];
   return [
     contract("PriorMath", a.priorMath),
     contract("MarketSettlement", a.marketSettlement),
@@ -54,11 +84,16 @@ export function deployedContracts(
       read("USDG", usdg.address),
       read("PERMIT2", permit2.address),
     ]),
-    contract("Timelock", a.timelock, [
-      { name: "its own address", value: a.timelock, getter: false },
-      { name: "its deployer", value: from.deployer, getter: false },
-      { name: "the origin of its deployment", value: from.deployer, getter: false },
-    ]),
+    contract(
+      "Timelock",
+      a.timelock,
+      [
+        { name: "its own address", value: a.timelock, getter: false },
+        { name: "its deployer", value: from.deployer, getter: false },
+        { name: "the origin of its deployment", value: from.deployer, getter: false },
+      ],
+      [],
+    ),
     contract("ExchangeCalendar", a.calendar, [
       read("timelock", a.timelock),
       read("factory", a.factory),
@@ -74,28 +109,26 @@ export function deployedContracts(
       read("factory", a.factory),
       read("timelock", a.timelock),
     ]),
-    contract("FeeRouter", a.router, [
-      read("USDG", usdg.address),
-      read("pool", a.pool),
-      read("factory", a.factory),
-      read("oracle", a.oracle),
-      read("timelock", a.timelock),
-    ]),
+    contract(
+      "FeeRouter",
+      a.router,
+      [
+        read("USDG", usdg.address),
+        read("pool", a.pool),
+        read("factory", a.factory),
+        read("oracle", a.oracle),
+        read("timelock", a.timelock),
+      ],
+      [usdg.address, a.pool, a.factory, a.oracle, a.timelock, from.treasury],
+    ),
     contract("SettlementOracle", a.oracle, [
       read("factory", a.factory),
       read("router", a.router),
       read("timelock", a.timelock),
     ]),
-    contract("MarketFactory", a.factory, [
-      read("calendar", a.calendar),
-      read("allowList", a.allowList),
-      read("pool", a.pool),
-      read("oracle", a.oracle),
-      read("router", a.router),
-      read("staking", a.staking),
-      read("marketImpl", a.marketImpl),
-      read("timelock", a.timelock),
-      read("guardian", from.guardian),
+    // Its constructor takes one struct with these fields.
+    contract("MarketFactory", a.factory, factory, [
+      Object.fromEntries(factory.map(({ name, value }) => [name, value])),
     ]),
   ];
 }
@@ -104,6 +137,7 @@ export function deployedContracts(
 export const stakingContract = (at: Address, token: Address, timelock: Address): Contract => ({
   name: "ClsrStaking",
   at,
+  args: [token, timelock],
   immutables: [read("token", token), read("timelock", timelock)],
 });
 
@@ -186,6 +220,8 @@ export async function checkCode(
   contracts: readonly Contract[],
   addresses: Addresses,
   out?: string,
+  /** Every read is of this block, so that a node that is behind cannot show a contract without its code. */
+  blockNumber?: bigint,
 ): Promise<Mismatch[]> {
   const libraries = {
     PriorMath: addresses.priorMath,
@@ -194,7 +230,7 @@ export async function checkCode(
   const found: Mismatch[] = [];
   for (const contract of contracts) {
     const expected = expectedCode(contract, readArtifact(contract.name, out), libraries);
-    const actual = (await client.getCode({ address: contract.at })) ?? "0x";
+    const actual = (await client.getCode({ address: contract.at, blockNumber })) ?? "0x";
     const differs = compareCode(contract.name, expected, actual);
     if (differs) {
       found.push(differs);
@@ -205,6 +241,7 @@ export async function checkCode(
         address: contract.at,
         abi: parseAbi([`function ${name}() view returns (bytes32)`]),
         functionName: name,
+        blockNumber,
       })) as Hex;
       const want = pad(value, { size: 32 }).toLowerCase();
       if (word.toLowerCase() !== want)
@@ -237,10 +274,7 @@ async function main(argv: string[]): Promise<number> {
   ) as { addresses: Addresses; staking: { token: Address } | null };
   const url = process.env[manifest.chain.rpcEnv];
   if (!url) throw new Error(`${manifest.chain.rpcEnv} is not set`);
-  const contracts = deployedContracts(addresses, {
-    deployer: manifest.deployer,
-    guardian: manifest.multisigs.guardian.address,
-  });
+  const contracts = deployedContracts(addresses, deployValues(manifest));
   if (staking)
     contracts.push(stakingContract(addresses.staking, staking.token, addresses.timelock));
   const client = createPublicClient({ transport: http(url) });

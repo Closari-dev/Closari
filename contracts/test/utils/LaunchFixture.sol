@@ -95,6 +95,8 @@ abstract contract LaunchFixture is Test {
     address internal constant BEACON = 0xe10b6f6B275de231345c20D14Ab812db62151b00;
     address internal constant SAFE_L2_141 = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
     address internal constant SAFE_L2_130 = 0x3E5c63644E683549055b9Be8653de26E0B4CD36E;
+    address internal constant SAFE_L2_150 = 0xEdd160fEBBD92E350D4D398fb636302fccd67C7e;
+    address internal constant HANDLER_150 = 0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4;
     address internal constant HANDLER_141 = 0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99;
     address internal constant HANDLER_130 = 0xf48f2B2d2a534e402487b3ee7C18c33Aec0Fe5e4;
     uint256 internal constant NOW = 1_798_200_000; // 2026-12-25 12:00 UTC
@@ -139,7 +141,7 @@ abstract contract LaunchFixture is Test {
         input.stakingDeployer = stakingDeployer;
         input.launchDelay = 1 hours;
         input.finalDelay = 48 hours;
-        input.signed = LaunchInput.Signed(8_000, 1_000, 500, 500, 600);
+        input.signed = LaunchInput.Signed(8_000, 1_000, 500, 500);
         input.clsr.symbol = "CLSR";
         string memory chain = vm.readFile("config/chain.4663.json");
         input.safe.proxyCode = vm.parseJsonBytes32Array(chain, ".safe.proxyCodeHashes");

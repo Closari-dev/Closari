@@ -5,11 +5,20 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Address, createWalletClient, type Hex, http, keccak256, toHex } from "viem";
+import {
+  type Address,
+  createWalletClient,
+  encodeFunctionData,
+  type Hex,
+  http,
+  keccak256,
+  toHex,
+} from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import {
   checkCode,
   deployedContracts,
+  deployValues,
   linkedLibraries,
   stakingCodeHash,
   stakingContract,
@@ -26,7 +35,15 @@ import { committedHashes } from "../../launch/hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "../../launch/input.ts";
 import { CONTRACTS_DIR, type Prediction, predict } from "../../launch/predict.ts";
 import { completeJson, type RawManifest, synthetic } from "../../launch/testing.ts";
-import { asLiveChain, built, type Local, REAL_CODE, SAFE_CODE, startLocal4663 } from "./chain.ts";
+import {
+  asLiveChain,
+  built,
+  type Local,
+  REAL_CODE,
+  SAFE_CODE,
+  safeAbi,
+  startLocal4663,
+} from "./chain.ts";
 
 const PORT = 18611;
 const OTHER_PORT = 18612;
@@ -44,10 +61,22 @@ const DEPLOYER = account(7).address;
 const STAKER = account(8).address;
 /** Another guardian multisig, for a manifest that changes. */
 const OTHER_GUARDIAN = {
-  address: synthetic(0x25) as Address,
+  address: "0x" as Address,
   owners: [0x71, 0x72, 0x73].map((b) => synthetic(b) as Address),
   threshold: 2,
 };
+type Role = "owner" | "guardian" | "treasury";
+/** The manifest's multisigs, once Safe's factories have made them. */
+const made = {} as Record<Role, Address>;
+/** The owner multisig as Safe's app makes one today, the others as it did before. The same on every node. */
+async function makeSafes(on: Local): Promise<void> {
+  await on.installSafes();
+  const { multisigs } = completeJson();
+  made.owner = await on.makeSafe(multisigs.owner);
+  made.guardian = await on.makeSafe(multisigs.guardian, { version: "1.4.1" });
+  made.treasury = await on.makeSafe(multisigs.treasury, { version: "1.4.1", multichain: false });
+  OTHER_GUARDIAN.address = await on.makeSafe(OTHER_GUARDIAN, { version: "1.3.0" });
+}
 
 let node: Local;
 let folder: string;
@@ -66,6 +95,7 @@ function writeManifest(change: (raw: RawManifest) => void = () => {}): void {
   const raw = completeJson();
   raw.deployer = DEPLOYER;
   raw.clsr.stakingDeployer = STAKER;
+  for (const [role, address] of Object.entries(made)) raw.multisigs[role].address = address;
   change(raw);
   writeFileSync(path, JSON.stringify(raw));
 }
@@ -101,6 +131,7 @@ function run(
   const repository: Repository = {
     commit: "c0".repeat(20),
     changed: "",
+    ci: async () => null,
     prediction,
     codeHashes: committedHashes(),
     recordPath: record,
@@ -111,8 +142,15 @@ function run(
 const rehearse = (flags: Flags, on = node, world?: Partial<Repository>) =>
   run(on.rpc, ["--unlocked"], flags, world);
 type Fate = Parameters<typeof asLiveChain>[1];
-async function live(flags: Flags, fate?: Fate, world?: Partial<Repository>, ask = agrees) {
-  const chain = asLiveChain(node.rpc, fate);
+type Other = NonNullable<Parameters<typeof asLiveChain>[2]>;
+async function live(
+  flags: Flags,
+  fate?: Fate,
+  world?: Partial<Repository>,
+  ask: (question: string) => string | null = agrees,
+  other?: Other,
+) {
+  const chain = asLiveChain(node.rpc, fate, other);
   const key = keyOf(flags.staking ? 8 : 7);
   try {
     return await run(chain.rpc, ["--private-key", key], flags, world, ask);
@@ -150,10 +188,10 @@ async function expectDeployed(at = record, on = node): Promise<void> {
     expect(tx.nonce).toBe(i);
     if (i === 0) expect(d.block).toBe(Number(tx.blockNumber));
   }
-  const contracts = deployedContracts(prediction.addresses, {
-    deployer: DEPLOYER,
-    guardian: readManifest(path).manifest.multisigs.guardian.address,
-  });
+  const contracts = deployedContracts(
+    prediction.addresses,
+    deployValues(readManifest(path).manifest),
+  );
   expect(await checkCode(on.client, contracts, prediction.addresses)).toEqual([]);
 }
 
@@ -161,12 +199,12 @@ beforeAll(async () => {
   folder = mkdtempSync(join(tmpdir(), "closari-deploy-"));
   path = join(folder, "manifest.json");
   record = join(folder, "4663.json");
+  node = await startLocal4663(PORT);
+  await makeSafes(node);
   writeManifest();
   manifest = readManifest(path).manifest;
   prediction = predict(DEPLOYER, STAKER);
-  node = await startLocal4663(PORT);
   await node.prepare(manifest, PRICE8);
-  await node.makeSafe(OTHER_GUARDIAN);
   clean = await node.test.snapshot();
 }, 2 * MINUTES);
 
@@ -180,14 +218,18 @@ test("the pinned code hashes are those of the recorded runtime code", () => {
   for (const [name, { codeHash }] of Object.entries(single))
     expect(keccak256(REAL_CODE[name as keyof typeof REAL_CODE])).toBe(codeHash);
   const hash = (name: string) => keccak256(SAFE_CODE[name] as Hex);
-  expect(safe.proxyCodeHashes).toEqual([hash("proxy130"), hash("proxy141")]);
-  expect(safe.implementations.codeHashes[1]).toBe(hash("safeL2_130"));
-  expect(safe.implementations.codeHashes[3]).toBe(hash("safeL2_141"));
-  expect(safe.fallbackHandlers.codeHashes).toEqual([hash("handler130"), hash("handler141")]);
+  const all = (...names: string[]) => names.map(hash);
+  expect(safe.proxyCodeHashes).toEqual(all("proxy130", "proxy141", "proxy150"));
+  expect(safe.factories.codeHashes).toEqual(all("factory130", "factory141", "factory150"));
+  expect(safe.implementations.codeHashes).toEqual(
+    all("safe130", "safeL2_130", "safe141", "safeL2_141", "safe150", "safeL2_150"),
+  );
+  expect(safe.fallbackHandlers.codeHashes).toEqual(all("handler130", "handler141", "handler150"));
+  expect(safe.l2Setups.codeHashes).toEqual(all("l2Setup141", "l2Setup150"));
 });
 
 test("the contracts link exactly the two libraries at nonces 0 and 1", () => {
-  const from = { deployer: DEPLOYER, guardian: HOLDER };
+  const from = deployValues(manifest);
   const names = deployedContracts(prediction.addresses, from).map(({ name }) => name);
   expect(linkedLibraries([...names, "ClsrStaking"])).toEqual(["MarketSettlement", "PriorMath"]);
 });
@@ -230,6 +272,8 @@ describe("before anything is sent", () => {
       await expect(live(SEND, undefined, { prediction: null })).rejects.toThrow("launch:predict");
       const changed = "M contracts/src/HousePool.sol";
       await expect(live(SEND, undefined, { changed })).rejects.toThrow("commit this");
+      const ci = async () => "CI has not run on c0c0c0c";
+      await expect(live(SEND, undefined, { ci })).rejects.toThrow("CI has not run");
       const hashes = committedHashes();
       const HousePool = { ...hashes.HousePool, creation: "0x00" } as never;
       const other = { codeHashes: { ...hashes, HousePool } };
@@ -237,6 +281,56 @@ describe("before anything is sent", () => {
       await expect(rehearse(SEND, node, other)).rejects.toThrow("HousePool has other code");
       await node.test.setBalance({ address: DEPLOYER, value: 10n ** 15n });
       await expect(live(SEND)).rejects.toThrow("run dry");
+      expect(await nonce()).toBe(0);
+      await reset();
+    },
+    5 * MINUTES,
+  );
+
+  test("a rehearsal is not signed with a real account: the transactions would be valid on the live chain", async () => {
+    for (const signer of [["--ledger"], ["--account", "deployer"], ["--private-key", keyOf(7)]])
+      await expect(run(node.rpc, signer, SEND)).rejects.toThrow("use --unlocked");
+    expect(await nonce()).toBe(0);
+  });
+
+  test(
+    "a multisig whose maker could have kept a way in is refused, whatever its getters say",
+    async () => {
+      const { owner } = completeJson().multisigs;
+      const rigged = await node.create("RiggedSafe");
+      const { abi } = built("RiggedSafe");
+      const hide = encodeFunctionData({ abi, functionName: "hide", args: [HOLDER] });
+      const refused = async (address: Address, reason: string) => {
+        writeManifest((raw) => {
+          raw.multisigs.owner.address = address;
+        });
+        await expect(live({})).rejects.toThrow(`the owner multisig ${address}: ${reason}`);
+        // The module is there, though the Safe's own list of modules is empty.
+        const read = { address, abi: safeAbi } as const;
+        const args = [HOLDER] as const;
+        const isModule = { ...read, functionName: "isModuleEnabled", args } as const;
+        expect(await node.client.readContract(isModule)).toBe(true);
+        const [listed] = await node.client.readContract({
+          ...read,
+          functionName: "getModulesPaginated",
+          args: [`0x${"0".repeat(39)}1`, 10n],
+        });
+        expect(listed).toEqual([]);
+      };
+      // Code of the maker's in an ordinary setup.
+      await refused(
+        await node.makeSafe(owner, { to: rigged, data: hide }),
+        `its setup ran the code at ${rigged}`,
+      );
+      // The maker's own contract as the implementation, which then puts the genuine one in its place.
+      await refused(await node.makeRiggedSafe(owner, rigged, HOLDER), "it was made with");
+      // A Safe that no factory made.
+      const bare = synthetic(0x5a) as Address;
+      await node.test.setCode({ address: bare, bytecode: SAFE_CODE.proxy150 as Hex });
+      writeManifest((raw) => {
+        raw.multisigs.treasury.address = bare;
+      });
+      await expect(live({})).rejects.toThrow("no factory of Safe made it");
       expect(await nonce()).toBe(0);
       await reset();
     },
@@ -348,6 +442,57 @@ describe("a broadcast that is cut off", () => {
   });
 });
 
+describe("an RPC of several nodes, one of them behind", () => {
+  const behind = (code: () => Promise<unknown> | null): Other => {
+    const { factory } = prediction.addresses;
+    return (method, [first]) =>
+      method === "eth_getCode" && String(first).toLowerCase() === factory.toLowerCase()
+        ? code()
+        : null;
+  };
+
+  test(
+    "a good deploy is recorded once the node has caught up",
+    async () => {
+      let asked = 0;
+      const error = () => Promise.reject(new Error("header not found"));
+      const catchesUp = behind(() =>
+        ++asked > 3 ? null : asked === 2 ? Promise.resolve("0x") : error(),
+      );
+      await live(SEND, undefined, {}, agrees, catchesUp);
+      expect(asked).toBeGreaterThan(3);
+      await expectDeployed();
+      await reset();
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "a good deploy is never called a failed one, however long the node is behind",
+    async () => {
+      const always = behind(() => Promise.resolve("0x"));
+      const send = live(SEND, undefined, {}, agrees, always);
+      await expect(send).rejects.toThrow(
+        "does not show the result of transaction 10 (factory) yet",
+      );
+      expect(await nonce()).toBe(11);
+      await live({ goesOn: true });
+      await expectDeployed();
+      await reset();
+    },
+    5 * MINUTES,
+  );
+
+  test("a node without past state is refused before anything is sent", async () => {
+    const pruned: Other = (method, [, block]) =>
+      method === "eth_getTransactionCount" && block === "0x0"
+        ? Promise.reject(new Error("missing trie node"))
+        : null;
+    await expect(live(SEND, undefined, {}, agrees, pruned)).rejects.toThrow("archive node");
+    expect(await nonce()).toBe(0);
+  });
+});
+
 describe("saved values are never sent", () => {
   test(
     "a simulation, another manifest, a refused broadcast: the chain gets the new manifest or nothing",
@@ -383,8 +528,9 @@ describe("saved values are never sent", () => {
       // After six, the timelock has the old guardian.
       await expect(live(SEND, (i) => (i < 6 ? "pass" : "refuse"))).rejects.toThrow("6 of 11");
       writeManifest(withOtherGuardian);
-      await expect(live(GO_ON)).rejects.toThrow("the simulation refused the deploy");
-      expect(said()).toContain("timelock: cancellers");
+      await expect(live(GO_ON)).rejects.toThrow(
+        /timelockInitialize: .* other values than this build/,
+      );
       expect(await nonce()).toBe(6);
       writeManifest();
 
@@ -408,8 +554,8 @@ describe("saved values are never sent", () => {
       await expect(live(SEND, (i) => (i < 5 ? "pass" : "refuse"))).rejects.toThrow("5 of 11");
       const other = await startLocal4663(OTHER_PORT);
       try {
+        await makeSafes(other);
         await other.prepare(manifest, PRICE8);
-        await other.makeSafe(OTHER_GUARDIAN);
         writeManifest(withOtherGuardian);
         expect(await rehearse(SEND, other)).toBe(LOCAL_DEPLOYED_PATH);
         await expectDeployed(LOCAL_DEPLOYED_PATH, other);
@@ -451,7 +597,7 @@ describe("after the deploy", () => {
 
   test("one changed byte on the chain is found and named", async () => {
     const { addresses } = prediction;
-    const from = { deployer: DEPLOYER, guardian: manifest.multisigs.guardian.address };
+    const from = deployValues(manifest);
     const contracts = deployedContracts(addresses, from);
     const code = (await node.client.getCode({ address: addresses.pool })) as Hex;
     const at = 5_000;

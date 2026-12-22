@@ -44,10 +44,9 @@ library LaunchInput {
         uint256 treasuryBps;
         uint256 bountyBps;
         uint256 builderBps;
-        uint256 haltSeconds;
     }
 
-    /// @dev The Safe contracts of versions 1.3.0 and 1.4.1 that a multisig may be made of.
+    /// @dev The Safe contracts of versions 1.3.0, 1.4.1 and 1.5.0 that a multisig may be made of.
     struct SafePins {
         bytes32[] proxyCode;
         Pinned[] implementations;
@@ -114,8 +113,7 @@ library LaunchInput {
             poolBps: vm.parseJsonUint(json, ".signed.poolBps"),
             treasuryBps: vm.parseJsonUint(json, ".signed.treasuryBps"),
             bountyBps: vm.parseJsonUint(json, ".signed.bountyBps"),
-            builderBps: vm.parseJsonUint(json, ".signed.builderBps"),
-            haltSeconds: vm.parseJsonUint(json, ".signed.haltSeconds")
+            builderBps: vm.parseJsonUint(json, ".signed.builderBps")
         });
     }
 

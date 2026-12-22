@@ -555,12 +555,14 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   checks of `setAsset` and D10 (the factor of 2 against the replay's last close stays with `feed-check --closes`); and, once
   $CLSR is in the manifest, the token has code, 18 decimals, a supply and the manifest's symbol, and delivers the exact amount
   in a `transferFrom` and a `transfer` of the holder's whole balance, tried on a state that is dropped.
-- **A plain Safe.** The proxy and implementation code is that of Safe 1.3.0 or 1.4.1 (`contracts/config/chain.4663.json`), with no
-  module, no guard, and no fallback handler or that version's own. Whoever creates a Safe can add these, and nonce, owners
-  and threshold do not show it. A module acts without signatures. A Safe passes unknown calls on to its handler as the
-  caller, so with the timelock as the handler anybody could propose. These are reads of the state: code that ran in the
-  Safe's setup could still have written a hidden owner. The runbook therefore looks at the creation transaction of the owner
-  and guardian multisigs: the `initializer` in its one `SafeSetup` event is zero, or Safe's own `SafeToL2Setup`.
+- **A plain Safe.** The proxy and implementation code is that of Safe 1.3.0, 1.4.1 or 1.5.0 (`contracts/config/chain.4663.json`),
+  with no module, no guard for transactions or modules, and no fallback handler or one of Safe's own. Whoever creates a Safe
+  can add these, and nonce, owners and threshold do not show it. A module acts without signatures. A Safe passes unknown calls
+  on to its handler as the caller, so with the timelock as the handler anybody could propose.
+- **Made as Safe's app makes it.** Code that ran while a Safe was made can hide an owner or a module that no getter shows. So
+  `scripts/launch/safe.ts` finds the creation of every multisig on the chain and refuses unless one of Safe's factories made it
+  with one of Safe's implementations, and its one `SafeSetup`, in the same transaction, ran no code but Safe's own
+  `SafeToL2Setup`. After that nothing can change a Safe whose nonce is 0. This needs an archive node.
 - **Eleven transactions**, nonces 0 to 10: `PriorMath`, `MarketSettlement`, the `LMSRMarket` implementation, `Timelock`,
   `Timelock.initialize` (D20), `ExchangeCalendar`, `StockTokenAllowList`, `HousePool`, `FeeRouter` (treasury multisig),
   `SettlementOracle`, `MarketFactory` (guardian multisig). The libraries are deployed by the script itself, and forge gets their
@@ -574,18 +576,24 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   then `4663.json` is written: addresses, the opening block, transaction hashes, the commit and the manifest's sha256.
 - **The build.** `contracts/deployments/code-hashes.json` holds the hashes of every contract and of the two scripts. CI builds each
   commit from the lockfile and fails when the file says anything else. The command compares its own build with the file, and the
-  linked code with that build, before anything is sent. Forge gets a clean environment; a `FOUNDRY_*` variable or a
-  `contracts/.env` stops the command.
+  linked code with that build, before anything is sent. A live broadcast also asks GitHub whether CI has accepted exactly this
+  commit, and stops when it has not or when that cannot be read. Forge gets a clean environment; a `FOUNDRY_*` variable or
+  a `contracts/.env` stops the command.
 - **Sending.** Without `--broadcast` the command only simulates. With it, a phrase is typed in full on every chain with the id
   4663, a local one too; for staking it names the token. A chain that is not a local anvil node also asks for the committed
   prediction and a clean tree. The deployer needs twice the simulated gas in ETH. Forge signs with a hardware wallet or a
   keystore; no private key is ever read, asked for or printed. Transactions go out one at a time with the gas that the node
-  estimates. Rehearsals and live runs share no folder.
+  estimates. Rehearsals and live runs share no folder, and a rehearsal is never signed with a real account: its transactions
+  would be valid on the live chain.
 - **A deploy that stopped.** Forge's `--resume` is not used: it sends saved transactions, of a simulation too, without running the
-  script. `--continue` reads the deployer's nonce n from the chain, compares the contracts that are there with what the
-  manifest gives now, makes every refusal again, and sends steps n and later. The command says which case it is: nothing sent;
-  some sent, go on; an answer lost, go on; a transaction waiting; the chain and the manifest disagree, stop; a transaction failed.
-  In the last case the deployer is used up: a new account goes into the manifest and the prediction. The staking deployer can stay.
+  script. `--continue` reads the deployer's nonce n from the chain, compares the code that is there and the input of every
+  transaction with what this build and manifest give, makes every refusal again, and sends steps n and later. The command says
+  which case it is: nothing sent; some sent, go on; an answer lost, go on; a transaction waiting; the chain and the manifest
+  disagree, stop; a transaction failed. In the last case the deployer is used up: a new account goes into the manifest and the
+  prediction. The staking deployer can stay. No multisig sends a transaction until the record is written: the rest of the
+  deploy would refuse it.
+- **Several nodes behind one RPC.** Reads that belong together name one block and are repeated for some seconds. "Failed" is said
+  only when the step's transaction was found and says so; otherwise the node does not show it yet, and the command says that.
 - The deployer sets no parameter, needs no USDG, and has no role and nothing to renounce. USDG that somebody sends to it stops
   nothing: its address is public before the deploy, so such a rule would let anyone block it.
 

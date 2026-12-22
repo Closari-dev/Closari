@@ -56,8 +56,9 @@ abstract contract LaunchChecks is CommonBase {
     /// @dev MarketFactory's scale guard, in ticks.
     int256 internal constant REF_MIN_TICKS = 20;
     int256 internal constant REF_MAX_TICKS = 1_000_000;
-    /// @dev Where a Safe keeps its guard and its fallback handler. Its implementation is in slot 0.
+    /// @dev Where a Safe keeps its two guards and its fallback handler. Its implementation is in slot 0.
     bytes32 internal constant GUARD_SLOT = keccak256("guard_manager.guard.address");
+    bytes32 internal constant MODULE_GUARD_SLOT = keccak256("module_manager.module_guard.address");
     bytes32 internal constant HANDLER_SLOT = keccak256("fallback_manager.handler.address");
 
     /// @dev The command that starts the script gives the hash of the manifest as it is now.
@@ -120,7 +121,8 @@ abstract contract LaunchChecks is CommonBase {
 
     /// @dev Whoever creates a Safe can give it a module, a guard or a fallback handler, and its nonce, owners and
     ///      threshold do not show it. A module acts without signatures. A handler gets every unknown call from the Safe
-    ///      itself: if it were the timelock, anybody could propose through the Safe.
+    ///      itself: if it were the timelock, anybody could propose through the Safe. What code that ran in the Safe's setup
+    ///      may have hidden in its storage, scripts/launch/safe.ts finds in the creation transaction.
     function _safeFault(LaunchInput.SafePins memory known, address at) private view returns (string memory) {
         bool isProxy;
         for (uint256 k; k < known.proxyCode.length; ++k) {
@@ -129,6 +131,7 @@ abstract contract LaunchChecks is CommonBase {
         if (!isProxy) return "its code is not that of a Safe proxy";
         if (!_isKnown(known.implementations, _slot(at, 0))) return "its implementation is not a known Safe";
         if (_slot(at, GUARD_SLOT) != address(0)) return "it has a guard";
+        if (_slot(at, MODULE_GUARD_SLOT) != address(0)) return "it has a module guard";
         address handler = _slot(at, HANDLER_SLOT);
         if (handler != address(0) && !_isKnown(known.fallbackHandlers, handler)) {
             return "it has an unknown fallback handler";

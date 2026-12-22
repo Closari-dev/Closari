@@ -386,6 +386,14 @@ contract DeployMainnetTest is LaunchFixture {
     function test_refuses_safeWithAGuard() public {
         vm.store(owner, keccak256("guard_manager.guard.address"), bytes32(uint256(uint160(makeAddr("guard")))));
         _refusesSafe("it has a guard");
+        vm.store(owner, keccak256("guard_manager.guard.address"), 0);
+        // Version 1.5.0 has a second one, for modules.
+        assertEq(
+            keccak256("module_manager.module_guard.address"),
+            0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947
+        );
+        vm.store(owner, keccak256("module_manager.module_guard.address"), bytes32(uint256(1)));
+        _refusesSafe("it has a module guard");
     }
 
     /// @dev The Safe passes an unknown call on to its handler, as the caller. With the timelock as its handler, whose address
@@ -397,6 +405,21 @@ contract DeployMainnetTest is LaunchFixture {
         vm.etch(HANDLER_130, "");
         _asOwner().setFallbackHandler(HANDLER_130);
         _refusesSafe("it has an unknown fallback handler");
+    }
+
+    /// @dev The version that Safe's app takes by default on 4663.
+    function test_accepts_version150() public {
+        string memory code = vm.readFile("test/fixtures/safe.runtime.json");
+        vm.etch(SAFE_L2_150, vm.parseJsonBytes(code, ".safeL2_150"));
+        vm.etch(HANDLER_150, vm.parseJsonBytes(code, ".handler150"));
+        for (uint256 k; k < input.multisigs.length; ++k) {
+            address at = input.multisigs[k].at;
+            vm.etch(at, vm.parseJsonBytes(code, ".proxy150"));
+            vm.store(at, 0, bytes32(uint256(uint160(SAFE_L2_150))));
+            vm.prank(at);
+            ISafeSetup(at).setFallbackHandler(HANDLER_150);
+        }
+        script.deploy(input, deployer);
     }
 
     function test_accepts_version130_andNoHandler() public {
@@ -606,8 +629,8 @@ contract DeployMainnetTest is LaunchFixture {
         vm.revertToState(before);
 
         before = vm.snapshotState();
-        input.signed.haltSeconds = 1_800;
-        _wrong("HALT_BEFORE_CLOSE");
+        input.signed.treasuryBps = 1_500;
+        _wrong("fee split: treasury");
         script.deploy(input, deployer);
         vm.revertToState(before);
 
@@ -707,9 +730,6 @@ contract DeployMainnetTest is LaunchFixture {
         _constant(d, d.pool, "EXIT_FEE_BPS_CAP()", "EXIT_FEE_BPS_CAP");
         _constant(d, d.pool, "QUEUE_MATURITY()", "QUEUE_MATURITY");
         _constant(d, d.pool, "FREEZE_BEFORE_HALT()", "FREEZE_BEFORE_HALT");
-        input.signed.haltSeconds = 1_800;
-        _wrong("HALT_BEFORE_CLOSE");
-        script.checkConstants(input, d);
         input.signed.poolBps = 8_500;
         _wrong("fee split: pool");
         script.checkConstants(input, d);

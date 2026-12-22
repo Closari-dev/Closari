@@ -1,15 +1,19 @@
 // Chain 4663 on this computer, without an RPC of it: an anvil node with that chain id. USDG, Permit2, the beacon and the stock
 // tokens have their real runtime code at their real addresses (contracts/test/fixtures), in front of mocks that hold the
-// state. The multisigs are Safes 1.4.1 of the real code. The feeds are mocks at the manifest's addresses.
+// state. The multisigs are Safes, made by the real factories as Safe's app makes them. The feeds are mocks at the manifest's
+// addresses.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Abi,
   type Address,
+  concat,
   createPublicClient,
   createTestClient,
   createWalletClient,
   defineChain,
+  encodeFunctionData,
+  getAddress,
   type Hex,
   http,
   type PublicClient,
@@ -34,11 +38,43 @@ export const REAL_CODE = { ...real, permit2 };
 export const SAFE_CODE = JSON.parse(
   readFileSync(join(FIXTURES, "safe.runtime.json"), "utf8"),
 ) as Record<string, Hex>;
-const SAFE = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762" as Address;
-const SAFE_HANDLER = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99" as Address;
+/** Safe's contracts by version, at their addresses on 4663 (contracts/config/chain.4663.json pins their code). */
+const SAFES = {
+  "1.3.0": {
+    factory: ["0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2", "factory130"],
+    safe: ["0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552", "safe130"],
+    safeL2: ["0x3E5c63644E683549055b9Be8653de26E0B4CD36E", "safeL2_130"],
+    handler: ["0xf48f2B2d2a534e402487b3ee7C18c33Aec0Fe5e4", "handler130"],
+  },
+  "1.4.1": {
+    factory: ["0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67", "factory141"],
+    safe: ["0x41675C099F32341bf84BFc5382aF534df5C7461a", "safe141"],
+    safeL2: ["0x29fcB43b46531BcA003ddC8FCB67FFE91900C762", "safeL2_141"],
+    handler: ["0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99", "handler141"],
+    l2Setup: ["0xBD89A1CE4DDe368FFAB0eC35506eEcE0b1fFdc54", "l2Setup141"],
+  },
+  "1.5.0": {
+    factory: ["0x14F2982D601c9458F93bd70B218933A6f8165e7b", "factory150"],
+    safe: ["0xFf51A5898e281Db6DfC7855790607438dF2ca44b", "safe150"],
+    safeL2: ["0xEdd160fEBBD92E350D4D398fb636302fccd67C7e", "safeL2_150"],
+    handler: ["0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4", "handler150"],
+    l2Setup: ["0x900C7589200010D6C6eCaaE5B06EBe653bc2D82a", "l2Setup150"],
+  },
+} as const satisfies Record<string, Record<string, readonly [Address, string]>>;
+export type SafeVersion = keyof typeof SAFES;
 export const safeAbi = parseAbi([
+  "function createProxyWithNonce(address singleton, bytes initializer, uint256 saltNonce) returns (address)",
   "function setup(address[] owners, uint256 threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)",
+  "function setupToL2(address l2Singleton)",
+  "function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures) payable returns (bool)",
+  "function approveHash(bytes32 hash)",
+  "function getTransactionHash(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, uint256 nonce) view returns (bytes32)",
+  "function nonce() view returns (uint256)",
+  "function isModuleEnabled(address module) view returns (bool)",
+  "function getModulesPaginated(address start, uint256 pageSize) view returns (address[] array, address next)",
 ]);
+/** Where the app sends a payment of 0: its mark. */
+const APP_MARK = "0x5afe7A11E7000000000000000000000000000000" as Address;
 
 /** ERC-1967: where a proxy keeps the address of its implementation. */
 const IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
@@ -49,7 +85,7 @@ type Built = { abi: Abi; bytecode: { object: Hex }; deployedBytecode: { object: 
 export const built = (name: string, file = name): Built =>
   JSON.parse(readFileSync(join(CONTRACTS, `out/${file}.sol/${name}.json`), "utf8")) as Built;
 
-type Multisig = { address: Address; owners: readonly Address[]; threshold: number };
+export type Multisig = { address: Address; owners: readonly Address[]; threshold: number };
 
 /** What happens to the transaction number `n` that goes through the server, counted from 0. */
 type Fate =
@@ -63,16 +99,31 @@ type Fate =
  * The node behind a server that does not know anvil's own methods: to the launch tools it is the live chain. `fate` decides
  * what happens to each transaction.
  */
-export function asLiveChain(rpc: string, fate: (n: number) => Fate = () => "pass") {
+export function asLiveChain(
+  rpc: string,
+  fate: (n: number) => Fate = () => "pass",
+  /** Another node's answer in place of this one's, for a request that it wants to take over; null passes it on. */
+  other: (method: string, params: unknown[]) => Promise<unknown> | null = () => null,
+) {
   let count = 0;
   const server = Bun.serve({
     port: 0,
     fetch: async (request) => {
       const body = await request.text();
-      const { id, method } = JSON.parse(body) as { id: number; method: string };
+      const {
+        id,
+        method,
+        params = [],
+      } = JSON.parse(body) as { id: number; method: string; params?: unknown[] };
       const error = (message: string) =>
         Response.json({ jsonrpc: "2.0", id, error: { code: -32_000, message } });
       if (method.startsWith("anvil_")) return error("the method does not exist");
+      const instead = other(method, params);
+      if (instead)
+        return instead.then(
+          (result) => Response.json({ jsonrpc: "2.0", id, result }),
+          (e: Error) => error(e.message),
+        );
       const what = /^eth_send(Raw)?Transaction$/.test(method) ? fate(count++) : "pass";
       if (what === "refuse") return error("refused by the test");
       const headers = { "content-type": "application/json" };
@@ -138,19 +189,106 @@ export async function startLocal4663(port: number) {
     const { abi, bytecode } = built(name, file);
     const wallet = createWalletClient({ account: OPERATOR, chain, transport });
     const r = await receipt(await wallet.deployContract({ abi, bytecode: bytecode.object, args }));
-    return r.contractAddress as Address;
+    return getAddress(r.contractAddress as Address);
   };
+  let safes = 0;
   const slot = (address: Address, index: Hex, value: Hex) =>
     test.setStorageAt({ address, index, value: pad(value, { size: 32 }) });
 
-  /** A Safe as the factory makes it and a wallet sets it up, at an address of the test's choice. */
-  const makeSafe = async ({ address, owners, threshold }: Multisig) => {
-    await test.setCode({ address, bytecode: SAFE_CODE.proxy141 as Hex });
-    await slot(address, zeroHash, SAFE);
+  /** Puts Safe's own contracts on the chain. */
+  const installSafes = async () => {
+    for (const contracts of Object.values(SAFES))
+      for (const [address, name] of Object.values(contracts))
+        await test.setCode({ address, bytecode: SAFE_CODE[name] as Hex });
+  };
+  /** Calls a factory as Safe's app does, or with other code in the setup. Returns the new Safe. */
+  const makeSafe = async (
+    { owners, threshold }: Omit<Multisig, "address">,
+    {
+      version = "1.5.0" as SafeVersion,
+      /** The app's way on chains on which it keeps one address for all networks. */
+      multichain = true,
+      to = undefined as Address | undefined,
+      data = undefined as Hex | undefined,
+    } = {},
+  ): Promise<Address> => {
+    const v = SAFES[version];
+    const l2Setup = multichain && "l2Setup" in v ? v.l2Setup[0] : undefined;
+    const run = to ?? l2Setup ?? zeroAddress;
+    const code =
+      data ??
+      (l2Setup
+        ? encodeFunctionData({ abi: safeAbi, functionName: "setupToL2", args: [v.safeL2[0]] })
+        : "0x");
     const none = zeroAddress;
-    const setup = [owners, BigInt(threshold), none, "0x", SAFE_HANDLER, none, 0n, none];
-    await send(address, safeAbi, "setup", setup);
-    await test.setBalance({ address, value: parseEther("1") });
+    const initializer = encodeFunctionData({
+      abi: safeAbi,
+      functionName: "setup",
+      args: [[...owners], BigInt(threshold), run, code, v.handler[0], none, 0n, APP_MARK],
+    });
+    return fromFactory(v.factory[0], l2Setup ? v.safe[0] : v.safeL2[0], initializer);
+  };
+  const fromFactory = async (factory: Address, singleton: Address, initializer: Hex) => {
+    const args = [singleton, initializer, BigInt(++safes)] as const;
+    const { result } = await client.simulateContract({
+      account: OPERATOR,
+      address: factory,
+      abi: safeAbi,
+      functionName: "createProxyWithNonce",
+      args,
+    });
+    await send(factory, safeAbi as Abi, "createProxyWithNonce", args);
+    await test.setBalance({ address: result, value: parseEther("1") });
+    return result;
+  };
+  /** A Safe 1.5.0 whose maker gave the factory a contract of their own, RiggedSafe, which hid a module. */
+  const makeRiggedSafe = (
+    { owners, threshold }: Omit<Multisig, "address">,
+    rigged: Address,
+    module: Address,
+  ) => {
+    const v = SAFES["1.5.0"];
+    const none = zeroAddress;
+    const setup = encodeFunctionData({
+      abi: safeAbi,
+      functionName: "setup",
+      args: [[...owners], BigInt(threshold), none, "0x", v.handler[0], none, 0n, none],
+    });
+    const initializer = encodeFunctionData({
+      abi: built("RiggedSafe").abi,
+      functionName: "rig",
+      args: [v.safeL2[0], module, setup],
+    });
+    return fromFactory(v.factory[0], rigged, initializer);
+  };
+  /**
+   * A transaction of a Safe with enough owners' approvals, sent by anybody: the way of real signers, without their keys. An
+   * owner approves the hash on the chain, and the signature then only names that owner.
+   */
+  const execSafe = async (
+    { address, owners, threshold }: Multisig,
+    to: Address,
+    data: Hex,
+    operation: 0 | 1 = 0,
+  ) => {
+    const read = { address, abi: safeAbi } as const;
+    const nonce = await client.readContract({ ...read, functionName: "nonce" });
+    const none = zeroAddress;
+    const tx = [to, 0n, data, operation, 0n, 0n, 0n, none, none] as const;
+    const hash = await client.readContract({
+      ...read,
+      functionName: "getTransactionHash",
+      args: [...tx, nonce],
+    });
+    const signers = [...owners]
+      .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1))
+      .slice(0, threshold);
+    for (const signer of signers) {
+      await test.setBalance({ address: signer, value: parseEther("1") });
+      await send(address, safeAbi as Abi, "approveHash", [hash], signer);
+    }
+    const signatures = concat(signers.map((a) => concat([pad(a), pad("0x00"), "0x01"])));
+    return send(address, safeAbi as Abi, "execTransaction", [...tx, signatures]);
   };
   /** A Safe counts its transactions in its slot 5. */
   const setSafeNonce = (address: Address, n: number) =>
@@ -188,9 +326,6 @@ export async function startLocal4663(port: number) {
       await send(clFeed, proxy, "addPhase");
       await send(clFeed, proxy, "push", [price8, timestamp]);
     }
-    await test.setCode({ address: SAFE, bytecode: SAFE_CODE.safeL2_141 as Hex });
-    await test.setCode({ address: SAFE_HANDLER, bytecode: SAFE_CODE.handler141 as Hex });
-    for (const multisig of Object.values(m.multisigs)) if (multisig) await makeSafe(multisig);
     for (const address of [m.deployer, m.clsr.stakingDeployer])
       await test.setBalance({ address, value: parseEther("10") });
   };
@@ -202,7 +337,10 @@ export async function startLocal4663(port: number) {
     send,
     create,
     prepare,
+    installSafes,
     makeSafe,
+    makeRiggedSafe,
+    execSafe,
     setSafeNonce,
     stop: async () => {
       node.kill();

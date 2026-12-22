@@ -40,15 +40,15 @@
     "runtime": "0x53c815512f2df3b79e4bbced9cbe30878be0a402f211a990225bc6f9f8b9ebd9"
   },
   "DeployMainnet": {
-    "creation": "0x426fabb5ccfe61bcb448a662bbc73b2a5df87edb7203717f5ec0c8a81da01ba0",
-    "runtime": "0x20ce9c687acda4455f35cb4b98d91c968ada81567c4f4cd825d701de9b6e54bc"
+    "creation": "0xc39148a87142729e42219c3c4a78d9ffcc0157023c85479c3a3a2418684af382",
+    "runtime": "0x894f425d805cef02677001379651ee392fe682af0593917a23f3cd6b36862844"
   },
   "ClsrStaking": {
     "creation": "0x61a5df2ef04a8ede118c63132c9459da6077287482e4c921567cb8c7ed510961",
     "runtime": "0x0784804ba07a347fff74aa0f40dbeead121c8882372b3a5c7684dc09f563f281"
   },
   "DeployStaking": {
-    "creation": "0x7c784a51b492b66eb2d64844e51ae4d97701c99dcbfbadd2cfc4fb7838c080f6",
-    "runtime": "0x047e1eddfa6ad87f7833409bcf32e9e3d5796c670049a0266d21fe7d97c4cd2e"
+    "creation": "0xed7e18ebb0546d698352d900d1e332ad10def1410bac5ad0fa133a925f4f8c8f",
+    "runtime": "0xfa00fc9d2b1863656bebfa70146bb26a0b6fd687415e90f4cc6927c85840b07f"
   }
 }

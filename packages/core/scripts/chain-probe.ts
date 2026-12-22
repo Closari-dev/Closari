@@ -22,7 +22,9 @@ const { safe, ...single } = JSON.parse(
     join(import.meta.dir, "..", "..", "..", "contracts", "config", "chain.4663.json"),
     "utf8",
   ),
-) as Record<string, Pin> & { safe: { implementations: Pins; fallbackHandlers: Pins } };
+) as Record<string, Pin> & {
+  safe: Record<"factories" | "implementations" | "fallbackHandlers" | "l2Setups", Pins>;
+};
 const each = (name: string, { addresses, codeHashes }: Pins): [string, Address, Hex][] =>
   addresses.map((address, i) => [`${name} ${address}`, address, codeHashes[i] as Hex]);
 const pinned: [string, Address, Hex][] = [
@@ -31,8 +33,10 @@ const pinned: [string, Address, Hex][] = [
     p.address,
     p.codeHash,
   ]),
+  ...each("Safe factory", safe.factories),
   ...each("Safe implementation", safe.implementations),
   ...each("Safe fallback handler", safe.fallbackHandlers),
+  ...each("Safe setup code", safe.l2Setups),
 ];
 
 const failures: string[] = [];

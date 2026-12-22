@@ -26,6 +26,7 @@ contract CallsItself {
 contract DeployMainnetForkTest is LaunchFixture {
     address internal constant FACTORY_130 = 0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2;
     address internal constant FACTORY_141 = 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67;
+    address internal constant FACTORY_150 = 0x14F2982D601c9458F93bd70B218933A6f8165e7b;
     bool internal enabled;
 
     function setUp() public override {
@@ -71,11 +72,13 @@ contract DeployMainnetForkTest is LaunchFixture {
         });
     }
 
-    /// @dev The guardian multisig is of version 1.3.0, the others of 1.4.1.
+    /// @dev The owner multisig is of version 1.5.0, the guardian of 1.4.1, the treasury of 1.3.0.
     function _safe(string memory role, bytes memory setup_) internal override returns (address) {
-        bool old = keccak256(bytes(role)) == keccak256("guardian");
-        (address factory, address implementation) = old ? (FACTORY_130, SAFE_L2_130) : (FACTORY_141, SAFE_L2_141);
-        return ISafeFactory(factory).createProxyWithNonce(implementation, setup_, uint256(keccak256(bytes(role))));
+        bytes32 r = keccak256(bytes(role));
+        (address factory, address implementation) = r == keccak256("owner")
+            ? (FACTORY_150, SAFE_L2_150)
+            : r == keccak256("guardian") ? (FACTORY_141, SAFE_L2_141) : (FACTORY_130, SAFE_L2_130);
+        return ISafeFactory(factory).createProxyWithNonce(implementation, setup_, uint256(r));
     }
 
     modifier onlyFork() {

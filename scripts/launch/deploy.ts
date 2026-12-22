@@ -24,7 +24,8 @@ import {
   slice,
 } from "viem";
 import chainPins from "../../contracts/config/chain.4663.json";
-import { checkCode, type Mismatch, stakingCodeHash } from "./code.ts";
+import { ciProblem } from "./ci.ts";
+import { checkCode, deployValues, type Mismatch, stakingCodeHash } from "./code.ts";
 import {
   broadcastFolder,
   buildFolder,
@@ -55,13 +56,16 @@ import {
   writeJson,
 } from "./predict.ts";
 import {
+  checkHistory,
   type DeployStep,
   findTransactions,
   mainSteps,
   nextAction,
   readProgress,
   stakingSteps,
+  stepInput,
 } from "./progress.ts";
+import { checkCreation } from "./safe.ts";
 
 const USAGE = `usage: bun run launch:deploy [--staking] [--continue] [--manifest <path>]
          simulates: runs every check and sends nothing
@@ -153,6 +157,8 @@ export type Repository = {
   commit: string;
   /** Git's list of changed files. */
   changed: string;
+  /** What CI says about the commit: null when it accepted it. */
+  ci: () => Promise<string | null>;
   /** The committed prediction; null when there is none. */
   prediction: Prediction | null;
   codeHashes: CodeHashes;
@@ -165,9 +171,11 @@ export function readRepository(): Repository {
     if (p.exitCode !== 0) throw new Error(`git ${args[0]} failed`);
     return p.stdout.toString().trim();
   };
+  const commit = git("rev-parse", "HEAD");
   return {
-    commit: git("rev-parse", "HEAD"),
+    commit,
     changed: git("status", "--porcelain"),
+    ci: () => ciProblem(git("remote", "get-url", "origin"), commit),
     prediction: existsSync(PREDICTED_PATH) ? readPrediction() : null,
     codeHashes: committedHashes(),
     recordPath: DEPLOYED_PATH,
@@ -202,13 +210,14 @@ export async function isAnvil(client: Pick<PublicClient, "request">): Promise<bo
   }
 }
 
+const ONLY_UNLOCKED = "--unlocked works only on a local anvil node";
 /** What stops a broadcast to the live chain before anybody is asked: it could not be traced or was not reviewed. */
 export function liveProblem(
   signer: readonly string[],
   prediction: Prediction,
   repository: Pick<Repository, "changed" | "prediction">,
 ): string | null {
-  if (signer.includes("--unlocked")) return "--unlocked works only on a local anvil node";
+  if (signer.includes("--unlocked")) return ONLY_UNLOCKED;
   if (!repository.prediction)
     return "no contracts/deployments/4663.predicted.json: run bun run launch:predict, review it and commit it";
   if (!samePrediction(repository.prediction, prediction))
@@ -313,6 +322,10 @@ function summary(m: CompleteManifest, run: ScriptRun, prediction: Prediction, co
   ];
 }
 
+/** A multisig that has sent a transaction is no fresh one: the rest of the deploy would refuse it for good. */
+const KEEP_STILL =
+  "Send no transaction from any of the multisigs until the record is written: the deploy could not go on after it";
+
 /** Simulates or sends one of the two deploys. Returns the path of the record, once everything is on the chain. */
 export async function deploy(
   options: Options,
@@ -337,7 +350,7 @@ export async function deploy(
   const { addresses } = prediction;
   const steps: DeployStep[] = staking
     ? stakingSteps(addresses, token as Address)
-    : mainSteps(addresses, { deployer, guardian: manifest.multisigs.guardian.address });
+    : mainSteps(addresses, deployValues(manifest));
   const run: ScriptRun = {
     mode,
     script: staking ? "DeployStaking" : "DeployMainnet",
@@ -347,6 +360,9 @@ export async function deploy(
     url,
   };
 
+  // A transaction signed for a local node with this chain id is valid on the live chain too, with the rehearsal's values.
+  if (broadcast && mode === "local" && signer.join() !== "--unlocked")
+    throw new Error("a rehearsal is never signed with a real account: use --unlocked");
   const progress = await readProgress(client, run.sender, steps);
   const next = nextAction(progress, steps, { goesOn, staking });
   if (next || progress.state !== "sent") throw new Error(next ?? progress.state);
@@ -369,15 +385,27 @@ export async function deploy(
       `this build is not the one of contracts/deployments/code-hashes.json, which CI checks: ${other.join(", ")}. ` +
         "Run bun install --frozen-lockfile",
     );
-  /** Compares what the opening `count` steps created with what this manifest would create. */
-  const compare = async (count: number) => {
-    const contracts = steps.slice(0, count).flatMap(({ creates }) => creates ?? []);
-    const found = await checkCode(client, contracts, addresses, plain);
+  /**
+   * Compares the opening `count` steps with what this build and manifest give, at one block: the code on the chain, and
+   * the input of each transaction, which also holds the values that no getter shows.
+   */
+  const compare = async (count: number, block: bigint) => {
+    const opening = steps.slice(0, count);
+    const contracts = opening.flatMap(({ creates }) => creates ?? []);
+    const found = await checkCode(client, contracts, addresses, plain, block);
     if (found.length)
       throw new Error(`the chain and this manifest disagree. Stop here:\n${differences(found)}`);
+    const inputs = opening.map((step) => stepInput(step, run.libraries, plain));
+    return findTransactions(client, run.sender, opening, inputs, block);
   };
 
-  await compare(sent);
+  await checkHistory(client, run.sender);
+  let transactions = await compare(sent, progress.block);
+  if (!staking && sent < steps.length)
+    for (const [role, { address }] of Object.entries(manifest.multisigs)) {
+      const fault = await checkCreation(client, address);
+      if (fault) throw new Error(`the ${role} multisig ${address}: ${fault}. Make a new one`);
+    }
   writeInput(manifest, hash);
   // Every refusal, and every check on the result that these steps would have.
   if (!(await runScript(run, sent, null, io.print)))
@@ -391,7 +419,10 @@ export async function deploy(
       io.print("simulated only: nothing was sent");
       return null;
     }
-    const problem = mode === "live" ? liveProblem(signer, prediction, repository) : null;
+    const problem =
+      mode === "live"
+        ? (liveProblem(signer, prediction, repository) ?? (await repository.ci()))
+        : null;
     if (problem) throw new Error(problem);
     await checkFunds(client, run.sender, simulatedGas(mode, run.script));
     for (const line of summary(manifest, run, prediction, repository.commit)) io.print(line);
@@ -399,17 +430,18 @@ export async function deploy(
     const { sender } = run;
     const phrase = { local: mode === "local", sender, token: staking ? token : null, sent };
     confirm(confirmation(phrase), io.ask);
-    await runScript(run, sent, signer, io.print);
-    // Forge's own word does not count: an answer can be lost on the way. The chain says what was sent.
-    const now = await readProgress(client, sender, steps);
+    const ended = await runScript(run, sent, signer, io.print);
+    // Forge's own word does not count: an answer can be lost on the way. The chain says what was sent. When forge is
+    // content, all of it must show, and a node that is behind gets some time.
+    const now = await readProgress(client, sender, steps, ended ? steps.length : 0);
     if (now.state !== "sent" || now.steps < steps.length) {
       const action =
         now.state === "sent" && now.steps === 0
           ? "nothing was sent. Put right what forge names above, and run the same command again"
           : nextAction(now, steps, { goesOn: false, staking });
-      throw new Error(`the broadcast stopped: ${action}`);
+      throw new Error(`the broadcast stopped: ${action}${staking ? "" : `\n${KEEP_STILL}`}`);
     }
-    await compare(steps.length);
+    transactions = await compare(steps.length, now.block);
     if (!(await runScript(run, steps.length, null, io.print)))
       throw new Error("everything was sent, and a check on the result fails: do not go on");
   }
@@ -419,37 +451,36 @@ export async function deploy(
     io.print("this deploy is recorded already");
     return recordPath;
   }
-  const found = await findTransactions(client, run.sender, steps);
-  const [opening] = found;
+  const [opening] = transactions;
   if (!opening) throw new Error("no transaction was found");
   const { commit } = repository;
   if (staking) {
     const codeHash = stakingCodeHash(token as Address, addresses.timelock, plain);
     const onChain = keccak256((await client.getCode({ address: addresses.staking })) ?? "0x");
     if (onChain !== codeHash) throw new Error(`ClsrStaking has the code hash ${onChain}`);
-    const { hash: transaction, block } = opening;
     const record: StakingRecord = {
       token: token as Address,
       codeHash,
-      transaction,
-      block,
+      transaction: opening.hash,
+      block: Number(opening.block),
       commit,
       manifestHash: hash,
     };
     writeJson(recordPath, { ...recorded, staking: record });
     io.print(`ClsrStaking is live. CLSR_STAKING_CODEHASH=${codeHash}`);
   } else {
-    const transactions = Object.fromEntries(steps.map(({ key }, i) => [key, found[i]?.hash]));
+    const hashes = Object.fromEntries(steps.map(({ key }, i) => [key, transactions[i]?.hash]));
     const record: Deployment = {
       ...prediction,
-      block: opening.block,
+      block: Number(opening.block),
       commit,
       manifestHash: hash,
-      transactions: transactions as Record<Step, Hex>,
+      transactions: hashes as Record<Step, Hex>,
       staking: null,
     };
     writeJson(recordPath, record);
     io.print("deployed at the predicted addresses, with the code of this build");
+    io.print("the record is written: the multisigs may be used now, the setup batch at once");
     if (token)
       io.print("next: bun run launch:deploy --staking --broadcast, from the staking deployer");
   }

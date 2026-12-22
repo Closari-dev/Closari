@@ -6,7 +6,7 @@
 //        bun run launch:hashes --write
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Hex, keccak256, stringToHex } from "viem";
+import { type Abi, type Hex, keccak256, stringToHex } from "viem";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 
 export const HASHES_PATH = join(CONTRACTS_DIR, "deployments/code-hashes.json");
@@ -15,6 +15,7 @@ const BUILD = join(CONTRACTS_DIR, "out");
 type Ref = { start: number; length: number };
 type Links = Record<string, Record<string, Ref[]>>;
 export type Artifact = {
+  abi: Abi;
   bytecode: { object: string; linkReferences: Links };
   deployedBytecode: {
     object: string;
