@@ -17,6 +17,7 @@ import {
   type Limits,
   largest,
   leastBudgets,
+  MAX_DAY_COST_PERCENT,
   MIN_BUDGET,
   POOL_MARGIN_PERCENT,
   poolCarries,
@@ -41,7 +42,7 @@ const PINNED: Readonly<Record<string, { token: string; clFeed: string }>> = pinn
 const MIN_LAUNCH_DELAY = 3_600;
 const MIN_TIMELOCK_DELAY = 172_800;
 const MAX_TIMELOCK_DELAY = 30 * 86_400;
-const FINAL_DELAY_MAX_DAYS = 14;
+const FINAL_DELAY_MAX_DAYS = 21;
 const REPLAY_ENDS_DAYS_BEFORE_LAUNCH = 7;
 const LAUNCH_PERIOD_MAX_DAYS = 30;
 /** One $CLSR. A lower tier is taken for an amount in whole tokens. */
@@ -189,8 +190,9 @@ export const manifestSchema = section({
     delaySeconds: whole(0).describe(
       `final timelock delay, once the launch is stable, ${MIN_TIMELOCK_DELAY} to ${MAX_TIMELOCK_DELAY} seconds`,
     ),
+    setupDate: date.describe("day of the setup batch, after which the pool takes deposits"),
     finalDelayBy: date.describe(
-      `latest day for the final delay, 1 to ${FINAL_DELAY_MAX_DAYS} days after the launch date`,
+      `latest day for the final delay, 1 to ${FINAL_DELAY_MAX_DAYS} days after the setup`,
     ),
   }),
   clsr: section({
@@ -574,7 +576,7 @@ function checkMultisigs({ deployer, clsr, multisigs }: LaunchManifest, { team }:
 }
 
 function checkTimelock({ timelock, launchDate }: LaunchManifest, { team }: Collector) {
-  const { launchDelaySeconds, delaySeconds, finalDelayBy } = timelock;
+  const { launchDelaySeconds, delaySeconds, setupDate, finalDelayBy } = timelock;
   const outside = (seconds: number | Placeholder, least: number, most: number) =>
     !isPlaceholder(seconds) && (seconds < least || seconds > most);
   if (outside(launchDelaySeconds, MIN_LAUNCH_DELAY, MIN_TIMELOCK_DELAY))
@@ -587,12 +589,16 @@ function checkTimelock({ timelock, launchDate }: LaunchManifest, { team }: Colle
       "timelock.delaySeconds",
       `must be ${MIN_TIMELOCK_DELAY} (48 hours) to ${MAX_TIMELOCK_DELAY} (30 days), in seconds`,
     );
-  if (isPlaceholder(launchDate) || isPlaceholder(finalDelayBy)) return;
-  const days = calendar.dayIdOf(finalDelayBy) - calendar.dayIdOf(launchDate);
+  if (isPlaceholder(setupDate)) return;
+  if (!isPlaceholder(launchDate) && setupDate > launchDate)
+    team("timelock.setupDate", `${setupDate} is after the launch date, ${launchDate}`);
+  if (isPlaceholder(finalDelayBy)) return;
+  // It counts from the setup: the short delay is a risk for deposits, whether or not the launch has come.
+  const days = calendar.dayIdOf(finalDelayBy) - calendar.dayIdOf(setupDate);
   if (days < 1 || days > FINAL_DELAY_MAX_DAYS)
     team(
       "timelock.finalDelayBy",
-      `must be 1 to ${FINAL_DELAY_MAX_DAYS} days after the launch date, ${launchDate}`,
+      `must be 1 to ${FINAL_DELAY_MAX_DAYS} days after the setup, ${setupDate}`,
     );
 }
 
@@ -688,7 +694,8 @@ const launchDay = (m: LaunchManifest) => dayOf(m, Object.values(m.assets));
 
 /**
  * HousePool.allocate: a market's budget stays within maxBudgetBps of the pool's value, and the sum of the open ones within
- * maxReservedBps. The factory skips a market that the pool refuses, so a pool that is too small lists only part of a day.
+ * maxReservedBps, or the day cannot be listed in full. That a day costs MAX_DAY_COST_PERCENT of the pool at most is a rule
+ * of the launch, for the users who fund it.
  */
 function checkPool(m: LaunchManifest, { problems, team }: Collector) {
   const { openingAmount, teamDeposit, limits } = m.pool;
@@ -705,12 +712,13 @@ function checkPool(m: LaunchManifest, { problems, team }: Collector) {
     Number(limits[key]) < cap ? ` (less with a higher pool.limits.${key}, at most ${cap})` : "";
   const shortfall = (day: ReturnType<typeof dayOf>): string | null => {
     if (!day) return null;
-    const { forLargest, forDay, markets } = day;
-    if (BigInt(openingAmount) >= forLargest && BigInt(openingAmount) >= forDay) return null;
+    const { forLargest, forDay, forShare, markets } = day;
+    if (BigInt(openingAmount) >= largest([forLargest, forDay, forShare])) return null;
     return (
       `the largest market needs a pool of ${forLargest}${wayOut("maxBudgetBps", POOL.MAX_BUDGET_BPS_CAP)}, ` +
       `and a full day of ${markets} markets needs ${forDay}${wayOut("maxReservedBps", POOL.MAX_RESERVED_BPS_CAP)}; ` +
-      `both amounts have ${POOL_MARGIN_PERCENT}% to spare`
+      `both amounts have ${POOL_MARGIN_PERCENT}% to spare; a day may cost ${MAX_DAY_COST_PERCENT}% of the pool at most, ` +
+      `which needs ${forShare} (less with fewer stocks, strikes or smaller budgets)`
     );
   };
   const problem = { item: "pool.openingAmount", owner: "team" } as const;
@@ -1055,12 +1063,16 @@ function poolLines(m: LaunchManifest): string[] {
     const { budget } = poolCarries(BigInt(pool), { template, limits, vols: {} });
     lines.push(`A pool of ${usdg(BigInt(pool))} takes budgets of up to ${usdg(budget)} a market.`);
   }
-  if (now)
+  if (now) {
+    const share = isPlaceholder(pool)
+      ? ""
+      : `: ${Number((now.cost * 1_000n + BigInt(pool) - 1n) / BigInt(pool)) / 10}% of the opening amount`;
     lines.push(
-      `The launch day, ${now.markets} markets at the canary budgets, can cost the pool ${usdg(now.cost)} at most.`,
+      `The launch day, ${now.markets} markets at the canary budgets, can cost the pool ${usdg(now.cost)} at most${share}.`,
     );
+  }
   if (after) {
-    const needed = largest([after.forLargest, after.forDay]);
+    const needed = largest([after.forLargest, after.forDay, after.forShare]);
     lines.push(
       `The launch budgets need a pool of ${usdg(needed)}, and a day at them can cost it ${usdg(after.cost)} at most.`,
     );

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { calendar, strikes } from "@closari/core";
 import { type Address, getAddress } from "viem";
+import PINNED_FILE from "../../contracts/config/assets.4663.json";
 import { CAPS } from "./caps.ts";
 import {
   completeManifest,
@@ -691,13 +692,13 @@ describe("the example", () => {
       expect([row, wanted.filter((w) => !items.includes(w))]).toEqual([row, []]);
   });
 
-  test("is the small launch profile: five stocks, three markets each, 130 USDG a market, a pool of 7,150 USDG", () => {
+  test("is the small launch profile: three stocks, three markets each, 140 USDG a market, a pool of 7,700 USDG", () => {
     const m = loadManifest(EXAMPLE_PATH);
-    expect(Object.keys(m.assets)).toEqual(["PLTR", "TSLA", "AMD", "MU", "NVDA"]);
+    expect(Object.keys(m.assets)).toEqual(["NVDA", "TSLA", "PLTR"]);
     expect(m.template).toEqual({ strikeBps: [-150, 150], edgeBps: [-150, 150] });
-    expect(m.canary).toEqual({ budgetAbove: "130000000", budgetRange: "130000000" });
+    expect(m.canary).toEqual({ budgetAbove: "140000000", budgetRange: "140000000" });
     expect(m.pool.limits).toMatchObject({ maxBudgetBps: 200, maxReservedBps: 5_000 });
-    expect(m.pool.openingAmount).toBe("7150000000");
+    expect(m.pool.openingAmount).toBe("7700000000");
     expect(m.pool.teamDeposit).toBeUndefined();
     expect(m.multisigs.seed).toBeUndefined();
   });
@@ -732,6 +733,8 @@ const withDeposit = (m: RawManifest) => {
   m.pool.teamDeposit = "1000000000";
 };
 
+const PINNED: { assets: RawManifest } = PINNED_FILE;
+
 /** The zeros of 18 decimals: `1${E18}` is 1 $CLSR. */
 const E18 = "0".repeat(18);
 
@@ -751,6 +754,7 @@ describe("rules", () => {
         m.timelock = {
           launchDelaySeconds: 3_600,
           delaySeconds: 2_592_000,
+          setupDate: "2027-02-10",
           finalDelayBy: "2027-03-03",
         };
         Object.assign(m.fees, { baseFeeBps: 200, rampMaxBps: 500 });
@@ -774,7 +778,9 @@ describe("rules", () => {
     ).toEqual([]);
     expect(problemsOf((m) => (m.fees.launchPeriod.endDate = "2027-02-18"))).toEqual([]);
     expect(problemsOf((m) => (m.timelock.launchDelaySeconds = 172_800))).toEqual([]);
-    expect(problemsOf((m) => (m.timelock.finalDelayBy = "2027-02-18"))).toEqual([]);
+    // The final delay may come before the launch: it protects deposits, not markets.
+    expect(problemsOf((m) => (m.timelock.finalDelayBy = "2027-02-11"))).toEqual([]);
+    expect(problemsOf((m) => (m.timelock.setupDate = "2027-02-17"))).toEqual([]);
     expect(problemsOf((m) => (m.template.strikeBps = []))).toEqual([]);
     expect(problemsOf((m) => (m.template.edgeBps = []))).toEqual([]);
   });
@@ -962,17 +968,24 @@ describe("rules", () => {
       team,
     ],
     [
-      "a final delay due on the launch day",
-      (m) => (m.timelock.finalDelayBy = "2027-02-17"),
+      "a final delay due on the day of the setup",
+      (m) => (m.timelock.finalDelayBy = "2027-02-10"),
       "timelock.finalDelayBy",
-      /1 to 14 days after the launch date, 2027-02-17/,
+      /1 to 21 days after the setup, 2027-02-10/,
       team,
     ],
     [
-      "a final delay due 15 days after the launch",
+      "a final delay due 22 days after the setup",
       (m) => (m.timelock.finalDelayBy = "2027-03-04"),
       "timelock.finalDelayBy",
-      /1 to 14 days after the launch date, 2027-02-17/,
+      /1 to 21 days after the setup, 2027-02-10/,
+      team,
+    ],
+    [
+      "a setup after the launch date",
+      (m) => (m.timelock.setupDate = "2027-02-18"),
+      "timelock.setupDate",
+      /after the launch date, 2027-02-17/,
       team,
     ],
     [
@@ -1235,9 +1248,9 @@ describe("rules", () => {
     ],
     [
       "the 1.5% edges with one asset's band at 100 bps",
-      (m) => (m.assets.MU.tieBandBps = 100),
+      (m) => (m.assets.PLTR.tieBandBps = 100),
       "template.edgeBps",
-      /-150 and 150 are too close for the tie band of MU:/,
+      /-150 and 150 are too close for the tie band of PLTR:/,
       team,
     ],
     [
@@ -1286,29 +1299,29 @@ describe("rules", () => {
     ],
     [
       "a tie band under 25 bps",
-      (m) => (m.assets.MU.tieBandBps = 24),
-      "assets.MU.tieBandBps",
+      (m) => (m.assets.PLTR.tieBandBps = 24),
+      "assets.PLTR.tieBandBps",
       /25 .*200/,
       team,
     ],
     [
       "a tie band above 200 bps",
-      (m) => (m.assets.MU.tieBandBps = 201),
-      "assets.MU.tieBandBps",
+      (m) => (m.assets.PLTR.tieBandBps = 201),
+      "assets.PLTR.tieBandBps",
       /25 .*200/,
       team,
     ],
     [
       "a volatility under 25 bps",
-      (m) => (m.assets.MU.volBps = 24),
-      "assets.MU.volBps",
+      (m) => (m.assets.PLTR.volBps = 24),
+      "assets.PLTR.volBps",
       /25 .*2000/,
       team,
     ],
     [
       "a volatility above 2,000 bps",
-      (m) => (m.assets.MU.volBps = 2_001),
-      "assets.MU.volBps",
+      (m) => (m.assets.PLTR.volBps = 2_001),
+      "assets.PLTR.volBps",
       /25 .*2000/,
       team,
     ],
@@ -1350,16 +1363,16 @@ describe("rules", () => {
     ],
     [
       "a canary budget above one asset's budget",
-      (m) => (m.assets.AMD.budgetAbove = "399999999"),
+      (m) => (m.assets.TSLA.budgetAbove = "399999999"),
       "canary.budgetAbove",
-      /AMD/,
+      /launch budget of TSLA$/,
       team,
     ],
     [
       "a canary budget of 50 USDG, which opens no market",
       (m) => (m.canary.budgetAbove = "50000000"),
       "canary.budgetAbove",
-      /118890000 .*PLTR, TSLA, AMD, MU, NVDA$/,
+      /118890000 .*NVDA, TSLA, PLTR$/,
       team,
     ],
     // sign-offs
@@ -1477,7 +1490,7 @@ describe("rules", () => {
     test("names every stock that a canary budget is too small for", () => {
       const problems = small((m) => (m.canary.budgetRange = "118500000"));
       expect(problems.map((p) => p.item)).toEqual(["canary.budgetRange"]);
-      expect(problems[0]?.what).toMatch(/ PLTR, NVDA$/);
+      expect(problems[0]?.what).toMatch(/ NVDA, PLTR$/);
     });
 
     test("rises when a calmer stock or a farther strike is added", () => {
@@ -1488,10 +1501,13 @@ describe("rules", () => {
         "canary.budgetAbove",
         "canary.budgetRange",
       ]);
-      const far = small((m) => (m.template.strikeBps = [-150, 150, 1_500]));
+      const far = small((m) => {
+        m.template.strikeBps = [-150, 150, 1_500];
+        m.pool.openingAmount = "13750000000"; // four markets a stock cost more
+      });
       expect(new Set(far.map((p) => p.item))).toEqual(
         new Set([
-          ...["PLTR", "TSLA", "AMD", "MU", "NVDA"].map((t) => `assets.${t}.budgetAbove`),
+          ...["NVDA", "TSLA", "PLTR"].map((t) => `assets.${t}.budgetAbove`),
           "canary.budgetAbove",
         ]),
       );
@@ -1515,11 +1531,11 @@ describe("rules", () => {
       problemsOf(change)
         .filter((p) => p.what.includes("693147180559"))
         .map((p) => p.item);
-    expect(items((m) => (m.assets.MU.budgetAbove = over))).toEqual(["assets.MU.budgetAbove"]);
-    expect(items((m) => (m.assets.MU.budgetRange = over))).toEqual(["assets.MU.budgetRange"]);
+    expect(items((m) => (m.assets.PLTR.budgetAbove = over))).toEqual(["assets.PLTR.budgetAbove"]);
+    expect(items((m) => (m.assets.PLTR.budgetRange = over))).toEqual(["assets.PLTR.budgetRange"]);
     expect(items((m) => (m.canary.budgetAbove = over))).toEqual(["canary.budgetAbove"]);
     expect(items((m) => (m.canary.budgetRange = over))).toEqual(["canary.budgetRange"]);
-    expect(items((m) => (m.assets.MU.budgetAbove = "693147180559"))).toEqual([]);
+    expect(items((m) => (m.assets.PLTR.budgetAbove = "693147180559"))).toEqual([]);
   });
 
   // HousePool.allocate: a budget × 10,000 ≤ maxBudgetBps × the pool's value, and the day's sum the same way; plus 10%.
@@ -1532,18 +1548,19 @@ describe("rules", () => {
         }),
       );
 
-    test("carries the launch day at 130 USDG a market with 10% to spare: 7,150 USDG, to the base unit", () => {
-      // One market under 2%: 6,500 USDG, and 10%. A day of 15 markets under 50%: 3,900 USDG, and 10%.
-      expect(opening("7150000000").map((p) => p.later)).toEqual([true]);
-      const problems = opening("7149999999");
+    test("carries the launch day at 140 USDG a market with 10% to spare: 7,700 USDG, to the base unit", () => {
+      // One market under 2%: 7,000 USDG, and 10%. A day of 9 markets under 50%: 2,520 USDG, and 10%.
+      expect(opening("7700000000").map((p) => p.later)).toEqual([true]);
+      const problems = opening("7699999999");
       expect(problems.map((p) => [p.item, p.owner, p.later])).toEqual([
         ["pool.openingAmount", team, undefined],
         ["pool.openingAmount", team, true],
       ]);
-      expect(problems[0]?.what).toStartWith("needed at launch, for the canary budgets: ");
-      expect(problems[0]?.what).toMatch(/ 7150000000, .* 15 markets needs 4290000000; .* 10% /);
+      const what = problems[0]?.what;
+      expect(what).toStartWith("needed at launch, for the canary budgets: ");
+      expect(what).toMatch(/ 7700000000, .* 9 markets needs 2772000000; .* 10% .* 6300000000/);
       // Both limits stand at the contract's caps: there is nothing to raise.
-      expect(problems[0]?.what).not.toContain("a higher pool.limits");
+      expect(what).not.toContain("a higher pool.limits");
     });
 
     test("for the budgets after the launch day is needed later: 13,750 USDG for 250 USDG a market", () => {
@@ -1551,7 +1568,30 @@ describe("rules", () => {
       const problems = opening("13749999999");
       expect(problems.map((p) => p.later)).toEqual([true]);
       expect(problems[0]?.what).toStartWith("needed before the budgets are raised: ");
-      expect(problems[0]?.what).toMatch(/ 13750000000, .* 15 markets needs 8250000000; .* 10% /);
+      expect(problems[0]?.what).toMatch(
+        / 13750000000, .* 9 markets needs 4950000000; .* 11250000000/,
+      );
+    });
+
+    test("lets a day cost 20% of the pool at most: a fourth stock needs 8,400 USDG, a fifth 10,500", () => {
+      const add =
+        (...tickers: string[]) =>
+        (m: RawManifest) => {
+          for (const t of tickers)
+            m.assets[t] = { ...m.assets.TSLA, ...PINNED.assets[t], volBps: 320 };
+        };
+      for (const [stocks, amount] of [
+        [["AMD"], 8_400_000_000n],
+        [["AMD", "MU"], 10_500_000_000n],
+      ] as [string[], bigint][]) {
+        const at = (n: bigint) => opening(String(n), add(...stocks)).filter((p) => !p.later);
+        expect(at(amount)).toEqual([]);
+        const problems = at(amount - 1n);
+        expect(problems.map((p) => [p.item, p.owner])).toEqual([["pool.openingAmount", team]]);
+        expect(problems[0]?.what).toMatch(
+          new RegExp(`a day may cost 20% of the pool at most, which needs ${amount} `),
+        );
+      }
     });
 
     test("is held to the day's sum where that is larger, and a limit under its cap is named as a way out", () => {
@@ -1559,9 +1599,9 @@ describe("rules", () => {
         m.pool.limits.maxBudgetBps = 150;
         m.pool.limits.maxReservedBps = 1_000;
       };
-      // 15 × 130 USDG under 10%: 19,500 USDG, and 10%.
-      expect(opening("21450000000", tight).map((p) => p.later)).toEqual([true]);
-      const [canary] = opening("21449999999", tight);
+      // 9 × 140 USDG under 10%: 12,600 USDG, and 10%.
+      expect(opening("13860000000", tight).map((p) => p.later)).toEqual([true]);
+      const [canary] = opening("13859999999", tight);
       expect(canary?.later).toBeUndefined();
       expect(canary?.what).toContain("a higher pool.limits.maxBudgetBps, at most 200");
       expect(canary?.what).toContain("a higher pool.limits.maxReservedBps, at most 5000");
@@ -1572,10 +1612,10 @@ describe("rules", () => {
         m.template.edgeBps = [];
         m.canary.budgetRange = "250000000";
       };
-      expect(opening("7150000000", noRange).map((p) => p.later)).toEqual([true]);
-      const largerRange = (m: RawManifest) => (m.canary.budgetRange = "140000000");
-      expect(opening("7699999999", largerRange)).toHaveLength(2);
-      expect(opening("7700000000", largerRange)).toHaveLength(1);
+      expect(opening("7700000000", noRange).map((p) => p.later)).toEqual([true]);
+      const largerRange = (m: RawManifest) => (m.canary.budgetRange = "150000000");
+      expect(opening("8249999999", largerRange)).toHaveLength(2);
+      expect(opening("8250000000", largerRange)).toHaveLength(1);
     });
 
     test("is not judged while an amount it depends on is a placeholder", () => {
@@ -1600,54 +1640,82 @@ describe("rules", () => {
   describe("what a pool carries", () => {
     const template = { strikeBps: [-150, 150], edgeBps: [-150, 150] };
     const limits = { maxBudgetBps: 200, maxReservedBps: 5_000 };
+    /** In the order in which the stocks join. */
     const vols = {
-      ...{ PLTR: 410, TSLA: 380, AMD: 320, MU: 320, NVDA: 300, META: 220, AMZN: 190 },
+      ...{ NVDA: 300, TSLA: 380, PLTR: 410, AMD: 320, MU: 320, META: 220, AMZN: 190 },
       ...{ GOOGL: 175, AAPL: 160, MSFT: 140, QQQ: 125, SPY: 100 },
     };
     const carries = (usdg: number, over: object = {}) => {
       const c = poolCarries(BigInt(usdg) * 1_000_000n, { template, limits, vols, ...over });
       return [Number(c.budget) / 1e6, c.stocks.length, Number(c.cost) / 1e6];
     };
+    const at = (budget: number) => ({ budget: BigInt(budget) * 1_000_000n });
 
-    test("the table of the runbook (M8 spec §8.7)", () => {
+    test("the table of the runbook (M8 spec §8.7), and no day in it costs more than 20% of the pool", () => {
       const spec = readFileSync(
         join(ROOT, "docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md"),
         "utf8",
       );
       const usdg = (n: number) => n.toLocaleString("en-US");
-      for (const pool of [7_150, 11_000, 13_750, 27_500, 55_000, 110_000]) {
-        const [budget = 0, stocks = 0, cost = 0] = carries(pool);
-        expect(spec).toContain(`| ${usdg(pool)} | ${usdg(budget)} | ${stocks} | ${usdg(cost)} |`);
+      for (const [pool, budget] of [
+        [7_700, 140],
+        [8_400, 140],
+        [10_500, 140],
+        [13_750, 250],
+        [18_750, 250],
+        [27_500, 500],
+        [37_500, 500],
+        [75_000, 1_000],
+        [150_000, 2_000],
+      ] as const) {
+        const [, stocks = 0, cost = 0] = carries(pool, at(budget));
+        const share = `${Math.round((100 * cost) / pool)}%`;
+        expect(cost * 5).toBeLessThanOrEqual(pool);
+        expect(spec).toContain(
+          `| ${usdg(pool)} | ${usdg(budget)} | ${stocks} | ${usdg(cost)} | ${share} |`,
+        );
       }
     });
 
-    test("the launch profile: 130 USDG a market for the five stocks that open at it, 1,950 USDG a day at most", () => {
-      expect(carries(7_150)).toEqual([130, 5, 1_950]);
-      const c = poolCarries(7_150_000_000n, { template, limits, vols });
-      expect(c.stocks).toEqual(["AMD", "MU", "TSLA", "NVDA", "PLTR"]);
+    test("the launch profile: 140 USDG a market for three stocks, 1,260 USDG a day at most; AMD and MU join later", () => {
+      const stocks = (usdg: bigint) =>
+        poolCarries(usdg * 1_000_000n, { template, limits, vols, ...at(140) }).stocks;
+      expect(carries(7_700)).toEqual([140, 3, 1_260]);
+      expect(stocks(7_700n)).toEqual(["NVDA", "TSLA", "PLTR"]);
+      expect(stocks(8_399n)).toHaveLength(3);
+      expect(stocks(8_400n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD"]);
+      expect(stocks(10_499n)).toHaveLength(4);
+      expect(stocks(10_500n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD", "MU"]);
+      // META needs 140.33 USDG, so no larger pool adds it at this budget.
+      expect(stocks(100_000n)).toHaveLength(5);
     });
 
-    test("whole steps of 10 USDG; under the least budget nothing opens and nothing can be lost", () => {
-      expect(carries(7_149)).toEqual([120, 4, 1_440]);
+    test("whole steps of 10 USDG; a budget that is too small or too large for the pool opens nothing", () => {
+      expect(carries(7_699)).toEqual([130, 3, 1_170]);
       expect(carries(3_000)).toEqual([50, 0, 0]);
       expect(carries(0)).toEqual([0, 0, 0]);
+      expect(carries(7_700, at(150))).toEqual([150, 0, 0]);
     });
 
-    test("the sum of a day limits the stocks, and the budget when even one stock is too many", () => {
-      // 50% of 100,000 USDG holds 25 markets of 2,000 USDG: 8 stocks of 3, or 3 stocks of 7.
-      expect(carries(110_000)).toEqual([2_000, 8, 48_000]);
+    test("20% of the pool limits the stocks, and the budget when even one stock is too many; so does the reserve limit", () => {
+      expect(carries(110_000)).toEqual([2_000, 3, 18_000]);
       const seven = { strikeBps: [-500, -300, -150, 150, 300, 500], edgeBps: [-150, 150] };
-      expect(carries(110_000, { template: seven })).toEqual([2_000, 3, 42_000]);
+      expect(carries(110_000, { template: seven })).toEqual([2_000, 1, 14_000]);
+      const wide = { strikeBps: [-700, -600, ...seven.strikeBps], edgeBps: [], ...{} };
+      expect(carries(5_000_000, { template: wide })[0]).toBe(90_900);
+      const twelve = { strikeBps: Array.from({ length: 12 }, (_, i) => i * 100), edgeBps: [] };
+      expect(carries(1_100_000, { template: twelve })).toEqual([18_330, 1, 219_960]);
       const tight = { maxBudgetBps: 200, maxReservedBps: 300 };
       expect(carries(110_000, { limits: tight })).toEqual([1_000, 1, 3_000]);
     });
 
     test("agrees with the pool that a day needs", () => {
-      const day = Array.from({ length: 15 }, () => 130_000_000n);
+      const day = Array.from({ length: 9 }, () => 140_000_000n);
       expect(poolNeeded(day, limits)).toEqual({
-        forLargest: 7_150_000_000n,
-        forDay: 4_290_000_000n,
-        cost: 1_950_000_000n,
+        forLargest: 7_700_000_000n,
+        forDay: 2_772_000_000n,
+        forShare: 6_300_000_000n,
+        cost: 1_260_000_000n,
       });
       // An amount that does not come out even is rounded up.
       expect(poolNeeded([130_000_000n], { ...limits, maxBudgetBps: 75 }).forLargest).toBe(
@@ -1662,6 +1730,7 @@ describe("rules", () => {
     for (const signoff of Object.values(m.signoffs) as RawManifest[]) signoff.date = "2026-10-01";
     m.signoffs.replay.windowEnd = windowEnd;
     m.fees.launchPeriod.endDate = calendar.isoOf(calendar.dayIdOf(date) + 14);
+    m.timelock.setupDate = calendar.isoOf(calendar.dayIdOf(date) - 7);
     m.timelock.finalDelayBy = calendar.isoOf(calendar.dayIdOf(date) + 14);
     m.calendar.quarters = quarters;
   };
@@ -1905,7 +1974,7 @@ describe("a manifest for the tools", () => {
   });
   test("an opening amount for the launch day only passes for the canary budgets, not for the launch budgets", () => {
     const m = syntheticManifest();
-    expect(completeManifest(m, "canary").pool.openingAmount).toBe("7150000000");
+    expect(completeManifest(m, "canary").pool.openingAmount).toBe("7700000000");
     expect(() => completeManifest(m, "launch")).toThrow(/needed before the budgets are raised/);
   });
   test("isPlaceholder finds the mark anywhere in a value", () => {
@@ -1983,9 +2052,9 @@ describe("the schema file and the command", () => {
       );
       expect(complete.text).toContain("\nneeded later, not for the launch day:\n");
       for (const line of [
-        "A pool of 7,150 USDG takes budgets of up to 130 USDG a market.",
-        "The launch day, 15 markets at the canary budgets, can cost the pool 1,950 USDG at most.",
-        "The launch budgets need a pool of 13,750 USDG, and a day at them can cost it 3,750 USDG at most.",
+        "A pool of 7,700 USDG takes budgets of up to 140 USDG a market.",
+        "The launch day, 9 markets at the canary budgets, can cost the pool 1,260 USDG at most: 16.4% of the opening amount.",
+        "The launch budgets need a pool of 13,750 USDG, and a day at them can cost it 2,250 USDG at most.",
       ])
         expect(complete.text.split("\n")).toContain(line);
       writeFileSync(path, JSON.stringify({ ...completeJson(), pool: roomyPool() }));
@@ -2032,7 +2101,7 @@ describe("the schema file and the command", () => {
         "  pool.openingAmount: 50,000,000,000,000,000 USDG",
         "  pool.teamDeposit: 1,000 USDG",
         "  assets.NVDA.budgetAbove: 250 USDG",
-        "  canary.budgetRange: 130 USDG",
+        "  canary.budgetRange: 140 USDG",
         "  service.relayer.dailyGasWei: 0.3 ETH",
         "  service.keeper.fundingWei: 0.5 ETH",
       ])

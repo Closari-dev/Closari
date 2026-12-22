@@ -12,7 +12,7 @@
     "guardian": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
     "treasury": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" }
   },
-  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "finalDelayBy": "REPLACE" },
+  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "REPLACE", "finalDelayBy": "REPLACE" },
   "clsr": { "stakingDeployer": "REPLACE", "token": null, "symbol": "CLSR", "holder": null },
   "staking": { "tiers": null },
   "fees": {
@@ -23,17 +23,17 @@
   "bounties": { "close": "2000000", "batch": "1000000", "listing": "1000000" },
   "pool": {
     "limits": { "maxBudgetBps": 200, "maxReservedBps": 5000, "exitFeeBps": 25 },
-    "openingAmount": "7150000000",
+    "openingAmount": "7700000000",
     "bountyFund": "REPLACE"
   },
   "template": { "strikeBps": [-150, 150], "edgeBps": [-150, 150] },
   "assets": {
-    "PLTR": {
-      "token": "0x894e1ec2d74ffe5aef8dc8a9e84686accb964f2a",
-      "clFeed": "0x820ABedFF239034956B7A9d2F0a331f9F075eB4c",
+    "NVDA": {
+      "token": "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
+      "clFeed": "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
-      "volBps": 410,
+      "volBps": 300,
       "budgetAbove": "250000000",
       "budgetRange": "250000000"
     },
@@ -46,36 +46,18 @@
       "budgetAbove": "250000000",
       "budgetRange": "250000000"
     },
-    "AMD": {
-      "token": "0x86923f96303d656e4aa86d9d42d1e57ad2023fdc",
-      "clFeed": "0x943A29E7ae51A4798823ca9eEd2ed533B2A22C72",
+    "PLTR": {
+      "token": "0x894e1ec2d74ffe5aef8dc8a9e84686accb964f2a",
+      "clFeed": "0x820ABedFF239034956B7A9d2F0a331f9F075eB4c",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
-      "volBps": 320,
-      "budgetAbove": "250000000",
-      "budgetRange": "250000000"
-    },
-    "MU": {
-      "token": "0xff080c8ce2e5feadaca0da81314ae59d232d4afd",
-      "clFeed": "0x425EEFdCf05ed6526C3cE61Af99429A228a6d596",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 320,
-      "budgetAbove": "250000000",
-      "budgetRange": "250000000"
-    },
-    "NVDA": {
-      "token": "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
-      "clFeed": "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15",
-      "tickPrice8": 50000000,
-      "tieBandBps": 50,
-      "volBps": 300,
+      "volBps": 410,
       "budgetAbove": "250000000",
       "budgetRange": "250000000"
     }
   },
   "calendar": { "quarters": ["2027Q1"] },
-  "canary": { "budgetAbove": "130000000", "budgetRange": "130000000" },
+  "canary": { "budgetAbove": "140000000", "budgetRange": "140000000" },
   "signoffs": {
     "feeSplit": { "poolBps": 8000, "treasuryBps": 1000, "bountyBps": 500, "builderBps": 500, "by": "REPLACE", "date": "REPLACE" },
     "halt": { "secondsBeforeClose": 600, "by": "REPLACE", "date": "REPLACE" },

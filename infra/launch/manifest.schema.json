@@ -410,6 +410,20 @@
           ],
           "description": "final timelock delay, once the launch is stable, 172800 to 2592000 seconds"
         },
+        "setupDate": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "day of the setup batch, after which the pool takes deposits"
+        },
         "finalDelayBy": {
           "anyOf": [
             {
@@ -422,12 +436,13 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "latest day for the final delay, 1 to 14 days after the launch date"
+          "description": "latest day for the final delay, 1 to 21 days after the setup"
         }
       },
       "required": [
         "launchDelaySeconds",
         "delaySeconds",
+        "setupDate",
         "finalDelayBy"
       ],
       "additionalProperties": false
