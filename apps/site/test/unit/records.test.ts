@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { KILL_CRITERIA } from "@closari/core";
 import type { AlertRow, Stats } from "../../src/live/api/types.ts";
 import {
   dayRows,
@@ -114,6 +115,25 @@ describe("stats wording", () => {
     expect(off[0]?.[1]).toBe("Off");
     expect(off[1]?.[1]).toBe("None counted");
     expect(off.map((r) => r[1]).slice(2)).toEqual(["0", "0", "0", "0"]);
+  });
+
+  test("the safety stops are worded with the numbers of core's kill-criteria table (D43)", () => {
+    const { dayVoids, voidLoss } = KILL_CRITERIA.safetyStops;
+    const [voids, loss] = safetyRows({
+      ...emptySafety,
+      threeDayRule: true,
+      voidLossWindows: [
+        { from: "2026-12-01", budget: "800000000", loss: "201000000", over25: true },
+      ],
+    });
+    expect(voids).toEqual([
+      `${dayVoids.days}-day day-void rule`,
+      `On: day voids above ${dayVoids.abovePct}% on ${dayVoids.days} consecutive trading days`,
+    ]);
+    expect(loss).toEqual([
+      `Void loss over the latest ${voidLoss.days} trading days, of budgets`,
+      `201 USDG of 800 USDG from 2026-12-01, above ${voidLoss.abovePct}%`,
+    ]);
   });
 });
 
