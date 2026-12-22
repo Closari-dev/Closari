@@ -513,6 +513,8 @@ function checkVariables({ chain, service }: LaunchManifest, { team }: Collector)
 function checkMultisigs({ deployer, clsr, multisigs }: LaunchManifest, { team }: Collector) {
   for (const [role, { address, owners, threshold }] of Object.entries(multisigs)) {
     const signers = filled(owners).map((a) => a.toLowerCase());
+    if (same(address, deployer) || same(address, clsr.stakingDeployer))
+      team(`multisigs.${role}.address`, "is a deployer's address: one key, retired after its use");
     if (new Set(signers).size < signers.length)
       team(`multisigs.${role}.owners`, "lists a signer twice");
     if (signers.some((s) => same(s, address)))
@@ -557,7 +559,11 @@ function checkTimelock({ timelock: { delaySeconds } }: LaunchManifest, { team }:
 }
 
 /** $CLSR may be missing: mainnet can launch before the token does. */
-function checkStaking({ deployer, clsr, staking: { tiers } }: LaunchManifest, { team }: Collector) {
+function checkStaking(m: LaunchManifest, { team }: Collector) {
+  const { deployer, clsr, assets } = m;
+  const { tiers } = m.staking;
+  const stock = Object.entries(assets).find(([, a]) => same(a.token, clsr.token));
+  if (stock) team("clsr.token", `is the ${stock[0]} stock token of this launch`);
   if (same(clsr.stakingDeployer, deployer))
     team("clsr.stakingDeployer", "must differ from the deployer");
   if ((clsr.token === null) !== (clsr.holder === null))
@@ -962,7 +968,7 @@ function amountLines(m: LaunchManifest): string[] {
 const LIMITS = [
   "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key " +
     "under 20 characters. Read the file before you pass it on.",
-  "RANGE edges were checked for prices of 50 USD and above.",
+  "Strikes and RANGE edges were checked for prices of 50 USD and above.",
 ];
 
 function check(path: string, print: (line: string) => void): number {

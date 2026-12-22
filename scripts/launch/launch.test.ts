@@ -818,6 +818,36 @@ describe("rules", () => {
       team,
     ],
     [
+      "the deployer as the owner multisig",
+      (m) => {
+        m.deployer = CHECKSUMMED;
+        m.multisigs.owner.address = LOWER;
+      },
+      "multisigs.owner.address",
+      /a deployer's address/,
+      team,
+    ],
+    [
+      "the staking deployer as the seed multisig",
+      (m) => {
+        m.clsr.stakingDeployer = CHECKSUMMED;
+        m.multisigs.seed.address = LOWER;
+      },
+      "multisigs.seed.address",
+      /a deployer's address/,
+      team,
+    ],
+    [
+      "a stock token in place of $CLSR",
+      (m) => {
+        launched(m);
+        m.clsr.token = (Object.values(m.assets)[0] as { token: string }).token;
+      },
+      "clsr.token",
+      /stock token of this launch/,
+      team,
+    ],
+    [
       "the owner multisig as a guardian signer",
       (m) => {
         m.multisigs.owner.address = CHECKSUMMED;
@@ -1698,7 +1728,7 @@ describe("the schema file and the command", () => {
       expect(complete.code).toBe(0);
       const limits = [
         "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key under 20 characters. Read the file before you pass it on.",
-        "RANGE edges were checked for prices of 50 USD and above.",
+        "Strikes and RANGE edges were checked for prices of 50 USD and above.",
       ];
       expect(complete.text).toEndWith(`\nthe launch manifest is complete\n${limits.join("\n")}`);
       const one = completeJson();
