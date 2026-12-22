@@ -1,5 +1,5 @@
 import { alertStore, getState, setState } from "@closari/db";
-import { type AlertStore, safeErrorText } from "@closari/service";
+import { ALERT_CODES, type AlertStore, alertRow, safeErrorText } from "@closari/service";
 import type { Address } from "viem";
 import type { Finding, IndexerCtx, Job } from "../context.ts";
 import { getCursor, isHalted } from "../meta.ts";
@@ -66,17 +66,12 @@ export class MonitorRun {
   async raise(f: Finding): Promise<void> {
     const now = this.nowMs() / 1_000;
     const cur = this.open.get(f.key);
-    if (!cur || cur.severity !== f.severity || now - cur.seen >= REFRESH_S) {
+    const { severity } = ALERT_CODES[f.code];
+    // The severity differs when an earlier build, with another table, raised the open alert.
+    if (!cur || cur.severity !== severity || now - cur.seen >= REFRESH_S) {
       try {
-        await this.store.upsert({
-          key: f.key,
-          code: f.code,
-          severity: f.severity,
-          source: SOURCE,
-          msg: f.msg,
-          detail: f.detail ?? {},
-        });
-        this.open.set(f.key, { severity: f.severity, seen: now });
+        await this.store.upsert(alertRow(SOURCE, f));
+        this.open.set(f.key, { severity, seen: now });
       } catch (e) {
         this.ix.log("warn", "alert store failed", {
           alert: f.key,
@@ -84,7 +79,7 @@ export class MonitorRun {
         });
       }
     }
-    this.ix.alerts.sink.raise(f.key, f.msg, { code: f.code, severity: f.severity, ...f.detail });
+    this.ix.alerts.sink.raiseKey(f.code, f.key, f.msg, f.detail);
   }
 
   /** Raises every finding, then resolves this prefix's open alerts that were not raised now (spec D27), except those in
@@ -189,7 +184,6 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
             await run.raise({
               code: "monitorCheckFailed",
               key: `monitorCheckFailed:${name}`,
-              severity: "warn",
               msg: "a monitor check keeps failing",
               detail: { check: name, error: safeErrorText(e) },
             });
@@ -240,6 +234,10 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
         await run.raiseAndSettle(
           "proofLevelSameBlock:",
           bf.filter((f) => f.code === "proofLevelSameBlock"),
+        );
+        await run.raiseAndSettle(
+          "proofLevelSameBlockToken:",
+          bf.filter((f) => f.code === "proofLevelSameBlockToken"),
         );
       });
       const synced = await inSync(ix, cur.block, heads.primary);
@@ -391,16 +389,10 @@ export function startMonitor(ix: IndexerCtx, jobs: Job[]): () => Promise<void> {
       ix.log("error", "job failed", { job: j.name, error: safeErrorText(e), failures: n });
       if (n >= 3)
         await ix.alerts
-          .raise(
-            "jobFailed",
-            `jobFailed:${j.name}`,
-            "warn",
-            "a periodic indexer job keeps failing",
-            {
-              job: j.name,
-              error: safeErrorText(e),
-            },
-          )
+          .raise("jobFailed", `jobFailed:${j.name}`, "a periodic indexer job keeps failing", {
+            job: j.name,
+            error: safeErrorText(e),
+          })
           .catch(() => {});
     }
   };

@@ -40,7 +40,7 @@ export type Keeper = {
 
 export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}): Promise<Keeper> {
   const log = opts.log ?? jsonLogger();
-  const alerts = opts.alerts ?? createAlerts({ log, webhookUrl: cfg.alertWebhookUrl });
+  const alerts = opts.alerts ?? createAlerts({ log, webhooks: cfg.alertWebhooks });
   const clients = await connect(cfg);
   assertMockChain({ mockRounds: cfg.mockRounds || opts.rounds !== undefined }, clients.chainId);
   const contracts = await discoverContracts(clients.client, cfg.factory);

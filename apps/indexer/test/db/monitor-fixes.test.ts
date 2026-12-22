@@ -190,19 +190,20 @@ describe.skipIf(noPg())("monitor review fixes", () => {
     };
     const run = new MonitorRun(ix, store);
     await run.load();
-    const f = (key: string, severity: "warn" | "critical" = "warn") => ({
-      code: "proofUnverifiable",
-      key,
-      severity,
-      msg: "m",
-    });
+    const f = (key: string) => ({ code: "proofUnverifiable" as const, key, msg: "m" });
     await run.raiseAndSettle(
       "proofUnverifiable:",
       rows.map((r) => f(r.key)),
     );
     expect([run.loads, writes.length]).toEqual([1, 0]);
-    await run.raise(f("proofUnverifiable:5", "critical"));
+    // Opened by an earlier build whose table called it critical: written again with this table's severity.
+    await t.sql`update alerts set severity = 'critical' where key = 'proofUnverifiable:5'`;
+    await run.load();
+    await run.raise(f("proofUnverifiable:5"));
     expect(writes).toEqual(["proofUnverifiable:5"]);
+    expect(
+      Array.from(await t.sql`select severity from alerts where key = 'proofUnverifiable:5'`),
+    ).toEqual([{ severity: "warn" }]);
     await t.sql`update alerts set last_seen = now() - interval '10 minutes' where key = 'proofUnverifiable:6'`;
     const run2 = new MonitorRun(ix, store);
     await run2.load();

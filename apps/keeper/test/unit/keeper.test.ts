@@ -28,7 +28,7 @@ async function start(env: Record<string, string> = {}, opts: KeeperOptions = {},
   };
   const alerts = createAlerts({
     log,
-    webhookUrl: "http://webhook.invalid",
+    webhooks: { critical: "http://webhook.invalid", warn: "http://webhook.invalid" },
     fetch: post as typeof fetch,
     clock: () => chain.now,
   });

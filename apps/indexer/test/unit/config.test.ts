@@ -19,6 +19,14 @@ describe("loadIndexerConfig", () => {
     ]);
     expect(c.launchDate).toBeUndefined();
   });
+  test("ALERT_WEBHOOK_URL_CRITICAL and _WARN, each falling back to ALERT_WEBHOOK_URL", () => {
+    const ALERT_WEBHOOK_URL = "https://hook.example/both";
+    const ALERT_WEBHOOK_URL_WARN = "https://hook.example/warn";
+    expect(loadIndexerConfig(base).alertWebhooks).toEqual({});
+    expect(
+      loadIndexerConfig({ ...base, ALERT_WEBHOOK_URL, ALERT_WEBHOOK_URL_WARN }).alertWebhooks,
+    ).toEqual({ critical: ALERT_WEBHOOK_URL, warn: ALERT_WEBHOOK_URL_WARN });
+  });
   test("START_BLOCK is required on every chain (D8)", () => {
     const { START_BLOCK: _, ...rest } = base;
     expect(() => loadIndexerConfig(rest)).toThrow(/START_BLOCK is required/);

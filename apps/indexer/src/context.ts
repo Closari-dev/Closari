@@ -1,16 +1,16 @@
 import type { proof } from "@closari/core";
 import type { Db, Sql, StreamMessage, Tx } from "@closari/db";
-import type { AlertBook, Logger, ServiceContracts, Severity } from "@closari/service";
+import type { AlertBook, AlertCode, Logger, ServiceContracts } from "@closari/service";
 import type { Address, Hex } from "viem";
 import type { IndexerConfig } from "./config.ts";
 import type { Decoded, Known } from "./decode.ts";
 import type { Reader } from "./reader.ts";
 import type { TickerBook } from "./tickers.ts";
 
+/** An alert that is due: raised with the page that found it, or by the monitor. */
 export type Finding = {
-  code: string;
+  code: AlertCode;
   key: string;
-  severity: Severity;
   msg: string;
   detail?: Record<string, unknown>;
 };

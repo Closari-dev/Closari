@@ -20,6 +20,14 @@ describe("loadApiConfig", () => {
     expect([c.relayEnabled, c.relayPerAccountDay, c.relayDailyMax]).toEqual([true, 20, 500]);
     expect(c.relayerPrivateKey).toBeUndefined();
   });
+  test("ALERT_WEBHOOK_URL_CRITICAL and _WARN, each falling back to ALERT_WEBHOOK_URL", () => {
+    const ALERT_WEBHOOK_URL = "https://hook.example/both";
+    const ALERT_WEBHOOK_URL_WARN = "https://hook.example/warn";
+    expect(loadApiConfig(base).alertWebhooks).toEqual({});
+    expect(
+      loadApiConfig({ ...base, ALERT_WEBHOOK_URL, ALERT_WEBHOOK_URL_WARN }).alertWebhooks,
+    ).toEqual({ critical: ALERT_WEBHOOK_URL, warn: ALERT_WEBHOOK_URL_WARN });
+  });
   test("relay gas: a 600,000 ceiling and a daily gas cap on by default (RELAY_DAILY_MAX × RELAY_MAX_GAS × 1 gwei)", () => {
     const c = loadApiConfig(base);
     expect([c.relayMaxGas, c.relayDailyGasWei]).toEqual([600_000n, 500n * 600_000n * 10n ** 9n]);

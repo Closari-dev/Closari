@@ -54,14 +54,16 @@ export async function runMonitor(
     const info = { token: d.token, dayId: d.dayId };
     if (!d.close.final && s.now >= d.closeTs + NO_FINAL_SEC && s.now <= d.closeTs + 86_400)
       alerts.raise(
-        `noDayFinal:${tag}`,
+        "noDayFinal",
+        tag,
         `no DayFinal by the bell + ${NO_FINAL_SEC} s (settlement opens at the bell + ${settlement.SETTLE_DELAY} s)`,
         info,
         { once: true },
       );
     if (d.close.final && d.close.dayVoid !== VoidReason.NONE)
       alerts.raise(
-        `dayVoid:${tag}`,
+        "dayVoid",
+        tag,
         `day void: ${reasonName(d.close.dayVoid)}`,
         { ...info, reason: d.close.dayVoid },
         { once: true },
@@ -72,7 +74,8 @@ export async function runMonitor(
     // and 25% of RANGE markets).
     if (final.length > 0 && final.length === d.markets.length && ties * 4 > final.length)
       alerts.raise(
-        `tieZone:${tag}`,
+        "tieZone",
+        tag,
         "tie-zone voids above 25% of the day's markets",
         { ...info, ties, markets: final.length },
         { once: true },
@@ -89,7 +92,8 @@ export async function runMonitor(
       const ts = halt <= inp.prevNow ? inp.prevNow : await inp.blockTime(t.blockNumber);
       if (ts >= halt)
         alerts.raise(
-          `lateTrade:${t.market}:${t.blockNumber}`,
+          "lateTrade",
+          `${t.market}:${t.blockNumber}`,
           "trade at or after the halt (I7)",
           { market: t.market, block: t.blockNumber },
           { once: true },
@@ -98,31 +102,35 @@ export async function runMonitor(
   }
 
   if (s.balance < cfg.minBalanceWei)
-    alerts.raise("balance", "keeper balance low", { balance: s.balance });
+    alerts.raise("balance", null, "keeper balance low", { balance: s.balance });
   if (
     s.pool.navInstant > 0n &&
     s.pool.reserved * 10_000n > BigInt(cfg.reservedAlertBps) * s.pool.navInstant
   )
-    alerts.raise("reserved", "pool reserved above the alert level", {
+    alerts.raise("reserved", null, "pool reserved above the alert level", {
       reserved: s.pool.reserved,
       navInstant: s.pool.navInstant,
     });
   if (inp.head2 !== null) {
     const gap = inp.head2 > s.blockNumber ? inp.head2 - s.blockNumber : s.blockNumber - inp.head2;
     if (gap > 20n)
-      alerts.raise("rpcHead", "the two RPCs disagree on the head block", {
+      alerts.raise("rpcHead", null, "the two RPCs disagree on the head block", {
         head: s.blockNumber,
         head2: inp.head2,
       });
   }
   for (const m of calendarMismatches(s))
-    alerts.raise(`calendar:${m.split(" ")[1]}`, "calendar session differs from the NYSE table", {
-      detail: m,
-    });
+    alerts.raise(
+      "calendar",
+      m.split(" ")[1] ?? null,
+      "calendar session differs from the NYSE table",
+      { detail: m },
+    );
   for (const a of inp.forced) {
     if (a.kind === "listDay")
       alerts.raise(
-        `listForced:${a.token}:${a.dayId}`,
+        "listForced",
+        `${a.token}:${a.dayId}`,
         "listed at the wait deadline with steps still pending",
         { token: a.token, dayId: a.dayId, pending: a.pending },
         { once: true },

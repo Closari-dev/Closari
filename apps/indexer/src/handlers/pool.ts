@@ -53,7 +53,6 @@ export const POOL_HANDLERS: Record<string, Handler> = {
         pc.findings.push({
           code: "readUnavailable",
           key: `readUnavailable:request:${ev.tx}:${ev.logIndex}`,
-          severity: "warn",
           msg: "requests(id) returned no data for a queued withdrawal: the row is stored flagged, without receiver and time",
           detail: { id: a.big("id"), block: ev.block },
         });

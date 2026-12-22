@@ -315,7 +315,6 @@ export class RelayService {
       await this.deps.alerts.raise(
         "relayFeeCap",
         "relayFeeCap",
-        "warn",
         "MAX_FEE_GWEI is below the base fee: relays are refused until fees fall",
         { baseFeePerGas: e.baseFeePerGas.toString(), capPerGas: e.capPerGas.toString() },
       );

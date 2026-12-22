@@ -1,0 +1,431 @@
+/** `critical` and `warn` go to a webhook, each to its own when two are set; `info` is only logged and stored. */
+export type Severity = "info" | "warn" | "critical";
+/** The services that store alerts (`alerts.source`). The monitor runs inside the indexer. */
+export type AlertSource = "indexer" | "monitor" | "api";
+export type AlertRaiser = "keeper" | AlertSource;
+
+type AlertInfo = {
+  severity: Severity;
+  raisedBy: readonly AlertRaiser[];
+  /** What is true while the alert is open. */
+  meaning: string;
+  /** What an operator does about it, in one sentence. */
+  action: string;
+};
+
+/** Every alert the services raise (M8 D36). A code has one severity, set here and never where it is raised. The table
+ *  in infra/README.md is generated from this one: `bun run scripts/docs/alert-table.ts --write`. */
+export const ALERT_CODES = {
+  // Solvency and late trades: Backend §12 stops listing on any of these.
+  i1: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning: "A trading market's cash is below its liability (I1).",
+    action:
+      "Have the guardian pause listing, then read the market's cash() and liability() on chain to confirm it.",
+  },
+  i2: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning: "A market's USDG balance does not cover its cash and fees (I2).",
+    action:
+      "Have the guardian pause listing, then compare the market's USDG balance with cash() and feeEscrow() on chain.",
+  },
+  lateTrade: {
+    severity: "critical",
+    raisedBy: ["keeper", "indexer"],
+    meaning: "A trade was mined at or after its market's halt time (I7).",
+    action:
+      "Have the guardian pause listing, then compare the time of the trade's block with the market's haltTs.",
+  },
+  poolSolvency: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The pool holds less USDG than its free cash plus the payouts it owes, or fewer LP shares than are queued.",
+    action:
+      "Have the guardian pause listing, then compare the pool's balances with freeCash, owedTotal and queuedShares on chain.",
+  },
+
+  // Settlement.
+  recomputeMismatch: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "A final close or a market outcome differs from the reference recompute of its settlement record.",
+    action:
+      "Have the guardian pause listing (a safety stop), then compare the day's record in /v1/settlements with the chain.",
+  },
+  dayVoidStop: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning: "Day voids were above 10% on each of the last 3 trading days (a safety stop).",
+    action:
+      "Have the guardian pause listing until the reasons of the void days are understood and fixed.",
+  },
+  voidLossStop: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The pool lost more than 25% of the budgets of voided markets over the last 5 trading days (a safety stop).",
+    action:
+      "Have the guardian pause listing, then look for accounts that trade shortly before foreseeable voids.",
+  },
+  noDayFinal: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning:
+      "The keeper sees no final close for a day 7 minutes after the bell, 2 minutes after settlement opened.",
+    action:
+      "Read the keeper's settleClose lines for the token, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell.",
+  },
+  lateSettlement: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning: "The indexer sees no final close for a listed day 30 minutes after the bell.",
+    action:
+      "Check that the keeper runs and has gas, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell.",
+  },
+  dayVoid: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning: "A token's day ended void, and with it all its markets; the alert names the reason.",
+    action: "Check the reason against the feed, the token and the calendar of that day.",
+  },
+  dayVoids7d: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning: "More than 10% of the token-days of the last 7 trading days ended void.",
+    action:
+      "Review the reasons of the void days before 3 such days in a row raise the safety stop dayVoidStop.",
+  },
+  tieZone: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning: "More than a quarter of a day's markets voided in their tie band.",
+    action: "Review the token's strike distances if this happens on several days.",
+  },
+  proofUnverifiable: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning: "The settlement record of a day failed a check or could not be completed.",
+    action:
+      "Read the failed check in the day's /v1/settlements record and compare it with the chain; the indexer rebuilds a settled day's record by itself.",
+  },
+  proofLevelShortfall: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "A day's settlement record passed every check it ran but stopped below the expected level, because a read failed.",
+    action:
+      "Check the indexer's RPC and wait for the rebuilds; proofLevelStuck follows if they do not help.",
+  },
+  proofLevelStuck: {
+    severity: "warn",
+    raisedBy: ["indexer"],
+    meaning:
+      "A day's settlement record is still short after 8 rebuilds, and the indexer has stopped rebuilding it.",
+    action:
+      "Restart the indexer on an RPC that serves historical state, or run the SQL that the alert carries to queue the day again.",
+  },
+  proofLevelSameBlock: {
+    severity: "info",
+    raisedBy: ["monitor"],
+    meaning:
+      "A day's settlement record is final at level 2 with a note, because the settlement block itself changed the feed's latest round.",
+    action: "Nothing is needed: the record is final and is not rebuilt.",
+  },
+  proofLevelSameBlockToken: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "A day's settlement record is final at level 2, because the settlement block itself changed the token's corporate-action or pause state: a void at the bell is not confirmed at level 3.",
+    action:
+      "Read the token's multiplier and pause state just before the settlement block and check that the day's outcome fits them.",
+  },
+  proofBuildFailing: {
+    severity: "warn",
+    raisedBy: ["indexer"],
+    meaning: "A day's settlement record failed to build three times in a row.",
+    action:
+      "Read the error in the alert, which is usually an RPC that cannot serve the feed's rounds, and fix or replace that RPC.",
+  },
+
+  // Price feeds and tokens.
+  feedUnreadable: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "A listed asset's Chainlink proxy reverts on latestRoundData, so its days cannot settle.",
+    action:
+      "Call latestRoundData on the proxy through another RPC, and while it reverts have the guardian skip the token's coming days.",
+  },
+  feedAccessController: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "A listed asset's Chainlink proxy has an access controller, so the oracle may no longer read it.",
+    action:
+      "Check that the oracle can still read the proxy, and if it cannot, have the guardian skip the token's coming days.",
+  },
+  feedPhaseChange: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning: "A listed asset's Chainlink proxy moved to a new aggregator within the last day.",
+    action:
+      "Check the new aggregator's earliest rounds and run the feed check (`bun run --cwd packages/core feed-check`) before the next bell.",
+  },
+  feedStale: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning: "During the session, a listed asset's feed has not written a round for 20 hours.",
+    action:
+      "Compare the feed's page at Chainlink with the market price, and have the guardian skip the token's next day if the feed has stopped.",
+  },
+  feedStepAboveBand: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "A feed's median step over the last 5 trading days is above 125% of the asset's tie band.",
+    action:
+      "Check the feed's deviation threshold at Chainlink, and widen the asset's tie band through the timelock if the threshold has changed.",
+  },
+  multiplierPending: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning: "A listed token has a multiplier change pending for today or tomorrow.",
+    action:
+      "Check the corporate action behind it, and have the guardian skip the day it takes effect.",
+  },
+  calendar: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning: "The on-chain session of today or tomorrow differs from the NYSE table.",
+    action:
+      "Compare both with the NYSE calendar, then correct the on-chain calendar through the timelock or have the guardian skip the day.",
+  },
+
+  // The keeper's work.
+  txPending: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning: "A keeper transaction has had no receipt for 60 seconds.",
+    action:
+      "Look up the hash in the alert on both RPCs, and raise MAX_FEE_GWEI and restart the keeper if its fee is too low to be mined.",
+  },
+  action: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning:
+      "A keeper action failed for a reason that waiting does not cure (the key ends in the error's name), or it failed five times in a row (the key ends in `stuck`).",
+    action:
+      "Top up the keeper's ETH for InsufficientFunds, check the RPC for a stuck action, and for any other error simulate the call by hand.",
+  },
+  reverted: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning: "A keeper transaction was mined and reverted.",
+    action:
+      "Look up the hash in the alert for the reason; the keeper tries the action again by itself.",
+  },
+  listForced: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning:
+      "The keeper listed a day at the wait deadline while steps of an earlier day were pending.",
+    action:
+      "Find the pending steps named in the alert in the keeper's log and clear what holds them up.",
+  },
+  balance: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning: "The keeper's ETH balance is below MIN_BALANCE_WEI.",
+    action: "Send ETH for gas to the keeper's address.",
+  },
+
+  // The pool.
+  reserved: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning: "The keeper sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV.",
+    action:
+      "Check that finished markets are swept, and list fewer or smaller markets if the share stays high.",
+  },
+  poolReserve: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning: "The monitor sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV.",
+    action:
+      "Check that finished markets are swept, and list fewer or smaller markets if the share stays high.",
+  },
+
+  // RPC nodes.
+  rpcHead: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning: "The heads of the keeper's two RPCs are more than 20 blocks apart.",
+    action:
+      "Compare both with a block explorer and replace the RPC that lags or follows another branch.",
+  },
+  headGap: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning: "The heads of the indexer's two RPCs are more than 20 blocks apart.",
+    action:
+      "Compare both with a block explorer and replace the RPC that lags or follows another branch.",
+  },
+  secondaryRpcDown: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning: "The indexer's second RPC did not answer, so the head gap cannot be measured.",
+    action: "Check the second RPC's address in the env file and its provider's status page.",
+  },
+
+  // Ingestion.
+  noAssets: {
+    severity: "critical",
+    raisedBy: ["indexer"],
+    meaning:
+      "The catch-up found no AssetSet event since START_BLOCK, so the indexer knows no tokens.",
+    action:
+      "Set START_BLOCK to the deployment block and rebuild the tables with `bun run indexer -- --reset`.",
+  },
+  startBlockAfterAssets: {
+    severity: "critical",
+    raisedBy: ["indexer"],
+    meaning: "A listed token never appeared in an AssetSet event since START_BLOCK.",
+    action:
+      "Set START_BLOCK to the deployment block and rebuild the tables with `bun run indexer -- --reset`.",
+  },
+  logsUnpageable: {
+    severity: "critical",
+    raisedBy: ["indexer"],
+    meaning: "eth_getLogs keeps failing for a single block, and ingestion cannot get past it.",
+    action:
+      "Check the RPC provider's status and limits, and point RPC_URL at another provider if it still refuses the block.",
+  },
+  logDecodeFailed: {
+    severity: "critical",
+    raisedBy: ["indexer"],
+    meaning:
+      "This build cannot decode a log of a Closari contract, and ingestion cannot get past it.",
+    action:
+      "Check that the deployed contracts and the running build match, then deploy the indexer build that knows the log.",
+  },
+  reorgBeyondWindow: {
+    severity: "critical",
+    raisedBy: ["indexer"],
+    meaning: "A reorg is deeper than REORG_WINDOW, and ingestion has stopped.",
+    action:
+      "Check the chain on another node, then run `bun run indexer -- --resync-from <block>`, which rewinds there and lifts the stop.",
+  },
+  reorgNearWindow: {
+    severity: "warn",
+    raisedBy: ["indexer"],
+    meaning: "The indexer repaired a reorg at or below the lower edge of REORG_WINDOW.",
+    action: "Check how deep reorgs get on the chain and raise REORG_WINDOW if this can repeat.",
+  },
+  readUnavailable: {
+    severity: "warn",
+    raisedBy: ["indexer"],
+    meaning:
+      "The RPC had no data for a read that belongs to an event, so the row is stored with a flag and without those fields.",
+    action:
+      "Point RPC_URL at a node that serves historical state, then run `bun run indexer -- --resync-from <block>` with the block in the alert.",
+  },
+  positionMismatch: {
+    severity: "warn",
+    raisedBy: ["indexer"],
+    meaning: "An account's indexed shares differed from shares() on chain and were computed again.",
+    action:
+      "Compare the position in the API with shares() on chain, and rebuild the tables with `bun run indexer -- --reset` if they still differ.",
+  },
+  indexerLag: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning: "The indexer has been more than LAG_ALERT_BLOCKS behind the head for 2 minutes.",
+    action: "Read the indexer's log for failed ticks or refused pages and check its RPC's limits.",
+  },
+
+  // The services themselves.
+  monitorStale: {
+    severity: "critical",
+    raisedBy: ["api"],
+    meaning:
+      "The monitor has not completed a run for 5 minutes, so a missing monitor alert means nothing.",
+    action:
+      "Check that the indexer process runs, read its log for failed monitor jobs, and restart it.",
+  },
+  monitorCheckFailed: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "A monitor check failed three times in a row, so what it watches is not being watched.",
+    action: "Read the error in the alert, which usually points at the RPC or the database.",
+  },
+  jobFailed: {
+    severity: "warn",
+    raisedBy: ["indexer"],
+    meaning: "A periodic job of the indexer or its monitor failed three times in a row.",
+    action: "Read the error in the alert, which usually points at the RPC or the database.",
+  },
+  tickFailed: {
+    severity: "warn",
+    raisedBy: ["keeper", "indexer"],
+    meaning: "Three ticks in a row failed: the keeper or the indexer is getting no work done.",
+    action:
+      "Read the error in the alert, fix the RPC or the database it points at, and check that ticks pass again.",
+  },
+
+  // The API.
+  relayAutoPaused: {
+    severity: "warn",
+    raisedBy: ["api"],
+    meaning:
+      "The API paused relaying by itself, after reverted relays in a row or for a low relayer balance.",
+    action:
+      "Fix the reason named in the alert, then run `bun run --cwd apps/api relay:resume`, which also resolves it.",
+  },
+  relayFeeCap: {
+    severity: "warn",
+    raisedBy: ["api"],
+    meaning: "MAX_FEE_GWEI is below the base fee, so relays are refused.",
+    action: "Wait for fees to fall, or raise MAX_FEE_GWEI in the API's env file and restart it.",
+  },
+  usdgProbeFailed: {
+    severity: "warn",
+    raisedBy: ["api"],
+    meaning: "The API could not tell whether USDG supports EIP-3009 and keeps the previous mode.",
+    action: "Check the API's RPC if the alert stays open.",
+  },
+  usdgModeChanged: {
+    severity: "warn",
+    raisedBy: ["api"],
+    meaning: "The way to sign USDG payments changed between EIP-3009 and Permit2.",
+    action:
+      "Check the USDG contract for an upgrade that explains the change and confirm the new mode fits it.",
+  },
+  streamListen: {
+    severity: "warn",
+    raisedBy: ["api"],
+    meaning:
+      "The stream's LISTEN connection to Postgres went silent, and the API is opening it again.",
+    action: "Check Postgres and its connection limit if the alert stays open or comes back.",
+  },
+  streamCapacity: {
+    severity: "warn",
+    raisedBy: ["api"],
+    meaning: "More than 80% of the allowed stream connections are in use.",
+    action:
+      "Look for one client that holds many connections in the proxy's log, and plan a second API instance if the load is real.",
+  },
+  proxyNoRealIp: {
+    severity: "warn",
+    raisedBy: ["api"],
+    meaning: "A trusted proxy sent no X-Real-IP, so its clients share one rate-limit bucket.",
+    action:
+      "Set X-Real-IP in the proxy as infra/shared-host/nginx-closari-api.conf does, then restart the API.",
+  },
+} as const satisfies Record<string, AlertInfo>;
+
+export type AlertCode = keyof typeof ALERT_CODES;

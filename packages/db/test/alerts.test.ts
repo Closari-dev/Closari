@@ -15,7 +15,7 @@ describe.skipIf(noPg())("alerts and service_state", () => {
     const s = alertStore(t.sql);
     const a = {
       key: "i1:0xm",
-      code: "i1",
+      code: "i1" as const,
       severity: "critical" as const,
       source: "monitor" as const,
       msg: "I1",
@@ -50,7 +50,7 @@ describe.skipIf(noPg())("upsertAlertIn", () => {
     try {
       const a = {
         key: "k",
-        code: "c",
+        code: "tickFailed" as const,
         severity: "warn" as const,
         source: "indexer" as const,
         msg: "m",

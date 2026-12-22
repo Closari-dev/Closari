@@ -89,7 +89,7 @@ while (!stopping) {
     log("error", "tick failed", { error, failures });
     if (h.alert)
       await ix.ctx.alerts
-        .raise("tickFailed", "tickFailed", "warn", "indexer ticks failing", { error, failures })
+        .raise("tickFailed", "tickFailed", "indexer ticks failing", { error, failures })
         .catch(() => {});
   }
   await Bun.sleep(cfg.pollMs);

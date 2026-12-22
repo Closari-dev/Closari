@@ -1,25 +1,53 @@
+import { ALERT_CODES, type AlertCode, type AlertSource, type Severity } from "./alert-codes.ts";
+import type { EnvReader } from "./env.ts";
 import { type Logger, stringifyLine } from "./log.ts";
 
+type RaiseOptions = { once?: boolean };
 export type AlertSink = {
-  /** Logs at error and posts to the webhook. A key fires at most once an hour, or once ever with `once`. Returns
-   *  whether it fired. */
+  /** Logs at error and posts to the webhook of the code's severity. The key is `code:suffix`, or `code` alone. A key
+   *  fires at most once an hour, or once ever with `once`. Returns whether it fired. */
   raise(
+    code: AlertCode,
+    suffix: string | null,
+    msg: string,
+    fields?: Record<string, unknown>,
+    opts?: RaiseOptions,
+  ): boolean;
+  /** `raise` for a stored alert, whose key is given whole and need not start with its code. */
+  raiseKey(
+    code: AlertCode,
     key: string,
     msg: string,
     fields?: Record<string, unknown>,
-    opts?: { once?: boolean },
+    opts?: RaiseOptions,
   ): boolean;
   /** The condition behind a raised key has ended: logs that at info (no webhook post) and forgets when the key last
    *  fired, so that the next raise fires at once. Nothing for a key that is not raised, or was raised with `once`. */
-  resolve(key: string, fields?: Record<string, unknown>): void;
+  resolve(code: AlertCode, suffix: string | null, fields?: Record<string, unknown>): void;
   sent: { key: string; msg: string }[];
 };
 
+/** Where alerts are posted, by severity. `info` has no webhook. The URLs are secrets. */
+export type AlertWebhooks = { critical?: string; warn?: string };
+
+/** ALERT_WEBHOOK_URL_CRITICAL and ALERT_WEBHOOK_URL_WARN; ALERT_WEBHOOK_URL stands in for one that is not set. */
+export function alertWebhooks(env: Pick<EnvReader, "str">): AlertWebhooks {
+  const both = env.str("ALERT_WEBHOOK_URL");
+  return {
+    critical: env.str("ALERT_WEBHOOK_URL_CRITICAL") ?? both,
+    warn: env.str("ALERT_WEBHOOK_URL_WARN") ?? both,
+  };
+}
+
 const HOUR = 3_600;
+const keyOf = (code: AlertCode, suffix: string | null) =>
+  suffix === null ? code : `${code}:${suffix}`;
+/** All that is logged of a failed post or store call: its message can hold the webhook or the database URL. */
+const errorName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
 
 export function createAlerts(opts: {
   log: Logger;
-  webhookUrl?: string;
+  webhooks?: AlertWebhooks;
   fetch?: typeof fetch;
   clock?: () => number;
 }): AlertSink {
@@ -28,9 +56,26 @@ export function createAlerts(opts: {
   const fetchFn = opts.fetch ?? fetch;
   const clock = opts.clock ?? (() => Math.floor(Date.now() / 1000));
   const sent: { key: string; msg: string }[] = [];
-  return {
+
+  async function post(severity: Severity, key: string, body: Record<string, unknown>) {
+    const url = severity === "info" ? undefined : opts.webhooks?.[severity];
+    if (!url) return;
+    try {
+      await fetchFn(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: stringifyLine(body),
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch (e) {
+      opts.log("warn", "alert webhook failed", { alert: key, error: errorName(e) });
+    }
+  }
+
+  const sink: AlertSink = {
     sent,
-    raise(key, msg, fields = {}, o = {}) {
+    raise: (code, suffix, ...rest) => sink.raiseKey(code, keyOf(code, suffix), ...rest),
+    raiseKey(code, key, msg, fields = {}, o = {}) {
       const now = clock();
       if (o.once) {
         if (onceSeen.has(key)) return false;
@@ -41,39 +86,39 @@ export function createAlerts(opts: {
         last.set(key, now);
       }
       sent.push({ key, msg });
-      opts.log("error", msg, { alert: key, ...fields });
-      if (opts.webhookUrl) {
-        fetchFn(opts.webhookUrl, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: stringifyLine({ alert: key, msg, ...fields }),
-          signal: AbortSignal.timeout(5_000),
-        }).catch((e: unknown) =>
-          // The name only: a fetch error's message can hold the webhook URL, which is a secret.
-          opts.log("warn", "alert webhook failed", {
-            alert: key,
-            error: e instanceof Error ? e.name : "unknown",
-          }),
-        );
-      }
+      const { severity } = ALERT_CODES[code];
+      opts.log("error", msg, { alert: key, code, severity, ...fields });
+      void post(severity, key, { alert: key, code, severity, msg, ...fields });
       return true;
     },
-    resolve(key, fields = {}) {
+    resolve(code, suffix, fields = {}) {
+      const key = keyOf(code, suffix);
       if (last.delete(key)) opts.log("info", "alert resolved", { alert: key, ...fields });
     },
   };
+  return sink;
 }
 
-export type Severity = "info" | "warn" | "critical";
-export type AlertSource = "indexer" | "monitor" | "api";
 export type AlertRow = {
   key: string;
-  code: string;
+  code: AlertCode;
   severity: Severity;
   source: AlertSource;
   msg: string;
   detail: Record<string, unknown>;
 };
+/** The row of a stored alert: its severity is the table's. */
+export const alertRow = (
+  source: AlertSource,
+  a: { code: AlertCode; key: string; msg: string; detail?: Record<string, unknown> },
+): AlertRow => ({
+  key: a.key,
+  code: a.code,
+  severity: ALERT_CODES[a.code].severity,
+  source,
+  msg: a.msg,
+  detail: a.detail ?? {},
+});
 /** Persistence for alerts (the `alerts` table, spec D27). */
 export type AlertStore = {
   upsert(a: AlertRow): Promise<void>;
@@ -81,8 +126,8 @@ export type AlertStore = {
   open(source: AlertSource): Promise<string[]>;
 };
 
-/** The sink (log line, webhook at most once per key per hour) plus the optional store. A store failure is logged by
- *  name and never stops the alert from reaching the log. */
+/** The sink (log line, webhook at most once per key per hour) plus the optional store. No method throws: a store
+ *  failure is logged by name, and never stops an alert from reaching the log or the next one from being settled. */
 export class AlertBook {
   constructor(
     readonly sink: AlertSink,
@@ -92,31 +137,36 @@ export class AlertBook {
   ) {}
 
   async raise(
-    code: string,
+    code: AlertCode,
     key: string,
-    severity: Severity,
     msg: string,
     detail: Record<string, unknown> = {},
   ): Promise<void> {
-    try {
-      await this.store?.upsert({ key, code, severity, source: this.source, msg, detail });
-    } catch (e) {
-      this.log("warn", "alert store failed", {
-        alert: key,
-        error: e instanceof Error ? e.name : "unknown",
-      });
-    }
-    this.sink.raise(key, msg, { code, severity, ...detail });
+    await this.stored(key, (s) => s.upsert(alertRow(this.source, { code, key, msg, detail })));
+    this.sink.raiseKey(code, key, msg, detail);
   }
 
   async clear(key: string): Promise<void> {
-    await this.store?.resolve(key);
+    await this.stored(key, (s) => s.resolve(key));
   }
 
   /** Resolves this source's open alerts whose key starts with `prefix` and is not in `active`. */
   async settle(prefix: string, active: ReadonlySet<string>): Promise<void> {
-    if (!this.store) return;
-    for (const k of await this.store.open(this.source))
-      if (k.startsWith(prefix) && !active.has(k)) await this.store.resolve(k);
+    const open = (await this.stored(prefix, (s) => s.open(this.source))) ?? [];
+    for (const k of open) if (k.startsWith(prefix) && !active.has(k)) await this.clear(k);
+  }
+
+  /** The store's answer; undefined without a store, or when the call failed. */
+  private async stored<T>(
+    alert: string,
+    call: (s: AlertStore) => Promise<T>,
+  ): Promise<T | undefined> {
+    if (!this.store) return undefined;
+    try {
+      return await call(this.store);
+    } catch (e) {
+      this.log("warn", "alert store failed", { alert, error: errorName(e) });
+      return undefined;
+    }
   }
 }
