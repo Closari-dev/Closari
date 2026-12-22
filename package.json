@@ -11,11 +11,12 @@
     "site:e2e": "bun run site:build:live && node node_modules/@playwright/test/cli.js test -c apps/site/test/e2e/playwright.config.ts",
     "site:e2e:real": "bun run site:build:live && node node_modules/@playwright/test/cli.js test -c apps/site/test/e2e/playwright.real.config.ts",
     "lint": "biome check packages scripts infra apps/keeper apps/indexer apps/api apps/mcp apps/site/src/live apps/site/src/app apps/site/test apps/site/vite.config.ts",
-    "typecheck": "bun run --cwd packages/core typecheck && bun run --cwd apps/keeper typecheck && bun run --cwd packages/service typecheck && bun run --cwd packages/db typecheck && bun run --cwd apps/indexer typecheck && bun run --cwd apps/api typecheck && bun run --cwd apps/mcp typecheck && bun run --cwd apps/site typecheck",
+    "typecheck": "bun run --cwd packages/core typecheck && bun run --cwd apps/keeper typecheck && bun run --cwd packages/service typecheck && bun run --cwd packages/db typecheck && bun run --cwd apps/indexer typecheck && bun run --cwd apps/api typecheck && bun run --cwd apps/mcp typecheck && bun run --cwd apps/site typecheck && tsc --noEmit -p scripts/launch",
+    "launch:manifest": "bun run scripts/launch/manifest.ts",
     "db:migrate": "bun run --cwd packages/db migrate",
     "services:test": "bun test packages/db/test apps/indexer/test/db apps/api/test/db --timeout 600000",
     "services:e2e": "bun test apps/api/test/e2e --timeout 1200000",
-    "test:ts": "bun test scripts/checks scripts/release packages/core packages/service apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit apps/mcp/test/unit apps/site/test/unit && bun test packages/db/test --timeout 120000",
+    "test:ts": "bun test scripts/checks scripts/release scripts/launch packages/core packages/service apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit apps/mcp/test/unit apps/site/test/unit && bun test packages/db/test --timeout 120000",
     "indexer": "bun run apps/indexer/src/main.ts",
     "api": "bun run apps/api/src/main.ts",
     "keeper": "bun run apps/keeper/src/main.ts",
@@ -37,7 +38,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
+    "@closari/core": "workspace:*",
     "@types/bun": "1.4.2",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "viem": "2.58.4",
+    "zod": "4.6.7"
   }
 }
