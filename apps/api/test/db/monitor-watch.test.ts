@@ -95,5 +95,21 @@ describe.skipIf(noPg())(
       await ran({ checks: START - 20, timelock: START - 7 });
       expect(await ages()).toEqual([20, 7]);
     });
+
+    test("/v1/status says in one word, at its start, what is wrong", async () => {
+      const said = async () => {
+        const text = await (await call(createApp(deps()), "/v1/status")).text();
+        return /^\{"data":\{"health":"([^"]*)"/.exec(text)?.[1]?.split(",");
+      };
+      expect(await said()).toEqual(expect.arrayContaining(["indexOld", "monitorStale"]));
+      await ran({ checks: START, timelock: START });
+      const d = deps();
+      await d.alerts.raise("lateSettlement", "lateSettlement:x", "m");
+      await d.alerts.raise("secondaryRpcDown", "secondaryRpcDown", "m");
+      const now_ = await said();
+      expect(now_).toContain("lateSettlement");
+      expect(now_).not.toContain("monitorStale");
+      expect(now_).not.toContain("secondaryRpcDown");
+    });
   },
 );

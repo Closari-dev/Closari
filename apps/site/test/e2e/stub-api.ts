@@ -819,6 +819,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       flagsRead: false,
     };
     const res: Status = {
+      health: "ok",
       indexer: {
         cursor: h,
         heads: { primary: h, secondary: null },

@@ -1,5 +1,6 @@
 {
   "data": {
+    "health": "ok",
     "indexer": {
       "cursor": 1204,
       "heads": {
