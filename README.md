@@ -36,7 +36,7 @@ to ±0.5%. Each winning share pays **1 USDG**.
 |---|---|
 | **Underlying** | Robinhood Chain stock tokens. Launch set: SPY, QQQ, NVDA, TSLA, AAPL, META, AMZN, MSFT, GOOGL, AMD, PLTR, MU |
 | **Markets per day** | 7 per token (84 at launch): six strikes at ±1.5/3/5%, one three-bucket range ladder |
-| **Trading** | Around the clock from listing until **15:50 ET**, then a halt. The bell is at **16:00 ET** and settlement opens at **16:05 ET** |
+| **Trading** | From listing, on the evening before, until the US market opens at **9:30 ET**. The bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
 | **Collateral** | USDG in, USDG out. Payouts are claim-based, so one frozen wallet never blocks anyone else |
@@ -59,10 +59,10 @@ to every strike.
 
 | Day D (Eastern Time) | What happens |
 |---|---|
-| Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment. The last chance is just before day D's session opens at 9:30 |
-| Until 15:20 | Trading around the clock at the 0.50% base fee |
-| 15:20 – 15:50 | The fee ramps up linearly, by up to an extra 2.50% |
-| **15:50** | Trading halts |
+| Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment. The last chance is just before 8:30 on day D |
+| Until 9:00 | Trading through the evening and the night at the 0.50% base fee |
+| 9:00 – 9:30 | The fee ramps up linearly, by up to an extra 2.50% |
+| **9:30** | The US market opens and trading ends. Positions wait for the bell |
 | **16:00** | The bell. The last Chainlink round written at or before it sets the price |
 | **After 16:05:00** | Settlement opens. The five-minute wait gives every round written by the bell time to show on the feed. Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
 | Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDG each |
@@ -78,7 +78,7 @@ corporate action touches the token, if the token's oracle is paused, if the feed
 or jumps by a factor of 2 from the reference, or if nobody settles within two hours. On a void, every share redeems
 at its outcome's **time-weighted price over the last 60 minutes of trading**, and **every fee paid in that market
 comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
-set aside. A guardian can also void a market before its halt, after an unscheduled exchange closure; its void prices
+set aside. A guardian can also void a market before trading ends, for an unscheduled exchange closure; its void prices
 are then the average over its whole trading life.
 
 ## <img src="apps/site/public/chapter-icons/liquidity.webp" width="36" align="center"> The house pool and fees
@@ -88,19 +88,17 @@ is the most that market can ever cost the pool. The market maker (a fixed-b loga
 the loss at `b · ln(n)`, and Closari sets `b = budget ÷ ln(n)`. A yes/no market with a 2,000 USDG budget therefore
 has b ≈ 2,885 shares and can lose at most 2,000 USDG, whatever traders do.
 
-The team does not fund the pool. Its users do: anyone can deposit USDG for pool shares, and the depositors carry the
-result, which is 80% of the trading fees, minus what traders win. Pool shares can fall. The pool page shows the
-measured pool return of the last 7 and 30 days once there is history, and never a rate or a forecast. Markets open
-when the pool reaches its opening amount; until then a deposit can be withdrawn at any time.
+The Closari team funds the pool. It takes no deposits from anyone else: the contract accepts one depositor, set when it
+was deployed. The pool carries the result, which is 80% of the trading fees, minus what traders win.
 
 A change to the contracts' settings (the pool's limits and exit fee, the fees and sizes of new markets) waits in a
 timelock before it takes effect: 1 hour during the launch period, 48 hours after it. The pool page shows the delay in
-force, read from the chain. A short delay leaves depositors less time to withdraw before a change.
+force, read from the chain.
 
 | Fees (proposals) | |
 |---|---|
 | Base fee | 0.50% of trade value, on buys and sells |
-| Late ramp | From 15:20 ET, rises linearly to an extra 2.50% at the halt |
+| Late ramp | From 9:00 ET, rises linearly to an extra 2.50% at 9:30, when trading ends |
 | Hard caps in code | Base ≤ 2.00%, ramp ≤ 5.00% |
 | On a void | All fees paid in that market are refunded |
 | Fee split (fixed in code) | 80% house pool · 10% treasury · 5% settlement bounties · 5% builder rebates |
