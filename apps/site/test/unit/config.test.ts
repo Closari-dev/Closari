@@ -54,6 +54,18 @@ describe("parseConfig", () => {
         .mode,
     ).toBe("paper");
   });
+  test("the faucet: on chain 31337 only, and only on the RPC's own origin", () => {
+    const faucet = (env: Record<string, string>) => {
+      const c = parseConfig({ ...good, ...env });
+      return c.mode === "live" ? c.faucetUrl : "paper";
+    };
+    const url = "http://127.0.0.1:18701/faucet";
+    expect(faucet({})).toBeNull();
+    expect(faucet({ VITE_CLOSARI_FAUCET_URL: url })).toBe(url);
+    expect(faucet({ VITE_CLOSARI_FAUCET_URL: url, VITE_CLOSARI_CHAIN_ID: "4663" })).toBeNull();
+    for (const other of ["http://127.0.0.1:18709/faucet", "https://127.0.0.1:18701/faucet", "x"])
+      expect(faucet({ VITE_CLOSARI_FAUCET_URL: other })).toBeNull();
+  });
   test("optional builder and explorer", () => {
     const c = parseConfig({
       ...good,

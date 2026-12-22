@@ -19,6 +19,7 @@ describe("loadApiConfig", () => {
     ]);
     expect([c.relayEnabled, c.relayPerAccountDay, c.relayDailyMax]).toEqual([true, 20, 500]);
     expect(c.relayerPrivateKey).toBeUndefined();
+    expect(c.relayPublicTestAccounts).toBe(false);
   });
   test("ALERT_WEBHOOK_URL_CRITICAL and _WARN, each falling back to ALERT_WEBHOOK_URL", () => {
     const ALERT_WEBHOOK_URL = "https://hook.example/both";

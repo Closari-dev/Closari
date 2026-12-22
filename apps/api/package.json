@@ -4,7 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts",
+    "./limits": "./src/limits.ts",
+    "./lru": "./src/lru.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",

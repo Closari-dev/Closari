@@ -70,7 +70,7 @@ export class RateLimiter {
   }
   take(
     id: string,
-    bucket: Bucket,
+    bucket: string,
     perMinute: number,
     cost: number,
     nowMs = this.clock(),

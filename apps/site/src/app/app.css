@@ -331,6 +331,45 @@
 .live-geo {
   margin: 0 0 14px;
 }
+/* The test network: a strip above the header on every page, and the panel with the way to test money. */
+.live-testnet-banner {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  padding: 0 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  font: 550 12px / 1 var(--mono);
+  color: var(--bg);
+  background: var(--fg);
+}
+/* On the landing page the header lies over the scene, from the top of the page. */
+.live-testnet-banner ~ .site-head.over-home {
+  top: 30px;
+}
+.live-testnet-banner ~ .gallery {
+  height: calc(100svh - 30px);
+}
+.live-testnet {
+  margin: 0 0 14px;
+}
+.live-testnet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin-top: 4px;
+}
+.live-testnet-actions .bracket:disabled {
+  opacity: 0.55;
+}
+.live-testnet-state:not(:empty) {
+  margin-top: 4px;
+}
+@media (max-width: 380px) {
+  .live-testnet-banner {
+    font-size: 11px;
+  }
+}
 .live-contracts {
   margin: 14px max(var(--gutter), calc((100% - 1600px) / 2 + var(--gutter))) 0;
 }

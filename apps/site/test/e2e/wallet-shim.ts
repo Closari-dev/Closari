@@ -1,8 +1,10 @@
 // An EIP-6963 "Test wallet" for the smoke. The page holds no key: every request goes through a function
 // Playwright exposes, which answers account and chain requests itself and forwards the rest to anvil, whose
-// unlocked dev account signs.
+// unlocked dev account signs. With `signer` it is a wallet with a key of its own instead (kept here, never in the
+// page): it signs, and sends signed transactions to `rpc`, which may then be the test network's gateway.
 import type { Page } from "@playwright/test";
-import type { Address } from "viem";
+import { type Address, createWalletClient, type Hex, http, type PrivateKeyAccount } from "viem";
+import { foundry } from "viem/chains";
 
 export const TEST_WALLET = {
   name: "Test wallet",
@@ -14,8 +16,18 @@ type RpcError = { code: number; message: string; data?: unknown };
 
 export async function installWallet(
   page: Page,
-  o: { rpc: string; account: Address; startChainId: number },
+  o: {
+    rpc: string;
+    account: Address;
+    startChainId: number;
+    signer?: PrivateKeyAccount;
+    /** Filled with what the site asks the wallet to add. */
+    added?: unknown[];
+  },
 ): Promise<void> {
+  const own = o.signer
+    ? createWalletClient({ account: o.signer, chain: foundry, transport: http(o.rpc) })
+    : null;
   let connected = false;
   let chainId = o.startChainId;
   let id = 0;
@@ -33,9 +45,24 @@ export async function installWallet(
         chainId = 31337;
         return { result: null, emit: ["chainChanged", "0x7a69"] };
       case "wallet_addEthereumChain":
-        return null;
+        o.added?.push(...(params as unknown[]));
+        chainId = 31337;
+        return { result: null, emit: ["chainChanged", "0x7a69"] };
     }
     const list = Array.isArray(params) ? [...params] : [];
+    if (own && method === "eth_sendTransaction") {
+      const tx = list[0] as { to: Address; data?: Hex; value?: Hex; gas?: Hex };
+      try {
+        return await own.sendTransaction({
+          to: tx.to,
+          data: tx.data,
+          value: BigInt(tx.value ?? "0x0"),
+          gas: tx.gas ? BigInt(tx.gas) : undefined,
+        });
+      } catch (e) {
+        return { __rpcError: { code: -32000, message: e instanceof Error ? e.message : "failed" } };
+      }
+    }
     if (method === "eth_sendTransaction" && list[0] && typeof list[0] === "object") {
       list[0] = { ...(list[0] as Record<string, unknown>), from: o.account };
     }

@@ -26,6 +26,7 @@ export type ApiConfig = {
   usdgEip712Version?: string;
   relayerPrivateKey?: Hex;
   relayEnabled: boolean;
+  relayPublicTestAccounts: boolean;
   relayPerAccountDay: number;
   relayDailyMax: number;
   relayMaxGas: bigint;
@@ -85,6 +86,8 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     usdgEip712Version: r.str("USDG_EIP712_VERSION"),
     relayerPrivateKey: key && /^0x[0-9a-fA-F]{64}$/.test(key) ? (key as Hex) : undefined,
     relayEnabled: r.bool("RELAY_ENABLED", true),
+    // Local test runs trade with anvil's public accounts. Never set it where strangers can reach the API.
+    relayPublicTestAccounts: r.bool("RELAY_PUBLIC_TEST_ACCOUNTS", false),
     relayPerAccountDay: r.int("RELAY_PER_ACCOUNT_DAY", 20, 1),
     relayDailyMax,
     relayMaxGas,

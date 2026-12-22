@@ -84,7 +84,7 @@ M8s changed the contracts (`DeployLocal` deploys `MockProxy` feeds and no Pyth, 
 
 1. Update the checkout: `cd /opt/closari/repo && git fetch origin && git checkout main && git pull --ff-only && bun install --frozen-lockfile`.
 2. Stop every Closari service: `sudo systemctl stop closari-keeper closari-mcp closari-api closari-indexer`.
-3. Redeploy the contracts: `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`, then read the new factory with `grep -oE 'factory +0x[0-9a-fA-F]{40}' /opt/closari/devnet/deploy.log | tail -1`. Do not start it between 14:50 and 16:00 ET on a trading day (11:50 and 13:00 on an early-close day): the deploy finds no day to list then. The script checks this before it resets the chain, with ten minutes to spare for the deploy, and stops without a reset. It also builds the paper site and publishes it to `/var/www/closari`, over a live build if one is there. The script resets the chain, deploys with on-demand mining, writes the new `FACTORY_ADDRESS` and `START_BLOCK` into `indexer.env` and `api.env`, applies the migrations (`0002` included) as `closari_indexer` and resets the indexer's chain tables.
+3. Redeploy the contracts: `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,SPY REDEPLOY=1 WITH_M5A=1 /opt/closari/repo/infra/shared-host/deploy.sh <domain>`, then read the new factory with `grep -oE 'factory +0x[0-9a-fA-F]{40}' /opt/closari/devnet/deploy.log | tail -1`. Do not start it between 09:20 and 16:00 ET on a trading day (13:00 on an early-close day): a day can be listed only before its session opens, so the deploy finds none then. The script checks this before it resets the chain, with ten minutes to spare for the deploy, and stops without a reset. It also builds the paper site and publishes it to `/var/www/closari`, over a live build if one is there. The script resets the chain, deploys with on-demand mining, writes the new `FACTORY_ADDRESS` and `START_BLOCK` into `indexer.env` and `api.env`, applies the migrations (`0002` included) as `closari_indexer` and resets the indexer's chain tables.
 4. Edit the keeper's env file (outside the repository): delete `PRICE_SOURCE` (and any `HERMES_*` line), add `MOCK_ROUNDS=true`, and set `FACTORY_ADDRESS` to the new factory. If `TOKENS` or `START_BLOCK` is set there, delete the line or give it the new deployment's value: both still name the old chain.
 5. In the MCP env file, set `CLOSARI_FACTORY` (and `CLOSARI_START_BLOCK`) to the new deployment if recovery mode is configured there.
 6. In `indexer.env`, set `RPC_ARCHIVE=false` for this devnet: anvil keeps the state of about the last 4,000 blocks only, less than six hours at one block every 5 s. `true` is for an RPC that serves the state of every block since `START_BLOCK`.
@@ -228,6 +228,31 @@ For an agent that runs the server locally (stdio), no service or proxy is involv
 
 The Compose `mcp` service and the install on the devnet follow the M5a API install, and happen on the user's go-ahead. A code change alone never authorizes a deploy.
 
+### Public test network
+
+The gateway (`apps/testnet`) lets visitors read the devnet, send their own signed transactions and get test money. It is the only way in: anvil stays on `127.0.0.1:18545` and must never be proxied, because it obeys anybody who can reach it. `deploy.sh` does not install the gateway. What it takes and refuses: `apps/testnet/README.md`. Everything on this network is test money with no real value.
+
+1. Limit what anvil may use of the shared host: `sudo install -D -m 644 infra/shared-host/closari-devnet-limits.conf /etc/systemd/system/closari-devnet.service.d/limits.conf && sudo systemctl daemon-reload && sudo systemctl restart closari-devnet`. Check with `systemctl show closari-devnet -p MemoryMax -p CPUQuotaPerSecUSec`.
+2. Copy `infra/shared-host/testnet.env.example` to `/opt/closari/testnet.env` (mode 600). Fill in `FACTORY_ADDRESS` (from `/opt/closari/devnet/deploy.log`) and `SITE_ORIGINS` (every origin the site is served from). Give the faucet a key of its own without printing it: delete the empty `FAUCET_PRIVATE_KEY=` line, then `printf 'FAUCET_PRIVATE_KEY=0x%s\n' "$(openssl rand -hex 32)" >> /opt/closari/testnet.env`.
+3. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `infra/shared-host/closari-testnet.service`, install it in `/etc/systemd/system/`, then `sudo systemctl daemon-reload && sudo systemctl enable --now closari-testnet`. The log line `testnet gateway started` (`journalctl -u closari-testnet -n 5`) names the faucet's address. A refusal to start is one line that says why.
+4. Give the faucet test ETH, from the host: `cast rpc anvil_setBalance <faucet address> 0x21e19e0c9bab2400000 --rpc-url http://127.0.0.1:18545` (10,000 test ETH, close to 200,000 payments). It mints its test USDG itself.
+5. Add the two zone lines and the location of `infra/shared-host/nginx-closari-testnet.conf` by hand, then `sudo nginx -t && sudo systemctl reload nginx`.
+6. Check from another computer. `eth_chainId` answers `0x7a69`; the other two must answer with error `-32601`:
+
+       rpc() { curl -s https://<domain>/testnet/rpc -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[]}"; echo; }
+       rpc eth_chainId; rpc anvil_nodeInfo; rpc eth_accounts
+
+   `curl -m 5 http://<domain>:18545` must fail to connect.
+7. Build the site with `VITE_CLOSARI_CHAIN_ID=31337`, `VITE_CLOSARI_RPC_URL=https://<domain>/testnet/rpc` and `VITE_CLOSARI_FAUCET_URL=https://<domain>/testnet/faucet` (next section).
+
+After `REDEPLOY=1` every balance is gone, the faucet's too. `deploy.sh` refuses to reset while `closari-testnet` runs: stop it with the indexer and the API. Afterwards check `FACTORY_ADDRESS` in `testnet.env` (`WITH_M5A=1` writes it), repeat step 4 (the faucet's address stays the same) and start the gateway last. The faucet's list of the day starts anew with the new chain.
+
+Switches: `sudo systemctl stop closari-testnet` closes the network to visitors at once and leaves the keeper, the indexer and the API running. An empty `FAUCET_PRIVATE_KEY` and a restart closes the faucet only.
+
+The API's relay is a second way to the chain. On chain 31337 it refuses signed trades of anvil's ten public accounts, whose keys everyone knows.
+
+Watch while it is public: `du -h /opt/closari/devnet/state.json`, `systemctl status closari-devnet closari-testnet` (memory), and `journalctl -u closari-testnet` for `"level":"error"` (a faucet with too little test ETH says so). anvil never forgets a block, so its memory and `state.json` only grow; a `REDEPLOY=1` starts small again.
+
 ### Site security headers and live build variables
 
 Every `apps/site` build writes `dist/security-headers.conf`: nginx `add_header ... always;` lines for the Content-Security-Policy and the other headers, produced by `apps/site/security-headers.mjs` (the same builder serves the dev and preview servers). A paper build gets `connect-src 'self'`. A live build adds exactly its API origin, the matching websocket origin and its RPC origin, so the file is specific to that build: include it in the vhost in place of the paper lines in `infra/shared-host/nginx-closari.conf` (an `add_header` inside a location replaces the server-level set, so repeat it in every location). The inline theme script is allowed by its SHA-256 hash, which changes if that script changes, so always use the file from the build you publish.
@@ -240,6 +265,7 @@ A live build reads these at build time (`VITE_` values are public, never put a s
 | `VITE_CLOSARI_CHAIN_ID` | `4663`, or `31337` for the devnet |
 | `VITE_CLOSARI_RPC_URL` | `https://<rpc-host>` |
 | `VITE_CLOSARI_FACTORY` | `MarketFactory` address |
+| `VITE_CLOSARI_FAUCET_URL` | Optional, chain 31337 only: the test network's faucet, on the same origin as the RPC URL |
 | `VITE_CLOSARI_EXPLORER_URL` | Optional explorer base URL |
 | `VITE_CLOSARI_BUILDER` | Optional builder address |
 | `VITE_WALLETCONNECT_PROJECT_ID` | Reserved, unused in M5b |
