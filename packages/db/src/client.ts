@@ -30,6 +30,56 @@ export function openDb(
   return { sql, db: drizzle(sql, { schema }), close: () => sql.end({ timeout: 5 }) };
 }
 
+/** What a connection opened by `openListener` reports. */
+export type ListenerEvents = {
+  onNotify(payload: string): void;
+  /** The connection closed by itself. It stays closed: whether and when to listen again is up to its owner. */
+  onClose(error: Error): void;
+};
+export type Listener = {
+  /** Resolves once the LISTEN is in place; rejects when it could not be placed. */
+  ready: Promise<void>;
+  /** Drops the connection at once, also one that no longer answers. Nothing is reported after it. */
+  end(): Promise<void>;
+};
+
+/**
+ * LISTEN on `channel` over a connection of its own, outside every pool. postgres.js's own `sql.listen` keeps its
+ * connection to itself and reconnects as it sees fit, so one that died in silence could not be ended from outside.
+ */
+export function openListener(
+  url: string,
+  channel: string,
+  on: ListenerEvents,
+  opts: { app?: string } = {},
+): Listener {
+  let ended = false;
+  const sql = postgres(url, {
+    max: 1,
+    // The library would otherwise replace the connection after 30 to 60 minutes, and notifications with it.
+    max_lifetime: null,
+    idle_timeout: null,
+    fetch_types: false,
+    onnotice: () => {},
+    onnotify: (_channel, payload) => {
+      if (!ended) on.onNotify(payload);
+    },
+    onclose: (_id, error) => {
+      if (!ended) on.onClose(error);
+    },
+    connection: { application_name: opts.app ?? "closari-listen" },
+  });
+  const ready = sql`listen ${sql(channel)}`.then(() => {});
+  ready.catch(() => {}); // the owner may end it before it waits for it
+  return {
+    ready,
+    end() {
+      ended = true;
+      return sql.end({ timeout: 0 });
+    },
+  };
+}
+
 /** A raw-`sql` fragment: JSON text cast to jsonb (bigints become decimal strings). */
 export const jsonb = (sql: Sql, v: unknown) => sql`${JSON.stringify(jsonSafe(v))}::jsonb`;
 /** A raw-`sql` fragment: a uint256 or int256 as its decimal string cast to numeric. Not a JS number: it can
