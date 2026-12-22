@@ -92,6 +92,19 @@
         "vite": "7.2.2",
       },
     },
+    "apps/testnet": {
+      "name": "@closari/testnet",
+      "version": "0.0.0",
+      "dependencies": {
+        "@closari/api": "workspace:*",
+        "@closari/service": "workspace:*",
+        "viem": "2.58.4",
+      },
+      "devDependencies": {
+        "@closari/core": "workspace:*",
+        "@closari/keeper": "workspace:*",
+      },
+    },
     "contracts": {
       "name": "@closari/contracts",
       "version": "0.0.0",
@@ -171,6 +184,8 @@
     "@closari/service": ["@closari/service@workspace:packages/service"],
 
     "@closari/site": ["@closari/site@workspace:apps/site"],
+
+    "@closari/testnet": ["@closari/testnet@workspace:apps/testnet"],
 
     "@drizzle-team/brocli": ["@drizzle-team/brocli@0.10.2", "", {}, "sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w=="],
 

@@ -19,6 +19,7 @@ describe("loadApiConfig", () => {
     ]);
     expect([c.relayEnabled, c.relayPerAccountDay, c.relayDailyMax]).toEqual([true, 20, 500]);
     expect(c.relayerPrivateKey).toBeUndefined();
+    expect(c.relayPublicTestAccounts).toBe(false);
   });
   test("relay gas: a 600,000 ceiling and a daily gas cap on by default (RELAY_DAILY_MAX × RELAY_MAX_GAS × 1 gwei)", () => {
     const c = loadApiConfig(base);

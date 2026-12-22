@@ -1,0 +1,41 @@
+# Closari's public test network gateway on 127.0.0.1:18650 (apps/testnet), behind the host's nginx
+# (nginx-closari-testnet.conf). It is the only way from outside to the devnet's anvil. Install by hand, after review,
+# with __USER__, __REPO__, __BUN__ and __ENV__ filled in. The env file holds the faucet's own key, which has a value on
+# the test network only, and lives outside the repository (mode 600).
+#
+# PartOf: stopping or restarting the devnet stops or restarts the gateway too, so it never serves a chain it did not
+# check. After a stop of the devnet (REDEPLOY=1) start it again by hand, once the contracts are there.
+[Unit]
+Description=Closari test network gateway
+After=network.target closari-devnet.service
+PartOf=closari-devnet.service
+
+[Service]
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=NODE_ENV=production
+EnvironmentFile=__ENV__
+ExecStart=__BUN__ run apps/testnet/src/main.ts
+Restart=always
+RestartSec=10
+# This service answers strangers on a host shared with other projects: it may use little, reach loopback only, and
+# write nothing but its own folder (/var/lib/closari-testnet, the faucet's list of the day).
+MemoryMax=384M
+CPUQuota=100%
+TasksMax=128
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+StateDirectory=closari-testnet
+StateDirectoryMode=0700
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

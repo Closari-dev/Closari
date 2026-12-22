@@ -11,6 +11,7 @@ const cfg: LiveConfig = {
   rpcUrl: "http://127.0.0.1:18701",
   factory: "0x0000000000000000000000000000000000000001",
   explorerUrl: null,
+  faucetUrl: null,
   builder: "0x0000000000000000000000000000000000000002",
   walletConnectProjectId: null,
 };
@@ -125,12 +126,31 @@ describe("session", () => {
     expect(add?.params).toEqual([
       {
         chainId: "0x7a69",
-        chainName: "Local devnet",
+        chainName: "Closari test network",
         nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
         rpcUrls: [cfg.rpcUrl],
         blockExplorerUrls: undefined,
       },
     ]);
+  });
+  test("addChain gives the wallet the site's RPC URL, whatever chain it is on, and says how it went", async () => {
+    let refuse = false;
+    const f = fakeProvider({
+      ...happy(),
+      wallet_addEthereumChain: () => {
+        if (refuse) throw { code: 4001 };
+        return null;
+      },
+    });
+    const s = createSession(cfg, fakeDiscovery([wallet(f.provider)]), memStore());
+    expect(await s.addChain()).toBe(false); // no wallet yet
+    await s.connect("io.test");
+    expect(await s.addChain()).toBe(true);
+    const add = f.calls.find((c) => c.method === "wallet_addEthereumChain");
+    expect(add?.params).toMatchObject([{ chainId: "0x7a69", rpcUrls: [cfg.rpcUrl] }]);
+    refuse = true;
+    expect(await s.addChain()).toBe(false);
+    expect(s.state().error).toBe("Cancelled in the wallet");
   });
   test("a rejected connect sets the error", async () => {
     const f = fakeProvider({
