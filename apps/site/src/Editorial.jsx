@@ -265,17 +265,19 @@ function Protocol() {
           Closari is designed for daily markets on tokenized stocks. Each one
           gives a closing price a question to answer.
         </p>
-        <p>
-          Take a position above a strike or inside a range. The market maker
-          quotes shares in USDG until the US market opens at 9:30 ET. The result
-          comes after the close.
-        </p>
-        <p>
-          The guardian of the markets belongs to the same team that funds the
-          pool. It can void a market before its trading ends: every share is
-          then paid at its average price since the listing, and the fees come
-          back.
-        </p>
+        <div>
+          <p>
+            Take a position above a strike or inside a range. The market maker
+            quotes shares in USDG until the US market opens at 9:30 ET. The
+            result comes after the close.
+          </p>
+          <p>
+            The guardian of the markets belongs to the same team that funds the
+            pool. It can void a market before its trading ends: every share is
+            then paid at its average price since the listing, and the fees come
+            back.
+          </p>
+        </div>
       </div>
       <figure className="hall-panorama">
         <img

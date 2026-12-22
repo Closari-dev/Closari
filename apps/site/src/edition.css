@@ -287,7 +287,7 @@ body:has(.inner) {
 .body-section p,
 .doc-links p,
 .phase-content > p:not(.eyebrow),
-.protocol-leads p + p {
+.protocol-leads div p {
   color: var(--muted);
 }
 .market-index.grid .market-card,

@@ -499,7 +499,12 @@
   letter-spacing: -0.035em;
   line-height: 1.34;
 }
-.protocol-leads p + p {
+.protocol-leads div {
+  display: grid;
+  gap: 0.8em;
+  font-size: clamp(18px, 1.55vw, 26px);
+}
+.protocol-leads div p {
   color: var(--muted);
 }
 .chapter-index > a,
