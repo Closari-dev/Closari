@@ -69,7 +69,7 @@ export const shortRetryDelayS = (n: number) =>
  *  the earliest failure is rethrown, so the loop logs the run as failed. The loop's own alert (`jobFailed:bundles`,
  *  three failed runs in a row) does not see one day that keeps failing: the day is in backoff on the next tick, which
  *  then has nothing due and passes. So failures are counted per day here, and the third in a row raises
- *  `proofBuildFailing`, which resolves when the day builds. */
+ *  `proofBuildFailing`, which resolves when the day builds or is no longer due. */
 export const bundleJob: Job = {
   name: "bundles",
   everyMs: 0,
@@ -99,6 +99,10 @@ export const bundleJob: Job = {
       where s.kind = 0 and s.final and (b.token is null or ${stale} or ${later} or ${short})
       order by (b.token is not null), b.built_at, s.day_id, s.token
       limit ${WINDOW}`)) as unknown as Row[];
+    const failingKey = (r: Row) => `proofBuildFailing:${toAddress(r.token)}:${r.day_id}`;
+    // A day that is no longer due (say the expected level went down with RPC_ARCHIVE) never builds to clear its alert.
+    if (due.length < WINDOW)
+      await ix.alerts.settle("proofBuildFailing:", new Set(due.map(failingKey)));
     const now = Date.now();
     const todo = due
       .filter((r) => {
@@ -112,7 +116,7 @@ export const bundleJob: Job = {
     for (const r of todo) {
       const token = toAddress(r.token);
       const key = `${token}|${r.day_id}`;
-      const failing = `proofBuildFailing:${token}:${r.day_id}`;
+      const failing = failingKey(r);
       try {
         const res = await buildBundle(ix, token, r.day_id);
         book.failing.delete(key);

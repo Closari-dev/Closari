@@ -18,7 +18,7 @@ Every final day gets a settlement record (Chainlink round evidence), verified at
 
 The monitor reads each listed asset's Chainlink proxy on its own loop and checks every settlement record. Alert lines carry the code below; `GET /v1/status` lists the open ones.
 
-A feed that cannot be read (an RPC error) holds back no other feed; three failed runs in a row raise `jobFailed:monitor.feeds`. A feed alert resolves only when the feed is measured again: while its proxy cannot be read, or its step has not been measured since a restart, its open alerts stay as they are.
+A feed that cannot be read (an RPC error) holds back no other feed; three failed runs in a row raise `jobFailed:monitor.feeds`. A feed alert resolves only when the feed is measured again: while its proxy cannot be read, or its step has not been measured since a restart, its open alerts stay as they are. `feedStale` also resolves when the session ends.
 
 | Code                   | Severity     | Raised when                                                                                                                                 |
 | ---------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -30,4 +30,4 @@ A feed that cannot be read (an RPC error) holds back no other feed; three failed
 | `proofLevelShortfall`  | warn         | A record passed every check it ran but stopped below the level the indexer's RPC should reach (a read failed); it is rebuilt with a backoff |
 | `proofLevelSameBlock`  | info or warn | A record stopped at level 2 because the settlement block itself changed the feed's latest round (info) or the token's state (warn)          |
 | `proofLevelStuck`      | warn         | A record that failed a check or stopped below the expected level reached the rebuild cap (8); see the SQL above to queue it again           |
-| `proofBuildFailing`    | warn         | A day's record failed to build three times in a row (its evidence could not be read); it resolves when the day builds                       |
+| `proofBuildFailing`    | warn         | A day's record failed to build three times in a row (its evidence could not be read); it resolves when the day builds or is no longer due                       |

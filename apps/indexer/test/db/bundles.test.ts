@@ -502,6 +502,32 @@ describe.skipIf(noPg())("Chainlink round evidence bundles (spec §11.4, §11.5)"
     }
   });
 
+  test("proofBuildFailing resolves when its day is no longer due: a restart without the archive RPC", async () => {
+    const { t } = await seeded();
+    dbs.push(t);
+    const open = () =>
+      t.sql`select key from alerts where code = 'proofBuildFailing' and resolved_at is null`;
+    await t.sql`update proof_bundles set built_at = now() - interval '1 day'`;
+    const evidence = scenarioEvidence(true);
+    evidence.state.fail.add(S.closeRound);
+    const archive = await testCtx(t, scenarioReader(), { evidence, archive: true });
+    let clock = Date.now();
+    try {
+      for (let s = 0; s <= 90; s += 10) {
+        setSystemTime(new Date(clock + s * 1_000));
+        await bundleJob.run(archive).catch(() => {});
+      }
+      expect(await open()).toHaveLength(1); // level 2 falls short of the archive's 3, and its rebuild fails
+      clock += 100_000;
+      setSystemTime(new Date(clock));
+      await bundleJob.run(await testCtx(t, scenarioReader(), { evidence }));
+      expect((await stored(t)).level).toBe(2);
+      expect(await open()).toHaveLength(0);
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("an RPC read that fails while verifying stops at level 1: a level shortfall, never the critical recompute alert", async () => {
     const evidence = scenarioEvidence();
     evidence.latestRoundData = async () => {
