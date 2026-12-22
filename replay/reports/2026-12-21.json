@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "window": {
     "from": "2026-11-06",
     "end": "2026-12-21",
@@ -11,8 +11,8 @@
       "manifestSha256": "16e7cb55c9592b2cf8ff3ff6dc2e03a05440aba9867f02c1852f1693f33c7c44"
     },
     "contracts": {
-      "commit": "d36786e88e0c74f4e6c63b7629a66b1dcc6a7abd",
-      "tree": "ea80594bcc7fabbc2aeba0a4f8b66dc4f47c0999"
+      "commit": "2f3f8fda4bbed9cab9ee620e302f0a1ad658d1d6",
+      "tree": "67b31331773b3337f69dc060cef36866cfa52b26"
     }
   },
   "passed": {
@@ -99,45 +99,26 @@
         },
         {
           "id": "pool-loss-above-budget",
-          "name": "Simulated markets that cost the pool more than their budget",
+          "name": "Budget gate: simulated markets that could cost the pool more than their budget",
           "rule": "at most",
           "unit": "count",
           "limit": 0,
-          "value": null,
-          "basis": "the trading simulation is not built yet",
-          "status": "not measured"
+          "value": 0,
+          "basis": "270 simulated markets, at every moment and for every result",
+          "status": "pass"
         }
       ],
-      "halt": {
-        "above": [
-          {
-            "minutesBefore": 10,
-            "markets": 178,
-            "resolved": 161,
-            "decided": 155
-          },
-          {
-            "minutesBefore": 30,
-            "markets": 178,
-            "resolved": 161,
-            "decided": 154
-          }
-        ],
-        "range": [
-          {
-            "minutesBefore": 10,
-            "markets": 89,
-            "resolved": 72,
-            "decided": 66
-          },
-          {
-            "minutesBefore": 30,
-            "markets": 89,
-            "resolved": 72,
-            "decided": 65
-          }
-        ],
-        "recommendation": "15:50"
+      "decided": {
+        "above": {
+          "markets": 178,
+          "resolved": 161,
+          "decided": 113
+        },
+        "range": {
+          "markets": 89,
+          "resolved": 72,
+          "decided": 33
+        }
       },
       "byStock": [
         {
@@ -436,45 +417,26 @@
         },
         {
           "id": "pool-loss-above-budget",
-          "name": "Simulated markets that cost the pool more than their budget",
+          "name": "Budget gate: simulated markets that could cost the pool more than their budget",
           "rule": "at most",
           "unit": "count",
           "limit": 0,
-          "value": null,
-          "basis": "the trading simulation is not built yet",
-          "status": "not measured"
+          "value": 0,
+          "basis": "2520 simulated markets, at every moment and for every result",
+          "status": "pass"
         }
       ],
-      "halt": {
-        "above": [
-          {
-            "minutesBefore": 10,
-            "markets": 708,
-            "resolved": 610,
-            "decided": 589
-          },
-          {
-            "minutesBefore": 30,
-            "markets": 708,
-            "resolved": 610,
-            "decided": 584
-          }
-        ],
-        "range": [
-          {
-            "minutesBefore": 10,
-            "markets": 354,
-            "resolved": 256,
-            "decided": 236
-          },
-          {
-            "minutesBefore": 30,
-            "markets": 354,
-            "resolved": 256,
-            "decided": 231
-          }
-        ],
-        "recommendation": "15:50"
+      "decided": {
+        "above": {
+          "markets": 708,
+          "resolved": 610,
+          "decided": 468
+        },
+        "range": {
+          "markets": 354,
+          "resolved": 256,
+          "decided": 138
+        }
       },
       "byStock": [
         {
@@ -701,8 +663,7 @@
   },
   "unknownTokenDays": [],
   "notMeasured": [
-    "What the pool gains and loses for each market, by fee and budget: this needs the trading simulation.",
-    "The bounties and the gas of a day: this needs the trading simulation and the keeper's gas report.",
+    "The bounties and the gas of a day.",
     "The prices that a void market pays: nobody trades in the logic replay.",
     "Whether the pool has room for every market of a day: the replay's pool is made large enough.",
     "The token's price against the share's: no file with share closes was supplied."
