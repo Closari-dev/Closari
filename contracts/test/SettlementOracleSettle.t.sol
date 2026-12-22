@@ -184,7 +184,7 @@ contract SettlementOracleSettleTest is SettlementFixture {
     function test_settle_staleDay_voidsEveryMarket() public {
         uint80 rid = _listAndFundFromRoundAt(P, FC - 87_301); // the listing's round stays the last before the bell
         mk = factory.marketsOf(address(nvda), FRI);
-        vm.warp(FC + 5);
+        vm.warp(FS);
         _settle(rid);
         _settleAll();
         for (uint256 i; i < mk.length; ++i) {

@@ -126,6 +126,45 @@ contract SettlementOraclePropsTest is SettlementFixture {
         assertEq(_close().roundId, s.close);
     }
 
+    /// C31: when an aggregator hides new rounds from this proxy for any cutoff up to SETTLE_DELAY, the outcome is the
+    /// same as when it hides nothing. Up to C + SETTLE_DELAY every hint is TooEarly; at any second of the window, the
+    /// earliest one included, the close round settles and any other hint reverts with its §4.2 error.
+    /// forge-config: default.fuzz.runs = 256
+    /// forge-config: release.fuzz.runs = 100000
+    function testFuzz_visibility_anyCutoffUpToSettleDelay_sameCloseRound(
+        uint256 seed,
+        uint256 hintSeed,
+        uint256 cutoff1,
+        uint256 cutoff2,
+        uint256 dt
+    ) public {
+        _listAndFund();
+        Shape memory s = _shape(seed);
+        uint256 d = so.SETTLE_DELAY();
+        feed.phaseAggregators(1).setVisibilityDelay(_cutoff(cutoff1, d));
+        if (s.cur == 2) feed.setVisibilityDelay(_cutoff(cutoff2, d));
+        uint256 p = bound(uint64(hintSeed), 0, s.cur + 1);
+        uint256 r = bound(uint64(hintSeed >> 64), 0, s.maxRound + 1);
+        uint80 hint = _id(p, r);
+        vm.warp(FC + bound(uint64(hintSeed >> 128), 0, d));
+        vm.prank(keeper);
+        vm.expectRevert(ISettlementOracle.TooEarly.selector);
+        so.settleClose(address(nvda), FRI, hint);
+        vm.warp(FC + (dt % 2 == 0 ? d + 1 : bound(dt, d + 1, so.SETTLE_WINDOW())));
+        if (hint != s.close) {
+            vm.prank(keeper);
+            vm.expectRevert(_wrongHintError(s, p, r));
+            so.settleClose(address(nvda), FRI, hint);
+        }
+        _settleAs(keeper, s.close);
+        assertEq(_close().roundId, s.close);
+    }
+
+    /// @dev 0 to `d` seconds; one in two is `d` itself.
+    function _cutoff(uint256 x, uint256 d) internal pure returns (uint64) {
+        return uint64(x % 2 == 0 ? d : bound(x, 0, d));
+    }
+
     /// I18: the stored result is the same whoever calls; only the bounty's recipient differs.
     /// forge-config: default.fuzz.runs = 256
     /// forge-config: release.fuzz.runs = 100000
@@ -133,7 +172,7 @@ contract SettlementOraclePropsTest is SettlementFixture {
         vm.assume(who != address(0) && who != address(vm));
         _listAndFund();
         uint80 rid = _roundAt(bound(answer, -1e9, 1e13), FC - bound(age, 0, 100_000));
-        vm.warp(FC + 5);
+        vm.warp(FS);
         uint256 snap = vm.snapshotState();
         _settleAs(keeper, rid);
         bytes32 byKeeper = keccak256(abi.encode(_close()));
