@@ -113,6 +113,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C37 | No listing in the last hour before the halt | `listDay` reverts `TooLate` when `block.timestamp + 3,600 ≥ openTs` (`NO_LISTING_BEFORE_HALT`). Replaces C35's cutoff | launch decision, 2026-12-23 |
 | C38 | One depositor | Only `HousePool.depositor()` may deposit, as `msg.sender` of `deposit` or as `from` of `depositWithAuthorization`; everybody else gets `NotDepositor`. It is a constructor argument and cannot be changed. The team funds the pool. Shares, exits and the queue stay as they were | M7 §3.4 (anyone); launch decision, 2026-12-23 |
 | C39 | Budget cap | The hard cap of `maxBudgetBps` is 500 (one market may take up to 5% of the pool). It holds for a pool that its own team funds: a pool open to others must not use this version's limits without a new decision | M7 §3.1 (200); launch decision, 2026-12-23 |
+| C40 | USDG sent by a plain transfer | `HousePool.bookTransfer()`, for the depositor only, books it as the pool's cash and mints no shares. It needs at least 1e6 shares (`TooFewShares`) and something to book (`ZeroAmount`). §8.1 | such USDG was lost; launch decision, 2026-12-23 |
 
 ## 4. The close rule
 
@@ -453,7 +454,7 @@ calendar are unchanged.
 
 **Who funds the pool (C38).** The Closari team. `HousePool.depositor()` is set at deployment, for good. What else reaches
 the pool mints no shares: fees (`addFees`, from the router only), what a swept market returns, and USDG sent to the
-address, which is not booked at all. The depositor may name any receiver for its shares, and shares can be transferred, so
+address by a plain transfer, which counts only once the depositor books it (C40). The depositor may name any receiver for its shares, and shares can be transferred, so
 others can hold shares, but nobody else can put money in.
 
 - A deposit by signature needs a signature of the depositor in the `v, r, s` form, which a contract wallet cannot give: a
@@ -461,7 +462,16 @@ others can hold shares, but nobody else can put money in.
   signed window and nothing else. The nonce binds receiver, amount and `minShares`; the USDG moves only into the pool; a
   worse price than `minShares`, a closed pool and an expired window refuse. Sign with a short window, and cancel with
   USDG's `cancelAuthorization`.
-- The depositor cannot be replaced. If it is lost, the pool takes no new money; exits, trading and settlement go on.
+- The depositor cannot be replaced. If it is lost, the pool takes no new money, while exits, trading and settlement go on.
+  The pool's money belongs to the holders of its shares: if the lost address holds them too, their part cannot be taken
+  out by anybody.
+- **A plain transfer (C40).** Anyone can send USDG to the pool, and it is not counted: no price moves and no share is
+  minted. `bookTransfer()` counts it, for all shares alike, queued ones included. It is not a deposit: when others hold
+  shares, they get their part of it. Because it gives nobody a new claim, it is allowed while markets are live and while
+  deposits are frozen. Budgets in the markets and payouts still owed are never counted. It refuses while fewer than 1e6
+  shares exist, because the 1,000 dead shares, which nobody owns, would take a real part of the money: deposit, then book.
+  That order also keeps a stranger's gift out of the deposit's price; booked before it, the gift raises the price of a
+  share, and `minShares` holds.
 
 **The budget cap (C39).** One market may take up to 5% of the pool, and all live markets together at most 50%. The most a
 market can lose is its budget, whatever the pool's size (M2 §3), so the cap decides how large the pool must be, not
@@ -476,7 +486,7 @@ money, which is why the limits of this version must not be used for one without 
 | `SettlementOracle.sol` | Rewritten close path: `settleClose` (§4), `voidExpired`, `settleMarkets` with the band; open path removed; no `IPyth`; constructor `(factory, router, timelock)`. Constants: `SETTLE_DELAY = 300` (C31), `SETTLE_WINDOW = 7,200`, `MAX_BOUNTY = 5e6`, `CL_GAS = 200,000`, `JUMP_FACTOR = 2`. Removed: `CONF_MAX_BPS`, `CL_FRESH`, `CL_DIVERGE_BPS`, `IMPROVE_WINDOW`, `OPEN_WINDOW`. Storage per day: `CloseResult` plus `batchPaid` |
 | `MarketFactory.sol` | `Params.pyth` removed; `listDay` non-payable with the §8 reference, which is the proxy's latest round and uses no multiplier (C15, C32); no listing in the last hour before the open or later (C35, C37), `haltTs = openTs` (C36), no listing while deposits are frozen (`SweepsPending`, C34) or while a budget has no room yet (C33); `DayInfo` changes (§10.2); template without `upDown`, `_setTemplate` requires a non-empty strike or edge list; skip reason 6; reason 5 never emitted; UP/DOWN never created |
 | `LMSRMarket.sol` | `setOpenReference`, the open checkpoint and the `AwaitingOpen` pause removed. `checkpoints()` keeps its shape: `ts[1]` is always 0. The late-hour cap and `lateBought` removed (C36) |
-| `HousePool.sol` | Fifth constructor argument `depositor`, the view `depositor()` and the error `NotDepositor` (C38); `MAX_BUDGET_BPS_CAP = 500` (C39) |
+| `HousePool.sol` | Fifth constructor argument `depositor`, the view `depositor()` and the error `NotDepositor` (C38); `bookTransfer()` with `TransferBooked`, `TooFewShares` and `MIN_SHARES_TO_BOOK` (C40); `MAX_BUDGET_BPS_CAP = 500` (C39) |
 | `lib/MarketSettlement.sol` | `validateConfig` rejects `Kind.UPDOWN`; the UP/DOWN void window goes; `checkVoid` accepts from the oracle `TIE_ZONE, CORP_ACTION, ORACLE_PAUSED, NO_PRICE, BAD_PRICE, STALE` at or after `haltTs`, `GUARDIAN` from the factory before it, and rejects 0, 1, 2, 7 and anything above 10 (`BadReason`) |
 | `StockTokenAllowList.sol` | New `Asset` (§10.4); `setAsset` checks (C16) |
 | `lib/Constants.sol` | `HALT_BEFORE_CLOSE` and `LATE_HOUR` removed (C36). Adds `CL_STALE_MAX = 87_300`, `MIN_TIE_BAND_BPS = 25`, `MAX_TIE_BAND_BPS = 200` |
@@ -528,7 +538,10 @@ last second that lists has its whole fee ramp and 60 minutes of void average; th
 from the open to the result every buy, sell and guardian void refuses while the day still settles at the bell; a pause
 during the session voids at the averages of the hour before the open, and without one the last round settles; nobody but
 the depositor deposits, directly or by signature, in the unit tests and in the pool campaign; a signed deposit relayed late
-is bounded; fees, sweeps and plain transfers mint no shares; the budget cap refuses 501.
+is bounded; fees, sweeps and plain transfers mint no shares; the budget cap refuses 501. A plain transfer (C40): booked by
+the depositor alone, exact to the unit beside budgets and owed payouts, during the freeze and with a queue, refused
+without shares and with nothing to book, never lowering the cash; the pool campaign checks after every step that the
+pool's balance is its cash, what it owes and the gifts nobody has booked.
 
 ## 10. Interfaces
 
@@ -753,6 +766,13 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 - Affects: M4 keeper (listing cutoff), M5a and M5b (halt texts, the state between 9:30 and the result, deposits), M6 (halt
   texts, deposit tools), M7 (who may deposit, the cap), M8 deploy (`HousePool`'s fifth constructor argument, limits), M8a
   replay (the halt).
+
+#### 2026-12-23 — IMarketFactory.DayInfo.openTs: comment only
+
+- Change: NatSpec only, no ABI change. The comment said `openTs` is for "display and calendar only". Since C36 it is every
+  market's `haltTs`: trading ends then.
+- Why: the comment was wrong after the entry before this one (review of the launch version).
+- Affects: nobody; readers of the source.
 
 ## 11. Off-chain changes
 
