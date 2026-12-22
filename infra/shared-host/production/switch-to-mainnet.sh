@@ -19,7 +19,11 @@ need_root
 same() { [ -n "$1" ] && [ "$1" = "$2" ]; }
 lower() { tr '[:upper:]' '[:lower:]'; }
 owned_by_root() { [ -d "$1" ] && [ "$(stat -c %U "$1")" = root ] && [ -z "$(find "$1" -maxdepth 1 -perm /022 -not -type l -print -quit)" ]; }
-clean_checkout() { [ -d "$REPO/.git" ] && [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]; }
+# The files that differ from the commit, by name. A git that fails is no clean checkout.
+local_changes() {
+  if [ ! -d "$REPO/.git" ]; then say "no checkout"; return 0; fi
+  git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null || say "git does not answer"
+}
 right_bun() { same "$("$BUN" --version)" "$(cat "$REPO/.bun-version")"; }
 no_groups() { id closari && [ -z "$(id -nG closari | tr ' ' '\n' | grep -xE 'docker|sudo|adm|wheel' || true)" ]; }
 no_login() { [ "$(getent passwd closari | cut -d: -f7)" = /usr/sbin/nologin ]; }
@@ -53,7 +57,8 @@ service_check() {
 
 step "What must hold"
 need "the checkout $REPO, owned by root and writable by nobody else" owned_by_root "$REPO"
-need "the checkout has no local changes" clean_checkout
+changes=$(local_changes | head -n 5 | paste -sd ' ' -)
+need "the checkout has no local changes${changes:+ ($changes)}" test -z "$changes"
 need "contracts/deployments/4663.json (the mainnet deploy wrote it)" test -s "$DEPLOYED"
 need "$BUN in the version of .bun-version" right_bun
 need "the dependencies are installed" test -d "$REPO/node_modules"

@@ -144,3 +144,19 @@ describe("deploy.sh", () => {
     for (const t of [text, ...mainnet]) expect(t).not.toMatch(/PASSWORD '/);
   });
 });
+
+test("the programs of the workspaces are executable: bun install makes them so, and git would call that a local change", () => {
+  const git = (...args: string[]) =>
+    Bun.spawnSync(["git", ...args], { cwd: ROOT })
+      .stdout.toString()
+      .trim()
+      .split("\n");
+  const programs = git("ls-files", "*package.json").flatMap((f) => {
+    const { bin } = JSON.parse(readFileSync(join(ROOT, f), "utf8")) as {
+      bin?: Record<string, string>;
+    };
+    return Object.values(bin ?? {}).map((b) => unix(join(f, "..", b)));
+  });
+  expect(programs).toContain("apps/mcp/src/stdio.ts");
+  for (const line of git("ls-files", "-s", "--", ...programs)) expect(line).toStartWith("100755 ");
+});

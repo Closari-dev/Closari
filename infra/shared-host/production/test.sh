@@ -75,7 +75,7 @@ echo "nginx $* active=$(readlink /etc/nginx/closari/active)" >>/tmp/calls
 E
   stub git <<'E'
 #!/usr/bin/env bash
-case "$*" in *status*) cat /tmp/git-status 2>/dev/null ;; *rev-parse*) echo abc123 ;; esac
+case "$*" in *status*) [ ! -e /tmp/git-silent ] || exit 128; cat /tmp/git-status 2>/dev/null; true ;; *rev-parse*) echo abc123 ;; esac
 E
   stub curl <<'E'
 #!/usr/bin/env bash
@@ -104,7 +104,7 @@ E
 
 # The host as it is today: the devnet and its services run, beside another project's.
 fresh_host() {
-  rm -rf /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
+  rm -rf /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
     /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
   userdel closari 2>/dev/null
   mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-enabled /etc/systemd/system
@@ -232,7 +232,8 @@ refuses() {
 }
 R=/opt/closari-mainnet/repo
 refuses "no deployment" "4663.json" rm $R/contracts/deployments/4663.json
-refuses "local changes" "no local changes" sh -c 'echo " M x" >/tmp/git-status'
+refuses "local changes" "no local changes ( M apps/x.ts)" sh -c 'echo " M apps/x.ts" >/tmp/git-status'
+refuses "a git that does not answer" "git does not answer" touch /tmp/git-silent
 refuses "another Bun" ".bun-version" sh -c "echo 9.9.9 >$R/.bun-version"
 refuses "a checkout others can write" "writable by nobody else" chmod o+w $R/apps
 refuses "an env file that everybody reads" "keeper.env, root:closari" chmod 644 $E/keeper.env
