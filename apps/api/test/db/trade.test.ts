@@ -211,6 +211,28 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     ).toMatchObject({ code: "RELAY_DUPLICATE" });
   });
 
+  test("a buy signed before the halt and relayed after it says that trading has ended, not that its deadline passed", async () => {
+    const { build, signature } = await signedBuy(acct(9));
+    const mkt = Buffer.from(m0.slice(2), "hex");
+    const at = (await s.deps.chain.head()).timestamp;
+    const [m] = await s.t.sql<
+      { halt_ts: string }[]
+    >`select halt_ts from markets where address = ${mkt}`;
+    await s.t
+      .sql`update markets set halt_ts = to_timestamp(${String(at)}::double precision) where address = ${mkt}`;
+    try {
+      const signed = { intentId: build.intentId, signature };
+      const stale = { ...(build.intent as Record<string, unknown>), deadline: "1" };
+      for (const body of [signed, { intent: stale, mode: "eip3009", signature }])
+        expect(await err(post(s, "/v1/trades/relay", body))).toMatchObject({
+          code: "MARKET_HALTED",
+          details: { haltTs: at },
+        });
+    } finally {
+      await s.t.sql`update markets set halt_ts = ${m?.halt_ts as string} where address = ${mkt}`;
+    }
+  });
+
   test("a bad signature, an expired intent, an unknown market and a sell", async () => {
     const { build, signature } = await signedBuy(acct(9));
     const other = await acct(7).signTypedData(build.typedData as never);

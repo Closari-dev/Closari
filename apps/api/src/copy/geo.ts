@@ -7,4 +7,4 @@ export const GEO_SCOPE = [
   "pool.build for deposits",
 ] as const;
 export const GEO_OPEN =
-  "Reads, quotes, sells, claims, pool withdrawals, intent lookups and the stream stay open everywhere, so a position can always be exited.";
+  "Reads, quotes, sells, claims, pool withdrawals, intent lookups and the stream stay open everywhere: a position can be sold until the market's trading ends and claimed after its result.";

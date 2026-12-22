@@ -22,7 +22,7 @@ import {
   intentJson,
   permit2TypedData,
 } from "./intent.ts";
-import { marketMeta } from "./quote.ts";
+import { assertNotHalted, marketMeta } from "./quote.ts";
 import { bumpReverts, pauseRelay, relayPaused, resetReverts } from "./relay-state.ts";
 import { maybeBroadcast, nodeSawIt, revertOf } from "./revert.ts";
 import { type Call, FeeCapError, GasCeilingError, type Prepared, type TxSender } from "./sender.ts";
@@ -144,6 +144,8 @@ export class RelayService {
     // Only a market the indexer knows: the relayer never pays gas for a call into an arbitrary contract.
     const meta = await marketMeta(sql, t.market);
     const head = await deps.chain.head();
+    // Before the deadline, which ends before the halt: "expired" would send the owner to build the trade again.
+    assertNotHalted(meta, head.timestamp);
     if (BigInt(head.timestamp) >= t.deadline) throw new ApiError("INTENT_EXPIRED");
     const usdg = this.usdg;
     const current = usdg?.eip3009Ready() ? "eip3009" : "permit2";
