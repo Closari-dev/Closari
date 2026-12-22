@@ -16,17 +16,17 @@ describe("alerts", () => {
       fetch: fetchFn,
       clock: () => now,
     });
-    expect(a.raise("balance", null, "keeper balance low", { balance: 5n })).toBe(true);
-    expect(a.raise("balance", null, "keeper balance low")).toBe(false);
+    expect(a.raise("reserved", null, "keeper balance low", { reserved: 5n })).toBe(true);
+    expect(a.raise("reserved", null, "keeper balance low")).toBe(false);
     now += 3_600;
-    expect(a.raise("balance", null, "keeper balance low")).toBe(true);
+    expect(a.raise("reserved", null, "keeper balance low")).toBe(true);
     await Bun.sleep(0);
     expect(posts.length).toBe(2);
     expect(JSON.parse(lines[0] as string)).toMatchObject({
       level: "error",
       msg: "keeper balance low",
-      alert: "balance",
-      balance: "5",
+      alert: "reserved",
+      reserved: "5",
     });
   });
 
@@ -47,11 +47,11 @@ describe("alerts", () => {
       }) as unknown as typeof fetch,
       clock: () => 0,
     });
-    a.raise("balance", null, "m");
+    a.raise("reserved", null, "m");
     await Bun.sleep(5);
     const failed = lines.find((l) => l.includes("alert webhook failed"));
     expect(failed).toBeDefined();
-    expect(JSON.parse(failed as string)).toMatchObject({ alert: "balance", error: "TypeError" });
+    expect(JSON.parse(failed as string)).toMatchObject({ alert: "reserved", error: "TypeError" });
     expect(lines.some((l) => l.includes("SECRET"))).toBe(false);
   });
 });

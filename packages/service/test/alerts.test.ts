@@ -153,7 +153,7 @@ describe("the sink's routing", () => {
     /** One code of each severity. */
     const raiseEach = () => {
       expect(sink.raise("noDayFinal", "0xt:5", "a critical one", { dayId: 5 })).toBe(true);
-      expect(sink.raise("balance", null, "a warn one")).toBe(true);
+      expect(sink.raise("reserved", null, "a warn one")).toBe(true);
       expect(sink.raise("proofLevelSameBlock", "0xt:5", "an info one")).toBe(true);
     };
     return { sink, posts, lines, raiseEach };
@@ -179,13 +179,13 @@ describe("the sink's routing", () => {
       },
       {
         url: WARN,
-        body: { alert: "balance", code: "balance", severity: "warn", msg: "a warn one" },
+        body: { alert: "reserved", code: "reserved", severity: "warn", msg: "a warn one" },
       },
     ]);
     // Every alert is logged, posted or not.
     expect(parsed(k.lines).map((l) => [l.level, l.alert, l.code, l.severity])).toEqual([
       ["error", "noDayFinal:0xt:5", "noDayFinal", "critical"],
-      ["error", "balance", "balance", "warn"],
+      ["error", "reserved", "reserved", "warn"],
       ["error", "proofLevelSameBlock:0xt:5", "proofLevelSameBlock", "info"],
     ]);
   });
@@ -222,12 +222,12 @@ describe("the sink's routing", () => {
     "a post that %s is logged by error name and tried once more; the URL never reaches a line",
     async (_, answer) => {
       const k = setup({ ALERT_WEBHOOK_URL: BOTH }, answer);
-      k.sink.raise("balance", null, "m");
+      k.sink.raise("reserved", null, "m");
       await Bun.sleep(20);
       const failed = parsed(k.lines).filter((l) => l.level === "warn");
       expect(failed.map((l) => [l.msg, l.alert, l.error, l.attempt])).toEqual([
-        ["alert webhook failed", "balance", "TypeError", 1],
-        ["alert webhook failed", "balance", "TypeError", 2],
+        ["alert webhook failed", "reserved", "TypeError", 1],
+        ["alert webhook failed", "reserved", "TypeError", 2],
       ]);
       expect(k.posts).toHaveLength(2);
       expect(k.lines.join("\n")).not.toMatch(/SECRET|hook\.example/);
@@ -238,7 +238,7 @@ describe("the sink's routing", () => {
     "a webhook that answers %d is logged and tried once more",
     async (status) => {
       const k = setup({ ALERT_WEBHOOK_URL: BOTH }, async () => new Response("no", { status }));
-      k.sink.raise("balance", null, "m");
+      k.sink.raise("reserved", null, "m");
       await Bun.sleep(20);
       const failed = parsed(k.lines).filter((l) => l.level === "warn");
       expect(failed.map((l) => [l.msg, l.error, l.attempt])).toEqual([
@@ -255,7 +255,7 @@ describe("the sink's routing", () => {
       { ALERT_WEBHOOK_URL: BOTH },
       async () => new Response("", { status: answers.shift() }),
     );
-    k.sink.raise("balance", null, "m");
+    k.sink.raise("reserved", null, "m");
     await Bun.sleep(20);
     expect(k.posts).toHaveLength(2);
     expect(parsed(k.lines).filter((l) => l.level === "warn")).toHaveLength(1);
@@ -280,10 +280,10 @@ describe("the sink's routing", () => {
     const once = () => sink.raise("dayVoid", "a", "m", {}, { once: true });
     expect([once(), once()]).toEqual([true, false]);
     now += 10 * 86_400;
-    sink.raise("balance", null, "m");
+    sink.raise("reserved", null, "m");
     expect(once()).toBe(false);
     now += 21 * 86_400;
-    sink.raise("balance", null, "m");
+    sink.raise("reserved", null, "m");
     expect(once()).toBe(true);
     for (let i = 0; i < 1_500; i++) sink.raise("dayVoid", String(i), "m");
     expect(sink.sent).toHaveLength(1_000);
@@ -339,7 +339,7 @@ describe("the sink's routing", () => {
     const raise = async () => {
       const fired = [
         sink.raise("noDayFinal", "a", "m", {}, { once: true }),
-        sink.raise("balance", null, "m"),
+        sink.raise("reserved", null, "m"),
       ];
       await Bun.sleep(5);
       return fired;
@@ -350,7 +350,7 @@ describe("the sink's routing", () => {
     expect(await raise()).toEqual([false, false]);
     now = 60;
     expect(await raise()).toEqual([true, true]);
-    expect(posts.sort()).toEqual(["balance", "noDayFinal:a"]);
+    expect(posts.sort()).toEqual(["reserved", "noDayFinal:a"]);
     // It got through: once is once, and an hour is an hour.
     now = 200;
     expect(await raise()).toEqual([false, false]);
