@@ -1,4 +1,4 @@
-import { calendar } from "@closari/core";
+import { calendar, settlement } from "@closari/core";
 import { type Contracts, limiter } from "@closari/service";
 import type { Address, PublicClient } from "viem";
 import {
@@ -65,6 +65,9 @@ export type Snapshot = {
   unlisted: (Session & { token: Address; skipped: boolean })[];
   pool: {
     tradedLive: bigint;
+    /** How many of those are in days that `days` leaves out and that are no fault: trading goes on in them or they can still
+     *  be settled in time. */
+    tradedElsewhere: number;
     maturedQueuePending: boolean;
     reserved: bigint;
     navInstant: bigint;
@@ -263,6 +266,12 @@ export async function takeSnapshot(
   days.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
   candidates.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
 
+  const known = days.flatMap((d) => d.markets).filter((m) => m.live && m.traded).length;
+  const tradedElsewhere =
+    (tradedLive as bigint) > BigInt(known)
+      ? await countElsewhere(reads, sessions, now, days, tokens)
+      : 0;
+
   const session = (dayId: number): Session =>
     all.find((s) => s.dayId === dayId) ?? { dayId, openTs: 0, closeTs: 0 };
   return {
@@ -280,6 +289,7 @@ export async function takeSnapshot(
     unlisted,
     pool: {
       tradedLive: tradedLive as bigint,
+      tradedElsewhere,
       maturedQueuePending: matured as boolean,
       reserved: reserved as bigint,
       navInstant: navInstant as bigint,
@@ -291,6 +301,54 @@ export async function takeSnapshot(
     treasuryOwed: treasuryOwed as bigint,
     sessions: { today: session(today), tomorrow: session(today + 1) },
   };
+}
+
+/** The traded markets that are not swept, in the days that the snapshot does not have: the next one, which trades from its
+ *  listing in the evening on, and those that somebody else listed for a token that TOKENS leaves out. A day whose settle window
+ *  has ended is not among them: it is for old-days.ts to find. */
+async function countElsewhere(
+  r: Reads,
+  sessions: Session[],
+  now: number,
+  days: DaySnap[],
+  tokens: Address[],
+): Promise<number> {
+  const { ctx, read } = r;
+  const { contracts: c, discovery } = ctx;
+  const have = new Set(days.map((d) => dayKey(d.token, d.dayId)));
+  // A day can be listed only once the session before it has closed.
+  const open = sessions.filter(
+    (s, i) => now <= s.closeTs + settlement.SETTLE_WINDOW && (sessions[i - 1]?.closeTs ?? 0) <= now,
+  );
+  const every = [...new Set([...tokens, ...discovery.tokens.keys()])];
+  const counts = await Promise.all(
+    every.flatMap((token) =>
+      open
+        .filter((s) => !have.has(dayKey(token, s.dayId)))
+        .map(async ({ dayId }) => {
+          const { markets } = (await read({
+            address: c.factory,
+            abi: marketFactoryAbi,
+            functionName: "dayInfo",
+            args: [token, dayId],
+          })) as { markets: readonly Address[] };
+          const infos = (await Promise.all(
+            markets
+              .filter((m) => m !== ZERO)
+              .map((m) =>
+                read({
+                  address: c.pool,
+                  abi: housePoolAbi,
+                  functionName: "marketInfo",
+                  args: [m],
+                }),
+              ),
+          )) as (readonly [bigint, bigint, bigint, boolean, boolean])[];
+          return infos.filter(([, , , live, traded]) => live && traded).length;
+        }),
+    ),
+  );
+  return counts.reduce((a, b) => a + b, 0);
 }
 
 async function readDay(r: Reads, token: Address, dayId: number): Promise<DaySnap | null> {

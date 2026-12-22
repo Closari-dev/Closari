@@ -337,6 +337,54 @@ describe("I5: a node that refuses a gap in the nonces", () => {
   }, 30_000);
 });
 
+describe("third look, P2: a healthy evening pages nobody", () => {
+  const lost = (k: Awaited<ReturnType<typeof boot>>) =>
+    k.keys().filter((x) => x.startsWith("marketNotSwept"));
+  /** The day is settled and swept, the next one listed, and somebody trades in it. */
+  async function evening(env: Record<string, string> = {}, tokens = [T1]) {
+    const c = new StubChain(tokens);
+    c.now = 310;
+    const k = await boot(c, env);
+    for (; c.now < 700; c.now += 60) await k.keeper.tick();
+    expect(k.calls()).toContain("listDay");
+    c.trade(addr(0xbb01), c.day(T1, D + 2));
+    return { c, k };
+  }
+  const night = async (c: StubChain, k: Awaited<ReturnType<typeof boot>>, until: number) => {
+    for (; c.now < until; c.now += 600) await k.keeper.tick();
+  };
+
+  test("trades in the next day's markets, through the whole night", async () => {
+    const { c, k } = await evening();
+    await night(c, k, 60_000);
+    expect(lost(k)).toEqual([]);
+  }, 60_000);
+
+  test("a market that is really lost still alerts beside them", async () => {
+    const { c, k } = await evening();
+    c.ghosts = 1;
+    await night(c, k, 6_000);
+    expect(lost(k)).toContain("marketNotSwept");
+    c.ghosts = 0;
+    await k.keeper.tick();
+    expect(k.lines.some((l) => l.msg === "alert resolved" && l.alert === "marketNotSwept")).toBe(
+      true,
+    );
+  }, 60_000);
+
+  test("a day of a stock that TOKENS leaves out, listed by somebody else, is no fault either", async () => {
+    const other = addr(0xa2);
+    const c = new StubChain([T1, other]);
+    c.now = -7_000;
+    const k = await boot(c, { TOKENS: T1 });
+    while (k.keeper.memory().markets === 0) await k.keeper.tick();
+    c.trade(addr(0xbb02), c.day(other));
+    // Until its settle window ends it can be settled in time by whoever listed it.
+    await night(c, k, 7_200);
+    expect(lost(k)).toEqual([]);
+  }, 60_000);
+});
+
 describe("the minor findings", () => {
   test("M1: the offer of an empty transfer stops near the market too", async () => {
     const c = new StubChain();

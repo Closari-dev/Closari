@@ -108,6 +108,7 @@ describe("distribute, sweep, queue", () => {
           snap({
             pool: {
               tradedLive,
+              tradedElsewhere: 0,
               maturedQueuePending: matured,
               reserved: 0n,
               navInstant: 1n,
@@ -172,6 +173,7 @@ describe("listing", () => {
         snap({
           pool: {
             tradedLive: 0n,
+            tradedElsewhere: 0,
             maturedQueuePending: true,
             reserved: 0n,
             navInstant: 1n,
@@ -344,6 +346,7 @@ describe("pushes, delay and backoff", () => {
       treasuryOwed: 1n,
       pool: {
         tradedLive: 0n,
+        tradedElsewhere: 0,
         maturedQueuePending: true,
         reserved: 0n,
         navInstant: 1n,
@@ -411,6 +414,7 @@ describe("pushes, delay and backoff", () => {
       treasuryOwed: 1n,
       pool: {
         tradedLive: 0n,
+        tradedElsewhere: 0,
         maturedQueuePending: true,
         reserved: 0n,
         navInstant: 1n,

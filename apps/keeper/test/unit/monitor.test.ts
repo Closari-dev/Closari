@@ -168,6 +168,7 @@ describe("monitor", () => {
       balance: 1n,
       pool: {
         tradedLive: 0n,
+        tradedElsewhere: 0,
         maturedQueuePending: false,
         reserved: 36n,
         navInstant: 100n,
