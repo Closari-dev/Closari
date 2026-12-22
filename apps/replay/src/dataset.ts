@@ -1,0 +1,240 @@
+// Reads, writes and verifies a replay dataset (M8 spec §6.3). The format is in types.ts.
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { settlement } from "@closari/core";
+import {
+  type BlockRef,
+  type Dataset,
+  type DayBlocks,
+  FORMAT,
+  type Manifest,
+  SETTLE_DELAY,
+  type TokenDay,
+  type TokenRead,
+} from "./types.ts";
+import { type DatasetSession, sessionsForWindow, windowEnding } from "./window.ts";
+
+const MANIFEST = "manifest.json";
+const roundsFile = (ticker: string) => `chainlink/${ticker}.jsonl`;
+const tokensFile = (ticker: string) => `tokens/${ticker}.jsonl`;
+
+const sha256 = (data: string | Uint8Array): string =>
+  new Bun.CryptoHasher("sha256").update(data).digest("hex");
+
+// ------------------------------------------------------------------ write
+
+const json = (v: unknown): string =>
+  JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x));
+
+/** JSON with one line per entry down to `depth` levels, and each deeper value on one line. */
+function pretty(v: unknown, depth: number, pad = ""): string {
+  if (depth === 0 || typeof v !== "object" || v === null) return json(v);
+  const inner = `${pad}  `;
+  const [open, close] = Array.isArray(v) ? "[]" : "{}";
+  const rows = Object.entries(v)
+    .filter(([, x]) => x !== undefined)
+    .map(([k, x]) => {
+      const text = pretty(x, depth - 1, inner);
+      return Array.isArray(v) ? inner + text : `${inner}${json(k)}: ${text}`;
+    });
+  return rows.length === 0 ? `${open}${close}` : `${open}\n${rows.join(",\n")}\n${pad}${close}`;
+}
+const lines = (rows: readonly unknown[]): string => rows.map((r) => `${json(r)}\n`).join("");
+
+/** Every file of the dataset by path, the manifest last. The same dataset always gives the same bytes. */
+export function renderDataset(d: Dataset): Map<string, string> {
+  const files = new Map<string, string>([
+    ["blocks.json", `${pretty(d.blocks, 1)}\n`],
+    ["sessions.json", `${pretty(d.sessions, 1)}\n`],
+  ]);
+  for (const { ticker } of d.manifest.tickers) {
+    files.set(roundsFile(ticker), lines(d.rounds[ticker] ?? []));
+    files.set(tokensFile(ticker), lines(d.tokens[ticker] ?? []));
+  }
+  const hashes = Object.fromEntries(
+    [...files.keys()].sort().map((f) => [f, sha256(files.get(f) as string)]),
+  );
+  return files.set(MANIFEST, `${pretty({ ...d.manifest, files: hashes }, 2)}\n`);
+}
+
+/** Writes the manifest last, so a run that stops half way leaves no dataset that verifies. */
+export function writeDataset(dir: string, d: Dataset): void {
+  for (const [file, text] of renderDataset(d)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  }
+}
+
+// ------------------------------------------------------------------ read
+
+type Row = Record<string, unknown>;
+
+function big(row: Row, key: string, where: string): bigint {
+  const v = row[key];
+  if (typeof v !== "string" || !/^-?\d+$/.test(v))
+    throw new Error(`${where}: ${key} is not a decimal string`);
+  return BigInt(v);
+}
+function int(row: Row, key: string, where: string): number {
+  const v = row[key];
+  if (!Number.isSafeInteger(v)) throw new Error(`${where}: ${key} is not a whole number`);
+  return v as number;
+}
+
+function readLines<T>(dir: string, file: string, parse: (row: Row, where: string) => T): T[] {
+  const text = readFileSync(join(dir, file), "utf8");
+  if (text !== "" && !text.endsWith("\n")) throw new Error(`${file}: the last line is cut off`);
+  return text
+    .split("\n")
+    .slice(0, -1)
+    .map((line, i) => parse(JSON.parse(line) as Row, `${file}:${i + 1}`));
+}
+
+const parseRound = (r: Row, where: string): settlement.Round => ({
+  roundId: big(r, "roundId", where),
+  answer: big(r, "answer", where),
+  startedAt: int(r, "startedAt", where),
+  updatedAt: int(r, "updatedAt", where),
+});
+
+function parseToken(v: unknown, where: string): TokenRead {
+  if (v === "unknown") return v;
+  const r = (v ?? {}) as Row;
+  if (typeof r.oraclePaused !== "boolean")
+    throw new Error(`${where}: oraclePaused is not true or false`);
+  return {
+    uiMultiplier: big(r, "uiMultiplier", where),
+    newUIMultiplier: big(r, "newUIMultiplier", where),
+    effectiveAt: big(r, "effectiveAt", where),
+    oraclePaused: r.oraclePaused,
+  };
+}
+const parseTokenDay = (r: Row, where: string): TokenDay => ({
+  iso: String(r.iso),
+  listing: parseToken(r.listing, `${where} listing`),
+  settlement: parseToken(r.settlement, `${where} settlement`),
+});
+
+const readJson = (dir: string, file: string) => JSON.parse(readFileSync(join(dir, file), "utf8"));
+
+/** Reads a dataset without checking its hashes: call verifyDataset before trusting one. */
+export function readDataset(dir: string): Dataset {
+  const { files: _, ...manifest } = readJson(dir, MANIFEST) as Manifest;
+  const perTicker = <T>(read: (ticker: string) => T): Record<string, T> =>
+    Object.fromEntries(manifest.tickers.map(({ ticker }) => [ticker, read(ticker)]));
+  return {
+    manifest,
+    sessions: readJson(dir, "sessions.json") as DatasetSession[],
+    blocks: readJson(dir, "blocks.json") as DayBlocks[],
+    rounds: perTicker((t) => readLines(dir, roundsFile(t), parseRound)),
+    tokens: perTicker((t) => readLines(dir, tokensFile(t), parseTokenDay)),
+  };
+}
+
+// ------------------------------------------------------------------ verify
+
+/** Everything wrong with the dataset in `dir`; empty when it can be used. Recomputes every hash, then checks what a
+ *  hash cannot show: that no round, day or block is missing or out of place. */
+export function verifyDataset(dir: string): string[] {
+  if (!existsSync(join(dir, MANIFEST))) return [`${MANIFEST}: missing`];
+  try {
+    const m = readJson(dir, MANIFEST) as Manifest;
+    if (m.format !== FORMAT) return [`${MANIFEST}: format ${m.format}, this code reads ${FORMAT}`];
+    const errors = fileErrors(dir, m);
+    return errors.length > 0 ? errors : contentErrors(readDataset(dir));
+  } catch (e) {
+    return [e instanceof Error ? e.message : String(e)];
+  }
+}
+
+function fileErrors(dir: string, m: Manifest): string[] {
+  const needed = m.tickers.flatMap(({ ticker }) => [roundsFile(ticker), tokensFile(ticker)]);
+  const present = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((f) => !f.isDirectory())
+    .map((f) => join(f.parentPath, f.name).slice(join(dir).length + 1))
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => f !== MANIFEST);
+  const unlisted = new Set(["blocks.json", "sessions.json", ...needed, ...present]);
+  const errors: string[] = [];
+  for (const [file, hash] of Object.entries(m.files)) {
+    unlisted.delete(file);
+    if (!existsSync(join(dir, file))) errors.push(`${file}: missing`);
+    else if (sha256(readFileSync(join(dir, file))) !== hash)
+      errors.push(`${file}: sha256 differs from the manifest`);
+  }
+  return [...errors, ...[...unlisted].map((f) => `${f}: not in the manifest`)];
+}
+
+function contentErrors(d: Dataset): string[] {
+  const { end, days, roundsFrom } = d.manifest.window;
+  const w = windowEnding(end, days);
+  const sessions = sessionsForWindow(w);
+  if (w.end !== end) return [`${MANIFEST}: a window cannot end on ${end}`];
+  if (!Bun.deepEquals(d.sessions, sessions))
+    return ["sessions.json: differs from the calendar for this window"];
+  const errors: string[] = [];
+  if (roundsFrom > (sessions[0] as DatasetSession).openTs)
+    errors.push(`${MANIFEST}: roundsFrom is later than the earliest session`);
+  const listed = w.days.map((s) => s.iso);
+  const covers = (rows: readonly { iso: string }[] = []) =>
+    Bun.deepEquals(
+      rows.map((r) => r.iso),
+      listed,
+    );
+  if (covers(d.blocks)) errors.push(...blockErrors(d.blocks, sessions));
+  else errors.push("blocks.json: needs one entry for each listed day, in order");
+  for (const { ticker } of d.manifest.tickers) {
+    errors.push(...roundErrors(roundsFile(ticker), d.rounds[ticker] ?? [], roundsFrom));
+    if (!covers(d.tokens[ticker]))
+      errors.push(`${tokensFile(ticker)}: needs one line for each listed day, in order`);
+  }
+  return errors;
+}
+
+function blockErrors(blocks: readonly DayBlocks[], sessions: readonly DatasetSession[]): string[] {
+  const errors: string[] = [];
+  const rises = (a: BlockRef, b: BlockRef) => b.ts > a.ts && b.block > a.block;
+  let last: BlockRef = { ts: 0, block: 0 };
+  for (const { iso, listing, settlement: settle } of blocks) {
+    const i = sessions.findIndex((s) => s.iso === iso);
+    const { closeTs } = sessions[i] as DatasetSession;
+    const before = sessions[i - 1] as DatasetSession;
+    if (listing.ts < before.closeTs || listing.ts >= closeTs)
+      errors.push(`blocks.json: ${iso} is listed outside its listing time`);
+    if (settle.ts <= closeTs + SETTLE_DELAY || settle.ts > closeTs + settlement.SETTLE_WINDOW)
+      errors.push(`blocks.json: ${iso} settles outside its settle window`);
+    if (!rises(last, listing) || !rises(listing, settle))
+      errors.push(`blocks.json: ${iso} has block numbers that do not rise with time`);
+    last = settle;
+  }
+  return errors;
+}
+
+/** Round ids are contiguous from 1 inside a phase, so a round that was not collected shows as a jump. One jump is
+ *  allowed: from an opening round written before `roundsFrom` to the earliest round after it. */
+function roundErrors(
+  file: string,
+  rounds: readonly settlement.Round[],
+  roundsFrom: number,
+): string[] {
+  if (rounds.length === 0) return [`${file}: no rounds`];
+  let phase = 0n;
+  let last = { n: 0n, updatedAt: 0 };
+  for (const r of rounds) {
+    const p = settlement.phaseOf(r.roundId);
+    const n = settlement.aggRoundOf(r.roundId);
+    if (p !== phase) {
+      if (p !== phase + 1n) return [`${file}: phase ${p} follows phase ${phase}`];
+      if (n !== 1n) return [`${file}: phase ${p} starts at round ${n}, not at its opening round`];
+    } else {
+      const jumpAllowed = last.n === 1n && last.updatedAt < roundsFrom && n > 1n;
+      if (n !== last.n + 1n && !jumpAllowed)
+        return [`${file}: phase ${p} jumps from round ${last.n} to ${n}`];
+      if (r.updatedAt < last.updatedAt)
+        return [`${file}: phase ${p} round ${n} is older than round ${last.n}`];
+    }
+    phase = p;
+    last = { n, updatedAt: r.updatedAt };
+  }
+  return [];
+}
