@@ -37,8 +37,8 @@ same_block() { same "$(env_value "$1" START_BLOCK)" "$(deployed_block)"; }
 has_check() { grep -q -- '"--check"' "$REPO/$(entry "$1")"; }
 site_built() { [ -f "$WEB/index.html" ] && [ -n "$(deployed_factory)" ] && grep -rqi --include='*.js' "$(deployed_factory)" "$WEB/assets"; }
 vhost_includes() { grep -rqsF "include $NGX/active/locations.conf;" /etc/nginx/sites-enabled/; }
-# A backup of either kind in the last 26 hours, a whole one at some time, and the timers for the next ones.
-backup_works() { [ -n "$(find /var/lib/closari-backup/last-success -newermt '26 hours ago')" ] && [ -s /var/lib/closari-backup/last-success-weekly ]; }
+backup_worked_once() { [ -s /var/lib/closari-backup/last-success-weekly ]; }
+backup_is_fresh() { [ -n "$(find /var/lib/closari-backup/last-success -newermt '26 hours ago' 2>/dev/null)" ]; }
 backup_goes_on() { systemctl is-enabled --quiet closari-backup-nightly.timer && systemctl is-enabled --quiet closari-backup-weekly.timer; }
 # A real folder or file of that name could not be replaced by the link.
 active_is_link() { [ -L "$NGX/active" ]; }
@@ -74,7 +74,7 @@ need "nginx: the site's vhost includes $NGX/active/locations.conf" vhost_include
 need "nginx: $NGX/active is a link" active_is_link
 need "nginx: the configuration as it is now is valid" nginx -t
 need "systemd says of every unit whether it exists and runs" systemd_answers
-need "a backup of the mainnet database in the last 26 hours, and a weekly one" backup_works
+need "a whole backup of the mainnet database that worked (closari-backup@weekly)" backup_worked_once
 need "the timers of the backup are enabled" backup_goes_on
 for s in "${SERVICES[@]}"; do
   need "$ENVS/$s.env, root:closari, mode 640" env_mode "$s"
@@ -87,6 +87,37 @@ for s in "${SERVICES[@]}"; do
   fi
   need "this build's $s has a --check" has_check "$s"
 done
+
+# What the script did when it ends. Before the switch itself it leaves the host as it was: a database that it started is stopped
+# again. After it, it says how to go on.
+started_database=0
+switching=0
+ended() {
+  if [ "$switching" = 1 ]; then
+    say "STOP: the switch did not finish. The devnet's data is untouched. Go back with $HERE/switch-to-devnet.sh, or fix the cause and run this again." >&2
+  elif [ "$started_database" = 1 ]; then
+    docker stop "$PG_MAINNET" >/dev/null && say "  $PG_MAINNET is stopped again"
+  fi
+}
+trap ended EXIT
+
+if [ ${#PROBLEMS[@]} -eq 0 ] || [ "$DRY" = 1 ]; then
+  step "The database, which the checks need, and a backup of it from the last 26 hours"
+  # On the devnet's days it is stopped, and the timers find nothing to back up. What changed since the last backup is saved now.
+  if [ "$DRY" = 1 ]; then
+    say "  would start $PG_MAINNET if it is stopped, and run closari-backup@nightly if the last backup is older"
+  else
+    if container_runs "$PG_MAINNET"; then
+      say "  $PG_MAINNET runs"
+    else
+      started_database=1
+      run docker start "$PG_MAINNET"
+    fi
+    database_answers "$PG_MAINNET" || die "$PG_MAINNET does not answer (docker logs $PG_MAINNET); nothing was changed"
+    if ! backup_is_fresh; then run systemctl start closari-backup@nightly || true; fi
+    need "a backup from the last 26 hours (else: journalctl -u closari-backup@nightly -n 30)" backup_is_fresh
+  fi
+fi
 
 if [ ${#PROBLEMS[@]} -eq 0 ] || [ "$DRY" = 1 ]; then
   step "Each service's own check, with its unit's user and limits"
@@ -113,11 +144,9 @@ if [ -d "$REPO/.git" ]; then say "  commit $(git -C "$REPO" rev-parse HEAD 2>/de
 if [ -s "$DEPLOYED" ]; then say "  factory $(deployed_factory), block $(deployed_block)"; fi
 confirm 4663
 
-# From here on a failure leaves the host between the two: say how to go on.
-switching=0
-between() { [ "$switching" = 0 ] || say "STOP: the switch did not finish. The devnet's data is untouched. Go back with $HERE/switch-to-devnet.sh, or fix the cause and run this again." >&2; }
+# From here on a failure leaves the host between the two, and the database is mainnet's, whoever started it (ended).
 switching=1
-trap between EXIT
+started_database=0
 
 step "Stop the devnet, its services and the public test network; their data stays"
 run install -d -m 755 "$STATE"

@@ -256,8 +256,8 @@ describe("I4: gas is kept back for settling", () => {
   test("below the reserve only settle, distribute, sweep and list are sent, and an alert is critical", async () => {
     const c = new StubChain();
     c.now = -7_000;
-    // The stub's wallet holds 1 ETH.
-    const k = await boot(c, { MIN_BALANCE_WEI: (2n * 10n ** 18n).toString() });
+    // The stub's wallet holds 1 ETH: less than half the reserve, which the queue may still use (N4 of the second look).
+    const k = await boot(c, { MIN_BALANCE_WEI: (3n * 10n ** 18n).toString() });
     while (k.keeper.memory().markets === 0) await k.keeper.tick();
     for (let i = 0; i < 250; i++) c.trade(addr(0xbb00 + i));
     c.queue.tail = 400;
@@ -270,10 +270,10 @@ describe("I4: gas is kept back for settling", () => {
     expect(k.calls()).toEqual(["settleClose", "settleMarkets", "sweep", "listDay"]);
   }, 60_000);
 
-  test("payments stop as soon as they reach the reserve, within a tick too", async () => {
+  test("the queue stops as soon as it reaches half the reserve, within a tick too", async () => {
     const c = new StubChain();
     c.now = 600;
-    const k = await boot(c, { MIN_BALANCE_WEI: (10n ** 18n).toString() });
+    const k = await boot(c, { MIN_BALANCE_WEI: (2n * 10n ** 18n).toString() });
     while (c.day().live) await k.keeper.tick();
     c.queue.tail = 10_000;
     c.balance = 10n ** 18n + 5n;

@@ -342,7 +342,7 @@ Everything on the chain can be read again from the chain. What cannot are the fo
 | nightly | 02:30 UTC | the API's four tables |
 | weekly | Sunday 04:30 UTC | the whole database, a shorter way back than reading the chain again |
 
-A dump goes straight from `pg_dump` into `age`, which encrypts it to a public key, and then over ssh to another host. It is never on a disk in the clear, and the private key is not on this host. Both sides keep 14 days, and the newest two of each kind for ever: a pause, or an empty disk here, never empties the other side. A run that worked writes `/var/lib/closari-backup/last-success` (time, file, size). `switch-to-mainnet.sh` and the launch check want it younger than 26 hours. A run that failed posts `backupFailed` to its webhook. A timer that no longer runs says nothing: look at the stamp now and then.
+A dump goes straight from `pg_dump` into `age`, which encrypts it to a public key, and then over ssh to another host. It is never on a disk in the clear, and the private key is not on this host. Both sides keep 14 days, and the newest two of each kind for ever: a pause, or an empty disk here, never empties the other side. A run that worked writes `/var/lib/closari-backup/last-success` (time, file, size). The launch check wants it younger than 26 hours, and `switch-to-mainnet.sh` makes a new one when it is older: on the devnet's days mainnet's database is stopped, and the timers find nothing to back up. A run that failed posts `backupFailed` to its webhook. A timer that no longer runs says nothing: look at the stamp now and then.
 
 Setup, after `prepare-mainnet.sh` (which installs the units and `/etc/closari/backup.env`):
 

@@ -114,7 +114,7 @@ set_key mcp MCP_ALLOWED_HOSTS localhost,127.0.0.1
 
 step "Without a backup the switch refuses, and the devnet goes on"
 if echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/refused.log" 2>&1; then fail "it did not refuse"; fi
-grep -q "a backup of the mainnet database" "$RUNNER_TEMP/refused.log" || fail "it does not name the backup"
+grep -q "a whole backup of the mainnet database" "$RUNNER_TEMP/refused.log" || fail "it does not name the backup"
 [ "$(grep -c '^  MISSING' "$RUNNER_TEMP/refused.log")" = 2 ] || { cat "$RUNNER_TEMP/refused.log"; fail "something else is missing too"; }
 for u in "${DEVNET[@]}"; do systemctl is-active --quiet "$u" || fail "$u was stopped"; done
 
@@ -207,7 +207,13 @@ if systemctl is-active --quiet closari-mcp; then fail "closari-mcp was off befor
 for u in "${UNITS[@]}"; do if systemctl is-active --quiet "$u"; then fail "$u still runs"; fi; done
 has "$(curl -fsS "$site/api/v1/status")" '"chainId":31337' || fail "nginx does not serve the devnet"
 
-step "Forward once more: the data is still there"
+[ "$(docker container inspect -f '{{.State.Running}}' closari-mainnet-postgres)" = false ] || fail "mainnet's database still runs"
+
+step "Forward once more, days later: the database is stopped and the last backup is old"
+sudo touch -d '3 days ago' /var/lib/closari-backup/last-success
+if echo no | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/declined.log" 2>&1; then fail "it went on without the chain id"; fi
+[ "$(docker container inspect -f '{{.State.Running}}' closari-mainnet-postgres)" = false ] || fail "a switch that was declined left the database running"
+[ -n "$(find /var/lib/closari-backup/last-success -newermt '10 minutes ago')" ] || { cat "$RUNNER_TEMP/declined.log"; fail "it made no new backup"; }
 echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/again.log" 2>&1 || { cat "$RUNNER_TEMP/again.log"; fail "the second switch"; }
 [[ $(curl -fsS "$site/api/v1/status") =~ \"cursor\":\ *[0-9]+ ]] || fail "the API does not answer after the second switch"
 passed=1

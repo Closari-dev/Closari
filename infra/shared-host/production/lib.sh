@@ -119,6 +119,19 @@ proved_down() {
 
 # Callers have asked "docker info" before: a container that inspect does not find then does not exist.
 container_exists() { docker container inspect "$1" >/dev/null 2>&1; }
+container_runs() {
+  local r
+  r=$(docker container inspect -f '{{.State.Running}}' "$1" 2>/dev/null) || die "Docker does not say whether $1 runs"
+  case $r in true) return 0 ;; false) return 1 ;; *) die "Docker does not say whether $1 runs" ;; esac
+}
+# -h 127.0.0.1: the image's temporary start-up server listens on a socket only.
+database_answers() {
+  for _ in $(seq 90); do
+    if docker exec "$1" pg_isready -h 127.0.0.1 -U postgres -d closari >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
 # A container that was stopped by hand stays stopped after a reboot (--restart unless-stopped).
 stop_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then run docker stop "$1"; fi; }
 start_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then run docker start "$1"; fi; }

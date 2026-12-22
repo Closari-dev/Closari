@@ -45,6 +45,8 @@ elif [ "$DRY" = 0 ]; then
   late+=("the services: $STATE/devnet-units does not exist, so only closari-devnet was started")
 fi
 in_list() { [[ " ${units[*]} " == *" $1 "* ]]; }
+# The indexer and the API end at once without it.
+if [ "$DRY" = 0 ] && container_exists "$PG_DEVNET"; then database_answers "$PG_DEVNET" || late+=("$PG_DEVNET, which does not answer: docker logs $PG_DEVNET"); fi
 
 # The mirror has rounds to catch up on after days without the devnet. A keeper that starts before it is done would settle a day
 # on the last price before the pause. The line is looked for in this run of the mirror only.
