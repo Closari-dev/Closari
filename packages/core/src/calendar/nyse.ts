@@ -94,3 +94,21 @@ export const haltTs = (s: Session): number => s.openTs;
 export const rampStartTs = (s: Session): number => haltTs(s) - 1800;
 /** MarketFactory.listDay reverts TooLate when `now + LISTING_ENDS_BEFORE_OPEN >= openTs` (M9 H2). In seconds. */
 export const LISTING_ENDS_BEFORE_OPEN = 3_600;
+
+const sessionOn = (dayId: number): Session | null => {
+  const iso = isoOf(dayId);
+  return iso < COVERED_FROM || iso > COVERED_TO ? null : sessionFor(iso);
+};
+
+/** The stock feeds write from Sunday 20:00 to Friday 20:00 ET only (Chainlink settlement spec §2). Before the session of
+ *  `dayId` they rest from 20:00 ET of the last session's day until 20:00 ET of the evening before it, unless that day is the one
+ *  before. Returns when they write again (unix seconds) if they rest at `now`, else null. In that time a listing can be refused
+ *  for an old reference, and nobody can do anything about it. */
+export function feedsReopenAt(now: number, dayId: number): number | null {
+  if (!sessionOn(dayId)) return null;
+  let last = dayId - 1;
+  while (last > dayId - 10 && !sessionOn(last)) last--;
+  if (last === dayId - 1 || !sessionOn(last)) return null;
+  const reopens = etToUtcSeconds(isoOf(dayId - 1), 20, 0);
+  return now >= etToUtcSeconds(isoOf(last), 20, 0) && now < reopens ? reopens : null;
+}

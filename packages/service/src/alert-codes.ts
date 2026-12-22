@@ -276,6 +276,14 @@ export const ALERT_CODES = {
     action:
       "Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDG from the pool's depositor address, or lower the budgets.",
   },
+  poolTooSmall: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning:
+      "The factory refuses to list a stock's next day because the pool has no room for its markets. Nothing that waits makes room, so that day opens without them.",
+    action:
+      "Top up the pool to 5,000 USDG with the prepared batch (infra/runbook-launch.md) until one hour before the open; the keeper then lists within ten minutes.",
+  },
   nextDayUnlisted: {
     severity: "critical",
     raisedBy: ["monitor"],

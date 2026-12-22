@@ -83,6 +83,7 @@ describe("ALERT_CODES", () => {
         "dayNotListed",
         "marketNotSwept",
         "nextDayUnlisted",
+        "poolTooSmall",
         // Settings that change soon, or without a wait.
         "timelockProposed",
         "timelockNoDelay",

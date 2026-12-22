@@ -39,6 +39,12 @@ Event logs tell the keeper its tokens, the traders to pay and the payouts that w
 
 ## Days that cannot be listed
 
+A refused listing is tried again every ten minutes at the latest. What the refusal says about it:
+
+- **The pool is too small** (`NoMarketsOpened`, or `ReserveCapExceeded` while no earlier day waits for its sweep): the critical alert `poolTooSmall:<day>` at the opening refusal, and hourly until the day is listed. Somebody has to top up the pool until one hour before the open.
+- **The reference is old because the feeds rest** (`ReferenceStale` over a weekend or a holiday): one info line says when they write again, 20:00 ET on the evening before the session. Nobody is told more. An old reference at any other time counts as a failure.
+- **Anything else** that fails five times in a row is the warn `action:listDay:stuck:<token>:<day>`.
+
 A day can be listed until an hour before its session opens. When a token that should have had a day (on the allow-list since before that hour, not skipped, listing not paused) has none by then, the critical alert `dayNotListed:<token>:<day>` gives the last refusal and repeats every hour until the bell. `NoMarketsOpened` means that the pool is too small for any market: deposit, or lower the budgets.
 
 A traded market that is not swept keeps the pool closed for every new day (`SweepsPending`). The keeper looks after the last five sessions of its tokens. The markets of the next day, which trade from the evening on, and those that somebody else listed for a stock that `TOKENS` leaves out are counted too, until two hours after their bell. When the pool counts more traded markets than all of these, the keeper goes back ten days per tick to `START_BLOCK`, over every token that was ever on the allow-list, also those that `TOKENS` leaves out, and then expires, settles and sweeps what it finds. A market that is still not swept three hours after its bell, or ten minutes after it was found, is named by the critical alert `marketNotSwept:<market>`. The traders of such an old day claim by themselves: the keeper pushes claims for recent days only.
