@@ -69,6 +69,13 @@
         "@modelcontextprotocol/client": "2.6.0",
       },
     },
+    "apps/replay": {
+      "name": "@closari/replay",
+      "version": "0.0.0",
+      "dependencies": {
+        "@closari/core": "workspace:*",
+      },
+    },
     "apps/site": {
       "name": "@closari/site",
       "version": "1.0.0",
@@ -167,6 +174,8 @@
     "@closari/keeper": ["@closari/keeper@workspace:apps/keeper"],
 
     "@closari/mcp": ["@closari/mcp@workspace:apps/mcp"],
+
+    "@closari/replay": ["@closari/replay@workspace:apps/replay"],
 
     "@closari/service": ["@closari/service@workspace:packages/service"],
 

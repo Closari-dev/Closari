@@ -18,6 +18,7 @@ coverage/
 !apps/site/env/devnet/.env.devnet
 __pycache__/
 .DS_Store
+replay/out/
 
 # Internal working documents (briefs, handoff notes, implementation plans, ledgers): local only, never pushed
 docs/internal/
