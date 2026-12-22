@@ -263,7 +263,7 @@ export const roadmap = [
     "M8",
     "Replay & review",
     "Replay 30 days of settlement data and put the contracts through external review. These are requirements ahead of a live launch.",
-    "Resolve review findings, meet the replay thresholds and complete a dry-run trading day with the proposed 50 USDG test budgets.",
+    "Resolve review findings, meet the replay thresholds and complete a dry-run trading day with the proposed 400 USDG test budgets.",
   ],
 ];
 export const articles = [
