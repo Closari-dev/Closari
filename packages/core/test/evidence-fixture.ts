@@ -214,6 +214,15 @@ export function stubReader(b: proof.Bundle, o: StubOptions = {}): proof.ChainRea
   };
 }
 
+/** The same day and round, with the record saying that the feed was paused: every market voids. */
+export function pausedBundle(): proof.Bundle {
+  const b = settledBundle();
+  b.close.dayVoid = "ORACLE_PAUSED";
+  b.close.guards = { ...(b.close.guards as proof.Guards), oraclePaused: true };
+  b.markets = marketsFor({ price8: PRICE8, dayVoid: settlement.VoidReason.ORACLE_PAUSED });
+  return b;
+}
+
 /** The same day voided CORP_ACTION: the price is still stored, every market voids, and the pause was never read. */
 export function corpActionBundle(): proof.Bundle {
   const b = settledBundle();

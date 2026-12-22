@@ -1,6 +1,13 @@
 // Status and stats wording (spec §9.1, §9.2): pure helpers for the status, stats and settlement views.
 import { formatEther } from "viem";
-import type { AlertRow, Stats, Status, Threshold, ThresholdMetric } from "./api/types.ts";
+import type {
+  AlertRow,
+  Stats,
+  Status,
+  StatusSettlement,
+  Threshold,
+  ThresholdMetric,
+} from "./api/types.ts";
 import { formatUsdg } from "./format.ts";
 
 export const SEVERITY_TEXT: Readonly<Record<AlertRow["severity"], string>> = {
@@ -126,6 +133,14 @@ export function safetyRows(s: Stats["safety"]): [string, string][] {
     ["Late-trade alerts (trade at or after the halt)", count(s.alerts.lateTrade)],
     ["Settlement recompute mismatches", count(s.recomputeMismatches)],
   ];
+}
+
+/** The token's newest day with a final close: /v1/status also lists days that still wait for their settlement. */
+export function latestFinalDay(rows: readonly StatusSettlement[], ticker: string): string | null {
+  return rows.reduce<string | null>(
+    (m, s) => (s.final && s.ticker === ticker && (m === null || s.date > m) ? s.date : m),
+    null,
+  );
 }
 
 export function settlementPath(ticker: string, date: string): string {

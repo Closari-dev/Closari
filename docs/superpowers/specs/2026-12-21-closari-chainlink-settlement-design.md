@@ -634,14 +634,57 @@ can re-check it with an RPC; an archive RPC adds the settlement-block view.
 | 2 | any RPC | Level 1, plus `getRoundData` through the proxy, from current state, returns the same round, the same next round (or, for `latest`, a next round now written after the bell or none yet), and the same phase evidence. Rounds never change once written, so current state is enough |
 | 3 | an archive RPC | Level 2, plus reads at the settlement block: `latestRoundData` as the oracle saw it, and the token's `uiMultiplier`, `newUIMultiplier`, `effectiveAt` and `oraclePaused`, so corporate-action and pause voids are recomputed instead of taken from the chain |
 
-Level wording for the site (no banned word, no overstatement):
+Rules added by the final review (2026-12-22):
 
-| Level | Sentence |
-|---|---|
-| 0 | "Not checked. Only the settlement event was read; which Chainlink round was used is not checked." |
-| 1 | "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone." |
-| 2 | "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed through this site's network connection." |
-| 3 | "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled." |
+- **A reader that cannot answer is not a failed check.** The reader's latest block is read once, before the chain
+  checks. When the RPC does not answer, or its latest block is before `finalBlock`, no chain check runs: a node that
+  lags answers zeros for rounds it has not seen, which would read as a false record. `rpc` stays `none`, a note says
+  which of the two it was, and the level and `ok` are those of the record alone. The MCP server waits 5 seconds at most
+  for the whole chain part; a read that has not answered by then counts as failed, never as absent.
+- **A record without a market is refused** (level 0, malformed). The factory lists no day without an open market
+  (`NoMarketsOpened`), and every market check passes on an empty list.
+- **The markets are the record's word.** At every level a note says that the market list and the markets' on-chain
+  states come from the record and were not read from the chain.
+- **The token's flags are the record's word below level 3.** Whether a corporate action or a pause stood at the
+  settlement is read only at level 3 (`archive.token`). On every settled record where that check did not run, a note
+  says that both flags come from the record. A `CORP_ACTION` or `ORACLE_PAUSED` void below level 3 is worded as what
+  the record says, by the level sentence, the recompute line and the MCP summary: a priced day relabelled as paused
+  passes levels 1 and 2.
+- **No match before a market is final.** Between `settleClose` and `settleMarkets` every market still trades. The
+  texts then say "No market is final yet", and each market's cell "Not final yet".
+- **An incomplete record** (the indexer could not build the day: no `close`, no `markets`) is shown with its reason,
+  on the settlement page and by the MCP tool; nothing else of it is read.
+- **Phase end.** At level 1 the record does not show whether the old phase had a later round before the bell. A note
+  says so; level 2 reads that round.
+- **Comparing two verifications** (a run in a browser or in the MCP server against the server's). They are compared up
+  to the level this run could reach with what it read. A lower level here, a different `ok` or a different recompute
+  disagrees. A higher level here, with both sides passing, agrees. A check that failed on the server above this run's
+  reach is said as such, never as a match.
+
+Level wording for the site (no banned word, no overstatement). The sentence depends on how the day ended and on whether
+the checks passed, not on the level alone (amended by the final review, 2026-12-22; `levelText` in core):
+
+| Level | Day or result | Sentence |
+|---|---|---|
+| 0 | no check ran | "Not checked. Only the settlement event was read; which Chainlink round was used is not checked." |
+| 1 | settled at a price | "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, its guards pass, and every outcome recomputes. This was checked on the record alone." |
+| 1 | settled at a price, no market final yet | "Rule-checked. The round in this record is the last Chainlink round written at or before the bell, and its guards pass. No market is final yet. This was checked on the record alone." |
+| 1 | voided by a guard | "Rule-checked. The round in this record is the last Chainlink round written at or before the bell. A guard refused that round, so the day is void and no outcome is computed from the price. This was checked on the record alone." |
+| 1 | expired | "Rule-checked. Nobody settled the close in time, so there is no round, and every market of the day voids. This was checked on the record alone." |
+| 2 | settled at a price | "Rule-checked against the chain. The same round and the round after it were read from the Chainlink feed by this browser." On the API's result: "by Closari's indexer." |
+| 3 | settled at a price | "Checked at the settlement block. The feed and the token's state were read as they stood when the day settled." |
+| 2, 3 | voided by a guard | The sentence of the level, then "A guard refused that round, so the day is void and no outcome is computed from the price." |
+| 1, 2 | voided `CORP_ACTION` or `ORACLE_PAUSED` | Instead of "A guard refused …": "This record says that a corporate action voided the day, so no outcome is computed from the price. Only level 3 reads that from the chain." For a pause: "an oracle pause" |
+| 0 | a check failed | "Checks failed. At least one check on this record did not pass, so what it says about the day is not confirmed." |
+| 1 | a check failed | "Checks failed. This record passes every check on its own, but it does not match what this browser read from the Chainlink feed." |
+| 2 | a check failed | "Checks failed. This record matches the rounds that this browser read from the Chainlink feed, but not the feed or the token as they stood when the day settled." |
+
+The failed sentences name the indexer in the same way on the API's result. A day without a settlement price has no
+outcome: the recompute line reads "Every market recomputed as void: matches the on-chain result", and on a guard-voided
+day the Close panel calls the stored number the price of the refused round, never the settlement price. A recompute that
+does not match reads "Recomputed price, void or outcome: differs from the on-chain result" on every day; the failed
+checks say which of the three differs. Below level 3, a corporate-action or pause void reads "This record says that an
+oracle pause voided the day, and every final market in it is void."
 
 ### 11.6 Monitor (indexer)
 
@@ -689,9 +732,12 @@ Shared rule text (MCP tool descriptions, API copy, site footnote):
 > Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last
 > Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token
 > terms; it is not the exchange's closing print. Trading halts at each market's haltTs, 10 minutes before the bell
-> (15:50 ET on a full day). If no usable round exists, or a strike or range edge lies within 0.5% of the settlement
-> price, the market is voided and every position is paid at the market's void prices (its 60-minute average before
-> the halt), not at cost.
+> (15:50 ET on a full day). The market is voided if a strike or range edge lies within 0.5% of the settlement price;
+> if a split, dividend or other corporate action touches the stock token that day, or its price feed is paused; if the
+> last round is more than about a day old, or is more than double or less than half the day's reference price; or if no
+> usable round is recorded within two hours of the bell. A voided market pays every position at its void prices (its
+> 60-minute average before the halt), not at cost. A guardian can also void a market before its halt, after an
+> unscheduled exchange closure; its void prices are then the average over its whole trading life.
 
 The settlement page adds: "The feed writes a new round when the price moves 0.5%, or once a day. Between rounds the
 market can move up to that much, which is why a market whose strike is that close is voided instead of decided."
@@ -987,7 +1033,7 @@ aggregators answer direct reads, §2; the keeper's mock mode is anvil-only).
 | P9 | `refRoundId` | 0 on the previous-close path; the proxy's latest round id on the bootstrap path, which a multiplier change also takes (C32) |
 | P10 | Keeper mock mode | `MOCK_ROUNDS=true` replaces `PRICE_SOURCE=mock` and runs on chain 31337 only (the keeper warns on the deprecated `PRICE_SOURCE` and `HERMES_URL`); `MockRounds` replaces `MockSource`; tests force `NO_PRICE` with a reverting proxy, because a stale feed settles `STALE` instead of expiring |
 | P11 | Database | `close_settlements` (event rows) beside `close_rounds` (evidence); `settlements` keeps `kind` (always 0) and drops the cross-check columns, `first_submit_ts` and `tx`; `assets` drops `budget_up_down`; `0002` empties the chain tables and the cursor so the indexer resyncs from `START_BLOCK`; schema version 3 |
-| P12 | Shared copy | The §11.9 text, the settlement-page note and the four level sentences live once in `@closari/core`; the API, MCP and site import them |
+| P12 | Shared copy | The §11.9 text, the settlement-page note and the level sentences live once in `@closari/core`; the API, MCP and site import them |
 | P13 | Expired days | A `voidExpired` day carries no round and is checked at level 1 at most |
 | P14 | D10 feed check | `bun run --cwd packages/core feed-check`, run in CI's fork job; the factor-of-2 item needs `--closes <file>` and is reported as not measured without it |
 | P15 | Asset config | `config/assets.4663.json` drops `pythId` and `pythIdNote` and gains `"tieBandBps": 50` |

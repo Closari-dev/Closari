@@ -10,6 +10,7 @@ import {
   type BuildResult,
   type ClaimsBuild,
   type Geo,
+  type IncompleteSettlement,
   type IntentRecord,
   type Market,
   type MarketDetail,
@@ -36,7 +37,7 @@ import {
   zPositions,
   zQuote,
   zRelayResult,
-  zSettlement,
+  zSettlementAnswer,
   zStatus,
 } from "./types.ts";
 
@@ -242,9 +243,12 @@ export class ApiClient {
       write: true,
     });
   }
-  settlement(ticker: string, date: string | number): Promise<Res<Settlement>> {
+  settlement(
+    ticker: string,
+    date: string | number,
+  ): Promise<Res<Settlement | IncompleteSettlement>> {
     return this.one("GET", `/v1/settlements/${enc(ticker)}/${enc(String(date))}`, {
-      schema: zSettlement,
+      schema: zSettlementAnswer,
       write: false,
     });
   }

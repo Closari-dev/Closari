@@ -1,19 +1,12 @@
 // The settlement page's record wording (Chainlink settlement spec §11.5, §11.8, C21) and the in-browser check on
 // core's verifier: level 1 on the record alone, then level 2 through this site's RPC. Level 3 never runs here.
-import { type proof, settlement } from "@closari/core";
+import { type proof, settlement, units } from "@closari/core";
 import type { Address, PublicClient } from "viem";
 import type { Kind, Settlement, Verification } from "./api/types.ts";
 import { etDateTime, price8ToUsd, wadToCents } from "./format.ts";
 import { displayOrder, outcomeLabels, outcomeName } from "./markets.ts";
 
 type Level = 0 | 1 | 2 | 3;
-
-/** Core's level sentences (spec §11.5): the API, the MCP server and this page say the same thing. */
-export const LEVEL_TEXT: Readonly<Record<Level, string>> = settlement.LEVEL_TEXT;
-
-export function levelText(level: Level): string {
-  return LEVEL_TEXT[level];
-}
 
 /** "Level N" when every check passed, "Reached level N" when one did not. */
 export function levelHeading(level: Level, ok: boolean): string {
@@ -30,6 +23,8 @@ export const CHAIN_SKIPPED_TEXT = {
   noContract:
     "The chain check did not run: the network this site is configured for has no contract at this record's feed address.",
   unreachable: "The chain check did not run: this site's network connection did not answer.",
+  behind:
+    "The chain check did not run: this site's network connection is behind the block in which the day settled. Try again in a moment.",
   expired:
     "The chain check did not run: the day expired without a close round, so there was no round to read from the feed.",
   belowLevel1:
@@ -41,14 +36,6 @@ export type ChainSkipped = keyof typeof CHAIN_SKIPPED_TEXT;
  *  "part of" because the other reads of the same run may have succeeded. */
 export const CHAIN_UNREAD_NOTE =
   "This browser could not read part of the Chainlink feed through this site's network connection, so the chain checks that needed those reads did not run. The level shown is what the record alone supports.";
-
-export const CHAIN_VOID_NOTE =
-  "Below level 3, corporate-action and oracle-pause voids are taken from the record, not recomputed.";
-
-export function recomputeText(ok: boolean | null): string {
-  if (ok === null) return "Not final yet";
-  return `Outcome recomputed from the price: ${ok ? "matches" : "differs from"} the on-chain result`;
-}
 
 const LEVEL_CELL: Readonly<Record<Level, string>> = {
   0: "not checked",
@@ -69,7 +56,44 @@ export const RECOMPUTE_CELL = {
   match: "Matches the on-chain result",
   differ: "Differs from the on-chain result",
   none: "Not recomputed",
+  /** A market still trading has no result to compare with. */
+  trading: "Not final yet",
 } as const;
+
+/** The recompute line under a run's checks; null when none ran. A day without a settlement price has no outcome: what
+ *  was recomputed is the void of every market. A mismatch can be the price, the day's void or an outcome, and the
+ *  failed checks above the line say which. No match is claimed before a market is final, nor for a void that rests on
+ *  a flag that nobody read. */
+export function recomputeText(
+  v: { level: number; recomputeOk: boolean | null },
+  record: settlement.RecordView,
+): string {
+  if (v.recomputeOk === null) return RECOMPUTE_CELL.none;
+  if (!v.recomputeOk) return "Recomputed price, void or outcome: differs from the on-chain result";
+  if (!record.anyFinal) return "No market is final yet";
+  const flag = settlement.unreadFlag({ ...record, level: v.level });
+  if (flag)
+    return `This record says that ${flag} voided the day, and every final market in it is void.`;
+  const what =
+    settlement.dayEnd(record) === "price"
+      ? "Outcome recomputed from the price"
+      : "Every market recomputed as void";
+  return `${what}: matches the on-chain result`;
+}
+
+/** A market's cell: `ran` is false when nothing was recomputed; `matches` is null while the market still trades. */
+export function marketCell(ran: boolean, matches: boolean | null): string {
+  if (!ran) return RECOMPUTE_CELL.none;
+  return matches === null ? RECOMPUTE_CELL.trading : recomputeCell(matches);
+}
+
+/** Why the indexer could not build this day's record, or null for a whole one. Such a record has no close, no round
+ *  and no markets (apps/indexer proofs/bundle.ts), so it is asked before any of them is read. */
+export function incompleteReason(b: Settlement): string | null {
+  const r = b as { incomplete?: unknown; reason?: unknown };
+  if (r.incomplete !== true) return null;
+  return typeof r.reason === "string" ? noUrls(r.reason) : "no reason was stored";
+}
 
 /** A settlement row's recompute cell; null means not recomputed or the record is unverifiable. */
 export function recomputeCell(matches: boolean | null): string {
@@ -95,6 +119,34 @@ const VOID_TEXT: Readonly<Record<string, string>> = {
 export function voidText(name: string | null): string {
   if (name === null) return "None";
   return VOID_TEXT[name.toUpperCase()] ?? name;
+}
+
+/** The share-price equivalent of a token-terms price, display only (C18). */
+export function shareText(p8: bigint, wad: bigint): string {
+  if (wad === 0n || p8 <= 0n) return "—";
+  return `${price8ToUsd(units.shareEquivalent(p8, wad))} (${units.DISPLAY_ONLY})`;
+}
+
+/** The close's price rows. Only a day that settled at its round's price has a settlement price: on a day that a guard
+ *  voided, the stored number is the price of the refused round (0 when the answer was not usable). */
+export function priceRows(b: Pick<Settlement, "close" | "multiplierSnapshot">): [string, string][] {
+  const p8 = BigInt(b.close.price8);
+  const share: [string, string] = [
+    "Share-price equivalent",
+    shareText(p8, BigInt(b.multiplierSnapshot)),
+  ];
+  const price = "Settlement price, token terms";
+  const end = settlement.dayEnd(b.close);
+  if (end === "price") return [[price, price8ToUsd(p8)], share];
+  if (end === "expired") return [[price, "None: the day expired"], share];
+  return [
+    [price, "None: a guard refused the round"],
+    [
+      "Price of the refused round, token terms",
+      p8 > 0n ? price8ToUsd(p8) : "None: the answer is not a usable price",
+    ],
+    share,
+  ];
 }
 
 const AGG_MASK = (1n << 64n) - 1n;
@@ -231,10 +283,16 @@ function runOf(bundle: Settlement, v: proof.BundleCheck): CheckRun {
   };
 }
 
+/** Why the verifier read nothing through a client that answered for the feed's code. */
+const UNREAD: Readonly<Record<proof.ChainUnread, ChainSkipped>> = {
+  noAnswer: "unreachable",
+  behind: "behind",
+};
+
 /**
  * Level 1 on the record alone, then, given this site's client, level 2 through the configured RPC (spec C21). A
- * network with no contract at the record's feed, or no answer, skips the chain run and says why. The dynamic import
- * keeps the verifier in its own chunk.
+ * network with no contract at the record's feed, no answer, or a latest block before the settlement skips the chain run
+ * and says why. The dynamic import keeps the verifier in its own chunk.
  */
 export async function checkInBrowser(
   bundle: Settlement,
@@ -252,15 +310,17 @@ export async function checkInBrowser(
   }
   if (!code || code === "0x") return { offline, chain: null, skipped: "noContract" };
   const reader = proof.viemChainReader(client, false);
-  const chain = runOf(bundle, await proof.verifyBundle(bundle, reader));
-  // The verifier reads the feed only for a record that passes level 1 with a close round: otherwise nothing was read.
-  if (chain.rpc === "none")
+  const v = await proof.verifyBundle(bundle, reader);
+  // The verifier reads the feed only for a record that passes level 1 with a close round, through a network that has
+  // the settlement block: otherwise nothing was read.
+  if (v.chainUnread !== null) return { offline, chain: null, skipped: UNREAD[v.chainUnread] };
+  if (v.rpc === "none")
     return {
       offline,
       chain: null,
       skipped: bundle.close.finalKind === "expired" ? "expired" : "belowLevel1",
     };
-  return { offline, chain, skipped: null };
+  return { offline, chain: runOf(bundle, v), skipped: null };
 }
 
 const CHAIN_CHECKS = ["chain.round", "chain.after", "chain.phase"];
@@ -289,20 +349,23 @@ export function browserRun(browser: BrowserCheck): CheckRun {
   return c && (chainChecksRan(c) || chainCheckFailed(c)) ? c : browser.offline;
 }
 
+const DIFFERS: Readonly<Record<Exclude<settlement.VerificationDifference, "level">, string>> = {
+  serverFailed: "The API reports a failed check that did not run in this browser.",
+  recompute: "The API and this browser disagree on the recomputed outcome.",
+  ok: "The API and this browser disagree on whether every check passed.",
+};
+
 /**
  * Compares the API's verification with this browser's best run. A browser reaches level 1 offline and level 2
- * through its RPC, never level 3, so the API's level is compared only up to that reach.
+ * through its RPC, never level 3, so the API's level is compared only up to that reach; a higher level here than on
+ * the API agrees when both passed.
  */
 export function disagreement(server: Verification | null, browser: BrowserCheck): string | null {
   if (!server) return null;
   const b = browserRun(browser);
-  const reach: Level = b.rpc === "none" ? 1 : 2;
-  const expected = Math.min(server.level, reach);
-  if (expected !== b.level)
+  const d = settlement.verificationDifference(server, b, b.rpc === "none" ? 1 : 2);
+  if (d === null) return null;
+  if (d === "level")
     return `The API reported level ${server.level}; this browser reached level ${b.level}.`;
-  if (server.recomputeOk !== b.recomputeOk)
-    return "The API and this browser disagree on the recomputed outcome.";
-  if (server.level <= reach && server.ok !== b.ok)
-    return "The API and this browser disagree on whether every check passed.";
-  return null;
+  return DIFFERS[d];
 }

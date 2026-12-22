@@ -97,9 +97,12 @@
       "markets.recompute": true,
       "markets.settlePrice": true
     },
-    "notes": [],
+    "notes": [
+      "The corporate-action and pause flags come from this record; only level 3 reads them from the chain.",
+      "The market list and the markets' on-chain states come from this record; they were not read from the chain."
+    ],
     "recomputeOk": true,
-    "verifier": "core-chainlink-2",
+    "verifier": "core-chainlink-3",
     "rpc": "none",
     "verifiedAtBlock": 1204
   },

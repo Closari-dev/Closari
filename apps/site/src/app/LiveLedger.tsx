@@ -7,6 +7,7 @@ import {
   positionMark,
   rangeLookups,
   settlementHeading,
+  settlementPriceText,
   terminalPath,
   tradeCash,
 } from "../live/desk.ts";
@@ -102,7 +103,7 @@ function Settlement({
   const rows: [string, string][] = [
     ["State", m.state.charAt(0) + m.state.slice(1).toLowerCase()],
     ["Bell", etDateTime(m.closeTs)],
-    ["Settlement price", m.settlePrice8 ? price8ToUsd(BigInt(m.settlePrice8)) : "Pending"],
+    ["Settlement price", settlementPriceText(m)],
   ];
   return (
     <div className="proof-panel">

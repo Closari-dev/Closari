@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { errorText } from "../live/api/client.ts";
-import { settlementPath } from "../live/records.ts";
+import type { StatusSettlement } from "../live/api/types.ts";
+import { latestFinalDay, settlementPath } from "../live/records.ts";
 import { universe } from "../markets.js";
 import { go } from "../shared.jsx";
 import { useLive } from "./context.ts";
@@ -11,9 +12,11 @@ import { SettlementTable } from "./RecordParts.tsx";
 const REFRESH_MS = 30_000;
 const TICKERS = (universe as unknown as readonly { ticker: string }[]).map((a) => a.ticker);
 
-function Picker({ latest }: { latest: string | null }) {
+/** Opens on the token's last final day. A date the reader sets stays, also when a refresh brings a newer day. */
+export function Picker({ rows }: { rows: readonly StatusSettlement[] }) {
   const [ticker, setTicker] = useState(TICKERS[0] ?? "NVDA");
-  const [date, setDate] = useState(latest ?? "");
+  const [picked, setPicked] = useState<string | null>(null);
+  const date = picked ?? latestFinalDay(rows, ticker) ?? "";
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(date);
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -37,7 +40,7 @@ function Picker({ latest }: { latest: string | null }) {
           id="settlement-date"
           type="date"
           value={date}
-          onChange={(e) => setDate(e.target.value)}
+          onChange={(e) => setPicked(e.target.value)}
           required
         />
       </div>
@@ -53,10 +56,6 @@ export default function Settlements(_props: { route: string }) {
   const { data, error } = useApi(async () => (await api.status()).data, [api], {
     refreshMs: REFRESH_MS,
   });
-  const latest = data?.settlement.reduce<string | null>(
-    (m, s) => (m === null || s.date > m ? s.date : m),
-    null,
-  );
   return (
     <Page
       title="Settlements"
@@ -64,7 +63,7 @@ export default function Settlements(_props: { route: string }) {
     >
       <div className="live-col">
         <Panel title="Find a settlement">
-          {data || error ? <Picker key={latest ?? ""} latest={latest ?? null} /> : null}
+          {data || error ? <Picker rows={data?.settlement ?? []} /> : null}
           {!data && !error && <Empty>Loading…</Empty>}
         </Panel>
         <Panel title="Recent token-days">

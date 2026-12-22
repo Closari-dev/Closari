@@ -3,8 +3,10 @@ import {
   apiKeyHash,
   fromMature,
   restakeWarning,
+  stakedText,
   tierOf,
   tiersUnset,
+  unstakedText,
   unstakeWarning,
   WARMUP_SECONDS,
   warmupEnd,
@@ -44,6 +46,15 @@ describe("staking", () => {
     expect(unstakeWarning(15n * E, 10n * E)).toBe(
       "This takes 5.00 CLSR from mature stake, which lowers your discount tier at once.",
     );
+  });
+
+  test("a confirmed stake names what was credited; without its event, no amount", () => {
+    expect(stakedText(990n * E)).toBe("Staked 990.00 CLSR. It counts after the 7-day warm-up.");
+    expect(stakedText(null)).toBe("Stake confirmed. It counts after the 7-day warm-up.");
+  });
+
+  test("a confirmed unstake names what left the stake, not what the wallet received", () => {
+    expect(unstakedText(500n * E)).toBe("500.00 CLSR left your stake.");
   });
 
   test("restakeWarning names the warming lot", () => {

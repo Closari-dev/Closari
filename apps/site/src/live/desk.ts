@@ -1,6 +1,6 @@
 // Pure helpers for the live terminal (app/LiveDesk.tsx and its parts). No React, no DOM.
 import type { Address, Hex } from "viem";
-import { ApiError, errorText } from "./api/client.ts";
+import { type ApiClient, ApiError, errorText, listMarkets, MARKETS_PAGE } from "./api/client.ts";
 import {
   type ApiMarket,
   type ApiMarketDetail,
@@ -12,7 +12,7 @@ import {
   type Quote,
   type StreamMessage,
 } from "./api/types.ts";
-import { formatShares, formatUsdg, MINUS, WAD } from "./format.ts";
+import { formatShares, formatUsdg, MINUS, price8ToUsd, WAD } from "./format.ts";
 import { GeoRefused } from "./geo.ts";
 import { type Format, LEVELS, outcomeName, pickMarket } from "./markets.ts";
 import { type BuyInput, RelayRefused, type SellInput, type SignedBuy } from "./tx/flows.ts";
@@ -75,6 +75,26 @@ export function marketsOfDay(list: ApiMarket[], which: "earliest" | "latest"): A
   return date === undefined ? [] : list.filter((m) => m.date === date);
 }
 
+/**
+ * Every market of the day the desk shows (B23): the earliest day that still trades, or the latest one when none does.
+ * The day comes whole, so a market that ends keeps its row and its result while others of the day still trade. `shown`
+ * is the date on screen: as long as it trades, one request reads it again.
+ */
+export async function loadDay(
+  api: Pick<ApiClient, "markets">,
+  shown: string | null,
+): Promise<ApiMarket[]> {
+  if (shown !== null) {
+    const day = await listMarkets(api, { date: shown });
+    if (day.some((m) => m.state === "TRADING")) return day;
+  }
+  // Every page of the trading list: its earliest day can sit past the first page when later days are listed.
+  const [trades] = marketsOfDay(await listMarkets(api, { state: "TRADING" }), "earliest");
+  if (trades) return listMarkets(api, { date: trades.date });
+  // Newest day first: the first page holds the latest day.
+  return marketsOfDay((await api.markets({ limit: MARKETS_PAGE })).data, "latest");
+}
+
 /** Tickers in the list, in the order of `known` first, then the rest alphabetically. */
 export function railTickers(list: ApiMarket[], known: readonly string[]): string[] {
   const set = [...new Set(list.map((m) => m.ticker))];
@@ -113,14 +133,16 @@ export type MarketPatch = {
 /**
  * The market the desk shows: the list row, overlaid with markets.get (its state and prices read at
  * the head) and then the stream's newer prices or final state. Prices land in `lastPricesWad`,
- * the field the view reads.
+ * the field the view reads. The list is read again when a market ends and the detail is not, so a
+ * row that is final replaces a detail read while the market traded.
  */
 export function liveMarket(
   base: ApiMarket,
   detail: ApiMarketDetail | null,
   patch: MarketPatch,
 ): ApiMarket {
-  const { live, ...fields } = detail ?? { live: null };
+  const outdated = base.state !== "TRADING" && detail?.state === "TRADING";
+  const { live, ...fields } = (outdated ? null : detail) ?? { live: null };
   const m: ApiMarket = { ...base, ...fields };
   if (live) {
     m.lastPricesWad = live.pricesWad;
@@ -131,6 +153,12 @@ export function liveMarket(
   if (patch.winner !== undefined) m.winner = patch.winner;
   if (patch.voidReason !== undefined) m.voidReason = patch.voidReason;
   return m;
+}
+
+/** The Settlement tab's price. A voided market has none: it pays its void prices, whatever the day's price is. */
+export function settlementPriceText(m: Pick<ApiMarket, "state" | "settlePrice8">): string {
+  if (m.state === "VOIDED") return "None: the market voided";
+  return m.settlePrice8 ? price8ToUsd(BigInt(m.settlePrice8)) : "Pending";
 }
 
 export type Period = "1H" | "3H" | "Session";

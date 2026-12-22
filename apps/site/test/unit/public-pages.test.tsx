@@ -1,0 +1,77 @@
+// The public pages, rendered as a visitor's browser gets them: what they say about settlement and where their links lead.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import Editorial from "../../src/Editorial.jsx";
+import { contract, dailyMarkets, marketPath, strikeLevels, universe } from "../../src/markets.js";
+import { Footer } from "../../src/shared.jsx";
+import { chapters, roadmap } from "../../src/stories.js";
+
+const real = Object.getOwnPropertyDescriptor(globalThis, "location");
+/** The pages read the browser's location; bun has none. */
+const visit = (path: string) =>
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: new URL(path, "http://localhost"),
+  });
+beforeAll(() => {
+  visit("/");
+});
+afterAll(() => {
+  if (real) Object.defineProperty(globalThis, "location", real);
+  else Reflect.deleteProperty(globalThis, "location");
+});
+
+const text = (el: ReactElement): string =>
+  renderToStaticMarkup(el)
+    .replace(/<[^>]+>/g, " ")
+    .replaceAll("&#x27;", "'")
+    .replace(/\s+/g, " ");
+const page = (route: string) => text(<Editorial route={route} />);
+
+describe("public pages", () => {
+  test("the market index counts the daily markets from the listing template", () => {
+    expect(dailyMarkets).toBe(universe.length * (strikeLevels.length + 1));
+    expect(page("/markets")).toContain("84 daily markets on 12 stock tokens.");
+  });
+
+  test("the protocol page names the two formats that are listed", () => {
+    expect(page("/protocol")).toContain("Take a position above a strike or inside a range.");
+  });
+
+  test("settlement and keeper: a round's id is submitted, within a settle window", () => {
+    expect(page("/field/settlement")).toContain("The settle window closes");
+    const keeper = roadmap.find(([id]) => id === "M4")?.join(" ");
+    expect(keeper).toContain("finds the Chainlink round for the bell and submits its id");
+    expect(keeper).toContain("Its standby must finish settlement.");
+  });
+
+  test("the close bounty is credited from a fund and collected with claimBounty", () => {
+    const t = page("/if-closari-stops");
+    expect(t).not.toContain("receives the close bounty");
+    expect(t).toContain(
+      "The caller is credited a close bounty as far as the bounty fund allows, and collects it with claimBounty .",
+    );
+  });
+});
+
+describe("links to the paper terminal", () => {
+  test("a paper build serves it at /terminal", () => {
+    expect(renderToStaticMarkup(<Footer />)).toContain(
+      '<a href="/terminal/nvda" class="bracket ">',
+    );
+    const faq = chapters.find((c) => c.slug === "faq");
+    expect(faq?.link).toEqual(["Open the paper terminal", "/terminal/nvda"]);
+  });
+
+  test("the paper desk's own links stay on the paper desk: at /paper in a live build", () => {
+    const [nvda] = universe;
+    if (!nvda) throw new Error("the universe is empty");
+    const range = contract(nvda, "Range", "daily");
+    visit("/terminal/nvda");
+    expect(marketPath(range)).toBe("/terminal/nvda?format=Range");
+    visit("/paper/nvda");
+    expect(marketPath(range)).toBe("/paper/nvda?format=Range");
+    visit("/");
+  });
+});

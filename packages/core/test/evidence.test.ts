@@ -18,8 +18,10 @@ import {
   corpActionBundle,
   expiredBundle,
   FEED,
+  FINAL_BLOCK,
   NEXT_ID,
   PRICE8,
+  pausedBundle,
   REF8,
   ROUND_ID,
   settledBundle,
@@ -221,6 +223,41 @@ describe("round evidence, level 1 (offline)", () => {
     expect((await proof.verifyBundle(empty)).level).toBe(1);
   });
 
+  test("a phase end at level 1 says what the record cannot show; level 2 reads it, so the note goes", async () => {
+    const b = edit((x) => {
+      x.close.after = {
+        kind: "phaseEnd",
+        nextPhaseFirst: {
+          roundId: settlement.roundIdOf(2n, 1n).toString(),
+          updatedAt: CLOSE_TS + 10,
+        },
+      };
+      x.close.latestRoundIdAtSettle = settlement.roundIdOf(2n, 1n).toString();
+    });
+    const text = "does not show whether the old phase had a later round before the bell";
+    const alone = await proof.verifyBundle(b);
+    expect([alone.level, alone.ok]).toEqual([1, true]);
+    expect(alone.notes.join(" ")).toContain(text);
+    expect(alone.notes.join(" ")).toContain("level 2 reads that");
+    // The old phase's next round could not be read: still unknown.
+    const unread = await proof.verifyBundle(b, stubReader(b, { throwing: [NEXT_ID.toString()] }));
+    expect(unread.level).toBe(1);
+    expect(unread.notes.join(" ")).toContain(text);
+    // Read and found at the bell: a failed check says it, not a note that nobody knows.
+    const late = { roundId: NEXT_ID, answer: PRICE8, startedAt: CLOSE_TS, updatedAt: CLOSE_TS };
+    const found = await proof.verifyBundle(
+      b,
+      stubReader(b, { rounds: { [NEXT_ID.toString()]: late } }),
+    );
+    expect([found.level, found.checks["chain.after"]]).toEqual([1, false]);
+    expect(found.notes.join(" ")).not.toContain(text);
+    const read = await proof.verifyBundle(b, stubReader(b));
+    expect(read.level).toBe(2);
+    expect(read.notes.join(" ")).not.toContain(text);
+    // Any other evidence shows the next round, or that the close round was the feed's latest.
+    expect((await proof.verifyBundle(settledBundle())).notes.join(" ")).not.toContain(text);
+  });
+
   test("an expired day is checked at level 1 at most", async () => {
     const v = await proof.verifyBundle(expiredBundle());
     expect([v.level, v.ok]).toEqual([1, true]);
@@ -254,6 +291,45 @@ describe("round evidence, level 1 (offline)", () => {
     ]);
   });
 
+  test("a record with no market is refused: the factory lists no day without an open market", async () => {
+    const none = edit((b) => {
+      b.markets = [];
+    });
+    const expired = expiredBundle();
+    expired.markets = [];
+    for (const [b, reader] of [
+      [none, undefined],
+      [none, stubReader(settledBundle(), { archive: true })],
+      [expired, undefined],
+    ] as const) {
+      const v = await proof.verifyBundle(b, reader);
+      expect([v.level, v.ok, v.checks["bundle.shape"], v.recomputeOk]).toEqual([
+        0,
+        false,
+        false,
+        null,
+      ]);
+      expect(v.notes.join(" ")).toContain("no market");
+    }
+  });
+
+  test("the final block is a block number or null", async () => {
+    for (const bad of [-1, 1.5, "1234", undefined]) {
+      const v = await proof.verifyBundle(
+        edit((b) => {
+          (b.close as { finalBlock: unknown }).finalBlock = bad;
+        }),
+      );
+      expect([v.level, v.checks["bundle.shape"]]).toEqual([0, false]);
+      expect(v.notes.join(" ")).toContain("close.finalBlock");
+    }
+    const none = edit((b) => {
+      b.close.finalBlock = null;
+    });
+    expect((await proof.verifyBundle(none)).level).toBe(1);
+    expect((await proof.verifyBundle(none, stubReader(none))).level).toBe(2);
+  });
+
   test("a malformed bundle: level 0, no recompute, never throws", async () => {
     const v = await proof.verifyBundle(
       edit((b) => {
@@ -280,6 +356,129 @@ describe("levels 2 and 3 (a stub reader)", () => {
     for (const k of ["chain.round", "chain.after", "chain.phase"]) expect(v.checks[k]).toBe(true);
   });
 
+  test("every level says that the markets come from the record and were not read from the chain", async () => {
+    const text = "were not read from the chain";
+    const b = settledBundle();
+    const event = edit((x) => {
+      x.close.round = null;
+    });
+    for (const [level, v] of [
+      [0, await proof.verifyBundle(event)],
+      [1, await proof.verifyBundle(b)],
+      [1, await proof.verifyBundle(expiredBundle(), stubReader(expiredBundle()))],
+      [2, await proof.verifyBundle(b, stubReader(b))],
+      [3, await proof.verifyBundle(b, stubReader(b, { archive: true }))],
+    ] as const) {
+      expect(v.level).toBe(level);
+      const note = v.notes.filter((n) => n.includes(text));
+      expect(note).toHaveLength(1);
+      expect(note[0]).toContain(
+        "The market list and the markets' on-chain states come from this record",
+      );
+    }
+  });
+
+  describe("a reader that cannot show the settlement is not a failed check", () => {
+    /** Counts the feed and token reads of a reader. */
+    const counted = (r: proof.ChainReader) => {
+      const n = { reads: 0 };
+      const count = <A extends unknown[], T>(f: (...a: A) => Promise<T>) => {
+        return (...a: A) => {
+          n.reads += 1;
+          return f(...a);
+        };
+      };
+      r.getRoundData = count(r.getRoundData);
+      r.latestRoundData = count(r.latestRoundData);
+      r.tokenState = count(r.tokenState);
+      return n;
+    };
+    const chainKeys = (v: proof.BundleCheck) =>
+      Object.keys(v.checks).filter((k) => /^(chain|archive)\./.test(k));
+    const secret = "HTTP request failed. URL: https://rpc.example/v2/secret-key";
+    const zero = (id: bigint) => ({ roundId: id, answer: 0n, startedAt: 0, updatedAt: 0 });
+    /** What a node that lags answers: it has not seen the rounds around the bell. */
+    const lagging = (block: bigint, archive = false) =>
+      stubReader(settledBundle(), {
+        archive,
+        block,
+        rounds: {
+          [ROUND_ID.toString()]: zero(ROUND_ID),
+          [NEXT_ID.toString()]: zero(NEXT_ID),
+        },
+      });
+
+    test("the head read fails: no chain check, level 1 and the record's own result, with a note", async () => {
+      for (const archive of [false, true])
+        for (const fail of [
+          () => Promise.reject(new Error(secret)),
+          () => {
+            throw new Error(secret);
+          },
+        ]) {
+          const r = stubReader(settledBundle(), { archive });
+          const n = counted(r);
+          r.blockNumber = fail;
+          const v = await proof.verifyBundle(settledBundle(), r);
+          expect([v.level, v.ok, v.recomputeOk]).toEqual([1, true, true]);
+          expect([v.rpc, v.verifiedAtBlock, v.chainUnread]).toEqual(["none", 0, "noAnswer"]);
+          expect([chainKeys(v), n.reads]).toEqual([[], 0]);
+          expect(v.notes.join(" ")).toContain("The RPC did not answer");
+          expect(v.notes.join(" ")).not.toContain("secret-key");
+        }
+    });
+
+    test("the head is behind the settlement block: no chain check, level 1, never a failed check", async () => {
+      for (const archive of [false, true]) {
+        const r = lagging(BigInt(FINAL_BLOCK) - 1n, archive);
+        const n = counted(r);
+        const v = await proof.verifyBundle(settledBundle(), r);
+        expect([v.level, v.ok, v.recomputeOk]).toEqual([1, true, true]);
+        expect([v.rpc, v.verifiedAtBlock, v.chainUnread]).toEqual(["none", 0, "behind"]);
+        expect([chainKeys(v), n.reads]).toEqual([[], 0]);
+        expect(v.notes.join(" ")).toContain(
+          `The RPC is behind the settlement block: its latest block is ${FINAL_BLOCK - 1}, and the day settled in block ${FINAL_BLOCK}`,
+        );
+      }
+    });
+
+    test("at the settlement block and after it the chain checks run, and a round it does not have is a failed check", async () => {
+      const at = await proof.verifyBundle(
+        settledBundle(),
+        stubReader(settledBundle(), { block: BigInt(FINAL_BLOCK) }),
+      );
+      expect([at.level, at.rpc, at.verifiedAtBlock, at.chainUnread]).toEqual([
+        2,
+        "current",
+        FINAL_BLOCK,
+        null,
+      ]);
+      const absent = await proof.verifyBundle(settledBundle(), lagging(BigInt(FINAL_BLOCK)));
+      expect([absent.level, absent.ok, absent.checks["chain.round"]]).toEqual([1, false, false]);
+    });
+
+    test("a record that fails on its own is not read at all: no head read, no note about the RPC", async () => {
+      const r = stubReader(settledBundle());
+      let heads = 0;
+      r.blockNumber = async () => {
+        heads += 1;
+        throw new Error("down");
+      };
+      const bad = edit((b) => {
+        b.close.price8 = (PRICE8 + 1n).toString();
+      });
+      for (const b of [bad, expiredBundle()]) {
+        const v = await proof.verifyBundle(b, r);
+        expect([v.rpc, v.chainUnread, v.notes.join(" ").includes("The RPC")]).toEqual([
+          "none",
+          null,
+          false,
+        ]);
+      }
+      expect(heads).toBe(0);
+    });
+  });
+
   test("a different answer on chain stops at level 1", async () => {
     const b = settledBundle();
     const r = stubReader(b, {
@@ -287,7 +486,7 @@ describe("levels 2 and 3 (a stub reader)", () => {
         [ROUND_ID.toString()]: {
           roundId: ROUND_ID,
           answer: PRICE8 + 1n,
-          startedAt: 0,
+          startedAt: CLOSE_TS - 72,
           updatedAt: CLOSE_TS - 60,
         },
       },
@@ -441,6 +640,40 @@ describe("levels 2 and 3 (a stub reader)", () => {
     });
   });
 
+  test("the corporate-action and pause flags are the record's word until level 3 reads the token", async () => {
+    const note =
+      "The corporate-action and pause flags come from this record; only level 3 reads them from the chain.";
+    const paused = pausedBundle();
+    // A day settled at a price, relabelled as paused: levels 1 and 2 cannot tell, so the notes say so.
+    const relabelled = await proof.verifyBundle(paused, stubReader(paused));
+    expect([relabelled.level, relabelled.ok, relabelled.recomputeOk]).toEqual([2, true, true]);
+    expect(relabelled.notes).toContain(note);
+    // Level 3 reads the token: the flag is refuted there.
+    const read = await proof.verifyBundle(paused, stubReader(paused, { archive: true }));
+    expect([read.level, read.ok, read.checks["archive.token"]]).toEqual([2, false, false]);
+    expect(read.notes).not.toContain(note);
+
+    const b = settledBundle();
+    const event = edit((x) => {
+      x.close.round = null;
+    });
+    const corp = corpActionBundle();
+    const sameBlock = { archive: true, token: { oraclePaused: true }, tokenBefore: {} };
+    for (const v of [
+      await proof.verifyBundle(event),
+      await proof.verifyBundle(b),
+      await proof.verifyBundle(b, stubReader(b)),
+      await proof.verifyBundle(corp),
+      await proof.verifyBundle(b, stubReader(b, sameBlock)),
+    ])
+      expect(v.notes.filter((n) => n === note)).toHaveLength(1);
+    const level3 = await proof.verifyBundle(b, stubReader(b, { archive: true }));
+    expect(level3.level).toBe(3);
+    // An expired day has no flags: the oracle never looked at the token.
+    for (const v of [level3, await proof.verifyBundle(expiredBundle())])
+      expect(v.notes).not.toContain(note);
+  });
+
   test("level 3 with an archive reader; token state that disagrees stops at level 2", async () => {
     const b = settledBundle();
     const v = await proof.verifyBundle(b, stubReader(b, { archive: true }));
@@ -539,9 +772,11 @@ describe("levels 2 and 3 (a stub reader)", () => {
 
   test("a reader that throws outside a read leaves no URL in the notes", async () => {
     const r = stubReader(settledBundle());
-    r.blockNumber = () => {
-      throw new Error("HTTP request failed. URL: https://rpc.example/v2/secret-key");
-    };
+    Object.defineProperty(r, "archive", {
+      get() {
+        throw new Error("HTTP request failed. URL: https://rpc.example/v2/secret-key");
+      },
+    });
     const v = await proof.verifyBundle(settledBundle(), r);
     expect(v.level).toBe(0);
     expect(v.notes.join(" ")).not.toContain("secret-key");
@@ -573,6 +808,7 @@ describe("helpers", () => {
 
   test("viemChainReader parses rounds, turns a revert into null and rethrows anything else", async () => {
     const calls: Record<string, unknown>[] = [];
+    const heads: (number | undefined)[] = [];
     const client = {
       readContract: async (p: Record<string, unknown>) => {
         calls.push(p);
@@ -601,7 +837,10 @@ describe("helpers", () => {
         if (p.functionName === "oraclePaused") return false;
         return [ROUND_ID, PRICE8, 10n, 20n, ROUND_ID];
       },
-      getBlockNumber: async () => 77n,
+      getBlockNumber: async (o?: { cacheTime?: number }) => {
+        heads.push(o?.cacheTime);
+        return 77n;
+      },
     } as unknown as PublicClient;
     const r = proof.viemChainReader(client, true);
     expect(await r.getRoundData(FEED, ROUND_ID, 5n)).toEqual({
@@ -626,7 +865,9 @@ describe("helpers", () => {
       proof.isRevert(new ExecutionRevertedError({ message: "gas required exceeds allowance (0)" })),
     ).toBe(false);
     expect((await r.tokenState(FEED, 5n)).oraclePaused).toBe(false);
+    // The head decides whether the chain checks run, so it is read, never taken from viem's cache.
     expect(await r.blockNumber()).toBe(77n);
+    expect(heads).toEqual([0]);
     expect(r.archive).toBe(true);
   });
 
