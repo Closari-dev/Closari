@@ -74,6 +74,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@closari/core": "workspace:*",
+        "@closari/keeper": "workspace:*",
       },
     },
     "apps/site": {

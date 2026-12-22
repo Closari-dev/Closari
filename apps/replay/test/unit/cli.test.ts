@@ -42,8 +42,17 @@ describe("bun run replay", () => {
     });
   });
 
+  test("no step runs on a dataset that does not verify", () => {
+    for (const step of ["run", "reference", "prepare", "logic", "compare"])
+      expect(run(step, "2020-01-01")).toEqual({
+        code: 1,
+        out: "2020-01-01: manifest.json: missing\n",
+        err: "",
+      });
+  });
+
   test("an unknown command prints the usage and fails", () => {
-    for (const args of [[], ["settle"], ["generate", "x"]]) {
+    for (const args of [[], ["settle"], ["generate", "x"], ["run"], ["compare", "a", "b"]]) {
       const { code, err } = run(...args);
       expect(code).toBe(1);
       expect(err).toContain("usage: bun run replay");
