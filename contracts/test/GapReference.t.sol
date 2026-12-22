@@ -27,14 +27,14 @@ contract GapReferenceTest is ListingRuns {
         int256 pool; // the pool's USDG over the day
     }
 
-    /// @dev Lists `d` now, buys one side of every market five hours before the bell, and settles at `price`.
+    /// @dev Lists `d` now, buys one side of every market an hour before the open, and settles at `price`.
     function _tradedDay(uint32 d, uint64 close, bool up, int256 price) internal returns (Day memory r) {
         r.trader = -int256(usdg.balanceOf(alice));
         r.pool = -int256(usdg.balanceOf(address(hp)));
         address[] memory mk = _list(d);
         IMarketFactory.DayInfo memory info = factory.dayInfo(address(nvda), d);
         (r.ref, r.refRound) = (info.refPrice8, info.refRoundId);
-        vm.warp(close - 5 hours);
+        vm.warp(info.openTs - 1 hours);
         r.edges = keccak256(abi.encode(_buyAll(mk, up)));
         _finish(mk, d, close, price);
         r.dayVoid = so.closeResult(address(nvda), d).dayVoid;

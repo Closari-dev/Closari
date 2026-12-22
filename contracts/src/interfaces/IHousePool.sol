@@ -34,7 +34,9 @@ interface IHousePool {
     event WithdrawClaimed(address indexed receiver, uint256 assets);
     event LimitsSet(uint16 maxBudgetBps, uint16 maxReservedBps, uint16 exitFeeBps);
 
+    /// @notice Only the pool's depositor (HousePool.depositor()); `receiver` gets the shares.
     function deposit(uint256 assets, address receiver, uint256 minShares) external returns (uint256 shares);
+    /// @notice Anyone may relay it; `from` must be the pool's depositor.
     function depositWithAuthorization(
         address from,
         uint256 assets,
@@ -60,7 +62,7 @@ interface IHousePool {
     function onSweep(uint256 budget, uint256 returned, uint256 lastWorst, uint256 lastBest) external;
     function addFees(uint256 amount) external;
 
-    /// @notice onlyTimelock. Hard caps: maxBudgetBps ≤ 200, maxReservedBps ≤ 5,000, exitFeeBps ≤ 100.
+    /// @notice onlyTimelock. Hard caps: maxBudgetBps ≤ 500, maxReservedBps ≤ 5,000, exitFeeBps ≤ 100.
     function setLimits(uint16 maxBudgetBps, uint16 maxReservedBps, uint16 exitFeeBps) external;
     function limits() external view returns (uint16 maxBudgetBps, uint16 maxReservedBps, uint16 exitFeeBps);
 
