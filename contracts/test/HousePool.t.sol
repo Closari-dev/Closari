@@ -515,6 +515,34 @@ contract HousePoolTest is PoolUnitFixture {
         assertEq(usdg.balanceOf(other), 1_000e6);
     }
 
+    /// A relayer picks the second inside the signed window and nothing else: a price worse than `minShares`, a closed
+    /// pool and an expired window all refuse, and the USDG moves only into the pool, for the signed receiver's shares.
+    function test_depositWithAuthorization_relayedLate_isBounded() public {
+        _deposit(lp1, 10_000e6);
+        address signer = vm.addr(SIGNER_PK);
+        usdg.mint(signer, 1_000e6);
+        Auth memory a = Auth(signer, 1_000e6, lp2, 1_000e6, bytes32(uint256(3)));
+        (uint8 v, bytes32 r, bytes32 s) = _sign(a);
+        uint256 snap = vm.snapshotState();
+
+        _addFees(1e6); // the price of a share has risen since the signature
+        vm.expectRevert(IHousePool.Slippage.selector);
+        _submit(a, v, r, s);
+        vm.revertToState(snap);
+
+        StubPoolMarket m = _stub(T0 + 1_800); // a traded market whose halt is near: deposits are frozen
+        _allocate(m, 75e6);
+        _mark(m, -1, 0);
+        vm.expectRevert(IHousePool.DepositsFrozen.selector);
+        _submit(a, v, r, s);
+        vm.revertToState(snap);
+
+        vm.warp(VB); // no longer before `validBefore`
+        vm.expectRevert(MockUSDG.AuthorizationExpired.selector);
+        _submit(a, v, r, s);
+        assertEq(usdg.balanceOf(signer), 1_000e6);
+    }
+
     /// Fees, swept markets and USDG sent to the pool mint no shares: a deposit is the only way to get new ones.
     function test_otherMoney_mintsNoShares() public {
         _deposit(lp1, 100_000e6);

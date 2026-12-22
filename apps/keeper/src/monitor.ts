@@ -172,14 +172,14 @@ export async function runMonitor(
   for (const u of s.unlisted) {
     if (!listed.has(u.token) || u.skipped || s.listingPaused) continue;
     if (!cfg.listEarlyClose && isEarlyClose(u.openTs, u.closeTs)) continue;
-    // A token that joined after the open could not have been listed. When that cannot be read, better one alert more.
+    // A token that joined after listing had ended could not have been listed. When that cannot be read, better one alert more.
     const since = await inp.tokenSince(u.token).catch(() => undefined);
-    if (since !== undefined && since >= u.openTs) continue;
+    if (since !== undefined && since >= u.openTs - calendar.LISTING_ENDS_BEFORE_OPEN) continue;
     const refusal = inp.refusal(dayKey(u.token, u.dayId));
     alerts.raise(
       "dayNotListed",
       `${u.token}:${u.dayId}`,
-      `the session opened without this day, and it can no longer be listed${adviceFor(refusal)}`,
+      `nobody listed this day by an hour before its session, and it can no longer be listed${adviceFor(refusal)}`,
       { token: u.token, dayId: u.dayId, lastRefusal: refusal ?? "none seen by this keeper" },
     );
   }
