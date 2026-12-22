@@ -26,6 +26,7 @@ export type ApiConfig = {
   usdgEip712Version?: string;
   relayerPrivateKey?: Hex;
   relayEnabled: boolean;
+  relayPublicTestAccounts: boolean;
   relayPerAccountDay: number;
   relayDailyMax: number;
   relayMaxGas: bigint;
@@ -34,6 +35,8 @@ export type ApiConfig = {
   maxFeeGwei?: bigint;
   alertWebhooks: AlertWebhooks;
   rpcBatchSize: number;
+  /** The pool size at which markets open (USDG base units); unset: no opening progress is served. */
+  poolOpeningUsdg?: bigint;
 };
 
 const list = (v: string | undefined) =>
@@ -62,6 +65,10 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
   const relayDailyMax = r.int("RELAY_DAILY_MAX", 500, 1);
   const relayMaxGas = r.big("RELAY_MAX_GAS", RELAY_MAX_GAS_DEFAULT) ?? RELAY_MAX_GAS_DEFAULT;
   if (relayMaxGas < 21_000n) r.problems.push("RELAY_MAX_GAS must be at least 21000");
+  const poolOpeningUsdg = r.big("POOL_OPENING_USDG");
+  // 7150 would mean 0.00715 USDG: an amount under 1 USDG is taken for one that lacks its six decimals.
+  if (poolOpeningUsdg !== undefined && poolOpeningUsdg < 1_000_000n)
+    r.problems.push("POOL_OPENING_USDG must be in base units (6 decimals), at least 1000000");
   const cfg: ApiConfig = {
     databaseUrl: r.postgres("DATABASE_URL"),
     rpcUrl: r.req("RPC_URL"),
@@ -79,6 +86,8 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     usdgEip712Version: r.str("USDG_EIP712_VERSION"),
     relayerPrivateKey: key && /^0x[0-9a-fA-F]{64}$/.test(key) ? (key as Hex) : undefined,
     relayEnabled: r.bool("RELAY_ENABLED", true),
+    // Local test runs trade with anvil's public accounts. Never set it where strangers can reach the API.
+    relayPublicTestAccounts: r.bool("RELAY_PUBLIC_TEST_ACCOUNTS", false),
     relayPerAccountDay: r.int("RELAY_PER_ACCOUNT_DAY", 20, 1),
     relayDailyMax,
     relayMaxGas,
@@ -90,6 +99,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     maxFeeGwei: r.big("MAX_FEE_GWEI"),
     alertWebhooks: alertWebhooks(r),
     rpcBatchSize: r.int("RPC_BATCH_SIZE", 100, 1),
+    poolOpeningUsdg,
   };
   if (r.problems.length) throw new ServiceConfigError("api", r.problems);
   return cfg;

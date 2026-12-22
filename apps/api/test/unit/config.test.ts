@@ -19,6 +19,7 @@ describe("loadApiConfig", () => {
     ]);
     expect([c.relayEnabled, c.relayPerAccountDay, c.relayDailyMax]).toEqual([true, 20, 500]);
     expect(c.relayerPrivateKey).toBeUndefined();
+    expect(c.relayPublicTestAccounts).toBe(false);
   });
   test("ALERT_WEBHOOK_URL_CRITICAL and _WARN, each falling back to ALERT_WEBHOOK_URL", () => {
     const ALERT_WEBHOOK_URL = "https://hook.example/both";
@@ -47,6 +48,14 @@ describe("loadApiConfig", () => {
     expect(msg).toContain("RELAYER_PRIVATE_KEY");
     expect(msg).toContain("GEOFENCE_MODE");
     expect(msg).not.toContain("deadbeef");
+  });
+  test("the pool's opening amount is optional and in base units: a whole number of USDG is refused", () => {
+    expect(loadApiConfig(base).poolOpeningUsdg).toBeUndefined();
+    expect(loadApiConfig({ ...base, POOL_OPENING_USDG: "7150000000" }).poolOpeningUsdg).toBe(
+      7_150_000_000n,
+    );
+    for (const bad of ["7150", "7150.5", "0"])
+      expect(() => loadApiConfig({ ...base, POOL_OPENING_USDG: bad })).toThrow(/POOL_OPENING_USDG/);
   });
   test("a malformed TRUSTED_PROXY_CIDRS entry is refused (fail closed)", () => {
     for (const bad of ["10.0.0.1/", "10.0.0.1/33", "nope", "10.0.0.0/8,::1/129", "10.0.0.1/x"])

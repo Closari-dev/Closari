@@ -811,6 +811,39 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     ).toMatchObject({ code: "BAD_REQUEST" });
   });
 
+  test("without the switch for local tests, no trade signed by a public account is relayed; others are", async () => {
+    // A higher cap: the tests above used up account 10's day.
+    const env = {
+      ...s.env,
+      RELAY_PUBLIC_TEST_ACCOUNTS: "false",
+      RELAY_PER_ACCOUNT_DAY: "100",
+      RELAY_DAILY_MAX: "1000",
+    };
+    const deps = await openApi(loadApiConfig(env), { log: () => {} });
+    try {
+      const app = createApp(deps);
+      const x = await signedBuy(acct(9));
+      for (const body of [
+        { intentId: x.build.intentId, signature: x.signature },
+        { intent: x.build.intent, mode: "eip3009", signature: x.signature },
+      ])
+        expect(await err(post(s, "/v1/trades/relay", body, app))).toMatchObject({
+          code: "BAD_REQUEST",
+          details: { field: "owner" },
+        });
+      const rows = await s.t.sql`select 1 from relays
+        where intent_id = ${Buffer.from((x.build.intentId as string).slice(2), "hex")}`;
+      expect(rows).toHaveLength(0);
+      // Account 10 is not one of the ten.
+      const y = await signedBuy(acct(10));
+      const relay = { intentId: y.build.intentId, signature: y.signature };
+      const sent = await data(post(s, "/v1/trades/relay", relay, app));
+      expect(await waitMined(sent.relayId as number)).toBe("mined");
+    } finally {
+      await close(deps);
+    }
+  });
+
   test("an owner with code is refused; an estimate above RELAY_MAX_GAS is refused; a fee cap below the base fee is refused", async () => {
     const owner = acct(8);
     const x = await signedBuy(owner);

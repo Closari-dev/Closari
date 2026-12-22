@@ -40,6 +40,7 @@ export function stubChain(over: Partial<ApiChain> = {}): ApiChain {
       pendingSince: 0,
       discountBps: 3_000,
     }),
+    minDelay: async () => 3_600,
     tiers: async () => [1_000n * 10n ** 18n, 10_000n * 10n ** 18n, 100_000n * 10n ** 18n],
     ...over,
   };

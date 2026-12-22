@@ -31,11 +31,11 @@ RELAYER_KEY_DEVNET=0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cb
 export PATH=$FOUNDRY_BIN:$HOME/.bun/bin:$PATH
 
 if [ "$REDEPLOY" = "1" ]; then
-  for u in closari-indexer closari-api; do
+  for u in closari-indexer closari-api closari-testnet; do
     st=$(systemctl show -p ActiveState --value "$u" 2>/dev/null || echo inactive)
     if [ -n "$st" ] && [ "$st" != "inactive" ] && [ "$st" != "failed" ]; then
-      echo "REDEPLOY=1 resets the devnet chain, and $u is $st against it. Stop the M5a units first:"
-      echo "  sudo systemctl stop closari-indexer closari-api"
+      echo "REDEPLOY=1 resets the devnet chain, and $u is $st against it. Stop the units that use it first:"
+      echo "  sudo systemctl stop closari-testnet closari-indexer closari-api"
       echo "then run this again, and start them once it has finished."
       exit 1
     fi
@@ -64,7 +64,7 @@ if ! "$FOUNDRY_BIN/forge" --version 2>/dev/null | grep -q "${FOUNDRY_VERSION#v}"
 fi
 forge --version | head -1
 
-# DeployLocal lists a day and reverts when there is none, from 70 minutes before a close until that close. A reset at
+# DeployLocal lists a day and reverts when there is none, which is from a session's open until its close. A reset at
 # such a time would leave an empty chain, so this is checked here, before the build, and again before the reset.
 check_listable_day() {
   local day
@@ -200,6 +200,8 @@ SQL
     setenv "$f" FACTORY_ADDRESS "$FACTORY"
   done
   setenv "$BASE/indexer.env" START_BLOCK "$START"
+  # The public gateway's env file is made by hand (infra/README.md); an existing one gets the new factory.
+  if [ -f "$BASE/testnet.env" ]; then setenv "$BASE/testnet.env" FACTORY_ADDRESS "$FACTORY"; fi
   grep -q '^RELAYER_PRIVATE_KEY=0x' "$BASE/api.env" || setenv "$BASE/api.env" RELAYER_PRIVATE_KEY "$RELAYER_KEY_DEVNET"
 
   log "M5a: migrations"

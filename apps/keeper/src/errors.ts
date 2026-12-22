@@ -1,5 +1,11 @@
 import { proof, safeErrorText } from "@closari/core";
-import { isInsufficientFunds, revertName, TICK_FAIL_ALERT, tickHealth } from "@closari/service";
+import {
+  ERROR_ABI,
+  isInsufficientFunds,
+  revertName,
+  TICK_FAIL_ALERT,
+  tickHealth,
+} from "@closari/service";
 import { BaseError, HttpRequestError, RpcRequestError, TimeoutError } from "viem";
 
 export { revertName, safeErrorText, TICK_FAIL_ALERT, tickHealth };
@@ -17,11 +23,15 @@ export const BENIGN: ReadonlySet<string> = new Set([
 ]);
 
 /** Expected to clear by itself: wait and try again. ReferenceStale: a listing before the feed's next
- *  round. Every other revert is an alert, BadRound and PhaseMismatch included once the executor's own re-search
+ *  round. SweepsPending, ReserveCapExceeded and QueueFirst: a listing before the sweeps and the queue have made
+ *  room in the pool (settlement spec C33, C34). Every other revert is an alert, BadRound and PhaseMismatch included once the executor's own re-search
  *  has failed (the hint disagrees with the contract). */
 export const RETRY: ReadonlySet<string> = new Set([
   "NoMarketsOpened",
   "QueuePending",
+  "SweepsPending",
+  "ReserveCapExceeded",
+  "QueueFirst",
   "FeesFirst",
   "MarketsTrading",
   "ReferenceStale",
@@ -33,6 +43,14 @@ export const RETRY: ReadonlySet<string> = new Set([
 /** settleClose reverts that mean the proxy moved between the round search and the call (a new round, a phase
  *  switch inside the settle window, spec §16): the executor searches again before it gives up. */
 export const STALE_HINT: ReadonlySet<string> = new Set(["BadRound", "PhaseMismatch"]);
+
+const CONTRACT_ERRORS: ReadonlySet<string> = new Set(ERROR_ABI.map((e) => e.name));
+
+/** The call reverted with none of the contracts' own errors: the answer came from a contract they called. */
+export function isForeignRevert(err: unknown): boolean {
+  const name = revertName(err);
+  return proof.isRevert(err) && !(name !== undefined && CONTRACT_ERRORS.has(name));
+}
 
 /** `message` is always safeErrorText: never an RPC URL. An error the contracts define has its class above. Any other
  *  viem error is the contract's answer only if core's isRevert says so: viem also wraps a node's own failure (-32603,

@@ -114,6 +114,82 @@
   color: var(--muted);
 }
 
+/* The pool's opening progress: a bar in the panels' border and accent. */
+.live-progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 12px;
+  margin: 12px 0 8px;
+  overflow: hidden;
+  background: var(--well);
+  border: 1px solid var(--outline);
+  border-radius: 6px;
+}
+.live-progress::-webkit-progress-bar {
+  background: transparent;
+}
+.live-progress::-webkit-progress-value {
+  background: var(--green);
+}
+.live-progress::-moz-progress-bar {
+  background: var(--green);
+}
+/* The landing page's pool entry, under the definition. */
+.hero-pool {
+  display: grid;
+  justify-items: start;
+  width: fit-content;
+  max-width: 45ch;
+  margin-top: 8px;
+  color: var(--scene-ink);
+  pointer-events: auto;
+}
+.hero-pool .bracket {
+  min-height: 0;
+  margin-right: 4px;
+}
+.hero-pool-text {
+  font:
+    450 clamp(12px, 1vw, 15px) / 1.35 Geist,
+    sans-serif;
+}
+.hero-pool .live-progress {
+  height: 9px;
+  margin: 6px 0 4px;
+}
+@media (max-width: 809px) {
+  /* Beside the cube, like the definition; the wash is as tall as the text. */
+  .hero-pool {
+    max-width: min(38ch, calc(100vw - 118px));
+  }
+  .hero-pool-text {
+    line-height: 1.25;
+  }
+  .gallery:has(.hero-pool)::after {
+    height: 330px;
+    background: linear-gradient(
+      0deg,
+      var(--bg) 0%,
+      color-mix(in srgb, var(--bg) 88%, transparent) 66%,
+      transparent
+    );
+  }
+}
+@media (max-height: 620px) and (min-width: 701px) {
+  .hero-pool {
+    margin-top: 5px;
+  }
+  .hero-pool-text {
+    font-size: 11px;
+  }
+}
+/* The live header has one more entry than the paper one. */
+@media (min-width: 810px) and (max-width: 940px) {
+  .site-head > nav .cursor-block {
+    display: none;
+  }
+}
 /* Connect dialog: the terminal's review-modal frame with a wallet list. */
 .review-modal.live-connect h2 {
   font-size: 30px;
@@ -254,6 +330,45 @@
 }
 .live-geo {
   margin: 0 0 14px;
+}
+/* The test network: a strip above the header on every page, and the panel with the way to test money. */
+.live-testnet-banner {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  padding: 0 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  font: 550 12px / 1 var(--mono);
+  color: var(--bg);
+  background: var(--fg);
+}
+/* On the landing page the header lies over the scene, from the top of the page. */
+.live-testnet-banner ~ .site-head.over-home {
+  top: 30px;
+}
+.live-testnet-banner ~ .gallery {
+  height: calc(100svh - 30px);
+}
+.live-testnet {
+  margin: 0 0 14px;
+}
+.live-testnet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin-top: 4px;
+}
+.live-testnet-actions .bracket:disabled {
+  opacity: 0.55;
+}
+.live-testnet-state:not(:empty) {
+  margin-top: 4px;
+}
+@media (max-width: 380px) {
+  .live-testnet-banner {
+    font-size: 11px;
+  }
 }
 .live-contracts {
   margin: 14px max(var(--gutter), calc((100% - 1600px) / 2 + var(--gutter))) 0;
@@ -462,6 +577,11 @@ a.live-hash {
   .live-head-tools {
     flex: 1 0 100%;
     justify-content: space-between;
+    gap: 8px;
+  }
+  .live-network {
+    padding: 5px 7px;
+    letter-spacing: 0;
   }
   .live-app-nav {
     order: 2;

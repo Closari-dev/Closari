@@ -111,6 +111,7 @@ describe("test list", () => {
       "services:test",
       "site:e2e",
       "test:ts",
+      "testnet:e2e",
     ]);
   });
 
@@ -134,23 +135,24 @@ describe("listable day (deploy.sh, before a devnet reset)", () => {
   // Monday 2026-12-21 closes at 16:00 ET, Thursday 24 at 13:00; Friday 25 is a holiday.
   const day = (now: number) => listableDay(now)?.iso ?? null;
 
-  test("a trading day until 70 minutes before its close, then none until that close", () => {
+  test("a trading day until its session opens, then none until that session closes", () => {
     expect(day(etToUtcSeconds("2026-12-21", 9, 0))).toBe("2026-12-21");
-    expect(day(etToUtcSeconds("2026-12-21", 14, 50) - 1)).toBe("2026-12-21");
-    expect(day(etToUtcSeconds("2026-12-21", 14, 50))).toBeNull();
+    expect(day(etToUtcSeconds("2026-12-21", 9, 30) - 1)).toBe("2026-12-21");
+    expect(day(etToUtcSeconds("2026-12-21", 9, 30))).toBeNull();
     expect(day(etToUtcSeconds("2026-12-21", 16, 0) - 1)).toBeNull();
     expect(day(etToUtcSeconds("2026-12-21", 16, 0))).toBe("2026-12-22");
   });
 
   test("an early close moves the window; a weekend or a holiday lists the next session", () => {
-    expect(day(etToUtcSeconds("2026-12-24", 11, 50) - 1)).toBe("2026-12-24");
-    expect(day(etToUtcSeconds("2026-12-24", 11, 50))).toBeNull();
+    expect(day(etToUtcSeconds("2026-12-24", 9, 30) - 1)).toBe("2026-12-24");
+    expect(day(etToUtcSeconds("2026-12-24", 9, 30))).toBeNull();
+    expect(day(etToUtcSeconds("2026-12-24", 13, 0) - 1)).toBeNull();
     expect(day(etToUtcSeconds("2026-12-24", 13, 0))).toBe("2026-12-28");
     expect(day(etToUtcSeconds("2026-12-26", 12, 0))).toBe("2026-12-28");
   });
 
   test("a reset needs a day when it starts and when the deploy ends", () => {
-    const cutoff = etToUtcSeconds("2026-12-21", 14, 50);
+    const cutoff = etToUtcSeconds("2026-12-21", 9, 30);
     expect(dayForReset(cutoff - DEPLOY_SECONDS - 1)?.iso).toBe("2026-12-21");
     expect(dayForReset(cutoff - DEPLOY_SECONDS)).toBeNull();
     expect(dayForReset(etToUtcSeconds("2026-12-21", 15, 55))).toBeNull();

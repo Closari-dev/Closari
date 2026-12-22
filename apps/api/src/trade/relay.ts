@@ -1,6 +1,6 @@
 import { lMSRMarketAbi } from "@closari/core";
 import { fromTs, jsonb, numeric, type Sql, toAddress, toHex, tsParam } from "@closari/db";
-import { isInsufficientFunds, safeErrorText } from "@closari/service";
+import { isInsufficientFunds, isKnown, safeErrorText } from "@closari/service";
 import {
   type Abi,
   type Address,
@@ -37,6 +37,8 @@ import {
 import type { UsdgService } from "./usdg.ts";
 
 export const AUTO_PAUSE_REVERTS = 5;
+/** anvil's chain id: the local devnet and the public test network. */
+const ANVIL_CHAIN_ID = 31_337;
 /** Receipt sweep period, and the age after which a `sent` row the chain does not know is marked dropped. */
 export const SWEEP_EVERY_MS = 60_000;
 export const STALE_SENT_SECONDS = 900;
@@ -133,6 +135,12 @@ export class RelayService {
       mode = input.mode;
     }
     const { t, id } = parsed;
+    // On anvil's chain everyone can sign for its ten public accounts: their USDG is not a stranger's to trade with.
+    if (deps.chainId === ANVIL_CHAIN_ID && !deps.cfg.relayPublicTestAccounts && isKnown(t.owner))
+      throw new ApiError("BAD_REQUEST", {
+        field: "owner",
+        issue: "everyone knows the key of this test account; use one of your own",
+      });
     // Only a market the indexer knows: the relayer never pays gas for a call into an arbitrary contract.
     const meta = await marketMeta(sql, t.market);
     const head = await deps.chain.head();

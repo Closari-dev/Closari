@@ -14,6 +14,9 @@ M5a indexer and API (see "Against the real indexer and API" below). Nothing here
   from anvil, with the M5a envelope and error codes, the EIP-3009 build, a relayer (anvil account 3, no
   role), `/v1/intents`, the stream (`closari.v1` subprotocol) and a loopback `POST /__control` that switches
   geo blocking, the relay, and a relay refusal.
+- **18707, the test network's gateway** (`apps/testnet`, started by `stack.ts`): the RPC and the faucet the site is
+  built with. Every read the site makes goes through its allowlist. `testnet.spec.ts` trades with a fresh key and
+  test money from the faucet.
 - **18703, `vite preview`** of the live build, with the full security headers (started by Playwright).
 
 `stack.ts` fails if the factory `DeployLocal` deploys differs from `VITE_CLOSARI_FACTORY` in

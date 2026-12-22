@@ -1,5 +1,5 @@
-import type { Pool, PoolChange } from "./api/types.ts";
-import { bpsChange, formatUnits6 } from "./format.ts";
+import type { Pool } from "./api/types.ts";
+import { bpsChange, etDateTime, formatUnits6 } from "./format.ts";
 
 /** HousePool.DEAD_SHARES, a constant in the contract: burnt from the first deposit. */
 export const DEAD_SHARES = 1_000n;
@@ -51,24 +51,56 @@ export function depositGate(freezeFrom: number | null, blockTs: number | null): 
   return blockTs >= freezeFrom ? { kind: "frozen" } : { kind: "pausing", from: freezeFrom };
 }
 
-export const NO_HISTORY = "Not enough history yet";
-export const PAST_NOT_FORECAST = "past change, not a forecast";
-export const POOL_RISK =
-  "Pool shares can fall. Each market can cost the pool up to its full budget.";
+export const NO_HISTORY = "No history yet";
 
-const WINDOWS: readonly ["days7" | "days30" | "sinceStart", string][] = [
-  ["days7", "Past 7 days"],
-  ["days30", "Past 30 days"],
-  ["sinceStart", "Since the pool started"],
-];
+export type ReturnLine = {
+  label: string;
+  value: string;
+  /** The two moments the return was measured between. */
+  span: string | null;
+  negative: boolean;
+};
 
-/** Past changes in NAV per share at the deposit basis, one line per window. Nothing per year. */
-export function changeLines(changes: Pool["changes"]): { label: string; value: string }[] {
-  return WINDOWS.map(([key, label]) => {
-    const c: PoolChange | null = changes[key];
-    const bps = c?.navPerShareDeposit.changeBps ?? null;
-    return { label, value: bps === null ? NO_HISTORY : bpsChange(bps) };
-  });
+/** The measured pool return, one line per window. Nothing per year, and no number before there are 7 days of history. */
+export function returnLines(r: Pool["poolReturn"]): ReturnLine[] {
+  const line = (label: string, w: Pool["poolReturn"]["days7"], none: string): ReturnLine =>
+    w === null
+      ? { label, value: none, span: null, negative: false }
+      : {
+          label,
+          value: bpsChange(w.bps),
+          span: `${etDateTime(w.from)} to ${etDateTime(w.to)}`,
+          negative: w.bps < 0,
+        };
+  return [
+    line("Last 7 days", r.days7, NO_HISTORY),
+    line("Last 30 days", r.days30, r.days7 ? "Less than 30 days of history" : NO_HISTORY),
+  ];
+}
+
+export type OpeningView = { amount: bigint; held: bigint; percent: number; reached: boolean };
+
+/** Progress towards the opening amount; null when none is set or a market has been listed. */
+export function openingView(o: Pool["opening"]): OpeningView | null {
+  if (!o || o.listed) return null;
+  const amount = BigInt(o.amount);
+  const held = BigInt(o.heldAmount);
+  const reached = held >= amount;
+  // Rounded down, so 100% is never shown before the amount is there.
+  return { amount, held, percent: reached ? 100 : Number((held * 100n) / amount), reached };
+}
+
+/** The most the newest listed day can cost, and its share of the pool's USDG (rounded up); null before any listing. */
+export function lossView(
+  p: Pick<Pool, "dayLoss" | "freeCash" | "reserved">,
+): { date: string; markets: number; budget: bigint; percent: number | null } | null {
+  if (!p.dayLoss) return null;
+  const budget = BigInt(p.dayLoss.budget);
+  const total = BigInt(p.freeCash) + BigInt(p.reserved);
+  // After a loss the day's budgets can exceed what is left: a share above 100% says nothing.
+  const percent =
+    total >= budget && total > 0n ? Number((budget * 100n + total - 1n) / total) : null;
+  return { date: p.dayLoss.date, markets: p.dayLoss.markets, budget, percent };
 }
 
 /** NAV per share (6-decimal USDG per share), or a dash when the pool has no shares. */
