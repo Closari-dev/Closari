@@ -9,6 +9,7 @@ import {
   marketFactoryAbi,
   settlementOracleAbi,
   stockTokenAllowListAbi,
+  timelock,
 } from "@closari/core";
 import {
   type Abi,
@@ -33,6 +34,7 @@ const NAMED: Record<string, Address> = {
   staking: contractAt(0xc6),
   USDG: contractAt(0xc7),
   token: contractAt(0xc8),
+  timelock: contractAt(0xc9),
 };
 const ABI = [
   ...marketFactoryAbi,
@@ -43,6 +45,7 @@ const ABI = [
   ...feeRouterAbi,
   ...clsrStakingAbi,
   ...lMSRMarketAbi,
+  ...timelock.timelockAbi,
 ] as Abi;
 
 export type FakeRpc = {
