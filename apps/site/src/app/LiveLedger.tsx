@@ -1,4 +1,5 @@
 import type { ApiMarket, ApiTrade, MarketRule, Position } from "../live/api/types.ts";
+import { resultTs } from "../live/clock.ts";
 import {
   bAsShares,
   liveMarket,
@@ -13,8 +14,8 @@ import {
 } from "../live/desk.ts";
 import {
   bpsToPct,
-  etDateTime,
   etTime,
+  etWithLocal,
   formatShares,
   formatUsdg,
   price8ToUsd,
@@ -52,8 +53,8 @@ function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
     ["Liquidity parameter b", `${bAsShares(m.bWad)} shares`],
     ["Market budget", formatUsdg(BigInt(m.budget))],
     ["Base fee", bpsToPct(m.baseFeeBps)],
-    ["Late fee ramp, max", bpsToPct(m.rampMaxBps)],
-    ["Trading halts", etTime(m.haltTs)],
+    ["Extra fee, last 30 minutes, up to", bpsToPct(m.rampMaxBps)],
+    ["Trading ends", etWithLocal(m.haltTs)],
     [
       "Tie band",
       m.tieBand ? `±${bpsToPct(m.tieBand.bps)} of the settlement price` : "Not recorded yet",
@@ -85,7 +86,7 @@ function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
         </p>
       )}
       <Rule rule={m.rule} />
-      <a href="/field/liquidity">How the pool funds this market ↗</a>
+      <a href="/pool">The pool that funds this market ↗</a>
     </div>
   );
 }
@@ -102,7 +103,8 @@ function Settlement({
   const heading = settlementHeading(view, blockTs);
   const rows: [string, string][] = [
     ["State", m.state.charAt(0) + m.state.slice(1).toLowerCase()],
-    ["Bell", etDateTime(m.closeTs)],
+    ["Close", etWithLocal(m.closeTs)],
+    ["Result, at the earliest", etWithLocal(resultTs(m))],
     ["Settlement price", settlementPriceText(m)],
   ];
   return (

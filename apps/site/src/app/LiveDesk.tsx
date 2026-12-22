@@ -11,10 +11,13 @@ import type { Address } from "viem";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
 import type { ApiMarket, ApiMarketDetail, ApiTrade } from "../live/api/types.ts";
 import { networkLabel } from "../live/chains.ts";
+import { clockLine, tradingEnded } from "../live/clock.ts";
 import {
+  chartEnd,
   defaultOutcome,
   FORMATS,
   historyQuery,
+  laterDay,
   liveMarket,
   loadDay,
   type MarketPatch,
@@ -26,7 +29,6 @@ import {
   referenceMarket,
   referencePrice,
   type Selection,
-  sessionProgress,
   stateBadge,
   terminalPath,
   toPoints,
@@ -34,7 +36,7 @@ import {
   wadToFraction,
   withLive,
 } from "../live/desk.ts";
-import { etTime, price8ToUsd, wadToCents } from "../live/format.ts";
+import { price8ToUsd, wadToCents } from "../live/format.ts";
 import {
   type Format,
   LEVELS,
@@ -44,6 +46,7 @@ import {
   toMarketView,
 } from "../live/markets.ts";
 import { settlementPath } from "../live/records.ts";
+import { MarketClock } from "../MarketInstruments.jsx";
 import { pctOffset, universe } from "../markets.js";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
@@ -57,6 +60,8 @@ import { TestMoney } from "./TestNetwork.tsx";
 import "../terminal.css";
 
 const POLL_MS = 10_000;
+/** How often a day whose trading has ended looks for the next day's markets. */
+const LATER_MS = 60_000;
 const NEUTRAL = "#8b8b93";
 
 // markets.js is untyped JS: its rows are read through this shape.
@@ -109,16 +114,27 @@ function Pinned({ address }: { address: Address }) {
   );
 }
 
-function Rail({ day, sel, current }: { day: ApiMarket[]; sel: Selection; current: string }) {
+function Rail({
+  day,
+  sel,
+  current,
+  blockTs,
+}: {
+  day: ApiMarket[];
+  sel: Selection;
+  current: string;
+  blockTs: number | null;
+}) {
   const tickers = railTickers(day, KNOWN);
-  const trading = day.some((m) => m.state === "TRADING");
+  const waiting = day.some((m) => m.state === "TRADING");
+  const trading = day.some((m) => m.state === "TRADING" && !tradingEnded(m, blockTs));
   const date = day[0]?.date;
   return (
     <section className="ticker-rack" aria-label="Market selector">
       <div className="rack-top">
         <p className="eyebrow">
           Live markets{date ? ` · ${date}` : ""}
-          {date && !trading ? " · not trading" : ""}
+          {date && !trading ? (waiting ? " · trading ended" : " · not trading") : ""}
         </p>
       </div>
       <div className="ticker-list">
@@ -139,7 +155,7 @@ function Rail({ day, sel, current }: { day: ApiMarket[]; sel: Selection; current
           return (
             <a
               className={`ticker-chip ${t === current ? "selected" : ""}`}
-              href={terminalPath(t, { format: sel.format, level: sel.level })}
+              href={terminalPath(t, { format: sel.format, level: sel.level, date: sel.date })}
               key={t}
               aria-current={t === current ? "true" : undefined}
             >
@@ -185,13 +201,19 @@ function Missing({ day, sel }: { day: ApiMarket[]; sel: Selection }) {
           <ul>
             {formats.map((f) => (
               <li key={f}>
-                <a href={terminalPath(sel.ticker, { format: f })}>{f} ↗</a>
+                <a href={terminalPath(sel.ticker, { format: f, date: sel.date })}>{f} ↗</a>
               </li>
             ))}
             {sel.format === "Strike" &&
               levels.map((lv) => (
                 <li key={lv}>
-                  <a href={terminalPath(sel.ticker, { format: "Strike", level: lv })}>
+                  <a
+                    href={terminalPath(sel.ticker, {
+                      format: "Strike",
+                      level: lv,
+                      date: sel.date,
+                    })}
+                  >
                     Strike {pctOffset(lv)} ↗
                   </a>
                 </li>
@@ -205,7 +227,7 @@ function Missing({ day, sel }: { day: ApiMarket[]; sel: Selection }) {
             <ul>
               {others.map((t) => (
                 <li key={t}>
-                  <a href={terminalPath(t)}>{t} ↗</a>
+                  <a href={terminalPath(t, { date: sel.date })}>{t} ↗</a>
                 </li>
               ))}
             </ul>
@@ -221,7 +243,10 @@ export default function LiveDesk({ route }: { route: string }) {
   const sel = useMemo(() => parseSelection(route), [route]);
   // A refetch (reorg) keeps the last list on screen instead of dropping to "Loading…".
   const lastDay = useRef<ApiMarket[] | null>(null);
-  const markets = useApi(() => loadDay(api, lastDay.current?.[0]?.date ?? null), [api, reorgEpoch]);
+  const markets = useApi(
+    () => loadDay(api, lastDay.current?.[0]?.date ?? null, sel.date),
+    [api, reorgEpoch, sel.date],
+  );
   if (markets.data) lastDay.current = markets.data;
   const dayData = markets.data ?? lastDay.current;
   const chainTs = useBlockTime();
@@ -291,7 +316,7 @@ export default function LiveDesk({ route }: { route: string }) {
     <main className="terminal" style={style}>
       <GeoBanner />
       <TestMoney />
-      <Rail day={day} sel={sel} current={ticker} />
+      <Rail day={day} sel={sel} current={ticker} blockTs={chainTs} />
       {picked ? (
         <Desk
           key={`${picked.address}:${reorgEpoch}`}
@@ -385,9 +410,9 @@ function Desk({
     [liveTrades, trades.data],
   );
 
-  const [period, setPeriod] = useState<Period>("Session");
+  const [period, setPeriod] = useState<Period>("All");
   const history = useApi(
-    async () => (await api.history(address, historyQuery(period, blockTs, base.openTs))).data,
+    async () => (await api.history(address, historyQuery(period, blockTs, base))).data,
     // blockTs is read when the window changes, not on every block.
     [api, address, period],
   );
@@ -441,10 +466,11 @@ function Desk({
   const current = view.pricesWad[outcome];
   const points = useMemo(() => {
     const raw = toPoints(history.data?.points ?? [], outcome);
-    const live = current !== undefined && blockTs !== null;
-    return withLive(raw, live ? { ts: blockTs, value: wadToFraction(current) } : null);
-  }, [history.data, outcome, current, blockTs]);
-  const win = historyQuery(period, blockTs, base.openTs);
+    const end = chartEnd(blockTs, base.haltTs);
+    const live = current !== undefined && end !== null;
+    return withLive(raw, live ? { ts: end, value: wadToFraction(current) } : null);
+  }, [history.data, outcome, current, blockTs, base.haltTs]);
+  const win = historyQuery(period, blockTs, base);
 
   const reloadAcct = acct.reload;
   const reloadTrades = trades.reload;
@@ -493,7 +519,21 @@ function Desk({
     lv,
     m: day.find((x) => x.ticker === view.ticker && x.kind === "ABOVE" && levelOf(x, day) === lv),
   }));
-  const progress = sessionProgress(blockTs, view.openTs, view.closeTs);
+  const line = clockLine(view, blockTs);
+  // Between the end of trading and the result, the next day's markets are one click away once they are listed.
+  const ended = tradingEnded(view, blockTs);
+  const later = useApi(
+    async () => (ended ? await laterDay(api, base.date, blockTs) : null),
+    [api, base.date, ended],
+    { refreshMs: ended ? LATER_MS : undefined },
+  );
+  const next = later.data && {
+    date: later.data.date,
+    href: terminalPath(
+      later.data.tickers.includes(view.ticker) ? view.ticker : (later.data.tickers[0] ?? ""),
+      { format: view.format, date: later.data.date },
+    ),
+  };
 
   return (
     <>
@@ -513,6 +553,12 @@ function Desk({
                   {badge && <span className="live-desk-badge">{badge}</span>}
                 </p>
                 <h1>{view.question}</h1>
+                {line && <p className="live-desk-clock">{line}</p>}
+                {next && (
+                  <a className="live-desk-next" href={next.href}>
+                    Markets for {next.date} are open ↗
+                  </a>
+                )}
                 <button
                   type="button"
                   className="jump-ticket"
@@ -531,7 +577,7 @@ function Desk({
                 {FORMATS.map((f) => (
                   <a
                     key={f}
-                    href={terminalPath(view.ticker, { format: f })}
+                    href={terminalPath(view.ticker, { format: f, date: sel.date })}
                     aria-current={view.format === f ? "page" : undefined}
                   >
                     {f}
@@ -561,7 +607,11 @@ function Desk({
                     return (
                       <a
                         key={lv}
-                        href={terminalPath(view.ticker, { format: "Strike", level: lv })}
+                        href={terminalPath(view.ticker, {
+                          format: "Strike",
+                          level: lv,
+                          date: sel.date,
+                        })}
                         aria-current={m.address === address ? "page" : undefined}
                         aria-label={`${pctOffset(lv)} strike, ${price8ToUsd(edge)} per token${eq ? `, approximately ${price8ToUsd(BigInt(eq))} per share` : ""}`}
                       >
@@ -584,7 +634,7 @@ function Desk({
               period={period}
               onPeriod={setPeriod}
               from={win.from}
-              to={blockTs}
+              to={chartEnd(blockTs, view.haltTs)}
               status={history.data ? "ok" : history.error ? "error" : "loading"}
             />
           </section>
@@ -610,6 +660,7 @@ function Desk({
             outcome={outcome}
             setOutcome={setSelected}
             held={held}
+            next={next}
             refresh={refresh}
             notice={notice}
             onReview={(r) => onReview({ r, view })}
@@ -618,24 +669,11 @@ function Desk({
             <div className="session-card-top">
               <p className="eyebrow">
                 <InstrumentIcon name="clock" size={21} />
-                Session clock
+                Market clock
               </p>
               <span>ET</span>
             </div>
-            <div className="session-line">
-              <i style={{ width: `${progress * 100}%` }} />
-            </div>
-            <div className="clock-points">
-              <span>
-                <b>{etTime(view.openTs).replace(" ET", "")}</b>Open
-              </span>
-              <span>
-                <b>{etTime(view.haltTs).replace(" ET", "")}</b>Halt
-              </span>
-              <span>
-                <b>{etTime(view.closeTs).replace(" ET", "")}</b>Bell
-              </span>
-            </div>
+            <MarketClock market={view} now={blockTs} />
             <p className="settlement-caption">
               Closari settles on the Chainlink price at the bell, accurate to ±0.5%. A strike within
               0.5% of it voids the market. The exchange’s closing print may differ.

@@ -1,4 +1,4 @@
-// A stranger on the public test network, from an empty wallet to a position and pool shares: the live build, the
+// A stranger on the public test network, from an empty wallet to a position: the live build, the
 // test network's gateway in front of anvil, and a wallet that signs with a fresh key and sends through the gateway,
 // as a real one does. Runs after smoke.spec.ts on the same stack; nothing here depends on it.
 import { expect, type Page, test } from "@playwright/test";
@@ -12,12 +12,7 @@ const API = "http://127.0.0.1:18702";
 const SHARE = 1_000_000n;
 const visitor = privateKeyToAccount(generatePrivateKey());
 const chain = createPublicClient({ chain: foundry, transport: http(RPC), cacheTime: 0 });
-const abi = parseAbi([
-  "function balanceOf(address) view returns (uint256)",
-  "function shares(address account, uint8 outcome) view returns (uint256)",
-  "function factory() view returns (address)",
-  "function pool() view returns (address)",
-]);
+const abi = parseAbi(["function shares(address account, uint8 outcome) view returns (uint256)"]);
 
 const testPanel = (page: Page) => page.getByRole("region", { name: "Test network", exact: true });
 const ticket = (page: Page) => page.getByRole("complementary", { name: "Order ticket" });
@@ -33,7 +28,7 @@ async function confirmed(page: Page, label: string): Promise<void> {
   await expect(row).toContainText(/Confirmed in block \d+/, { timeout: 30_000 });
 }
 
-test("a stranger adds the network, gets test money, trades, sells and deposits", async ({
+test("a stranger adds the network, gets test money, trades and sells; the pool asks for nothing", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -118,13 +113,13 @@ test("a stranger adds the network, gets test money, trades, sells and deposits",
   await page.goto("/pool");
   await expect(strip(page)).toBeVisible();
   await expect(testPanel(page).getByRole("button", { name: "Get test money" })).toBeVisible();
-  const deposit = page.getByRole("region", { name: "Deposit", exact: true });
-  await deposit.getByLabel("USDG to deposit").fill("100");
-  await deposit.getByRole("button", { name: "Deposit", exact: true }).click();
-  await confirmed(page, "Deposit");
-  await expect(deposit).toContainText(/Deposited 100(\.0+)? USDG/);
+  await expect(page.getByText("It takes no deposits from anyone else.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Size", exact: true })).toContainText(
+    "Size of the pool",
+  );
+  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
 
-  // The chain agrees: 6 shares of one TSLA market, and pool shares.
+  // The chain agrees: 6 shares of one TSLA market.
   const listed = (await (await fetch(`${API}/v1/markets?ticker=TSLA`)).json()) as {
     data: { address: Address }[];
   };
@@ -139,21 +134,6 @@ test("a stranger adds the network, gets test money, trades, sells and deposits",
     ),
   );
   expect(held.filter((x) => x > 0n)).toEqual([6n * SHARE]);
-  const factory = await chain.readContract({
-    address: listed.data[0]?.address as Address,
-    abi,
-    functionName: "factory",
-  });
-  const pool = await chain.readContract({ address: factory, abi, functionName: "pool" });
-  expect(
-    await chain.readContract({
-      address: pool,
-      abi,
-      functionName: "balanceOf",
-      args: [visitor.address],
-    }),
-  ).toBeGreaterThan(0n);
-
   // The second faucet request is answered with status 429, which a browser logs as an error.
   expect(errors.filter((e) => !/status of 429/.test(e))).toEqual([]);
   expect(

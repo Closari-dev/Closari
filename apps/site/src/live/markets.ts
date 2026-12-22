@@ -9,6 +9,10 @@ export const FORMAT_OF: Readonly<Record<Kind, Format>> = {
 };
 /** The factory's strike template (Chainlink settlement spec C13), in bps from the reference. */
 export const LEVELS: readonly number[] = [-500, -300, -150, 150, 300, 500];
+/** The launch template: two strikes and one range (M9 H7). */
+const LAUNCH_LEVELS: readonly number[] = [-150, 150];
+/** The templates by their number of strikes. */
+const TEMPLATES: readonly (readonly number[])[] = [LEVELS, LAUNCH_LEVELS];
 const DEFAULT_LEVEL = 150;
 
 export type MarketView = {
@@ -27,6 +31,8 @@ export type MarketView = {
   shareEquivalent8: bigint | null;
   pricesWad: bigint[];
   state: MarketState;
+  /** When the market was listed: its trading starts there. */
+  createdTs: number;
   haltTs: number;
   openTs: number;
   closeTs: number;
@@ -44,10 +50,18 @@ export function levelOf(m: ApiMarket, siblings: ApiMarket[]): number | null {
   );
   group.sort((a, b) => (edgeOf(a) < edgeOf(b) ? -1 : edgeOf(a) > edgeOf(b) ? 1 : 0));
   const i = group.findIndex((s) => s.address === m.address);
-  if (i >= 0 && group.length === LEVELS.length) return LEVELS[i] ?? null;
-  // Partial set (a strike collapsed and was skipped): the API sends no reference price, but an ABOVE
-  // market's slot is its position in the factory's strike template, which LEVELS mirrors.
-  return Number.isInteger(m.slot) ? (LEVELS[m.slot] ?? null) : null;
+  // The API sends neither the reference price nor the template. A market's slot is its position in the template, the
+  // strikes before the range, so the day's range market tells how many strikes the template has.
+  const range = siblings.find(
+    (s) => s.kind === "RANGE" && s.ticker === m.ticker && s.date === m.date,
+  );
+  const strikes = range?.slot ?? Math.max(group.length, ...group.map((s) => s.slot + 1));
+  const template =
+    TEMPLATES.find((t) => t.length === strikes) ?? TEMPLATES.find((t) => t.length === group.length);
+  if (i >= 0 && template?.length === group.length) return template[i] ?? null;
+  // Partial set (a strike collapsed and was skipped): the slot alone. Without a range market the six strikes are taken
+  // for the template, unless no slot is past the launch template's.
+  return Number.isInteger(m.slot) ? ((template ?? LEVELS)[m.slot] ?? null) : null;
 }
 
 /**
@@ -136,6 +150,7 @@ export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
     shareEquivalent8: eq === undefined ? null : BigInt(eq),
     pricesWad: m.lastPricesWad.map((p) => BigInt(p)),
     state: m.state,
+    createdTs: m.createdTs,
     haltTs: m.haltTs,
     openTs: m.openTs,
     closeTs: m.closeTs,
@@ -156,5 +171,9 @@ export function pickMarket(
   const same = list.filter((m) => m.ticker === q.ticker && FORMAT_OF[m.kind] === q.format);
   if (q.format !== "Strike") return same[0] ?? null;
   const want = q.level ?? DEFAULT_LEVEL;
-  return same.find((m) => levelOf(m, list) === want) ?? null;
+  const exact = same.find((m) => levelOf(m, list) === want) ?? null;
+  if (exact || q.level !== null) return exact;
+  // No level was asked for and the usual strike is not listed: the nearest one, not an empty desk.
+  const far = (m: ApiMarket) => Math.abs((levelOf(m, list) ?? 10_000) - want);
+  return [...same].sort((a, b) => far(a) - far(b))[0] ?? null;
 }

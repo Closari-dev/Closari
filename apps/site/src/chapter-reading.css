@@ -67,6 +67,12 @@
   box-shadow: var(--fine-bevel);
   scroll-margin-top: 24px;
 }
+.local-times {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
 .note-label,
 .question-group > h3 {
   display: block;

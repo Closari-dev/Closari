@@ -130,7 +130,7 @@ export function safetyRows(s: Stats["safety"]): [string, string][] {
     ["Void loss over the latest 5 trading days, of budgets", loss],
     ["I1 alerts (market cash below liability)", count(s.alerts.i1)],
     ["I2 alerts (market balance below its books)", count(s.alerts.i2)],
-    ["Late-trade alerts (trade at or after the halt)", count(s.alerts.lateTrade)],
+    ["Late-trade alerts (trade after trading ended)", count(s.alerts.lateTrade)],
     ["Settlement recompute mismatches", count(s.recomputeMismatches)],
   ];
 }
