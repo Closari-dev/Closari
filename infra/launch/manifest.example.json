@@ -12,18 +12,18 @@
     "guardian": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
     "treasury": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" }
   },
-  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "REPLACE", "finalDelayBy": "REPLACE" },
+  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "2026-12-27", "finalDelayBy": "2027-01-11" },
   "clsr": { "stakingDeployer": "REPLACE", "token": null, "symbol": "CLSR", "holder": null },
   "staking": { "tiers": null },
   "fees": {
     "baseFeeBps": 50,
     "rampMaxBps": 250,
-    "launchPeriod": { "baseFeeBps": 25, "endDate": "REPLACE" }
+    "launchPeriod": { "baseFeeBps": 25, "endDate": "2027-01-11" }
   },
   "bounties": { "close": "2000000", "batch": "1000000", "listing": "1000000" },
   "pool": {
-    "limits": { "maxBudgetBps": 200, "maxReservedBps": 2000, "exitFeeBps": 25 },
-    "openingAmount": "7700000000",
+    "limits": { "maxBudgetBps": 500, "maxReservedBps": 5000, "exitFeeBps": 25 },
+    "openingAmount": "5000000000",
     "bountyFund": "REPLACE"
   },
   "template": { "strikeBps": [-150, 150], "edgeBps": [-150, 150] },
@@ -56,15 +56,15 @@
       "budgetRange": "250000000"
     }
   },
-  "calendar": { "quarters": ["2027Q1"] },
+  "calendar": { "quarters": ["2026Q4", "2027Q1"] },
   "canary": { "budgetAbove": "140000000", "budgetRange": "140000000" },
   "signoffs": {
     "feeSplit": { "poolBps": 8000, "treasuryBps": 1000, "bountyBps": 500, "builderBps": 500, "by": "REPLACE", "date": "REPLACE" },
-    "halt": { "secondsBeforeClose": 600, "by": "REPLACE", "date": "REPLACE" },
+    "halt": { "at": "open", "by": "REPLACE", "date": "REPLACE" },
     "launchValues": { "by": "REPLACE", "date": "REPLACE" },
     "licence": { "spdx": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
-    "legal": { "geofenceSource": "REPLACE", "geofenceLicence": "REPLACE", "coversPoolDeposits": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
-    "externalReview": { "reportHash": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
+    "legal": { "geofenceSource": "REPLACE", "geofenceLicence": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
+    "externalReview": { "accepted": "launch without an external review", "by": "REPLACE", "date": "REPLACE" },
     "replay": { "reportHash": "REPLACE", "windowEnd": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
     "realWalletTest": { "by": "REPLACE", "date": "REPLACE" },
     "hostSwitchOver": { "by": "REPLACE", "date": "REPLACE" }
@@ -91,5 +91,5 @@
     },
     "keeper": { "fundingWei": "REPLACE", "spareFundingWei": "REPLACE" }
   },
-  "launchDate": "REPLACE"
+  "launchDate": "2026-12-28"
 }

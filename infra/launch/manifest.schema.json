@@ -308,68 +308,6 @@
             "threshold"
           ],
           "additionalProperties": false
-        },
-        "seed": {
-          "type": "object",
-          "properties": {
-            "address": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^0x[0-9a-fA-F]{40}$"
-                },
-                {
-                  "type": "string",
-                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
-                }
-              ],
-              "description": "the pool-seeding multisig on chain 4663"
-            },
-            "owners": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "pattern": "^0x[0-9a-fA-F]{40}$"
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
-                      }
-                    ]
-                  }
-                },
-                {
-                  "type": "string",
-                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
-                }
-              ],
-              "description": "the pool-seeding multisig's signers"
-            },
-            "threshold": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "string",
-                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
-                }
-              ],
-              "description": "signatures the pool-seeding multisig asks for"
-            }
-          },
-          "required": [
-            "address",
-            "owners",
-            "threshold"
-          ],
-          "additionalProperties": false
         }
       },
       "required": [
@@ -422,7 +360,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "day of the setup batch, after which the pool takes deposits"
+          "description": "day of the setup batch, after which the team funds the pool"
         },
         "finalDelayBy": {
           "anyOf": [
@@ -777,6 +715,19 @@
           ],
           "additionalProperties": false
         },
+        "depositor": {
+          "description": "the only account that can deposit in the pool; the treasury multisig if left out",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ]
+        },
         "openingAmount": {
           "anyOf": [
             {
@@ -788,20 +739,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "USDG the pool holds, from its users' deposits, before listing starts, base units"
-        },
-        "teamDeposit": {
-          "description": "USDG the pool-seeding multisig deposits, only if the team deposits, base units",
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[1-9][0-9]{0,27}$"
-            },
-            {
-              "type": "string",
-              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
-            }
-          ]
+          "description": "USDG the team puts in the pool before listing starts, base units"
         },
         "bountyFund": {
           "anyOf": [
@@ -1166,25 +1104,24 @@
         "halt": {
           "type": "object",
           "properties": {
-            "secondsBeforeClose": {
+            "at": {
               "anyOf": [
                 {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 9007199254740991
+                  "type": "string",
+                  "const": "open"
                 },
                 {
                   "type": "string",
                   "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
                 }
               ],
-              "description": "seconds between the halt and the close"
+              "description": "when trading in a day's markets ends"
             },
             "by": {
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "who signed off the halt time, from the replay report"
+              "description": "who signed off the halt time"
             },
             "date": {
               "anyOf": [
@@ -1198,11 +1135,11 @@
                   "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
                 }
               ],
-              "description": "date of the sign-off of the halt time, from the replay report"
+              "description": "date of the sign-off of the halt time"
             }
           },
           "required": [
-            "secondsBeforeClose",
+            "at",
             "by",
             "date"
           ],
@@ -1300,19 +1237,6 @@
               "maxLength": 200,
               "description": "licence of that data"
             },
-            "coversPoolDeposits": {
-              "anyOf": [
-                {
-                  "type": "boolean",
-                  "const": true
-                },
-                {
-                  "type": "string",
-                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
-                }
-              ],
-              "description": "true once the review also covers the pool, which takes deposits from the public"
-            },
             "by": {
               "type": "string",
               "minLength": 1,
@@ -1337,7 +1261,6 @@
           "required": [
             "geofenceSource",
             "geofenceLicence",
-            "coversPoolDeposits",
             "by",
             "date"
           ],
@@ -1359,11 +1282,24 @@
               ],
               "description": "sha256 of the external review report"
             },
+            "accepted": {
+              "description": "in place of a report: the team accepts a launch without one",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "launch without an external review"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ]
+            },
             "by": {
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "who signed off the external review"
+              "description": "who signed off the external review, or accepted a launch without one"
             },
             "date": {
               "anyOf": [
@@ -1377,11 +1313,10 @@
                   "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
                 }
               ],
-              "description": "date of the sign-off of the external review"
+              "description": "date of the sign-off of the external review, or accepted a launch without one"
             }
           },
           "required": [
-            "reportHash",
             "by",
             "date"
           ],

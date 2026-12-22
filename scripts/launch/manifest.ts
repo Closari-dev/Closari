@@ -17,7 +17,6 @@ import {
   type Limits,
   largest,
   leastBudgets,
-  MAX_DAY_COST_PERCENT,
   MIN_BUDGET,
   POOL_MARGIN_PERCENT,
   poolCarries,
@@ -65,6 +64,9 @@ const TEMPLATE_BPS_LIMIT = 10_000;
  * price is 50% at most; a market whose b is above B_MAX is skipped as well.
  */
 export const MAX_BUDGET = BigInt(lmsr.Dec.ln(2).mul(CORE.B_MAX.toString()).floor().toFixed(0));
+
+/** The words with which the team accepts a launch without an external review (M9 H8). */
+export const NO_REVIEW = "launch without an external review";
 
 // ---------------------------------------------------------------------------------------------------------- shape
 
@@ -181,7 +183,6 @@ export const manifestSchema = section({
     owner: multisig("owner"),
     guardian: multisig("guardian"),
     treasury: multisig("treasury"),
-    seed: multisig("pool-seeding").optional(),
   }),
   timelock: section({
     launchDelaySeconds: whole(0).describe(
@@ -190,7 +191,7 @@ export const manifestSchema = section({
     delaySeconds: whole(0).describe(
       `final timelock delay, once the launch is stable, ${MIN_TIMELOCK_DELAY} to ${MAX_TIMELOCK_DELAY} seconds`,
     ),
-    setupDate: date.describe("day of the setup batch, after which the pool takes deposits"),
+    setupDate: date.describe("day of the setup batch, after which the team funds the pool"),
     finalDelayBy: date.describe(
       `latest day for the final delay, 1 to ${FINAL_DELAY_MAX_DAYS} days after the setup`,
     ),
@@ -231,12 +232,12 @@ export const manifestSchema = section({
       maxReservedBps: whole(1).describe("largest sum of reserves, bps of the pool's value"),
       exitFeeBps: whole(0).describe("fee on an instant exit, bps"),
     }),
-    openingAmount: funds.describe(
-      "USDG the pool holds, from its users' deposits, before listing starts, base units",
-    ),
-    teamDeposit: funds
+    depositor: address
       .optional()
-      .describe("USDG the pool-seeding multisig deposits, only if the team deposits, base units"),
+      .describe("the only account that can deposit in the pool; the treasury multisig if left out"),
+    openingAmount: funds.describe(
+      "USDG the team puts in the pool before listing starts, base units",
+    ),
     bountyFund: funds.describe("USDG the treasury puts behind the bounties, base units"),
   }),
   template: section({
@@ -268,8 +269,10 @@ export const manifestSchema = section({
       bountyBps: whole(0).describe("the bounty fund's part, bps"),
       builderBps: whole(0).describe("the builder's part, bps"),
     }),
-    halt: signed("the halt time, from the replay report", {
-      secondsBeforeClose: whole(1).describe("seconds between the halt and the close"),
+    halt: signed("the halt time", {
+      at: open(z.literal("open"), 'must be "open": trading ends when the session opens').describe(
+        "when trading in a day's markets ends",
+      ),
     }),
     launchValues: signed("the launch volatilities and fee values", {}),
     licence: signed("the licence", {
@@ -280,13 +283,12 @@ export const manifestSchema = section({
     legal: signed("the legal review of the block list", {
       geofenceSource: text.describe("source of the country and network data"),
       geofenceLicence: text.describe("licence of that data"),
-      coversPoolDeposits: open(
-        z.literal(true),
-        "must be true: the pool takes deposits from anyone",
-      ).describe("true once the review also covers the pool, which takes deposits from the public"),
     }),
-    externalReview: signed("the external review", {
-      reportHash: reportHash("the external review report"),
+    externalReview: signed("the external review, or accepted a launch without one", {
+      reportHash: reportHash("the external review report").optional(),
+      accepted: open(z.literal(NO_REVIEW), `must be "${NO_REVIEW}"`)
+        .optional()
+        .describe("in place of a report: the team accepts a launch without one"),
     }),
     replay: signed("the replay on the launch window", {
       reportHash: reportHash("the replay report"),
@@ -536,9 +538,7 @@ function checkVariables({ chain, service }: LaunchManifest, { team }: Collector)
 }
 
 function checkMultisigs({ deployer, clsr, multisigs }: LaunchManifest, { team }: Collector) {
-  for (const [role, multisig] of Object.entries(multisigs)) {
-    if (!multisig) continue;
-    const { address, owners, threshold } = multisig;
+  for (const [role, { address, owners, threshold }] of Object.entries(multisigs)) {
     const signers = filled(owners).map((a) => a.toLowerCase());
     if (same(address, deployer) || same(address, clsr.stakingDeployer))
       team(`multisigs.${role}.address`, "is a deployer's address: one key, retired after its use");
@@ -694,31 +694,29 @@ const launchDay = (m: LaunchManifest) => dayOf(m, Object.values(m.assets));
 
 /**
  * HousePool.allocate: a market's budget stays within maxBudgetBps of the pool's value, and the sum of the open ones within
- * maxReservedBps, or the day cannot be listed in full. That a day costs MAX_DAY_COST_PERCENT of the pool at most is a rule
- * of the launch, for the users who fund it.
+ * maxReservedBps, or the day cannot be listed. poolNeeded says what that asks of the pool.
  */
 function checkPool(m: LaunchManifest, { problems, team }: Collector) {
-  const { openingAmount, teamDeposit, limits } = m.pool;
-  for (const [key, amount] of Object.entries({ openingAmount, teamDeposit }))
-    if (amount !== undefined && !isPlaceholder(amount) && BigInt(amount) > MAX_POOL_AMOUNT)
-      team(`pool.${key}`, `must be ${MAX_POOL_AMOUNT} (10,000,000 USDG) or less, with 6 decimals`);
-  if ((teamDeposit === undefined) !== (m.multisigs.seed === undefined))
-    team(
-      teamDeposit === undefined ? "pool.teamDeposit" : "multisigs.seed",
-      "is missing: a deposit by the team and the multisig that sends it are given together, or neither",
-    );
+  const { depositor, openingAmount, limits } = m.pool;
+  if (depositor && (same(depositor, m.deployer) || same(depositor, m.clsr.stakingDeployer)))
+    team("pool.depositor", "is a deployer's address: one key, retired after its use");
   if (isPlaceholder(openingAmount)) return;
+  if (BigInt(openingAmount) > MAX_POOL_AMOUNT)
+    team(
+      "pool.openingAmount",
+      `must be ${MAX_POOL_AMOUNT} (10,000,000 USDG) or less, with 6 decimals`,
+    );
   const wayOut = (key: "maxBudgetBps" | "maxReservedBps", cap: number) =>
     Number(limits[key]) < cap ? ` (less with a higher pool.limits.${key}, at most ${cap})` : "";
   const shortfall = (day: ReturnType<typeof dayOf>): string | null => {
     if (!day) return null;
-    const { forLargest, forDay, forShare, markets } = day;
-    if (BigInt(openingAmount) >= largest([forLargest, forDay, forShare])) return null;
+    const { forLargest, forDay, markets } = day;
+    if (BigInt(openingAmount) >= largest([forLargest, forDay])) return null;
     return (
-      `the largest market needs a pool of ${forLargest}${wayOut("maxBudgetBps", POOL.MAX_BUDGET_BPS_CAP)}, ` +
-      `and a full day of ${markets} markets needs ${forDay}${wayOut("maxReservedBps", POOL.MAX_RESERVED_BPS_CAP)}; ` +
-      `both amounts have ${POOL_MARGIN_PERCENT}% to spare; a day may cost ${MAX_DAY_COST_PERCENT}% of the pool at most, ` +
-      `which needs ${forShare} (less with fewer stocks, strikes or smaller budgets)`
+      `the largest market needs a pool of ${forLargest}, the cost of the worst day included` +
+      `${wayOut("maxBudgetBps", POOL.MAX_BUDGET_BPS_CAP)}, and a full day of ${markets} markets needs ${forDay}, ` +
+      `with ${POOL_MARGIN_PERCENT}% to spare${wayOut("maxReservedBps", POOL.MAX_RESERVED_BPS_CAP)}; ` +
+      "fewer stocks, fewer strikes and smaller budgets need less"
     );
   };
   const problem = { item: "pool.openingAmount", owner: "team" } as const;
@@ -865,11 +863,24 @@ function checkAssets(m: LaunchManifest, collect: Collector) {
       const own = least[ticker]?.[side];
       opensMarkets(`${at}.${side}`, a[side], own === undefined ? {} : { [ticker]: own });
     }
+    oneBudget(at, a, collect);
   }
 }
 
-function checkCanary(m: LaunchManifest, { team, opensMarkets }: Collector) {
+/** With two budgets, a pool between their two limits would list a day without its larger markets. */
+function oneBudget(at: string, budgets: LaunchManifest["canary"], { team }: Collector) {
+  const both = budgetsOf(budgets);
+  if (both && both.budgetAbove !== both.budgetRange)
+    team(
+      `${at}.budgetRange`,
+      `must equal ${at}.budgetAbove, ${both.budgetAbove}: every market of a stock has one budget`,
+    );
+}
+
+function checkCanary(m: LaunchManifest, collect: Collector) {
+  const { team, opensMarkets } = collect;
   const { canary, assets } = m;
+  oneBudget("canary", canary, collect);
   const least = leastOf(m);
   for (const side of ["budgetAbove", "budgetRange"] as const) {
     const budget = canary[side];
@@ -885,7 +896,7 @@ function checkCanary(m: LaunchManifest, { team, opensMarkets }: Collector) {
 
 /** The code's constants are compared with what the team signed; the deploy never sets them (M8 spec D22). */
 function checkSignoffs({ signoffs, launchDate }: LaunchManifest, { team, tooling }: Collector) {
-  const { feeSplit, halt, replay } = signoffs;
+  const { feeSplit, externalReview, replay } = signoffs;
   const treasury = ROUTER.TREASURY_BPS;
   const bounty = ROUTER.BOUNTY_BPS;
   const builder = ROUTER.BUILDER_BPS;
@@ -901,11 +912,10 @@ function checkSignoffs({ signoffs, launchDate }: LaunchManifest, { team, tooling
       "signoffs.feeSplit",
       `differs from the code, in bps: ${pool} to the pool, ${treasury} to the treasury, ${bounty} to bounties, ${builder} to the builder`,
     );
-  const seconds = halt.secondsBeforeClose;
-  if (!isPlaceholder(seconds) && seconds !== CORE.HALT_BEFORE_CLOSE)
-    tooling(
-      "signoffs.halt.secondsBeforeClose",
-      `differs from the code, which halts ${CORE.HALT_BEFORE_CLOSE} seconds before the close`,
+  if ((externalReview.reportHash === undefined) === (externalReview.accepted === undefined))
+    team(
+      "signoffs.externalReview",
+      `needs one of the two: reportHash, for a report, or accepted, with the words "${NO_REVIEW}"`,
     );
   if (isPlaceholder(launchDate)) return;
   for (const [what, { date }] of Object.entries(signoffs))
@@ -987,6 +997,10 @@ function checkCalendar(m: LaunchManifest, { team, tooling }: Collector) {
     team("launchDate", `${day} is in ${quarterOf(day)}, which calendar.quarters does not list`);
 }
 
+/** The only account that the pool takes deposits from (M9 H4). */
+export const depositorOf = (m: Complete<LaunchManifest>): Address =>
+  m.pool.depositor ?? m.multisigs.treasury.address;
+
 /** Everything that is missing or wrong in a manifest, all at once, in the order of its sections. */
 export function manifestProblems(m: LaunchManifest): Problem[] {
   const collect = collector();
@@ -1044,11 +1058,7 @@ const USAGE = `usage: bun run launch:manifest --check [path]
 const UNITS: [fields: RegExp, symbol: string, decimals: number][] = [
   [/^staking\.tiers\[/, "CLSR", 18],
   [/^service\..*Wei$/, "ETH", 18],
-  [
-    /^bounties\.|^canary\.|^pool\.(openingAmount|teamDeposit|bountyFund)$|^assets\..*\.budget/,
-    "USDG",
-    6,
-  ],
+  [/^bounties\.|^canary\.|^pool\.(openingAmount|bountyFund)$|^assets\..*\.budget/, "USDG", 6],
 ];
 /** An amount in whole units, such as 1,250.5. */
 function inUnits(amount: bigint, decimals: number): string {
@@ -1074,8 +1084,11 @@ function poolLines(m: LaunchManifest): string[] {
   const after = launchDay(m);
   const lines: string[] = [];
   if (template && limits && !isPlaceholder(pool)) {
-    const { budget } = poolCarries(BigInt(pool), { template, limits, vols: {} });
-    lines.push(`A pool of ${usdg(BigInt(pool))} takes budgets of up to ${usdg(budget)} a market.`);
+    const least = Object.keys(m.assets).length;
+    const { budget } = poolCarries(BigInt(pool), { template, limits, vols: {}, least });
+    lines.push(
+      `A pool of ${usdg(BigInt(pool))} takes budgets of up to ${usdg(budget)} a market with ${least} stock${least === 1 ? "" : "s"}.`,
+    );
   }
   if (now) {
     const share = isPlaceholder(pool)
@@ -1086,7 +1099,7 @@ function poolLines(m: LaunchManifest): string[] {
     );
   }
   if (after) {
-    const needed = largest([after.forLargest, after.forDay, after.forShare]);
+    const needed = largest([after.forLargest, after.forDay]);
     lines.push(
       `The launch budgets need a pool of ${usdg(needed)}, and a day at them can cost it ${usdg(after.cost)} at most.`,
     );

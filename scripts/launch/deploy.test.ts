@@ -95,13 +95,13 @@ describe("input.json", () => {
     expect(input.pinned).toEqual(PINNED);
   });
 
-  test("has as many multisigs as the manifest, and zeros for a token that is not launched", () => {
+  test("has the manifest's multisigs, the depositor, and zeros for a token that is not launched", () => {
     expect(launchInput(m, "0xab").multisigRoles).toEqual(["owner", "guardian", "treasury"]);
+    expect(launchInput(m, "0xab").multisigs).toEqual(m.multisigs);
     expect(launchInput(m, "0xab").clsr.token).toBe(zeroAddress);
-    const seed = { address: address(0x24), owners: [address(0x61), address(0x62)], threshold: 2 };
-    const more = launchInput({ ...m, multisigs: { ...m.multisigs, seed } }, "0xab");
-    expect(more.multisigRoles).toEqual(["owner", "guardian", "treasury", "seed"]);
-    expect(more.multisigs.seed).toEqual(seed);
+    expect(launchInput(m, "0xab").depositor).toBe(m.multisigs.treasury.address);
+    const other = { ...m, pool: { ...m.pool, depositor: HOLDER } };
+    expect(launchInput(other, "0xab").depositor).toBe(HOLDER);
   });
 
   test("the hash is that of the file, and an incomplete manifest is refused", () => {

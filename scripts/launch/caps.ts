@@ -2,7 +2,6 @@
 // launch.test.ts reads each one back from contracts/src, so a constant that changes there fails the test here.
 export const CAPS = {
   "lib/Constants.sol": {
-    HALT_BEFORE_CLOSE: 600,
     PRIOR_MIN: 20_000_000_000_000_000n,
     MAX_BASE_FEE_BPS: 200,
     MAX_RAMP_BPS: 500,
@@ -17,7 +16,7 @@ export const CAPS = {
   "SettlementOracle.sol": { MAX_BOUNTY: 5_000_000n },
   "HousePool.sol": {
     BPS: 10_000,
-    MAX_BUDGET_BPS_CAP: 200,
+    MAX_BUDGET_BPS_CAP: 500,
     MAX_RESERVED_BPS_CAP: 5_000,
     EXIT_FEE_BPS_CAP: 100,
   },

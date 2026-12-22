@@ -10,7 +10,13 @@ import { type Address, getAddress, type Hex, zeroAddress } from "viem";
 import pinnedAssets from "../../contracts/config/assets.4663.json";
 import chain from "../../contracts/config/chain.4663.json";
 import scanned from "../../contracts/deployments/4663-assets.json";
-import { type Complete, completeManifest, type LaunchManifest, loadManifest } from "./manifest.ts";
+import {
+  type Complete,
+  completeManifest,
+  depositorOf,
+  type LaunchManifest,
+  loadManifest,
+} from "./manifest.ts";
 
 export const INPUT_PATH = join(import.meta.dir, "../../contracts/launch/input.json");
 
@@ -45,9 +51,6 @@ export function readManifest(path = process.env.LAUNCH_MANIFEST): {
 }
 
 export function launchInput(m: CompleteManifest, manifestHash: Hex) {
-  const multisigs = Object.entries(m.multisigs).flatMap(([role, v]) =>
-    v ? [[role, v] as const] : [],
-  );
   const assets = Object.entries(m.assets);
   return {
     manifestHash,
@@ -57,8 +60,9 @@ export function launchInput(m: CompleteManifest, manifestHash: Hex) {
       launchDelaySeconds: m.timelock.launchDelaySeconds,
       delaySeconds: m.timelock.delaySeconds,
     },
-    multisigRoles: multisigs.map(([role]) => role),
-    multisigs: Object.fromEntries(multisigs),
+    multisigRoles: Object.keys(m.multisigs),
+    multisigs: m.multisigs,
+    depositor: depositorOf(m),
     clsr: {
       token: m.clsr.token ?? zeroAddress,
       symbol: m.clsr.symbol,
@@ -76,7 +80,6 @@ export function launchInput(m: CompleteManifest, manifestHash: Hex) {
       treasuryBps: m.signoffs.feeSplit.treasuryBps,
       bountyBps: m.signoffs.feeSplit.bountyBps,
       builderBps: m.signoffs.feeSplit.builderBps,
-      haltSeconds: m.signoffs.halt.secondsBeforeClose,
     },
   };
 }

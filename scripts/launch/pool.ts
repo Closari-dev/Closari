@@ -11,10 +11,8 @@ export type Template = { strikeBps: readonly number[]; edgeBps: readonly number[
 export type Budgets = { budgetAbove: bigint; budgetRange: bigint };
 export type Limits = { maxBudgetBps: number; maxReservedBps: number };
 
-/** What the pool has to spare over the least that its limits ask for: its value moves with trades and withdrawals. */
+/** What the pool has to spare over a full day's budgets: its value moves with trades and payouts. */
 export const POOL_MARGIN_PERCENT = 10;
-/** The most that one day may cost the pool, whose users carry it (user decision, 2026-12-22). No contract enforces it. */
-export const MAX_DAY_COST_PERCENT = 20;
 /** Budgets for a pool size are given in whole steps of 10 USDG. */
 const BUDGET_STEP = 10_000_000n;
 const CENT = 10_000n;
@@ -25,7 +23,6 @@ export function largest(list: readonly bigint[]): bigint {
   for (const amount of list) if (amount > most) most = amount;
   return most;
 }
-const smallest = (a: bigint, b: bigint): bigint => (a < b ? a : b);
 const sum = (list: readonly bigint[]): bigint => list.reduce((a, b) => a + b, 0n);
 
 /**
@@ -70,33 +67,34 @@ export const dayBudgets = ({ strikeBps, edgeBps }: Template, stocks: readonly Bu
     ...(edgeBps.length ? [b.budgetRange] : []),
   ]);
 
-/**
- * The pool that a day of markets needs. For its largest market, which stays within maxBudgetBps of the pool's value, and for
- * all of them together, within maxReservedBps, both with the margin; and so that the day costs MAX_DAY_COST_PERCENT of the
- * pool at most. A market never costs more than its budget, so `cost` is the most the day can cost the pool.
- */
-export function poolNeeded(day: readonly bigint[], limits: Limits) {
-  const valueFor = (budget: bigint, bps: number) => {
-    const by = BigInt(bps) * 100n;
-    return (budget * BigInt(BPS) * BigInt(100 + POOL_MARGIN_PERCENT) + by - 1n) / by;
-  };
-  const cost = sum(day);
-  const share = BigInt(MAX_DAY_COST_PERCENT);
+const upTo = (a: bigint, b: bigint): bigint => (a + b - 1n) / b;
+/** The pool for a day whose largest market has the budget `most`, and all of whose budgets together are `cost`. */
+function neededFor(most: bigint, cost: bigint, limits: Limits) {
+  const margin = BigInt(100 + POOL_MARGIN_PERCENT);
   return {
-    forLargest: valueFor(largest(day), limits.maxBudgetBps),
-    forDay: valueFor(cost, limits.maxReservedBps),
-    forShare: (cost * 100n + share - 1n) / share,
+    forLargest: upTo(most * BigInt(BPS), BigInt(limits.maxBudgetBps)) + cost,
+    forDay: upTo(cost * BigInt(BPS) * margin, BigInt(limits.maxReservedBps) * 100n),
     cost,
   };
 }
+/**
+ * The pool that a day of markets needs:
+ * - `forLargest`: its largest market stays within maxBudgetBps of the pool's value even after a day that cost the pool all
+ *   it can. Otherwise one bad day closes the markets, and trades of a few USDG could keep the last stock from being listed.
+ * - `forDay`: all its markets together stay within maxReservedBps, with the margin.
+ * A market never costs more than its budget, so `cost` is the most the day can cost the pool.
+ */
+export const poolNeeded = (day: readonly bigint[], limits: Limits) =>
+  neededFor(largest(day), sum(day), limits);
 
 type Offer = {
   template: Template;
   limits: Limits;
   /** The stocks by ticker, in the order in which they join, each with its volatility. */
   vols: Record<string, number>;
-  /** The budget per market; without it, the largest that the pool takes, in whole steps. */
+  /** The budget per market; without it, the largest, in whole steps, with which the pool carries `least` stocks. */
   budget?: bigint;
+  least?: number;
 };
 /**
  * What a pool of this size carries on one day: the budget per market, the stocks that open all their markets at it and fit,
@@ -104,25 +102,28 @@ type Offer = {
  */
 export function poolCarries(
   pool: bigint,
-  { template, limits, vols, budget: wanted }: Offer,
+  { template, limits, vols, budget: wanted, least = 1 }: Offer,
 ): { budget: bigint; stocks: string[]; cost: bigint } {
   const markets = BigInt(template.strikeBps.length + (template.edgeBps.length ? 1 : 0));
   if (markets === 0n) return { budget: 0n, stocks: [], cost: 0n };
-  const share = (bps: number) =>
-    (pool * 100n * BigInt(bps)) / (BigInt(100 + POOL_MARGIN_PERCENT) * BigInt(BPS));
-  const forDay = smallest(
-    share(limits.maxReservedBps),
-    (pool * BigInt(MAX_DAY_COST_PERCENT)) / 100n,
-  );
-  const most = smallest(share(limits.maxBudgetBps), forDay / markets);
-  const budget = wanted ?? most - (most % BUDGET_STEP);
-  const fit = budget === 0n || budget > most ? 0 : Number(forDay / (budget * markets));
+  const fits = (budget: bigint, stocks: number) => {
+    const { forLargest, forDay } = neededFor(budget, budget * markets * BigInt(stocks), limits);
+    return largest([forLargest, forDay]) <= pool;
+  };
+  // The need rises with the budget: halve the range of steps until the largest one that fits is left.
+  let [steps, tooMany] = [0n, pool / BUDGET_STEP + 1n];
+  while (tooMany - steps > 1n) {
+    const middle = (steps + tooMany) / 2n;
+    if (fits(middle * BUDGET_STEP, least)) steps = middle;
+    else tooMany = middle;
+  }
+  const budget = wanted ?? steps * BUDGET_STEP;
   const opens = (vol: number) => {
     const { budgetAbove, budgetRange } = leastBudgets(template, vol);
     return budgetAbove <= budget && budgetRange <= budget;
   };
   const stocks = Object.keys(vols)
     .filter((ticker) => opens(vols[ticker] as number))
-    .slice(0, fit);
+    .filter((_, i) => fits(budget, i + 1));
   return { budget, stocks, cost: budget * markets * BigInt(stocks.length) };
 }
