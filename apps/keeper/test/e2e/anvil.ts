@@ -34,7 +34,19 @@ export type Chain = {
   stop(): Promise<void>;
 };
 
+/** Whether anybody listens on a local port. */
+const taken = (port: number): Promise<boolean> =>
+  Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } }).then(
+    (s) => {
+      s.end();
+      return true;
+    },
+    () => false,
+  );
+
 export async function startAnvil(port: number, genesisTs: number): Promise<Chain> {
+  // An anvil left over from another run answers just as well, with its own time and contracts.
+  if (await taken(port)) throw new Error(`port ${port} is taken: another chain would answer there`);
   const proc = Bun.spawn(
     [
       "anvil",
@@ -61,6 +73,7 @@ export async function startAnvil(port: number, genesisTs: number): Promise<Chain
     transport: http(rpc),
   }) as TestClient;
   for (let i = 0; ; i++) {
+    if (proc.exitCode !== null) throw new Error(`anvil ended with code ${proc.exitCode}`);
     try {
       await client.getChainId();
       break;
