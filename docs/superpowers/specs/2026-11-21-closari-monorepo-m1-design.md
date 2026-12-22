@@ -107,7 +107,7 @@ After M1, changing an interface needs an "Interface change" entry appended to th
 - Stores `Session {openTs, closeTs}` per `dayId`. A day with no session is closed.
 - `setSessions` is `onlyTimelock`. It checks `openTs < closeTs`, `closeTs − openTs ∈ {12_600, 23_400}` and `openTs` within `dayId`'s UTC day, and reverts for any `dayId` that `factory.hasMarkets(dayId)` reports as listed.
 - **Calendar ↔ factory cycle:** the calendar takes the factory address as a constructor immutable. CREATE2 cannot break this cycle, because each contract's initcode would contain the other's address. Instead the factory address is predicted from the deployer's nonce (`vm.computeCreateAddress`) and the factory deploys last; `DeployLocal.s.sol` and the test fixture assert the prediction. The mainnet deployment method is decided in M8 (see Cross-milestone obligations).
-- `prevTradingDay(dayId, maxLookback)` walks back over closed days within the bound.
+- `prevTradingDay(dayId, maxLookback)` walks back over closed days within the bound. `listDay` calls it once: only the trading day directly before counts (§4.4, check 10, as amended).
 
 ### 4.3 StockTokenAllowList
 
@@ -127,10 +127,10 @@ After M1, changing an interface needs an "Interface change" entry appended to th
   7. `!oraclePaused()`;
   8. no pending multiplier change with `effectiveAt ≤ closeTs + 3600`;
   9. the pool has no matured, unprocessed queue;
-  10. the reference walk looks back up to 3 trading days: a listed day that is not final reverts `PreviousDayNotFinal`; a final day with `dayVoid == NONE` gives the reference; a voided or unlisted day is skipped. If no reference is found, `refPythUpdate` is parsed and must have `|publishTime − now| ≤ 120 s` and `conf/price ≤ 0.5%`.
+  10. the reference walk looks back up to 3 trading days: a listed day that is not final reverts `PreviousDayNotFinal`; a final day with `dayVoid == NONE` gives the reference; a voided or unlisted day is skipped (superseded 2026-12-22 by the Chainlink settlement design §8 and C15: the reference is always the proxy's latest round; the trading day directly before must be final if it was listed, and its close only bounds the answer by a factor of 2). If no reference is found, `refPythUpdate` is parsed and must have `|publishTime − now| ≤ 120 s` and `conf/price ≤ 0.5%`.
   11. at least one template market opens, else `NoMarketsOpened` (see Interface change log).
 - **Snapshots into `DayInfo`:** `createdTs`, `openTs`, `closeTs`, `pythId`, `clFeed`, `multiplierSnapshot = uiMultiplier()` and `refPrice8`. Nothing in `DayInfo` is re-read later (I17).
-- **Reference price:** `ref = prevClose.price8 × currentMultiplier / prevSnapshot`. This is the factory's one allowed use of a multiplier in arithmetic, together with `_toTokenTerms` in M3 (I11). Superseded 2026-12-22 by the Chainlink settlement design §8 and C32: a close is a token price, which a share split does not move, so it is used as stored while the multiplier is the one its day was listed with. After a change the reference is the Chainlink proxy's latest round. No multiplier appears in contract arithmetic.
+- **Reference price:** `ref = prevClose.price8 × currentMultiplier / prevSnapshot`. This is the factory's one allowed use of a multiplier in arithmetic, together with `_toTokenTerms` in M3 (I11). Superseded 2026-12-22 by the Chainlink settlement design §8 and C32: the reference is always the Chainlink proxy's latest round, a token price, which a share split does not move. No multiplier appears in contract arithmetic.
 - **Strikes** come from `lib/StrikeMath.sol`: `roundHalfUp(ref × (10_000 + k) / 10_000, tickPrice8)`. Duplicates collapse, and the result must be strictly increasing. RANGE uses `edgeBps`, giving `n = edges + 1` buckets. UPDOWN has no edge at listing.
 - **Clones:** `LibClone.cloneDeterministic(marketImpl, keccak256(abi.encode(token, dayId, index)))`, then `initialize(Config, pool, oracle, router, staking)`. Each market gets `budget` from its `Asset` field for its kind and `b = floor(budget × 1e18 / (lnWad(n) + 1))`.
 - **Budgets:** for each template index, the factory calls `pool.allocate(predicted, budget)` inside `try`/`catch`, using the predicted clone address. Only if that succeeds does it deploy and initialise the clone. A refused allocation leaves no clone, and that index stays empty. Indices are positional, so every address remains predictable. The rest of the day still lists. A view `predictMarket(token, dayId, index)` exposes the addresses before listing.
@@ -240,7 +240,7 @@ Public repo `Panda-Dev-WEB3/Closari`. Repository settings: branch protection on 
 
 Found in the M1 final review. Each later milestone must honour these; the M1 factory relies on them.
 
-1. **M3 oracle:** it must finalise close results for listed days with zero or partially created markets. Otherwise the factory's reference walk (§4.4, check 10) reverts `PreviousDayNotFinal` and blocks listing for the next 3 trading days. — done in M3: the oracle finalises any listed day's close independently of how many markets exist (SettlementOracle.submitClose/finalizeClose/voidExpired); SettlementE2E lists the next day from it.
+1. **M3 oracle:** it must finalise close results for listed days with zero or partially created markets. Otherwise the factory's reference walk (§4.4, check 10) reverts `PreviousDayNotFinal` and blocks listing for the next 3 trading days (since 2026-12-22 for the next trading day only, Chainlink settlement design C15). — done in M3: the oracle finalises any listed day's close independently of how many markets exist (SettlementOracle.submitClose/finalizeClose/voidExpired); SettlementE2E lists the next day from it.
 2. **M3 `settleMarkets`:** it must skip `address(0)` entries in `DayInfo.markets`, and must treat `resolve`/`voidMarket` on an already-final market (for example after `guardianVoid`) as a no-op, so batches do not revert. — done in M3: settleMarkets skips address(0) and any market not in Trading before calling it (SettlementOracleSettle.test_settle_skipsEmptyAndFinal_batchBountyOnce).
 3. **M7 pool:** refusals in `allocate` must revert with a non-empty custom error and must never wrap a gas-starved inner failure into one, because the factory treats empty revert data as `AllocationFailed` (and reverts the listing) while any non-empty revert skips the market. — done in M7: every HousePool.allocate refusal is a named error (BudgetTooLarge, ReserveCapExceeded, QueueFirst, ZeroAmount, AlreadyAllocated, NotFactory), and a reverting USDG transfer bubbles its raw revert data, so an out-of-gas transfer stays empty (HousePool.test_allocate_emptyTokenRevert_staysEmpty, PoolIntegration.test_emptyTransferRevert_failsTheListing).
 4. **M7 router:** `creditBounty` must never revert for an insufficient balance. It accrues a debt or caps the amount instead, so `listDay` and settlement cannot halt (I14). — done in M7: FeeRouter.creditBounty credits min(amount, bountyFund − bountyOwedTotal) with no external call and drops any shortfall (FeeRouter.testFuzz_creditBounty_neverReverts, test_creditBounty_emptyFund_creditsZero_neverReverts).
@@ -382,3 +382,28 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
   checks (C16).
 - Affects: M8a replay (a token-day listed after a multiplier change takes its reference from the feed, with that
   round's id in `refRoundId`), M8c launch check (each configured proxy must have the shape).
+
+### 2026-12-22 — IMarketFactory.listDay: comment only, one day back
+
+- Change: NatSpec only, no ABI change. `listDay`: the stored close is the reference only when it is from the trading day
+  directly before. In every other case the reference is the asset proxy's latest round. `PreviousDayNotFinal` is about
+  that one day too: an older listed day that is not final no longer blocks a listing.
+- Why: the factory skipped void and unlisted days and used a close up to 3 trading days old, although the feed had the
+  right price. After a missed day with a 5% move, a trader who bought the obvious side of every market took the pool's
+  budgets, and a real move beyond a factor of 2 voided the two following days as well (Chainlink settlement spec §8,
+  C15; found by the review of the C32 change).
+- Affects: M4 keeper (a listing after a day without a usable close needs a fresh round, `ReferenceStale` until then),
+  M8a replay (the same token-days take their reference from the feed, with that round's id in `refRoundId`).
+
+### 2026-12-22 — IMarketFactory.listDay and DayInfo.refRoundId: comments only, the reference is always the feed's round
+
+- Change: NatSpec only, no ABI change. Replaces the reference rule of the two entries before this one. `listDay`: the
+  reference is always the asset proxy's latest round, with the guards as they were. The close of the trading day directly
+  before only bounds it: when that day was listed and is not void, an answer below half or above twice its close reverts
+  `BadReferencePrice`. `PreviousDayNotFinal` stays. `refRoundId` is the reference's round in every listing, never 0.
+- Why: a listing can be hours late, and the close of the day before is then hours old. After an overnight move of 5% a
+  trader who bought the obvious side of every market still took the pool's budgets (Chainlink settlement spec §8, C15).
+  No multiplier is compared any more: a token price does not jump in a split (C32).
+- Affects: M4 keeper (every listing needs a round at most 87,300 s old), M5a bundles and the verifier (`refRoundId` is
+  never 0 on a day listed under this rule; no reader treats 0 in a special way), M5b and M6 texts that say the strikes
+  are set around the previous close, M8a replay (the reference of a token-day is the latest round at its listing).
