@@ -2,12 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { feeRouterAbi, iLMSRMarketAbi, marketFactoryAbi, settlementOracleAbi } from "@closari/core";
 import { CHANNEL } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import { installDerived } from "../../src/derived/install.ts";
 import { ingestPage } from "../../src/ingest.ts";
 import type { DayInfoRead, MarketConfigRead } from "../../src/reader.ts";
 import {
   A,
   fakeLog,
   SCENARIO as S,
+  scenarioExpiredLogs,
   scenarioLogs,
   scenarioReader,
   seedScenario,
@@ -93,6 +95,35 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
       roundId: S.closeRound.toString(),
     });
     await sub.unlisten();
+  });
+
+  test("an expired day's message has no price and no round, as its row has none", async () => {
+    const d = await freshDatabase();
+    try {
+      const got: string[] = [];
+      const sub = await d.sql.listen(CHANNEL, (p) => got.push(p));
+      const ix = await testCtx(d, scenarioReader());
+      installDerived(ix);
+      await ingestPage(ix, {
+        from: 1n,
+        to: BigInt(S.lastBlock),
+        logs: scenarioExpiredLogs(),
+      });
+      const message = () => got.map((p) => JSON.parse(p)).find((m) => m.type === "settlement");
+      await waitFor(() => message() !== undefined, "the settlement message");
+      expect(message()).toMatchObject({
+        final: true,
+        dayVoid: "NO_PRICE",
+        price8: null,
+        roundId: null,
+      });
+      expect([...(await d.sql`select price8, round_id from settlements`)]).toEqual([
+        { price8: null, round_id: null },
+      ]);
+      await sub.unlisten();
+    } finally {
+      await d.drop();
+    }
   });
 
   test("replaying the same page adds nothing (D14)", async () => {
