@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import "./base.css";
 import { Header, useRoute, Footer } from "./shared";
@@ -34,6 +35,9 @@ function App() {
     desk = path.startsWith("/terminal") || paper || app;
   const View = desk ? Terminal : Editorial;
   const previousPath = React.useRef(null);
+  // Places in the page's frame that the live parts fill once they are loaded.
+  const [bannerSlot, setBannerSlot] = React.useState(null),
+    [headSlot, setHeadSlot] = React.useState(null);
   useEffect(() => {
     const segment = path
       .split("/")
@@ -73,40 +77,54 @@ function App() {
       </Suspense>
     );
   else body = <View route={route} />;
-  const tree = (
+  const footer = !home && !desk && <Footer />;
+  // The header is mounted once and stays: the live parts reach it through their slots, so a menu that is open while
+  // they load stays open.
+  const frame = (rest) => (
     <>
+      {live && <div className="banner-slot" ref={setBannerSlot} />}
       <Header
         route={route}
         desk={DESK_THEME.test(path)}
-        extra={
-          live && desk && !paper ? (
-            <Suspense fallback={null}>
-              <HeaderExtras />
-            </Suspense>
-          ) : null
-        }
+        extraRef={live ? setHeadSlot : null}
       />
-      {body}
-      {!home && !desk && <Footer />}
+      {rest}
     </>
   );
   // The paper terminal stays paper in a live build: no live provider, so no request to the API or
   // the RPC (spec B4).
-  if (!live || paper) return tree;
-  // While the live chunk loads, show the page without live extras (no provider yet, so nothing
-  // that reads it): the header and the editorial or paper body stay on screen. This plain body
-  // must stay free of side effects: it mounts once more when LiveRoot loads.
-  const plain = (
-    <>
-      <Header route={route} desk={DESK_THEME.test(path)} extra={null} />
-      {app ? loading : body}
-      {!home && !desk && <Footer />}
-    </>
-  );
-  return (
-    <Suspense fallback={plain}>
-      <LiveRoot cfg={live}>{tree}</LiveRoot>
-    </Suspense>
+  if (!live || paper)
+    return frame(
+      <>
+        {body}
+        {footer}
+      </>,
+    );
+  // While the live chunk loads, the editorial or paper body stays on screen (no provider yet, so
+  // nothing that reads it). This plain body must stay free of side effects: it mounts once more
+  // when LiveRoot loads.
+  return frame(
+    <Suspense
+      fallback={
+        <>
+          {app ? loading : body}
+          {footer}
+        </>
+      }
+    >
+      <LiveRoot cfg={live} banner={bannerSlot}>
+        {desk &&
+          headSlot &&
+          createPortal(
+            <Suspense fallback={null}>
+              <HeaderExtras />
+            </Suspense>,
+            headSlot,
+          )}
+        {body}
+        {footer}
+      </LiveRoot>
+    </Suspense>,
   );
 }
 createRoot(document.getElementById("root")).render(<App />);

@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { createApiClient } from "../live/api/client.ts";
 import { createStream, reopenWatch, type StreamStatus } from "../live/api/stream.ts";
 import type { Status } from "../live/api/types.ts";
@@ -25,7 +26,16 @@ const GEO_MS = 300_000;
 const STATUS_MS = 30_000;
 const MAX_STEPS = 8;
 
-export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children: ReactNode }) {
+export default function LiveRoot({
+  cfg,
+  banner,
+  children,
+}: {
+  cfg: LiveConfig;
+  /** The place above the page's header for the test network's strip. */
+  banner: Element | null;
+  children: ReactNode;
+}) {
   const core = useMemo(() => {
     const api = createApiClient(cfg.apiUrl);
     const stream = createStream(cfg.apiUrl);
@@ -220,7 +230,7 @@ export default function LiveRoot({ cfg, children }: { cfg: LiveConfig; children:
 
   return (
     <LiveContext.Provider value={value}>
-      <TestBanner />
+      {banner && createPortal(<TestBanner />, banner)}
       {children}
       <ConnectDialog open={connectOpen} onClose={closeConnect} discovery={discovery} />
       <TxTracker />

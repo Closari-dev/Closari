@@ -63,7 +63,6 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
   Expired: "The order expired before it was mined. Try again.",
   Slippage: "The price moved past your limit. Review the new quote.",
   CorporateActionVisible: "Trading is stopped for a corporate action on this token.",
-  LateHourCap: "This trade is larger than the limit before the close.",
   PriceOutOfBounds: "This trade would move the price outside the allowed range.",
   TradeTooLarge: "This trade is larger than the market allows.",
   NotTrading: "This market is not trading.",

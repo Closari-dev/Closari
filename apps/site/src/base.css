@@ -171,6 +171,9 @@ select {
   font-weight: 400;
   letter-spacing: 0;
 }
+.head-slot {
+  display: contents;
+}
 .head-formats,
 .site-head > nav {
   display: flex;

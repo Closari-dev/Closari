@@ -268,10 +268,10 @@
   background: var(--fg);
 }
 /* On the landing page the header lies over the scene, from the top of the page. */
-.live-testnet-banner ~ .site-head.over-home {
+.banner-slot:has(.live-testnet-banner) ~ .site-head.over-home {
   top: 30px;
 }
-.live-testnet-banner ~ .gallery {
+.banner-slot:has(.live-testnet-banner) ~ .gallery {
   height: calc(100svh - 30px);
 }
 .live-testnet {
@@ -294,10 +294,10 @@
   .live-testnet-banner {
     height: 42px;
   }
-  .live-testnet-banner ~ .site-head.over-home {
+  .banner-slot:has(.live-testnet-banner) ~ .site-head.over-home {
     top: 42px;
   }
-  .live-testnet-banner ~ .gallery {
+  .banner-slot:has(.live-testnet-banner) ~ .gallery {
     height: calc(100svh - 42px);
   }
 }

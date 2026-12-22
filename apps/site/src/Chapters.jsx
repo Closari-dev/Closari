@@ -271,10 +271,10 @@ function Study({ story }) {
       );
       break;
     case "liquidity": {
-      const cap = setting === 0 ? 40 : 0.75;
+      const cap = setting === 0 ? 50 : 5;
       content = (
         <>
-          <span className="sheet-kicker">Proposed pool limit</span>
+          <span className="sheet-kicker">Pool limit at the launch</span>
           <strong className="sheet-number">
             {cap}
             <small>%</small>
@@ -284,8 +284,8 @@ function Study({ story }) {
           </div>
           <p>
             {setting === 0
-              ? "A pool worth 100,000 USDG could reserve up to 40,000 USDG across all its open markets."
-              : "In that same 100,000 USDG pool, one market could receive up to 750 USDG."}
+              ? "A pool of 10,000 USDG can reserve up to 5,000 USDG across all its open markets."
+              : "In that same 10,000 USDG pool, one market can receive up to 500 USDG."}
           </p>
           <div className="sheet-choices">
             {["All open markets", "One market"].map((name, i) => (

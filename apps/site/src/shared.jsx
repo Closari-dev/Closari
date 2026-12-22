@@ -124,7 +124,8 @@ const pages = [
   ["Protocol", "/protocol"],
   ["Docs", "/docs"],
 ];
-export function Header({ route, desk: deskTheme, extra = null }) {
+/** `extraRef`: receives the place where a live build puts its own navigation. */
+export function Header({ route, desk: deskTheme, extraRef = null }) {
   const isHome = route === "/",
     desk = deskTheme ?? route.startsWith("/terminal");
   const dialog = useRef(null),
@@ -176,7 +177,7 @@ export function Header({ route, desk: deskTheme, extra = null }) {
         </Bracket>
       </nav>
       <Appearance desk={desk} />
-      {extra}
+      {extraRef && <div className="head-slot" ref={extraRef} />}
       <div className="mobile-mark">
         <Cube />
       </div>
