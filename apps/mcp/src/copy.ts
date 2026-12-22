@@ -299,7 +299,7 @@ export const RECOVERY_TEXT = {
   marketNotTrading:
     "This market no longer trades; it can be claimed once it has resolved or voided.",
   marketHalted:
-    "Trading in this market has ended (the chain head is at or after its haltTs). Its result follows after the close.",
+    "Trading in this market has ended (by the chain's time, its haltTs has come). Its result follows after the close.",
   heldUntilResult:
     "From a market's haltTs (the open of its day, 9:30 ET) until its result after the close, its shares can be neither sold nor claimed.",
   gasFallback:

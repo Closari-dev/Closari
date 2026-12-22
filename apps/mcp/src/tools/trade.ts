@@ -83,7 +83,8 @@ async function sellFromChain(deps: ToolDeps, i: TradeInput): Promise<ToolOutput>
   if (m.stateName !== "TRADING")
     throw tradeFailure("MARKET_NOT_TRADING", RECOVERY_TEXT.marketNotTrading);
   const haltTs = Number(m.config.haltTs);
-  if (head.timestamp >= haltTs) throw tradeFailure("MARKET_HALTED", RECOVERY_TEXT.marketHalted);
+  // The last second before the halt leaves no deadline.
+  if (head.timestamp >= haltTs - 1) throw tradeFailure("MARKET_HALTED", RECOVERY_TEXT.marketHalted);
   if (i.outcome >= Number(m.config.n))
     throw new ToolInputError(
       "outcome",
