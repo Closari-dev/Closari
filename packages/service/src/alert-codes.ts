@@ -239,7 +239,8 @@ export const ALERT_CODES = {
   rpcDown: {
     severity: "warn",
     raisedBy: ["keeper"],
-    meaning: "One of the keeper's two RPCs has not answered for three ticks in a row.",
+    meaning:
+      "One of the keeper's two RPCs has not answered for three ticks in a row, or it serves another chain and is not used.",
     action:
       "Check that RPC's status and key, because the keeper has nothing to fall back on until it answers again.",
   },
@@ -294,7 +295,7 @@ export const ALERT_CODES = {
     severity: "critical",
     raisedBy: ["keeper"],
     meaning:
-      "The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI): it only settles, sweeps and lists, and pays nobody. With `empty` in the key it cannot pay for a transaction at all.",
+      "The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI): it only settles, sweeps and lists, works off the withdrawal queue down to half of that, and pays nobody. With `empty` in the key it cannot pay for a transaction at all.",
     action: "Send ETH for gas to the keeper's address.",
   },
   headStale: {
