@@ -1,3 +1,4 @@
+import { proof } from "@closari/core";
 import { revertName } from "@closari/service";
 import {
   BaseError,
@@ -9,8 +10,10 @@ import {
 } from "viem";
 
 /** The revert's error name, "unknown" for a revert with no decodable data (an empty revert), or null when the
- *  failure is not a revert at all (an RPC or network error). */
+ *  failure is not a revert at all (an RPC or network error). viem reports a node's internal error (-32603) as a revert
+ *  too, with the node's text as its reason: core's isRevert tells the two apart. */
 export function revertOf(e: unknown): string | null {
+  if (!proof.isRevert(e)) return null;
   const name = revertName(e);
   if (name) return name;
   if (

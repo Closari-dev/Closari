@@ -569,7 +569,7 @@ describe("proofReader over the port's fixed error codes", () => {
   });
   test("a node's gas cap, which viem reports as a revert with a reason, is a failed read", async () => {
     // eth_call answered -32603 "gas required exceeds allowance": viem's getContractError makes it a
-    // ContractFunctionRevertedError, so chainFailure decodes a name; core's isRevert still refuses it.
+    // ContractFunctionRevertedError. core's isRevert refuses it, so it is the chain that could not be read.
     const rpc = new RpcRequestError({
       body: { method: "eth_call" },
       error: { code: -32603, message: "gas required exceeds allowance (0)" },
@@ -580,7 +580,7 @@ describe("proofReader over the port's fixed error codes", () => {
       address: FEED,
     });
     const f = chainFailure(gas);
-    expect([f.code, f.details?.absent]).toEqual(["SIMULATION_REVERTED", false]);
+    expect([f.code, f.details]).toEqual(["CHAIN_UNAVAILABLE", undefined]);
     const v = await proof.verifyBundle(
       latestBundle(),
       port(() => {
@@ -601,7 +601,7 @@ describe("proofReader over the port's fixed error codes", () => {
       address: FEED,
     });
     const f = chainFailure(node);
-    expect(f.details?.absent).toBe(false);
+    expect([f.code, f.details]).toEqual(["CHAIN_UNAVAILABLE", undefined]);
     const v = await proof.verifyBundle(
       latestBundle(),
       port(() => {
