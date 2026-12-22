@@ -208,6 +208,8 @@ A failed call is a tool result with `isError: true` and text `<CODE>: <message>`
 
 Built from the chain, a call that the contract would refuse gives `SIMULATION_REVERTED` with `details.error` set to the contract's error name. A market that no longer trades gives `MARKET_NOT_TRADING`, a halted one `MARKET_HALTED`, and an address that is not a listed market `NOT_FOUND`.
 
+Trading in a market ends at its `haltTs`, when the US market opens on its day. Until the result after the close the market keeps the state `TRADING`, and its shares can be neither sold nor claimed. `openForTrading` in `display` says whether a trade is possible now, and a trade built after the halt gives `MARKET_HALTED`.
+
 `GEO_BLOCKED` means the API refuses new positions (buys, relays and pool deposits) for the caller's jurisdiction. Reading, selling, claiming and LP withdrawals stay open. The contracts cannot be geofenced; this is a policy of the API. `RATE_LIMITED` can be eased with a free API key from `closari_create_api_key`.
 
 ## Tests

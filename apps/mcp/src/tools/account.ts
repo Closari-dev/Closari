@@ -2,18 +2,25 @@ import { calendar } from "@closari/core";
 import { z } from "zod";
 import type { Positions } from "../api/types.ts";
 import type { ChainReader } from "../chain/reader.ts";
-import { FIELD, outcomeLabel, plural, RECOVERY_TEXT } from "../copy.ts";
+import { FIELD, outcomeLabel, plural, RECOVERY_TEXT, WAITING } from "../copy.ts";
 import { withModeOutput } from "../mode.ts";
 import { fromBase, fromUnits, isoTime, usdg } from "../units.ts";
-import { defineTool, READ, type ToolOutput, zAddress } from "./define.ts";
+import { defineTool, nowOf, READ, type ToolOutput, zAddress } from "./define.ts";
+import { openForTrading } from "./markets.ts";
 
 type PositionsLike = Pick<Positions, "positions" | "claimable" | "deferred">;
 
+/** Positions in markets past their halt and without a result: neither a sell nor a claim works on them now. */
+const waiting = (p: PositionsLike, now: number): string => {
+  const n = p.positions.filter((x) => x.state === "TRADING" && now >= x.haltTs).length;
+  return n ? WAITING.positions(n) : "";
+};
+
 /** The summary and display shared by the API and the chain path. */
-function positionsView(p: PositionsLike) {
+function positionsView(p: PositionsLike, now: number) {
   const total = p.claimable.reduce((s, c) => s + BigInt(c.amount), 0n);
   return {
-    summary: `${plural(p.positions.length, "open position", "open positions")}; ${usdg(total)} claimable now in ${plural(p.claimable.length, "market", "markets")}.`,
+    summary: `${plural(p.positions.length, "open position", "open positions")}${waiting(p, now)}; ${usdg(total)} claimable now in ${plural(p.claimable.length, "market", "markets")}.`,
     display: {
       positions: p.positions.map((x) => ({
         market: x.market,
@@ -21,6 +28,7 @@ function positionsView(p: PositionsLike) {
         outcome: x.outcome,
         shares: fromBase(x.shares),
         state: x.state,
+        openForTrading: openForTrading(x, now),
         haltTime: isoTime(x.haltTs),
       })),
       claimable: p.claimable.map((c) => ({ market: c.market, amount: usdg(c.amount) })),
@@ -74,7 +82,7 @@ async function positionsFromChain(chain: ChainReader, account: `0x${string}`): P
       pending: staking.pending.toString(),
     },
   };
-  const v = positionsView(data);
+  const v = positionsView(data, head.timestamp);
   // Shares in a resolved or voided market are not open positions: they are paid through claim. shares() is never
   // cleared by a claim, so a settled market with nothing claimable was claimed already or lost: it is labelled, and
   // only settled holdings with something to claim are counted.
@@ -85,7 +93,7 @@ async function positionsFromChain(chain: ChainReader, account: `0x${string}`): P
   ).length;
   const total = positions.reduce((s, p) => s + p.claimable, 0n);
   return {
-    summary: `${plural(open, "open position", "open positions")}, ${plural(settled, "holding", "holdings")} in settled markets; ${usdg(total)} claimable now in ${plural(data.claimable.length, "market", "markets")}.`,
+    summary: `${plural(open, "open position", "open positions")}${waiting(data, head.timestamp)}, ${plural(settled, "holding", "holdings")} in settled markets; ${usdg(total)} claimable now in ${plural(data.claimable.length, "market", "markets")}.`,
     data,
     display: {
       ...v.display,
@@ -124,7 +132,7 @@ export const getPositions = defineTool({
     withModeOutput(deps, {
       api: async () => {
         const r = await deps.api.positions(i.account);
-        return { ...positionsView(r.data), data: r.data, meta: r.meta };
+        return { ...positionsView(r.data, nowOf(deps)), data: r.data, meta: r.meta };
       },
       chain: () => positionsFromChain(deps.chain as ChainReader, i.account),
     }),

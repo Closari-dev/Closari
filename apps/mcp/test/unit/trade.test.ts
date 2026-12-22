@@ -95,7 +95,7 @@ describe("closari_build_trade", () => {
         shares: "2.5",
         builder: BUILDER,
         slippageBps: 100,
-        deadline: 1_795_630_100,
+        deadline: 1_795_610_100,
         mode: "permit2",
       },
     });
@@ -103,7 +103,7 @@ describe("closari_build_trade", () => {
       shares: "2500000",
       builder: "0x00000000000000000000000000000000000000bb",
       slippageBps: 100,
-      deadline: 1_795_630_100,
+      deadline: 1_795_610_100,
       mode: "permit2",
     });
     expect(structured<{ nextSteps: string[] }>(r).nextSteps[0]).toContain(

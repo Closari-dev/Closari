@@ -536,7 +536,7 @@ async function infoOf(deps: ToolDeps, forAccount?: Address): Promise<ToolOutput>
     chain,
     exits: EXIT_TABLE,
     safetyNets: SAFETY_NETS,
-    notes: [RECOVERY_TEXT.claimMany, RECOVERY_TEXT.deferredNote],
+    notes: [RECOVERY_TEXT.heldUntilResult, RECOVERY_TEXT.claimMany, RECOVERY_TEXT.deferredNote],
     ...(forAccount ? { account } : {}),
   };
   const summary = [
