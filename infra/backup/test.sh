@@ -103,6 +103,7 @@ for what in dump age; do
   [ -z "$(ls -A "$T/here")" ] && [ -z "$(ls -A "$T/there")" ]; ok "no half file is left: $what" $?
   grep -q "$HOOK" "$T/curl-stdin" && ! grep -q "T0k3n" "$T/calls"; ok "one post, its URL in no argument: $what" $?
   grep -q '"code":"backupFailed","severity":"warn","msg":"The nightly backup failed while dumping' "$T/calls"; ok "the post says what failed: $what" $?
+  grep -q '"text":"WARN: The nightly backup failed while dumping[^"]*","content":"WARN: The nightly backup failed while dumping' "$T/calls"; ok "and a chat can show it: $what" $?
   ! printf '%s' "$OUT" | grep -q "T0k3n"; ok "the output does not show the URL: $what" $?
 done
 fresh
