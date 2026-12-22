@@ -1,7 +1,10 @@
 import { CHAIN_ID } from "./config.ts";
 import type { Upstream } from "./upstream.ts";
 
-export class WrongChainError extends Error {
+/** An error whose text is this package's own. Any other error can hold an RPC URL, so only these are printed whole. */
+export class OwnError extends Error {}
+
+export class WrongChainError extends OwnError {
   constructor() {
     super(`the node is not on chain ${CHAIN_ID}`);
     this.name = "WrongChainError";

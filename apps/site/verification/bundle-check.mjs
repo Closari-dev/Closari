@@ -38,7 +38,7 @@ for (const [f, js] of text) {
 
 // The words of src/app/TestNetwork.tsx and src/live/faucet.ts. The check must be able to fail, so a build for the test
 // network has to carry them.
-const TEST_NETWORK = ["Test money only", "Get test money", "The faucet does not answer"];
+const TEST_NETWORK = ["Real prices, test money", "Get test money", "The faucet does not answer"];
 if (live) {
   for (const words of TEST_NETWORK) {
     const holders = chunks.filter((f) => text.get(f).includes(words));

@@ -70,7 +70,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
   if (poolOpeningUsdg !== undefined && poolOpeningUsdg < 1_000_000n)
     r.problems.push("POOL_OPENING_USDG must be in base units (6 decimals), at least 1000000");
   const cfg: ApiConfig = {
-    databaseUrl: r.req("DATABASE_URL"),
+    databaseUrl: r.postgres("DATABASE_URL"),
     rpcUrl: r.req("RPC_URL"),
     factory: f ? r.addr("FACTORY_ADDRESS", f) : ("0x" as Address),
     host: r.str("API_HOST") ?? "127.0.0.1",

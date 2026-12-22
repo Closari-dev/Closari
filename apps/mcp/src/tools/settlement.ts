@@ -158,7 +158,10 @@ function recomputeText(d: Settlement, lv: LocalVerification & { level: number })
   if (lv.recomputeOk === null) return ST.notRecomputed;
   if (!lv.recomputeOk) return ST.noRecompute;
   const record = settlement.recordView(d as unknown as proof.Bundle);
-  const flag = settlement.unreadFlag({ ...record, level: lv.level });
+  const flag = settlement.unreadFlag({
+    flagsRead: settlement.flagsRead(lv.checks),
+    dayVoid: record.dayVoid,
+  });
   if (flag) return `${ST.recordSays} ${flag} ${ST.flagUnread}`;
   return record.anyFinal ? ST.recomputes : ST.noneFinal;
 }

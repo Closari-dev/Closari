@@ -2,6 +2,7 @@ import { RateLimiter } from "@closari/api/limits";
 import { connectRead, discoverAll, type Logger } from "@closari/service";
 import { requireTestChain } from "./chain.ts";
 import type { TestnetConfig } from "./config.ts";
+import { DayCount } from "./day-count.ts";
 import { Faucet } from "./faucet.ts";
 import { FaucetStore } from "./faucet-store.ts";
 import type { ServerDeps } from "./server.ts";
@@ -50,6 +51,7 @@ export async function openTestnet(
       node,
       gate: new Gate(cfg.maxInflight),
       limiter,
+      days: new DayCount(now),
       targets: new Targets(contracts, node),
       log: o.log,
       now,

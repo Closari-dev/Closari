@@ -51,6 +51,13 @@ const panel = async (b: Settlement, client = fakeClient(settledRecord())) =>
 const NO_OUTCOME = "Outcome recomputed from the price";
 const VOID_LINE = "Every market recomputed as void: matches the on-chain result";
 const NOT_FINAL = "Not final yet";
+const RECORD = "The record's word, not read from the chain";
+const guardianVoid = (m: proof.BundleMarket): proof.BundleMarket => ({
+  ...m,
+  state: "VOIDED",
+  voidReason: "GUARDIAN",
+  winner: null,
+});
 
 describe("find a settlement", () => {
   const row = (date: string, final: boolean) =>
@@ -133,12 +140,24 @@ describe("settlement page", () => {
       expect(s).not.toContain("A guard refused that round");
       expect(s).not.toContain(VOID_LINE);
     }
-    // Level 3 read the token at the settlement block: the void is checked there.
+    // The market cells claim no match either.
+    const run = browserRun(await checkInBrowser(b, null));
+    for (const m of marketFacts(b, run)) expect([m.api, m.browser]).toEqual([RECORD, RECORD]);
+    // The token was read at the settlement block: the void is checked there. Level 2 is enough when only the feed's
+    // latest round could not be told apart in that block.
     const v = b.verification as proof.Verification;
-    const t = page({ ...b, verification: { ...v, level: 3, rpc: "archive", notes: [] } });
-    expect(t).toContain("A guard refused that round, so the day is void");
-    expect(t).toContain(VOID_LINE);
-    expect(t).not.toContain("This record says that");
+    const checks = { ...v.checks, "archive.token": true };
+    for (const level of [2, 3] as const) {
+      const read: Settlement = {
+        ...b,
+        verification: { ...v, checks, level, rpc: "archive", notes: [] },
+      };
+      const t = page(read);
+      expect(t).toContain("A guard refused that round, so the day is void");
+      expect(t).toContain(VOID_LINE);
+      expect(t).not.toContain("This record says that");
+      for (const m of marketFacts(read, null)) expect(m.api).toBe("Matches the on-chain result");
+    }
   });
 
   test("while every market still trades, no text claims a match", async () => {
@@ -154,6 +173,20 @@ describe("settlement page", () => {
     const none = browserRun(await checkInBrowser(bad, null));
     for (const m of marketFacts(bad, none))
       expect([m.api, m.browser]).toEqual(["Not recomputed", "Not recomputed"]);
+  });
+
+  test("a guardian's void before the bell makes no match while the other markets still trade", async () => {
+    const day = await tradingRecord();
+    const guarded = { ...day, markets: day.markets.map((m, i) => (i ? m : guardianVoid(m))) };
+    const b = await verified(guarded);
+    for (const s of [page(b), await panel(b, fakeClient(b))]) {
+      expect(s).toContain("No market is final yet");
+      expect(s).not.toMatch(/matches the on-chain result|every outcome recomputes/i);
+    }
+    expect(marketFacts(b, null).map((m) => m.api)).toEqual([
+      RECORD,
+      ...b.markets.slice(1).map(() => NOT_FINAL),
+    ]);
   });
 
   test("an incomplete record shows its reason and nothing else of the record", () => {

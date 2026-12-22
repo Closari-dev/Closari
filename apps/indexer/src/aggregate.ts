@@ -31,7 +31,10 @@ export const aggregateDue = async (sql: Sql): Promise<boolean> => (await due(sql
  *  was still running after `attempts` tries, and when it was marked again meanwhile. Says whether nothing is due. */
 export async function refreshDue(sql: Sql, attempts: number): Promise<boolean> {
   const d = await due(sql);
-  if (!d) return true;
+  return d ? settle(sql, d, attempts) : true;
+}
+
+async function settle(sql: Sql, d: Due, attempts: number): Promise<boolean> {
   const from = Number(d.from);
   if (!(await refreshPrice1m(sql, from > 0 ? from : null, { attempts }))) return false;
   await sql`delete from service_state where key = ${AGGREGATE_FROM} and updated_at = ${d.at}::timestamptz`;
@@ -50,9 +53,11 @@ export const aggregateJob: Job = {
   async run({ sql }: IndexerCtx) {
     const r = refreshes.get(sql) ?? { running: false };
     refreshes.set(sql, r);
-    if (!r.running && (await aggregateDue(sql))) {
+    // The mark is read here, not in the background: one that is set after this tick is not this refresh's to settle.
+    const d = r.running ? undefined : await due(sql);
+    if (d) {
       r.running = true;
-      void refreshDue(sql, 1)
+      void settle(sql, d, 1)
         .then(
           () => {
             r.failed = undefined;

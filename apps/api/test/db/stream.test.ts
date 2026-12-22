@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import net from "node:net";
-import { openDb } from "@closari/db";
+import { openDb, type Sql } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { type IndexerCtx, ingestPage, installDerived, rewind } from "@closari/indexer";
 import { SCENARIO as S, scenarioLogs, scenarioReader, testCtx } from "@closari/indexer/testing";
@@ -21,7 +21,7 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
     t = await freshDatabase();
     ix = await testCtx(t, scenarioReader());
     installDerived(ix);
-    const deps = testDeps(t.sql);
+    const deps = testDeps(t.sql, {}, { DATABASE_URL: t.url });
     keys = installAccess(deps);
     hub = new StreamHub(deps, { heartbeatMs: 200 });
     await hub.start();
@@ -231,8 +231,16 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
   });
 
   /** A second hub and server over the same database, for tests that change the hub's options. */
-  async function other(opts: ConstructorParameters<typeof StreamHub>[1], start = true) {
-    const deps = testDeps(t.sql);
+  async function other(
+    opts: ConstructorParameters<typeof StreamHub>[1],
+    start = true,
+    logs: string[] = [],
+  ) {
+    const deps = testDeps(
+      t.sql,
+      { log: (_l: string, m: string) => void logs.push(m) },
+      { DATABASE_URL: t.url },
+    );
     installAccess(deps);
     const h = new StreamHub(deps, opts);
     if (start) await h.start();
@@ -247,6 +255,19 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
     });
     return { h, srv, u: `ws://127.0.0.1:${srv.port}/v1/stream` };
   }
+
+  test("the watchdog's ping goes through Postgres and comes back over the LISTEN connection", async () => {
+    const o = await other({ pingMs: 100, heartbeatMs: 60_000 });
+    try {
+      const hub = o.h as unknown as { gen: number; lastPing: number };
+      const { gen, lastPing: placed } = hub; // its time is that of the LISTEN until a ping is back
+      expect(await until(() => hub.lastPing > placed, 5_000)).toBe(true);
+      expect(hub.gen).toBe(gen); // over the same connection
+    } finally {
+      await o.h.stop();
+      o.srv.stop(true);
+    }
+  });
 
   test("after forced re-listens every notification is delivered once, with one gap reorg", async () => {
     // A long gap interval: the first gap goes out at once, later ones wait for its end (after this test).
@@ -300,6 +321,39 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
     }
   });
 
+  test("a market's day that the database does not give in time: the message is dropped, and the gap is logged and announced", async () => {
+    const logs: string[] = [];
+    const o = await other({ dateTimeoutMs: 200, heartbeatMs: 60_000 }, true, logs);
+    const blocker = await t.sql.reserve();
+    try {
+      const got: Record<string, unknown>[] = [];
+      const ws = new WebSocket(o.u, { headers: { "x-real-ip": "10.6.3.1" } } as never);
+      ws.onmessage = (e) => got.push(JSON.parse(String(e.data)));
+      await new Promise((r) => {
+        ws.onopen = r;
+      });
+      await blocker`begin`;
+      await blocker`lock table markets in access exclusive mode`; // every read of it waits
+      const market = { type: "market", market: S.m0, block: 500, state: "TRADING" };
+      await t.sql`select pg_notify('closari', ${JSON.stringify(market)})`;
+      expect(await until(() => got.some((m) => m.type === "reorg"), 5_000)).toBe(true);
+      expect(got).toEqual([{ type: "reorg", fromBlock: 436 }]);
+      expect(logs).toEqual([
+        "stream: a market's day could not be read; the message is dropped",
+        "stream notifications may have been missed: a market message was dropped",
+      ]);
+      await new Promise<void>((r) => {
+        ws.onclose = () => r();
+        ws.close();
+      });
+    } finally {
+      await blocker`rollback`;
+      blocker.release();
+      await o.h.stop();
+      o.srv.stop(true);
+    }
+  });
+
   test("a client that never reads is terminated for backpressure and its slot is freed by Bun's close callback", async () => {
     const o = await other({ backpressureBytes: 65_536 }, false);
     const sock = net.connect(o.srv.port as number, "127.0.0.1");
@@ -344,65 +398,83 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
     }
   });
 
-  /** A TCP relay to the test Postgres that can be taken down (every connection cut, new ones refused) and back up. */
+  /**
+   * A TCP relay to the test Postgres. It can be taken down (every connection cut, new ones refused) or fall silent
+   * (its clients' connections stay open, new ones are accepted, and nothing passes any more: no byte, no close).
+   * `start` serves new connections again.
+   */
   async function pgProxy(target: URL) {
-    const socks = new Set<net.Socket>();
-    let down = false;
+    const clients = new Set<net.Socket>();
+    /** The connection to Postgres behind each client that is being relayed. */
+    const relayed = new Map<net.Socket, net.Socket>();
+    let state: "up" | "down" | "silent" = "up";
     const server = net.createServer((c) => {
-      if (down) {
+      if (state === "down") {
         c.destroy();
         return;
       }
-      const u = net.connect(Number(target.port || 5432), target.hostname);
-      const end = () => {
-        c.destroy();
-        u.destroy();
-        socks.delete(c);
-        socks.delete(u);
-      };
-      for (const x of [c, u]) {
-        socks.add(x);
-        x.on("error", end);
-        x.on("close", end);
+      clients.add(c);
+      c.on("error", () => {});
+      c.on("close", () => {
+        clients.delete(c);
+        relayed.get(c)?.destroy();
+      });
+      if (state === "silent") {
+        c.resume();
+        return;
       }
+      const u = net.connect(Number(target.port || 5432), target.hostname);
+      relayed.set(c, u);
+      u.on("error", () => {});
+      u.on("close", () => {
+        if (relayed.delete(c)) c.destroy();
+      });
       c.pipe(u);
       u.pipe(c);
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const cut = () => {
+      state = "down";
+      for (const x of [...relayed.values(), ...clients]) x.destroy();
+    };
     return {
       port: (server.address() as net.AddressInfo).port,
-      stop() {
-        down = true;
-        for (const x of [...socks]) x.destroy();
-        socks.clear();
+      stop: cut,
+      silence() {
+        state = "silent";
+        for (const [c, u] of [...relayed]) {
+          relayed.delete(c); // its client is not told
+          u.unpipe(c);
+          c.unpipe(u);
+          c.resume();
+          u.destroy();
+        }
       },
       start() {
-        down = false;
+        state = "up";
       },
       close: () =>
         new Promise<void>((r) => {
-          down = true;
-          for (const x of [...socks]) x.destroy();
+          cut();
           server.close(() => r());
         }),
     };
   }
 
-  test("Postgres goes away during a forced re-listen: the re-listen is retried and notifications resume", async () => {
+  /** A hub that listens through a relay, with one client on `pool`. Its queries use the relay too, unless `direct`. */
+  async function relayed(opts: ConstructorParameters<typeof StreamHub>[1], direct?: Sql) {
     const proxy = await pgProxy(new URL(t.url));
     const u = new URL(t.url);
     u.hostname = "127.0.0.1";
     u.port = String(proxy.port);
     const h = openDb(u.toString(), { max: 2, app: "closari-test-proxy" });
     const logs: string[] = [];
-    const deps = testDeps(h.sql, { log: (_l: string, m: string) => void logs.push(m) } as never);
-    const hub = new StreamHub(deps, {
-      pingMs: 100,
-      pingTimeoutMs: 400,
-      heartbeatMs: 60_000,
-      stopTimeoutMs: 200,
-      gapEveryMs: 0,
-    });
+    const deps = testDeps(
+      direct ?? h.sql,
+      { log: (_l: string, m: string) => void logs.push(m) },
+      { DATABASE_URL: u.toString() },
+    );
+    const hub = new StreamHub(deps, { heartbeatMs: 60_000, gapEveryMs: 0, ...opts });
     const got: Record<string, unknown>[] = [];
     const ws = {
       data: { ip: "10.6.2.1", keyHash: null, subs: new Set(["pool"]) },
@@ -411,32 +483,93 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
       close() {},
       terminate() {},
     };
-    const pools = () => got.filter((m) => m.type === "pool").map((m) => m.block as number);
-    try {
-      await hub.start();
-      hub.open(ws as never);
-      await t.sql`select pg_notify('closari', ${JSON.stringify({ ...POOL, block: 1 })})`;
-      expect(await until(() => pools().includes(1), 5_000)).toBe(true);
-      proxy.stop(); // the LISTEN connection is cut and Postgres cannot be reached
-      // The watchdog misses its pings and listens again while Postgres is away. Each LISTEN fails (postgres.js rejects
-      // it, or holds it until it times out after pingTimeoutMs and the listen connection is discarded), and the next
-      // attempt comes pingTimeoutMs / 4 later, not after another whole timeout.
-      const failed = () => logs.filter((l) => l === "stream re-listen failed").length;
-      expect(await until(() => failed() >= 3, 15_000)).toBe(true);
-      proxy.start();
-      // Notifications sent from the test's own (direct) connection until one arrives through the hub.
-      let block = 100;
-      const end = Date.now() + 20_000;
-      while (!pools().some((b) => b >= 100) && Date.now() < end) {
-        await t.sql`select pg_notify('closari', ${JSON.stringify({ ...POOL, block: block++ })})`;
-        await until(() => pools().some((b) => b >= 100), 200);
-      }
-      expect(pools().some((b) => b >= 100)).toBe(true);
-      expect(got.some((m) => m.type === "reorg")).toBe(true); // the gap after the re-listen
-    } finally {
+    const stop = async () => {
       await hub.stop();
       await h.close().catch(() => {});
       await proxy.close();
+    };
+    try {
+      await hub.start();
+    } catch (e) {
+      await stop();
+      throw e;
+    }
+    hub.open(ws as never);
+    return {
+      proxy,
+      got,
+      logs,
+      stop,
+      /** Sent from the test's own (direct) connection. */
+      notify: (block: number) =>
+        t.sql`select pg_notify('closari', ${JSON.stringify({ ...POOL, block })})`,
+      pools: () => got.filter((m) => m.type === "pool").map((m) => m.block as number),
+      reorgs: () => got.filter((m) => m.type === "reorg"),
+      failed: () => logs.filter((l) => l === "stream re-listen failed").length,
+    };
+  }
+
+  test("Postgres goes away during a forced re-listen: the re-listen is retried and notifications resume", async () => {
+    const r = await relayed({ pingMs: 100, pingTimeoutMs: 400, stopTimeoutMs: 200 });
+    try {
+      await r.notify(1);
+      expect(await until(() => r.pools().includes(1), 5_000)).toBe(true);
+      r.proxy.stop(); // the LISTEN connection is cut and Postgres cannot be reached
+      expect(await until(() => r.failed() >= 3, 15_000)).toBe(true);
+      r.proxy.start();
+      // Notifications sent until one arrives through the hub.
+      let block = 100;
+      const end = Date.now() + 20_000;
+      while (!r.pools().some((b) => b >= 100) && Date.now() < end) {
+        await r.notify(block++);
+        await until(() => r.pools().some((b) => b >= 100), 200);
+      }
+      expect(r.pools().some((b) => b >= 100)).toBe(true);
+      expect(r.got.some((m) => m.type === "reorg")).toBe(true); // the gap after the re-listen
+    } finally {
+      await r.stop();
+    }
+  }, 120_000);
+
+  test("Postgres goes away and comes back, with the default limits: the LISTEN is back within seconds and one gap is announced", async () => {
+    const r = await relayed({});
+    try {
+      await r.notify(1_000);
+      expect(await until(() => r.pools().includes(1_000), 5_000)).toBe(true);
+      r.proxy.stop();
+      expect(await until(() => r.failed() >= 3, 12_000)).toBe(true);
+      await r.notify(1_001); // nobody listens: this one is lost
+      expect(r.reorgs()).toEqual([]);
+      r.proxy.start();
+      expect(await until(() => r.reorgs().length > 0, 8_000)).toBe(true);
+      await r.notify(1_002);
+      expect(await until(() => r.pools().includes(1_002), 5_000)).toBe(true);
+      expect(r.pools()).toEqual([1_000, 1_002]);
+      expect(r.reorgs()).toEqual([{ type: "reorg", fromBlock: 936 }]);
+    } finally {
+      await r.stop();
+    }
+  }, 120_000);
+
+  test("the LISTEN connection dies in silence: the watchdog ends it, and a new one listens with one gap announced", async () => {
+    // The pings are sent past the relay, so only the LISTEN connection is dead.
+    const r = await relayed({ pingMs: 500, pingTimeoutMs: 3_000 }, t.sql);
+    try {
+      await r.notify(1_000);
+      expect(await until(() => r.pools().includes(1_000), 5_000)).toBe(true);
+      r.proxy.silence();
+      await r.notify(1_001); // lost: its connection still looks open
+      expect(await until(() => r.failed() >= 1, 15_000)).toBe(true); // a new one gets no answer either
+      expect(r.reorgs()).toEqual([]);
+      r.proxy.start();
+      expect(await until(() => r.reorgs().length > 0, 8_000)).toBe(true);
+      await r.notify(1_002);
+      expect(await until(() => r.pools().includes(1_002), 5_000)).toBe(true);
+      expect(r.pools()).toEqual([1_000, 1_002]);
+      expect(r.reorgs()).toEqual([{ type: "reorg", fromBlock: 936 }]);
+      expect(r.logs[0]).toBe("the stream's LISTEN connection received no ping: listening again");
+    } finally {
+      await r.stop();
     }
   }, 120_000);
 });

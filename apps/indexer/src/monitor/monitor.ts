@@ -37,6 +37,7 @@ import {
   unsweptMarkets,
   voidLossData,
 } from "./data.ts";
+import { timelockJob } from "./timelock.ts";
 
 /** An open alert is refreshed in the store at most this often (so `count` counts refreshes, not ticks). */
 export const REFRESH_S = 300;
@@ -370,7 +371,7 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
       if (failure !== undefined) throw failure;
     },
   };
-  return [cheap, sweep, feeds];
+  return [cheap, sweep, feeds, timelockJob(chain)];
 }
 
 /** Spec §7: the monitor runs on its own timer, apart from the ingest loop, so it keeps watching while ingestion is

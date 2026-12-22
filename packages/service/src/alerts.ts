@@ -45,12 +45,13 @@ const HOUR = 3_600;
 /** The sink forgets a key after this long: far more than the days for which a check raises one with `once`. */
 const FORGET = 30 * 86_400;
 const SENT_KEPT = 1_000;
-/** The wait before a post that failed is tried again, once. */
-const POST_RETRY_MS = 2_000;
 /** An alert whose posts all failed fires again when its check next raises it, this many seconds later or more. */
 const LOST_RETRY = 60;
 const keyOf = (code: AlertCode, suffix: string | null) =>
   suffix === null ? code : `${code}:${suffix}`;
+/** The pauses before a failed post is tried again. A key posts once an hour, so one lost request must not be all that
+ *  anybody hears: the timelock's delay is an hour too in the launch period. */
+const POST_AGAIN_MS = [2_000, 10_000, 30_000] as const;
 /** All that is logged of a failed post or store call: its message can hold the webhook or the database URL. */
 const errorName = (e: unknown) => (e instanceof Error ? e.name : "unknown");
 
@@ -59,8 +60,8 @@ export function createAlerts(opts: {
   webhooks?: AlertWebhooks;
   fetch?: typeof fetch;
   clock?: () => number;
-  /** The wait before a failed post's second try (default POST_RETRY_MS); tests pass 0. */
-  retryMs?: number;
+  /** The pauses before a failed post is tried again (default POST_AGAIN_MS). */
+  postAgainMs?: readonly number[];
 }): AlertSink {
   const last = new Map<string, number>();
   const onceSeen = new Map<string, number>();
@@ -72,6 +73,7 @@ export function createAlerts(opts: {
   const clock = opts.clock ?? (() => Math.floor(Date.now() / 1000));
   const sent: { key: string; msg: string }[] = [];
 
+  /** Nobody waits for it: a webhook that is slow or gone holds up no check and no transaction. */
   async function post(severity: Severity, key: string, body: Record<string, unknown>) {
     const url = severity === "info" ? undefined : opts.webhooks?.[severity];
     if (!url) return;
@@ -79,7 +81,8 @@ export function createAlerts(opts: {
     if (severity === "warn" && clock() - (posted.get(key) ?? Number.NEGATIVE_INFINITY) < HOUR)
       return;
     posted.set(key, clock());
-    for (const attempt of [1, 2]) {
+    const pauses = opts.postAgainMs ?? POST_AGAIN_MS;
+    for (let attempt = 1; ; attempt++) {
       let error: string;
       try {
         const r = await fetchFn(url, {
@@ -98,7 +101,11 @@ export function createAlerts(opts: {
       }
       // A webhook that refuses its posts would otherwise hide every alert.
       opts.log("warn", "alert webhook failed", { alert: key, error, attempt });
-      if (attempt === 1) await Bun.sleep(opts.retryMs ?? POST_RETRY_MS);
+      const pause = pauses[attempt - 1];
+      if (pause === undefined) break;
+      await new Promise<void>((next) => {
+        setTimeout(next, pause).unref?.();
+      });
     }
     posted.delete(key);
     lost.set(key, clock());

@@ -815,6 +815,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       proofLevel: 1,
       verifyOk: true,
       recomputeMatches: true,
+      marketsFinal: true,
+      flagsRead: false,
     };
     const res: Status = {
       indexer: {
@@ -824,6 +826,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         lagSeconds: 0,
         lastReconcile: ts,
         lastMonitor: ts,
+        monitorAgeSeconds: 9,
+        timelockWatchAgeSeconds: 6,
         schemaVersion: 3,
         halted: null,
       },

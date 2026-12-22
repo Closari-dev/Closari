@@ -6,7 +6,7 @@ import { ALERT_CODES, type AlertCode, type AlertRaiser } from "../src/alert-code
 
 /** Codes in the table whose raise site comes with M8b Task 5. A code leaves this list with the change that raises it:
  *  the test below fails while a listed code has a site. */
-const SITE_TO_COME: readonly AlertCode[] = ["monitorStale", "multiplierPending"];
+const SITE_TO_COME: readonly AlertCode[] = ["multiplierPending"];
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const codes = Object.keys(ALERT_CODES) as AlertCode[];
@@ -17,7 +17,7 @@ type Site = { code: string; by: AlertRaiser; file: string };
 function raiseSites(): { sites: Site[]; notLiteral: string[] } {
   const sites: Site[] = [];
   const notLiteral: string[] = [];
-  for (const app of ["keeper", "indexer", "api"] as const)
+  for (const app of ["keeper", "indexer", "api", "testnet"] as const)
     for (const f of new Glob(`apps/${app}/src/**/*.ts`).scanSync(ROOT)) {
       const file = f.replaceAll("\\", "/");
       const text = readFileSync(join(ROOT, f), "utf8")
@@ -83,6 +83,9 @@ describe("ALERT_CODES", () => {
         "dayNotListed",
         "marketNotSwept",
         "nextDayUnlisted",
+        // Settings that change soon, or without a wait.
+        "timelockProposed",
+        "timelockNoDelay",
         // Ingestion that stands still or misses data, and a silent monitor.
         "noAssets",
         "startBlockAfterAssets",

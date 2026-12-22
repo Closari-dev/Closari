@@ -59,4 +59,26 @@ describe("loadIndexerConfig", () => {
       /RPC_ARCHIVE must be true or false/,
     );
   });
+  test("a malformed DATABASE_URL is refused with the other problems, and nothing of it is shown", () => {
+    let msg = "";
+    try {
+      loadIndexerConfig({
+        ...base,
+        DATABASE_URL: "postgres://closari:s3cret/b@127.0.0.1:18632/closari",
+        RPC_BATCH_SIZE: "0",
+      });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("DATABASE_URL must be a postgres://");
+    expect(msg).toContain("RPC_BATCH_SIZE");
+    expect(msg).not.toContain("s3cret");
+  });
+  test("TIMELOCK_FINAL_DELAY_BY is a day that exists", () => {
+    const by = (x: string) => loadIndexerConfig({ ...base, TIMELOCK_FINAL_DELAY_BY: x });
+    expect(loadIndexerConfig(base).timelockFinalDelayBy).toBeUndefined();
+    expect(by("2027-01-18").timelockFinalDelayBy).toBe("2027-01-18");
+    for (const bad of ["soon", "2027-02-30", "18.01.2027"])
+      expect(() => by(bad)).toThrow(/TIMELOCK_FINAL_DELAY_BY must be a day/);
+  });
 });

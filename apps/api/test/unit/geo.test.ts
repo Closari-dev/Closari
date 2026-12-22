@@ -4,7 +4,7 @@ import { loadApiConfig } from "../../src/config.ts";
 import { geoDecision, geoOf } from "../../src/geo.ts";
 
 const base = {
-  DATABASE_URL: "x",
+  DATABASE_URL: "postgres://unused@127.0.0.1:1/unused",
   RPC_URL: "x",
   FACTORY_ADDRESS: "0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE",
 };

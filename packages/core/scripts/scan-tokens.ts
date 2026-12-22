@@ -14,9 +14,10 @@ import {
   parseAbi,
   toHex,
 } from "viem";
-import { safeErrorText } from "./safe-error.ts";
+import { hideUrl, safeErrorText } from "./safe-error.ts";
 
 const RPC = process.env.RPC_4663 ?? "https://rpc.mainnet.chain.robinhood.com";
+hideUrl(RPC);
 const FACTORY = "0x4783c67b63de2b358ac5951a7d41f47a38f3c046";
 const TOPIC = "0xd9b0c6a1c0de228715ad0fa09f3259686ee84f8cc675e03ef7e47a9cdafa76d6";
 const BEACON = "0xe10b6f6b275de231345c20d14ab812db62151b00";

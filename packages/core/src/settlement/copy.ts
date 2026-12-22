@@ -23,25 +23,34 @@ export function dayEnd(c: CloseView): DayEnd {
 }
 
 /** What the texts need of a record: how its day ended, and whether any market is final. Between settleClose and
- *  settleMarkets every market still trades, so there is no on-chain result to match. */
+ *  settleMarkets every market still trades, so there is no on-chain result to match. A market that a guardian voided
+ *  before the bell is none either while others trade; a day whose markets were all voided by a guardian is final. */
 export type RecordView = CloseView & { anyFinal: boolean };
 export const recordView = (b: {
   close: CloseView;
-  markets: readonly { state: StateName }[];
-}): RecordView => ({
-  finalKind: b.close.finalKind,
-  dayVoid: b.close.dayVoid,
-  anyFinal: b.markets.some((m) => m.state !== "TRADING"),
-});
+  markets: readonly { state: StateName; voidReason: VoidReasonName | null }[];
+}): RecordView => {
+  const trading = b.markets.some((m) => m.state === "TRADING");
+  return {
+    finalKind: b.close.finalKind,
+    dayVoid: b.close.dayVoid,
+    anyFinal: b.markets.some(
+      (m) => m.state !== "TRADING" && !(trading && m.voidReason === "GUARDIAN"),
+    ),
+  };
+};
 
 const TOKEN_FLAG: Partial<Record<VoidReasonName, string>> = {
   CORP_ACTION: "a corporate action",
   ORACLE_PAUSED: "an oracle pause",
 };
-/** What voided the day by the record's word alone: below level 3 nobody read the token's corporate-action and pause
- *  flags. Null for every other day, and at level 3. */
-export function unreadFlag(v: { level: number } & CloseView): string | null {
-  return v.level < 3 ? (TOKEN_FLAG[v.dayVoid] ?? null) : null;
+/** Whether a verification read the token's corporate-action and pause flags at the settlement block. The check says so,
+ *  not the level: a day can stop below level 3 for another reason, with its flags read. */
+export const flagsRead = (checks: Readonly<Record<string, boolean>>): boolean =>
+  checks["archive.token"] !== undefined;
+/** What voided the day by the record's word alone, because nobody read the token's flags. Null for every other day. */
+export function unreadFlag(v: { flagsRead: boolean; dayVoid: VoidReasonName }): string | null {
+  return v.flagsRead ? null : (TOKEN_FLAG[v.dayVoid] ?? null);
 }
 
 /** Who read the Chainlink feed for a verification: a visitor's browser, or the indexer (the result the API serves). */
@@ -58,7 +67,7 @@ const REFUSED =
 /** The verification level sentence (§11.5). It depends on what the day was and on whether the checks passed, not on
  *  the level alone: a failed record is never "not checked", and a void day claims no outcome from a price. */
 export function levelText(
-  v: { level: 0 | 1 | 2 | 3; ok: boolean } & RecordView,
+  v: { level: 0 | 1 | 2 | 3; ok: boolean; flagsRead: boolean } & RecordView,
   by: FeedReader,
 ): string {
   const who = FEED_READER[by];

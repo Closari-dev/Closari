@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { openDb } from "../src/client.ts";
+import { openDb, openListener } from "../src/client.ts";
 import { dbErrorText } from "../src/error-text.ts";
 
 const thrown = (f: () => unknown): unknown => {
@@ -12,8 +12,26 @@ const thrown = (f: () => unknown): unknown => {
 };
 
 describe("dbErrorText", () => {
-  test("a URL that does not parse: the error holds the password, the text only its name and code", () => {
-    const e = thrown(() => openDb("postgres://closari:s3cret@127.0.0.1:port/closari"));
+  // postgres.js 4 would take both and connect: to a host named "127.0.0.1:port", and to one named after the user and
+  // the start of the password.
+  test.each([
+    "postgres://closari:s3cret@127.0.0.1:port/closari",
+    "postgres://closari:s3cret/b@127.0.0.1:5432/closari",
+  ])(
+    "a malformed URL opens nothing: the error says what is expected and holds no password",
+    (url) => {
+      const on = { onNotify: () => {}, onClose: () => {} };
+      for (const e of [thrown(() => openDb(url)), thrown(() => openListener(url, "closari", on))]) {
+        expect(Bun.inspect(e)).not.toContain("closari:s3cret");
+        expect(dbErrorText(e)).toStartWith(
+          "database configuration: DATABASE_URL must be a postgres://",
+        );
+      }
+    },
+  );
+
+  test("an error that holds a URL: the text is only its name and code", () => {
+    const e = thrown(() => new URL("postgres://closari:s3cret@127.0.0.1:port/closari"));
     expect(Bun.inspect(e)).toContain("s3cret");
     expect(dbErrorText(e)).toBe("TypeError (ERR_INVALID_URL)");
   });

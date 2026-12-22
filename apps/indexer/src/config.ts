@@ -15,6 +15,9 @@ export type IndexerConfig = {
   rpcBatchSize: number;
   rpcConcurrency: number;
   launchDate?: string;
+  /** The last day (ET) on which the timelock's delay may be under 48 hours: `timelock.finalDelayBy` of the launch
+   *  manifest. */
+  timelockFinalDelayBy?: string;
   alertWebhooks: AlertWebhooks;
   lagAlertBlocks: number;
   reservedAlertBps: number;
@@ -26,10 +29,13 @@ export type IndexerConfig = {
   rpcArchive?: boolean;
 };
 
+const isDay = (s: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toJSON()?.slice(0, 10) === s;
+
 /** Spec §10.1. Secrets (DATABASE_URL, the ALERT_WEBHOOK_URL variables, RPC URLs with keys) never appear in messages. */
 export function loadIndexerConfig(env: Record<string, string | undefined>): IndexerConfig {
   const r = envReader(env);
-  const databaseUrl = r.req("DATABASE_URL");
+  const databaseUrl = r.postgres("DATABASE_URL");
   const rpcUrl = r.req("RPC_URL");
   const f = r.req("FACTORY_ADDRESS");
   const factory = f ? r.addr("FACTORY_ADDRESS", f) : ("0x" as Address);
@@ -38,6 +44,9 @@ export function loadIndexerConfig(env: Record<string, string | undefined>): Inde
   const launchDate = r.str("LAUNCH_DATE");
   if (launchDate && !/^\d{4}-\d{2}-\d{2}$/.test(launchDate))
     r.problems.push("LAUNCH_DATE must be YYYY-MM-DD");
+  const finalDelayBy = r.str("TIMELOCK_FINAL_DELAY_BY");
+  if (finalDelayBy && !isDay(finalDelayBy))
+    r.problems.push("TIMELOCK_FINAL_DELAY_BY must be a day, YYYY-MM-DD");
   const archive = r.str("RPC_ARCHIVE");
   if (archive !== undefined && archive !== "true" && archive !== "false")
     r.problems.push("RPC_ARCHIVE must be true or false");
@@ -55,6 +64,7 @@ export function loadIndexerConfig(env: Record<string, string | undefined>): Inde
     rpcBatchSize: r.int("RPC_BATCH_SIZE", 100, 1),
     rpcConcurrency: r.int("RPC_CONCURRENCY", 8, 1),
     launchDate,
+    timelockFinalDelayBy: finalDelayBy,
     alertWebhooks: alertWebhooks(r),
     lagAlertBlocks: r.int("LAG_ALERT_BLOCKS", 300, 1),
     reservedAlertBps: r.int("RESERVED_ALERT_BPS", 3_500),

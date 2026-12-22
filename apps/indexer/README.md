@@ -14,6 +14,16 @@ Every final day gets a settlement record (Chainlink round evidence), verified at
 - A record that cannot be built (its evidence could not be read) is tried again with a backoff (30 seconds, doubling, at most every 15 minutes) until it builds. The third failure in a row raises `proofBuildFailing:<token>:<day>`, which resolves when the day builds.
 - A day that stopped at level 2 only because the settlement block itself changed the feed's latest round or the token's state is final at level 2 with a note and is not rebuilt: the monitor raises `proofLevelSameBlock` (the feed) or `proofLevelSameBlockToken` (the token state, whose void at the bell was not confirmed at level 3) instead of `proofLevelShortfall`.
 
+## Timelock alerts
+
+The monitor watches the factory's timelock on its own loop, every 15 seconds and from the chain's head, so it goes on while ingestion lags or is halted.
+
+- `timelockProposed` (critical): every proposal, at once, with its id, what its calls do and the time from which anyone can execute it. Calls that weaken a protection come on top: another price feed for a listed token, a role of the timelock given or taken, a delay of 0, an unknown call. It is also raised for a proposal that was executed between two runs or while the monitor was down. It resolves when the proposal is executed or cancelled.
+- `timelockUnexecuted` (warn): the time has come, and the proposal is neither executed nor cancelled.
+- `timelockNoDelay` (critical) and `timelockDelayShort` (warn), on chain 4663 only: the delay is 0 after the setup, or under 48 hours after `TIMELOCK_FINAL_DELAY_BY`. Without that setting a short delay warns from the start.
+
+A webhook that fails or refuses a post is tried again after 2, 10 and 30 seconds.
+
 ## Feed and settlement-record alerts
 
 The monitor reads each listed asset's Chainlink proxy on its own loop and checks every settlement record. Alert lines carry the code below; `GET /v1/status` lists the open ones. The severity of every alert, and what to do about it, is in the alert table of `infra/README.md`.

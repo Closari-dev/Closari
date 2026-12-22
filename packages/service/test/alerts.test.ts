@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import type { AlertCode } from "../src/alert-codes.ts";
 import {
   AlertBook,
@@ -148,7 +148,7 @@ describe("the sink's routing", () => {
         return answer ? answer() : Promise.resolve(new Response("ok"));
       }) as unknown as typeof fetch,
       clock: () => 0,
-      retryMs: 0,
+      postAgainMs: [0, 0, 0],
     });
     /** One code of each severity. */
     const raiseEach = () => {
@@ -219,7 +219,7 @@ describe("the sink's routing", () => {
       },
     ],
   ] as [string, () => Promise<Response>][])(
-    "a post that %s is logged by error name and tried once more; the URL never reaches a line",
+    "a post that %s is logged by error name and tried again; the URL never reaches a line",
     async (_, answer) => {
       const k = setup({ ALERT_WEBHOOK_URL: BOTH }, answer);
       k.sink.raise("reserved", null, "m");
@@ -228,37 +228,76 @@ describe("the sink's routing", () => {
       expect(failed.map((l) => [l.msg, l.alert, l.error, l.attempt])).toEqual([
         ["alert webhook failed", "reserved", "TypeError", 1],
         ["alert webhook failed", "reserved", "TypeError", 2],
+        ["alert webhook failed", "reserved", "TypeError", 3],
+        ["alert webhook failed", "reserved", "TypeError", 4],
       ]);
-      expect(k.posts).toHaveLength(2);
+      expect(k.posts).toHaveLength(4);
       expect(k.lines.join("\n")).not.toMatch(/SECRET|hook\.example/);
     },
   );
 
+  test("a post that fails, or that the webhook refuses, is tried again until it is taken", async () => {
+    const answers = [
+      () => Promise.reject(new TypeError("no route")),
+      async () => new Response("slow down", { status: 429 }),
+      async () => new Response(),
+    ];
+    const k = setup({ ALERT_WEBHOOK_URL: BOTH }, () =>
+      (answers.shift() as () => Promise<Response>)(),
+    );
+    k.sink.raise("noDayFinal", "0xt:5", "m");
+    await Bun.sleep(20);
+    expect(k.posts).toHaveLength(3);
+    const failed = parsed(k.lines).filter((l) => l.level === "warn");
+    expect(failed.map((l) => [l.error, l.attempt])).toEqual([
+      ["TypeError", 1],
+      ["HTTP 429", 2],
+    ]);
+  });
+
   test.each([404, 500])(
-    "a webhook that answers %d is logged and tried once more",
+    "a webhook that answers %d is logged each time and given up after the last try",
     async (status) => {
       const k = setup({ ALERT_WEBHOOK_URL: BOTH }, async () => new Response("no", { status }));
       k.sink.raise("reserved", null, "m");
       await Bun.sleep(20);
       const failed = parsed(k.lines).filter((l) => l.level === "warn");
-      expect(failed.map((l) => [l.msg, l.error, l.attempt])).toEqual([
-        ["alert webhook failed", `HTTP ${status}`, 1],
-        ["alert webhook failed", `HTTP ${status}`, 2],
-      ]);
-      expect(k.posts.map((p) => p.body)).toEqual([k.posts[0]?.body, k.posts[0]?.body] as never);
+      expect(failed.map((l) => [l.msg, l.error, l.attempt])).toEqual(
+        [1, 2, 3, 4].map((n) => ["alert webhook failed", `HTTP ${status}`, n]),
+      );
+      expect(new Set(k.posts.map((p) => JSON.stringify(p.body))).size).toBe(1);
     },
   );
 
-  test("a post that gets through on the second try is not sent a third time", async () => {
-    const answers = [503, 200, 200];
-    const k = setup(
-      { ALERT_WEBHOOK_URL: BOTH },
-      async () => new Response("", { status: answers.shift() }),
-    );
-    k.sink.raise("reserved", null, "m");
-    await Bun.sleep(20);
+  test("the tries of a failed post are 2, 10 and 30 s apart", async () => {
+    jest.useFakeTimers();
+    try {
+      const at: number[] = [];
+      const t0 = Date.now();
+      const sink = createAlerts({
+        log: () => {},
+        webhooks: { critical: BOTH },
+        fetch: (async () => {
+          at.push((Date.now() - t0) / 1_000);
+          return new Response("", { status: 500 });
+        }) as never,
+      });
+      sink.raise("noDayFinal", "0xt:5", "m");
+      for (let s = 0; s < 120; s++) {
+        for (let i = 0; i < 10; i++) await null;
+        jest.advanceTimersByTime(1_000);
+      }
+      expect(at).toEqual([0, 2, 12, 42]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("a webhook that never answers holds up nobody: raise comes back at once, for later alerts too", () => {
+    const k = setup({ ALERT_WEBHOOK_URL: BOTH }, () => new Promise<Response>(() => {}));
+    expect(k.sink.raise("noDayFinal", "0xt:5", "m")).toBe(true);
+    expect(k.sink.raise("reserved", null, "m")).toBe(true);
     expect(k.posts).toHaveLength(2);
-    expect(parsed(k.lines).filter((l) => l.level === "warn")).toHaveLength(1);
   });
 
   test("resolve ends a raised key and lets it fire again at once; the code's other keys stay", () => {
@@ -334,7 +373,7 @@ describe("the sink's routing", () => {
         return new Response("", { status: up ? 200 : 503 });
       }) as unknown as typeof fetch,
       clock: () => now,
-      retryMs: 0,
+      postAgainMs: [0],
     });
     const raise = async () => {
       const fired = [

@@ -462,6 +462,27 @@ describe("closari_get_settlement (spec D13, Chainlink settlement C21)", () => {
     await s.close();
   });
 
+  test("one guardian void changes nothing about that while another market still trades", async () => {
+    const b = bundle();
+    const [m] = b.markets as [proof.BundleMarket];
+    const open = { ...m, winner: null, settlePrice8: null };
+    b.markets = [
+      { ...open, state: "VOIDED", voidReason: "GUARDIAN" },
+      { ...open, address: A(0x7777), state: "TRADING", voidReason: null },
+    ];
+    const said = async () => {
+      const v = asServer(await proof.verifyBundle(b), 120);
+      const s = await connect([route({ ...b, verification: v })], { tools: [getSettlement] });
+      const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+      await s.close();
+      return textOf(r);
+    };
+    expect(await said()).toContain("checks passed; no market is final yet;");
+    // A guardian voided every market of the day: that is final.
+    b.markets = b.markets.slice(0, 1);
+    expect(await said()).toContain("checks passed; outcomes recompute;");
+  });
+
   test("an incomplete record gives its reason, not a bad-response error", async () => {
     const stub = {
       incomplete: true,
@@ -569,7 +590,7 @@ describe("proofReader over the port's fixed error codes", () => {
   });
   test("a node's gas cap, which viem reports as a revert with a reason, is a failed read", async () => {
     // eth_call answered -32603 "gas required exceeds allowance": viem's getContractError makes it a
-    // ContractFunctionRevertedError, so chainFailure decodes a name; core's isRevert still refuses it.
+    // ContractFunctionRevertedError. core's isRevert refuses it, so it is the chain that could not be read.
     const rpc = new RpcRequestError({
       body: { method: "eth_call" },
       error: { code: -32603, message: "gas required exceeds allowance (0)" },
@@ -580,7 +601,7 @@ describe("proofReader over the port's fixed error codes", () => {
       address: FEED,
     });
     const f = chainFailure(gas);
-    expect([f.code, f.details?.absent]).toEqual(["SIMULATION_REVERTED", false]);
+    expect([f.code, f.details]).toEqual(["CHAIN_UNAVAILABLE", undefined]);
     const v = await proof.verifyBundle(
       latestBundle(),
       port(() => {
@@ -601,7 +622,7 @@ describe("proofReader over the port's fixed error codes", () => {
       address: FEED,
     });
     const f = chainFailure(node);
-    expect(f.details?.absent).toBe(false);
+    expect([f.code, f.details]).toEqual(["CHAIN_UNAVAILABLE", undefined]);
     const v = await proof.verifyBundle(
       latestBundle(),
       port(() => {

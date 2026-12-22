@@ -9,6 +9,7 @@ import { reconcile, resyncFrom, rewind } from "../../src/reorg.ts";
 import {
   aggregateRefreshed,
   blockHash,
+  DUMP_TABLES,
   dump,
   SCENARIO as S,
   scenarioLogs,
@@ -56,8 +57,8 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
     const got: string[] = [];
     const sub = await a.t.sql.listen(CHANNEL, (p) => got.push(p));
     await rewind(a.ix, 21);
-    const rest = ({ price_1m: _, ...tables }: Awaited<ReturnType<typeof dump>>) => tables;
-    expect(rest(await dump(a.t.sql))).toEqual(rest(await dump(b20.t.sql)));
+    const rest = DUMP_TABLES.filter((x) => x !== "price_1m");
+    expect(await dump(a.t.sql, rest)).toEqual(await dump(b20.t.sql, rest));
     await waitFor(
       () => got.some((p) => p === JSON.stringify({ type: "reorg", fromBlock: 21 })),
       "the reorg notification",
@@ -84,6 +85,7 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
       f: "350000",
       final_block: "23",
     });
+    await aggregateRefreshed(a.ix);
     expect(await dump(a.t.sql)).toEqual(await dump((await indexed(24)).t.sql));
     await rewind(a.ix, 23); // now Resolved, Voided and the close settlement are orphaned too
     const [m23] = await a.t
@@ -108,6 +110,7 @@ describe.skipIf(noPg())("rewind and reconcile (synthetic chain)", () => {
     expect([
       ...(await a.t.sql`select kind, final, final_kind from settlements order by kind`),
     ]).toEqual([{ kind: 0, final: true, final_kind: "settled" }]);
+    await aggregateRefreshed(a.ix);
     expect(await dump(a.t.sql)).toEqual(await dump((await indexed(22)).t.sql));
   });
 

@@ -62,8 +62,13 @@ describe.skipIf(noPg())("feed alerts (spec §11.6)", () => {
     await t?.drop();
   });
 
-  test("three jobs: cheap, sweep and feeds", () => {
-    expect(jobs.map((j) => j.name)).toEqual(["monitor.cheap", "monitor.sweep", "monitor.feeds"]);
+  test("four jobs: cheap, sweep, feeds and timelock", () => {
+    expect(jobs.map((j) => j.name)).toEqual([
+      "monitor.cheap",
+      "monitor.sweep",
+      "monitor.feeds",
+      "monitor.timelock",
+    ]);
   });
 
   test("a feed older than 20 h inside the session is warn; fresh, or outside the session, it clears", async () => {

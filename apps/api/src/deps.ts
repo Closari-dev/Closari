@@ -1,4 +1,14 @@
-import { alertStore, openDb, SCHEMA_VERSION, type Sql, schemaVersion } from "@closari/db";
+import {
+  alertStore,
+  CHANNEL,
+  type Listener,
+  type ListenerEvents,
+  openDb,
+  openListener,
+  SCHEMA_VERSION,
+  type Sql,
+  schemaVersion,
+} from "@closari/db";
 import {
   AlertBook,
   buildId,
@@ -17,6 +27,7 @@ import type { ApiConfig } from "./config.ts";
 import { API_VERSION, type Meta } from "./envelope.ts";
 import { KeyService } from "./keys.ts";
 import { RateLimiter, rateGuard } from "./limits.ts";
+import { WATCH_EVERY_MS, watchMonitor } from "./monitor-watch.ts";
 import type { Guard } from "./procs/registry.ts";
 import { RelayService, SWEEP_EVERY_MS } from "./trade/relay.ts";
 import { TxSender } from "./trade/sender.ts";
@@ -31,6 +42,8 @@ const PURGE_EVERY_MS = 600_000;
 export type ApiDeps = {
   cfg: ApiConfig;
   sql: Sql;
+  /** Opens a connection of its own that listens for the indexer's notifications (the stream hub's). */
+  listen(on: ListenerEvents): Listener;
   chainId: number;
   contracts: ServiceContracts;
   chain: ApiChain;
@@ -94,6 +107,7 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   const deps: ApiDeps = {
     cfg,
     sql: h.sql,
+    listen: (on) => openListener(cfg.databaseUrl, CHANNEL, on, { app: "closari-api-stream" }),
     chainId: rc.chainId,
     contracts,
     chain,
@@ -158,6 +172,12 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   await deps.alerts
     .clear("proxyNoRealIp")
     .catch((e) => log("warn", "alert clear failed", { error: safeErrorText(e) }));
+  const watch = watchMonitor(deps);
+  const monitorWatch = setInterval(() => {
+    watch().catch((e) => log("warn", "monitor watch failed", { error: safeErrorText(e) }));
+  }, WATCH_EVERY_MS);
+  monitorWatch.unref?.();
+  timers.push(monitorWatch);
   const keyPurge = setInterval(() => {
     keys.purge().catch((e) => log("warn", "key purge failed", { error: safeErrorText(e) }));
   }, KEY_PURGE_EVERY_MS);

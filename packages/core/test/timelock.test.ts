@@ -1,0 +1,227 @@
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type Address,
+  encodeAbiParameters,
+  encodeFunctionData,
+  getAddress,
+  type Hex,
+  parseAbi,
+  toEventSelector,
+} from "viem";
+import {
+  calendar,
+  clsrStakingAbi,
+  exchangeCalendarAbi,
+  feeRouterAbi,
+  housePoolAbi,
+  marketFactoryAbi,
+  settlementOracleAbi,
+  stockTokenAllowListAbi,
+  timelock,
+} from "../src/index.ts";
+
+const ROOT = join(import.meta.dir, "..", "..", "..");
+const lower = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
+const A = (n: number) => getAddress(lower(n));
+const C = {
+  timelock: A(0x10),
+  factory: A(0x11),
+  calendar: A(0x12),
+  allowList: A(0x13),
+  pool: A(0x14),
+  oracle: A(0x15),
+  router: A(0x16),
+  staking: A(0x17),
+};
+const TOKEN = A(0x21);
+const FEED = A(0x31);
+const known = { ...C, assets: new Map([[TOKEN, { ticker: "NVDA", feed: FEED }]]) };
+type Call = timelock.TimelockCall;
+const call = (to: Address, data: Hex, value = 0n): Call => ({ to, value, data });
+
+const CALLS = {
+  type: "tuple[]",
+  components: [
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "data", type: "bytes" },
+  ],
+} as const;
+/** The two forms solady's Timelock takes: the calls alone, and with `opData` (a predecessor and a salt). */
+const plain = (calls: Call[]) => encodeAbiParameters([CALLS], [calls]);
+const salted = (calls: Call[]) =>
+  encodeAbiParameters([CALLS, { type: "bytes" }], [calls, `0x${"00".repeat(64)}`]);
+
+const words = (c: Call) => timelock.inWords(c, known);
+const of = (to: Address, abi: unknown, functionName: string, args: unknown[]) =>
+  words(call(to, encodeFunctionData({ abi, functionName, args } as never)));
+const setAsset = (over: object = {}) =>
+  encodeFunctionData({
+    abi: stockTokenAllowListAbi,
+    functionName: "setAsset",
+    args: [
+      TOKEN,
+      {
+        clFeed: FEED,
+        tickPrice8: 50_000_000,
+        tieBandBps: 50,
+        volBps: 300,
+        budgetAbove: 140_000_000n,
+        budgetRange: 130_500_000n,
+        listed: true,
+        ...over,
+      },
+    ],
+  });
+
+describe("solady's Timelock", () => {
+  test("the events have the signatures of the installed contract", () => {
+    const src = readFileSync(join(ROOT, "node_modules/solady/src/accounts/Timelock.sol"), "utf8");
+    for (const name of ["Proposed", "Executed", "Cancelled", "MinDelaySet"]) {
+      const event = timelock.timelockAbi.find((x) => x.type === "event" && x.name === name);
+      expect(src).toContain(toEventSelector(event as never));
+    }
+  });
+
+  test("a batch is read with and without a salt; what cannot be read is null, never an empty batch", () => {
+    const calls = [call(C.pool, "0x1234"), call(A(0), "0x", 5n)];
+    expect(timelock.callsOf(plain(calls))).toEqual(calls);
+    expect(timelock.callsOf(salted(calls))).toEqual(calls);
+    for (const bad of ["0x", "0x1234", plain(calls).slice(0, 200)] as Hex[])
+      expect(timelock.callsOf(bad)).toBeNull();
+  });
+});
+
+describe("a call of a proposal in words", () => {
+  test("the calls that weaken the timelock itself say so", () => {
+    const t = (functionName: string, args: unknown[]) =>
+      of(C.timelock, timelock.timelockAbi, functionName, args);
+    expect(t("setMinDelay", [172_800n])).toBe("The timelock's delay becomes 48 h.");
+    expect(t("setMinDelay", [5_400n])).toBe("The timelock's delay becomes 1 h 30 min.");
+    expect(t("setMinDelay", [59n])).toBe("The timelock's delay becomes 59 s.");
+    expect(t("setMinDelay", [0n])).toBe(
+      "THE TIMELOCK'S DELAY BECOMES 0: later changes take effect at once.",
+    );
+    expect(t("setRole", [A(9), 3n, false])).toBe(
+      `${A(9)} LOSES the right to cancel the timelock's proposals.`,
+    );
+    expect(t("setRole", [A(9), 1n, true])).toBe(
+      `${A(9)} gets the right to make the timelock's proposals.`,
+    );
+    expect(t("setRole", [A(9), 0n, true])).toBe(
+      `${A(9)} gets the right to give and take the timelock's roles without a wait.`,
+    );
+    expect(t("setRole", [A(9), 7n, true])).toBe(`${A(9)} gets role 7 of the timelock.`);
+    // solady reads address zero as the timelock itself.
+    const zero = encodeFunctionData({
+      abi: timelock.timelockAbi,
+      functionName: "setMinDelay",
+      args: [0n],
+    });
+    expect(words(call(A(0), zero))).toContain("DELAY BECOMES 0");
+  });
+
+  test("an asset: another price feed than the one in use is called out", () => {
+    expect(words(call(C.allowList, setAsset()))).toBe(
+      `NVDA: price feed ${FEED} (unchanged), tie band 0.5%, volatility 3%, strike step 0.5 USD, budget per market 140 USDG (above) and 130.5 USDG (range), listed.`,
+    );
+    expect(words(call(C.allowList, setAsset({ clFeed: A(0xee) })))).toStartWith(
+      `NVDA: ANOTHER PRICE FEED, ${A(0xee)} instead of ${FEED}, tie band`,
+    );
+    expect(words(call(C.allowList, setAsset({ listed: false })))).toEndWith(
+      ", not listed any more.",
+    );
+    // Written the same way whoever gives them: signers compare addresses by eye.
+    expect(words(call(C.allowList, setAsset({ clFeed: lower(0xee) })))).toContain(A(0xee));
+    expect(words(call(lower(0xdead), "0x"))).toContain(A(0xdead));
+    const none = { ...C, assets: new Map() };
+    expect(timelock.inWords(call(C.allowList, setAsset()), none)).toStartWith(
+      `A NEW ASSET, token ${TOKEN}: price feed ${FEED}, tie band`,
+    );
+  });
+
+  test("the other settings", () => {
+    expect(of(C.pool, housePoolAbi, "setLimits", [200, 5_000, 50])).toBe(
+      "Pool limits: at most 2% of the pool for one market and 50% for all open ones; exit fee 0.5%.",
+    );
+    expect(of(C.factory, marketFactoryAbi, "setFees", [100, 300])).toBe(
+      "Trading fee: 1%, and up to 3% more before the halt.",
+    );
+    expect(of(C.factory, marketFactoryAbi, "setListingBounty", [1_000_000n])).toBe(
+      "Bounty for listing: 1 USDG.",
+    );
+    const bps = [-150, 150];
+    expect(of(C.factory, marketFactoryAbi, "setTemplate", [bps, bps])).toBe(
+      "Markets of a day: strikes at -1.5%, +1.5% and range edges at -1.5%, +1.5% of the reference price.",
+    );
+    expect(of(C.oracle, settlementOracleAbi, "setBounties", [2_000_000n, 1_000_000n])).toBe(
+      "Bounties: 2 USDG for settling a close, 1 USDG for settling its markets.",
+    );
+    expect(of(C.router, feeRouterAbi, "setTreasury", [A(7)])).toBe(
+      `The treasury's part of the fees goes to ${A(7)}.`,
+    );
+    const clsr = [1_000n, 10_000n, 100_000n].map((x) => x * 10n ** 18n);
+    expect(of(C.staking, clsrStakingAbi, "setTiers", [clsr])).toBe(
+      "Staking tiers: 1000, 10000 and 100000 CLSR.",
+    );
+    const days = ["2026-12-24", "2026-12-25", "2026-12-28"].map(calendar.dayIdOf);
+    const open = { openTs: 1n, closeTs: 2n };
+    const closed = { openTs: 0n, closeTs: 0n };
+    expect(of(C.calendar, exchangeCalendarAbi, "setSessions", [days, [open, closed, open]])).toBe(
+      "Trading calendar: 3 days from 2026-12-24 to 2026-12-28, 1 of them closed.",
+    );
+  });
+
+  test("a call it does not know is never left out: address, function and value are given", () => {
+    const erc20 = parseAbi(["function transfer(address, uint256)"]);
+    const data = encodeFunctionData({ abi: erc20, functionName: "transfer", args: [A(1), 2n] });
+    expect(words(call(A(0xdead), data, 3n * 10n ** 18n))).toBe(
+      `AN UNKNOWN CALL to ${A(0xdead)}, function 0xa9059cbb. It sends 3 ETH.`,
+    );
+    expect(words(call(C.pool, "0x12345678"))).toBe(
+      "AN UNKNOWN CALL to HousePool, function 0x12345678.",
+    );
+    expect(words(call(C.pool, "0x"))).toBe("AN UNKNOWN CALL to HousePool, without data.");
+    // A function of one of our contracts that has no sentence of its own.
+    expect(of(C.pool, housePoolAbi, "approve", [A(1), 5n])).toBe(`HousePool.approve(${A(1)}, 5).`);
+  });
+
+  test("a long batch is cut, but never a call that weakens a protection behind harmless ones", () => {
+    const t = (functionName: string, args: unknown[]) =>
+      of(C.timelock, timelock.timelockAbi, functionName, args);
+    const harmless = Array.from({ length: 12 }, () => words(call(C.allowList, setAsset())));
+    const alarms = [
+      t("setMinDelay", [0n]),
+      t("setRole", [A(9), 3n, false]),
+      t("setRole", [A(9), 1n, true]),
+      t("setRole", [A(9), 9n, true]),
+      words(call(C.allowList, setAsset({ clFeed: A(0xee) }))),
+      words(call(A(0xdead), "0x")),
+      words(call(C.pool, setAsset(), 1n)),
+    ];
+    for (const alarm of alarms) {
+      const text = timelock.summary([...harmless, alarm]);
+      expect(text).toStartWith(alarm);
+      expect(text).toEndWith("And 9 more.");
+    }
+    expect(timelock.summary(harmless.slice(0, 2))).toBe(harmless.slice(0, 2).join(" "));
+    expect(timelock.summary([t("setMinDelay", [172_800n]), alarms[1] as string])).toStartWith(
+      alarms[1] as string,
+    );
+  });
+
+  test("every function that only the timelock may call has a sentence of its own", () => {
+    const dir = join(ROOT, "contracts/src");
+    const guarded: string[] = [];
+    for (const file of readdirSync(dir).filter((x) => x.endsWith(".sol"))) {
+      const src = readFileSync(join(dir, file), "utf8");
+      for (const m of src.matchAll(/function (\w+)\([^)]*\)([^{;]*)\{([^}]*)/g))
+        if (/onlyTimelock/.test(m[2] ?? "") || /msg\.sender != timelock/.test(m[3] ?? ""))
+          guarded.push(`${file.replace(".sol", "")}.${m[1]}`);
+    }
+    expect(guarded).toHaveLength(9);
+    expect(guarded.filter((g) => !timelock.SENTENCES.has(g))).toEqual([]);
+  });
+});

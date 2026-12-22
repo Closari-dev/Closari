@@ -2,7 +2,7 @@
 // core's verifier: level 1 on the record alone, then level 2 through this site's RPC. Level 3 never runs here.
 import { type proof, settlement, units } from "@closari/core";
 import type { Address, PublicClient } from "viem";
-import type { Kind, Settlement, Verification } from "./api/types.ts";
+import type { Kind, Settlement, StatusSettlement, Verification } from "./api/types.ts";
 import { etDateTime, price8ToUsd, wadToCents } from "./format.ts";
 import { displayOrder, outcomeLabels, outcomeName } from "./markets.ts";
 
@@ -58,6 +58,8 @@ export const RECOMPUTE_CELL = {
   none: "Not recomputed",
   /** A market still trading has no result to compare with. */
   trading: "Not final yet",
+  /** A void taken from the record: nothing was compared with the chain. */
+  record: "The record's word, not read from the chain",
 } as const;
 
 /** The recompute line under a run's checks; null when none ran. A day without a settlement price has no outcome: what
@@ -65,13 +67,13 @@ export const RECOMPUTE_CELL = {
  *  failed checks above the line say which. No match is claimed before a market is final, nor for a void that rests on
  *  a flag that nobody read. */
 export function recomputeText(
-  v: { level: number; recomputeOk: boolean | null },
+  v: { flagsRead: boolean; recomputeOk: boolean | null },
   record: settlement.RecordView,
 ): string {
   if (v.recomputeOk === null) return RECOMPUTE_CELL.none;
   if (!v.recomputeOk) return "Recomputed price, void or outcome: differs from the on-chain result";
   if (!record.anyFinal) return "No market is final yet";
-  const flag = settlement.unreadFlag({ ...record, level: v.level });
+  const flag = settlement.unreadFlag({ flagsRead: v.flagsRead, dayVoid: record.dayVoid });
   if (flag)
     return `This record says that ${flag} voided the day, and every final market in it is void.`;
   const what =
@@ -81,10 +83,22 @@ export function recomputeText(
   return `${what}: matches the on-chain result`;
 }
 
-/** A market's cell: `ran` is false when nothing was recomputed; `matches` is null while the market still trades. */
-export function marketCell(ran: boolean, matches: boolean | null): string {
+/** A market's cell: `ran` is false when nothing was recomputed; `matches` is null while the market still trades;
+ *  `recorded` when its void was taken from the record. */
+export function marketCell(ran: boolean, matches: boolean | null, recorded: boolean): string {
   if (!ran) return RECOMPUTE_CELL.none;
-  return matches === null ? RECOMPUTE_CELL.trading : recomputeCell(matches);
+  if (matches === null) return RECOMPUTE_CELL.trading;
+  return matches && recorded ? RECOMPUTE_CELL.record : recomputeCell(matches);
+}
+
+/** A status row's recompute cell. No match is claimed before every market is final, nor for a void that rests on a
+ *  flag that nobody read; a difference is always said. */
+export function statusRecomputeCell(
+  s: Pick<StatusSettlement, "recomputeMatches" | "marketsFinal" | "flagsRead" | "dayVoid">,
+): string {
+  if (!s.recomputeMatches) return recomputeCell(s.recomputeMatches);
+  if (!s.marketsFinal) return RECOMPUTE_CELL.trading;
+  return settlement.unreadFlag(s) ? RECOMPUTE_CELL.record : RECOMPUTE_CELL.match;
 }
 
 /** Why the indexer could not build this day's record, or null for a whole one. Such a record has no close, no round
@@ -254,6 +268,7 @@ export type CheckRun = {
   level: Level;
   ok: boolean;
   checks: [string, boolean][];
+  flagsRead: boolean;
   notes: string[];
   recomputeOk: boolean | null;
   rpc: "none" | "current" | "archive";
@@ -273,6 +288,7 @@ function runOf(bundle: Settlement, v: proof.BundleCheck): CheckRun {
     level: v.level,
     ok: v.ok,
     checks: Object.entries(v.checks),
+    flagsRead: settlement.flagsRead(v.checks),
     notes: v.notes.map(noUrls),
     recomputeOk: v.recomputeOk,
     rpc: v.rpc,

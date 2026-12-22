@@ -1,3 +1,4 @@
+import { proof } from "@closari/core";
 import type { TRPCError } from "@trpc/server";
 import { BaseError, ContractFunctionRevertedError } from "viem";
 import { ERROR_MESSAGES } from "./copy/messages.ts";
@@ -73,7 +74,11 @@ export class ApiError extends Error {
 /** Never passes an upstream error text through (spec §8.7 INTERNAL). */
 export function toApiError(e: unknown): ApiError {
   if (e instanceof ApiError) return e;
-  if (e instanceof BaseError && !e.walk((x) => x instanceof ContractFunctionRevertedError))
+  // A node's internal error is a ContractFunctionRevertedError too: only the contract's own answer is not the RPC's.
+  if (
+    e instanceof BaseError &&
+    !(proof.isRevert(e) && e.walk((x) => x instanceof ContractFunctionRevertedError))
+  )
     return new ApiError("UPSTREAM_RPC");
   return new ApiError("INTERNAL");
 }

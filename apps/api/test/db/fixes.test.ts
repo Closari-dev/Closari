@@ -282,6 +282,8 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
         proofLevel: null,
         verifyOk: null,
         recomputeMatches: null,
+        marketsFinal: false,
+        flagsRead: false,
       });
     } finally {
       await t.sql`delete from listings where log_index >= 1000`;

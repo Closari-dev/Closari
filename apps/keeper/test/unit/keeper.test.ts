@@ -15,7 +15,12 @@ afterAll(() => {
 });
 
 /** The real keeper on a stub chain, every line it logs and every body it posts to the webhook. */
-async function start(env: Record<string, string> = {}, opts: KeeperOptions = {}, chainId = 31337) {
+async function start(
+  env: Record<string, string> = {},
+  opts: KeeperOptions = {},
+  chainId = 31337,
+  webhook = async () => new Response(),
+) {
   const chain = new StubChain();
   chain.chainId = chainId;
   chains.push(chain);
@@ -24,7 +29,7 @@ async function start(env: Record<string, string> = {}, opts: KeeperOptions = {},
   const posts: string[] = [];
   const post = async (_: unknown, init?: RequestInit) => {
     posts.push(String(init?.body));
-    return new Response();
+    return webhook();
   };
   const alerts = createAlerts({
     log,
@@ -76,6 +81,21 @@ describe("the keeper's loop", () => {
     },
     30_000,
   );
+
+  test("a webhook that never answers delays no transaction: the same day settles at the same second", async () => {
+    const day = async (webhook?: () => Promise<Response>) => {
+      const k = await start({}, {}, 31337, webhook);
+      k.chain.fail.eth_sendRawTransaction = { code: -32603, message: "Internal error" };
+      await k.run(6_040, END - 61);
+      k.chain.fail.eth_sendRawTransaction = undefined;
+      await k.run(k.chain.now, END);
+      return { sent: k.chain.sent, tried: k.chain.refused, alerts: k.posts.length };
+    };
+    const dead = await day(() => new Promise<Response>(() => {}));
+    expect(dead.alerts).toBeGreaterThan(1);
+    expect(dead.sent[0]).toEqual({ at: 7_150, call: "settleClose" });
+    expect(dead).toEqual(await day());
+  }, 30_000);
 
   test("a hot spare serves its delay once: after that it tries as often, and as late, as the primary", async () => {
     const triesOf = async (env: Record<string, string>, from: number) => {

@@ -203,7 +203,7 @@ contract DeployLocal is Script {
                 );
             }
         } else {
-            _setAsset(dep, dep.nvda, _mockFeed("NVDA", 18_812_000_000), "NVDA");
+            _setAsset(dep, dep.nvda, _mockFeed("NVDA", _startPrice8("NVDA", 18_812_000_000)), "NVDA");
             _extraLocalTokens(dep);
         }
 
@@ -293,9 +293,17 @@ contract DeployLocal is Script {
         for (uint256 i; i < tickers.length; ++i) {
             if (keccak256(bytes(tickers[i])) == keccak256("NVDA")) continue;
             address token = address(new MockStockToken(1e18));
-            _setAsset(dep, token, _mockFeed(tickers[i], 10_000_000_000), tickers[i]);
+            _setAsset(dep, token, _mockFeed(tickers[i], _startPrice8(tickers[i], 10_000_000_000)), tickers[i]);
             console2.log(string.concat("token    ", tickers[i]), token);
         }
+    }
+
+    /// @dev Local chain only: CLOSARI_LOCAL_PRICE8_<T> (8 decimals) starts a feed at the real price of the moment. The
+    ///      day listed here takes NVDA's as its reference, and voids if the close is not within a factor of 2 of it.
+    function _startPrice8(string memory ticker, uint256 fallback8) internal view returns (int256) {
+        uint256 price8 = vm.envOr(string.concat("CLOSARI_LOCAL_PRICE8_", ticker), fallback8);
+        require(price8 != 0 && price8 <= uint256(uint64(type(int64).max)), "DeployLocal: start price out of range");
+        return int256(price8);
     }
 
     /// @dev A local feed named "RH<T> / USD" with one round now, so the allow-list sees a live answer and the
