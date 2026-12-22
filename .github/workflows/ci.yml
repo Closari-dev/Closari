@@ -117,6 +117,7 @@ jobs:
       - run: bun run services:test
       - run: bun run services:e2e
       - run: bun run mcp:e2e
+      - run: bun run testnet:e2e
 
   static-analysis:
     runs-on: ubuntu-24.04
