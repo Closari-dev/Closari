@@ -159,6 +159,8 @@ test("the text names every gate, its result and the sources, and has no hole in 
   expect(text).toContain(
     "- **The production profile:** 2 of 7 gates pass, 3 fail, 2 not measured.",
   );
+  expect(text).toContain("- **When trading stops:** stay at 15:50, as the contracts do.");
+  expect(text).toMatch(/the rates differ by \d+\.\d to \d+\.\d percentage points/);
   expect(text).toContain(source.dataset.manifestSha256);
   expect(text).toContain(source.contracts.tree);
   expect(text.indexOf("## The launch profile")).toBeLessThan(

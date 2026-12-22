@@ -430,6 +430,30 @@ const stockTable = (s: Section) =>
     }),
   );
 
+/** One sentence, whether the profiles agree or not. */
+function advice(r: Report): string {
+  const times = [...new Set(r.sections.map((s) => s.halt.recommendation))];
+  if (times.length > 1)
+    return `${r.sections.map((s) => `${s.halt.recommendation} for the ${s.profile} profile`).join(", ")}.`;
+  return times[0] === "15:50" ? "stay at 15:50, as the contracts do." : "move to 15:30.";
+}
+
+/** What the earlier halt would change, in percentage points of the winners that are decided. */
+function haltChange(r: Report): string {
+  const rate = (x?: Decided) => (x && x.resolved > 0 ? x.decided / x.resolved : null);
+  const points = r.sections
+    .flatMap((s) => [s.halt.above, s.halt.range])
+    .flatMap(([late, early]) => {
+      const [a, b] = [rate(late), rate(early)];
+      return a === null || b === null ? [] : [Math.abs(a - b) * 100];
+    });
+  if (points.length === 0) return "";
+  const [least, most] = [Math.min(...points), Math.max(...points)];
+  const small =
+    most < 5 ? " An earlier halt would leave traders with nearly the same knowledge." : "";
+  return `Twenty minutes earlier the rates differ by ${least.toFixed(1)} to ${most.toFixed(1)} percentage points.${small}`;
+}
+
 const TITLE: Record<Profile, string> = {
   launch: "The launch profile",
   production: "The production profile",
@@ -439,9 +463,11 @@ export function renderReport(r: Report): string {
   const { window: w, source, rounds } = r;
   const parts = [
     `# Settlement replay: ${w.days} trading days to ${w.end}`,
-    `Every trading day from ${w.from} to ${w.end} was listed and settled again, from the Chainlink rounds and token states recorded on chain 4663. It was done twice, by the contracts and by an independent reference in TypeScript.`,
-    r.sections.map((s) => `- **${TITLE[s.profile]}:** ${verdict(s)}.`).join("\n"),
-    `- **Halt:** the replay recommends to keep trading open until ${r.sections[0]?.halt.recommendation} New York time.`,
+    `Every trading day from ${w.from} to ${w.end} was listed and settled again, from the Chainlink rounds and token states recorded on chain 4663. It was done twice, by the contracts and by a separate reference in TypeScript, and the two are compared value by value.`,
+    [
+      ...r.sections.map((s) => `- **${TITLE[s.profile]}:** ${verdict(s)}.`),
+      `- **When trading stops:** ${advice(r)}`,
+    ].join("\n"),
     "A gate without data does not pass. Early closes are left out, because the keeper does not list them.",
   ];
   for (const s of r.sections)
@@ -456,7 +482,7 @@ export function renderReport(r: Report): string {
     "## When trading stops",
     "The contracts stop trading at 15:50. A market is decided at a time when the feed's last round then lies outside the tie zone and gives the winner that the bell gives. If more than 95% of the winners are decided at 15:50, for the strikes and for the range, the rule is to stop at 15:30 instead. It counts the markets that have a winner: no earlier round can give the result of a market that ends in the tie zone.",
     ...r.sections.flatMap((s) => [`${s.stocks.join(", ")}:`, haltTable(s)]),
-    `**Recommendation: ${r.sections.map((s) => s.halt.recommendation).join(" and ")}** (${r.sections.map((s) => s.profile).join(" and ")}).`,
+    `**Recommendation: ${advice(r)}** ${haltChange(r)}`,
     "## The feeds",
     [
       `- Age of the close round at the bell: median ${clock(rounds.ageAtBell.median)}, 95% within ${clock(rounds.ageAtBell.p95)}, longest ${clock(rounds.ageAtBell.longest)} (${rounds.ageAtBell.longestOn}). The limit is 24 h 15 min.`,
