@@ -19,6 +19,7 @@ import {
   confirmation,
   copyLines,
   deploy,
+  isAnvil,
   liveProblem,
   type Options,
   parseArgs,
@@ -164,6 +165,16 @@ describe("a broadcast to the live chain", () => {
     for (const wrong of [null, "", "y", "yes", phrase.slice(0, -1), confirmation(DEPLOYER, true)])
       expect(() => confirm(phrase, answer(wrong))).toThrow("nothing was sent");
   });
+});
+
+test("only a node that describes itself is anvil", async () => {
+  const node = (answer: () => unknown) => ({ request: async () => answer() }) as never;
+  expect(await isAnvil(node(() => ({ hardFork: "prague" })))).toBe(true);
+  for (const other of [null, "0x", {}, []]) expect(await isAnvil(node(() => other))).toBe(false);
+  const refuses = () => {
+    throw new Error("method not found");
+  };
+  expect(await isAnvil(node(refuses))).toBe(false);
 });
 
 describe("deploy", () => {

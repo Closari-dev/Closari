@@ -232,6 +232,11 @@ describe("launch:deploy --staking", () => {
         "100000000000000000000000",
       ];
     });
+    const record = readFileSync(LOCAL_DEPLOYED_PATH, "utf8");
+    rmSync(LOCAL_DEPLOYED_PATH);
+    await expect(run("--staking", "--broadcast", "--unlocked")).rejects.toThrow("comes before");
+    expect(await nonce(manifest.clsr.stakingDeployer)).toBe(0);
+    writeFileSync(LOCAL_DEPLOYED_PATH, record);
     await run("--staking", "--broadcast", "--unlocked");
     const d = JSON.parse(readFileSync(LOCAL_DEPLOYED_PATH, "utf8")) as Deployment;
     const { addresses } = predict(manifest.deployer, manifest.clsr.stakingDeployer);
@@ -246,6 +251,10 @@ describe("launch:deploy --staking", () => {
     expect(stakingCodeHash(HOLDER, addresses.timelock)).not.toBe(hash);
     const contract = stakingContract(addresses.staking, token, addresses.timelock);
     expect(await checkCode(node.client, [contract], addresses)).toEqual([]);
+
+    // A --resume of the finished main deploy changes nothing in the record.
+    await run("--broadcast", "--resume", "--unlocked");
+    expect(JSON.parse(readFileSync(LOCAL_DEPLOYED_PATH, "utf8"))).toEqual(d);
   }, 300_000);
 });
 

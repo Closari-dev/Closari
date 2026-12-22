@@ -63,6 +63,9 @@ export type Deployment = Prediction & {
   staking: StakingRecord | null;
 };
 
+export const readDeployment = (path: string): Deployment =>
+  JSON.parse(readFileSync(path, "utf8")) as Deployment;
+
 export type Options = {
   manifest: string | undefined;
   staking: boolean;
@@ -133,11 +136,11 @@ const git = (...args: string[]): string => {
   return p.stdout.toString().trim();
 };
 
-/** A node that answers this is anvil; no live chain does. */
-export async function isAnvil(client: PublicClient): Promise<boolean> {
+/** Anvil describes itself here. No live chain does, and an empty answer does not count. */
+export async function isAnvil(client: Pick<PublicClient, "request">): Promise<boolean> {
   try {
-    await client.request({ method: "anvil_nodeInfo" } as never);
-    return true;
+    const info: unknown = await client.request({ method: "anvil_nodeInfo" } as never);
+    return typeof info === "object" && info !== null && "hardFork" in info;
   } catch {
     return false;
   }
@@ -291,6 +294,9 @@ async function record(
     ) as Record<Step, Hex>,
     staking: null,
   };
+  // A record is written only when it is complete, so a --resume after it has nothing to add, and the staking contract may
+  // have joined it since.
+  if (run.options.resume && existsSync(path)) return readDeployment(path);
   writeJson(path, deployment);
   return deployment;
 }
@@ -313,8 +319,7 @@ async function recordStaking(
     throw new Error(`ClsrStaking has the code hash ${onChain}, and this build gives ${codeHash}`);
   const { hash: transaction, block } = sent as Sent;
   const found = { token, codeHash, transaction, block, commit, manifestHash: run.hash };
-  const deployment = JSON.parse(readFileSync(path, "utf8")) as Deployment;
-  writeJson(path, { ...deployment, staking: found });
+  writeJson(path, { ...readDeployment(path), staking: found });
   return found;
 }
 
@@ -385,6 +390,8 @@ export async function deploy(options: Options, io: Io): Promise<string | null> {
     url,
     local,
   };
+  if (options.staking && options.broadcast && !existsSync(path))
+    throw new Error(`${path} is missing: the main deploy comes before the staking contract`);
   if (options.broadcast && !local) {
     const problem = liveProblem({
       signer: options.signer,
