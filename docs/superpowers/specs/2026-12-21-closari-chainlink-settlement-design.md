@@ -106,6 +106,9 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C30 | Precise settlement | Out of scope. A later oracle contract and factory deployment can replace this one; nothing here blocks that | User decision |
 | C31 | Settle delay | Settlement opens five minutes after the bell: `SETTLE_DELAY = 300` s, a code constant, so the earliest valid second is `C + 301`. A launch aggregator can hide a new round from the proxy it treats as its SVR proxy until a cutoff set by its owner has passed. After the delay every round written at or before the bell is visible for any cutoff up to 300 s, as long as fewer than the aggregator's `maxSyncIterations` newer rounds are still hidden (§4.1), so a caller cannot choose the price by choosing the second (I18). The window still ends at `C + SETTLE_WINDOW`, and no interface changes. The D10 feed check fails a configured proxy that is its aggregator's SVR proxy (§4.1, §13.2, §16) | C5 as planned on 2026-12-21 (`block.timestamp > C`); final review of M8s, 2026-12-22 |
 | C32 | The reference and the multiplier | The listing reference does not depend on the token's multiplier. A feed answer and a close are token prices, which a share split does not move (§12), so neither is restated and no multiplier is compared: none appears in contract arithmetic (I11, now without an exception), and `lib/PriceMath.sol` is deleted. `multiplierSnapshot` stays for the corporate-action checks and the share price shown beside a token price. The rule before it multiplied the previous close by the change of the multiplier, which put the reference N times too high after an N:1 split (§8) | M1 §4.4 and §8 as planned on 2026-12-21 (the close times the current multiplier over its snapshot); final review of M8s, 2026-12-22 |
+| C33 | A budget with no room yet | `ReserveCapExceeded` and `QueueFirst` from the pool revert the whole listing with the pool's own error, and the day stays listable: both clear with a sweep, a queue run or a deposit. Every other named refusal still skips that market (reason 3) | M1 §4.4 (every refusal skipped the market, for good); final review of M8s, N1 |
+| C34 | No listing while deposits are frozen | `listDay` reverts `SweepsPending` while a traded market of an earlier day is unswept (`block.timestamp ≥ HousePool.freezeFrom()`). The error and the small `IPoolFreeze` view are declared in `MarketFactory.sol`, so no frozen interface changes | M7 §2 (the listing order was a keeper rule only); final review of M8s, N2 |
+| C35 | Listing ends at the open | `listDay` reverts `TooLate` from the session's `openTs` on. `NO_LISTING_BEFORE_HALT` is gone | M1 §4.4 check 4 (until 70 minutes before the close); final review of M8s, N3 |
 
 ## 4. The close rule
 
@@ -352,11 +355,28 @@ mostly the close round itself. A split needs no special case: the share price fa
 so the token price does not move (§12). One has happened on 4663: the SOXX token's multiplier went from 1.000451 to
 3.001353 at 2026-11-05 14:30:00 UTC, a real 3:1 split.
 
+**When a day can be listed (C35).** From the close of the trading day before until the day's own session opens; from the
+open on, `listDay` reverts `TooLate`. Opening prices assume a full day of volatility (`volBps`). A lister who knows how
+much of the day is left, and trades in the same transaction, gains the difference even when the reference is exact. For
+one NVDA token-day, after fees, that is about 70 USDG with 80% of the daily volatility left, roughly the morning of the
+day, and 1,300 to 2,100 USDG with 30% to 40% left, which the rule before this one allowed (until 70 minutes before the
+close). The cost: a day that nobody has listed when its session opens is lost.
+
+**Room in the pool (C33, C34).** A settled market keeps its budget reserved until it is swept, and anyone may list the
+next day before that.
+
+- A budget the pool has no room for yet reverts the listing, and the day stays listable (C33). It used to be skipped,
+  which fixed the day without that market for good: with room for one day under the reserve cap, whoever listed after the
+  earliest sweep left the next day with one of its seven markets.
+- No listing while the pool's deposits are frozen (C34). Deposits and the withdrawal queue reopen at the last traded
+  sweep. Whoever listed the next day before that sweep, and traded one unit on it, kept both closed for that day too, and
+  could do so again every day. Users fund the pool, so this weighs more than the harm on the other side: one sweep that is
+  stuck now holds back every listing. A listing that is late takes the price of its own time (C15).
+
 **What the caller can choose.** Anyone may list, so the caller picks the second and with it the round (M1 open decision
-(d), a reference the caller picks from any update within 120 s, stays retired: only the latest round counts). The round
-is at most one step (0.5%) from the market while the feed writes. The table shows the most a trader can expect to take
-from one token-day when the reference is off by that much, if they alone know the true price: seven markets of the
-launch template, 2,000 USDG a market, before fees.
+(d), a reference the caller picks from any update within 120 s, stays retired: only the latest round counts). The table
+shows the most a trader can expect to take from one token-day when the reference is off by that much, if they alone know
+the true price: seven markets of the launch template, 2,000 USDG a market, before fees.
 
 | Reference off by | Daily volatility 1.0% (SPY) | 3.0% (NVDA) | 4.1% (PLTR) |
 |---|---|---|---|
@@ -365,12 +385,24 @@ launch template, 2,000 USDG a market, before fees.
 | 2% | 2,131 | 987 | 668 |
 | 3% | 4,207 | 2,104 | 1,452 |
 
-To gain more than the 0.5% row the caller must list at a price that then comes back, and at the listing nobody knows that
-it will. A move away after the listing is open to every trader, whoever listed the day. The keeper lists within minutes
-of the bell, which leaves a caller only the rounds before that.
+Most of the time the round is within one step (0.5%) of the market. It can be further off:
 
-**What the guards cost.** They can hold a listing back:
+- **A slow write.** Rounds have been written up to 1,666 s after their observation (§2).
+- **A pause.** `listDay` is refused while the issuer pauses the oracle. Right after the pause the latest round is the one
+  held from before it, up to 24 h 15 min old.
+- **A feed that has stopped** passes the staleness guard for the same 24 h 15 min.
 
+The keeper lists within minutes of settlement, which leaves a caller few rounds to choose from. After an oracle pause the
+guardian keeps listing paused until the feed has written a new round.
+
+**What the rules cost.** They can hold a listing back, and a day still unlisted when its session opens is lost:
+
+- **A day that waits for `voidExpired`.** A token-day without a usable round cannot be settled before 18:00 ET. If one of
+  its markets has traded, no token can be listed until that day is voided, settled and swept, a few minutes later. Anyone
+  can take each step.
+- **A pool with room for one day.** The next day lists only after all sweeps, which is the keeper's order anyway. A token
+  whose seven budgets do not all fit opens none of them. The cap is measured against worst-case marks, so trades on the
+  tokens listed earlier in the evening lower it: size the pool with room above one day.
 - **A weekend.** The feed writes nothing from Friday 20:00 to Sunday 20:00 ET. A listing made later than about Saturday
   20:15 ET waits for the opening round on Sunday evening (`ReferenceStale` until then; the keeper tries again by itself).
 - **A price below 20 ticks** ($10 at a $0.50 tick). The token cannot list (`BadReferencePrice`) until its price recovers
@@ -388,7 +420,7 @@ M8 D54 (a void streak forcing a listing after the open) no longer applies.
 | File | Change |
 |---|---|
 | `SettlementOracle.sol` | Rewritten close path: `settleClose` (§4), `voidExpired`, `settleMarkets` with the band; open path removed; no `IPyth`; constructor `(factory, router, timelock)`. Constants: `SETTLE_DELAY = 300` (C31), `SETTLE_WINDOW = 7,200`, `MAX_BOUNTY = 5e6`, `CL_GAS = 200,000`, `JUMP_FACTOR = 2`. Removed: `CONF_MAX_BPS`, `CL_FRESH`, `CL_DIVERGE_BPS`, `IMPROVE_WINDOW`, `OPEN_WINDOW`. Storage per day: `CloseResult` plus `batchPaid` |
-| `MarketFactory.sol` | `Params.pyth` removed; `listDay` non-payable with the §8 reference, which is the proxy's latest round and uses no multiplier (C15, C32); `DayInfo` changes (§10.2); template without `upDown`, `_setTemplate` requires a non-empty strike or edge list; skip reason 6; reason 5 never emitted; UP/DOWN never created |
+| `MarketFactory.sol` | `Params.pyth` removed; `listDay` non-payable with the §8 reference, which is the proxy's latest round and uses no multiplier (C15, C32); no listing from the open on (C35), while deposits are frozen (`SweepsPending`, C34) or while a budget has no room yet (C33); `DayInfo` changes (§10.2); template without `upDown`, `_setTemplate` requires a non-empty strike or edge list; skip reason 6; reason 5 never emitted; UP/DOWN never created |
 | `LMSRMarket.sol` | `setOpenReference`, the open checkpoint and the `AwaitingOpen` pause removed. `checkpoints()` keeps its shape: `ts[1]` is always 0 |
 | `lib/MarketSettlement.sol` | `validateConfig` rejects `Kind.UPDOWN`; the UP/DOWN void window goes; `checkVoid` accepts from the oracle `TIE_ZONE, CORP_ACTION, ORACLE_PAUSED, NO_PRICE, BAD_PRICE, STALE` at or after `haltTs`, `GUARDIAN` from the factory before it, and rejects 0, 1, 2, 7 and anything above 10 (`BadReason`) |
 | `StockTokenAllowList.sol` | New `Asset` (§10.4); `setAsset` checks (C16) |
@@ -429,6 +461,13 @@ End to end, with the real pool, router, markets and oracle, each against the sam
 each with the same reference, strikes, day result, trader result and pool result: a listing the next morning after an
 overnight move of 3%, 5% and 10% either way; a missed day (not listed, an early close, a guardian skip) with a fall of
 3%, 5% and 10%; both days after a real move to 2.1 and to 0.45 times the price; a 10:1, a 3:2 and a 1:2 split.
+
+For the time and the room of a listing (C33 to C35), with the real pool: the last second before the open lists and the
+open does not; with a cap for one day every try before the last sweep reverts `ReserveCapExceeded` and leaves no trace,
+and the day then lists all seven markets; `QueueFirst` does the same, while `BudgetTooLarge` skips one market; with a
+traded market unswept the next listing reverts `SweepsPending`, and deposits are open at midday on two days in a row; an
+untraded market, or a trade on the new day itself, holds nothing back; a day waiting for `voidExpired` holds back another
+token until it is swept.
 
 ## 10. Interfaces
 
@@ -653,6 +692,9 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
   nothing qualifies; the keeper then waits for `voidExpired` after `C + SETTLE_WINDOW`.
 - **Removed:** the `prices` module, `PRICE_SOURCE`, `HERMES_URL`, `HERMES_API_KEY`, `HERMES_API_KEY_HEADER`, open
   jobs, `finalizeClose`, the listing retry on `ReferenceUpdateRequired`, `MOCK_DEFAULT_PRICE8`'s role as a Pyth base.
+- **Listing.** Plans nothing from the day's open on (C35). `SweepsPending`, `ReserveCapExceeded` and `QueueFirst` are wait
+  and try again, like `QueuePending` (C33, C34). So is a listing that fails while the asset's proxy refuses to be read
+  (`FeedUnreadable`): no alert per try, and after five failures in a row the `stuck` alert.
 - **Mock mode (anvil).** The keeper drives each `MockProxy`: a deterministic walk from the day's `refPrice8` (±2%),
   a round whenever the walk moves 0.5% and once at `C − 30 s`, so every devnet day has a close round.
 - **Alerts:** "no `DayFinal` by `C + 420 s`", which is 120 s after settlement opens (C31), replaces "no tier A close by
@@ -1016,7 +1058,7 @@ commit is pinned (M8 D2, D45).
 | Area | Tests |
 |---|---|
 | Close rule | §9's list; the shared vectors pass in Solidity and TypeScript |
-| Listing | Reference guards (stale, zero, above `int64`, below 20 ticks, above 1,000,000 ticks, beyond a factor of 2 of the previous close); listings hours after the close, after a missed or void day and after real moves, end to end (C15); splits end to end (C32); `refRoundId` snapshot; skip reason 6 |
+| Listing | Reference guards (stale, zero, above `int64`, below 20 ticks, above 1,000,000 ticks, beyond a factor of 2 of the previous close); listings hours after the close, after a missed or void day and after real moves, end to end (C15); splits end to end (C32); `refRoundId` snapshot; skip reason 6; the cutoff at the open, the freeze and the pool's room (C33 to C35) |
 | Allow-list | Aggregator address rejected by the proxy-shape check; band bounds; decimals |
 | Markets | UP/DOWN rejected at `validateConfig`; `checkVoid` reason table; void and claim suites unchanged on ABOVE and RANGE |
 | Fork (4663) | Round location for SPY and NVDA on a past day; the proxy shape and the aggregator agreeing with its proxy; a listing at `latest` |

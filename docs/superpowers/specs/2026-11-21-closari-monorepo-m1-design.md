@@ -121,19 +121,19 @@ After M1, changing an interface needs an "Interface change" entry appended to th
   1. not listing-paused;
   2. the asset is listed and genuine;
   3. a session exists;
-  4. `block.timestamp < closeTs − 600 − 3600`;
+  4. `block.timestamp < closeTs − 600 − 3600` (superseded 2026-12-22: `block.timestamp < openTs`, Chainlink settlement design C35);
   5. the (token, dayId) has not been listed;
   6. not skipped;
   7. `!oraclePaused()`;
   8. no pending multiplier change with `effectiveAt ≤ closeTs + 3600`;
-  9. the pool has no matured, unprocessed queue;
+  9. the pool has no matured, unprocessed queue (since 2026-12-22 also: its deposits are not frozen, else `SweepsPending`, Chainlink settlement design C34);
   10. the reference walk looks back up to 3 trading days: a listed day that is not final reverts `PreviousDayNotFinal`; a final day with `dayVoid == NONE` gives the reference; a voided or unlisted day is skipped (superseded 2026-12-22 by the Chainlink settlement design §8 and C15: the reference is always the proxy's latest round; the trading day directly before must be final if it was listed, and its close only bounds the answer by a factor of 2). If no reference is found, `refPythUpdate` is parsed and must have `|publishTime − now| ≤ 120 s` and `conf/price ≤ 0.5%`.
   11. at least one template market opens, else `NoMarketsOpened` (see Interface change log).
 - **Snapshots into `DayInfo`:** `createdTs`, `openTs`, `closeTs`, `pythId`, `clFeed`, `multiplierSnapshot = uiMultiplier()` and `refPrice8`. Nothing in `DayInfo` is re-read later (I17).
 - **Reference price:** `ref = prevClose.price8 × currentMultiplier / prevSnapshot`. This is the factory's one allowed use of a multiplier in arithmetic, together with `_toTokenTerms` in M3 (I11). Superseded 2026-12-22 by the Chainlink settlement design §8 and C32: the reference is always the Chainlink proxy's latest round, a token price, which a share split does not move. No multiplier appears in contract arithmetic.
 - **Strikes** come from `lib/StrikeMath.sol`: `roundHalfUp(ref × (10_000 + k) / 10_000, tickPrice8)`. Duplicates collapse, and the result must be strictly increasing. RANGE uses `edgeBps`, giving `n = edges + 1` buckets. UPDOWN has no edge at listing.
 - **Clones:** `LibClone.cloneDeterministic(marketImpl, keccak256(abi.encode(token, dayId, index)))`, then `initialize(Config, pool, oracle, router, staking)`. Each market gets `budget` from its `Asset` field for its kind and `b = floor(budget × 1e18 / (lnWad(n) + 1))`.
-- **Budgets:** for each template index, the factory calls `pool.allocate(predicted, budget)` inside `try`/`catch`, using the predicted clone address. Only if that succeeds does it deploy and initialise the clone. A refused allocation leaves no clone, and that index stays empty. Indices are positional, so every address remains predictable. The rest of the day still lists. A view `predictMarket(token, dayId, index)` exposes the addresses before listing.
+- **Budgets:** for each template index, the factory calls `pool.allocate(predicted, budget)` inside `try`/`catch`, using the predicted clone address. Only if that succeeds does it deploy and initialise the clone. A refused allocation leaves no clone, and that index stays empty. Indices are positional, so every address remains predictable. The rest of the day still lists. (Since 2026-12-22 `ReserveCapExceeded` and `QueueFirst` revert the whole listing instead, and the day stays listable: Chainlink settlement design C33.) A view `predictMarket(token, dayId, index)` exposes the addresses before listing.
 - **First listing of a token** (no previous trading day was ever listed): this follows the same `refPythUpdate` path as the more-than-3-days case.
 - **Admin functions:**
   - `setTemplate` (`onlyTimelock`): at most 8 ABOVE strikes and at most 8 buckets; bps sorted strictly increasing.

@@ -59,7 +59,7 @@ to every strike.
 
 | Day D (Eastern Time) | What happens |
 |---|---|
-| Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment |
+| Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment. The last chance is just before day D's session opens at 9:30 |
 | Until 15:20 | Trading around the clock at the 0.50% base fee |
 | 15:20 – 15:50 | The fee ramps up linearly, by up to an extra 2.50% |
 | **15:50** | Trading halts |
