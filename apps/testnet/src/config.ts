@@ -1,8 +1,7 @@
 import { parseCidr } from "@closari/api/client";
-import { envReader, ServiceConfigError } from "@closari/service";
+import { envReader, isKnown, ServiceConfigError } from "@closari/service";
 import type { Address, Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
-import { isKnown } from "./known.ts";
 
 /** The only chain this service works on: anvil's. */
 export const CHAIN_ID = 31_337;

@@ -166,6 +166,7 @@ try {
     API_HOST: HOST,
     API_PORT: String(INNER_PORT),
     RELAYER_PRIVATE_KEY: keyOf(3),
+    RELAY_PUBLIC_TEST_ACCOUNTS: "true",
     GEOFENCE_MODE: "header",
   };
   api = await startApi(baseEnv);

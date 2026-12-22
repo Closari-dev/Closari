@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { KNOWN_ACCOUNTS } from "@closari/service";
 import {
   encodeFunctionData,
   type Hex,
@@ -7,7 +8,6 @@ import {
   serializeTransaction,
   toRlp,
 } from "viem";
-import { KNOWN_ACCOUNTS } from "../../src/known.ts";
 import {
   CONTRACTS,
   FEED,

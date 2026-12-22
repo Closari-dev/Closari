@@ -2,13 +2,13 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { KNOWN_ACCOUNTS } from "@closari/service";
 import { decodeFunctionData, type Hex, parseAbi, parseTransaction, toHex } from "viem";
 import { generatePrivateKey } from "viem/accounts";
 import { RpcError } from "../../src/errors.ts";
 import { FAUCET_ETH_WEI, FAUCET_USDG_UNITS, Faucet } from "../../src/faucet.ts";
 import type { FaucetReply } from "../../src/faucet-reply.ts";
 import { FaucetStore } from "../../src/faucet-store.ts";
-import { KNOWN_ACCOUNTS } from "../../src/known.ts";
 import { CONTRACTS, FRIEND, fakeNode, type Logged, MARKET, ORIGIN, setup } from "../support.ts";
 
 const KEY = generatePrivateKey();

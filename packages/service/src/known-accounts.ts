@@ -2,8 +2,8 @@ import type { Address } from "viem";
 
 /**
  * anvil's ten default accounts. Everyone knows their keys, and on the test network they hold the roles, the pool's
- * opening shares and the keeper's and relayer's money, so the gateway takes nothing they signed. The addresses are
- * public; a test derives them from anvil's public test phrase.
+ * opening shares and the keeper's and relayer's money, so the public ways in (the test network's gateway, the API's
+ * relay) take nothing they signed. The addresses are public; a test derives them from anvil's public test phrase.
  */
 export const KNOWN_ACCOUNTS: readonly Address[] = [
   "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",

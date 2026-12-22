@@ -1,5 +1,5 @@
 // Test money: 0.05 test ETH and 1,000 test USDG, once a day per account and per connection.
-import { type Logger, safeErrorText } from "@closari/service";
+import { isKnown, type Logger, safeErrorText } from "@closari/service";
 import {
   type Address,
   encodeFunctionData,
@@ -15,7 +15,6 @@ import { CHAIN_ID } from "./config.ts";
 import { CODE, RpcError } from "./errors.ts";
 import { type FaucetReply, faucetError } from "./faucet-reply.ts";
 import type { FaucetStore } from "./faucet-store.ts";
-import { isKnown } from "./known.ts";
 import type { Upstream } from "./upstream.ts";
 
 export const FAUCET_ETH_WEI = 50_000_000_000_000_000n;

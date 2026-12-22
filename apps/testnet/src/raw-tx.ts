@@ -1,4 +1,5 @@
 // What a signed transaction must be before it goes to the node.
+import { isKnown, namesKnown } from "@closari/service";
 import {
   type Address,
   getAddress,
@@ -11,7 +12,6 @@ import {
 } from "viem";
 import { CHAIN_ID } from "./config.ts";
 import { refused } from "./errors.ts";
-import { isKnown, namesKnown } from "./known.ts";
 
 /** Longest signed transaction, in bytes. The longest one the site makes is about one kilobyte. */
 export const RAW_TX_MAX = 8_192;
