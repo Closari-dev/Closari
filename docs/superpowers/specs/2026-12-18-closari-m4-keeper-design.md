@@ -195,6 +195,7 @@ The first attempt sends an empty reference update; on `ReferenceUpdateRequired` 
 - When `RPC_URL_2` is set: the two RPCs' head blocks more than 20 apart.
 - Calendar guard: today's and tomorrow's on-chain sessions differ from `@closari/core`'s NYSE table.
 - A listing made at the wait deadline (§5.6), and any action in the alert class (§6.1).
+- An action in the retry class that failed five times in a row (`action:<kind>:stuck`), until it succeeds or is no longer due.
 - Three consecutive failed ticks (`tickFailed`). Logs and alerts carry viem's short message or the error's name, never the full message, which can hold the RPC or webhook URL.
 
 Each alert is a JSON log line at level `error`, and is POSTed to `ALERT_WEBHOOK_URL` when set. A repeated alert is sent at most once per hour per key.

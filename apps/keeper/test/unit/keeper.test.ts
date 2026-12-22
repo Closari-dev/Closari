@@ -30,7 +30,7 @@ async function start(env: Record<string, string> = {}, opts: KeeperOptions = {},
     log,
     webhookUrl: "http://webhook.invalid",
     fetch: post as typeof fetch,
-    clock: () => 0,
+    clock: () => chain.now,
   });
   const keeper = await createKeeper(
     loadConfig({
@@ -53,7 +53,7 @@ describe("the keeper's loop", () => {
   // are chosen so that a keeper that only caps its waits, without looking at the end of the window, tries at
   // bell + 7,090 s and has no try left after that.
   test.each([
-    ["Internal error", -32603, 6_040, []],
+    ["Internal error", -32603, 6_040, ["action:settleClose:stuck"]],
     ["insufficient funds for gas", -32000, 6_070, ["action:settleClose:InsufficientFunds"]],
   ])(
     "reads work but sending fails (%s) until a minute before the window closes: the day still settles",
@@ -66,7 +66,7 @@ describe("the keeper's loop", () => {
       k.chain.fail.eth_sendRawTransaction = undefined;
       await k.run(k.chain.now, END);
       expect(k.chain.sent[0]).toEqual({ at: 7_150, call: "settleClose" });
-      // A node failure is no alert of its own (noDayFinal says that the day is late); an empty wallet is.
+      // An empty wallet alerts at once, a node failure after five tries.
       const keys = k.alerts.sent.map((a) => a.key);
       expect(keys.filter((x) => x.startsWith("action:"))).toEqual(alerted);
       expect(keys.some((x) => x.startsWith("noDayFinal:"))).toBe(true);
@@ -145,6 +145,99 @@ describe("the text of a failure, written by the node or the contract", () => {
       expect(k.posts).toHaveLength(k.alerts.sent.length);
     },
     60_000,
+  );
+});
+
+describe("an action that the node keeps failing", () => {
+  const secret = "k3yS3cr3tValue";
+  const nodeFails = {
+    code: -32603,
+    message: `Internal error at https://rpc.example.invalid/v2/${secret}`,
+  };
+
+  /** The keeper up to the tick that sent `last`. After it every gas estimate fails, while reads go on working. */
+  async function failingAfter(last: string) {
+    const k = await start({ LIST_EARLY_CLOSE: "true" });
+    k.chain.now = 600;
+    const tick = async () => {
+      await k.keeper.tick();
+      k.chain.now += 30;
+    };
+    while (!k.chain.sent.some((x) => x.call === last)) await tick();
+    k.chain.fail.eth_estimateGas = nodeFails;
+    const count = (msg: string) => k.lines.filter((l) => l.includes(`"msg":"${msg}"`)).length;
+    return {
+      ...k,
+      tick,
+      /** Ticks until `kind` has failed `n` times. */
+      failures: async (kind: string, n: number) => {
+        while (count(`${kind} retry`) < n) await tick();
+      },
+      forSeconds: async (seconds: number) => {
+        for (const end = k.chain.now + seconds; k.chain.now < end; ) await tick();
+      },
+      stuck: () => k.alerts.sent.map((a) => a.key).filter((x) => x.endsWith(":stuck")),
+      resolved: () => k.lines.map((l) => JSON.parse(l)).filter((l) => l.msg === "alert resolved"),
+    };
+  }
+  const cases: [string, string, string, number][] = [
+    ["settleClose", "settle", "settleMarkets", D],
+    ["sweep", "listDay", "listDay", D + 2],
+  ];
+
+  test.each(cases)(
+    "after %s was sent, %s fails five times in a row: one alert, resolved when it succeeds",
+    async (last, kind, call, dayId) => {
+      const k = await failingAfter(last);
+      await k.failures(kind, 4);
+      expect(k.stuck()).toEqual([]);
+      await k.failures(kind, 5);
+      expect(k.stuck()).toEqual([`action:${kind}:stuck`]);
+
+      const post = JSON.parse(k.posts.find((x) => x.includes(":stuck")) ?? "{}");
+      expect(post).toMatchObject({ action: kind, token: getAddress(T1), dayId, failures: 5 });
+      expect(post.errorName).toMatch(/^\w+Error$/);
+      expect(JSON.stringify(post)).not.toContain("Internal error");
+      expect([...k.lines, ...k.posts].join()).not.toContain(secret);
+
+      // Further failures: nothing more within the hour, then one reminder.
+      await k.failures(kind, 9);
+      expect(k.stuck()).toHaveLength(1);
+      await k.forSeconds(3_600);
+      expect(k.stuck()).toHaveLength(2);
+      expect(k.resolved()).toEqual([]);
+
+      k.chain.fail.eth_estimateGas = undefined;
+      await k.forSeconds(660);
+      expect(k.chain.sent.map((x) => x.call)).toContain(call);
+      expect(k.resolved()).toHaveLength(1);
+      expect(k.resolved()[0]).toMatchObject({ alert: `action:${kind}:stuck`, action: kind, dayId });
+      expect(k.stuck()).toHaveLength(2);
+    },
+    60_000,
+  );
+
+  test("it is resolved too when somebody else does the work", async () => {
+    const k = await failingAfter("settleClose");
+    await k.failures("settle", 5);
+    k.chain.apply("settleMarkets");
+    await k.tick();
+    expect(k.resolved()).toHaveLength(1);
+    expect(k.resolved()[0]).toMatchObject({ alert: "action:settle:stuck", dayId: D });
+  }, 30_000);
+
+  test.each(cases)(
+    "after %s was sent, %s fails four times and then succeeds: no alert",
+    async (last, kind, call) => {
+      const k = await failingAfter(last);
+      await k.failures(kind, 4);
+      k.chain.fail.eth_estimateGas = undefined;
+      await k.forSeconds(1_200);
+      expect(k.chain.sent.map((x) => x.call)).toContain(call);
+      expect(k.stuck()).toEqual([]);
+      expect(k.resolved()).toEqual([]);
+    },
+    30_000,
   );
 });
 

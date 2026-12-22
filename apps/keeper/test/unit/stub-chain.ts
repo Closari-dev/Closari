@@ -264,8 +264,8 @@ export class StubChain {
     }
   }
 
-  /** What an accepted transaction changes. */
-  private apply(call: string): void {
+  /** What an accepted transaction changes. A test calls it for a transaction of somebody else. */
+  apply(call: string): void {
     if (call === "settleClose")
       this.close = { final_: true, roundId: ROUND, price8: 18_812_000_000n, dayVoid: 0 };
     if (call === "voidExpired") this.close = { final_: true, roundId: 0n, price8: 0n, dayVoid: 6 };
