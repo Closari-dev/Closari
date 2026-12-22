@@ -2,10 +2,8 @@ import {
   CHANNEL,
   EVENT_TABLES,
   encodeNotify,
-  getState,
   HYPERTABLES,
   REORG_DELETES,
-  refreshPrice1m,
   schema,
   setState,
   type Tx,
@@ -13,7 +11,8 @@ import {
 import { mapLimit } from "@closari/service";
 import { and, desc, sql as dsql, eq, gte, lt, lte } from "drizzle-orm";
 import { type Address, BaseError, BlockNotFoundError, getAddress, type Hex } from "viem";
-import { type IndexerCtx, type Job, newTouched, type Touched } from "./context.ts";
+import { markAggregateDue } from "./aggregate.ts";
+import { type IndexerCtx, newTouched, type Touched } from "./context.ts";
 import { refreshTouched } from "./derived/refresh.ts";
 import { reloadKnownState } from "./known.ts";
 import { getCursor, setCursor, setHalted } from "./meta.ts";
@@ -294,33 +293,11 @@ export async function rewind(ix: IndexerCtx, fork: number): Promise<void> {
       dsql`select pg_notify(${CHANNEL}, ${encodeNotify({ type: "reorg", fromBlock: fork })})`,
     );
     // price_1m is rebuilt from the fork's time by aggregateJob after the tick has re-ingested (CALL cannot run in a
-    // transaction, and rows re-inserted below the aggregate's watermark show only after a refresh). The marker is
-    // committed with the rewind, so a crash cannot lose it.
-    await tx.execute(dsql`insert into service_state (key, value, updated_at)
-        values (${AGGREGATE_FROM}, to_jsonb(${String(refreshFrom)}::bigint), now())
-        on conflict (key) do update set updated_at = now(),
-          value = to_jsonb(least((service_state.value #>> '{}')::bigint, (excluded.value #>> '{}')::bigint))`);
+    // transaction, and rows re-inserted below the aggregate's watermark show only after a refresh).
+    await markAggregateDue(tx, refreshFrom);
   });
   await reloadKnownState(ix);
 }
-
-/** service_state key: the unix time from which price_1m must be refreshed after a rewind. */
-export const AGGREGATE_FROM = "indexer.aggregateFrom";
-
-/** After a rewind (each tick, after ingestion): refreshes price_1m from the fork's time, then drops the marker unless
- *  a newer rewind moved it. A concurrent background refresh is retried inside
- *  refreshPrice1m, which then leaves the range to the policy. */
-export const aggregateJob: Job = {
-  name: "price1m.afterReorg",
-  everyMs: 0,
-  async run(ix: IndexerCtx) {
-    const from = await getState<number>(ix.sql, AGGREGATE_FROM);
-    if (from === null) return;
-    // refreshPrice1m retries a concurrent background refresh itself, then leaves the range to the policy.
-    await refreshPrice1m(ix.sql, Number(from) > 0 ? Number(from) : null);
-    await ix.sql`delete from service_state where key = ${AGGREGATE_FROM} and value = to_jsonb(${String(from)}::bigint)`;
-  },
-};
 
 /** `--resync-from <block>`: rewind there and lift the halt. The block must be at or after START_BLOCK and no later
  *  than the block after the cursor: a resync never skips a block. */

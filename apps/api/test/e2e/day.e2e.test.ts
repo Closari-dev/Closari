@@ -471,7 +471,8 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
       // indexer A's first refresh): trades after that show in the aggregate only once Timescale's one-minute policy has
       // refreshed them. Both aggregates are refreshed now (retrying past a concurrent policy run) so they compare.
       // The live aggregate's lag below the watermark is accepted (bounded by the policy interval): this refresh compares the aggregate's definition, not its freshness.
-      for (const db of [a, b]) await refreshPrice1m(db.sql, null, { attempts: 30, backoffMs: 100 });
+      for (const db of [a, b])
+        expect(await refreshPrice1m(db.sql, null, { attempts: 30, backoffMs: 100 })).toBe(true);
       expect(await dump(b.sql)).toEqual(await dump(a.sql));
 
       const sql = b.sql;
