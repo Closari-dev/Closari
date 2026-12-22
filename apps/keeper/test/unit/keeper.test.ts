@@ -73,6 +73,19 @@ describe("the keeper's loop", () => {
     },
     30_000,
   );
+
+  test("a hot spare serves its delay once: after that it tries as often, and as late, as the primary", async () => {
+    const triesOf = async (env: Record<string, string>, from: number) => {
+      const k = await start(env);
+      k.chain.fail.eth_sendRawTransaction = { code: -32603, message: "Internal error" };
+      await k.run(from, END);
+      return k.chain.refused.map((x) => x.at);
+    };
+    const primary = await triesOf({}, 6_040);
+    expect(primary.length).toBeGreaterThan(10);
+    // The spare sees the action 300 s earlier, so both send for the opening time in the same tick.
+    expect(await triesOf({ ACTION_DELAY_SECONDS: "300" }, 5_740)).toEqual(primary);
+  }, 30_000);
 });
 
 describe("a token taken off the allow-list while its day is live", () => {

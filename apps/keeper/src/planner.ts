@@ -106,14 +106,16 @@ export function plan(s: Snapshot, cfg: PlannerConfig, mem: PlannerMemory): Actio
   return planWith(s, cfg, mem, false);
 }
 
-/** The keys plan() would emit with every delay already served: the actions plannable now (backoff still applies).
- *  The keeper feeds them to nextFirstSeen before calling plan(). */
+/** The keys plan() would emit with every delay already served, and those of due actions that were tried before and
+ *  only wait for their next try: the spare's delay is served once, not again after every failure. The keeper feeds
+ *  them to nextFirstSeen before calling plan(). */
 export function plannableKeys(s: Snapshot, cfg: PlannerConfig, mem: PlannerMemory): string[] {
-  return planWith(s, cfg, mem, true).map(actionKey);
+  const waiting: Action[] = [];
+  return [...planWith(s, cfg, mem, true, waiting), ...waiting].map(actionKey);
 }
 
-/** First-plannable times after a tick: known keys keep their time, new keys get `now`, and keys no longer plannable
- *  are dropped. */
+/** First-plannable times after a tick: known keys keep their time, new keys get `now`, and keys no longer in `keys`
+ *  (plannableKeys) are dropped. */
 export function nextFirstSeen(
   prev: ReadonlyMap<string, number>,
   keys: Iterable<string>,
@@ -129,11 +131,19 @@ function planWith(
   cfg: PlannerConfig,
   mem: PlannerMemory,
   delayServed: boolean,
+  waiting: Action[] = [],
 ): Action[] {
   const out: Action[] = [];
+  /** Not now; a due action that was tried before still counts as waiting. */
+  const wait = (a: Action) => {
+    if (s.now >= a.due && mem.backoffUntil.has(actionKey(a))) waiting.push(a);
+  };
   const ready = (a: Action) => {
     const key = actionKey(a);
-    if ((mem.backoffUntil.get(key) ?? 0) > s.now) return false;
+    if ((mem.backoffUntil.get(key) ?? 0) > s.now) {
+      wait(a);
+      return false;
+    }
     if (delayServed) return s.now >= a.due;
     return s.now >= Math.max(a.due, mem.firstSeen.get(key) ?? s.now) + cfg.actionDelaySeconds;
   };
@@ -156,22 +166,20 @@ function planWith(
     }
   }
 
-  if (!distributed) {
-    const sweeps: Action[] = [];
-    for (const d of s.days) {
-      for (const m of d.markets) {
-        const needsFees = m.state === State.Resolved && m.feeEscrow > 0n;
-        if (m.state !== State.Trading && m.live && !needsFees) {
-          sweeps.push({ kind: "sweep", market: m.address, traded: m.traded, due: closeFinalAt(d) });
-        }
+  const sweeps: Action[] = [];
+  for (const d of s.days) {
+    for (const m of d.markets) {
+      const needsFees = m.state === State.Resolved && m.feeEscrow > 0n;
+      if (m.state !== State.Trading && m.live && !needsFees) {
+        sweeps.push({ kind: "sweep", market: m.address, traded: m.traded, due: closeFinalAt(d) });
       }
     }
-    // Untraded first, traded last: the last traded sweep opens the deposit window (M7 spec §2).
-    sweeps.sort(
-      (a, b) => Number(a.kind === "sweep" && a.traded) - Number(b.kind === "sweep" && b.traded),
-    );
-    sweeps.forEach(push);
   }
+  // Untraded first, traded last: the last traded sweep opens the deposit window (M7 spec §2).
+  sweeps.sort(
+    (a, b) => Number(a.kind === "sweep" && a.traded) - Number(b.kind === "sweep" && b.traded),
+  );
+  sweeps.forEach(distributed ? wait : push);
 
   // The hot spare (delay > 0) covers only the time-critical steps and its own bounty claim; the
   // due-0 pushes (queue, treasury, LP payouts, trader claims) are left to the primary.

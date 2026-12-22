@@ -340,9 +340,31 @@ describe("pushes, delay and backoff", () => {
     });
     expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, MEM)).toEqual(["claimBounty"]);
     expect(plannableKeys(s, CFG, MEM)).toEqual(plan(s, CFG, MEM).map(actionKey));
-    // A backed-off action is not plannable.
+    // An action that only waits for its next try keeps its key; plan() leaves it out.
     const mem = { ...MEM, backoffUntil: new Map([["claimBounty", CLOSE + 5_000]]) };
-    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual([]);
+    expect(plannableKeys(s, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual(["claimBounty"]);
+    expect(plan(s, CFG, mem).map(actionKey)).not.toContain("claimBounty");
+    // Once it is no longer due, its wait keeps nothing.
+    const paid = { ...s, bountyOwed: 0n };
+    expect(plannableKeys(paid, { ...CFG, actionDelaySeconds: 20 }, mem)).toEqual([]);
+  });
+
+  test("plannableKeys: a sweep tried before keeps its key while a distribution holds the sweeps back", () => {
+    const [fees, tried, fresh] = [
+      market(0, { state: 1, feeEscrow: 5n }),
+      market(1, { state: 1 }),
+      market(2, { state: 1 }),
+    ];
+    const s = snap({
+      now: CLOSE + 4_000,
+      days: [day({ close: settled(), markets: [fees, tried, fresh], marketCount: 3 })],
+    });
+    const key = `sweep:${tried.address}`;
+    for (const until of [CLOSE + 3_900, CLOSE + 4_100]) {
+      const mem = { ...MEM, backoffUntil: new Map([[key, until]]) };
+      expect(plan(s, CFG, mem).map(actionKey)).toEqual([`distribute:${fees.address}`]);
+      expect(plannableKeys(s, CFG, mem)).toEqual([`distribute:${fees.address}`, key]);
+    }
   });
 
   test("nextFirstSeen keeps known keys, stamps new ones and drops those no longer plannable", () => {
