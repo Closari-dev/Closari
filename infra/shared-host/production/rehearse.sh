@@ -165,10 +165,22 @@ inside() { # a command with the keeper's user and limits
 }
 # shellcheck disable=SC2016 # for the shell inside
 inside /bin/sh -c 'test -n "$RPC_URL"' || fail "the stand-in for a service does not start"
-if inside /bin/cat /etc/closari/api.env >/dev/null 2>&1; then fail "it reads the settings files"; fi
-if inside /bin/ls "$MAIN/pgdata" >/dev/null 2>&1; then fail "it reads the database's files"; fi
-if inside /usr/bin/touch "$REPO/x" 2>/dev/null; then fail "it writes to the checkout"; fi
-if inside /bin/ls /run/docker.sock >/dev/null 2>&1; then fail "it sees Docker's socket"; fi
+# kept_from <what> <command>: root can do it, and the same command under the service's limits cannot. Without the first half a
+# command that never works would count as a protection.
+reached=()
+kept_from() {
+  local what=$1
+  shift
+  sudo "$@" >/dev/null 2>&1 || fail "the probe itself does not work: $what"
+  if inside "$@" >/dev/null 2>&1; then reached+=("$what"); else echo "kept from it: $what"; fi
+}
+kept_from "the settings files" /bin/cat /etc/closari/api.env
+kept_from "the database's files" /bin/ls "$MAIN/pgdata"
+kept_from "writing to the checkout" /usr/bin/test -w "$REPO"
+# The socket's name stays visible: systemd puts one in its place that nobody can open.
+kept_from "Docker" /usr/bin/curl -fsS -m 5 --unix-socket /run/docker.sock http://docker/_ping
+[ "$(inside /usr/bin/stat -c %a /run/docker.sock)" = 0 ] || reached+=("Docker's own socket")
+[ ${#reached[@]} = 0 ] || fail "a service reaches: ${reached[*]}"
 
 step "The devnet's deploy script keeps off"
 if "$REPO/infra/shared-host/deploy.sh" example.invalid; then fail "deploy.sh did not refuse"; fi

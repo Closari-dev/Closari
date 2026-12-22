@@ -1,5 +1,6 @@
 import { describe, expect, jest, test } from "bun:test";
 import type { AlertCode } from "../src/alert-codes.ts";
+import { ALERT_CODES } from "../src/alert-codes.ts";
 import {
   AlertBook,
   type AlertRow,
@@ -166,7 +167,11 @@ describe("the sink's routing", () => {
       ALERT_WEBHOOK_URL_WARN: WARN,
     });
     k.raiseEach();
-    expect(k.posts).toEqual([
+    const plain = k.posts.map((p) => {
+      const { text: _t, content: _c, ...body } = p.body as Record<string, unknown>;
+      return { ...p, body };
+    });
+    expect(plain).toEqual([
       {
         url: CRITICAL,
         body: {
@@ -188,6 +193,22 @@ describe("the sink's routing", () => {
       ["error", "reserved", "reserved", "warn"],
       ["error", "proofLevelSameBlock:0xt:5", "proofLevelSameBlock", "info"],
     ]);
+  });
+
+  test("a chat's webhook shows it: `text` for Slack, `content` for Discord, with what to do", () => {
+    const k = setup({ ALERT_WEBHOOK_URL: BOTH });
+    k.sink.raise("noDayFinal", "0xt:5", "no final close");
+    const body = k.posts[0]?.body as { text: string; content: string };
+    expect(body.text).toBe(
+      `CRITICAL: no final close\nWhat to do: ${ALERT_CODES.noDayFinal.action}\n(noDayFinal:0xt:5)`,
+    );
+    expect(body.content).toBe(body.text);
+    // Discord refuses more than 2,000 characters. A long message is cut, what to do is not.
+    k.sink.raise("reserved", null, "x".repeat(5_000));
+    const long = String((k.posts[1]?.body as { text?: string } | undefined)?.text);
+    expect(long.length).toBeLessThanOrEqual(1_900);
+    expect(long).toStartWith("WARN: xxx");
+    expect(long).toContain(`…\nWhat to do: ${ALERT_CODES.reserved.action}\n(reserved)`);
   });
 
   test.each([
