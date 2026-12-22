@@ -59,7 +59,7 @@ to every strike.
 
 | Day D (Eastern Time) | What happens |
 |---|---|
-| Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment |
+| Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment. The last chance is just before day D's session opens at 9:30 |
 | Until 15:20 | Trading around the clock at the 0.50% base fee |
 | 15:20 – 15:50 | The fee ramps up linearly, by up to an extra 2.50% |
 | **15:50** | Trading halts |
@@ -88,8 +88,14 @@ is the most that market can ever cost the pool. The market maker (a fixed-b loga
 the loss at `b · ln(n)`, and Closari sets `b = budget ÷ ln(n)`. A yes/no market with a 2,000 USDG budget therefore
 has b ≈ 2,885 shares and can lose at most 2,000 USDG, whatever traders do.
 
-Liquidity providers deposit USDG for pool shares and carry the market-making risk. Pool shares can fall, and no rate
-of growth is promised or shown.
+The team does not fund the pool. Its users do: anyone can deposit USDG for pool shares, and the depositors carry the
+result, which is 80% of the trading fees, minus what traders win. Pool shares can fall. The pool page shows the
+measured pool return of the last 7 and 30 days once there is history, and never a rate or a forecast. Markets open
+when the pool reaches its opening amount; until then a deposit can be withdrawn at any time.
+
+A change to the contracts' settings (the pool's limits and exit fee, the fees and sizes of new markets) waits in a
+timelock before it takes effect: 1 hour during the launch period, 48 hours after it. The pool page shows the delay in
+force, read from the chain. A short delay leaves depositors less time to withdraw before a change.
 
 | Fees (proposals) | |
 |---|---|
@@ -107,7 +113,7 @@ on fees, revenue or pool assets, and it is never needed to trade.
 ```mermaid
 flowchart LR
     subgraph chain["Robinhood Chain (4663)"]
-        TL["Timelock (48 h)<br/>multisig"] --> CAL[ExchangeCalendar]
+        TL["Timelock (1 h at launch, then 48 h)<br/>multisig"] --> CAL[ExchangeCalendar]
         TL --> AL[StockTokenAllowList]
         TL --> MF[MarketFactory]
         AL -- "codehash + beacon" --> ST[(Stock tokens)]

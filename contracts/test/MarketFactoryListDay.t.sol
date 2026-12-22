@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.28;
 
+import {MarketFactory} from "../src/MarketFactory.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {ILMSRMarket} from "../src/interfaces/ILMSRMarket.sol";
 import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
@@ -100,7 +101,7 @@ contract MarketFactoryListDayTest is Fixture {
     }
 
     function test_listingBoundary_lastAllowedSecond() public {
-        vm.warp(FRI_CLOSE - 4201);
+        vm.warp(FRI_OPEN - 1);
         _listAt(FRI, NVDA_PRICE);
         assertTrue(factory.hasMarkets(FRI));
     }
@@ -465,12 +466,30 @@ contract MarketFactoryListDayTest is Fixture {
         factory.listDay(address(nvda), FRI);
     }
 
-    function test_refusals_timingCorporateActionsQueue() public {
-        vm.warp(FRI_CLOSE - 4200);
-        _post(NVDA_PRICE);
-        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.TooLate.selector, FRI));
-        factory.listDay(address(nvda), FRI);
+    /// Opening prices assume a full day of volatility, so a day cannot be listed once its session has opened.
+    function test_listing_endsWhenTheSessionOpens() public {
+        uint64[3] memory late = [FRI_OPEN, FRI_OPEN + 1, FRI_CLOSE - 1];
+        for (uint256 i; i < 3; ++i) {
+            vm.warp(late[i]);
+            _post(NVDA_PRICE);
+            vm.expectRevert(abi.encodeWithSelector(IMarketFactory.TooLate.selector, FRI));
+            factory.listDay(address(nvda), FRI);
+        }
+        vm.warp(FRI_CLOSE); // that day is lost, the next one lists
+        assertEq(_listAt(MON, NVDA_PRICE).length, 7);
+    }
 
+    function test_refusals_depositsFrozen() public {
+        vm.warp(FRI_OPEN - 3 hours);
+        _post(NVDA_PRICE);
+        pool.setFreezeFrom(uint64(block.timestamp));
+        vm.expectRevert(MarketFactory.SweepsPending.selector);
+        factory.listDay(address(nvda), FRI);
+        pool.setFreezeFrom(uint64(block.timestamp + 1));
+        assertEq(_list(FRI).length, 7);
+    }
+
+    function test_refusals_timingCorporateActionsQueue() public {
         vm.warp(FRI_OPEN - 3 hours);
         _post(NVDA_PRICE);
         nvda.setOraclePaused(true);

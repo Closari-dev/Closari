@@ -1,15 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import type { Pool } from "../../src/live/api/types.ts";
 import {
-  changeLines,
   DEAD_SHARES,
   depositGate,
   heldShares,
   instantRoom,
+  lossView,
   NO_HISTORY,
   navPerShareText,
+  openingView,
   previewDeposit,
   previewInstant,
+  returnLines,
 } from "../../src/live/lp.ts";
 import pool from "../fixtures/api/pool.json" with { type: "json" };
 
@@ -55,31 +57,59 @@ describe("lp", () => {
     expect(depositGate(Number(2n ** 64n - 1n), null)).toEqual({ kind: "open" });
   });
 
-  test("changeLines reads the deposit basis per window", () => {
-    const changes = pool.data.changes as Pool["changes"];
-    expect(changeLines(changes)).toEqual([
-      { label: "Past 7 days", value: "+1.03%" },
-      { label: "Past 30 days", value: "+2.04%" },
-      { label: "Since the pool started", value: "+2.04%" },
+  test("returnLines: past results with their dates, nothing before 7 days of history", () => {
+    const r = pool.data.poolReturn as Pool["poolReturn"];
+    expect(returnLines(r)).toEqual([
+      {
+        label: "Last 7 days",
+        value: "+0.41%",
+        span: "2026-11-17 16:00 ET to 2026-11-24 16:00 ET",
+        negative: false,
+      },
+      {
+        label: "Last 30 days",
+        value: "−2.10%",
+        span: "2026-10-25 18:00 ET to 2026-11-24 16:00 ET",
+        negative: true,
+      },
     ]);
-    const deposit41 = {
-      ...changes,
-      days7: changes.days7 && {
-        ...changes.days7,
-        navPerShareInstant: { ...changes.days7.navPerShareInstant, changeBps: -900 },
-        navPerShareDeposit: { ...changes.days7.navPerShareDeposit, changeBps: 41 },
-      },
-      days30: null,
-      sinceStart: changes.sinceStart && {
-        ...changes.sinceStart,
-        navPerShareDeposit: { ...changes.sinceStart.navPerShareDeposit, changeBps: null },
-      },
+    expect(returnLines({ ...r, days30: null })[1]?.value).toBe("Less than 30 days of history");
+    expect(returnLines({ ...r, days7: null, days30: null }).map((l) => l.value)).toEqual([
+      NO_HISTORY,
+      NO_HISTORY,
+    ]);
+    expect(returnLines({ ...r, days7: { from: 1, to: 2, bps: 0 } })[0]).toMatchObject({
+      value: "0.00%",
+      negative: false,
+    });
+  });
+
+  test("openingView: shown until a market is listed; 100% only when the amount is there", () => {
+    const o = { amount: "7150000000", heldAmount: "7149999999", listed: false };
+    expect(openingView(o)).toMatchObject({ percent: 99, reached: false });
+    expect(openingView({ ...o, heldAmount: "0" })).toMatchObject({ percent: 0, reached: false });
+    expect(openingView({ ...o, heldAmount: "9000000000" })).toMatchObject({
+      percent: 100,
+      reached: true,
+    });
+    expect(openingView({ ...o, listed: true })).toBeNull();
+    expect(openingView(null)).toBeNull();
+  });
+
+  test("lossView: the newest day's budgets and their share of the pool, rounded up", () => {
+    const p = {
+      dayLoss: { date: "2026-11-25", markets: 15, budget: "1950000000" },
+      freeCash: "5200000000",
+      reserved: "1950000000",
     };
-    expect(changeLines(deposit41)).toEqual([
-      { label: "Past 7 days", value: "+0.41%" },
-      { label: "Past 30 days", value: NO_HISTORY },
-      { label: "Since the pool started", value: NO_HISTORY },
-    ]);
+    expect(lossView(p)).toEqual({
+      date: "2026-11-25",
+      markets: 15,
+      budget: 1_950_000_000n,
+      percent: 28,
+    });
+    expect(lossView({ ...p, freeCash: "100000000", reserved: "0" })?.percent).toBeNull();
+    expect(lossView({ ...p, dayLoss: null })).toBeNull();
   });
 
   test("navPerShareText", () => {

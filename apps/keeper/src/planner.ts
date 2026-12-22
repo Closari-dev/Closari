@@ -2,7 +2,7 @@ import { settlement } from "@closari/core";
 import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { DaySnap, Snapshot } from "./snapshot.ts";
-import { isEarlyClose, LIST_CUTOFF, State, utcDay } from "./time.ts";
+import { isEarlyClose, State, utcDay } from "./time.ts";
 
 const { SETTLE_DELAY, SETTLE_WINDOW } = settlement;
 
@@ -199,7 +199,8 @@ function planWith(
   for (const c of s.candidates) {
     if (!listed.has(c.token) || listing.has(c.token) || s.listingPaused || c.skipped) continue;
     if (!cfg.listEarlyClose && isEarlyClose(c.openTs, c.closeTs)) continue;
-    if (s.now < c.prevCloseTs || s.now >= c.closeTs - LIST_CUTOFF) continue;
+    // The factory refuses from the session's open on (TooLate, settlement spec C35).
+    if (s.now < c.prevCloseTs || s.now >= c.openTs) continue;
     const pending = pipelinePending(s, c.dayId);
     const forced = pending.length > 0;
     const due = forced ? c.prevCloseTs + cfg.listWaitSeconds : c.prevCloseTs;

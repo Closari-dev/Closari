@@ -43,7 +43,7 @@ contract PoolIntegrationTest is PoolFixture {
         assertEq(hp.navInstant(), SEED);
     }
 
-    // ------------------------------------------------------------ caps: named error, factory skip (reason 3)
+    // ------------------------------------------------------------ caps: too large skips (reason 3), no room reverts
 
     function test_budgetTooLarge_factorySkipsThatMarket() public {
         vm.prank(timelock);
@@ -75,36 +75,46 @@ contract PoolIntegrationTest is PoolFixture {
         assertEq(hp.reserved(), 6 * uint256(BUDGET));
     }
 
-    function test_reserveCapExceeded_factorySkips() public {
+    /// The cap clears with a sweep or a deposit, so the whole listing reverts and the day keeps its seven markets.
+    function test_reserveCapExceeded_revertsTheListing_dayStaysListable() public {
         vm.prank(timelock);
         hp.setLimits(75, 400, 25); // 4% of 300,000 = 12,000: six budgets
         vm.warp(FRI_OPEN - 3 hours);
         _post(NVDA_PRICE);
-        vm.expectEmit(true, true, false, true, address(factory));
-        emit IMarketFactory.MarketSkipped(address(nvda), FRI, 6, 3);
-        address[] memory mk = _list(FRI);
-        assertEq(mk[6], address(0));
-        assertEq(hp.reserved(), 12_000e6);
-        address probe = makeAddr("probe");
-        vm.prank(address(factory));
         vm.expectRevert(IHousePool.ReserveCapExceeded.selector);
-        hp.allocate(probe, BUDGET);
+        _list(FRI);
+        assertEq(hp.reserved(), 0);
+        assertEq(factory.dayInfo(address(nvda), FRI).createdTs, 0);
+        assertFalse(factory.hasMarkets(FRI));
+        assertFalse(factory.isMarket(factory.predictMarket(address(nvda), FRI, 0)));
+        _lpDeposit(50_000e6); // 4% of 350,000 = 14,000
+        address[] memory mk = _list(FRI);
+        assertTrue(mk[6] != address(0));
+        assertEq(hp.reserved(), 14_000e6);
     }
 
-    function test_queueFirst_factorySkips() public {
+    /// Queued withdrawals rank ahead of new budgets: the listing waits until there is cash for both.
+    function test_queueFirst_revertsTheListing_dayStaysListable() public {
         vm.warp(FRI_OPEN - 3 hours); // after the pool's deploy time, so the request is not matured
         vm.prank(seeder);
         hp.requestWithdraw(288_000e6, seeder);
         _post(NVDA_PRICE);
-        vm.expectEmit(true, true, false, true, address(factory));
-        emit IMarketFactory.MarketSkipped(address(nvda), FRI, 6, 3);
-        address[] memory mk = _list(FRI);
-        assertEq(mk[6], address(0));
-        assertEq(hp.freeCash(), 288_000e6);
-        address probe = makeAddr("probe");
-        vm.prank(address(factory));
         vm.expectRevert(IHousePool.QueueFirst.selector);
-        hp.allocate(probe, BUDGET);
+        _list(FRI);
+        assertEq(hp.freeCash(), SEED);
+        assertEq(factory.dayInfo(address(nvda), FRI).createdTs, 0);
+        _lpDeposit(50_000e6);
+        address[] memory mk = _list(FRI);
+        assertTrue(mk[6] != address(0));
+        assertEq(hp.freeCash(), SEED + 50_000e6 - 14_000e6);
+    }
+
+    function _lpDeposit(uint256 amount) internal {
+        usdg.mint(bob, amount);
+        vm.startPrank(bob);
+        usdg.approve(address(hp), amount);
+        hp.deposit(amount, bob, 0);
+        vm.stopPrank();
     }
 
     /// M1 obligation 3 end to end: empty revert data from the pool's transfer fails the whole listing.
