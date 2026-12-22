@@ -10,6 +10,7 @@ import {
 } from "@closari/db";
 import { eq } from "drizzle-orm";
 import { type Address, getAddress, type Hex } from "viem";
+import { AGGREGATE_FROM } from "./aggregate.ts";
 
 export class MetaMismatchError extends Error {
   constructor(what: string) {
@@ -74,11 +75,16 @@ export async function setCursor(tx: Tx, block: bigint, hash: Hex): Promise<void>
     });
 }
 
-/** `--reset` after a devnet redeploy: every chain table (not the API's), plus the indexer's alerts and halt flag. */
+/** `--reset` after a devnet redeploy: every chain table (not the API's), plus the indexer's alerts and halt flag. The
+ *  aggregate still shows the minutes of the trades that are gone: a refresh of all of it is due from here on. */
 export async function resetChainTables(sql: Sql): Promise<void> {
-  await sql.unsafe(`truncate ${CHAIN_TABLES.join(", ")}`);
-  await sql`delete from alerts where source in ('indexer', 'monitor')`;
-  await sql`delete from service_state where key like 'indexer.%'`;
+  await sql.begin(async (tx) => {
+    await tx.unsafe(`truncate ${CHAIN_TABLES.join(", ")}`);
+    await tx`delete from alerts where source in ('indexer', 'monitor')`;
+    await tx`delete from service_state where key like 'indexer.%'`;
+    await tx`insert into service_state (key, value, updated_at)
+      values (${AGGREGATE_FROM}, to_jsonb(0), clock_timestamp())`;
+  });
 }
 
 export async function isHalted(sql: Sql): Promise<boolean> {

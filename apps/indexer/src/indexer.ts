@@ -1,5 +1,5 @@
 import { proof } from "@closari/core";
-import { alertStore, migrate, openDb, refreshPrice1m, type Sql, setState } from "@closari/db";
+import { alertStore, migrate, openDb, type Sql, setState } from "@closari/db";
 import {
   AlertBook,
   buildId,
@@ -14,6 +14,7 @@ import {
   safeErrorText,
 } from "@closari/service";
 import { getAddress } from "viem";
+import { markAggregateDue } from "./aggregate.ts";
 import type { IndexerConfig } from "./config.ts";
 import type { IndexerCtx } from "./context.ts";
 import { LogDecodeError } from "./decode.ts";
@@ -347,7 +348,7 @@ export function buildIndexer(
         caughtUp = true;
         await firstCatchUpChecks(ctx);
         // A backfill writes far behind the aggregate's refresh policy: rebuild it once the initial catch-up is done.
-        await refreshPrice1m(sql, null);
+        await markAggregateDue(ctx.db, 0);
       }
       await runJobs();
       return { head, target, cursor, pages, events, halted: false };
