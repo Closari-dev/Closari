@@ -131,6 +131,18 @@ describe("deploy.sh", () => {
     }
   });
 
+  test("a profile that DeployLocal does not know stops it before anything changes", async () => {
+    const at = text.indexOf("\ncase ${CLOSARI_LOCAL_PROFILE:-} in");
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(text.indexOf("systemctl"));
+    const check = text.slice(at, text.indexOf("\nesac", at) + 5);
+    const run = (value: string) => sh(["-c", `CLOSARI_LOCAL_PROFILE=${value}${check}\necho on`]);
+    for (const ok of ["", "launch"]) expect((await run(ok)).out).toBe("on\n");
+    const r = await run("lunch");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("Nothing was changed");
+  });
+
   test("no script and no README command runs an env file as shell code, or puts a password into SQL", () => {
     const readme = readFileSync(join(ROOT, "infra", "README.md"), "utf8");
     const production = join(HOST, "production");
