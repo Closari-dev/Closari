@@ -1649,6 +1649,10 @@ describe("rules", () => {
         forDay: 4_290_000_000n,
         cost: 1_950_000_000n,
       });
+      // An amount that does not come out even is rounded up.
+      expect(poolNeeded([130_000_000n], { ...limits, maxBudgetBps: 75 }).forLargest).toBe(
+        19_066_666_667n,
+      );
     });
   });
 
