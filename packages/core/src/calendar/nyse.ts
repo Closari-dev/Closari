@@ -92,3 +92,5 @@ export function sessionsBetween(fromIso: string, toIso: string): Session[] {
 /** Trading in a day's markets ends when that day's session opens (M9 H1). */
 export const haltTs = (s: Session): number => s.openTs;
 export const rampStartTs = (s: Session): number => haltTs(s) - 1800;
+/** MarketFactory.listDay reverts TooLate when `now + LISTING_ENDS_BEFORE_OPEN >= openTs` (M9 H2). In seconds. */
+export const LISTING_ENDS_BEFORE_OPEN = 3_600;
