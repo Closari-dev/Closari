@@ -29,7 +29,7 @@ GitHub → Actions → `deploy-site` → Run workflow. It needs these secrets of
 | `VPS_SSH_KEY` | private key whose public half is in `deploy`'s `authorized_keys`, made for this only |
 | `VPS_KNOWN_HOSTS` | output of `ssh-keyscan -t ed25519 <VPS_HOST>` (pins the host key) |
 
-The workflow builds `apps/site` and rsyncs `dist/` into the web root. Caddy serves the new files at once; only a change of the `Caddyfile` needs a reload, by hand: `sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`. Roll back by re-running it on an earlier commit.
+The workflow builds `apps/site` and rsyncs `dist/` into the web root. It stops when the key is not tied to the web root as in step 1 above. Caddy serves the new files at once; only a change of the `Caddyfile` needs a reload, by hand: `sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`. Roll back by re-running it on an earlier commit.
 
 On the shared host nothing uses this workflow: the scripts there run under a person's account, and publish the site themselves. Leave the four secrets out, and keep no CI key in any `authorized_keys`. The account that runs `deploy.sh` with `WITH_M5A=1` needs Docker access for the devnet; take it out of the `docker` group before mainnet (`sudo gpasswd -d <account> docker`), whose scripts run with `sudo`.
 
