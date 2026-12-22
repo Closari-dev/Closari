@@ -33,7 +33,7 @@ import {
   runOrder,
 } from "./planner.ts";
 import { dayKey, LOOKBACK_DAYS, newCache, type Snapshot, takeSnapshot } from "./snapshot.ts";
-import { StuckActions } from "./stuck.ts";
+import { StuckActions, waitsForFeeds } from "./stuck.ts";
 import { DAY, isEarlyClose, State, utcDay } from "./time.ts";
 
 /** A tick starts no second action, and waits for no receipt, after this long: settleClose is tried again after at most
@@ -98,6 +98,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const old = new OldDays();
   /** By dayKey: why the last listDay was refused. */
   const refusals = new Map<string, string>();
+  /** Days whose wait for the feeds was logged. */
+  const waited = new Set<number>();
   const doneDays = new Set<string>();
   const gas = new Map<string, { count: number; max: bigint; total: bigint }>();
   const address = clients.account.address;
@@ -191,6 +193,14 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       // claimMany: a deferral backs off that account (claimKey), a payment clears it (spec §5.7).
       for (const [k, v] of claimBackoffs(a, r, backoff, now)) setBackoff(k, v);
       stuck.record(a, r, s);
+      const reopens = waitsForFeeds(a, r, now);
+      if (reopens !== null && a.kind === "listDay" && !waited.has(a.dayId)) {
+        waited.add(a.dayId);
+        log("info", "the feeds rest, and the next listing waits for them", {
+          dayId: a.dayId,
+          reopens: new Date(reopens * 1_000).toISOString(),
+        });
+      }
       if (a.kind === "listDay" && r.status !== "sent")
         refusals.set(dayKey(a.token, a.dayId), r.errorName ?? r.error ?? r.status);
     }
