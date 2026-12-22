@@ -102,7 +102,7 @@ Every alert has a code with one severity. Each service posts its alerts to a web
 - `ALERT_WEBHOOK_URL_WARN` gets the warn ones: the same day is soon enough.
 - `ALERT_WEBHOOK_URL` stands in for either of the two that is not set. An `info` alert is never posted.
 
-The body is one JSON object with `alert` (the key: the code, often followed by the token, day or market it is about), `code`, `severity`, `msg` and the alert's own fields. A webhook URL is a secret: it belongs in the env files only, and the services never log it.
+The body is one JSON object with `alert` (the key: the code, often followed by the token, day or market it is about), `code`, `severity`, `msg` and the alert's own fields. A webhook URL is a secret: it belongs in the env files only, and the services never log it. A post that fails, or that the webhook answers with an error status, is tried once more; each failure is an `alert webhook failed` line in the log.
 
 <!-- alert-table: generated from ALERT_CODES by `bun run scripts/docs/alert-table.ts --write` -->
 
@@ -120,6 +120,7 @@ The body is one JSON object with `alert` (the key: the code, often followed by t
 | `feedUnreadable` | critical | monitor | A listed asset's Chainlink proxy reverts on latestRoundData, so its days cannot settle. | Call latestRoundData on the proxy through another RPC, and while it reverts have the guardian skip the token's coming days. |
 | `feedAccessController` | critical | monitor | A listed asset's Chainlink proxy has an access controller, so the oracle may no longer read it. | Check that the oracle can still read the proxy, and if it cannot, have the guardian skip the token's coming days. |
 | `feedPhaseChange` | critical | monitor | A listed asset's Chainlink proxy moved to a new aggregator within the last day. | Check the new aggregator's earliest rounds and run the feed check (`bun run --cwd packages/core feed-check`) before the next bell. |
+| `calendar` | critical | keeper | The on-chain session of today or tomorrow differs from the NYSE table. | Compare both with the NYSE calendar, then correct the on-chain calendar through the timelock or have the guardian skip the day. |
 | `txPending` | critical | keeper | A keeper transaction has had no receipt for 60 seconds. | Look up the hash in the alert on both RPCs, and raise MAX_FEE_GWEI and restart the keeper if its fee is too low to be mined. |
 | `noAssets` | critical | indexer | The catch-up found no AssetSet event since START_BLOCK, so the indexer knows no tokens. | Set START_BLOCK to the deployment block and rebuild the tables with `bun run indexer -- --reset`. |
 | `startBlockAfterAssets` | critical | indexer | A listed token never appeared in an AssetSet event since START_BLOCK. | Set START_BLOCK to the deployment block and rebuild the tables with `bun run indexer -- --reset`. |
@@ -138,7 +139,6 @@ The body is one JSON object with `alert` (the key: the code, often followed by t
 | `feedStale` | warn | monitor | During the session, a listed asset's feed has not written a round for 20 hours. | Compare the feed's page at Chainlink with the market price, and have the guardian skip the token's next day if the feed has stopped. |
 | `feedStepAboveBand` | warn | monitor | A feed's median step over the last 5 trading days is above 125% of the asset's tie band. | Check the feed's deviation threshold at Chainlink, and widen the asset's tie band through the timelock if the threshold has changed. |
 | `multiplierPending` | warn | monitor | A listed token has a multiplier change pending for today or tomorrow. | Check the corporate action behind it, and have the guardian skip the day it takes effect. |
-| `calendar` | warn | keeper | The on-chain session of today or tomorrow differs from the NYSE table. | Compare both with the NYSE calendar, then correct the on-chain calendar through the timelock or have the guardian skip the day. |
 | `action` | warn | keeper | A keeper action failed for a reason that waiting does not cure (the key ends in the error's name), or it failed five times in a row (the key ends in `stuck`). | Top up the keeper's ETH for InsufficientFunds, check the RPC for a stuck action, and for any other error simulate the call by hand. |
 | `reverted` | warn | keeper | A keeper transaction was mined and reverted. | Look up the hash in the alert for the reason; the keeper tries the action again by itself. |
 | `listForced` | warn | keeper | The keeper listed a day at the wait deadline while steps of an earlier day were pending. | Find the pending steps named in the alert in the keeper's log and clear what holds them up. |

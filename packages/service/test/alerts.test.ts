@@ -148,6 +148,7 @@ describe("the sink's routing", () => {
         return answer ? answer() : Promise.resolve(new Response("ok"));
       }) as unknown as typeof fetch,
       clock: () => 0,
+      retryMs: 0,
     });
     /** One code of each severity. */
     const raiseEach = () => {
@@ -218,19 +219,47 @@ describe("the sink's routing", () => {
       },
     ],
   ] as [string, () => Promise<Response>][])(
-    "a post that %s is logged by error name; the URL never reaches a line",
+    "a post that %s is logged by error name and tried once more; the URL never reaches a line",
     async (_, answer) => {
       const k = setup({ ALERT_WEBHOOK_URL: BOTH }, answer);
-      k.raiseEach();
-      await Bun.sleep(1);
+      k.sink.raise("balance", null, "m");
+      await Bun.sleep(20);
       const failed = parsed(k.lines).filter((l) => l.level === "warn");
-      expect(failed.map((l) => [l.msg, l.alert, l.error])).toEqual([
-        ["alert webhook failed", "noDayFinal:0xt:5", "TypeError"],
-        ["alert webhook failed", "balance", "TypeError"],
+      expect(failed.map((l) => [l.msg, l.alert, l.error, l.attempt])).toEqual([
+        ["alert webhook failed", "balance", "TypeError", 1],
+        ["alert webhook failed", "balance", "TypeError", 2],
       ]);
+      expect(k.posts).toHaveLength(2);
       expect(k.lines.join("\n")).not.toMatch(/SECRET|hook\.example/);
     },
   );
+
+  test.each([404, 500])(
+    "a webhook that answers %d is logged and tried once more",
+    async (status) => {
+      const k = setup({ ALERT_WEBHOOK_URL: BOTH }, async () => new Response("no", { status }));
+      k.sink.raise("balance", null, "m");
+      await Bun.sleep(20);
+      const failed = parsed(k.lines).filter((l) => l.level === "warn");
+      expect(failed.map((l) => [l.msg, l.error, l.attempt])).toEqual([
+        ["alert webhook failed", `HTTP ${status}`, 1],
+        ["alert webhook failed", `HTTP ${status}`, 2],
+      ]);
+      expect(k.posts.map((p) => p.body)).toEqual([k.posts[0]?.body, k.posts[0]?.body] as never);
+    },
+  );
+
+  test("a post that gets through on the second try is not sent a third time", async () => {
+    const answers = [503, 200, 200];
+    const k = setup(
+      { ALERT_WEBHOOK_URL: BOTH },
+      async () => new Response("", { status: answers.shift() }),
+    );
+    k.sink.raise("balance", null, "m");
+    await Bun.sleep(20);
+    expect(k.posts).toHaveLength(2);
+    expect(parsed(k.lines).filter((l) => l.level === "warn")).toHaveLength(1);
+  });
 
   test("resolve ends a raised key and lets it fire again at once; the code's other keys stay", () => {
     const k = setup({});

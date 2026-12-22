@@ -40,6 +40,8 @@ export function alertWebhooks(env: Pick<EnvReader, "str">): AlertWebhooks {
 }
 
 const HOUR = 3_600;
+/** The wait before a post that failed is tried again, once. */
+const POST_RETRY_MS = 2_000;
 const keyOf = (code: AlertCode, suffix: string | null) =>
   suffix === null ? code : `${code}:${suffix}`;
 /** All that is logged of a failed post or store call: its message can hold the webhook or the database URL. */
@@ -50,6 +52,8 @@ export function createAlerts(opts: {
   webhooks?: AlertWebhooks;
   fetch?: typeof fetch;
   clock?: () => number;
+  /** The wait before a failed post's second try (default POST_RETRY_MS); tests pass 0. */
+  retryMs?: number;
 }): AlertSink {
   const last = new Map<string, number>();
   const onceSeen = new Set<string>();
@@ -60,15 +64,23 @@ export function createAlerts(opts: {
   async function post(severity: Severity, key: string, body: Record<string, unknown>) {
     const url = severity === "info" ? undefined : opts.webhooks?.[severity];
     if (!url) return;
-    try {
-      await fetchFn(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: stringifyLine(body),
-        signal: AbortSignal.timeout(5_000),
-      });
-    } catch (e) {
-      opts.log("warn", "alert webhook failed", { alert: key, error: errorName(e) });
+    for (const attempt of [1, 2]) {
+      let error: string;
+      try {
+        const r = await fetchFn(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: stringifyLine(body),
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (r.ok) return;
+        error = `HTTP ${r.status}`;
+      } catch (e) {
+        error = errorName(e);
+      }
+      // A webhook that refuses its posts would otherwise hide every alert.
+      opts.log("warn", "alert webhook failed", { alert: key, error, attempt });
+      if (attempt === 1) await Bun.sleep(opts.retryMs ?? POST_RETRY_MS);
     }
   }
 

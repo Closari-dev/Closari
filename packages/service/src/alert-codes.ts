@@ -198,7 +198,7 @@ export const ALERT_CODES = {
       "Check the corporate action behind it, and have the guardian skip the day it takes effect.",
   },
   calendar: {
-    severity: "warn",
+    severity: "critical",
     raisedBy: ["keeper"],
     meaning: "The on-chain session of today or tomorrow differs from the NYSE table.",
     action:

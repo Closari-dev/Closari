@@ -73,6 +73,7 @@ describe("ALERT_CODES", () => {
         "feedUnreadable",
         "feedAccessController",
         "feedPhaseChange",
+        "calendar",
         "txPending",
         // Ingestion that stands still or misses data, and a silent monitor.
         "noAssets",
