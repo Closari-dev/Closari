@@ -18,6 +18,9 @@ export const LOG_SPAN_INITIAL = 2_000n;
 export const LOG_SPAN_MAX = 100_000n; // the topic-filter cap (Backend §1)
 export const CLEAN_PAGES_TO_GROW = 4;
 export const NEAR_CAP_LOGS = 9_000; // the 10,000-log cap
+/** The pause before a page is tried again at half the span; it doubles up to the maximum until a page is clean. */
+const PAUSE_MS = 250;
+const PAUSE_MAX_MS = 4_000;
 
 export type LogFilter = { name: string; address?: Address[]; events: readonly AbiEvent[] };
 export type LogQuery = {
@@ -26,7 +29,8 @@ export type LogQuery = {
   fromBlock: bigint;
   toBlock: bigint;
 };
-export type GetLogs = (q: LogQuery) => Promise<Log[]>;
+/** `signal` is aborted once the page no longer waits for this request (it timed out, or another one failed). */
+export type GetLogs = (q: LogQuery, signal?: AbortSignal) => Promise<Log[]>;
 export type Page = { from: bigint; to: bigint; logs: Log[] };
 export type PagerOptions = {
   getLogs: GetLogs;
@@ -82,6 +86,7 @@ export class LogPager {
   span: bigint;
   private clean = 0;
   private stuck = 0;
+  private pauseMs = PAUSE_MS;
 
   constructor(private readonly o: PagerOptions) {
     this.span = o.initialSpan ?? LOG_SPAN_INITIAL;
@@ -92,8 +97,7 @@ export class LogPager {
     for (;;) {
       const to = from + this.span - 1n < target ? from + this.span - 1n : target;
       try {
-        const parts = await Promise.all(this.o.filters.map((f) => this.fetch(f, from, to)));
-        const logs = parts.flat();
+        const logs = await this.fetch(from, to);
         this.stuck = 0;
         this.after(logs.length);
         return { from, to, logs };
@@ -108,14 +112,21 @@ export class LogPager {
         if (this.span > 1n) {
           this.span = half(this.span);
           this.clean = 0;
+          const pause = this.pauseMs;
+          this.pauseMs = Math.min(PAUSE_MAX_MS, pause * 2);
+          await this.sleep(pause);
           continue;
         }
         this.stuck += 1;
         this.o.onUnpageable?.(from, this.stuck);
-        await (this.o.sleep ?? Bun.sleep)(Math.min(60_000, 1_000 * 2 ** Math.min(this.stuck, 6)));
+        await this.sleep(Math.min(60_000, 1_000 * 2 ** Math.min(this.stuck, 6)));
         throw new LogsUnpageableError(from);
       }
     }
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return (this.o.sleep ?? Bun.sleep)(ms);
   }
 
   private after(n: number) {
@@ -124,6 +135,7 @@ export class LogPager {
       this.clean = 0;
       return;
     }
+    this.pauseMs = PAUSE_MS;
     this.clean += 1;
     if (this.clean >= CLEAN_PAGES_TO_GROW) {
       const max = this.o.maxSpan ?? LOG_SPAN_MAX;
@@ -132,16 +144,25 @@ export class LogPager {
     }
   }
 
-  private async fetch(f: LogFilter, from: bigint, to: bigint): Promise<Log[]> {
+  /** Every filter's logs over the range. When one request fails or the time is up, all of them are aborted: nothing of
+   *  a failed page is left running beside the next try. */
+  private async fetch(from: bigint, to: bigint): Promise<Log[]> {
+    const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new PageTimeout()), this.o.timeoutMs ?? 20_000);
     });
     try {
-      return await Promise.race([
-        this.o.getLogs({ address: f.address, events: f.events, fromBlock: from, toBlock: to }),
-        limit,
-      ]);
+      const parts = this.o.filters.map((f) =>
+        this.o.getLogs(
+          { address: f.address, events: f.events, fromBlock: from, toBlock: to },
+          abort.signal,
+        ),
+      );
+      return (await Promise.race([Promise.all(parts), limit])).flat();
+    } catch (e) {
+      abort.abort();
+      throw e;
     } finally {
       clearTimeout(timer);
     }
@@ -152,17 +173,17 @@ const half = (s: bigint) => (s / 2n > 1n ? s / 2n : 1n);
 
 /** Raw `eth_getLogs` with one topic-0 OR list; decoding is left to the caller. */
 export function rawGetLogs(client: Pick<PublicClient, "request">): GetLogs {
-  return async (q) => {
+  return async (q, signal) => {
     const params = {
       address: q.address,
       topics: [q.events.map((e) => toEventSelector(e))],
       fromBlock: numberToHex(q.fromBlock),
       toBlock: numberToHex(q.toBlock),
     };
-    const raw = (await client.request({
-      method: "eth_getLogs",
-      params: [params as never],
-    })) as RpcLog[];
+    const raw = (await client.request(
+      { method: "eth_getLogs", params: [params as never] },
+      { signal },
+    )) as RpcLog[];
     return raw.map((l) => formatLog(l));
   };
 }
