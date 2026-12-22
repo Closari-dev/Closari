@@ -86,10 +86,15 @@ describe.skipIf(noPg())("the monitor's check of the next session", () => {
     await job.run(ix);
     expect(await alerts()).toEqual([]);
     now += 10;
+    // A database that is behind the chain may only lack the listing: it raises nothing.
+    ix.heads = { primary: BigInt(S.lastBlock) + 10_000n, secondary: null };
+    await job.run(ix);
+    expect(await alerts()).toEqual([]);
+    ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
     await job.run(ix);
     expect(await alerts()).toEqual([`nextDayUnlisted:${S.token}:${NEXT}:critical`]);
 
-    // A database that is behind the chain says nothing about it, and ends nothing.
+    // And it ends nothing.
     ix.heads = { primary: BigInt(S.lastBlock) + 10_000n, secondary: null };
     now = open - 60;
     await job.run(ix);

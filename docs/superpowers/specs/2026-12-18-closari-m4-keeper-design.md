@@ -44,7 +44,7 @@ M4 makes the daily cycle run without a human:
 | Hermes key header (planning) | `HERMES_API_KEY_HEADER`, default `Authorization: Bearer` (the header name is unconfirmed) |
 | USDG pause (planning) | No keeper-known error name: such reverts are alerts, rate limited to once an hour per key |
 | Late-trade alert (planning) | Covers trades seen after the keeper started |
-| Hot spare pushes (implementation) | With ACTION_DELAY_SECONDS > 0 the spare sends no processQueue, claimWithdrawal, claimMany or claimTreasury: it covers the time-critical oracle steps, settlement, distribution, sweeps, listing and its own claimBounty; the primary does the rest |
+| Hot spare pushes (implementation) | With ACTION_DELAY_SECONDS > 0 the spare sends no claimWithdrawal, claimMany or claimTreasury: it covers the time-critical oracle steps, settlement, distribution, sweeps, processQueue (since M8b: no day can be listed while a matured request waits), listing and its own claimBounty; the primary does the rest |
 | Deferred-claim discovery (implementation) | `ClaimDeferred` logs count only for markets learned from the factory's `DayListed` logs since `START_BLOCK`; this equals a `factory.isMarket` check when `START_BLOCK` is at or before the factory deploy |
 | Claim backoff (implementation) | A trader claim refused again backs off that account (`claim:<market>:<account>`), not the claimMany batch; a queue payout refused inside processQueue does not hold the queue, the receiver is retried through claimWithdrawal |
 
@@ -190,9 +190,10 @@ The first attempt sends an empty reference update; on `ReferenceUpdateRequired` 
 - Any day void, with its reason; a `TIE_ZONE` share above 10% of a day's markets.
 - A `Trade` in a block whose timestamp is at or after the market's `haltTs` (I7).
 - Hermes errors, and any 401 or 403 (the key problem).
-- The keeper's balance below `MIN_BALANCE_WEI`; a pending transaction older than 60 s.
+- The keeper's balance below `MIN_BALANCE_WEI` (critical since M8b, and below it the keeper only settles, distributes, sweeps and lists); a pending transaction older than 60 s.
 - Pool `reserved` above `RESERVED_ALERT_BPS` (default 3,500) of `navInstant`.
-- When `RPC_URL_2` is set: the two RPCs' head blocks more than 20 apart.
+- When `RPC_URL_2` is set: the two RPCs' heads 10 s or more apart for three ticks. From 30 s on the older one is not asked (M8b).
+- On the wall clock (M8b): the newest block known is more than 2 minutes old; no tick has succeeded on a current block for 5 minutes.
 - Calendar guard: today's and tomorrow's on-chain sessions differ from `@closari/core`'s NYSE table.
 - A listing made at the wait deadline (§5.6), and any action in the alert class (§6.1).
 - An action in the retry class that failed five times in a row (`action:<kind>:stuck`), until it succeeds or is no longer due.
