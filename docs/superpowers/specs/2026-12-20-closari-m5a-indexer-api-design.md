@@ -504,7 +504,7 @@ Steps:
    direct.
 5. Simulate the direct path from `owner` (balance and allowance permitting) or the signed path from the relayer
    address. A revert gives `SIMULATION_REVERTED` with the decoded error name (`Halted`, `CorporateActionVisible`,
-   `AwaitingOpen`, `LateHourCap`, `Slippage`, `PriceOutOfBounds` and so on).
+   `AwaitingOpen`, `Slippage`, `PriceOutOfBounds` and so on).
 6. Estimate gas and apply the margin (D34).
 7. Store the intent (D37).
 

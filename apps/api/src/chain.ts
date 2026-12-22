@@ -39,8 +39,6 @@ export type ApiChain = {
 };
 
 const timelockAbi = parseAbi(["function minDelay() view returns (uint256)"]);
-/** Declared by HousePool itself, not by its frozen interface (M9 H3). */
-const depositorAbi = parseAbi(["function depositor() view returns (address)"]);
 
 /** The discount (and rate) tier: how many set thresholds the mature stake reaches; unset thresholds give 0. */
 export function tierOf(mature: bigint, tiers: readonly bigint[]): number {
@@ -155,7 +153,7 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
     },
     async depositor() {
       // Immutable as well.
-      depositor ??= getAddress(await r<Address>(c.pool, depositorAbi, "depositor"));
+      depositor ??= getAddress(await r<Address>(c.pool, housePoolAbi, "depositor"));
       return depositor;
     },
   };
