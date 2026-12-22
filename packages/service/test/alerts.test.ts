@@ -191,7 +191,7 @@ describe("the sink's routing", () => {
     expect(parsed(k.lines).map((l) => [l.level, l.alert, l.code, l.severity])).toEqual([
       ["error", "noDayFinal:0xt:5", "noDayFinal", "critical"],
       ["error", "reserved", "reserved", "warn"],
-      ["error", "proofLevelSameBlock:0xt:5", "proofLevelSameBlock", "info"],
+      ["info", "proofLevelSameBlock:0xt:5", "proofLevelSameBlock", "info"],
     ]);
   });
 

@@ -95,7 +95,7 @@ describe("ALERT_CODES", () => {
         "monitorStale",
       ].sort() as AlertCode[],
     );
-    expect(of("info")).toEqual(["proofLevelSameBlock"]);
+    expect(of("info")).toEqual(["poolUnbooked", "proofLevelSameBlock"]);
   });
 
   test("meaning and action are filled in, and an action is one sentence", () => {

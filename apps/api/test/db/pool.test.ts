@@ -11,8 +11,12 @@ import { call, NOW, testDeps } from "../support.ts";
 const DAY = 86_400;
 const E6 = 1_000_000n;
 type Window = { from: number; to: number; bps: number } | null;
+type Change = {
+  navPerShareInstant: { before: string; now: string; changeBps: number | null };
+} | null;
 type Pool = {
   freeCash: string;
+  changes: { days7: Change; days30: Change; note: string };
   poolReturn: { days7: Window; days30: Window; note: string };
   dayLoss: { date: string; markets: number; budget: string } | null;
   funding: { depositor: string | null; note: string };
@@ -33,6 +37,7 @@ describe.skipIf(noPg())("the pool page's fields", () => {
   });
   beforeEach(async () => {
     await empty.sql`delete from pool_snapshots`;
+    block = 0;
   });
 
   const get = async (t: TestDb): Promise<Pool> => {
@@ -42,13 +47,13 @@ describe.skipIf(noPg())("the pool page's fields", () => {
     return ((await r.json()) as { data: Pool }).data;
   };
   let block = 0;
-  /** A snapshot `daysAgo` with this NAV over 1,000 shares; `live` traded markets widen the two NAVs. */
-  const snap = (daysAgo: number, nav: bigint, live = 0) =>
+  /** A snapshot `daysAgo` with this NAV over `shares`; `live` traded markets widen the two NAVs. */
+  const snap = (daysAgo: number, nav: bigint, live = 0, shares = 1_000n) =>
     empty.sql`insert into pool_snapshots
       (ts, read_block, trigger, missing, nav_instant, nav_deposit, total_supply, traded_live)
       values (to_timestamp(${String(NOW - daysAgo * DAY)}::double precision), ${++block}, 'tick', false,
         ${String(nav * E6)}::numeric, ${String((nav + BigInt(live) * 500n) * E6)}::numeric,
-        ${String(1_000n * E6)}::numeric, ${live})`;
+        ${String(shares * E6)}::numeric, ${live})`;
 
   test("the return runs between settled moments: an open market's best or worst case never counts", async () => {
     await snap(40, 1_000n);
@@ -60,6 +65,74 @@ describe.skipIf(noPg())("the pool page's fields", () => {
     expect(poolReturn.days7).toEqual({ from: NOW - 8 * DAY, to: NOW - DAY, bps: -200 });
     expect(poolReturn.days30).toEqual({ from: NOW - 40 * DAY, to: NOW - DAY, bps: 290 });
     expect(poolReturn.note).toContain("not annualised and not a forecast");
+  });
+
+  describe("USDG that the depositor booked without new shares is no profit", () => {
+    beforeEach(async () => {
+      await empty.sql`delete from pool_events`;
+    });
+    /** A booking `daysAgo`, after which the pool is worth `nav`. */
+    const book = async (daysAgo: number, amount: bigint, nav: bigint) => {
+      await snap(daysAgo, nav, 0, 1_000n);
+      await empty.sql`insert into pool_events (tx, log_index, block, block_hash, ts, kind, assets)
+        values (decode(lpad(${String(block)}, 64, '0'), 'hex'), 0, ${block}, decode(repeat('00', 32), 'hex'),
+          to_timestamp(${String(NOW - daysAgo * DAY)}::double precision), 'transferBooked', ${String(amount * E6)}::numeric)`;
+    };
+    const changes = async () => {
+      const { days7, days30 } = (await get(empty)).changes;
+      return [days7, days30].map((w) => w?.navPerShareInstant.changeBps ?? null);
+    };
+
+    test("the return is that of a deposit at the same moment: only what the pool won or lost after it", async () => {
+      await snap(40, 1_000n);
+      await snap(8, 1_000n);
+      await book(3, 1_000n, 2_000n);
+      await snap(1, 1_800n); // a tenth lost since the booking
+      const { poolReturn } = await get(empty);
+      expect([poolReturn.days7?.bps, poolReturn.days30?.bps]).toEqual([-1_000, -1_000]);
+      expect(poolReturn.note).toContain("booked");
+    });
+
+    test("bigger than the pool, twice in a window, and with a deposit after it: never below -100%, never a gain", async () => {
+      await snap(8, 1_000n);
+      await book(6, 9_000n, 10_000n);
+      await book(4, 10_000n, 20_000n);
+      await snap(2, 40_000n, 0, 2_000n); // 20,000 deposited for as many shares as there were
+      expect((await get(empty)).poolReturn.days7?.bps).toBe(0);
+      await snap(1, 10_000n, 0, 2_000n);
+      expect((await get(empty)).poolReturn.days7?.bps).toBe(-7_500);
+    });
+
+    test("the changes in value per share leave it out as well; both values stay as they are", async () => {
+      // The chain stub's value per share is 1.0 now.
+      await snap(31, 1_000n);
+      await book(20, 1_000n, 2_000n);
+      await snap(8, 2_000n);
+      // Before the 7 days: only the 30-day change holds the booking.
+      expect(await changes()).toEqual([-5_000, -5_000]);
+      const { days30 } = (await get(empty)).changes;
+      expect(days30?.navPerShareInstant).toMatchObject({ before: "1000000", now: "1000000" });
+      expect((await get(empty)).changes.note).toContain("booked");
+    });
+
+    test("a booking in the block of the earlier value is in that value already", async () => {
+      await book(8, 1_000n, 2_000n);
+      await snap(1, 2_000n);
+      expect((await get(empty)).poolReturn.days7?.bps).toBe(0);
+      expect(await changes()).toEqual([-5_000, null]);
+    });
+
+    test("without the pool's value at the booking nothing is measured across it", async () => {
+      await snap(31, 1_000n);
+      await book(20, 1_000n, 2_000n);
+      await empty.sql`update pool_snapshots set missing = true, nav_instant = null, nav_deposit = null
+        where read_block = ${block}`;
+      await snap(8, 2_000n);
+      await snap(1, 2_000n);
+      const { poolReturn } = await get(empty);
+      expect([poolReturn.days7?.bps, poolReturn.days30]).toEqual([0, null]);
+      expect(await changes()).toEqual([-5_000, null]);
+    });
   });
 
   test("no return before 7 days of history, and none without a settled moment inside the window", async () => {

@@ -50,7 +50,7 @@ const EXPECTED = {
   claim_events: 2,
   close_settlements: 1,
   settlement_finals: 1,
-  pool_events: 10,
+  pool_events: 11,
   fee_distributions: 1,
   router_events: 5,
   staking_events: 3,
@@ -184,6 +184,13 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
     } finally {
       await d.drop();
     }
+  });
+
+  test("a booked transfer is stored with its amount and no shares", async () => {
+    const rows = await t.sql`
+      select block::int as block, assets::text as assets, shares, account from pool_events
+      where kind = 'transferBooked'`;
+    expect([...rows]).toEqual([{ block: 18, assets: "500000000", shares: null, account: null }]);
   });
 
   test("a trade at or after haltTs is stored and raises lateTrade (I7)", async () => {

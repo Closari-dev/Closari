@@ -20,6 +20,7 @@ import {
   medianStepBps,
   poolReserve,
   poolSolvency,
+  poolUnbooked,
   secondaryDown,
   settledPhaseChangeAt,
   stepFinding,
@@ -256,6 +257,7 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
         await check("pool", async () => {
           const pool = await chain.pool(target);
           await run.raiseAndSettle("poolSolvency:", poolSolvency(pool));
+          await run.raiseAndSettle("poolUnbooked", [poolUnbooked(pool)]);
           await run.raiseAndSettle("poolReserve", [poolReserve(pool, ix.cfg.reservedAlertBps)]);
         });
       await setState(ix.sql, "indexer.lastMonitor", Math.floor(Date.now() / 1_000));

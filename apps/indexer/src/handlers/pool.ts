@@ -85,6 +85,10 @@ export const POOL_HANDLERS: Record<string, Handler> = {
     const a = argsOf(ev);
     return { receiver: a.addr("receiver"), assets: a.big("assets") };
   }),
+  /** USDG that came by a plain transfer and now counts: no account and no shares belong to it. */
+  "pool.TransferBooked": poolEvent("transferBooked", (ev) => ({
+    assets: argsOf(ev).big("amount"),
+  })),
   "pool.WithdrawClaimed": poolEvent("withdrawClaimed", (ev) => {
     const a = argsOf(ev);
     return { receiver: a.addr("receiver"), assets: a.big("assets") };

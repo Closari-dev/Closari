@@ -37,7 +37,7 @@ import {
 } from "@closari/keeper/anvil";
 import { loadConfig } from "@closari/keeper/config";
 import { MockRounds } from "@closari/keeper/mock";
-import { discoverAll, type Logger, type ServiceContracts } from "@closari/service";
+import { discoverAll, type Logger, type ServiceContracts, stringifyLine } from "@closari/service";
 import { type Address, getAbiItem, parseEventLogs } from "viem";
 import { createApp } from "../../src/app.ts";
 import { loadApiConfig } from "../../src/config.ts";
@@ -79,7 +79,7 @@ const noop = () => {};
 /** Indexer errors (a failing monitor check or job is logged at error level before any alert). */
 const ixErrors: string[] = [];
 const ixLog: Logger = (level, msg, fields) => {
-  if (level === "error") ixErrors.push(`${msg} ${JSON.stringify(fields ?? {})}`);
+  if (level === "error") ixErrors.push(`${msg} ${stringifyLine(fields ?? {})}`);
 };
 /** Stream messages received by the test's WebSocket client. */
 const streamed: Record<string, unknown>[] = [];
@@ -129,6 +129,12 @@ const until = async (pred: () => boolean | Promise<boolean>, ms = 10_000) => {
   while (!(await pred()) && Date.now() < end) await Bun.sleep(25);
   return pred();
 };
+
+/** Moves the chain to `ts` and waits until the API sees it: it uses a head again for up to 250 ms. */
+async function at(ts: number) {
+  await chain.at(ts);
+  expect(await until(async () => (await deps.chain.head()).timestamp >= ts)).toBe(true);
+}
 
 /** Keeper ticks (and indexer ticks) until 24 s of chain time pass with nothing sent. */
 async function idle(max = 40) {
@@ -391,14 +397,31 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
     await runMonitor();
   }, 300_000);
 
+  test("USDG by a plain transfer is an info until the depositor books it, and the booking is indexed", async () => {
+    const infos = async () =>
+      (
+        await a.sql`select key, resolved_at is null as open from alerts where severity = 'info'`
+      ).map((r) => [r.key, r.open]);
+    await send(chain, acct(0), c.usdg, usdgAbi, "mint", [c.pool, 500_000_000n]);
+    await runMonitor();
+    expect(await infos()).toEqual([["poolUnbooked", true]]);
+    await send(chain, DEPOSITOR, c.pool, housePoolAbi, "bookTransfer", []);
+    await runMonitor();
+    expect(await infos()).toEqual([["poolUnbooked", false]]);
+    expect(
+      (await a.sql`select assets::text as v from pool_events where kind = 'transferBooked'`).map(
+        (r) => r.v,
+      ),
+    ).toEqual(["500000000"]);
+  }, 300_000);
+
   test("the session: no trade is possible, the monitor's checks run in sync, and no alert is critical", async () => {
     const s = await session();
     const quote = () =>
       call(app, `/v1/markets/${m0}/quote?outcome=1&shares=1000000&side=sell`, { headers: CLIENT });
-    await chain.at(s.openTs - 60);
-    await Bun.sleep(300); // the API keeps a head for 250 ms
+    await at(s.openTs - 60);
     expect(await json(quote())).toMatchObject({ rampActive: true, haltTs: s.openTs });
-    await chain.at(s.openTs + 5);
+    await at(s.openTs + 5);
     await idle();
     const refused = await quote();
     expect([refused.status, await refused.json()]).toMatchObject([
