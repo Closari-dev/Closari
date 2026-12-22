@@ -2,6 +2,7 @@ import { RateLimiter } from "@closari/api/limits";
 import type { Logger } from "@closari/service";
 import { type Address, getAddress, type Hex, type TransactionSerializable, toHex } from "viem";
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
+import { DayCount } from "../src/day-count.ts";
 import { RpcError } from "../src/errors.ts";
 import type { RpcDeps } from "../src/rpc.ts";
 import { createHandler, type FaucetLike } from "../src/server.ts";
@@ -38,6 +39,7 @@ export function fakeNode(answers: Answers = {}) {
     net_version: "31337",
     eth_blockNumber: toHex(10_000),
     eth_getTransactionCount: "0x0",
+    eth_getBalance: toHex(10n ** 17n),
     eth_getCode: ([a]: unknown[]) =>
       [MARKET, FEED].some((c) => c.toLowerCase() === String(a).toLowerCase()) ? "0x6000" : "0x",
     eth_call: ([c]: unknown[]) =>
@@ -82,6 +84,8 @@ export function setup(
     rpcPerMinute: 600,
     sendPerMinute: 20,
     sendPerMinuteTotal: 120,
+    sendPerDay: 300,
+    sendPerDayTotal: 20_000,
     logRangeMax: 5_000,
     maxTxGas: 3_000_000n,
     trustedProxyCidrs: ["127.0.0.1/32"],
@@ -97,6 +101,7 @@ export function setup(
       cfg,
       node,
       limiter,
+      days: new DayCount(now),
       log,
       now,
       gate: o.gate ?? new Gate(6),
