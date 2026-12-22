@@ -1,18 +1,27 @@
 // bun run replay <command>: the settlement replay's tools (M8 spec §6).
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { safeErrorText } from "@closari/core";
+import config from "../../../contracts/config/assets.4663.json";
+import { type Asset, collect, openCache } from "./collect.ts";
 import { compare } from "./compare.ts";
 import { readDataset, verifyDataset, writeDataset } from "./dataset.ts";
 import { hints } from "./prepare.ts";
 import { replay } from "./reference.ts";
+import { checkChain, PUBLIC_RPC, pacedRpc, viemChain } from "./rpc.ts";
 import { syntheticDataset } from "./synthetic.ts";
+import { rehearsalEnd, windowEnding } from "./window.ts";
 
-const ROOT = join(import.meta.dir, "../../..");
+/** The folder that holds replay/. Set REPLAY_ROOT when this runs as one bundled file, outside the repository. */
+const ROOT = process.env.REPLAY_ROOT ?? join(import.meta.dir, "../../..");
 const DATASETS = join(ROOT, "replay/datasets");
 const OUT = join(ROOT, "replay/out");
 const USAGE = `usage: bun run replay <command>
   generate         write the synthetic dataset to replay/datasets/synthetic
   verify [id]      check one dataset in replay/datasets, or all of them
+  collect [--end <day>] [--days <n>] [--tickers <A,B>] [--max-calls <n>] [--max-archive-calls <n>]
+                   read a dataset from chain 4663; the same command goes on after an interruption
   run <id>         every step below, in order
   reference <id>   replay the dataset with @closari/core
   prepare <id>     look up the round ids the keeper would settle with
@@ -42,6 +51,112 @@ export function verify(id?: string, datasets = DATASETS): number {
     for (const line of found) console.log(`${name}: ${line}`);
   }
   return bad > 0 ? 1 : 0;
+}
+
+// ------------------------------------------------------------------ collect
+
+const assets = config.assets as Record<string, { token: string; clFeed: string }>;
+
+function assetOf(ticker: string): Asset {
+  const a = assets[ticker];
+  if (!a) throw new UsageError(`${ticker} is not in contracts/config/assets.4663.json`);
+  return {
+    ticker,
+    token: a.token as Asset["token"],
+    feed: a.clFeed as Asset["feed"],
+    tickPrice8: String(config.tickPrice8),
+    tieBandBps: config.tieBandBps,
+  };
+}
+
+/** A mistake in the command line: its own message is safe to print. */
+class UsageError extends Error {}
+
+function count(name: string, text: string): number {
+  if (!/^[1-9]\d{0,6}$/.test(text)) throw new UsageError(`--${name} needs a whole number above 0`);
+  return Number(text);
+}
+
+/** Rounds and block times come from RPC_4663, or the public RPC when it is not set. Only the token states need
+ *  RPC_4663_ARCHIVE: one call per block, two blocks a day, for all tickers together. */
+async function collectCommand(args: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      end: { type: "string" },
+      days: { type: "string", default: "30" },
+      tickers: { type: "string", default: config.tickers.join(",") },
+      "max-calls": { type: "string", default: "5000" },
+      "max-archive-calls": { type: "string", default: "200" },
+    },
+  });
+  const newest = rehearsalEnd(Math.floor(Date.now() / 1000));
+  const end = values.end ?? newest;
+  if (!/^\d{4}-\d\d-\d\d$/.test(end) || end > newest)
+    throw new UsageError(
+      `--end needs a day like ${newest}, the newest one that is closed for good`,
+    );
+  const window = windowEnding(end, count("days", values.days));
+  const chosen = values.tickers.split(",").map(assetOf);
+  const pace = { pauseMs: 200, retryMs: 1_000, log: (line: string) => console.log(line) };
+  const rpc = pacedRpc("public", process.env.RPC_4663 || PUBLIC_RPC, {
+    ...pace,
+    maxCalls: count("max-calls", values["max-calls"]),
+  });
+  const archiveUrl = process.env.RPC_4663_ARCHIVE;
+  const archive = archiveUrl
+    ? pacedRpc("archive", archiveUrl, {
+        ...pace,
+        maxCalls: count("max-archive-calls", values["max-archive-calls"]),
+      })
+    : null;
+  const id = window.end;
+  const from = window.days[0]?.iso;
+  console.log(`${id}: ${window.days.length} days from ${from}, ${chosen.length} tickers`);
+  if (!archive) console.log(`${id}: RPC_4663_ARCHIVE is not set, so token states stay unknown`);
+  try {
+    await checkChain(rpc, "public");
+    if (archive) await checkChain(archive, "archive");
+    const dataset = await collect({
+      chain: viemChain(rpc, archive),
+      window,
+      assets: chosen,
+      cache: openCache(join(OUT, id, "collected.jsonl")),
+      log: (line) => console.log(`${id}: ${line}`),
+    });
+    // Written and checked beside the results, and only then to its place: a dataset that fails never gets there.
+    const draft = join(OUT, id, "draft");
+    rmSync(draft, { recursive: true, force: true });
+    writeDataset(draft, dataset);
+    const { errors } = verifyDataset(draft);
+    for (const error of errors) console.error(`${id}: ${error}`);
+    if (errors.length > 0) return 1;
+    const place = join(DATASETS, id);
+    rmSync(place, { recursive: true, force: true });
+    writeDataset(place, dataset);
+    rmSync(draft, { recursive: true, force: true });
+    return verify(id);
+  } finally {
+    const used = archive ? `, ${archive.calls()} to the archive RPC` : "";
+    console.log(`${id}: ${rpc.calls()} calls to the public RPC${used}`);
+  }
+}
+
+/** Never the message or the cause of an error from outside: viem's carry the RPC URL, which may hold an API key. */
+async function collectSafely(args: string[]): Promise<number> {
+  try {
+    return await collectCommand(args);
+  } catch (e) {
+    const parsing =
+      e instanceof TypeError && "code" in e && String(e.code).startsWith("ERR_PARSE_");
+    if (e instanceof UsageError || parsing) {
+      console.error(`${(e as Error).message}\n${USAGE}`);
+      return 1;
+    }
+    console.error(`collect stopped: ${safeErrorText(e)}`);
+    console.error("what was read so far is kept: run the same command again to go on");
+    return 1;
+  }
 }
 
 // ------------------------------------------------------------------ the steps of a replay
@@ -126,6 +241,7 @@ async function main([command = "", ...args]: string[]): Promise<number> {
   const [id] = args;
   if (command === "generate" && args.length === 0) return generate();
   if (command === "verify" && args.length <= 1) return verify(id);
+  if (command === "collect") return collectSafely(args);
   if (id !== undefined && args.length === 1) {
     if (command === "run") return steps(id, Object.keys(STEPS));
     if (Object.hasOwn(STEPS, command)) return steps(id, [command]);

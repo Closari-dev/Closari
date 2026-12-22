@@ -75,6 +75,7 @@
       "dependencies": {
         "@closari/core": "workspace:*",
         "@closari/keeper": "workspace:*",
+        "viem": "2.58.4",
       },
     },
     "apps/site": {

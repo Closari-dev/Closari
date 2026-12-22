@@ -109,11 +109,19 @@ function parseToken(v: unknown, where: string): TokenRead {
     oraclePaused: r.oraclePaused,
   };
 }
-const parseTokenDay = (r: Row, where: string): TokenDay => ({
-  iso: String(r.iso),
-  listing: parseToken(r.listing, `${where} listing`),
-  settlement: parseToken(r.settlement, `${where} settlement`),
-});
+function parseTokenDay(r: Row, where: string): TokenDay {
+  const day = {
+    iso: String(r.iso),
+    listing: parseToken(r.listing, `${where} listing`),
+    settlement: parseToken(r.settlement, `${where} settlement`),
+  };
+  if (r.latestRounds === undefined) return day;
+  const { listing, settlement: settle } = {
+    listing: big(r.latestRounds as Row, "listing", `${where} latestRounds`),
+    settlement: big(r.latestRounds as Row, "settlement", `${where} latestRounds`),
+  };
+  return { ...day, latestRounds: { listing: String(listing), settlement: String(settle) } };
+}
 
 const readJson = (dir: string, file: string) => JSON.parse(readFileSync(join(dir, file), "utf8"));
 
@@ -139,8 +147,8 @@ export type Verdict = { errors: string[]; tokenDays: number };
 
 /** Checks the manifest, which has no hash of its own, and recomputes every hash. Then checks what a hash cannot show:
  *  gaps in the round ids, days or blocks that are missing or out of place, and a ticker without a single token-day.
- *  Rounds left out before a feed's earliest one or after its last one leave no gap: the collector has to make sure of
- *  those. */
+ *  For collected data also that each file ends where the feed did, and that the last round a block could see is the one
+ *  the proxy gave in that block. */
 export function verifyDataset(dir: string): Verdict {
   const refused = (...errors: string[]): Verdict => ({ errors, tokenDays: 0 });
   if (!existsSync(join(dir, MANIFEST))) return refused(`${MANIFEST}: missing`);
@@ -187,8 +195,9 @@ function manifestErrors(m: Manifest): string[] {
   need(RPC_KINDS.includes(m.rpcKind), "rpcKind must be none, current or archive");
   const tickers = Array.isArray(m.tickers) ? m.tickers : [];
   need(tickers.length > 0, "tickers must be a list with at least one ticker");
+  const collected = m.rpcKind === "current" || m.rpcKind === "archive";
   const seen = new Set<string>();
-  for (const { ticker, tickPrice8, tieBandBps } of tickers) {
+  for (const { ticker, tickPrice8, tieBandBps, token, feed } of tickers) {
     need(
       typeof ticker === "string" && /^[A-Z]{1,6}$/.test(ticker),
       `${ticker} is not a ticker of one to six capital letters`,
@@ -203,6 +212,11 @@ function manifestErrors(m: Manifest): string[] {
       Number.isInteger(tieBandBps) && tieBandBps >= MIN_BAND && tieBandBps <= MAX_BAND,
       `${ticker} needs a tieBandBps from ${MIN_BAND} to ${MAX_BAND}`,
     );
+    for (const [name, address] of collected ? Object.entries({ token, feed }) : [])
+      need(
+        typeof address === "string" && /^0x[0-9a-fA-F]{40}$/.test(address),
+        `${ticker} needs the address of its ${name}`,
+      );
   }
   need(m.files !== undefined && m.files !== null, "files is missing");
   for (const file of Object.keys(m.files ?? {}))
@@ -255,6 +269,54 @@ function contentErrors(d: Dataset): string[] {
     if (days.length === 0) errors.push(`${MANIFEST}: ${ticker} has no token-day to replay`);
     if (!Bun.deepEquals(isos(d.tokens[ticker]), days))
       errors.push(`${tokensFile(ticker)}: needs one line for each listed day, in order`);
+  }
+  if (errors.length === 0 && d.manifest.rpcKind !== "none")
+    for (const { ticker } of d.manifest.tickers) errors.push(...collectedErrors(d, ticker));
+  return errors;
+}
+
+/** What only collected data can prove: the edges of the walk, and the proxy's own answers in the days' blocks. */
+function collectedErrors(d: Dataset, ticker: string): string[] {
+  const errors: string[] = [];
+  const rounds = d.rounds[ticker] ?? [];
+  const walked = d.manifest.walked?.[ticker] ?? [];
+  const [from, to] = [d.manifest.window.roundsFrom, d.blocks.at(-1)?.settlement.ts ?? 0];
+  const wanted = walked.flatMap(({ phase, rounds: ends, before, after }, i) => {
+    const [first, last] = ends ?? [2, 1];
+    if (phase !== i + 1 || (first === 1) !== (before === null))
+      errors.push(`${MANIFEST}: ${ticker} phase ${phase} was not walked from its opening round`);
+    if (before !== null && before >= from)
+      errors.push(`${roundsFile(ticker)}: phase ${phase} starts too late, a round is missing`);
+    if (after !== null && after <= to)
+      errors.push(`${roundsFile(ticker)}: phase ${phase} ends too early, a round is missing`);
+    const numbers = Array.from({ length: last - first + 1 }, (_, k) => first + k);
+    return (first > 1 ? [1, ...numbers] : numbers).map((n) =>
+      settlement.roundIdOf(BigInt(phase), BigInt(n)),
+    );
+  });
+  if (
+    !Bun.deepEquals(
+      wanted,
+      rounds.map((r) => r.roundId),
+    )
+  )
+    errors.push(`${roundsFile(ticker)}: not the rounds that the manifest says were walked`);
+
+  const known = d.manifest.rpcKind === "archive";
+  for (const { iso, listing, settlement: settle, latestRounds } of d.tokens[ticker] ?? []) {
+    if (known !== (listing !== "unknown" && settle !== "unknown" && latestRounds !== undefined)) {
+      errors.push(`${tokensFile(ticker)}: ${iso} does not fit rpcKind ${d.manifest.rpcKind}`);
+      continue;
+    }
+    const blocks = d.blocks.find((b) => b.iso === iso);
+    if (!latestRounds || !blocks) continue;
+    for (const when of ["listing", "settlement"] as const) {
+      const mine = rounds.filter((r) => r.updatedAt <= blocks[when].ts).at(-1)?.roundId;
+      if (String(mine) !== latestRounds[when])
+        errors.push(
+          `${roundsFile(ticker)}: in the ${when} block of ${iso} the proxy's latest round is ${latestRounds[when]}, here it is ${mine}`,
+        );
+    }
   }
   return errors;
 }

@@ -7,6 +7,7 @@ through the contracts, and every value they give for every token-day must be the
 ```
 bun run replay generate         # write replay/datasets/synthetic
 bun run replay verify [id]      # check one dataset, or all of them
+bun run replay collect          # read a dataset from chain 4663
 bun run replay run <id>         # every step below, in order
 bun run replay reference <id>   # replay the dataset with @closari/core
 bun run replay prepare <id>     # look up the round ids the keeper would settle with
@@ -15,6 +16,32 @@ bun run replay compare <id>     # compare the two replays value by value
 ```
 
 The steps write to `replay/out/<id>/`, which git ignores.
+
+## Collecting
+
+```
+bun run replay collect [--end <day>] [--days 30] [--tickers NVDA,TSLA] [--max-calls 5000] [--max-archive-calls 200]
+```
+
+Without options: the newest 30 full trading days and every ticker of `contracts/config/assets.4663.json`.
+
+- Rounds and block times come from `RPC_4663`, or from the public RPC when it is not set. Token states come from
+  `RPC_4663_ARCHIVE`, with one call per block for all tickers: two calls for each day. Without it they stay `unknown`.
+- Calls go out one at a time with a pause after each. A failed call is tried again with growing waits. The run prints how
+  many calls it made and stops at the limits. No URL is ever printed or stored.
+- What was read is kept in `replay/out/<id>/collected.jsonl`. The same command goes on after an interruption, and a run
+  with more tickers reads only what is new.
+- A day is listed at the last block stamped at most 420 s after the bell before, and settled at the last block of the
+  earliest second from 301 s after its own bell. The chain writes several blocks in a second: after the last one, every
+  round with that `updatedAt` is there.
+- The dataset goes to `replay/datasets/<id>` only when `verifyDataset` finds nothing wrong with it.
+
+To run it where the repository is not installed, bundle it into one file and say where `replay/` is:
+
+```
+bun build apps/replay/src/cli.ts --target=bun --outfile=replay.js
+REPLAY_ROOT=. bun replay.js collect
+```
 
 ## The replays
 
@@ -55,8 +82,9 @@ The steps write to `replay/out/<id>/`, which git ignores.
 `verifyDataset` checks the manifest, which has no hash of its own: at least one ticker, none twice, every value present
 and within the contract's limits, and only paths inside the dataset. It recomputes every hash. Then it checks what a hash
 cannot show: gaps in the round ids, days or blocks that are missing or out of place, and a ticker without a single
-token-day. Rounds left out before a feed's earliest one or after its last one leave no gap, so the collector has to make
-sure of those.
+token-day. Rounds left out before a feed's earliest one or after its last one leave no gap. For collected data it
+therefore also checks the edges of the collector's walk, and that in every listing and settling block the proxy gave the
+same latest round as the dataset has.
 
 It also gives the number of token-days the dataset covers, and `verify` prints it. A step that compares results must fail
 when it has fewer.

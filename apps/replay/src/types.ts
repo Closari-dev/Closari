@@ -14,9 +14,33 @@ export type DayBlocks = { iso: string; listing: BlockRef; settlement: BlockRef }
 /** The token as it stood at the end of a block, or "unknown" when no archive node could be asked. */
 export type TokenRead = proof.TokenState | "unknown";
 /** The state at the day's two blocks. The settlement guards read the token in the settling call, not at the bell. */
-export type TokenDay = { iso: string; listing: TokenRead; settlement: TokenRead };
+export type TokenDay = {
+  iso: string;
+  listing: TokenRead;
+  settlement: TokenRead;
+  /** Collected with an archive RPC only: the latest round id that the feed's proxy gave in these two blocks. */
+  latestRounds?: { listing: string; settlement: string };
+};
 
-export type Ticker = { ticker: string; tickPrice8: string; tieBandBps: number };
+/** `token` and `feed` are the addresses on chain 4663; synthetic data has none. */
+export type Ticker = {
+  ticker: string;
+  tickPrice8: string;
+  tieBandBps: number;
+  token?: string;
+  feed?: string;
+};
+
+/** What the collector read of one phase, in the aggregator's own round numbers. Round times are `updatedAt`. */
+export type WalkedPhase = {
+  phase: number;
+  /** The earliest and the last round from `window.roundsFrom` to the last settling block; null when there is none. */
+  rounds: [number, number] | null;
+  /** The time of the round before them, null when they start with the phase's opening round. */
+  before: number | null;
+  /** The time of the round after them, null when none was written yet. */
+  after: number | null;
+};
 
 /** The winning outcome's index, why the market voided, or the factory's reason for not opening it. */
 export type Outcome = number | settlement.VoidReasonName | `SKIP_${number}`;
@@ -46,7 +70,10 @@ export type Manifest = {
   tickers: Ticker[];
   sources: { sessions: string; chainlink: string; tokens: string; blocks: string };
   collectorVersion: string;
+  /** "none": synthetic data. "current": collected without an archive RPC, so no token state is known. */
   rpcKind: "none" | "current" | "archive";
+  /** Collected data only, by ticker: every phase of the feed up to the window's end. */
+  walked?: Record<string, WalkedPhase[]>;
   /** Listed days on which one ticker got no markets: a replay must not list these token-days, and they have no token
    *  line. For synthetic data only: with an `rpcKind` other than "none", verifyDataset refuses any. */
   missed?: { ticker: string; iso: string }[];

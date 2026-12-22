@@ -378,6 +378,8 @@ describe("verifyDataset: contents that were already wrong when the hashes were t
     const missedOne = (rpcKind: Dataset["manifest"]["rpcKind"]) =>
       errorsOf((d) => {
         d.manifest.rpcKind = rpcKind;
+        const [aaa] = d.manifest.tickers;
+        if (aaa) Object.assign(aaa, { token: `0x${"1".repeat(40)}`, feed: `0x${"2".repeat(40)}` });
         d.manifest.missed = [{ ticker: "AAA", iso: "2026-11-18" }];
         d.tokens.AAA?.pop();
       });
