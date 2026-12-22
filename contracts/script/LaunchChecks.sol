@@ -12,6 +12,10 @@ interface ISafe {
     function getOwners() external view returns (address[] memory);
     function getThreshold() external view returns (uint256);
     function nonce() external view returns (uint256);
+    function getModulesPaginated(address start, uint256 pageSize)
+        external
+        view
+        returns (address[] memory modules, address next);
 }
 
 interface IFeedProxy is AggregatorV3Interface {
@@ -29,12 +33,14 @@ abstract contract LaunchChecks is CommonBase {
     /// @notice contracts/launch/input.json was written from another manifest, or from an older state of this one.
     error StaleInput(bytes32 inputHash, bytes32 manifestHash);
     error WrongSender(address sender, address expected);
-    /// @notice Every address depends on the deployer's nonce: an account that has sent anything cannot be used.
+    /// @notice Every address depends on the deployer's nonce: it must be 0, or the step at which a deploy goes on.
     error DeployerUsed(address deployer, uint256 nonce);
     /// @notice The factory stores the address of this account's contract at nonce 0 for good (plan L9).
     error StakingDeployerUsed(address stakingDeployer, uint256 nonce);
     error DelayOutsideRules(string which, uint256 delay);
     error MultisigWithoutCode(string role, address at);
+    /// @notice It is not a Safe of a known version as its signers expect it: something else could act for it.
+    error MultisigNotPlain(string role, string reason);
     error MultisigUsed(string role, uint256 nonce);
     error MultisigOwnersDiffer(string role);
     error MultisigThresholdDiffers(string role, uint256 threshold);
@@ -50,6 +56,9 @@ abstract contract LaunchChecks is CommonBase {
     /// @dev MarketFactory's scale guard, in ticks.
     int256 internal constant REF_MIN_TICKS = 20;
     int256 internal constant REF_MAX_TICKS = 1_000_000;
+    /// @dev Where a Safe keeps its guard and its fallback handler. Its implementation is in slot 0.
+    bytes32 internal constant GUARD_SLOT = keccak256("guard_manager.guard.address");
+    bytes32 internal constant HANDLER_SLOT = keccak256("fallback_manager.handler.address");
 
     /// @dev The command that starts the script gives the hash of the manifest as it is now.
     function _readInput() internal view returns (LaunchInput.Input memory i) {
@@ -65,10 +74,11 @@ abstract contract LaunchChecks is CommonBase {
         if (block.chainid != CHAIN_ID) revert WrongChain(block.chainid);
     }
 
-    function _checkDeployer(LaunchInput.Input memory i, address sender) internal view {
+    /// @dev `from` is the number of transactions that this deploy has already sent.
+    function _checkDeployer(LaunchInput.Input memory i, address sender, uint256 from) internal view {
         if (sender != i.deployer) revert WrongSender(sender, i.deployer);
         uint256 n = vm.getNonce(i.deployer);
-        if (n != 0) revert DeployerUsed(i.deployer, n);
+        if (n != from) revert DeployerUsed(i.deployer, n);
     }
 
     function _checkStakingDeployer(LaunchInput.Input memory i) internal view {
@@ -87,12 +97,14 @@ abstract contract LaunchChecks is CommonBase {
 
     // ------------------------------------------------------------------ multisigs
 
-    /// @dev D23: each multisig is an unused Safe with the manifest's owners and threshold, and the owner and guardian
-    ///      multisigs share no signer.
+    /// @dev D23: each multisig is a plain, unused Safe with the manifest's owners and threshold, and the owner and
+    ///      guardian multisigs share no signer.
     function _checkMultisigs(LaunchInput.Input memory i) internal view {
         for (uint256 k; k < i.multisigs.length; ++k) {
             LaunchInput.Multisig memory m = i.multisigs[k];
             if (m.at.code.length == 0) revert MultisigWithoutCode(m.role, m.at);
+            string memory fault = _safeFault(i.safe, m.at);
+            if (bytes(fault).length != 0) revert MultisigNotPlain(m.role, fault);
             uint256 used = ISafe(m.at).nonce();
             if (used != 0) revert MultisigUsed(m.role, used);
             if (!_sameSet(ISafe(m.at).getOwners(), m.owners)) revert MultisigOwnersDiffer(m.role);
@@ -104,6 +116,37 @@ abstract contract LaunchChecks is CommonBase {
         for (uint256 k; k < guardians.length; ++k) {
             if (_holds(owners, guardians[k])) revert SharedSigner(guardians[k]);
         }
+    }
+
+    /// @dev Whoever creates a Safe can give it a module, a guard or a fallback handler, and its nonce, owners and
+    ///      threshold do not show it. A module acts without signatures. A handler gets every unknown call from the Safe
+    ///      itself: if it were the timelock, anybody could propose through the Safe.
+    function _safeFault(LaunchInput.SafePins memory known, address at) private view returns (string memory) {
+        bool isProxy;
+        for (uint256 k; k < known.proxyCode.length; ++k) {
+            if (at.codehash == known.proxyCode[k]) isProxy = true;
+        }
+        if (!isProxy) return "its code is not that of a Safe proxy";
+        if (!_isKnown(known.implementations, _slot(at, 0))) return "its implementation is not a known Safe";
+        if (_slot(at, GUARD_SLOT) != address(0)) return "it has a guard";
+        address handler = _slot(at, HANDLER_SLOT);
+        if (handler != address(0) && !_isKnown(known.fallbackHandlers, handler)) {
+            return "it has an unknown fallback handler";
+        }
+        (address[] memory modules,) = ISafe(at).getModulesPaginated(address(1), 1);
+        if (modules.length != 0) return "it has a module";
+        return "";
+    }
+
+    function _slot(address at, bytes32 slot) private view returns (address) {
+        return address(uint160(uint256(vm.load(at, slot))));
+    }
+
+    function _isKnown(LaunchInput.Pinned[] memory list, address at) private view returns (bool) {
+        for (uint256 k; k < list.length; ++k) {
+            if (list[k].at == at && list[k].codehash == at.codehash) return true;
+        }
+        return false;
     }
 
     function _sameSet(address[] memory a, address[] memory b) internal pure returns (bool) {

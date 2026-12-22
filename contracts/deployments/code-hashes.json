@@ -1,0 +1,54 @@
+{
+  "PriorMath": {
+    "creation": "0x628f3bf39e329f680a1f16c2b0641895efe6e1b0629a36f97707597de3a1f685",
+    "runtime": "0xdd36a57d43afd297366556e18c5b493d6556bf524a4f8458560cd10a20ff89c7"
+  },
+  "MarketSettlement": {
+    "creation": "0x3ec1f7dfaa7e79e7d29bacbc92499c9ff5d7c2b07b989c1b31d49ed72c6cbcad",
+    "runtime": "0x958c27615cdbd7c3d656017d9e727e827815639f81101177992dea0869f4b5fe"
+  },
+  "LMSRMarket": {
+    "creation": "0x6eb9303f4f2ee11746d8e4967f145af697cd5446bd549f3d2086962cf64c4ad1",
+    "runtime": "0x7f93343d3c10e080d1d12fc1ee8550714a21b213004c62a450d91ad12522a50b"
+  },
+  "Timelock": {
+    "creation": "0x8f9549977fdab9599e3167353d37eee77b4ce91310bc1eb35b91c2d9e2ca8049",
+    "runtime": "0x68ae27644021357f9c91b053f780917494959b250c1a94b3888214d0c65de007"
+  },
+  "ExchangeCalendar": {
+    "creation": "0x6ed9dbdad469abe8bce48a58d0fa810c95e8546b4f5f4a9b224fc19f77c1d227",
+    "runtime": "0xea8741b763f88bb70a7ecb9dedc8221b1d6b3e08693a3f4e41556dda178641c9"
+  },
+  "StockTokenAllowList": {
+    "creation": "0x9e08ae7db7688279f26f8070fd573dd8b65240e119cd148836d09be906829fb8",
+    "runtime": "0xe1ba06e0cdd2736453b46c44ed7418849d9d15ec6d25a3011fb3707caf99f188"
+  },
+  "HousePool": {
+    "creation": "0xff2e5ed5c94ceb90408ff7a9161e70a3e9b9c9cb381519c0b7f78f460abf856e",
+    "runtime": "0x783fbcd56391c7271ccbdcf2ec2d5224e97ecbf90b467344829805958ca73b16"
+  },
+  "FeeRouter": {
+    "creation": "0x2fcbff50458637152d9591ecccc348820655bb5f4b7e5903090ee6b67844238e",
+    "runtime": "0xff0c095dfa5f317c99286488f01d885f7073e72f55d4ea68974713dc3b67fffb"
+  },
+  "SettlementOracle": {
+    "creation": "0xae09179e5afbc6998afc655f6a6a77a6c00a475f6a2b4e58735c4bfeca35ca03",
+    "runtime": "0x7bac0367f654b484524be2d18afae9250abada028a8564029f8053136e961990"
+  },
+  "MarketFactory": {
+    "creation": "0xb95e5d5499e2244f15584577eb6c70840f41a27fdd971d5a1fee32f51feeb88d",
+    "runtime": "0x53c815512f2df3b79e4bbced9cbe30878be0a402f211a990225bc6f9f8b9ebd9"
+  },
+  "DeployMainnet": {
+    "creation": "0x426fabb5ccfe61bcb448a662bbc73b2a5df87edb7203717f5ec0c8a81da01ba0",
+    "runtime": "0x20ce9c687acda4455f35cb4b98d91c968ada81567c4f4cd825d701de9b6e54bc"
+  },
+  "ClsrStaking": {
+    "creation": "0x61a5df2ef04a8ede118c63132c9459da6077287482e4c921567cb8c7ed510961",
+    "runtime": "0x0784804ba07a347fff74aa0f40dbeead121c8882372b3a5c7684dc09f563f281"
+  },
+  "DeployStaking": {
+    "creation": "0x7c784a51b492b66eb2d64844e51ae4d97701c99dcbfbadd2cfc4fb7838c080f6",
+    "runtime": "0x047e1eddfa6ad87f7833409bcf32e9e3d5796c670049a0266d21fe7d97c4cd2e"
+  }
+}

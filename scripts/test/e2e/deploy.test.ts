@@ -1,10 +1,12 @@
-// The deploy as an operator runs it, against a local node with chain id 4663: `bun run launch:deploy` in this process, forge
-// scripts unchanged, forge's own linking and broadcast. Needs `forge build` (the mocks and the build to compare with).
+// The deploy as an operator runs it, against a local node with chain id 4663: launch:deploy in this process, forge scripts
+// unchanged, forge's own linking and broadcast. `live` runs go through a server that hides that the node is anvil, and are
+// signed with a public test key of anvil's. Needs `forge build`: the mocks, and the build to compare with.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Address, type Hex, keccak256 } from "viem";
+import { type Address, createWalletClient, type Hex, http, keccak256, toHex } from "viem";
+import { mnemonicToAccount } from "viem/accounts";
 import {
   checkCode,
   deployedContracts,
@@ -17,48 +19,156 @@ import {
   deploy,
   LOCAL_DEPLOYED_PATH,
   type Options,
-  parseArgs,
+  type Repository,
 } from "../../launch/deploy.ts";
+import { runScript } from "../../launch/forge.ts";
+import { committedHashes } from "../../launch/hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "../../launch/input.ts";
-import { CONTRACTS_DIR, predict } from "../../launch/predict.ts";
+import { CONTRACTS_DIR, type Prediction, predict } from "../../launch/predict.ts";
 import { completeJson, type RawManifest, synthetic } from "../../launch/testing.ts";
-import { built, type Local, REAL_CODE, startLocal4663 } from "./chain.ts";
+import { asLiveChain, built, type Local, REAL_CODE, SAFE_CODE, startLocal4663 } from "./chain.ts";
 
 const PORT = 18611;
+const OTHER_PORT = 18612;
+const MINUTES = 60_000;
 const HOLDER = synthetic(0x71) as Address;
 const PRICE8 = 18_812_000_000n;
+const TIERS = ["1000", "10000", "100000"].map((t) => `${t}${"0".repeat(18)}`);
+/** Accounts 7 and 8 of anvil's public test mnemonic. */
+const account = (addressIndex: number) =>
+  mnemonicToAccount("test test test test test test test test test test test junk", {
+    addressIndex,
+  });
+const keyOf = (i: number) => toHex(account(i).getHdKey().privateKey as Uint8Array);
+const DEPLOYER = account(7).address;
+const STAKER = account(8).address;
+/** Another guardian multisig, for a manifest that changes. */
+const OTHER_GUARDIAN = {
+  address: synthetic(0x25) as Address,
+  owners: [0x71, 0x72, 0x73].map((b) => synthetic(b) as Address),
+  threshold: 2,
+};
 
 let node: Local;
 let folder: string;
 let path: string;
+let record: string;
 let manifest: CompleteManifest;
+let prediction: Prediction;
 let clean: Hex;
 const lines: string[] = [];
+const said = () => lines.join("\n");
+const REAL_RECORD = join(CONTRACTS_DIR, "deployments/4663.json");
+const realRecord = () => (existsSync(REAL_RECORD) ? readFileSync(REAL_RECORD, "utf8") : null);
+const recordBefore = realRecord();
 
 function writeManifest(change: (raw: RawManifest) => void = () => {}): void {
   const raw = completeJson();
+  raw.deployer = DEPLOYER;
+  raw.clsr.stakingDeployer = STAKER;
   change(raw);
   writeFileSync(path, JSON.stringify(raw));
 }
-const run = (...args: string[]) => {
-  lines.length = 0;
-  const options = parseArgs(["--manifest", path, ...args]) as Options;
-  return deploy(options, { print: (l) => lines.push(l), ask: () => null });
+const withToken = (token: Address) => (raw: RawManifest) => {
+  raw.clsr.token = token;
+  raw.clsr.holder = HOLDER;
+  raw.staking.tiers = TIERS;
 };
-const said = () => lines.join("\n");
-const nonce = (address: Address) => node.client.getTransactionCount({ address });
+const withOtherGuardian = (raw: RawManifest) => {
+  raw.multisigs.guardian = OTHER_GUARDIAN;
+};
+
+type Flags = Partial<Pick<Options, "staking" | "broadcast" | "goesOn">>;
+/** Types the phrase it is asked for. */
+const agrees = (question: string) => question.split("type: ")[1] ?? null;
+function run(
+  rpc: string,
+  signer: string[],
+  flags: Flags,
+  world: Partial<Repository> = {},
+  ask: (question: string) => string | null = agrees,
+) {
+  lines.length = 0;
+  process.env[manifest.chain.rpcEnv] = rpc;
+  const options: Options = {
+    manifest: path,
+    staking: false,
+    broadcast: false,
+    goesOn: false,
+    ...flags,
+    signer: flags.broadcast ? signer : [],
+  };
+  const repository: Repository = {
+    commit: "c0".repeat(20),
+    changed: "",
+    prediction,
+    codeHashes: committedHashes(),
+    recordPath: record,
+    ...world,
+  };
+  return deploy(options, { print: (l) => lines.push(l), ask }, repository);
+}
+const rehearse = (flags: Flags, on = node, world?: Partial<Repository>) =>
+  run(on.rpc, ["--unlocked"], flags, world);
+type Fate = Parameters<typeof asLiveChain>[1];
+async function live(flags: Flags, fate?: Fate, world?: Partial<Repository>, ask = agrees) {
+  const chain = asLiveChain(node.rpc, fate);
+  const key = keyOf(flags.staking ? 8 : 7);
+  try {
+    return await run(chain.rpc, ["--private-key", key], flags, world, ask);
+  } finally {
+    await chain.stop();
+  }
+}
+const SEND = { broadcast: true } as const;
+const GO_ON = { broadcast: true, goesOn: true } as const;
+
+const nonce = (address: Address = DEPLOYER, on = node) =>
+  on.client.getTransactionCount({ address });
+const recorded = (at = record) => JSON.parse(readFileSync(at, "utf8")) as Deployment;
+const guardian = () =>
+  node.client.readContract({
+    address: prediction.addresses.factory,
+    abi: built("MarketFactory").abi,
+    functionName: "guardian",
+  });
+/** The chain as it was before every deploy, and no record. */
+async function reset(): Promise<void> {
+  await node.test.revert({ id: clean });
+  clean = await node.test.snapshot();
+  rmSync(record, { force: true });
+  writeManifest();
+}
+/** The chain has the whole deploy, and the record says so. */
+async function expectDeployed(at = record, on = node): Promise<void> {
+  expect(await nonce(DEPLOYER, on)).toBe(11);
+  const d = recorded(at);
+  expect(d).toMatchObject(prediction);
+  expect(new Set(Object.values(d.transactions)).size).toBe(11);
+  for (const [i, hash] of Object.values(d.transactions).entries()) {
+    const tx = await on.client.getTransaction({ hash });
+    expect(tx.nonce).toBe(i);
+    if (i === 0) expect(d.block).toBe(Number(tx.blockNumber));
+  }
+  const contracts = deployedContracts(prediction.addresses, {
+    deployer: DEPLOYER,
+    guardian: readManifest(path).manifest.multisigs.guardian.address,
+  });
+  expect(await checkCode(on.client, contracts, prediction.addresses)).toEqual([]);
+}
 
 beforeAll(async () => {
   folder = mkdtempSync(join(tmpdir(), "closari-deploy-"));
   path = join(folder, "manifest.json");
+  record = join(folder, "4663.json");
   writeManifest();
   manifest = readManifest(path).manifest;
+  prediction = predict(DEPLOYER, STAKER);
   node = await startLocal4663(PORT);
-  process.env[manifest.chain.rpcEnv] = node.rpc;
   await node.prepare(manifest, PRICE8);
-  rmSync(LOCAL_DEPLOYED_PATH, { force: true });
+  await node.makeSafe(OTHER_GUARDIAN);
   clean = await node.test.snapshot();
-}, 120_000);
+}, 2 * MINUTES);
 
 afterAll(async () => {
   await node?.stop();
@@ -66,198 +176,399 @@ afterAll(async () => {
 });
 
 test("the pinned code hashes are those of the recorded runtime code", () => {
-  for (const [name, code] of Object.entries(REAL_CODE))
-    expect(keccak256(code)).toBe(PINNED[name as keyof typeof PINNED].codeHash);
+  const { safe, ...single } = PINNED;
+  for (const [name, { codeHash }] of Object.entries(single))
+    expect(keccak256(REAL_CODE[name as keyof typeof REAL_CODE])).toBe(codeHash);
+  const hash = (name: string) => keccak256(SAFE_CODE[name] as Hex);
+  expect(safe.proxyCodeHashes).toEqual([hash("proxy130"), hash("proxy141")]);
+  expect(safe.implementations.codeHashes[1]).toBe(hash("safeL2_130"));
+  expect(safe.implementations.codeHashes[3]).toBe(hash("safeL2_141"));
+  expect(safe.fallbackHandlers.codeHashes).toEqual([hash("handler130"), hash("handler141")]);
 });
 
 test("the contracts link exactly the two libraries at nonces 0 and 1", () => {
-  const names = deployedContracts(
-    predict(manifest.deployer, manifest.clsr.stakingDeployer).addresses,
-    {
-      deployer: manifest.deployer,
-      guardian: manifest.multisigs.guardian.address,
-    },
-  ).map(({ name }) => name);
+  const from = { deployer: DEPLOYER, guardian: HOLDER };
+  const names = deployedContracts(prediction.addresses, from).map(({ name }) => name);
   expect(linkedLibraries([...names, "ClsrStaking"])).toEqual(["MarketSettlement", "PriorMath"]);
 });
 
-describe("launch:deploy", () => {
-  test("simulates without sending anything", async () => {
-    expect(await run()).toBeNull();
-    expect(said()).toContain("simulated only: nothing was sent");
-    expect(await nonce(manifest.deployer)).toBe(0);
-  }, 300_000);
+describe("before anything is sent", () => {
+  test(
+    "a simulation passes and sends nothing",
+    async () => {
+      expect(await rehearse({})).toBeNull();
+      expect(said()).toContain("simulated only: nothing was sent");
+      expect(await nonce()).toBe(0);
+    },
+    5 * MINUTES,
+  );
 
-  test("stops with the script's reason, and sends nothing", async () => {
-    const { address } = manifest.multisigs.treasury;
-    await node.send(address, built("MockSafe").abi, "setNonce", [1n]);
-    await expect(run("--broadcast", "--unlocked")).rejects.toThrow("forge stopped");
-    expect(said()).toContain('MultisigUsed("treasury", 1)');
-    expect(await nonce(manifest.deployer)).toBe(0);
-    await node.test.revert({ id: clean });
-    clean = await node.test.snapshot();
-  }, 300_000);
+  test(
+    "the phrase is asked for on every chain with this id, anvil or not",
+    async () => {
+      const refuse = () => null;
+      const send = run(node.rpc, ["--unlocked"], SEND, {}, refuse);
+      await expect(send).rejects.toThrow("not confirmed: nothing was sent");
+      await expect(live(SEND, undefined, {}, refuse)).rejects.toThrow("not confirmed");
+      let question = "";
+      const listen = (q: string) => {
+        question = q;
+        return "yes";
+      };
+      await expect(live(SEND, undefined, {}, listen)).rejects.toThrow("not confirmed");
+      expect(question).toEndWith(`type: deploy to 4663 from ${DEPLOYER}`);
+      expect(said()).toContain(`guardian       ${manifest.multisigs.guardian.address}`);
+      expect(said()).toContain("behind USDG");
+      expect(await nonce()).toBe(0);
+    },
+    5 * MINUTES,
+  );
 
-  test("a broadcast that is cut off goes on with --resume", async () => {
-    // The account runs out of ETH after some of the eleven transactions.
-    await node.test.setBalance({ address: manifest.deployer, value: 12n * 10n ** 15n });
-    await expect(run("--broadcast", "--unlocked")).rejects.toThrow("--resume");
-    const sent = await nonce(manifest.deployer);
-    expect(sent).toBeGreaterThan(0);
-    expect(sent).toBeLessThan(11);
-    expect(existsSync(LOCAL_DEPLOYED_PATH)).toBe(false);
+  test(
+    "a live broadcast needs the committed prediction, a clean tree, CI's build and enough ETH",
+    async () => {
+      await expect(live(SEND, undefined, { prediction: null })).rejects.toThrow("launch:predict");
+      const changed = "M contracts/src/HousePool.sol";
+      await expect(live(SEND, undefined, { changed })).rejects.toThrow("commit this");
+      const hashes = committedHashes();
+      const HousePool = { ...hashes.HousePool, creation: "0x00" } as never;
+      const other = { codeHashes: { ...hashes, HousePool } };
+      await expect(live(SEND, undefined, other)).rejects.toThrow("HousePool has other code");
+      await expect(rehearse(SEND, node, other)).rejects.toThrow("HousePool has other code");
+      await node.test.setBalance({ address: DEPLOYER, value: 10n ** 15n });
+      await expect(live(SEND)).rejects.toThrow("run dry");
+      expect(await nonce()).toBe(0);
+      await reset();
+    },
+    5 * MINUTES,
+  );
 
-    await node.test.setBalance({ address: manifest.deployer, value: 10n ** 19n });
-    await run("--broadcast", "--resume", "--unlocked");
-    expect(await nonce(manifest.deployer)).toBe(11);
-    const d = JSON.parse(readFileSync(LOCAL_DEPLOYED_PATH, "utf8")) as Deployment;
-    expect(d).toMatchObject(predict(manifest.deployer, manifest.clsr.stakingDeployer));
-    rmSync(LOCAL_DEPLOYED_PATH);
-    await node.test.revert({ id: clean });
-    clean = await node.test.snapshot();
-  }, 300_000);
+  test(
+    "input.json of another manifest is refused by the script itself",
+    async () => {
+      const { addresses: a } = prediction;
+      const libraries = { PriorMath: a.priorMath, MarketSettlement: a.marketSettlement };
+      const other = {
+        mode: "local",
+        script: "DeployMainnet",
+        sender: DEPLOYER,
+        libraries,
+        manifestHash: keccak256("0x01"),
+        url: node.rpc,
+      } as const;
+      lines.length = 0;
+      expect(await runScript(other, 0, null, (l) => lines.push(l))).toBe(false);
+      expect(said()).toContain("StaleInput");
+    },
+    5 * MINUTES,
+  );
+});
 
-  test("deploys at the predicted addresses and records what it sent", async () => {
-    expect(await run("--broadcast", "--unlocked")).toBe(LOCAL_DEPLOYED_PATH);
-    const { deployer, clsr } = manifest;
-    const d = JSON.parse(readFileSync(LOCAL_DEPLOYED_PATH, "utf8")) as Deployment;
-    expect(d).toMatchObject(predict(deployer, clsr.stakingDeployer));
-    expect(d.manifestHash).toBe(readManifest(path).hash);
-    expect(d.commit).toMatch(/^[0-9a-f]{40}$/);
-    expect(d.staking).toBeNull();
-    expect(Object.keys(d.transactions)).toHaveLength(11);
-    expect(await nonce(deployer)).toBe(11);
-    const opening = await node.client.getTransactionReceipt({ hash: d.transactions.priorMath });
-    expect(d.block).toBe(Number(opening.blockNumber));
-  }, 300_000);
+describe("a broadcast that is cut off", () => {
+  // Every number of transactions that can be on the chain when it stops, before the last one.
+  for (let n = 0; n < 11; n++)
+    test(
+      `after ${n} transactions`,
+      async () => {
+        const upTo = (i: number) => (i < n ? "pass" : "refuse");
+        const stopped = n === 0 ? "nothing was sent" : `${n} of 11 transactions`;
+        await expect(live(SEND, upTo)).rejects.toThrow(stopped);
+        expect(await nonce()).toBe(n);
+        expect(existsSync(record)).toBe(false);
+        if (n === 0) {
+          await expect(live(GO_ON)).rejects.toThrow("nothing was sent yet");
+          await live(SEND);
+        } else {
+          await expect(live(SEND)).rejects.toThrow("go on with --continue");
+          expect(await nonce()).toBe(n);
+          await live(GO_ON);
+        }
+        await expectDeployed();
+        await reset();
+      },
+      5 * MINUTES,
+    );
 
-  test("the code on the chain is this build's, and one changed byte is found", async () => {
-    const { addresses } = predict(manifest.deployer, manifest.clsr.stakingDeployer);
-    const contracts = deployedContracts(addresses, {
-      deployer: manifest.deployer,
-      guardian: manifest.multisigs.guardian.address,
-    });
-    expect(await checkCode(node.client, contracts, addresses)).toEqual([]);
+  test(
+    "after the last answer was lost: everything is there, and --continue records it",
+    async () => {
+      const last = (i: number) => (i < 10 ? "pass" : i === 10 ? "lose" : "refuse");
+      await live(SEND, last).catch(() => {});
+      expect(await nonce()).toBe(11);
+      await live({ goesOn: true });
+      await expectDeployed();
+      await reset();
+    },
+    5 * MINUTES,
+  );
 
+  test(
+    "after an answer in the middle was lost",
+    async () => {
+      const lost = (i: number) => (i < 4 ? "pass" : i === 4 ? "lose" : "refuse");
+      await expect(live(SEND, lost)).rejects.toThrow("5 of 11 transactions");
+      await live(GO_ON);
+      await expectDeployed();
+      await reset();
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "a transaction that failed uses the deployer up",
+    async () => {
+      await expect(live(SEND, (i) => (i < 2 ? "pass" : "refuse"))).rejects.toThrow("2 of 11");
+      // The third one runs out of gas.
+      const wallet = createWalletClient({ account: DEPLOYER, transport: http(node.rpc) });
+      const hash = await wallet.sendTransaction({
+        chain: null,
+        data: "0x5b600056", // a loop without an end
+        gas: 100_000n,
+      });
+      const receipt = await node.client.waitForTransactionReceipt({ hash });
+      expect(receipt.status).toBe("reverted");
+      for (const flags of [SEND, GO_ON, {}]) {
+        const again = live(flags);
+        await expect(again).rejects.toThrow("transaction 2 (marketImpl) failed");
+        await expect(live(flags)).rejects.toThrow("The staking deployer can stay");
+      }
+      expect(await nonce()).toBe(3);
+      await reset();
+    },
+    5 * MINUTES,
+  );
+
+  test("a transaction that waits is waited for", async () => {
+    await node.test.setAutomine(false);
+    const wallet = createWalletClient({ account: DEPLOYER, transport: http(node.rpc) });
+    await wallet.sendTransaction({ chain: null, to: HOLDER, gas: 21_000n });
+    await expect(live(SEND)).rejects.toThrow("still waiting");
+    await node.test.setAutomine(true);
+    await reset();
+  });
+});
+
+describe("saved values are never sent", () => {
+  test(
+    "a simulation, another manifest, a refused broadcast: the chain gets the new manifest or nothing",
+    async () => {
+      const { treasury } = manifest.multisigs;
+      expect(await live({})).toBeNull(); // the old guardian is now in forge's record of the simulation
+      writeManifest(withOtherGuardian);
+      await node.setSafeNonce(treasury.address, 1);
+      await expect(live(SEND)).rejects.toThrow("the simulation refused the deploy");
+      expect(said()).toContain('MultisigUsed("treasury", 1)');
+      await expect(live(GO_ON)).rejects.toThrow("nothing was sent yet");
+      expect(await nonce()).toBe(0);
+      await node.setSafeNonce(treasury.address, 0);
+      await live(SEND);
+      expect(await guardian()).toBe(OTHER_GUARDIAN.address);
+      await expectDeployed();
+      await reset();
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "a manifest that changes in between is followed where it can be, and refused where the chain has the old values",
+    async () => {
+      // Three contracts know no guardian yet: the new one is taken.
+      await expect(live(SEND, (i) => (i < 3 ? "pass" : "refuse"))).rejects.toThrow("3 of 11");
+      writeManifest(withOtherGuardian);
+      await live(GO_ON);
+      expect(await guardian()).toBe(OTHER_GUARDIAN.address);
+      await expectDeployed();
+      await reset();
+
+      // After six, the timelock has the old guardian.
+      await expect(live(SEND, (i) => (i < 6 ? "pass" : "refuse"))).rejects.toThrow("6 of 11");
+      writeManifest(withOtherGuardian);
+      await expect(live(GO_ON)).rejects.toThrow("the simulation refused the deploy");
+      expect(said()).toContain("timelock: cancellers");
+      expect(await nonce()).toBe(6);
+      writeManifest();
+
+      // Other code than this manifest gives, in a contract that is there already.
+      const { calendar } = prediction.addresses;
+      const code = (await node.client.getCode({ address: calendar })) as Hex;
+      await node.test.setCode({ address: calendar, bytecode: `${code}00` });
+      await expect(live(GO_ON)).rejects.toThrow("the chain and this manifest disagree");
+      expect(await nonce()).toBe(6);
+      await node.test.setCode({ address: calendar, bytecode: code });
+      await live(GO_ON);
+      await expectDeployed();
+      await reset();
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "a rehearsal on another node in between changes nothing",
+    async () => {
+      await expect(live(SEND, (i) => (i < 5 ? "pass" : "refuse"))).rejects.toThrow("5 of 11");
+      const other = await startLocal4663(OTHER_PORT);
+      try {
+        await other.prepare(manifest, PRICE8);
+        await other.makeSafe(OTHER_GUARDIAN);
+        writeManifest(withOtherGuardian);
+        expect(await rehearse(SEND, other)).toBe(LOCAL_DEPLOYED_PATH);
+        await expectDeployed(LOCAL_DEPLOYED_PATH, other);
+        expect(await nonce()).toBe(5);
+        writeManifest();
+        expect(await live(GO_ON)).toBe(record);
+        await expectDeployed();
+        expect(await guardian()).toBe(manifest.multisigs.guardian.address);
+        expect(await nonce(DEPLOYER, other)).toBe(11);
+      } finally {
+        await other.stop();
+      }
+      await reset();
+    },
+    5 * MINUTES,
+  );
+});
+
+describe("after the deploy", () => {
+  test(
+    "the record is written once, and never over another one",
+    async () => {
+      await live(SEND);
+      await expectDeployed();
+      const written = readFileSync(record, "utf8");
+      expect(recorded().manifestHash).toBe(readManifest(path).hash);
+      expect(recorded().staking).toBeNull();
+      await expect(live(SEND)).rejects.toThrow("11 of 11 transactions");
+      await live({ goesOn: true });
+      expect(said()).toContain("recorded already");
+      expect(readFileSync(record, "utf8")).toBe(written);
+      const older = { ...recorded(), ...predict(HOLDER, STAKER) };
+      writeFileSync(record, JSON.stringify(older));
+      await expect(live({ goesOn: true })).rejects.toThrow("the record of another deploy");
+      writeFileSync(record, written);
+    },
+    5 * MINUTES,
+  );
+
+  test("one changed byte on the chain is found and named", async () => {
+    const { addresses } = prediction;
+    const from = { deployer: DEPLOYER, guardian: manifest.multisigs.guardian.address };
+    const contracts = deployedContracts(addresses, from);
     const code = (await node.client.getCode({ address: addresses.pool })) as Hex;
     const at = 5_000;
-    const other = code.slice(2 + 2 * at, 4 + 2 * at) === "00" ? "01" : "00";
-    const changed = `${code.slice(0, 2 + 2 * at)}${other}${code.slice(4 + 2 * at)}` as Hex;
-    await node.test.setCode({ address: addresses.pool, bytecode: changed });
+    const byte = code.slice(2 + 2 * at, 4 + 2 * at);
+    const other = byte === "00" ? "01" : "00";
+    const bytecode = `${code.slice(0, 2 + 2 * at)}${other}${code.slice(4 + 2 * at)}` as Hex;
+    await node.test.setCode({ address: addresses.pool, bytecode });
     const [found, ...more] = await checkCode(node.client, contracts, addresses);
+    await node.test.setCode({ address: addresses.pool, bytecode: code });
     expect(more).toEqual([]);
     expect(found?.contract).toBe("HousePool");
     expect(found?.what).toBe(`code at offset ${at}`);
-    expect(found?.expected.slice(0, 4)).toBe(`0x${code.slice(2 + 2 * at, 4 + 2 * at)}`);
+    expect(found?.expected.slice(0, 4)).toBe(`0x${byte}`);
     expect(found?.actual.slice(0, 4)).toBe(`0x${other}`);
-    await node.test.setCode({ address: addresses.pool, bytecode: code });
-
-    // Another guardian in the manifest than on the chain: the immutable is named.
-    const wrong = deployedContracts(addresses, { deployer: manifest.deployer, guardian: HOLDER });
-    const [guardian] = await checkCode(node.client, wrong, addresses);
-    expect(guardian?.contract).toBe("MarketFactory");
-    expect(guardian?.what).toContain("the immutable guardian");
+    const wrong = deployedContracts(addresses, { ...from, guardian: HOLDER });
+    const [differs] = await checkCode(node.client, wrong, addresses);
+    expect(differs?.contract).toBe("MarketFactory");
+    expect(differs?.what).toContain("the immutable guardian");
   });
 
-  test("the checks after the deploy pass on it", async () => {
-    const p = Bun.spawnSync(
-      ["forge", "test", "--match-path", "test/fork/PostDeploy.t.sol", "-vv"],
-      {
-        cwd: CONTRACTS_DIR,
-        env: {
-          ...process.env,
-          RPC_4663: node.rpc,
-          DEPLOYMENT_FILE: "deployments/local/4663.json",
-          REQUIRE_DEPLOYMENT: "true",
+  test(
+    "PostDeploy passes on it",
+    () => {
+      // The record of the live run, where forge may read it.
+      writeFileSync(LOCAL_DEPLOYED_PATH, readFileSync(record));
+      const p = Bun.spawnSync(
+        ["forge", "test", "--match-path", "test/fork/PostDeploy.t.sol", "-vv"],
+        {
+          cwd: CONTRACTS_DIR,
+          env: {
+            ...process.env,
+            RPC_4663: node.rpc,
+            DEPLOYMENT_FILE: "deployments/local/4663.json",
+            REQUIRE_DEPLOYMENT: "true",
+          },
         },
-      },
-    );
-    const out = p.stdout.toString();
-    expect(out).toContain("7 passed; 0 failed; 1 skipped"); // the reserved staking address is empty
-    expect(p.exitCode).toBe(0);
-  }, 300_000);
-
-  test("a node that is not anvil counts as the live chain", async () => {
-    // The same chain behind a server that does not know anvil's own methods.
-    const live = Bun.serve({
-      port: 0,
-      fetch: async (request) => {
-        const body = await request.text();
-        if (body.includes("anvil_nodeInfo"))
-          return Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "no" } });
-        const headers = { "content-type": "application/json" };
-        return fetch(node.rpc, { method: "POST", body, headers });
-      },
-    });
-    process.env[manifest.chain.rpcEnv] = `http://127.0.0.1:${live.port}`;
-    try {
-      await expect(run("--broadcast", "--unlocked")).rejects.toThrow("only on a local anvil node");
-      await expect(run("--broadcast", "--ledger")).rejects.toThrow("4663.predicted.json");
-      expect(lines).toEqual([]);
-    } finally {
-      process.env[manifest.chain.rpcEnv] = node.rpc;
-      await live.stop(true);
-    }
-  });
-
-  test("a second deploy from the same account is refused", async () => {
-    await expect(run()).rejects.toThrow("the simulation refused the deploy");
-    expect(said()).toContain("DeployerUsed");
-  }, 300_000);
-
-  test("--resume records a finished broadcast again", async () => {
-    const before = readFileSync(LOCAL_DEPLOYED_PATH, "utf8");
-    rmSync(LOCAL_DEPLOYED_PATH);
-    await run("--broadcast", "--resume", "--unlocked");
-    expect(readFileSync(LOCAL_DEPLOYED_PATH, "utf8")).toBe(before);
-    expect(await nonce(manifest.deployer)).toBe(11);
-  }, 300_000);
+      );
+      // The reserved staking address is empty.
+      expect(p.stdout.toString()).toContain("7 passed; 0 failed; 1 skipped");
+      expect(p.exitCode).toBe(0);
+    },
+    5 * MINUTES,
+  );
 });
 
-describe("launch:deploy --staking", () => {
+describe("staking", () => {
   let token: Address;
+  const STAKING = { staking: true } as const;
 
   test("waits for $CLSR", async () => {
-    await expect(run("--staking")).rejects.toThrow("$CLSR is not launched yet");
+    await expect(live(STAKING)).rejects.toThrow("$CLSR is not launched yet");
   });
 
-  test("puts ClsrStaking at the reserved address and records its code hash", async () => {
-    token = await node.create("ClsrToken", [10n ** 27n, HOLDER]);
-    writeManifest((raw) => {
-      raw.clsr.token = token;
-      raw.clsr.holder = HOLDER;
-      raw.staking.tiers = [
-        "1000000000000000000000",
-        "10000000000000000000000",
-        "100000000000000000000000",
-      ];
-    });
-    const record = readFileSync(LOCAL_DEPLOYED_PATH, "utf8");
-    rmSync(LOCAL_DEPLOYED_PATH);
-    await expect(run("--staking", "--broadcast", "--unlocked")).rejects.toThrow("comes before");
-    expect(await nonce(manifest.clsr.stakingDeployer)).toBe(0);
-    writeFileSync(LOCAL_DEPLOYED_PATH, record);
-    await run("--staking", "--broadcast", "--unlocked");
-    const d = JSON.parse(readFileSync(LOCAL_DEPLOYED_PATH, "utf8")) as Deployment;
-    const { addresses } = predict(manifest.deployer, manifest.clsr.stakingDeployer);
-    expect(d).toMatchObject(predict(manifest.deployer, manifest.clsr.stakingDeployer));
-    expect(d.staking?.token.toLowerCase()).toBe(token.toLowerCase());
-    // The build of `forge build` and the linked one that was deployed give the same hash.
+  test(
+    "takes the token of the manifest as it is now, not that of an earlier simulation",
+    async () => {
+      const wrong = await node.create("ClsrToken", [10n ** 27n, HOLDER]);
+      token = await node.create("ClsrToken", [10n ** 27n, HOLDER]);
+      writeManifest(withToken(wrong));
+      expect(await live(STAKING)).toBeNull();
+      writeManifest(withToken(token));
+      const refused = live({ ...STAKING, ...SEND }, () => "refuse");
+      await expect(refused).rejects.toThrow("nothing was sent");
+      await expect(live({ ...STAKING, ...GO_ON })).rejects.toThrow("nothing was sent yet");
+
+      let question = "";
+      const listen = (q: string) => {
+        question = q;
+        return agrees(q);
+      };
+      const before = recorded();
+      await live({ ...STAKING, ...SEND }, undefined, {}, listen);
+      expect(question).toContain(token); // a copy of the token has the same symbol
+      const { staking, ...main } = recorded();
+      expect(main as unknown).toEqual({ ...before, staking: undefined } as unknown);
+      expect(staking?.token.toLowerCase()).toBe(token.toLowerCase());
+    },
+    5 * MINUTES,
+  );
+
+  test("has the code hash that the services will ask for", async () => {
+    const { addresses } = prediction;
+    // The build of `forge build` and the linked one that was sent give the same hash.
     const hash = stakingCodeHash(token, addresses.timelock);
-    expect(d.staking?.codeHash).toBe(hash);
-    expect(keccak256((await node.client.getCode({ address: addresses.staking })) as Hex)).toBe(
-      hash,
-    );
+    expect(recorded().staking?.codeHash).toBe(hash);
+    const code = await node.client.getCode({ address: addresses.staking });
+    expect(keccak256(code as Hex)).toBe(hash);
     expect(stakingCodeHash(HOLDER, addresses.timelock)).not.toBe(hash);
     const contract = stakingContract(addresses.staking, token, addresses.timelock);
     expect(await checkCode(node.client, [contract], addresses)).toEqual([]);
+  });
 
-    // A --resume of the finished main deploy changes nothing in the record.
-    await run("--broadcast", "--resume", "--unlocked");
-    expect(JSON.parse(readFileSync(LOCAL_DEPLOYED_PATH, "utf8"))).toEqual(d);
-  }, 300_000);
+  test(
+    "--continue checks it again; a record without it gets it back",
+    async () => {
+      const { staking } = recorded();
+      await live({ ...STAKING, goesOn: true });
+      expect(said()).toContain("recorded already");
+      writeFileSync(record, JSON.stringify({ ...recorded(), staking: null }));
+      await live({ ...STAKING, goesOn: true });
+      expect(recorded().staking).toEqual(staking as never);
+      // The main deploy, looked at once more, keeps it.
+      await live({ goesOn: true });
+      expect(recorded().staking).toEqual(staking as never);
+      rmSync(record);
+      await expect(live({ ...STAKING, goesOn: true })).rejects.toThrow("comes before");
+    },
+    5 * MINUTES,
+  );
+
+  test("an address that another transaction used up is lost, and it says so", async () => {
+    await node.test.setCode({ address: prediction.addresses.staking, bytecode: "0x" });
+    const again = live({ ...STAKING, ...SEND });
+    await expect(again).rejects.toThrow("is lost for good");
+  });
 });
 
-test("no record of a local deploy stands where the real one goes", () => {
-  expect(existsSync(join(CONTRACTS_DIR, "deployments/4663.json"))).toBe(false);
+test("the record of the real deploy was not touched", () => {
+  expect(realRecord()).toBe(recordBefore);
 });

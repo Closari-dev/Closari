@@ -20,26 +20,16 @@ import {
   parseAbi,
   size,
 } from "viem";
+import { type Artifact, readArtifact } from "./hashes.ts";
 import { PINNED, readManifest } from "./input.ts";
 import { type Addresses, CONTRACTS_DIR } from "./predict.ts";
 
 type Ref = { start: number; length: number };
-export type Artifact = {
-  deployedBytecode: {
-    object: string;
-    linkReferences: Record<string, Record<string, Ref[]>>;
-    immutableReferences?: Record<string, Ref[]>;
-  };
-};
 /** An immutable: its getter, or a name in words when it has none, and the value it must hold. */
 type Immutable = { name: string; value: Hex; getter: boolean };
 export type Contract = { name: string; at: Address; immutables: Immutable[] };
 export type Mismatch = { contract: string; what: string; expected: string; actual: string };
 type LibraryAddresses = { PriorMath: Address; MarketSettlement: Address };
-
-/** Reads an artefact of `forge build`. `out` is the build folder. */
-export const readArtifact = (name: string, out = join(CONTRACTS_DIR, "out")): Artifact =>
-  JSON.parse(readFileSync(join(out, `${name}.sol`, `${name}.json`), "utf8")) as Artifact;
 
 const read = (name: string, value: Hex): Immutable => ({ name, value, getter: true });
 
@@ -124,7 +114,7 @@ type Expected = { code: Hex; slots: (Ref & { name: string })[] };
 /** The runtime code that this build gives `contract` on the chain, and where in it each immutable lies. */
 export function expectedCode(
   contract: Contract,
-  artifact: Artifact,
+  artifact: Pick<Artifact, "deployedBytecode">,
   libraries: LibraryAddresses,
 ): Expected {
   const { object, linkReferences, immutableReferences } = artifact.deployedBytecode;

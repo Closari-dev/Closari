@@ -47,6 +47,13 @@ library LaunchInput {
         uint256 haltSeconds;
     }
 
+    /// @dev The Safe contracts of versions 1.3.0 and 1.4.1 that a multisig may be made of.
+    struct SafePins {
+        bytes32[] proxyCode;
+        Pinned[] implementations;
+        Pinned[] fallbackHandlers;
+    }
+
     struct Input {
         bytes32 manifestHash;
         address deployer;
@@ -59,6 +66,7 @@ library LaunchInput {
         Pinned permit2;
         Pinned beacon;
         Pinned stockToken; // the NVDA token: every genuine stock token shares its proxy code
+        SafePins safe;
         Asset[] assets;
         Signed signed;
     }
@@ -95,6 +103,11 @@ library LaunchInput {
         i.permit2 = _pinned(json, ".pinned.permit2");
         i.beacon = _pinned(json, ".pinned.beacon");
         i.stockToken = _pinned(json, ".pinned.stockToken");
+        i.safe = SafePins({
+            proxyCode: vm.parseJsonBytes32Array(json, ".pinned.safe.proxyCodeHashes"),
+            implementations: pinnedList(json, ".pinned.safe.implementations"),
+            fallbackHandlers: pinnedList(json, ".pinned.safe.fallbackHandlers")
+        });
         i.multisigs = _multisigs(json);
         i.assets = _assets(json);
         i.signed = Signed({
@@ -111,6 +124,15 @@ library LaunchInput {
             at: vm.parseJsonAddress(json, string.concat(key, ".address")),
             codehash: vm.parseJsonBytes32(json, string.concat(key, ".codeHash"))
         });
+    }
+
+    function pinnedList(string memory json, string memory key) internal pure returns (Pinned[] memory list) {
+        address[] memory at = vm.parseJsonAddressArray(json, string.concat(key, ".addresses"));
+        bytes32[] memory codehash = vm.parseJsonBytes32Array(json, string.concat(key, ".codeHashes"));
+        list = new Pinned[](at.length);
+        for (uint256 k; k < at.length; ++k) {
+            list[k] = Pinned(at[k], codehash[k]);
+        }
     }
 
     function _multisigs(string memory json) private pure returns (Multisig[] memory list) {

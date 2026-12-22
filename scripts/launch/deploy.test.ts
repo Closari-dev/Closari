@@ -6,33 +6,42 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Address, type Hex, keccak256, pad, stringToHex, zeroAddress } from "viem";
 import scanned from "../../contracts/deployments/4663-assets.json";
+import { type Contract, checkCode, compareCode, deployedContracts, expectedCode } from "./code.ts";
 import {
-  type Artifact,
-  type Contract,
-  checkCode,
-  compareCode,
-  deployedContracts,
-  expectedCode,
-} from "./code.ts";
-import {
+  checkFunds,
   confirm,
   confirmation,
-  copyLines,
   deploy,
   isAnvil,
+  linkedProblems,
   liveProblem,
   type Options,
   parseArgs,
-  sentTransactions,
 } from "./deploy.ts";
+import {
+  broadcastFolder,
+  buildFolder,
+  cleanEnvironment,
+  copyLines,
+  environmentProblem,
+} from "./forge.ts";
+import { type Artifact, codeHashes, hashProblems, linkedCreation } from "./hashes.ts";
 import { type CompleteManifest, launchInput, PINNED, readManifest } from "./input.ts";
 import { predict, STEPS, samePrediction } from "./predict.ts";
+import {
+  type DeployStep,
+  findTransactions,
+  mainSteps,
+  nextAction,
+  readProgress,
+} from "./progress.ts";
 import { completeJson, type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
 
 const address = (byte: number) => synthetic(byte) as Address;
 const DEPLOYER = address(0x11);
 const STAKER = address(0x12);
 const TOKEN = address(0x99);
+const HOLDER = address(0x71);
 const PREDICTED = predict(DEPLOYER, STAKER);
 
 let folder: string;
@@ -113,8 +122,8 @@ describe("the command line", () => {
       broadcast: true,
       signer: ["--ledger", "--mnemonic-derivation-paths", "m/44'/60'/0'/0/3"],
     });
-    expect(parseArgs(["--broadcast", "--resume", "--account", "deployer"])).toMatchObject({
-      resume: true,
+    expect(parseArgs(["--broadcast", "--continue", "--account", "deployer"])).toMatchObject({
+      goesOn: true,
       signer: ["--account", "deployer"],
     });
   });
@@ -127,45 +136,132 @@ describe("the command line", () => {
     expect(parseArgs(["--broadcast"])).toContain("needs one signer");
     expect(parseArgs(["--broadcast", "--ledger", "--trezor"])).toContain("needs one signer");
     expect(parseArgs(["--ledger"])).toContain("goes with --broadcast");
-    expect(parseArgs(["--resume"])).toContain("goes with --broadcast");
+    // Forge's own --resume sends saved transactions without any check: it is not passed on.
+    expect(parseArgs(["--broadcast", "--resume", "--ledger"])).toContain("unknown argument");
     expect(parseArgs(["--broadcast", "--account"])).toContain("needs a value");
     expect(parseArgs(["--manifest", "--staking"])).toContain("needs a value");
   });
 });
 
 describe("a broadcast to the live chain", () => {
-  const live = {
-    signer: ["--ledger"],
-    prediction: PREDICTED,
-    committed: PREDICTED,
-    changed: "",
-  };
+  const repository = { prediction: PREDICTED, changed: "" };
+  const problem = (change: object, signer = ["--ledger"]) =>
+    liveProblem(signer, PREDICTED, { ...repository, ...change });
 
   test("needs a reviewed prediction and a commit", () => {
-    expect(liveProblem(live)).toBeNull();
-    expect(liveProblem({ ...live, signer: ["--unlocked"] })).toContain("local anvil node");
-    expect(liveProblem({ ...live, committed: null })).toContain("launch:predict");
-    expect(liveProblem({ ...live, committed: predict(STAKER, DEPLOYER) })).toContain("other");
-    const changed = "M contracts/src/HousePool.sol";
-    expect(liveProblem({ ...live, changed })).toContain(changed);
+    expect(problem({})).toBeNull();
+    expect(problem({}, ["--unlocked"])).toContain("local anvil node");
+    expect(problem({ prediction: null })).toContain("launch:predict");
+    expect(problem({ prediction: predict(STAKER, DEPLOYER) })).toContain("other deployers");
+    const changed = "M packages/core/src/index.ts";
+    expect(problem({ changed })).toContain(changed);
     // The staking deploy may follow before the record of the main one is committed.
-    expect(liveProblem({ ...live, changed: "?? contracts/deployments/4663.json" })).toBeNull();
+    expect(problem({ changed: "?? contracts/deployments/4663.json" })).toBeNull();
     const predicted = "?? contracts/deployments/4663.predicted.json";
-    expect(liveProblem({ ...live, changed: predicted })).toContain("commit this");
+    expect(problem({ changed: predicted })).toContain("commit this");
   });
 
-  test("needs the phrase, typed in full", () => {
+  test("needs the phrase, typed in full; it names what is sent", () => {
+    const run = { local: false, sender: DEPLOYER, token: null, sent: 0 };
+    const phrases = [
+      confirmation(run),
+      confirmation({ ...run, local: true }),
+      confirmation({ ...run, sent: 4 }),
+      confirmation({ ...run, sender: STAKER }),
+      confirmation({ ...run, sender: STAKER, token: TOKEN }),
+      confirmation({ ...run, sender: STAKER, token: HOLDER }),
+    ];
+    expect(new Set(phrases).size).toBe(phrases.length);
+    expect(phrases[4]).toContain(TOKEN);
+    const [phrase = ""] = phrases;
     const asked: string[] = [];
     const answer = (text: string | null) => (question: string) => {
       asked.push(question);
       return text;
     };
-    const phrase = confirmation(DEPLOYER, false);
-    expect(phrase).toContain(DEPLOYER);
     expect(() => confirm(phrase, answer(phrase))).not.toThrow();
     expect(asked[0]).toContain(phrase);
-    for (const wrong of [null, "", "y", "yes", phrase.slice(0, -1), confirmation(DEPLOYER, true)])
+    for (const wrong of [null, "", "y", "yes", phrase.slice(0, -1), ...phrases.slice(1)])
       expect(() => confirm(phrase, answer(wrong))).toThrow("nothing was sent");
+  });
+
+  test("needs twice the gas of the simulation", async () => {
+    const client = (balance: bigint) =>
+      ({ getGasPrice: async () => 5n, getBalance: async () => balance }) as never;
+    await checkFunds(client(1_000n), DEPLOYER, 100n);
+    await expect(checkFunds(client(999n), DEPLOYER, 100n)).rejects.toThrow("run dry");
+  });
+});
+
+describe("forge", () => {
+  test("builds with the settings of foundry.toml alone", () => {
+    expect(environmentProblem({ PATH: "x", RPC_4663: "x" }, false)).toBeNull();
+    expect(environmentProblem({ FOUNDRY_OPTIMIZER_RUNS: "1" }, false)).toContain("FOUNDRY_OPT");
+    expect(environmentProblem({ foundry_profile: "x", DAPP_SRC: "x" }, false)).toContain(
+      "DAPP_SRC",
+    );
+    expect(environmentProblem({}, true)).toContain("contracts/.env");
+    const env = { Path: "p", HOME: "h", ETH_RPC_URL: "u", PRIVATE_KEY: "k", TEMP: undefined };
+    expect(cleanEnvironment(env)).toEqual({ Path: "p", HOME: "h" });
+  });
+
+  test("keeps rehearsals and live runs apart", () => {
+    const folders = (["live", "local"] as const).flatMap((mode) => [
+      buildFolder(mode, "plain"),
+      buildFolder(mode, "linked"),
+      broadcastFolder(mode),
+    ]);
+    expect(new Set(folders).size).toBe(6);
+    for (const f of folders) expect(folders.filter((g) => g.startsWith(f))).toEqual([f]);
+  });
+});
+
+describe("the build", () => {
+  const PLACE = `__$${"0".repeat(34)}$__`;
+  const links = { "src/lib/PriorMath.sol": { PriorMath: [{ start: 1, length: 20 }] } };
+  const write = (out: string, name: string, object: string, linkReferences = links) =>
+    Bun.write(
+      join(folder, out, `${name}.sol/${name}.json`),
+      JSON.stringify({
+        bytecode: { object: `0x${object}`, linkReferences },
+        deployedBytecode: { object: `0x${object}`, linkReferences },
+      }),
+    );
+  const LIBRARY = address(0xa1);
+  const libraries = { PriorMath: LIBRARY, MarketSettlement: TOKEN };
+
+  test("is compared with the committed hashes, creation and runtime, name by name", async () => {
+    await write("build", "HousePool", "6001");
+    await write("build", "FeeRouter", "6002");
+    const names = ["HousePool", "FeeRouter"];
+    const hashes = codeHashes(join(folder, "build"), names);
+    expect(hashProblems(hashes, hashes)).toEqual([]);
+    const { HousePool, FeeRouter } = hashes as Record<string, { creation: Hex; runtime: Hex }>;
+    const other = { ...HousePool, runtime: "0x00" } as never;
+    expect(hashProblems({ HousePool: other, FeeRouter } as never, hashes)).toEqual([
+      "HousePool has other code",
+    ]);
+    const creation = { ...HousePool, creation: "0x00" } as never;
+    expect(hashProblems(hashes, { HousePool: creation, FeeRouter } as never)).toHaveLength(1);
+    expect(hashProblems({ FeeRouter } as never, hashes)).toEqual(["HousePool is not in the build"]);
+    expect(hashProblems(hashes, { FeeRouter } as never)[0]).toContain("is not in contracts/");
+  });
+
+  test("is what forge sends, with the libraries' addresses filled in and nothing else", async () => {
+    await write("plain", "HousePool", `60${PLACE}00`);
+    await write("linked", "HousePool", `60${LIBRARY.slice(2)}00`, {} as never);
+    const check = () =>
+      linkedProblems(["HousePool"], libraries, join(folder, "plain"), join(folder, "linked"));
+    expect(check()).toEqual([]);
+    await write("linked", "HousePool", `60${LIBRARY.slice(2)}01`, {} as never);
+    expect(check()).toEqual(["HousePool"]);
+    await write("linked", "HousePool", `60${TOKEN.slice(2)}00`, {} as never);
+    expect(check()).toEqual(["HousePool"]);
+    const strange = { bytecode: { object: PLACE, linkReferences: { x: { Other: [] } } } };
+    expect(linkedCreation(strange as never, libraries)).toBe(PLACE);
+    const unknown = { x: { Other: [{ start: 0, length: 20 }] } };
+    const artifact = { bytecode: { object: PLACE, linkReferences: unknown } } as never;
+    expect(() => linkedCreation(artifact, libraries)).toThrow("the library Other");
   });
 });
 
@@ -191,6 +287,9 @@ describe("deploy", () => {
       raw.chain.rpcEnv = "RPC_OF_THIS_TEST";
     });
     await expect(run(path)).rejects.toThrow("RPC_OF_THIS_TEST is not set");
+    process.env.FOUNDRY_OF_THIS_TEST = "x";
+    await expect(run(path)).rejects.toThrow("unset FOUNDRY_OF_THIS_TEST");
+    delete process.env.FOUNDRY_OF_THIS_TEST;
     const other = Bun.serve({
       port: 0,
       fetch: async (r) => Response.json({ jsonrpc: "2.0", id: (await r.json()).id, result: "0x1" }),
@@ -223,56 +322,116 @@ describe("deploy", () => {
   });
 });
 
-describe("what was sent", () => {
-  const { addresses } = PREDICTED;
-  const expected = [
-    { name: "priorMath", creates: addresses.priorMath },
-    { name: "timelockInitialize", creates: null, calls: addresses.timelock },
-  ];
-  type Sent = {
-    from: Address;
-    nonce: number;
-    to: Address | null;
-    made: Address | null;
-    ok: boolean;
+describe("how far a deploy has come", () => {
+  const steps = mainSteps(PREDICTED.addresses, { deployer: DEPLOYER, guardian: address(0x22) });
+  type Chain = { latest: number; pending?: number; without?: number[]; delay?: bigint };
+  const at = ({ latest, pending = latest, without = [], delay = 0n }: Chain) => {
+    const missing = without.map((i) => steps[i]?.creates?.at);
+    return readProgress(
+      {
+        getTransactionCount: async ({ blockTag }: { blockTag: string }) =>
+          blockTag === "pending" ? pending : latest,
+        getCode: async ({ address: a }: { address: Address }) =>
+          missing.includes(a) ? undefined : "0x60",
+        readContract: async () => delay,
+      } as never,
+      DEPLOYER,
+      steps,
+    );
   };
-  const good: Sent[] = [
+  const main = { goesOn: false, staking: false };
+
+  test("is read from the chain", async () => {
+    expect(steps.map(({ key }) => key)).toEqual([...STEPS]);
+    expect(steps.map(({ creates }) => creates === null)).toEqual(STEPS.map((_, i) => i === 4));
+    expect(await at({ latest: 0 })).toEqual({ state: "sent", steps: 0 });
+    expect(await at({ latest: 7 })).toEqual({ state: "sent", steps: 7 });
+    expect(await at({ latest: 11 })).toEqual({ state: "sent", steps: 11 });
+    expect(await at({ latest: 13 })).toEqual({ state: "sent", steps: 11 }); // it sent its ETH on
+    expect(await at({ latest: 3, pending: 4 })).toEqual({ state: "pending" });
+    expect(await at({ latest: 7, without: [6] })).toEqual({ state: "failed", step: 6 });
+    expect(await at({ latest: 7, without: [7] })).toEqual({ state: "sent", steps: 7 });
+    expect(await at({ latest: 5, delay: 2n ** 256n - 1n })).toEqual({ state: "failed", step: 4 });
+    expect(await at({ latest: 4, delay: 2n ** 256n - 1n })).toEqual({ state: "sent", steps: 4 });
+  });
+
+  test("says what to do", () => {
+    const next = (progress: Parameters<typeof nextAction>[0], run = main) =>
+      nextAction(progress, steps, run);
+    const goesOn = { ...main, goesOn: true };
+    expect(next({ state: "sent", steps: 0 })).toBeNull();
+    expect(next({ state: "sent", steps: 0 }, goesOn)).toContain("nothing was sent yet");
+    expect(next({ state: "sent", steps: 3 })).toContain("3 of 11");
+    expect(next({ state: "sent", steps: 3 }, goesOn)).toBeNull();
+    expect(next({ state: "sent", steps: 11 }, goesOn)).toBeNull();
+    expect(next({ state: "pending" }, goesOn)).toContain("still waiting");
+    const failed = next({ state: "failed", step: 2 }, goesOn);
+    expect(failed).toContain("transaction 2 (marketImpl) failed");
+    expect(failed).toContain("a new account as the deployer");
+    expect(failed).toContain("The staking deployer can stay");
+    const lost = next({ state: "failed", step: 0 }, { goesOn: true, staking: true });
+    expect(lost).toContain("lost for good");
+  });
+});
+
+describe("the transactions of a deploy", () => {
+  const { addresses } = PREDICTED;
+  const [opening, , , , initialize] = mainSteps(addresses, {
+    deployer: DEPLOYER,
+    guardian: address(0x22),
+  });
+  const steps = [opening, initialize] as DeployStep[];
+  type Tx = { from: Address; nonce: number; to: Address | null; made: Address | null; ok: boolean };
+  const good: Tx[] = [
     { from: DEPLOYER, nonce: 0, to: null, made: addresses.priorMath, ok: true },
     { from: DEPLOYER, nonce: 1, to: addresses.timelock, made: null, ok: true },
   ];
-  const check = (sent: Sent[]) => {
-    const at = (hash: Hex) => sent[Number(hash)] as Sent;
+  /** Blocks 0 to `head`; the transactions are in the given blocks, next to one of somebody else. */
+  const find = (txs: Tx[], blocks: number[], head = 5_000) => {
+    const other = { hash: "0xff", from: STAKER, nonce: 0 };
     const client = {
-      getTransaction: async ({ hash }: { hash: Hex }) => at(hash),
+      getBlockNumber: async () => BigInt(head),
+      getTransactionCount: async ({ blockNumber }: { blockNumber: bigint }) =>
+        blocks.filter((b) => BigInt(b) <= blockNumber).length,
+      getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({
+        transactions: [
+          other,
+          ...txs.flatMap((t, i) =>
+            blocks[i] === Number(blockNumber) ? [{ ...t, hash: `0x${i}` }] : [],
+          ),
+        ],
+      }),
       getTransactionReceipt: async ({ hash }: { hash: Hex }) => ({
-        status: at(hash).ok ? "success" : "reverted",
-        contractAddress: at(hash).made,
-        blockNumber: 7n + BigInt(at(hash).nonce),
+        status: txs[Number(hash)]?.ok ? "success" : "reverted",
+        contractAddress: txs[Number(hash)]?.made,
       }),
     };
-    const hashes = sent.map((_, i): Hex => `0x${i}`);
-    return sentTransactions(client as never, hashes, DEPLOYER, expected);
+    return findTransactions(client as never, DEPLOYER, steps);
   };
-  const changed = (i: number, change: Partial<Sent>) =>
-    good.map((s, k) => (k === i ? { ...s, ...change } : s));
+  const changed = (i: number, change: Partial<Tx>) =>
+    good.map((t, k) => (k === i ? { ...t, ...change } : t));
 
-  test("is every transaction, in the order of the nonces", async () => {
-    const both = [
-      { hash: "0x0", block: 7 },
-      { hash: "0x1", block: 8 },
-    ];
-    expect(await check(good)).toEqual(both as never);
-    expect((await check([...good].reverse())).map(({ block }) => block)).toEqual([7, 8]);
+  test("are found by the account's nonce, wherever they are", async () => {
+    for (const blocks of [
+      [4_000, 4_001],
+      [4_000, 4_000],
+      [1, 5_000],
+      [4_999, 5_000],
+    ])
+      expect((await find(good, blocks)).map(({ block }) => block)).toEqual(blocks);
+    expect((await find(good, [10, 12])).map(({ hash }) => hash)).toEqual(["0x0", "0x1"]);
+    await expect(find(good.slice(0, 1), [10])).rejects.toThrow("--continue");
   });
 
-  test("is refused when anything differs from the prediction", async () => {
-    await expect(check(changed(0, { made: addresses.pool }))).rejects.toThrow("was predicted");
-    await expect(check(changed(0, { made: null }))).rejects.toThrow("was predicted");
-    await expect(check(changed(1, { ok: false }))).rejects.toThrow("failed");
-    await expect(check(changed(1, { to: addresses.pool }))).rejects.toThrow("went to");
-    await expect(check(changed(1, { from: STAKER }))).rejects.toThrow("not one of this deploy");
-    await expect(check(changed(1, { nonce: 9 }))).rejects.toThrow("not one of this deploy");
-    await expect(check(good.slice(0, 1))).rejects.toThrow("timelockInitialize was not sent");
+  test("are refused when anything differs from the prediction", async () => {
+    const blocks = [10, 12];
+    const { pool } = addresses;
+    await expect(find(changed(0, { made: pool }), blocks)).rejects.toThrow("was predicted");
+    await expect(find(changed(0, { made: null }), blocks)).rejects.toThrow("was predicted");
+    await expect(find(changed(1, { ok: false }), blocks)).rejects.toThrow("failed");
+    await expect(find(changed(1, { to: pool }), blocks)).rejects.toThrow("went to");
+    await expect(find(changed(1, { from: STAKER }), blocks)).rejects.toThrow("no transaction");
+    await expect(find(changed(1, { nonce: 9 }), blocks)).rejects.toThrow("no transaction");
   });
 });
 
@@ -280,7 +439,8 @@ describe("the code of a contract", () => {
   const libraries = { PriorMath: address(0xa1), MarketSettlement: address(0xb2) };
   const word = (v: Hex) => pad(v, { size: 32 }).slice(2);
   /** 2 bytes, a library's address, 1 byte, a word for each of two immutables, 1 byte. */
-  const artifact = (over: Partial<Artifact["deployedBytecode"]> = {}): Artifact => ({
+  type Runtime = Pick<Artifact, "deployedBytecode">;
+  const artifact = (over: Partial<Artifact["deployedBytecode"]> = {}): Runtime => ({
     deployedBytecode: {
       object: `0x6001__$${"0".repeat(34)}$__02${"00".repeat(64)}03`,
       linkReferences: { "src/lib/PriorMath.sol": { PriorMath: [{ start: 2, length: 20 }] } },

@@ -30,6 +30,8 @@ export const PINNED = {
     address: pinnedAssets.assets.NVDA.token,
     codeHash: scanned.proxyCodehash,
   }),
+  /** The Safe contracts, versions 1.3.0 and 1.4.1, that a multisig may be made of. */
+  safe: chain.safe,
 } as const;
 
 /** The manifest at `path`, or at LAUNCH_MANIFEST, once nothing is missing for the launch day, and its file's sha256. */

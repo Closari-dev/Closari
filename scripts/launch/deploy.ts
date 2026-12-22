@@ -1,48 +1,80 @@
-// The mainnet deploy, from the launch manifest to contracts/deployments/4663.json (M8 spec §8.2). Without --broadcast it
-// only simulates: every refusal and check of contracts/script/DeployMainnet.s.sol runs, and nothing is sent.
+// The mainnet deploy, from the launch manifest to contracts/deployments/4663.json (M8 spec §8.2). Without --broadcast it only
+// simulates: every refusal and check of contracts/script/DeployMainnet.s.sol runs, and nothing is sent.
+//
+// How far a deploy has come is read from the chain, every time. A run that goes on after a stop (--continue) makes every
+// check again with the manifest as it is now, and sends only the steps that are missing.
 //
 // It never reads, asks for or prints a private key: forge signs, with a hardware wallet or one of its keystores. The RPC
 // URL comes from the variable that the manifest names. It reaches forge through the environment, not the command line, and is
 // cut out of everything forge prints.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { safeErrorText } from "@closari/core";
 import {
   type Address,
   createPublicClient,
+  formatEther,
+  getAddress,
   type Hex,
   http,
   isAddressEqual,
   keccak256,
   type PublicClient,
+  parseAbi,
+  slice,
 } from "viem";
-import { stakingCodeHash } from "./code.ts";
-import { type CompleteManifest, readManifest, writeInput } from "./input.ts";
+import chainPins from "../../contracts/config/chain.4663.json";
+import { checkCode, type Mismatch, stakingCodeHash } from "./code.ts";
 import {
-  type Addresses,
+  broadcastFolder,
+  buildFolder,
+  buildPlain,
+  environmentProblem,
+  type Mode,
+  runScript,
+  type ScriptRun,
+} from "./forge.ts";
+import {
+  type CodeHashes,
+  codeHashes,
+  committedHashes,
+  DEPLOYED_BY,
+  hashProblems,
+  linkedCreation,
+  readArtifact,
+} from "./hashes.ts";
+import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
+import {
   CONTRACTS_DIR,
-  isCreated,
   PREDICTED_PATH,
   type Prediction,
   predict,
   readPrediction,
-  STEPS,
   type Step,
   samePrediction,
   writeJson,
 } from "./predict.ts";
+import {
+  type DeployStep,
+  findTransactions,
+  mainSteps,
+  nextAction,
+  readProgress,
+  stakingSteps,
+} from "./progress.ts";
 
-const USAGE = `usage: bun run launch:deploy [--staking] [--manifest <path>]
+const USAGE = `usage: bun run launch:deploy [--staking] [--continue] [--manifest <path>]
          simulates: runs every check and sends nothing
-       bun run launch:deploy [--staking] [--manifest <path>] --broadcast [--resume] <signer>
-         sends it; --resume goes on with a broadcast that was cut off
+       bun run launch:deploy [--staking] [--continue] [--manifest <path>] --broadcast <signer>
+         sends it
+       --continue goes on with a deploy that stopped, from the step at which the chain is
        signer: --ledger, --trezor or --account <forge keystore>, and --hd-path <path> for a hardware wallet;
          --unlocked only on a local anvil node
        --staking deploys ClsrStaking from the staking deployer, once $CLSR is in the manifest
        without --manifest it reads the file named by LAUNCH_MANIFEST`;
 
-export const DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/4663.json");
-/** What a deploy to a local fork writes: never the file that names the real contracts. */
+const DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/4663.json");
+/** What a rehearsal writes: never the file that names the real contracts. */
 export const LOCAL_DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/local/4663.json");
 
 export type StakingRecord = {
@@ -62,7 +94,6 @@ export type Deployment = Prediction & {
   transactions: Record<Step, Hex>;
   staking: StakingRecord | null;
 };
-
 export const readDeployment = (path: string): Deployment =>
   JSON.parse(readFileSync(path, "utf8")) as Deployment;
 
@@ -70,7 +101,7 @@ export type Options = {
   manifest: string | undefined;
   staking: boolean;
   broadcast: boolean;
-  resume: boolean;
+  goesOn: boolean;
   /** Forge's own arguments for the signer. */
   signer: string[];
 };
@@ -81,36 +112,31 @@ export function parseArgs(argv: readonly string[]): Options | string {
     manifest: undefined,
     staking: false,
     broadcast: false,
-    resume: false,
+    goesOn: false,
     signer: [],
   };
   let signers = 0;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
-    const value = () => {
-      const v = argv[++i];
-      return v === undefined || v.startsWith("--") ? null : v;
-    };
     if (arg === "--staking") o.staking = true;
     else if (arg === "--broadcast") o.broadcast = true;
-    else if (arg === "--resume") o.resume = true;
+    else if (arg === "--continue") o.goesOn = true;
     else if (arg === "--ledger" || arg === "--trezor" || arg === "--unlocked") {
       o.signer.push(arg);
       signers++;
     } else if (arg === "--manifest" || arg === "--account" || arg === "--hd-path") {
-      const v = value();
-      if (v === null) return `${arg} needs a value`;
-      if (arg === "--manifest") o.manifest = v;
+      const value = argv[++i];
+      if (value === undefined || value.startsWith("--")) return `${arg} needs a value`;
+      if (arg === "--manifest") o.manifest = value;
       else if (arg === "--account") {
-        o.signer.push("--account", v);
+        o.signer.push("--account", value);
         signers++;
-      } else o.signer.push("--mnemonic-derivation-paths", v);
+      } else o.signer.push("--mnemonic-derivation-paths", value);
     } else {
       // Not repeated in full: somebody may have put a key here.
       return `unknown argument ${/^--[a-z-]+$/.test(arg) ? arg : "(hidden)"}; a key never goes on this command line`;
     }
   }
-  if (o.resume && !o.broadcast) return "--resume goes with --broadcast";
   if (o.broadcast && signers !== 1) return "--broadcast needs one signer";
   if (!o.broadcast && o.signer.length) return "a signer goes with --broadcast";
   return o;
@@ -122,19 +148,49 @@ export type Io = {
   ask: (question: string) => string | null;
 };
 
-export const confirmation = (from: Address, staking: boolean): string =>
-  `${staking ? "deploy staking" : "deploy"} to 4663 from ${from}`;
+/** What this repository says about a broadcast. Tests give their own. */
+export type Repository = {
+  commit: string;
+  /** Git's list of changed files. */
+  changed: string;
+  /** The committed prediction; null when there is none. */
+  prediction: Prediction | null;
+  codeHashes: CodeHashes;
+  /** Where a live deploy is recorded. */
+  recordPath: string;
+};
+export function readRepository(): Repository {
+  const git = (...args: string[]): string => {
+    const p = Bun.spawnSync(["git", ...args], { cwd: join(CONTRACTS_DIR, "..") });
+    if (p.exitCode !== 0) throw new Error(`git ${args[0]} failed`);
+    return p.stdout.toString().trim();
+  };
+  return {
+    commit: git("rev-parse", "HEAD"),
+    changed: git("status", "--porcelain"),
+    prediction: existsSync(PREDICTED_PATH) ? readPrediction() : null,
+    codeHashes: committedHashes(),
+    recordPath: DEPLOYED_PATH,
+  };
+}
+
+/** The phrase that sends something. It names what cannot be taken back. */
+export function confirmation(run: {
+  local: boolean;
+  sender: Address;
+  /** The $CLSR token of a staking deploy: a copy of the token has the same symbol, so its address counts. */
+  token: Address | null;
+  sent: number;
+}): string {
+  const what = run.token ? `deploy staking for the token ${run.token}` : "deploy";
+  const start = run.sent ? `, go on at step ${run.sent}` : "";
+  return `${run.local ? "rehearse: " : ""}${what} to 4663 from ${run.sender}${start}`;
+}
 
 export function confirm(phrase: string, ask: Io["ask"]): void {
   if (ask(`This cannot be undone. To go on, type: ${phrase}`)?.trim() !== phrase)
     throw new Error("not confirmed: nothing was sent");
 }
-
-const git = (...args: string[]): string => {
-  const p = Bun.spawnSync(["git", ...args], { cwd: CONTRACTS_DIR });
-  if (p.exitCode !== 0) throw new Error(`git ${args[0]} failed`);
-  return p.stdout.toString().trim();
-};
 
 /** Anvil describes itself here. No live chain does, and an empty answer does not count. */
 export async function isAnvil(client: Pick<PublicClient, "request">): Promise<boolean> {
@@ -146,192 +202,105 @@ export async function isAnvil(client: Pick<PublicClient, "request">): Promise<bo
   }
 }
 
-/** Copies a stream line by line without the RPC URL. */
-export async function copyLines(
-  stream: ReadableStream<Uint8Array>,
-  url: string,
-  print: (line: string) => void,
-) {
-  const { host, pathname, search } = new URL(url);
-  const secrets = [url, `${host}${pathname}${search}`, pathname.length > 1 ? pathname : ""];
-  const clean = (line: string) =>
-    secrets.filter(Boolean).reduce((text, s) => text.replaceAll(s, "<rpc>"), line);
-  const decoder = new TextDecoder();
-  let rest = "";
-  for await (const chunk of stream) {
-    rest += decoder.decode(chunk, { stream: true });
-    const lines = rest.split("\n");
-    rest = lines.pop() ?? "";
-    for (const line of lines) print(clean(line.replace(/\r$/, "")));
-  }
-  if (rest) print(clean(rest));
+/** What stops a broadcast to the live chain before anybody is asked: it could not be traced or was not reviewed. */
+export function liveProblem(
+  signer: readonly string[],
+  prediction: Prediction,
+  repository: Pick<Repository, "changed" | "prediction">,
+): string | null {
+  if (signer.includes("--unlocked")) return "--unlocked works only on a local anvil node";
+  if (!repository.prediction)
+    return "no contracts/deployments/4663.predicted.json: run bun run launch:predict, review it and commit it";
+  if (!samePrediction(repository.prediction, prediction))
+    return "contracts/deployments/4663.predicted.json is of other deployers than the manifest's";
+  // The record of the main deploy may still wait for its commit when staking follows.
+  const open = repository.changed
+    .split("\n")
+    .filter((line) => line && !line.endsWith("contracts/deployments/4663.json"));
+  return open.length
+    ? `commit this before a broadcast, so that it can be traced:\n${open.join("\n")}`
+    : null;
 }
 
-type Run = {
-  options: Options;
-  script: "DeployMainnet" | "DeployStaking";
-  sender: Address;
-  addresses: Addresses;
-  hash: Hex;
-  url: string;
-  local: boolean;
-};
-/** Where forge keeps this build and its broadcast records. Linked code gets a build folder of its own. */
-const forgeDirs = (local: boolean) => ({
-  FOUNDRY_OUT: "out/launch",
-  FOUNDRY_CACHE_PATH: "cache/launch",
-  // A record of a rehearsal must never be what --resume finds on the live chain.
-  FOUNDRY_BROADCAST: local ? "broadcast/local" : "broadcast",
-});
+const differences = (found: readonly Mismatch[]): string =>
+  found
+    .map(
+      ({ contract, what, expected, actual }) =>
+        `${contract}: ${what}\n  this build and manifest  ${expected}\n  the chain                ${actual}`,
+    )
+    .join("\n");
 
-async function forge(run: Run, print: Io["print"]): Promise<void> {
-  const { options, script, addresses, sender } = run;
-  const args = [
-    "script",
-    `script/${script}.s.sol:${script}`,
-    ...["--rpc-url", "rh", "--sender", sender],
-    ...["--libraries", `src/lib/PriorMath.sol:PriorMath:${addresses.priorMath}`],
-    ...[
-      "--libraries",
-      `src/lib/MarketSettlement.sol:MarketSettlement:${addresses.marketSettlement}`,
-    ],
-  ];
-  if (options.broadcast) {
-    // --slow: the next transaction goes out only after the last one has succeeded, since each builds on the ones before.
-    // --skip-simulation: the node estimates each one's gas. 4663 is an Arbitrum chain, where posting the code costs gas
-    // that forge's own simulation does not see, and a transaction that runs out of gas uses up its nonce for good.
-    args.push("--broadcast", "--slow", "--skip-simulation", ...options.signer);
-    if (options.resume) args.push("--resume");
-  }
-  const p = Bun.spawn(["forge", ...args], {
-    cwd: CONTRACTS_DIR,
-    env: {
-      ...process.env,
-      ...forgeDirs(run.local),
-      RPC_4663: run.url,
-      LAUNCH_MANIFEST_HASH: run.hash,
-    },
-    stdin: "inherit", // a keystore's password
-    stdout: "pipe",
-    stderr: "pipe",
+/** Is the code that forge is about to send the compared build, with nothing but the libraries' addresses filled in? */
+export function linkedProblems(
+  names: readonly string[],
+  libraries: ScriptRun["libraries"],
+  plain: string,
+  linked: string,
+): string[] {
+  return names.filter((name) => {
+    const sent = readArtifact(name, linked).bytecode.object.replace(/^0x/, "").toLowerCase();
+    return linkedCreation(readArtifact(name, plain), libraries) !== sent;
   });
-  await Promise.all([copyLines(p.stdout, run.url, print), copyLines(p.stderr, run.url, print)]);
-  if ((await p.exited) !== 0)
+}
+
+/** Twice the gas of the simulation at today's price: posting the code to the parent chain costs more than forge sees. */
+const FUNDS_MARGIN = 2n;
+/** Refuses an account that would run dry on the way. */
+export async function checkFunds(
+  client: Pick<PublicClient, "getGasPrice" | "getBalance">,
+  sender: Address,
+  gas: bigint,
+): Promise<void> {
+  const [price, balance] = await Promise.all([
+    client.getGasPrice(),
+    client.getBalance({ address: sender }),
+  ]);
+  const needed = gas * price * FUNDS_MARGIN;
+  if (balance < needed)
     throw new Error(
-      options.broadcast
-        ? "forge stopped. If some transactions went out, run the same command with --resume: the deployer cannot start again"
-        : "the simulation refused the deploy",
+      `${sender} has ${formatEther(balance)} ETH; send it ${formatEther(needed - balance)} more, so that it does not run dry on the way`,
     );
 }
-
-type Sent = { hash: Hex; block: number };
-/**
- * The transactions of a broadcast, read back from the chain: each has this sender and nonce, succeeded, and created the
- * contract that was predicted. Forge's record gives only the hashes.
- */
-export async function sentTransactions(
-  client: PublicClient,
-  hashes: readonly Hex[],
-  sender: Address,
-  expected: readonly { name: string; creates: Address | null; calls?: Address }[],
-): Promise<Sent[]> {
-  const byNonce = new Map<number, Sent>();
-  for (const hash of hashes) {
-    const [tx, receipt] = await Promise.all([
-      client.getTransaction({ hash }),
-      client.getTransactionReceipt({ hash }),
-    ]);
-    const want = expected[tx.nonce];
-    if (!isAddressEqual(tx.from, sender) || !want)
-      throw new Error(`transaction ${hash} is not one of this deploy`);
-    if (receipt.status !== "success") throw new Error(`${want.name}: transaction ${hash} failed`);
-    const made = receipt.contractAddress ?? null;
-    if (want.creates && !(made && isAddressEqual(made, want.creates)))
-      throw new Error(`${want.name} is at ${made}, and ${want.creates} was predicted`);
-    if (want.calls && !(tx.to && isAddressEqual(tx.to, want.calls)))
-      throw new Error(`${want.name} went to ${tx.to}, not to ${want.calls}`);
-    byNonce.set(tx.nonce, { hash, block: Number(receipt.blockNumber) });
-  }
-  return expected.map(({ name }, nonce) => {
-    const sent = byNonce.get(nonce);
-    if (!sent) throw new Error(`${name} was not sent: run the same command with --resume`);
-    return sent;
-  });
-}
-
-/** The hashes in forge's record of the last broadcast of `script`. */
-function recordedHashes(script: Run["script"], local: boolean): Hex[] {
-  const dir = forgeDirs(local).FOUNDRY_BROADCAST;
-  const path = join(CONTRACTS_DIR, dir, `${script}.s.sol/4663/run-latest.json`);
+/** The gas of the simulation that has just run, from forge's record of it. */
+function simulatedGas(mode: Mode, script: ScriptRun["script"]): bigint {
+  const path = join(broadcastFolder(mode), `${script}.s.sol/4663/dry-run/run-latest.json`);
   const { transactions } = JSON.parse(readFileSync(path, "utf8")) as {
-    transactions: { hash: Hex | null }[];
+    transactions: { transaction: { gas: Hex } }[];
   };
-  return transactions.flatMap(({ hash }) => (hash ? [hash] : []));
+  return transactions.reduce((sum, { transaction }) => sum + BigInt(transaction.gas), 0n);
 }
 
-async function record(
-  run: Run,
-  client: PublicClient,
-  prediction: Prediction,
-  commit: string,
-  path: string,
-): Promise<Deployment> {
-  const { addresses } = prediction;
-  const expected = STEPS.map((step) =>
-    isCreated(step)
-      ? { name: step, creates: addresses[step] }
-      : { name: step, creates: null, calls: addresses.timelock },
-  );
-  const hashes = recordedHashes("DeployMainnet", run.local);
-  const sent = await sentTransactions(client, hashes, run.sender, expected);
-  const deployment: Deployment = {
-    ...prediction,
-    block: (sent[0] as Sent).block,
-    commit,
-    manifestHash: run.hash,
-    transactions: Object.fromEntries(
-      STEPS.map((step, nonce) => [step, (sent[nonce] as Sent).hash]),
-    ) as Record<Step, Hex>,
-    staking: null,
-  };
-  // A record is written only when it is complete, so a --resume after it has nothing to add, and the staking contract may
-  // have joined it since.
-  if (run.options.resume && existsSync(path)) return readDeployment(path);
-  writeJson(path, deployment);
-  return deployment;
-}
-
-async function recordStaking(
-  run: Run,
-  client: PublicClient,
-  token: Address,
-  commit: string,
-  path: string,
-): Promise<StakingRecord> {
-  const { staking, timelock } = run.addresses;
-  const hashes = recordedHashes("DeployStaking", run.local);
-  const [sent] = await sentTransactions(client, hashes, run.sender, [
-    { name: "ClsrStaking", creates: staking },
-  ]);
-  const codeHash = stakingCodeHash(token, timelock, join(CONTRACTS_DIR, "out/launch"));
-  const onChain = keccak256((await client.getCode({ address: staking })) ?? "0x");
-  if (onChain !== codeHash)
-    throw new Error(`ClsrStaking has the code hash ${onChain}, and this build gives ${codeHash}`);
-  const { hash: transaction, block } = sent as Sent;
-  const found = { token, codeHash, transaction, block, commit, manifestHash: run.hash };
-  writeJson(path, { ...readDeployment(path), staking: found });
-  return found;
+/** ERC-1967: where the USDG proxy keeps the address of its implementation. */
+const IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+/** The issuers can change what is behind these two at any time, so it is shown and not refused. */
+async function outsideLines(client: PublicClient): Promise<string[]> {
+  const word = await client.getStorageAt({
+    address: PINNED.usdg.address,
+    slot: IMPLEMENTATION_SLOT,
+  });
+  const usdg = getAddress(slice(word ?? "0x", 12, 32));
+  const stock = await client.readContract({
+    address: PINNED.beacon.address,
+    abi: parseAbi(["function implementation() view returns (address)"]),
+    functionName: "implementation",
+  });
+  const line = (what: string, now: Address, recorded: string) =>
+    `${what}  ${now} ${isAddressEqual(now, recorded as Address) ? "(as recorded)" : `(CHANGED: ${recorded} was recorded)`}`;
+  return [
+    line("behind USDG  ", usdg, chainPins.usdg.implementation),
+    line("behind stocks", stock, chainPins.beacon.implementation),
+  ];
 }
 
 /** What the person who confirms must see: every value that cannot be changed afterwards. */
-function summary(m: CompleteManifest, run: Run, commit: string): string[] {
-  const { addresses: a } = run;
+function summary(m: CompleteManifest, run: ScriptRun, prediction: Prediction, commit: string) {
+  const { addresses: a } = prediction;
   const lines = [
     `commit         ${commit}`,
-    `manifest       sha256 ${run.hash.slice(2)}`,
+    `manifest       sha256 ${run.manifestHash.slice(2)}`,
     `sender         ${run.sender}`,
   ];
-  if (run.options.staking)
+  if (run.script === "DeployStaking")
     return [...lines, `$CLSR          ${m.clsr.token}`, `ClsrStaking    ${a.staking}`];
   return [
     ...lines,
@@ -344,82 +313,147 @@ function summary(m: CompleteManifest, run: Run, commit: string): string[] {
   ];
 }
 
-/** What stops a broadcast to the live chain before anybody is asked: it could not be traced or was not reviewed. */
-export function liveProblem(live: {
-  signer: readonly string[];
-  prediction: Prediction;
-  /** The committed prediction; null when there is none. */
-  committed: Prediction | null;
-  /** Git's list of changed files. */
-  changed: string;
-}): string | null {
-  if (live.signer.includes("--unlocked")) return "--unlocked works only on a local anvil node";
-  if (!live.committed)
-    return "no contracts/deployments/4663.predicted.json: run bun run launch:predict, review it and commit it";
-  if (!samePrediction(live.committed, live.prediction))
-    return "contracts/deployments/4663.predicted.json is of other deployers than the manifest's";
-  // The record of the main deploy may still wait for its commit when staking follows.
-  const open = live.changed.split("\n").filter((l) => l && !l.endsWith("deployments/4663.json"));
-  return open.length
-    ? `commit this before a broadcast, so that it can be traced:\n${open.join("\n")}`
-    : null;
-}
-
-/** Simulates or sends one of the two deploys. Returns the path of the record it wrote, if it sent one. */
-export async function deploy(options: Options, io: Io): Promise<string | null> {
+/** Simulates or sends one of the two deploys. Returns the path of the record, once everything is on the chain. */
+export async function deploy(
+  options: Options,
+  io: Io,
+  repository: Repository = readRepository(),
+): Promise<string | null> {
+  const { staking, goesOn, broadcast, signer } = options;
+  const surroundings = environmentProblem(process.env, existsSync(join(CONTRACTS_DIR, ".env")));
+  if (surroundings) throw new Error(surroundings);
   const { manifest, hash } = readManifest(options.manifest);
   const url = process.env[manifest.chain.rpcEnv];
   if (!url) throw new Error(`${manifest.chain.rpcEnv} is not set`);
   const { deployer } = manifest;
   const { stakingDeployer, token } = manifest.clsr;
-  const prediction = predict(deployer, stakingDeployer);
-  if (options.staking && !token) throw new Error("clsr.token is null: $CLSR is not launched yet");
+  if (staking && !token) throw new Error("clsr.token is null: $CLSR is not launched yet");
 
   const client = createPublicClient({ transport: http(url), pollingInterval: 1_000 });
   const chainId = await client.getChainId();
   if (chainId !== 4663) throw new Error(`the RPC is of chain ${chainId}, not 4663`);
-  const local = await isAnvil(client);
-  const path = local ? LOCAL_DEPLOYED_PATH : DEPLOYED_PATH;
-  const commit = git("rev-parse", "HEAD");
-  const run: Run = {
-    options,
-    script: options.staking ? "DeployStaking" : "DeployMainnet",
-    sender: options.staking ? stakingDeployer : deployer,
-    addresses: prediction.addresses,
-    hash,
+  const mode: Mode = (await isAnvil(client)) ? "local" : "live";
+  const prediction = predict(deployer, stakingDeployer);
+  const { addresses } = prediction;
+  const steps: DeployStep[] = staking
+    ? stakingSteps(addresses, token as Address)
+    : mainSteps(addresses, { deployer, guardian: manifest.multisigs.guardian.address });
+  const run: ScriptRun = {
+    mode,
+    script: staking ? "DeployStaking" : "DeployMainnet",
+    sender: staking ? stakingDeployer : deployer,
+    libraries: { PriorMath: addresses.priorMath, MarketSettlement: addresses.marketSettlement },
+    manifestHash: hash,
     url,
-    local,
   };
-  if (options.staking && options.broadcast && !existsSync(path))
-    throw new Error(`${path} is missing: the main deploy comes before the staking contract`);
-  if (options.broadcast && !local) {
-    const problem = liveProblem({
-      signer: options.signer,
-      prediction,
-      committed: existsSync(PREDICTED_PATH) ? readPrediction() : null,
-      changed: git("status", "--porcelain", "--", ".", "../scripts/launch", "../bun.lock"),
-    });
+
+  const progress = await readProgress(client, run.sender, steps);
+  const next = nextAction(progress, steps, { goesOn, staking });
+  if (next || progress.state !== "sent") throw new Error(next ?? progress.state);
+  const sent = progress.steps;
+  const recordPath = mode === "local" ? LOCAL_DEPLOYED_PATH : repository.recordPath;
+  // A rehearsal that starts anew has no use for the record of the one before.
+  if (mode === "local" && !staking && sent === 0) rmSync(recordPath, { force: true });
+  const recorded = existsSync(recordPath) ? readDeployment(recordPath) : null;
+  if (recorded && !samePrediction(recorded, prediction))
+    throw new Error(`${recordPath} is the record of another deploy: move it away`);
+  if (staking && !recorded && (broadcast || goesOn))
+    throw new Error(`${recordPath} is missing: the main deploy comes before the staking contract`);
+
+  // This build must be the one that CI makes from the lockfile.
+  const plain = buildFolder(mode, "plain");
+  await buildPlain(mode, url, io.print);
+  const other = hashProblems(codeHashes(plain), repository.codeHashes);
+  if (other.length)
+    throw new Error(
+      `this build is not the one of contracts/deployments/code-hashes.json, which CI checks: ${other.join(", ")}. ` +
+        "Run bun install --frozen-lockfile",
+    );
+  /** Compares what the opening `count` steps created with what this manifest would create. */
+  const compare = async (count: number) => {
+    const contracts = steps.slice(0, count).flatMap(({ creates }) => creates ?? []);
+    const found = await checkCode(client, contracts, addresses, plain);
+    if (found.length)
+      throw new Error(`the chain and this manifest disagree. Stop here:\n${differences(found)}`);
+  };
+
+  await compare(sent);
+  writeInput(manifest, hash);
+  // Every refusal, and every check on the result that these steps would have.
+  if (!(await runScript(run, sent, null, io.print)))
+    throw new Error("the simulation refused the deploy: nothing was sent");
+
+  if (sent < steps.length) {
+    const names = [...DEPLOYED_BY[run.script], run.script];
+    const changed = linkedProblems(names, run.libraries, plain, buildFolder(mode, "linked"));
+    if (changed.length) throw new Error(`forge would send other code for ${changed.join(", ")}`);
+    if (!broadcast) {
+      io.print("simulated only: nothing was sent");
+      return null;
+    }
+    const problem = mode === "live" ? liveProblem(signer, prediction, repository) : null;
     if (problem) throw new Error(problem);
-    for (const line of summary(manifest, run, commit)) io.print(line);
-    confirm(confirmation(run.sender, options.staking), io.ask);
+    await checkFunds(client, run.sender, simulatedGas(mode, run.script));
+    for (const line of summary(manifest, run, prediction, repository.commit)) io.print(line);
+    for (const line of await outsideLines(client)) io.print(line);
+    const { sender } = run;
+    const phrase = { local: mode === "local", sender, token: staking ? token : null, sent };
+    confirm(confirmation(phrase), io.ask);
+    await runScript(run, sent, signer, io.print);
+    // Forge's own word does not count: an answer can be lost on the way. The chain says what was sent.
+    const now = await readProgress(client, sender, steps);
+    if (now.state !== "sent" || now.steps < steps.length) {
+      const action =
+        now.state === "sent" && now.steps === 0
+          ? "nothing was sent. Put right what forge names above, and run the same command again"
+          : nextAction(now, steps, { goesOn: false, staking });
+      throw new Error(`the broadcast stopped: ${action}`);
+    }
+    await compare(steps.length);
+    if (!(await runScript(run, steps.length, null, io.print)))
+      throw new Error("everything was sent, and a check on the result fails: do not go on");
   }
 
-  writeInput(manifest, hash);
-  await forge(run, io.print);
-  if (!options.broadcast) {
-    io.print("simulated only: nothing was sent");
-    return null;
+  // Everything is on the chain and checked.
+  if (staking ? recorded?.staking : recorded) {
+    io.print("this deploy is recorded already");
+    return recordPath;
   }
-  if (options.staking) {
-    const { codeHash } = await recordStaking(run, client, token as Address, commit, path);
+  const found = await findTransactions(client, run.sender, steps);
+  const [opening] = found;
+  if (!opening) throw new Error("no transaction was found");
+  const { commit } = repository;
+  if (staking) {
+    const codeHash = stakingCodeHash(token as Address, addresses.timelock, plain);
+    const onChain = keccak256((await client.getCode({ address: addresses.staking })) ?? "0x");
+    if (onChain !== codeHash) throw new Error(`ClsrStaking has the code hash ${onChain}`);
+    const { hash: transaction, block } = opening;
+    const record: StakingRecord = {
+      token: token as Address,
+      codeHash,
+      transaction,
+      block,
+      commit,
+      manifestHash: hash,
+    };
+    writeJson(recordPath, { ...recorded, staking: record });
     io.print(`ClsrStaking is live. CLSR_STAKING_CODEHASH=${codeHash}`);
   } else {
-    await record(run, client, prediction, commit, path);
-    io.print("deployed, at the predicted addresses");
+    const transactions = Object.fromEntries(steps.map(({ key }, i) => [key, found[i]?.hash]));
+    const record: Deployment = {
+      ...prediction,
+      block: opening.block,
+      commit,
+      manifestHash: hash,
+      transactions: transactions as Record<Step, Hex>,
+      staking: null,
+    };
+    writeJson(recordPath, record);
+    io.print("deployed at the predicted addresses, with the code of this build");
     if (token)
       io.print("next: bun run launch:deploy --staking --broadcast, from the staking deployer");
   }
-  return path;
+  return recordPath;
 }
 
 if (import.meta.main) {
@@ -430,7 +464,7 @@ if (import.meta.main) {
   } else {
     try {
       const path = await deploy(options, { print: console.log, ask: (q) => prompt(`${q}\n>`) });
-      if (path) console.log(`wrote ${path}`);
+      if (path) console.log(`the record is ${path}`);
     } catch (e) {
       // viem's own message carries the RPC URL; the errors of this repository have no short message.
       const fromChain = typeof e === "object" && e !== null && "shortMessage" in e;

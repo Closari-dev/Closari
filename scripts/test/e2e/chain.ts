@@ -1,6 +1,6 @@
 // Chain 4663 on this computer, without an RPC of it: an anvil node with that chain id. USDG, Permit2, the beacon and the stock
 // tokens have their real runtime code at their real addresses (contracts/test/fixtures), in front of mocks that hold the
-// state. The feeds and the multisigs are mocks at the manifest's addresses.
+// state. The multisigs are Safes 1.4.1 of the real code. The feeds are mocks at the manifest's addresses.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -14,9 +14,11 @@ import {
   http,
   type PublicClient,
   pad,
+  parseAbi,
   parseEther,
   stringToHex,
   toHex,
+  zeroAddress,
   zeroHash,
 } from "viem";
 import { type CompleteManifest, PINNED } from "../../launch/input.ts";
@@ -29,6 +31,14 @@ const real = JSON.parse(readFileSync(join(FIXTURES, "chain-4663.runtime.json"), 
 >;
 const permit2 = readFileSync(join(FIXTURES, "permit2.runtime.hex"), "utf8").trim() as Hex;
 export const REAL_CODE = { ...real, permit2 };
+export const SAFE_CODE = JSON.parse(
+  readFileSync(join(FIXTURES, "safe.runtime.json"), "utf8"),
+) as Record<string, Hex>;
+const SAFE = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762" as Address;
+const SAFE_HANDLER = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99" as Address;
+export const safeAbi = parseAbi([
+  "function setup(address[] owners, uint256 threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)",
+]);
 
 /** ERC-1967: where a proxy keeps the address of its implementation. */
 const IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
@@ -38,6 +48,40 @@ const BEACON_SLOT = toHex(1, { size: 32 });
 type Built = { abi: Abi; bytecode: { object: Hex }; deployedBytecode: { object: Hex } };
 export const built = (name: string, file = name): Built =>
   JSON.parse(readFileSync(join(CONTRACTS, `out/${file}.sol/${name}.json`), "utf8")) as Built;
+
+type Multisig = { address: Address; owners: readonly Address[]; threshold: number };
+
+/** What happens to the transaction number `n` that goes through the server, counted from 0. */
+type Fate =
+  /** It reaches the node, and the answer comes back. */
+  | "pass"
+  /** The node never sees it. */
+  | "refuse"
+  /** It reaches the node, and its answer is lost on the way. */
+  | "lose";
+/**
+ * The node behind a server that does not know anvil's own methods: to the launch tools it is the live chain. `fate` decides
+ * what happens to each transaction.
+ */
+export function asLiveChain(rpc: string, fate: (n: number) => Fate = () => "pass") {
+  let count = 0;
+  const server = Bun.serve({
+    port: 0,
+    fetch: async (request) => {
+      const body = await request.text();
+      const { id, method } = JSON.parse(body) as { id: number; method: string };
+      const error = (message: string) =>
+        Response.json({ jsonrpc: "2.0", id, error: { code: -32_000, message } });
+      if (method.startsWith("anvil_")) return error("the method does not exist");
+      const what = /^eth_send(Raw)?Transaction$/.test(method) ? fate(count++) : "pass";
+      if (what === "refuse") return error("refused by the test");
+      const headers = { "content-type": "application/json" };
+      const answer = await fetch(rpc, { method: "POST", body, headers });
+      return what === "lose" ? error("the answer is lost") : answer;
+    },
+  });
+  return { rpc: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+}
 
 /** An account of the node, to pay for the mocks. */
 const OPERATOR = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" as Address;
@@ -99,6 +143,19 @@ export async function startLocal4663(port: number) {
   const slot = (address: Address, index: Hex, value: Hex) =>
     test.setStorageAt({ address, index, value: pad(value, { size: 32 }) });
 
+  /** A Safe as the factory makes it and a wallet sets it up, at an address of the test's choice. */
+  const makeSafe = async ({ address, owners, threshold }: Multisig) => {
+    await test.setCode({ address, bytecode: SAFE_CODE.proxy141 as Hex });
+    await slot(address, zeroHash, SAFE);
+    const none = zeroAddress;
+    const setup = [owners, BigInt(threshold), none, "0x", SAFE_HANDLER, none, 0n, none];
+    await send(address, safeAbi, "setup", setup);
+    await test.setBalance({ address, value: parseEther("1") });
+  };
+  /** A Safe counts its transactions in its slot 5. */
+  const setSafeNonce = (address: Address, n: number) =>
+    slot(address, toHex(5, { size: 32 }), toHex(n));
+
   /** Puts everything that a deploy with this manifest needs on the chain. */
   const prepare = async (m: CompleteManifest, price8: bigint) => {
     await test.setCode({ address: PINNED.permit2.address, bytecode: REAL_CODE.permit2 });
@@ -131,14 +188,9 @@ export async function startLocal4663(port: number) {
       await send(clFeed, proxy, "addPhase");
       await send(clFeed, proxy, "push", [price8, timestamp]);
     }
-    const safe = built("MockSafe");
-    for (const multisig of Object.values(m.multisigs)) {
-      if (!multisig) continue;
-      const { address, owners, threshold } = multisig;
-      await test.setCode({ address, bytecode: safe.deployedBytecode.object });
-      await send(address, safe.abi, "setup", [owners, BigInt(threshold)]);
-      await test.setBalance({ address, value: parseEther("1") });
-    }
+    await test.setCode({ address: SAFE, bytecode: SAFE_CODE.safeL2_141 as Hex });
+    await test.setCode({ address: SAFE_HANDLER, bytecode: SAFE_CODE.handler141 as Hex });
+    for (const multisig of Object.values(m.multisigs)) if (multisig) await makeSafe(multisig);
     for (const address of [m.deployer, m.clsr.stakingDeployer])
       await test.setBalance({ address, value: parseEther("10") });
   };
@@ -150,6 +202,8 @@ export async function startLocal4663(port: number) {
     send,
     create,
     prepare,
+    makeSafe,
+    setSafeNonce,
     stop: async () => {
       node.kill();
       await node.exited;

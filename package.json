@@ -17,6 +17,7 @@
     "launch:input": "bun run scripts/launch/input.ts",
     "launch:deploy": "bun run scripts/launch/deploy.ts",
     "launch:post-deploy": "bun run launch:input && REQUIRE_DEPLOYMENT=true forge test --root contracts --match-path test/fork/PostDeploy.t.sol -vv",
+    "launch:hashes": "bun run scripts/launch/hashes.ts",
     "launch:code": "bun run scripts/launch/code.ts",
     "launch:e2e": "bun test scripts/test/e2e --timeout 900000",
     "db:migrate": "bun run --cwd packages/db migrate",

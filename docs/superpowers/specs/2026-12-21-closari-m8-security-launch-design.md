@@ -492,7 +492,8 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   - the launch-period base fee is not above the base fee, and it ends 1 to 30 days after the launch date;
   - no sign-off is dated after the launch date;
   - the launch date is a full trading day inside core's calendar table. The listed quarters follow each other without a gap
-    and hold the launch date, which is also the canary day (D26);
+    and hold the launch date, which is also the canary day (D26). Core's table covers each of them in full, and the quarter
+    of the setup from the setup day on, since the setup batch sets no day that is over;
   - the replay window ends on the newest full trading day that is 7 days or more before the launch date (§6.2).
 - **Strikes against the tick.** The factory skips an ABOVE market whose strike rounds to zero, or to the same tick as the
   strike before it. Neighbouring strikes must be a whole tick apart at a reference price of 50 USD, which is 100 bps with the
@@ -542,11 +543,17 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
 
 - **Refuses** unless: the chain id is 4663; `input.json` has the sha256 of the manifest as it is now; the sender is the
   manifest's deployer and its nonce is 0; the staking deployer's nonce is 0; both timelock delays are within the manifest's
-  rules; every multisig passes D23; USDG, Permit2 and the beacon have the code hashes pinned in
+  rules; every multisig passes D23 and is a plain Safe (below); USDG, Permit2 and the beacon have the code hashes pinned in
   `contracts/config/chain.4663.json`; NVDA and every launch stock have the pinned proxy code; each Chainlink proxy passes the
   checks of `setAsset` and D10 (the factor of 2 against the replay's last close stays with `feed-check --closes`); and, once
   $CLSR is in the manifest, the token has code, 18 decimals, a supply and the manifest's symbol, and delivers the exact amount
   in a `transferFrom` and a `transfer` of the holder's whole balance, tried on a state that is dropped.
+- **A plain Safe.** The proxy and implementation code is that of Safe 1.3.0 or 1.4.1 (`contracts/config/chain.4663.json`), with no
+  module, no guard, and no fallback handler or that version's own. Whoever creates a Safe can add these, and nonce, owners
+  and threshold do not show it. A module acts without signatures. A Safe passes unknown calls on to its handler as the
+  caller, so with the timelock as the handler anybody could propose. These are reads of the state: code that ran in the
+  Safe's setup could still have written a hidden owner. The runbook therefore looks at the creation transaction of the owner
+  and guardian multisigs: the `initializer` in its one `SafeSetup` event is zero, or Safe's own `SafeToL2Setup`.
 - **Eleven transactions**, nonces 0 to 10: `PriorMath`, `MarketSettlement`, the `LMSRMarket` implementation, `Timelock`,
   `Timelock.initialize` (D20), `ExchangeCalendar`, `StockTokenAllowList`, `HousePool`, `FeeRouter` (treasury multisig),
   `SettlementOracle`, `MarketFactory` (guardian multisig). The libraries are deployed by the script itself, and forge gets their
@@ -555,13 +562,23 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   creates at nonce 0. `DeployStaking.s.sol` (`bun run launch:deploy --staking`) puts `ClsrStaking` there once the token exists,
   right after the main deploy or later. Its code hash is compared with this build's and written to `4663.json`.
 - **Prediction.** `bun run launch:predict` writes `contracts/deployments/4663.predicted.json` from the two deployer addresses;
-  it is reviewed and committed before the broadcast. After it, every transaction is read back from the chain (sender,
-  nonce, success, address), and `4663.json` is written only when all of them match: addresses, the opening block, transaction
-  hashes, the commit and the manifest's sha256.
-- **Sending.** Without `--broadcast` the command only simulates. With it, a chain that is not a local anvil node asks for a
-  committed prediction, no uncommitted change in the contracts and a phrase typed in full. Forge signs with a hardware
-  wallet or a keystore; no private key is ever read, asked for or printed. Transactions go out one at a time with the gas that
-  the node estimates. A broadcast that was cut off goes on with `--resume`.
+  it is reviewed and committed before the broadcast. After it, the code on the chain is compared with this build, the script's
+  checks run once more on the chain, and every transaction is found there by the deployer's nonce (success, address). Only
+  then `4663.json` is written: addresses, the opening block, transaction hashes, the commit and the manifest's sha256.
+- **The build.** `contracts/deployments/code-hashes.json` holds the hashes of every contract and of the two scripts. CI builds each
+  commit from the lockfile and fails when the file says anything else. The command compares its own build with the file, and the
+  linked code with that build, before anything is sent. Forge gets a clean environment; a `FOUNDRY_*` variable or a
+  `contracts/.env` stops the command.
+- **Sending.** Without `--broadcast` the command only simulates. With it, a phrase is typed in full on every chain with the id
+  4663, a local one too; for staking it names the token. A chain that is not a local anvil node also asks for the committed
+  prediction and a clean tree. The deployer needs twice the simulated gas in ETH. Forge signs with a hardware wallet or a
+  keystore; no private key is ever read, asked for or printed. Transactions go out one at a time with the gas that the node
+  estimates. Rehearsals and live runs share no folder.
+- **A deploy that stopped.** Forge's `--resume` is not used: it sends saved transactions, of a simulation too, without running the
+  script. `--continue` reads the deployer's nonce n from the chain, compares the contracts that are there with what the
+  manifest gives now, makes every refusal again, and sends steps n and later. The command says which case it is: nothing sent;
+  some sent, go on; an answer lost, go on; a transaction waiting; the chain and the manifest disagree, stop; a transaction failed.
+  In the last case the deployer is used up: a new account goes into the manifest and the prediction. The staking deployer can stay.
 - The deployer sets no parameter, needs no USDG, and has no role and nothing to renounce. USDG that somebody sends to it stops
   nothing: its address is public before the deploy, so such a rule would let anyone block it.
 

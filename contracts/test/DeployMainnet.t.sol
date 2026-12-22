@@ -12,16 +12,19 @@ import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
 import {MockBeacon} from "./mocks/MockBeacon.sol";
 import {MockProxy} from "./mocks/MockProxy.sol";
-import {MockSafe} from "./mocks/MockSafe.sol";
 import {MockTaxToken} from "./mocks/MockTaxToken.sol";
-import {LaunchFixture} from "./utils/LaunchFixture.sol";
+import {ISafeSetup, LaunchFixture} from "./utils/LaunchFixture.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {Timelock} from "solady/accounts/Timelock.sol";
 import {ERC20} from "solady/tokens/ERC20.sol";
 
 contract DeployStakingHarness is DeployStaking {
     function deploy(LaunchInput.Input memory i, address sender) external returns (address) {
-        return _deploy(i, sender);
+        return _deploy(i, sender, 0);
+    }
+
+    function check(LaunchInput.Input memory i) external returns (address) {
+        return _deploy(i, address(0), 1);
     }
 }
 
@@ -187,6 +190,82 @@ contract DeployMainnetTest is LaunchFixture {
         script.deploy(input, deployer);
     }
 
+    /// @dev One transaction more or less than planned, and nothing is sent.
+    function test_refuses_anAddressThatDiffers() public {
+        script.doNotCountTheCall();
+        LaunchInput.Deployed memory p = LaunchInput.predict(deployer, stakingDeployer);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DeployMainnet.WrongAddress.selector,
+                "ExchangeCalendar",
+                vm.computeCreateAddress(deployer, 4),
+                p.calendar
+            )
+        );
+        script.deploy(input, deployer);
+    }
+
+    // ------------------------------------------------------------------ a deploy that goes on
+
+    /// @dev scripts/test/e2e/deploy.test.ts cuts a real broadcast off at every nonce.
+    function test_goesOn_onlyFromTheChainsNonce() public {
+        vm.setNonce(deployer, 3);
+        vm.expectRevert(abi.encodeWithSelector(DeployMainnet.StepMissing.selector, "PriorMath", _predicted().priorMath));
+        script.deployFrom(input, 3);
+        vm.etch(_predicted().priorMath, hex"00");
+        vm.etch(_predicted().marketSettlement, hex"00");
+        vm.expectRevert(abi.encodeWithSelector(LaunchChecks.DeployerUsed.selector, deployer, 3));
+        script.deployFrom(input, 2);
+    }
+
+    function _predicted() internal view returns (LaunchInput.Deployed memory) {
+        return LaunchInput.predict(deployer, stakingDeployer);
+    }
+
+    function test_goesOn_namesTheStepThatIsMissing() public {
+        LaunchInput.Deployed memory d = script.deploy(input, deployer);
+        script.deployFrom(input, 11); // nothing left to send: only the checks
+        _missing(d.priorMath, "PriorMath");
+        _missing(d.marketSettlement, "MarketSettlement");
+        _missing(d.marketImpl, "LMSRMarket");
+        _missing(d.timelock, "Timelock");
+        _missing(d.calendar, "ExchangeCalendar");
+        _missing(d.allowList, "StockTokenAllowList");
+        _missing(d.pool, "HousePool");
+        _missing(d.router, "FeeRouter");
+        _missing(d.oracle, "SettlementOracle");
+        _missing(d.factory, "MarketFactory");
+        // Solady keeps the delay, negated, in this slot. Empty means never initialised.
+        vm.store(d.timelock, bytes32(uint256(0x477f2812565c76a73f)), 0);
+        vm.expectRevert(abi.encodeWithSelector(DeployMainnet.StepMissing.selector, "Timelock.initialize", d.timelock));
+        script.deployFrom(input, 11);
+    }
+
+    function _missing(address at, string memory what) internal {
+        bytes memory code = at.code;
+        vm.etch(at, "");
+        vm.expectRevert(abi.encodeWithSelector(DeployMainnet.StepMissing.selector, what, at));
+        script.deployFrom(input, 11);
+        vm.etch(at, code);
+    }
+
+    /// @dev Another manifest than the one of the opening transactions: what they stored does not fit, and nothing is sent.
+    function test_goesOn_notWithOtherMultisigs() public {
+        script.deploy(input, deployer);
+        LaunchInput.Input memory i = input;
+        i.multisigs[1].at = treasury;
+        _wrong("factory: guardian");
+        script.deployFrom(i, 11);
+        i = input;
+        i.multisigs[2].at = guardian;
+        _wrong("router: treasury");
+        script.deployFrom(i, 11);
+        i = input;
+        i.multisigs[0].at = treasury;
+        _wrong("timelock: proposer");
+        script.deployFrom(i, 11);
+    }
+
     // ------------------------------------------------------------------ refusals: multisigs
 
     function test_refuses_multisigWithoutCode() public {
@@ -203,28 +282,33 @@ contract DeployMainnetTest is LaunchFixture {
     function test_refuses_usedMultisig() public {
         for (uint256 k; k < input.multisigs.length; ++k) {
             LaunchInput.Multisig memory m = input.multisigs[k];
-            MockSafe(m.at).setNonce(1);
+            _setSafeNonce(m.at, 1);
             vm.expectRevert(abi.encodeWithSelector(LaunchChecks.MultisigUsed.selector, m.role, 1));
             script.deploy(input, deployer);
-            MockSafe(m.at).setNonce(0);
+            _setSafeNonce(m.at, 0);
         }
+    }
+
+    function _asOwner() internal returns (ISafeSetup) {
+        vm.prank(owner);
+        return ISafeSetup(owner);
     }
 
     function test_refuses_otherOwners() public {
         address[] memory signers = input.multisigs[0].owners;
-        address last = signers[4];
-        signers[4] = makeAddr("somebody else");
-        MockSafe(owner).setup(signers, 3); // one replaced
+        uint256 before = vm.snapshotState();
+        _asOwner().swapOwner(signers[3], signers[4], makeAddr("somebody else"));
         _refusesOwners();
-        address[] memory more = new address[](6);
-        for (uint256 k; k < 4; ++k) {
-            more[k] = signers[k];
-        }
-        (more[4], more[5]) = (last, makeAddr("one more"));
-        MockSafe(owner).setup(more, 3); // one added
+        vm.revertToState(before);
+        before = vm.snapshotState();
+        _asOwner().addOwnerWithThreshold(makeAddr("one more"), 3);
         _refusesOwners();
+        vm.revertToState(before);
+        _asOwner().removeOwner(signers[3], signers[4], 3); // the last one, so that all others are in both lists
+        _refusesOwners();
+        // One twice, as no Safe would answer.
         signers[4] = signers[3];
-        MockSafe(owner).setup(signers, 3); // one twice, so another is missing
+        vm.mockCall(owner, abi.encodeWithSignature("getOwners()"), abi.encode(signers));
         _refusesOwners();
     }
 
@@ -235,34 +319,85 @@ contract DeployMainnetTest is LaunchFixture {
 
     /// @dev A Safe lists its owners in its own order.
     function test_accepts_ownersInAnotherOrder() public {
-        address[] memory signers = input.multisigs[1].owners;
+        address[] storage signers = input.multisigs[1].owners;
         (signers[0], signers[3]) = (signers[3], signers[0]);
-        MockSafe(guardian).setup(signers, 2);
         script.deploy(input, deployer);
     }
 
     function test_refuses_otherThreshold() public {
-        MockSafe(guardian).setup(input.multisigs[1].owners, 1);
+        vm.prank(guardian);
+        ISafeSetup(guardian).changeThreshold(1);
         vm.expectRevert(abi.encodeWithSelector(LaunchChecks.MultisigThresholdDiffers.selector, "guardian", 1));
         script.deploy(input, deployer);
     }
 
     function test_refuses_sharedSigner() public {
         address shared = input.multisigs[0].owners[2];
-        input.multisigs[1].owners[3] = shared;
-        MockSafe(guardian).setup(input.multisigs[1].owners, 2);
+        address[] storage signers = input.multisigs[1].owners;
+        vm.prank(guardian);
+        ISafeSetup(guardian).swapOwner(signers[2], signers[3], shared);
+        signers[3] = shared;
         vm.expectRevert(abi.encodeWithSelector(LaunchChecks.SharedSigner.selector, shared));
+        script.deploy(input, deployer);
+    }
+
+    function _refusesSafe(string memory reason) internal {
+        vm.expectRevert(abi.encodeWithSelector(LaunchChecks.MultisigNotPlain.selector, "owner", reason));
+        script.deploy(input, deployer);
+    }
+
+    function test_refuses_multisigThatIsNoSafe() public {
+        bytes memory code = owner.code;
+        vm.etch(owner, bytes.concat(code, hex"00"));
+        _refusesSafe("its code is not that of a Safe proxy");
+        vm.etch(owner, code);
+
+        address other = makeAddr("another implementation");
+        vm.etch(other, SAFE_L2_141.code);
+        vm.store(owner, 0, bytes32(uint256(uint160(other)))); // the right code at another address
+        _refusesSafe("its implementation is not a known Safe");
+        vm.store(owner, 0, bytes32(uint256(uint160(SAFE_L2_141))));
+        vm.etch(SAFE_L2_141, bytes.concat(SAFE_L2_141.code, hex"00"));
+        _refusesSafe("its implementation is not a known Safe");
+    }
+
+    function test_refuses_safeWithAModule() public {
+        _asOwner().enableModule(makeAddr("module"));
+        _refusesSafe("it has a module");
+    }
+
+    function test_refuses_safeWithAGuard() public {
+        vm.store(owner, keccak256("guard_manager.guard.address"), bytes32(uint256(uint160(makeAddr("guard")))));
+        _refusesSafe("it has a guard");
+    }
+
+    /// @dev The Safe passes an unknown call on to its handler, as the caller. With the timelock as its handler, whose address
+    ///      is known before the deploy, anybody could propose through the owner multisig.
+    function test_refuses_safeWithAnUnknownHandler() public {
+        address timelock = LaunchInput.predict(deployer, stakingDeployer).timelock;
+        _asOwner().setFallbackHandler(timelock);
+        _refusesSafe("it has an unknown fallback handler");
+        vm.etch(HANDLER_130, "");
+        _asOwner().setFallbackHandler(HANDLER_130);
+        _refusesSafe("it has an unknown fallback handler");
+    }
+
+    function test_accepts_version130_andNoHandler() public {
+        _asOwner().setFallbackHandler(address(0));
+        vm.etch(guardian, vm.parseJsonBytes(vm.readFile("test/fixtures/safe.runtime.json"), ".proxy130"));
+        vm.store(guardian, 0, bytes32(uint256(uint160(SAFE_L2_130))));
+        vm.prank(guardian);
+        ISafeSetup(guardian).setFallbackHandler(HANDLER_130);
         script.deploy(input, deployer);
     }
 
     /// @dev The number of multisigs is the manifest's: one more is checked like the others.
     function test_checks_anOptionalMultisig() public {
-        address seed = makeAddr("seed multisig");
-        _multisig("seed", seed, 3, 2);
-        MockSafe(seed).setNonce(7);
+        address seed = _multisig("seed", 3, 2);
+        _setSafeNonce(seed, 7);
         vm.expectRevert(abi.encodeWithSelector(LaunchChecks.MultisigUsed.selector, "seed", 7));
         script.deploy(input, deployer);
-        MockSafe(seed).setNonce(0);
+        _setSafeNonce(seed, 0);
         script.deploy(input, deployer);
     }
 
@@ -404,6 +539,8 @@ contract DeployMainnetTest is LaunchFixture {
         _clsr(address(token));
         script.deploy(input, deployer);
         assertEq(token.balanceOf(makeAddr("holder")), 1e27);
+        address staker = address(uint160(uint256(keccak256("closari.launch.transfer-check"))));
+        assertEq(token.allowance(makeAddr("holder"), staker), 0, "the state it tried is dropped");
         assertEq(vm.getNonce(deployer), 11, "the check sent nothing");
     }
 
@@ -632,6 +769,10 @@ contract DeployMainnetTest is LaunchFixture {
 
         vm.expectRevert(abi.encodeWithSelector(LaunchChecks.StakingDeployerUsed.selector, stakingDeployer, 1));
         second.deploy(input, stakingDeployer);
+        assertEq(second.check(input), staking); // once it is there, it can be checked again
+        _clsr(address(new ClsrToken(1e27, makeAddr("holder"))));
+        _wrong("staking: token");
+        second.check(input);
     }
 
     function test_staking_refusals() public {
@@ -647,6 +788,8 @@ contract DeployMainnetTest is LaunchFixture {
         vm.chainId(4663);
 
         script.deploy(input, deployer);
+        _wrong("staking: it is there");
+        second.check(input);
         vm.mockCall(factory, abi.encodeWithSignature("staking()"), abi.encode(address(0xBAD)));
         _wrong("factory: staking");
         second.deploy(input, stakingDeployer);
