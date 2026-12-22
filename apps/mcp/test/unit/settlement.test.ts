@@ -462,6 +462,27 @@ describe("closari_get_settlement (spec D13, Chainlink settlement C21)", () => {
     await s.close();
   });
 
+  test("one guardian void changes nothing about that while another market still trades", async () => {
+    const b = bundle();
+    const [m] = b.markets as [proof.BundleMarket];
+    const open = { ...m, winner: null, settlePrice8: null };
+    b.markets = [
+      { ...open, state: "VOIDED", voidReason: "GUARDIAN" },
+      { ...open, address: A(0x7777), state: "TRADING", voidReason: null },
+    ];
+    const said = async () => {
+      const v = asServer(await proof.verifyBundle(b), 120);
+      const s = await connect([route({ ...b, verification: v })], { tools: [getSettlement] });
+      const r = await s.client.callTool(call({ ticker: "NVDA", date: "2026-11-25" }));
+      await s.close();
+      return textOf(r);
+    };
+    expect(await said()).toContain("checks passed; no market is final yet;");
+    // A guardian voided every market of the day: that is final.
+    b.markets = b.markets.slice(0, 1);
+    expect(await said()).toContain("checks passed; outcomes recompute;");
+  });
+
   test("an incomplete record gives its reason, not a bad-response error", async () => {
     const stub = {
       incomplete: true,

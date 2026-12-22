@@ -140,6 +140,8 @@ describe("settlement table", () => {
     proofLevel: 2,
     verifyOk: true,
     recomputeMatches: true,
+    marketsFinal: true,
+    flagsRead: false,
   };
   /** The table's body rows, each as the text of its cells. */
   const cells = (rows: StatusSettlement[]) =>
@@ -160,6 +162,8 @@ describe("settlement table", () => {
       proofLevel: null,
       verifyOk: null,
       recomputeMatches: null,
+      marketsFinal: false,
+      flagsRead: false,
     };
     expect(cells([final, unsettled])).toEqual([
       ["2026-11-25", "NVDA", "—", "Not final", "None", "Not checked yet", "Not recomputed"],
@@ -173,6 +177,45 @@ describe("settlement table", () => {
         "Matches the on-chain result",
       ],
     ]);
+  });
+});
+
+describe("the settlement table claims no match that was not checked", () => {
+  const row: StatusSettlement = {
+    token: "0x0000000000000000000000000000000000007001",
+    ticker: "NVDA",
+    date: "2026-11-24",
+    final: true,
+    dayVoid: "NONE",
+    roundAgeAtBellSec: 600,
+    proofLevel: 2,
+    verifyOk: true,
+    recomputeMatches: true,
+    marketsFinal: true,
+    flagsRead: false,
+  };
+  const recompute = (over: Partial<StatusSettlement>) =>
+    [
+      ...renderToStaticMarkup(
+        createElement(SettlementTable, { rows: [{ ...row, ...over }] }),
+      ).matchAll(/<td>(.*?)<\/td>/g),
+    ].at(-1)?.[1];
+
+  test("while a market of the day still trades: not final yet; a difference is still said", () => {
+    expect(recompute({})).toBe("Matches the on-chain result");
+    expect(recompute({ marketsFinal: false })).toBe("Not final yet");
+    expect(recompute({ marketsFinal: false, recomputeMatches: false })).toBe(
+      "Differs from the on-chain result",
+    );
+  });
+
+  test("a corporate-action or pause void whose flag nobody read is the record's word", () => {
+    for (const dayVoid of ["CORP_ACTION", "ORACLE_PAUSED"] as const) {
+      expect(recompute({ dayVoid })).toBe("The record&#x27;s word, not read from the chain");
+      expect(recompute({ dayVoid, flagsRead: true })).toBe("Matches the on-chain result");
+      expect(recompute({ dayVoid, recomputeMatches: false })).toContain("Differs");
+    }
+    expect(recompute({ dayVoid: "STALE" })).toBe("Matches the on-chain result");
   });
 });
 

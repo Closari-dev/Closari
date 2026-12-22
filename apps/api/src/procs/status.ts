@@ -60,6 +60,8 @@ export const statusGet = proc({
         level: number | null;
         verify_ok: boolean | null;
         recompute_ok: boolean | null;
+        trading: boolean;
+        flags_read: boolean;
       }[]
     >`
       with days as (
@@ -70,7 +72,9 @@ export const statusGet = proc({
       )
       select d.token, a.ticker, d.day_id, coalesce(s.final, false) as final, coalesce(s.day_void, 0) as day_void,
         (extract(epoch from l.close_ts) - extract(epoch from s.updated_at))::int as age,
-        pb.level, pb.verify_ok, pb.recompute_ok
+        pb.level, pb.verify_ok, pb.recompute_ok,
+        exists (select 1 from markets m where m.token = d.token and m.day_id = d.day_id and m.state = 0) as trading,
+        (pb.bundle #>> '{verification,checks,archive.token}') is not null as flags_read
       from days d left join assets a on a.token = d.token
       left join settlements s on s.token = d.token and s.day_id = d.day_id and s.kind = 0
       left join listings l on l.token = d.token and l.day_id = d.day_id
@@ -126,6 +130,11 @@ export const statusGet = proc({
         proofLevel: s.level,
         verifyOk: s.verify_ok,
         recomputeMatches: s.recompute_ok,
+        /** Between settleClose and settleMarkets the close is final and its markets still trade. */
+        marketsFinal: s.final && !s.trading,
+        /** The check read the token's corporate-action and pause flags from the chain. Without it a void for either
+         *  rests on the record's word. */
+        flagsRead: s.flags_read,
       })),
       usdg: usdg ?? { mode: "unknown", at: null },
       relay: {

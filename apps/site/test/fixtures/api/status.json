@@ -40,6 +40,8 @@
         "proofLevel": 0,
         "verifyOk": true,
         "recomputeMatches": true,
+        "marketsFinal": true,
+        "flagsRead": false,
         "roundAgeAtBellSec": 600
       }
     ],

@@ -94,7 +94,13 @@ type MarketFacts = {
 
 /** One market's fields, in words: shared by the desktop table and the phone cards. */
 export function marketFacts(b: Bundle, browser: CheckRun | null): MarketFacts[] {
+  // A void for a flag that a run did not read is the record's word, and so is every guardian void.
+  const word = (read: boolean) =>
+    settlement.unreadFlag({ flagsRead: read, dayVoid: b.close.dayVoid }) !== null;
+  const api = word(settlement.flagsRead(b.verification?.checks ?? {}));
+  const here = word(browser?.flagsRead ?? false);
   return b.markets.map((m, i) => {
+    const guardian = m.voidReason === "GUARDIAN";
     const kind = m.kind as keyof typeof FORMAT_OF;
     const vp = voidPricesText(kind, m.edges8, m.voidPricesWad);
     return {
@@ -116,9 +122,13 @@ export function marketFacts(b: Bundle, browser: CheckRun | null): MarketFacts[] 
             : `${STATE_TEXT[m.state]}: ${winnerLabel(kind, m.edges8, m.winner)}`,
       voidPrices: vp === "—" ? null : vp,
       // The short cell text keeps the table inside its panel.
-      api: marketCell(m.recomputed !== null, m.recomputed?.matches ?? null),
+      api: marketCell(m.recomputed !== null, m.recomputed?.matches ?? null, guardian || api),
       browser: browser
-        ? marketCell(browser.recomputeOk !== null, browser.markets[i]?.matches ?? null)
+        ? marketCell(
+            browser.recomputeOk !== null,
+            browser.markets[i]?.matches ?? null,
+            guardian || here,
+          )
         : null,
     };
   });
@@ -209,7 +219,7 @@ function LevelBlock({
   by,
   who,
 }: {
-  v: { level: 0 | 1 | 2 | 3; ok: boolean };
+  v: { level: 0 | 1 | 2 | 3; ok: boolean; flagsRead: boolean };
   record: settlement.RecordView;
   /** Who read the feed for this result. */
   by: settlement.FeedReader;
@@ -220,13 +230,18 @@ function LevelBlock({
     <div className="live-level">
       {!v.ok && <p className="live-warn">Not every check passed {who}.</p>}
       <p className="live-level-num">{levelHeading(v.level, v.ok)}</p>
-      <p>{settlement.levelText({ ...record, level: v.level, ok: v.ok }, by)}</p>
+      <p>
+        {settlement.levelText({ ...record, level: v.level, ok: v.ok, flagsRead: v.flagsRead }, by)}
+      </p>
     </div>
   );
 }
 
 function ApiVerification({ b }: { b: Bundle }) {
-  const v = b.verification;
+  const v = b.verification && {
+    ...b.verification,
+    flagsRead: settlement.flagsRead(b.verification.checks),
+  };
   const record = settlement.recordView(b);
   return (
     <Panel title="API verification">
