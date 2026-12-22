@@ -21,8 +21,8 @@ function reasonName(n: number): string {
 }
 
 export type Head = { number: bigint; timestamp: bigint };
-/** The head of each RPC, read at the same moment; null: no answer in time. Undefined with one RPC. */
-export type Heads = Record<RpcName, Head | null> | undefined;
+/** What each RPC said of its newest block, asked at the same moment; null: nothing in time. Undefined with one RPC. */
+export type Heads = Record<RpcName, Head | null | "otherChain"> | undefined;
 
 export type MonitorInput = {
   s: Snapshot;
@@ -52,6 +52,16 @@ const LASTING = 3;
 /** Seconds between the two heads that are worth an alert, and from which on the older one is not asked any more. */
 const GAP_ALERT = 10;
 const GAP_AVOID = 30;
+/** The newest block may be this old on the wall clock before the keeper calls its nodes, or the chain, stopped. */
+export const STALE_AFTER_S = 120;
+/** A block from further ahead is not of this chain, or its node's clock is wrong. */
+const FUTURE_S = 60;
+
+type Standing = "future" | "old" | "current";
+const standing = (h: Head, now: number | null): Standing => {
+  const age = now === null ? 0 : now - Number(h.timestamp);
+  return age < -FUTURE_S ? "future" : age > STALE_AFTER_S ? "old" : "current";
+};
 
 /** Compares the keeper's two RPCs with each other, and says when one of them has stopped answering: the other one hides
  *  that otherwise. */
@@ -61,11 +71,18 @@ export class RpcWatch {
 
   constructor(private readonly alerts: AlertSink) {}
 
-  /** Returns the RPC to leave alone in this tick: one whose head is far behind, or that did not name it in time. */
-  check(heads: Heads): RpcName | null {
+  /** The RPC to leave alone in this tick, if any. `now`: the wall clock in seconds, null where the chain does not keep it. */
+  check(heads: Heads, now: number | null): RpcName | null {
     if (!heads) return null;
     for (const which of ["primary", "secondary"] as const) {
-      if (heads[which] !== null) {
+      const h = heads[which];
+      if (h === "otherChain")
+        this.alerts.raise(
+          "rpcDown",
+          which,
+          `the ${which} RPC serves another chain and is not used`,
+        );
+      else if (h !== null) {
         this.missed[which] = 0;
         this.alerts.resolve("rpcDown", which);
       } else if (++this.missed[which] >= LASTING)
@@ -74,8 +91,14 @@ export class RpcWatch {
         });
     }
     const { primary, secondary } = heads;
-    if (primary === null) return secondary === null ? null : "primary";
-    if (secondary === null) return "secondary";
+    if (primary === "otherChain") return "primary";
+    if (secondary === "otherChain") return "secondary";
+    // Silent, or slower than the head may take: passed over only for one that knows the present. One that stands still
+    // answers everything, about a time that is over, so then the silent one is asked, however long it takes.
+    if (primary === null)
+      return secondary === null ? null : this.besideSilent("primary", "secondary", secondary, now);
+    if (secondary === null) return this.besideSilent("secondary", "primary", primary, now);
+
     const ahead = Number(primary.timestamp - secondary.timestamp);
     const gap = Math.abs(ahead);
     this.apart = gap >= GAP_ALERT ? this.apart + 1 : 0;
@@ -87,8 +110,21 @@ export class RpcWatch {
         head2: secondary.number,
       });
     else if (gap < GAP_ALERT) this.alerts.resolve("rpcHead", null);
+    const future = [primary, secondary].map((h) => standing(h, now) === "future");
+    // Both from the future: this computer's clock is behind, not they ahead.
+    if (future[0] !== future[1]) return future[0] ? "primary" : "secondary";
     if (gap <= GAP_AVOID) return null;
     return ahead > 0 ? "secondary" : "primary";
+  }
+
+  private besideSilent(
+    silent: RpcName,
+    other: RpcName,
+    head: Head,
+    now: number | null,
+  ): RpcName | null {
+    const is = standing(head, now);
+    return is === "current" ? silent : is === "old" ? other : null;
   }
 }
 

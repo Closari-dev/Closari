@@ -47,6 +47,8 @@ describe("keeper --check", () => {
     const r = await check(env(), "4663");
     expect([r.missing, r.err, r.code]).toEqual([[], "", 0]);
     expect(r.out).toContain("keeper check passed");
+    a.balance = 6n * 10n ** 16n;
+    expect((await check(env(), "4663")).out).toContain("(0.0600 ETH, better 0.1000 ETH)");
     expect(r.out).toMatch(/gas money of 0x[0-9a-fA-F]{40} \(1\.0000 ETH\)/);
     expect(r.out).not.toMatch(/Pr0vider|T0k3n|5e5e5e|check\.invalid/);
     for (const x of [a, b])

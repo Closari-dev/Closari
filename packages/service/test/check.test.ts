@@ -197,7 +197,7 @@ describe("the webhooks and the wallet", () => {
 
   test("a wallet below what it needs", async () => {
     const a = rpc();
-    const wallet = (least: bigint) =>
+    const wallet = (least: bigint, better?: bigint) =>
       run(async (c) => {
         const chain = await checkChain(c, { rpcUrl: a.url, needsSecond: false, factory: FACTORY });
         if (chain)
@@ -206,9 +206,13 @@ describe("the webhooks and the wallet", () => {
             client: chain.client,
             address: contractAt(0xaa),
             least,
+            better,
           });
       });
     expect((await wallet(10n ** 18n)).lines.at(-2)).toContain("(1.0000 ETH)");
+    expect((await wallet(1n, 2n * 10n ** 18n)).lines.at(-2)).toContain(
+      "(1.0000 ETH, better 2.0000 ETH)",
+    );
     expect((await wallet(10n ** 18n + 1n)).missing[0]).toContain("it holds 1.0000 ETH and needs");
   });
 });

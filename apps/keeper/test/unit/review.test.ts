@@ -79,18 +79,21 @@ describe("C1: a node that answers but stands still", () => {
 
   test("the second RPC stands still: a primary that fails for a moment is not replaced by it", async () => {
     const c = new StubChain();
+    c.chainId = 46630;
     c.now = -600;
-    const k = await boot(c, {
-      RPC_URL_SECONDARY: front(c, { now: () => -600 }),
-    });
+    const env = { RPC_URL_SECONDARY: front(c, { now: () => -600 }) };
+    const k = await boot(c, env, { now: wallOf(c) });
+    await k.keeper.tick();
     c.now = 600;
     c.down.add("primary");
-    // Only the old view answers: not a tick that acts on it, or that calls it the present.
-    await k.keeper.tick().catch(() => {});
-    c.down.clear();
-    await k.keeper.tick();
-    c.down.add("primary");
+    // Only the old view answers: that is no tick, and nothing is sent on it.
+    await expect(k.keeper.tick()).rejects.toThrow();
     await expect(k.keeper.execute({ kind: "claimTreasury", due: 0 })).rejects.toThrow();
+    expect(k.critical()).toContain("headStale");
+    expect(c.sent).toEqual([]);
+    c.down.clear();
+    expect((await k.keeper.tick()).now).toBe(CLOSE + 600);
+    expect(k.calls()).toEqual(["settleClose"]);
   }, 30_000);
 
   test("a primary that needs longer than three seconds to say its head is passed over too", async () => {

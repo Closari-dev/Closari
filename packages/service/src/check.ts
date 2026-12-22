@@ -158,7 +158,8 @@ export function checkWebhooks(
 /** An account that pays for transactions holds at least `least`. */
 export function checkWallet(
   check: SelfCheck,
-  o: { what: string; client: PublicClient; address: Address; least: bigint },
+  /** `better`: what it should hold; less is said, not refused. */
+  o: { what: string; client: PublicClient; address: Address; least: bigint; better?: bigint },
 ): Promise<true | undefined> {
   return check.part<true>(`${o.what} ${o.address}`, async (note) => {
     const eth = (wei: bigint) => `${(Number(wei) / 1e18).toFixed(4)} ETH`;
@@ -166,6 +167,7 @@ export function checkWallet(
     if (balance < o.least)
       throw new CheckFailure(`it holds ${eth(balance)} and needs ${eth(o.least)}`);
     note(eth(balance));
+    if (o.better !== undefined && balance < o.better) note(`better ${eth(o.better)}`);
     return true as const;
   });
 }

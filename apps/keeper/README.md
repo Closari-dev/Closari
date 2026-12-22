@@ -21,11 +21,17 @@ The keeper signs each transaction itself, so it knows the hash and the nonce wha
 
 A tick starts no second action, and waits for no receipt, after 60 seconds, so tokens whose tries are slow to fail do not hold up the others: what is left waits for the next tick, where the days with fewer failed tries go ahead. One due action is taken in every tick, even when reading alone took longer than that. `processQueue` asks for as many requests as fit 8 M gas (at most `MAX_QUEUE_ITEMS`, 150), and a long queue goes on in further batches within the same tick.
 
-The wallet keeps a reserve for settling, `MIN_BALANCE_WEI` (on chain 4663 by default a day of five stocks at `MAX_FEE_GWEI`: 0.05 ETH at 1 gwei). Below it the keeper sends only what settles, distributes, sweeps and lists, and the critical alert `balance` asks for more. Working off withdrawal requests is not among them, so while matured requests wait no day is listed either: top it up.
+The wallet keeps a reserve for settling, `MIN_BALANCE_WEI` (on chain 4663 by default a day of five stocks at `MAX_FEE_GWEI`: 0.05 ETH at 1 gwei). Below it the keeper sends only what settles, distributes, sweeps and lists, and the critical alert `balance` asks for more. It also works off matured withdrawal requests down to half the reserve, because no day can be listed while one waits. Give the wallet twice the reserve: 0.1 ETH.
 
 ## RPCs and event logs
 
-`RPC_URL_SECONDARY` names a second RPC (`RPC_URL_2` still works, with a warning). Every tick asks both for their newest block, and gives them three seconds. The one that does not answer, or whose block is more than 30 seconds older than the other's, is left alone for that tick: a node that has stopped syncing answers everything, about a time that is over. Otherwise what the primary does not answer goes to the second one, reads and sends alike. The alerts `rpcDown` and `rpcHead` say that one of them has been silent, or 10 seconds or more behind, for three ticks.
+`RPC_URL_SECONDARY` names a second RPC (`RPC_URL_2` still works, with a warning). Every tick asks both for their chain id and their newest block, and gives them three seconds. Everything in that tick then goes to the primary, and what it does not answer to the second one, except that one of them may be left alone:
+
+- An RPC of another chain is never used. One that has been silent must name the chain id again before it is asked anything else.
+- Of two that answer, the one whose block is more than 30 seconds older is left alone: a node that has stopped syncing answers everything, about a time that is over. A block more than a minute ahead of the wall clock counts for nothing.
+- A silent one is left alone only while the other one's block is less than two minutes old. When the other one stands still, the silent one is asked, however long it takes.
+
+When neither helps, the error is one that a node really gave, so that "insufficient funds" or a refused log page is acted on. The alerts `rpcDown` and `rpcHead` say that one of them has been silent, or 10 seconds or more behind, for three ticks.
 
 Two critical alerts go by the wall clock, whatever the chain says: `headStale` when the newest block that either of them knows is more than two minutes old, and `keeperStalled` when no tick has succeeded on a current block for five minutes. The second one also fires when a tick never comes back. When the process itself is gone, the indexer's monitor notices (`lateSettlement`, `nextDayUnlisted`). On chain 4663 the keeper refuses to start without a second RPC, `START_BLOCK` and `MAX_FEE_GWEI`.
 
