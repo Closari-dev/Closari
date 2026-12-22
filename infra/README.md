@@ -4,28 +4,44 @@ Nothing here runs until someone with access does the steps below. M1 serves only
 
 ## One-time VPS setup (Ubuntu 24.04+)
 
-1. Create a non-root `deploy` user with SSH-key login only:
-   `adduser --disabled-password deploy && install -d -m 700 -o deploy -g deploy /home/deploy/.ssh`, then write the CI deploy public key to `/home/deploy/.ssh/authorized_keys` and run `chown deploy:deploy /home/deploy/.ssh/authorized_keys && chmod 600 /home/deploy/.ssh/authorized_keys` (sshd's StrictModes rejects looser ownership or modes). In `/etc/ssh/sshd_config` set `PasswordAuthentication no` and `PermitRootLogin no`, then `systemctl reload ssh`.
-   **Before reloading sshd or enabling ufw, confirm in a second terminal that a new SSH login as `deploy` works, and keep the root session open until then.**
+1. Create a non-root `deploy` user with SSH-key login only. It is for the site's files and nothing else: no `sudo`, not in the `docker` group (that group is root under another name). People log in with accounts of their own.
+   `adduser --disabled-password deploy && install -d -m 700 -o deploy -g deploy /home/deploy/.ssh`, then write the CI deploy public key to `/home/deploy/.ssh/authorized_keys` in one line that ties it to the web root:
+
+       restrict,command="/usr/bin/rrsync -wo /srv/closari/site" ssh-ed25519 AAAA... closari-site-deploy
+
+   `rrsync` comes with Ubuntu's `rsync` package. Whoever holds this key can write files below that folder and nothing else: no shell, no other command, no forwarding, no reading. Then run `chown deploy:deploy /home/deploy/.ssh/authorized_keys && chmod 600 /home/deploy/.ssh/authorized_keys` (sshd's StrictModes rejects looser ownership or modes). `ssh deploy@<host> id` with the key must answer with an error of `rrsync`, not with an id. In `/etc/ssh/sshd_config` set `PasswordAuthentication no` and `PermitRootLogin no`, then `systemctl reload ssh`.
+   **Before reloading sshd or enabling ufw, confirm in a second terminal that a new SSH login with your own account works, and keep the root session open until then.**
 2. Firewall: `ufw default deny incoming && ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp && ufw enable`.
 3. Updates and brute-force protection: `apt install unattended-upgrades fail2ban && dpkg-reconfigure -plow unattended-upgrades`.
-4. Docker Engine + Compose plugin from Docker's apt repository; add `deploy` to the `docker` group.
-5. `mkdir -p /srv/closari/site /srv/closari/infra && chown -R deploy: /srv/closari`.
+4. Docker Engine + Compose plugin from Docker's apt repository. On a host set up before this rule: `gpasswd -d deploy docker`, and `chown -R root: /srv/closari/infra`.
+5. `mkdir -p /srv/closari/site /srv/closari/infra && chown deploy: /srv/closari/site`. Only the site belongs to `deploy`.
 6. Copy `infra/docker-compose.yml`, `infra/Caddyfile` and an `infra/.env` (from `.env.example`, with the real domain) to `/srv/closari/infra/`.
-7. Point the domain's A/AAAA records at the VPS, then `cd /srv/closari/infra && docker compose up -d`. Caddy obtains TLS automatically.
+7. Point the domain's A/AAAA records at the VPS, then `cd /srv/closari/infra && sudo docker compose up -d`. Caddy obtains TLS automatically.
 
 ## Deploying the site
 
-GitHub → Actions → `deploy-site` → Run workflow. It needs these repository secrets (Settings → Secrets and variables → Actions):
+GitHub → Actions → `deploy-site` → Run workflow. It needs these secrets of the environment `production` (Settings → Environments → `production`), not of the repository: there every workflow on every branch could read them.
 
 | Secret | Value |
 |---|---|
 | `VPS_HOST` | VPS hostname or IP |
 | `VPS_USER` | `deploy` |
-| `VPS_SSH_KEY` | private key whose public half is in `deploy`'s `authorized_keys` |
+| `VPS_SSH_KEY` | private key whose public half is in `deploy`'s `authorized_keys`, made for this only |
 | `VPS_KNOWN_HOSTS` | output of `ssh-keyscan -t ed25519 <VPS_HOST>` (pins the host key) |
 
-The workflow builds `apps/site`, rsyncs `dist/` to `/srv/closari/site/` and reloads Caddy. Roll back by re-running it on an earlier commit.
+The workflow builds `apps/site` and rsyncs `dist/` into the web root. Caddy serves the new files at once; only a change of the `Caddyfile` needs a reload, by hand: `sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`. Roll back by re-running it on an earlier commit.
+
+On the shared host nothing uses this workflow: the scripts there run under a person's account, and publish the site themselves. Leave the four secrets out, and keep no CI key in any `authorized_keys`. The account that runs `deploy.sh` with `WITH_M5A=1` needs Docker access for the devnet; take it out of the `docker` group before mainnet (`sudo gpasswd -d <account> docker`), whose scripts run with `sudo`.
+
+### GitHub settings (the team, in the web interface)
+
+A workflow file cannot set these:
+
+- Settings → Environments → `production`: **required reviewers**, at least one, with "Prevent self-review" when two people have access; deployment branches: `main` only; the four secrets above.
+- Settings → Rules → a ruleset for `main`: a pull request before merging with one approval; the jobs of `ci` as required status checks (`checks`, `contracts`, `fork`, `keeper`, `services`, `host`, `static-analysis`, `site`, `site-e2e`); no force push; no deletion.
+- Settings → Actions → General: approval for every run from an outside contributor's fork; the workflow token read-only; "Allow GitHub Actions to create and approve pull requests" off.
+- Settings → Code security: secret scanning with push protection, and private vulnerability reporting.
+- Every account with write access: two-factor authentication with an app or a key, not by SMS.
 
 ## Shared host (existing nginx on 80/443)
 
@@ -63,8 +79,8 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
        sleep 5; curl -s http://127.0.0.1:18620/v1/status
 
    `db:migrate` must report the schema version without an error (a permission error means the database or its
-   `public` schema is not owned by `closari_indexer`). The API has no check-only mode: it starts in the foreground and
-   the `timeout` stops it. A start-up failure (configuration, an older schema, an unreachable RPC or database) is one
+   `public` schema is not owned by `closari_indexer`). The API starts in the foreground and the `timeout` stops it;
+   `--check` only looks ([What a service checks by itself](#what-a-service-checks-by-itself)). A start-up failure (configuration, an older schema, an unreachable RPC or database) is one
    JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 3 and no open
    critical alert.
 
@@ -185,7 +201,9 @@ The body is one JSON object with `alert` (the key: the code, often followed by t
 #### Proxy headers and trust
 
 - The API reads the client address (`X-Real-IP`) and the country, region and ASN headers only from peers in `TRUSTED_PROXY_CIDRS`; `X-Forwarded-For` is never used. **The proxy must overwrite all four on every request** so a client's copy cannot pass through: `infra/shared-host/nginx-closari-api.conf` sets `X-Real-IP` to `$remote_addr` and the three geo headers to empty, and the Caddyfile does the same with `header_up X-Real-IP {remote_host}` and `header_up -X-Closari-…`. Never replace one of those lines with a pass-through.
-- The default `TRUSTED_PROXY_CIDRS` is loopback (`127.0.0.1/32,::1/128`). On a shared host that makes **every local process a trusted proxy**: any of them can send its own `X-Real-IP` or country header. That is acceptable only while the host runs nothing hostile; otherwise narrow the list to the proxy's own address, and keep the API on loopback. In Compose it is Caddy's fixed address (`172.30.18.10/32`) and the API listens on the private network only.
+- The default `TRUSTED_PROXY_CIDRS` is loopback (`127.0.0.1/32,::1/128`). On a shared host that makes **every local process a trusted proxy**: any of them can send its own `X-Real-IP` or country header. That is the devnet's setting.
+- **Mainnet on the shared host** trusts two addresses and not all of loopback. nginx connects from `127.0.18.10` (`proxy_bind` in `production/nginx-locations.conf`), our MCP server calls the API from `127.0.18.11` (`MCP_API_SOURCE_ADDRESS`), the API has `TRUSTED_PROXY_CIDRS=127.0.18.10/32,127.0.18.11/32` and the MCP server `MCP_TRUSTED_PROXY_CIDRS=127.0.18.10/32`. A connection from any other address, `127.0.0.1` included, counts as itself, whatever its headers say. Both addresses are loopback, so they need no setup on the host. What remains: Linux lets every local process pick its loopback source address, so a hostile one that knows these two could still claim to be the proxy. It would gain a false client address for the rate limits and a false country header, and nothing else: no key, no signature and no right depends on either.
+- In Compose the trusted peer is Caddy's fixed address (`172.30.18.10/32`) and the API listens on the private network only.
 - IPv6: the site's HTTPS server block must listen on `[::]:443` as well, and the domain's AAAA record must point at the host. IPv6 clients are rate-limited per `/64`.
 - Do not log `Sec-WebSocket-Protocol` (nor `Authorization`) in any proxy access log: a browser client sends its API key in it. nginx's `combined` format does not log them, and the Caddyfile deletes them from its JSON access log. `/api/v1/stream` is proxied with the WebSocket upgrade headers and a one-hour read timeout.
 - This host has no geo source, so the country header is empty and, in `GEOFENCE_MODE=header`, a missing country passes. The geofence is a mitigation, not a defence. Set the headers from a GeoIP lookup when one exists.
@@ -276,6 +294,61 @@ The price mirror (`closari-price-mirror`, `apps/testnet/src/mirror`) copies ever
 At a fresh deploy the feeds can start at the real prices, which gives the day that the deploy lists a real reference. A day whose close is not within a factor of 2 of its reference voids. `SOURCE_RPC_URL=<rpc of 4663> bun run --silent testnet:mirror --start-prices NVDA,TSLA,SPY` prints one `CLOSARI_LOCAL_PRICE8_<T>=<price>` line per ticker; put them in the environment of `deploy.sh`.
 
 If the real feed or its RPC does not answer, the mirror writes nothing, tries again after longer pauses (up to 2 minutes) and logs the alert `priceMirrorSilent` after 5 minutes. The prices then stand still. Once it answers again, the mirror catches up round by round, so the last round at or before a bell is there if it is back within the 5 minutes before settlement opens. After a longer silence over a bell the day may settle on the last copied round. Without the mirror and with `MOCK_ROUNDS=false` the days void once the last round is too old.
+
+### Mainnet on the shared host
+
+Mainnet runs on the same host as the devnet and takes its place: the two never run together. `infra/shared-host/production/` holds four units (`closari-mainnet-indexer`, `-api`, `-mcp`, `-keeper`), a database container of their own (`closari-mainnet-postgres`, `127.0.0.1:18633`) and three scripts. Each has a `--dry-run` that changes nothing and names everything that is missing:
+
+| Script | What it does |
+| --- | --- |
+| `prepare-mainnet.sh` | Beside the running devnet: the user `closari`, the folders, the database, the env files, the migrations, nginx's files. Serves nothing. Can be run again at any time |
+| `switch-to-mainnet.sh` | Runs every service's `--check`, asks for the chain id, stops the devnet and the public test network, starts mainnet, points nginx at it |
+| `switch-to-devnet.sh` | The way back |
+
+The services run as `closari`: no login, no sudo, not in the `docker` group, no capability, a read-only file system, a system call filter, and memory limits that stay under 1.5 GB with the database. The env files in `/etc/closari` belong to root (mode 640, group `closari`), and the services themselves cannot open them. What remains: all four run as one user, so a service that is broken into can read the environment of the other three from `/proc`. The two keys there, the keeper's and the relayer's, hold gas money only and have no role. No other project's vhost, container or unit is touched.
+
+A code change never authorizes a switch: run this only on the team's go-ahead.
+
+**Once, before the launch day**
+
+1. nginx. The site's vhost must take what differs between the two networks from one link. Make `/etc/nginx/closari/devnet/` with three things: `locations.conf` with the `/api/`, `/mcp` and `/testnet/` locations that stand in the vhost today; `headers.conf` with the `add_header` lines that its locations repeat; and `site`, a link to `/var/www/closari`. Then `sudo ln -s devnet /etc/nginx/closari/active`. In the vhost, replace those lines: `root /etc/nginx/closari/active/site;`, once `include /etc/nginx/closari/active/locations.conf;`, and in every location `include /etc/nginx/closari/active/headers.conf;`. `sudo nginx -t && sudo systemctl reload nginx`, and check that the site, `/api/v1/status` and `/testnet/rpc` answer as before.
+2. The checkout, in the commit to launch: `sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin`, `git clone https://github.com/Panda-Dev-WEB3/Closari.git /opt/closari-mainnet/repo`, `git checkout <commit>` and `bun install --frozen-lockfile` in it, and `install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun`. `prepare-mainnet.sh` then gives all of it to root.
+3. `sudo /opt/closari-mainnet/repo/infra/shared-host/production/prepare-mainnet.sh`.
+4. Fill in the empty keys of `/etc/closari/*.env`, in an editor (`sudoedit`), never in a command. `production.env.example` explains each one.
+5. The backup ([Backups](#backups)), and one run of it: without one the switch refuses.
+
+**After the contracts are deployed on chain 4663**
+
+6. Put the deploy's `contracts/deployments/4663.json` and the live site build for its factory (`apps/site/dist`, [build variables](#site-security-headers-and-live-build-variables)) into the checkout, and run `prepare-mainnet.sh` again: it writes the factory and its block into the env files and installs the site.
+7. `sudo .../switch-to-mainnet.sh --dry-run`, until nothing is `MISSING`.
+8. `sudo .../switch-to-mainnet.sh`. It runs each service's own check under its unit's limits, then asks for `4663`. A failure on the way names the way back.
+9. From another computer: the site; `https://<domain>/api/v1/status` starts with `"health":"ok"` within a few minutes; `https://<domain>/testnet/rpc` answers 404.
+
+`deploy.sh` refuses to run while a mainnet unit is enabled. An update of mainnet: `git fetch` and `git checkout <commit>` in the checkout as root, `bun install --frozen-lockfile`, `prepare-mainnet.sh`, then `sudo systemctl restart closari-mainnet-indexer`, and once `/v1/status` answers with the new build, the other three.
+
+**The way back** is `sudo .../switch-to-devnet.sh`. The contracts on chain 4663 go on without this host: no keeper of ours settles from then on, and a day that nobody settles within 2 hours of the bell is void. The data of both networks stays where it is, so a second switch goes on from there.
+
+#### What a service checks by itself
+
+`bun run apps/<service>/src/main.ts --check [chain id]` (`indexer`, `api`, `keeper`; for the MCP server `apps/mcp/src/main-http.ts --check`, which reads its settings only) says whether the service would start and could do its work, line by line, and ends with exit code 0 or 1. It looks at the settings, the chain id, the age of the newest block and the factory on every RPC, the contracts behind the factory, the database's schema, the user's rights and the deployment it was filled from, the webhooks' settings, and the gas money of the keeper and the relayer. It sends no transaction, posts to no webhook, writes nothing, opens no port, and shows no setting's value. By hand, with an env file: `infra/shared-host/with-env.sh <env file> bun run apps/api/src/main.ts --check`.
+
+#### The check from outside
+
+Every alert comes from this host. When the host, its network or a node is gone, or the keeper has died while the indexer's node stands still, nobody here says so. An uptime provider must therefore ask from outside, every minute:
+
+- `GET https://<domain>/api/v1/status` must answer 200 within 10 seconds **and contain `"health":"ok"`**. Page the critical channel after 3 failures in a row.
+- `GET https://<domain>/` must answer 200.
+
+`health` stands at the start of the body. It is `ok`, or it names what is wrong, separated by commas:
+
+| Word | Meaning |
+| --- | --- |
+| `headOld` | The API's node did not answer, or its newest block is more than 2 minutes old on the wall clock |
+| `indexOld` | The newest indexed block is more than 5 minutes old, or there is none |
+| `monitorStale` | The monitor's checks, or its watch of the timelock, have completed no run for 5 minutes |
+| a code from [Alerts](#alerts) | A critical alert of the indexer, its monitor or the API is open |
+
+The keeper's own alerts go to its webhook only and are not in `health`. A keeper that is gone shows there as `lateSettlement` (30 minutes after the bell) or `nextDayUnlisted` (from 6 hours before the open). A proposal in the timelock (`timelockProposed`) is left out too: it is open for the 48 hours that a planned change waits, and has its own post on the critical webhook. On the devnet the age of blocks is not judged.
 
 ### Site security headers and live build variables
 
