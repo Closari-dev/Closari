@@ -285,15 +285,58 @@ export type FeedState = FeedRow & {
   /** The latest round's updatedAt; null when the proxy did not answer. */
   updatedAt: number | null;
   phase: number | null;
+  /** Null when the proxy has no such function or reverts. */
   accessController: Address | null;
+  /** The last measured step; null while none has been measured (after a restart, during a catch-up). */
   medianStepBps: number | null;
-  /** The phase as last stored; changedAt 0 is the value seen on the earliest read (no change yet). */
+  /** The phase as last stored; changedAt 0 is the value seen on the earliest read (no change yet). Null when the proxy
+   *  did not answer. */
   lastPhase: { phase: number; changedAt: number } | null;
   /** When the asset's latest settlement landed, if its evidence shows an aggregator switch since the previous
    *  settled day or between its close round and its settlement (spec §16): seen from the chain records, so a switch
    *  inside a settle window alerts even when the live poll missed it (monitor down, state reset). */
   settledPhaseChangeAt: number | null;
 };
+
+/** The feed alerts; each key is `<code>:<feed>`. */
+export const FEED_ALERTS = [
+  "feedUnreadable",
+  "feedStale",
+  "feedAccessController",
+  "feedPhaseChange",
+  "feedStepAboveBand",
+] as const;
+
+/** The alert keys these reads say nothing about: the proxy reverted, or no step has been measured yet. An open alert
+ *  under one of them stays open until it is measured. Outside the session a round's age does not matter, read or not. */
+export function feedUnmeasured(rows: FeedState[], inSession: boolean): string[] {
+  const out: string[] = [];
+  for (const r of rows) {
+    if (inSession && r.updatedAt === null) out.push(`feedStale:${r.feed}`);
+    if (r.accessController === null) out.push(`feedAccessController:${r.feed}`);
+    if (r.lastPhase === null) out.push(`feedPhaseChange:${r.feed}`);
+    if (r.medianStepBps === null) out.push(`feedStepAboveBand:${r.feed}`);
+  }
+  return out;
+}
+
+export function stepFinding(r: FeedRow, medianStepBps: number): Finding | null {
+  return medianStepBps * 100 > r.tieBandBps * STEP_TOLERANCE_PCT
+    ? {
+        code: "feedStepAboveBand",
+        key: `feedStepAboveBand:${r.feed}`,
+        severity: "warn",
+        msg: "a feed's median step over the last 5 trading days is above its tie band",
+        detail: {
+          token: r.token,
+          ticker: r.ticker,
+          feed: r.feed,
+          medianStepBps,
+          tieBandBps: r.tieBandBps,
+        },
+      }
+    : null;
+}
 
 export function feedFindings(rows: FeedState[], now: number, inSession: boolean): Finding[] {
   const out: Finding[] = [];
@@ -341,14 +384,8 @@ export function feedFindings(rows: FeedState[], now: number, inSession: boolean)
           ...(settled ? { settledAt: r.settledPhaseChangeAt } : {}),
         },
       });
-    if (r.medianStepBps !== null && r.medianStepBps * 100 > r.tieBandBps * STEP_TOLERANCE_PCT)
-      out.push({
-        code: "feedStepAboveBand",
-        key: `feedStepAboveBand:${r.feed}`,
-        severity: "warn",
-        msg: "a feed's median step over the last 5 trading days is above its tie band",
-        detail: { ...detail, medianStepBps: r.medianStepBps, tieBandBps: r.tieBandBps },
-      });
+    const step = r.medianStepBps === null ? null : stepFinding(r, r.medianStepBps);
+    if (step) out.push(step);
   }
   return out;
 }

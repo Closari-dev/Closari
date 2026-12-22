@@ -74,12 +74,20 @@ export type Reader = {
 /** The node no longer keeps state that old: only then may a read be answered from the head. */
 const STATE_PRUNED =
   /missing trie node|historical state|state (is )?not available|pruned|old data not available/i;
+/** anvil's one sentence for a block it holds no state for: a block below its height is gone (pruned, or not kept over a
+ *  restart), a block above it has not been reached yet. */
+const OUT_OF_RANGE = /block height is (\d+) but requested was (\d+)/i;
 
 export function isStateUnavailable(e: unknown): boolean {
   if (!(e instanceof BaseError)) return false;
   return (
-    e.walk((x) => x instanceof BaseError && STATE_PRUNED.test(`${x.shortMessage} ${x.details}`)) !==
-    null
+    e.walk((x) => {
+      if (!(x instanceof BaseError)) return false;
+      const text = `${x.shortMessage} ${x.details}`;
+      const range = OUT_OF_RANGE.exec(text);
+      if (range) return BigInt(range[2] as string) < BigInt(range[1] as string);
+      return STATE_PRUNED.test(text);
+    }) !== null
   );
 }
 
@@ -329,16 +337,15 @@ export function memoReader(r: Reader): Reader {
   };
 }
 
-/** C22: does the RPC serve historical state? An eth_getBalance 10,000 blocks back (block 1 on a young chain). True: it
- *  does; false: the node says that state is gone (pruned, `isStateUnavailable`). Any other error (a timeout, a 429, a
- *  dropped connection) says nothing about the node and is thrown. */
-export async function probeArchive(client: PublicClient): Promise<boolean> {
-  const head = await client.getBlockNumber({ cacheTime: 0 });
-  const old = head > 10_000n ? head - 10_000n : 1n;
+/** C22: does the RPC serve historical state? An eth_getBalance at START_BLOCK (block 1 at least), the oldest state the
+ *  indexer reads. A fixed distance from the head would not tell: 10,000 blocks are about 18 minutes on chain 4663, which
+ *  a node that prunes can still hold. True: it does; false: the node says that state is gone (`isStateUnavailable`).
+ *  Any other error (a timeout, a 429, a dropped connection, a node behind that block) says nothing and is thrown. */
+export async function probeArchive(client: PublicClient, startBlock: bigint): Promise<boolean> {
   try {
     await client.getBalance({
       address: "0x0000000000000000000000000000000000000000",
-      blockNumber: old,
+      blockNumber: startBlock > 1n ? startBlock : 1n,
     });
     return true;
   } catch (e) {

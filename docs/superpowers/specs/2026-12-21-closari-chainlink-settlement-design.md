@@ -95,7 +95,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C19 | Proof bundles | Become "Chainlink round evidence": the round, the round after it (or the phase evidence), the latest round at settlement, the guard values and the markets (§11.4) | M5a D23 |
 | C20 | Verifier levels | Redefined as 0 event only, 1 rule-checked offline, 2 chain-checked from current state with any RPC, 3 chain-checked at the settlement block with an archive RPC, which also recomputes the corporate-action and pause voids (§11.5) | M5a D24, §6.7 |
 | C21 | Browser check | The settlement page runs level 1 offline, and level 2 in live builds through the configured RPC. Level 3 is never run in the browser | M5b §7 |
-| C22 | Monitor | Recomputes every final day at level 2, and at level 3 when the indexer's primary RPC serves historical state (M8 D32). New alerts: phase change, proxy access controller set, feed age above 20 h in the trading window, median step above the band (§11.6) | M5a §7 |
+| C22 | Monitor | Recomputes every final day at level 2, and at level 3 when the indexer's primary RPC serves historical state (M8 D32). New alerts: phase change, proxy access controller set, feed age above 20 h in the trading window, median step above 125% of the band (§11.6) | M5a §7 |
 | C23 | Keeper | Settles with a round hint found by binary search in the right phase. No price source; `apps/hermes` is deleted. On anvil the keeper posts mock rounds (§11.1) | M4 §4, §5 |
 | C24 | Copy | "the Chainlink price at the bell, accurate to ±0.5%". Never "official close". Every void rule stated next to it (§11.9) | Overview §5, §14; M6 §7 |
 | C25 | Interface approval | The user's choice is the approval. The implementing task copies §10's entries into the M1 change log before the first interface edit, then runs `abi:write`, `abi:freeze` and `abi:check` | AGENTS.md; M8 §1 "no interface change expected" |
@@ -224,7 +224,8 @@ void and refund mechanics are unchanged.
 - `tieBandBps` is per asset (C12) because Chainlink sets the deviation threshold per feed and may change it. All 12
   launch feeds use 0.5%, so all launch values are 50. The timelock may move a value within [25, 200]; the change
   applies to days listed after it, never to a listed day (snapshot, I17). The rule for operators: the band is never
-  below the feed's deviation threshold. The monitor alerts when a feed's median step exceeds its band (§11.6).
+  below the feed's deviation threshold. The monitor alerts when a feed's median step exceeds 125% of its band
+  (§11.6, P19).
 - No tick rounding of the band. Strikes stay on the asset's tick (`StrikeMath`, unchanged); the band is a price
   distance. On SPY at about $720 with a $0.50 tick the band is ±$3.60, about ±7 ticks; on NVDA at about $130 it is
   ±$0.65, about 1.3 ticks.
@@ -578,8 +579,8 @@ Level wording for the site (no banned word, no overstatement):
   look.
 - **Access controller** (critical): a proxy's `accessController()` becomes non-zero, which could stop the oracle
   reading it.
-- **Step size** (warn): a feed's median step over the last 5 trading days above its `tieBandBps`, meaning the band
-  no longer covers the feed's threshold.
+- **Step size** (warn): a feed's median step over the last 5 trading days above 125% of its `tieBandBps` (P19),
+  meaning the band no longer covers the feed's threshold.
 - "Proof unverifiable" (level 0) stays a warn. "No tier A" is removed from the status page.
 
 ### 11.7 API (`apps/api`)
@@ -900,3 +901,4 @@ anvil-only).
 | P16 | Pyth fork tests and fixtures | Deleted with their `DEPENDENCIES.lock` entries (D11 retired); the chain probe no longer probes the Pyth contract |
 | P17 | Anvil bounties and feeds | `DeployLocal` sets bounties 2 and 1 USDG and gives each mock feed one round at deploy time (NVDA $188.12, other tickers $100.00) |
 | P18 | `jumpRatio` | `answer / refPrice8` as a decimal string with 4 decimals, display only; the check recomputes from the integers |
+| P19 | Step alert | Fires above 125% of the band, not at the band. A feed's median step sits just above its deviation threshold by construction (50 to 54 bps on the 50 bps feeds, §2), so an alert at the band would fire on a healthy feed. A doubled threshold (100 bps) always passes 125%; one raised by less than a quarter may stay below it |

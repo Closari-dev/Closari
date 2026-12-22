@@ -6,7 +6,7 @@ import {
   type PublicClient,
 } from "viem";
 import { chainReader } from "../../src/reader.ts";
-import { A, CONTRACTS } from "../support/index.ts";
+import { A, CONTRACTS, outOfRange } from "../support/index.ts";
 
 const ZERO_ADDR = A(0);
 type Call = { blockNumber?: bigint; functionName: string };
@@ -52,6 +52,19 @@ describe("chainReader historical reads", () => {
       await expect(r.claimable(A(1), A(2), 10n)).rejects.toThrow(msg);
       expect(calls.length).toBe(1);
     }
+  });
+  test("anvil says both with one sentence: below its height the state is gone, above it the node is behind", async () => {
+    const { r, calls } = reader((c) => (c.blockNumber === undefined ? 7n : outOfRange(4_500, 10)));
+    expect(await r.claimable(A(1), A(2), 10n)).toBe(7n);
+    expect(calls.map((c) => c.blockNumber)).toEqual([10n, undefined]);
+    expect(await reader(() => outOfRange(4_500, 10)).r.poolSnapshot(10n)).toBeNull();
+    // Not reached yet: thrown, so the page is retried; never answered from an earlier head.
+    const behind = reader(() => outOfRange(4_500, 4_501));
+    await expect(behind.r.claimable(A(1), A(2), 4_501n)).rejects.toThrow("requested was 4501");
+    expect(behind.calls.length).toBe(1);
+    await expect(reader(() => outOfRange(4_500, 4_501)).r.poolSnapshot(4_501n)).rejects.toThrow(
+      "requested was 4501",
+    );
   });
   test("a pool snapshot is null on pruned state and throws on a lagging node", async () => {
     expect(

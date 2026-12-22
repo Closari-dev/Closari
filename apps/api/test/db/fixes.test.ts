@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { alertStore } from "@closari/db";
+import { alertStore, tsParam } from "@closari/db";
 import { ensureRoles, freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { bundleFindings, feedFindings } from "@closari/indexer";
 import { CONTRACTS, SCENARIO as S, seedFull } from "@closari/indexer/testing";
@@ -236,6 +236,58 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
     }
   });
 
+  test("status: a day whose close has passed and that nobody settled is listed as not final (M8s)", async () => {
+    const [tip] = await t.sql`
+      select extract(epoch from ts)::int as ts from block_hashes order by number desc limit 1`;
+    const indexed = Number(tip?.ts);
+    // The scenario's listing once more on another day or for another token, which nobody settles.
+    let n = 1_000;
+    const list = (dayId: number, closeTs: number | null, token = S.token) => t.sql`
+      insert into listings (block, block_hash, tx, log_index, ts, token, day_id, ref_price8, multiplier, tie_band_bps,
+        ref_round_id, cl_feed, created_ts, open_ts, close_ts, reads_unavailable, markets, skipped)
+      select block, block_hash, tx, ${n++}, ts, ${Buffer.from(token.slice(2), "hex")}, ${dayId}, ref_price8, multiplier,
+        tie_band_bps, ref_round_id, cl_feed, created_ts, open_ts,
+        ${closeTs === null ? null : tsParam(t.sql, closeTs)}, ${closeTs === null}, '[]'::jsonb, skipped
+      from listings where token = ${Buffer.from(S.token.slice(2), "hex")} and day_id = ${S.day}`;
+    await list(S.day, indexed - 60, S.token2); // the same day, settled for the other token only
+    await list(S.day - 1, indexed); // the bell is the indexed block's own second
+    await list(S.day - 2, null); // dayInfo could not be read: the calendar has the close
+    await t.sql`insert into calendar_days (day_id, close_ts, onchain, listed)
+      values (${S.day - 2}, ${tsParam(t.sql, indexed - 172_800)}, true, true)`;
+    for (const d of [5, 6, 7]) await list(S.day - d, indexed - d * 86_400);
+    await list(S.day + 1, null); // no close known at all
+    await list(S.day + 2, indexed + 1); // still open at the indexed block, whatever the server's clock says
+    try {
+      const app = createApp(testDeps(t.sql, { now: () => indexed + 30 * 86_400 }));
+      const rows = (await json(call(app, "/v1/status"))).data.settlement as Record<
+        string,
+        unknown
+      >[];
+      expect(rows.map((r) => [r.date, r.token, r.final])).toEqual([
+        ["2026-11-25", S.token, true],
+        ["2026-11-25", S.token2, false],
+        ["2026-11-24", S.token, false],
+        ["2026-11-23", S.token, false],
+        ["2026-11-20", S.token, false],
+        ["2026-11-19", S.token, false],
+      ]);
+      expect(rows[2]).toEqual({
+        token: S.token,
+        ticker: "NVDA",
+        date: "2026-11-24",
+        final: false,
+        dayVoid: "NONE",
+        roundAgeAtBellSec: null,
+        proofLevel: null,
+        verifyOk: null,
+        recomputeMatches: null,
+      });
+    } finally {
+      await t.sql`delete from listings where log_index >= 1000`;
+      await t.sql`delete from calendar_days where day_id = ${S.day - 2}`;
+    }
+  });
+
   test("status: settlement and feed alerts keep their own codes; a shortfall shows the level reached (M8s)", async () => {
     // The indexer's own findings: a level shortfall (checks passed, one could not run at full depth), a failed check
     // with a recompute mismatch, and every feed alert.
@@ -300,17 +352,16 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
       ),
     ];
     const store = alertStore(t.sql);
-    const keys = [...findings.map((x) => x.key), `proofLevelStuck:${S.token}:${S.day}`];
+    // The two the bundle job raises itself.
+    const own = ["proofLevelStuck", "proofBuildFailing"].map((code) => ({
+      key: `${code}:${S.token}:${S.day}`,
+      code,
+    }));
+    const keys = [...findings, ...own].map((x) => x.key);
     for (const x of findings)
       await store.upsert({ ...x, source: "monitor", detail: x.detail ?? {} });
-    await store.upsert({
-      key: `proofLevelStuck:${S.token}:${S.day}`,
-      code: "proofLevelStuck",
-      severity: "warn",
-      source: "indexer",
-      msg: "stuck",
-      detail: {},
-    });
+    for (const x of own)
+      await store.upsert({ ...x, severity: "warn", source: "indexer", msg: "stuck", detail: {} });
     await t.sql`update proof_bundles set level = 1`;
     try {
       const app = createApp(testDeps(t.sql));
@@ -325,6 +376,7 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
         "feedStale:warn",
         "feedStepAboveBand:warn",
         "feedUnreadable:warn",
+        "proofBuildFailing:warn",
         "proofLevelSameBlock:info",
         "proofLevelSameBlock:warn",
         "proofLevelShortfall:warn",
