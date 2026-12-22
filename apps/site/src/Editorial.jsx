@@ -344,19 +344,19 @@ const documents = {
   access: {
     title: "Access & integrations",
     intro:
-      "A local demonstration. The live protocol is still in design.",
+      "Where Closari can be used, and what a program can do with it.",
     sections: [
       [
-        "Planned market access",
-        "The design specifies geographic restrictions for the frontend, API, MCP and relayer. Production access and eligibility require a separate launch review.",
+        "Where it can be used",
+        "The website, the API, the MCP server and the relayer take no new positions from the United States, Canada, the United Kingdom, the EU/EEA and other restricted places. Selling and claiming stay open everywhere.",
       ],
       [
         "API and agent tools",
-        "The proposed API exposes markets, quotes, positions and settlement proofs. The MCP design lets an agent build an instruction, sign with its own wallet, and relay the signed trade.",
+        "The public API gives markets, quotes, positions and settlement proofs. The MCP server lets an agent prepare an order, sign it with its own wallet and send it.",
       ],
       [
         "Dependencies",
-        "Production requires verified token mappings, checked Chainlink feeds, contract deployments and an external review. The preview reads no live prices.",
+        "Every market depends on its stock token, that token’s Chainlink feed and the contracts. The contracts have not had an external review yet. The paper terminal reads no live prices.",
       ],
     ],
   },
@@ -381,15 +381,15 @@ const documents = {
   terms: {
     title: "Preview terms",
     intro:
-      "This build demonstrates the proposed Closari interface and market mechanics.",
+      "What the paper terminal is, and what to know about Closari itself.",
     sections: [
       [
         "Paper session",
-        "All balances, fills, charts and positions in the terminal are illustrative. Paper USDG has no monetary value. The preview does not accept deposits or create an on-chain transaction.",
+        "All balances, fills, charts and positions in the terminal are illustrative. Paper USDG has no monetary value. The paper terminal sends no transaction to a chain.",
       ],
       [
-        "Design status",
-        "Live contracts, feeds and payment infrastructure are pending. Proposed market parameters can change after validation. No external security review of the protocol has been completed.",
+        "Status",
+        "Closari is new. The contracts have not had an external review yet. The fees, sizes and strikes of new markets can change.",
       ],
       [
         "Names and marks",

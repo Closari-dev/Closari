@@ -93,6 +93,17 @@ test("the team funds the pool: no public page invites a deposit or speaks of pro
     ]);
 });
 
+test("the review status is what it is today, and no page promises a review or a replay", () => {
+  for (const route of ["/docs/access", "/docs/terms"])
+    expect(page(route)).toContain(poolCopy.CONTRACT_REVIEW);
+  const launch = roadmap.at(-1)?.join(" ") ?? "";
+  expect(launch).toContain(poolCopy.CONTRACT_REVIEW);
+  const rest = [...EVERY.map(page), ...roadmap.flat()]
+    .join(" ")
+    .replaceAll(poolCopy.CONTRACT_REVIEW, "");
+  expect(rest).not.toMatch(/external (security )?review|replay 30 days|replay thresholds|audit/i);
+});
+
 describe("links to the paper terminal", () => {
   test("a paper build serves it at /terminal", () => {
     expect(renderToStaticMarkup(<Footer />)).toContain(

@@ -162,7 +162,7 @@ export const chapters = [
     alt: "A folded contour map traces a coral route between stops.",
     heading: "What counts as ready",
     intro:
-      "The paper desk lets you test a quote today. Getting from that quote to a live payout takes eight engineering milestones. Select a milestone for the work it covers and the test it has to pass.",
+      "Getting from a paper quote to a live payout takes eight engineering milestones. The code of the first seven is written and tested. The eighth is the launch. Select a milestone for the work it covers and the test it has to pass.",
     notes: [],
     link: ["Inspect the settlement rules", "/docs/settlement"],
   },
@@ -267,9 +267,9 @@ export const roadmap = [
   ],
   [
     "M8",
-    "Replay & review",
-    "Replay 30 days of settlement data and put the contracts through external review. These are requirements ahead of a live launch.",
-    "Resolve review findings, meet the replay thresholds and complete a dry-run trading day with the proposed 50 USDG test budgets.",
+    "Launch",
+    "Put the contracts on Robinhood Chain and start small: a pool funded by the team, a few stocks and small budgets. The contracts have not had an external review yet.",
+    "Run a whole trading day on a copy of the chain, from the listing to the payouts, before the real one.",
   ],
 ];
 export const articles = [

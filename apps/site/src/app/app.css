@@ -469,6 +469,13 @@ a.live-hash {
 .ticket a.ticket-cta {
   margin-top: 14px;
 }
+.review-modal > p.live-review-status {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--fg);
+}
 .live-desk-refusal {
   display: grid;
   gap: 8px;

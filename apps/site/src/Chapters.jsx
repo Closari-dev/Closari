@@ -85,10 +85,12 @@ export function Roadmap() {
         ))}
       </div>
       <div className="phase-content" key={phase}>
-        <p className="eyebrow">{current[0]} / Planned</p>
+        <p className="eyebrow">
+          {current[0]} / {phase === roadmap.length - 1 ? "Next" : "Built"}
+        </p>
         <h3>{current[1]}</h3>
         <p>{current[2]}</p>
-        <small>How we’ll test it</small>
+        <small>The test it has to pass</small>
         <p>{current[3]}</p>
         <button
           className="bracket"

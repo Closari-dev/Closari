@@ -11,16 +11,16 @@
 
 <p align="center">
   <a href="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml"><img src="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-M1--M7%20merged%3B%20M8%20next-6c7bd9" alt="Status: M1 to M7 merged; M8 next">
+  <img src="https://img.shields.io/badge/status-preparing%20the%20launch-6c7bd9" alt="Status: preparing the launch">
   <img src="https://img.shields.io/badge/deployed-no-lightgrey" alt="Not deployed">
   <img src="https://img.shields.io/badge/chain-Robinhood%20Chain%204663-23375a" alt="Robinhood Chain 4663">
 </p>
 
 > [!IMPORTANT]
-> Closari is in development. **Nothing is deployed**, no contract has had an external security review, and the
-> figures below are design proposals that will change after the 30-day settlement replay. The website in this repo
-> is a paper-trading preview with illustrative prices by default. A separate build can connect a wallet to a local
-> devnet; it is not published.
+> **No Closari contract is on Robinhood Chain yet.** The contracts have not had an external review yet. A public test
+> network runs with real prices and test money. The website in this repo is a paper-trading terminal with illustrative
+> prices by default; a separate build connects a wallet to the network it is configured for. The fees, sizes and strikes
+> below can change for new markets.
 
 ---
 
@@ -34,8 +34,8 @@ to ±0.5%. Each winning share pays **1 USDG**.
 
 | | |
 |---|---|
-| **Underlying** | Robinhood Chain stock tokens. Launch set: SPY, QQQ, NVDA, TSLA, AAPL, META, AMZN, MSFT, GOOGL, AMD, PLTR, MU |
-| **Markets per day** | 7 per token (84 at launch): six strikes at ±1.5/3/5%, one three-bucket range ladder |
+| **Underlying** | Robinhood Chain stock tokens. At launch: NVDA, TSLA and PLTR. The paper terminal also shows SPY, QQQ, AAPL, META, AMZN, MSFT, GOOGL, AMD and MU |
+| **Markets per day** | At launch 3 per token: strikes at ±1.5% and one three-bucket range ladder. The paper terminal shows 7 per token, with strikes at ±1.5/3/5% |
 | **Trading** | Around the clock from listing until **9:30 ET**, when the US market opens on that day. The result comes after the close: the bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
@@ -59,8 +59,8 @@ to every strike.
 
 | Day D (Eastern Time) | What happens |
 |---|---|
-| Once D−1 is settled | Anyone can list day D: 7 markets per token, strikes centred on the token's Chainlink price at that moment. The last chance is just before day D's session opens at 9:30 |
-| Until 9:00 | Trading around the clock, over a weekend too, at the 0.50% base fee. A day can no longer be listed in the last hour before 9:30 |
+| Once D−1 is settled | Anyone can list day D: the strikes and the range are centred on the token's Chainlink price at that moment. The last chance is just before 8:30 on day D, an hour before its trading ends |
+| Until 9:00 | Trading around the clock, over a weekend too, at the 0.50% base fee. |
 | 9:00 – 9:30 | The fee rises in a straight line, by up to an extra 2.50% |
 | **9:30** | Trading ends as the US market opens, on early-close days too |
 | 9:30 – 16:00 | The US session. Nobody can buy or sell; every position waits for the result |
@@ -119,7 +119,7 @@ flowchart LR
         TL --> MF[MarketFactory]
         AL -- "codehash + beacon" --> ST[(Stock tokens)]
         CAL --> MF
-        MF -- "7 clones / token / day" --> MK[LMSRMarket]
+        MF -- "clones per token and day" --> MK[LMSRMarket]
         MF -- allocate budget --> HP[HousePool]
         MK -- fees --> FR["FeeRouter 80/10/5/5"]
         FR --> HP
@@ -189,8 +189,8 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 | **M5b** | Wallet-connected site on the public API | ✅ built and merged |
 | **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | ✅ built and merged |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
-| M8s | Settlement source: Chainlink only (the price at the bell, accurate to ±0.5%), no UP/DOWN markets | built on `m8` |
-| M8 | Security pass, 30-day settlement replay, external review, mainnet | next |
+| **M8s** | Settlement source: Chainlink only (the price at the bell, accurate to ±0.5%), no UP/DOWN markets | ✅ built and merged |
+| **M8** | Launch on Robinhood Chain: a small pool funded by the team, three stocks, small budgets. The contracts have not had an external review yet | in work |
 
 Open design decisions are tracked in the
 [M1 design spec](docs/superpowers/specs/2026-11-21-closari-monorepo-m1-design.md) under "Open decisions before M2/M7".
