@@ -530,14 +530,19 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   up. The live check computes the markets at the real price.
 - **Largest budget.** Liquidity above 1,000,000 shares is refused as well, so no budget is above 693,147.180559 USDG.
 - **Opening amount.** The pool takes a market only while its budget is within `maxBudgetBps` of the pool's value and all open
-  budgets are within `maxReservedBps`. `pool.openingAmount` must cover the launch day's largest budget even after a day that
-  cost the pool all it can: budget / `maxBudgetBps` + the cost of a full day. Without that, one bad day would close the
-  markets, and trades of a few USDG could keep the last stock from being listed. It must also cover the day's sum with 10% to
-  spare. For the profile that is 140 / 5% + 1,260 = 4,060 USDG (the day's 9 markets need 2,772); the example opens at 5,000.
-  The launch check compares it with the pool's real balance before listing starts. The same rule at the launch budgets, 7,250
-  USDG, is a problem marked as needed later: it does not hold back the launch day.
+  budgets are within `maxReservedBps`. `pool.openingAmount` must cover the launch day in two cases (M9 H12):
+  - after a day that cost the pool all it can: budget / `maxBudgetBps` + the cost of a full day. Without that, one bad day
+    would close the markets;
+  - for the last stock of a day, when trades have pushed the value of the stocks listed before it as low as they can: the
+    larger of budget / `maxBudgetBps` and day / `maxReservedBps`, plus the budgets of all stocks but the last. With less,
+    trades of a few USDG keep the last stock from being listed.
+
+  For the profile that is 140 / 5% + 1,260 = 4,060 USDG, and 3,640 for the last stock; the example opens at 5,000. The launch
+  check compares it with the pool's real balance before listing starts. The same rule at the launch budgets, 7,250 USDG, is a
+  problem marked as needed later: it does not hold back the launch day.
 - **Depositor.** `pool.depositor` is the only account whose deposits the pool takes. Left out, it is the treasury multisig. It
-  is no deployer.
+  is no deployer. A wrong one can never be corrected, so the deploy refuses one that does not pass the checks of a multisig,
+  and shows it before the phrase.
 - **External review.** `signoffs.externalReview` holds a report's hash, or `accepted` with the words "launch without an
   external review"; both have a name and a date (M9 H8).
 - **Halt.** `signoffs.halt.at` is `"open"`: trading in a day's markets ends when that day's session opens (M9 H1).
@@ -689,13 +694,13 @@ limits of 500 and 5,000 bps, by the rules of §8.1 (`poolCarries` in `scripts/la
 | Pool, USDG | Budget per market, USDG | Stocks at most | Most a day can cost, USDG | Of the pool |
 | --- | --- | --- | --- | --- |
 | 4,060 | 140 | 3 | 1,260 | 31% |
-| 4,900 | 140 | 5 | 2,100 | 43% |
+| 5,880 | 140 | 5 | 2,100 | 36% |
 | 7,250 | 250 | 3 | 2,250 | 31% |
-| 8,750 | 250 | 5 | 3,750 | 43% |
+| 10,500 | 250 | 5 | 3,750 | 36% |
 | 14,500 | 500 | 3 | 4,500 | 31% |
-| 17,500 | 500 | 5 | 7,500 | 43% |
-| 35,000 | 1,000 | 5 | 15,000 | 43% |
-| 70,000 | 2,000 | 5 | 30,000 | 43% |
+| 21,000 | 500 | 5 | 7,500 | 36% |
+| 42,000 | 1,000 | 5 | 15,000 | 36% |
+| 84,000 | 2,000 | 5 | 30,000 | 36% |
 
 The cost is what traders win if every market goes against the pool, fees not counted. The stocks join in the order NVDA, TSLA,
 PLTR, AMD, MU; calmer ones need larger budgets (§8.1). With 140 USDG per market, no day can be listed once the pool is under

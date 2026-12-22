@@ -18,7 +18,6 @@ import {
   largest,
   leastBudgets,
   MIN_BUDGET,
-  POOL_MARGIN_PERCENT,
   poolCarries,
   poolNeeded,
   type Template,
@@ -682,8 +681,10 @@ function dayOf(m: LaunchManifest, budgets: readonly LaunchManifest["canary"][]) 
   const limits = limitsOf(m);
   const each = budgets.map(budgetsOf);
   if (!template || !limits || !each.every((b): b is Budgets => b !== null)) return null;
-  const day = dayBudgets(template, each);
-  return { markets: day.length, ...poolNeeded(day, limits) };
+  return {
+    markets: dayBudgets(template, each).length,
+    ...poolNeeded(template, each, limits),
+  };
 }
 const canaryDay = (m: LaunchManifest) =>
   dayOf(
@@ -710,12 +711,12 @@ function checkPool(m: LaunchManifest, { problems, team }: Collector) {
     Number(limits[key]) < cap ? ` (less with a higher pool.limits.${key}, at most ${cap})` : "";
   const shortfall = (day: ReturnType<typeof dayOf>): string | null => {
     if (!day) return null;
-    const { forLargest, forDay, markets } = day;
-    if (BigInt(openingAmount) >= largest([forLargest, forDay])) return null;
+    const { afterWorstDay, forLastStock, markets } = day;
+    if (BigInt(openingAmount) >= largest([afterWorstDay, forLastStock])) return null;
     return (
-      `the largest market needs a pool of ${forLargest}, the cost of the worst day included` +
-      `${wayOut("maxBudgetBps", POOL.MAX_BUDGET_BPS_CAP)}, and a full day of ${markets} markets needs ${forDay}, ` +
-      `with ${POOL_MARGIN_PERCENT}% to spare${wayOut("maxReservedBps", POOL.MAX_RESERVED_BPS_CAP)}; ` +
+      `a day of ${markets} markets needs a pool of ${afterWorstDay}, so that the largest one still fits after a day that cost ` +
+      `all it can, and of ${forLastStock}, so that trades cannot keep the last stock from being listed` +
+      `${wayOut("maxBudgetBps", POOL.MAX_BUDGET_BPS_CAP)}${wayOut("maxReservedBps", POOL.MAX_RESERVED_BPS_CAP)}; ` +
       "fewer stocks, fewer strikes and smaller budgets need less"
     );
   };
@@ -1099,7 +1100,7 @@ function poolLines(m: LaunchManifest): string[] {
     );
   }
   if (after) {
-    const needed = largest([after.forLargest, after.forDay]);
+    const needed = largest([after.afterWorstDay, after.forLastStock]);
     lines.push(
       `The launch budgets need a pool of ${usdg(needed)}, and a day at them can cost it ${usdg(after.cost)} at most.`,
     );

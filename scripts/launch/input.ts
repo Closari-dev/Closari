@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { calendar } from "@closari/core";
 import { type Address, getAddress, type Hex, zeroAddress } from "viem";
 import pinnedAssets from "../../contracts/config/assets.4663.json";
 import chain from "../../contracts/config/chain.4663.json";
@@ -50,6 +51,46 @@ export function readManifest(path = process.env.LAUNCH_MANIFEST): {
   return { manifest, hash: `0x${createHash("sha256").update(readFileSync(path)).digest("hex")}` };
 }
 
+/** The sessions that the setup sets: from the setup day to the end of the last quarter. */
+export function launchSessions(m: CompleteManifest): calendar.Session[] {
+  const { quarters } = m.calendar;
+  const monthOf = (quarter: string) => 3 * Number(quarter.slice(5)) - 2;
+  const [first = "", last = ""] = [quarters[0], quarters.at(-1)];
+  const opening = `${first.slice(0, 4)}-${String(monthOf(first)).padStart(2, "0")}-01`;
+  const end = new Date(Date.UTC(Number(last.slice(0, 4)), monthOf(last) + 2, 0));
+  const { setupDate } = m.timelock;
+  return calendar.sessionsBetween(
+    setupDate > opening ? setupDate : opening,
+    end.toISOString().slice(0, 10),
+  );
+}
+
+/** What the setup batch configures, for the check that compares it with the chain (contracts/script/LaunchConfig.sol). */
+function configOf(m: CompleteManifest) {
+  const sessions = launchSessions(m);
+  const assets = Object.values(m.assets);
+  return {
+    dayIds: sessions.map((s) => s.dayId),
+    openTs: sessions.map((s) => s.openTs),
+    closeTs: sessions.map((s) => s.closeTs),
+    ...m.template,
+    baseFeeBps: m.fees.launchPeriod.baseFeeBps,
+    rampMaxBps: m.fees.rampMaxBps,
+    closeBounty: m.bounties.close,
+    batchBounty: m.bounties.batch,
+    listingBounty: m.bounties.listing,
+    tiers: m.clsr.token ? (m.staking.tiers ?? []) : [],
+    ...m.pool.limits,
+    tieBandBps: assets.map((a) => a.tieBandBps),
+    volBps: assets.map((a) => a.volBps),
+    // The manifest has one budget for every market of a stock.
+    budgets: {
+      canary: assets.map(() => m.canary.budgetAbove),
+      launch: assets.map((a) => a.budgetAbove),
+    },
+  };
+}
+
 export function launchInput(m: CompleteManifest, manifestHash: Hex) {
   const assets = Object.entries(m.assets);
   return {
@@ -75,6 +116,7 @@ export function launchInput(m: CompleteManifest, manifestHash: Hex) {
       clFeeds: assets.map(([, a]) => a.clFeed),
       tickPrice8: assets.map(([, a]) => a.tickPrice8),
     },
+    config: configOf(m),
     signed: {
       poolBps: m.signoffs.feeSplit.poolBps,
       treasuryBps: m.signoffs.feeSplit.treasuryBps,

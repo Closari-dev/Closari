@@ -73,6 +73,8 @@ export const safeAbi = parseAbi([
   "function isModuleEnabled(address module) view returns (bool)",
   "function getModulesPaginated(address start, uint256 pageSize) view returns (address[] array, address next)",
 ]);
+/** The contract through which the app makes several calls in one transaction (MultiSendCallOnly 1.5.0). */
+export const MULTI_SEND = "0xA83c336B20401Af773B6219BA5027174338D1836" as Address;
 /** Where the app sends a payment of 0: its mark. */
 const APP_MARK = "0x5afe7A11E7000000000000000000000000000000" as Address;
 
@@ -200,7 +202,20 @@ export async function startLocal4663(port: number) {
     for (const contracts of Object.values(SAFES))
       for (const [address, name] of Object.values(contracts))
         await test.setCode({ address, bytecode: SAFE_CODE[name] as Hex });
+    await test.setCode({ address: MULTI_SEND, bytecode: SAFE_CODE.multiSend150 as Hex });
   };
+  /** A call with ready data, from an account of the node: anybody's. */
+  const sendRaw = async (to: Address, data: Hex) => {
+    const wallet = createWalletClient({ account: OPERATOR, chain, transport });
+    return receipt(await wallet.sendTransaction({ to, data }));
+  };
+  const usdgOf = (account: Address) =>
+    client.readContract({
+      address: PINNED.usdg.address,
+      abi: parseAbi(["function balanceOf(address account) view returns (uint256)"]),
+      functionName: "balanceOf",
+      args: [account],
+    });
   /** Calls a factory as Safe's app does, or with other code in the setup. Returns the new Safe. */
   const makeSafe = async (
     { owners, threshold }: Omit<Multisig, "address">,
@@ -337,6 +352,8 @@ export async function startLocal4663(port: number) {
     send,
     create,
     prepare,
+    sendRaw,
+    usdgOf,
     installSafes,
     makeSafe,
     makeRiggedSafe,

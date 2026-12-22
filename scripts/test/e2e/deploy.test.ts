@@ -709,11 +709,23 @@ describe("staking", () => {
     5 * MINUTES,
   );
 
-  test("an address that another transaction used up is lost, and it says so", async () => {
-    await node.test.setCode({ address: prediction.addresses.staking, bytecode: "0x" });
-    const again = live({ ...STAKING, ...SEND });
-    await expect(again).rejects.toThrow("is lost for good");
-  });
+  test(
+    "an address that another transaction used up is lost, and it says so",
+    async () => {
+      await reset();
+      await live(SEND);
+      token = await node.create("ClsrToken", [10n ** 27n, HOLDER]);
+      writeManifest(withToken(token));
+      const wallet = createWalletClient({ account: STAKER, transport: http(node.rpc) });
+      const hash = await wallet.sendTransaction({ chain: null, to: HOLDER, gas: 21_000n });
+      await node.client.waitForTransactionReceipt({ hash });
+      for (const flags of [SEND, GO_ON])
+        await expect(live({ ...STAKING, ...flags })).rejects.toThrow(
+          /made no contract, .* is lost for good/,
+        );
+    },
+    5 * MINUTES,
+  );
 });
 
 test("the record of the real deploy was not touched", () => {

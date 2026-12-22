@@ -130,3 +130,27 @@ export function runScript(
   };
   return forge(args, env, run.url, print);
 }
+
+/**
+ * Runs one of the checks in contracts/test/fork against the chain. True only when every test in it ran and passed: a test
+ * that skips has checked nothing.
+ */
+export async function forgeTest(
+  path: string,
+  recordFile: string,
+  url: string,
+  env: Record<string, string>,
+  print: Print,
+): Promise<boolean> {
+  let summary = "";
+  const passed = await forge(
+    ["test", "--match-path", path, "-vv"],
+    { ...env, DEPLOYMENT_FILE: recordFile, REQUIRE_DEPLOYMENT: "true" },
+    url,
+    (line) => {
+      if (/\btests? passed, /.test(line)) summary = line;
+      print(line);
+    },
+  );
+  return passed && /: [1-9][0-9]* tests? passed, 0 failed, 0 skipped/.test(summary);
+}

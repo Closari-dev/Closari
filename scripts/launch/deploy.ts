@@ -78,7 +78,7 @@ const USAGE = `usage: bun run launch:deploy [--staking] [--continue] [--manifest
        --staking deploys ClsrStaking from the staking deployer, once $CLSR is in the manifest
        without --manifest it reads the file named by LAUNCH_MANIFEST`;
 
-const DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/4663.json");
+export const DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/4663.json");
 /** What a rehearsal writes: never the file that names the real contracts. */
 export const LOCAL_DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/local/4663.json");
 
