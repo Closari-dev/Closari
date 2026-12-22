@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isPostgresUrl } from "@closari/service";
@@ -125,10 +133,14 @@ describe("deploy.sh", () => {
 
   test("no script and no README command runs an env file as shell code, or puts a password into SQL", () => {
     const readme = readFileSync(join(ROOT, "infra", "README.md"), "utf8");
-    for (const t of [text, readme]) {
+    const production = join(HOST, "production");
+    const scripts = readdirSync(production).filter((f) => f.endsWith(".sh"));
+    expect(scripts).toContain("prepare-mainnet.sh");
+    const mainnet = scripts.map((f) => readFileSync(join(production, f), "utf8"));
+    for (const t of [text, readme, ...mainnet]) {
       expect(t).not.toMatch(/set -a/);
       expect(t).not.toMatch(/(^|[\s;(&`])(\.|source) +\S*\.env\b/m);
     }
-    expect(text).not.toMatch(/PASSWORD '/);
+    for (const t of [text, ...mainnet]) expect(t).not.toMatch(/PASSWORD '/);
   });
 });

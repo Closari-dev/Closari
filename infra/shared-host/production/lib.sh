@@ -16,7 +16,7 @@ PG_PORT=18633
 API=http://127.0.0.1:18620
 
 # In the order in which they stop; they start in the opposite one.
-DEVNET_UNITS=(closari-testnet closari-mcp closari-keeper closari-api closari-indexer closari-devnet)
+DEVNET_UNITS=(closari-testnet closari-price-mirror closari-mcp closari-keeper closari-api closari-indexer closari-devnet)
 MAINNET_UNITS=(closari-mainnet-keeper closari-mainnet-mcp closari-mainnet-api closari-mainnet-indexer)
 SERVICES=(indexer api mcp keeper)
 

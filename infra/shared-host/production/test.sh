@@ -53,7 +53,7 @@ echo "docker $*" >>/tmp/calls
 case "$1 $2" in
   "container inspect") [ -e "/tmp/containers/$3" ] ;;
   "run -d") mkdir -p /tmp/containers; touch /tmp/containers/closari-mainnet-postgres ;;
-  "exec -i") cat >/tmp/sql ;;
+  "exec -i") cat >/tmp/sql; echo "$INDEXER_DB_PASSWORD $API_DB_PASSWORD" >/tmp/sql-env ;;
 esac
 E
   stub nginx <<'E'
@@ -92,7 +92,7 @@ fresh_host() {
     /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
   userdel closari 2>/dev/null
   mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-enabled /etc/systemd/system
-  for u in testnet mcp api indexer devnet; do echo active >"$SYS/closari-$u"; done
+  for u in testnet price-mirror mcp api indexer devnet; do echo active >"$SYS/closari-$u"; done
   echo inactive >"$SYS/closari-keeper"
   echo active >"$SYS/otherproject"
   touch /tmp/containers/closari-postgres /tmp/containers/otherproject-db
@@ -107,6 +107,7 @@ checkout() {
   local r=/opt/closari-mainnet/repo s
   mkdir -p "$r/.git" "$r/node_modules" "$r/contracts/deployments" "$r/apps/site/dist/assets" /opt/closari-mainnet/bin "$r/infra/shared-host"
   cp -r "$SRC" "$r/infra/shared-host/"
+  cp -r "$SRC/../../postgres-init" "$r/infra/"
   for s in indexer api keeper; do mkdir -p "$r/apps/$s/src"; echo 'if (argv.includes("--check"))' >"$r/apps/$s/src/main.ts"; done
   mkdir -p "$r/apps/mcp/src"
   echo 'if (argv.includes("--check"))' >"$r/apps/mcp/src/main-http.ts"
@@ -178,6 +179,8 @@ grep -qx START_BLOCK=777 $E/indexer.env; ok "START_BLOCK is the deploy's block, 
 pw=$(cat $E/postgres/api)
 grep -qx "DATABASE_URL=postgres://closari_api:$pw@127.0.0.1:18633/closari" $E/api.env; ok "the API gets its own database role" $?
 ! grep -qF "$pw" "$CALLS" && ! printf '%s' "$OUT" | grep -qF "$pw"; ok "no password is in an argument or in the output" $?
+grep -q 'ALTER ROLE closari_api PASSWORD' /tmp/sql && ! grep -qF "$pw" /tmp/sql; ok "the roles' SQL holds no password" $?
+[ "$(cat /tmp/sql-env)" = "$(cat $E/postgres/indexer) $pw" ]; ok "the passwords reach it in the environment" $?
 [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "prepare leaves nginx with the devnet" $?
 not_called "prepare starts and stops no service" 'systemctl (enable|disable|start|stop)'
 sum=$(cat $E/*.env $E/postgres/* | md5sum)
@@ -235,6 +238,7 @@ not_called "without the chain id nothing changes" '^(systemctl (enable|disable|r
 # ---- the switch
 run_script switch-to-mainnet.sh 4663
 ok "the switch ends well" "$CODE"
+before "the price mirror stops too" "disable --now closari-price-mirror" "disable --now closari-devnet"
 before "the gateway stops before the devnet" "disable --now closari-testnet" "disable --now closari-devnet"
 before "the devnet is down before mainnet starts" "disable --now closari-devnet" "enable --now closari-mainnet-indexer"
 before "the devnet's database stops too" "docker stop closari-postgres" "docker start closari-mainnet-postgres"

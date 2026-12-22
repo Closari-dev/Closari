@@ -15,6 +15,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 parse_args "$@"
 need_root
 PG_IMAGE=timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521fac46652da6b6f21de634ab081114a8f7b
+ROLES=$REPO/infra/postgres-init/10-roles.sh
 PASSWORDS=$ENVS/postgres # root only: the services get theirs in DATABASE_URL
 
 step "What must hold"
@@ -22,6 +23,7 @@ need "the checkout $REPO" test -d "$REPO/.git"
 need "the dependencies are installed" test -d "$REPO/node_modules"
 need "$BUN" test -x "$BUN"
 need "the site build in $REPO/apps/site/dist" test -s "$REPO/apps/site/dist/security-headers.conf"
+need "$ROLES" test -s "$ROLES"
 need "Docker" docker info
 if [ ${#PROBLEMS[@]} -gt 0 ] && [ "$DRY" = 0 ]; then die "nothing was changed"; fi
 
@@ -90,18 +92,10 @@ else
     sleep 1
   done
   [ "$ready" = 1 ] || die "$PG_MAINNET did not become ready (docker logs $PG_MAINNET)"
-  # The SQL holds the roles' passwords (hex, so nothing to quote) and travels on stdin.
-  docker exec -i "$PG_MAINNET" psql -v ON_ERROR_STOP=1 -U postgres -d closari >/dev/null <<SQL
-CREATE EXTENSION IF NOT EXISTS timescaledb;
-DO \$\$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_indexer') THEN CREATE ROLE closari_indexer LOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'closari_api') THEN CREATE ROLE closari_api LOGIN; END IF;
-END \$\$;
-ALTER ROLE closari_indexer PASSWORD '$(cat "$PASSWORDS/indexer")';
-ALTER ROLE closari_api PASSWORD '$(cat "$PASSWORDS/api")';
-ALTER DATABASE closari OWNER TO closari_indexer;
-ALTER SCHEMA public OWNER TO closari_indexer;
-SQL
+  # The passwords reach psql through the environment: never an argument, never the SQL's text, which Postgres would log.
+  INDEXER_DB_PASSWORD=$(cat "$PASSWORDS/indexer") API_DB_PASSWORD=$(cat "$PASSWORDS/api") \
+    docker exec -i -e INDEXER_DB_PASSWORD -e API_DB_PASSWORD -e POSTGRES_USER=postgres -e POSTGRES_DB=closari \
+    "$PG_MAINNET" sh -s <"$ROLES" >/dev/null
 fi
 for s in indexer api; do
   set_env "$s" DATABASE_URL "postgres://closari_$s:$(cat "$PASSWORDS/$s" 2>/dev/null || true)@127.0.0.1:$PG_PORT/closari"
