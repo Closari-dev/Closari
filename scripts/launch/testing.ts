@@ -30,7 +30,7 @@ const FILLED: RawManifest = {
   clsr: { stakingDeployer: synthetic(0x12) },
   fees: { launchPeriod: { endDate: "2027-03-03" } },
   pool: {
-    seedAmount: "500000000000",
+    seedAmount: "1000000000000",
     seedSource: "Example source of the pool's opening money",
     bountyFund: "5000000000",
   },

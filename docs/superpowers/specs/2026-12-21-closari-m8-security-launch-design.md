@@ -95,7 +95,7 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D23 | Fresh multisigs | The deploy refuses unless each multisig has code, nonce 0, the manifest's owners and threshold (proposal 3-of-5 owner, 2-of-4 guardian) and no owner shared with the other | Backend §8 "fails if either multisig has been used" |
 | D24 | Pool seed | Not part of the deploy. The seed multisig deposits after the configuration executes, starting with canary budgets | DeployLocal seeds from the deployer |
 | D25 | Dry runs | CI: a 4663 fork at `latest` on the public RPC, the example manifest, stub multisigs, no broadcast to 4663, then the post-deploy and post-config checks. Before the real broadcast: the same run with the real manifest on a host that reaches 4663 | none |
-| D26 | Canary day | The Backend §11 one-day dry run is a mainnet day with 50 USDG budgets after the real deploy; budgets rise through the timelock only after every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn | Backend §11 M8 acceptance; amended by the Chainlink settlement design |
+| D26 | Canary day | The Backend §11 one-day dry run is a mainnet day with 400 USDG budgets per market after the real deploy (amended from 50 USDG, which is under the factory's least liquidity and opens no market, §8.1); budgets rise through the timelock only after every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn | Backend §11 M8 acceptance; amended by the Chainlink settlement design |
 | D27 | Production host | Production services run on a dedicated host, not the shared devnet host, under a non-sudo service user with systemd hardening. Signed container images are deferred after launch; a deploy is a pinned commit with a frozen lockfile | Backend §10 containers |
 | D28 | Deploy user (M1 (e)) | The site deploy key gets an `rrsync` forced command limited to the web root; the `deploy` user leaves the `docker` group; required reviewers on the `production` environment (a GitHub UI step for the team) | M1 open decision (e), carried by M4 |
 | D29 | Backend upgrade | Hono 5 and postgres.js 4. The stream gets its own single-connection LISTEN client, so it no longer reaches into postgres.js internals on any version. If postgres.js 4 blocks this, stay on 3.4.x and record why | M5a P8 |
@@ -472,8 +472,21 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   to the code's; the launch date a full trading day inside the listed quarters and core's calendar table; the replay
   window ending 7 days before it.
 - **Least budget.** A market opens only when its liquidity reaches 100 shares, and an opening price may be as low as 2%,
-  so 391.202301 USDG is the least budget that opens every market. The manifest refuses less. The 50 USDG canary budgets
-  of D26 and §8.7 are under it and would open no market at all; the example proposes 400 USDG.
+  so 391.202301 USDG is the least budget that opens every market. The manifest refuses less. Measured with `PriorMath` on
+  the 84 markets of the example: 50 and 100 USDG open none, 150 opens 20, 300 opens 59. The canary budget is therefore
+  400 USDG per market (D26).
+- **Seed.** The pool takes a market only while its budget is within `maxBudgetBps` of the pool's value and all open budgets
+  are within `maxReservedBps`. The seed must cover both for a full day at the canary budgets, or the manifest has a problem
+  that names the two amounts. The same check at the launch budgets is marked as needed before the budgets are raised, and
+  does not hold back the canary launch. With 12 tokens, 7 markets each and limits of 75 and 4,000 bps:
+
+  | Budget per market | Largest market | Full day of 84 markets |
+  | --- | --- | --- |
+  | 400 USDG (canary) | 53,333.34 USDG | 84,000 USDG |
+  | 2,000 USDG (launch) | 266,666.67 USDG | 420,000 USDG |
+
+  A higher `maxBudgetBps` (the code allows 200) lowers the left amount; fewer launch tokens, or a higher `maxReservedBps`
+  (the code allows 5,000), lower the right one.
 - The schema file is generated from the zod schema, and a test keeps the two equal.
 
 ### 8.2 `DeployMainnet.s.sol`
@@ -539,12 +552,14 @@ team item. The live launch check confirms that every address shows verified sour
    report gates met; review sign-off recorded; dry run on the real manifest passed; predicted addresses reviewed.
 2. **Deploy.** The user broadcasts `DeployMainnet` from the fresh deployer on a hardware or offline signer. Then
    `PostDeploy`, verification, and the deployer key is retired.
-3. **Configure.** The owner multisig proposes the launch batch with canary budgets (50 USDG per market, D26); 48 h
-   later anyone executes; `PostConfig`; the treasury funds the bounty balance; the seed multisig deposits.
+3. **Configure.** The owner multisig proposes the launch batch with canary budgets (400 USDG per market, D26); 48 h
+   later anyone executes; `PostConfig`; the treasury funds the bounty balance; the seed multisig deposits. The seed must
+   reach the canary amount of §8.1 before the opening day is listed: the factory skips every market the pool refuses.
 4. **Services.** Indexer from the deploy block, API, keeper and hot spare on separate infrastructure, MCP; status
    page shows the cursor at the head; `launch:check --live` passes.
-5. **Canary day.** One trading day at canary budgets. Pass: every token-day settles from a round with no void other
-   than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn. Then the owner multisig proposes the real budgets (48 h).
+5. **Canary day.** One trading day at canary budgets, 400 USDG per market. Pass: every token-day settles from a round
+   with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn. Then the pool is brought to the launch
+   amount of §8.1, and the owner multisig proposes the real budgets (48 h).
 6. **Launch day D.** `LAUNCH_DATE` set; the launch-period base fee in force; its end proposed 48 h ahead of D+14.
 
 `infra/runbook-incidents.md`:

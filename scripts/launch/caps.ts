@@ -14,6 +14,11 @@ export const CAPS = {
   },
   "MarketFactory.sol": { MAX_STRIKES: 8, MAX_EDGES: 7, MAX_LISTING_BOUNTY: 5_000_000n },
   "SettlementOracle.sol": { MAX_BOUNTY: 5_000_000n },
-  "HousePool.sol": { MAX_BUDGET_BPS_CAP: 200, MAX_RESERVED_BPS_CAP: 5_000, EXIT_FEE_BPS_CAP: 100 },
+  "HousePool.sol": {
+    BPS: 10_000,
+    MAX_BUDGET_BPS_CAP: 200,
+    MAX_RESERVED_BPS_CAP: 5_000,
+    EXIT_FEE_BPS_CAP: 100,
+  },
   "FeeRouter.sol": { BPS: 10_000, TREASURY_BPS: 1_000, BOUNTY_BPS: 500, BUILDER_BPS: 500 },
 } as const;

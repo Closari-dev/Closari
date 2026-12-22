@@ -49,7 +49,7 @@ describe("numbers copied from the contracts", () => {
         read++;
       }
     }
-    expect(read).toBe(20);
+    expect(read).toBe(21);
   });
 
   test("a template entry lies strictly between -10,000 and 10,000 bps, as in _checkBps", () => {
@@ -878,6 +878,95 @@ describe("rules", () => {
     for (const p of problems) expect(p.what).toMatch(/391202301/);
   });
 
+  // HousePool.allocate: a budget × 10,000 ≤ maxBudgetBps × the pool's value, and the day's sum the same way.
+  describe("the pool seed", () => {
+    const seeded = (seedAmount: string, change: (m: RawManifest) => void = () => {}) =>
+      problemsOf((m) => {
+        change(m);
+        m.pool.seedAmount = seedAmount;
+      });
+
+    test("that covers a full day at the launch budgets is enough, to the base unit", () => {
+      // 12 tokens × 7 markets × 2,000 USDG under 40%: 420,000 USDG. One market under 0.75%: 266,666.666667 USDG.
+      expect(seeded("420000000000")).toEqual([]);
+      const problems = seeded("419999999999");
+      expect(problems.map((p) => [p.item, p.owner, p.later])).toEqual([
+        ["pool.seedAmount", team, true],
+      ]);
+      expect(problems[0]?.what).toStartWith("needed before the budgets are raised: ");
+      expect(problems[0]?.what).toMatch(/ 266666666667 .* 84 markets .* 420000000000 /);
+    });
+
+    test("that covers only the canary budgets holds back the raise, not the launch; one unit less holds back both", () => {
+      expect(seeded("84000000000").map((p) => p.later)).toEqual([true]);
+      const problems = seeded("83999999999");
+      expect(problems.map((p) => [p.item, p.owner, p.later])).toEqual([
+        ["pool.seedAmount", team, undefined],
+        ["pool.seedAmount", team, true],
+      ]);
+      const canary = problems[0]?.what;
+      expect(canary).toMatch(/canary.* 53333333334 .* 84 markets .* 84000000000 /);
+      expect(canary).toContain("a higher pool.limits.maxBudgetBps, at most 200");
+      expect(canary).toContain("fewer launch tokens");
+    });
+
+    test("is held to the largest market where a day is small, and a higher limit lowers the amount", () => {
+      const one = (m: RawManifest) => {
+        m.assets = {
+          NVDA: { ...m.assets.NVDA, budgetAbove: "400000000", budgetRange: "800000000" },
+        };
+        m.canary = { budgetAbove: "400000000", budgetRange: "800000000" };
+      };
+      expect(seeded("106666666667", one)).toEqual([]);
+      expect(seeded("106666666666", one)).toHaveLength(2);
+      const strikesLargest = (m: RawManifest) => {
+        one(m);
+        const budgets = { budgetAbove: "800000000", budgetRange: "400000000" };
+        Object.assign(m.assets.NVDA, budgets);
+        m.canary = budgets;
+      };
+      expect(seeded("106666666667", strikesLargest)).toEqual([]);
+      expect(seeded("106666666666", strikesLargest)).toHaveLength(2);
+      const wider = (m: RawManifest) => {
+        one(m);
+        m.pool.limits.maxBudgetBps = 200;
+      };
+      expect(seeded("40000000000", wider)).toEqual([]);
+      expect(seeded("39999999999", wider)).toHaveLength(2);
+    });
+
+    test("counts only the markets the template opens", () => {
+      const noRange = (m: RawManifest) => {
+        m.template.edgeBps = [];
+        m.canary.budgetRange = "2000000000";
+      };
+      expect(seeded("360000000000", noRange)).toEqual([]);
+      // Six ABOVE markets a token at 400 USDG; the canary RANGE budget is not used.
+      expect(seeded("72000000000", noRange).map((p) => p.later)).toEqual([true]);
+      const noStrikes = (m: RawManifest) => (m.template.strikeBps = []);
+      expect(seeded("266666666667", noStrikes)).toEqual([]);
+      expect(seeded("266666666666", noStrikes)).toHaveLength(1);
+    });
+
+    test("is not judged while an amount it depends on is a placeholder", () => {
+      const changes: ((m: RawManifest) => void)[] = [
+        (m) => (m.pool.limits.maxBudgetBps = "REPLACE"),
+        (m) => (m.pool.limits.maxReservedBps = "REPLACE"),
+        (m) => (m.template.strikeBps = "REPLACE"),
+        (m) => (m.template.edgeBps = "REPLACE"),
+      ];
+      for (const change of changes)
+        expect(seeded("1", change).filter((p) => p.item === "pool.seedAmount")).toEqual([]);
+      const noCanary = seeded("1", (m) => (m.canary.budgetAbove = "REPLACE"));
+      expect(noCanary.filter((p) => p.item === "pool.seedAmount").map((p) => p.later)).toEqual([
+        true,
+      ]);
+      expect(problemsOf((m) => (m.pool.seedAmount = "REPLACE")).map((p) => p.what)).toEqual([
+        expect.stringMatching(/^not filled in: /),
+      ]);
+    });
+  });
+
   /** A launch date with everything that hangs on it moved along, so that only the date is at fault. */
   const launchOn = (date: string, windowEnd: string, quarters: string[]) => (m: RawManifest) => {
     m.launchDate = date;
@@ -951,7 +1040,7 @@ describe("rules", () => {
 describe("a manifest for the tools", () => {
   test("completeManifest hands a finished manifest on and refuses one with problems, naming them", () => {
     const parsed = syntheticManifest(launched);
-    const m = completeManifest(parsed);
+    const m = completeManifest(parsed, "launch");
     // The types are the point here: tsc refuses a value that may still be a placeholder, and takes a finished one.
     // @ts-expect-error a parsed manifest may still hold a placeholder
     const early: Address = parsed.deployer;
@@ -966,7 +1055,15 @@ describe("a manifest for the tools", () => {
       LAUNCHED.tiers as [string, string, string],
       172_800,
     ]);
-    expect(() => completeManifest(loadManifest(EXAMPLE_PATH))).toThrow(/deployer: not filled in/);
+    for (const budgets of ["canary", "launch"] as const)
+      expect(() => completeManifest(loadManifest(EXAMPLE_PATH), budgets)).toThrow(
+        /deployer: not filled in/,
+      );
+  });
+  test("a seed that covers only the canary budgets passes for those, and not for the launch budgets", () => {
+    const m = syntheticManifest((raw) => (raw.pool.seedAmount = "84000000000"));
+    expect(completeManifest(m, "canary").pool.seedAmount).toBe("84000000000");
+    expect(() => completeManifest(m, "launch")).toThrow(/needed before the budgets are raised/);
   });
   test("isPlaceholder finds the mark anywhere in a value", () => {
     expect(["REPLACE", "api.REPLACE.example", "replace", 1, null].map(isPlaceholder)).toEqual([

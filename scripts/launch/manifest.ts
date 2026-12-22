@@ -394,6 +394,8 @@ export type Problem = {
   what: string;
   /** Who supplies the right value: the team, or this repository (its pinned files, tables and code). */
   owner: "team" | "tooling";
+  /** Set when the canary launch may go ahead without it: it is needed before the budgets are raised. */
+  later?: true;
 };
 
 /** Collects problems. Every helper skips placeholders: they are listed on their own. */
@@ -495,6 +497,56 @@ function checkBountiesAndPool({ bounties, pool }: LaunchManifest, { atMost }: Co
   atMost("pool.limits.maxBudgetBps", maxBudgetBps, POOL.MAX_BUDGET_BPS_CAP);
   atMost("pool.limits.maxReservedBps", maxReservedBps, POOL.MAX_RESERVED_BPS_CAP);
   atMost("pool.limits.exitFeeBps", exitFeeBps, POOL.EXIT_FEE_BPS_CAP);
+}
+
+/**
+ * HousePool.allocate: a market's budget stays within maxBudgetBps of the pool's value, and the sum of the open ones within
+ * maxReservedBps. The factory skips a market that the pool refuses, so a seed that is too small lists only part of a day.
+ */
+function checkSeed({ pool, template, assets, canary }: LaunchManifest, { problems }: Collector) {
+  const { seedAmount, limits } = pool;
+  const { maxBudgetBps, maxReservedBps } = limits;
+  const { strikeBps, edgeBps } = template;
+  if (isPlaceholder(seedAmount) || isPlaceholder(maxBudgetBps) || isPlaceholder(maxReservedBps))
+    return;
+  if (isPlaceholder(strikeBps) || isPlaceholder(edgeBps)) return;
+  /** The pool value at which `budget` is `bps` of it, rounded up. */
+  const valueFor = (budget: bigint, bps: number) =>
+    (budget * BigInt(POOL.BPS) + BigInt(bps) - 1n) / BigInt(bps);
+  /** What the seed falls short of when each token of a day gets one of `budgets`; null when it is enough. */
+  const shortfall = (budgets: readonly LaunchManifest["canary"][]): string | null => {
+    const day = budgets.flatMap((b) => [
+      ...strikeBps.map(() => b.budgetAbove),
+      ...(edgeBps.length ? [b.budgetRange] : []),
+    ]);
+    if (day.some(isPlaceholder)) return null;
+    let largest = 0n;
+    let sum = 0n;
+    for (const budget of day.map((b) => BigInt(b))) {
+      if (budget > largest) largest = budget;
+      sum += budget;
+    }
+    const forOne = valueFor(largest, maxBudgetBps);
+    const forDay = valueFor(sum, maxReservedBps);
+    if (BigInt(seedAmount) >= forOne && BigInt(seedAmount) >= forDay) return null;
+    return (
+      `the largest market needs a seed of ${forOne} (less with a higher pool.limits.maxBudgetBps, ` +
+      `at most ${POOL.MAX_BUDGET_BPS_CAP}), and a full day of ${day.length} markets needs ${forDay} ` +
+      `(less with fewer launch tokens, or a higher pool.limits.maxReservedBps, at most ${POOL.MAX_RESERVED_BPS_CAP})`
+    );
+  };
+  const tokens = Object.values(assets);
+  const problem = { item: "pool.seedAmount", owner: "team" } as const;
+  const forCanary = shortfall(tokens.map(() => canary));
+  if (forCanary)
+    problems.push({ ...problem, what: `too small for the canary budgets: ${forCanary}` });
+  const forLaunch = shortfall(tokens);
+  if (forLaunch)
+    problems.push({
+      ...problem,
+      what: `needed before the budgets are raised: ${forLaunch}`,
+      later: true,
+    });
 }
 
 /** MarketFactory._setTemplate and _checkBps; StrikeMath asks for the same lower bound. */
@@ -631,6 +683,7 @@ export function manifestProblems(m: LaunchManifest): Problem[] {
     checkStaking,
     checkFees,
     checkBountiesAndPool,
+    checkSeed,
     checkTemplate,
     checkAssets,
     checkCanary,
@@ -645,9 +698,15 @@ export function manifestProblems(m: LaunchManifest): Problem[] {
 
 const problemLine = (p: Problem): string => `${p.owner.padEnd(7)}  ${p.item}: ${p.what}`;
 
-/** The manifest without placeholders, for the tools that use its values. Throws while a problem is left. */
-export function completeManifest(m: LaunchManifest): Complete<LaunchManifest> {
-  const problems = manifestProblems(m);
+/**
+ * The manifest without placeholders, for the tools that use its values. Throws while a problem is left; with the canary
+ * budgets, one that is only needed before the budgets are raised does not count.
+ */
+export function completeManifest(
+  m: LaunchManifest,
+  budgets: "canary" | "launch",
+): Complete<LaunchManifest> {
+  const problems = manifestProblems(m).filter((p) => budgets === "launch" || !p.later);
   if (problems.length)
     throw new Error(
       `the launch manifest is not complete:\n  ${problems.map(problemLine).join("\n  ")}`,
