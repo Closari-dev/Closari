@@ -128,13 +128,19 @@ describe("loadConfig", () => {
   });
 
   test("MOCK_ROUNDS is refused on any chain but local anvil", () => {
-    const mock = { mockRounds: true, rpcUrl: "http://a", rpcUrl2: "http://b", startBlock: 1n };
+    const mock = {
+      mockRounds: true,
+      rpcUrl: "http://a",
+      rpcUrl2: "http://b",
+      startBlock: 1n,
+      maxFeeGwei: 1n,
+    };
     expect(() => assertChain(mock, MOCK_CHAIN_ID)).not.toThrow();
     for (const id of [1, 4663]) expect(() => assertChain(mock, id)).toThrow(ConfigError);
     expect(() => assertChain({ ...mock, mockRounds: false }, 4663)).not.toThrow();
   });
 
-  test("chain 4663 needs a second RPC and START_BLOCK: one refusal names what is missing, and no value", () => {
+  test("chain 4663 needs a second RPC, START_BLOCK and MAX_FEE_GWEI: one refusal names what is missing, and no value", () => {
     const problems = (env: Record<string, string>, id = 4663) => {
       try {
         assertChain(
@@ -149,14 +155,16 @@ describe("loadConfig", () => {
     };
     const none = problems({ RPC_URL: "https://rpc.example/v2/k3y" });
     expect(none).toBe(
-      "keeper configuration: RPC_URL_SECONDARY is required on chain 4663; START_BLOCK is required on chain 4663",
+      "keeper configuration: RPC_URL_SECONDARY is required on chain 4663; START_BLOCK is required on chain 4663; MAX_FEE_GWEI is required on chain 4663",
     );
     expect(problems({ RPC_URL_SECONDARY: "http://b" })).not.toContain("RPC_URL_SECONDARY");
     expect(problems({ START_BLOCK: "5" })).not.toContain("START_BLOCK");
-    expect(problems({ RPC_URL_SECONDARY: base.RPC_URL, START_BLOCK: "5" })).toBe(
+    expect(problems({ MAX_FEE_GWEI: "1" })).not.toContain("MAX_FEE_GWEI");
+    const rest = { START_BLOCK: "5", MAX_FEE_GWEI: "1" };
+    expect(problems({ RPC_URL_SECONDARY: base.RPC_URL, ...rest })).toBe(
       "keeper configuration: RPC_URL_SECONDARY must be another RPC than RPC_URL",
     );
-    expect(problems({ RPC_URL_2: "http://b", START_BLOCK: "5" })).toBe("");
+    expect(problems({ RPC_URL_2: "http://b", ...rest })).toBe("");
     // Any other chain starts without them.
     expect(problems({}, MOCK_CHAIN_ID)).toBe("");
   });

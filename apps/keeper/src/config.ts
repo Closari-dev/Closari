@@ -99,9 +99,10 @@ export function loadConfig(
 
 /** What can only be checked once the RPC has named its chain. Mock rounds on any chain but anvil would try
  *  MockProxy.setRound on real proxies, alert, and never settle. On 4663 one RPC is not enough, and a scan from block 0
- *  would take hours. Names every problem, and no value. */
+ *  would take hours; without MAX_FEE_GWEI nothing limits what a transaction may cost. Names every problem, and no
+ *  value. */
 export function assertChain(
-  cfg: Pick<KeeperConfig, "mockRounds" | "rpcUrl" | "rpcUrl2" | "startBlock">,
+  cfg: Pick<KeeperConfig, "mockRounds" | "rpcUrl" | "rpcUrl2" | "startBlock" | "maxFeeGwei">,
   chainId: number,
 ): void {
   const problems: string[] = [];
@@ -116,6 +117,8 @@ export function assertChain(
       problems.push("RPC_URL_SECONDARY must be another RPC than RPC_URL");
     if (cfg.startBlock === undefined)
       problems.push(`START_BLOCK is required on chain ${LIVE_CHAIN_ID}`);
+    if (cfg.maxFeeGwei === undefined)
+      problems.push(`MAX_FEE_GWEI is required on chain ${LIVE_CHAIN_ID}`);
   }
   if (problems.length) throw new ConfigError(problems);
 }

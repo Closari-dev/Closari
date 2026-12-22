@@ -231,14 +231,14 @@ describe("two RPCs", () => {
     );
   });
 
-  test("on chain 4663 a keeper without a second RPC and START_BLOCK does not start", async () => {
+  test("on chain 4663 a keeper without a second RPC, START_BLOCK and MAX_FEE_GWEI does not start", async () => {
     const chain = new StubChain();
     chain.chainId = 4663;
     const e = await start({}, {}, chain).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ConfigError);
-    expect((e as Error).message).toMatch(/RPC_URL_SECONDARY.*START_BLOCK/);
+    expect((e as Error).message).toMatch(/RPC_URL_SECONDARY.*START_BLOCK.*MAX_FEE_GWEI/);
     expect((e as Error).message).not.toContain(chain.url);
-    await start({ ...two(chain), START_BLOCK: "1" }, {}, chain);
+    await start({ ...two(chain), START_BLOCK: "1", MAX_FEE_GWEI: "1" }, {}, chain);
   });
 });
 

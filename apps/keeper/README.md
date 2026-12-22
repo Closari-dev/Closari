@@ -16,14 +16,14 @@ After a failure an action waits before it is tried again: up to 30 minutes, and 
 The keeper signs each transaction itself, so it knows the hash and the nonce whatever the node answers, and it never has two nonces in flight:
 
 - A transaction without a receipt after `TX_TIMEOUT_SECONDS` (120) ends the tick's sends. Each later tick checks whether its nonce is used. If not, the same call goes out again at the same nonce, with both fees raised by at least 12.5%. When the call would revert by then, because somebody else did the work, a transfer of nothing to the keeper itself uses the nonce up. The alert `txPending` fires after 60 seconds and ends when the nonce is used.
-- `MAX_FEE_GWEI` is never passed. When it leaves no room for a replacement, or is below what the next block can ask, the alert `txFeeCap` fires and the keeper waits: nothing settles until fees fall or the cap is raised. Without `MAX_FEE_GWEI` there is no limit on what a replacement may offer.
+- `MAX_FEE_GWEI` is never passed. When it leaves no room for a replacement, or is below what the next block can ask, the alert `txFeeCap` fires and the keeper waits: nothing settles until fees fall or the cap is raised. Without `MAX_FEE_GWEI`, which only chain 4663 requires, there is no fixed limit on what a transaction may offer.
 - When the answer to a send is lost, the next tick sends the same bytes again. A pending transaction that the keeper finds at start-up is left alone for the timeout and then cleared. So never run two keepers with one key: each would clear the other's transactions. A hot spare has its own key.
 
 A tick starts no action, and waits for no receipt, after 60 seconds, so tokens whose tries are slow to fail do not hold up the others: what is left waits for the next tick, where the days with fewer failed tries go ahead. `processQueue` asks for as many requests as fit 8 M gas (at most `MAX_QUEUE_ITEMS`, 150), and a long queue goes on in further batches within the same tick.
 
 ## RPCs and event logs
 
-`RPC_URL_SECONDARY` names a second RPC (`RPC_URL_2` still works, with a warning). What the primary does not answer goes to the second one, reads and sends alike, and the primary is then left alone for 30 seconds. The alerts `rpcDown` and `rpcHead` say that one of them is silent or that their heads are more than 20 blocks apart. On chain 4663 the keeper refuses to start without a second RPC and `START_BLOCK`.
+`RPC_URL_SECONDARY` names a second RPC (`RPC_URL_2` still works, with a warning). What the primary does not answer goes to the second one, reads and sends alike, and the primary is then left alone for 30 seconds. The alerts `rpcDown` and `rpcHead` say that one of them is silent or that their heads are more than 20 blocks apart. On chain 4663 the keeper refuses to start without a second RPC, `START_BLOCK` and `MAX_FEE_GWEI`.
 
 Event logs tell the keeper its tokens, the traders to pay and the payouts that were refused. When they cannot be read, the alert `logSyncFailed` fires after three failed reads, the keeper goes on settling the tokens it knows, and claims wait. After a restart it knows only the tokens in `TOKENS` until the logs are readable; without any token the alert `noTokens` fires every hour.
 
