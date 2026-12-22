@@ -15,7 +15,7 @@
   "dependencies": {
     "@closari/service": "workspace:*",
     "drizzle-orm": "0.45.4",
-    "postgres": "3.4.11",
+    "postgres": "4.3.0",
     "viem": "2.58.4"
   },
   "devDependencies": {

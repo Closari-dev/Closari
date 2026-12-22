@@ -11,10 +11,12 @@ export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
  * One pool per process. bytea comes back as Buffer, numeric and int8 as strings (the column types convert).
  *
  * CAUTION: `drizzle()` edits the postgres.js client it is given, so the raw `sql` returned here is not stock:
- *  - timestamp, timestamptz and date values come back as strings (use `fromTs`), and a `Date` parameter throws;
- *  - jsonb/json parameters are not serialized: pass text and cast (`jsonb`);
- *  - a bigint parameter is typed int8, so a value above 2^63 - 1 fails (use `numeric`).
- * Raw queries should write those three through `jsonb`, `numeric` and `tsParam` below.
+ *  - timestamp, timestamptz and date values come back as strings (use `fromTs`), and a `Date` parameter for one throws;
+ *  - jsonb/json parameters are not serialized: pass text and cast (`jsonb`).
+ * And postgres.js 4 sends parameters without a type: Postgres gives each the type of its place in the query.
+ *  - A bigint beside an integer is an integer too, so a large one fails there (use `numeric`).
+ *  - Where nothing gives a type the parameter is text, and a Buffer is garbled without an error (cast it, `::bytea`).
+ * Raw queries should write times, JSON and large integers through `tsParam`, `jsonb` and `numeric` below.
  */
 export function openDb(
   url: string,
