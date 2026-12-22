@@ -933,8 +933,7 @@ Shared rule text (MCP tool descriptions, API copy, site footnote):
 > if a split, dividend or other corporate action touches the stock token that day, or its price feed is paused; if the
 > last round is more than about a day old, or is more than double or less than half the day's reference price; or if no
 > usable round is recorded within two hours of the bell. A voided market pays every position at its void prices (its
-> 60-minute average before the halt), not at cost. A guardian can also void a market before its halt, after an
-> unscheduled exchange closure; its void prices are then the average over its whole trading life.
+> 60-minute average before the halt), not at cost. The guardian, which belongs to the same team that funds the pool, can also void a market before its trading ends. That is meant for an unscheduled exchange closure, but the contract does not check the reason. The void prices are then the average over the market's whole trading life.
 
 The settlement page adds: "The feed writes a new round when the price moves 0.5%, or once a day. Between rounds the
 market can move up to that much, which is why a market whose strike is that close is voided instead of decided."

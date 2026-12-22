@@ -1052,3 +1052,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.inline-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

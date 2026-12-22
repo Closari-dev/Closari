@@ -11,6 +11,7 @@ import {
 import { chapters, articles } from "./stories";
 import Chapter, { Questions, LocalTimes } from "./Chapters";
 import { Icon, Bracket } from "./shared";
+import { GUARDIAN_VOIDS } from "./links";
 import RecoveryPage from "./Recovery";
 import "./editorial.css";
 const marketURL = (a, f) =>
@@ -269,6 +270,12 @@ function Protocol() {
           quotes shares in USDG until the US market opens at 9:30 ET. The result
           comes after the close.
         </p>
+        <p>
+          The guardian of the markets belongs to the same team that funds the
+          pool. It can void a market before its trading ends: every share is
+          then paid at its average price since the listing, and the fees come
+          back.
+        </p>
       </div>
       <figure className="hall-panorama">
         <img
@@ -314,7 +321,23 @@ const documents = {
       ],
       [
         "No observation or unscheduled closure",
-        "A day nobody settles within two hours of the bell voids. A guardian can void a named market before its trading ends, after an unscheduled exchange closure.",
+        "A day nobody settles within two hours of the bell voids. The guardian can void a market before its trading ends. That is meant for an unscheduled exchange closure, but the contract does not check the reason.",
+      ],
+      [
+        "Whose the guardian is",
+        <>
+          The guardian belongs to the same team that funds the pool. Closari
+          publishes every guardian void with its reason in{" "}
+          <a
+            className="inline-link"
+            href={GUARDIAN_VOIDS}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            the list of guardian voids
+          </a>
+          .
+        </>,
       ],
       [
         "Void payment",

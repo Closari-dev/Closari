@@ -1,9 +1,12 @@
 // The public pages, rendered as a visitor's browser gets them: what they say about settlement and where their links lead.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { poolCopy } from "@closari/core";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Editorial from "../../src/Editorial.jsx";
+import { GUARDIAN_VOIDS } from "../../src/links.js";
 import { contract, dailyMarkets, marketPath, strikeLevels, universe } from "../../src/markets.js";
 import { Footer } from "../../src/shared.jsx";
 import { articles, chapters, roadmap } from "../../src/stories.js";
@@ -91,6 +94,22 @@ test("the team funds the pool: no public page invites a deposit or speaks of pro
       route,
       expect.not.stringMatching(/liquidity provider|users fund|depositors/i),
     ]);
+});
+
+test("a trader can read whose the guardian is, what it can do and that each void is published", () => {
+  expect(page("/protocol")).toContain(
+    "The guardian of the markets belongs to the same team that funds the pool. It can void a market before its trading ends: every share is then paid at its average price since the listing, and the fees come back.",
+  );
+  expect(page("/field/faq")).toContain(
+    "The guardian belongs to the same team that funds the pool, and Closari publishes every guardian void with its reason.",
+  );
+  const rules = renderToStaticMarkup(<Editorial route="/docs/settlement" />);
+  expect(rules).toContain(`href="${GUARDIAN_VOIDS}"`);
+  expect(page("/docs/settlement")).toContain("but the contract does not check the reason.");
+  // The link leads to a file of this repository, which says how to check a reason's hash.
+  const file = GUARDIAN_VOIDS.split("/blob/main/")[1] ?? "";
+  const list = readFileSync(join(import.meta.dir, "../../../..", file), "utf8");
+  expect(list).toContain("cast keccak");
 });
 
 test("the review status is what it is today, and no page promises a review or a replay", () => {

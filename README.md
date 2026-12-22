@@ -79,7 +79,8 @@ corporate action touches the token, if the token's oracle is paused, if the feed
 or jumps by a factor of 2 from the reference, or if nobody settles within two hours. On a void, every share redeems
 at its outcome's **time-weighted price over the last 60 minutes of trading**, and **every fee paid in that market
 comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
-set aside. A guardian can also void a market before its trading ends, after an unscheduled exchange closure; its void prices
+set aside. The guardian, which belongs to the team that funds the pool, can also void a market before its trading ends. That is
+meant for an unscheduled exchange closure, but the contract does not check the reason. Its void prices
 are then the average over its whole trading life.
 
 ## <img src="apps/site/public/chapter-icons/liquidity.webp" width="36" align="center"> The house pool and fees
