@@ -10,7 +10,10 @@ try {
   const cfg = loadTestnetConfig(process.env);
   const deps = await openTestnet(cfg, { log });
   const server = serveTestnet(deps, { hostname: cfg.host, port: cfg.port });
-  log("info", "testnet gateway started", { port: server.port, faucet: deps.faucet !== null });
+  log("info", "testnet gateway started", {
+    port: server.port,
+    faucet: deps.faucet?.address ?? "off",
+  });
   for (const sig of ["SIGINT", "SIGTERM"] as const)
     process.on(sig, () => {
       log("info", "testnet gateway stopping", { signal: sig });

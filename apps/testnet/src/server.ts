@@ -11,7 +11,10 @@ export const BODY_MAX = 65_536;
 /** Faucet requests a visitor may make in a minute, paid or not. */
 export const FAUCET_PER_MINUTE = 10;
 
-export type FaucetLike = { pay(address: unknown, client: string): Promise<FaucetReply> };
+export type FaucetLike = {
+  address?: string;
+  pay(address: unknown, client: string): Promise<FaucetReply>;
+};
 export type ServerDeps = {
   cfg: Pick<TestnetConfig, "trustedProxyCidrs" | "siteOrigins">;
   rpc: RpcDeps;
