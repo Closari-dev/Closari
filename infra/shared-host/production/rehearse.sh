@@ -51,13 +51,24 @@ printf '{"chainId":4663,"addresses":{"factory":"%s"},"block":900,"staking":null}
 step "A chain, and a devnet and a vhost as the host has them"
 echo "127.0.0.1 rpc-a.test rpc-b.test alerts.test" | sudo tee -a /etc/hosts >/dev/null
 bun run "$SRC/infra/shared-host/production/rehearsal-rpc.ts" "$RPC_PORT" >"$RUNNER_TEMP/rpc.log" 2>&1 &
-printf '[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=multi-user.target\n' |
-  sudo tee /etc/systemd/system/closari-devnet.service >/dev/null
+# Stand-ins for the units of the devnet that run there today. The API answers on the port that mainnet's uses too, and the mirror
+# needs a while to catch up. closari-mcp is installed and off, so it must stay off.
+DEVNET=(closari-devnet closari-indexer closari-api closari-price-mirror closari-keeper closari-testnet)
+sudo install -d /srv/devnet-api/v1
+echo '{"data":{"health":"ok","indexer":{"cursor":5}},"meta":{"apiVersion":"1","chainId":31337,"indexedBlock":5}}' |
+  sudo tee /srv/devnet-api/v1/status >/dev/null
+unit() { # <name> <command>
+  printf '[Unit]\nAfter=closari-devnet.service\n[Service]\nExecStart=%s\n[Install]\nWantedBy=multi-user.target\n' "$2" |
+    sudo tee "/etc/systemd/system/$1.service" >/dev/null
+}
+for u in closari-devnet closari-indexer closari-keeper closari-testnet closari-mcp; do unit "$u" '/bin/sleep infinity'; done
+unit closari-api '/usr/bin/python3 -m http.server 18620 --bind 127.0.0.1 --directory /srv/devnet-api'
+unit closari-price-mirror "/bin/sh -c 'sleep 8; echo price mirror up to date; exec sleep infinity'"
 sudo systemctl daemon-reload
-sudo systemctl enable --now --quiet closari-devnet
+sudo systemctl enable --now --quiet "${DEVNET[@]}"
 sudo install -d /etc/nginx/closari/devnet /var/www/closari
 echo devnet | sudo tee /var/www/closari/index.html >/dev/null
-echo 'location = /api/v1/status { return 200 "devnet"; }' | sudo tee /etc/nginx/closari/devnet/locations.conf >/dev/null
+echo 'location ^~ /api/ { proxy_pass http://127.0.0.1:18620/; }' | sudo tee /etc/nginx/closari/devnet/locations.conf >/dev/null
 echo 'add_header X-Rehearsal "devnet" always;' | sudo tee /etc/nginx/closari/devnet/headers.conf >/dev/null
 sudo ln -sfn /var/www/closari /etc/nginx/closari/devnet/site
 sudo ln -sfn devnet /etc/nginx/closari/active
@@ -106,7 +117,7 @@ step "Without a backup the switch refuses, and the devnet goes on"
 if echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/refused.log" 2>&1; then fail "it did not refuse"; fi
 grep -q "a backup of the mainnet database" "$RUNNER_TEMP/refused.log" || fail "it does not name the backup"
 [ "$(grep -c '^  MISSING' "$RUNNER_TEMP/refused.log")" = 2 ] || { cat "$RUNNER_TEMP/refused.log"; fail "something else is missing too"; }
-systemctl is-active --quiet closari-devnet || fail "the devnet was stopped"
+for u in "${DEVNET[@]}"; do systemctl is-active --quiet "$u" || fail "$u was stopped"; done
 
 step "Both backups, by their own unit, over ssh to this machine"
 age-keygen -o "$RUNNER_TEMP/backup.key" 2>/dev/null
@@ -139,7 +150,7 @@ for u in "${UNITS[@]}"; do
   grep -q '^CapEff:[[:space:]]*0000000000000000' "/proc/$pid/status" || fail "$u holds a capability"
   echo "$u: $(systemctl show -p MemoryCurrent --value "$u" | awk '{ printf "%d MB", $1 / 1048576 }')"
 done
-if systemctl is-active --quiet closari-devnet; then fail "the devnet still runs"; fi
+for u in "${DEVNET[@]}"; do if systemctl is-active --quiet "$u"; then fail "$u still runs"; fi; done
 if has "$(sudo journalctl -u closari-mainnet-keeper -o cat)" '"tick failed"'; then fail "the keeper's ticks fail"; fi
 
 step "nginx serves mainnet"
@@ -190,9 +201,12 @@ echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/repeat.log" 2>&1 ||
 
 step "And back"
 echo "stop mainnet" | sudo "$HERE/switch-to-devnet.sh"
-systemctl is-active --quiet closari-devnet || fail "the devnet does not run"
+started() { systemctl show -p ActiveEnterTimestampMonotonic --value "$1"; }
+for u in "${DEVNET[@]}"; do systemctl is-active --quiet "$u" || fail "$u is not back"; done
+if systemctl is-active --quiet closari-mcp; then fail "closari-mcp was off before and runs now"; fi
+[ $(($(started closari-keeper) - $(started closari-price-mirror))) -ge 8000000 ] || fail "the keeper did not wait for the price mirror"
 for u in "${UNITS[@]}"; do if systemctl is-active --quiet "$u"; then fail "$u still runs"; fi; done
-[ "$(curl -fsS "$site/api/v1/status")" = devnet ] || fail "nginx does not serve the devnet"
+has "$(curl -fsS "$site/api/v1/status")" '"chainId":31337' || fail "nginx does not serve the devnet"
 
 step "Forward once more: the data is still there"
 echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/again.log" 2>&1 || { cat "$RUNNER_TEMP/again.log"; fail "the second switch"; }

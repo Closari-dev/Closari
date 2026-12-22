@@ -48,14 +48,16 @@ echo "systemctl $*" >>/tmp/calls
 u=${!#}; f=/tmp/units/${u%.service}
 [ ! -e /tmp/systemd-silent ] || exit 1
 state=$(cat "$f" 2>/dev/null)
+case "$*" in *MainPID*) echo 1; exit 0 ;; *InvocationID*) echo run1; exit 0 ;; esac
 case $1 in
+  reload) [ -e /tmp/nginx-stays ] || echo $(($(cat /tmp/nginx-gen 2>/dev/null || echo 100) + 1)) >/tmp/nginx-gen ;;
   show)
     if [ -z "$state" ] && [ ! -e "/etc/systemd/system/$u" ]; then printf 'LoadState=not-found\nActiveState=inactive\nUnitFileState=\n'
     elif [ "$state" = active ]; then printf 'LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n'
     else printf 'LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n'; fi ;;
   is-active | is-enabled) [ "$state" = active ] ;;
   disable) [ -e "/tmp/stays-up/${u%.service}" ] || echo inactive >"$f" ;;
-  enable) echo active >"$f" ;;
+  enable) [ ! -e "/tmp/fails/${u%.service}" ] || exit 1; [ -e "/tmp/ends/${u%.service}" ] || echo active >"$f" ;;
 esac
 E
   stub docker <<'E'
@@ -81,7 +83,8 @@ E
 #!/usr/bin/env bash
 echo "curl $*" >>/tmp/calls
 [ -e /tmp/api-down ] && exit 7
-echo "{\"data\":{\"indexer\":{\"cursor\":12345}},\"meta\":{\"apiVersion\":\"1\",\"chainId\":$(cat /tmp/api-chain 2>/dev/null || echo 4663),\"indexedBlock\":1}}"
+if [ -e /tmp/api-chain ]; then chain=$(cat /tmp/api-chain); elif [ "$(cat /tmp/units/closari-mainnet-api 2>/dev/null)" = active ]; then chain=4663; else chain=31337; fi
+echo "{\"data\":{\"indexer\":{\"cursor\":12345}},\"meta\":{\"apiVersion\":\"1\",\"chainId\":$chain,\"indexedBlock\":1}}"
 E
   stub systemd-run <<'E'
 #!/usr/bin/env bash
@@ -96,6 +99,16 @@ E
 #!/usr/bin/env bash
 cat /tmp/listening 2>/dev/null || true
 E
+  stub ps <<'E'
+#!/usr/bin/env bash
+echo " $(cat /tmp/nginx-gen 2>/dev/null || echo 100) nginx: worker process"
+echo " 7 nginx: worker process is shutting down"
+E
+  stub journalctl <<'E'
+#!/usr/bin/env bash
+echo "journalctl $*" >>/tmp/calls
+[ -e /tmp/mirror-behind ] || echo '{"level":"info","msg":"price mirror up to date"}'
+E
   stub sleep <<'E'
 #!/usr/bin/env bash
 exit 0
@@ -104,7 +117,7 @@ E
 
 # The host as it is today: the devnet and its services run, beside another project's.
 fresh_host() {
-  rm -rf /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
+  rm -rf /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
     /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
   userdel closari 2>/dev/null
   mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-enabled /etc/systemd/system
@@ -345,11 +358,52 @@ ready_host
 run_script switch-to-mainnet.sh 4663
 rm /var/lib/closari-switch/devnet-units
 run_script switch-to-devnet.sh "stop mainnet"
-[ "$CODE" = 0 ]; ok "without the list of what ran, the way back ends well" $?
+[ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "without the list of what ran, nginx serves the devnet and the script says that this is not all" $?
+has "and why" "devnet-units does not exist"
 called "then the chain starts" "enable --now closari-devnet"
 not_called "and no service that nobody can vouch for" 'enable --now closari-(keeper|price-mirror|api|testnet)'
 
+# ---- the way back with everything that runs on the host today: the mirror before the keeper, and nothing forgotten
+all_back() { # makes the host, with the keeper, switches to mainnet, applies what is given, and goes back
+  ready_host
+  echo active >"$SYS/closari-keeper"
+  run_script switch-to-mainnet.sh 4663
+  "$@"
+  run_script switch-to-devnet.sh "stop mainnet"
+}
+all_back true
+ok "the way back of a full devnet ends well" "$CODE"
+for u in devnet indexer api price-mirror keeper mcp testnet; do has "it proves that closari-$u runs" "closari-$u runs"; done
+before "the mirror starts before the keeper" "enable --now closari-price-mirror" "enable --now closari-keeper"
+before "the keeper waits for the mirror's line" "journalctl" "enable --now closari-keeper"
+before "the public gateway comes last" "enable --now closari-keeper" "enable --now closari-testnet"
+before "nginx changes over when they are up" "enable --now closari-testnet" "systemctl reload nginx"
+[ ! -e /var/lib/closari-switch/devnet-units ]; ok "the list is done with" $?
+all_back touch /tmp/mirror-behind
+[ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "a mirror that is behind holds up the keeper, not the way back" $?
+not_called "the keeper does not start" 'enable --now closari-keeper'
+called "the others do" "enable --now closari-testnet"
+has "it says when and how to start it" "systemctl enable --now closari-keeper"
+[ -e /var/lib/closari-switch/devnet-units ]; ok "the list stays for a repeat" $?
+rm /tmp/mirror-behind
+run_script switch-to-devnet.sh "stop mainnet"
+ok "the repeat ends well" "$CODE"
+called "and starts the keeper" "enable --now closari-keeper"
+all_back sh -c 'mkdir /tmp/fails; touch /tmp/fails/closari-indexer'
+[ "$CODE" = 1 ]; ok "a unit that does not start is no success" $?
+has "it is named" "closari-indexer, which did not start"
+called "the others start all the same" "enable --now closari-testnet"
+all_back sh -c 'mkdir /tmp/ends; touch /tmp/ends/closari-api'
+has "one that ends at once is named too" "closari-api, which does not run"
+all_back sh -c 'echo 4663 >/tmp/api-chain'
+has "an API of the wrong chain is named" "does not answer for chain 31337"
+
 # ---- failures on the way
+ready_host
+touch /tmp/nginx-stays
+run_script switch-to-mainnet.sh 4663
+[ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "an nginx that keeps its old configuration is no success, and the link goes back" $?
+has "and it is said" "did not change over"
 ready_host
 echo mainnet >/tmp/nginx-refuses
 run_script switch-to-mainnet.sh 4663

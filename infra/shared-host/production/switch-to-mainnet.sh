@@ -136,7 +136,7 @@ run systemctl daemon-reload
 start_container "$PG_MAINNET"
 start_unit closari-mainnet-indexer
 start_unit closari-mainnet-api
-wait_api 60 || die "mainnet's API does not answer"
+wait_api 4663 60 || die "mainnet's API does not answer"
 start_unit closari-mainnet-mcp
 start_unit closari-mainnet-keeper
 

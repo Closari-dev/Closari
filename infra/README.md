@@ -331,7 +331,7 @@ A code change never authorizes a switch: run this only on the team's go-ahead.
 
 `deploy.sh` refuses to run while a mainnet unit is enabled. An update of mainnet: `git fetch` and `git checkout <commit>` in the checkout as root, `bun install --frozen-lockfile`, `prepare-mainnet.sh`, then `sudo systemctl restart closari-mainnet-indexer`, and once `/v1/status` answers with the new build, the other three.
 
-**The way back** is `sudo .../switch-to-devnet.sh`. The contracts on chain 4663 go on without this host: no keeper of ours settles from then on, and a day that nobody settles within 2 hours of the bell is void. The data of both networks stays where it is, so a second switch goes on from there.
+**The way back** is `sudo .../switch-to-devnet.sh`. It starts what ran before the switch, the price mirror before the keeper, and names at the end whatever is not back; run it again once that is fixed. The contracts on chain 4663 go on without this host: no keeper of ours settles from then on, and a day that nobody settles within 2 hours of the bell is void. The data of both networks stays where it is, so a second switch goes on from there.
 
 #### Backups
 
