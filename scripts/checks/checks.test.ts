@@ -17,7 +17,7 @@ import {
   perFileFailures,
   sourceErrors,
 } from "./check-coverage.ts";
-import { imageErrors, tsDepErrors } from "./check-deps.ts";
+import { imageErrors, tsDepErrors, workspacePackages } from "./check-deps.ts";
 import { multiplierViolations } from "./check-multiplier.ts";
 import { copyHits } from "./check-site-copy.ts";
 import {
@@ -318,6 +318,13 @@ describe("dependency lock: ts and images", () => {
     expect(tsDepErrors(lock, pkgs, () => "0.45.4")).toContain(
       "apps/api/package.json: hono is not in DEPENDENCIES.lock",
     );
+  });
+  test("the root package is compared with the lock too: scripts/launch takes zod and viem from it", () => {
+    const root = workspacePackages().find((p) => p.path === "package.json");
+    expect(root?.deps).toMatchObject({ zod: "4.6.7", viem: "2.58.4" });
+    expect(tsDepErrors({ zod: "4.6.8" }, root ? [root] : [], () => "4.6.8")).toEqual([
+      "package.json: zod is 4.6.7, lock has 4.6.8",
+    ]);
   });
   test("each pinned image appears verbatim in its files and no other tag of it does", () => {
     const images = {

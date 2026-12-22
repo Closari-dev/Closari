@@ -453,6 +453,28 @@ From M4 §10, all done in M8b (D41):
   WalletConnect project id variable, alert routes, backup target, relayer caps and funding, keeper funding);
   launch date. Amended by the Chainlink settlement design (§13.3).
 
+Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifest --check <path>`):
+
+- **$CLSR is launched outside Closari.** `clsr: { stakingDeployer, token, symbol, holder }` replaces the token supply and
+  the distribution multisig. `token` and `holder` are both an address, or both `null` while the token is not launched;
+  mainnet may launch in either order. The staking tiers may be `null` only while the token is. `stakingDeployer` is a
+  second fresh account, never the deployer: its contract at nonce 0 is the staking contract.
+- **Verification.** `chain.verification` is Sourcify, always, and the explorer as well when its URL is given.
+- **Host.** `service.host` is `"shared"`. The hot spare keeps its own field, and the sign-offs gain the rehearsed
+  switch-over of the shared host.
+- **Two kinds of fault.** An unknown key, a wrong type, a malformed or zero address, and anything that looks like a
+  private key, a recovery phrase or a URL with credentials refuse the file. A value still marked `REPLACE`, or one that
+  breaks a rule, is listed with who supplies it, all at once. A report hash is written `sha256:<64 hex digits>`.
+- **Rules.** Timelock delay, fees, bounties, pool limits, template, tie band and volatility within the contracts'
+  bounds; tiers strictly rising; owner and guardian multisigs without a shared signer; token, feed and tick as pinned in
+  `contracts/config/assets.4663.json`; canary budgets at or below the launch budgets; the signed fee split and halt equal
+  to the code's; the launch date a full trading day inside the listed quarters and core's calendar table; the replay
+  window ending 7 days before it.
+- **Least budget.** A market opens only when its liquidity reaches 100 shares, and an opening price may be as low as 2%,
+  so 391.202301 USDG is the least budget that opens every market. The manifest refuses less. The 50 USDG canary budgets
+  of D26 and §8.7 are under it and would open no market at all; the example proposes 400 USDG.
+- The schema file is generated from the zod schema, and a test keeps the two equal.
+
 ### 8.2 `DeployMainnet.s.sol`
 
 - Refuses unless: chain id is 4663; `LAUNCH_MANIFEST` parses against the schema; the sender equals the manifest's

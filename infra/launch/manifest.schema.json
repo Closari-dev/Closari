@@ -1,0 +1,1787 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "the JSON Schema file, for editors",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "chain": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "number",
+              "const": 4663
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "the chain to launch on"
+        },
+        "rpcEnv": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "variable that holds the archive RPC URL"
+        },
+        "rpcSecondaryEnv": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "variable that holds the second provider's RPC URL"
+        },
+        "verification": {
+          "type": "object",
+          "properties": {
+            "sourcify": {
+              "anyOf": [
+                {
+                  "type": "boolean",
+                  "const": true
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "verify the sources on Sourcify"
+            },
+            "explorerUrl": {
+              "description": "explorer API, to verify the sources there as well",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uri"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ]
+            },
+            "explorerApiKeyEnv": {
+              "description": "variable that holds the explorer's API key",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ]
+            }
+          },
+          "required": [
+            "sourcify"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "rpcEnv",
+        "rpcSecondaryEnv",
+        "verification"
+      ],
+      "additionalProperties": false
+    },
+    "deployer": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$"
+        },
+        {
+          "type": "string",
+          "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+        }
+      ],
+      "description": "fresh account that sends the deploy, then is retired"
+    },
+    "multisigs": {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-fA-F]{40}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the owner multisig on chain 4663"
+            },
+            "owners": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the owner multisig's signers"
+            },
+            "threshold": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "signatures the owner multisig asks for"
+            }
+          },
+          "required": [
+            "address",
+            "owners",
+            "threshold"
+          ],
+          "additionalProperties": false
+        },
+        "guardian": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-fA-F]{40}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the guardian multisig on chain 4663"
+            },
+            "owners": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the guardian multisig's signers"
+            },
+            "threshold": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "signatures the guardian multisig asks for"
+            }
+          },
+          "required": [
+            "address",
+            "owners",
+            "threshold"
+          ],
+          "additionalProperties": false
+        },
+        "treasury": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-fA-F]{40}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the treasury multisig on chain 4663"
+            },
+            "owners": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the treasury multisig's signers"
+            },
+            "threshold": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "signatures the treasury multisig asks for"
+            }
+          },
+          "required": [
+            "address",
+            "owners",
+            "threshold"
+          ],
+          "additionalProperties": false
+        },
+        "seed": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-fA-F]{40}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the pool-seeding multisig on chain 4663"
+            },
+            "owners": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^0x[0-9a-fA-F]{40}$"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the pool-seeding multisig's signers"
+            },
+            "threshold": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "signatures the pool-seeding multisig asks for"
+            }
+          },
+          "required": [
+            "address",
+            "owners",
+            "threshold"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "owner",
+        "guardian",
+        "treasury",
+        "seed"
+      ],
+      "additionalProperties": false
+    },
+    "timelock": {
+      "type": "object",
+      "properties": {
+        "delaySeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "timelock delay, 172800 seconds or more"
+        }
+      },
+      "required": [
+        "delaySeconds"
+      ],
+      "additionalProperties": false
+    },
+    "clsr": {
+      "type": "object",
+      "properties": {
+        "stakingDeployer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "fresh account, not the deployer, whose contract at nonce 0 is the staking contract"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-fA-F]{40}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "$CLSR, launched outside Closari; null until it is"
+        },
+        "symbol": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\S{1,32}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "the token's symbol on chain"
+        },
+        "holder": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-fA-F]{40}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "an account that holds $CLSR, for the transfer check on a fork; null until then"
+        }
+      },
+      "required": [
+        "stakingDeployer",
+        "token",
+        "symbol",
+        "holder"
+      ],
+      "additionalProperties": false
+    },
+    "staking": {
+      "type": "object",
+      "properties": {
+        "tiers": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,76})$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,76})$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,76})$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                        }
+                      ]
+                    }
+                  ],
+                  "additionalItems": false,
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "stakes that reach tiers 1 to 3, $CLSR base units; may be null until launched"
+        }
+      },
+      "required": [
+        "tiers"
+      ],
+      "additionalProperties": false
+    },
+    "fees": {
+      "type": "object",
+      "properties": {
+        "baseFeeBps": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "base fee, bps"
+        },
+        "rampMaxBps": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "extra fee reached at the halt, bps"
+        },
+        "launchPeriod": {
+          "type": "object",
+          "properties": {
+            "baseFeeBps": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "base fee during the launch period, bps"
+            },
+            "endDate": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the day the normal base fee takes over (D+14)"
+            }
+          },
+          "required": [
+            "baseFeeBps",
+            "endDate"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "baseFeeBps",
+        "rampMaxBps",
+        "launchPeriod"
+      ],
+      "additionalProperties": false
+    },
+    "bounties": {
+      "type": "object",
+      "properties": {
+        "close": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,27})$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "bounty for the call that settles a day, USDG base units"
+        },
+        "batch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,27})$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "bounty for the call that settles a day's last market, USDG base units"
+        },
+        "listing": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,27})$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "bounty for the call that lists a day, USDG base units"
+        }
+      },
+      "required": [
+        "close",
+        "batch",
+        "listing"
+      ],
+      "additionalProperties": false
+    },
+    "pool": {
+      "type": "object",
+      "properties": {
+        "limits": {
+          "type": "object",
+          "properties": {
+            "maxBudgetBps": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "largest budget of one market, bps of the pool's value"
+            },
+            "maxReservedBps": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "largest sum of reserves, bps of the pool's value"
+            },
+            "exitFeeBps": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "fee on an instant exit, bps"
+            }
+          },
+          "required": [
+            "maxBudgetBps",
+            "maxReservedBps",
+            "exitFeeBps"
+          ],
+          "additionalProperties": false
+        },
+        "seedAmount": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,27}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "USDG the pool-seeding multisig deposits, base units"
+        },
+        "seedSource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "where the pool's opening money comes from"
+        },
+        "bountyFund": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,27}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "USDG the treasury puts behind the bounties, base units"
+        }
+      },
+      "required": [
+        "limits",
+        "seedAmount",
+        "seedSource",
+        "bountyFund"
+      ],
+      "additionalProperties": false
+    },
+    "template": {
+      "type": "object",
+      "properties": {
+        "strikeBps": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "ABOVE strikes, bps from the reference price, rising"
+        },
+        "edgeBps": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "RANGE edges, bps from the reference price, rising"
+        }
+      },
+      "required": [
+        "strikeBps",
+        "edgeBps"
+      ],
+      "additionalProperties": false
+    },
+    "assets": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9.]{0,11}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              {
+                "type": "string",
+                "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+              }
+            ],
+            "description": "the stock token"
+          },
+          "clFeed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              {
+                "type": "string",
+                "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+              }
+            ],
+            "description": "its Chainlink proxy on chain 4663"
+          },
+          "tickPrice8": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "string",
+                "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+              }
+            ],
+            "description": "strike rounding step, price with 8 decimals"
+          },
+          "tieBandBps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "string",
+                "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+              }
+            ],
+            "description": "tie band around the Chainlink price at the bell, bps"
+          },
+          "volBps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "string",
+                "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+              }
+            ],
+            "description": "daily volatility behind the opening prices, bps"
+          },
+          "budgetAbove": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,27})$"
+              },
+              {
+                "type": "string",
+                "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+              }
+            ],
+            "description": "launch budget of each ABOVE market, USDG base units"
+          },
+          "budgetRange": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,27})$"
+              },
+              {
+                "type": "string",
+                "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+              }
+            ],
+            "description": "launch budget of the RANGE market, USDG base units"
+          }
+        },
+        "required": [
+          "token",
+          "clFeed",
+          "tickPrice8",
+          "tieBandBps",
+          "volBps",
+          "budgetAbove",
+          "budgetRange"
+        ],
+        "additionalProperties": false
+      },
+      "description": "the listed assets by ticker, as pinned in contracts/config/assets.4663.json"
+    },
+    "calendar": {
+      "type": "object",
+      "properties": {
+        "quarters": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^20[0-9]{2}Q[1-4]$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "quarters whose sessions the launch batch sets"
+        }
+      },
+      "required": [
+        "quarters"
+      ],
+      "additionalProperties": false
+    },
+    "canary": {
+      "type": "object",
+      "properties": {
+        "budgetAbove": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,27})$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "canary budget of each ABOVE market, USDG base units"
+        },
+        "budgetRange": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,27})$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "canary budget of the RANGE market, USDG base units"
+        }
+      },
+      "required": [
+        "budgetAbove",
+        "budgetRange"
+      ],
+      "additionalProperties": false
+    },
+    "signoffs": {
+      "type": "object",
+      "properties": {
+        "feeSplit": {
+          "type": "object",
+          "properties": {
+            "poolBps": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the pool's part of a fee, bps"
+            },
+            "treasuryBps": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the treasury's part, bps"
+            },
+            "bountyBps": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the bounty fund's part, bps"
+            },
+            "builderBps": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the builder's part, bps"
+            },
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off the fee split"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of the fee split"
+            }
+          },
+          "required": [
+            "poolBps",
+            "treasuryBps",
+            "bountyBps",
+            "builderBps",
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
+        },
+        "halt": {
+          "type": "object",
+          "properties": {
+            "secondsBeforeClose": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "seconds between the halt and the close"
+            },
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off the halt time, from the replay report"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of the halt time, from the replay report"
+            }
+          },
+          "required": [
+            "secondsBeforeClose",
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
+        },
+        "launchValues": {
+          "type": "object",
+          "properties": {
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off the launch volatilities and fee values"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of the launch volatilities and fee values"
+            }
+          },
+          "required": [
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
+        },
+        "licence": {
+          "type": "object",
+          "properties": {
+            "spdx": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "MIT",
+                    "BUSL-1.1"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "SPDX name of the licence"
+            },
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off the licence"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of the licence"
+            }
+          },
+          "required": [
+            "spdx",
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
+        },
+        "legal": {
+          "type": "object",
+          "properties": {
+            "geofenceSource": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "source of the country and network data"
+            },
+            "geofenceLicence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "licence of that data"
+            },
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off the legal review of the block list"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of the legal review of the block list"
+            }
+          },
+          "required": [
+            "geofenceSource",
+            "geofenceLicence",
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
+        },
+        "externalReview": {
+          "type": "object",
+          "properties": {
+            "reportHash": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "sha256 of the external review report"
+            },
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off the external review"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of the external review"
+            }
+          },
+          "required": [
+            "reportHash",
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
+        },
+        "replay": {
+          "type": "object",
+          "properties": {
+            "reportHash": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "sha256 of the replay report"
+            },
+            "windowEnd": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "end of its window, 7 days before the launch date"
+            },
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off the replay on the launch window"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of the replay on the launch window"
+            }
+          },
+          "required": [
+            "reportHash",
+            "windowEnd",
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
+        },
+        "realWalletTest": {
+          "type": "object",
+          "properties": {
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off the test run with real wallets"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of the test run with real wallets"
+            }
+          },
+          "required": [
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
+        },
+        "hostSwitchOver": {
+          "type": "object",
+          "properties": {
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off the rehearsed switch-over of the shared host"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of the rehearsed switch-over of the shared host"
+            }
+          },
+          "required": [
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "feeSplit",
+        "halt",
+        "launchValues",
+        "licence",
+        "legal",
+        "externalReview",
+        "replay",
+        "realWalletTest",
+        "hostSwitchOver"
+      ],
+      "additionalProperties": false
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "shared"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "where the services run"
+        },
+        "hotSpare": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "host of the spare keeper, on separate infrastructure"
+        },
+        "domains": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the site's host name"
+            },
+            "api": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the API's host name"
+            },
+            "mcp": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "the MCP server's host name"
+            }
+          },
+          "required": [
+            "site",
+            "api",
+            "mcp"
+          ],
+          "additionalProperties": false
+        },
+        "rpcProviders": {
+          "type": "object",
+          "properties": {
+            "primary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "provider of the archive RPC"
+            },
+            "secondary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "the second RPC provider"
+            }
+          },
+          "required": [
+            "primary",
+            "secondary"
+          ],
+          "additionalProperties": false
+        },
+        "walletConnectProjectIdEnv": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "variable that holds the WalletConnect project id"
+        },
+        "alerts": {
+          "type": "object",
+          "properties": {
+            "criticalWebhookEnv": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "variable that holds the webhook for critical alerts"
+            },
+            "warnWebhookEnv": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{1,62}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "variable that holds the webhook for warnings"
+            },
+            "onCall": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "the on-call channel behind the critical webhook"
+            },
+            "uptimeProvider": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "the service that watches the public endpoints"
+            }
+          },
+          "required": [
+            "criticalWebhookEnv",
+            "warnWebhookEnv",
+            "onCall",
+            "uptimeProvider"
+          ],
+          "additionalProperties": false
+        },
+        "backupTarget": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "the off-host store for encrypted backups"
+        },
+        "relayer": {
+          "type": "object",
+          "properties": {
+            "perAccountDay": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "relayed trades per account and day"
+            },
+            "dailyMax": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "relayed trades per day"
+            },
+            "maxGas": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 21000,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "gas limit of one relayed trade"
+            },
+            "dailyGasWei": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,27})$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "most ETH the relayer spends in a day, wei"
+            },
+            "fundingWei": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,27}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "ETH the relayer starts with, wei"
+            }
+          },
+          "required": [
+            "perAccountDay",
+            "dailyMax",
+            "maxGas",
+            "dailyGasWei",
+            "fundingWei"
+          ],
+          "additionalProperties": false
+        },
+        "keeper": {
+          "type": "object",
+          "properties": {
+            "fundingWei": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,27}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "ETH the keeper starts with, wei"
+            },
+            "spareFundingWei": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,27}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "ETH the spare keeper starts with, wei"
+            }
+          },
+          "required": [
+            "fundingWei",
+            "spareFundingWei"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "host",
+        "hotSpare",
+        "domains",
+        "rpcProviders",
+        "walletConnectProjectIdEnv",
+        "alerts",
+        "backupTarget",
+        "relayer",
+        "keeper"
+      ],
+      "additionalProperties": false
+    },
+    "launchDate": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        },
+        {
+          "type": "string",
+          "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+        }
+      ],
+      "description": "launch day D, a full trading day"
+    }
+  },
+  "required": [
+    "chain",
+    "deployer",
+    "multisigs",
+    "timelock",
+    "clsr",
+    "staking",
+    "fees",
+    "bounties",
+    "pool",
+    "template",
+    "assets",
+    "calendar",
+    "canary",
+    "signoffs",
+    "service",
+    "launchDate"
+  ],
+  "additionalProperties": false
+}
