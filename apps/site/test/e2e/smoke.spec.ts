@@ -333,10 +333,15 @@ for (const [name, width, height] of [
     await page.setViewportSize({ width, height });
     const opening = { amount: "7150000000", heldAmount: "3200000000", listed: false };
     await withPool(page, { opening, dayLoss: null, timelock: { minDelaySeconds: 3_600 } });
+    const overflow = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
     await page.goto("/pool");
-    await connect(page);
-
     const progress = panel(page, "Opening");
+    await expect(progress).toBeVisible();
+    expect(await overflow()).toBe(0);
+    await connect(page);
     await expect(progress).toContainText("Markets open when the pool reaches 7,150.00 USDG.");
     await expect(progress.getByRole("progressbar")).toHaveAttribute("value", "44");
     const deposit = panel(page, "Deposit");
@@ -355,10 +360,6 @@ for (const [name, width, height] of [
       const ys = await Promise.all(titles.map(top));
       expect(ys).toEqual([...ys].sort((a, b) => a - b));
     }
-    const overflow = () =>
-      page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
     expect(await overflow()).toBe(0);
     await deposit.getByLabel("USDG to deposit").fill("1");
     const button = deposit.getByRole("button", { name: "Deposit", exact: true });

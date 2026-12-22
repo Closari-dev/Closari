@@ -105,11 +105,12 @@ export function Loss({ pool }: { pool: Pool }) {
     <Panel title="What the pool can lose">
       {loss ? (
         <>
-          <Figures
-            rows={[
-              ["The most the pool can lose in a day at today's size", formatUsdg(loss.budget)],
-            ]}
-          />
+          <ul className="live-change-list">
+            <li>
+              <span>The most the pool can lose in a day at today's size</span>
+              <b>{formatUsdg(loss.budget)}</b>
+            </li>
+          </ul>
           <p className="live-note">
             The budgets of the {loss.markets} markets listed for {loss.date}, added up
             {loss.percent === null ? "" : `: ${loss.percent}% of the USDG in the pool now`}. A

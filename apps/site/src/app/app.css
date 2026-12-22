@@ -462,6 +462,11 @@ a.live-hash {
   .live-head-tools {
     flex: 1 0 100%;
     justify-content: space-between;
+    gap: 8px;
+  }
+  .live-network {
+    padding: 5px 7px;
+    letter-spacing: 0;
   }
   .live-app-nav {
     order: 2;
