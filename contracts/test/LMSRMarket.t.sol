@@ -260,16 +260,13 @@ contract LMSRMarketTest is MarketFixture {
         m.sell(0, 1e6, 0, type(uint64).max, address(0));
     }
 
-    function test_lateHourCap() public {
+    /// No limit per account near the halt: the size of one trade is the only one (the late-hour cap went with M9 H1).
+    function test_lastSecond_onlyTheTradeSizeLimits() public {
         uint256 b = m.config().bWad / 1e12;
-        vm.warp(CLOSE - 3_600);
-        _buy(m, alice, 0, b / 4);
-        vm.prank(alice);
-        vm.expectRevert(ILMSRMarket.LateHourCap.selector);
-        m.buy(0, 1, type(uint256).max, type(uint64).max, address(0));
-        _sell(m, alice, 0, 10e6); // selling frees room
-        _buy(m, alice, 0, 10e6);
-        _buy(m, bob, 0, 1e6); // the cap is per account
+        vm.warp(HALT - 1);
+        _buy(m, alice, 0, b);
+        _buy(m, alice, 1, b);
+        assertEq(m.shares(alice, 0), b);
     }
 
     // ---------------------------------------------------------------- accumulator
@@ -303,11 +300,18 @@ contract LMSRMarketTest is MarketFixture {
         c2.initialize(c, address(pool), oracle, router, address(0));
     }
 
-    /// No open pause any more: an ABOVE market trades through the open until the halt.
-    function test_tradesThroughTheOpen() public {
-        vm.warp(OPEN + 60);
-        _buy(m, alice, 1, 1e6);
-        assertEq(m.shares(alice, 1), 1e6);
+    /// The last second before the open trades; from the open on nothing does (M9 H1).
+    function test_tradingEndsAtTheOpen() public {
+        vm.warp(OPEN - 1);
+        _buy(m, alice, 1, 2e6);
+        vm.warp(OPEN);
+        vm.prank(alice);
+        vm.expectRevert(ILMSRMarket.Halted.selector);
+        m.buy(1, 1e6, type(uint256).max, type(uint64).max, address(0));
+        vm.prank(alice);
+        vm.expectRevert(ILMSRMarket.Halted.selector);
+        m.sell(1, 1e6, 0, type(uint64).max, address(0));
+        assertEq(m.shares(alice, 1), 2e6);
     }
 
     function test_zeroFee_noEscrow() public {

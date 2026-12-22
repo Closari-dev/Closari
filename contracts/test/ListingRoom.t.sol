@@ -68,16 +68,16 @@ contract ListingRoomTest is ListingRuns {
         uint32[2] memory d = [THU, FRI];
         uint64[2] memory close = [THU_CLOSE, FRI_CLOSE];
         uint32[2] memory next = [FRI, MON];
-        uint64[2] memory noon = [FRI_OPEN + 2 hours, MON_OPEN + 2 hours];
-        usdg.mint(bob, 1_000e6);
-        vm.prank(bob);
+        uint64[2] memory morning = [FRI_OPEN - 2 hours, MON_OPEN - 2 hours];
+        usdg.mint(seeder, 1_000e6);
+        vm.prank(seeder);
         usdg.approve(address(hp), type(uint256).max);
         for (uint256 i; i < 2; ++i) {
             _buyOne(mk[0]);
             _buyOne(mk[1]);
             _settle(d[i], close[i]);
             _sweep(mk[0]);
-            vm.prank(bob);
+            vm.prank(seeder);
             vm.expectRevert(IHousePool.DepositsFrozen.selector);
             hp.deposit(100e6, bob, 0);
             vm.expectRevert(MarketFactory.SweepsPending.selector);
@@ -85,8 +85,8 @@ contract ListingRoomTest is ListingRuns {
             _sweep(mk[1]); // the last traded one: the window opens, five untraded markets are still live
             mk = _list(next[i]);
             _buyOne(mk[0]);
-            vm.warp(noon[i]);
-            vm.prank(bob);
+            vm.warp(morning[i]);
+            vm.prank(seeder);
             hp.deposit(100e6, bob, 0);
         }
     }

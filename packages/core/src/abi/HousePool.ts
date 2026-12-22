@@ -22,6 +22,11 @@ export const housePoolAbi = [
         "name": "timelock_",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "depositor_",
+        "type": "address",
+        "internalType": "address"
       }
     ],
     "stateMutability": "nonpayable"
@@ -372,6 +377,19 @@ export const housePoolAbi = [
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "depositor",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -1343,6 +1361,11 @@ export const housePoolAbi = [
   {
     "type": "error",
     "name": "MarketsTrading",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotDepositor",
     "inputs": []
   },
   {

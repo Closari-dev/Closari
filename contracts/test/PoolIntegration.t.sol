@@ -87,7 +87,7 @@ contract PoolIntegrationTest is PoolFixture {
         assertEq(factory.dayInfo(address(nvda), FRI).createdTs, 0);
         assertFalse(factory.hasMarkets(FRI));
         assertFalse(factory.isMarket(factory.predictMarket(address(nvda), FRI, 0)));
-        _lpDeposit(50_000e6); // 4% of 350,000 = 14,000
+        _lpDeposit(bob, 50_000e6); // 4% of 350,000 = 14,000
         address[] memory mk = _list(FRI);
         assertTrue(mk[6] != address(0));
         assertEq(hp.reserved(), 14_000e6);
@@ -103,18 +103,10 @@ contract PoolIntegrationTest is PoolFixture {
         _list(FRI);
         assertEq(hp.freeCash(), SEED);
         assertEq(factory.dayInfo(address(nvda), FRI).createdTs, 0);
-        _lpDeposit(50_000e6);
+        _lpDeposit(bob, 50_000e6);
         address[] memory mk = _list(FRI);
         assertTrue(mk[6] != address(0));
         assertEq(hp.freeCash(), SEED + 50_000e6 - 14_000e6);
-    }
-
-    function _lpDeposit(uint256 amount) internal {
-        usdg.mint(bob, amount);
-        vm.startPrank(bob);
-        usdg.approve(address(hp), amount);
-        hp.deposit(amount, bob, 0);
-        vm.stopPrank();
     }
 
     /// M1 obligation 3 end to end: empty revert data from the pool's transfer fails the whole listing.
@@ -174,25 +166,21 @@ contract PoolIntegrationTest is PoolFixture {
         address[] memory mk = _listAndFund();
         vm.prank(alice);
         LMSRMarket(mk[0]).buy(1, 10e6, type(uint256).max, type(uint64).max, address(0));
-        vm.prank(bob);
-        usdg.approve(address(hp), type(uint256).max);
-        vm.warp(FC - 600 - 1_801); // haltTs = FC − 600
-        vm.prank(bob);
-        hp.deposit(1_000e6, bob, 0);
-        vm.warp(FC - 600 - 1_800);
-        vm.prank(bob);
+        vm.warp(FRI_OPEN - 1_801); // the markets halt at FRI's open
+        _lpDeposit(bob, 1_000e6);
+        vm.warp(FRI_OPEN - 1_800);
+        vm.prank(seeder);
         vm.expectRevert(IHousePool.DepositsFrozen.selector);
         hp.deposit(1_000e6, bob, 0);
         _closeAndSettleFri(NVDA_PRICE);
-        vm.prank(bob);
+        vm.prank(seeder);
         vm.expectRevert(IHousePool.DepositsFrozen.selector);
         hp.deposit(1_000e6, bob, 0); // settled is not enough: the last traded sweep ends the freeze
         fr.distribute(mk[0]); // a resolved market's fees reach the pool before its sweep
         LMSRMarket(mk[0]).sweep();
         assertEq(hp.tradedLiveMarkets(), 0);
         assertEq(hp.windowOpenedAt(), block.timestamp);
-        vm.prank(bob);
-        hp.deposit(1_000e6, bob, 0);
+        _lpDeposit(bob, 1_000e6);
     }
 
     /// Backend §3.7: a USDG freeze of the pool makes sweep revert while trader claims are still paid.
@@ -222,10 +210,7 @@ contract PoolIntegrationTest is PoolFixture {
 
     function test_maturedQueue_blocksTheNextListing_untilProcessed() public {
         address[] memory mk = _listAndFund();
-        vm.prank(bob);
-        usdg.approve(address(hp), type(uint256).max);
-        vm.prank(bob);
-        uint256 s = hp.deposit(10_000e6, bob, 0);
+        uint256 s = _lpDeposit(bob, 10_000e6);
         vm.prank(bob);
         hp.requestWithdraw(s, bob);
         vm.prank(alice);
