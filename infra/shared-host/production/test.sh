@@ -129,9 +129,9 @@ E
 
 # The host as it is today: the devnet and its services run, beside another project's.
 fresh_host() {
-  rm -rf /tmp/mainnet-clashes /tmp/docker-vague /tmp/db-down /tmp/backup-fails /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
+  rm -rf /tmp/country-wrong /tmp/mainnet-clashes /tmp/docker-vague /tmp/db-down /tmp/backup-fails /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
     /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
-  userdel closari 2>/dev/null
+  for s in "" -indexer -api -mcp -keeper; do userdel closari$s; done 2>/dev/null
   mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/systemd/system
   for u in testnet price-mirror mcp api indexer devnet; do echo active >"$SYS/closari-$u"; done
   echo inactive >"$SYS/closari-keeper"
@@ -154,6 +154,11 @@ checkout() {
   for s in indexer api keeper; do mkdir -p "$r/apps/$s/src"; echo 'if (argv.includes("--check"))' >"$r/apps/$s/src/main.ts"; done
   cp -r "$SRC/../../backup" "$r/infra/"
   mkdir -p "$r/apps/keeper/scripts"
+  # The real one starts a private nginx; the rehearsal runs it.
+  cat >"$r/infra/shared-host/production/country/try.sh" <<'E'
+#!/bin/bash
+[ -e "$1/v4.map" ] && [ ! -e /tmp/country-wrong ]
+E
   mkdir -p "$r/apps/mcp/src"
   echo 'if (argv.includes("--check"))' >"$r/apps/mcp/src/main-http.ts"
   echo 1.4.2 >"$r/.bun-version"
@@ -183,7 +188,15 @@ backed_up() {
   echo stamp | tee /var/lib/closari-backup/last-success >/var/lib/closari-backup/last-success-weekly
   echo active | tee "$SYS/closari-backup-nightly.timer" >"$SYS/closari-backup-weekly.timer"
 }
-ready_host() { fresh_host; checkout; run_script prepare-mainnet.sh ''; fill_env; }
+C=/etc/nginx/closari/country
+with_country() {
+  mkdir -p $C/20261204T034000 /etc/nginx/conf.d
+  touch $C/20261204T034000/v4.map $C/20261204T034000/v6.map
+  ln -sfn 20261204T034000 $C/current
+  cp $HERE/country/nginx-country.conf /etc/nginx/conf.d/closari-country.conf
+  echo active >"$SYS/closari-country.timer"
+}
+ready_host() { fresh_host; checkout; run_script prepare-mainnet.sh ''; fill_env; with_country; }
 everything() { find /etc /opt /var/www /var/lib "$SYS" /tmp/containers -printf '%p %m %u %g %s %T@ %l\n' 2>/dev/null | sort | md5sum; }
 
 make_stubs
@@ -202,7 +215,7 @@ run_script switch-to-mainnet.sh '' --dry-run
 has "the dry run names a missing deployment" "MISSING  contracts/deployments/4663.json"
 has "the dry run shows that the test network stops" "would run: systemctl disable --now closari-testnet"
 # Nothing equals nothing: on a host without any of it, no check may pass for want of something to compare.
-for what in "/opt/closari-mainnet/bin/bun" "the user closari" "closari is in none" "the site build" "the checkout has no local" \
+for what in "/opt/closari-mainnet/bin/bun" "the user closari-keeper" "nginx: a country map" "nginx: it knows the country" "the site build" "the checkout has no local" \
   "this build's keeper has a --check"; do has "missing on an unprepared host: $what" "MISSING  $what"; done
 run_script switch-to-mainnet.sh '' --now
 [ "$CODE" != 0 ]; ok "an unknown argument is refused" $?
@@ -220,9 +233,13 @@ fresh_host
 checkout
 run_script prepare-mainnet.sh ''
 ok "prepare ends well" "$CODE"
-[ "$(getent passwd closari | cut -d: -f7)" = /usr/sbin/nologin ]; ok "closari cannot log in" $?
 for s in indexer api mcp keeper; do
-  [ "$(stat -c '%U:%G:%a' "/etc/closari/$s.env")" = root:closari:640 ]; ok "$s.env is root:closari 640" $?
+  [ "$(getent passwd closari-$s | cut -d: -f7)" = /usr/sbin/nologin ] && [ "$(id -nG closari-$s)" = closari-$s ]
+  ok "closari-$s cannot log in and has no other group" $?
+  [ "$(grep -cE "^(User|Group)=closari-$s\$" $HERE/closari-mainnet-$s.service)" = 2 ]; ok "the $s runs as its own user" $?
+done
+for s in indexer api mcp keeper; do
+  [ "$(stat -c '%U:%G:%a' "/etc/closari/$s.env")" = root:root:600 ]; ok "$s.env is root's alone" $?
 done
 E=/etc/closari
 grep -qE '^KEEPER_PRIVATE_KEY=0x[0-9a-f]{64}$' $E/keeper.env && ! grep -q KEEPER_PRIVATE_KEY $E/api.env $E/mcp.env $E/indexer.env
@@ -258,6 +275,42 @@ run_script prepare-mainnet.sh ''
 [ "$CODE" = 1 ] && grep -qx KEEPER_PRIVATE_KEY=0xshort $E/keeper.env; ok "a value that is no key is named, never replaced" $?
 has "and says where" "KEEPER_PRIVATE_KEY in keeper.env is not a private key"
 
+# ---- a host that an earlier version prepared: one user and one group for all four, and settings that were filled in
+fresh_host
+checkout
+run_script prepare-mainnet.sh ''
+fill_env
+useradd --system --user-group --no-create-home --shell /usr/sbin/nologin closari
+chown root:closari $E $E/{indexer,api,mcp,keeper}.env
+chmod 750 $E
+chmod 640 $E/{indexer,api,mcp,keeper}.env
+for s in indexer api mcp keeper; do userdel closari-$s; done
+sed -i 's/^GEOFENCE_MODE=.*/GEOFENCE_MODE=header/' $E/api.env
+sum=$(cat $E/*.env $E/postgres/* | sort | md5sum)
+run_script prepare-mainnet.sh ''
+ok "prepare upgrades a host of the earlier version" "$CODE"
+[ "$sum" = "$(cat $E/*.env $E/postgres/* | sort | md5sum)" ]; ok "every key, password and setting is the same" $?
+[ "$(stat -c '%U:%G:%a' $E $E/{indexer,api,mcp,keeper}.env | sort | uniq -c | tr -s ' ')" = "$(printf ' 4 root:root:600\n 1 root:root:700')" ]
+ok "the old group reads nothing any more" $?
+for s in indexer api mcp keeper; do id closari-$s >/dev/null 2>&1; ok "closari-$s is there" $?; done
+k=$(sed -n 's/^KEEPER_PRIVATE_KEY=//p' $E/keeper.env)
+has "the keeper keeps its address" "0xADDRESS${k: -6}"
+
+# ---- an update of mainnet: the API stops before the migrations
+ready_host
+echo active >"$SYS/closari-mainnet-api"
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 1 ]; ok "prepare refuses while mainnet's API runs" $?
+has "and says so" "MISSING  closari-mainnet-api does not run"
+not_called "nothing is migrated then" 'packages/db/scripts/migrate'
+echo inactive >"$SYS/closari-mainnet-api"
+run_script prepare-mainnet.sh ''
+ok "and goes on once it is stopped" "$CODE"
+touch /tmp/systemd-silent
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 1 ]; ok "a systemd that says nothing is no proof that it is stopped" $?
+rm /tmp/systemd-silent
+
 # ---- before the contracts exist: everything but the site
 fresh_host
 checkout
@@ -278,7 +331,7 @@ run_script enter-secrets.sh "$HOOK"$'\n'"  $AGE "
 ok "the webhook and the public key are taken" "$CODE"
 for f in indexer api keeper; do [ "$(grep -c "^ALERT_WEBHOOK_URL_[A-Z]*=$HOOK\$" $E/$f.env)" = 2 ]; ok "both levels are in $f.env" $?; done
 grep -qxF "BACKUP_ALERT_WEBHOOK_URL=$HOOK" $E/backup.env && grep -qx "BACKUP_AGE_RECIPIENT=$AGE" $E/backup.env; ok "and the backup has both" $?
-[ "$(stat -c '%U:%G:%a' $E/backup.env)" = root:root:600 ] && [ "$(stat -c '%U:%G:%a' $E/keeper.env)" = root:closari:640 ]; ok "owners and modes stay" $?
+[ "$(stat -c '%U:%G:%a' $E/backup.env)" = root:root:600 ] && [ "$(stat -c '%U:%G:%a' $E/keeper.env)" = root:root:600 ]; ok "owners and modes stay" $?
 hasnt "the address is not shown" "T0k3n"
 ! grep -q T0k3n "$CALLS"; ok "nor in an argument" $?
 [ "$(grep -c '^curl' "$CALLS")" = 1 ]; ok "one test message was sent" $?
@@ -328,11 +381,17 @@ refuses "local changes" "no local changes ( M apps/x.ts)" sh -c 'echo " M apps/x
 refuses "a git that does not answer" "git does not answer" touch /tmp/git-silent
 refuses "another Bun" ".bun-version" sh -c "echo 9.9.9 >$R/.bun-version"
 refuses "a checkout others can write" "writable by nobody else" chmod o+w $R/apps
-refuses "an env file that everybody reads" "keeper.env, root:closari" chmod 644 $E/keeper.env
+refuses "an env file that everybody reads" "keeper.env, root:root" chmod 644 $E/keeper.env
 refuses "another factory" "api.env names the deployed factory" sed -i 's/^FACTORY_ADDRESS=.*/FACTORY_ADDRESS=0x2/' $E/api.env
 refuses "another start block" "indexer.env starts at" sed -i 's/^START_BLOCK=.*/START_BLOCK=1/' $E/indexer.env
 refuses "the devnet's RPC" "keeper.env has nothing of the devnet" sed -i 's|^RPC_URL=.*|RPC_URL=http://127.0.0.1:18545|' $E/keeper.env
-refuses "closari in the docker group" "none of the groups" sh -c 'groupadd -f docker; usermod -aG docker closari'
+refuses "the API's user in the docker group" "the user closari-api, without" sh -c 'groupadd -f docker; usermod -aG docker closari-api'
+refuses "no country map" "a country map" rm $C/current
+refuses "an old country map" "not older than 70 days" touch -d '80 days ago' $C/20261204T034000/v4.map
+refuses "a map that gives a wrong country" "it knows the country" touch /tmp/country-wrong
+refuses "a country map that nginx does not use" "closari-country.conf is this version's" rm /etc/nginx/conf.d/closari-country.conf
+refuses "a country map that nobody renews" "the timer of the country map" sh -c "echo inactive >$SYS/closari-country.timer"
+refuses "a geofence that lets an unknown country pass" "GEOFENCE_MODE=strict" sed -i 's/^GEOFENCE_MODE=.*/GEOFENCE_MODE=header/' $E/api.env
 refuses "a deployment without a factory" "api.env names the deployed factory" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^FACTORY_ADDRESS=.*/FACTORY_ADDRESS=/' $E/api.env"
 refuses "a deployment without a block" "keeper.env starts at" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^START_BLOCK=.*/START_BLOCK=/' $E/keeper.env"
 refuses "a site built for another factory" "site build" sh -c 'echo x >/var/www/closari-mainnet/assets/a.js'

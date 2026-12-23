@@ -194,17 +194,40 @@ export function marketInvariants(m: MarketLive): Finding[] {
   return out;
 }
 
+/** Anybody can settle from 5 minutes after the bell on, and a multiplier or a pause that changes while nobody does can turn a price
+ *  into a void. The keeper needs a minute, so after 10 minutes something is wrong. */
+export const LATE_SETTLEMENT_S = 600;
+
 export function lateSettlement(
   days: { token: Address; dayId: number; closeTs: number; final: boolean }[],
   now: number,
 ): Finding[] {
   return days
-    .filter((d) => !d.final && now > d.closeTs + 1_800)
+    .filter((d) => !d.final && now > d.closeTs + LATE_SETTLEMENT_S)
     .map((d) => ({
       code: "lateSettlement",
       key: `lateSettlement:${d.token}:${d.dayId}`,
-      msg: "no final close 30 minutes after the bell",
+      msg: "no final close 10 minutes after the bell",
       detail: { token: d.token, dayId: d.dayId },
+    }));
+}
+
+/** A guardian void stays open as an alert for a day. */
+export const GUARDIAN_VOID_S = 86_400;
+
+/** Every void by the guardian, also a planned one: the two signers' accounts could be somebody else's by now. */
+export function guardianVoids(
+  voids: { market: string; reasonHash: string; tx: string; ts: number }[],
+  now: number,
+): Finding[] {
+  return voids
+    .filter((v) => now <= v.ts + GUARDIAN_VOID_S)
+    .map((v) => ({
+      code: "guardianVoid",
+      key: `guardianVoid:${v.market}`,
+      msg: `The guardian voided market ${v.market}. Hash of the reason: ${v.reasonHash}`,
+      detail: { market: v.market, reasonHash: v.reasonHash, tx: v.tx },
+      once: true,
     }));
 }
 

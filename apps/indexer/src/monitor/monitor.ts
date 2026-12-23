@@ -12,6 +12,7 @@ import {
   type FeedState,
   feedFindings,
   feedUnmeasured,
+  guardianVoids,
   headGap,
   inTradingWindow,
   LagTracker,
@@ -31,6 +32,7 @@ import {
   bundleData,
   dayVoidData,
   feedRows,
+  guardianVoidData,
   lateSettlementData,
   type MonitorChain,
   settledRounds,
@@ -81,7 +83,7 @@ export class MonitorRun {
         });
       }
     }
-    this.ix.alerts.sink.raiseKey(f.code, f.key, f.msg, f.detail);
+    this.ix.alerts.sink.raiseKey(f.code, f.key, f.msg, f.detail, { once: f.once });
   }
 
   /** Raises every finding, then resolves this prefix's open alerts that were not raised now (spec D27), except those in
@@ -218,6 +220,9 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
       );
       await check("lateSettlement", async () =>
         run.raiseAndSettle("lateSettlement:", lateSettlement(await lateSettlementData(ix), now)),
+      );
+      await check("guardianVoid", async () =>
+        run.raiseAndSettle("guardianVoid:", guardianVoids(await guardianVoidData(ix), now)),
       );
       await check("bundles", async () => {
         const bf = bundleFindings(await bundleData(ix), ix.archive ? 3 : 2);

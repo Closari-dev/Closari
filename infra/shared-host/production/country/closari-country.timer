@@ -1,0 +1,11 @@
+# The publisher brings a new file at the start of each month. The second date is for a month in which the earlier one failed.
+[Unit]
+Description=Closari country map, monthly
+
+[Timer]
+OnCalendar=*-*-04,11 03:40:00 UTC
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

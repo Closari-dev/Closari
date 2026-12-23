@@ -67,6 +67,8 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
     });
     installDerived(ix);
     await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+    // The scenario's guardian void has a test of its own below.
+    await t.sql`update config_events set kind = 'held back' where kind = 'GuardianVoided'`;
     await bundleJob.run(ix);
     ix.heads = { primary: BigInt(S.lastBlock), secondary: BigInt(S.lastBlock) };
   });
@@ -75,6 +77,29 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
   });
 
   test("a calm day raises nothing", async () => {
+    await cheap.run(ix);
+    expect(await open()).toEqual([]);
+  });
+
+  test("a void by the guardian is posted once, with the market and the reason's hash, and is over after a day", async () => {
+    await t.sql`update config_events set kind = 'GuardianVoided' where kind = 'held back'`;
+    const [event] = await t.sql`select args from config_events where kind = 'GuardianVoided'`;
+    const { market, reasonHash } = (
+      event as unknown as {
+        args: { market: string; reasonHash: string };
+      }
+    ).args;
+    await cheap.run(ix);
+    now += 7_200;
+    await cheap.run(ix);
+    expect(await open()).toEqual([`guardianVoid:${market}:critical`]);
+    const post = posts.filter(
+      (p) => p.alert === `guardianVoid:${market}` || p.alert === "guardianVoid",
+    );
+    expect(post.length).toBe(1);
+    expect(JSON.stringify(post)).toContain(reasonHash);
+    expect(reasonHash).toMatch(/^0x[0-9a-f]{64}$/);
+    await t.sql`update config_events set ts = ts - interval '2 days' where kind = 'GuardianVoided'`;
     await cheap.run(ix);
     expect(await open()).toEqual([]);
   });
@@ -182,7 +207,7 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
     expect(await open()).toEqual([]);
   });
 
-  test("a listed day with no final close 30 minutes after the bell", async () => {
+  test("a listed day with no final close 10 minutes after the bell", async () => {
     const stub = ix.reader as ReturnType<typeof scenarioReader>;
     stub.state.dayInfos.set(`${S.token}|${S.day + 7}`, {
       ...(stub.state.dayInfos.get(`${S.token}|${S.day}`) as object),

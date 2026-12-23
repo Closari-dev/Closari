@@ -103,6 +103,7 @@ describe("10-roles.sh: the passwords never enter the SQL text or an argument", (
     expect(r.code).toBe(3);
     expect(r.err).toContain("ALTER ROLE closari_indexer PASSWORD :'indexer_password'");
     expect(r.err).toContain("ALTER ROLE closari_api PASSWORD :'api_password'");
+    expect(r.err).toContain("ALTER ROLE closari_api CONNECTION LIMIT 14;");
     expect(r.out + r.err).not.toContain("s3cret");
     expect(existsSync(ran)).toBe(false);
   });
@@ -129,6 +130,39 @@ describe("deploy.sh", () => {
       expect(isPostgresUrl(url)).toBe(true);
       expect(decodeURIComponent(/closari_api:([^@]*)@/.exec(url)?.[1] ?? "")).toBe(password);
     }
+  });
+
+  test("the API stops before the migrations and starts after the new indexer; what did not run stays off", async () => {
+    const from = text.indexOf("  ran=()");
+    const to = text.indexOf('  echo "M5a files ready');
+    expect(from > 0 && to > from).toBe(true);
+    const block = text.slice(from, to);
+    const run = (running: string, migrates = "true") =>
+      sh([
+        "-c",
+        `set -euo pipefail
+systemctl() { case " ${running} " in *" $5 "*) echo active ;; *) echo inactive ;; esac; }
+sudo() { echo "$2 $3"; }
+log() { :; }
+with_env() { echo migrate; ${migrates}; }
+REDEPLOY=0 BASE=/b
+${block.replaceAll('"$REPO/infra/shared-host/with-env.sh"', "with_env")}
+echo end`,
+      ]);
+    const both = await run("closari-api closari-indexer");
+    expect(both.out.trim().split("\n")).toEqual([
+      "stop closari-api",
+      "stop closari-indexer",
+      "migrate",
+      "start closari-indexer",
+      "start closari-api",
+      "end",
+    ]);
+    expect((await run("")).out).toBe("migrate\nend\n");
+    const failed = await run("closari-api", "false");
+    expect(failed.code).toBe(1);
+    expect(failed.out).toContain("closari-api is stopped");
+    expect(failed.out).not.toContain("start closari-api\n");
   });
 
   test("a profile that DeployLocal does not know stops it before anything changes", async () => {

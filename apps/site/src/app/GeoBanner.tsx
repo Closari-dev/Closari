@@ -1,4 +1,5 @@
 import { geo as geoList } from "@closari/core";
+import { IP_GEOLOCATION } from "../links.js";
 import { geoNotice } from "../live/geo.ts";
 import { useLive } from "./context.ts";
 
@@ -35,7 +36,10 @@ export default function GeoBanner() {
           ))}
         </ul>
         <p className="live-geo-note">
-          This is a mitigation, not a defence. The contracts can be called directly by anyone.
+          This is a mitigation, not a defence. The contracts can be called directly by anyone.{" "}
+          <a href={IP_GEOLOCATION.href} target="_blank" rel="noopener noreferrer">
+            {IP_GEOLOCATION.label}
+          </a>
         </p>
       </details>
     </section>

@@ -73,7 +73,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
 2. Dry run before enabling the units, in `/opt/closari/repo`. `with-env.sh` reads an env file as systemd does. Never source one (`. file`): the shell runs it, and prints a line it cannot read, with the password or webhook URL in it.
 
        E=infra/shared-host/with-env.sh
-       $E /opt/closari/indexer.env bun run db:migrate                            # as closari_indexer: "schema version 3"
+       $E /opt/closari/indexer.env bun run db:migrate                            # as closari_indexer: "schema version 4"
        $E /opt/closari/indexer.env timeout 120 bun run apps/indexer/src/main.ts  # its opening catch-up; timeout stops it
        NODE_ENV=production $E /opt/closari/api.env timeout 30 bun run apps/api/src/main.ts &
        sleep 5; curl -s http://127.0.0.1:18620/v1/status
@@ -81,7 +81,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
    `db:migrate` must report the schema version without an error (a permission error means the database or its
    `public` schema is not owned by `closari_indexer`). The API starts in the foreground and the `timeout` stops it;
    `--check` only looks ([What a service checks by itself](#what-a-service-checks-by-itself)). A start-up failure (configuration, an older schema, an unreachable RPC or database) is one
-   JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 3 and no open
+   JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 4 and no open
    critical alert.
 
    `RPC_ARCHIVE` (in `indexer.env`, see `infra/shared-host/indexer.env.example` and `apps/indexer/README.md`) says
@@ -109,7 +109,7 @@ M8s changed the contracts (`DeployLocal` deploys `MockProxy` feeds and no Pyth, 
 8. Start the rest: `sudo systemctl start closari-api closari-keeper closari-mcp`, then `journalctl -u closari-keeper -n 50 --no-pager` and `curl -s http://127.0.0.1:18620/v1/status | head -c 600`.
 9. Check: `schemaVersion` is 3, the cursor is near the head, and no critical alert is open. Five minutes after the next bell, when settlement opens, the keeper log shows `settleClose` for each token, and `/v1/settlements/NVDA/<date>` serves a record at level 1 or above. A live site build must point at the new factory (`VITE_CLOSARI_FACTORY`); publishing it stays a separate step.
 
-Memory: Postgres 512 MB plus 384 MB per unit keeps M5a near 1.3 GB at most. On a shared host the footprint stays this small on purpose: the container has a memory limit, `max_connections=30` and explicit worker limits (`max_worker_processes=8`, `timescaledb.max_background_workers=2`), and only `closari-*` containers and units are touched.
+Memory: Postgres 512 MB plus 384 MB per unit keeps M5a near 1.3 GB at most. On a shared host the footprint stays this small on purpose: the container has a memory limit, `max_connections=30` (at most 14 of them for the role `closari_api`) and explicit worker limits (`max_worker_processes=8`, `timescaledb.max_background_workers=2`), and only `closari-*` containers and units are touched.
 
 #### Alerts
 
@@ -133,7 +133,8 @@ The body is one JSON object with `alert` (the key: the code, often followed by t
 | `dayVoidStop` | critical | monitor | Day voids were above 10% on each of the last 3 trading days (a safety stop). | Have the guardian pause listing until the reasons of the void days are understood and fixed. |
 | `voidLossStop` | critical | monitor | The pool lost more than 25% of the budgets of voided markets over the last 5 trading days (a safety stop). | Have the guardian pause listing, then look for accounts that trade shortly before foreseeable voids. |
 | `noDayFinal` | critical | keeper | The keeper sees no final close for a day 7 minutes after the bell, 2 minutes after settlement opened. | Read the keeper's settleClose lines for the token, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell. |
-| `lateSettlement` | critical | monitor | The indexer sees no final close for a listed day 30 minutes after the bell. | Check that the keeper runs and has gas, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell. |
+| `lateSettlement` | critical | monitor | The indexer sees no final close for a listed day 10 minutes after the bell. | Check that the keeper runs and has gas, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell. |
+| `guardianVoid` | critical | monitor | The guardian multisig voided a market in the last 24 hours; the alert names the market and the hash of the reason. | Compare the market and the hash with the void the team published, and if the team did not make it, treat the guardian's keys as stolen and replace them before the next listing. |
 | `feedUnreadable` | critical | monitor | A listed asset's Chainlink proxy reverts on latestRoundData, so its days cannot settle. | Call latestRoundData on the proxy through another RPC, and while it reverts have the guardian skip the token's coming days. |
 | `feedAccessController` | critical | monitor | A listed asset's Chainlink proxy has an access controller, so the oracle may no longer read it. | Check that the oracle can still read the proxy, and if it cannot, have the guardian skip the token's coming days. |
 | `feedPhaseChange` | critical | monitor | A listed asset's Chainlink proxy moved to a new aggregator within the last day. | Check the new aggregator's earliest rounds and run the feed check (`bun run --cwd packages/core feed-check`) before the next bell. |
@@ -210,7 +211,7 @@ The body is one JSON object with `alert` (the key: the code, often followed by t
 - In Compose the trusted peer is Caddy's fixed address (`172.30.18.10/32`) and the API listens on the private network only.
 - IPv6: the site's HTTPS server block must listen on `[::]:443` as well, and the domain's AAAA record must point at the host. IPv6 clients are rate-limited per `/64`.
 - Do not log `Sec-WebSocket-Protocol` (nor `Authorization`) in any proxy access log: a browser client sends its API key in it. nginx's `combined` format does not log them, and the Caddyfile deletes them from its JSON access log. `/api/v1/stream` is proxied with the WebSocket upgrade headers and a one-hour read timeout.
-- This host has no geo source, so the country header is empty and, in `GEOFENCE_MODE=header`, a missing country passes. The geofence is a mitigation, not a defence. Set the headers from a GeoIP lookup when one exists.
+- **The country.** On the test network the country header is empty, and in `GEOFENCE_MODE=header` a missing country passes. On mainnet nginx looks the address up ([The country map](#the-country-map)), and `GEOFENCE_MODE=strict` refuses buys and relays from the countries in `packages/core/src/geo/list.ts` and from an address whose country is unknown. That list is in one place, for the API and the site alike; it is a legal question and not one of this file. The geofence is a mitigation, not a defence: a VPN, a proxy or a wrong entry in the data gets around it, regions and network numbers are not known here, and the contracts can be called directly.
 
 #### Database ownership and roles (production)
 
@@ -309,24 +310,25 @@ If the real feed or its RPC does not answer, the mirror writes nothing, tries ag
 
 ### Mainnet on the shared host
 
-Mainnet runs on the same host as the devnet and takes its place: the two never run together. `infra/shared-host/production/` holds four units (`closari-mainnet-indexer`, `-api`, `-mcp`, `-keeper`), a database container of their own (`closari-mainnet-postgres`, `127.0.0.1:18633`) and four scripts. The first three have a `--dry-run` that changes nothing and names everything that is missing:
+Mainnet runs on the same host as the devnet and takes its place: the two never run together. `infra/shared-host/production/` holds four units (`closari-mainnet-indexer`, `-api`, `-mcp`, `-keeper`), a database container of their own (`closari-mainnet-postgres`, `127.0.0.1:18633`) and five scripts. The first three have a `--dry-run` that changes nothing and names everything that is missing:
 
 | Script | What it does |
 | --- | --- |
-| `prepare-mainnet.sh` | Beside the running devnet: the user `closari`, the folders, the database, the env files, the gas keys of the keeper and the relayer, the migrations, nginx's files. Serves nothing. Can be run again at any time: it keeps every key, password and setting that exists |
+| `prepare-mainnet.sh` | Beside the running devnet: a user for each service, the folders, the database, the env files, the gas keys of the keeper and the relayer, the migrations, nginx's files. Serves nothing. Can be run again at any time: it keeps every key, password and setting that exists |
 | `switch-to-mainnet.sh` | Runs every service's `--check`, asks for the chain id, stops the devnet and the public test network, starts mainnet, points nginx at it |
 | `switch-to-devnet.sh` | The way back |
+| `country/update.sh` | Gets this month's country map for nginx ([below](#the-country-map)) |
 | `enter-secrets.sh` | For the owner of the alert channel and the backup key, in a terminal of their own: asks for the webhook's address and the public backup key, shows neither, sends one test message, and saves them |
 
-The services run as `closari`: no login, no sudo, not in the `docker` group, no capability, a read-only file system, a system call filter, and memory limits that stay under 1.5 GB with the database. The env files in `/etc/closari` belong to root (mode 640, group `closari`), and the services themselves cannot open them. What remains: all four run as one user, so a service that is broken into can read the environment of the other three from `/proc`. The two keys there, the keeper's and the relayer's, hold gas money only and have no role. No other project's vhost, container or unit is touched.
+Each service runs as a user of its own (`closari-indexer`, `-api`, `-mcp`, `-keeper`): no login, no sudo, not in the `docker` group, no capability, a read-only file system, a system call filter, and memory limits that stay under 1.5 GB with the database. The env files in `/etc/closari` are root's alone (mode 600): systemd reads them before it changes to the service's user. A service that is broken into can read its own environment, and neither the files nor the environment of the other three. The two keys there, the keeper's and the relayer's, hold gas money only and have no role. No other project's vhost, container or unit is touched.
 
 A code change never authorizes a switch: run this only on the team's go-ahead. [`runbook-host.md`](runbook-host.md) has the same steps for the launch, each as a command with what it must print, and with the times.
 
 **Once, before the launch day**
 
 1. nginx. The site's vhost must take what differs between the two networks from one link. Make `/etc/nginx/closari/devnet/` with three things: `locations.conf` with the `/api/`, `/mcp` and `/testnet/` locations that stand in the vhost today; `headers.conf` with the security headers that its locations repeat (or an `include` of the snippet that holds them), without the `Cache-Control` lines, which stay; and `site`, a link to `/var/www/closari`. Then `sudo ln -s devnet /etc/nginx/closari/active`. In the vhost, replace those lines: `root /etc/nginx/closari/active/site;`, once `include /etc/nginx/closari/active/locations.conf;`, and in every location `include /etc/nginx/closari/active/headers.conf;`. No `/api/`, `/mcp` or `/testnet/` location stays in the vhost: after the switch it would be there twice, and nginx refuses that. `switch-to-mainnet.sh` tests nginx with mainnet's files before it stops anything. `sudo nginx -t && sudo systemctl reload nginx`, and check that the site, `/api/v1/status` and `/testnet/rpc` answer as before.
-2. The checkout, in the commit to launch: `sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin`, `git clone https://github.com/Closari-dev/Closari.git /opt/closari-mainnet/repo`, `git checkout <commit>` and `bun install --frozen-lockfile` in it, and `install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun`. `prepare-mainnet.sh` then gives all of it to root.
-3. `sudo /opt/closari-mainnet/repo/infra/shared-host/production/prepare-mainnet.sh`. Where `KEEPER_PRIVATE_KEY` and `RELAYER_PRIVATE_KEY` are empty it makes them, and it prints the two addresses only: those need the gas money.
+2. The checkout, in the commit to launch: `sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin`, `git clone https://github.com/Closari-dev/Closari.git /opt/closari-mainnet/repo`, `git checkout <commit>` and `bun install --frozen-lockfile --ignore-scripts` in it (no package may run a script of its own on this host), and `install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun`. `prepare-mainnet.sh` then gives all of it to root.
+3. `sudo /opt/closari-mainnet/repo/infra/shared-host/production/prepare-mainnet.sh`. Where `KEEPER_PRIVATE_KEY` and `RELAYER_PRIVATE_KEY` are empty it makes them, and it prints the two addresses only: those need the gas money. Then `sudo .../country/update.sh` and `sudo systemctl enable --now closari-country.timer`.
 4. Fill in the other empty keys of `/etc/closari/*.env`, in an editor (`sudoedit`), never in a command. `production.env.example` explains each one. The webhook's address and the public backup key come from their owner, in a terminal of their own: `ssh -t <host> sudo /opt/closari-mainnet/repo/infra/shared-host/production/enter-secrets.sh`. It posts one message before it saves the address, and that message must appear in the channel and on a phone.
 5. The gas money: 0.1 ETH for the keeper, 0.01 ETH for the relayer. If the webhooks were not entered with `enter-secrets.sh`, or to try the saved ones again (no check does that, because a check sends nothing): this posts one message to each and prints the answers (200 or 204).
 
@@ -342,9 +344,19 @@ A code change never authorizes a switch: run this only on the team's go-ahead. [
 9. `sudo .../switch-to-mainnet.sh`. It runs each service's own check under its unit's limits, then asks for `4663`. A failure on the way names the way back.
 10. From another computer: the site; `https://<domain>/api/v1/status` starts with `"health":"ok"` within a few minutes; `https://<domain>/testnet/rpc` answers 404.
 
-`deploy.sh` refuses to run while a mainnet unit is enabled. An update of mainnet: `git fetch` and `git checkout <commit>` in the checkout as root, `bun install --frozen-lockfile`, `prepare-mainnet.sh`, then `sudo systemctl restart closari-mainnet-indexer`, and once `/v1/status` answers with the new build, the other three.
+`deploy.sh` refuses to run while a mainnet unit is enabled. An update of mainnet stops the API before the migrations and starts it after the new indexer: the commands are in [`runbook-host.md`](runbook-host.md), "An update while mainnet runs". `deploy.sh` does the same on the test network.
 
 **The way back** is `sudo .../switch-to-devnet.sh`. It starts what ran before the switch, the price mirror before the keeper, and names at the end whatever is not back; run it again once that is fixed. The contracts on chain 4663 go on without this host: no keeper of ours settles from then on, and a day that nobody settles within 2 hours of the bell is void. The data of both networks stays where it is, so a second switch goes on from there.
+
+#### The country map
+
+`country/update.sh` turns DB-IP's free "IP to Country Lite" file into a map for nginx, and `closari-country.timer` renews it each month. The data are [IP Geolocation by DB-IP](https://db-ip.com) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): every page that uses them links back, which the live site does in its footer and its region notice. No account is needed.
+
+- **Where it comes from.** The file is fetched over TLS and compared with the SHA-1 on the publisher's page, which is on another host than the file. That finds a damaged or exchanged file. It does not help against a publisher who is broken into, so the content is checked too: every row, at least 300,000 rows and 200 countries, at most 10% of the public IPv4 addresses without a country, at least 70% as many lines as the map in use, and the right answer for four addresses in the US and in Switzerland.
+- **On a shared host.** The download and the conversion run without rights, in a sandbox that sees none of our settings. nginx gets nothing but lines of an address range and two letters. A private nginx loads the map and ends again within 100 MB, all workers together; the host's own nginx is reloaded only after `nginx -t`. The variables are named `$closari_country...`, and no other site uses them. If anything is wrong, the old map stays, and the timer posts `countryMapFailed` to the backup's webhook.
+- **What it does not know.** The script prints the share of IPv4 addresses without a country. IPv6 is kept as fine as 8 MB allow, at best to /48: a network that several countries share counts as unknown, and the script prints how many there are. An unknown address can read, sell and claim, but not buy.
+- **Correct a wrong map by hand:** the one before is in `/etc/nginx/closari/country/`. `sudo ln -sfn <its name> /etc/nginx/closari/country/current && sudo nginx -t && sudo systemctl reload nginx`.
+- A file that was fetched elsewhere: `sudo .../country/update.sh --from <file.csv.gz>`.
 
 #### Backups
 
@@ -407,7 +419,7 @@ Every alert comes from this host. When the host, its network or a node is gone, 
 | `monitorStale` | The monitor's checks, or its watch of the timelock, have completed no run for 5 minutes |
 | a code from [Alerts](#alerts) | A critical alert of the indexer, its monitor or the API is open |
 
-The keeper's own alerts go to its webhook only and are not in `health`. A keeper that is gone shows there as `lateSettlement` (30 minutes after the bell) or `nextDayUnlisted` (from 12 hours before the open). A proposal in the timelock (`timelockProposed`) is left out too: it is open for the 48 hours that a planned change waits, and has its own post on the critical webhook. On the devnet the age of blocks is not judged.
+The keeper's own alerts go to its webhook only and are not in `health`. A keeper that is gone shows there as `lateSettlement` (10 minutes after the bell) or `nextDayUnlisted` (from 12 hours before the open). A proposal in the timelock (`timelockProposed`) is left out too: it is open for the 48 hours that a planned change waits, and has its own post on the critical webhook. So is a void by the guardian (`guardianVoid`), which is open for a day. On the devnet the age of blocks is not judged.
 
 ### Site security headers and live build variables
 

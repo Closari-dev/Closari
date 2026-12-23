@@ -70,6 +70,7 @@ describe("ALERT_CODES", () => {
         // A day that does not settle, or may not.
         "noDayFinal",
         "lateSettlement",
+        "guardianVoid",
         "feedUnreadable",
         "feedAccessController",
         "feedPhaseChange",

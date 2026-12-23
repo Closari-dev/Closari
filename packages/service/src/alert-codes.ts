@@ -91,9 +91,17 @@ export const ALERT_CODES = {
   lateSettlement: {
     severity: "critical",
     raisedBy: ["monitor"],
-    meaning: "The indexer sees no final close for a listed day 30 minutes after the bell.",
+    meaning: "The indexer sees no final close for a listed day 10 minutes after the bell.",
     action:
       "Check that the keeper runs and has gas, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell.",
+  },
+  guardianVoid: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The guardian multisig voided a market in the last 24 hours; the alert names the market and the hash of the reason.",
+    action:
+      "Compare the market and the hash with the void the team published, and if the team did not make it, treat the guardian's keys as stolen and replace them before the next listing.",
   },
   dayVoid: {
     severity: "warn",

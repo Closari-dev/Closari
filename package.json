@@ -57,6 +57,7 @@
     "mcp:http": "bun run apps/mcp/src/main-http.ts",
     "mcp:e2e": "bun test apps/mcp/test/e2e --timeout 900000"
   },
+  "trustedDependencies": [],
   "overrides": {
     "ws": "8.23.0"
   },

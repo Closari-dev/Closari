@@ -46,6 +46,7 @@ describe("healthOf", () => {
   test("a planned change that waits in the timelock is no fault; a timelock without a delay is", () => {
     const critical = (code: string) => ({ code, severity: "critical" });
     expect(health({ open: [critical("timelockProposed")] })).toBe("ok");
+    expect(health({ open: [critical("guardianVoid")] })).toBe("ok");
     expect(health({ open: [critical("timelockProposed"), critical("timelockNoDelay")] })).toBe(
       "timelockNoDelay",
     );

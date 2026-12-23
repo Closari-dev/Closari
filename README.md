@@ -212,8 +212,9 @@ Open design decisions are tracked in the
   If it froze a Closari market, no new day could be listed until it ends the freeze.
 - **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).
 - **Access is restricted.** The front end, API, MCP server and relayer block the United States, Canada, the United
-  Kingdom, the EU/EEA and other restricted or sanctioned jurisdictions. Contracts cannot be geofenced, and legal risk
-  is real.
+  Kingdom, the EU/EEA and other restricted or sanctioned jurisdictions from opening positions. They go by the country
+  of the IP address ([IP Geolocation by DB-IP](https://db-ip.com)), and refuse an address whose country is unknown. A VPN
+  or a wrong entry in that data gets around it. Contracts cannot be geofenced, and legal risk is real.
 - Closari is built on Chainlink's public price feeds. It is not affiliated with Robinhood, Chainlink or the USDG
   issuer.
 
