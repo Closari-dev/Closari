@@ -7,6 +7,10 @@ apps/site/playwright-report/
 contracts/out/
 contracts/cache/
 contracts/broadcast/
+# Values of the launch manifest, which stays outside this repository, and deploys to a local fork
+contracts/launch/
+contracts/launch-rehearsal/
+contracts/deployments/local/
 contracts/lcov.info
 contracts/slither.json
 contracts/.wake/

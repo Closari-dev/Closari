@@ -14,6 +14,31 @@ const assets = JSON.parse(
   ),
 ) as { proxyCodehash: Hex; beacon: Address; tokens: Record<string, Address> };
 
+/** The code that the deploy script asks for before it builds on these contracts (M8 spec §8.2). */
+type Pin = { address: Address; codeHash: Hex };
+type Pins = { addresses: Address[]; codeHashes: Hex[] };
+const { safe, ...single } = JSON.parse(
+  readFileSync(
+    join(import.meta.dir, "..", "..", "..", "contracts", "config", "chain.4663.json"),
+    "utf8",
+  ),
+) as Record<string, Pin> & {
+  safe: Record<"factories" | "implementations" | "fallbackHandlers" | "l2Setups", Pins>;
+};
+const each = (name: string, { addresses, codeHashes }: Pins): [string, Address, Hex][] =>
+  addresses.map((address, i) => [`${name} ${address}`, address, codeHashes[i] as Hex]);
+const pinned: [string, Address, Hex][] = [
+  ...Object.entries(single as Record<string, Pin>).map(([name, p]): [string, Address, Hex] => [
+    name,
+    p.address,
+    p.codeHash,
+  ]),
+  ...each("Safe factory", safe.factories),
+  ...each("Safe implementation", safe.implementations),
+  ...each("Safe fallback handler", safe.fallbackHandlers),
+  ...each("Safe setup code", safe.l2Setups),
+];
+
 const failures: string[] = [];
 const check = (ok: boolean, what: string) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
@@ -47,6 +72,10 @@ async function probe(): Promise<void> {
   for (const [name, address] of Object.entries(present)) {
     const code = await client.getCode({ address });
     check(!!code && code !== "0x", `${name} has code at ${address}`);
+  }
+  for (const [name, address, codeHash] of pinned) {
+    const hash = keccak256((await client.getCode({ address })) ?? "0x");
+    check(hash === codeHash, `${name} has the pinned code hash (got ${hash})`);
   }
   const impl = await client.readContract({
     address: assets.beacon,

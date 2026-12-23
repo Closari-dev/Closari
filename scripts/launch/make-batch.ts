@@ -1,0 +1,241 @@
+// Writes the file with which a multisig does the next step of the launch: `bun run launch:batch`, see BATCH_USAGE. It reads
+// the chain, tries the calls on a copy of it, and says what they do. It sends nothing: the signers open the file in Safe's
+// Transaction Builder, compare it with the printed lines (launch:read says them again from the file) and sign.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { calendar, lMSRMarketAbi, marketFactoryAbi, timelock } from "@closari/core";
+import { type Address, isAddressEqual } from "viem";
+import {
+  BATCH_USAGE,
+  type Batch,
+  budgetOf,
+  buildBatch,
+  builderFile,
+  type Call,
+  type ChainState,
+  type Kind,
+  parseBatchArgs,
+  TEST_DEPOSIT,
+} from "./batch.ts";
+import { FILES, notedPath, REHEARSAL } from "./files.ts";
+import { forgeTest } from "./forge.ts";
+import { type Open, openDeployment, readState, runCommand } from "./open.ts";
+import {
+  noteProposal,
+  operations,
+  type Pending,
+  pendingLine,
+  stillPending,
+} from "./post-config.ts";
+import { CONTRACTS_DIR, writeJson } from "./predict.ts";
+import { makeTry, parseTry } from "./try-safe.ts";
+import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
+import { amount, inWords, usdg } from "./words.ts";
+
+/** These have to work also when a value is wrong or a proposal is pending: only the calls themselves are tried. */
+const ALWAYS: ReadonlySet<Kind["name"]> = new Set([
+  ...(["pause", "cancel", "withdraw", "skip", "unskip", "void"] as const),
+]);
+const PROPOSES: ReadonlySet<Kind["name"]> = new Set([
+  ...(["final-delay", "budgets", "correct", "tiers"] as const),
+]);
+
+/** What speaks against this step now; null when nothing does. */
+export function outOfOrder(
+  kind: Kind,
+  chain: Pick<ChainState, "delay" | "pool">,
+  pending: readonly Pick<Pending, "id">[],
+): string | null {
+  if (kind.name === "cancel")
+    return pending.some(({ id }) => id === kind.id)
+      ? null
+      : `no proposal ${kind.id} is pending: it was executed or cancelled, or never made`;
+  if (ALWAYS.has(kind.name)) return null;
+  const isSetUp = chain.delay > 0n;
+  if (kind.name === "setup") {
+    if (isSetUp) return "the setup has run already: --correct changes single settings";
+    return pending.length
+      ? "a proposal is pending, and without a delay anybody can execute it now: cancel it before the setup"
+      : null;
+  }
+  if (!isSetUp) return "the setup comes before this: without a delay the timelock protects nothing";
+  if (pending.length && PROPOSES.has(kind.name))
+    return "a proposal is pending: execute it or cancel it before the next one";
+  if (pending.length && kind.name === "resume")
+    return "a proposal is pending: execute it or cancel it before listing goes on";
+  const { supply } = chain.pool;
+  if (kind.name === "test-deposit" && supply > 0n)
+    return "the pool has shares already: the opening deposit is done";
+  if ((kind.name === "fund" || kind.name === "top-up") && supply === 0n)
+    return "make the test deposit, look at the shares and take a part of it back before the rest goes in";
+  if (kind.name === "fund" && supply === TEST_DEPOSIT)
+    return "take a part of the test deposit back before the rest goes in: that shows the way out works";
+  return null;
+}
+
+/** Each market of a void as the chain has it, and the chain's time. A market that cannot be voided stops the command. */
+async function readMarkets(
+  { client, manifest, deployment, block: blockNumber }: Open,
+  addresses: readonly Address[],
+): Promise<{ markets: VoidMarket[]; now: bigint }> {
+  const { timestamp: now } = await client.getBlock({ blockNumber });
+  const tickers = Object.entries(manifest.assets);
+  const markets = await Promise.all(
+    addresses.map(async (address) => {
+      const isOurs = await client.readContract({
+        ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber },
+        functionName: "isMarket",
+        args: [address],
+      });
+      if (!isOurs) return null;
+      const market = { address, abi: lMSRMarketAbi, blockNumber } as const;
+      const [{ token, dayId, haltTs }, state] = await Promise.all([
+        client.readContract({ ...market, functionName: "config" }),
+        client.readContract({ ...market, functionName: "state" }),
+      ]);
+      const ticker = tickers.find(([, asset]) => isAddressEqual(asset.token, token))?.[0] ?? token;
+      return { address, ticker, dayId, haltTs, isOpen: state === 0 };
+    }),
+  );
+  const problems = markets
+    .map((market, i) => voidProblem(market, addresses[i] as Address, now))
+    .filter((problem) => problem !== null);
+  if (problems.length) throw new Error(problems.join("\n"));
+  return { markets: markets as VoidMarket[], now };
+}
+
+/** A skip changes nothing for a day that is listed. */
+async function checkNotListed(open: Open, ticker: string, day: string): Promise<void> {
+  const { client, manifest, deployment, block: blockNumber } = open;
+  for (const [name, { token }] of Object.entries(manifest.assets)) {
+    if (ticker !== "all" && ticker !== name) continue;
+    const { createdTs } = await client.readContract({
+      ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber },
+      functionName: "dayInfo",
+      args: [token, calendar.dayIdOf(day)],
+    });
+    if (createdTs !== 0n)
+      throw new Error(
+        `${name} is listed for ${day} already, and a skip does not change that: --void ends its markets before 9:30 ET`,
+      );
+  }
+}
+
+/** What the checks must find once the batch has run: the phase the chain is in, moved on by the batch. */
+function phaseAfter(kind: Kind, { manifest: m }: Open, { delay, config }: ChainState) {
+  const raised = Object.entries(m.assets).some(([ticker, { token }]) => {
+    const now = config?.assets.find((x) => isAddressEqual(x.token, token))?.asset.budgetAbove;
+    const [canary, launch] = [budgetOf(m, ticker, "canary"), budgetOf(m, ticker, "launch")];
+    return launch !== canary && now === launch;
+  });
+  const final = kind.name === "final-delay" || delay === BigInt(m.timelock.delaySeconds);
+  return {
+    LAUNCH_BUDGETS: "budgets" in kind ? kind.budgets : raised ? "launch" : "canary",
+    LAUNCH_DELAY: final ? "final" : "launch",
+  };
+}
+
+export async function makeBatch(
+  kind: Kind,
+  path: string | undefined,
+  print: (line: string) => void,
+  now = Date.now(),
+): Promise<{ batch: Batch; files: string[] }> {
+  const open = await openDeployment(path, print);
+  const { manifest, hash, client, deployment, block, mode, url, recordPath, recordFile } = open;
+  const { addresses } = deployment;
+  const alone = ALWAYS.has(kind.name);
+  const chain = await readState(open, !alone);
+  const { proposed } = await operations(
+    ...([client, addresses.timelock, BigInt(deployment.block), block] as const),
+  );
+  const pending = await stillPending(client, addresses.timelock, proposed, block);
+  for (const p of pending) print(pendingLine(p));
+  const problem = outOfOrder(kind, chain, pending);
+  if (problem) throw new Error(problem);
+  if (kind.name === "skip") await checkNotListed(open, kind.ticker, kind.day);
+  const voided = kind.name === "void" ? await readMarkets(open, kind.markets) : null;
+  const batch = buildBatch(kind, manifest, addresses, hash, chain);
+
+  // The same calls from the same account on a copy of the chain, and then every check on the result.
+  const folder = FILES[mode];
+  const rehearsal = `${folder}/tried.json`;
+  const columns = (list: Call[]) => [list.map((t) => t.to), list.map((t) => t.data)];
+  const [to, data] = columns(batch.transactions);
+  const [laterTo, laterData] = columns(batch.later);
+  writeJson(join(CONTRACTS_DIR, rehearsal), {
+    ...{ sender: batch.from.address, to, data, wait: String(batch.wait), laterTo, laterData },
+  });
+  const env = { ...phaseAfter(kind, open, chain), LAUNCH_REHEARSAL: rehearsal };
+  const only = alone ? "test_showsThePool" : undefined;
+  if (!(await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print, only)))
+    throw new Error("the batch fails on a copy of the chain, so no file was written: see above");
+
+  const title = `${mode === "local" ? `${REHEARSAL} ` : ""}Closari ${batch.name}`;
+  const files: string[] = [];
+  const write = (suffix: string, words: string[], calls: Call[]) => {
+    const file = `${folder}/${batch.name}${suffix}.json`;
+    const name = `${title}${suffix.replace("-", " ")}`;
+    const content = builderFile(name, words, batch.from.address, calls, now);
+    writeJson(join(CONTRACTS_DIR, file), content);
+    files.push(`contracts/${file}`);
+  };
+  write("", batch.words, batch.transactions);
+  const [execute] = batch.later;
+  if (execute) {
+    const known = { addresses, stocks: manifest.assets };
+    write("-execute", inWords(batch.later, batch.from.address, known), batch.later);
+    writeFileSync(join(CONTRACTS_DIR, folder, `${batch.name}-execute.hex`), execute.data);
+  }
+  if (batch.id)
+    noteProposal(notedPath(recordPath), {
+      ...{ id: batch.id, step: batch.name, manifestHash: hash, words: batch.words },
+    });
+
+  print("");
+  print(`${title}, tried on a copy of the chain at block ${block}:`);
+  for (const line of batch.words) print(line);
+  for (const line of batch.notes) print(line);
+  print(`signed by       the ${batch.from.role} multisig, ${batch.from.address}`);
+  print(`file            ${files[0]}`);
+  print(`every signer    bun run launch:read ${files[0]}, and compare its lines with these`);
+  if (execute) {
+    const wait = timelock.duration(batch.wait);
+    print(`then            ${wait} after the proposal, anybody with a little ETH:`);
+    print(
+      `                cast send ${execute.to} "$(cat contracts/${folder}/${batch.name}-execute.hex)" --rpc-url "$RPC_4663" --ledger`,
+    );
+    print(`                or a multisig with ${files[1]}`);
+  }
+  if (batch.id)
+    print("commit          contracts/deployments/4663-proposals.json, which has the proposal's id");
+  if (kind.name === "setup")
+    print("If it fails when it is signed, nothing is left behind: make a new file and sign that.");
+  if (voided && kind.name === "void") {
+    print("");
+    for (const line of voidSteps(voided.markets, kind.reason, voided.now)) print(line);
+  }
+  if (["test-deposit", "fund", "top-up", "book", "resume"].includes(kind.name))
+    print(
+      `the pool        is worth ${usdg(chain.pool.navInstant)} now, for ${amount(chain.pool.supply)} shares`,
+    );
+  print(
+    "Use the file once, then delete it. Look at the Safe's history before anybody signs it again.",
+  );
+  return { batch, files };
+}
+
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  const trial = parseTry(argv);
+  const parsed = typeof trial === "string" ? trial : trial ? null : parseBatchArgs(argv);
+  if (typeof parsed === "string") {
+    console.error(`${parsed}\n${BATCH_USAGE}`);
+    process.exitCode = 2;
+  } else
+    await runCommand(async () => {
+      if (parsed) await makeBatch(parsed.kind, parsed.manifest, console.log);
+      else if (trial) await makeTry((trial as { safe: Address }).safe, console.log);
+      return true;
+    });
+}

@@ -1,0 +1,665 @@
+// The calls of the launch that a multisig signs, and the files that Safe's Transaction Builder opens (M8 spec §8.3).
+// make-batch.ts is the command: it reads the chain, tries each batch on a copy of it and writes the files.
+import {
+  calendar,
+  clsrStakingAbi,
+  exchangeCalendarAbi,
+  feeRouterAbi,
+  housePoolAbi,
+  iUSDGAbi,
+  marketFactoryAbi,
+  settlementOracleAbi,
+  stockTokenAllowListAbi,
+  timelock,
+} from "@closari/core";
+import {
+  type Abi,
+  type AbiFunction,
+  type Address,
+  encodeAbiParameters,
+  encodeFunctionData,
+  getAbiItem,
+  getAddress,
+  type Hex,
+  isAddress,
+  isAddressEqual,
+  isHash,
+  keccak256,
+  parseUnits,
+  stringToHex,
+  zeroHash,
+} from "viem";
+import type { ChainAsset, ChainConfig, SessionTimes } from "./chain-config.ts";
+import { type CompleteManifest, launchSessions, PINNED } from "./input.ts";
+import { depositorOf } from "./manifest.ts";
+import type { Addresses } from "./predict.ts";
+import { reasonHash, reasonProblem } from "./void.ts";
+import { amount, inWords, type Known, proposalId, type Transaction, usdg } from "./words.ts";
+
+/** ERC-7821 with an optional second part, which holds a predecessor and a salt (solady's Timelock). */
+export const MODE: Hex = "0x0100000000007821000100000000000000000000000000000000000000000000";
+
+const PLAIN = [
+  "setup",
+  "final-delay",
+  "test-deposit",
+  "test-withdrawal",
+  "fund",
+  "book",
+  "bounties",
+  "pause",
+  "resume",
+] as const;
+export type Budgets = "canary" | "launch";
+export type Kind =
+  | { name: (typeof PLAIN)[number] | "tiers" }
+  /** `correct` puts every setting that differs back to the manifest's, `budgets` only the stocks'. */
+  | { name: "budgets" | "correct"; budgets: Budgets }
+  | { name: "cancel"; id: Hex; by: "guardian" | "owner" }
+  | { name: "top-up"; amount: bigint }
+  | { name: "withdraw"; shares: bigint | "all" }
+  | { name: "skip" | "unskip"; ticker: string; day: string }
+  | { name: "void"; markets: Address[]; reason: string };
+
+/** What a batch depends on, read from the chain at one block. */
+export type ChainState = {
+  block: bigint;
+  /** The timelock's delay. */
+  delay: bigint;
+  stakingIsLive: boolean;
+  /** The bounty fund of the router. */
+  bountyFund: bigint;
+  pool: {
+    supply: bigint;
+    navDeposit: bigint;
+    navInstant: bigint;
+    freeCash: bigint;
+    /** USDG that reached the pool by a plain transfer: in its balance, and counted nowhere. */
+    unbooked: bigint;
+    /** The depositor's shares, and what the queue takes from the free cash before anybody else. */
+    shares: bigint;
+    queued: bigint;
+  };
+  /** The settings on the chain. Null for a step that has to work whatever they are. */
+  config: ChainConfig | null;
+};
+
+/** A call that Safe's app can show with its name and arguments, when each of them is a single value. */
+export type Call = Transaction & { method?: { item: AbiFunction; args: readonly unknown[] } };
+const SIMPLE = /^(address|bool|bytes32|uint[0-9]+)$/;
+function send(to: Address, abi: Abi, functionName: string, args: readonly unknown[]): Call {
+  const data = encodeFunctionData({ abi, functionName, args });
+  const item = getAbiItem({ abi, name: functionName }) as AbiFunction;
+  const readable = item.inputs.every(({ name, type }) => name && SIMPLE.test(type));
+  return readable ? { to, data, method: { item, args } } : { to, data };
+}
+
+// ------------------------------------------------------------------------------------------------- the timelock's calls
+
+/** The budget of each market of a stock: the manifest has one for all of them. */
+export const budgetOf = (m: CompleteManifest, ticker: string, budgets: Budgets): bigint =>
+  BigInt(budgets === "canary" ? m.canary.budgetAbove : (m.assets[ticker]?.budgetAbove ?? 0));
+
+const same = (x: readonly unknown[], y: readonly unknown[]) =>
+  x.length === y.length && x.every((v, i) => String(v) === String(y[i]));
+const fields = (x: ChainAsset) => [
+  ...[x.clFeed.toLowerCase(), x.tickPrice8, x.tieBandBps, x.volBps],
+  ...[x.budgetAbove, x.budgetRange, x.listed],
+];
+
+/** `setAsset` for the manifest's stocks. With `now`, only for those that differ, and it takes others off the list. */
+function assetCalls(
+  m: CompleteManifest,
+  a: Addresses,
+  budgets: Budgets,
+  now: ChainConfig | null,
+): Call[] {
+  const set = (token: Address, asset: ChainAsset) =>
+    send(a.allowList, stockTokenAllowListAbi, "setAsset", [token, asset]);
+  const own = Object.entries(m.assets).flatMap(([ticker, asset]) => {
+    const { token, clFeed, tickPrice8, tieBandBps, volBps } = asset;
+    const budget = budgetOf(m, ticker, budgets);
+    const wanted = {
+      ...{ clFeed, tickPrice8: Number(tickPrice8), tieBandBps, volBps },
+      ...{ budgetAbove: budget, budgetRange: budget, listed: true },
+    };
+    const has = now?.assets.find((x) => isAddressEqual(x.token, token))?.asset;
+    return has && same(fields(has), fields(wanted)) ? [] : [set(token, wanted)];
+  });
+  const others = (now?.assets ?? []).filter(
+    ({ token, asset }) =>
+      asset.listed && !Object.values(m.assets).some((x) => isAddressEqual(x.token, token)),
+  );
+  return [...own, ...others.map(({ token, asset }) => set(token, { ...asset, listed: false }))];
+}
+
+/** `setSessions` for the manifest's days. With `now`, only for those that differ, and it closes days that are too many. */
+function calendarCalls(m: CompleteManifest, a: Addresses, now: ChainConfig | null): Call[] {
+  const wanted = new Map<number, SessionTimes>(
+    launchSessions(m).map((s) => [
+      s.dayId,
+      { openTs: BigInt(s.openTs), closeTs: BigInt(s.closeTs) },
+    ]),
+  );
+  for (const [day, { closeTs }] of now?.sessions ?? [])
+    if (closeTs !== 0n && !wanted.has(day)) wanted.set(day, { openTs: 0n, closeTs: 0n });
+  const days = [...wanted].filter(([day, { openTs, closeTs }]) => {
+    const has = now?.sessions.get(day);
+    return !(has && has.openTs === openTs && has.closeTs === closeTs);
+  });
+  if (days.length === 0) return [];
+  return [
+    send(a.calendar, exchangeCalendarAbi, "setSessions", [
+      days.map(([day]) => day),
+      days.map(([, times]) => times),
+    ]),
+  ];
+}
+
+function tiersCall(m: CompleteManifest, a: Addresses): Call {
+  if (!m.staking.tiers) throw new Error("staking.tiers is null: put the tiers in the manifest");
+  return send(a.staking, clsrStakingAbi, "setTiers", [m.staking.tiers.map(BigInt)]);
+}
+const delayCall = (a: Addresses, seconds: number) =>
+  send(a.timelock, timelock.timelockAbi, "setMinDelay", [BigInt(seconds)]);
+
+/** Every setting of the manifest but the delay. With `now`, only those that differ from the chain. */
+function settings(
+  m: CompleteManifest,
+  a: Addresses,
+  budgets: Budgets,
+  stakingIsLive: boolean,
+  now: ChainConfig | null,
+): Call[] {
+  const { strikeBps, edgeBps } = m.template;
+  const { maxBudgetBps, maxReservedBps, exitFeeBps } = m.pool.limits;
+  const limits = [maxBudgetBps, maxReservedBps, exitFeeBps];
+  const fees = [m.fees.launchPeriod.baseFeeBps, m.fees.rampMaxBps];
+  const bounties = [BigInt(m.bounties.close), BigInt(m.bounties.batch)];
+  const listing = [BigInt(m.bounties.listing)];
+  const call = (
+    has: readonly unknown[] | undefined,
+    wanted: readonly unknown[],
+    make: () => Call,
+  ) => (has && same(has, wanted) ? [] : [make()]);
+  const template = now && [...now.strikeBps, "|", ...now.edgeBps];
+  return [
+    ...calendarCalls(m, a, now),
+    ...assetCalls(m, a, budgets, now),
+    ...call(template ?? undefined, [...strikeBps, "|", ...edgeBps], () =>
+      send(a.factory, marketFactoryAbi, "setTemplate", [strikeBps, edgeBps]),
+    ),
+    ...call(now?.fees, fees, () => send(a.factory, marketFactoryAbi, "setFees", fees)),
+    ...call(now?.bounties, bounties, () =>
+      send(a.oracle, settlementOracleAbi, "setBounties", bounties),
+    ),
+    ...(stakingIsLive && m.staking.tiers
+      ? call(now?.tiers ?? undefined, m.staking.tiers, () => tiersCall(m, a))
+      : []),
+    ...call(now?.limits, limits, () => send(a.pool, housePoolAbi, "setLimits", limits)),
+    ...call((now && [now.listingBounty]) || undefined, listing, () =>
+      send(a.factory, marketFactoryAbi, "setListingBounty", listing),
+    ),
+  ];
+}
+
+/** The calls that the timelock makes. The setup's last one gives it its delay: whatever follows has to wait. */
+export function timelockCalls(
+  kind: Kind,
+  m: CompleteManifest,
+  a: Addresses,
+  { stakingIsLive, config }: Pick<ChainState, "stakingIsLive" | "config">,
+): Call[] {
+  switch (kind.name) {
+    case "setup":
+      return [
+        ...settings(m, a, "canary", stakingIsLive, null),
+        delayCall(a, m.timelock.launchDelaySeconds),
+      ];
+    case "final-delay":
+      return [delayCall(a, m.timelock.delaySeconds)];
+    case "tiers":
+      if (!stakingIsLive) throw new Error("staking is not live: a call to it would do nothing");
+      return [tiersCall(m, a)];
+    case "budgets":
+      return assetCalls(m, a, kind.budgets, config);
+    case "correct":
+      return settings(m, a, kind.budgets, stakingIsLive, config);
+    default:
+      return [];
+  }
+}
+
+const BATCH = [
+  {
+    type: "tuple[]",
+    components: [
+      { name: "to", type: "address" },
+      { name: "value", type: "uint256" },
+      { name: "data", type: "bytes" },
+    ],
+  },
+  { type: "bytes" },
+] as const;
+/**
+ * What the timelock takes and names: the calls, no predecessor, and a salt. The timelock never takes the same proposal
+ * twice, so the salt has the manifest, the step and the block at which it was made.
+ */
+export function proposal(calls: readonly Transaction[], name: string, manifestHash: Hex, at = 0n) {
+  const salt = keccak256(stringToHex(`closari:${name}:${manifestHash}:${at}`));
+  const executionData = encodeAbiParameters(BATCH, [
+    calls.map(({ to, data }) => ({ to, value: 0n, data })),
+    encodeAbiParameters([{ type: "bytes32" }, { type: "bytes32" }], [zeroHash, salt]),
+  ]);
+  return { executionData, id: proposalId(MODE, executionData) };
+}
+
+// --------------------------------------------------------------------------------------------------- the pool's money
+
+/** The opening deposit that is only a test, and the part of it that comes back (M9 H12). */
+export const TEST_DEPOSIT = 10_000_000n;
+export const TEST_SHARES = 5_000_000n;
+/** HousePool.DEAD_SHARES: the opening deposit gives so many shares to nobody. */
+const DEAD_SHARES = 1_000n;
+/** HousePool.MIN_SHARES_TO_BOOK. With fewer shares the dead ones would own a real part of what is booked. */
+export const MIN_SHARES = 1_000_000n;
+const almost = (x: bigint) => (x * 99n) / 100n;
+
+/** `deposit`, and the least number of shares it must give: 1% under today's price, or exact for the opening one. */
+function deposit(a: Addresses, depositor: Address, assets: bigint, { pool }: ChainState): Call[] {
+  if (pool.supply > 0n && pool.navDeposit === 0n)
+    throw new Error("the pool has shares and no value: it takes no deposit");
+  const least =
+    pool.supply === 0n ? assets - DEAD_SHARES : almost((assets * pool.supply) / pool.navDeposit);
+  return [
+    send(PINNED.usdg.address, iUSDGAbi, "approve", [a.pool, assets]),
+    send(a.pool, housePoolAbi, "deposit", [assets, depositor, least]),
+  ];
+}
+
+/** Shares back for cash, at once. The 1,000,000 shares that stay keep nobody's shares small. */
+function withdraw(
+  a: Addresses,
+  depositor: Address,
+  shares: bigint,
+  { pool }: ChainState,
+): Pick<Batch, "transactions" | "notes"> {
+  if (pool.supply - shares < MIN_SHARES)
+    throw new Error(
+      `the withdrawal would leave fewer than ${MIN_SHARES} shares, about 1 USDG, in the pool. The 1,000 shares that belong ` +
+        "to nobody would then take a real part of what comes in later. To leave completely, use --withdraw all",
+    );
+  if (pool.shares < shares)
+    throw new Error(`the depositor has ${amount(pool.shares)} shares, not ${amount(shares)}`);
+  const value = (shares * pool.navInstant) / pool.supply;
+  const free = pool.freeCash > pool.queued ? pool.freeCash - pool.queued : 0n;
+  if (value > free)
+    throw new Error(
+      `the shares are worth ${usdg(value)}, and only ${usdg(free)} are free: the rest is in open markets until they are ` +
+        "swept. Take fewer shares, wait, or use --withdraw all",
+    );
+  return {
+    transactions: [
+      send(a.pool, housePoolAbi, "withdrawInstant", [shares, depositor, almost(value)]),
+    ],
+    notes: [`At today's value that is ${usdg(value)}, less the exit fee.`],
+  };
+}
+
+function poolBatch(
+  kind: Kind,
+  m: CompleteManifest,
+  a: Addresses,
+  chain: ChainState,
+): Pick<Batch, "from" | "transactions" | "notes"> | null {
+  const depositor = depositorOf(m);
+  const role = Object.entries(m.multisigs).find(([, s]) =>
+    isAddressEqual(s.address, depositor),
+  )?.[0];
+  if (!role) throw new Error("the pool's depositor is none of the manifest's multisigs");
+  const from = { role, address: depositor };
+  const { pool } = chain;
+  const into = (assets: bigint) => ({
+    from,
+    transactions: deposit(a, depositor, assets, chain),
+    notes: [
+      "Never send USDG to the pool with a plain transfer: only a deposit counts. If it happened: a deposit, then --book.",
+    ],
+  });
+  switch (kind.name) {
+    case "test-deposit":
+      return into(TEST_DEPOSIT);
+    case "test-withdrawal":
+      if (pool.supply === 0n) throw new Error("the pool has no test deposit yet");
+      return { from, ...withdraw(a, depositor, TEST_SHARES, chain) };
+    case "withdraw":
+      if (kind.shares !== "all") return { from, ...withdraw(a, depositor, kind.shares, chain) };
+      if (pool.shares === 0n) throw new Error("the depositor has no shares");
+      return {
+        from,
+        transactions: [send(a.pool, housePoolAbi, "requestWithdraw", [pool.shares, depositor])],
+        notes: [
+          `Everything goes through the queue: an instant exit pays only from free cash, ${usdg(pool.freeCash)} now, and may not empty the pool.`,
+          "It is paid without an exit fee once no traded market is open, after the next traded sweep or 24 hours. The keeper sends that, and anybody can: HousePool.processQueue.",
+          "Pause the listing before it (--pause), or new markets take the cash again.",
+        ],
+      };
+    case "fund": {
+      const rest = BigInt(m.pool.openingAmount) - pool.freeCash;
+      if (rest <= 0n)
+        throw new Error(
+          `the pool has ${usdg(pool.freeCash)} already: use --top-up for more than the opening amount`,
+        );
+      return into(rest);
+    }
+    case "top-up":
+      return into(kind.amount);
+    case "book":
+      if (pool.unbooked <= 0n)
+        throw new Error("the pool has nothing to book: all its USDG is counted");
+      if (pool.supply < MIN_SHARES)
+        throw new Error(
+          `the pool has fewer than ${MIN_SHARES} shares, and nobody's shares would take a part of the money for good. ` +
+            "Make a normal deposit, then book",
+        );
+      return {
+        from,
+        transactions: [send(a.pool, housePoolAbi, "bookTransfer", [])],
+        notes: [`${usdg(pool.unbooked)} are booked.`],
+      };
+    case "bounties": {
+      const rest = BigInt(m.pool.bountyFund) - chain.bountyFund;
+      if (rest <= 0n)
+        throw new Error(
+          `the bounty fund has ${usdg(chain.bountyFund)}, all that the manifest says. More could not be taken out again`,
+        );
+      return {
+        from: { role: "treasury", address: m.multisigs.treasury.address },
+        transactions: [
+          send(PINNED.usdg.address, iUSDGAbi, "approve", [a.router, rest]),
+          send(a.router, feeRouterAbi, "fundBounty", [rest]),
+        ],
+        notes: [`The fund then has ${usdg(BigInt(m.pool.bountyFund))}.`],
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+// ----------------------------------------------------------------------------------------------------------- a batch
+
+/** One multisig's transaction, and what anybody can send once `wait` seconds have passed. */
+export type Batch = {
+  name: string;
+  from: { role: string; address: Address };
+  transactions: Call[];
+  wait: bigint;
+  later: Call[];
+  /** The proposal in the timelock, if there is one. */
+  id: Hex | null;
+  /** What it does, as launch:read says it from the file. */
+  words: string[];
+  /** What the file does not show. */
+  notes: string[];
+};
+
+function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | null {
+  const factory = (name: string, args: readonly unknown[]) =>
+    send(a.factory, marketFactoryAbi, name, args);
+  switch (kind.name) {
+    case "pause":
+    case "resume":
+      return [factory("setListingPaused", [kind.name === "pause"])];
+    case "void":
+      return kind.markets.map((market) =>
+        factory("guardianVoid", [market, reasonHash(kind.reason)]),
+      );
+    case "skip":
+    case "unskip": {
+      const all = Object.entries(m.assets);
+      const stocks = kind.ticker === "all" ? all : all.filter(([ticker]) => ticker === kind.ticker);
+      if (stocks.length === 0) throw new Error(`${kind.ticker} is not in the manifest`);
+      if (!calendar.sessionFor(kind.day)) throw new Error(`${kind.day} is no trading day`);
+      const day = calendar.dayIdOf(kind.day);
+      const tokens = stocks.map(([, { token }]) => token);
+      return [factory("setSkip", [tokens, tokens.map(() => day), kind.name === "skip"])];
+    }
+    default:
+      return null;
+  }
+}
+
+export function buildBatch(
+  kind: Kind,
+  m: CompleteManifest,
+  a: Addresses,
+  manifestHash: Hex,
+  chain: ChainState,
+): Batch {
+  const known: Known = { addresses: a, stocks: m.assets };
+  const direct = (batch: Pick<Batch, "from" | "transactions" | "notes">): Batch => ({
+    ...{ name: kind.name, wait: 0n, later: [], id: null },
+    ...batch,
+    words: inWords(batch.transactions, batch.from.address, known),
+  });
+  const money = poolBatch(kind, m, a, chain);
+  if (money) return direct(money);
+  const guardian = { role: "guardian", address: m.multisigs.guardian.address };
+  const owner = { role: "owner", address: m.multisigs.owner.address };
+  const guarding = guardianCalls(kind, m, a);
+  if (guarding) return direct({ from: guardian, transactions: guarding, notes: [] });
+  const abi = timelock.timelockAbi;
+  if (kind.name === "cancel")
+    return direct({
+      from: kind.by === "owner" ? owner : guardian,
+      transactions: [send(a.timelock, abi, "cancel", [kind.id])],
+      notes: [`The ${kind.by === "owner" ? "guardian" : "owner"} multisig could do it as well.`],
+    });
+
+  const calls = timelockCalls(kind, m, a, chain);
+  if (calls.length === 0) throw new Error("nothing changes: there is no batch to make");
+  // Without a delay both go into one transaction of the multisig: if a call fails, nothing is left behind, not even the
+  // proposal, which anybody could execute at any later time.
+  const now = kind.name === "setup";
+  const { executionData, id } = proposal(calls, kind.name, manifestHash, now ? 0n : chain.block);
+  const propose = send(a.timelock, abi, "propose", [MODE, executionData, chain.delay]);
+  const execute = send(a.timelock, abi, "execute", [MODE, executionData]);
+  const transactions = now ? [propose, execute] : [propose];
+  return {
+    ...direct({ from: owner, transactions, notes: [] }),
+    ...{ wait: chain.delay, later: now ? [] : [execute], id },
+  };
+}
+
+// ------------------------------------------------------------------------------------------ Safe's Transaction Builder
+
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+/** How the builder writes a file down for its checksum (`serializeJSONObject` in its src/lib/checksum.ts). */
+function serialized(json: Json): string {
+  if (Array.isArray(json)) return `[${json.map(serialized).join(",")}]`;
+  if (typeof json !== "object" || json === null) return JSON.stringify(json);
+  const keys = Object.keys(json).sort();
+  return `{${JSON.stringify(keys)}${keys.map((k) => `${serialized(json[k] as Json)},`).join("")}}`;
+}
+
+type Method = {
+  name: string;
+  payable: boolean;
+  inputs: { name: string; type: string; internalType: string }[];
+};
+export type FileCall = {
+  to: Address;
+  value: string;
+  /** Null when the app makes the data itself, from the method and its values. */
+  data: Hex | null;
+  contractMethod: Method | null;
+  contractInputsValues: Record<string, string> | null;
+};
+export type BuilderFile = {
+  version: string;
+  chainId: string;
+  createdAt: number;
+  meta: {
+    name: string;
+    description: string;
+    txBuilderVersion: string;
+    createdFromSafeAddress: Address;
+    createdFromOwnerAddress: string;
+    checksum: Hex;
+  };
+  transactions: FileCall[];
+};
+export function checksumOf({ meta, ...file }: BuilderFile): Hex {
+  const { checksum: _, ...rest } = meta;
+  return keccak256(stringToHex(serialized({ ...file, meta: { ...rest, name: null } } as Json)));
+}
+
+/** A file that the builder opens without a warning. Calls with single values show their function and their arguments. */
+export function builderFile(
+  title: string,
+  words: readonly string[],
+  from: Address,
+  transactions: readonly Call[],
+  createdAt: number,
+): BuilderFile {
+  const file: BuilderFile = {
+    version: "1.0",
+    chainId: "4663",
+    createdAt,
+    meta: {
+      name: title,
+      description: words.join(" "),
+      txBuilderVersion: "1.18.0",
+      createdFromSafeAddress: getAddress(from),
+      createdFromOwnerAddress: "",
+      checksum: "0x",
+    },
+    transactions: transactions.map(({ to, data, method }) => {
+      const common = { to: getAddress(to), value: "0" };
+      if (!method) return { ...common, data, contractMethod: null, contractInputsValues: null };
+      const inputs = method.item.inputs.map(({ name = "", type, internalType = type }) => ({
+        ...{ name, type, internalType },
+      }));
+      return {
+        ...{ ...common, data: null },
+        contractMethod: { name: method.item.name, payable: false, inputs },
+        contractInputsValues: Object.fromEntries(
+          inputs.map(({ name }, i) => [name, String(method.args[i])]),
+        ),
+      };
+    }),
+  };
+  return { ...file, meta: { ...file.meta, checksum: checksumOf(file) } };
+}
+
+/** The call that the app makes of an entry of a file. */
+export function callOf({ to, data, contractMethod, contractInputsValues }: FileCall): Transaction {
+  if (data) return { to, data };
+  if (!contractMethod) throw new Error("a transaction has neither data nor a method");
+  const { name, inputs } = contractMethod;
+  const args = inputs.map((input) => {
+    const value = contractInputsValues?.[input.name];
+    if (value === undefined || !SIMPLE.test(input.type))
+      throw new Error(`${name}: the value of ${input.name} cannot be read`);
+    if (input.type === "bool") return value === "true";
+    return input.type.startsWith("uint") ? BigInt(value) : value;
+  });
+  const item = { type: "function", name, inputs, outputs: [], stateMutability: "nonpayable" };
+  return { to, data: encodeFunctionData({ abi: [item] as Abi, functionName: name, args }) };
+}
+
+// ------------------------------------------------------------------------------------------------------ command line
+
+export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path>]
+  owner      --setup              every setting of the manifest and the launch delay, proposed and executed at once
+             --budgets <canary|launch>
+                                  the stocks' budgets of the launch day, or the ones after it
+             --correct <canary|launch>
+                                  every setting that differs from the manifest, with these budgets
+             --final-delay        the timelock's final delay
+             --only tiers         the staking tiers, once staking is live
+  depositor  --test-deposit       10 USDG into the pool: the opening one, to see that shares arrive
+             --test-withdrawal    half of it back
+             --fund               the rest of the opening amount
+             --top-up <USDG>      more money for the pool, in whole USDG
+             --book               count USDG that was sent to the pool with a plain transfer
+             --withdraw <shares>  money out of the pool at once, from its free cash
+             --withdraw all       everything out, through the queue
+  treasury   --bounties           fill the fund that pays for listing and settling
+  guardian   --pause, --resume    no new markets, or new markets again
+             --cancel <id>        stop a proposal of the timelock; with --by owner the owner signs it
+             --skip <ticker|all> <day>, --unskip <ticker|all> <day>
+                                  a trading day that is not listed, such as 2027-03-10
+             --void <market>[,<market>] --reason "<text>"
+                                  end markets before their trading ends, with the reason that is published
+  anybody    --try --safe <address>
+                                  two calls that change nothing, for a throwaway Safe: how signing works`;
+
+/** Reads the command line; a text is what is wrong with it. */
+export function parseBatchArgs(
+  argv: readonly string[],
+): { kind: Kind; manifest: string | undefined } | string {
+  const kinds: Kind[] = [];
+  let manifest: string | undefined;
+  let reason: string | undefined;
+  let by: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] as string;
+    const next = () => argv[++i] ?? "";
+    const plain = PLAIN.find((name) => arg === `--${name}`);
+    if (plain) kinds.push({ name: plain });
+    else if (arg === "--manifest") {
+      manifest = next();
+      if (!manifest) return "--manifest needs a path";
+    } else if (arg === "--budgets" || arg === "--correct") {
+      const budgets = next();
+      if (budgets !== "canary" && budgets !== "launch") return `${arg} takes canary or launch`;
+      kinds.push({ name: arg === "--budgets" ? "budgets" : "correct", budgets });
+    } else if (arg === "--only") {
+      if (next() !== "tiers") return "--only takes tiers";
+      kinds.push({ name: "tiers" });
+    } else if (arg === "--top-up") {
+      const assets = next();
+      if (!/^[1-9][0-9]{0,6}$/.test(assets)) return "--top-up takes whole USDG, such as 1500";
+      kinds.push({ name: "top-up", amount: parseUnits(assets, 6) });
+    } else if (arg === "--withdraw") {
+      const shares = next();
+      if (shares !== "all" && !/^(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$/.test(shares))
+        return "--withdraw takes a number of pool shares, such as 1500 or 1500.25, or all";
+      const units = shares === "all" ? shares : parseUnits(shares, 6);
+      if (units === 0n) return "--withdraw takes more than 0 shares";
+      kinds.push({ name: "withdraw", shares: units });
+    } else if (arg === "--cancel") {
+      const id = next();
+      if (!isHash(id)) return "--cancel takes the id of a proposal, 0x and 64 digits";
+      kinds.push({ name: "cancel", id: id.toLowerCase() as Hex, by: "guardian" });
+    } else if (arg === "--by") by = next();
+    else if (arg === "--skip" || arg === "--unskip") {
+      const [ticker, day] = [next(), next()];
+      if (!/^(all|[A-Z][A-Z0-9.]*)$/.test(ticker) || !/^\d{4}-\d{2}-\d{2}$/.test(day))
+        return `${arg} takes a ticker, or all, and a day, such as ${arg} NVDA 2027-03-10`;
+      kinds.push({ name: arg === "--skip" ? "skip" : "unskip", ticker, day });
+    } else if (arg === "--void") {
+      const markets = next().split(",");
+      if (!markets.every((market) => isAddress(market)))
+        return "--void takes the address of a market, or several with commas between them";
+      const all = [...new Set(markets.map((market) => getAddress(market)))];
+      kinds.push({ name: "void", markets: all, reason: "" });
+    } else if (arg === "--reason") reason = next();
+    else return `unknown argument ${arg}`;
+  }
+  const [kind] = kinds;
+  if (!kind || kinds.length !== 1) return "say what the batch is for, one thing";
+  if (kind.name === "void") {
+    const problem = reasonProblem(reason ?? "");
+    if (problem) return `${problem}. Give it with --reason "<text>"`;
+    kind.reason = reason as string;
+  } else if (reason !== undefined) return "--reason goes with --void";
+  if (by !== undefined) {
+    if (kind.name !== "cancel" || (by !== "owner" && by !== "guardian"))
+      return "--by goes with --cancel, and takes owner or guardian";
+    kind.by = by;
+  }
+  return { kind, manifest };
+}

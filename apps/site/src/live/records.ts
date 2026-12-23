@@ -1,4 +1,5 @@
 // Status and stats wording (spec §9.1, §9.2): pure helpers for the status, stats and settlement views.
+import { KILL_CRITERIA } from "@closari/core";
 import { formatEther } from "viem";
 import type {
   AlertRow,
@@ -116,18 +117,22 @@ export function rateText(rate: number): string {
 
 const count = (n: number | undefined) => (n ?? 0).toLocaleString("en-US");
 
+/** The two stops are worded with the numbers the API evaluates them by (core's KILL_CRITERIA). */
 export function safetyRows(s: Stats["safety"]): [string, string][] {
+  const { dayVoids, voidLoss } = KILL_CRITERIA.safetyStops;
   const last = s.voidLossWindows[s.voidLossWindows.length - 1];
   const loss =
     last === undefined || BigInt(last.budget) === 0n
       ? "None counted"
-      : `${formatUsdg(BigInt(last.loss), 0)} of ${formatUsdg(BigInt(last.budget), 0)} from ${last.from}${last.over25 ? ", above 25%" : ""}`;
+      : `${formatUsdg(BigInt(last.loss), 0)} of ${formatUsdg(BigInt(last.budget), 0)} from ${last.from}${last.over25 ? `, above ${voidLoss.abovePct}%` : ""}`;
   return [
     [
-      "3-day day-void rule",
-      s.threeDayRule ? "On: day voids above 10% on 3 consecutive trading days" : "Off",
+      `${dayVoids.days}-day day-void rule`,
+      s.threeDayRule
+        ? `On: day voids above ${dayVoids.abovePct}% on ${dayVoids.days} consecutive trading days`
+        : "Off",
     ],
-    ["Void loss over the latest 5 trading days, of budgets", loss],
+    [`Void loss over the latest ${voidLoss.days} trading days, of budgets`, loss],
     ["I1 alerts (market cash below liability)", count(s.alerts.i1)],
     ["I2 alerts (market balance below its books)", count(s.alerts.i2)],
     ["Late-trade alerts (trade after trading ended)", count(s.alerts.lateTrade)],
