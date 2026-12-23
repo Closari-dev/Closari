@@ -650,7 +650,7 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --skip <ticker|all> <day>, --unskip <ticker|all> <day>
                                   a trading day that is not listed, such as 2027-03-10
              --void <market>[,<market>] --reason "<text>"
-                                  end markets before their trading ends, with the reason that is published
+                                  end markets before their trading ends; the reason is published right after
   anybody    --try --safe <address>
                                   two calls that change nothing, for a throwaway Safe: how signing works`;
 

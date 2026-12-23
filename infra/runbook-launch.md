@@ -170,7 +170,7 @@ Somebody who knows before 9:30 ET that a day will be void can take almost the wh
 | 2 to 5 | two signers of the guardian | `launch:read`, sign, execute. An unknown proposal comes before everything else: `--cancel <id>` |
 | 2 to 5 | whoever has it | `bun run launch:post-config` and `/api/v1/status`: is it the contracts, the money, or only the services? |
 | 5 to 10 | the host | Only the services: infra/README.md, "Alerts", has a line for each code. The contracts go on without the host, but somebody has to settle within two hours of the bell |
-| 5 to 10 | whoever decides | One plain sentence to the traders on the site or on X: what does not work, that open markets are paid by the contract, and when the next word comes. No cause before it is known |
+| 5 to 10 | whoever decides | One plain sentence to the traders on the site or on X, but not while an open market may still have to be voided (see "A void"): what does not work, that open markets are paid by the contract, and when the next word comes. No cause before it is known |
 
 All of these work at any time, also while a value is wrong, a proposal is pending, or the RPC refuses to search old blocks: they read only the newest state.
 
@@ -178,10 +178,19 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 | --- | --- | --- |
 | Something is wrong, stop new days | `launch:batch --pause` | guardian |
 | **An alert about a proposal that nobody can explain.** There is one hour | `launch:batch --cancel <id>`. The id is in the alert | guardian; or the owner, with `--by owner` |
-| An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. It prints the entry for `docs/guardian-voids.md`. Publish the entry, then sign. Every void has its reason there | guardian |
+| An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. **Tell nobody before it is executed**: see "A void" below | guardian |
 | The team wants its money out | 1. `--pause`. 2. `launch:batch --withdraw now`: as much as the free cash pays at once. 3. Only after 2 was executed: `launch:batch --withdraw all` for the rest, through the queue, paid after the next traded sweep or 24 hours. A file that was made earlier has the old number of shares and fails. **3 is final.** It cannot be taken back, and no new day is funded until it is paid | guardian, then treasury |
 | The RPC does not answer | Set the variable to the second provider's URL (`export RPC_4663=...`) and repeat the command | |
 | The owner multisig may be in other hands | Cancel every proposal, pause, take the money out. Whoever has the owner can propose again every time | guardian, treasury |
+
+**A void** pays every share its average price and gives the fees back. Whoever hears of it while trading is open buys the cheap side and gains for sure, with the pool's money. So the order is:
+
+1. No word outside the signers: no commit, no post, no sentence to the traders.
+2. All signers of the guardian come to one call with their devices ready. Only then is the file made and sent, read with `launch:read`, and its hash compared.
+3. Sign and execute at once. Safe's app shows a waiting transaction to everybody who looks at the multisig, from the first signature on: from there to the execution it has to be a minute, not an hour.
+4. Directly afterwards, publish the entry that the command printed in `docs/guardian-voids.md`, and tell the traders. Every void has its reason there. The hash on the chain shows that the reason was settled before.
+
+If a day has to be paused or left out as well, the void comes first: a pause makes people look for a reason. A `--pause` or a `--skip` by itself can be announced early. It touches no open market, and nobody gains from knowing it. Only do not give a reason that would also end a market which is open now.
 
 **A wrong value on the chain** is no emergency move, it takes an hour. Example: the close bounty should be 3 USDG instead of 2.
 

@@ -1183,7 +1183,14 @@ commit is pinned (M8 D2, D45).
   settlement needs a new contract (C30).
 - **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the launch template. Voids pay void prices, not
   cost. A void that is likely before the halt raises the value of pushing the void-window price (T13). Since C36 the halt
-  is hours before the bell, so a tie can no longer be seen coming while the market trades. The replay's manipulator trader measures this against M3's `test_void_lastMinutePush_unprofitable`.
+  is hours before the bell. A tie is then not certain while the market trades, but it can be likely: with the stock on a
+  strike at 9:29 ET the chance is about 13% to 17% for NVDA and 38% to 48% for SPY (a rough normal model, internal audit
+  of 2026-12-23). News in the last hour makes that an option for late buyers, because a void pays the average of sixty
+  minutes and gives the fees back. Measured at 140 USDG, with a price of 0.70 for 59 minutes and then 0.50: buying the side
+  that fell for 2 USDG pays from a void chance of 8.3% on, for 5 USDG from 10.1%, for 22 USDG from 19.1%. The loss stays
+  within the market's budget and is a part of what the pool is expected to lose. It is accepted for the launch stocks. SPY
+  and QQQ must not be listed with a band of 0.5%. The replay's manipulator trader measures a push of the price itself against
+  M3's `test_void_lastMinutePush_unprofitable`.
 - **Single source.** With no cross-check, a wrong but plausible answer within a factor of 2 settles. The guards catch
   zero answers and scaling errors. They catch an outage only when the last round is more than 87,300 s old at the bell
   (`STALE`) or the proxy cannot be read (`NO_PRICE`): a feed that stops a few hours before the bell settles on its last

@@ -661,7 +661,8 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
 - **USDG sent with a plain transfer** counts nowhere. `--book` calls `HousePool.bookTransfer()`, which only the depositor can,
   and which needs 1,000,000 shares: a normal deposit comes before it.
 - For the guardian: `--pause` and `--resume`, `--cancel <proposal>` (the owner can as well), `--skip` and `--unskip` a stock's day,
-  and `--void` with the reason that is published. A pause, a cancel, a skip, a void and a withdrawal are possible at any time,
+  and `--void` with a reason that is published directly after the void was executed, never before: whoever knows of a void while
+  trading is open buys the cheap side and gains for sure. A pause, a cancel, a skip, a void and a withdrawal are possible at any time,
   also while a value is wrong or a proposal is pending. They read only the newest state, so they do not depend on a search
   through the timelock's events, which the other commands make in parts of 100,000 blocks, or fewer if the RPC refuses.
   `--resume` is not possible at any time.

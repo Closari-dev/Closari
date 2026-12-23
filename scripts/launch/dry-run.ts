@@ -520,15 +520,22 @@ export async function dryRun(options: DryRun): Promise<void> {
         aside(`${trader} has ${usdg(await copy.usdgOf(trader))} left and holds shares`);
       expects(await bun("pool"), "all 9 traded markets", "nothing to do");
     });
-    await stage("The guardian voids one market, with a published reason", async () => {
-      const { written } = await sign(
-        "--void",
-        voided,
-        "--reason",
-        "A rehearsal, nothing happened.",
-      );
-      expects(written, "Publish this in docs/guardian-voids.md");
-    });
+    await stage(
+      "The guardian voids one market, and its reason is published afterwards",
+      async () => {
+        const { written } = await sign(
+          "--void",
+          voided,
+          "--reason",
+          "A rehearsal, nothing happened.",
+        );
+        expects(
+          written,
+          "TELL NOBODY",
+          "after it is executed, publish this in docs/guardian-voids.md",
+        );
+      },
+    );
     await clock(session.openTs);
     await stage("Trading ends when the session opens", async () => {
       const { side, args } = order("buy", 0, SHARE, 2_000_000n);

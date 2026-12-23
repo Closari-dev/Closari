@@ -733,10 +733,15 @@ describe("a guardian void", () => {
     const early = market({ address: y, haltTs: 1_798_464_600n });
     const steps = voidSteps([market(), early], REASON, NOW);
     expect(steps.filter((line) => line.startsWith("- **"))).toHaveLength(2);
-    expect(steps.at(-1)).toContain("before 2026-12-28T13:30:00Z");
-    expect(steps.findIndex((l) => l.startsWith("1. Publish"))).toBeLessThan(
-      steps.findIndex((l) => l.startsWith("2. Then sign")),
+    // Whoever reads the entry before the void is executed can trade on it.
+    const at = (start: string) => steps.findIndex((line) => line.startsWith(start));
+    expect(steps[at("1. ")]).toContain(
+      "Sign and execute without a pause, before 2026-12-28T13:30:00Z",
     );
+    expect(at("TELL NOBODY")).toBeGreaterThan(0);
+    expect(at("TELL NOBODY")).toBeLessThan(at("1. "));
+    expect(at("2. Directly after it is executed, publish this")).toBeGreaterThan(at("1. "));
+    expect(at("- **")).toBeGreaterThan(at("2. "));
   });
 
   test("is refused for another contract, after the end of trading, and twice", () => {
