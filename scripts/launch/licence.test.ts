@@ -43,11 +43,13 @@ describe("the licence of the contracts", () => {
   });
 
   test("changed nothing but the first line of the reviewed sources", () => {
-    const { tree, sourcesSha256 } = readFrozen();
+    const { tree, sourcesSha256, history } = readFrozen();
     expect(sourcesHash()).toBe(sourcesSha256);
     const git = Bun.spawnSync(["git", "rev-parse", "HEAD:contracts/src"], {
       cwd: `${CONTRACTS_DIR}/..`,
     });
     expect(git.stdout.toString().trim()).toBe(tree);
+    // The newest entry says why these are the frozen sources.
+    expect(history.at(-1)?.tree).toBe(tree);
   });
 });

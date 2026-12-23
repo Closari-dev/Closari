@@ -4,8 +4,8 @@
     "runtime": "0xdd36a57d43afd297366556e18c5b493d6556bf524a4f8458560cd10a20ff89c7"
   },
   "MarketSettlement": {
-    "creation": "0x3ec1f7dfaa7e79e7d29bacbc92499c9ff5d7c2b07b989c1b31d49ed72c6cbcad",
-    "runtime": "0x958c27615cdbd7c3d656017d9e727e827815639f81101177992dea0869f4b5fe"
+    "creation": "0x761b739e807892b14b84b3b6deabb6f5b3b4c7fc4cc8afb4e78b8bea4059fca6",
+    "runtime": "0xab3c260e5c108f366f9e7cc47173c0612aa11c611e7c4a9bf63afe55a8ea1b8a"
   },
   "LMSRMarket": {
     "creation": "0x9f574277fe7cf00c6cb00e29d4d9adc938b6a3ae6bffcab9bb61438600879dd1",
@@ -40,8 +40,8 @@
     "runtime": "0x20dcb3b36cfeb768cc69538c2fa2d70982119f04b2a47e8af20e26ee471c75f2"
   },
   "DeployMainnet": {
-    "creation": "0x731ae022e94ae41bf6f422f6cc4d170d539e10335a27087ddffb092a13c7d172",
-    "runtime": "0x831f0bf610c890a7ad34fcac95a0f7c892a176c2692286ede5a1ecd954dde391"
+    "creation": "0xf263ba1f2b18d85a3166c598e49b7c761dbe42179f97c64b52477020707d3f1d",
+    "runtime": "0xb36fa99781b64e77d6ccd7bfc916aa5d3422e6e18aa568fc8a6b8dc38ade8237"
   },
   "ClsrStaking": {
     "creation": "0x61a5df2ef04a8ede118c63132c9459da6077287482e4c921567cb8c7ed510961",

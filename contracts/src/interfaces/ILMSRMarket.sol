@@ -120,7 +120,9 @@ interface ILMSRMarket {
     function resolve(uint8 winner, int64 settlePrice8) external;
     /// @notice GUARDIAN (9) only from the factory, before haltTs. TIE_ZONE, CORP_ACTION, ORACLE_PAUSED, NO_PRICE,
     ///         BAD_PRICE and STALE (3, 4, 5, 6, 8, 10) only from the oracle, at or after haltTs. 0, the retired
-    ///         CONF_WIDE, DIVERGENCE and NO_OPEN (1, 2, 7) and anything above 10 revert BadReason.
+    ///         CONF_WIDE, DIVERGENCE and NO_OPEN (1, 2, 7) and anything above 10 revert BadReason. Void prices:
+    ///         CORP_ACTION pays the opening prices (Config.priorWad), GUARDIAN the averages over the market's life,
+    ///         every other reason the averages of the hour before haltTs.
     function voidMarket(uint8 reason) external;
 
     function claim(address account) external returns (uint256 paid);
