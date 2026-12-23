@@ -497,14 +497,7 @@ function Desk({
     reloadAcct();
     reloadDetail();
     reloadTrades();
-    setRefresh((n) => n + 1);
   }, [reloadTick, reloadAcct, reloadDetail, reloadTrades]);
-  const seenStale = useRef(staleTick);
-  useEffect(() => {
-    if (seenStale.current === staleTick) return;
-    seenStale.current = staleTick;
-    setRefresh((n) => n + 1);
-  }, [staleTick]);
   useEffect(() => {
     if (notice) setTab("Positions");
   }, [notice]);
@@ -678,6 +671,7 @@ function Desk({
             held={held}
             next={next}
             refresh={refresh}
+            renew={reloadTick + staleTick}
             notice={notice}
             onReview={(r) => onReview({ r, view })}
           />

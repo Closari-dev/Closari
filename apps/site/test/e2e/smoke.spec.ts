@@ -309,8 +309,10 @@ test("2d. a burst of somebody's trades: on the chart from the stream, with hardl
   test.setTimeout(150_000);
   const market = (await strikeOf("SPY")).address;
   const asked: string[] = [];
+  const quotes: string[] = [];
   page.on("request", (r) => {
     if (/\/history\?/.test(r.url())) asked.push(r.url());
+    if (/\/quote\?/.test(r.url())) quotes.push(r.url());
   });
   await page.goto("/terminal/spy");
   await expect(page.getByText("No trades yet")).toBeVisible({ timeout: 30_000 });
@@ -352,6 +354,8 @@ test("2d. a burst of somebody's trades: on the chart from the stream, with hardl
   };
 
   asked.length = 0;
+  quotes.length = 0;
+  const began = Date.now();
   await trade(25);
   await expect(page.getByText("No trades yet")).toHaveCount(0);
   const chart = page.getByRole("slider", { name: "Explore the price history" });
@@ -360,6 +364,9 @@ test("2d. a burst of somebody's trades: on the chart from the stream, with hardl
   // One when the pace allows it, and one after the last trade if that came later.
   expect(asked.length).toBeGreaterThanOrEqual(1);
   expect(asked.length).toBeLessThanOrEqual(3);
+  // The quote follows the prices every three seconds at most.
+  expect(quotes.length).toBeGreaterThanOrEqual(1);
+  expect(quotes.length).toBeLessThanOrEqual(1 + Math.ceil((Date.now() - began) / 3_000));
 
   // A hidden tab asks for nothing until it is seen again.
   const show = (state: "hidden" | "visible") =>
@@ -370,11 +377,12 @@ test("2d. a burst of somebody's trades: on the chart from the stream, with hardl
   await page.waitForTimeout(16_000);
   await show("hidden");
   asked.length = 0;
+  quotes.length = 0;
   await trade(3);
-  await page.waitForTimeout(3_000);
-  expect(asked).toHaveLength(0);
+  await page.waitForTimeout(4_000);
+  expect([asked, quotes]).toEqual([[], []]);
   await show("visible");
-  await expect.poll(() => asked.length, { timeout: 5_000 }).toBe(1);
+  await expect.poll(() => [asked.length, quotes.length], { timeout: 5_000 }).toEqual([1, 1]);
 });
 
 test("2e. the API is out of patience (429) for the history: asked again after a wait, and the chart comes", async ({
@@ -396,6 +404,67 @@ test("2e. the API is out of patience (429) for the history: asked again after a 
   expect(b - a).toBeGreaterThan(4_500);
   expect(c - b).toBeGreaterThan(9_000);
   await expect(page.getByText("No trades yet")).toBeVisible();
+});
+
+test("2f. no quote for now (429): the ticket keeps its last one and says so; the review keeps the limit of the ticket", async ({
+  page,
+}) => {
+  expectNoise(/status of 429/, "Chrome logs the refused quotes as failed loads");
+  await openTerminal(page);
+  const t = ticket(page);
+  await t.getByRole("button", { name: /^Yes/ }).click();
+  await t.getByLabel("Shares to buy").fill("10");
+  const cta = t.getByRole("button", { name: "Review buy" });
+  await expect(cta).toBeEnabled({ timeout: 30_000 });
+  await expect(t.getByText(/Quote at block \d+$/)).toBeVisible();
+  const limit = (await t.locator(".ticket-balance b").textContent()) ?? "none";
+
+  // What the API says to a quote: "refuse", or its own answer with the total changed by this many percent.
+  let mode: "refuse" | number = "refuse";
+  await page.route(/\/v1\/markets\/0x[0-9a-fA-F]{40}\/quote/, async (route) => {
+    if (mode === "refuse")
+      return route.fulfill({
+        status: 429,
+        json: { error: { code: "RATE_LIMITED", message: "raw words of the API" } },
+      });
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: { total: string } };
+    const total = (BigInt(body.data.total) * BigInt(10_000 + mode)) / 10_000n;
+    await route.fulfill({
+      response,
+      json: { ...body, data: { ...body.data, total: String(total) } },
+    });
+  });
+  // The slippage asks for a quote and keeps the order: the last quote stays.
+  await t.getByLabel("Price limit (slippage)").fill("51");
+  await t.getByLabel("Price limit (slippage)").fill("50");
+  await expect(
+    t.getByText(/Quote at block \d+, a little old\. A new one is on its way\./),
+  ).toBeVisible();
+  await expect(cta).toBeEnabled();
+  await expect(page.getByText(/raw words|Too many requests/)).toHaveCount(0);
+
+  const r = review(page);
+  const open = async (next: "refuse" | number) => {
+    mode = next;
+    await cta.click();
+    await expect(r).toContainText(limit);
+  };
+  await open("refuse");
+  await expect(r).toContainText(", a little old");
+  await expect(r.getByRole("button", { name: "Confirm buy" })).toBeEnabled();
+  await r.getByRole("button", { name: "Close review" }).click();
+  // Slightly dearer, within the limit: the numbers follow, the limit does not.
+  await open(20);
+  await expect(r).not.toContainText("a little old");
+  await expect(r.getByRole("button", { name: "Confirm buy" })).toBeEnabled();
+  await r.getByRole("button", { name: "Close review" }).click();
+  // Dearer than the limit: no confirmation.
+  await open(200);
+  await expect(r).toContainText("The price has moved past your limit. Review a new quote.");
+  await expect(r.getByRole("button", { name: "Confirm buy" })).toHaveCount(0);
+  await r.getByRole("button", { name: "Review a new quote" }).click();
+  await expect(r).toBeHidden();
 });
 
 test("3. buy 10 Yes through the relay; outcome 1 on chain; the portfolio lists it", async ({
