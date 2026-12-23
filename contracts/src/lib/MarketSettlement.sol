@@ -26,6 +26,8 @@ interface IMarketSelf {
 library MarketSettlement {
     using SafeTransferLib for address;
 
+    uint8 private constant CORP_ACTION = 4; // ISettlementOracle.VoidReason.CORP_ACTION
+
     /// @notice Every `initialize` check (M2 + the M3 deferred self-checks, M3 spec §8). Returns min_i priorWad[i].
     function validateConfig(ILMSRMarket.Config calldata c, address pool, address oracle)
         public
@@ -68,9 +70,10 @@ library MarketSettlement {
         }
     }
 
-    /// @notice Void prices and the reserve for the calling market (M3 spec §5). Runs by DELEGATECALL, so
-    ///         address(this) is the market and its public views are read by self-call. Window: a guardian void uses
-    ///         [createdTs, now] with c0 = 0; every other void uses [checkpoint 0, haltTs]. w == 0 gives the prior.
+    /// @notice Average void prices and the reserve for the calling market (M3 spec §5). CORP_ACTION does not come here
+    ///         (see voidFinal). Runs by DELEGATECALL, so address(this) is the market and its public views are read by
+    ///         self-call. Window: a guardian void uses [createdTs, now] with c0 = 0; every other void uses
+    ///         [checkpoint 0, haltTs]. w == 0 gives the prior.
     function voidOutcome(bool guardian, uint256[] memory t) public view returns (uint256[] memory v, uint256 reserve) {
         ILMSRMarket m = ILMSRMarket(address(this));
         ILMSRMarket.Config memory c = m.config();
@@ -101,7 +104,16 @@ library MarketSettlement {
             t[i] = (x[i] - x0[i]) / 1e12;
         }
         uint256[] memory v;
-        (v, reserve) = voidOutcome(reason == 9, t);
+        if (reason == CORP_ACTION) {
+            // Ex-dates are public, and once the token shows its step nobody can trade: a price pushed just before
+            // it would stand through the whole window and be paid. No trade moves the opening prices. The pool gets
+            // its whole budget back: the cost function is convex and priorWad is its slope at the start, so buyers
+            // have paid at least Σ t_i · priorWad_i, and each trade leaves a spare unit for the reserve's rounding.
+            v = ILMSRMarket(address(this)).config().priorWad;
+            reserve = voidReserve(t, v);
+        } else {
+            (v, reserve) = voidOutcome(reason == 9, t);
+        }
         for (uint256 i; i < v.length; ++i) {
             vs[i] = uint64(v[i]); // each ≤ 1e18 < 2^64
         }

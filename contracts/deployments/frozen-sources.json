@@ -1,5 +1,22 @@
 {
-  "tree": "0797b4505a1dd29f25f24f052a5bc2128b579485",
-  "reviewedTree": "fe78a753a6a09590b2d57d8751bb7df2c2c17d3a",
-  "sourcesSha256": "3359b0b49403bc3d10cf632b0d7f1a590fb6bb6e20f47aaa62651bf1535b9a6e"
+  "tree": "8f7923ebbcea36ac41dbbfacbf8241c63df901fe",
+  "reviewedTree": "8f7923ebbcea36ac41dbbfacbf8241c63df901fe",
+  "sourcesSha256": "c7d0048d8c002886ef4334a04b209ca2bc05efc606e66834762abc7311a457e2",
+  "history": [
+    {
+      "tree": "fe78a753a6a09590b2d57d8751bb7df2c2c17d3a",
+      "date": "2026-12-23",
+      "reason": "the launch version (M9), frozen after its review"
+    },
+    {
+      "tree": "0797b4505a1dd29f25f24f052a5bc2128b579485",
+      "date": "2026-12-23",
+      "reason": "the licence line of each file, nothing else"
+    },
+    {
+      "tree": "8f7923ebbcea36ac41dbbfacbf8241c63df901fe",
+      "date": "2026-12-23",
+      "reason": "one change of behaviour: a corporate action voids at the opening prices (audit finding M-1, spec C41). A replay of the trees before it does not count"
+    }
+  ]
 }

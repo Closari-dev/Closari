@@ -184,6 +184,7 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 | --- | --- | --- |
 | Something is wrong, stop new days | `launch:batch --pause` | guardian |
 | **An alert about a proposal that nobody can explain.** There is one hour | `launch:batch --cancel <id>`. The id is in the alert | guardian; or the owner, with `--by owner` |
+| A listed stock's token has made its step (dividend, split) and the day is open | Nothing. **No guardian void after a step**: it would pay the averages, pushed prices included. The day voids by itself at settlement, at the opening prices | |
 | An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. **Tell nobody before it is executed**: see "A void" below | guardian |
 | The team wants its money out | 1. `--pause`. 2. `launch:batch --withdraw now`: as much as the free cash pays at once. 3. Only after 2 was executed: `launch:batch --withdraw all` for the rest, through the queue, paid after the next traded sweep or 24 hours. A file that was made earlier has the old number of shares and fails. **3 is final.** It cannot be taken back, and no new day is funded until it is paid | guardian, then treasury |
 | The RPC does not answer | Set the variable to the second provider's URL (`export RPC_4663=...`) and repeat the command | |

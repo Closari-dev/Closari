@@ -51,6 +51,7 @@ export type MarketResult = {
   iso: string;
   kind: settlement.KindName;
   budget: number;
+  outcome: Outcome;
   voided: boolean;
   /** USDG. The pool's result before fees is also the traders' loss before fees. */
   poolBeforeFees: number;
@@ -141,7 +142,8 @@ class Market {
     return Number(costWad(end, this.bWad).sub(costWad(this.x0Wad, this.bWad)).div("1e18"));
   }
 
-  /** The average price of each outcome from `from` to `to`: what a share of a void market pays. */
+  /** The average price of each outcome from `from` to `to`: what a share of a void market pays, except after a corporate
+   *  action. */
   average(from: number, to: number): number[] {
     const sum = this.sold.map(() => 0);
     this.path.forEach(({ ts, p }, i) => {
@@ -315,9 +317,12 @@ function simulateMarket(
   uninformedUpTo(haltTs);
 
   const voided = typeof market.outcome !== "number";
-  const pays = voided
-    ? m.average(haltTs - VOID_WINDOW, haltTs)
-    : floored.map((_, k) => (k === market.outcome ? 1 : 0));
+  // MarketSettlement.voidFinal: a corporate action pays the opening prices, any other void the averages.
+  const pays = !voided
+    ? floored.map((_, k) => (k === market.outcome ? 1 : 0))
+    : market.outcome === "CORP_ACTION"
+      ? floored
+      : m.average(haltTs - VOID_WINDOW, haltTs);
   const owed = (held: readonly number[]) =>
     held.reduce((a, shares, k) => a + shares * (pays[k] as number), 0);
   const received = m.received();
@@ -333,6 +338,7 @@ function simulateMarket(
     iso,
     kind: market.kind,
     budget,
+    outcome: market.outcome,
     voided,
     poolBeforeFees: received - payout,
     poolFees: voided ? 0 : fees * POOL_FEE_SHARE,

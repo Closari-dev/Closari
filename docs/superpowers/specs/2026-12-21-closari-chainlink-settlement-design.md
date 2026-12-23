@@ -114,6 +114,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C38 | One depositor | Only `HousePool.depositor()` may deposit, as `msg.sender` of `deposit` or as `from` of `depositWithAuthorization`; everybody else gets `NotDepositor`. It is a constructor argument and cannot be changed. The team funds the pool. Shares, exits and the queue stay as they were | M7 §3.4 (anyone); launch decision, 2026-12-23 |
 | C39 | Budget cap | The hard cap of `maxBudgetBps` is 500 (one market may take up to 5% of the pool). It holds for a pool that its own team funds: a pool open to others must not use this version's limits without a new decision | M7 §3.1 (200); launch decision, 2026-12-23 |
 | C40 | USDG sent by a plain transfer | `HousePool.bookTransfer()`, for the depositor only, books it as the pool's cash and mints no shares. It needs at least 1e6 shares (`TooFewShares`) and something to book (`ZeroAmount`). The team always leaves at least 1,000,000 shares in the pool. §8.1 | such USDG was lost; launch decision, 2026-12-23 |
+| C41 | Void prices of a corporate action | `CORP_ACTION` pays every share its market's opening price (`priorWad`), with the fees back. Every other reason pays what it paid. §8.2 | M3 §5 (the averages of the hour before the halt); audit of 2026-12-23, M-1; decided by the user the same day |
 
 ## 4. The close rule
 
@@ -257,7 +258,8 @@ whose 1.1 KB headroom was an M8 risk. Bringing UP/DOWN back needs a precise open
 The feed only moves on 0.5% steps, so the market price at the bell lies within about 0.5% of `S`. If a strike is
 more than that from `S`, the true price at the bell is on the same side of it as `S`, and the outcome is what a
 precise price would have given. Inside the band the answer is uncertain, so the market voids and every position is
-paid at the void prices of M3 §5 (the 60-minute time-weighted average before `haltTs`, with fees refunded). The
+paid at the void prices of M3 §5 (the 60-minute time-weighted average before `haltTs`, with fees refunded; a corporate
+action pays otherwise, §8.2). The
 void and refund mechanics are unchanged.
 
 ### 6.2 Rule and parameters
@@ -433,7 +435,7 @@ calendar are unchanged.
 |---|---|---|
 | Latest listing | before 8:30 | before 8:30 |
 | Fee ramp | 9:00 to 9:30 | 9:00 to 9:30 |
-| Void average (all voids except the guardian's) | 8:30 to 9:30 | 8:30 to 9:30 |
+| Void average (all voids but the guardian's and a corporate action's) | 8:30 to 9:30 | 8:30 to 9:30 |
 | Trading ends (`haltTs`) | 9:30 | 9:30 |
 | Pool deposits closed, once a market has traded | from 9:00 until the last traded sweep | the same |
 | Bell | 16:00 | 13:00 |
@@ -485,6 +487,48 @@ market can lose is its budget, whatever the pool's size (M2 §3), so the cap dec
 whether it can pay: with the limits at 500 and 5,000, a pool lists a whole day while it holds at least 20 budgets and
 twice what the day takes. A bad day can take up to half of such a pool. That is the team's own money here. It would not be right for a pool that takes other people's
 money, which is why the limits of this version must not be used for one without a new decision.
+
+### 8.2 A corporate action pays the opening prices (C41)
+
+**Why.** Ex-dates are public. The issuer changes the token's multiplier on the evening before, after that day was listed,
+and from that second the contract refuses every trade (I16). Whoever pushed the prices a minute earlier was paid at the
+pushed price: nobody could trade it back, and it stood through the whole void window. With the launch template and 140
+USDG a market, one ordinary trader and one attacker (`test/DividendEve.t.sol`):
+
+| USDG | Attacker | Ordinary trader | Pool |
+|---|---|---|---|
+| Averages, nobody pushes | 0 | +54.63 | −54.63 |
+| Averages, a push a minute before the step | +615.35 | −243.75 | −371.59 |
+| Opening prices, nobody pushes | 0 | −62.09 | +62.09 |
+| Opening prices, the same push | −707.35 | −62.09 | +769.45 |
+
+**The rule.** `MarketSettlement.voidFinal` stores `priorWad` as the void prices when the reason is `CORP_ACTION`. No trade
+moves those. Fees come back in full.
+
+**The pool always gets its whole budget back.** The cost function is convex and the opening prices are its slope at the
+start, so for any trades the buyers together have paid at least `Σ t_i × priorWad_i`, where `t_i` are the shares they hold.
+The rounding goes the same way: `priorWad` sums to 1e18 exactly (`validateConfig`), the reserve rounds up by less than one
+unit for each outcome, and every trade leaves at least one unit in the market. Claims round down, from the same stored
+prices, and the fees come only from their own escrow, which nobody pulls from a void market. The reserve can be up to
+`n − 1` units above the largest liability that the pool counted (`sumWorst`), as with every other void.
+
+**Who pays instead.** Buyers who paid more than the opening price lose the difference, and the pool gains it. That is the
+price of the rule for an honest late buyer. It also leaves one way to gain: when the price has moved, somebody who foresees
+the step buys the side that trades under its opening price. In the test an ordinary trader had bought the likely side up
+to 93%; the other gained 121.41 USDG at 140 a market, and 216.81 at 250. The trader loses the same 188.17 (336.02 at 250)
+either way; what the other does not take goes to the pool. The cure for that is to list such a day after its step.
+
+**What still pays averages**, also on a day with a step:
+
+- `GUARDIAN`: the averages over the whole life, frozen hours included (the same push gains 168 USDG when the guardian
+  voids at 8:30 ET). The team funds the pool and must not be able to choose the opening prices, so this stays, and the
+  guardian does not void a day after its step.
+- `NO_PRICE` through `voidExpired`, which does not look at the multiplier (the push gains the full 615 USDG). One
+  `settleClose` within two hours of the bell prevents it, anybody can send it, and the keeper does so at 16:05:01.
+- `ORACLE_PAUSED` (615 USDG): when the issuer pauses the token's oracle before the open, the pause lasts until settlement,
+  and no change of the multiplier has happened or is staged up to an hour after the bell. With such a change the reason is
+  `CORP_ACTION`, because the oracle looks at the multiplier before the pause. In 30 recorded days no pause was seen in 720
+  readings of twelve tokens, at listing and at settlement.
 
 ## 9. Contract changes
 
@@ -781,6 +825,17 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
   market's `haltTs`: trading ends then.
 - Why: the comment was wrong after the entry before this one (review of the launch version).
 - Affects: nobody; readers of the source.
+
+#### 2026-12-23 — ILMSRMarket.voidMarket: a corporate action pays the opening prices
+
+- Change: behaviour and NatSpec, no ABI change. `voidMarket(CORP_ACTION)` stores `priorWad` as the void prices instead of
+  the averages of the hour before the halt. Fees are refunded as before, `Voided` and `finalInfo()` carry the prices as
+  before, and every other reason pays what it paid.
+- Why: ex-dates are public, and once the token shows its step nobody can trade. A price pushed just before the step stood
+  through the whole window and was paid, by the pool and by other traders (audit of 2026-12-23, M-1; decided by the user
+  the same day; Chainlink settlement spec §8.2, C41).
+- Affects: M5a (it stores the emitted prices, no change), M5b and M6 texts that say that every void pays the average, M8a
+  replay (the simulated payout of corporate-action days), M8 deploy (the code hash of `MarketSettlement`).
 
 ## 11. Off-chain changes
 

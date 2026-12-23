@@ -442,3 +442,14 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
   market's `haltTs`: trading ends then.
 - Why: the comment was wrong after the entry before this one (review of the launch version).
 - Affects: nobody; readers of the source.
+
+### 2026-12-23 — ILMSRMarket.voidMarket: a corporate action pays the opening prices
+
+- Change: behaviour and NatSpec, no ABI change. `voidMarket(CORP_ACTION)` stores `priorWad` as the void prices instead of
+  the averages of the hour before the halt. Fees are refunded as before, `Voided` and `finalInfo()` carry the prices as
+  before, and every other reason pays what it paid.
+- Why: ex-dates are public, and once the token shows its step nobody can trade. A price pushed just before the step stood
+  through the whole window and was paid, by the pool and by other traders (audit of 2026-12-23, M-1; decided by the user
+  the same day; Chainlink settlement spec §8.2, C41).
+- Affects: M5a (it stores the emitted prices, no change), M5b and M6 texts that say that every void pays the average, M8a
+  replay (the simulated payout of corporate-action days), M8 deploy (the code hash of `MarketSettlement`).
