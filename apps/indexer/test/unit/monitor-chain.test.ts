@@ -31,6 +31,8 @@ describe("monitor reads", () => {
       effectiveAt: 1n,
     });
     expect(calls.map((x) => x.blockNumber)).toEqual([11n, 11n, 11n]);
+    await c.oraclePaused?.(A(3), 12n);
+    expect(calls.at(-1)).toMatchObject({ functionName: "oraclePaused", blockNumber: 12n });
   });
 });
 

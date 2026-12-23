@@ -71,6 +71,7 @@ describe("ALERT_CODES", () => {
         "noDayFinal",
         "lateSettlement",
         "guardianVoid",
+        "oraclePausedTrading",
         "feedUnreadable",
         "feedAccessController",
         "feedPhaseChange",

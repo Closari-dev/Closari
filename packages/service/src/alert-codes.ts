@@ -207,6 +207,22 @@ export const ALERT_CODES = {
     action:
       "Check the feed's deviation threshold at Chainlink, and widen the asset's tie band through the timelock if the threshold has changed.",
   },
+  oraclePausedTrading: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The price oracle of a stock token is paused before the end of trading, and the stock has markets. Nobody can trade in them while it is. If the pause lasts until the settlement, the day is void at the average prices of the hour before the open, and prices that somebody pushed just before the pause are paid. The alert names the markets.",
+    action:
+      'Have the guardian void this stock\'s markets within three hours of the pause, and before 9:30 ET at the latest (`bun run launch:batch --void <market>,<market> --reason "<text>"`), unless a dividend or split step has been applied: then no void.',
+  },
+  oraclePaused: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The price oracle of a stock token is paused while a day of the stock is not settled, and no guardian void is called for: trading has ended, or a dividend or split step voids the day anyway.",
+    action:
+      "Watch whether the pause ends before the settlement, five minutes after the bell; if it does not, the day is void and every market pays its void prices.",
+  },
   multiplierPending: {
     severity: "warn",
     raisedBy: ["monitor"],
