@@ -1,19 +1,21 @@
 // The country map's converter (infra/shared-host/production/country). The rest of it needs systemd and nginx: rehearse.sh runs that.
 import { describe, expect, test } from "bun:test";
 import {
+  answer,
   coarse,
   convert,
-  merge,
-  networks,
+  type Maps,
   parse,
+  type Range,
   release,
-  treeBytes,
+  twoSteps,
   unknownShare,
   unpack,
+  verify,
 } from "../../infra/shared-host/production/country/convert.ts";
 
 const all = { rows: 1, countries: 1, unknown: 1 };
-const lines = (csv: string, budget?: number) => convert(csv, all, budget).lines;
+const lines = (csv: string) => [...convert(csv, all).lines()];
 const ff = (n: number) => ":ffff".repeat(n);
 
 describe("the publisher's rows", () => {
@@ -32,8 +34,8 @@ describe("the publisher's rows", () => {
     ).toEqual([
       "4 1.0.0.0-1.0.3.255 AU",
       "4 1.0.5.0-1.0.5.255 US",
-      "6 2001:620::/32 CH",
-      "6 2a01:4f8::/31 DE",
+      "6 32.1.6.32-32.1.6.32 CH",
+      "6 42.1.4.248-42.1.4.249 DE",
     ]);
   });
 
@@ -59,7 +61,7 @@ describe("the publisher's rows", () => {
     expect(() => convert(csv, { ...all, rows: 4 })).toThrow("only 3 rows");
     expect(() => convert(csv, { ...all, countries: 2 })).toThrow("only 1 countries");
     expect(() => convert(csv, { ...all, unknown: 0.1 })).toThrow("have no country");
-    expect(convert(csv, all).lines.length).toBe(2);
+    expect(lines(csv).length).toBe(3);
   });
 });
 
@@ -72,7 +74,10 @@ test("the unknown share counts public addresses only", () => {
   expect(share > 0.42 && share < 0.45).toBe(true);
 });
 
-describe("IPv6 in networks of one size", () => {
+/** The number of the /48 in which an address is. */
+const unit = (a: number, b: number, c = 0) => (a * 65_536 + b) * 65_536 + c;
+
+describe("IPv6", () => {
   const rows = parse(
     [
       "2001:db8::,2001:db8:0:7fff:ffff:ffff:ffff:ffff,DE",
@@ -81,69 +86,97 @@ describe("IPv6 in networks of one size", () => {
       "2001:db8:2::,2001:db8:3:ffff:ffff:ffff:ffff:ffff,JP",
     ].join("\n"),
   );
-  test("one that two countries share is unknown; one with a single country has that one", () => {
-    const { ranges, shared } = coarse(rows, 48);
-    expect(shared).toBe(1);
-    const unit = 0x20010db8 * 65_536;
+  const net = unit(0x2001, 0xdb8);
+  test("a /48 that two countries share is unknown; one with a single country has that one", () => {
+    const { ranges, shared } = coarse(rows);
+    expect([...shared]).toEqual([net]);
     expect(ranges).toEqual([
-      { from: unit + 1, to: unit + 1, country: "IT" },
-      { from: unit + 2, to: unit + 3, country: "JP" },
+      { from: net + 1, to: net + 1, country: "IT" },
+      { from: net + 2, to: net + 3, country: "JP" },
     ]);
   });
 
   test("a range inside one network, and one with both ends cut, lose nothing", () => {
     const cut = parse("2001:db8:0:1::,2001:db8:2:1:ffff:ffff:ffff:ffff,DE");
-    const unit = 0x20010db8 * 65_536;
-    expect(coarse(cut, 48).ranges).toEqual([{ from: unit, to: unit + 2, country: "DE" }]);
-    expect(coarse(parse("2001:db8::1,2001:db8::2,DE"), 48).ranges).toEqual([
-      { from: unit, to: unit, country: "DE" },
+    expect(coarse(cut).ranges).toEqual([{ from: net, to: net + 2, country: "DE" }]);
+    expect(coarse(parse("2001:db8::1,2001:db8::2,DE")).ranges).toEqual([
+      { from: net, to: net, country: "DE" },
     ]);
   });
 
-  test("the networks cover exactly the ranges, for any range", () => {
+  test("only public addresses have a country, whatever the file says", () => {
+    const csv = `1::,2001:db8${ff(6)},US\n3fff::,ffff${ff(7)},CH`;
+    const { ranges } = coarse(parse(csv));
+    expect(ranges).toEqual([
+      { from: unit(0x2000, 0), to: net + 65_535, country: "US" },
+      { from: unit(0x3fff, 0), to: unit(0x3fff, 0xffff, 0xffff), country: "CH" },
+    ]);
+  });
+
+  test("a divided /32 gets a number, and its parts are looked up under it", () => {
+    const csv = `1.0.0.0,1.0.0.255,US\n2a01:4f8::,2a01:4f8:7fff${ff(5)},DE\n2a01:4f8:8000::,2a01:4fa:0${ff(5)},FR`;
+    expect(lines(csv)).toEqual([
+      "4 1.0.0.0-1.0.0.255 US",
+      "6 42.1.4.248-42.1.4.248 0001",
+      "6 42.1.4.249-42.1.4.249 FR",
+      "6 42.1.4.250-42.1.4.250 0002",
+      "7 0.1.0.0-0.1.127.255 DE",
+      // Two numbers in a row, one country: one line.
+      "7 0.1.128.0-0.2.0.0 FR",
+    ]);
+  });
+
+  test("the two steps answer as the ranges do, for any ranges", () => {
     let seed = 7;
     const random = (n: number) => {
       seed = (seed * 48_271) % 2_147_483_647;
       return seed % n;
     };
-    for (let i = 0; i < 300; i++) {
-      const from = random(4096);
-      const to = from + random(4096 - from);
-      let at = from;
-      for (const n of networks([{ from, to, country: "DE" }], 12)) {
-        expect(n.at).toBe(at);
-        expect(n.at % 2 ** (12 - n.len)).toBe(0);
-        at += 2 ** (12 - n.len);
+    for (let round = 0; round < 40; round++) {
+      const ranges: Range[] = [];
+      let at = unit(0x2a01, random(9));
+      const ends: number[] = [at];
+      for (let i = 0; i < 60; i++) {
+        // Sizes around a /32, starting and ending on its edges and beside them; some gaps.
+        const to =
+          at + [random(9), 65_535, 65_536, random(400_000), 131_071 - (at % 65_536)][random(5)] ??
+          0;
+        if (random(4) !== 0)
+          ranges.push({ from: at, to, country: ["DE", "FR", "US"][random(3)] ?? "US" });
+        at = to + 1 + (random(3) === 0 ? random(70_000) : 0);
+        ends.push(to, at);
       }
-      expect(at).toBe(to + 1);
+      const m: Maps = { four: [], ...twoSteps(ranges) };
+      for (const e of ends)
+        for (const x of [e - 1, e, e + 1, e + 65_536]) {
+          const want = ranges.find((r) => r.from <= x && x <= r.to)?.country ?? "";
+          expect(answer(m, true, x)).toBe(want);
+        }
     }
   });
 
-  test("the tree's size is that of a tree built bit by bit", () => {
-    const nets = networks(
-      merge([
-        { from: 3, to: 9, country: "DE" },
-        { from: 10, to: 10, country: "FR" },
-        { from: 200, to: 255, country: "IT" },
-      ]),
-      8,
-    );
-    const nodes = new Set([""]);
-    for (const n of nets)
-      for (let l = 1; l <= n.len; l++) nodes.add(n.at.toString(2).padStart(8, "0").slice(0, l));
-    expect(treeBytes(nets, 8)).toBe(nodes.size * 32);
-  });
-
-  test("the size decides how fine it is, and one that never fits is refused", () => {
-    const csv = `1.0.0.0,1.0.0.255,US\n2001:db8:1::,2001:db8:1${ff(5)},DE\n2001:db8:2::,2001:db8:2${ff(5)},FR`;
-    expect(lines(csv)).toEqual([
-      "4 1.0.0.0-1.0.0.255 US",
-      "6 2001:db8:1::/48 DE",
-      "6 2001:db8:2::/48 FR",
-    ]);
-    const apart = `1.0.0.0,1.0.0.255,US\n2001:620::,2001:620${ff(6)},CH`;
-    expect(() => lines(apart, 32 * 32)).toThrow("too large");
-    expect(lines(apart, 33 * 32).length).toBe(2);
+  test("a map that answers one row wrong is found, also when it only says too little", () => {
+    const list = parse(`1.0.0.0,1.0.0.255,US\n2a01:4f8::,2a01:4f8:7fff${ff(5)},DE`);
+    const { ranges, shared } = coarse(list);
+    const four = [{ from: 0x01000000, to: 0x010000ff, country: "US" }];
+    const good = { four, ...twoSteps(ranges) };
+    expect(verify(good, list, shared)).toBe(0);
+    expect(() =>
+      verify(
+        { ...good, four: [{ from: 0x01000000, country: "US", to: 0x01000001 }] },
+        list,
+        shared,
+      ),
+    ).toThrow("another country");
+    expect(() =>
+      verify(
+        { ...good, lower: [{ from: 65_536, to: 65_536 + 32_767, country: "JP" }] },
+        list,
+        shared,
+      ),
+    ).toThrow("another country");
+    expect(() => verify({ ...good, upper: [] }, list, shared)).toThrow("another country");
+    expect(verify({ four, ...twoSteps(coarse(rows).ranges) }, rows, coarse(rows).shared)).toBe(2);
   });
 });
 

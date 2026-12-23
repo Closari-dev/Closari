@@ -192,7 +192,7 @@ backed_up() {
 C=/etc/nginx/closari/country
 with_country() {
   mkdir -p $C/20261204T034000 /etc/nginx/conf.d
-  touch $C/20261204T034000/v4.map $C/20261204T034000/v6.map
+  touch $C/20261204T034000/v4.map $C/20261204T034000/v6.map $C/20261204T034000/v6part.map
   ln -sfn 20261204T034000 $C/current
   cp $HERE/country/nginx-country.conf /etc/nginx/conf.d/closari-country.conf
   echo active >"$SYS/closari-country.timer"

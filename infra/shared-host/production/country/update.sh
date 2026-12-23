@@ -42,6 +42,17 @@ ended() {
 }
 trap ended EXIT
 
+# The timer comes twice a month. The second time is for a month in which the earlier one failed; otherwise nothing is fetched again.
+if [ -n "${CLOSARI_BY_TIMER:-}" ]; then
+  case $(readlink "$DIR/current" || true) in
+    "$(date -u +%Y%m)"*)
+      done_well=1
+      say "this month's map is in place: nothing to do"
+      exit 0
+      ;;
+  esac
+fi
+
 step "Fetch and convert, without any rights"
 install -d -m 755 "$DIR"
 new=$DIR/$(date -u +%Y%m%dT%H%M%S)
@@ -58,12 +69,13 @@ fi
 
 step "Every line is an address range and two letters, and there are about as many as before"
 [ -s "$new/lines" ] || die "there are no lines"
-bad=$(LC_ALL=C grep -cvE '^(4 [0-9.]{7,15}-[0-9.]{7,15}|6 [0-9a-f:]{2,39}/[0-9]{1,3}) [A-Z]{2}$' "$new/lines") || true
+bad=$(LC_ALL=C grep -cvE '^([47] [0-9.]{7,15}-[0-9.]{7,15} [A-Z]{2}|6 [0-9.]{7,15}-[0-9.]{7,15} ([A-Z]{2}|[0-9a-f]{4}))$' "$new/lines") || true
 [ "$bad" = 0 ] || die "${bad:-all} lines are something else"
 sed -n 's/^4 \(.*\)$/\1;/p' "$new/lines" >"$new/v4.map"
 sed -n 's/^6 \(.*\)$/\1;/p' "$new/lines" >"$new/v6.map"
+sed -n 's/^7 \(.*\)$/\1;/p' "$new/lines" >"$new/v6part.map"
 rm "$new/lines"
-for f in v4 v6; do
+for f in v4 v6 v6part; do
   n=$(wc -l <"$new/$f.map")
   was=0
   if [ -s "$DIR/current/$f.map" ]; then was=$(wc -l <"$DIR/current/$f.map"); fi

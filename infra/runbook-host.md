@@ -94,7 +94,7 @@ Then the country map, which mainnet's locations need. It fetches one file of 5 M
 
     sudo $H/country/update.sh && sudo systemctl enable --now closari-country.timer
 
-*Good:* five lines "ok", "memory:" with less than 100 MB, "test is successful", and ".../country/current -> 2026...". Write down the share of unknown addresses that it prints. *Otherwise* it says why, and nginx is as before.
+*Good:* "every row gives its own country", six lines "ok", "memory:" with less than 100 MB, "test is successful", and ".../country/current -> 2026...". Unknown should be 0.00% of IPv4 and about 2% of the IPv6 rows. *Otherwise* it says why, and nginx is as before.
 
 **On a host that was prepared on 23 December,** three things more: run `prepare-mainnet.sh` once again (it gives each service its own user and keeps every key, password and setting, so the two addresses stay the same); set `GEOFENCE_MODE=strict` in `/etc/closari/api.env`, because it does not change a setting that exists; and leave the user `closari` alone, which nothing uses any more.
 
