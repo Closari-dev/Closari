@@ -168,21 +168,25 @@ Whoever knows before 9:30 ET that a day will be void can trade on it.
 
 So the guardian leaves such a day out: `bun run launch:batch --skip <ticker|all> <day>`.
 
-- **A dividend or a split: the stock's ex-day, always.** The rule is: *a day is skipped when a step falls on its eve or into its session.* The issuer changes the token in the evening **before** the ex-day. All six steps on record came between about 20:15 and 21:13 ET, hours after the keeper had listed the day.
+- **A dividend or split step of a stock, whatever the hour:** skip that stock's ex-day, `launch:batch --skip <ticker> <ex-day>`, executed before the bell of the trading day before. The step normally comes on the evening before, between about 20:15 and 21:15 ET. When the alert says that it has been applied, `launch:batch --unskip <ticker> <ex-day>` opens the day again, until 8:30 ET, and the keeper lists it. Or leave the day out.
 - An announced closure, or an early close: `all`.
 - **A price feed that has died:** every day of that stock, `--skip NVDA 2027-03-10..2027-03-31`. The stock cannot be taken off the list, because the contract asks the feed for a price even then. The range goes to the last day of the calendar on the chain; when the calendar gets another quarter, skip that one first.
 
-**On the last trading day of every month, look up the ex-dividend days of the next two months** for every listed stock, at the company's own investor page, and skip each of them at once. Of the launch stocks NVDA pays a dividend every quarter: the last one had the record date 2026-12-02, and the next date comes with the results at the end of February, normally for a day in March. TSLA has never declared or paid a cash dividend (Form 10-K for 2025, Item 5, filed 2026-01-29, accession 0001628280-26-003952), and neither has PLTR (Form 10-K for 2023); look all the same. Before another stock is added, look up its days first. It is not enough that our keeper leaves a day out: anybody can list it.
+**As soon as a company announces an ex-day:** enter it with its source in `packages/core/src/calendar/steps.ts` and deploy keeper and indexer. Without the entry no alert comes, and the keeper lists the day. The token gives no notice: on NVDA's ex-day 2026-12-02 it showed no pending change when the day was listed, and the new multiplier came at 20:15:54 ET.
+
+**On the last trading day of every month, look for ex-days that nobody has entered yet,** for every listed stock and the next two months, at the company's own investor page. Enter each one and skip it at once. Of the launch stocks NVDA pays a dividend every quarter: the last one had the record date 2026-12-02, and the next date comes with the results at the end of February, normally for a day in March. TSLA has never declared or paid a cash dividend (Form 10-K for 2025, Item 5, filed 2026-01-29, accession 0001628280-26-003952), and neither has PLTR (Form 10-K for 2023); look all the same. Before another stock is added, look up its days first. It is not enough that our keeper leaves a day out: anybody can list it.
 
 **A dividend or a split, step by step.** For an ex-day on Thursday, 2027-03-11:
 
 1. Before Wednesday's bell: note the token's multiplier, `cast call <token> "uiMultiplier()(uint256)" --rpc-url "$RPC_4663"`, and execute `--skip NVDA 2027-03-11`.
-2. On Wednesday evening, from about 21:30 ET: ask again. **The step has been applied when the number has changed** and `newUIMultiplier()(uint256)` gives the same one. No change yet: the day stays skipped.
-3. Only then `--unskip NVDA 2027-03-11`. The keeper lists the day with the new multiplier, and it settles like any other. The last moment to list is 8:30 ET on the day itself.
-4. No signers in the evening, or a doubt: leave the day skipped. A day without one stock costs nothing.
+2. On Wednesday evening the alert says that the step has been applied. To see it yourself, ask again: the number has changed. No alert and no change: the day stays skipped.
+3. Only then `--unskip NVDA 2027-03-11`, until 8:30 ET on the day itself. The keeper lists it with the new multiplier, and it settles like any other.
+4. No signers in the evening, or a doubt: leave the day out. One stock less for a day is no loss.
 5. A step that comes in the session itself, after 9:30 ET: the day stays skipped.
 
-**It has to be executed before 16:00 ET on the trading day before** (13:00 ET if that one closes early). Right after the bell the keeper lists the next day, and a skip that comes later succeeds and changes nothing. If the time is too close, `--pause` first. `bun run launch:pool` shows the days that are left out.
+**If the day was listed all the same, no guardian void after the step.** From the step on nobody can trade, and the day voids by itself at the opening prices, which nobody can push. A guardian void pays the average since the listing instead, with every hour in which somebody has pushed the price.
+
+**A skip has to be executed before 16:00 ET on the trading day before** (13:00 ET if that one closes early). Right after the bell the keeper lists the next day, and for a day that is listed the tool refuses the skip: it would change nothing. An ex-day that stands in `steps.ts` is held back by the keeper, so there a late skip still works as long as nobody else has listed the day. If the time is too close, `--pause` first. `bun run launch:pool` shows the days that are left out.
 
 `--unskip <ticker|all> <day>` opens the day again. It was left out for a reason: make sure that the reason is gone.
 
@@ -216,7 +220,7 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 3. Sign and execute at once. Safe's app shows a waiting transaction to everybody who looks at the multisig, from the first signature on: from there to the execution it has to be a minute, not an hour.
 4. Directly afterwards, publish the entry that the command printed in `docs/guardian-voids.md`, and tell the traders. Every void has its reason there. The hash on the chain shows that the reason was settled before.
 
-If a day has to be paused or left out as well, the void comes first: a pause makes people look for a reason. A `--pause` or a `--skip` by itself can be announced early. It touches no open market, and nobody gains from knowing it. Only do not give a reason that would also end a market which is open now.
+**Never after a dividend or split step**: see "Days to leave out". If a day has to be paused or left out as well, the void comes first: a pause makes people look for a reason. A `--pause` or a `--skip` by itself can be announced early. It touches no open market, and nobody gains from knowing it. Only do not give a reason that would also end a market which is open now.
 
 **A frozen market.** If USDG's issuer freezes the address of a market that was traded, its money cannot move and its last sweep never comes. Then the factory lists no new day, for any stock, and the pool takes no deposit and pays no queue, until the issuer ends the freeze. No function writes the market off, and no multisig can help. What still works for users: they trade in the other open markets until 9:30 ET, those settle and pay, every claim there goes through, and a claim in the frozen market is kept and can be made again after the freeze. For the team: `--withdraw now` pays from the free cash. If the freeze does not end, the way out is a new deployment with new deployers and new multisigs. Say so on the site, and leave the old pages up so that everybody can claim.
 
