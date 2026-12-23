@@ -113,7 +113,7 @@ Yours, with `sudoedit /etc/closari/<file>.env`:
 | `indexer`, `keeper` | `RPC_URL` | the archive RPC |
 | `indexer`, `keeper` | `RPC_URL_SECONDARY` | the chain's public RPC: another provider, so that they do not fail together |
 | `api` | `RPC_URL` | the chain's public RPC too, **never the archive RPC**: visitors make the API read, and could use up the quota that settling needs. What a refusal looks like: quotes, trade builds and relays answer `UPSTREAM_RPC` (502), `/v1/status` says `headOld`, and markets, prices and history go on. The indexer and the keeper then lose their second RPC for that time (the alert `secondaryRpcDown`), and go on with the archive RPC |
-| `indexer` | `CONFIRMATIONS`, `REORG_WINDOW` | from the measurement of chain 4663 |
+| `indexer` | `CONFIRMATIONS`, `REORG_WINDOW` | `10` and `6000`, as in the example (`docs/measurements/2026-12-23-chain-4663.md`) |
 | `indexer` | `LAUNCH_DATE` | `2026-12-28` |
 | `indexer` | `TIMELOCK_FINAL_DELAY_BY` | the manifest's `finalDelayBy` |
 | `mcp` | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,<domain>` |
