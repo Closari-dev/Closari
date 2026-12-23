@@ -98,6 +98,11 @@ echo "systemd-run $*" >>/tmp/calls
 case "$*" in *address-of*) exec /opt/closari-mainnet/bin/bun run address-of ;; esac
 ! grep -qsF "$(printf '%s' "$*" | grep -oE 'apps/[a-z]+' | head -n 1)" /tmp/check-fails
 E
+  stub unshare <<'E'
+#!/usr/bin/env bash
+echo "unshare $*" >>/tmp/calls
+[ ! -e /tmp/mainnet-clashes ]
+E
   stub openssl <<'E'
 #!/usr/bin/env bash
 od -An -N"${!#}" -tx1 /dev/urandom | tr -d ' \n'
@@ -124,10 +129,10 @@ E
 
 # The host as it is today: the devnet and its services run, beside another project's.
 fresh_host() {
-  rm -rf /tmp/docker-vague /tmp/db-down /tmp/backup-fails /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
+  rm -rf /tmp/mainnet-clashes /tmp/docker-vague /tmp/db-down /tmp/backup-fails /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
     /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
   userdel closari 2>/dev/null
-  mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-enabled /etc/systemd/system
+  mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/systemd/system
   for u in testnet price-mirror mcp api indexer devnet; do echo active >"$SYS/closari-$u"; done
   echo inactive >"$SYS/closari-keeper"
   echo active >"$SYS/otherproject"
@@ -135,7 +140,9 @@ fresh_host() {
   mkdir -p /etc/nginx/closari/devnet
   echo '# devnet' >/etc/nginx/closari/devnet/locations.conf
   ln -s devnet /etc/nginx/closari/active
-  echo 'include /etc/nginx/closari/active/locations.conf;' >/etc/nginx/sites-enabled/closari
+  printf '%s\n' 'root /etc/nginx/closari/active/site;' 'include /etc/nginx/closari/active/locations.conf;' \
+    '  include /etc/nginx/closari/active/headers.conf;' >/etc/nginx/sites-available/closari
+  ln -s /etc/nginx/sites-available/closari /etc/nginx/sites-enabled/closari # as deploy.sh does
   echo 'server { }' >/etc/nginx/sites-enabled/otherproject
 }
 # What the operator brings: the checkout, Bun and the site build.
@@ -329,7 +336,12 @@ refuses "closari in the docker group" "none of the groups" sh -c 'groupadd -f do
 refuses "a deployment without a factory" "api.env names the deployed factory" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^FACTORY_ADDRESS=.*/FACTORY_ADDRESS=/' $E/api.env"
 refuses "a deployment without a block" "keeper.env starts at" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^START_BLOCK=.*/START_BLOCK=/' $E/keeper.env"
 refuses "a site built for another factory" "site build" sh -c 'echo x >/var/www/closari-mainnet/assets/a.js'
-refuses "a vhost that does not include the link" "vhost includes" sh -c 'echo >/etc/nginx/sites-enabled/closari'
+V=/etc/nginx/sites-available/closari
+refuses "a vhost with locations of its own only" "active/locations.conf" sed -i '/locations.conf/d' $V
+refuses "a vhost that has the include in a comment" "active/locations.conf" sed -i 's/^include/# include/' $V
+refuses "a vhost with the devnet's headers" "active/headers.conf" sed -i 's|closari/active/headers.conf|snippets/closari-security.conf|' $V
+refuses "a vhost with the devnet's site" "the root /etc/nginx/closari/active/site" sed -i 's|^root .*|root /var/www/closari;|' $V
+refuses "a vhost that does not go with mainnet's files" "with mainnet's files is valid" touch /tmp/mainnet-clashes
 refuses "no way back for nginx" "the way back" rm /etc/nginx/closari/devnet/locations.conf
 refuses "a folder where the link should be" "active is a link" sh -c 'rm /etc/nginx/closari/active; mkdir /etc/nginx/closari/active'
 refuses "a systemd that does not answer" "systemd says of every unit" touch /tmp/systemd-silent

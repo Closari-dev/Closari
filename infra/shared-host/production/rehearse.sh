@@ -72,7 +72,8 @@ echo 'location ^~ /api/ { proxy_pass http://127.0.0.1:18620/; }' | sudo tee /etc
 echo 'add_header X-Rehearsal "devnet" always;' | sudo tee /etc/nginx/closari/devnet/headers.conf >/dev/null
 sudo ln -sfn /var/www/closari /etc/nginx/closari/devnet/site
 sudo ln -sfn devnet /etc/nginx/closari/active
-sudo tee /etc/nginx/sites-enabled/closari >/dev/null <<EOF
+sudo ln -sfn /etc/nginx/sites-available/closari /etc/nginx/sites-enabled/closari
+sudo tee /etc/nginx/sites-available/closari >/dev/null <<EOF
 map \$http_upgrade \$closari_connection_upgrade { default upgrade; '' close; }
 server {
     listen 127.0.0.1:$WEB_PORT;

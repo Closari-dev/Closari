@@ -34,24 +34,42 @@ Before step 1: `free -m` shows at least 1,000 MB under "available", and `df -h /
 
 ### 1. The vhost takes its parts from one link
 
-    sudo cp -a /etc/nginx/sites-available/closari ~/closari.vhost.$(date +%s)
-    sudo install -d /etc/nginx/closari/devnet && sudo ln -sfn /var/www/closari /etc/nginx/closari/devnet/site
+The vhost on the host is not the one in the repository:
 
-Then, in an editor and by hand:
+| On the host | What that means here |
+| --- | --- |
+| `/etc/nginx/sites-enabled/closari` is a link to the file in `sites-available` | Edit the file, never the link. Copies go to the home folder: nginx would load one in `sites-enabled` too |
+| The security headers are in `snippets/closari-security.conf`, included in four places | The devnet's `headers.conf` includes that snippet, so whoever changes it for the test network goes on as before. The four places take `active/headers.conf`: with the snippet, mainnet's pages would keep the test network's policy, and the browser would refuse the RPC of chain 4663. The `Cache-Control` lines stay where they are |
+| `location ^~ /testnet/` is in the vhost | It moves, and so do `/api/v1/stream`, `/api/` and, if it is there, `/mcp`. One that stays behind is there twice after the switch, and nginx refuses that |
+| The zones are in `conf.d/closari-testnet-zones.conf` | They stay: a zone cannot stand inside a server block, and the way back needs them |
+| `/opt/closari` is the test network | Nothing here writes to it. Mainnet is in `/opt/closari-mainnet` and `/var/www/closari-mainnet` |
 
-- `/etc/nginx/closari/devnet/locations.conf`: the `/api/`, `/mcp` and `/testnet/` locations, moved out of the vhost.
-- `/etc/nginx/closari/devnet/headers.conf`: the `add_header` lines that the vhost's locations repeat.
-- The vhost: `root /etc/nginx/closari/active/site;`, once `include /etc/nginx/closari/active/locations.conf;`, and in every location of its own `include /etc/nginx/closari/active/headers.conf;`.
+Two new files in the home folder, and nothing else yet:
 
-      sudo ln -s devnet /etc/nginx/closari/active && sudo nginx -t && sudo systemctl reload nginx
+    V=/etc/nginx/sites-available/closari; N=/etc/nginx/closari
+    sudo cp -a $V ~/closari.vhost.before && rm -f ~/locations.conf
+    awk -v out="$HOME/locations.conf" -v N=$N '
+      !d && /^[ \t]*location[^{]*\/(api|mcp|testnet)/ { d = 1; n = 0 }
+      d { print > out; n += gsub(/\{/, "{") - gsub(/\}/, "}"); if (n <= 0) d = 0; next }
+      $1 == "root" && $2 == "/var/www/closari;" { print "    root " N "/active/site;"; print "    include " N "/active/locations.conf;"; next }
+      { gsub(/(\/etc\/nginx\/)?snippets\/closari-security\.conf/, N "/active/headers.conf"); print }' $V > ~/closari.vhost.new
+    grep -E '^[[:space:]]*location' ~/locations.conf; echo; grep -nE '^[[:space:]]*(root|location|include .*closari)' ~/closari.vhost.new
 
-*Good:* "test is successful", and from another computer everything is as before:
+*Good:* above the empty line `/api/v1/stream`, `/api/`, `/testnet/` and perhaps `/mcp`. Below it one `root .../active/site`, one `include .../active/locations.conf`, the site's own locations, and `include .../active/headers.conf` four times. *Otherwise* nothing has changed: correct the two files by hand. Then:
 
-    curl -sI https://<domain>/ | grep -ic content-security-policy          # 1
+    sudo install -d $N/devnet && sudo ln -sfn /var/www/closari $N/devnet/site && sudo ln -sfn devnet $N/active
+    echo 'include /etc/nginx/snippets/closari-security.conf;' | sudo tee $N/devnet/headers.conf
+    sudo install -m 644 ~/locations.conf $N/devnet/locations.conf && sudo install -m 644 ~/closari.vhost.new $V
+    sudo nginx -t && sudo systemctl reload nginx
+    sudo nginx -T 2>/dev/null | grep -cE '^[^#]*map .*[$]closari_connection_upgrade'
+
+*Good:* "test is successful" and, from the last line, `1`. With `0` the map that mainnet's locations use is missing: its line is in the head of `infra/shared-host/nginx-closari-api.conf`, and belongs into a file in `/etc/nginx/conf.d/`. From another computer everything is as before:
+
+    curl -sI https://<domain>/ | grep -io 'connect-src[^;]*'               # the same as before step 1
     curl -s https://<domain>/api/v1/status | grep -o '"chainId":[0-9]*'    # "chainId":31337
     curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<domain>/testnet/rpc -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'   # 200
 
-*Otherwise:* put the copy from the home folder back over the vhost, `sudo nginx -t && sudo systemctl reload nginx`.
+*Otherwise:* `sudo cp ~/closari.vhost.before /etc/nginx/sites-available/closari && sudo nginx -t && sudo systemctl reload nginx`. Do it at once, even when `nginx -t` failed and visitors see nothing: the next reload by anybody on this host would fail too.
 
 ### 2. The checkout
 
@@ -71,6 +89,12 @@ Then, in an editor and by hand:
       relayer: 0x...
 
 **Point A:** these two addresses go into the launch manifest and to whoever sends the ETH: 0.1 for the keeper, 0.01 for the relayer. The keys were made on the server, and nobody has to see them. It can be run again at any time: it keeps every key, password and setting that exists.
+
+Now mainnet's locations are on the host. This tries nginx with them, where only this command sees it:
+
+    sudo unshare -m sh -c 'N=/etc/nginx/closari; cp -a $N/mainnet /run/closari-try && cp $N/devnet/headers.conf /run/closari-try/ && mount --bind /run/closari-try $N/devnet && nginx -t'; sudo rm -r /run/closari-try
+
+*Good:* "test is successful". *Otherwise* it names the line. "duplicate location" is one that step 1 left in the vhost, and "unknown ... variable" is the map of step 1.
 
 ### 4. The settings
 
@@ -113,11 +137,12 @@ Setup once: `infra/README.md`, "Backups", steps 2 to 4 (the packages, the ssh ke
 
     sudo $H/switch-to-mainnet.sh --dry-run | grep MISSING
 
-*Good:* exactly these eleven lines, all of which step 7 brings. Anything else is missing now.
+*Good:* exactly these twelve lines, all of which step 7 brings. Anything else is missing now.
 
       MISSING  contracts/deployments/4663.json (the mainnet deploy wrote it)
       MISSING  the site build for chain 4663 in /var/www/closari-mainnet, with the deployed factory in it
       MISSING  nginx: /etc/nginx/closari/mainnet/headers.conf
+      MISSING  nginx: the configuration with mainnet's files is valid
       MISSING  indexer.env has a value for every key (empty: FACTORY_ADDRESS START_BLOCK)
       MISSING  indexer.env names the deployed factory
       MISSING  indexer.env starts at the deployment's block
@@ -135,18 +160,18 @@ On the server, when the final commit is another one than in step 2:
 
     cd /opt/closari-mainnet/repo && sudo git fetch origin && sudo git checkout <commit> && sudo /opt/closari-mainnet/bin/bun install --frozen-lockfile
 
-On the computer that deployed, in its checkout, after `launch:post-deploy` and `launch:code` have passed:
+On the computer that deployed, in its checkout, after `launch:post-deploy` and `launch:code` have passed. On Windows in Git Bash, not in PowerShell:
 
     FACTORY=$(bun -e 'console.log(require("./contracts/deployments/4663.json").addresses.factory)'); echo $FACTORY
     VITE_CLOSARI_API_URL=https://<domain>/api VITE_CLOSARI_CHAIN_ID=4663 VITE_CLOSARI_RPC_URL=<public RPC> VITE_CLOSARI_FACTORY=$FACTORY bun run site:build:live && node apps/site/verification/bundle-check.mjs --mainnet
-    sha256sum contracts/deployments/4663.json
-    tar -cf - contracts/deployments/4663.json apps/site/dist | ssh <host> 'cd /opt/closari-mainnet/repo && { [ ! -e apps/site/dist ] || sudo mv apps/site/dist apps/site/dist.$(date +%s); } && sudo tar -xf - --no-same-owner && sha256sum contracts/deployments/4663.json'
+    tar -cf ../closari-4663.tar contracts/deployments/4663.json apps/site/dist && sha256sum ../closari-4663.tar && scp ../closari-4663.tar <host>:
 
-*Good:* the factory is the one that everybody has on paper, the bundle check passes, and both sums are the same. Then on the server:
+*Good:* the factory is the one that everybody has on paper, and the bundle check passes. Then on the server. The checkout is mainnet's, not `/opt/closari/repo`:
 
-    sudo $H/prepare-mainnet.sh
+    sha256sum ~/closari-4663.tar
+    cd /opt/closari-mainnet/repo && { [ ! -e apps/site/dist ] || sudo mv apps/site/dist apps/site/dist.$(date +%s); } && sudo tar -xf ~/closari-4663.tar --no-same-owner && sudo $H/prepare-mainnet.sh
 
-*Good:* "factory 0x..., block ..." with the same factory, and the two addresses of step 3 again.
+*Good:* the same sum on both computers, "factory 0x..., block ..." with the same factory, and the two addresses of step 3 again. The test network's site is untouched: this one is in `/var/www/closari-mainnet`.
 
 ### 8. Nothing is missing
 
@@ -171,7 +196,7 @@ From another computer, up to five minutes after the switch:
     curl -s https://<domain>/api/v1/status | head -c 40; echo                          # {"data":{"health":"ok","indexer":{"cursor
     curl -s https://<domain>/api/v1/status | grep -o '"chainId":[0-9]*'                 # "chainId":4663
     curl -s -o /dev/null -w '%{http_code}\n' https://<domain>/testnet/rpc               # 404
-    curl -sI https://<domain>/ | grep -ic content-security-policy                       # 1
+    curl -sI https://<domain>/ | grep -io 'connect-src[^;]*'                            # names the public RPC of chain 4663
 
 And in a browser: the site has no banner of the test network, a wallet connects on Robinhood Chain, and the pool page shows the opening amount.
 
@@ -224,7 +249,9 @@ After more than an hour without the test network its chain is behind the clock: 
 | 3 | "KEEPER_PRIVATE_KEY in keeper.env is not a private key" | Somebody wrote into the line. Empty it (`KEEPER_PRIVATE_KEY=`) and run it again: it makes a new key, with a new address for point A |
 | 4 | "did not take the test message" | The webhook's address is wrong or was deleted. Make a new one in the channel |
 | 6 | The backup fails | `sudo journalctl -u closari-backup@nightly -n 30 -o cat` names the step. "copying": the other host, its ssh key or `known_hosts` |
+| 6 or 8 | "the site's vhost includes ..." or "has the root ..." is MISSING | Somebody has changed the vhost since step 1. Do step 1 again from the vhost as it is now |
 | 7 | The two sums differ | Do not go on. Send it again |
+| 8 | "the configuration with mainnet's files is valid" is MISSING | `sudo unshare -m sh -c 'mount --bind /etc/nginx/closari/mainnet /etc/nginx/closari/devnet && nginx -t'` names the line |
 | 7 | "the site build for the deployed factory" is MISSING | The build was made for another factory: `echo $FACTORY` and build again |
 | 8 | "the checkout has no local changes (...)" | It names the files. Look at `sudo git -C /opt/closari-mainnet/repo diff`, then `sudo git -C /opt/closari-mainnet/repo checkout -- <file>` |
 | 9 | "its newest block is ... s old" | That RPC stands still. Another provider into the settings |
