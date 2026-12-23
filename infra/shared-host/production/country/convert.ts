@@ -15,7 +15,10 @@ export const V6_BUDGET = 8_000_000;
 const V6_LENGTHS = [48, 44, 40, 36, 32];
 
 export type Range = { from: number; to: number; country: string };
-type Row = { v6: boolean; from: bigint; to: bigint; country: string };
+/** IPv4: whole addresses. IPv6: the number of the /48 that each end is in, and whether that end cuts its /48. Kept this small because
+ *  there are 700,000 of them, on a host with little memory to spare. */
+type Row = Range & { v6: boolean; cutFrom: boolean; cutTo: boolean };
+const LOW = (1n << 80n) - 1n;
 
 const v4 = (s: string): number => {
   const p = s.split(".");
@@ -44,23 +47,40 @@ const v6Text = (n: bigint) => {
 
 export function parse(csv: string): Row[] {
   const rows: Row[] = [];
-  let last: Row | undefined;
+  const names = new Map<string, string>();
+  let last: { six: boolean; to: number | bigint } | undefined;
   let at = 0;
-  for (const line of csv.split("\n")) {
+  // Line by line and not split(): a second copy of the whole file would be the largest thing in memory.
+  for (let start = 0; start < csv.length; ) {
+    const found = csv.indexOf("\n", start);
+    const end = found < 0 ? csv.length : found;
+    const line = csv.slice(start, end).trim();
+    start = end + 1;
     at++;
-    if (line.trim() === "") continue;
-    const [a = "", b = "", country = "", ...more] = line.trim().replaceAll('"', "").split(",");
+    if (line === "") continue;
+    const [a = "", b = "", code = "", ...more] = line.replaceAll('"', "").split(",");
     const six = a.includes(":");
-    if (more.length || !/^[A-Z]{2}$/.test(country) || six !== b.includes(":"))
+    if (more.length || !/^[A-Z]{2}$/.test(code) || six !== b.includes(":"))
       throw new Error(`line ${at} is not "first,last,country"`);
-    const row = six
-      ? { v6: true, from: v6(a), to: v6(b), country }
-      : { v6: false, from: BigInt(v4(a)), to: BigInt(v4(b)), country };
-    if (row.to < row.from) throw new Error(`line ${at} ends before it starts`);
-    if (last && last.v6 === row.v6 && row.from <= last.to)
+    const country = names.get(code) ?? code;
+    names.set(country, country);
+    const [from, to] = six ? [v6(a), v6(b)] : [v4(a), v4(b)];
+    if (to < from) throw new Error(`line ${at} ends before it starts`);
+    if (last && last.six === six && from <= last.to)
       throw new Error(`line ${at} overlaps the one before it`);
-    rows.push(row);
-    last = row;
+    last = { six, to };
+    rows.push(
+      typeof from === "bigint" && typeof to === "bigint"
+        ? {
+            v6: true,
+            from: Number(from >> 80n),
+            to: Number(to >> 80n),
+            cutFrom: (from & LOW) !== 0n,
+            cutTo: (to & LOW) !== LOW,
+            country,
+          }
+        : { v6: false, from: Number(from), to: Number(to), cutFrom: false, cutTo: false, country },
+    );
   }
   return rows;
 }
@@ -79,8 +99,7 @@ export function merge(ranges: Range[]): Range[] {
 
 /** IPv6 in networks of /`bits`. One that several countries share is unknown, because nobody can say which it is. */
 export function coarse(rows: Row[], bits: number): { ranges: Range[]; shared: number } {
-  const shift = BigInt(128 - bits);
-  const low = (1n << shift) - 1n;
+  const size = 2 ** (48 - bits);
   const parts = new Map<number, string>();
   const ranges: Range[] = [];
   const part = (unit: number, country: string) => {
@@ -89,9 +108,10 @@ export function coarse(rows: Row[], bits: number): { ranges: Range[]; shared: nu
   };
   for (const r of rows) {
     if (!r.v6) continue;
-    let from = Number(r.from >> shift);
-    let to = Number(r.to >> shift);
-    const [cutStart, cutEnd] = [(r.from & low) !== 0n, (r.to & low) !== low];
+    let from = Math.floor(r.from / size);
+    let to = Math.floor(r.to / size);
+    const cutStart = r.cutFrom || r.from % size !== 0;
+    const cutEnd = r.cutTo || r.to % size !== size - 1;
     if (cutStart) part(from, r.country);
     if (cutEnd && !(cutStart && from === to)) part(to, r.country);
     if (cutStart) from++;
@@ -184,9 +204,7 @@ export function convert(
   const rows = parse(csv);
   if (rows.length < limits.rows) throw new Error(`only ${rows.length} rows`);
   const four = merge(
-    rows
-      .filter((r) => !r.v6)
-      .map((r) => ({ from: Number(r.from), to: Number(r.to), country: r.country })),
+    rows.filter((r) => !r.v6).map(({ from, to, country }) => ({ from, to, country })),
   );
   const countries = new Set(four.map((r) => r.country)).size;
   if (countries < limits.countries) throw new Error(`only ${countries} countries`);

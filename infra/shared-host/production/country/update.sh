@@ -46,14 +46,14 @@ step "Fetch and convert, without any rights"
 install -d -m 755 "$DIR"
 new=$DIR/$(date -u +%Y%m%dT%H%M%S)
 mkdir -m 755 "$new"
-box=(--quiet --wait --pipe --collect -p DynamicUser=yes -p MemoryMax=1G -p RuntimeMaxSec=900 -p ProtectHome=yes
+box=(--quiet --wait --pipe --collect -p DynamicUser=yes -p MemoryMax=700M -p MemorySwapMax=0 -p RuntimeMaxSec=900 -p ProtectHome=yes
   -p PrivateDevices=yes -p CapabilityBoundingSet= -p "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX" -p ProtectProc=invisible
   -p "InaccessiblePaths=-$ENVS -/opt/closari -$MAIN/pgdata -/run/docker.sock" -p WorkingDirectory="$REPO"
   -E BUN_RUNTIME_TRANSPILER_CACHE_PATH=0)
 if [ -n "$from" ]; then
-  systemd-run "${box[@]}" "$BUN" "$HERE/convert.ts" --stdin <"$from" >"$new/lines" || die "the file was not converted"
+  systemd-run "${box[@]}" "$BUN" --smol "$HERE/convert.ts" --stdin <"$from" >"$new/lines" || die "the file was not converted"
 else
-  systemd-run "${box[@]}" "$BUN" "$HERE/convert.ts" </dev/null >"$new/lines" || die "the file was not fetched or not converted"
+  systemd-run "${box[@]}" "$BUN" --smol "$HERE/convert.ts" </dev/null >"$new/lines" || die "the file was not fetched or not converted"
 fi
 
 step "Every line is an address range and two letters, and there are about as many as before"
