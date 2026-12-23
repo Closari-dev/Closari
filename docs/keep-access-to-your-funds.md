@@ -6,7 +6,7 @@ No contract on this chain has been deployed yet, so addresses below are placehol
 
 ## What Closari cannot do
 
-- **Closari holds no recovery power over your funds.** There is no admin path to user funds, no upgradeable contract, and no account at Closari that can pay you out, reverse a trade or restore access.
+- **Closari holds no recovery power over your funds.** No role can move your funds or stop a claim, no contract is upgradeable, and there is no account at Closari that can pay you out, reverse a trade or restore access.
 - **Closari cannot restore a lost wallet key or seed phrase.** The contracts pay the address that owns the position. Whoever controls that address's key controls the funds. If the key is lost, nobody can move them, including Closari.
 - **Closari cannot undo a sent transaction.** Check an amount and an address before you send.
 
@@ -27,9 +27,12 @@ Closari runs on Robinhood Chain (chain id 4663). Use an RPC for that chain.
 - the market template (strikes and range edges), the fees copied into new markets (base at most 2.00%, ramp at most 5.00%) and the listing bounty (at most 5 USDG), all in the factory;
 - the settlement bounties (each at most 5 USDG);
 - the house pool's limits: the per-market budget and reserve caps, and the exit fee on instant withdrawals (at most 1.00%; queued withdrawals pay none);
-- the staking tiers, the fee router's treasury address, the trading calendar (not for a day that already has markets) and the stock-token allow-list (each token's Chainlink feed, strike tick, tie band of 0.25% to 2.00%, budgets and volatility; a listed day keeps the values it was listed with).
+- the staking tiers, the fee router's treasury address, the trading calendar (not for a day that already has markets) and the stock-token allow-list (each token's Chainlink feed, strike tick, tie band of 0.25% to 2.00%, budgets and volatility; a listed day keeps the values it was listed with);
+- its own delay: a change can shorten it, down to nothing, and that change has to wait out the delay in force.
 
 **Neither role can move your funds or block a claim.** Neither can transfer your shares, take your USDG, take your pool shares or your stake, change the fee schedule of a market that is already listed (fees are copied into a market when it is listed; the one live setting is the timelock's staking tiers, which change the staking fee discount within each market's base fee), or stop `claim`, `sell` (before trading ends), `withdrawInstant`, `requestWithdraw`, `claimWithdrawal` or `unstake`. The one effect on a position is the guardian's void, described above, and it is possible only before trading ends.
+
+**What the timelock can still decide.** The owner multisig can choose the price feed for days that are not listed yet, and whoever chooses the feed decides what those days settle on. The change waits for the delay in force and shows on the chain while it waits. A market that is already listed keeps its feed.
 
 ## If USDG freezes your wallet
 
@@ -92,7 +95,7 @@ The keeper normally lists days, settles each day's close from its Chainlink roun
 | Market | `sweep()` | Anyone | Once per market, after it resolved or voided. On a resolved market it reverts `FeesFirst` until `distribute(market)` has run. It sends the cash that claims do not need back to the house pool. Claims do not wait for it |
 | House pool | `processQueue(maxItems)` | Anyone | While no market that has traded is still live (`tradedLiveMarkets()` is 0). It pays matured queued requests, starting with the oldest, while free cash covers each, and stops at the request it cannot cover. A request matures when the last traded market of the current window is swept (the pool's `windowOpenedAt` is reset when the count of live traded markets reaches 0), or 24 hours after it was made. Every market that traded must be swept before `processQueue` can run |
 
-If nobody settles a day's close within 2 hours of the bell, `voidExpired` and `settleMarkets` void the day and every position is paid at the void prices. A market whose strike or range edge lies within the day's tie band of the settlement price (0.5% at launch) voids the same way. An oracle void uses the 60-minute time-weighted average before trading ended. Settling needs no signed data: the rounds and their timestamps are public on the token's Chainlink proxy, and anyone with an RPC can read them. Closari's price is the Chainlink price at the bell, accurate to ±0.5%; it is not the exchange's closing print.
+If nobody settles a day's close within 2 hours of the bell, `voidExpired` and `settleMarkets` void the day and every position is paid at the void prices. A market whose strike or range edge lies within the day's tie band of the settlement price (0.5% at launch) voids the same way. An oracle void uses the 60-minute time-weighted average before trading ended; after a dividend step, a split or another corporate action it uses each outcome's starting price when the market was listed. Settling needs no signed data: the rounds and their timestamps are public on the token's Chainlink proxy, and anyone with an RPC can read them. Closari's price is the Chainlink price at the bell, accurate to ±0.5%; it is not the exchange's closing print.
 
 ## Run the Closari MCP server locally in recovery mode
 

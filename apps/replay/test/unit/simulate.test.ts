@@ -65,6 +65,16 @@ describe("the simulation on the synthetic days", () => {
     for (const r of voided) expect(r.poolFees).toBe(0);
   });
 
+  test("after a corporate action the pool has its whole budget, because the opening prices are paid", () => {
+    const rows = [...run(), ...run({ noise }), ...run({ gas: 0 })];
+    const stepped = rows.filter((r) => r.outcome === "CORP_ACTION" && r.volume.skilled > 0);
+    expect(stepped.length).toBeGreaterThan(5);
+    for (const r of stepped) expect(r.poolBeforeFees).toBeGreaterThanOrEqual(-1e-6);
+    // The averages of every other void can cost it money.
+    const others = rows.filter((r) => r.voided && r.outcome !== "CORP_ACTION");
+    expect(others.some((r) => r.poolBeforeFees < -1)).toBe(true);
+  });
+
   test("no market can cost more than its budget, at any moment and whatever the result", () => {
     for (const r of [...run(), ...run({ noise }), ...run({ gas: 0 })]) {
       expect(r.worstCase).toBeGreaterThanOrEqual(-r.budget);

@@ -44,6 +44,7 @@ import {
 /** The M5a §8.7 catalogue plus the relay codes of M5a Task 10 (D28). Unknown codes still pass through. */
 export const API_CODES = [
   "BAD_REQUEST",
+  "BODY_TOO_LARGE",
   "NOT_FOUND",
   "API_KEY_INVALID",
   "STAKE_LINK_INVALID",
@@ -58,7 +59,9 @@ export const API_CODES = [
   "SIGNATURE_INVALID",
   "RELAY_DISABLED",
   "RELAY_ACCOUNT_CAP",
+  "RELAY_CONNECTION_CAP",
   "RELAY_GLOBAL_CAP",
+  "RELAY_ORDER_TOO_SMALL",
   "RELAY_DUPLICATE",
   "RELAY_OWNER_CONTRACT",
   "RELAY_GAS_LIMIT",

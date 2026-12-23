@@ -1,4 +1,4 @@
-import { calendar, settlement } from "@closari/core";
+import { calendar, settlement, steps } from "@closari/core";
 import { type Contracts, limiter } from "@closari/service";
 import type { Address, PublicClient } from "viem";
 import {
@@ -6,6 +6,7 @@ import {
   feeRouterAbi,
   housePoolAbi,
   iLMSRMarketAbi,
+  iStockTokenAbi,
   marketFactoryAbi,
   settlementOracleAbi,
   stockTokenAllowListAbi,
@@ -51,6 +52,8 @@ export type Candidate = {
   closeTs: number;
   prevCloseTs: number;
   skipped: boolean;
+  /** The dividend or split step that this day has to wait for, once the bell before it has rung. */
+  step?: steps.StepAhead | null;
 };
 export type Snapshot = {
   now: number;
@@ -62,7 +65,7 @@ export type Snapshot = {
   days: DaySnap[];
   candidates: Candidate[];
   /** The tokens without a listing in the session that is open now: too late to list. */
-  unlisted: (Session & { token: Address; skipped: boolean })[];
+  unlisted: (Session & { token: Address; skipped: boolean; forStep?: boolean })[];
   pool: {
     tradedLive: bigint;
     /** How many of those are in days that `days` leaves out and that are no fault: trading goes on in them or they can still
@@ -100,6 +103,8 @@ export type SnapshotCtx = {
   skipDays: ReadonlySet<string>;
   /** Days outside the last sessions, or of other tokens, that still hold a market (old-days.ts). */
   oldDays: Iterable<{ token: Address; dayId: number }>;
+  /** The known ex-days (default steps.EX_DAYS). */
+  exDays?: readonly steps.ExDay[];
 };
 
 export const newCache = (): SnapshotCache => ({
@@ -263,6 +268,26 @@ export async function takeSnapshot(
       }),
     ]),
   ]);
+  // Asked only while a listing is due or missing. A token that does not answer settles nothing and holds up nothing: only
+  // the known ex-days count then, and the factory asks the token itself.
+  const states = new Map<Address, Promise<steps.StepState | null>>();
+  const stateOf = (token: Address) => {
+    const said = states.get(token) ?? readSteps(read, token).catch(() => null);
+    states.set(token, said);
+    return said;
+  };
+  await Promise.all([
+    ...candidates
+      .filter((c) => !c.skipped && now >= c.prevCloseTs)
+      .map(async (c) => {
+        c.step = steps.stepAhead(c, await stateOf(c.token), ctx.exDays);
+      }),
+    ...unlisted
+      .filter((u) => !u.skipped)
+      .map(async (u) => {
+        u.forStep = steps.heldForStep(u, await stateOf(u.token), ctx.exDays);
+      }),
+  ]);
   days.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
   candidates.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
 
@@ -301,6 +326,17 @@ export async function takeSnapshot(
     treasuryOwed: treasuryOwed as bigint,
     sessions: { today: session(today), tomorrow: session(today + 1) },
   };
+}
+
+async function readSteps(read: Reader, token: Address): Promise<steps.StepState> {
+  const ask = (functionName: string) =>
+    read({ address: token, abi: iStockTokenAbi, functionName }) as Promise<bigint>;
+  const [uiMultiplier, newUIMultiplier, effectiveAt] = await Promise.all([
+    ask("uiMultiplier"),
+    ask("newUIMultiplier"),
+    ask("effectiveAt"),
+  ]);
+  return { uiMultiplier, newUIMultiplier, effectiveAt };
 }
 
 /** The traded markets that are not swept, in the days that the snapshot does not have: the next one, which trades from its

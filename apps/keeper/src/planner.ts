@@ -1,7 +1,7 @@
 import { calendar, settlement } from "@closari/core";
 import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
-import type { DaySnap, Snapshot } from "./snapshot.ts";
+import type { Candidate, DaySnap, Snapshot } from "./snapshot.ts";
 import { isEarlyClose, State, utcDay } from "./time.ts";
 
 const { SETTLE_DELAY, SETTLE_WINDOW } = settlement;
@@ -89,6 +89,25 @@ function closeActions(d: DaySnap, now: number): Action[] {
     ? [{ kind: "settle", ...id, count: d.marketCount, due: closeFinalAt(d) }]
     : [];
 }
+
+/** The days that the factory takes now and the keeper is meant to list. */
+function listable(s: Snapshot, cfg: Pick<PlannerConfig, "listEarlyClose">): Candidate[] {
+  if (s.listingPaused) return [];
+  const listed = new Set(s.tokens.filter((t) => t.listed).map((t) => t.token));
+  return s.candidates.filter(
+    (c) =>
+      listed.has(c.token) &&
+      !c.skipped &&
+      (cfg.listEarlyClose || !isEarlyClose(c.openTs, c.closeTs)) &&
+      // The factory refuses from an hour before the session's open on (TooLate, settlement spec C37).
+      s.now >= c.prevCloseTs &&
+      s.now < c.openTs - calendar.LISTING_ENDS_BEFORE_OPEN,
+  );
+}
+
+/** The days that would be listed now, were it not for a dividend or split step that is still to come. */
+export const heldBack = (s: Snapshot, cfg: Pick<PlannerConfig, "listEarlyClose">): Candidate[] =>
+  listable(s, cfg).filter((c) => c.step);
 
 /** What still stands between the earlier days and a new listing (M1 open decision b; M4 spec §5.6). */
 export function pipelinePending(s: Snapshot, beforeDay: number): string[] {
@@ -206,13 +225,9 @@ function planWith(
     push({ kind: "processQueue", maxItems, due: 0 });
   }
 
-  const listed = new Set(s.tokens.filter((t) => t.listed).map((t) => t.token));
   const listing = new Set<Address>();
-  for (const c of s.candidates) {
-    if (!listed.has(c.token) || listing.has(c.token) || s.listingPaused || c.skipped) continue;
-    if (!cfg.listEarlyClose && isEarlyClose(c.openTs, c.closeTs)) continue;
-    // The factory refuses from an hour before the session's open on (TooLate, settlement spec C37).
-    if (s.now < c.prevCloseTs || s.now >= c.openTs - calendar.LISTING_ENDS_BEFORE_OPEN) continue;
+  for (const c of listable(s, cfg)) {
+    if (listing.has(c.token) || c.step) continue;
     const pending = pipelinePending(s, c.dayId);
     const forced = pending.length > 0;
     const due = forced ? c.prevCloseTs + cfg.listWaitSeconds : c.prevCloseTs;

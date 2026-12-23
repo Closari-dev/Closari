@@ -1,17 +1,17 @@
 export const universe = [
-  ["NVDA", "NVIDIA", "Semiconductors", 190, 0.62, 1.000775, "#fa5636"],
-  ["TSLA", "Tesla", "Automotive", 400, 0.46, 1, "#e8ab43"],
-  ["SPY", "S&P 500", "Index ETF", 680, 0.53, 1.001718, "#8edbc2"],
-  ["AAPL", "Apple", "Consumer technology", 260, 0.57, 1, "#eab7ba"],
-  ["AMD", "AMD", "Semiconductors", 225, 0.48, 1, "#7f8ff2"],
-  ["QQQ", "Nasdaq 100", "Index ETF", 600, 0.55, 1, "#c99976"],
-  ["META", "Meta", "Communications", 650, 0.51, 1, "#7cd7bf"],
-  ["MSFT", "Microsoft", "Software", 520, 0.59, 1, "#8cc7fa"],
-  ["AMZN", "Amazon", "Consumer technology", 230, 0.54, 1, "#ffc28b"],
-  ["GOOGL", "Alphabet", "Communications", 290, 0.58, 1, "#94b2f6"],
-  ["PLTR", "Palantir", "Software", 170, 0.47, 1, "#adbaa1"],
-  ["MU", "Micron", "Semiconductors", 235, 0.52, 1, "#ada4df"],
-].map(([ticker, name, sector, strike, chance, multiplier, color], index) => ({
+  ["NVDA", "NVIDIA", "Semiconductors", 190, 0.62, 1.000775, "#fa5636", 300],
+  ["TSLA", "Tesla", "Automotive", 400, 0.46, 1, "#e8ab43", 380],
+  ["SPY", "S&P 500", "Index ETF", 680, 0.53, 1.001718, "#8edbc2", 100],
+  ["AAPL", "Apple", "Consumer technology", 260, 0.57, 1, "#eab7ba", 160],
+  ["AMD", "AMD", "Semiconductors", 225, 0.48, 1, "#7f8ff2", 320],
+  ["QQQ", "Nasdaq 100", "Index ETF", 600, 0.55, 1, "#c99976", 125],
+  ["META", "Meta", "Communications", 650, 0.51, 1, "#7cd7bf", 220],
+  ["MSFT", "Microsoft", "Software", 520, 0.59, 1, "#8cc7fa", 140],
+  ["AMZN", "Amazon", "Consumer technology", 230, 0.54, 1, "#ffc28b", 190],
+  ["GOOGL", "Alphabet", "Communications", 290, 0.58, 1, "#94b2f6", 175],
+  ["PLTR", "Palantir", "Software", 170, 0.47, 1, "#adbaa1", 410],
+  ["MU", "Micron", "Semiconductors", 235, 0.52, 1, "#ada4df", 320],
+].map(([ticker, name, sector, strike, chance, multiplier, color, volBps], index) => ({
   ticker,
   name,
   sector,
@@ -19,6 +19,7 @@ export const universe = [
   chance,
   multiplier,
   color,
+  volBps, // the daily volatility behind the opening prices
   index,
   issuer:
     {
@@ -60,6 +61,39 @@ export const defaultLevel = 150;
 export const dailyMarkets = universe.length * (strikeLevels.length + 1);
 export const pctOffset = (level) =>
   (level > 0 ? "+" : "−") + Math.abs(level / 100) + "%";
+
+// The size and the fee of a market at launch (infra/launch/manifest.example.json).
+export const marketBudget = 140;
+export const baseFeeBps = 25;
+export const percent = (bps) => (bps / 100).toFixed(2) + "%";
+
+// The contract's opening prices and depth (PriorMath.sol): the chance of each outcome from the price at listing and the
+// daily volatility, none under 2%, and b = budget / ln(1 / lowest). b stays as it was at listing when prices move.
+const normal = (x) => {
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const tail =
+    (Math.exp((-x * x) / 2) / Math.sqrt(2 * Math.PI)) *
+    t *
+    (0.31938153 +
+      t *
+        (-0.356563782 +
+          t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return x < 0 ? tail : 1 - tail;
+};
+export function openingPrices(reference, edges, volBps) {
+  const vol = volBps / 10000;
+  const above = edges.map((edge) =>
+    normal((Math.log(reference / edge) - (vol * vol) / 2) / vol),
+  );
+  const prices = [1, ...above].map((p, i) =>
+    Math.max(0.02, p - (above[i] ?? 0)),
+  );
+  const largest = prices.indexOf(Math.max(...prices));
+  prices[largest] += 1 - prices.reduce((sum, p) => sum + p, 0);
+  return prices;
+}
+export const depth = (budget, opening) =>
+  budget / Math.log(1 / Math.min(...opening));
 
 // The NVDA vignette in the brief specifies a $190 strike. This paper listing
 // price makes $190 its +1.5% strike. All sample listings use a one-cent tick.
@@ -108,8 +142,14 @@ export function contract(asset, format, listing = "example") {
     "≥ " + price(boundaries[1]),
   ];
   const labels = format === "Range" ? rangeLabels : ["Yes", "No"];
-  const probabilities =
-    format === "Range" ? Array(3).fill(1 / 3) : [yes, 1 - yes];
+  // $190 is NVDA's +1.5% strike, so its market opened from the listing price.
+  const opening = openingPrices(
+    format === "Strike" && ticker === "NVDA" ? listingPrice : reference,
+    format === "Range" ? boundaries : [strike],
+    asset.volBps,
+  );
+  // A range still stands at its opening prices; a strike has moved since.
+  const probabilities = format === "Range" ? opening : [yes, 1 - yes];
   const question =
     format === "Range"
       ? "Where will " + ticker + " close?"
@@ -126,7 +166,7 @@ export function contract(asset, format, listing = "example") {
     labels,
     probabilities,
     question,
-    b: 2000 / Math.log(labels.length),
+    b: depth(marketBudget, opening),
     equivalent: strike / multiplier,
     boundaries,
   };
@@ -175,7 +215,7 @@ export function quote(market, inventory, outcome, quantity, side) {
     (_, i) => (inventory?.[i] || 0) + (i === outcome ? delta : 0),
   );
   const after = chances(market, quantities);
-  const fee = Math.ceil(value * 0.005 * 1e6) / 1e6;
+  const fee = Math.ceil((value * baseFeeBps * 1e6) / 10000) / 1e6;
   return {
     value,
     fee,
@@ -186,7 +226,7 @@ export function quote(market, inventory, outcome, quantity, side) {
   };
 }
 export const bankStart = 10000;
-const storageKey = "closari.paper.v2"; // v2: three-interval ranges, Strike and Range only
+const storageKey = "closari.paper.v3"; // v3: launch size and fee; v2: three-interval ranges
 export function accountState(trades) {
   let cash = bankStart;
   const positions = {},
@@ -217,7 +257,7 @@ export function accountState(trades) {
       pos = positions[key] || { market: m, outcome: t.outcome, shares: 0 };
     const q = quote(m, inv, t.outcome, t.quantity, t.side);
     if (q && t.listing === undefined) {
-      q.fee = q.value * 0.005;
+      q.fee = (q.value * baseFeeBps) / 10000;
       q.total = t.side === "Buy" ? q.value + q.fee : q.value - q.fee;
     }
     if (

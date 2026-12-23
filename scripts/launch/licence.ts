@@ -36,8 +36,14 @@ export function licenceProblem(
   return text.includes("REPLACE") ? "LICENSE has a term that is still open (REPLACE)" : null;
 }
 
-/** `reviewedTree` is git's name for contracts/src as it was reviewed, `tree` the one with the licence in it. */
-export type Frozen = { tree: string; reviewedTree: string; sourcesSha256: string };
+/** `reviewedTree` is git's name for contracts/src as it was reviewed, `tree` the one with the licence in it. They are the same
+ *  since the sources changed with the licence already in them. `history` names every frozen tree and why it was made. */
+export type Frozen = {
+  tree: string;
+  reviewedTree: string;
+  sourcesSha256: string;
+  history: { tree: string; date: string; reason: string }[];
+};
 export const readFrozen = (): Frozen =>
   JSON.parse(read(join(CONTRACTS_DIR, "deployments/frozen-sources.json"))) as Frozen;
 /** One hash of contracts/src without the first line of each file, which names the licence. */

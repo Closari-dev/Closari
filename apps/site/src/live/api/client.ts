@@ -238,6 +238,12 @@ export function errorText(e: unknown): string {
     // The day's number of relayed orders, or five that failed in a row: both end with the UTC day.
     case "RELAY_ACCOUNT_CAP":
       return "Gas-free orders are off for this account until midnight UTC. Send from your wallet instead.";
+    case "RELAY_CONNECTION_CAP":
+      return "This internet connection has no gas-free orders left today. Send from your wallet instead.";
+    case "RELAY_ORDER_TOO_SMALL":
+      return "This order is too small to be gas-free. Make it larger, or send from your wallet.";
+    case "BODY_TOO_LARGE":
+      return "The request is too large.";
     case "RELAY_OWNER_CONTRACT":
       return "This wallet is a contract account, so the relay cannot send for it. Send from your wallet instead.";
     case "RELAY_GAS_LIMIT":

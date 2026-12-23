@@ -43,9 +43,11 @@ to ±0.5%. Each winning share pays **1 USDG**.
 
 ## <img src="apps/site/public/chapter-icons/how-it-works.webp" width="36" align="center"> Two market formats
 
-**Close above a strike.** _"Will NVDA close above $191.00 today?"_ YES shows 0.62, so the market puts about a 62%
-chance on YES. Buying 100 YES costs 62.41 USDG plus a 0.50% fee (62.72 USDG in total). If NVDA settles above
-$191.00, the shares pay 100.00 USDG.
+**Close above a strike.** _"Will NVDA close above $190.00 today?"_ YES shows 0.62, so the market puts about a 62%
+chance on YES. At launch size (140 USDG for a market), buying 100 YES costs 71.13 USDG plus the 0.25% launch fee
+(71.31 USDG in total) and moves YES to about 0.79: a small market moves with every trade, and smaller orders pay closer
+to the price shown. In the last minute of trading the same buy pays up to 1.96 USDG in fees. If NVDA settles more than
+0.5% above $190.00, the shares pay 100.00 USDG.
 
 **A range ladder.** _"Where will TSLA close today?"_ Three buckets around the token's price when the day was listed,
 **under $394 · $394–$406 · $406 and over**. The bucket the settlement price lands in pays 1 USDG per share.
@@ -60,7 +62,7 @@ to every strike.
 | Day D (Eastern Time) | What happens |
 |---|---|
 | Once D−1 is settled | Anyone can list day D: the strikes and the range are centred on the token's Chainlink price at that moment. The last chance is just before 8:30 on day D, an hour before its trading ends |
-| Until 9:00 | Trading around the clock, over a weekend too, at the 0.50% base fee. |
+| Until 9:00 | Trading around the clock, over a weekend too, at the base fee |
 | 9:00 – 9:30 | The fee rises in a straight line, by up to an extra 2.50% |
 | **9:30** | Trading ends as the US market opens, on early-close days too |
 | 9:30 – 16:00 | The US session. Nobody can buy or sell; every position waits for the result |
@@ -77,7 +79,8 @@ day.
 **When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
 corporate action touches the token, if the token's oracle is paused, if the feed's round is older than about a day
 or jumps by a factor of 2 from the reference, or if nobody settles within two hours. On a void, every share redeems
-at its outcome's **time-weighted price over the last 60 minutes of trading**, and **every fee paid in that market
+at its outcome's **time-weighted price over the last 60 minutes of trading** (after a corporate action at its
+**opening price** instead, which no trade can push), and **every fee paid in that market
 comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
 set aside. The guardian, which belongs to the team that funds the pool, can also void a market before its trading ends.
 That is meant for an unscheduled exchange closure, but the contract does not check the reason. The void prices are then
@@ -88,8 +91,9 @@ the average over the market's whole trading life. Every such void is published w
 
 Every market is funded by one **house pool** of USDG. When a market opens, the pool sets aside a **budget**, which
 is the most that market can ever cost the pool. The market maker (a fixed-b logarithmic market scoring rule) caps
-the loss at `b · ln(n)`, and Closari sets `b = budget ÷ ln(n)`. A yes/no market with a 2,000 USDG budget therefore
-has b ≈ 2,885 shares and can lose at most 2,000 USDG, whatever traders do.
+the loss at `b · ln(1 ÷ p)`, where `p` is the lowest opening price of its outcomes, and Closari sets
+`b = budget ÷ ln(1 ÷ p)`. At launch a market has 140 USDG. The NVDA market above, with its strike 1.5% over the price at
+listing, opens YES at about 0.30, so it has b ≈ 118 shares and can lose at most 140 USDG, whatever traders do.
 
 The Closari team funds the pool. It takes no deposits from anyone else: the contract refuses every other address. The
 pool receives 80% of the trading fees and carries what traders win. It can lose on a day; a winning share is paid all
@@ -102,8 +106,8 @@ chain.
 
 | Fees (proposals) | |
 |---|---|
-| Base fee | 0.50% of trade value, on buys and sells |
-| Extra fee | From 9:00 ET, rises in a straight line to 2.50% when trading ends at 9:30 ET |
+| Base fee | 0.25% of trade value during the launch period, 0.50% after it, on buys and sells |
+| Extra fee | On top of the base fee: from 9:00 ET, rises in a straight line to 2.50% when trading ends at 9:30 ET |
 | Hard caps in code | Base ≤ 2.00%, ramp ≤ 5.00% |
 | On a void | All fees paid in that market are refunded |
 | Fee split (fixed in code) | 80% house pool · 10% treasury · 5% settlement bounties · 5% builder rebates |

@@ -430,6 +430,8 @@ describe("buy", () => {
   test.each([
     "RELAY_DISABLED",
     "RELAY_ACCOUNT_CAP",
+    "RELAY_CONNECTION_CAP",
+    "RELAY_ORDER_TOO_SMALL",
     "GEO_BLOCKED",
     "SIGNATURE_INVALID",
     "RELAY_OWNER_CONTRACT",
@@ -535,7 +537,7 @@ describe("buy", () => {
       [contracts.usdg, "approve", [MARKET, MAX_TOTAL]],
       [MARKET, "buy", [1, 100_000_000n, MAX_TOTAL, deadlineFor(BLOCK_TS + 30, HALT), BUILDER]],
     ]);
-    expect(h.writes[1]?.gas).toBe(100_000n);
+    expect(h.writes[1]?.gas).toBe(180_000n);
   });
 
   test("the direct deadline is recomputed from chain time after an approval (M5)", async () => {
@@ -621,6 +623,8 @@ describe("buy", () => {
   test.each([
     "RELAY_DISABLED",
     "RELAY_ACCOUNT_CAP",
+    "RELAY_CONNECTION_CAP",
+    "RELAY_ORDER_TOO_SMALL",
     "RELAY_GLOBAL_CAP",
     "USDG_MODE_CHANGED",
     "RELAY_OWNER_CONTRACT",
@@ -784,7 +788,7 @@ describe("sendSignedBuy", () => {
     expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
       [MARKET, "buyWithAuthorization", [tuple, 0n, DEADLINE, 27, r, sv]],
     ]);
-    expect(h.writes[0]?.gas).toBe(100_000n);
+    expect(h.writes[0]?.gas).toBe(180_000n);
     expect(h.log.slice(0, 2)).toEqual(["isMarket", "getBlock"]);
     expect(h.log).toContain("simulateContract");
   });

@@ -25,6 +25,7 @@ import {
   signedNext,
   signedPolls,
   signedText,
+  tooSmallToRelay,
 } from "../live/desk.ts";
 import { etTime, formatShares, formatUsdg, isTxHash, wadToCents } from "../live/format.ts";
 import { requireAllowed } from "../live/geo.ts";
@@ -32,16 +33,17 @@ import type { MarketView } from "../live/markets.ts";
 import { buy, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
 import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
 import { Icon } from "../shared.jsx";
+import { VOID_PAYS } from "../voids.js";
 import { useLive } from "./context.ts";
 import type { Review } from "./LiveTicket.tsx";
 
 // Verbatim from the paper review in Terminal.jsx.
 const WIN_SENTENCE = "A winning share pays 1 USDG. A losing share pays 0. ";
-const VOID_SENTENCE =
-  "On a void, shares redeem at their time-weighted price and fees are refunded. The standard window is the final 60 minutes of trading. A guardian void uses the market’s full trading life.";
 
-const WALLET_PATH = "Sent from your wallet. Your wallet shows the network fee.";
-const FALLBACK_PATH = "Send from your wallet: your wallet shows the network fee.";
+const WALLET_PATH =
+  "Sent from your wallet. Your wallet shows the most the network fee can be; gas that is not used is not paid.";
+const FALLBACK_PATH =
+  "Send from your wallet. It shows the most the network fee can be; gas that is not used is not paid.";
 
 /** An order under review together with the market as it was when the review opened. */
 export type ReviewItem = { r: Review; view: MarketView };
@@ -129,7 +131,7 @@ export default function ReviewDialog({
   const proofStarted = useRef<{ phase: Phase; hash: Hex } | null>(null);
   // The quote asked for when this review opened; null when it did not come.
   const [fresh, setFresh] = useState<{ item: ReviewItem; q: Quote | null } | null>(null);
-  const relayAllowed = !!status?.relay.enabled && !status.relay.paused;
+  const relayOn = !!status?.relay.enabled && !status.relay.paused;
 
   // A new review starts clean; closing (item null) also stops any intent polling below.
   useEffect(() => {
@@ -273,6 +275,8 @@ export default function ReviewDialog({
   const q = now?.q ?? r.quote;
   const late = now !== null && now.q === null;
   const limit = reviewLimit(r.side, r);
+  const least = relayOn ? tooSmallToRelay(q.gross, status?.relay) : null;
+  const relayAllowed = relayOn && least === null;
   const after = priceAfter(q);
 
   const onStep = (s: TxStep) => {
@@ -368,7 +372,9 @@ export default function ReviewDialog({
       ? FALLBACK_PATH
       : buying && relayAllowed && phase.kind === "idle"
         ? relayPathText(status?.usdg.mode ?? null)
-        : WALLET_PATH;
+        : buying && least !== null
+          ? `Orders under ${formatUsdg(least)} are too small to be gas-free. ${WALLET_PATH}`
+          : WALLET_PATH;
 
   const endButtons = (
     <div className="live-desk-actions">
@@ -477,7 +483,7 @@ export default function ReviewDialog({
       </dl>
       <p className="review-risk">
         {buying ? WIN_SENTENCE : ""}
-        {VOID_SENTENCE}
+        {VOID_PAYS}
       </p>
       <p className="live-desk-path">{path}</p>
       {step && (

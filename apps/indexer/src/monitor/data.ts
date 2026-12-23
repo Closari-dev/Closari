@@ -1,4 +1,11 @@
-import { housePoolAbi, iUSDGAbi, lMSRMarketAbi, proof } from "@closari/core";
+import {
+  housePoolAbi,
+  iStockTokenAbi,
+  iUSDGAbi,
+  lMSRMarketAbi,
+  proof,
+  type steps,
+} from "@closari/core";
 import { toAddress } from "@closari/db";
 import { mapLimit, type ServiceContracts } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
@@ -25,6 +32,10 @@ export type MonitorChain = {
   timelock?: TimelockChain;
   /** The Chainlink proxies, at the head (spec §11.6); absent in stubs, which then skip the feed checks. */
   feeds?: FeedChain;
+  /** What a stock token says about its multiplier; absent in stubs, which then have no steps. */
+  steps?(token: Address, block: bigint): Promise<steps.StepState>;
+  /** The stock token's own flag for its price oracle, which the settlement reads; absent in stubs. */
+  oraclePaused?(token: Address, block: bigint): Promise<boolean>;
 };
 
 export type FeedRead = { roundId: bigint; answer: bigint; updatedAt: number };
@@ -116,6 +127,16 @@ export function rpcMonitorChain(
   return {
     feeds: rpcFeedChain(client),
     timelock: rpcTimelockChain(client, timelockOf(client, c.factory)),
+    async steps(token, block) {
+      const ask = (name: string) => r<bigint>(block, token, iStockTokenAbi, name);
+      const [uiMultiplier, newUIMultiplier, effectiveAt] = await Promise.all([
+        ask("uiMultiplier"),
+        ask("newUIMultiplier"),
+        ask("effectiveAt"),
+      ]);
+      return { uiMultiplier, newUIMultiplier, effectiveAt };
+    },
+    oraclePaused: (token, block) => r<boolean>(block, token, iStockTokenAbi, "oraclePaused"),
     async heads() {
       const primary = await client.getBlockNumber({ cacheTime: 0 });
       const secondary = client2

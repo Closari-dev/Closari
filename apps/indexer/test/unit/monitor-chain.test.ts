@@ -24,6 +24,15 @@ describe("monitor reads", () => {
     expect(calls.length).toBe(7 + 2 * 6);
     expect(calls.slice(0, 7).every((x) => x.blockNumber === 7n)).toBe(true);
     expect(calls.slice(7).every((x) => x.blockNumber === 9n)).toBe(true);
+    calls.length = 0;
+    expect(await c.steps?.(A(3), 11n)).toEqual({
+      uiMultiplier: 1n,
+      newUIMultiplier: 1n,
+      effectiveAt: 1n,
+    });
+    expect(calls.map((x) => x.blockNumber)).toEqual([11n, 11n, 11n]);
+    await c.oraclePaused?.(A(3), 12n);
+    expect(calls.at(-1)).toMatchObject({ functionName: "oraclePaused", blockNumber: 12n });
   });
 });
 

@@ -67,6 +67,7 @@ The library is not pure: it was widened during implementation to meet the size g
 | Case | `t_start` | `t_stop` |
 |---|---|---|
 | UPDOWN with no open recorded and `now ≥ openTs` (any reason, guardian included) | checkpoint 1: `max(openTs − 3600, createdTs)` | `openTs` |
+| A corporate action (`CORP_ACTION`, since 2026-12-23, Chainlink settlement design C41) | none: `v = priorWad` | none |
 | Any other oracle void | checkpoint 0: `max(haltTs − 3600, createdTs)` | `haltTs` |
 | Guardian void (other cases) | `createdTs` (cumulative 0) | `block.timestamp` |
 

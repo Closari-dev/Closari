@@ -11,7 +11,7 @@ import {
   wantedChain,
 } from "@closari/service";
 import { privateKeyToAddress } from "viem/accounts";
-import { loadApiConfig } from "./config.ts";
+import { assertLiveSettings, loadApiConfig } from "./config.ts";
 
 export function checkApi(
   env: Record<string, string | undefined>,
@@ -29,6 +29,10 @@ export function checkApi(
             problems.push("RELAY_PUBLIC_TEST_ACCOUNTS must not be set on the live chain");
           if (c.relayerPrivateKey && c.maxFeeGwei === undefined)
             problems.push("MAX_FEE_GWEI is not set, so the relayer pays any price");
+          if (c.geofenceMode !== "strict")
+            problems.push(
+              "GEOFENCE_MODE is not strict, so the API will not start on the live chain",
+            );
           if (problems.length) throw new CheckFailure(problems.join("; "));
         }
         return c;
@@ -41,6 +45,12 @@ export function checkApi(
         factory: cfg.factory,
         wanted: cfg.wanted,
       });
+      // Without the chain id on the command line the settings part cannot know the chain.
+      if (chain && cfg.wanted === undefined && chain.chainId === LIVE_CHAIN_ID)
+        await check.part("the settings for this chain", () => {
+          assertLiveSettings(cfg, chain.chainId);
+          return true;
+        });
       if (chain)
         await check.part("staking, USDG and CLSR", () => discoverAll(chain.client, cfg.factory));
       await checkDatabase(check, {

@@ -1,4 +1,4 @@
-import { iLMSRMarketAbi, lMSRMarketAbi } from "@closari/core";
+import { gas as gasRules, iLMSRMarketAbi, lMSRMarketAbi } from "@closari/core";
 import { jsonb, tsParam } from "@closari/db";
 import { withErrors } from "@closari/service";
 import { type Abi, type Address, encodeFunctionData, type Hex, parseAbi, toHex } from "viem";
@@ -118,8 +118,7 @@ export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildRes
     else if (name) throw new ApiError("SIMULATION_REVERTED", { error: name });
     else throw e;
   }
-  const margin = 10_000n + BigInt(deps.cfg.gasMarginBps);
-  const gasLimit = ((gas ?? FALLBACK_GAS[i.side]) * margin) / 10_000n;
+  const gasLimit = gasRules.gasLimit(gas ?? FALLBACK_GAS[i.side], BigInt(deps.cfg.gasMarginBps));
   let approve: BuildResult["approve"] = null;
   if (i.side === "buy" && mode !== "eip3009") {
     const spender = mode === "permit2" ? PERMIT2 : i.market;

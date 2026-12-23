@@ -11,6 +11,7 @@ import React, { useState, useMemo, useRef, useEffect } from "react";
 import {
   universe,
   formats,
+  baseFeeBps,
   contract,
   chances,
   quote,
@@ -19,12 +20,14 @@ import {
   accountState,
   price,
   money,
+  percent,
   marketPath,
   defaultLevel,
   strikeLevels,
   sampleDay,
   sampleNow,
 } from "./markets";
+import { VOID_PAYS } from "./voids";
 import { Icon, Bracket } from "./shared";
 import { clockLine } from "./live/clock.ts";
 import Chart from "./Chart";
@@ -196,7 +199,7 @@ function Ticket({ market, account, outcome, setOutcome, onReview, notice }) {
           side === "Buy" ? "Gross cost" : "Gross proceeds",
           q ? money(q.value) + " USDG" : "—",
         )}
-        {info("Fee · 0.50%", q ? money(q.fee) + " USDG" : "—")}
+        {info("Fee · " + percent(baseFeeBps), q ? money(q.fee) + " USDG" : "—")}
         {info(
           side === "Buy" ? "Total cost" : "Net proceeds",
           q ? money(q.total) + " USDG" : "—",
@@ -285,7 +288,7 @@ function CloseScenario({ market, outcome }) {
         <b>{closeToEdge ? "Void window" : money(payout) + " USDG"}</b>
         <p>
           {closeToEdge
-            ? "The example close is within 0.5% of an edge, so the market voids. The void payout depends on the time-weighted market price and fees."
+            ? "The example close is within 0.5% of an edge, so the market voids. Every share is then paid at its average price over the last hour of trading, and the fees come back."
             : market.labels[winning] +
               " wins at this example close. The amount shown is the gross payout."}
         </p>
@@ -787,9 +790,7 @@ function Desk({ asset, format, listing, requestedOutcome }) {
               {review.trade.side === "Buy"
                 ? "A winning share pays 1 USDG. A losing share pays 0. "
                 : ""}
-              On a void, shares redeem at their time-weighted price and fees are
-              refunded. The standard window is the final 60 minutes of trading.
-              A guardian void uses the market’s full trading life.
+              {VOID_PAYS}
             </p>
             <button className="ticket-cta" onClick={confirm}>
               Confirm paper {review.trade.side.toLowerCase()}

@@ -12,6 +12,8 @@ The launch version, on Robinhood Chain (4663).
 - Trading runs from the evening before until the session opens at 9:30 ET.
 - Settlement by formula from the stock token's Chainlink feed: the last round written at or before the bell. A result within
   0.5% of a strike or an edge, a corporate action, or a missing round voids the market.
+- A void pays every share the average price of the last hour of trading. After a dividend or a split it pays the market's
+  opening prices, which no trade can move.
 - A trading fee of 0.50%, half of that during the launch period, and an extra part that rises from 9:00 ET until trading ends.
   How fees are split is fixed in the code.
 

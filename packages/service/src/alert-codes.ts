@@ -207,12 +207,29 @@ export const ALERT_CODES = {
     action:
       "Check the feed's deviation threshold at Chainlink, and widen the asset's tie band through the timelock if the threshold has changed.",
   },
+  oraclePausedTrading: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The price oracle of a stock token is paused before the end of trading, and the stock has markets. Nobody can trade in them while it is. If the pause lasts until the settlement, the day is void at the average prices of the hour before the open, and prices that somebody pushed just before the pause are paid. The alert names the markets.",
+    action:
+      'Have the guardian void this stock\'s markets within three hours of the pause, and before 9:30 ET at the latest (`bun run launch:batch --void <market>,<market> --reason "<text>"`), unless a dividend or split step has been applied: then no void.',
+  },
+  oraclePaused: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The price oracle of a stock token is paused while a day of the stock is not settled, and no guardian void is called for: trading has ended, or a dividend or split step voids the day anyway.",
+    action:
+      "Watch whether the pause ends before the settlement, five minutes after the bell; if it does not, the day is void and every market pays its void prices.",
+  },
   multiplierPending: {
     severity: "warn",
     raisedBy: ["monitor"],
-    meaning: "A listed token has a multiplier change pending for today or tomorrow.",
+    meaning:
+      "A dividend or split step of a listed stock is ahead: the token has a change pending, or the day is on the list of known ex-days (packages/core/src/calendar/steps.ts). A day that is listed before the step will be void, and whoever foresees that can trade just before the step at the cost of the others. The alert says so again when the step has been applied and the day is still left out.",
     action:
-      "Check the corporate action behind it, and have the guardian skip the day it takes effect.",
+      "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the bell of the trading day before, and open it again with `--unskip` after the step has been applied.",
   },
   calendar: {
     severity: "critical",
@@ -283,6 +300,14 @@ export const ALERT_CODES = {
       "A token's day was not listed in time and can no longer be listed: listing ends an hour before the open. The alert names the last refusal.",
     action:
       "Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDG from the pool's depositor address, or lower the budgets.",
+  },
+  dayHeldBack: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning:
+      "The keeper does not list a stock's next day yet, because a dividend or split step of the stock is still to come. It lists the day by itself after the step. Anybody else can list it before.",
+    action:
+      "If the day is not skipped yet, have the guardian skip it now (`bun run launch:batch --skip <ticker> <day>`), which works as long as nobody has listed it, and open it again with `--unskip` after the step has been applied.",
   },
   poolTooSmall: {
     severity: "critical",

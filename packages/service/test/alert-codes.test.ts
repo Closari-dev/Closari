@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { Glob } from "bun";
 import { ALERT_CODES, type AlertCode, type AlertRaiser } from "../src/alert-codes.ts";
 
-/** Codes in the table whose raise site comes with M8b Task 5. A code leaves this list with the change that raises it:
+/** Codes in the table whose raise site is still to be written. A code leaves this list with the change that raises it:
  *  the test below fails while a listed code has a site. */
-const SITE_TO_COME: readonly AlertCode[] = ["multiplierPending"];
+const SITE_TO_COME: readonly AlertCode[] = [];
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const codes = Object.keys(ALERT_CODES) as AlertCode[];
@@ -51,7 +51,7 @@ describe("ALERT_CODES", () => {
     expect(sites.filter((s) => !codes.includes(s.code as AlertCode))).toEqual([]);
   });
 
-  test("the codes that wait for Task 5 have no site yet: take a code off the list when it gets one", () => {
+  test("the codes on that list have no site yet: take a code off the list when it gets one", () => {
     expect(SITE_TO_COME.filter((c) => raisers(c).length > 0)).toEqual([]);
   });
 
@@ -71,6 +71,7 @@ describe("ALERT_CODES", () => {
         "noDayFinal",
         "lateSettlement",
         "guardianVoid",
+        "oraclePausedTrading",
         "feedUnreadable",
         "feedAccessController",
         "feedPhaseChange",

@@ -12,6 +12,7 @@ import { chapters, articles } from "./stories";
 import Chapter, { Questions, LocalTimes } from "./Chapters";
 import { Icon, Bracket } from "./shared";
 import { GUARDIAN_VOIDS } from "./links";
+import { VOID_PAYS } from "./voids";
 import RecoveryPage from "./Recovery";
 import "./editorial.css";
 const marketURL = (a, f) =>
@@ -160,11 +161,11 @@ const notes = {
   strike: [
     [
       "One hundred Yes shares",
-      "With NVIDIA Yes at 0.62 USDG, the first share is only the starting point. A 100-share buy against a 2,000 USDG budget costs about 62.41 USDG before fees.",
+      "With NVIDIA Yes at 0.62 USDG, the first share is only the starting point. A 100-share buy in a market with the launch budget of 140 USDG costs about 71.13 USDG before fees.",
     ],
     [
       "Follow the fill",
-      "At a 0.50% fee, the total rounds to 62.72 USDG. The market then quotes Yes at about 62.8¢. The paper terminal uses the same pricing curve.",
+      "At the 0.25% launch fee, the total rounds to 71.31 USDG. The market then quotes Yes at about 79.2¢. Just before trading ends the extra fee would add up to 1.78 USDG. The paper terminal uses the same pricing curve.",
     ],
   ],
   range: [
@@ -174,7 +175,7 @@ const notes = {
     ],
     [
       "Inside the middle bucket",
-      "All three start at about 33.3¢. Fifty shares of the $394–$406 bucket cost about 16.82 USDG before fees. A $399.40 settlement, more than 0.5% from both edges, pays 50 USDG. A settlement within 0.5% of an edge voids the ladder.",
+      "They start at about 35¢, 31¢ and 34¢. Fifty shares of the $394–$406 bucket cost about 17.70 USDG before fees. A $399.40 settlement, more than 0.5% from both edges, pays 50 USDG. A settlement within 0.5% of an edge voids the ladder.",
     ],
   ],
   bell: [
@@ -200,7 +201,7 @@ const notes = {
   pool: [
     [
       "A bounded allocation",
-      "A 2,000 USDG market budget sets aside up to 2,000 USDG of pool capital. On a two-outcome market, that gives a liquidity parameter of approximately 2,885 shares.",
+      "At launch a market gets 140 USDG of pool capital, and that is the most it can cost the pool. Its depth is the budget divided by ln(1 ÷ the lowest opening price). The NVDA example opened Yes at about 30¢, which gives a liquidity parameter of about 118 shares.",
     ],
     [
       "After the close",
@@ -342,8 +343,12 @@ const documents = {
         </>,
       ],
       [
+        "What the team can change",
+        "No role can move funds or stop a claim. The owner multisig can choose the price feed for days that are not listed yet, and so what they settle on, and it can shorten the delay before a change; each of these changes has to wait out the delay in force.",
+      ],
+      [
         "Void payment",
-        "The standard redemption price is time-weighted over the last sixty minutes before trading stopped, or the shorter trading life. A guardian void uses the full trading life. Each account also receives its fees paid on that market.",
+        VOID_PAYS,
       ],
     ],
   },

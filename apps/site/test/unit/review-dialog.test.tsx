@@ -6,6 +6,7 @@ import { type Live, LiveContext } from "../../src/app/context.ts";
 import ReviewDialog from "../../src/app/ReviewDialog.tsx";
 import type { ApiMarket, Quote } from "../../src/live/api/types.ts";
 import { toMarketView } from "../../src/live/markets.ts";
+import { VOID_PAYS } from "../../src/voids.js";
 import markets from "../fixtures/api/markets.json" with { type: "json" };
 import buyQuote from "../fixtures/api/quote-buy.json" with { type: "json" };
 
@@ -40,6 +41,9 @@ const render = (side: "buy" | "sell") =>
   );
 
 describe("order review", () => {
+  test("a buy and a sell say what a void pays: a dividend or a split pays the opening price", () => {
+    for (const side of ["buy", "sell"] as const) expect(render(side)).toContain(VOID_PAYS);
+  });
   for (const side of ["buy", "sell"] as const)
     test(`the contracts' review status stands directly above "Confirm ${side}"`, () => {
       const html = render(side);

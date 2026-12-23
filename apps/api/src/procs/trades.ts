@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rateIdOf } from "../client.ts";
 import { ApiError } from "../errors.ts";
 import { assertOpen } from "../geo.ts";
 import { buildTrade } from "../trade/build.ts";
@@ -90,6 +91,6 @@ export const tradesRelay = proc({
     if (!relay || !(await relay.enabled())) throw new ApiError("RELAY_DISABLED");
     // D39: only buys are relayed, so every relay is new exposure.
     assertOpen(ctx, "relay");
-    return ok(ctx, await relay.relay(i));
+    return ok(ctx, await relay.relay(i, rateIdOf(ctx.client.ip)));
   },
 });

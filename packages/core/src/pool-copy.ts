@@ -11,6 +11,11 @@ export const EXITS_SHIFT_RISK =
 export const POOL_FUNDING =
   "The Closari team funds the pool. It takes no deposits from anyone else.";
 
+/** What the owner can and cannot do. The site's settlement guide and the pool page show it; the README's
+ *  "Honest boundaries" says the same in more words. */
+export const POWERS =
+  "No role can move funds or stop a claim. The owner multisig can choose the price feed for days that are not listed yet, and so what they settle on, and it can shorten the delay before a change; each of these changes has to wait out the delay in force.";
+
 /** The timelock delay by phase. Documents name both; a live text puts the delay read from the chain before it. */
 export const DELAY_PLAN = "The plan is 1 hour during the launch period and 48 hours after it.";
 

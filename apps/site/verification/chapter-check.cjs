@@ -142,7 +142,7 @@ async function run() {
     );
     await visit("/field/faq");
     const search = page.getByRole("searchbox");
-    await search.fill("time-weighted");
+    await search.fill("opening price");
     check(
       (await page.locator(".question-group").count()) === 1,
       "FAQ search keeps the matching category",
@@ -152,9 +152,9 @@ async function run() {
       .click();
     check(
       (await page.locator(".accord.expanded").innerText()).includes(
-        "60 minutes",
+        "a dividend or a split, every share is paid at its opening price",
       ),
-      "FAQ includes the audited void window",
+      "FAQ says what a void pays",
     );
     await visit("/protocol#roadmap");
     check(

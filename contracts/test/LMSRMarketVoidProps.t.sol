@@ -10,6 +10,7 @@ import {MarketFixture} from "./utils/MarketFixture.sol";
 /// @notice Backend §3.6 void tests, by name. Fees are on (base 50 bps) and refunded on a void.
 contract LMSRMarketVoidPropsTest is MarketFixture {
     uint8 internal constant TIE = 3;
+    uint8 internal constant CORP_ACTION = 4;
     uint8 internal constant GUARDIAN = 9;
     uint256 internal constant FUNDS = 10_000_000e6;
 
@@ -88,6 +89,11 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
     }
 
     function _randomTrades(LMSRMarket m, address[] memory a, uint256 seed, uint256 count) internal {
+        _randomTrades(m, a, seed, count, address(0));
+    }
+
+    /// @dev One trade in two names builder `bd`.
+    function _randomTrades(LMSRMarket m, address[] memory a, uint256 seed, uint256 count, address bd) internal {
         uint8 n = m.config().n;
         for (uint256 k; k < count; ++k) {
             uint256 r = uint256(keccak256(abi.encode(seed, k)));
@@ -96,14 +102,15 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
             address who = a[(r >> 8) % a.length];
             uint8 o = uint8((r >> 16) % n);
             uint256 sh = 1e6 + (r >> 24) % 500e6;
+            address by = (r >> 72) % 2 == 0 ? bd : address(0);
             if ((r >> 64) % 3 != 0) {
                 vm.prank(who);
-                try m.buy(o, sh, type(uint256).max, type(uint64).max, address(0)) {} catch {}
+                try m.buy(o, sh, type(uint256).max, type(uint64).max, by) {} catch {}
             } else {
                 uint256 held = m.shares(who, o);
                 if (held == 0) continue;
                 vm.prank(who);
-                try m.sell(o, 1 + sh % held, 0, type(uint64).max, address(0)) {} catch {}
+                try m.sell(o, 1 + sh % held, 0, type(uint64).max, by) {} catch {}
             }
         }
     }
@@ -148,6 +155,113 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
         uint256 reserve = MarketSettlement.voidReserve(t, v);
         assertLe(owed, reserve, "per-account floors fit in the reserve");
         assertLe(reserve, m.cash(), "any simplex v: L_void <= cash, so the pool loses at most the budget");
+    }
+
+    // ------------------------------------------------------------ a corporate action pays the opening prices
+
+    /// @dev n opening prices of at least 2% that sum to 1e18 exactly, from very even to very uneven.
+    function _randomPrior(uint256 seed, uint256 n) internal pure returns (uint256[] memory p) {
+        p = new uint256[](n);
+        uint256 left = 1e18 - n * 2e16;
+        for (uint256 i; i < n; ++i) {
+            uint256 part = i + 1 == n ? left : uint256(keccak256(abi.encode(seed, "prior", i))) % (left + 1);
+            p[i] = 2e16 + part;
+            left -= part;
+        }
+    }
+
+    struct Money {
+        uint256 cash;
+        uint256 escrow;
+        uint256 hi;
+        uint256 reserve;
+        uint256 returned;
+    }
+
+    /// The pool never gets back less than its budget, whatever was traded, by whom, in which order, with any discount, any
+    /// builder, two to eight outcomes and any opening prices. The four conditions behind it are asserted one by one.
+    /// forge-config: default.fuzz.runs = 1000
+    /// forge-config: release.fuzz.runs = 100000
+    function testFuzz_corpAction_poolKeepsItsBudget(uint256 seed, uint8 outcomes, uint96 budget, uint16 cut) public {
+        uint256 n = bound(outcomes, 2, 8);
+        budget = uint96(bound(budget, 600e6, 20_000e6));
+        uint256[] memory prior = _randomPrior(seed, n);
+        IMarketFactory.Kind kind = n == 2 ? IMarketFactory.Kind.ABOVE : IMarketFactory.Kind.RANGE;
+        LMSRMarket m = _market(kind, prior, budget);
+        address[] memory a = _actors(m, 6, "ca");
+        for (uint256 i; i < 3; ++i) {
+            stakingMock.set(a[i], uint16(bound(cut, 0, 3_000)));
+        }
+        _randomTrades(m, a, seed, seed % 60, builder);
+        Money memory x;
+        (x.cash, x.escrow, x.hi) = (m.cash(), m.feeEscrow(), m.liability());
+        vm.warp(CLOSE + 301);
+        vm.prank(oracle);
+        m.voidMarket(CORP_ACTION);
+
+        // 1. The prices are the opening prices and sum to 1e18. 2. The reserve is made from the same prices, rounded up.
+        (,, uint256[] memory v) = m.finalInfo();
+        uint256 sum;
+        uint256 owed;
+        for (uint256 k; k < n; ++k) {
+            assertEq(v[k], prior[k]);
+            sum += v[k];
+            uint256 t;
+            for (uint256 i; i < a.length; ++i) {
+                t += m.shares(a[i], uint8(k));
+            }
+            owed += (t * v[k] + 1e18 - 1) / 1e18;
+        }
+        assertEq(sum, 1e18);
+        x.reserve = m.liability();
+        assertEq(x.reserve, owed);
+        assertGe(x.cash, uint256(budget) + x.reserve, "buyers have paid what the void pays, and the budget is whole");
+        assertLe(x.reserve, x.hi + n - 1, "at most n - 1 units above the worst case that the pool counted");
+
+        // 3. Claims round down, so they fit in the reserve. 4. Fees come back from the escrow alone, to the unit.
+        uint256 fees;
+        for (uint256 i; i < a.length; ++i) {
+            uint256 paid = m.feesPaid(a[i]);
+            uint256 before = usdg.balanceOf(a[i]);
+            m.claim(a[i]);
+            assertGe(usdg.balanceOf(a[i]) - before, paid);
+            fees += paid;
+        }
+        assertEq(fees, x.escrow);
+        assertEq(m.feeEscrow(), 0);
+        assertLe(m.paidOut(), x.reserve);
+        m.sweep();
+        (, x.returned,,) = pool.swept(address(m));
+        assertGe(x.returned, budget, "the pool gets its budget back");
+        assertEq(usdg.balanceOf(address(m)), x.reserve - m.paidOut(), "only the rounding stays");
+    }
+
+    /// Without a trade a corporate action gives the budget back to the unit.
+    function test_corpAction_untraded() public {
+        LMSRMarket m = _market(IMarketFactory.Kind.RANGE, _randomPrior(7, 8), BUDGET);
+        vm.warp(CLOSE);
+        vm.prank(oracle);
+        m.voidMarket(CORP_ACTION);
+        m.sweep();
+        (, uint256 returned,,) = pool.swept(address(m));
+        assertEq(returned, BUDGET);
+    }
+
+    /// Only CORP_ACTION pays the opening prices: every other reason of the oracle still pays the hour before the halt.
+    function test_onlyCorpActionPaysTheOpeningPrices() public {
+        uint8[6] memory reason = [3, 4, 5, 6, 8, 10];
+        for (uint256 i; i < 6; ++i) {
+            vm.warp(CREATED);
+            LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
+            _buy(m, bob, 1, 500e6);
+            vm.warp(HALT);
+            uint256 last = m.prices()[1];
+            vm.prank(oracle);
+            m.voidMarket(reason[i]);
+            (,, uint256[] memory v) = m.finalInfo();
+            if (reason[i] == CORP_ACTION) assertEq(v[1], 5e17);
+            else assertApproxEqAbs(v[1], last, 1);
+        }
     }
 
     function test_void_lastMinutePush_unprofitable() public {

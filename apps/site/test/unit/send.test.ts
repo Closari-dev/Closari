@@ -17,7 +17,6 @@ import {
   type Call,
   decodeRevert,
   ERROR_TEXT,
-  GAS_MARGIN_BPS,
   NO_GAS_TEXT,
   sendCall,
   TxError,
@@ -25,7 +24,6 @@ import {
   toTxError,
   UNKNOWN_TEXT,
   waitForHash,
-  withMargin,
 } from "../../src/live/tx/send.ts";
 
 const MARKET = getAddress("0x1111111111111111111111111111111111111111");
@@ -45,19 +43,6 @@ function revertOf(data: Hex) {
   });
 }
 const slippage = () => revertOf(encodeErrorResult({ abi: iLMSRMarketAbi, errorName: "Slippage" }));
-
-describe("withMargin", () => {
-  test("adds 25% rounded up", () => {
-    expect(withMargin(100_000n)).toBe(125_000n);
-    expect(withMargin(3n)).toBe(4n);
-    expect(withMargin(100_000n, 2000)).toBe(120_000n);
-  });
-  test("refuses a margin below 20%", () => {
-    expect(() => withMargin(1n, 1999)).toThrow(RangeError);
-    expect(GAS_MARGIN_BPS).toBeGreaterThanOrEqual(2000);
-    expect(GAS_MARGIN_BPS).toBe(2500);
-  });
-});
 
 describe("decodeRevert", () => {
   test("decodes a known error by name", () => {
@@ -208,7 +193,7 @@ describe("sendCall", () => {
     expect(r.status).toBe("success");
     expect(s.log).toEqual(["simulate", "estimate", "write", "wait"]);
     const w = s.writes[0] as Record<string, unknown>;
-    expect(w.gas).toBe(125_000n);
+    expect(w.gas).toBe(205_000n);
     expect(w.account).toBe(ACCOUNT);
     expect(w.chain).toEqual({ id: 31337 });
     expect(w.functionName).toBe("buy");
