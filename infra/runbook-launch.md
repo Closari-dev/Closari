@@ -76,6 +76,10 @@ Delete everything in `contracts/launch/`. Then `bun run launch:deploy`.
 
 *Good:* both pass. From here on the multisigs may be used.
 
+**At any time from now on**, while the multisigs sign: `bun run launch:verify --send` publishes the sources of the contracts, so that everybody can read them. Before it sends anything it compiles each request on its own and compares the result with the deployed code. The sources go to Sourcify, which needs no key. The chain's explorer (robinhoodchain.blockscout.com) takes them from there by itself, by its own documentation. To send them there directly as well, put `"explorerUrl": "https://api.blockscout.com/v2/api"` and `"explorerApiKeyEnv": "BLOCKSCOUT_API_KEY"` into the manifest's `chain.verification` before the deploy, and set that variable to a key from dev.blockscout.com. The key never goes into a file of this repository. Markets need nothing: the explorer knows their code as a proxy and leads to `LMSRMarket`.
+
+*Good:* "the sources are published". *If it fails:* **nothing waits for it.** Go on with step 4 and run the same command again later. It says which contract is open and why, and leaves out what Sourcify has already.
+
 ## 4. Set up, at once
 
 Until this step is done the timelock has no delay, and anyone may list a day. So do both parts one after the other.
@@ -156,6 +160,16 @@ Somebody who knows before 9:30 ET that a day will be void can take almost the wh
 `--unskip <ticker|all> <day>` opens the day again. It was left out for a reason: make sure that the reason is gone.
 
 ## Emergency
+
+**The ten minutes after something goes wrong.** Whoever sees it writes at once in the team's channel: what, since when, who has it. From then on one person decides and one types.
+
+| Minute | Who | What |
+| --- | --- | --- |
+| 0 to 2 | whoever has it | If new days may be wrong: make the `--pause` file and send it to the guardian's signers. A pause that was not needed costs nothing: open markets go on, settle and pay |
+| 2 to 5 | two signers of the guardian | `launch:read`, sign, execute. An unknown proposal comes before everything else: `--cancel <id>` |
+| 2 to 5 | whoever has it | `bun run launch:post-config` and `/api/v1/status`: is it the contracts, the money, or only the services? |
+| 5 to 10 | the host | Only the services: infra/README.md, "Alerts", has a line for each code. The contracts go on without the host, but somebody has to settle within two hours of the bell |
+| 5 to 10 | whoever decides | One plain sentence to the traders on the site or on X: what does not work, that open markets are paid by the contract, and when the next word comes. No cause before it is known |
 
 All of these work at any time, also while a value is wrong, a proposal is pending, or the RPC refuses to search old blocks: they read only the newest state.
 

@@ -705,9 +705,15 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
 
 ### 8.6 Source verification
 
-`contracts/script/verify-4663.sh` verifies every deployed contract on the 4663 explorer with the exact compiler,
-optimiser and library settings and the constructor arguments from `4663.json`. The explorer and its API key are a
-team item. The live launch check confirms that every address shows verified source.
+- `bun run launch:verify` builds one request in the compiler's standard JSON for each contract: its own sources, the settings with
+  `bytecodeHash: none`, and the linked libraries. It compiles each one alone with the compiler that it names, and the result
+  with the constructor's arguments has to be the creation code that the deploy sends. Nothing is sent. The rehearsal runs it.
+- `--send` publishes after the deploy, never before and never from a rehearsal. Sourcify serves 4663 without a key (checked
+  2026-12-23) and compares creation and runtime code with the chain itself. The explorer, a Blockscout, fetches Sourcify's
+  matches by its own documentation, and gets the sources directly when the manifest names its API and the variable of a key.
+  Etherscan serves 4663 on a paid plan only and is not used.
+- A market is Solady's minimal proxy. Blockscout's `eip_1167.ex` lists exactly this code, so it leads to the implementation.
+- Nothing in the launch waits for this step.
 
 ### 8.7 Runbooks
 

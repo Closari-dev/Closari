@@ -355,6 +355,8 @@ export async function dryRun(options: DryRun): Promise<void> {
     await stage("Step 3: what was deployed is what the manifest says", async () => {
       await bun("post-deploy");
       expects(await bun("code"), "contracts have the code of this build");
+      expects(await bun("verify"), "10 requests are right. Nothing was sent");
+      await type(["bun", "run", "--silent", "launch:verify", "--send"], { code: 1 });
     });
 
     /**
