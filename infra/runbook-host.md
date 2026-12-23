@@ -117,7 +117,7 @@ Yours, with `sudoedit /etc/closari/<file>.env`:
 | `indexer` | `LAUNCH_DATE` | `2026-12-28` |
 | `indexer` | `TIMELOCK_FINAL_DELAY_BY` | the manifest's `finalDelayBy` |
 | `mcp` | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,<domain>` |
-| `backup` | `BACKUP_TARGET` | `<user>@<backup host>:./` |
+| `backup` | `BACKUP_TARGET` | `<user>@<backup host>:./`. Without another host: nothing here, `allow-fetch.sh` writes `pull` in step 6 |
 
 `FACTORY_ADDRESS` and `START_BLOCK` stay empty until step 7. `TOKENS` in `keeper.env` names NVDA, TSLA and PLTR. It must always equal the stocks on the allow-list: a stock that is listed there and missing here is never listed by our keeper, and can hold up the others.
 
@@ -135,12 +135,16 @@ The user's, in a terminal of their own. It asks for the webhook's address and fo
 
 ### 6. The backup, and what is still missing
 
-Setup once: `infra/README.md`, "Backups", steps 2 to 4 (the packages, the ssh key, the other host's own key). Then both kinds, and the timers:
+Setup once: `infra/README.md`, "Backups", steps 2 to 4 (the packages, the ssh key, the other host's own key). **Without another host that is always on,** the pull mode instead: `sudo apt install age`, and with the user's public key `closari_fetch.pub`:
+
+    sudo /opt/closari-mainnet/repo/infra/backup/allow-fetch.sh < closari_fetch.pub
+
+Then both kinds, and the timers:
 
     sudo systemctl start closari-backup@nightly && sudo systemctl start closari-backup@weekly && cat /var/lib/closari-backup/last-success
     sudo systemctl enable --now closari-backup-nightly.timer closari-backup-weekly.timer
 
-*Good:* a line with the time, `closari-weekly-...dump.age` and its size. On the other host lie two files.
+*Good:* a line with the time, `closari-weekly-...dump.age` and its size. On the other host lie two files. In pull mode the user fetches them now (`infra/README.md`, "Backups"): "2 new; everything up to closari-... is in ...".
 
 **Try the way back of a backup now**, while nothing depends on it. The user, on the computer with the private key: `age -d -i closari-backup.key <the weekly file> | head -c 5` prints `PGDMP`.
 

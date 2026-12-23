@@ -159,6 +159,12 @@ fi
 step "Mainnet replaces the devnet and the public test network"
 if [ -d "$REPO/.git" ]; then say "  commit $(git -C "$REPO" rev-parse HEAD 2>/dev/null || say unknown)"; fi
 if [ -s "$DEPLOYED" ]; then say "  factory $(deployed_factory), block $(deployed_block)"; fi
+if [ "$(env_value backup BACKUP_TARGET 2>/dev/null)" = pull ]; then
+  fetched=$(date -u -r /var/lib/closari-fetch/state/last-fetch '+%Y-%m-%d %H:%M UTC' 2>/dev/null) || fetched=never
+  say "  BACKUPS STAY ON THIS HOST until another computer fetches them (BACKUP_TARGET=pull). Last fetch: $fetched."
+  say "  If this disk dies before the next fetch, everything since the last one is lost for good: API keys, their stake links, trade intents"
+  say "  and relays. Positions, money and results are on the chain, and are not touched by it."
+fi
 confirm 4663
 
 # From here on a failure leaves the host between the two, and the database is mainnet's, whoever started it (ended).

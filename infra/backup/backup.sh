@@ -5,6 +5,8 @@
 #   nightly   the tables that only the API writes (keys, links, intents, relays): nothing else can bring them back
 #   weekly    the whole database: a shorter way back than reading the chain again
 #
+# BACKUP_TARGET=pull: it stays here, and another computer fetches it (allow-fetch.sh, serve.sh, fetch.ps1, fetch.sh).
+#
 # The dump is never on a disk unencrypted. The private key is not on this host, so nobody here can read a backup.
 # Settings: infra/backup/backup.env.example.
 set -euo pipefail
@@ -24,6 +26,7 @@ STATE=${BACKUP_STATE:-/var/lib/closari-backup}
 CONTAINER=${BACKUP_CONTAINER:-closari-mainnet-postgres}
 DATABASE=${BACKUP_DATABASE:-closari}
 KEEP_DAYS=${BACKUP_KEEP_DAYS:-14}
+FETCHED=${BACKUP_FETCH_STATE:-/var/lib/closari-fetch/state}/last-fetch
 KEYS=${BACKUP_SSH_DIR:-/etc/closari/backup}
 TARGET=${BACKUP_TARGET:-}
 TARGET=${TARGET%/}
@@ -32,13 +35,13 @@ PART=
 
 say() { printf '%s\n' "$*"; }
 # One post, whose URL is in no argument list. The text is the script's own: no tool's output, no setting's value.
-report() {
+post() { # <code> <key> <message>
   [ -n "${BACKUP_ALERT_WEBHOOK_URL:-}" ] || return 0
-  local msg="The $KIND backup failed while $1"
+  local msg=$3
   # text and content: what Slack and Discord show, as in the services' own posts.
   printf 'url = "%s"\n' "$BACKUP_ALERT_WEBHOOK_URL" |
     curl -fsS -o /dev/null -m 10 --retry 2 -K - -H 'content-type: application/json' \
-      -d "{\"alert\":\"backupFailed:$KIND\",\"code\":\"backupFailed\",\"severity\":\"warn\",\"msg\":\"$msg\",\"text\":\"WARN: $msg\",\"content\":\"WARN: $msg\"}" 2>/dev/null ||
+      -d "{\"alert\":\"$2\",\"code\":\"$1\",\"severity\":\"warn\",\"msg\":\"$msg\",\"text\":\"WARN: $msg\",\"content\":\"WARN: $msg\"}" 2>/dev/null ||
     say "the alert webhook did not take the post"
 }
 ended() {
@@ -46,7 +49,7 @@ ended() {
   [ -z "$PART" ] || rm -f "$PART"
   if [ "$code" != 0 ]; then
     say "FAILED: the $KIND backup, while $STEP" >&2
-    report "$STEP"
+    post backupFailed "backupFailed:$KIND" "The $KIND backup failed while $STEP"
   fi
 }
 trap ended EXIT
@@ -63,7 +66,8 @@ esac
 good_target() {
   if [[ $TARGET == *:* ]]; then [[ ${TARGET#*:} == *[!/]* ]]; else [ -n "$TARGET" ] && [ "${BACKUP_DRILL:-}" = true ]; fi
 }
-good_target || stop "reading BACKUP_TARGET, which must be a folder on another host (user@host:folder, or user@host:./)"
+[ "$TARGET" = pull ] || good_target ||
+  stop "reading BACKUP_TARGET, which must be a folder on another host (user@host:folder, or user@host:./), or the word pull"
 [[ $KEEP_DAYS =~ ^[1-9][0-9]*$ ]] || stop "reading BACKUP_KEEP_DAYS, which must be a number of days"
 
 mkdir -p "$DIR" "$STATE"
@@ -84,14 +88,52 @@ if [ "$RUNNING" != true ]; then
   stop "looking for the running database"
 fi
 
+if [ "$TARGET" = pull ]; then
+  # root writes, one user reads: allow-fetch.sh sets this up. Its group comes to new files by itself (setgid).
+  if [ "${BACKUP_DRILL:-}" != true ] && [ "$(stat -c '%U:%G:%a' "$DIR")" != root:closari-fetch:2750 ]; then
+    stop "looking at $DIR, which the computer that fetches cannot read (allow-fetch.sh)"
+  fi
+  # Three days without a fetch: the only copies are on this disk. The oldest file says since when, if nobody ever came.
+  SINCE=$FETCHED
+  [ -e "$SINCE" ] || SINCE=$(find "$DIR" -maxdepth 1 -name 'closari-*.dump.age' -printf '%T@ %p\n' | sort -n | sed -n '1s/^[^ ]* //p')
+  if [ -n "$SINCE" ] && [ -z "$(find "$SINCE" -newermt '3 days ago')" ]; then
+    say "nobody has fetched a backup for three days"
+    post backupNotFetched backupNotFetched "No computer has fetched the backups for 3 days, so the only copies are on the host's own disk. Run fetch.ps1 or fetch.sh"
+  fi
+fi
+
 NAME=closari-$KIND-$(date -u +%Y%m%dT%H%M%SZ).dump.age
 PART=$DIR/.$NAME.part
 STEP="dumping and encrypting the database"
 docker exec "$CONTAINER" pg_dump -U postgres -Fc "${WHAT[@]}" "$DATABASE" | age -r "$BACKUP_AGE_RECIPIENT" >"$PART"
 [ "$(head -c 21 "$PART")" = age-encryption.org/v1 ] || stop "checking the encrypted file"
+if [ "$TARGET" = pull ]; then
+  sha256sum <"$PART" | cut -c 1-64 >"$DIR/$NAME.sha256"
+  chmod 640 "$PART" "$DIR/$NAME.sha256"
+fi
 mv "$PART" "$DIR/$NAME"
 PART=
 SIZE=$(stat -c %s "$DIR/$NAME")
+
+written() {
+  STEP="writing the stamp"
+  local stamp
+  for stamp in last-success "last-success-$KIND"; do
+    printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NAME" "$SIZE" >"$STATE/$stamp.new"
+    chmod 644 "$STATE/$stamp.new"
+    mv "$STATE/$stamp.new" "$STATE/$stamp"
+  done
+}
+
+if [ "$TARGET" = pull ]; then
+  STEP="removing old backups"
+  if [ "$KIND" = nightly ]; then KEEP=14; else KEEP=8; fi
+  find "$DIR" -maxdepth 1 -type f -printf '%f\n' | { grep -xE "closari-$KIND-[0-9]{8}T[0-9]{6}Z\.dump\.age" || true; } |
+    sort -r | tail -n +$((KEEP + 1)) | while read -r name; do rm -f "$DIR/$name" "$DIR/$name.sha256"; done
+  written
+  say "$NAME: $SIZE bytes, on this host only until it is fetched (last fetch: $(date -u -r "$FETCHED" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || echo never))"
+  exit 0
+fi
 
 SSH="ssh -i $KEYS/id_ed25519 -o UserKnownHostsFile=$KEYS/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20"
 # <size> <name> of each backup on the other host.
@@ -124,10 +166,5 @@ if [ -n "$OLD" ]; then
   rmdir "$EMPTY"
 fi
 
-STEP="writing the stamp"
-for stamp in last-success "last-success-$KIND"; do
-  printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NAME" "$SIZE" >"$STATE/$stamp.new"
-  chmod 644 "$STATE/$stamp.new"
-  mv "$STATE/$stamp.new" "$STATE/$stamp"
-done
+written
 say "$NAME: $SIZE bytes, here and on the other host"

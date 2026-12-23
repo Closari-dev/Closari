@@ -149,6 +149,23 @@ for kind in nightly weekly; do
 done
 sudo systemctl enable --now --quiet closari-backup-nightly.timer closari-backup-weekly.timer
 
+step "Pull mode: the backup stays here, and another computer fetches it over the real sshd"
+ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/fetch"
+sudo "$REPO/infra/backup/allow-fetch.sh" <"$RUNNER_TEMP/fetch.pub"
+for kind in nightly weekly; do
+  sudo systemctl start "closari-backup@$kind" || { sudo journalctl -u "closari-backup@$kind" -n 30 --no-pager -o cat; fail "the $kind backup in pull mode"; }
+done
+ssh-keyscan -t ed25519 127.0.0.1 2>/dev/null >>~/.ssh/known_hosts
+"$REPO/infra/backup/fetch.sh" closari-fetch@127.0.0.1 "$RUNNER_TEMP/fetched" "$RUNNER_TEMP/fetch" || fail "the fetch"
+[ "$(find "$RUNNER_TEMP/fetched" -name '*.dump.age' | wc -l)" = 2 ] || fail "not both backups were fetched"
+age -d -i "$RUNNER_TEMP/backup.key" "$RUNNER_TEMP"/fetched/closari-weekly-*.dump.age | head -c 5 | grep -qx PGDMP || fail "the fetched copy is no dump"
+fetcher() { ssh -n -i "$RUNNER_TEMP/fetch" -o IdentitiesOnly=yes -o BatchMode=yes "$@"; }
+if fetcher closari-fetch@127.0.0.1 id; then fail "the fetch key runs a command"; fi
+if fetcher closari-fetch@127.0.0.1; then fail "the fetch key gets a shell"; fi
+if fetcher closari-fetch@127.0.0.1 "get ../../../etc/passwd"; then fail "the fetch key reads another file"; fi
+if sftp -b /dev/null -i "$RUNNER_TEMP/fetch" -o IdentitiesOnly=yes closari-fetch@127.0.0.1; then fail "the fetch key opens sftp"; fi
+if fetcher -o ExitOnForwardFailure=yes -W 127.0.0.1:18633 closari-fetch@127.0.0.1; then fail "the fetch key forwards a port"; fi
+
 step "The switch, with each service's own check under its unit's limits"
 echo 4663 | sudo "$HERE/switch-to-mainnet.sh"
 

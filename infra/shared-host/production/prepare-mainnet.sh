@@ -139,7 +139,9 @@ run systemd-run --quiet --wait --pipe --collect -p User=closari-indexer -p Envir
   -p WorkingDirectory="$REPO" "$BUN" run packages/db/scripts/migrate.ts
 
 step "The backup and the country map: folders, settings and units; the timers start by hand (infra/README.md)"
-run install -d -m 700 /var/backups/closari "$ENVS/backup"
+run install -d -m 700 "$ENVS/backup"
+# allow-fetch.sh has given an existing one its own rights.
+[ -d /var/backups/closari ] || run install -d -m 700 /var/backups/closari
 run install -d -m 755 /var/lib/closari-backup
 if [ -e "$ENVS/backup.env" ]; then
   say "  $ENVS/backup.env exists"
