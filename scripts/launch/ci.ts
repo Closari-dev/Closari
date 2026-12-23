@@ -14,6 +14,8 @@ export type WorkflowRun = {
   status: string;
   conclusion: string | null;
   run_number: number;
+  head_branch?: string | null;
+  html_url?: string;
   head_repository: { id: number } | null;
 };
 
@@ -22,7 +24,9 @@ export const repositoryOf = (remote: string): string | null =>
   /github\.com[^/:]*[/:]([\w.-]+\/[\w.-]+?)(\.git)?\/?$/.exec(remote.trim())?.[1] ?? null;
 
 /**
- * What keeps this commit from being deployed, from the runs that GitHub lists for it; null when CI has accepted it.
+ * What keeps this commit from being deployed, from the runs that GitHub lists for it; null when CI has accepted it. The same
+ * commit can have several runs, one for each branch. A red one beside a green one says that a test passes by chance, or that
+ * something fails by chance: somebody has to look before a deploy that nobody can take back. A repeated run keeps its number.
  * `repository` is GitHub's number for it, which stays when the repository gets another name or owner.
  */
 export function runsProblem(
@@ -34,14 +38,23 @@ export function runsProblem(
     .filter(
       (r) => r.head_sha === commit && r.event === "push" && r.head_repository?.id === repository,
     )
-    .sort((a, b) => b.run_number - a.run_number);
-  const [last] = own;
+    .sort((a, b) => a.run_number - b.run_number);
   const short = commit.slice(0, 7);
-  if (!last) return `CI has not run on ${short}: push it and wait for CI`;
-  if (last.status !== "completed") return `CI is still running on ${short}: wait for it`;
-  return last.conclusion === "success"
-    ? null
-    : `CI did not accept ${short}: it ended with ${last.conclusion}`;
+  if (own.length === 0) return `CI has not run on ${short}: push it and wait for CI`;
+  if (own.some(({ status }) => status !== "completed"))
+    return `CI is still running on ${short}: wait for it`;
+  if (own.every(({ conclusion }) => conclusion === "success")) return null;
+  const lines = own.map(
+    (r) =>
+      `  run ${r.run_number}${r.head_branch ? ` on ${r.head_branch}` : ""}: ${r.conclusion}${r.html_url ? `, ${r.html_url}` : ""}`,
+  );
+  return [
+    `CI did not accept ${short}: every run on the commit has to be green, also when another one is`,
+    ...lines,
+    'Read why the red one failed. A fault in the code needs a new commit. A chance failure is repeated: on its page "Re-run',
+    'jobs", then "Re-run failed jobs", by somebody with write access, or `gh run rerun <the number at the end of its address>',
+    "--failed`. The run then counts with its new result.",
+  ].join("\n");
 }
 
 export type Fetch = (url: string) => Promise<Response>;

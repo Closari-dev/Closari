@@ -76,6 +76,13 @@ Delete everything in `contracts/launch/`. Then `bun run launch:deploy`.
 
 `bun run launch:post-deploy` and `bun run launch:code`. Commit `contracts/deployments/4663.json` and push it, so that every signer has it.
 
+Then tag the commit that was deployed. It is the one in the record, not the one that added the record:
+
+    git tag -a v1.0.0 "$(bun -e 'console.log(require("./contracts/deployments/4663.json").commit)')" -m "Closari 1.0.0, deployed on Robinhood Chain (4663)"
+    git push origin v1.0.0
+
+In the evening, put the date into `CHANGELOG.md`, and on GitHub under "Releases" make a release from the tag with that text.
+
 *Good:* both pass. From here on the multisigs may be used.
 
 **At any time from now on**, while the multisigs sign: `bun run launch:verify --send` publishes the sources of the contracts, so that everybody can read them. It runs only in a clean checkout whose `contracts/` is that of the deploy's commit, because the code does not show a comment. Before it sends anything it compiles each request on its own and compares the result with the deployed code. When Sourcify already has sources for one of our addresses, it compares them with ours and names every difference. The sources go to Sourcify, which needs no key. The chain's explorer (robinhoodchain.blockscout.com) takes them from there by itself, by its own documentation. To send them there directly as well, put `"explorerUrl": "https://api.blockscout.com/v2/api"` and `"explorerApiKeyEnv": "BLOCKSCOUT_API_KEY"` into the manifest's `chain.verification` before the deploy, and set that variable to a key from dev.blockscout.com. The key never goes into a file of this repository. Markets need nothing: the explorer knows their code as a proxy and leads to `LMSRMarket`.
@@ -154,13 +161,26 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
 
 ## Days to leave out
 
-Somebody who knows before 9:30 ET that a day will be void can take almost the whole day's budget (1,237 of 1,260 USDG in the review's test). So the guardian leaves such a day out: `bun run launch:batch --skip <ticker|all> <day>`.
+Whoever knows before 9:30 ET that a day will be void can trade on it.
 
-- A split or a dividend step of a stock at or after 9:30 ET: that stock.
+- **A void for a dividend or a split** pays every share the market's opening price and gives the fees back. No trade can move that price, so the pool keeps its budget. But somebody who foresees the void can still buy the side that has fallen since the opening, and gains at the expense of the traders who bought it before (214 USDG in the audit's test).
+- **Every other void** pays an average, which can be pushed. It costs the pool almost the whole day's budget (1,237 of 1,260 USDG in the review's test), and other traders pay as well.
+
+So the guardian leaves such a day out: `bun run launch:batch --skip <ticker|all> <day>`.
+
+- **A dividend or a split: the stock's ex-day, always.** The rule is: *a day is skipped when a step falls on its eve or into its session.* The issuer changes the token in the evening **before** the ex-day. All six steps on record came between about 20:15 and 21:13 ET, hours after the keeper had listed the day.
 - An announced closure, or an early close: `all`.
 - **A price feed that has died:** every day of that stock, `--skip NVDA 2027-03-10..2027-03-31`. The stock cannot be taken off the list, because the contract asks the feed for a price even then. The range goes to the last day of the calendar on the chain; when the calendar gets another quarter, skip that one first.
 
 **On the last trading day of every month, look up the ex-dividend days of the next two months** for every listed stock, at the company's own investor page, and skip each of them at once. Of the launch stocks NVDA pays a dividend every quarter: the last one had the record date 2026-12-02, and the next date comes with the results at the end of February, normally for a day in March. TSLA has never declared or paid a cash dividend (Form 10-K for 2025, Item 5, filed 2026-01-29, accession 0001628280-26-003952), and neither has PLTR (Form 10-K for 2023); look all the same. Before another stock is added, look up its days first. It is not enough that our keeper leaves a day out: anybody can list it.
+
+**A dividend or a split, step by step.** For an ex-day on Thursday, 2027-03-11:
+
+1. Before Wednesday's bell: note the token's multiplier, `cast call <token> "uiMultiplier()(uint256)" --rpc-url "$RPC_4663"`, and execute `--skip NVDA 2027-03-11`.
+2. On Wednesday evening, from about 21:30 ET: ask again. **The step has been applied when the number has changed** and `newUIMultiplier()(uint256)` gives the same one. No change yet: the day stays skipped.
+3. Only then `--unskip NVDA 2027-03-11`. The keeper lists the day with the new multiplier, and it settles like any other. The last moment to list is 8:30 ET on the day itself.
+4. No signers in the evening, or a doubt: leave the day skipped. A day without one stock costs nothing.
+5. A step that comes in the session itself, after 9:30 ET: the day stays skipped.
 
 **It has to be executed before 16:00 ET on the trading day before** (13:00 ET if that one closes early). Right after the bell the keeper lists the next day, and a skip that comes later succeeds and changes nothing. If the time is too close, `--pause` first. `bun run launch:pool` shows the days that are left out.
 
@@ -214,6 +234,7 @@ If a day has to be paused or left out as well, the void comes first: a pause mak
 | Step | What you see | What to do |
 | --- | --- | --- |
 | 1, 2 | A refusal before anything is sent | Nothing has happened. Correct what it names and start again |
+| 1, 2 | "CI did not accept", with a green and a red run | One commit can have a run for each branch, and all have to be green. Open the red one and read why. A chance failure: "Re-run jobs", "Re-run failed jobs", about 15 minutes. A real fault: a new commit |
 | 1, 2 | "CI has not run", "commit this" | The commit is not the one that CI accepted. Push it and wait: about half an hour |
 | 2 | "go on with --continue", or the connection broke | `bun run launch:deploy --continue --broadcast --ledger --hd-path "<path>"`. It reads from the chain how far the deploy is. Never repeat it without `--continue` |
 | 2 | "does not show the result ... yet" | The node is behind. Wait a minute, `--continue`, or another RPC |

@@ -986,8 +986,34 @@ function checkOperations({ signoffs, service }: LaunchManifest, { team }: Collec
     team("signoffs.reducedOperations", "accepts nothing: name what is missing, or leave it out");
 }
 
+type Notice = { item: string; notice: string };
+/** What a person should know and what is no fault. */
+export const manifestNotices = (m: LaunchManifest): Notice[] => [
+  ...signerNotices(m),
+  ...acceptedNotices(m),
+];
+
+/** The owner and the guardian may share no signer. The treasury may share some, and then a few keys reach further. */
+function signerNotices({ multisigs }: LaunchManifest): Notice[] {
+  const { treasury } = multisigs;
+  const own = filled(treasury.owners);
+  return (["owner", "guardian"] as const).flatMap((role) => {
+    const theirs = filled(multisigs[role].owners);
+    const shared = own.filter((signer) => theirs.some((other) => same(signer, other)));
+    if (shared.length === 0) return [];
+    const enough = !isPlaceholder(treasury.threshold) && shared.length >= treasury.threshold;
+    const reach = enough ? ". Together they can sign for the treasury, with the pool's money" : "";
+    return [
+      {
+        item: "treasury signers",
+        notice: `the treasury shares ${shared.length} signer${shared.length === 1 ? "" : "s"} with the ${role} multisig: ${shared.join(", ")}${reach}`,
+      },
+    ];
+  });
+}
+
 /** What the launch goes without, and who has accepted it, once the manifest has nothing against it. */
-export function acceptedNotices(m: LaunchManifest): { item: string; notice: string }[] {
+function acceptedNotices(m: LaunchManifest): Notice[] {
   const { reducedOperations: accepted } = m.signoffs;
   if (!accepted) return [];
   const who = `Accepted by ${isPlaceholder(accepted.by) ? "nobody yet" : accepted.by}, ${isPlaceholder(accepted.date) ? "without a date" : accepted.date}`;
@@ -1207,7 +1233,7 @@ function check(path: string, print: (line: string) => void): number {
   const all = manifestProblems(manifest);
   const problems = all.filter((p) => !p.later);
   const later = all.filter((p) => p.later);
-  for (const { item, notice } of acceptedNotices(manifest)) print(`NOTICE ${item}: ${notice}`);
+  for (const { item, notice } of manifestNotices(manifest)) print(`NOTICE ${item}: ${notice}`);
   for (const p of problems) print(problemLine(p));
   if (later.length) print("needed later, not for the launch day:");
   for (const p of later) print(problemLine(p));

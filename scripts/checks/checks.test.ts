@@ -45,6 +45,18 @@ import {
 } from "./check-static.ts";
 import { isBunTest, notInCi, testedPaths, unlistedTests } from "./check-test-list.ts";
 
+test("the ruleset that infra/README.md asks for names every job of ci", () => {
+  const root = join(import.meta.dir, "../..");
+  const [, jobs = ""] = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8").split(
+    "\njobs:\n",
+  );
+  const names = [...jobs.matchAll(/^ {2}([a-z][a-z0-9-]*):$/gm)].map(([, name]) => name);
+  expect(names.length).toBeGreaterThan(9);
+  const readme = readFileSync(join(root, "infra/README.md"), "utf8");
+  const [, listed = ""] = /jobs of `ci` as required status checks \((.*?)\)/.exec(readme) ?? [];
+  expect([...listed.matchAll(/`([^`]+)`/g)].map(([, name]) => name).sort()).toEqual(names.sort());
+});
+
 describe("test list", () => {
   const scripts = {
     "test:ts":

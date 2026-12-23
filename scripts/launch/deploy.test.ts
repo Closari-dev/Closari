@@ -717,7 +717,7 @@ describe("CI's verdict", () => {
   });
   const verdict = (...runs: WorkflowRun[]) => runsProblem(runs, COMMIT, REPOSITORY);
 
-  test("counts for this commit, this repository and the newest run only", () => {
+  test("counts for this commit and this repository only, and every run has to be green", () => {
     expect(verdict(run())).toBeNull();
     expect(verdict()).toContain("has not run on abababa: push it");
     expect(verdict(run({ head_sha: "cd".repeat(20) }))).toContain("has not run");
@@ -725,9 +725,34 @@ describe("CI's verdict", () => {
     expect(verdict(run({ head_repository: { id: 78 } }))).toContain("has not run");
     expect(verdict(run({ head_repository: null }))).toContain("has not run");
     expect(verdict(run({ status: "in_progress", conclusion: null }))).toContain("still running");
-    expect(verdict(run({ conclusion: "failure" }))).toContain("ended with failure");
+    expect(verdict(run(), run({ run_number: 6, status: "queued", conclusion: null }))).toContain(
+      "still running",
+    );
+    expect(verdict(run({ conclusion: "failure" }))).toContain("run 5: failure");
     expect(verdict(run(), run({ run_number: 6, conclusion: "cancelled" }))).toContain("cancelled");
-    expect(verdict(run({ run_number: 4, conclusion: "failure" }), run())).toBeNull();
+    expect(verdict(run(), run({ run_number: 6 }))).toBeNull();
+  });
+
+  test("names the green and the red run of one commit, and how to repeat the red one", () => {
+    const [green, red] = [
+      { run_number: 512, head_branch: "m9", html_url: "https://github.com/O/N/actions/runs/1" },
+      { run_number: 513, head_branch: "main", html_url: "https://github.com/O/N/actions/runs/2" },
+    ];
+    // Whichever of the two came later.
+    for (const [first, second] of [
+      [run(green), run({ ...red, conclusion: "failure" })],
+      [run({ ...red, conclusion: "failure" }), run(green)],
+      [run({ ...green, run_number: 514 }), run({ ...red, conclusion: "failure" })],
+    ] as const) {
+      const said = verdict(first, second) ?? "";
+      expect(said).toMatch(
+        /run 51[24] on m9: success, https:\/\/github.com\/O\/N\/actions\/runs\/1/,
+      );
+      expect(said).toContain("run 513 on main: failure, https://github.com/O/N/actions/runs/2");
+      expect(said).toContain("Re-run failed jobs");
+      expect(said).toContain("gh run rerun");
+    }
+    expect(verdict(run(green), run(red))).toBeNull(); // repeated, and green
   });
 
   test("finds the repository in git's spellings", () => {

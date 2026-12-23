@@ -361,9 +361,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     });
 
     /**
-     * A call of anybody. A refusal stops the rehearsal with the contract's reason. The gas is the estimate and 30%, like the
-     * site's: a market writes its averages once a second, so a trade that is estimated in the second of the last one and mined
-     * in the next needs more than the estimate says.
+     * A call of anybody. A refusal stops the rehearsal with the contract's reason.
      */
     const act = async (
       address: Address,
@@ -376,10 +374,7 @@ export async function dryRun(options: DryRun): Promise<void> {
       await client.simulateContract(call as never).catch((e: Error) => {
         throw new Error(`${functionName} at ${address}: ${e.message}`);
       });
-      const gas = await client.estimateContractGas({
-        ...{ account: from ?? synthetic(0xa3), ...call },
-      } as never);
-      return copy.send(address, abi, functionName, args, from, (gas * 13n) / 10n);
+      return copy.send(address, abi, functionName, args, from);
     };
     const usdgAt = { address: PINNED.usdg.address, abi: iUSDGAbi as Abi } as const;
     /** Gives an account real USDG on the copy: its balance is written where the token keeps it. */

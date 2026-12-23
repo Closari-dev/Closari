@@ -817,9 +817,11 @@ and 30 minutes before the next halt.
   "The feed's rounds across a split"); skip that day until this is done.
 - **A dividend step of a listed token.** The issuer sets the new multiplier on the evening before the ex-date. In the 30
   days to 2026-12-21 that was at about 20:15 ET, once at 21:13, hours after the keeper had listed the day, so all six
-  of these days voided `CORP_ACTION`. On such an evening the guardian skips the token's day before the bell (`setSkip`)
-  and lifts the skip after 21:30 ET, and the keeper then lists it with the new multiplier. Or the day stays skipped.
-  Nothing is needed at the launch: TSLA and PLTR pay no dividend, and NVDA's next step is in March 2027.
+  of these days voided `CORP_ACTION`. The rule: a day whose eve or whose session holds a step is skipped before the bell
+  of the trading day before (`setSkip`), and is listed only after the step has been applied, which `uiMultiplier` shows.
+  From about 21:30 ET the guardian can lift the skip, and the keeper then lists the day with the new multiplier; without
+  that the day stays skipped. Whoever foresees such a void gains at the expense of others (audit of 2026-12-23, M-1).
+  Nothing is needed at the launch: TSLA and PLTR pay no dividend, and NVDA's next step is expected in March 2027.
 - **Bad proposal.** The owner or guardian multisig cancels it before it can be executed: within one hour during the launch
   period, within 48 h after it. Every proposal must raise an alert at once, or nobody knows that the hour has started.
 - **Rollback.** Contracts are immutable. A logic fault means pause listings, let live markets end, deploy a new

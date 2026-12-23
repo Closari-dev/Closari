@@ -136,8 +136,9 @@ flowchart LR
     API --> APP["Web app · agents"]
 ```
 
-Design rules: no upgradeable contracts, no admin path to user funds, and every state change (listing, settling,
-claiming) is permissionless. The keeper is a convenience, not a dependency. Agents are first-class
+Design rules: no upgradeable contracts; no role can move anybody's funds or stop a claim; and every state change
+(listing, settling, claiming) is permissionless. What the team's roles can still do is under
+[Honest boundaries](#honest-boundaries). The keeper is a convenience, not a dependency. Agents are first-class
 users: a public API and an MCP server let them read markets, quote, build and relay trades, and claim, while signing
 with their own keys.
 
@@ -206,6 +207,11 @@ Open design decisions are tracked in the
   a day a market can resolve on the other side of a strike from the print.
 - **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,
   the day voids. The feed's operator can change its aggregator or its update threshold.
+- **The owner multisig chooses what future markets settle on.** After the timelock's delay it can give a stock another
+  price feed, and every day listed after that settles on the new one. A day that is listed already keeps its feed. The
+  guardian can cancel the change while it waits, and belongs to the same team.
+- **The 48 hours are a promise, not a limit in the code.** The owner multisig can propose another delay, a shorter one or
+  none. That proposal waits for the delay in force, and anybody can see it on the chain.
 - **The house pool can lose**, up to the full budget of every market on a given day. The team funds it and carries that
   loss. It takes no deposits from anyone else.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
@@ -272,6 +278,8 @@ without first appending an entry to the "Interface change log" in
 Then rebuild and re-freeze:
 
     bun run contracts:build && bun run abi:write && bun run abi:freeze && bun run abi:check
+
+A security fault is reported in private: [SECURITY.md](SECURITY.md). Versions: [CHANGELOG.md](CHANGELOG.md).
 
 Media masters (films, campaign, art sources) and internal working documents are kept outside this public repository.
 

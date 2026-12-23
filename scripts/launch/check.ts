@@ -16,11 +16,11 @@ import { buildFolder, buildPlain } from "./forge.ts";
 import type { CompleteManifest } from "./input.ts";
 import { licenceHeaders, licenceProblem, licenceText, readFrozen, sourcesHash } from "./licence.ts";
 import {
-  acceptedNotices,
   depositorOf,
   isPlaceholder,
   type LaunchManifest,
   loadManifest,
+  manifestNotices,
   manifestProblems,
 } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
@@ -145,7 +145,7 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
         ? `they state a tie band of 0.5%, and ${bands.map(([t]) => t).join(", ")} has another one`
         : null,
     ),
-    ...acceptedNotices(m).map(
+    ...manifestNotices(m).map(
       ({ item: name, notice }): Finding => ({ ...item(name, "team", null), notice }),
     ),
     item("replay", "team", replayProblem(m, world.reports, world.contractsTrees)),
