@@ -110,8 +110,9 @@ Yours, with `sudoedit /etc/closari/<file>.env`:
 
 | File | Key | Value |
 | --- | --- | --- |
-| `indexer`, `api`, `keeper` | `RPC_URL` | the archive RPC |
+| `indexer`, `keeper` | `RPC_URL` | the archive RPC |
 | `indexer`, `keeper` | `RPC_URL_SECONDARY` | the chain's public RPC: another provider, so that they do not fail together |
+| `api` | `RPC_URL` | the chain's public RPC too, **never the archive RPC**: visitors make the API read, and could use up the quota that settling needs. What a refusal looks like: quotes, trade builds and relays answer `UPSTREAM_RPC` (502), `/v1/status` says `headOld`, and markets, prices and history go on. The indexer and the keeper then lose their second RPC for that time (the alert `secondaryRpcDown`), and go on with the archive RPC |
 | `indexer` | `CONFIRMATIONS`, `REORG_WINDOW` | from the measurement of chain 4663 |
 | `indexer` | `LAUNCH_DATE` | `2026-12-28` |
 | `indexer` | `TIMELOCK_FINAL_DELAY_BY` | the manifest's `finalDelayBy` |
@@ -248,6 +249,18 @@ Everything else has a row in `infra/README.md`, "Alerts".
 Before the opening listing this costs nothing. **After it, open positions stay on chain 4663 without a keeper of ours:** start the spare keeper on another computer before, or somebody has to settle by hand each day before 18:00 ET. The data of both networks stays, and `switch-to-mainnet.sh` goes on from there.
 
 After more than an hour without the test network its chain is behind the clock: `infra/README.md`, "Devnet clock".
+
+## An update while mainnet runs
+
+In this order, because the migrations can take rights away that an older API still uses:
+
+    sudo systemctl stop closari-mainnet-api closari-mainnet-mcp
+    cd /opt/closari-mainnet/repo && sudo git fetch origin && sudo git checkout <commit> && sudo /opt/closari-mainnet/bin/bun install --frozen-lockfile --ignore-scripts
+    sudo $H/prepare-mainnet.sh
+    sudo install -m 644 $H/closari-mainnet-*.service /etc/systemd/system/ && sudo systemctl daemon-reload
+    sudo systemctl restart closari-mainnet-indexer && sudo systemctl start closari-mainnet-api closari-mainnet-mcp && sudo systemctl restart closari-mainnet-keeper
+
+*Good:* `prepare-mainnet.sh` ends with "== Done" (it refuses while the API runs), and `/api/v1/status` starts with `"health":"ok"` within five minutes. Not between 15:50 and 16:30 ET on a trading day: the keeper settles then.
 
 ## When a step fails
 

@@ -17,6 +17,9 @@ DO $$ BEGIN
 END $$;
 ALTER ROLE closari_indexer PASSWORD :'indexer_password';
 ALTER ROLE closari_api PASSWORD :'api_password';
+-- The API holds 10 connections, and one or two more for a moment (a check, relay:pause). Of the server's 30 the rest stays free for
+-- the indexer, a backup and an operator, whatever somebody who breaks into the API does.
+ALTER ROLE closari_api CONNECTION LIMIT 14;
 ALTER DATABASE :"DBNAME" OWNER TO closari_indexer;
 ALTER SCHEMA public OWNER TO closari_indexer;
 SQL

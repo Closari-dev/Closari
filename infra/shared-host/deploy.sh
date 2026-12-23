@@ -243,11 +243,28 @@ if [ "$WITH_M5A" = "1" ]; then
   grep -q '^RELAYER_PRIVATE_KEY=0x' "$BASE/api.env" || setenv "$BASE/api.env" RELAYER_PRIVATE_KEY "$RELAYER_KEY_DEVNET"
 
   log "M5a: migrations"
-  "$REPO/infra/shared-host/with-env.sh" "$BASE/indexer.env" bun run db:migrate
+  # They can take rights away that an older API still uses. So the API stops before them, then the indexer, and what ran starts again in
+  # the opposite order.
+  ran=()
+  for u in closari-api closari-indexer; do
+    st=$(systemctl show -p ActiveState --value "$u") || st=
+    case $st in
+      inactive | failed) ;;
+      *)
+        sudo systemctl stop "$u"
+        ran=("$u" ${ran[@]+"${ran[@]}"})
+        ;;
+    esac
+  done
+  "$REPO/infra/shared-host/with-env.sh" "$BASE/indexer.env" bun run db:migrate || {
+    echo "The migrations failed; ${ran[*]:-nothing} is stopped. Correct the cause and run this again, or start it by hand."
+    exit 1
+  }
   if [ "$REDEPLOY" = "1" ]; then
     log "M5a: REDEPLOY=1: reset the indexer's chain tables for the new deployment"
     "$REPO/infra/shared-host/with-env.sh" "$BASE/indexer.env" bun run indexer -- --reset
   fi
+  for u in ${ran[@]+"${ran[@]}"}; do sudo systemctl start "$u"; done
   echo "M5a files ready: $BASE/indexer.env, $BASE/api.env; install the units by hand (infra/README.md, \"Indexer and API\")"
 fi
 

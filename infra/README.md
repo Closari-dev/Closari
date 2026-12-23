@@ -73,7 +73,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
 2. Dry run before enabling the units, in `/opt/closari/repo`. `with-env.sh` reads an env file as systemd does. Never source one (`. file`): the shell runs it, and prints a line it cannot read, with the password or webhook URL in it.
 
        E=infra/shared-host/with-env.sh
-       $E /opt/closari/indexer.env bun run db:migrate                            # as closari_indexer: "schema version 3"
+       $E /opt/closari/indexer.env bun run db:migrate                            # as closari_indexer: "schema version 4"
        $E /opt/closari/indexer.env timeout 120 bun run apps/indexer/src/main.ts  # its opening catch-up; timeout stops it
        NODE_ENV=production $E /opt/closari/api.env timeout 30 bun run apps/api/src/main.ts &
        sleep 5; curl -s http://127.0.0.1:18620/v1/status
@@ -81,7 +81,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
    `db:migrate` must report the schema version without an error (a permission error means the database or its
    `public` schema is not owned by `closari_indexer`). The API starts in the foreground and the `timeout` stops it;
    `--check` only looks ([What a service checks by itself](#what-a-service-checks-by-itself)). A start-up failure (configuration, an older schema, an unreachable RPC or database) is one
-   JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 3 and no open
+   JSON line with exit code 1. `/v1/status` must show `indexer.cursor` near the head, `schemaVersion` 4 and no open
    critical alert.
 
    `RPC_ARCHIVE` (in `indexer.env`, see `infra/shared-host/indexer.env.example` and `apps/indexer/README.md`) says
@@ -109,7 +109,7 @@ M8s changed the contracts (`DeployLocal` deploys `MockProxy` feeds and no Pyth, 
 8. Start the rest: `sudo systemctl start closari-api closari-keeper closari-mcp`, then `journalctl -u closari-keeper -n 50 --no-pager` and `curl -s http://127.0.0.1:18620/v1/status | head -c 600`.
 9. Check: `schemaVersion` is 3, the cursor is near the head, and no critical alert is open. Five minutes after the next bell, when settlement opens, the keeper log shows `settleClose` for each token, and `/v1/settlements/NVDA/<date>` serves a record at level 1 or above. A live site build must point at the new factory (`VITE_CLOSARI_FACTORY`); publishing it stays a separate step.
 
-Memory: Postgres 512 MB plus 384 MB per unit keeps M5a near 1.3 GB at most. On a shared host the footprint stays this small on purpose: the container has a memory limit, `max_connections=30` and explicit worker limits (`max_worker_processes=8`, `timescaledb.max_background_workers=2`), and only `closari-*` containers and units are touched.
+Memory: Postgres 512 MB plus 384 MB per unit keeps M5a near 1.3 GB at most. On a shared host the footprint stays this small on purpose: the container has a memory limit, `max_connections=30` (at most 14 of them for the role `closari_api`) and explicit worker limits (`max_worker_processes=8`, `timescaledb.max_background_workers=2`), and only `closari-*` containers and units are touched.
 
 #### Alerts
 
@@ -344,7 +344,7 @@ A code change never authorizes a switch: run this only on the team's go-ahead. [
 9. `sudo .../switch-to-mainnet.sh`. It runs each service's own check under its unit's limits, then asks for `4663`. A failure on the way names the way back.
 10. From another computer: the site; `https://<domain>/api/v1/status` starts with `"health":"ok"` within a few minutes; `https://<domain>/testnet/rpc` answers 404.
 
-`deploy.sh` refuses to run while a mainnet unit is enabled. An update of mainnet: `git fetch` and `git checkout <commit>` in the checkout as root, `bun install --frozen-lockfile --ignore-scripts`, `prepare-mainnet.sh`, then `sudo systemctl restart closari-mainnet-indexer`, and once `/v1/status` answers with the new build, the other three.
+`deploy.sh` refuses to run while a mainnet unit is enabled. An update of mainnet stops the API before the migrations and starts it after the new indexer: the commands are in [`runbook-host.md`](runbook-host.md), "An update while mainnet runs". `deploy.sh` does the same on the test network.
 
 **The way back** is `sudo .../switch-to-devnet.sh`. It starts what ran before the switch, the price mirror before the keeper, and names at the end whatever is not back; run it again once that is fixed. The contracts on chain 4663 go on without this host: no keeper of ours settles from then on, and a day that nobody settles within 2 hours of the bell is void. The data of both networks stays where it is, so a second switch goes on from there.
 

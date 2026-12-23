@@ -296,6 +296,21 @@ for s in indexer api mcp keeper; do id closari-$s >/dev/null 2>&1; ok "closari-$
 k=$(sed -n 's/^KEEPER_PRIVATE_KEY=//p' $E/keeper.env)
 has "the keeper keeps its address" "0xADDRESS${k: -6}"
 
+# ---- an update of mainnet: the API stops before the migrations
+ready_host
+echo active >"$SYS/closari-mainnet-api"
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 1 ]; ok "prepare refuses while mainnet's API runs" $?
+has "and says so" "MISSING  closari-mainnet-api does not run"
+not_called "nothing is migrated then" 'packages/db/scripts/migrate'
+echo inactive >"$SYS/closari-mainnet-api"
+run_script prepare-mainnet.sh ''
+ok "and goes on once it is stopped" "$CODE"
+touch /tmp/systemd-silent
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 1 ]; ok "a systemd that says nothing is no proof that it is stopped" $?
+rm /tmp/systemd-silent
+
 # ---- before the contracts exist: everything but the site
 fresh_host
 checkout

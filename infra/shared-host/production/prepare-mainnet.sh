@@ -32,6 +32,9 @@ need "$BUN" test -x "$BUN"
 if [ -e "$DEPLOYED" ]; then need "the site build for the deployed factory in $REPO/apps/site/dist" site_built; fi
 need "$ROLES" test -s "$ROLES"
 need "Docker" docker info
+# The migrations below can take rights away that an older API still uses.
+api_is_down() { local s; s=$(unit_state closari-mainnet-api) && [ "$s" != running ]; }
+need "closari-mainnet-api does not run (an update stops it before: infra/runbook-host.md)" api_is_down
 if [ ${#PROBLEMS[@]} -gt 0 ] && [ "$DRY" = 0 ]; then die "nothing was changed"; fi
 
 step "A user for each service: no login, no home, no extra group"
