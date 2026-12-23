@@ -49,15 +49,16 @@ const claimableAbi = parseAbi(["function claimable(address account) view returns
 
 type Market = { address: Address; ticker: string; kind: string; edges8: string[]; token: Address };
 
-/** The market /terminal/nvda opens: NVDA's +1.5% strike (the fourth of six ABOVE strikes, ascending). */
-async function nvdaStrike(): Promise<Market> {
+/** The market that a ticker's terminal opens: its +1.5% strike (the fourth of six ABOVE strikes, ascending). */
+async function strikeOf(ticker: string): Promise<Market> {
   // The real API lists every indexed day (the settled day too): DATE's markets only.
-  const res = await fetch(`${API}/v1/markets?ticker=NVDA&kind=ABOVE&date=${DATE}`);
+  const res = await fetch(`${API}/v1/markets?ticker=${ticker}&kind=ABOVE&date=${DATE}`);
   const list = ((await res.json()) as { data: Market[] }).data;
   list.sort((a, b) => Number(BigInt(a.edges8[0] ?? 0) - BigInt(b.edges8[0] ?? 0)));
   expect(list).toHaveLength(6);
   return list[3] as Market;
 }
+const nvdaStrike = () => strikeOf("NVDA");
 
 const yesShares = async (m: Address) =>
   reader.readContract({
@@ -294,6 +295,107 @@ test("2c. an API that shows one market under another one's address: neither side
   await t.getByRole("button", { name: "Sell", exact: true }).click();
   await expect(t).toContainText(refused);
   await expect(t.getByRole("button", { name: /^Review/ })).toHaveCount(0);
+});
+
+const buyAbi = parseAbi([
+  "function USDG() view returns (address)",
+  "function mint(address,uint256)",
+  "function approve(address,uint256) returns (bool)",
+  "function buy(uint8,uint256,uint256,uint64,address)",
+]);
+test("2d. a burst of somebody's trades: on the chart from the stream, with hardly a request for the history", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const market = (await strikeOf("SPY")).address;
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (/\/history\?/.test(r.url())) asked.push(r.url());
+  });
+  await page.goto("/terminal/spy");
+  await expect(page.getByText("No trades yet")).toBeVisible({ timeout: 30_000 });
+  expect(asked).toHaveLength(1);
+  expect(asked[0]?.toLowerCase()).toContain(market.toLowerCase());
+
+  const account = mnemonicToAccount(MNEMONIC, { addressIndex: 6 });
+  const wallet = createWalletClient({ account, chain: foundry, transport: http(RPC) });
+  const mined = async (hash: Hex) =>
+    expect((await reader.waitForTransactionReceipt({ hash })).status).toBe("success");
+  const usdg = await reader.readContract({ address: market, abi: buyAbi, functionName: "USDG" });
+  const many = 10n ** 12n;
+  for (const [functionName, to] of [
+    ["mint", account.address],
+    ["approve", market],
+  ] as const)
+    await mined(
+      await wallet.writeContract({ address: usdg, abi: buyAbi, functionName, args: [to, many] }),
+    );
+  const trade = async (count: number) => {
+    const deadline = (await reader.getBlock()).timestamp + 100n;
+    let nonce = await reader.getTransactionCount({ address: account.address });
+    const sent: Hex[] = [];
+    for (let i = 0; i < count; i++) {
+      sent.push(
+        await wallet.writeContract({
+          address: market,
+          abi: buyAbi,
+          functionName: "buy",
+          args: [1, SHARE, 2n * SHARE, deadline, "0x0000000000000000000000000000000000000000"],
+          nonce: nonce++,
+          // Fixed: anvil's estimate for a buy can fall short (chain-setup.ts).
+          gas: 900_000n,
+        }),
+      );
+      await page.waitForTimeout(100);
+    }
+    await Promise.all(sent.map(mined));
+  };
+
+  asked.length = 0;
+  await trade(25);
+  await expect(page.getByText("No trades yet")).toHaveCount(0);
+  const chart = page.getByRole("slider", { name: "Explore the price history" });
+  await expect(chart).toHaveAttribute("aria-valuetext", /percent$/);
+  await page.waitForTimeout(18_000);
+  // One when the pace allows it, and one after the last trade if that came later.
+  expect(asked.length).toBeGreaterThanOrEqual(1);
+  expect(asked.length).toBeLessThanOrEqual(3);
+
+  // A hidden tab asks for nothing until it is seen again.
+  const show = (state: "hidden" | "visible") =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+  await page.waitForTimeout(16_000);
+  await show("hidden");
+  asked.length = 0;
+  await trade(3);
+  await page.waitForTimeout(3_000);
+  expect(asked).toHaveLength(0);
+  await show("visible");
+  await expect.poll(() => asked.length, { timeout: 5_000 }).toBe(1);
+});
+
+test("2e. the API is out of patience (429) for the history: asked again after a wait, and the chart comes", async ({
+  page,
+}) => {
+  expectNoise(/status of 429/, "Chrome logs the refused history as a failed load");
+  const at: number[] = [];
+  await page.route(/\/v1\/markets\/0x[0-9a-fA-F]{40}\/history/, async (route) => {
+    at.push(Date.now());
+    if (at.length > 2) return route.fallback();
+    await route.fulfill({
+      status: 429,
+      json: { error: { code: "RATE_LIMITED", message: "" } },
+    });
+  });
+  await page.goto("/terminal/tsla");
+  await expect.poll(() => at.length, { timeout: 30_000 }).toBe(3);
+  const [a, b, c] = at as [number, number, number];
+  expect(b - a).toBeGreaterThan(4_500);
+  expect(c - b).toBeGreaterThan(9_000);
+  await expect(page.getByText("No trades yet")).toBeVisible();
 });
 
 test("3. buy 10 Yes through the relay; outcome 1 on chain; the portfolio lists it", async ({

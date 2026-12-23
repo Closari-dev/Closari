@@ -227,8 +227,43 @@ export function wadToFraction(wad: bigint): number {
   return Number(wad / 10n ** 12n) / 1e6;
 }
 
+/** A bar of the history whose close came from the stream; `n` counts the page's messages, the latest one in the bar. */
+export type LiveBar = { ts: number; n: number; pricesWad: string[] };
+type Bars = History["points"] | readonly LiveBar[];
+
+/** A trade from the stream, in the bar that the API will put it in. At most one entry per bar, so the list stays short. */
+export function addToBars(
+  bars: LiveBar[],
+  t: { ts: number; pricesWad: string[] },
+  interval: "1m" | "5m",
+  n: number,
+): LiveBar[] {
+  const step = interval === "5m" ? 300 : 60;
+  const bar = { ts: Math.floor(t.ts / step) * step, n, pricesWad: t.pricesWad };
+  const last = bars[bars.length - 1];
+  if (last && last.ts > bar.ts) return bars;
+  return last?.ts === bar.ts ? [...bars.slice(0, -1), bar] : [...bars, bar];
+}
+
+/** The bars that a history asked for after message `n` does not hold: with a later trade, or past its end. */
+export function barsAfter(bars: LiveBar[], points: History["points"], n: number): LiveBar[] {
+  const end = points[points.length - 1]?.ts ?? 0;
+  return bars.filter((b) => b.n > n || b.ts > end);
+}
+
+/** The history with the stream's bars in the place of its own. */
+export function historyPoints(
+  points: History["points"],
+  bars: LiveBar[],
+  outcome: number,
+): Point[] {
+  const live = new Set(bars.map((b) => b.ts));
+  const read = toPoints(points, outcome).filter((p) => !live.has(p.ts));
+  return [...read, ...toPoints(bars, outcome)].sort((a, b) => a.ts - b.ts);
+}
+
 /** History points → the selected outcome's points, oldest first: a trade's price, or a bucket's close. */
-export function toPoints(points: History["points"], outcome: number): Point[] {
+export function toPoints(points: Bars, outcome: number): Point[] {
   const out: Point[] = [];
   for (const h of points) {
     const w = "pricesWad" in h ? h.pricesWad[outcome] : h.close[outcome];

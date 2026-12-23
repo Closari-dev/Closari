@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StreamMessage } from "../live/api/types.ts";
+import type { ApiMarket, History, StreamMessage } from "../live/api/types.ts";
+import {
+  addToBars,
+  barsAfter,
+  historyPoints,
+  historyQuery,
+  type LiveBar,
+  type Period,
+  type Point,
+} from "../live/desk.ts";
+import { createPacer, type Pacer } from "../live/pacer.ts";
 import { useLive } from "./context.ts";
 
 type Loaded<T> = { data: T | null; error: unknown; loading: boolean };
@@ -66,6 +76,82 @@ export function useStreamChannel(
     if (!channel) return;
     return stream.subscribe(channel, (m) => cb.current(m));
   }, [stream, channel]);
+}
+
+type PriceHistory = {
+  status: "ok" | "error" | "loading";
+  points(outcome: number): Point[];
+  /** A trade from the stream: on the chart at once; the API is asked again at the pacer's pace. */
+  onTrade(t: { ts: number; pricesWad: string[] }): void;
+};
+
+/**
+ * The market's price history: read once, then kept current by the stream's trades. A message that the page may have
+ * missed is announced as a reorg, and the desk then starts anew; the paced reloads settle what is left, such as a trade
+ * between the first read and the subscription.
+ */
+export function usePriceHistory(
+  market: Pick<ApiMarket, "address" | "createdTs" | "haltTs">,
+  period: Period,
+  blockTs: number | null,
+): PriceHistory {
+  const { api } = useLive();
+  const { address } = market;
+  const [read, setRead] = useState<History["points"] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [bars, setBars] = useState<LiveBar[]>([]);
+  const messages = useRef(0);
+  const pacer = useRef<Pacer | null>(null);
+  // The window at the time of the request, not on every block.
+  const query = historyQuery(period, blockTs, market);
+  const queryRef = useRef(query);
+  queryRef.current = query;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another period is another history
+  useEffect(() => {
+    let alive = true;
+    setRead(null);
+    setFailed(false);
+    setBars([]);
+    const load = async () => {
+      const n = messages.current;
+      try {
+        const { points } = (await api.history(address, queryRef.current)).data;
+        if (!alive) return;
+        setRead(points);
+        setBars((b) => barsAfter(b, points, n));
+        setFailed(false);
+      } catch (e) {
+        if (alive) setFailed(true);
+        throw e;
+      }
+    };
+    const p = createPacer(load, { hidden: () => document.visibilityState === "hidden" });
+    pacer.current = p;
+    document.addEventListener("visibilitychange", p.wake);
+    p.ask();
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", p.wake);
+      p.stop();
+    };
+  }, [api, address, period]);
+
+  const { interval } = query;
+  const onTrade = useCallback(
+    (t: { ts: number; pricesWad: string[] }) => {
+      messages.current += 1;
+      const n = messages.current;
+      setBars((b) => addToBars(b, t, interval, n));
+      pacer.current?.ask();
+    },
+    [interval],
+  );
+  const points = useCallback(
+    (outcome: number) => historyPoints(read ?? [], bars, outcome),
+    [read, bars],
+  );
+  return { status: read ? "ok" : failed ? "error" : "loading", points, onTrade };
 }
 
 const BLOCK_TIME_MS = 5_000;

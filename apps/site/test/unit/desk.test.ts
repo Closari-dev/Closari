@@ -5,14 +5,17 @@ import type {
   ApiMarketDetail,
   ApiTrade,
   History,
+  HistoryBucket,
   IntentStatus,
 } from "../../src/live/api/types.ts";
 import { CHECKING, DIFFERS, UNREAD } from "../../src/live/chain/settings.ts";
 import {
+  addToBars,
   afterError,
   apiBlockTs,
   BAD_SHARES,
   bAsShares,
+  barsAfter,
   CONTRACTS_ERROR,
   CONTRACTS_LOADING,
   chartEnd,
@@ -22,8 +25,10 @@ import {
   flowErrorText,
   guardText,
   HALTED,
+  historyPoints,
   historyQuery,
   intentAnswer,
+  type LiveBar,
   laterDay,
   laterTs,
   liveMarket,
@@ -286,6 +291,53 @@ describe("chart data", () => {
       { ts: 120, value: 0.3 },
     ]);
     expect(toPoints(h, 1)).toEqual([{ ts: 60, value: 0.6 }]);
+  });
+  describe("the stream's trades in the history", () => {
+    const wad = (x: number) => `${x}0000000000000000`;
+    const trade = (ts: number, yes: number) => ({ ts, pricesWad: [wad(100 - yes), wad(yes)] });
+    const bar = (ts: number, yes: number): HistoryBucket => {
+      const p = [wad(100 - yes), wad(yes)];
+      return { ts, open: p, high: p, low: p, close: p };
+    };
+    test("a trade takes the place of its bar's close; the next bar is a new point", () => {
+      let bars = addToBars([], trade(600, 50), "5m", 1);
+      bars = addToBars(bars, trade(899, 55), "5m", 2);
+      bars = addToBars(bars, trade(900, 60), "5m", 3);
+      expect(bars.map((b) => [b.ts, b.n])).toEqual([
+        [600, 2],
+        [900, 3],
+      ]);
+      expect(historyPoints([bar(300, 40), bar(600, 45)], bars, 1)).toEqual([
+        { ts: 300, value: 0.4 },
+        { ts: 600, value: 0.55 },
+        { ts: 900, value: 0.6 },
+      ]);
+      expect(addToBars([], trade(119, 50), "1m", 1)[0]?.ts).toBe(60);
+      // A trade older than the last bar changes nothing.
+      expect(addToBars(bars, trade(650, 10), "5m", 4)).toBe(bars);
+    });
+    test("a thousand trades in one bar are one entry", () => {
+      let bars: LiveBar[] = [];
+      for (let i = 0; i < 1_000; i++) bars = addToBars(bars, trade(600 + (i % 300), 50), "5m", i);
+      expect(bars).toHaveLength(1);
+    });
+    test("the first trade of a market draws without a reload", () => {
+      expect(historyPoints([], addToBars([], trade(601, 52), "1m", 1), 1)).toEqual([
+        { ts: 600, value: 0.52 },
+      ]);
+    });
+    test("a new history replaces the bars it holds, not a later trade nor a bar past its end", () => {
+      const bars = [
+        { ...trade(300, 41), n: 1 },
+        { ...trade(600, 52), n: 5 },
+        { ...trade(900, 60), n: 6 },
+      ];
+      const read = [bar(300, 40), bar(600, 50)];
+      expect(barsAfter(bars, read, 4).map((b) => b.ts)).toEqual([600, 900]);
+      // The API has not indexed the last bar yet: the trade stays on the chart.
+      expect(barsAfter(bars, read, 6).map((b) => b.ts)).toEqual([900]);
+      expect(barsAfter(bars, [...read, bar(900, 60)], 6)).toEqual([]);
+    });
   });
   test("a trade point with a hole (null) for an outcome is skipped for that outcome", () => {
     const h: History["points"] = [

@@ -32,7 +32,6 @@ import {
   type Selection,
   stateBadge,
   terminalPath,
-  toPoints,
   tradeFromMessage,
   wadToFraction,
   withLive,
@@ -53,7 +52,7 @@ import { pctOffset, universe } from "../markets.js";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
 import GeoBanner from "./GeoBanner.tsx";
-import { useApi, useBlockTime, useStreamChannel } from "./hooks.ts";
+import { useApi, useBlockTime, usePriceHistory, useStreamChannel } from "./hooks.ts";
 import LiveChart from "./LiveChart.tsx";
 import LiveLedger, { type Tab } from "./LiveLedger.tsx";
 import LiveTicket from "./LiveTicket.tsx";
@@ -427,12 +426,7 @@ function Desk({
   );
 
   const [period, setPeriod] = useState<Period>("All");
-  const history = useApi(
-    async () => (await api.history(address, historyQuery(period, blockTs, base))).data,
-    // blockTs is read when the window changes, not on every block.
-    [api, address, period],
-  );
-  const reloadHistory = history.reload;
+  const history = usePriceHistory(base, period, blockTs);
 
   useStreamChannel(`prices:${address}`, (m) => {
     if (m.type !== "prices") return;
@@ -442,7 +436,7 @@ function Desk({
   useStreamChannel(`trades:${address}`, (m) => {
     if (m.type !== "trade") return;
     setLiveTrades((l) => mergeTrades([tradeFromMessage(m)], l));
-    reloadHistory();
+    history.onTrade(m);
   });
   // Market messages arrive on the date's channel; this desk keeps its own market's.
   useStreamChannel(`markets:${base.date}`, (m) => {
@@ -480,12 +474,13 @@ function Desk({
   }, [account, acct.data, address, outcome]);
 
   const current = view.pricesWad[outcome];
+  const historyPoints = history.points;
   const points = useMemo(() => {
-    const raw = toPoints(history.data?.points ?? [], outcome);
+    const raw = historyPoints(outcome);
     const end = chartEnd(blockTs, base.haltTs);
     const live = current !== undefined && end !== null;
     return withLive(raw, live ? { ts: end, value: wadToFraction(current) } : null);
-  }, [history.data, outcome, current, blockTs, base.haltTs]);
+  }, [historyPoints, outcome, current, blockTs, base.haltTs]);
   const win = historyQuery(period, blockTs, base);
 
   const reloadAcct = acct.reload;
@@ -651,7 +646,7 @@ function Desk({
               onPeriod={setPeriod}
               from={win.from}
               to={chartEnd(blockTs, view.haltTs)}
-              status={history.data ? "ok" : history.error ? "error" : "loading"}
+              status={history.status}
             />
           </section>
           <LiveLedger
