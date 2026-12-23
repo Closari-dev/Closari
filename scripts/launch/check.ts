@@ -1,0 +1,457 @@
+// May the launch go on (M8 spec §10.1)?
+//
+//   bun run launch:check --offline [--manifest <path>]   before the deploy: the manifest, the replay, the licence, the commit
+//   bun run launch:check --live [--manifest <path>]      before listing starts: the same, and the chain, the services, the host
+//
+// It prints every item with what is missing and who supplies it, and ends with 0 only when nothing is. What it cannot read is
+// a failure, never a pass. A few things show on the host or on a phone only: it asks a person for each, and takes only "yes".
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { hideUrl, housePoolAbi, safeErrorText, strikes } from "@closari/core";
+import { createPublicClient, http, isAddressEqual, type PublicClient } from "viem";
+import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
+import { type Repository, readRepository } from "./deploy.ts";
+import { buildFolder, buildPlain } from "./forge.ts";
+import type { CompleteManifest } from "./input.ts";
+import { licenceHeaders, licenceProblem, licenceText, readFrozen, sourcesHash } from "./licence.ts";
+import {
+  depositorOf,
+  isPlaceholder,
+  type LaunchManifest,
+  loadManifest,
+  manifestProblems,
+} from "./manifest.ts";
+import { type Open, openDeployment, readState, runCommand } from "./open.ts";
+import { dayNeeds } from "./pool-level.ts";
+import { postConfig } from "./post-config.ts";
+import { CONTRACTS_DIR, predict, predictionsProblem, samePrediction } from "./predict.ts";
+import { usdg } from "./words.ts";
+
+const ROOT = join(CONTRACTS_DIR, "..");
+
+/** `problem` is null when the item is in order. `later` ones do not hold back the launch day. */
+export type Finding = {
+  item: string;
+  problem: string | null;
+  owner: "team" | "tooling";
+  later?: boolean;
+};
+const item = (name: string, owner: Finding["owner"], problem: string | null): Finding => ({
+  ...{ item: name, owner, problem },
+});
+
+// ------------------------------------------------------------------------------------------------------- before the deploy
+
+/** The band that the site, the guides and the MCP texts state: 0.5%. They do not read it per stock. */
+const PUBLIC_TIE_BAND_BPS = 50;
+/** The replay that counts: 30 full trading days for every stock (M8 spec §6.2). */
+const REPLAY_DAYS = 30;
+
+export type Report = { name: string; sha256: string; json: ReplayReport };
+export type ReplayReport = {
+  window: { end: string; days: number };
+  source: { contracts: { tree: string } };
+  passed: { launch: boolean };
+  sections: {
+    profile: string;
+    stocks: string[];
+    strikeBps: number[];
+    edgeBps: number[];
+    budget: string | number;
+    gates: { name: string; status: string }[];
+    byStock: { ticker: string; tokenDays: number }[];
+  }[];
+  unknownTokenDays: unknown[];
+};
+const list = (x: readonly unknown[]) => [...x].map(String).sort().join();
+
+/** What speaks against the report that the manifest signs; null when nothing does. */
+export function replayProblem(
+  m: LaunchManifest,
+  reports: readonly Report[],
+  contractsTrees: readonly string[],
+): string | null {
+  const { reportHash, windowEnd } = m.signoffs.replay;
+  if (isPlaceholder(reportHash)) return "no report is signed off";
+  const found = reports.find(({ sha256 }) => `sha256:${sha256}` === reportHash.toLowerCase());
+  if (!found)
+    return `the signed report is not in replay/reports. There: ${reports.map((r) => `${r.name} sha256:${r.sha256}`).join(", ") || "none"}`;
+  const { json } = found;
+  const section = json.sections.find(({ profile }) => profile === "launch");
+  if (!section) return `${found.name} has no section for the launch profile`;
+  const wrong = [
+    json.window.end !== windowEnd &&
+      `it ends on ${json.window.end}, and the manifest says ${windowEnd}`,
+    json.window.days !== REPLAY_DAYS && `it covers ${json.window.days} days, not ${REPLAY_DAYS}`,
+    !contractsTrees.includes(json.source.contracts.tree) &&
+      "it ran on other contracts than this commit's",
+    list(section.stocks) !== list(Object.keys(m.assets)) && "it has other stocks",
+    list(section.strikeBps) !== list([m.template.strikeBps].flat()) && "it has other strikes",
+    list(section.edgeBps) !== list([m.template.edgeBps].flat()) && "it has other range edges",
+    String(section.budget) !== String(m.canary.budgetAbove) && "it has other budgets",
+    json.unknownTokenDays.length > 0 && "days are missing in it",
+    ...section.byStock
+      .filter(({ ticker }) => ticker in m.assets)
+      .map((s) => s.tokenDays !== REPLAY_DAYS && `${s.ticker} has ${s.tokenDays} days`),
+    ...section.gates.map((g) => g.status !== "pass" && `the gate "${g.name}" is not met`),
+    !json.passed.launch && "it did not pass",
+  ].filter((x) => typeof x === "string");
+  return wrong.length ? `${found.name}: ${[...new Set(wrong)].join("; ")}` : null;
+}
+
+export type Offline = {
+  manifest: LaunchManifest;
+  reports: readonly Report[];
+  /** Git's names for contracts/src as this commit has it: with the licence, and as it was reviewed (licence.ts). */
+  contractsTrees: readonly string[];
+  headers: ReadonlyMap<string, string | null>;
+  licenceText: string;
+  repository: Pick<Repository, "changed" | "ci" | "predictions">;
+};
+const licenceOf = (m: LaunchManifest, { headers, licenceText }: Offline): string | null => {
+  const { spdx } = m.signoffs.licence;
+  return isPlaceholder(spdx) ? "no licence is chosen" : licenceProblem(spdx, headers, licenceText);
+};
+export async function offlineFindings(world: Offline): Promise<Finding[]> {
+  const { manifest: m, repository } = world;
+  const problems = manifestProblems(m).map(
+    (p): Finding => ({ ...item(p.item, p.owner, p.what), later: p.later ?? false }),
+  );
+  const bands = Object.entries(m.assets).filter(([, a]) => a.tieBandBps !== PUBLIC_TIE_BAND_BPS);
+  const { externalReview } = m.signoffs;
+  const accounts = [m.deployer, m.clsr.stakingDeployer];
+  const isPredicted =
+    !accounts.some(isPlaceholder) &&
+    repository.predictions.some((p) =>
+      samePrediction(
+        p,
+        predict(m.deployer as `0x${string}`, m.clsr.stakingDeployer as `0x${string}`),
+      ),
+    );
+  return [
+    ...(problems.some(({ later }) => !later)
+      ? problems
+      : [item("manifest", "team", null), ...problems]),
+    item(
+      "public texts",
+      "tooling",
+      bands.length
+        ? `they state a tie band of 0.5%, and ${bands.map(([t]) => t).join(", ")} has another one`
+        : null,
+    ),
+    item("replay", "team", replayProblem(m, world.reports, world.contractsTrees)),
+    item("licence", "team", licenceOf(m, world)),
+    item(
+      "external review",
+      "team",
+      externalReview.accepted === undefined
+        ? "this check cannot read a review report: compare its hash by hand, or accept a launch without one"
+        : null,
+    ),
+    item(
+      "prediction",
+      "tooling",
+      predictionsProblem(repository.predictions) ??
+        (isPredicted ? null : "bun run launch:predict, review the addresses, commit them"),
+    ),
+    item(
+      "commit",
+      "tooling",
+      repository.changed ? `commit or remove: ${repository.changed}` : await repository.ci(),
+    ),
+  ];
+}
+
+const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+export function readOffline(manifest: LaunchManifest): Offline {
+  const reports = join(ROOT, "replay/reports");
+  const git = Bun.spawnSync(["git", "rev-parse", "HEAD:contracts/src"], { cwd: ROOT });
+  const tree = git.exitCode === 0 ? git.stdout.toString().trim() : "unknown";
+  const frozen = readFrozen();
+  // A replay of the reviewed sources counts for this commit only while nothing but the licence was added to them.
+  const same = tree === frozen.tree && sourcesHash() === frozen.sourcesSha256;
+  return {
+    manifest,
+    reports: (existsSync(reports) ? readdirSync(reports) : [])
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => {
+        // Git may have changed the line ends of a text file on this computer: the hash is the one of the committed file.
+        const text = readFileSync(join(reports, name), "utf8").replaceAll("\r\n", "\n");
+        return { name, sha256: sha256(text), json: JSON.parse(text) as ReplayReport };
+      }),
+    contractsTrees: same ? [tree, frozen.reviewedTree] : [tree],
+    headers: licenceHeaders(),
+    licenceText: licenceText(),
+    repository: readRepository(),
+  };
+}
+
+// ----------------------------------------------------------------------------------------------------- before listing starts
+
+/** Runs one check. An error is a failure of its item, and the other items are checked all the same. */
+async function measure(
+  name: string,
+  owner: Finding["owner"],
+  check: () => Promise<string | null>,
+): Promise<Finding> {
+  try {
+    return item(name, owner, await check());
+  } catch (e) {
+    const text = e instanceof Error && !("shortMessage" in e) ? e.message : safeErrorText(e);
+    return item(name, owner, `could not be checked: ${text}`);
+  }
+}
+
+/** The contracts, the settings and the money. */
+export async function chainFindings(
+  open: Open,
+  path: string | undefined,
+  print: (line: string) => void,
+): Promise<Finding[]> {
+  const { client, manifest: m, deployment, mode, url } = open;
+  const { addresses: a, staking } = deployment;
+  return [
+    await measure("contracts", "tooling", async () => {
+      await buildPlain(mode, url, () => {});
+      const contracts = deployedContracts(a, deployValues(m));
+      if (staking) contracts.push(stakingContract(a.staking, staking.token, a.timelock));
+      const found = await checkCode(client, contracts, a, buildFolder(mode, "plain"));
+      return found.length
+        ? `${found.map((f) => f.contract).join(", ")} differ from this build`
+        : null;
+    }),
+    await measure("settings", "team", async () =>
+      (await postConfig(path, { budgets: "canary", delay: "launch" }, print))
+        ? null
+        : "launch:post-config fails: see above",
+    ),
+    await measure("money", "team", async () => {
+      const { pool, bountyFund, config } = await readState(open, true);
+      if (!config) throw new Error("the settings were not read");
+      const holds = pool.freeCash + pool.reserved;
+      const { needed } = dayNeeds(config);
+      if (holds < needed)
+        return `the pool holds ${usdg(holds)}, and the launch day needs ${usdg(needed)}`;
+      if (pool.queued > 0n)
+        return "money waits in the queue, and no day is funded before it is paid";
+      return bountyFund === 0n ? "the bounty fund is empty: launch:batch --bounties" : null;
+    }),
+    await measure("markets", "tooling", () => marketsProblem(client, m)),
+  ];
+}
+
+const feedAbi = [
+  {
+    type: "function",
+    name: "latestRoundData",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [
+      { name: "roundId", type: "uint80" },
+      { name: "answer", type: "int256" },
+      { name: "startedAt", type: "uint256" },
+      { name: "updatedAt", type: "uint256" },
+      { name: "answeredInRound", type: "uint80" },
+    ],
+  },
+] as const;
+/** At today's prices every strike and every range edge of the template must stand apart, or a market does not open. */
+export async function marketsProblem(
+  client: Pick<PublicClient, "readContract">,
+  m: CompleteManifest,
+): Promise<string | null> {
+  const lines: string[] = [];
+  for (const [ticker, { clFeed, tickPrice8 }] of Object.entries(m.assets)) {
+    const read = { address: clFeed, abi: feedAbi, functionName: "latestRoundData" } as const;
+    const [, price] = await client.readContract(read);
+    const tick = BigInt(tickPrice8);
+    const { strikeBps, edgeBps } = m.template;
+    const collapsed = [strikeBps, edgeBps].flatMap((bps) => strikes.positional(price, bps, tick));
+    if (collapsed.some((s) => s === 0n))
+      lines.push(
+        `${ticker} at ${Number(price) / 1e8} USD does not open every market: lower its tick`,
+      );
+  }
+  return lines.length ? lines.join("; ") : null;
+}
+
+/** A second provider has the same chain and is not far behind. */
+export async function secondRpcProblem(
+  primary: Pick<PublicClient, "getBlock" | "getBlockNumber">,
+  second: Pick<PublicClient, "getBlock" | "getChainId">,
+): Promise<string | null> {
+  if ((await second.getChainId()) !== 4663) return "it is of another chain";
+  // Some minutes back, so that both have the block.
+  const blockNumber = (await primary.getBlockNumber({ cacheTime: 0 })) - 1_000n;
+  const [x, y] = await Promise.all([
+    primary.getBlock({ blockNumber }),
+    second.getBlock({ blockNumber }),
+  ]);
+  return x.hash === y.hash ? null : `the two providers disagree about block ${blockNumber}`;
+}
+
+type Get = (url: string) => Promise<Response>;
+type Json = Record<string, unknown>;
+/** What the public pages and answers say, seen from here. */
+export async function serviceFindings(
+  m: CompleteManifest,
+  chain: { freeCash: () => Promise<bigint> },
+  get: Get = (url) => fetch(url, { signal: AbortSignal.timeout(20_000), redirect: "manual" }),
+): Promise<Finding[]> {
+  const { site, api, mcp } = m.service.domains;
+  const answer = async (path: string): Promise<{ data: Json; meta: Json }> => {
+    // On the shared host the API is a folder of the site.
+    const url = `https://${api}${api === site ? "/api" : ""}/v1${path}`;
+    const response = await get(url);
+    if (response.status !== 200) throw new Error(`${url} answers ${response.status}`);
+    return (await response.json()) as { data: Json; meta: Json };
+  };
+  const { relayer } = m.service;
+  return [
+    await measure("site", "team", async () => {
+      const response = await get(`https://${site}/`);
+      if (response.status !== 200) return `https://${site}/ answers ${response.status}`;
+      const html = await response.text();
+      return response.headers.has("content-security-policy") ||
+        /Content-Security-Policy/i.test(html)
+        ? null
+        : "it has no content security policy";
+    }),
+    await measure("API", "tooling", async () => {
+      const { data, meta } = await answer("/status");
+      if (meta.chainId !== 4663) return `it serves chain ${meta.chainId}`;
+      if (data.health !== "ok") return `its health is ${data.health}`;
+      const caps = (data.relay as { caps?: Json } | undefined)?.caps ?? {};
+      const wanted: Json = {
+        ...{ perAccount: relayer.perAccountDay, trades: relayer.dailyMax },
+        ...{ gasWei: relayer.dailyGasWei, maxGasPerTrade: relayer.maxGas },
+      };
+      const wrong = Object.keys(wanted).filter((key) => String(caps[key]) !== String(wanted[key]));
+      return wrong.length
+        ? `the relayer's limits differ from the manifest: ${wrong.join(", ")}`
+        : null;
+    }),
+    await measure("API's contracts", "tooling", async () => {
+      const { data } = await answer("/pool");
+      const { depositor } = (data.funding ?? {}) as { depositor?: `0x${string}` };
+      if (!depositor || !isAddressEqual(depositor, depositorOf(m)))
+        return "it names another depositor: it watches other contracts";
+      const cash = await chain.freeCash();
+      return String(data.freeCash) === String(cash)
+        ? null
+        : `it says that the pool has ${data.freeCash} of free cash, and the chain says ${cash}`;
+    }),
+    await measure("launch date", "tooling", async () => {
+      const { data } = await answer("/stats");
+      return data.from === m.launchDate && data.phase === "launched"
+        ? null
+        : `the statistics count from ${data.from} (${data.phase}): set LAUNCH_DATE=${m.launchDate}`;
+    }),
+    await measure("MCP server", "tooling", async () => {
+      const { status } = await get(`https://${mcp}/mcp`);
+      // A plain read is no MCP request: the server refuses it, and that shows that it is there.
+      return status < 500 && status !== 404 ? null : `https://${mcp}/mcp answers ${status}`;
+    }),
+  ];
+}
+
+/** What only a person can see. Each question is answered with "yes" when it is so. */
+export const QUESTIONS: readonly [name: string, owner: Finding["owner"], question: string][] = [
+  [
+    "host",
+    "team",
+    "On the host, `switch-to-mainnet.sh --dry-run` named nothing MISSING, and a backup is younger than 26 hours",
+  ],
+  [
+    "alerts",
+    "team",
+    "A test alert of each webhook has arrived on a phone, and a signer of the guardian has confirmed that they get the critical ones",
+  ],
+  [
+    "outside watch",
+    "team",
+    "The uptime provider asks for the status page and has reported no fault",
+  ],
+  [
+    "spare keeper",
+    "team",
+    "The spare keeper is ready on other infrastructure, with a key of its own and ETH, or the team launches without one",
+  ],
+  ["wallets", "team", "The keeper and the relayer have their ETH on chain 4663"],
+];
+export const personFindings = (ask: (question: string) => string | null): Finding[] =>
+  QUESTIONS.map(([name, owner, question]) =>
+    item(
+      name,
+      owner,
+      ask(`${question}. Is that so? yes or no`)?.trim().toLowerCase() === "yes"
+        ? null
+        : `not confirmed: ${question}`,
+    ),
+  );
+
+// -------------------------------------------------------------------------------------------------------------- the command
+
+/** The findings as text, and whether the launch may go on. */
+export function report(findings: readonly Finding[]): { lines: string[]; passed: boolean } {
+  const open = findings.filter((f) => f.problem !== null);
+  const now = open.filter((f) => !f.later);
+  const later = open.filter((f) => f.later);
+  const line = (f: Finding) => `  ${f.owner.padEnd(8)} ${f.item}: ${f.problem}`;
+  return {
+    passed: now.length === 0,
+    lines: [
+      ...findings.filter((f) => f.problem === null).map((f) => `ok   ${f.item}`),
+      ...(now.length ? ["", `NOT YET: ${now.length} open`, ...now.map(line)] : []),
+      ...(later.length ? ["", "needed later, not for the launch day:", ...later.map(line)] : []),
+      "",
+      now.length ? "the launch does not go on" : "nothing speaks against going on",
+    ],
+  };
+}
+
+const USAGE = "usage: bun run launch:check --offline|--live [--manifest <path>]";
+export function parseCheck(
+  argv: readonly string[],
+): { live: boolean; manifest: string | undefined } | string {
+  const [mode, option, manifest, ...rest] = argv;
+  if (mode !== "--offline" && mode !== "--live") return USAGE;
+  if (option !== undefined && (option !== "--manifest" || !manifest || rest.length)) return USAGE;
+  return { live: mode === "--live", manifest };
+}
+
+if (import.meta.main) {
+  const parsed = parseCheck(process.argv.slice(2));
+  if (typeof parsed === "string") {
+    console.error(parsed);
+    process.exitCode = 2;
+  } else
+    await runCommand(async () => {
+      const path = parsed.manifest ?? process.env.LAUNCH_MANIFEST;
+      if (!path) throw new Error("no launch manifest: give its path, or set LAUNCH_MANIFEST");
+      const findings = await offlineFindings(readOffline(loadManifest(path)));
+      if (parsed.live) {
+        const second = process.env.RPC_4663_SECOND;
+        if (second) hideUrl(second);
+        const open = await openDeployment(path, console.log);
+        const { client, manifest, deployment } = open;
+        const pool = { address: deployment.addresses.pool, abi: housePoolAbi } as const;
+        findings.push(
+          ...(await chainFindings(open, path, console.log)),
+          await measure("second RPC", "team", async () =>
+            second
+              ? secondRpcProblem(client, createPublicClient({ transport: http(second) }))
+              : "set RPC_4663_SECOND to the second provider's URL",
+          ),
+          ...(await serviceFindings(manifest, {
+            freeCash: () => client.readContract({ ...pool, functionName: "freeCash" }),
+          })),
+          ...personFindings((question) => prompt(`${question}\n>`)),
+        );
+      }
+      const { lines, passed } = report(findings);
+      for (const line of lines) console.log(line);
+      return passed;
+    });
+}

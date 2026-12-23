@@ -834,14 +834,15 @@ sign-off are team items.
 
 - `scripts/launch/check.ts`, root script `launch:check`. Exit 0 only when every blocking item passes. Every failure
   is printed with its item, what is missing, and who supplies it.
-- `--offline`: manifest present, valid, and with no placeholder; sign-offs present with hashes; replay report gates
-  met and matching its dataset hash and window; SPDX headers match the licence (D50); the D10 feed-check output
-  present; review package manifest matches the tagged commit.
-- `--live` adds: multisig facts (D23); deployed and configured state equal to the manifest (the PostDeploy and
-  PostConfig checks); verified sources; each proxy passes the D10 checks live; both RPCs answer and agree; the
-  indexer's primary serves historical state; domains resolve with valid TLS and the CSP is served; WalletConnect id
-  set; alert webhooks reachable; last backup younger than 26 h; keeper, spare and relayer balances above their
-  thresholds; the MCP host inside the API's trusted proxies; `LAUNCH_DATE` equal to the manifest (D43).
+- `--offline`: no value of the manifest is open or wrong; the tie band is the one that the public texts state; the signed replay
+  report is in the repository, covers 30 days of every launch stock at the launch profile, met every gate, and ran on this
+  commit's contracts; the licence stands in every source file and has no open term (D50); the committed prediction is the
+  manifest's; the tree is clean and CI has accepted the commit.
+- `--live` adds: the code of every contract, `launch:post-config`, the pool's level and the bounty fund, every market of the day
+  opening at today's prices, a second RPC on the same chain, the site with its security policy, the API's health, chain,
+  relayer limits, depositor, pool cash and launch date, and the MCP server.
+- What shows on the host or on a phone only (backups, webhooks, the outside watch, the spare keeper, the wallets) it asks a
+  person, and takes only "yes". What it cannot read is open, never passed.
 - A unit test runs the check against the example manifest and asserts the exact list of refusals, so the gate
   cannot pass by accident.
 

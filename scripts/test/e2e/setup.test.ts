@@ -9,11 +9,13 @@ import { join } from "node:path";
 import { calendar, housePoolAbi, marketFactoryAbi, timelock } from "@closari/core";
 import { type Abi, type Address, encodeFunctionData, type Hex, parseAbi, toHex } from "viem";
 import { type BuilderFile, callOf, type Kind, MODE, proposal } from "../../launch/batch.ts";
+import { chainFindings } from "../../launch/check.ts";
 import { deploy, readRepository } from "../../launch/deploy.ts";
 import { FILES, LOCAL_DEPLOYED_PATH, notedPath } from "../../launch/files.ts";
 import { committedHashes } from "../../launch/hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "../../launch/input.ts";
 import { makeBatch } from "../../launch/make-batch.ts";
+import { openDeployment } from "../../launch/open.ts";
 import { postConfig } from "../../launch/post-config.ts";
 import { type Addresses, CONTRACTS_DIR, predict } from "../../launch/predict.ts";
 import { readBatchFile } from "../../launch/read.ts";
@@ -328,6 +330,30 @@ describe("the money", () => {
       await expect(make({ name: "bounties" })).rejects.toThrow("all that the manifest says");
       expect(await check()).toBe(true);
       expect(said()).toContain("nothing to do: the pool holds 5,250 USDG");
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "the launch check finds the contracts, the settings, the money and the markets in order, and says what is not",
+    async () => {
+      const open = async () => {
+        const findings = await chainFindings(await openDeployment(path), path, print);
+        expect(findings.map((f) => f.item)).toEqual(["contracts", "settings", "money", "markets"]);
+        return Object.fromEntries(
+          findings.filter((f) => f.problem !== null).map((f) => [f.item, f.problem]),
+        );
+      };
+      expect(await open()).toEqual({});
+      writeManifest((raw) => {
+        raw.bounties.close = "3000000";
+      });
+      expect(await open()).toEqual({ settings: "launch:post-config fails: see above" });
+      writeManifest();
+      const code = (await node.client.getCode({ address: a.oracle })) as Hex;
+      await node.test.setCode({ address: a.oracle, bytecode: `${code}00` });
+      expect((await open()).contracts).toContain("SettlementOracle differ from this build");
+      await node.test.setCode({ address: a.oracle, bytecode: code });
     },
     5 * MINUTES,
   );

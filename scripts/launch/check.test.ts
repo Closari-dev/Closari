@@ -1,0 +1,367 @@
+// The launch check without a chain. scripts/test/e2e/setup.test.ts runs its chain part against a node.
+import { describe, expect, test } from "bun:test";
+import { getContractAddress } from "viem";
+import {
+  type Finding,
+  marketsProblem,
+  type Offline,
+  offlineFindings,
+  parseCheck,
+  personFindings,
+  QUESTIONS,
+  type Report,
+  readOffline,
+  replayProblem,
+  report,
+  secondRpcProblem,
+  serviceFindings,
+} from "./check.ts";
+import type { CompleteManifest } from "./input.ts";
+import { type LaunchManifest, loadManifest, manifestProblems } from "./manifest.ts";
+import { predict } from "./predict.ts";
+import { EXAMPLE_PATH, type RawManifest, syntheticManifest } from "./testing.ts";
+
+const HASH = "b2".repeat(32); // the report that the synthetic manifest signs
+const TREE = "7e".repeat(20);
+/** Accounts as real ones look: a made-up one is refused in the prediction. */
+const real = (nonce: bigint) => getContractAddress({ from: `0x${"11".repeat(20)}`, nonce });
+const manifest = (change: (raw: RawManifest) => void = () => {}) =>
+  syntheticManifest((raw) => {
+    raw.deployer = real(1n);
+    raw.clsr.stakingDeployer = real(2n);
+    change(raw);
+  });
+const m = manifest() as CompleteManifest;
+
+const replay = (change: (json: Report["json"]) => void = () => {}): Report => {
+  const json: Report["json"] = {
+    window: { end: m.signoffs.replay.windowEnd, days: 30 },
+    source: { contracts: { tree: TREE } },
+    passed: { launch: true },
+    sections: [
+      {
+        profile: "launch",
+        stocks: ["PLTR", "NVDA", "TSLA"],
+        strikeBps: [...m.template.strikeBps],
+        edgeBps: [...m.template.edgeBps],
+        budget: m.canary.budgetAbove,
+        gates: [{ name: "Token-days closed from a round", status: "pass" }],
+        byStock: ["NVDA", "TSLA", "PLTR"].map((ticker) => ({ ticker, tokenDays: 30 })),
+      },
+    ],
+    unknownTokenDays: [],
+  };
+  change(json);
+  return { name: "report.json", sha256: HASH, json };
+};
+const world = (change: Partial<Offline> = {}): Offline => ({
+  ...{ manifest: m, reports: [replay()], contractsTrees: [TREE], licenceText: "" },
+  headers: new Map([
+    ["src/A.sol", "BUSL-1.1"],
+    ["src/vendor/B.sol", "MIT"],
+  ]),
+  repository: {
+    ...{ changed: "", ci: async () => null },
+    predictions: [predict(m.deployer, m.clsr.stakingDeployer)],
+  },
+  ...change,
+});
+const open = (findings: readonly Finding[]) =>
+  findings.filter((f) => f.problem !== null && !f.later);
+
+describe("before the deploy", () => {
+  test("a complete manifest on an accepted commit passes, and what is needed later is listed apart", async () => {
+    const findings = await offlineFindings(world());
+    expect(open(findings)).toEqual([]);
+    const { lines, passed } = report(findings);
+    expect(passed).toBe(true);
+    expect(lines.at(-1)).toBe("nothing speaks against going on");
+    expect(lines).toContain("needed later, not for the launch day:");
+  });
+
+  test("the example is refused with every value that is missing", async () => {
+    const example = loadManifest(EXAMPLE_PATH);
+    const findings = open(await offlineFindings(world({ manifest: example })));
+    const missing = manifestProblems(example).filter((p) => !p.later);
+    expect(missing.length).toBeGreaterThan(30);
+    expect(findings.map((f) => f.item)).toEqual([
+      ...missing.map((p) => p.item),
+      ...["replay", "prediction"],
+    ]);
+    expect(report(findings).passed).toBe(false);
+  });
+
+  test("each other item is refused on its own", async () => {
+    const cases: [string, Partial<Offline>, RegExp][] = [
+      [
+        "public texts",
+        {
+          manifest: manifest((raw) => {
+            raw.assets.PLTR.tieBandBps = 60;
+          }),
+        },
+        /0\.5%, and PLTR/,
+      ],
+      ["replay", { reports: [] }, /There: none/],
+      ["licence", { licenceText: "Licensor: REPLACE" }, /LICENSE/],
+      [
+        "external review",
+        {
+          manifest: manifest((raw) => {
+            const { by, date } = raw.signoffs.externalReview;
+            raw.signoffs.externalReview = { by, date, reportHash: `sha256:${HASH}` };
+          }),
+        },
+        /cannot read a review report/,
+      ],
+      ["prediction", { repository: { ...world().repository, predictions: [] } }, /launch:predict/],
+      [
+        "prediction",
+        {
+          repository: {
+            ...world().repository,
+            predictions: [
+              ...world().repository.predictions,
+              predict(`0x${"11".repeat(20)}`, m.clsr.stakingDeployer),
+            ],
+          },
+        },
+        /is of a rehearsal/,
+      ],
+      ["commit", { repository: { ...world().repository, changed: "?? a.ts" } }, /a\.ts/],
+      [
+        "commit",
+        { repository: { ...world().repository, ci: async () => "CI has not run" } },
+        /CI has not run/,
+      ],
+    ];
+    for (const [name, change, reason] of cases) {
+      const findings = open(await offlineFindings(world(change)));
+      expect(findings.map((f) => f.item)).toEqual([name]);
+      expect(findings[0]?.problem).toMatch(reason);
+    }
+  });
+
+  test("the replay has to be the signed one, on these contracts, for this launch", () => {
+    const says = (change: (json: Report["json"]) => void, of: LaunchManifest = m) =>
+      replayProblem(of, [replay(change)], [TREE]);
+    const section = (json: Report["json"]) => json.sections[0] as Report["json"]["sections"][0];
+    expect(says(() => {})).toBeNull();
+    expect(
+      says((r) => {
+        r.window.end = "2026-12-21";
+      }),
+    ).toContain("it ends on 2026-12-21");
+    expect(
+      says((r) => {
+        r.window.days = 29;
+      }),
+    ).toContain("29 days, not 30");
+    expect(
+      says((r) => {
+        r.source.contracts.tree = "00";
+      }),
+    ).toContain("other contracts");
+    expect(
+      says((r) => {
+        section(r).stocks.pop();
+      }),
+    ).toContain("other stocks");
+    expect(
+      says((r) => {
+        section(r).strikeBps = [-300];
+      }),
+    ).toContain("other strikes");
+    expect(
+      says((r) => {
+        section(r).edgeBps = [];
+      }),
+    ).toContain("other range edges");
+    expect(
+      says((r) => {
+        section(r).budget = 1;
+      }),
+    ).toContain("other budgets");
+    expect(
+      says((r) => {
+        r.unknownTokenDays.push("x");
+      }),
+    ).toContain("days are missing");
+    expect(
+      says((r) => {
+        section(r).byStock[1] = { ticker: "TSLA", tokenDays: 12 };
+      }),
+    ).toContain("TSLA has 12 days");
+    const failed = { name: "Budget gate", status: "fail" };
+    expect(
+      says((r) => {
+        section(r).gates.push(failed);
+      }),
+    ).toContain('gate "Budget gate" is not');
+    const unmeasured = { name: "Budget gate", status: "not measured" };
+    expect(
+      says((r) => {
+        section(r).gates.push(unmeasured);
+      }),
+    ).toContain("is not met");
+    expect(
+      says((r) => {
+        r.passed.launch = false;
+      }),
+    ).toContain("it did not pass");
+    expect(
+      says((r) => {
+        section(r).profile = "production";
+      }),
+    ).toContain("no section");
+  });
+
+  test("reads this repository", () => {
+    const { reports, contractsTrees, headers } = readOffline(m);
+    // This commit's tree, and the reviewed one, which differs in the licence only.
+    expect(contractsTrees).toHaveLength(2);
+    expect(headers.size).toBeGreaterThan(20);
+    const newest = reports.at(-1);
+    expect(newest?.sha256).toMatch(/^[0-9a-f]{64}$/);
+    // The committed report is of the contracts of this commit, and has every field that is asked for.
+    const signed = manifest((raw) => {
+      raw.signoffs.replay.reportHash = `sha256:${newest?.sha256}`;
+    });
+    expect(replayProblem(signed, reports, contractsTrees)).toBe(
+      `${newest?.name}: it ends on ${newest?.json.window.end}, and the manifest says ${m.signoffs.replay.windowEnd}`,
+    );
+  });
+});
+
+describe("before listing starts", () => {
+  const feed = (price: bigint) => ({ readContract: async () => [1n, price, 0n, 0n, 1n] }) as never;
+
+  test("every market has to open at today's prices", async () => {
+    expect(await marketsProblem(feed(18_812_000_000n), m)).toBeNull();
+    // At 12 USD a strike step of 0.50 puts both edges of the range on one price.
+    expect(await marketsProblem(feed(1_200_000_000n), m)).toContain(
+      "NVDA at 12 USD does not open every market: lower its tick",
+    );
+  });
+
+  test("the second provider has the same chain", async () => {
+    const primary = {
+      getBlockNumber: async () => 5_000n,
+      getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ hash: `0x${blockNumber}` }),
+    } as never;
+    const second = (hash: string, chainId = 4663) =>
+      ({ getChainId: async () => chainId, getBlock: async () => ({ hash }) }) as never;
+    expect(await secondRpcProblem(primary, second("0x4000"))).toBeNull();
+    expect(await secondRpcProblem(primary, second("0xff"))).toContain("disagree about block 4000");
+    expect(await secondRpcProblem(primary, second("0x4000", 1))).toContain("another chain");
+  });
+
+  const { relayer, domains } = m.service;
+  const caps = {
+    ...{ perAccount: relayer.perAccountDay, trades: relayer.dailyMax },
+    ...{ gasWei: relayer.dailyGasWei, maxGasPerTrade: String(relayer.maxGas) },
+  };
+  const good: Record<string, unknown> = {
+    [`https://${domains.site}/`]: "<html>",
+    [`https://${domains.api}/v1/status`]: { health: "ok", relay: { caps } },
+    [`https://${domains.api}/v1/pool`]: {
+      ...{ freeCash: "5000000000", funding: { depositor: m.multisigs.treasury.address } },
+    },
+    [`https://${domains.api}/v1/stats`]: { from: m.launchDate, phase: "launched" },
+    [`https://${domains.mcp}/mcp`]: 405,
+  };
+  const services = async (change: Record<string, unknown> = {}, chainId = 4663) => {
+    const answers = { ...good, ...change };
+    const findings = await serviceFindings(
+      m,
+      { freeCash: async () => 5_000_000_000n },
+      async (url) => {
+        const answer = answers[url];
+        if (answer === undefined) throw new Error("connection refused");
+        if (typeof answer === "number") return new Response("", { status: answer });
+        if (typeof answer === "string")
+          return new Response(answer, { headers: { "content-security-policy": "default-src" } });
+        return Response.json({ data: answer, meta: { chainId } });
+      },
+    );
+    return Object.fromEntries(open(findings).map((f) => [f.item, f.problem]));
+  };
+
+  test("the site, the API and the MCP server serve this launch", async () => {
+    expect(await services()).toEqual({});
+    const status = `https://${domains.api}/v1/status`;
+    const bad = await services({
+      [`https://${domains.site}/`]: 502,
+      [status]: { health: "indexOld", relay: { caps } },
+      [`https://${domains.api}/v1/pool`]: { freeCash: "1", funding: good.funding },
+      [`https://${domains.api}/v1/stats`]: { from: "2026-12-01", phase: "pre-launch" },
+      [`https://${domains.mcp}/mcp`]: 404,
+    });
+    expect(Object.keys(bad)).toEqual([
+      "site",
+      "API",
+      "API's contracts",
+      "launch date",
+      "MCP server",
+    ]);
+    expect(bad.API).toBe("its health is indexOld");
+    expect(bad["API's contracts"]).toContain("another depositor");
+    const limits = { health: "ok", relay: { caps: { ...caps, gasWei: "300000000000000000" } } };
+    expect((await services({ [status]: limits })).API).toContain(
+      "differ from the manifest: gasWei",
+    );
+    expect((await services({}, 31_337)).API).toContain("serves chain 31337");
+    const cash = { freeCash: "7", funding: { depositor: m.multisigs.treasury.address } };
+    expect(
+      (await services({ [`https://${domains.api}/v1/pool`]: cash }))["API's contracts"],
+    ).toContain("says that the pool has 7");
+  });
+
+  test("the launch date is the manifest's, and the services know that it is set", async () => {
+    const stats = `https://${domains.api}/v1/stats`;
+    for (const wrong of [
+      { from: "2026-12-01", phase: "launched" },
+      { from: m.launchDate, phase: "pre-launch" },
+    ])
+      expect((await services({ [stats]: wrong }))["launch date"]).toContain(
+        `set LAUNCH_DATE=${m.launchDate}`,
+      );
+  });
+
+  test("what does not answer is a failure of its item, and the others are checked all the same", async () => {
+    const silent = await services({ [`https://${domains.api}/v1/status`]: undefined });
+    expect(silent).toEqual({ API: "could not be checked: connection refused" });
+  });
+
+  test("a person's word counts only when it is yes", () => {
+    const asked: string[] = [];
+    const answers = (answer: string | null) =>
+      open(
+        personFindings((question) => {
+          asked.push(question);
+          return answer;
+        }),
+      ).length;
+    expect(answers(" Yes ")).toBe(0);
+    for (const other of [null, "", "y", "no", "yes?"])
+      expect(answers(other)).toBe(QUESTIONS.length);
+    expect(asked[0]).toContain("MISSING");
+  });
+});
+
+test("the report and the command line", () => {
+  const { lines, passed } = report([
+    { item: "a", problem: null, owner: "team" },
+    { item: "b", problem: "is missing", owner: "team" },
+    { item: "c", problem: "can wait", owner: "tooling", later: true },
+  ]);
+  expect(passed).toBe(false);
+  expect(lines).toContain("ok   a");
+  expect(lines).toContain("NOT YET: 1 open");
+  expect(lines).toContain("  team     b: is missing");
+  expect(lines.at(-1)).toBe("the launch does not go on");
+  expect(parseCheck(["--offline"])).toEqual({ live: false, manifest: undefined });
+  expect(parseCheck(["--live", "--manifest", "x"])).toEqual({ live: true, manifest: "x" });
+  for (const wrong of [[], ["--all"], ["--live", "x"], ["--live", "--manifest"]])
+    expect(parseCheck(wrong)).toContain("usage");
+});

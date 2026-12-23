@@ -55,7 +55,7 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
 
     *Good:* its last lines are "the whole launch went through on a copy of the live chain". Anything else is cleared up before the addresses are committed.
 11. **Predict, commit, push, and wait for CI:** `bun run launch:predict --spare <spare deployer>` writes `contracts/deployments/4663.predicted.json` with the addresses of both deployers. Commit it. The deploy takes only a commit on which CI is green, and a full CI run takes about half an hour. Nothing may be committed after that until the deploy is done.
-12. `bun run launch:deploy` without `--broadcast` passes: it runs every check against the chain and sends nothing.
+12. `bun run launch:check --offline` ends with "nothing speaks against going on": the manifest, the signed replay, the licence, the prediction and CI. `bun run launch:deploy` without `--broadcast` passes as well: it runs every check against the chain and sends nothing.
 13. **The host** is prepared (infra/README.md, "Mainnet on the shared host", steps 1 to 6), webhooks tried, one backup made.
 
 ## 1. Rehearse
@@ -113,6 +113,10 @@ The host's steps 7 to 10 in infra/README.md: factory address and start block, `s
 *Good:* `/api/v1/status` starts with `"health":"ok"`. The pages say that trading ends when the session opens, that the team funds the pool, and that there was no external review. *Undo:* `switch-to-devnet.sh`.
 
 ## 7. Open
+
+`bun run launch:check --live`, with the second provider's URL in `RPC_4663_SECOND`. It checks the contracts, the settings, the money, the site, the API, the MCP server and both RPCs, and then asks five questions that only a person can answer. Type "yes" only for what you have seen. What it cannot read counts as open.
+
+*Good:* "nothing speaks against going on". Otherwise it names each open point and who supplies it, and listing stays paused.
 
 `bun run launch:batch --resume`, signed by the **guardian**. It is written only while every value is the manifest's and no proposal is pending.
 
