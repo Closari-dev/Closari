@@ -97,7 +97,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | D46 | Stream | `WS /v1/stream`; JSON messages `trade`, `prices`, `market`, `settlement`, `pool`, `reorg`, `heartbeat`, `error` (§8.5) | Backend §4.5 | controller default |
 | D47 | Versioning | `/v1` changes are additive only; a breaking change opens `/v2` with at least 90 days of overlap; tRPC procedures follow the same rule; `meta.apiVersion` on every response | none | controller default |
 | D48 | Database roles | `closari_indexer` writes chain tables; `closari_api` reads them and writes only its own tables | Backend §10 | controller default |
-| D49 | Migrations | drizzle-kit SQL plus hand-written SQL for Timescale objects; the indexer applies them at start under an advisory lock; the API refuses to start on an older schema | none | controller default |
+| D49 | Migrations | drizzle-kit SQL plus hand-written SQL for Timescale objects; the indexer applies them at start under a lock on `closari_migrations` (until 2026-12-23 an advisory lock, which every role could take); the API refuses to start on an older schema | none | controller default |
 | D50 | CORS | `Access-Control-Allow-Origin: *`, no credentials, no cookies anywhere | none | controller default |
 | D51 | Ops | Compose gains Postgres 16 + TimescaleDB (digest-pinned) and the two services; the shared host gets two systemd units and a loopback Postgres container with small memory and worker settings; the nginx `/api` location is documented, not installed by `deploy.sh`; the last plan task installs M5a on the devnet | Backend §10 containers | controller default |
 | D52 | Devnet USDG and Permit2 | `MockUSDG` gains `authorizationState` and `setFacetRemoved(bool)` (both 3009 calls then revert `FacetNotFound()`); the e2e harness and the devnet install set Permit2's runtime code from `contracts/test/fixtures/permit2.runtime.hex` with `anvil_setCode` | Plain anvil has neither | controller default |
@@ -112,7 +112,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | P7 | Test database | Postgres tests read `TEST_DATABASE_URL` only | §11 | planning |
 | P8 | Versions | Hono 4.13.27, postgres.js 3.4.11, `@trpc/server` 11.37.2, `@hono/trpc-server` 0.4.2, zod 4.6.7, drizzle-orm 0.45.4, drizzle-kit 0.31.11; images by digest. Hono 5 and postgres.js 4 are an M8 move | §3 | planning |
 | P9 | Dependency lock | `DEPENDENCIES.lock` gains `ts` and `images`, checked by `check-deps.ts` | §3 | planning |
-| P10 | Migrations | drizzle-kit `0000_init` plus hand-written `0001_timescale`; our runner under an advisory lock; `SCHEMA_VERSION = 2`; the aggregate is created `WITH NO DATA` | D49 | planning |
+| P10 | Migrations | drizzle-kit `0000_init` plus hand-written `0001_timescale`; our runner under a lock (D49); `SCHEMA_VERSION = 2`; the aggregate is created `WITH NO DATA` | D49 | planning |
 | P11 | Roles | Created by ops; the migration grants conditionally; `closari_api` also writes `api_alerts` and `api_state` (until schema version 3: `alerts` and `service_state`) | D48 | planning |
 | P12 | Launch date | `LAUNCH_DATE` is an indexer setting copied to `service_state`; `/v1/stats` reads it there | D53 | planning |
 | P13 | Build simulation | The direct path from the owner; `TransferFromFailed()` means funds not checked and `FALLBACK_GAS`; the signed call is simulated at relay | D34, §8.4 | planning |
@@ -263,7 +263,7 @@ three consecutive failures and never blocks ingestion.
   devnet redeploy.
 - After the first catch-up, no `AssetSet` seen raises `noAssets` (critical); a `DayListed` for a token never seen
   in `AssetSet` raises `startBlockAfterAssets`. Both close the M4 "empty token list is silent" gap.
-- Migrations run under a Postgres advisory lock before ingestion starts.
+- Migrations run under the lock of D49 before ingestion starts.
 
 ### 6.3 Adaptive log pager (`@closari/service/logs`)
 
@@ -575,7 +575,7 @@ Kill switch and safety:
   under Postgres's 8,000-byte limit).
 - After `reorg`, clients refetch from `fromBlock`. A slow client whose send buffer passes 1 MB is closed with
   `error` `STREAM_BACKPRESSURE`.
-- Limits: 3 connections per IP, 10 per key, 50 subscriptions per connection.
+- Limits: 12 connections per IP, 12 per key, 40 per IP whatever the keys, 50 subscriptions per connection.
 - An unknown channel draws one `error` (`BAD_REQUEST`, with `"channel"` naming it); the known channels of the same
   message still apply. The 50-subscription cap is all or nothing: a message that would pass it, or names more than
   50 channels, changes nothing and draws one `RATE_LIMITED`.
@@ -587,9 +587,18 @@ sent as `Authorization: Bearer cls_…`. All keys of one tier on one IP also sha
 
 | Class | Per IP, no key | Key, tier 0 | Tier 1 | Tier 2 | Tier 3 |
 |---|---|---|---|---|---|
-| Reads (per minute; a quote costs 2) | 120 | 300 | 600 | 1,200 | 2,400 |
-| Build (per minute) | 20 | 60 | 120 | 240 | 480 |
-| Relay (per minute; daily caps in §8.4 apply on top) | 5 | 10 | 10 | 20 | 20 |
+| Reads (per minute; a quote costs 2) | 600 | 900 | 1,200 | 1,800 | 2,400 |
+| Build (per minute) | 60 | 90 | 120 | 240 | 480 |
+| Relay (per minute; daily caps in §8.4 apply on top) | 20 | 20 | 20 | 30 | 30 |
+
+An open trading page costs about 46 reads a minute, and many people can share one address (an office, a mobile network). What
+the RPC has to carry does not follow from these limits: the reads of the chain are shared by all callers. One head serves
+everybody for half a second, each question is asked once per block, and up to 60 reads travel in one `eth_call`
+(`apps/api/src/reads.ts`). `RPC_MAX_PER_SECOND` (20) bounds the requests: half for these reads, half for building trades. Under
+load a request carries more and answers a little later. When the RPC gives nothing, the last head and the last answer to the same
+quote go on for 10 seconds with their own block and time; a trade is always built on a new read. `bun run api:load` measures
+it. The public RPC of chain 4663 publishes no limit. On 2026-12-23 it took 35 small requests a second for 10 seconds without a
+refusal, and 60 reads in one `eth_call`, tried singly (`bun run api:rpc-limit`).
 
 - **Keys.** `POST /v1/keys` (at most 5 per IP per UTC day) creates `cls_` + 32 random bytes in base64url. The key
   is shown once and only its SHA-256 is stored. Keys unused for 90 days are deleted.

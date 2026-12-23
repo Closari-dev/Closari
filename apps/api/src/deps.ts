@@ -20,7 +20,7 @@ import {
   type ServiceContracts,
   safeErrorText,
 } from "@closari/service";
-import type { Address, PublicClient } from "viem";
+import { type Address, createPublicClient, http, type PublicClient } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { type ApiChain, rpcChain } from "./chain.ts";
 import type { ApiConfig } from "./config.ts";
@@ -29,6 +29,7 @@ import { KeyService } from "./keys.ts";
 import { RateLimiter, rateGuard } from "./limits.ts";
 import { WATCH_EVERY_MS, watchMonitor } from "./monitor-watch.ts";
 import type { Guard } from "./procs/registry.ts";
+import { shareReads } from "./reads.ts";
 import { RelayService, SWEEP_EVERY_MS } from "./trade/relay.ts";
 import { TxSender } from "./trade/sender.ts";
 import { UsdgService } from "./trade/usdg.ts";
@@ -77,7 +78,7 @@ export async function checkSchema(sql: Sql): Promise<number> {
   return v;
 }
 
-/** meta on every response: indexed block (cached 1 s) and head (the chain's 250 ms cache). */
+/** meta on every response: indexed block (cached 1 s) and head (shared for half a second). */
 export function metaFn(sql: Sql, chain: ApiChain, chainId: number): () => Promise<Meta> {
   let cursor: { at: number; v: number | null } = { at: 0, v: null };
   return async () => {
@@ -101,6 +102,11 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   await checkSchema(h.sql);
   const rc = await connectRead({ rpcUrl: cfg.rpcUrl, rpcBatchSize: cfg.rpcBatchSize });
   const contracts = await discoverAll(rc.client, cfg.factory);
+  const once = createPublicClient({
+    chain: rc.client.chain,
+    transport: http(cfg.rpcUrl, { retryCount: 0, timeout: 5_000 }),
+  }) as PublicClient;
+  shareReads(rc.client, cfg.rpcMaxPerSecond, once);
   const chain = rpcChain(rc.client, contracts);
   const sink = createAlerts({ log, webhooks: cfg.alertWebhooks });
   const timers: ReturnType<typeof setInterval>[] = [];

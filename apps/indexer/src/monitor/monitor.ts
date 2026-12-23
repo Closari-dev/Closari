@@ -266,6 +266,7 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
           await run.raiseAndSettle("poolReserve", [poolReserve(pool, ix.cfg.reservedAlertBps)]);
         });
       await setState(ix.sql, "indexer.lastMonitor", Math.floor(Date.now() / 1_000));
+      ix.beat?.("checks");
     },
   };
   const sweep: Job = {

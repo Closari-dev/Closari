@@ -7,10 +7,13 @@ import {
   REORG_DELETES,
   refreshPrice1m,
   SCHEMA_VERSION,
+  type Sql,
   schemaVersion,
   statements,
 } from "../src/index.ts";
 import { freshDatabase, noPg, ownedDatabase, type TestDb } from "../src/testing.ts";
+
+const TAGS = ["0000_init", "0001_timescale", "0002_chainlink", "0003_api_state"];
 
 describe.skipIf(noPg())("migrations (Postgres)", () => {
   let t: TestDb;
@@ -147,16 +150,118 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
     expect(await migrate(t.sql)).toBe(SCHEMA_VERSION);
   });
 
-  test("M-4: waiting for the migration lock is bounded", async () => {
+  test("M-4: waiting for another migrator is bounded", async () => {
     const holder = await t.sql.reserve();
-    await holder`select pg_advisory_lock(73516001)`;
+    await holder`begin`;
+    await holder`lock table closari_migrations in share row exclusive mode`;
     try {
       await expect(migrate(t.sql, { lockTimeoutMs: 300 })).rejects.toThrow(/timed out waiting/);
     } finally {
-      await holder`select pg_advisory_unlock(73516001)`;
+      await holder`rollback`;
       holder.release();
     }
     expect(await migrate(t.sql)).toBe(SCHEMA_VERSION);
+  });
+
+  // Every role may take an advisory lock. The API is public: a break-in there must not keep the indexer, and with it the
+  // watch of the timelock, from starting.
+  test("the API's role can hold up no start of the indexer: not by an advisory lock, a table lock or an open read", async () => {
+    const d = await ownedDatabase();
+    const ix = openDb(d.urlAs("closari_indexer"), { max: 1 });
+    const api = openDb(d.urlAs("closari_api"), { max: 1 });
+    try {
+      expect(await migrate(ix.sql)).toBe(SCHEMA_VERSION);
+      const tables = await d.sql<{ t: string }[]>`
+        select tablename as t from pg_tables where schemaname = 'public'`;
+      expect(tables.length).toBeGreaterThan(30);
+      await api.sql.begin(async (tx) => {
+        await tx`select pg_advisory_lock(73516001)`; // the lock until now
+        for (const { t: name } of tables) {
+          await tx.unsafe(`select 1 from "${name}" limit 1`);
+          await tx.unsafe(`lock table "${name}" in access share mode`);
+        }
+        for (const mode of [
+          "row share",
+          "row exclusive",
+          "share update exclusive",
+          "share",
+          "share row exclusive",
+          "exclusive",
+          "access exclusive",
+        ])
+          expect(
+            await tx
+              .savepoint((sp) => sp.unsafe(`lock table closari_migrations in ${mode} mode`))
+              .catch(String),
+          ).toContain("permission denied");
+        expect(await migrate(ix.sql, { lockTimeoutMs: 2_000 })).toBe(SCHEMA_VERSION);
+      });
+      await api.sql`select pg_advisory_unlock_all()`;
+    } finally {
+      await ix.close();
+      await api.close();
+      await d.drop();
+    }
+  }, 60_000);
+
+  /** What a build before this one does at its start: the advisory lock, then what the database lacks. */
+  const olderBuild = async (sql: Sql, upTo: number, slow: () => Promise<void>) => {
+    const conn = await sql.reserve();
+    try {
+      await conn`select pg_advisory_lock(73516001)`;
+      await conn`create table if not exists closari_migrations (
+        id integer primary key, tag text not null, applied_at timestamptz not null default now())`;
+      const done = (await conn`select id from closari_migrations`).map((r) => r.id);
+      for (const [id, tag] of TAGS.slice(0, upTo).entries()) {
+        if (done.includes(id)) continue;
+        await conn`begin`;
+        try {
+          for (const st of statements(tag)) await conn.unsafe(st);
+          await slow();
+          await conn`insert into closari_migrations (id, tag) values (${id}, ${tag})`;
+          await conn`commit`;
+        } catch (e) {
+          await conn`rollback`;
+          throw e;
+        }
+      }
+    } finally {
+      await conn`select pg_advisory_unlock(73516001)`;
+      conn.release();
+    }
+  };
+  test("an older build that migrates at the same moment: each migration once, and this one ends well", async () => {
+    for (const headStart of [0, 5, 150]) {
+      const d = await freshDatabase({ migrate: false });
+      try {
+        // The old one may fail, as it is started again by systemd; it must not harm this one or the database.
+        const old = olderBuild(d.sql, 4, () => Bun.sleep(50)).catch((e) => e as Error);
+        await Bun.sleep(headStart);
+        expect(await migrate(d.sql)).toBe(SCHEMA_VERSION);
+        await old;
+        const rows = await d.sql`select tag from closari_migrations order by id`;
+        expect(rows.map((r) => r.tag)).toEqual(TAGS);
+        expect(await migrate(d.sql)).toBe(SCHEMA_VERSION);
+        await olderBuild(d.sql, 4, async () => {}); // its second start
+      } finally {
+        await d.drop();
+      }
+    }
+  }, 120_000);
+
+  test("a migration that fails is an error, leaves nothing of itself, and is not tried for ever", async () => {
+    const d = await freshDatabase({ migrate: false });
+    try {
+      await d.sql`create table api_state (in_the_way int)`;
+      await expect(migrate(d.sql, { lockTimeoutMs: 3_000 })).rejects.toThrow(/already exists/);
+      const rows = await d.sql`select tag from closari_migrations order by id`;
+      expect(rows.map((r) => r.tag)).toEqual(TAGS.slice(0, 3));
+      expect((await d.sql`select to_regclass('api_alerts') as t`)[0]?.t).toBeNull();
+      await d.sql`drop table api_state`;
+      expect(await migrate(d.sql)).toBe(SCHEMA_VERSION);
+    } finally {
+      await d.drop();
+    }
   });
 
   test("a database at 0001 holding M5a rows migrates up: chain rows emptied, Pyth tables gone, new columns there", async () => {

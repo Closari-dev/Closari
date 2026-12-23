@@ -3,7 +3,9 @@ import { fromTs, type Sql, toAddress } from "@closari/db";
 import { MOCK_CHAIN_ID, withErrors } from "@closari/service";
 import type { Abi, Address } from "viem";
 import type { ApiDeps } from "../deps.ts";
-import { ApiError } from "../errors.ts";
+import { ApiError, toApiError } from "../errors.ts";
+import { Lru } from "../lru.ts";
+import { readsOf, STALE_MS } from "../reads.ts";
 import { revertOf } from "./revert.ts";
 
 const RAMP_WINDOW = 1_800;
@@ -106,17 +108,10 @@ export async function quoteAt(
   if (!client) throw new ApiError("UPSTREAM_RPC");
   if (i.outcome >= m.n) throw new ApiError("BAD_REQUEST", { field: "outcome" });
   if (i.shares <= 0n) throw new ApiError("BAD_REQUEST", { field: "shares" });
+  const shared = readsOf(client);
   const head = await deps.chain.head();
   const read = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
-    settle(
-      client.readContract({
-        address,
-        abi,
-        functionName,
-        args,
-        blockNumber: head.number,
-      } as never) as Promise<T>,
-    );
+    settle(shared.read<T>({ address, abi, functionName, args }, head.number));
   const [state, prices, q, discount] = await Promise.all([
     read<number>(m.address, MARKET_ABI, "state"),
     read<readonly bigint[]>(m.address, MARKET_ABI, "prices"),
@@ -153,4 +148,27 @@ export async function quoteAt(
     rampActive: head.timestamp >= m.haltTs - RAMP_WINDOW,
     haltTs: m.haltTs,
   };
+}
+
+const lastQuotes = new WeakMap<object, Lru<string, { at: number; quote: Quote }>>();
+/** For a visitor who looks and does not yet trade: when the chain cannot be read, the same quote of up to ten seconds ago,
+ *  which names its block and time. A trade is always built on a new one. */
+export async function quoteOrLast(
+  deps: ApiDeps,
+  m: MarketMeta,
+  i: Parameters<typeof quoteAt>[2],
+): Promise<Quote> {
+  const key = `${m.address}|${i.side}|${i.outcome}|${i.shares}|${i.account ?? ""}`;
+  const known = lastQuotes.get(deps.sql) ?? new Lru<string, { at: number; quote: Quote }>(5_000);
+  lastQuotes.set(deps.sql, known);
+  try {
+    const quote = await quoteAt(deps, m, i);
+    known.set(key, { at: Date.now(), quote });
+    return quote;
+  } catch (e) {
+    const last = known.get(key);
+    if (toApiError(e).code !== "UPSTREAM_RPC" || !last || Date.now() - last.at > STALE_MS) throw e;
+    assertNotHalted(m, tradingTime(deps, { timestamp: last.quote.blockTs }));
+    return last.quote;
+  }
 }

@@ -3,6 +3,7 @@ import { checkDatabase } from "@closari/db";
 import {
   CheckFailure,
   checkChain,
+  checkHeartbeat,
   checkWebhooks,
   discoverAll,
   LIVE_CHAIN_ID,
@@ -78,6 +79,7 @@ export function checkIndexer(
         },
       });
       await checkWebhooks(check, cfg.alertWebhooks, cfg.wanted ?? chain?.chainId);
+      checkHeartbeat(check, cfg.heartbeatUrl);
     },
     { write },
   );

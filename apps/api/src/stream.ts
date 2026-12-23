@@ -43,10 +43,10 @@ export type WsData = {
 };
 export const STREAM_LIMITS = {
   /** Connections per client IP (IPv6 by /64) without a key. */
-  perIp: 3,
-  perKey: 10,
+  perIp: 12,
+  perKey: 12,
   /** Every connection of one client IP, keyed or not. */
-  perClient: 20,
+  perClient: 40,
   maxConnections: 2_000,
   maxPending: 200,
   subsPerConn: 50,
@@ -410,7 +410,7 @@ export class StreamHub {
   }
 
   /**
-   * The limit check: the process total, 3 connections per client IP (IPv6 by /64) without a key, 10 per key, and 20
+   * The limit check: the process total, 12 connections per client IP (IPv6 by /64) without a key, 12 per key, and 40
    * per client IP whatever the keys. Slots held between upgrade and open count.
    */
   admit(ip: string, keyHash: string | null): ApiCode | null {

@@ -7,7 +7,7 @@ import { SCENARIO as S, scenarioLogs, scenarioReader, testCtx } from "@closari/i
 import { createApp } from "../../src/app.ts";
 import { installAccess } from "../../src/deps.ts";
 import type { KeyService } from "../../src/keys.ts";
-import { StreamHub, streamUpgrade } from "../../src/stream.ts";
+import { STREAM_LIMITS, StreamHub, streamUpgrade } from "../../src/stream.ts";
 import { testDeps } from "../support.ts";
 
 describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
@@ -138,11 +138,12 @@ describe.skipIf(noPg())("WS /v1/stream (spec §8.5)", () => {
     c.ws.close();
   });
 
-  test("a fourth connection from one IP is refused; closing frees a slot", async () => {
-    const open = [await connect("10.3.0.9"), await connect("10.3.0.9"), await connect("10.3.0.9")];
+  test("one connection more than an IP may have is refused; closing frees a slot", async () => {
+    const max = STREAM_LIMITS.perIp;
+    const open = await Promise.all(Array.from({ length: max }, () => connect("10.3.0.9")));
     await expect(connect("10.3.0.9")).rejects.toThrow("refused");
     open[0]?.ws.close();
-    expect(await until(() => hub.size <= 2)).toBe(true);
+    expect(await until(() => hub.size < max)).toBe(true);
     const again = await connect("10.3.0.9");
     for (const o of [...open, again]) o.ws.close();
   });

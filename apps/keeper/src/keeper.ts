@@ -4,6 +4,7 @@ import {
   type Contracts,
   connect,
   createAlerts,
+  createHeartbeat,
   discoverContracts,
   jsonLogger,
   type Logger,
@@ -58,6 +59,8 @@ export type KeeperOptions = {
   headTimeoutMs?: number;
   /** The wall clock in milliseconds (default Date.now). */
   now?: () => number;
+  /** Stands in for fetch in the calls to HEARTBEAT_URL. */
+  heartbeatFetch?: typeof fetch;
 };
 export type TickReport = { now: number; block: bigint; planned: Action[]; results: ExecResult[] };
 export type Keeper = {
@@ -78,6 +81,12 @@ export type Keeper = {
 export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}): Promise<Keeper> {
   const log = opts.log ?? jsonLogger();
   const alerts = opts.alerts ?? createAlerts({ log, webhooks: cfg.alertWebhooks });
+  const beat = createHeartbeat({
+    url: cfg.heartbeatUrl,
+    parts: ["tick"],
+    log,
+    fetch: opts.heartbeatFetch,
+  });
   const budgetMs = opts.tickBudgetMs ?? TICK_BUDGET_MS;
   const syncWaitMs = opts.syncWaitMs ?? SYNC_WAIT_MS;
   const clients = await connect(cfg, { headTimeoutMs: opts.headTimeoutMs });
@@ -482,6 +491,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     if (fresh) {
       lastGood = wall();
       alerts.resolve("keeperStalled", null);
+      beat("tick");
     }
     return { now: Number(head.timestamp), block: head.number, ...done };
   };

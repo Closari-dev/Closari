@@ -1,6 +1,7 @@
 import { clsrStakingAbi, housePoolAbi, iLMSRMarketAbi } from "@closari/core";
 import type { ServiceContracts } from "@closari/service";
 import { type Address, getAddress, type PublicClient, parseAbi } from "viem";
+import { readsOf } from "./reads.ts";
 
 export type PoolLiveRead = {
   block: bigint;
@@ -48,28 +49,21 @@ export function tierOf(mature: bigint, tiers: readonly bigint[]): number {
 export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
   let timelock: Address | null = null;
   let depositor: Address | null = null;
-  let head: { at: number; v: Promise<{ number: bigint; timestamp: number }> } | null = null;
+  const shared = readsOf(client);
   const r = <T>(
     address: Address,
     abi: unknown,
     functionName: string,
     args: unknown[] = [],
     blockNumber?: bigint,
-  ) =>
-    client.readContract({ address, abi, functionName, args, blockNumber } as never) as Promise<T>;
+  ): Promise<T> => {
+    const call = { address, abi, functionName, args };
+    return blockNumber === undefined
+      ? shared.head().then((h) => shared.read<T>(call, h.number))
+      : shared.read<T>(call, blockNumber);
+  };
   const chain: ApiChain = {
-    head() {
-      if (!head || Date.now() - head.at > 250) {
-        const v = client
-          .getBlock()
-          .then((b) => ({ number: b.number as bigint, timestamp: Number(b.timestamp) }));
-        head = { at: Date.now(), v };
-        v.catch(() => {
-          head = null;
-        });
-      }
-      return head.v;
-    },
+    head: () => shared.head(),
     async marketLive(m) {
       const { number } = await chain.head();
       const [state, pricesWad] = await Promise.all([

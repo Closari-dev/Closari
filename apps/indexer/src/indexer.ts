@@ -5,6 +5,7 @@ import {
   buildId,
   connectRead,
   createAlerts,
+  createHeartbeat,
   discoverAll,
   jsonLogger,
   type Logger,
@@ -16,7 +17,7 @@ import {
 import { getAddress } from "viem";
 import { markAggregateDue } from "./aggregate.ts";
 import type { IndexerConfig } from "./config.ts";
-import type { IndexerCtx } from "./context.ts";
+import { type IndexerCtx, MONITOR_PARTS } from "./context.ts";
 import { LogDecodeError } from "./decode.ts";
 import { installDerived } from "./derived/install.ts";
 import { coreAddresses, logFilters } from "./events.ts";
@@ -199,6 +200,12 @@ export async function openIndexer(
       }),
       log,
       alerts,
+      beat: createHeartbeat({
+        url: cfg.heartbeatUrl,
+        parts: MONITOR_PARTS,
+        log,
+        fetch: deps.fetch,
+      }),
       derive: [],
       beforeIngest: [],
       jobs: [],

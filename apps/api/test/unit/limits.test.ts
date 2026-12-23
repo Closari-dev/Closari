@@ -3,6 +3,7 @@ import type { ApiDeps } from "../../src/deps.ts";
 import { ApiError, retryAfterOf } from "../../src/errors.ts";
 import { bucketOf, LIMITS, RateLimiter, rateGuard } from "../../src/limits.ts";
 import type { AnyProc, Ctx } from "../../src/procs/registry.ts";
+import { STREAM_LIMITS } from "../../src/stream.ts";
 
 describe("token buckets (spec §8.6)", () => {
   test("capacity per minute, refilled per second, Retry-After in seconds", () => {
@@ -121,8 +122,11 @@ describe("token buckets (spec §8.6)", () => {
     expect(retryAfterOf(new ApiError("NOT_FOUND"), day)).toBeUndefined();
   });
   test("the tier table", () => {
-    expect(LIMITS.read).toEqual([120, 300, 600, 1_200, 2_400]);
-    expect(LIMITS.build).toEqual([20, 60, 120, 240, 480]);
-    expect(LIMITS.relay).toEqual([5, 10, 10, 20, 20]);
+    expect(LIMITS.read).toEqual([600, 900, 1_200, 1_800, 2_400]);
+    expect(LIMITS.build).toEqual([60, 90, 120, 240, 480]);
+    expect(LIMITS.relay).toEqual([20, 20, 20, 30, 30]);
+    // A key never gives less than no key, nor a higher tier less than a lower one.
+    for (const l of Object.values(LIMITS)) expect([...l]).toEqual([...l].sort((x, y) => x - y));
+    expect(STREAM_LIMITS.perKey).toBeGreaterThanOrEqual(STREAM_LIMITS.perIp);
   });
 });

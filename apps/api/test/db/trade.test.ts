@@ -1032,7 +1032,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(r.relayId).toBe(Number(row?.id));
     expect(await waitMined(r.relayId as number)).toBe("mined");
     expect(await count()).toBe(before + 1);
-    // The API pins reads to its head, cached for 250 ms: poll until the read sees the mined block.
+    // The API pins reads to its head, shared for half a second: poll until the read sees the mined block.
     let mined: Record<string, unknown> = {};
     for (let i = 0; i < 100; i++) {
       mined = await data(call(s.app, `/v1/intents/${x.build.intentId}`));
@@ -1177,7 +1177,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     let early: { number: bigint; timestamp: number };
     const at = async (ts: number) => {
       await s.chain.at(ts);
-      await Bun.sleep(300); // the API keeps a head for 250 ms
+      while ((await s.deps.chain.head()).timestamp < ts) await Bun.sleep(25); // it is shared for half a second
     };
     const quote = (side: "buy" | "sell") =>
       call(s.app, `/v1/markets/${m0}/quote?outcome=1&shares=1000000&side=${side}`);

@@ -367,6 +367,27 @@ run_script enter-secrets.sh $'\nAGE-SECRET-KEY-1ABCDEF'
 [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "the private key is not taken" $?
 has "and the person is told" "PRIVATE key"
 hasnt "without showing it" "1ABCDEF"
+BEAT=https://beat.test/ping
+for f in indexer keeper; do ! grep -q '^HEARTBEAT_URL=' $E/$f.env; ok "$f.env needs no heartbeat" $?; done
+run_script enter-secrets.sh $'\n\n'" $BEAT/1nd3xer?x=1&y=2 "$'\n'"$BEAT/k33per"
+ok "both heartbeats are taken" "$CODE"
+grep -qxF "HEARTBEAT_URL=$BEAT/1nd3xer?x=1&y=2" $E/indexer.env && grep -qxF "HEARTBEAT_URL=$BEAT/k33per" $E/keeper.env
+ok "each service has its own" $?
+! grep -q HEARTBEAT_URL $E/api.env; ok "the API has none" $?
+[ ! -s "$CALLS" ]; ok "neither address was called: a signal now would only be missed later" $?
+hasnt "the indexer's is not shown" "1nd3xer"
+hasnt "nor the keeper's" "k33per"
+[ "$(stat -c '%U:%G:%a' $E/indexer.env $E/keeper.env | sort -u)" = root:root:600 ]; ok "the files stay root's alone" $?
+sum=$(cat $E/*.env | md5sum)
+run_script enter-secrets.sh $'\n\n\n'
+[ "$CODE" = 0 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "Enter alone keeps them" $?
+for bad in 'http://beat.test/x' 'beat.test/x' 'https://beat.test/a"b' 'https://u:p@beat.test/x'; do
+  run_script enter-secrets.sh $'\n\n'"$bad"
+  [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "no heartbeat address: $bad" $?
+done
+run_script enter-secrets.sh $'\n\n\n'"$BEAT/1nd3xer?x=1&y=2"
+[ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "one address for both is refused" $?
+has "and the person is told why" "one of them could end unnoticed"
 run_script enter-secrets.sh '' "$HOOK"
 [ "$CODE" = 1 ]; ok "an argument is refused: others could read it" $?
 

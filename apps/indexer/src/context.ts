@@ -59,6 +59,10 @@ export type Job = {
   ownLoop?: boolean;
 };
 
+/** The monitor's loops whose end would be silent. */
+export const MONITOR_PARTS = ["checks", "timelock"] as const;
+export type MonitorPart = (typeof MONITOR_PARTS)[number];
+
 export type IndexerCtx = {
   cfg: IndexerConfig;
   db: Db;
@@ -74,6 +78,8 @@ export type IndexerCtx = {
   tickers: TickerBook;
   log: Logger;
   alerts: AlertBook;
+  /** Tells the outside service that this loop of the monitor completed a run. */
+  beat?: (part: MonitorPart) => void;
   /** Derived-data steps run after the handlers in the page transaction (Task 5 onwards). */
   derive: DeriveStep[];
   /** Runs before ingestion each tick (Task 5: the reconciler). "skip": ingest nothing this tick (try again next). */

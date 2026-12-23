@@ -73,15 +73,15 @@ describe("stream routing and limits (spec §8.5)", () => {
     expect(hub.admit("a", null)).toBeNull();
   });
 
-  test("limits: 20 per client IP in total, the process total, and the pending-upgrade cap", () => {
-    const hub = new StreamHub({} as never, { maxConnections: 25, maxPending: 3 });
-    for (let i = 0; i < 20; i++) {
+  test("limits: 40 per client IP in total, the process total, and the pending-upgrade cap", () => {
+    const hub = new StreamHub({} as never, { maxConnections: 45, maxPending: 3 });
+    for (let i = 0; i < 40; i++) {
       expect(hub.admit("c", `key${i}`)).toBeNull();
       hub.open(fakeWs({ ip: "c", keyHash: `key${i}` }).ws);
     }
     expect(hub.admit("c", "another")).toBe("RATE_LIMITED");
     for (let i = 0; i < 5; i++) hub.open(fakeWs({ ip: `d${i}`, keyHash: `d${i}` }).ws);
-    expect(hub.admit("e", null)).toBe("RATE_LIMITED"); // 25 of 25
+    expect(hub.admit("e", null)).toBe("RATE_LIMITED"); // 45 of 45
     const h2 = new StreamHub({} as never, { maxPending: 3 });
     const rel = [1, 2, 3].map((i) => h2.reserve(`p${i}`, null));
     expect(h2.admit("q", null)).toBe("RATE_LIMITED");
@@ -91,34 +91,30 @@ describe("stream routing and limits (spec §8.5)", () => {
 
   test("defaults", () => {
     expect(STREAM_LIMITS).toMatchObject({
-      perIp: 3,
-      perKey: 10,
-      perClient: 20,
+      perIp: 12,
+      perKey: 12,
+      perClient: 40,
       maxConnections: 2_000,
       maxPending: 200,
       backpressureBytes: 262_144,
     });
   });
 
-  test("3 connections per IP without a key, 10 per key", () => {
+  test("12 connections per IP without a key, 12 per key", () => {
     const hub = new StreamHub({} as never);
     const open = (ip: string, key: string | null) => {
       const r = hub.admit(ip, key);
       if (r === null) hub.open(fakeWs({ ip, keyHash: key }).ws);
       return r;
     };
-    expect([open("a", null), open("a", null), open("a", null), open("a", null)]).toEqual([
-      null,
-      null,
-      null,
-      "RATE_LIMITED",
-    ]);
-    for (let i = 0; i < 10; i++) expect(open(`k${i}`, "h")).toBeNull();
+    for (let i = 0; i < 12; i++) expect(open("a", null)).toBeNull();
+    expect(open("a", null)).toBe("RATE_LIMITED");
+    for (let i = 0; i < 12; i++) expect(open(`k${i}`, "h")).toBeNull();
     expect(open("z", "h")).toBe("RATE_LIMITED");
   });
 
   test("the IP limit counts an IPv6 client by its /64; a closed connection frees its slot", () => {
-    const hub = new StreamHub({} as never);
+    const hub = new StreamHub({} as never, { perIp: 3 });
     const conns = [1, 2, 3].map((i) => fakeWs({ ip: `2001:db8:1:2::${i}` }));
     for (const c of conns) {
       expect(hub.admit(c.data.ip, null)).toBeNull();
@@ -132,7 +128,7 @@ describe("stream routing and limits (spec §8.5)", () => {
   });
 
   test("a slot reserved at upgrade counts until open", () => {
-    const hub = new StreamHub({} as never);
+    const hub = new StreamHub({} as never, { perIp: 3 });
     const rel = [1, 2, 3].map(() => hub.reserve("a", null));
     expect(hub.admit("a", null)).toBe("RATE_LIMITED");
     const w = fakeWs({ release: rel[0] });

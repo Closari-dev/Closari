@@ -112,7 +112,7 @@ Yours, with `sudoedit /etc/closari/<file>.env`:
 | --- | --- | --- |
 | `indexer`, `keeper` | `RPC_URL` | the archive RPC |
 | `indexer`, `keeper` | `RPC_URL_SECONDARY` | the chain's public RPC: another provider, so that they do not fail together |
-| `api` | `RPC_URL` | the chain's public RPC too, **never the archive RPC**: visitors make the API read, and could use up the quota that settling needs. What a refusal looks like: quotes, trade builds and relays answer `UPSTREAM_RPC` (502), `/v1/status` says `headOld`, and markets, prices and history go on. The indexer and the keeper then lose their second RPC for that time (the alert `secondaryRpcDown`), and go on with the archive RPC |
+| `api` | `RPC_URL` | the chain's public RPC too, **never the archive RPC**: visitors make the API read, and could use up the quota that settling needs. What a refusal looks like: after ten seconds quotes and trade builds answer `UPSTREAM_RPC` (502), relays too, `/v1/status` says `headOld`, and markets, prices and history go on. Before the switch, `RPC_URL=<public RPC> bun run api:rpc-limit` in the checkout says how many requests a second it takes from this host; the API sends at most `RPC_MAX_PER_SECOND` (20). The indexer and the keeper then lose their second RPC for that time (the alert `secondaryRpcDown`), and go on with the archive RPC |
 | `indexer` | `CONFIRMATIONS`, `REORG_WINDOW` | `10` and `6000`, as in the example (`docs/measurements/2026-12-23-chain-4663.md`) |
 | `indexer` | `LAUNCH_DATE` | `2026-12-28` |
 | `indexer` | `TIMELOCK_FINAL_DELAY_BY` | the manifest's `finalDelayBy` |
@@ -121,11 +121,17 @@ Yours, with `sudoedit /etc/closari/<file>.env`:
 
 `FACTORY_ADDRESS` and `START_BLOCK` stay empty until step 7. `TOKENS` in `keeper.env` names NVDA, TSLA and PLTR. It must always equal the stocks on the allow-list: a stock that is listed there and missing here is never listed by our keeper, and can hold up the others.
 
-The user's, in a terminal of their own. It asks for the webhook's address and for the public backup key, shows neither, and sends one test message:
+**The heartbeats, before it (optional, and worth ten minutes).** Every alert comes from this host. If the indexer cannot start again, nobody watches the timelock, and only the API of the same host would say so. A service outside gets a signal once a minute and writes when it stops. Any service will do that takes a plain GET. [Healthchecks.io](https://healthchecks.io/pricing/) does it for free, for 20 checks. The user makes the account themselves, with a password of their own:
+
+1. Two checks, one for the indexer and one for the keeper. For each: a period of 1 minute and a grace time of 5 minutes, so that a restart raises no alarm.
+2. Under [Integrations](https://healthchecks.io/docs/configuring_notifications/), where the message goes: by email, and to something that makes a sound on the phone.
+3. Each check has an address of its own (`https://hc-ping.com/...`). It is a secret: whoever has it can feign the signal.
+
+Then the user's own terminal. It asks for the webhook's address, the public backup key and the two heartbeat addresses, shows none of them, and sends one test message to the webhook. Enter alone skips a question:
 
     ssh -t <host> sudo /opt/closari-mainnet/repo/infra/shared-host/production/enter-secrets.sh
 
-*Good:* "took the test message, and the address is saved", then "saved". **The user says that the message reached the phone, with a sound.**
+*Good:* "took the test message, and the address is saved", then "saved" for the key and for each heartbeat address. **The user says that the message reached the phone, with a sound.** The heartbeats begin with the switch.
 
 ### 5. The wallets
 
@@ -213,6 +219,8 @@ From another computer, up to five minutes after the switch:
 
 And in a browser: the site has no banner of the test network, a wallet connects on Robinhood Chain, and the pool page shows the opening amount.
 
+The user looks at the outside service: both checks are up, with a signal less than two minutes old. That page is the only proof, because Healthchecks.io [answers 200 to a wrong address too](https://healthchecks.io/docs/http_api/). Without heartbeats, the services' own checks said "no heartbeat", which is no fault. After a switch back to the test network the signals stop: pause both checks there.
+
 **Point C:** `"health":"ok"` goes to the launch, whose guardian now resumes listing. The user starts the uptime check: `https://<domain>/api/v1/status` contains `"health":"ok"`, asked every minute, or as often as the provider's plan allows (`infra/README.md`, "The check from outside").
 
 ### 11. Sunday 20:00 ET, the opening listing
@@ -273,6 +281,7 @@ In this order, because the migrations can take rights away that an older API sti
 | 1 | `nginx -t` fails | Nothing has changed for visitors. Read the line it names, or put the copy back |
 | 3 | "KEEPER_PRIVATE_KEY in keeper.env is not a private key" | Somebody wrote into the line. Empty it (`KEEPER_PRIVATE_KEY=`) and run it again: it makes a new key, with a new address for point A |
 | 4 | "did not take the test message" | The webhook's address is wrong or was deleted. Make a new one in the channel |
+| 4 | "has this address already" | The indexer and the keeper need an address each. Copy the other check's |
 | 6 | The backup fails | `sudo journalctl -u closari-backup@nightly -n 30 -o cat` names the step. "copying": the other host, its ssh key or `known_hosts` |
 | 6 or 8 | "the site's vhost includes ..." or "has the root ..." is MISSING | Somebody has changed the vhost since step 1. Do step 1 again from the vhost as it is now |
 | 7 | The two sums differ | Do not go on. Send it again |
@@ -288,6 +297,8 @@ In this order, because the migrations can take rights away that an older API sti
 | 10 | `health` is `noAssets` | The setup of the contracts has not run, or `START_BLOCK` is after it |
 | 10 | `health` is `monitorStale` after five minutes | `sudo journalctl -u closari-mainnet-indexer -n 50 -o cat` |
 | 10 | `health` is `headOld` or `indexOld` | The primary RPC stands still, or the indexer does not get on: its log |
+| 10 | A check of the outside service gets no signal | `sudo journalctl -u closari-mainnet-indexer -u closari-mainnet-keeper -o cat \| grep heartbeat`. No line: the address is another one than the check's, or it was never entered (step 4 again, then restart the two) |
+| Any time | The outside service writes that a check is down | `sudo systemctl status closari-mainnet-indexer closari-mainnet-keeper`, then the log of the one that is named. Until the indexer runs again nobody watches the timelock: look at its proposals in the explorer |
 | 11 | `ReferenceStale` after 20:20 ET | The feeds have not written yet. Wait; after an hour look at the feed in the explorer |
 | 11 | `ListingIsPaused` | The guardian has not resumed listing |
 | 11 | `poolTooSmall` | The pool holds less than planned: `infra/runbook-launch.md`, step 5 |

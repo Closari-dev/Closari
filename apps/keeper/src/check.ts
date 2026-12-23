@@ -2,6 +2,7 @@
 import {
   CheckFailure,
   checkChain,
+  checkHeartbeat,
   checkWallet,
   checkWebhooks,
   LIVE_CHAIN_ID,
@@ -33,6 +34,7 @@ export function checkKeeper(
         needsSecond: true,
       });
       await checkWebhooks(check, cfg.alertWebhooks, cfg.wanted ?? chain?.chainId);
+      checkHeartbeat(check, cfg.heartbeatUrl);
       if (!chain) return;
       if (cfg.wanted === undefined)
         await check.part("the settings for this chain", () => {

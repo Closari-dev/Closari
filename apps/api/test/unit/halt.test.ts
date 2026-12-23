@@ -7,6 +7,7 @@ import type { Address } from "viem";
 import { rpcChain } from "../../src/chain.ts";
 import { GEO_OPEN } from "../../src/copy/geo.ts";
 import { toApiError } from "../../src/errors.ts";
+import { HEAD_MS } from "../../src/reads.ts";
 import { type MarketMeta, quoteAt } from "../../src/trade/quote.ts";
 import { stubChain } from "../support.ts";
 
@@ -75,12 +76,12 @@ describe("the halt", () => {
     });
   });
 
-  test("the API uses a head again for a quarter of a second, then asks for a new one", async () => {
+  test("the API uses a head again for half a second, then asks for a new one", async () => {
     let asked = 0;
     const getBlock = async () => ({ number: BigInt(++asked), timestamp: 1n });
     const chain = rpcChain({ getBlock } as never, CONTRACTS);
     const numbers = [(await chain.head()).number, (await chain.head()).number];
-    await Bun.sleep(260);
+    await Bun.sleep(HEAD_MS + 20);
     expect([...numbers, (await chain.head()).number]).toEqual([1n, 1n, 2n]);
   });
 
