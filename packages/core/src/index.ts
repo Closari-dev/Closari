@@ -1,6 +1,7 @@
 export * from "./abi/index.ts";
 export * as calendar from "./calendar/nyse.ts";
 export * as geo from "./geo/index.ts";
+export { KILL_CRITERIA } from "./launch/kill-criteria.ts";
 export * as lmsr from "./lmsr/index.ts";
 export * as poolCopy from "./pool-copy.ts";
 export * as proof from "./proof/index.ts";

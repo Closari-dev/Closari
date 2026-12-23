@@ -74,21 +74,19 @@ export function imageErrors(
   return errors;
 }
 
-function workspacePackages(): PkgDeps[] {
+/** The root package (what scripts/ import) and every workspace. */
+export function workspacePackages(): PkgDeps[] {
   const out: PkgDeps[] = [];
-  for (const dir of ["apps", "packages"]) {
-    for (const name of readdirSync(join(ROOT, dir))) {
-      const rel = `${dir}/${name}`;
-      const p = join(ROOT, rel, "package.json");
-      if (!existsSync(p)) continue;
-      const j = JSON.parse(readFileSync(p, "utf8"));
-      out.push({
-        path: `${rel}/package.json`,
-        deps: { ...(j.dependencies ?? {}), ...(j.devDependencies ?? {}) },
-        strict: STRICT_WORKSPACES.includes(rel),
-      });
-    }
-  }
+  const add = (path: string, strict: boolean) => {
+    const p = join(ROOT, path);
+    if (!existsSync(p)) return;
+    const j = JSON.parse(readFileSync(p, "utf8"));
+    out.push({ path, deps: { ...(j.dependencies ?? {}), ...(j.devDependencies ?? {}) }, strict });
+  };
+  add("package.json", false);
+  for (const dir of ["apps", "packages"])
+    for (const name of readdirSync(join(ROOT, dir)))
+      add(`${dir}/${name}/package.json`, STRICT_WORKSPACES.includes(`${dir}/${name}`));
   return out;
 }
 

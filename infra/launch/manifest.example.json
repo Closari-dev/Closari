@@ -1,0 +1,95 @@
+{
+  "$schema": "./manifest.schema.json",
+  "chain": {
+    "id": 4663,
+    "rpcEnv": "RPC_4663",
+    "rpcSecondaryEnv": "RPC_URL_SECONDARY",
+    "verification": { "sourcify": true }
+  },
+  "deployer": "REPLACE",
+  "multisigs": {
+    "owner": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
+    "guardian": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
+    "treasury": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" }
+  },
+  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "2026-12-27", "finalDelayBy": "2027-01-11" },
+  "clsr": { "stakingDeployer": "REPLACE", "token": null, "symbol": "CLSR", "holder": null },
+  "staking": { "tiers": null },
+  "fees": {
+    "baseFeeBps": 50,
+    "rampMaxBps": 250,
+    "launchPeriod": { "baseFeeBps": 25, "endDate": "2027-01-11" }
+  },
+  "bounties": { "close": "2000000", "batch": "1000000", "listing": "1000000" },
+  "pool": {
+    "limits": { "maxBudgetBps": 500, "maxReservedBps": 5000, "exitFeeBps": 25 },
+    "openingAmount": "5000000000",
+    "bountyFund": "300000000"
+  },
+  "template": { "strikeBps": [-150, 150], "edgeBps": [-150, 150] },
+  "assets": {
+    "NVDA": {
+      "token": "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
+      "clFeed": "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15",
+      "tickPrice8": 50000000,
+      "tieBandBps": 50,
+      "volBps": 300,
+      "budgetAbove": "250000000",
+      "budgetRange": "250000000"
+    },
+    "TSLA": {
+      "token": "0x322f0929c4625ed5bad873c95208d54e1c003b2d",
+      "clFeed": "0x4A1166a659A55625345e9515b32adECea5547C38",
+      "tickPrice8": 50000000,
+      "tieBandBps": 50,
+      "volBps": 380,
+      "budgetAbove": "250000000",
+      "budgetRange": "250000000"
+    },
+    "PLTR": {
+      "token": "0x894e1ec2d74ffe5aef8dc8a9e84686accb964f2a",
+      "clFeed": "0x820ABedFF239034956B7A9d2F0a331f9F075eB4c",
+      "tickPrice8": 50000000,
+      "tieBandBps": 50,
+      "volBps": 410,
+      "budgetAbove": "250000000",
+      "budgetRange": "250000000"
+    }
+  },
+  "calendar": { "quarters": ["2026Q4", "2027Q1"] },
+  "canary": { "budgetAbove": "140000000", "budgetRange": "140000000" },
+  "signoffs": {
+    "feeSplit": { "poolBps": 8000, "treasuryBps": 1000, "bountyBps": 500, "builderBps": 500, "by": "REPLACE", "date": "REPLACE" },
+    "halt": { "at": "open", "by": "REPLACE", "date": "REPLACE" },
+    "launchValues": { "by": "REPLACE", "date": "REPLACE" },
+    "licence": { "spdx": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
+    "legal": { "geofenceSource": "REPLACE", "geofenceLicence": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
+    "externalReview": { "accepted": "launch without an external review", "by": "REPLACE", "date": "REPLACE" },
+    "replay": { "reportHash": "REPLACE", "windowEnd": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
+    "realWalletTest": { "by": "REPLACE", "date": "REPLACE" },
+    "hostSwitchOver": { "by": "REPLACE", "date": "REPLACE" }
+  },
+  "service": {
+    "host": "shared",
+    "hotSpare": "REPLACE",
+    "domains": { "site": "REPLACE", "api": "REPLACE", "mcp": "REPLACE" },
+    "rpcProviders": { "primary": "REPLACE", "secondary": "REPLACE" },
+    "walletConnectProjectIdEnv": "VITE_WALLETCONNECT_PROJECT_ID",
+    "alerts": {
+      "criticalWebhookEnv": "ALERT_WEBHOOK_URL_CRITICAL",
+      "warnWebhookEnv": "ALERT_WEBHOOK_URL_WARN",
+      "onCall": "REPLACE",
+      "uptimeProvider": "REPLACE"
+    },
+    "backupTarget": "REPLACE",
+    "relayer": {
+      "perAccountDay": 20,
+      "dailyMax": 500,
+      "maxGas": 600000,
+      "dailyGasWei": "5000000000000000",
+      "fundingWei": "10000000000000000"
+    },
+    "keeper": { "fundingWei": "100000000000000000", "spareFundingWei": "REPLACE" }
+  },
+  "launchDate": "2026-12-28"
+}

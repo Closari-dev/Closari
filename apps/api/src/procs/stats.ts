@@ -1,13 +1,10 @@
-import { calendar } from "@closari/core";
+import { calendar, KILL_CRITERIA } from "@closari/core";
 import { getState } from "@closari/db";
 import { z } from "zod";
 import { ok, proc } from "./registry.ts";
 
-const THRESHOLDS = [
-  { metric: "uniqueWallets", offsetDays: 14, threshold: 250 },
-  { metric: "cumulativeVolume", offsetDays: 30, threshold: "500000000000" },
-  { metric: "activeMarkets7dAvg", offsetDays: 60, threshold: 15 },
-] as const;
+const { thresholds: THRESHOLDS, activeMarket, safetyStops } = KILL_CRITERIA;
+const { dayVoids, voidLoss } = safetyStops;
 
 const ET = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/New_York",
@@ -40,7 +37,7 @@ export const statsGet = proc({
       return { wallets: Number(r?.wallets ?? 0), volume: BigInt(r?.volume ?? "0") };
     };
     const perDay = await sql<{ day_id: number; active: string }[]>`
-      select day_id, count(*) filter (where n >= 10 or gross >= 1000000000)::text as active from (
+      select day_id, count(*) filter (where n >= ${activeMarket.minTrades} or gross >= ${activeMarket.minGross})::text as active from (
         select m.day_id, m.address, count(t.*) as n, coalesce(sum(t.gross), 0) as gross
         from markets m left join trades t on t.market = m.address where m.day_id >= ${base} group by m.day_id, m.address) x
       group by day_id order by day_id`;
@@ -62,8 +59,8 @@ export const statsGet = proc({
     >`select count(*)::text as n from proof_bundles where not recompute_ok`;
     const rate = (v: string, f: string) => (Number(f) ? Number(v) / Number(f) : 0);
     const windows = loss
-      .map((_, i) => loss.slice(i, i + 5))
-      .filter((w) => w.length === 5 || loss.length < 5)
+      .map((_, i) => loss.slice(i, i + voidLoss.days))
+      .filter((w) => w.length === voidLoss.days || loss.length < voidLoss.days)
       .map((w) => {
         const budget = w.reduce((s, x) => s + BigInt(x.budget), 0n);
         const lost = w.reduce((s, x) => s + BigInt(x.budget) - BigInt(x.returned), 0n);
@@ -71,7 +68,7 @@ export const statsGet = proc({
           from: calendar.isoOf(w[0]?.day_id ?? base),
           budget: budget.toString(),
           loss: lost.toString(),
-          over25: budget > 0n && lost * 100n > budget * 25n,
+          over25: budget > 0n && lost * 100n > budget * BigInt(voidLoss.abovePct),
         };
       });
     const now = await upTo(todayId);
@@ -122,7 +119,10 @@ export const statsGet = proc({
           rate: rate(d.voided, d.finals),
         })),
         threeDayRule:
-          voids.length >= 3 && voids.slice(-3).every((d) => rate(d.voided, d.finals) > 0.1),
+          voids.length >= dayVoids.days &&
+          voids
+            .slice(-dayVoids.days)
+            .every((d) => rate(d.voided, d.finals) > dayVoids.abovePct / 100),
         voidLossWindows: windows,
         alerts: Object.fromEntries(counts.map((c) => [c.code, Number(c.n)])),
         recomputeMismatches: Number(mism?.n ?? 0),
