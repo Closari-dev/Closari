@@ -16,7 +16,9 @@ const PINNED_FOUR: [number, number, string][] = [
 ];
 const PINNED_SIX: [string, string, string][] = [
   ["2001:620::", "2001:620:ffff:ffff:ffff:ffff:ffff:ffff", "CH"],
-  ["2001:4860::", "2001:4860:ffff:ffff:ffff:ffff:ffff:ffff", "US"],
+  ["2600:1700::", "2600:1700:ffff:ffff:ffff:ffff:ffff:ffff", "US"],
+  ["2a01:4f8::", "2a01:4f8:7fff:ffff:ffff:ffff:ffff:ffff", "DE"],
+  ["2a01:4f8:8000::", "2a01:4f8:ffff:ffff:ffff:ffff:ffff:ffff", "FR"],
 ];
 const CODES = Array.from({ length: 230 }, (_, i) =>
   String.fromCharCode(65 + Math.floor(i / 26), 65 + (i % 26)),
@@ -54,10 +56,12 @@ export function fixture(four = FOUR, six = SIX): string {
     const [x = "0", y = "0"] = a.split(":");
     return [Number.parseInt(x, 16) * 65536 + Number.parseInt(y, 16), `${a},${b},${c}`];
   });
+  const pinned = new Set(rows.map(([hi]) => hi));
   const blocks = [0x24000000, 0x26000000, 0x28000000, 0x2a000000, 0x2c000000];
   let made = rows.length;
   for (let i = 0; made < six; i++) {
     const hi = (blocks[i % blocks.length] ?? 0) + Math.floor(i / blocks.length) * 8;
+    if (pinned.has(hi)) continue;
     if (i % 4 !== 0) {
       rows.push([hi, `${text(hi, 0, false)},${text(hi, 0xffff, true)},${code()}`]);
       made++;

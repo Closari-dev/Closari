@@ -2,12 +2,13 @@
 # Asks a private nginx, which loads nothing but the country map, for the country of some addresses. It listens on a socket in a
 # temporary folder and changes nothing. Fails unless every answer is right.
 #
-#   country/try.sh <folder with v4.map and v6.map>
+#   country/try.sh <folder with v4.map, v6.map and v6part.map>
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-# Google's resolvers, SWITCH (the Swiss universities), and an address for documentation, which has no country.
-ASK=(8.8.8.8=US 2001:4860:4860::8888=US 130.59.31.80=CH 2001:620::1=CH 192.0.2.1=)
-if [ ! -s "$1/v4.map" ] || [ ! -s "$1/v6.map" ]; then echo "there is no country map in $1"; exit 1; fi
+# Google's resolver, AT&T's customers, SWITCH (the Swiss universities), Hetzner, whose network the file divides, so that the second step for
+# IPv6 is tried too, and an address for documentation, which has no country.
+ASK=(8.8.8.8=US 2600:1700::1=US 130.59.31.80=CH 2001:620::1=CH 2a01:4f8::1=DE 192.0.2.1=)
+for f in v4 v6 v6part; do if [ ! -s "$1/$f.map" ]; then echo "there is no country map in $1"; exit 1; fi; done
 maps=$(cd "$1" && pwd -P)
 T=$(mktemp -d /tmp/closari-country.XXXXXX)
 pid=

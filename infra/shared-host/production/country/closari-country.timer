@@ -1,4 +1,5 @@
-# The publisher brings a new file at the start of each month. The second date is for a month in which the earlier one failed.
+# The publisher brings a new file at the start of each month. The second date is for a month in which the earlier one failed:
+# update.sh fetches nothing when this month's map is in place.
 [Unit]
 Description=Closari country map, monthly
 

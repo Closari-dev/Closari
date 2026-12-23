@@ -210,7 +210,7 @@ has "$answer" serverInfo || fail "the MCP server does not answer through nginx"
 
 step "The country block, through nginx and the real API"
 country() { curl -fsS "$site/api/v1/geo" -H "X-Test-Address: $1" -H 'X-Closari-Country: JP'; }
-for want in '8.8.8.8 "country":"US" "blocked":true' '2001:4860:4860::8888 "country":"US" "blocked":true' \
+for want in '8.8.8.8 "country":"US" "blocked":true' '2600:1700::1 "country":"US" "blocked":true' '2a01:4f8::1 "country":"DE" "blocked":true' \
   '130.59.31.80 "country":"CH" "blocked":true' '133.11.0.1 "country":"JP" "blocked":false' '192.0.2.1 "country":null "blocked":true'; do
   read -r address country blocked <<<"$want"
   answer=$(country "$address")
