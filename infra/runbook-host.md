@@ -156,7 +156,7 @@ Setup once: `infra/README.md`, "Backups", steps 2 to 4 (the packages, the ssh ke
 
 ### 7. Point B: the contracts' record and the site
 
-On the server, when the final commit is another one than in step 2:
+On the server, when the final commit is another one than in step 2. The final commit is the one that was deployed (`"commit"` in `4663.json`), not the later one that adds this file to the repository:
 
     cd /opt/closari-mainnet/repo && sudo git fetch origin && sudo git checkout <commit> && sudo /opt/closari-mainnet/bin/bun install --frozen-lockfile
 
@@ -251,6 +251,7 @@ After more than an hour without the test network its chain is behind the clock: 
 | 6 | The backup fails | `sudo journalctl -u closari-backup@nightly -n 30 -o cat` names the step. "copying": the other host, its ssh key or `known_hosts` |
 | 6 or 8 | "the site's vhost includes ..." or "has the root ..." is MISSING | Somebody has changed the vhost since step 1. Do step 1 again from the vhost as it is now |
 | 7 | The two sums differ | Do not go on. Send it again |
+| Any later `git checkout` | "untracked working tree files would be overwritten", with `4663.json` | The file came with step 7, and the repository has it too by now. `sudo mv contracts/deployments/4663.json ~/`, repeat the checkout, and compare the two with `cmp`: they must be the same |
 | 8 | "the configuration with mainnet's files is valid" is MISSING | `sudo unshare -m sh -c 'mount --bind /etc/nginx/closari/mainnet /etc/nginx/closari/devnet && nginx -t'` names the line |
 | 7 | "the site build for the deployed factory" is MISSING | The build was made for another factory: `echo $FACTORY` and build again |
 | 8 | "the checkout has no local changes (...)" | It names the files. Look at `sudo git -C /opt/closari-mainnet/repo diff`, then `sudo git -C /opt/closari-mainnet/repo checkout -- <file>` |
