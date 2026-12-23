@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml"><img src="https://github.com/Panda-Dev-WEB3/Closari/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Closari-dev/Closari/actions/workflows/ci.yml"><img src="https://github.com/Closari-dev/Closari/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/status-preparing%20the%20launch-6c7bd9" alt="Status: preparing the launch">
   <img src="https://img.shields.io/badge/deployed-no-lightgrey" alt="Not deployed">
   <img src="https://img.shields.io/badge/chain-Robinhood%20Chain%204663-23375a" alt="Robinhood Chain 4663">
