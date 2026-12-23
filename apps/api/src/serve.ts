@@ -1,4 +1,4 @@
-import { createApp } from "./app.ts";
+import { createApp, MAX_BODY_BYTES } from "./app.ts";
 import type { ApiDeps } from "./deps.ts";
 import { type StreamHub, streamUpgrade } from "./stream.ts";
 
@@ -11,6 +11,8 @@ export function serveApi(deps: ApiDeps, hub: StreamHub, at: { hostname: string; 
     // Never Bun's development mode, whatever NODE_ENV says: it answers an uncaught error with an HTML page that
     // holds the error and its stack.
     development: false,
+    // The app answers an oversized request itself (app.ts); this stops one that never ends.
+    maxRequestBodySize: 4 * MAX_BODY_BYTES,
     async fetch(req, srv) {
       const ws = await streamUpgrade(req, srv, deps, hub);
       if (ws !== null) return ws;

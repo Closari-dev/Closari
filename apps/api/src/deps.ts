@@ -23,7 +23,7 @@ import {
 import { type Address, createPublicClient, http, type PublicClient } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { type ApiChain, rpcChain } from "./chain.ts";
-import type { ApiConfig } from "./config.ts";
+import { type ApiConfig, assertLiveSettings } from "./config.ts";
 import { API_VERSION, type Meta } from "./envelope.ts";
 import { KeyService } from "./keys.ts";
 import { RateLimiter, rateGuard } from "./limits.ts";
@@ -101,6 +101,7 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   const h = openDb(cfg.databaseUrl, { max: 10, app: "closari-api" });
   await checkSchema(h.sql);
   const rc = await connectRead({ rpcUrl: cfg.rpcUrl, rpcBatchSize: cfg.rpcBatchSize });
+  assertLiveSettings(cfg, rc.chainId);
   const contracts = await discoverAll(rc.client, cfg.factory);
   const once = createPublicClient({
     chain: rc.client.chain,

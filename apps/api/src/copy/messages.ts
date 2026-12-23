@@ -1,6 +1,7 @@
 // Fixed English strings for every error code (spec §8.7). Checked by scripts/checks/check-api-copy.ts.
 export const ERROR_MESSAGES = {
   BAD_REQUEST: "The request does not match the schema.",
+  BODY_TOO_LARGE: "The request is too large.",
   NOT_FOUND: "Nothing was found for this request.",
   API_KEY_INVALID: "The API key is unknown or was deleted.",
   STAKE_LINK_INVALID: "The stake link signature, time or account is not valid.",
@@ -17,7 +18,11 @@ export const ERROR_MESSAGES = {
   RELAY_DISABLED: "Relaying is not available now. Send the transaction directly.",
   RELAY_ACCOUNT_CAP:
     "This account has no relayed trades left today. Send the transaction directly.",
+  RELAY_CONNECTION_CAP:
+    "This internet connection has no relayed trades left today. Send the transaction directly.",
   RELAY_GLOBAL_CAP: "Today's relay budget is used up. Send the transaction directly.",
+  RELAY_ORDER_TOO_SMALL:
+    "This trade is too small to be relayed. Make it larger, or send the transaction directly.",
   RELAY_DUPLICATE: "This intent was already relayed.",
   RELAY_OWNER_CONTRACT:
     "This account holds code (a contract or a delegated account), so it is not relayed. Send the transaction directly.",

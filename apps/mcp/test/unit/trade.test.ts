@@ -225,7 +225,13 @@ describe("closari_relay_signed_trade", () => {
     const cases = [
       ["RELAY_DISABLED", 503, DIRECT],
       ["RELAY_ACCOUNT_CAP", 429, DIRECT],
+      ["RELAY_CONNECTION_CAP", 429, DIRECT],
       ["RELAY_GLOBAL_CAP", 429, DIRECT],
+      [
+        "RELAY_ORDER_TOO_SMALL",
+        422,
+        "The relayer takes no buy this small. Build a larger trade, or this one again with mode direct",
+      ],
       [
         "RELAY_OWNER_CONTRACT",
         422,

@@ -631,7 +631,9 @@ refusal, and 60 reads in one `eth_call`, tried singly (`bun run api:rpc-limit`).
 | `USDG_MODE_CHANGED` | 409 | The signing mode changed since the build |
 | `SIGNATURE_INVALID` | 400 | Signature does not recover to the intent owner |
 | `RELAY_DISABLED` | 503 | No relayer, switched off, or paused |
-| `RELAY_ACCOUNT_CAP` / `RELAY_GLOBAL_CAP` | 429 | Daily relay cap reached |
+| `RELAY_ACCOUNT_CAP` / `RELAY_CONNECTION_CAP` / `RELAY_GLOBAL_CAP` | 429 | Daily relay cap reached: of the account, of the internet connection over all accounts, of the relayer |
+| `RELAY_ORDER_TOO_SMALL` | 422 | The buy costs less than `RELAY_MIN_GROSS` before its fee |
+| `BODY_TOO_LARGE` | 413 | The request is above 64 KB |
 | `RELAY_DUPLICATE` | 409 | The intent was already relayed |
 | `RELAY_OWNER_CONTRACT` | 422 | The intent owner has code (a contract or a delegated account); its gas use cannot be bounded, so it is not relayed |
 | `RELAY_GAS_LIMIT` | 422 | The gas estimate with its margin is above the relay ceiling (`RELAY_MAX_GAS`, 600,000) |
@@ -744,10 +746,10 @@ response says `phase: "pre-launch"` and counts from the first indexed block.
 |---|---|
 | `DATABASE_URL`, `RPC_URL`, `FACTORY_ADDRESS` | As above (API role) |
 | `API_HOST` (127.0.0.1), `API_PORT` (18620), `TRUSTED_PROXY_CIDRS` (127.0.0.1/32,::1/128) | Listener |
-| `GEOFENCE_MODE` (`header`), `GEOFENCE_COUNTRY_HEADER`, `GEOFENCE_REGION_HEADER`, `GEOFENCE_ASN_HEADER`, `GEOFENCE_ASN_BLOCKLIST` | §8.8 |
-| `GAS_MARGIN_BPS` (2,500; values below 2,000 are refused) | D34 |
+| `GEOFENCE_MODE` (`header`; on chain 4663 the API starts only with `strict`), `GEOFENCE_COUNTRY_HEADER`, `GEOFENCE_REGION_HEADER`, `GEOFENCE_ASN_HEADER`, `GEOFENCE_ASN_BLOCKLIST` | §8.8 |
+| `GAS_MARGIN_BPS` (2,500; values below 2,000 are refused); 80,000 gas are added on top, for the trade that opens the void window at 8:30 ET | D34 |
 | `USDG_EIP712_NAME`, `USDG_EIP712_VERSION` | D35 override |
-| `RELAYER_PRIVATE_KEY`, `RELAY_ENABLED` (true), `RELAY_PER_ACCOUNT_DAY` (20), `RELAY_DAILY_MAX` (500), `RELAY_DAILY_GAS_WEI`, `RELAY_MIN_BALANCE_WEI`, `MAX_FEE_GWEI` | §8.4; the key lives only in env |
+| `RELAYER_PRIVATE_KEY`, `RELAY_ENABLED` (true), `RELAY_PER_ACCOUNT_DAY` (20), `RELAY_PER_CONNECTION_DAY` (100, counted in memory: no address is stored), `RELAY_MIN_GROSS` (1000000, 1 USDG), `RELAY_DAILY_MAX` (500), `RELAY_DAILY_GAS_WEI`, `RELAY_MIN_BALANCE_WEI`, `MAX_FEE_GWEI` | §8.4; the key lives only in env |
 | `ALERT_WEBHOOK_URL` | API-side alerts |
 
 Secrets (`DATABASE_URL` passwords, the relayer key, the webhook URL) come only from env files outside the

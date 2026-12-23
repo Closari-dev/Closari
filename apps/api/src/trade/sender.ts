@@ -1,3 +1,4 @@
+import { gas as gasRules } from "@closari/core";
 import { withErrors } from "@closari/service";
 import {
   type Abi,
@@ -91,7 +92,7 @@ export class TxSender {
     const est = await c.estimateContractGas(req);
     // The limit is the estimate with the full margin (D34, never below 20%); a limit above the ceiling is refused,
     // never clamped.
-    const gas = (est * (10_000n + BigInt(this.o.gasMarginBps))) / 10_000n;
+    const gas = gasRules.gasLimit(est, BigInt(this.o.gasMarginBps));
     if (gas > this.o.maxGas) throw new GasCeilingError(est, gas);
     const [block, fees] = await Promise.all([c.getBlock(), c.estimateFeesPerGas()]);
     let maxFeePerGas = fees.maxFeePerGas;
