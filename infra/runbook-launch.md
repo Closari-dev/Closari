@@ -144,7 +144,7 @@ Somebody who knows before 9:30 ET that a day will be void can take almost the wh
 
 ## Emergency
 
-All of these work at any time, also while a value is wrong or a proposal is pending.
+All of these work at any time, also while a value is wrong, a proposal is pending, or the RPC refuses to search old blocks: they read only the newest state.
 
 | What happens | Command | Who signs |
 | --- | --- | --- |

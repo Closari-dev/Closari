@@ -26,6 +26,7 @@ import {
   type Multisig,
   multiSend,
   startLocal4663,
+  without,
 } from "./chain.ts";
 
 const PORT = 18615;
@@ -451,6 +452,37 @@ describe("the launch day", () => {
       expect(said()).toContain("even if every open market goes against it");
       expect(said()).toContain("3,640 USDG are enough for the next day");
       await expect(make({ name: "fund" })).rejects.toThrow("the opening is over");
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "every emergency file is written also when the RPC refuses to search old blocks",
+    async () => {
+      const raise = await sign({ name: "budgets", budgets: "launch" });
+      const id = raise.batch.id as Hex;
+      const provider = without(node.rpc, "eth_getLogs");
+      process.env[m.chain.rpcEnv] = provider.rpc;
+      try {
+        const kinds: Kind[] = [
+          { name: "pause" },
+          { name: "cancel", id, by: "guardian" },
+          { name: "withdraw", shares: 1_000_000n },
+          { name: "withdraw", shares: "all" },
+          { name: "skip", ticker: "all", day: "2027-02-11" },
+          { name: "unskip", ticker: "all", day: "2027-02-11" },
+          { name: "void", markets: [listed[0] as Address], reason: "The exchange is closed." },
+        ];
+        for (const kind of kinds) expect((await make(kind)).files).toHaveLength(1);
+        const unknown = { name: "cancel", id: `0x${"12".repeat(32)}`, by: "owner" } as const;
+        await expect(make(unknown)).rejects.toThrow("is pending");
+        await expect(make({ name: "resume" })).rejects.toThrow("eth_getLogs is refused");
+      } finally {
+        process.env[m.chain.rpcEnv] = node.rpc;
+        provider.stop();
+      }
+      await sign({ name: "cancel", id, by: "guardian" });
+      expect(await check()).toBe(true);
     },
     5 * MINUTES,
   );

@@ -43,6 +43,7 @@ import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./in
 import { outOfOrder } from "./make-batch.ts";
 import { dayNeeds, poolAdvice } from "./pool-level.ts";
 import {
+  LOG_SPAN,
   noteProposal,
   type Operation,
   operations,
@@ -921,6 +922,15 @@ describe("proposals in the timelock", () => {
       }
       expect(next).toBe(1_000n);
     }
+    // A long history is asked for in parts from the start, and a refusal is said.
+    const long = node(all);
+    await operations(long.client, at, 10n, 250_009n);
+    expect(long.asked.map(([from, to]) => to - from + 1n)).toEqual([LOG_SPAN, LOG_SPAN, 50_000n]);
+    const lines: string[] = [];
+    await operations(node(all, 30_000).client, at, 10n, 100_009n, (line) => lines.push(line));
+    expect(lines).toEqual([
+      "the RPC refused a search: now 25000 blocks at once, 4 requests at most",
+    ]);
     // One that answers nothing is an error, never "nothing pending".
     await expect(operations(node(all, 0).client, at, 10n, 999n)).rejects.toThrow("too long");
   });

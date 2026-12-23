@@ -152,6 +152,27 @@ export function asLiveChain(
   return { rpc: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
 
+/** The node behind a provider that refuses one method, alone or in a batch. */
+export function without(rpc: string, refused: string) {
+  type Call = { id: unknown; method: string };
+  const server = Bun.serve({
+    port: 0,
+    fetch: async (request) => {
+      const parsed = (await request.json()) as Call | Call[];
+      const headers = { "content-type": "application/json" };
+      const answer = async (call: Call) => {
+        const error = { code: -32_000, message: `${refused} is refused` };
+        if (call.method === refused) return { jsonrpc: "2.0", id: call.id, error };
+        return (await fetch(rpc, { method: "POST", body: JSON.stringify(call), headers })).json();
+      };
+      return Response.json(
+        Array.isArray(parsed) ? await Promise.all(parsed.map(answer)) : await answer(parsed),
+      );
+    },
+  });
+  return { rpc: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+}
+
 /** An account of the node, to pay for the mocks. */
 const OPERATOR = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" as Address;
 

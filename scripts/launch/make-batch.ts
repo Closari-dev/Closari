@@ -32,7 +32,10 @@ import { makeTry, parseTry } from "./try-safe.ts";
 import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
 import { amount, inWords, usdg } from "./words.ts";
 
-/** These have to work also when a value is wrong or a proposal is pending: only the calls themselves are tried. */
+/**
+ * These have to work also when a value is wrong, a proposal is pending or the RPC refuses a search through old blocks: they
+ * read only the newest state, and only the calls themselves are tried.
+ */
 const ALWAYS: ReadonlySet<Kind["name"]> = new Set([
   ...(["pause", "cancel", "withdraw", "skip", "unskip", "void"] as const),
 ]);
@@ -121,6 +124,16 @@ async function checkNotListed(open: Open, ticker: string, day: string): Promise<
   }
 }
 
+/** Every proposal that somebody can still execute, from the timelock's events. */
+async function pendingNow(
+  { client, deployment, block }: Open,
+  print: (line: string) => void,
+): Promise<Pending[]> {
+  const { timelock: at } = deployment.addresses;
+  const { proposed } = await operations(client, at, BigInt(deployment.block), block, print);
+  return stillPending(client, at, proposed, block);
+}
+
 /** What the checks must find once the batch has run: the phase the chain is in, moved on by the batch. */
 function phaseAfter(kind: Kind, { manifest: m }: Open, { delay, config }: ChainState) {
   const raised = Object.entries(m.assets).some(([ticker, { token }]) => {
@@ -146,10 +159,13 @@ export async function makeBatch(
   const { addresses } = deployment;
   const alone = ALWAYS.has(kind.name);
   const chain = await readState(open, !alone);
-  const { proposed } = await operations(
-    ...([client, addresses.timelock, BigInt(deployment.block), block] as const),
-  );
-  const pending = await stillPending(client, addresses.timelock, proposed, block);
+  // An emergency waits for no search through the timelock's history, and does not fail with it.
+  const pending =
+    kind.name === "cancel"
+      ? await stillPending(client, addresses.timelock, [kind], block)
+      : alone
+        ? []
+        : await pendingNow(open, print);
   for (const p of pending) print(pendingLine(p));
   const problem = outOfOrder(kind, chain, pending);
   if (problem) throw new Error(problem);
