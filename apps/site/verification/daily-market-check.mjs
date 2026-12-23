@@ -30,7 +30,7 @@ for (const asset of universe) {
     const q = quote(m, [], 0, 50, "Buy");
     assert.equal(q.priceAfter, chances(m, [50, 0])[0]);
     assert.ok(q.priceAfter > m.probabilities[0]);
-    assert.ok(q.fee >= q.value * 0.005 && q.fee - q.value * 0.005 < 0.000001);
+    assert.ok(q.fee >= q.value * 0.0025 && q.fee - q.value * 0.0025 < 0.000001);
   }
   for (const kind of ["Range"]) {
     const m = contract(asset, kind, "daily");

@@ -106,7 +106,7 @@ const error = [],
     check(
       "NVDA 100-share quote matches source example",
       (await page.locator(".quote-lines").first().innerText()).includes(
-        "62.72 USDG",
+        "71.31 USDG",
       ),
     );
     await page.getByRole("button", { name: "Add to watchlist" }).click();
@@ -134,7 +134,7 @@ const error = [],
     await page.locator(".trade-notice").waitFor();
     check(
       "Buy leaves expected paper cash",
-      (await page.locator(".ticket-balance").innerText()).includes("9,937.28"),
+      (await page.locator(".ticket-balance").innerText()).includes("9,928.69"),
     );
     await page.reload();
     await page.getByRole("button", { name: /Positions/ }).click();

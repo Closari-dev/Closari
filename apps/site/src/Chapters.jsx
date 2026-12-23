@@ -2,7 +2,7 @@ import { InstrumentIcon } from "./InstrumentIcon";
 import React, { useId, useState } from "react";
 import { chapters, faq, roadmap } from "./stories";
 import { Accordion, Bracket, Icon } from "./shared";
-import { universe, contract, quote, money } from "./markets";
+import { baseFeeBps, universe, contract, percent, quote, money } from "./markets";
 import { etClockTs, localClock } from "./live/format.ts";
 const etNow = (hhmm) => localClock(etClockTs(hhmm, Date.now() / 1000));
 /** A label such as "09:30 ET" with the reader's own time beside it; any other label as it is. */
@@ -125,10 +125,10 @@ function Study({ story }) {
   let content;
   switch (story.slug) {
     case "technology": {
-      const b = 2000 / Math.log(2),
+      const { b } = contract(universe[0], "Strike"),
         chance = (n) => 1 / (1 + (1 / 0.62 - 1) * Math.exp(-n / b));
       const px = (n) => 6 + (n / 300) * 264,
-        py = (n) => 82 - (chance(n) - 0.62) * 2900;
+        py = (n) => 82 - (chance(n) - 0.62) * 220;
       const line = Array.from(
         { length: 61 },
         (_, i) => (i ? "L" : "M") + px(i * 5) + " " + py(i * 5),
@@ -190,7 +190,7 @@ function Study({ story }) {
             <b>{money(q.value)}</b>
           </div>
           <div className="sheet-row">
-            <span>Proposed fee · 0.50%</span>
+            <span>Launch fee · {percent(baseFeeBps)}</span>
             <b>{money(q.fee)}</b>
           </div>
           <label className="sheet-control" htmlFor={id}>

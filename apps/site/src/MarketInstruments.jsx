@@ -1,9 +1,12 @@
 import React from "react";
 import {
   chances,
+  baseFeeBps,
   contract,
   marketPath,
+  marketBudget,
   money,
+  percent,
   pctOffset,
   price,
   strikeLevels,
@@ -154,11 +157,11 @@ export function MarketTerms({ market, account }) {
     <div className="market-terms">
       <dl>
         {[
-          ["Market budget", "2,000.00 USDG"],
+          ["Market budget", money(marketBudget) + " USDG"],
           ["Liquidity parameter", money(market.b) + " shares"],
           ["Paper volume", money(volume) + " USDG"],
           ["Listing multiplier", asset.multiplier.toFixed(6) + "×"],
-          ["Base fee at 07:42", "0.50%"],
+          ["Base fee at 07:42", percent(baseFeeBps)],
           ["Extra fee", "09:00–09:30 ET"],
         ].map(([k, v]) => (
           <div key={k}>

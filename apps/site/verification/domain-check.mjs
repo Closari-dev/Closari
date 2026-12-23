@@ -30,10 +30,10 @@ for (const a of universe) {
 }
 const m = contract(universe[0], "Strike"),
   q = quote(m, [], 0, 100, "Buy");
-assert.equal(q.total.toFixed(2), "62.72");
+assert.equal(q.total.toFixed(2), "71.31");
 assert.equal(
   quote(contract(universe[1], "Range"), [], 1, 50, "Buy").value.toFixed(2),
-  "16.82",
+  "17.70",
 );
 assert.equal(quote(m, [], 0, 0, "Buy"), null);
 const trade = {

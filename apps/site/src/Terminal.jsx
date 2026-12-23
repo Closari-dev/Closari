@@ -11,6 +11,7 @@ import React, { useState, useMemo, useRef, useEffect } from "react";
 import {
   universe,
   formats,
+  baseFeeBps,
   contract,
   chances,
   quote,
@@ -19,6 +20,7 @@ import {
   accountState,
   price,
   money,
+  percent,
   marketPath,
   defaultLevel,
   strikeLevels,
@@ -196,7 +198,7 @@ function Ticket({ market, account, outcome, setOutcome, onReview, notice }) {
           side === "Buy" ? "Gross cost" : "Gross proceeds",
           q ? money(q.value) + " USDG" : "—",
         )}
-        {info("Fee · 0.50%", q ? money(q.fee) + " USDG" : "—")}
+        {info("Fee · " + percent(baseFeeBps), q ? money(q.fee) + " USDG" : "—")}
         {info(
           side === "Buy" ? "Total cost" : "Net proceeds",
           q ? money(q.total) + " USDG" : "—",

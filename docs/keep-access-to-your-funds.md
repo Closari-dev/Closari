@@ -6,7 +6,7 @@ No contract on this chain has been deployed yet, so addresses below are placehol
 
 ## What Closari cannot do
 
-- **Closari holds no recovery power over your funds.** There is no admin path to user funds, no upgradeable contract, and no account at Closari that can pay you out, reverse a trade or restore access.
+- **Closari holds no recovery power over your funds.** No role can move your funds or stop a claim, no contract is upgradeable, and there is no account at Closari that can pay you out, reverse a trade or restore access.
 - **Closari cannot restore a lost wallet key or seed phrase.** The contracts pay the address that owns the position. Whoever controls that address's key controls the funds. If the key is lost, nobody can move them, including Closari.
 - **Closari cannot undo a sent transaction.** Check an amount and an address before you send.
 
@@ -27,9 +27,12 @@ Closari runs on Robinhood Chain (chain id 4663). Use an RPC for that chain.
 - the market template (strikes and range edges), the fees copied into new markets (base at most 2.00%, ramp at most 5.00%) and the listing bounty (at most 5 USDG), all in the factory;
 - the settlement bounties (each at most 5 USDG);
 - the house pool's limits: the per-market budget and reserve caps, and the exit fee on instant withdrawals (at most 1.00%; queued withdrawals pay none);
-- the staking tiers, the fee router's treasury address, the trading calendar (not for a day that already has markets) and the stock-token allow-list (each token's Chainlink feed, strike tick, tie band of 0.25% to 2.00%, budgets and volatility; a listed day keeps the values it was listed with).
+- the staking tiers, the fee router's treasury address, the trading calendar (not for a day that already has markets) and the stock-token allow-list (each token's Chainlink feed, strike tick, tie band of 0.25% to 2.00%, budgets and volatility; a listed day keeps the values it was listed with);
+- its own delay: a change can shorten it, down to nothing, and that change has to wait out the delay in force.
 
 **Neither role can move your funds or block a claim.** Neither can transfer your shares, take your USDG, take your pool shares or your stake, change the fee schedule of a market that is already listed (fees are copied into a market when it is listed; the one live setting is the timelock's staking tiers, which change the staking fee discount within each market's base fee), or stop `claim`, `sell` (before trading ends), `withdrawInstant`, `requestWithdraw`, `claimWithdrawal` or `unstake`. The one effect on a position is the guardian's void, described above, and it is possible only before trading ends.
+
+**What the timelock can still decide.** The owner multisig can choose the price feed for days that are not listed yet, and whoever chooses the feed decides what those days settle on. The change waits for the delay in force and shows on the chain while it waits. A market that is already listed keeps its feed.
 
 ## If USDG freezes your wallet
 

@@ -47,10 +47,14 @@ function revertOf(data: Hex) {
 const slippage = () => revertOf(encodeErrorResult({ abi: iLMSRMarketAbi, errorName: "Slippage" }));
 
 describe("withMargin", () => {
-  test("adds 25% rounded up", () => {
-    expect(withMargin(100_000n)).toBe(125_000n);
-    expect(withMargin(3n)).toBe(4n);
-    expect(withMargin(100_000n, 2000)).toBe(120_000n);
+  test("adds 25% rounded up and 80,000", () => {
+    expect(withMargin(100_000n)).toBe(205_000n);
+    expect(withMargin(3n)).toBe(80_004n);
+    expect(withMargin(100_000n, 2000)).toBe(200_000n);
+  });
+  test("covers a trade estimated in another trade's second and run at 8:30:00 ET", () => {
+    // Measured by the second audit: 193,131 at the estimate, 265,046 at execution.
+    expect(withMargin(193_131n)).toBeGreaterThan(265_046n);
   });
   test("refuses a margin below 20%", () => {
     expect(() => withMargin(1n, 1999)).toThrow(RangeError);
@@ -208,7 +212,7 @@ describe("sendCall", () => {
     expect(r.status).toBe("success");
     expect(s.log).toEqual(["simulate", "estimate", "write", "wait"]);
     const w = s.writes[0] as Record<string, unknown>;
-    expect(w.gas).toBe(125_000n);
+    expect(w.gas).toBe(205_000n);
     expect(w.account).toBe(ACCOUNT);
     expect(w.chain).toEqual({ id: 31337 });
     expect(w.functionName).toBe("buy");

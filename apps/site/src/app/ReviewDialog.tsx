@@ -40,8 +40,10 @@ const WIN_SENTENCE = "A winning share pays 1 USDG. A losing share pays 0. ";
 const VOID_SENTENCE =
   "On a void, shares redeem at their time-weighted price and fees are refunded. The standard window is the final 60 minutes of trading. A guardian void uses the market’s full trading life.";
 
-const WALLET_PATH = "Sent from your wallet. Your wallet shows the network fee.";
-const FALLBACK_PATH = "Send from your wallet: your wallet shows the network fee.";
+const WALLET_PATH =
+  "Sent from your wallet. Your wallet shows the most the network fee can be; gas that is not used is not paid.";
+const FALLBACK_PATH =
+  "Send from your wallet. It shows the most the network fee can be; gas that is not used is not paid.";
 
 /** An order under review together with the market as it was when the review opened. */
 export type ReviewItem = { r: Review; view: MarketView };

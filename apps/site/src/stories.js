@@ -62,24 +62,24 @@ export const chapters = [
     tag: "NVDA trade",
     deck: "Follow 100 NVDA Yes shares from a 62¢ quote to the closing bell.",
     alt: "An open case file holds a price chart and a silicon die.",
-    heading: "A 62.72 USDG ticket",
+    heading: "A 71.31 USDG ticket",
     intro:
-      "Take the paper market asking whether NVDA will close above $190.00. Starting at 62¢, a 100-share buy costs 62.41 USDG before fees. The sample’s 0.50% fee adds 0.31 USDG. That puts the entry cost at 62.72 USDG and the next Yes quote at about 62.8¢.",
+      "Take the paper market asking whether NVDA will close above $190.00. Starting at 62¢, a 100-share buy costs 71.13 USDG before fees. A launch market is small, so the price rises along the way. The 0.25% launch fee adds 0.18 USDG. That puts the entry cost at 71.31 USDG and the next Yes quote at about 79.2¢.",
     notes: [
       [
         "100.00 USDG",
         "A clear close above $190",
-        "Each Yes share pays 1 USDG when the close is above the strike by more than 0.5%. Receiving 100.00 USDG against the 62.72 USDG entry leaves a gain of 37.28 USDG.",
+        "Each Yes share pays 1 USDG when the close is above the strike by more than 0.5%. Receiving 100.00 USDG against the 71.31 USDG entry leaves a gain of 28.69 USDG.",
       ],
       [
         "0.00 USDG",
         "A clear close below $190",
-        "The No shares pay 1 USDG each. This ticket holds only Yes shares, so it pays zero. The buyer loses the 62.72 USDG paid at entry.",
+        "The No shares pay 1 USDG each. This ticket holds only Yes shares, so it pays zero. The buyer loses the 71.31 USDG paid at entry.",
       ],
       [
         "Variable",
         "A close too near the strike",
-        "If the settlement price is within 0.5% of $190, the market voids. The 100 shares redeem at the time-weighted Yes price over the final hour of trading, or the shorter trading life. The 0.31 USDG fee comes back as well.",
+        "If the settlement price is within 0.5% of $190, the market voids. The 100 shares redeem at the time-weighted Yes price over the final hour of trading, or the shorter trading life. The 0.18 USDG fee comes back as well.",
       ],
     ],
     link: ["Open this ticket", "/terminal/nvda"],
@@ -125,7 +125,7 @@ export const chapters = [
     alt: "A calibrated reservoir shows the liquid level above its outlet valve.",
     heading: "A budget before the first trade",
     intro:
-      "The Closari team funds the pool. It takes no deposits from anyone else. When a market is listed, the pool gives it its own USDG. A budget of 2,000 USDG gives the market maker room to quote and limits the pool’s loss on that market to 2,000 USDG. The money stays with the market through settlement.",
+      "The Closari team funds the pool. It takes no deposits from anyone else. When a market is listed, the pool gives it its own USDG. A launch budget of 140 USDG gives the market maker room to quote and limits the pool’s loss on that market to 140 USDG. The money stays with the market through settlement.",
     notes: [
       [
         "A winning share",

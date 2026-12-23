@@ -192,7 +192,7 @@ Client config for recovery mode (placeholders only):
 ## Units
 
 - `outcome` is a number, never a name. ABOVE: 1 means the settlement price is strictly above the strike, 0 means not above (a settlement price within 0.5% of the strike voids the market). RANGE: buckets ascend from 0, and the index is the number of edges below the price. So "yes" on an ABOVE market is outcome 1.
-- Inputs are whole units, as decimal strings: `shares: "2.5"`, `maxTotal: "62.80"`, up to 6 decimals. The server converts them to base units before it calls the API.
+- Inputs are whole units, as decimal strings: `shares: "2.5"`, `maxTotal: "71.50"`, up to 6 decimals. The server converts them to base units before it calls the API.
 - Outputs keep the API's base units: USDG and shares have 6 decimals, prices are WAD (18 decimals), and a price is the market's implied chance. A `display` block shows readable values and is for display only; the base-unit strings in `data` are authoritative.
 
 ## Errors

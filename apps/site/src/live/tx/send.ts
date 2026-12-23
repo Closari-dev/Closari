@@ -24,13 +24,16 @@ import { walletErrorText } from "../wallet/session.ts";
 
 export const GAS_MARGIN_BPS = 2500;
 const GAS_MARGIN_MIN_BPS = 2000;
+/** On top of the share: a trade estimated just before 8:30 ET, or in the second of another trade, writes storage when it
+ *  runs that the estimate did not count (193,131 estimated, 265,046 used). Gas that is not used is not paid. */
+export const GAS_MARGIN_FIXED = 80_000n;
 
-/** ceil(estimate × (10000 + bps) / 10000). A margin below 20% is refused. */
+/** ceil(estimate × (10000 + bps) / 10000) + 80,000. A margin below 20% is refused. */
 export function withMargin(estimate: bigint, bps: number = GAS_MARGIN_BPS): bigint {
   if (!Number.isInteger(bps) || bps < GAS_MARGIN_MIN_BPS)
     throw new RangeError("gas margin too low");
   const num = estimate * BigInt(10_000 + bps);
-  return (num + 9_999n) / 10_000n;
+  return (num + 9_999n) / 10_000n + GAS_MARGIN_FIXED;
 }
 
 export type TxStep = {
