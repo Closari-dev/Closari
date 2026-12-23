@@ -24,7 +24,7 @@
   "pool": {
     "limits": { "maxBudgetBps": 500, "maxReservedBps": 5000, "exitFeeBps": 25 },
     "openingAmount": "5000000000",
-    "bountyFund": "REPLACE"
+    "bountyFund": "300000000"
   },
   "template": { "strikeBps": [-150, 150], "edgeBps": [-150, 150] },
   "assets": {
@@ -86,10 +86,10 @@
       "perAccountDay": 20,
       "dailyMax": 500,
       "maxGas": 600000,
-      "dailyGasWei": "300000000000000000",
-      "fundingWei": "REPLACE"
+      "dailyGasWei": "5000000000000000",
+      "fundingWei": "10000000000000000"
     },
-    "keeper": { "fundingWei": "REPLACE", "spareFundingWei": "REPLACE" }
+    "keeper": { "fundingWei": "100000000000000000", "spareFundingWei": "REPLACE" }
   },
   "launchDate": "2026-12-28"
 }

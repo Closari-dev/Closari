@@ -1,5 +1,8 @@
 // The multisigs' batches without a chain. scripts/test/e2e/setup.test.ts sends them through real Safes on a node.
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   calendar,
   feeRouterAbi,
@@ -26,17 +29,32 @@ import {
   buildBatch,
   builderFile,
   type ChainState,
+  callOf,
+  checksumOf,
   type Kind,
   MODE,
   parseBatchArgs,
   proposal,
   timelockCalls,
 } from "./batch.ts";
+import type { ChainConfig } from "./chain-config.ts";
+import { misplacedRehearsals } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
 import { outOfOrder } from "./make-batch.ts";
-import { parsePhase, pendingProposals, proposedIds } from "./post-config.ts";
+import { dayNeeds, poolAdvice } from "./pool-level.ts";
+import {
+  noteProposal,
+  type Operation,
+  operations,
+  parsePhase,
+  readNoted,
+  stillPending,
+  strangers,
+} from "./post-config.ts";
 import { predict } from "./predict.ts";
-import { type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
+import { pinnedStocks, readBatchFile } from "./read.ts";
+import { completeJson, type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
+import { makeTry, parseTry, tryCalls, trySteps } from "./try-safe.ts";
 import {
   reasonHash,
   reasonProblem,
@@ -45,39 +63,77 @@ import {
   voidProblem,
   voidSteps,
 } from "./void.ts";
+import type { Transaction } from "./words.ts";
 
 const address = (byte: number) => synthetic(byte) as Address;
 const manifest = (change?: (raw: RawManifest) => void) =>
   syntheticManifest(change) as CompleteManifest;
 const m = manifest();
 const { addresses: a } = predict(m.deployer, m.clsr.stakingDeployer);
-const TREASURY = m.multisigs.treasury.address;
+const { owner, guardian, treasury } = m.multisigs;
 const HASH = keccak256("0x01");
-const EMPTY = { supply: 0n, navDeposit: 0n, navInstant: 0n, freeCash: 0n, unbooked: 0n };
-const TESTED = {
+const EMPTY: ChainState["pool"] = {
+  ...{ supply: 0n, navDeposit: 0n, navInstant: 0n, freeCash: 0n },
+  ...{ unbooked: 0n, shares: 0n, queued: 0n },
+};
+/** After the test deposit and the withdrawal of half of it. */
+const TESTED: ChainState["pool"] = {
   ...EMPTY,
   ...{ supply: 5_000_000n, navDeposit: 5_012_500n, navInstant: 5_012_500n, freeCash: 5_012_500n },
+  shares: 4_999_000n,
 };
+
+/** The chain as the setup leaves it. */
+function configured(of = m, change: Partial<ChainConfig> = {}): ChainConfig {
+  const sessions = new Map(
+    launchSessions(of).map((s) => [
+      s.dayId,
+      { openTs: BigInt(s.openTs), closeTs: BigInt(s.closeTs) },
+    ]),
+  );
+  const budget = BigInt(of.canary.budgetAbove);
+  return {
+    sessions,
+    assets: Object.entries(of.assets).map(([ticker, x]) => ({
+      ...{ ticker, token: x.token },
+      asset: {
+        ...{ clFeed: x.clFeed, tickPrice8: Number(x.tickPrice8), tieBandBps: x.tieBandBps },
+        ...{ volBps: x.volBps, budgetAbove: budget, budgetRange: budget, listed: true },
+      },
+    })),
+    ...of.template,
+    fees: [of.fees.launchPeriod.baseFeeBps, of.fees.rampMaxBps],
+    bounties: [BigInt(of.bounties.close), BigInt(of.bounties.batch)],
+    listingBounty: BigInt(of.bounties.listing),
+    limits: [of.pool.limits.maxBudgetBps, of.pool.limits.maxReservedBps, of.pool.limits.exitFeeBps],
+    tiers: null,
+    ...change,
+  };
+}
 const chain = (change: Partial<ChainState> = {}): ChainState => ({
-  delay: 3_600n,
-  stakingIsLive: false,
-  pool: TESTED,
+  ...{ block: 1_000n, delay: 3_600n, stakingIsLive: false, bountyFund: 0n },
+  ...{ pool: TESTED, config: configured() },
   ...change,
 });
 const make = (kind: Kind, state = chain(), of = m): Batch => buildBatch(kind, of, a, HASH, state);
-const names = (calls: { to: Address; data: Hex }[]) =>
-  calls.map(({ data }) => {
-    for (const abi of [
-      timelock.timelockAbi,
-      stockTokenAllowListAbi,
-      marketFactoryAbi,
-      housePoolAbi,
-    ])
+
+const ABIS = [timelock.timelockAbi, stockTokenAllowListAbi, marketFactoryAbi] as Abi[];
+/** Each call with its contract, function and arguments. */
+const decoded = (calls: readonly Transaction[]) =>
+  calls.map(({ to, data }) => {
+    const own = [
+      [PINNED.usdg.address, iUSDGAbi],
+      [a.pool, housePoolAbi],
+      [a.router, feeRouterAbi],
+    ].find(([at]) => at === to)?.[1] as Abi | undefined;
+    for (const abi of own ? [own] : ABIS)
       try {
-        return decodeFunctionData({ abi: abi as never, data }).functionName as string;
+        const { functionName, args = [] } = decodeFunctionData({ abi, data });
+        return { to, functionName, args };
       } catch {}
-    return data.slice(0, 10);
+    return { to, functionName: data.slice(0, 10), args: [] };
   });
+const names = (calls: readonly Transaction[]) => decoded(calls).map((c) => c.functionName);
 const launched = (raw: RawManifest) => {
   raw.clsr.token = synthetic(0x71);
   raw.clsr.holder = synthetic(0x72);
@@ -85,17 +141,15 @@ const launched = (raw: RawManifest) => {
 };
 
 describe("the setup batch", () => {
-  const setup = make({ name: "setup" }, chain({ delay: 0n, pool: EMPTY }));
+  const before = chain({ delay: 0n, pool: EMPTY, config: null });
+  const setup = make({ name: "setup" }, before);
 
   test("is one transaction of the owner: propose without a delay, and execute", () => {
-    expect(setup.from).toEqual({ role: "owner", address: m.multisigs.owner.address });
+    expect(setup.from).toEqual({ role: "owner", address: owner.address });
     expect(names(setup.transactions)).toEqual(["propose", "execute"]);
     expect(setup.transactions.map(({ to }) => to)).toEqual([a.timelock, a.timelock]);
     expect(setup.later).toEqual([]);
-    const abi = timelock.timelockAbi;
-    const [propose, execute] = setup.transactions.map(
-      ({ data }) => decodeFunctionData({ abi, data }).args as readonly unknown[],
-    );
+    const [propose, execute] = decoded(setup.transactions).map(({ args }) => args);
     expect(propose?.[0]).toBe(MODE);
     expect(propose?.[2]).toBe(0n);
     expect(execute).toEqual(propose?.slice(0, 2) as never);
@@ -103,33 +157,44 @@ describe("the setup batch", () => {
 
   test("holds every setting in the order of the design, and the delay comes last", () => {
     const words = [
-      /^Trading calendar: 34 days from 2027-02-10 to 2027-03-31, 0 of them closed\.$/,
-      /^NVDA: price feed .* \(unchanged\), tie band 0\.5%, volatility 3%, .* 140 USDG \(above\) and 140 USDG \(range\), listed\.$/,
-      /^TSLA: .*volatility 3\.8%/,
-      /^PLTR: .*volatility 4\.1%/,
-      /^Markets of a day: strikes at -1\.5%, \+1\.5% and range edges at -1\.5%, \+1\.5%/,
-      /^Trading fee: 0\.25%, and up to 2\.5% more/,
-      /^Bounties: 2 USDG for settling a close, 1 USDG/,
-      /^Pool limits: at most 5% of the pool for one market and 50% for all open ones; exit fee 0\.25%\.$/,
-      /^Bounty for listing: 1 USDG\.$/,
-      /^The timelock's delay becomes 1 h\.$/,
+      new RegExp(`^1\\. Proposal ${setup.id}, which anybody can execute at once:$`),
+      /Trading calendar: 34 days from 2027-02-10 to 2027-03-31, 0 of them closed\.$/,
+      /NVDA: price feed .* \(unchanged\), tie band 0\.5%, volatility 3%, .* 140 USDG \(above\) and 140 USDG \(range\), listed\.$/,
+      /TSLA: .*volatility 3\.8%/,
+      /PLTR: .*volatility 4\.1%/,
+      /Markets of a day: strikes at -1\.5%, \+1\.5% and range edges at -1\.5%, \+1\.5%/,
+      /Trading fee: 0\.25%, and up to 2\.5% more/,
+      /Bounties: 2 USDG for settling a close, 1 USDG/,
+      /Pool limits: at most 5% of the pool for one market and 50% for all open ones; exit fee 0\.25%\.$/,
+      /Bounty for listing: 1 USDG\.$/,
+      /The timelock's delay becomes 1 h\.$/,
+      new RegExp(`^2\\. Executes proposal ${setup.id}\\.$`),
     ];
     expect(setup.words).toHaveLength(words.length);
     for (const [i, word] of words.entries()) expect(setup.words[i]).toMatch(word);
   });
 
+  test("keeps strikes and range edges apart", () => {
+    const of = manifest((raw) => {
+      raw.template = { strikeBps: [-200, 100], edgeBps: [-300, 300] };
+    });
+    const { words } = make({ name: "setup" }, before, of);
+    expect(words[5]).toMatch(/strikes at -2%, \+1% and range edges at -3%, \+3%/);
+  });
+
   test("sets the staking tiers only when staking is there to take them", () => {
-    const calls = (live: boolean, of = manifest(launched)) => timelockCalls("setup", of, a, live);
+    const calls = (stakingIsLive: boolean, of = manifest(launched)) =>
+      timelockCalls({ name: "setup" }, of, a, { stakingIsLive, config: null });
     expect(calls(true)).toHaveLength(11);
     expect(calls(false)).toHaveLength(10);
     expect(calls(true, m)).toHaveLength(10); // no tiers in the manifest yet
     expect(calls(true).at(-1)?.to).toBe(a.timelock);
     // A call to an address without code succeeds and does nothing.
-    expect(() => timelockCalls("tiers", manifest(launched), a, false)).toThrow(
-      "staking is not live",
-    );
-    expect(() => timelockCalls("tiers", m, a, true)).toThrow("staking.tiers is null");
-    expect(timelockCalls("tiers", manifest(launched), a, true)).toHaveLength(1);
+    const tiers = (stakingIsLive: boolean, of = manifest(launched)) =>
+      timelockCalls({ name: "tiers" }, of, a, { stakingIsLive, config: null });
+    expect(() => tiers(false)).toThrow("staking is not live");
+    expect(() => tiers(true, m)).toThrow("staking.tiers is null");
+    expect(tiers(true)).toHaveLength(1);
   });
 
   test("covers the days from the setup to the end of the last quarter", () => {
@@ -161,138 +226,223 @@ describe("the setup batch", () => {
     expect(config.tiers).toEqual([]);
     expect(launchInput(manifest(launched), HASH).config.tiers).toHaveLength(3);
     // Tiers that wait in the manifest for a token are not on the chain yet.
-    const early = manifest(
-      (raw) => (raw.staking.tiers = ["1", "2", "3"].map((t) => t + "0".repeat(21))),
-    );
+    const early = manifest((raw) => {
+      raw.staking.tiers = ["1", "2", "3"].map((t) => t + "0".repeat(21));
+    });
     expect(launchInput(early, HASH).config.tiers).toEqual([]);
-  });
-
-  test("keeps strikes and range edges apart", () => {
-    const of = manifest((raw) => (raw.template = { strikeBps: [-200, 100], edgeBps: [-300, 300] }));
-    const { words } = make({ name: "setup" }, chain({ delay: 0n }), of);
-    expect(words[4]).toMatch(/strikes at -2%, \+1% and range edges at -3%, \+3%/);
   });
 });
 
 describe("the owner's later batches", () => {
+  const LAUNCH: Kind = { name: "budgets", budgets: "launch" };
+
   test("are proposed with the delay in force, and executed by anybody after it", () => {
-    for (const [name, delay] of [
-      ["budgets", 3_600n],
-      ["final-delay", 3_600n],
-      ["budgets", 172_800n],
-    ] as const) {
-      const batch = make({ name }, chain({ delay }));
+    for (const [kind, delay] of [
+      [LAUNCH, 3_600n],
+      [{ name: "final-delay" }, 3_600n],
+      [LAUNCH, 172_800n],
+    ] as [Kind, bigint][]) {
+      const batch = make(kind, chain({ delay }));
       expect(names(batch.transactions)).toEqual(["propose"]);
       expect(names(batch.later)).toEqual(["execute"]);
       expect(batch.wait).toBe(delay);
-      const { args } = decodeFunctionData({
-        abi: timelock.timelockAbi,
-        data: batch.transactions[0]?.data as Hex,
-      });
-      expect(args?.[2]).toBe(delay);
+      const [{ args = [] } = {}] = decoded(batch.transactions);
+      expect(args[2]).toBe(delay);
       // The id that the timelock gives the proposal, which the alert names.
       const [mode, executionData] = args as [Hex, Hex];
-      const packed = `${mode}${keccak256(executionData).slice(2)}` as Hex;
-      expect(batch.id).toBe(keccak256(packed));
+      expect(batch.id).toBe(keccak256(`${mode}${keccak256(executionData).slice(2)}` as Hex));
     }
-    expect(make({ name: "final-delay" }).words).toEqual(["The timelock's delay becomes 48 h."]);
+    expect(make({ name: "final-delay" }).words).toEqual([
+      expect.stringMatching(/^1\. Proposal 0x.*, which anybody can execute 1 h later:$/),
+      "   - The timelock's delay becomes 48 h.",
+    ]);
   });
 
-  test("raise the budgets of the stocks whose budget changes, and refuse when none does", () => {
-    const { words } = make({ name: "budgets" });
-    expect(words).toHaveLength(3);
-    expect(words[0]).toContain("250 USDG (above) and 250 USDG (range)");
-    const same = (...tickers: string[]) =>
-      manifest((raw) => {
-        for (const t of tickers)
-          Object.assign(raw.assets[t], { budgetAbove: "140000000", budgetRange: "140000000" });
-      });
-    const one = make({ name: "budgets" }, chain(), same("NVDA", "PLTR"));
-    expect(one.words.map((w) => w.slice(0, 5))).toEqual(["TSLA:"]);
-    const none = () => make({ name: "budgets" }, chain(), same("NVDA", "TSLA", "PLTR"));
-    expect(none).toThrow("nothing changes");
+  test("raise and lower the budgets of the stocks whose budget changes, and refuse when none does", () => {
+    const { words } = make(LAUNCH);
+    expect(words).toHaveLength(4);
+    expect(words[1]).toContain("NVDA");
+    expect(words[1]).toContain("250 USDG (above) and 250 USDG (range)");
+    expect(() => make({ name: "budgets", budgets: "canary" })).toThrow("nothing changes");
+    const raised = configured();
+    const assets = raised.assets.map((x) => ({
+      ...x,
+      asset: { ...x.asset, budgetAbove: 250_000_000n, budgetRange: 250_000_000n },
+    }));
+    const config = { ...raised, assets };
+    expect(() => make(LAUNCH, chain({ config }))).toThrow("nothing changes");
+    const back = make({ name: "budgets", budgets: "canary" }, chain({ config }));
+    expect(back.words).toHaveLength(4);
+    expect(back.words[3]).toContain("140 USDG (above) and 140 USDG (range)");
   });
 
-  test("a proposal waits for no other one, and its salt ties it to its manifest and its step", () => {
+  test("a proposal waits for no other one, and is never the same as an earlier one", () => {
     const { executionData } = proposal([], "budgets", HASH);
-    const [, opData] = decodeAbiParameters(
-      parseAbiParameters("(address,uint256,bytes)[], bytes"),
-      executionData,
-    );
+    const both = parseAbiParameters("(address,uint256,bytes)[], bytes");
+    const [, opData] = decodeAbiParameters(both, executionData);
     const [predecessor, salt] = decodeAbiParameters(parseAbiParameters("bytes32, bytes32"), opData);
     expect(predecessor).toBe(zeroHash);
     expect(salt).not.toBe(zeroHash);
-    const id = (hash: Hex, name: "budgets" | "final-delay") =>
-      buildBatch({ name }, m, a, hash, chain()).id;
-    expect(id(HASH, "budgets")).toBe(id(HASH, "budgets"));
-    expect(id(zeroHash, "budgets")).not.toBe(id(HASH, "budgets"));
+    const id = (kind: Kind, block = 1_000n, hash: Hex = HASH) =>
+      buildBatch(kind, m, a, hash, chain({ block })).id;
+    expect(id(LAUNCH)).toBe(id(LAUNCH));
+    // The timelock takes no proposal twice: up, down and up again has to work.
+    expect(id(LAUNCH, 1_001n)).not.toBe(id(LAUNCH));
+    expect(id(LAUNCH, 1_000n, zeroHash)).not.toBe(id(LAUNCH));
+  });
+});
+
+describe("a correction", () => {
+  const correct = (config: ChainConfig, of = m, stakingIsLive = false) =>
+    make({ name: "correct", budgets: "canary" }, chain({ config, stakingIsLive }), of)
+      .words.slice(1)
+      .map((line) => line.replace("   - ", ""));
+
+  test("changes what differs from the manifest, and nothing else", () => {
+    expect(() => correct(configured())).toThrow("nothing changes");
+    const cases: [Partial<ChainConfig>, RegExp][] = [
+      [{ bounties: [3_000_000n, 1_000_000n] }, /^Bounties: 2 USDG for settling a close, 1 USDG/],
+      [{ listingBounty: 0n }, /^Bounty for listing: 1 USDG/],
+      [{ fees: [50, 250] }, /^Trading fee: 0\.25%/],
+      [{ limits: [75, 5_000, 25] }, /^Pool limits: at most 5%/],
+      [{ strikeBps: [-150] }, /^Markets of a day/],
+      [{ strikeBps: [-150, 150, -150], edgeBps: [150] }, /^Markets of a day/],
+    ];
+    for (const [change, words] of cases) {
+      const lines = correct(configured(m, change));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(words);
+    }
+  });
+
+  test("puts one day of the calendar right, and closes a day that is too much", () => {
+    const { sessions } = configured();
+    const day = calendar.dayIdOf("2027-03-10");
+    const early = { ...(sessions.get(day) as { openTs: bigint; closeTs: bigint }) };
+    early.closeTs -= 10_800n;
+    expect(correct(configured(m, { sessions: new Map([...sessions, [day, early]]) }))).toEqual([
+      "Trading calendar: 1 days from 2027-03-10 to 2027-03-10, 0 of them closed.",
+    ]);
+    const saturday = calendar.dayIdOf("2027-03-13");
+    const extra = new Map([...sessions, [saturday, early]]);
+    expect(correct(configured(m, { sessions: extra }))).toEqual([
+      "Trading calendar: 1 days from 2027-03-13 to 2027-03-13, 1 of them closed.",
+    ]);
+    // A day outside the manifest that is closed is as it should be.
+    const closed = new Map([...sessions, [saturday, { openTs: 0n, closeTs: 0n }]]);
+    expect(() => correct(configured(m, { sessions: closed }))).toThrow("nothing changes");
+  });
+
+  test("puts one stock right, and takes one off the list that the manifest does not have", () => {
+    const { assets } = configured();
+    const [nvda, ...others] = assets as [(typeof assets)[number], ...typeof assets];
+    const wrong = { ...nvda, asset: { ...nvda.asset, volBps: 999 } };
+    const [line, ...more] = correct(configured(m, { assets: [wrong, ...others] }));
+    expect(line).toMatch(/^NVDA: .*volatility 3%/);
+    expect(more).toEqual([]);
+    const extra = { ...nvda, ticker: "SPY", token: address(0x99) };
+    const [off] = correct(configured(m, { assets: [...assets, extra] }));
+    expect(off).toMatch(/not listed any more\.$/);
+    const unlisted = { ...extra, asset: { ...extra.asset, listed: false } };
+    expect(() => correct(configured(m, { assets: [...assets, unlisted] }))).toThrow("nothing");
+  });
+
+  test("sets the staking tiers once staking is live", () => {
+    const of = manifest(launched);
+    expect(correct(configured(of, { tiers: [1n, 2n, 3n] }), of, true)).toEqual([
+      expect.stringContaining("Staking tiers"),
+    ]);
+    const right = of.staking.tiers?.map(BigInt) ?? [];
+    expect(() => correct(configured(of, { tiers: right }), of, true)).toThrow("nothing changes");
   });
 });
 
 describe("the pool's money", () => {
-  const calls = (kind: Kind, state = chain(), of = m) =>
-    make(kind, state, of).transactions.map(({ to, data }) => {
-      const abi = to === a.pool ? housePoolAbi : to === a.router ? feeRouterAbi : iUSDGAbi;
-      const { functionName, args } = decodeFunctionData({ abi: abi as Abi, data });
-      return { to, functionName, args };
-    });
-
   test("goes in by approve and deposit, and the shares go to the depositor", () => {
     const opening = make({ name: "test-deposit" }, chain({ pool: EMPTY }));
-    expect(opening.from).toEqual({ role: "treasury", address: TREASURY });
-    expect(opening.words[0]).toBe(
-      `10 USDG go into the pool. The shares go to the depositor, ${TREASURY}.`,
-    );
-    const [allow, deposit] = calls({ name: "test-deposit" }, chain({ pool: EMPTY }));
-    expect(allow).toEqual({
-      ...{ to: PINNED.usdg.address, functionName: "approve", args: [a.pool, 10_000_000n] },
-    });
-    // The opening deposit gives 1,000 shares to nobody; the rest must arrive to the unit.
-    expect(deposit).toMatchObject({ functionName: "deposit" });
-    expect(deposit?.args).toEqual([10_000_000n, TREASURY, 9_999_000n]);
+    expect(opening.from).toEqual({ role: "treasury", address: treasury.address });
+    expect(decoded(opening.transactions)).toEqual([
+      { to: PINNED.usdg.address, functionName: "approve", args: [a.pool, 10_000_000n] },
+      // The opening deposit gives 1,000 shares to nobody; the rest must arrive to the unit.
+      { to: a.pool, functionName: "deposit", args: [10_000_000n, treasury.address, 9_999_000n] },
+    ]);
+    expect(opening.words).toEqual([
+      `1. The pool (${a.pool}) may take up to 10 USDG from this Safe.`,
+      "2. 10 USDG go into the pool. At least 9.999 pool shares go to this Safe.",
+    ]);
   });
 
   test("the rest makes up the opening amount, and asks for 99% of today's shares", () => {
-    const [, deposit] = calls({ name: "fund" });
+    const deposited = (kind: Kind, state = chain()) => decoded(make(kind, state).transactions)[1];
     const rest = 5_000_000_000n - TESTED.freeCash;
     const least = (((rest * TESTED.supply) / TESTED.navDeposit) * 99n) / 100n;
-    expect(deposit?.args).toEqual([rest, TREASURY, least]);
-    const full = { ...TESTED, freeCash: 5_000_000_000n };
-    expect(() => make({ name: "fund" }, chain({ pool: full }))).toThrow("use --top-up");
-    const [, more] = calls({ name: "top-up", amount: 1_500_000_000n }, chain({ pool: full }));
-    expect(more?.args?.[0]).toBe(1_500_000_000n);
-    const broken = { ...TESTED, navDeposit: 0n };
-    expect(() => make({ name: "fund" }, chain({ pool: broken }))).toThrow("no value");
+    expect(deposited({ name: "fund" })?.args).toEqual([rest, treasury.address, least]);
+    const full = chain({ pool: { ...TESTED, freeCash: 5_000_000_000n } });
+    expect(() => make({ name: "fund" }, full)).toThrow("use --top-up");
+    expect(deposited({ name: "top-up", amount: 1_500_000_000n }, full)?.args[0]).toBe(
+      1_500_000_000n,
+    );
+    const broken = chain({ pool: { ...TESTED, navDeposit: 0n } });
+    expect(() => make({ name: "fund" }, broken)).toThrow("no value");
   });
 
-  test("a part of the test deposit comes back to the depositor", () => {
-    const pool = { ...TESTED, supply: 10_000_000n, navInstant: 10_025_000n };
-    const [back, ...more] = calls({ name: "test-withdrawal" }, chain({ pool }));
-    expect(more).toEqual([]);
+  const TEN: ChainState["pool"] = {
+    ...EMPTY,
+    ...{ supply: 10_000_000n, navInstant: 10_025_000n, navDeposit: 10_025_000n },
+    ...{ freeCash: 10_025_000n, shares: 9_999_000n },
+  };
+
+  test("a part of the test deposit comes back to the depositor, and its real value is said", () => {
+    const back = make({ name: "test-withdrawal" }, chain({ pool: TEN }));
     // Half of 10.025 USDG, less 1%.
-    expect(back).toEqual({
-      ...{ to: a.pool, functionName: "withdrawInstant", args: [5_000_000n, TREASURY, 4_962_375n] },
-    });
+    expect(decoded(back.transactions)).toEqual([
+      {
+        ...{ to: a.pool, functionName: "withdrawInstant" },
+        args: [5_000_000n, treasury.address, 4_962_375n],
+      },
+    ]);
+    expect(back.notes[0]).toContain("5.0125 USDG");
+    // After 5,000 USDG were booked, the same shares are worth much more.
+    const rich = { ...TEN, navInstant: 5_010_000_000n, freeCash: 5_010_000_000n };
+    const { notes } = make({ name: "test-withdrawal" }, chain({ pool: rich }));
+    expect(notes[0]).toContain("2,505 USDG");
     expect(() => make({ name: "test-withdrawal" }, chain({ pool: EMPTY }))).toThrow(
       "no test deposit",
     );
-    // A million shares stay in: a withdrawal below that is refused, with the way to leave for good.
-    const leaves = (supply: bigint) => () =>
-      make({ name: "test-withdrawal" }, chain({ pool: { ...pool, supply } }));
-    expect(leaves(6_000_000n)).not.toThrow();
-    expect(leaves(5_999_999n)).toThrow(/fewer than 1000000 shares.*use the queue/);
-    expect(leaves(5_000_000n)).toThrow("use the queue");
+  });
+
+  test("an instant withdrawal leaves a million shares and takes only free cash", () => {
+    const take = (shares: bigint, change: Partial<ChainState["pool"]> = {}) =>
+      make({ name: "withdraw", shares }, chain({ pool: { ...TEN, ...change }, config: null }));
+    const { from, transactions } = take(9_000_000n);
+    expect(from.address).toBe(treasury.address);
+    expect(decoded(transactions)[0]?.args.slice(0, 2)).toEqual([9_000_000n, treasury.address]);
+    expect(() => take(9_000_001n)).toThrow(/fewer than 1000000 shares.*--withdraw all/);
+    expect(() => take(4_000_000n, { shares: 3_000_000n })).toThrow("has 3 shares, not 4");
+    expect(() => take(5_000_000n, { freeCash: 5_012_499n })).toThrow("only 5.012499 USDG are free");
+    expect(() => take(5_000_000n, { freeCash: 5_012_500n })).not.toThrow();
+    // Whoever is in the queue comes before.
+    expect(() => take(5_000_000n, { queued: 5_012_501n })).toThrow("only 5.012499 USDG are free");
+  });
+
+  test("everything goes out through the queue, to the depositor", () => {
+    const all = make({ name: "withdraw", shares: "all" }, chain({ pool: TEN, config: null }));
+    expect(decoded(all.transactions)).toEqual([
+      { to: a.pool, functionName: "requestWithdraw", args: [9_999_000n, treasury.address] },
+    ]);
+    expect(all.words[0]).toContain("Their value will go to this Safe. This cannot be cancelled.");
+    expect(all.notes.join(" ")).toContain("an instant exit pays only from free cash");
+    const none = chain({ pool: { ...TEN, shares: 0n } });
+    expect(() => make({ name: "withdraw", shares: "all" }, none)).toThrow("no shares");
   });
 
   test("USDG that was sent with a plain transfer is booked once there are shares to take it", () => {
     const at = (pool: Partial<ChainState["pool"]>) =>
       chain({ pool: { ...TESTED, unbooked: 5_000_000_000n, ...pool } });
-    const [book, ...more] = calls({ name: "book" }, at({}));
-    expect(more).toEqual([]);
-    expect(book).toMatchObject({ to: a.pool, functionName: "bookTransfer" });
-    const { words, from } = make({ name: "book" }, at({}));
-    expect(words[0]).toStartWith("5,000 USDG that reached the pool by a plain transfer count");
-    expect(from.address).toBe(TREASURY);
+    const { transactions, from, notes } = make({ name: "book" }, at({}));
+    expect(decoded(transactions)).toEqual([{ to: a.pool, functionName: "bookTransfer", args: [] }]);
+    expect(notes).toEqual(["5,000 USDG are booked."]);
+    expect(from.address).toBe(treasury.address);
     expect(() => make({ name: "book" }, at({ supply: 1_000_000n }))).not.toThrow();
     for (const supply of [0n, 999_999n])
       expect(() => make({ name: "book" }, at({ supply }))).toThrow(
@@ -301,50 +451,138 @@ describe("the pool's money", () => {
     expect(() => make({ name: "book" }, at({ unbooked: 0n }))).toThrow("nothing to book");
   });
 
+  test("the bounty fund is filled up to the manifest's amount, never above", () => {
+    const fill = (bountyFund: bigint, of = m) =>
+      make({ name: "bounties" }, chain({ bountyFund }), of);
+    const target = BigInt(m.pool.bountyFund);
+    expect(decoded(fill(0n).transactions)).toEqual([
+      { to: PINNED.usdg.address, functionName: "approve", args: [a.router, target] },
+      { to: a.router, functionName: "fundBounty", args: [target] },
+    ]);
+    expect(decoded(fill(target - 1n).transactions)[1]?.args).toEqual([1n]);
+    for (const full of [target, target + 1n])
+      expect(() => fill(full)).toThrow("all that the manifest says");
+  });
+
   test("another depositor than the treasury signs for the pool; the bounties stay the treasury's", () => {
-    const other = manifest((raw) => (raw.pool.depositor = synthetic(0x21)));
+    const other = manifest((raw) => {
+      raw.pool.depositor = synthetic(0x21);
+    });
     const fund = make({ name: "fund" }, chain(), other);
     expect(fund.from).toEqual({ role: "owner", address: address(0x21) });
-    expect(fund.words[0]).toContain(address(0x21));
     const bounties = make({ name: "bounties" }, chain(), other);
-    expect(bounties.from).toEqual({ role: "treasury", address: TREASURY });
-    expect(bounties.transactions.map(({ to }) => to)).toEqual([PINNED.usdg.address, a.router]);
-    expect(bounties.words).toEqual(["5,000 USDG go into the fund that pays the bounties."]);
+    expect(bounties.from).toEqual({ role: "treasury", address: treasury.address });
   });
 });
 
-test("the guardian's batches stop and resume listing", () => {
-  for (const [name, paused] of [
-    ["pause", true],
-    ["resume", false],
-  ] as const) {
-    const batch = make({ name });
-    expect(batch.from.address).toBe(m.multisigs.guardian.address);
-    const data = batch.transactions[0]?.data as Hex;
-    expect(decodeFunctionData({ abi: marketFactoryAbi, data })).toEqual({
-      functionName: "setListingPaused",
-      args: [paused],
-    });
-  }
+describe("does the pool need money", () => {
+  const needs = dayNeeds(configured());
+  const says = (value: bigint) => poolAdvice(value * 1_000_000n, needs, 5_000_000_000n);
+
+  test("goes by its value, at the settings of the chain", () => {
+    expect(needs).toEqual({ needed: 4_060_000_000n, least: 2_800_000_000n });
+    const none = configured().assets.map((x) => ({ ...x, asset: { ...x.asset, listed: false } }));
+    expect(dayNeeds(configured(m, { assets: none })).needed).toBe(0n);
+  });
+
+  test("one line says it: nothing to do, or how much, up to the opening amount", () => {
+    expect(says(5_000n)).toBe(
+      "nothing to do: the pool is worth 5,000 USDG, and 4,060 USDG are enough",
+    );
+    expect(says(4_060n)).toStartWith("nothing to do");
+    expect(says(4_059n)).toMatch(/^Top up 941 USDG: .*--top-up 941$/);
+    expect(poolAdvice(4_059_999_999n, needs, 5_000_000_000n)).toStartWith("Top up 941 USDG");
+    expect(says(2_800n)).toStartWith("Top up 2,200 USDG");
+    expect(says(2_799n)).toMatch(/^NO DAY CAN BE LISTED below 2,800 USDG\. Top up 2,201 USDG/);
+    // Larger budgets than the opening amount carries.
+    const large = { needed: 7_250_000_000n, least: 5_000_000_000n };
+    expect(poolAdvice(6_000_000_000n, large, 5_000_000_000n)).toStartWith("Top up 1,250 USDG");
+  });
+});
+
+describe("the guardian's batches", () => {
+  test("stop and resume listing", () => {
+    for (const [name, paused] of [
+      ["pause", true],
+      ["resume", false],
+    ] as const) {
+      const batch = make({ name });
+      expect(batch.from.address).toBe(guardian.address);
+      expect(decoded(batch.transactions)).toEqual([
+        { to: a.factory, functionName: "setListingPaused", args: [paused] },
+      ]);
+    }
+  });
+
+  test("cancel a proposal, and the owner can do it as well", () => {
+    const id = keccak256("0x77");
+    const by = (who: "guardian" | "owner") =>
+      make({ name: "cancel", id, by: who }, chain({ config: null }));
+    expect(decoded(by("guardian").transactions)).toEqual([
+      { to: a.timelock, functionName: "cancel", args: [id] },
+    ]);
+    expect(by("guardian").from.address).toBe(guardian.address);
+    expect(by("owner").from.address).toBe(owner.address);
+    expect(by("owner").words).toEqual([
+      `1. Proposal ${id} is cancelled: nobody can execute it any more.`,
+    ]);
+  });
+
+  test("leave a day out, for one stock or for all", () => {
+    const day = "2027-03-10";
+    const skip = (name: "skip" | "unskip", ticker: string, on = day) =>
+      make({ name, ticker, day: on }, chain({ config: null }));
+    const one = skip("skip", "NVDA");
+    const id = calendar.dayIdOf(day);
+    expect(one.from.address).toBe(guardian.address);
+    expect(decoded(one.transactions)).toEqual([
+      {
+        to: a.factory,
+        functionName: "setSkip",
+        args: [[getAddress(m.assets.NVDA?.token as Address)], [id], true],
+      },
+    ]);
+    expect(one.words).toEqual(["1. NVDA is not listed for 2027-03-10."]);
+    expect(skip("skip", "all").words).toEqual([
+      "1. NVDA is not listed for 2027-03-10.",
+      "   TSLA is not listed for 2027-03-10.",
+      "   PLTR is not listed for 2027-03-10.",
+    ]);
+    expect(skip("unskip", "PLTR").words).toEqual(["1. PLTR can be listed again for 2027-03-10."]);
+    expect(() => skip("skip", "SPY")).toThrow("not in the manifest");
+    expect(() => skip("skip", "NVDA", "2027-03-13")).toThrow("no trading day");
+  });
 });
 
 describe("the order of the steps", () => {
-  const says = (kind: Kind, state: Partial<ChainState>, pending = 0) =>
-    outOfOrder(kind, chain(state), Array(pending).fill({ id: "0x" }));
+  const says = (kind: Kind, state: Partial<ChainState>, pending: Hex[] = []) =>
+    outOfOrder(
+      kind,
+      chain(state),
+      pending.map((id) => ({ id })),
+    );
+  const ID = keccak256("0x05");
 
   test("is held to", () => {
     const before = { delay: 0n, pool: EMPTY };
     expect(says({ name: "setup" }, before)).toBeNull();
-    expect(says({ name: "setup" }, {})).toContain("has run already");
-    expect(says({ name: "setup" }, before, 1)).toContain("cancel it before the setup");
-    for (const name of ["budgets", "final-delay", "fund", "test-deposit", "resume"] as const)
-      expect(says({ name }, before)).toContain("the setup comes before");
-    expect(says({ name: "pause" }, before, 1)).toBeNull();
-    expect(says({ name: "void", markets: [], reason: "" }, before, 1)).toBeNull();
-    for (const name of ["budgets", "final-delay", "tiers"] as const) {
-      expect(says({ name }, {})).toBeNull();
-      expect(says({ name }, {}, 1)).toContain("a proposal is pending");
+    expect(says({ name: "setup" }, {})).toContain("--correct changes single settings");
+    expect(says({ name: "setup" }, before, [ID])).toContain("cancel it before the setup");
+    const correct = { name: "correct", budgets: "canary" } as const;
+    const raise = { name: "budgets", budgets: "launch" } as const;
+    const early: Kind[] = [
+      ...(["final-delay", "fund", "test-deposit", "resume", "bounties"] as const).map((name) => ({
+        name,
+      })),
+      ...[correct, raise],
+    ];
+    for (const kind of early) expect(says(kind, before)).toContain("the setup comes before");
+    for (const kind of [correct, raise, { name: "final-delay" }, { name: "tiers" }] as Kind[]) {
+      expect(says(kind, {})).toBeNull();
+      expect(says(kind, {}, [ID])).toContain("a proposal is pending");
     }
+    expect(says({ name: "resume" }, {})).toBeNull();
+    expect(says({ name: "resume" }, {}, [ID])).toContain("before listing goes on");
     expect(says({ name: "test-deposit" }, { pool: EMPTY })).toBeNull();
     expect(says({ name: "test-deposit" }, {})).toContain("is done");
     expect(says({ name: "fund" }, { pool: EMPTY })).toContain("make the test deposit");
@@ -352,102 +590,20 @@ describe("the order of the steps", () => {
       "make the test deposit",
     );
     const untouched = { ...TESTED, supply: 10_000_000n };
-    expect(says({ name: "fund" }, { pool: untouched })).toContain(
-      "take a part of the test deposit back",
-    );
+    expect(says({ name: "fund" }, { pool: untouched })).toContain("a part of the test deposit");
     expect(says({ name: "fund" }, {})).toBeNull();
   });
-});
 
-describe("the file for Safe's Transaction Builder", () => {
-  const { transactions, words, from } = make({ name: "final-delay" });
-  const file = builderFile("final-delay", words, from.address, transactions, 1_798_000_000_000);
-
-  test("is for this chain and this Safe, and carries plain calls", () => {
-    expect(file).toMatchObject({ version: "1.0", chainId: "4663" });
-    expect(file.meta.createdFromSafeAddress).toBe(from.address);
-    expect(file.meta.description).toBe("The timelock's delay becomes 48 h.");
-    expect(file.transactions).toEqual([
-      {
-        ...{ to: a.timelock, value: "0", data: transactions[0]?.data as Hex },
-        ...{ contractMethod: null, contractInputsValues: null },
-      },
-    ]);
-  });
-
-  test("has the checksum that the builder works out", () => {
-    // Its own way of writing the file down (safe-global/safe-react-apps, tx-builder, src/lib/checksum.ts).
-    const write = (json: unknown): string => {
-      if (Array.isArray(json)) return `[${json.map((el) => write(el)).join(",")}]`;
-      if (typeof json === "object" && json !== null) {
-        let acc = "";
-        const keys = Object.keys(json).sort();
-        acc += `{${JSON.stringify(keys)}`;
-        for (const key of keys) acc += `${write((json as Record<string, unknown>)[key])},`;
-        return `${acc}}`;
-      }
-      return `${JSON.stringify(json)}`;
-    };
-    const { checksum, ...meta } = file.meta;
-    const text = write({ ...file, meta: { ...meta, name: null } });
-    expect(checksum).toBe(keccak256(stringToHex(text)));
-    // After a trip through JSON as well, which is how the builder sees it.
-    const read = JSON.parse(JSON.stringify(file));
-    delete read.meta.checksum;
-    expect(keccak256(stringToHex(write({ ...read, meta: { ...read.meta, name: null } })))).toBe(
-      checksum,
-    );
-  });
-});
-
-describe("proposals that wait in the timelock", () => {
-  type State = 0 | 1 | 2 | 3;
-  const at = a.timelock;
-  /** Proposals by block, behind a provider that takes ranges of `longest` blocks at most. */
-  const node = (proposals: [block: number, id: Hex, state: State][], longest = Infinity) => {
-    const asked: [bigint, bigint][] = [];
-    const client = {
-      getLogs: async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
-        if (Number(toBlock - fromBlock) + 1 > longest) throw new Error("range too long");
-        asked.push([fromBlock, toBlock]);
-        return proposals
-          .filter(([block]) => block >= fromBlock && block <= toBlock)
-          .map(([, id]) => ({ args: { id } }));
-      },
-      readContract: async ({ functionName, args }: { functionName: string; args: [Hex] }) =>
-        functionName === "readyTimestamp" ? 77n : proposals.find(([, id]) => id === args[0])?.[2],
-    };
-    return { client: client as never, asked };
-  };
-
-  test("are found, and done or cancelled ones are not", async () => {
-    const all: [number, Hex, State][] = [
-      [10, "0x01", 3],
-      [11, "0x02", 0],
-      [500, "0x03", 1],
-      [999, "0x04", 2],
+  test("never stands in the way of an emergency", () => {
+    const always: Kind[] = [
+      { name: "pause" },
+      { name: "void", markets: [], reason: "" },
+      { name: "withdraw", shares: "all" },
+      { name: "skip", ticker: "all", day: "2027-03-10" },
+      { name: "cancel", id: ID, by: "guardian" },
     ];
-    const { client } = node(all);
-    expect(await pendingProposals(client, at, 10n, 999n)).toEqual([
-      { id: "0x03", ready: 77n },
-      { id: "0x04", ready: 77n },
-    ]);
-  });
-
-  test("are looked for in every block, however short the provider's ranges are", async () => {
-    const all = [10, 137, 138, 999].map((b, i): [number, Hex, State] => [b, `0x0${i}`, 1]);
-    for (const longest of [Infinity, 1_000, 100, 7, 1]) {
-      const { client, asked } = node(all, longest);
-      expect(await proposedIds(client, at, 10n, 999n)).toEqual(all.map(([, id]) => id));
-      let next = 10n;
-      for (const [from, to] of asked) {
-        expect(from).toBe(next);
-        next = to + 1n;
-      }
-      expect(next).toBe(1_000n);
-    }
-    // One that answers nothing is an error, never "nothing pending".
-    await expect(proposedIds(node(all, 0).client, at, 10n, 999n)).rejects.toThrow("too long");
+    for (const kind of always) expect(says(kind, { delay: 0n, pool: EMPTY }, [ID])).toBeNull();
+    expect(says({ name: "cancel", id: HASH, by: "owner" }, {}, [ID])).toContain("is pending");
   });
 });
 
@@ -463,15 +619,14 @@ describe("a guardian void", () => {
 
   test("is signed by the guardian, one call for each market, with the hash of the exact text", () => {
     const { from, transactions, words } = make({ name: "void", markets: [x, y], reason: REASON });
-    expect(from.address).toBe(m.multisigs.guardian.address);
+    expect(from.address).toBe(guardian.address);
     // `cast keccak "<the text>"`, which docs/guardian-voids.md tells readers to run.
     const hash = keccak256(new TextEncoder().encode(REASON));
-    const abi = marketFactoryAbi;
-    expect(transactions.map(({ data }) => decodeFunctionData({ abi, data }))).toEqual(
-      [x, y].map((at) => ({ functionName: "guardianVoid", args: [at, hash] })) as never,
+    expect(decoded(transactions)).toEqual(
+      [x, y].map((at) => ({ to: a.factory, functionName: "guardianVoid", args: [at, hash] })),
     );
-    expect(transactions.every(({ to }) => to === a.factory)).toBe(true);
     expect(words).toHaveLength(2);
+    expect(words[1]).toContain(hash);
   });
 
   test("gives the entry for the public list, and the time that is left", () => {
@@ -506,40 +661,305 @@ describe("a guardian void", () => {
     expect(reasonProblem("a".repeat(500))).toBeNull();
     expect(reasonProblem("a".repeat(501))).toContain("longer");
   });
+});
+
+describe("the file for Safe's Transaction Builder", () => {
+  const { transactions, words, from } = make({ name: "test-deposit" }, chain({ pool: EMPTY }));
+  const file = builderFile(
+    "Closari test-deposit",
+    words,
+    from.address,
+    transactions,
+    1_798_000_000_000,
+  );
+  /** A trip through JSON, which is how the app and launch:read see it. */
+  const text = JSON.stringify(file);
+
+  test("is for this chain and this Safe, and shows functions, names and amounts", () => {
+    expect(file).toMatchObject({ version: "1.0", chainId: "4663" });
+    expect(file.meta.createdFromSafeAddress).toBe(treasury.address);
+    expect(file.transactions[1]).toMatchObject({
+      ...{ to: a.pool, value: "0", data: null },
+      contractMethod: { name: "deposit", payable: false },
+      contractInputsValues: {
+        ...{ assets: "10000000", receiver: treasury.address, minShares: "9999000" },
+      },
+    });
+  });
+
+  test("every kind of call comes out of the file as it went in", () => {
+    const config = configured(m, { listingBounty: 0n });
+    const market = address(0x81);
+    const kinds: Kind[] = [
+      ...(["fund", "bounties", "pause", "resume", "test-withdrawal", "final-delay"] as const).map(
+        (name) => ({ name }),
+      ),
+      { name: "top-up", amount: 1_500_000_000n },
+      { name: "withdraw", shares: "all" },
+      { name: "cancel", id: HASH, by: "guardian" },
+      { name: "skip", ticker: "all", day: "2027-03-10" },
+      { name: "void", markets: [market], reason: "a" },
+      { name: "correct", budgets: "canary" },
+    ];
+    const pool = {
+      ...TESTED,
+      ...{ supply: 10_000_000n, freeCash: 10_000_000n, shares: 9_999_000n },
+    };
+    for (const kind of kinds) {
+      const batch = make(kind, chain({ config, pool }));
+      const made = builderFile("x", [], batch.from.address, batch.transactions, 0);
+      const calls = (JSON.parse(JSON.stringify(made)) as typeof made).transactions.map(callOf);
+      expect(calls).toEqual(batch.transactions.map(({ to, data }) => ({ to, data })));
+    }
+  });
+
+  test("has the checksum that the builder works out", () => {
+    // Its own way of writing the file down (safe-global/safe-wallet-monorepo, tx-builder, src/lib/checksum.ts).
+    const write = (json: unknown): string => {
+      if (Array.isArray(json)) return `[${json.map((el) => write(el)).join(",")}]`;
+      if (typeof json === "object" && json !== null) {
+        let acc = "";
+        const keys = Object.keys(json).sort();
+        acc += `{${JSON.stringify(keys)}`;
+        for (const key of keys) acc += `${write((json as Record<string, unknown>)[key])},`;
+        return `${acc}}`;
+      }
+      return `${JSON.stringify(json)}`;
+    };
+    const read = JSON.parse(text);
+    delete read.meta.checksum;
+    const own = write({ ...read, meta: { ...read.meta, name: null } });
+    expect(keccak256(stringToHex(own))).toBe(file.meta.checksum);
+  });
+
+  test("is read by a signer in the words that were printed when it was written", () => {
+    const read = readBatchFile(text, a);
+    expect(read.words).toEqual(words);
+    expect(read).toMatchObject({ safe: treasury.address, isRehearsal: false });
+    for (const kind of [
+      { name: "correct", budgets: "launch" },
+      { name: "final-delay" },
+    ] as Kind[]) {
+      const batch = make(kind, chain({ config: configured(m, { fees: [1, 2] }) }));
+      const made = builderFile("x", [], batch.from.address, batch.transactions, 0);
+      expect(readBatchFile(JSON.stringify(made), a).words).toEqual(batch.words);
+    }
+    expect(Object.keys(pinnedStocks())).toContain("NVDA");
+  });
+
+  test("a rehearsal's file shows that the shares would go to somebody else", () => {
+    const other = { ...file, meta: { ...file.meta, createdFromSafeAddress: address(0x66) } };
+    const made = builderFile("REHEARSAL Closari fund", [], address(0x66), transactions, 0);
+    expect(made.transactions).toEqual(other.transactions);
+    const read = readBatchFile(JSON.stringify(made), a);
+    expect(read.isRehearsal).toBe(true);
+    expect(read.words[1]).toContain(`go to ANOTHER ACCOUNT (${treasury.address})`);
+  });
+
+  test("is refused when it was changed, is for another chain or sends ETH", () => {
+    expect(() => readBatchFile(text.replace("10000000", "90000000"), a)).toThrow("was changed");
+    expect(() => readBatchFile("{}", a)).toThrow("no file of launch:batch");
+    expect(() => readBatchFile("not JSON", a)).toThrow("no file of launch:batch");
+    const again = (change: (f: typeof file) => void) => {
+      const copy = JSON.parse(text) as typeof file;
+      change(copy);
+      const { checksum: _, ...meta } = copy.meta;
+      const body = { ...copy, meta: { ...meta, checksum: checksumOf(copy) } };
+      return JSON.stringify(body);
+    };
+    const eth = again((f) => {
+      (f.transactions[0] as { value: string }).value = "1";
+    });
+    expect(() => readBatchFile(eth, a)).toThrow("sends ETH");
+    const other = again((f) => {
+      f.chainId = "1";
+    });
+    expect(() => readBatchFile(other, a)).toThrow("for chain 1");
+  });
+
+  test("a plain transfer and an unknown contract stand out", () => {
+    const send = (to: Address, data: Hex) =>
+      readBatchFile(JSON.stringify(builderFile("x", [], treasury.address, [{ to, data }], 0)), a)
+        .words[0];
+    const amount = `${pad32(a.pool)}${5_000_000_000n.toString(16).padStart(64, "0")}`;
+    expect(send(PINNED.usdg.address, `0xa9059cbb${amount}`)).toMatch(
+      /^1\. A PLAIN TRANSFER of 5,000 USDG to the pool \(0x/,
+    );
+    expect(send(address(0x66), "0x12345678")).toContain("AN UNKNOWN CALL");
+  });
+
+  test("of a rehearsal is found in the folder of the real ones", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "closari-files-"));
+    expect(misplacedRehearsals(join(folder, "none"))).toEqual([]);
+    await Bun.write(join(folder, "input.json"), "{}");
+    await Bun.write(join(folder, "fund.json"), text);
+    expect(misplacedRehearsals(folder)).toEqual([]);
+    const made = builderFile("REHEARSAL Closari fund", [], address(0x66), transactions, 0);
+    await Bun.write(join(folder, "fund.json"), JSON.stringify(made));
+    expect(misplacedRehearsals(folder)).toEqual(["fund.json"]);
+  });
+});
+
+describe("the trial file", () => {
+  const SAFE = getAddress(synthetic(0x5a));
+  test("moves nothing: 0 ETH to the Safe itself, and a permission to spend 0 USDG", () => {
+    const [toItself, approve] = tryCalls(SAFE);
+    expect(toItself).toEqual({ to: SAFE, data: "0x" });
+    expect(decoded([approve as Transaction])).toEqual([
+      { to: PINNED.usdg.address, functionName: "approve", args: [SAFE, 0n] },
+    ]);
+    const made = builderFile("try", [], SAFE, tryCalls(SAFE), 0);
+    expect(made.transactions.map(({ value }) => value)).toEqual(["0", "0"]);
+    expect(readBatchFile(JSON.stringify(made), null).words).toEqual([
+      "1. 0 ETH go from this Safe to itself: nothing changes.",
+      "2. This Safe may take up to 0 USDG from this Safe.",
+    ]);
+    expect(trySteps(SAFE)).toHaveLength(3);
+  });
+
+  test("is refused for one of the launch's multisigs", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "closari-try-")), "manifest.json");
+    await Bun.write(path, JSON.stringify(completeJson()));
+    for (const { address: at } of Object.values(m.multisigs))
+      await expect(makeTry(at, () => {}, { LAUNCH_MANIFEST: path })).rejects.toThrow("throwaway");
+  });
 
   test("its command line", () => {
-    const read = (...argv: string[]) => parseBatchArgs(argv);
-    expect(read("--void", `${x},${y},${x}`, "--reason", REASON)).toEqual({
-      kind: { name: "void", markets: [getAddress(x), getAddress(y)], reason: REASON },
-      manifest: undefined,
-    });
-    expect(read("--void", x)).toContain("the reason is empty");
-    expect(read("--void", x, "--reason")).toContain("the reason is empty");
-    expect(read("--void", x, "--reason", "a_b")).toContain("may not hold");
-    for (const wrong of ["", "0x12", `${x},`])
-      expect(read("--void", wrong, "--reason", REASON)).toContain("address of a market");
-    expect(read("--pause", "--reason", REASON)).toContain("goes with --void");
+    expect(parseTry(["--setup"])).toBeNull();
+    expect(parseTry(["--try", "--safe", SAFE])).toEqual({ safe: SAFE });
+    for (const wrong of [["--try"], ["--try", "--safe", "0x1"], ["--try", "--setup", SAFE]])
+      expect(parseTry(wrong)).toContain("usage");
+    expect(parseTry(["--try", "--safe", SAFE, "--setup"])).toContain("usage");
+  });
+});
+
+describe("proposals in the timelock", () => {
+  type State = 0 | 1 | 2 | 3;
+  type Event = [block: number, id: Hex, state: State];
+  const at = a.timelock;
+  /** Proposals by block, and those executed 5 blocks later, behind a provider with ranges of `longest` blocks at most. */
+  const node = (proposals: Event[], longest = Number.POSITIVE_INFINITY) => {
+    const asked: [bigint, bigint][] = [];
+    const client = {
+      getLogs: async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
+        if (Number(toBlock - fromBlock) + 1 > longest) throw new Error("range too long");
+        asked.push([fromBlock, toBlock]);
+        const inside = (block: number) => block >= fromBlock && block <= toBlock;
+        const log = (eventName: string, id: Hex) => ({
+          eventName,
+          args: { id, executionData: "0x" },
+        });
+        return proposals.flatMap(([block, id, state]) => [
+          ...(inside(block) ? [log("Proposed", id)] : []),
+          ...(state === 3 && inside(block + 5) ? [log("Executed", id)] : []),
+        ]);
+      },
+      readContract: async ({ functionName, args }: { functionName: string; args: [Hex] }) =>
+        functionName === "readyTimestamp" ? 77n : proposals.find(([, id]) => id === args[0])?.[2],
+    };
+    return { client: client as never, asked };
+  };
+  const ids = (list: Operation[]) => list.map(({ id }) => id);
+
+  test("that somebody can still execute are found, and done or cancelled ones are not", async () => {
+    const { client } = node([
+      [10, "0x01", 3],
+      [11, "0x02", 0],
+      [500, "0x03", 1],
+      [999, "0x04", 2],
+    ]);
+    const { proposed, executed } = await operations(client, at, 10n, 999n);
+    expect(await stillPending(client, at, proposed, 999n)).toEqual([
+      { id: "0x03", ready: 77n },
+      { id: "0x04", ready: 77n },
+    ]);
+    expect(ids(executed)).toEqual(["0x01"]);
+  });
+
+  test("are looked for in every block, however short the provider's ranges are", async () => {
+    const all = [10, 137, 138, 990].map((b, i): Event => [b, `0x0${i}`, i % 2 ? 3 : 1]);
+    for (const longest of [Number.POSITIVE_INFINITY, 1_000, 100, 7, 1]) {
+      const { client, asked } = node(all, longest);
+      const { proposed, executed } = await operations(client, at, 10n, 999n);
+      expect(ids(proposed)).toEqual(all.map(([, id]) => id));
+      expect(ids(executed)).toEqual(["0x01", "0x03"]);
+      let next = 10n;
+      for (const [from, to] of asked) {
+        expect(from).toBe(next);
+        next = to + 1n;
+      }
+      expect(next).toBe(1_000n);
+    }
+    // One that answers nothing is an error, never "nothing pending".
+    await expect(operations(node(all, 0).client, at, 10n, 999n)).rejects.toThrow("too long");
+  });
+
+  test("that were executed and that no file had are named", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "closari-noted-")), "4663-proposals.json");
+    expect(readNoted(path)).toEqual([]);
+    const note = (id: Hex, step = "setup") =>
+      noteProposal(path, { id, step, manifestHash: HASH, words: [] });
+    note("0x01");
+    note("0x02");
+    note("0x01", "again");
+    expect(readNoted(path).map(({ id, step }) => [id, step])).toEqual([
+      ["0x02", "setup"],
+      ["0x01", "again"],
+    ]);
+    const executed = (["0x01", "0x03"] as Hex[]).map((id) => ({ id, executionData: "0x" as Hex }));
+    expect(ids(strangers(executed, readNoted(path)))).toEqual(["0x03"]);
+    expect(ids(strangers(executed, []))).toEqual(["0x01", "0x03"]);
   });
 });
 
 test("the command lines", () => {
+  const read = (...argv: string[]) => parseBatchArgs(argv);
   const kind = (...argv: string[]) => {
-    const parsed = parseBatchArgs(argv);
+    const parsed = read(...argv);
     return typeof parsed === "string" ? parsed : parsed.kind;
   };
   for (const name of ["setup", "final-delay", "test-deposit", "test-withdrawal", "fund"] as const)
     expect(kind(`--${name}`)).toEqual({ name });
-  expect(kind("--budgets", "canary")).toEqual({ name: "setup" });
-  expect(kind("--budgets", "launch")).toEqual({ name: "budgets" });
+  for (const name of ["budgets", "correct"] as const)
+    for (const budgets of ["canary", "launch"] as const)
+      expect(kind(`--${name}`, budgets)).toEqual({ name, budgets });
+  expect(kind("--budgets")).toContain("canary or launch");
   expect(kind("--only", "tiers")).toEqual({ name: "tiers" });
   expect(kind("--top-up", "1500")).toEqual({ name: "top-up", amount: 1_500_000_000n });
   for (const wrong of ["0", "1500000000", "1,500", "1.5", "-3", ""])
     expect(kind("--top-up", wrong)).toContain("whole USDG");
-  expect(kind("--budgets")).toContain("canary or launch");
+  expect(kind("--withdraw", "1500.25")).toEqual({ name: "withdraw", shares: 1_500_250_000n });
+  expect(kind("--withdraw", "all")).toEqual({ name: "withdraw", shares: "all" });
+  for (const wrong of ["", "1,500", "1.1234567", "-1", "ALL"])
+    expect(kind("--withdraw", wrong)).toContain("a number of pool shares");
+  expect(kind("--withdraw", "0")).toContain("more than 0");
+  const id = `0x${"AB".repeat(32)}`;
+  const cancel = { name: "cancel", id: id.toLowerCase() as Hex } as const;
+  expect(kind("--cancel", id)).toEqual({ ...cancel, by: "guardian" });
+  expect(kind("--cancel", id, "--by", "owner")).toEqual({ ...cancel, by: "owner" });
+  expect(kind("--cancel", id, "--by", "treasury")).toContain("owner or guardian");
+  expect(kind("--pause", "--by", "owner")).toContain("--by goes with --cancel");
+  expect(kind("--cancel", "0x12")).toContain("the id of a proposal");
+  const skip = { ticker: "NVDA", day: "2027-03-10" };
+  expect(kind("--skip", "NVDA", "2027-03-10")).toEqual({ name: "skip", ...skip });
+  expect(kind("--unskip", "all", "2027-03-10")).toEqual({ name: "unskip", ...skip, ticker: "all" });
+  for (const wrong of [["NVDA"], ["2027-03-10", "NVDA"], ["nvda", "2027-03-10"], ["NVDA", "10.3."]])
+    expect(kind("--skip", ...wrong)).toContain("takes a ticker, or all, and a day");
+
+  const [x, y] = [address(0x81), address(0x82)];
+  expect(kind("--void", `${x},${y},${x}`, "--reason", "closed")).toEqual({
+    ...{ name: "void", markets: [getAddress(x), getAddress(y)], reason: "closed" },
+  });
+  expect(kind("--void", x)).toContain("the reason is empty");
+  expect(kind("--void", x, "--reason", "a_b")).toContain("may not hold");
+  for (const wrong of ["", "0x12", `${x},`])
+    expect(kind("--void", wrong, "--reason", "a")).toContain("address of a market");
+  expect(kind("--pause", "--reason", "a")).toContain("goes with --void");
+
   expect(kind("--tiers")).toContain("unknown argument");
   expect(kind("--setup", "--fund")).toContain("one thing");
   expect(kind()).toContain("one thing");
-  expect(parseBatchArgs(["--fund", "--manifest", "m.json"])).toMatchObject({ manifest: "m.json" });
+  expect(read("--fund", "--manifest", "m.json")).toMatchObject({ manifest: "m.json" });
 
   expect(parsePhase([])).toEqual({ phase: { budgets: "canary", delay: "launch" } });
   expect(parsePhase(["--budgets", "launch", "--delay", "final", "--manifest", "x"])).toEqual({
@@ -548,3 +968,5 @@ test("the command lines", () => {
   for (const wrong of [["--delay", "48h"], ["--budgets"], ["--x", "y"]])
     expect(parsePhase(wrong)).toContain("usage");
 });
+
+const pad32 = (x: Address) => x.slice(2).toLowerCase().padStart(64, "0");

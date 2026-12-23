@@ -675,12 +675,7 @@ describe("the example", () => {
       "Production domains": ["service.domains.site", "service.domains.api", "service.domains.mcp"],
       "RPC providers": ["service.rpcProviders.primary", "service.rpcProviders.secondary"],
       "Host switch-over and hot spare": ["signoffs.hostSwitchOver.by", "service.hotSpare"],
-      "Keeper, spare and relayer ETH; bounty fund": [
-        "service.keeper.fundingWei",
-        "service.keeper.spareFundingWei",
-        "service.relayer.fundingWei",
-        "pool.bountyFund",
-      ],
+      "Keeper, spare and relayer ETH; bounty fund": ["service.keeper.spareFundingWei"],
       "Alert routes, uptime provider, backup target": [
         "service.alerts.onCall",
         "service.alerts.uptimeProvider",
@@ -2149,14 +2144,14 @@ describe("the schema file and the command", () => {
         "  pool.openingAmount: 50,000,000,000,000,000 USDG",
         "  assets.NVDA.budgetAbove: 250 USDG",
         "  canary.budgetRange: 140 USDG",
-        "  service.relayer.dailyGasWei: 0.3 ETH",
-        "  service.keeper.fundingWei: 0.5 ETH",
+        "  service.relayer.dailyGasWei: 0.005 ETH",
+        "  service.keeper.fundingWei: 0.1 ETH",
       ])
         expect(printed).toContain(line);
       // The example's placeholders are listed as problems, not as amounts.
       const example = call("--check", EXAMPLE_PATH).text;
       expect(example).toContain("  bounties.close: 2 USDG\n");
-      expect(example).not.toMatch(/^ {2}pool\.bountyFund/m);
+      expect(example).not.toMatch(/^ {2}service\.keeper\.spareFundingWei/m);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

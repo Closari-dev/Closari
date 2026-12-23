@@ -27,6 +27,13 @@ import chainPins from "../../contracts/config/chain.4663.json";
 import { ciProblem } from "./ci.ts";
 import { checkCode, deployValues, type Mismatch, stakingCodeHash } from "./code.ts";
 import {
+  DEPLOYED_PATH,
+  FILES,
+  LOCAL_DEPLOYED_PATH,
+  misplacedRehearsals,
+  notedPath,
+} from "./files.ts";
+import {
   broadcastFolder,
   buildFolder,
   buildPlain,
@@ -51,7 +58,7 @@ import {
   PREDICTED_PATH,
   type Prediction,
   predict,
-  readPrediction,
+  readPredictions,
   type Step,
   samePrediction,
   writeJson,
@@ -77,10 +84,6 @@ const USAGE = `usage: bun run launch:deploy [--staking] [--continue] [--manifest
          --unlocked only on a local anvil node
        --staking deploys ClsrStaking from the staking deployer, once $CLSR is in the manifest
        without --manifest it reads the file named by LAUNCH_MANIFEST`;
-
-export const DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/4663.json");
-/** What a rehearsal writes: never the file that names the real contracts. */
-export const LOCAL_DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/local/4663.json");
 
 export type StakingRecord = {
   token: Address;
@@ -160,8 +163,8 @@ export type Repository = {
   changed: string;
   /** What CI says about the commit: null when it accepted it. */
   ci: () => Promise<string | null>;
-  /** The committed prediction; null when there is none. */
-  prediction: Prediction | null;
+  /** The committed predictions, of the deployer and of a spare one. */
+  predictions: readonly Prediction[];
   codeHashes: CodeHashes;
   /** Where a live deploy is recorded. */
   recordPath: string;
@@ -177,7 +180,7 @@ export function readRepository(): Repository {
     commit,
     changed: git("status", "--porcelain"),
     ci: () => ciProblem(git("remote", "get-url", "origin"), commit),
-    prediction: existsSync(PREDICTED_PATH) ? readPrediction() : null,
+    predictions: existsSync(PREDICTED_PATH) ? readPredictions() : [],
     codeHashes: committedHashes(),
     recordPath: DEPLOYED_PATH,
   };
@@ -216,17 +219,17 @@ const ONLY_UNLOCKED = "--unlocked works only on a local anvil node";
 export function liveProblem(
   signer: readonly string[],
   prediction: Prediction,
-  repository: Pick<Repository, "changed" | "prediction">,
+  repository: Pick<Repository, "changed" | "predictions">,
 ): string | null {
   if (signer.includes("--unlocked")) return ONLY_UNLOCKED;
-  if (!repository.prediction)
+  if (repository.predictions.length === 0)
     return "no contracts/deployments/4663.predicted.json: run bun run launch:predict, review it and commit it";
-  if (!samePrediction(repository.prediction, prediction))
+  if (!repository.predictions.some((reviewed) => samePrediction(reviewed, prediction)))
     return "contracts/deployments/4663.predicted.json is of other deployers than the manifest's";
   // The record of the main deploy may still wait for its commit when staking follows.
   const open = repository.changed
     .split("\n")
-    .filter((line) => line && !line.endsWith("contracts/deployments/4663.json"));
+    .filter((line) => line && !/contracts\/deployments\/4663(-proposals)?\.json$/.test(line));
   return open.length
     ? `commit this before a broadcast, so that it can be traced:\n${open.join("\n")}`
     : null;
@@ -337,6 +340,11 @@ export async function deploy(
   const { staking, goesOn, broadcast, signer } = options;
   const surroundings = environmentProblem(process.env, existsSync(join(CONTRACTS_DIR, ".env")));
   if (surroundings) throw new Error(surroundings);
+  const misplaced = misplacedRehearsals(join(CONTRACTS_DIR, FILES.live));
+  if (misplaced.length)
+    throw new Error(
+      `delete ${misplaced.join(", ")} from contracts/${FILES.live}: they come from a rehearsal, and somebody could sign them`,
+    );
   const { manifest, hash } = readManifest(options.manifest);
   const url = process.env[manifest.chain.rpcEnv];
   if (!url) throw new Error(`${manifest.chain.rpcEnv} is not set`);
@@ -371,7 +379,8 @@ export async function deploy(
   const sent = progress.steps;
   const recordPath = mode === "local" ? LOCAL_DEPLOYED_PATH : repository.recordPath;
   // A rehearsal that starts anew has no use for the record of the one before.
-  if (mode === "local" && !staking && sent === 0) rmSync(recordPath, { force: true });
+  if (mode === "local" && !staking && sent === 0)
+    for (const path of [recordPath, notedPath(recordPath)]) rmSync(path, { force: true });
   const recorded = existsSync(recordPath) ? readDeployment(recordPath) : null;
   if (recorded && !samePrediction(recorded, prediction))
     throw new Error(`${recordPath} is the record of another deploy: move it away`);

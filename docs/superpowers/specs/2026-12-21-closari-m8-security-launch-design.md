@@ -585,13 +585,15 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   creates at nonce 0. `DeployStaking.s.sol` (`bun run launch:deploy --staking`) puts `ClsrStaking` there once the token exists,
   right after the main deploy or later. Its code hash is compared with this build's and written to `4663.json`.
 - **Prediction.** `bun run launch:predict` writes `contracts/deployments/4663.predicted.json` from the two deployer addresses;
-  it is reviewed and committed before the broadcast. After it, the code on the chain is compared with this build, the script's
+  it is reviewed and committed before the broadcast. `--spare <address>` adds the prediction of a second fresh deployer, so
+  that a failed transaction, which uses a deployer up, costs no second wait for CI. After it, the code on the chain is compared with this build, the script's
   checks run once more on the chain, and every transaction is found there by the deployer's nonce (success, address). Only
   then `4663.json` is written: addresses, the opening block, transaction hashes, the commit and the manifest's sha256.
 - **The build.** `contracts/deployments/code-hashes.json` holds the hashes of every contract and of the two scripts. CI builds each
   commit from the lockfile and fails when the file says anything else. The command compares its own build with the file, and the
   linked code with that build, before anything is sent. A live broadcast also asks GitHub whether CI has accepted exactly this
-  commit, and stops when it has not or when that cannot be read. Forge gets a clean environment; a `FOUNDRY_*` variable or
+  commit, and stops when it has not or when that cannot be read. It asks by the repository's number, which a new name or
+  owner does not change. Forge gets a clean environment; a `FOUNDRY_*` variable or
   a `contracts/.env` stops the command.
 - **Sending.** Without `--broadcast` the command only simulates. With it, a phrase is typed in full on every chain with the id
   4663, a local one too; for staking it names the token. A chain that is not a local anvil node also asks for the committed
@@ -617,6 +619,14 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   the chain, tries the calls on a copy of it, runs every check of §8.4 on the result, and writes no file when one fails. It
   says what each call does in the words of the alert that a proposal raises, and refuses a step that comes too early or
   twice. It sends nothing.
+- **Every signer reads the file.** `bun run launch:read <file>` says the same lines from the file alone, on the signer's own
+  computer: the Safe it is for, and the contract, function and amounts of each call. It refuses a file that was changed
+  since it was written. In Safe's app the calls with single values, the money's among them, show their function and
+  arguments. A rehearsal writes to another folder (`contracts/launch-rehearsal`) with "REHEARSAL" in the title, and no deploy
+  starts while such a file lies in `contracts/launch`.
+- `--try --safe <address>` writes a file with two calls that change nothing. Before the launch the signers of each multisig
+  execute it with a throwaway Safe of the same owners and threshold: the guardian and the depositor are final once deployed,
+  and nothing else would show in time that they cannot sign.
 - `--setup`, for the owner multisig: one ERC-7821 batch in the timelock with the calendar from the setup day to the end of the
   last quarter, every asset, the template, fees, bounties, staking tiers (only once staking is live), pool limits and the
   listing bounty, and last `Timelock.setMinDelay(launchDelaySeconds)`. `propose` and `execute` are one transaction of the
@@ -628,17 +638,24 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   is made. A proposal left over from the setup stays executable at once, by anyone, whatever the delay is later. So nothing
   else is proposed while the delay is 0, and after both delay changes the check asks that no proposal is pending. The
   owner or the guardian multisig cancels one that is.
-- Later, for the owner: `--budgets launch`, `--final-delay` and `--only tiers`. Each writes two files: the proposal, and the
-  execution that anybody can send once the delay is over.
+- Later, for the owner: `--budgets launch` and back with `--budgets canary`, `--final-delay`, `--only tiers`, and `--correct
+  <canary|launch>`, which compares every setting with the chain and proposes only what differs from the manifest. Each writes
+  the proposal, and the execution that anybody can send once the delay is over, as a file and as a `cast send` line.
 - **The pool's money** (M9 H11, H12), for the depositor: `--test-deposit` (10 USDG), `--test-withdrawal` (half of it back),
-  `--fund` (the rest of the opening amount), later `--top-up <USDG>`; for the treasury: `--bounties`. A deposit is approve and
+  `--fund` (the rest of the opening amount), later `--top-up <USDG>`; for the treasury: `--bounties`, which fills the
+  bounty fund up to the manifest's amount and never above, since nothing takes it out again. A deposit is approve and
   `deposit` with the depositor as the receiver, and asks for at least 99% of today's shares. The steps are held to this order.
   A withdrawal that would leave fewer than 1,000,000 shares (about 1 USDG) is refused, because the 1,000 shares that belong
-  to nobody would then take a real part of what comes in later; the queue is the way to leave completely.
+  to nobody would then take a real part of what comes in later. `--withdraw <shares>` pays at once from the free cash, and
+  `--withdraw all` goes through the queue. The receiver is always the depositor.
+- **The pool's level** is its value (`navInstant`), not its free cash: the next day's budgets leave the free cash right after
+  the sweeps, without a loss. `bun run launch:pool` says in one line whether to top up and by how much, at the settings of the
+  chain; `launch:post-config` prints it too.
 - **USDG sent with a plain transfer** counts nowhere. `--book` calls `HousePool.bookTransfer()`, which only the depositor can,
   and which needs 1,000,000 shares: a normal deposit comes before it.
-- `--pause` and `--resume`, for the guardian. A pause is possible at any time, also while a value is wrong.
-- The guardian batch: `setSkip` for known ex-dividend and split dates (D46) from a team-supplied file.
+- For the guardian: `--pause` and `--resume`, `--cancel <proposal>` (the owner can as well), `--skip` and `--unskip` a stock's day,
+  and `--void` with the reason that is published. A pause, a cancel, a skip, a void and a withdrawal are possible at any time,
+  also while a value is wrong or a proposal is pending. `--resume` is not.
 - `apps/calendar` (D46): `calendar batch --quarter 2027Q2` builds the next quarter's sessions from core's tables and
   prints the diff against chain state for signers; `calendar skips --from <file>` builds the guardian batch.
 
@@ -655,12 +672,14 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   addresses and immutables filled in, and then reads each immutable through its getter. It names the contract, the offset and
   both values. A plain code hash cannot do this, because of the immutables.
 - `bun run launch:post-config` runs `test/fork/PostConfig.t.sol`, which asserts that every configured value equals the manifest,
-  that no other day and no other stock token is set, and that the timelock's delay is the one of the phase (never 0). It shows
-  the pool's cash, balance and shares. The command then reads every `Proposed` event since the deploy and fails while a
-  proposal can still be executed. After the setup it takes no option; later `--budgets launch` and `--delay final`. It passes
+  that no other day and no other stock token is set, that the multisigs are still plain Safes with the manifest's owners and
+  thresholds, and that the timelock's delay is the one of the phase (never 0). The command then reads the timelock's events
+  since the deploy. It fails while a proposal can still be executed, and when one was executed that no file of `launch:batch`
+  had: it may have set something that no list of values covers. The ids of the files are kept in
+  `contracts/deployments/4663-proposals.json`, which is committed. A manifest that was changed after the deploy gets a notice. After the setup it takes no option; later `--budgets launch` and `--delay final`. It passes
   before money goes into the pool and before anything is announced.
-- **No tool reads the chain through forge's cache.** Forge keeps chain state on the disk by chain id and block number. A
-  rehearsal has the id of the live chain, so its state could answer for the live chain later.
+- **Forge keeps no chain state on the disk** (`no_storage_caching` in `foundry.toml`). It would do so by chain id and block
+  number. A rehearsal has the id of the live chain, so its state could answer for the live chain later.
 - Both run in the dry runs and against the real deployment, and are the Backend §11 acceptance "post-deploy test
   proves the deployer has no roles and every parameter matches the spec".
 
@@ -729,8 +748,8 @@ limits of 500 and 5,000 bps, by the rules of §8.1 (`poolCarries` in `scripts/la
 | 84,000 | 2,000 | 5 | 30,000 | 36% |
 
 The cost is what traders win if every market goes against the pool, fees not counted. The stocks join in the order NVDA, TSLA,
-PLTR, AMD, MU; calmer ones need larger budgets (§8.1). With 140 USDG per market, no day can be listed once the pool is under
-2,800 USDG. The team tops it up when it is under 4,060 after the evening's sweeps. A deposit works only between the last sweep
+PLTR, AMD, MU; calmer ones need larger budgets (§8.1). With 140 USDG per market, no day can be listed once the pool is worth
+less than 2,800 USDG. The team tops it up to 5,000 when it is worth less than 4,060 after the evening's sweeps. A deposit works only between the last sweep
 and 30 minutes before the next halt.
 
 `infra/runbook-incidents.md`:

@@ -37,7 +37,7 @@ import {
 } from "./forge.ts";
 import { type Artifact, codeHashes, hashProblems, linkedCreation } from "./hashes.ts";
 import { type CompleteManifest, launchInput, PINNED, readManifest } from "./input.ts";
-import { predict, STEPS, samePrediction } from "./predict.ts";
+import { predict, predictions, STEPS, samePrediction } from "./predict.ts";
 import {
   checkHistory,
   type DeployStep,
@@ -163,20 +163,39 @@ describe("the command line", () => {
   });
 });
 
+test("a spare deployer has a prediction of its own beside the manifest's", () => {
+  const m = syntheticManifest() as CompleteManifest;
+  const spare = address(0x91);
+  const main = predict(m.deployer, m.clsr.stakingDeployer);
+  expect(predictions(m, undefined)).toEqual([main]);
+  const both = predictions(m, spare);
+  expect(both).toEqual([main, predict(spare, m.clsr.stakingDeployer)]);
+  // The staking contract's address stays: its deployer is the same.
+  expect(both[1]?.addresses.staking).toBe(main.addresses.staking);
+  expect(both[1]?.addresses.pool).not.toBe(main.addresses.pool);
+  const { owner } = m.multisigs;
+  for (const taken of [m.deployer, m.clsr.stakingDeployer, owner.address, ...owner.owners])
+    expect(() => predictions(m, taken)).toThrow("take a fresh one");
+  expect(() => predictions(m, "")).toThrow("address of a fresh account");
+});
+
 describe("a broadcast to the live chain", () => {
-  const repository = { prediction: PREDICTED, changed: "" };
+  const repository = { predictions: [PREDICTED], changed: "" };
   const problem = (change: object, signer = ["--ledger"]) =>
     liveProblem(signer, PREDICTED, { ...repository, ...change });
 
   test("needs a reviewed prediction and a commit", () => {
     expect(problem({})).toBeNull();
     expect(problem({}, ["--unlocked"])).toContain("local anvil node");
-    expect(problem({ prediction: null })).toContain("launch:predict");
-    expect(problem({ prediction: predict(STAKER, DEPLOYER) })).toContain("other deployers");
+    expect(problem({ predictions: [] })).toContain("launch:predict");
+    const other = predict(STAKER, DEPLOYER);
+    expect(problem({ predictions: [other] })).toContain("other deployers");
+    expect(problem({ predictions: [other, PREDICTED] })).toBeNull();
     const changed = "M packages/core/src/index.ts";
     expect(problem({ changed })).toContain(changed);
     // The staking deploy may follow before the record of the main one is committed.
-    expect(problem({ changed: "?? contracts/deployments/4663.json" })).toBeNull();
+    for (const name of ["4663", "4663-proposals"])
+      expect(problem({ changed: `?? contracts/deployments/${name}.json` })).toBeNull();
     const predicted = "?? contracts/deployments/4663.predicted.json";
     expect(problem({ changed: predicted })).toContain("commit this");
   });

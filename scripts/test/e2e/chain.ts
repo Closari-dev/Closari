@@ -13,6 +13,7 @@ import {
   createWalletClient,
   defineChain,
   encodeFunctionData,
+  encodePacked,
   getAddress,
   type Hex,
   http,
@@ -20,6 +21,7 @@ import {
   pad,
   parseAbi,
   parseEther,
+  size,
   stringToHex,
   toHex,
   zeroAddress,
@@ -75,6 +77,20 @@ export const safeAbi = parseAbi([
 ]);
 /** The contract through which the app makes several calls in one transaction (MultiSendCallOnly 1.5.0). */
 export const MULTI_SEND = "0xA83c336B20401Af773B6219BA5027174338D1836" as Address;
+/** What the app makes of the calls of a file: the data of one delegate call to MULTI_SEND. */
+export function multiSend(calls: readonly { to: Address; data: Hex }[]): Hex {
+  const packed = calls.map(({ to, data }) =>
+    encodePacked(
+      ["uint8", "address", "uint256", "uint256", "bytes"],
+      [0, to, 0n, BigInt(size(data)), data],
+    ),
+  );
+  return encodeFunctionData({
+    abi: parseAbi(["function multiSend(bytes transactions) payable"]),
+    functionName: "multiSend",
+    args: [concat(packed)],
+  });
+}
 /** Where the app sends a payment of 0: its mark. */
 const APP_MARK = "0x5afe7A11E7000000000000000000000000000000" as Address;
 

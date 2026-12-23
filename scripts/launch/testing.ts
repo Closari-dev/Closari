@@ -48,8 +48,7 @@ const FILLED: RawManifest = {
     rpcProviders: { primary: "Example provider A", secondary: "Example provider B" },
     alerts: { onCall: "Example on-call channel", uptimeProvider: "Example uptime service" },
     backupTarget: "Example off-host store",
-    relayer: { fundingWei: "1000000000000000000" },
-    keeper: { fundingWei: "500000000000000000", spareFundingWei: "500000000000000000" },
+    keeper: { spareFundingWei: "100000000000000000" },
   },
   launchDate: "2027-02-17",
 };

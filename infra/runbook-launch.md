@@ -2,17 +2,19 @@
 
 For a launch on Monday 2026-12-28, with everything set up on Sunday 2026-12-27. New York is UTC-5 on these days. The design behind each step is in the [M8 spec](../docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md), §8.
 
-**Four rules**
+**Five rules**
 
 1. One person reads the steps out, another one does them. Nobody skips a check because the last one passed.
 2. No multisig sends a transaction before the deploy is recorded (step 3). The deploy refuses a multisig that was used.
 3. **Never send USDG to a contract with "Send".** Money goes in only with the files of step 5. What to do if it happened is [below](#usdg-was-sent-with-send).
-4. A step that fails stops the launch until its row under [When a step fails](#when-a-step-fails) is done. The contracts cannot be changed, and no step has to be finished in a hurry: the launch day can move.
+4. **Use a file once, then delete it.** A deposit that is signed twice pays twice, and an old `resume.json` still works after a later pause. Look at the Safe's history before anybody signs again.
+5. A step that fails stops the launch until its row under [When a step fails](#when-a-step-fails) is done. The contracts cannot be changed, and no step has to be finished in a hurry: the launch day can move.
 
-## The two days
+## The days
 
 | When (ET) | When (UTC) | What | Who |
 | --- | --- | --- | --- |
+| By Sat evening | By Sat evening | [Everything that has to wait for somebody](#before-sunday): signers tried, addresses predicted, CI green on that commit | all |
 | Sun, from 10:00 | Sun, from 15:00 | Deploy, checks, setup (steps 1 to 4) | deployer, guardian, owner |
 | Sun, after the setup | | Money (step 5) | treasury |
 | Sun, after the money | | Services on mainnet, live checks (step 6) | host |
@@ -24,50 +26,67 @@ For a launch on Monday 2026-12-28, with everything set up on Sunday 2026-12-27. 
 | Mon 16:00 | Mon 21:00 | The bell | |
 | Mon 16:05 | Mon 21:05 | The keeper settles the day, then pays and sweeps | nobody |
 | Mon 18:00 | Mon 23:00 | A day that is still not settled can be voided by anyone | |
-| Mon evening | Tue | Top-up, or larger budgets (step 8) | treasury, owner |
+| Mon evening | Tue | Does the pool need money? Larger budgets? (step 8) | treasury, owner |
 
 ## Before Sunday
 
-- **Three multisigs**, made in Safe's app on Robinhood Chain (4663): owner, guardian, treasury. Version 1.5.0 or 1.4.1. Choose "Pay now", so that they are on the chain. No modules, no guards. The owner and the guardian share no signer. Then leave them alone (rule 2).
-- **Two fresh accounts** on a hardware wallet that never sent a transaction: the deployer and the staking deployer. Each is used once and then retired. The staking deployer needs nothing until $CLSR exists. If its key is lost, these contracts can never have staking.
-- **ETH on 4663**: for the deployer as much as `launch:deploy` asks for; a little for one signer of each multisig, who pays for its transactions; for the keeper, the spare and the relayer what the manifest says.
-- **USDG on 4663 in the treasury multisig**: the opening amount (5,000 USDG in the example) and the bounty fund.
-- **The manifest**, outside the repository, with every value and sign-off filled in. `bun run launch:manifest --check <path>` finds nothing but what is needed later.
-- **The commit** is on the remote, and CI is green on exactly this commit.
-- **The host** is prepared (infra/README.md, "Mainnet on the shared host", steps 1 to 6), webhooks tried, one backup made.
-- **An archive RPC** in the variable that the manifest names. The checks read old blocks.
+**The multisigs and their signers**
 
-On the computer that deploys: a clean checkout of the commit, `bun install --frozen-lockfile`, and `LAUNCH_MANIFEST` set to the manifest's path.
+1. **Three multisigs**, made in Safe's app on Robinhood Chain (4663): owner, guardian, treasury. Version 1.5.0 or 1.4.1. Choose "Pay now", so that they are on the chain. No modules, no guards. The owner and the guardian share no signer. Then leave them alone (rule 2).
+2. **Every signer proves their key, before anything is final.** The guardian and the depositor are fixed for good on Sunday. If too few signers can sign, the money is lost and the deploy is useless. For each of the three, the same people make a throwaway Safe with the same owners and the same threshold. Then `LAUNCH_MANIFEST=<path> RPC_4663=<url> bun run launch:batch --try --safe <throwaway address>` says whether the deploy would accept a Safe made this way and whose owners it has, and writes a file with two calls that change nothing. The signers open it under "Transaction Builder", compare it with the printed lines, sign, and execute it.
 
-## 1. Predict and rehearse
+   *Good:* three transactions, one from each throwaway Safe, with as many signatures as the real one needs.
+3. Every signer can run `bun run launch:read <file>` in a checkout of this repository. It says in words what a file does.
 
-`bun run launch:predict`, then `bun run launch:deploy`. The second runs every check against the chain and sends nothing.
+**Accounts and money**
+
+4. **Three fresh accounts** on a hardware wallet that never sent a transaction: the deployer, a spare deployer, the staking deployer. Each is used once at most and then retired. The staking deployer needs nothing until $CLSR exists; if its key is lost, these contracts can never have staking.
+5. **Try the hardware wallet** with another account of the same device: turn on the setting for contract data ("blind signing") in its Ethereum app, and send 0 ETH to yourself on 4663 with `cast send <own address> 0x00 --rpc-url "$RPC_4663" --ledger --hd-path "<path>"`. A fresh account on a used device always needs its `--hd-path`.
+6. **ETH on 4663:** the deployer as much as `launch:deploy` asks for, and the same for the spare; a little for one signer of each multisig, who pays for its transactions; 0.1 for the keeper; 0.01 for the relayer.
+7. **USDG on 4663:** only 20 USDG go to the treasury now. The rest of the opening amount (5,000 USDG) and the bounty fund (300 USDG, 25 days of three stocks) follow after the test on Sunday.
+
+**The commit**
+
+8. **The manifest**, outside the repository, with every value and sign-off filled in. `bun run launch:manifest --check <path>` finds nothing but what is needed later.
+9. On the computer that deploys: a clean checkout, `bun install --frozen-lockfile`, `LAUNCH_MANIFEST` set to the manifest's path, and an archive RPC in the variable that the manifest names. The checks read old blocks.
+10. **Predict, commit, push, and wait for CI:** `bun run launch:predict --spare <spare deployer>` writes `contracts/deployments/4663.predicted.json` with the addresses of both deployers. Commit it. The deploy takes only a commit on which CI is green, and a full CI run takes about half an hour. Nothing may be committed after that until the deploy is done.
+11. `bun run launch:deploy` without `--broadcast` passes: it runs every check against the chain and sends nothing.
+12. **The host** is prepared (infra/README.md, "Mainnet on the shared host", steps 1 to 6), webhooks tried, one backup made.
+
+## 1. Rehearse
+
+Delete everything in `contracts/launch/`. Then `bun run launch:deploy`.
 
 *Good:* the addresses are the ones that everybody has on paper, and the summary names the right owner, guardian, treasury and depositor. **A wrong depositor can never be corrected.**
 
 ## 2. Deploy
 
-`bun run launch:deploy --broadcast --ledger`. Compare the summary once more, type the phrase, confirm 11 transactions on the device.
+`bun run launch:deploy --broadcast --ledger --hd-path "<path>"`. Compare the summary once more, type the phrase, confirm 11 transactions on the device.
 
 *Good:* "the record is written". *Undo:* none. A deploy with a wrong value is left unused, and a new one is made with new accounts.
 
 ## 3. Check what is there
 
-`bun run launch:post-deploy` and `bun run launch:code`.
+`bun run launch:post-deploy` and `bun run launch:code`. Commit `contracts/deployments/4663.json` and push it, so that every signer has it.
 
-*Good:* both pass. From here on the multisigs may be used. Commit `contracts/deployments/4663.json`.
+*Good:* both pass. From here on the multisigs may be used.
 
 ## 4. Set up, at once
 
 Until this step is done the timelock has no delay, and anyone may list a day. So do both parts one after the other.
 
-Each part is the same movement: the command writes a file and prints what it does; one signer opens the file in the multisig's Safe, under "Transaction Builder"; every signer compares the calls and the address of the Safe with the printed lines; they sign, and one of them executes.
+Each part is the same movement:
+
+- the command tries the calls on a copy of the chain, writes a file and prints what it does;
+- one signer opens the file in the multisig's Safe, under "Transaction Builder";
+- **every signer** runs `bun run launch:read <file>` on their own computer. Its lines, the printed ones and the app show the same calls, and the Safe's address is the one of the app;
+- they sign, and one of them executes.
 
 1. `bun run launch:batch --pause`, signed by the **guardian**: no day is listed yet.
 2. `bun run launch:batch --setup`, signed by the **owner**: two calls, `propose` and `execute`, in one transaction. They must stay in one transaction.
-3. `bun run launch:post-config`.
+3. `bun run launch:post-config`, and commit `contracts/deployments/4663-proposals.json`. This file has the ids of our own proposals. The check needs it to tell them from foreign ones.
 
-*Good:* every value is the manifest's, the delay is 1 hour, "no proposal is pending". *Undo:* until money is in, nothing is at stake: correct the value with a new proposal, one hour each.
+*Good:* every value is the manifest's, the delay is 1 hour, "no proposal is pending". *Undo:* `--correct canary` (below), one hour each. No money is in yet.
 
 ## 5. Put the money in
 
@@ -75,11 +94,12 @@ All signed by the **treasury** (or by the manifest's depositor). In this order; 
 
 1. `bun run launch:batch --test-deposit`: 10 USDG go in. Look at the treasury's pool shares: 9.999.
 2. `bun run launch:batch --test-withdrawal`: about half comes back. The way out works.
-3. `bun run launch:batch --fund`: the rest of the opening amount.
-4. `bun run launch:batch --bounties`: the fund that pays whoever lists and settles.
-5. `bun run launch:post-config` again. It shows the pool's cash and shares.
+3. **Only now** the rest of the USDG goes from your wallet to the treasury multisig, with an ordinary "Send". The multisig is not a contract of ours: here "Send" is right.
+4. `bun run launch:batch --fund`: the rest of the opening amount.
+5. `bun run launch:batch --bounties`: 300 USDG for whoever lists and settles. A day of three stocks pays 12. This money cannot be taken out again.
+6. `bun run launch:post-config` again.
 
-*Good:* the pool's free cash is the opening amount. *Undo:* `withdrawInstant` while the cash is free, or the queue (`requestWithdraw`). Leave at least 1,000,000 shares, about 1 USDG, in the pool, unless you leave completely through the queue.
+*Good:* the pool is worth the opening amount, "nothing to do". *Undo:* `--withdraw <shares>` or `--withdraw all`.
 
 ## 6. Services and pages
 
@@ -89,51 +109,76 @@ The host's steps 7 to 10 in infra/README.md: factory address and start block, `s
 
 ## 7. Open
 
-`bun run launch:batch --resume`, signed by the **guardian**. It is written only while every value is the manifest's.
+`bun run launch:batch --resume`, signed by the **guardian**. It is written only while every value is the manifest's and no proposal is pending.
 
 On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the feeds write at 20:00 ET. Then the keeper lists nine markets.
 
 *Good, at 20:15 ET (01:15 UTC):* NVDA, TSLA and PLTR have three markets each, the pool has reserved 1,260 USDG, no alert is open. *Undo:* `bun run launch:batch --pause` stops new days. Open markets go on, settle and pay.
 
-## 8. Monday evening
+## 8. Every evening
 
-1. After 16:05 ET: every stock has a result, with the round and its time. Every market is swept. The pool's page and `bun run launch:post-config` show the same cash.
-2. **The pool's level**, after the sweeps:
+1. After 16:05 ET: every stock has a result, with the round and its time, and every market is swept.
+2. **Does the pool need money?** `bun run launch:pool`. Its last line says "nothing to do", or how much to top up and with which command. It goes by the pool's **value**. The free cash is lower without any loss, because the keeper lists the next day right after the sweeps.
 
-   | Free cash | What to do |
+   | The pool is worth | What the tool says |
    | --- | --- |
-   | 4,060 USDG or more | Nothing |
-   | Less than 4,060 | Top up the same evening: `bun run launch:batch --top-up <USDG>`. One more bad day would close the markets |
-   | Less than 2,800 | No day can be listed at 140 USDG a market. Top up, or stay closed |
+   | 4,060 USDG or more | Nothing to do |
+   | Less than 4,060 | Top up to 5,000 the same evening. One more bad day would close the markets |
+   | Less than 2,800 | No day can be listed at 140 USDG a market |
 
    A deposit works only between the evening's last sweep and 9:00 ET the next morning, 30 minutes before trading ends.
-3. **Larger budgets**, not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The pool must hold what the larger budgets need (the table in spec §8.7; 7,250 USDG for 250 a market). The guardian pauses before the bell, or the keeper lists Tuesday with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**; one hour later anyone sends the second file; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET.
+3. **Larger budgets**, not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The pool must be worth what the larger budgets need (the table in spec §8.7; 7,250 USDG for 250 a market). The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.
 4. **More stocks.** The pool needs the larger of budget / 5% and day / 50%, plus the budgets of all stocks but the last one. Five stocks need 5,880 USDG at 140 a market. With less, somebody can keep the last stock from being listed with trades of a few USDG.
-5. **The final delay**, when the launch is stable and by the manifest's `finalDelayBy` at the latest: `bun run launch:batch --final-delay`, one hour, the second file, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
+5. **The final delay**, when the launch is stable and by the manifest's `finalDelayBy` at the latest: `bun run launch:batch --final-delay`, one hour, the second step, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
 
-## Every day
+After every proposal: commit `contracts/deployments/4663-proposals.json`.
 
-- **Leave out a day whose void can be foreseen.** Somebody who knows before 9:30 ET that a day will be void can take almost the whole day's budget (1,237 of 1,260 USDG in the review's test). So before the day is listed the guardian skips (`setSkip`) every stock with a split or a dividend step at or after 9:30 ET, and every day with an announced closure or an early close.
-- **Guardian void**, for an unscheduled closure that becomes known before 9:30 ET: `bun run launch:batch --void <market>[,<market>] --reason "<text>"`. It prints the entry for `docs/guardian-voids.md`. Publish the entry, then sign. Every void has its reason there.
-- **A proposal alert that nobody expects:** the owner or the guardian cancels it within the hour, `Timelock.cancel(<id>)`. If nobody can explain it, treat the owner multisig as lost: pause, and take the pool's money out.
+## Days to leave out
+
+Somebody who knows before 9:30 ET that a day will be void can take almost the whole day's budget (1,237 of 1,260 USDG in the review's test). So before the day is listed the guardian leaves it out: `bun run launch:batch --skip <ticker|all> <day>`, and `--unskip` to take it back.
+
+- A split or a dividend step of a stock at or after 9:30 ET: that stock.
+- An announced closure, or an early close: `all`.
+
+## Emergency
+
+All of these work at any time, also while a value is wrong or a proposal is pending.
+
+| What happens | Command | Who signs |
+| --- | --- | --- |
+| Something is wrong, stop new days | `launch:batch --pause` | guardian |
+| **An alert about a proposal that nobody can explain.** There is one hour | `launch:batch --cancel <id>`. The id is in the alert | guardian; or the owner, with `--by owner` |
+| An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. It prints the entry for `docs/guardian-voids.md`. Publish the entry, then sign. Every void has its reason there | guardian |
+| The team wants its money out | `--pause`, then `launch:batch --withdraw all`. It goes through the queue and is paid after the next traded sweep or 24 hours. A part of it at once, from the free cash: `--withdraw <shares>` | guardian, then treasury |
+| The owner multisig may be in other hands | Cancel every proposal, pause, take the money out. Whoever has the owner can propose again every time | guardian, treasury |
+
+**A wrong value on the chain** is no emergency move, it takes an hour. Example: the close bounty should be 3 USDG instead of 2.
+
+1. Change `bounties.close` to `"3000000"` in the manifest. `bun run launch:manifest --check <path>`.
+2. `bun run launch:batch --correct canary` (`launch` once the larger budgets are in force). It compares every setting with the chain and proposes only what differs, here one line: "Bounties: 3 USDG for settling a close". If it lists anything else, stop and find out why.
+3. The owner signs. One hour later the printed `cast send` line.
+4. `bun run launch:post-config`. It says that the manifest was changed after the deploy. That is right here.
 
 ## When a step fails
 
 | Step | What you see | What to do |
 | --- | --- | --- |
 | 1, 2 | A refusal before anything is sent | Nothing has happened. Correct what it names and start again |
-| 2 | "go on with --continue", or the connection broke | `bun run launch:deploy --continue --broadcast --ledger`. It reads from the chain how far the deploy is. Never repeat it without `--continue` |
+| 1, 2 | "CI has not run", "commit this" | The commit is not the one that CI accepted. Push it and wait: about half an hour |
+| 2 | "go on with --continue", or the connection broke | `bun run launch:deploy --continue --broadcast --ledger --hd-path "<path>"`. It reads from the chain how far the deploy is. Never repeat it without `--continue` |
 | 2 | "does not show the result ... yet" | The node is behind. Wait a minute, `--continue`, or another RPC |
-| 2 | A transaction **failed** | The deployer is used up. A new account goes into the manifest, then step 1. What was deployed stays unused |
+| 2 | A transaction **failed** | The deployer is used up. Put the spare one into the manifest's `deployer` and go on with step 1. Its prediction is in the same commit, so there is no wait for CI. Do not run `launch:predict` again. If the spare is used up too: new accounts, `launch:predict`, commit, push, CI |
 | 2 | "the chain and this manifest disagree" | Stop. The manifest or the commit was changed in between: go back to the one that was used |
 | 3 | A difference | Do not set up. Nobody has money in it. Find the reason, deploy again with new accounts |
+| 4 or later | The deploy itself was wrong | Take the money out. A new deploy needs new deployers **and three new multisigs**: these have sent transactions and are refused |
 | 4 | The setup transaction fails | Nothing of it is left, the delay is still 0. Make a new file and sign that. Do not send `propose` alone |
-| 4 | `launch:post-config` names a pending proposal | The owner or the guardian cancels it with the id it prints. Without that anybody can execute it, for good |
+| 4 | `launch:post-config` names a pending proposal | `--cancel` with the id it prints. Without that anybody can execute it, for good |
+| 4 or later | `launch:post-config`: "was executed, and no file of this checkout had it" | Is `4663-proposals.json` the newest one? If so, somebody else has used the owner multisig: see Emergency |
 | 5 | A deposit fails with `Slippage` | The file is old. Make a new one |
 | 5 | `DepositsFrozen` | A traded day is open and past 9:00 ET. After the evening's last sweep it works again |
 | 6 | The switch stops | It names the way back. The contracts do not mind: listing is still paused |
 | 7 | No markets at 20:15 ET | Read the refusal in the keeper's log. `ReferenceStale`: the feed has not written, wait. `NoMarketsOpened`: the pool is too small, deposit or lower the budgets. `ListingIsPaused`: step 7 |
-| 7 | Still none at 8:15 ET | Monday is lost, nothing else. The guardian pauses, the launch moves to the next full trading day, and the manifest gets the new dates |
+| 7 | Still none at 8:15 ET | Monday is lost, nothing else. The guardian pauses, and the launch moves to the next full trading day |
 | 8 | No result at 16:35 ET | An alert is open. Anyone can settle: start the spare keeper. After 18:00 ET the day can be voided, and every share is paid at its average price |
 
 ### USDG was sent with "Send"

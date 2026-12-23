@@ -1,11 +1,13 @@
 // Every address of a mainnet deploy, from the two deployer addresses alone (M8 spec D19): an account's contract number n
 // has a fixed address. contracts/script/DeployMainnet.s.sol sends its transactions in this order and refuses any other.
 //
-// Usage: bun run launch:predict [manifest]     writes contracts/deployments/4663.predicted.json, to be reviewed and committed
+// Usage: bun run launch:predict [manifest] [--spare <address>]
+//   writes contracts/deployments/4663.predicted.json, to be reviewed and committed. `--spare` is a second fresh account: a
+//   transaction that fails uses its deployer up, and CI has then accepted the commit for the other one already.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Address, getContractAddress } from "viem";
-import { readManifest } from "./input.ts";
+import { type Address, getAddress, getContractAddress, isAddress, isAddressEqual } from "viem";
+import { type CompleteManifest, readManifest } from "./input.ts";
 
 export const CONTRACTS_DIR = join(import.meta.dir, "../../contracts");
 export const PREDICTED_PATH = join(CONTRACTS_DIR, "deployments/4663.predicted.json");
@@ -67,8 +69,24 @@ export function samePrediction(a: Prediction, b: Prediction): boolean {
   return plain(a) === plain(b);
 }
 
-export const readPrediction = (path = PREDICTED_PATH): Prediction =>
-  JSON.parse(readFileSync(path, "utf8")) as Prediction;
+/** The reviewed predictions: of the deployer, and of a spare one. */
+export const readPredictions = (path = PREDICTED_PATH): Prediction[] =>
+  JSON.parse(readFileSync(path, "utf8")) as Prediction[];
+
+/** The predictions of the manifest's deployer and of a spare one, which is no account of the manifest. */
+export function predictions(m: CompleteManifest, spare: string | undefined): Prediction[] {
+  const { stakingDeployer } = m.clsr;
+  const main = predict(m.deployer, stakingDeployer);
+  if (spare === undefined) return [main];
+  if (!isAddress(spare)) throw new Error("--spare takes the address of a fresh account");
+  const taken = [
+    ...[m.deployer, stakingDeployer],
+    ...Object.values(m.multisigs).flatMap((s) => [s.address, ...s.owners]),
+  ];
+  if (taken.some((account) => isAddressEqual(account, spare)))
+    throw new Error("the spare deployer is an account of the manifest: take a fresh one");
+  return [main, predict(getAddress(spare), stakingDeployer)];
+}
 
 export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -77,10 +95,13 @@ export function writeJson(path: string, value: unknown): void {
 
 if (import.meta.main) {
   try {
-    const { manifest } = readManifest(process.argv[2]);
-    const prediction = predict(manifest.deployer, manifest.clsr.stakingDeployer);
-    writeJson(PREDICTED_PATH, prediction);
-    console.log(JSON.stringify(prediction.addresses, null, 2));
+    const argv = process.argv.slice(2);
+    const at = argv.indexOf("--spare");
+    const [, spare = ""] = at < 0 ? [] : argv.splice(at, 2);
+    const { manifest } = readManifest(argv[0]);
+    const all = predictions(manifest, at < 0 ? undefined : spare);
+    writeJson(PREDICTED_PATH, all);
+    console.log(JSON.stringify(all, null, 2));
     console.log("wrote contracts/deployments/4663.predicted.json");
   } catch (e) {
     console.error((e as Error).message);

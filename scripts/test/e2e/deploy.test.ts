@@ -23,13 +23,8 @@ import {
   stakingCodeHash,
   stakingContract,
 } from "../../launch/code.ts";
-import {
-  type Deployment,
-  deploy,
-  LOCAL_DEPLOYED_PATH,
-  type Options,
-  type Repository,
-} from "../../launch/deploy.ts";
+import { type Deployment, deploy, type Options, type Repository } from "../../launch/deploy.ts";
+import { LOCAL_DEPLOYED_PATH } from "../../launch/files.ts";
 import { runScript } from "../../launch/forge.ts";
 import { committedHashes } from "../../launch/hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "../../launch/input.ts";
@@ -132,7 +127,7 @@ function run(
     commit: "c0".repeat(20),
     changed: "",
     ci: async () => null,
-    prediction,
+    predictions: [prediction],
     codeHashes: committedHashes(),
     recordPath: record,
     ...world,
@@ -270,7 +265,7 @@ describe("before anything is sent", () => {
   test(
     "a live broadcast needs the committed prediction, a clean tree, CI's build and enough ETH",
     async () => {
-      await expect(live(SEND, undefined, { prediction: null })).rejects.toThrow("launch:predict");
+      await expect(live(SEND, undefined, { predictions: [] })).rejects.toThrow("launch:predict");
       const changed = "M contracts/src/HousePool.sol";
       await expect(live(SEND, undefined, { changed })).rejects.toThrow("commit this");
       const ci = async () => "CI has not run on c0c0c0c";
