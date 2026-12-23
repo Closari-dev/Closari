@@ -1,7 +1,7 @@
 // The deployment that a manifest describes, opened for the tools that come after the deploy, and what they read from it.
 import { existsSync } from "node:fs";
 import { relative } from "node:path";
-import { feeRouterAbi, housePoolAbi, iUSDGAbi, safeErrorText, timelock } from "@closari/core";
+import { feeRouterAbi, housePoolAbi, iUSDGAbi, timelock } from "@closari/core";
 import { createPublicClient, type Hex, http, type PublicClient } from "viem";
 import type { ChainState } from "./batch.ts";
 import { readConfig } from "./chain-config.ts";
@@ -11,6 +11,7 @@ import type { Mode } from "./forge.ts";
 import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
 import { CONTRACTS_DIR, predict, samePrediction } from "./predict.ts";
+import { complain, errorText } from "./terminal.ts";
 
 export type Open = {
   manifest: CompleteManifest;
@@ -109,9 +110,7 @@ export async function runCommand(command: () => Promise<boolean | undefined>): P
   try {
     process.exitCode = (await command()) === false ? 1 : 0;
   } catch (e) {
-    // viem's own message carries the URL; the errors of this repository have no short message.
-    const fromChain = typeof e === "object" && e !== null && "shortMessage" in e;
-    console.error(fromChain ? safeErrorText(e) : (e as Error).message);
+    complain(errorText(e));
     process.exitCode = 1;
   }
 }

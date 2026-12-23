@@ -23,6 +23,7 @@
     "launch:pool": "bun run scripts/launch/pool-level.ts",
     "launch:post-config": "bun run scripts/launch/post-config.ts",
     "launch:check": "bun run scripts/launch/check.ts",
+    "launch:verify": "bun run scripts/launch/verify.ts",
     "launch:hashes": "bun run scripts/launch/hashes.ts",
     "launch:code": "bun run scripts/launch/code.ts",
     "launch:dry-run": "bun run scripts/launch/dry-run.ts",

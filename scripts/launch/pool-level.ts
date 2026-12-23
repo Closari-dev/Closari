@@ -9,6 +9,7 @@ import type { ChainConfig } from "./chain-config.ts";
 import { launchSessions } from "./input.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { largest, poolNeeded } from "./pool.ts";
+import { complain, say } from "./terminal.ts";
 import { usdg } from "./words.ts";
 
 const ONE = 1_000_000n;
@@ -120,12 +121,12 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
 if (import.meta.main) {
   const [option, path, ...rest] = process.argv.slice(2);
   if ((option && (option !== "--manifest" || !path)) || rest.length) {
-    console.error("usage: bun run launch:pool [--manifest <path>]");
+    complain("usage: bun run launch:pool [--manifest <path>]");
     process.exitCode = 2;
   } else
     await runCommand(async () => {
-      const open = await openDeployment(path, console.log);
-      for (const line of await poolLines(open, await readState(open, true))) console.log(line);
+      const open = await openDeployment(path, say);
+      for (const line of await poolLines(open, await readState(open, true))) say(line);
       return true;
     });
 }

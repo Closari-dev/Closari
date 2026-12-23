@@ -188,28 +188,107 @@ describe("a call of a proposal in words", () => {
     expect(of(C.pool, housePoolAbi, "approve", [A(1), 5n])).toBe(`HousePool.approve(${A(1)}, 5).`);
   });
 
-  test("a long batch is cut, but never a call that weakens a protection behind harmless ones", () => {
-    const t = (functionName: string, args: unknown[]) =>
-      of(C.timelock, timelock.timelockAbi, functionName, args);
-    const harmless = Array.from({ length: 12 }, () => words(call(C.allowList, setAsset())));
-    const alarms = [
-      t("setMinDelay", [0n]),
-      t("setRole", [A(9), 3n, false]),
-      t("setRole", [A(9), 1n, true]),
-      t("setRole", [A(9), 9n, true]),
-      words(call(C.allowList, setAsset({ clFeed: A(0xee) }))),
-      words(call(A(0xdead), "0x")),
-      words(call(C.pool, setAsset(), 1n)),
+  const encoded = (abi: unknown, functionName: string, args: unknown[]) =>
+    encodeFunctionData({ abi, functionName, args } as never);
+  const routine: Record<string, Call> = {
+    "MarketFactory.setFees": call(C.factory, encoded(marketFactoryAbi, "setFees", [25, 100])),
+    "MarketFactory.setListingBounty": call(
+      C.factory,
+      encoded(marketFactoryAbi, "setListingBounty", [1_000_000n]),
+    ),
+    "MarketFactory.setTemplate": call(
+      C.factory,
+      encoded(marketFactoryAbi, "setTemplate", [[150], [-150, 150]]),
+    ),
+    "SettlementOracle.setBounties": call(
+      C.oracle,
+      encoded(settlementOracleAbi, "setBounties", [2_000_000n, 1_000_000n]),
+    ),
+    "ClsrStaking.setTiers": call(C.staking, encoded(clsrStakingAbi, "setTiers", [[1n, 2n, 3n]])),
+  };
+  const t = (functionName: string, args: unknown[]) =>
+    call(C.timelock, encoded(timelock.timelockAbi, functionName, args));
+  const alarming: Record<string, Call> = {
+    "Timelock.setMinDelay": t("setMinDelay", [3_600n]),
+    "Timelock.setRole": t("setRole", [A(9), 9n, true]),
+    "StockTokenAllowList.setAsset": call(C.allowList, setAsset()),
+    "HousePool.setLimits": call(C.pool, encoded(housePoolAbi, "setLimits", [500, 5_000, 25])),
+    "FeeRouter.setTreasury": call(C.router, encoded(feeRouterAbi, "setTreasury", [A(0xee)])),
+    "ExchangeCalendar.setSessions": call(
+      C.calendar,
+      encoded(exchangeCalendarAbi, "setSessions", [[20_800], [{ openTs: 1n, closeTs: 2n }]]),
+    ),
+  };
+  const judged = (c: Call, by = known) => timelock.judged(c, by);
+
+  // "A NEW ASSET" and another treasury counted as harmless, and four calls hid them.
+  test("every call that the timelock can make is classed; what no one classed is alarming", () => {
+    expect([...Object.keys(routine), ...Object.keys(alarming)].sort()).toEqual(
+      [...timelock.SENTENCES.keys()].sort(),
+    );
+    for (const c of Object.values(routine)) expect(judged(c).alarm).toBe(false);
+    for (const c of Object.values(alarming)) expect(judged(c).alarm).toBe(true);
+    const others = [
+      call(A(0xdead), "0x"),
+      call(C.pool, "0x12345678"),
+      call(C.pool, encoded(housePoolAbi, "approve", [A(1), 5n])),
+      call(C.pool, encoded(housePoolAbi, "bookTransfer", [])),
+      // A routine call to the wrong contract, and one that sends ETH.
+      call(C.pool, routine["MarketFactory.setFees"]?.data as Hex),
+      { ...(routine["MarketFactory.setFees"] as Call), value: 1n },
     ];
-    for (const alarm of alarms) {
+    for (const c of others) expect(judged(c).alarm).toBe(true);
+    for (const c of [...others, ...Object.values(routine), ...Object.values(alarming)])
+      expect(judged(c).text).toBe(words(c));
+  });
+
+  test("no alarming call is hidden behind harmless ones", () => {
+    const harmless = Array.from({ length: 12 }, () =>
+      judged(routine["MarketFactory.setFees"] as Call),
+    );
+    const none = { ...C, assets: new Map() };
+    for (const alarm of [
+      ...Object.values(alarming).map((c) => judged(c)),
+      judged(call(C.allowList, setAsset({ clFeed: A(0xee) }))),
+      judged(call(C.allowList, setAsset()), none),
+    ]) {
       const text = timelock.summary([...harmless, alarm]);
-      expect(text).toStartWith(alarm);
+      expect(text).toStartWith(alarm.text);
       expect(text).toEndWith("And 9 more.");
     }
-    expect(timelock.summary(harmless.slice(0, 2))).toBe(harmless.slice(0, 2).join(" "));
-    expect(timelock.summary([t("setMinDelay", [172_800n]), alarms[1] as string])).toStartWith(
-      alarms[1] as string,
+    expect(timelock.summary(harmless.slice(0, 2))).toBe(
+      harmless
+        .slice(0, 2)
+        .map((w) => w.text)
+        .join(" "),
     );
+  });
+
+  test("nor behind other alarming ones: all are in the text, or it begins with how many are not", () => {
+    const asset = judged(call(C.allowList, setAsset()));
+    const treasury = judged(alarming["FeeRouter.setTreasury"] as Call);
+    const six = timelock.summary([
+      ...Array.from({ length: 5 }, () => judged(alarming["HousePool.setLimits"] as Call)),
+      treasury,
+      judged(routine["ClsrStaking.setTiers"] as Call),
+    ]);
+    expect(six).toContain(treasury.text);
+    expect(six).toEndWith("And 1 more.");
+    const many = timelock.summary([...Array.from({ length: 30 }, () => asset), treasury]);
+    const shown = many.split("NVDA: ").length - 1;
+    expect(shown).toBeGreaterThan(2);
+    expect(many).toStartWith(
+      `31 CALLS THAT CAN DO HARM, AND ONLY ${shown} OF THEM ARE IN THIS TEXT. READ THEM ALL. `,
+    );
+    // It fits a chat message, together with the rest of the alert.
+    expect(many.length).toBeLessThan(1_500);
+    // One call with a very long argument does not take the place of the others.
+    const long = judged(
+      call(C.factory, encoded(marketFactoryAbi, "setTemplate", [Array(5_000).fill(150), []])),
+    );
+    const cut = timelock.summary([{ ...long, alarm: true }, treasury]);
+    expect(cut).toContain(treasury.text);
+    expect(cut.length).toBeLessThan(1_500);
   });
 
   test("every function that only the timelock may call has a sentence of its own", () => {

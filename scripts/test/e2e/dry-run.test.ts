@@ -6,9 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Address, Hex } from "viem";
 import { type DryRun, dryRun, nextLaunchDay } from "../../launch/dry-run.ts";
+import { buildFolder } from "../../launch/forge.ts";
 import type { CompleteManifest } from "../../launch/input.ts";
 import { CONTRACTS_DIR } from "../../launch/predict.ts";
 import { completeJson, movedTo, syntheticManifest } from "../../launch/testing.ts";
+import { compileProblem, findSolc, type Request, requestsOf } from "../../launch/verify.ts";
 import { built, type Local, startLocal4663 } from "./chain.ts";
 
 const MINUTES = 60_000;
@@ -64,6 +66,54 @@ test(
     expect(await upstream.client.getBlockNumber({ cacheTime: 0 })).toBe(before);
   },
   20 * MINUTES,
+);
+
+test(
+  "a request that differs in a source, a setting, a library or an argument is not the deployed code",
+  () => {
+    // The build that the rehearsal before has left.
+    const requests = requestsOf(manifest, null, buildFolder("local", "plain"));
+    const of = (name: string) => structuredClone(requests.find((r) => r.name === name) as Request);
+    const solc = findSolc(of("HousePool").compilerVersion);
+    const says = (name: string, change: (request: Request) => void) => {
+      const request = of(name);
+      change(request);
+      return compileProblem(request, solc);
+    };
+    const other = "it compiles to other code than the deploy sends";
+    const source = (r: Request) => r.input.sources[r.identifier.split(":")[0] as string];
+    expect(says("HousePool", () => {})).toBeNull();
+    expect(
+      says("HousePool", (r) => {
+        const file = source(r) as { content: string };
+        file.content = file.content.replace("MAX_BUDGET_BPS_CAP = 500", "MAX_BUDGET_BPS_CAP = 501");
+      }),
+    ).toBe(other);
+    expect(
+      says("HousePool", (r) => {
+        r.input.settings.optimizer.runs = 200;
+      }),
+    ).toBe(other);
+    expect(
+      says("MarketFactory", (r) => {
+        r.input.settings.libraries = { "src/lib/PriorMath.sol": { PriorMath: r.at } };
+      }),
+    ).toBe(other);
+    expect(
+      says("HousePool", (r) => {
+        r.args = r.args.replace(/.$/, "0");
+      }),
+    ).toBe(other);
+    expect(
+      says("HousePool", (r) => {
+        r.input.sources = {};
+      }),
+    ).toContain("does not compile");
+    // Nothing of this computer, and nothing outside the project, is in what would be published.
+    const names = requests.flatMap((r) => Object.keys(r.input.sources));
+    expect(names.filter((name) => !/^(src|lib)\//.test(name) || name.includes(".."))).toEqual([]);
+  },
+  2 * MINUTES,
 );
 
 test(

@@ -579,6 +579,10 @@ describe("after the deploy", () => {
       const written = readFileSync(record, "utf8");
       expect(recorded().manifestHash).toBe(readManifest(path).hash);
       expect(recorded().staking).toBeNull();
+      const { owner, guardian, treasury } = readManifest(path).manifest.multisigs;
+      expect(recorded().multisigs).toEqual({
+        ...{ owner: owner.address, guardian: guardian.address, treasury: treasury.address },
+      });
       await expect(live(SEND)).rejects.toThrow("11 of 11 transactions");
       await live({ goesOn: true });
       expect(said()).toContain("recorded already");

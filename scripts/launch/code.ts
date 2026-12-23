@@ -7,7 +7,6 @@
 //        bun run launch:code --staking <token> <timelock>        prints the code hash of ClsrStaking
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { safeErrorText } from "@closari/core";
 import {
   type Address,
   createPublicClient,
@@ -25,6 +24,7 @@ import { type Artifact, readArtifact } from "./hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
 import { type Addresses, CONTRACTS_DIR } from "./predict.ts";
+import { complain, errorText, say } from "./terminal.ts";
 
 type Ref = { start: number; length: number };
 /** An immutable: its getter, or a name in words when it has none, and the value it must hold. */
@@ -267,10 +267,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === "--staking") {
     const [, token = "", timelock = "", ...rest] = argv;
     if (!isAddress(token) || !isAddress(timelock) || rest.length) {
-      console.error("usage: bun run launch:code --staking <token> <timelock>");
+      complain("usage: bun run launch:code --staking <token> <timelock>");
       return 2;
     }
-    console.log(stakingCodeHash(token, timelock));
+    say(stakingCodeHash(token, timelock));
     return 0;
   }
   const { manifest } = readManifest(argv[0]);
@@ -291,8 +291,8 @@ async function main(argv: string[]): Promise<number> {
   const client = createPublicClient({ transport: http(url) });
   const found = await checkCode(client, contracts, addresses, buildFolder(mode, "plain"));
   for (const { contract, what, expected, actual } of found)
-    console.error(`${contract}: ${what}\n  this build  ${expected}\n  the chain   ${actual}`);
-  if (found.length === 0) console.log(`${contracts.length} contracts have the code of this build`);
+    complain(`${contract}: ${what}\n  this build  ${expected}\n  the chain   ${actual}`);
+  if (found.length === 0) say(`${contracts.length} contracts have the code of this build`);
   return found.length ? 1 : 0;
 }
 
@@ -300,9 +300,7 @@ if (import.meta.main) {
   try {
     process.exitCode = await main(process.argv.slice(2));
   } catch (e) {
-    // viem's own message carries the RPC URL; the errors of this repository have no short message.
-    const fromChain = typeof e === "object" && e !== null && "shortMessage" in e;
-    console.error(fromChain ? safeErrorText(e) : (e as Error).message);
+    complain(errorText(e));
     process.exitCode = 1;
   }
 }

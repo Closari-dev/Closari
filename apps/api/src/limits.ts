@@ -94,7 +94,8 @@ export class RateLimiter {
  * The rate limit, run before the input is parsed (so invalid input is charged too) and once per procedure call, so a
  * tRPC batch of N costs N times the procedure's cost.
  *  - No key: the caller's IP bucket (IPv6 by /64).
- *  - A key: the key's bucket at its tier (spec adjustment 21). A key is read from the database at most once per
+ *  - A key: the key's bucket at its tier (spec adjustment 21), and with it a bucket of the same size that all keys of
+ *    that tier share on one IP: anybody can make keys, and more of them give one connection no more. A key is read from the database at most once per
  *    request (a batch shares the read) and at most every 30 s. A key never seen before is read only after the IP
  *    bucket has paid for the read; a malformed, unknown or deleted key spends the IP bucket on every call and is
  *    refused (an unknown hash is remembered for a minute).
@@ -137,6 +138,9 @@ export function rateGuard(deps: ApiDeps, limiter: RateLimiter): Guard {
       throw e;
     }
     const who = await keys.withTier(row);
-    spend(`key:${who.hash}`, bucket, LIMITS[bucket][Math.min(1 + who.tier, 4)] as number, cost);
+    const tier = Math.min(1 + who.tier, 4);
+    const limit = LIMITS[bucket][tier] as number;
+    spend(`ip:${rateIdOf(ctx.client.ip)}:tier${tier}`, bucket, limit, cost);
+    spend(`key:${who.hash}`, bucket, limit, cost);
   };
 }

@@ -546,25 +546,33 @@ export const stakingEvents = pgTable(
   ],
 );
 
-export const alerts = pgTable(
-  "alerts",
-  {
-    key: text("key").primaryKey(),
-    code: text("code").notNull(),
-    severity: text("severity").notNull(),
-    source: text("source").notNull(),
-    msg: text("msg").notNull(),
-    detail: jsonb("detail").$type<Json>().notNull(),
-    firstSeen: tz("first_seen").notNull(),
-    lastSeen: tz("last_seen").notNull(),
-    count: integer("count").notNull(),
-    resolvedAt: tz("resolved_at"),
-  },
-  (t) => [index("alerts_open").on(t.resolvedAt, t.severity)],
-);
-
-export const serviceState = pgTable("service_state", {
+const alertColumns = () => ({
+  key: text("key").primaryKey(),
+  code: text("code").notNull(),
+  severity: text("severity").notNull(),
+  source: text("source").notNull(),
+  msg: text("msg").notNull(),
+  detail: jsonb("detail").$type<Json>().notNull(),
+  firstSeen: tz("first_seen").notNull(),
+  lastSeen: tz("last_seen").notNull(),
+  count: integer("count").notNull(),
+  resolvedAt: tz("resolved_at"),
+});
+const stateColumns = () => ({
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),
   updatedAt: tz("updated_at").notNull().defaultNow(),
 });
+
+/** Of the indexer and its monitor. The API reads both and writes neither: the watch of the timelock keeps its place in
+ *  one and speaks through the other, and a break-in at the public API must not reach them. */
+export const alerts = pgTable("alerts", alertColumns(), (t) => [
+  index("alerts_open").on(t.resolvedAt, t.severity),
+]);
+export const serviceState = pgTable("service_state", stateColumns());
+
+/** The API's own: its alerts, the relay's pause and the USDG probe's result. */
+export const apiAlerts = pgTable("api_alerts", alertColumns(), (t) => [
+  index("api_alerts_open").on(t.resolvedAt, t.severity),
+]);
+export const apiState = pgTable("api_state", stateColumns());

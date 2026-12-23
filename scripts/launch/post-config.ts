@@ -11,13 +11,15 @@
 //   covers, such as a stock token that this repository does not know. The ids of the files are kept beside the deploy's
 //   record, in deployments/4663-proposals.json, which is committed with it.
 import { existsSync, readFileSync } from "node:fs";
-import { timelock } from "@closari/core";
+import { calendar, timelock } from "@closari/core";
 import { type Address, getAbiItem, type Hex, type PublicClient } from "viem";
+import { calendarPlan } from "./batch.ts";
 import { notedPath } from "./files.ts";
 import { forgeTest } from "./forge.ts";
 import { openDeployment, readState, runCommand } from "./open.ts";
 import { poolLines } from "./pool-level.ts";
 import { writeJson } from "./predict.ts";
+import { complain, say } from "./terminal.ts";
 
 const { timelockAbi, OPERATION } = timelock;
 const EVENTS = [
@@ -116,9 +118,19 @@ export async function postConfig(
     const calls = timelock.callsOf(executionData)?.map((call) => timelock.inWords(call, known));
     for (const words of calls ?? ["CALLS THAT CANNOT BE READ"]) print(`   - ${words}`);
   }
-  const env = { LAUNCH_BUDGETS: phase.budgets, LAUNCH_DELAY: phase.delay };
+  // A day with markets keeps its times for good: no correction can reach it, so it is told and does not count as wrong.
+  const state = await readState(open, true);
+  const days = state.config && calendarPlan(open.manifest, state.config, state.delay);
+  for (const day of days?.locked ?? [])
+    print(
+      `NOTICE: the markets of ${calendar.isoOf(day)} were listed with other times than the calendar of this commit has, and keep them`,
+    );
+  const env = {
+    ...{ LAUNCH_BUDGETS: phase.budgets, LAUNCH_DELAY: phase.delay },
+    LAUNCH_OTHER_DAYS: (days?.locked ?? []).join(","),
+  };
   const same = await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print);
-  for (const line of await poolLines(open, await readState(open, true))) print(line);
+  for (const line of await poolLines(open, state)) print(line);
   for (const line of verdict(same, made.executed.length, unknown.length, pending)) print(line);
   return same && pending.length === 0 && unknown.length === 0;
 }
@@ -165,7 +177,7 @@ export function parsePhase(argv: readonly string[]): { manifest?: string; phase:
 if (import.meta.main) {
   const parsed = parsePhase(process.argv.slice(2));
   if (typeof parsed === "string") {
-    console.error(parsed);
+    complain(parsed);
     process.exitCode = 2;
-  } else await runCommand(() => postConfig(parsed.manifest, parsed.phase, console.log));
+  } else await runCommand(() => postConfig(parsed.manifest, parsed.phase, say));
 }

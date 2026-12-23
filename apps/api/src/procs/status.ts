@@ -1,5 +1,5 @@
 import { calendar, settlement } from "@closari/core";
-import { getState, schemaVersion, toAddress, tsParam } from "@closari/db";
+import { getApiState, getState, schemaVersion, toAddress, tsParam } from "@closari/db";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
 import { healthOf } from "../health.ts";
@@ -39,11 +39,13 @@ export const statusGet = proc({
       resolved_at: string | null;
     };
     // Open alerts are never cut: one row per key bounds them. Only the recently resolved ones are limited.
+    const alerts = sql`(select key, code, severity, source, first_seen, last_seen, count, resolved_at from alerts
+      union all select key, code, severity, source, first_seen, last_seen, count, resolved_at from api_alerts) a`;
     const open = await sql<AlertRow[]>`
-      select key, code, severity, source, first_seen, last_seen, count, resolved_at from alerts
+      select * from ${alerts}
       where resolved_at is null order by first_seen desc, key`;
     const resolved = await sql<AlertRow[]>`
-      select key, code, severity, source, first_seen, last_seen, count, resolved_at from alerts
+      select * from ${alerts}
       where resolved_at is not null and resolved_at > now() - interval '7 days'
       order by resolved_at desc, key limit ${RESOLVED_MAX}`;
     const cursorTs = enc.ts(cur?.ts);
@@ -82,8 +84,8 @@ export const statusGet = proc({
       left join proof_bundles pb on pb.token = d.token and pb.day_id = d.day_id
       where d.day_id in (select distinct day_id from days order by day_id desc limit 5)
       order by d.day_id desc, a.ticker, d.token`;
-    const usdg = await getState<{ mode: string; at: number; reason?: string }>(sql, "usdg.mode");
-    const paused = (await getState<boolean>(sql, "relay.paused")) === true;
+    const usdg = await getApiState<{ mode: string; at: number; reason?: string }>(sql, "usdg.mode");
+    const paused = (await getApiState<boolean>(sql, "relay.paused")) === true;
     const today = new Date(ctx.deps.now() * 1_000).toISOString().slice(0, 10);
     const [use] = await sql<{ n: string; gas: string }[]>`
       select count(*)::text as n, coalesce(sum(fee_wei), 0)::text as gas from relays

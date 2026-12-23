@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { housePoolAbi, timelock } from "@closari/core";
-import { getState } from "@closari/db";
+import { getState, setState } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { acct, type Chain, startAnvil } from "@closari/keeper/anvil";
 import { createAlerts } from "@closari/service";
@@ -192,7 +192,7 @@ describe.skipIf(noPg())("the timelock monitor (launch design §8.3)", () => {
     const key = `timelockProposed:${p.id}:${p.ready}`;
     expect(await s.open()).toEqual([`${key} critical`]);
     const when = new Date(p.ready * 1_000).toISOString();
-    const text = `THE TIMELOCK'S DELAY BECOMES 0: later changes take effect at once. Pool limits: at most 2% of the pool for one market and 50% for all open ones; exit fee 0.5%.`;
+    const text = `Pool limits: at most 2% of the pool for one market and 50% for all open ones; exit fee 0.5%. THE TIMELOCK'S DELAY BECOMES 0: later changes take effect at once.`;
     const row = await s.row(key);
     expect(row?.msg).toBe(
       `Timelock proposal, open to anyone's execution from ${when.slice(0, 16).replace("T", " ")} UTC: ${text}`,
@@ -419,5 +419,50 @@ describe.skipIf(noPg())("the timelock monitor (launch design §8.3)", () => {
       scanned: head,
       proposals: [],
     });
+  });
+
+  // With a position far above the head the watch read no blocks, raised nothing and completed its
+  // runs. The API can no longer write it; whatever else moves it is now heard.
+  test("a stored position above the chain's head is refused: a critical alert, and the watch starts again", async () => {
+    const s = await setup(HOUR);
+    await s.run();
+    const p = await s.propose(s.data([limits(200)]));
+    const good = await getState<Record<string, unknown>>(s.t.sql, STATE);
+    for (const scanned of [1e15, 1.5, "7", null]) {
+      await s.t.sql`delete from alerts`;
+      await setState(s.t.sql, STATE, { ...good, scanned });
+      await s.run();
+      const open = await s.open();
+      expect(open).toContain("timelockWatchReset critical");
+      expect(open).toContain(`timelockProposed:${p.id}:${p.ready} critical`);
+      await s.run();
+      expect(await s.open()).toEqual([`timelockProposed:${p.id}:${p.ready} critical`]);
+      const head = Number(await chain.client.getBlockNumber({ cacheTime: 0 }));
+      expect(await getState(s.t.sql, STATE)).toMatchObject({ scanned: head, caughtUp: true });
+    }
+    expect(s.posts.filter((x) => x.code === "timelockWatchReset").length).toBeGreaterThan(0);
+  });
+
+  test("a node that is a little behind the position is no reason to start again", async () => {
+    const s = await setup(HOUR);
+    await s.run();
+    const head = Number(await chain.client.getBlockNumber({ cacheTime: 0 }));
+    const good = await getState<Record<string, unknown>>(s.t.sql, STATE);
+    await setState(s.t.sql, STATE, { ...good, scanned: head + 500 });
+    const p = await s.propose(s.data([limits(200)]));
+    await s.run();
+    expect(await s.open()).toEqual([`timelockProposed:${p.id}:${p.ready} critical`]);
+  });
+
+  test("a proposal that an earlier build stored is still told, as alarming", async () => {
+    const s = await setup(HOUR);
+    const p = await s.propose(s.data([limits(200)]));
+    await s.run();
+    const seen = await getState<{ proposals: { calls: { text: string }[] }[] }>(s.t.sql, STATE);
+    const proposals = seen?.proposals.map((x) => ({ ...x, calls: x.calls.map((c) => c.text) }));
+    await setState(s.t.sql, STATE, { ...seen, proposals });
+    await s.t.sql`delete from alerts`;
+    await s.run();
+    expect((await s.row(`timelockProposed:${p.id}:${p.ready}`))?.msg).toContain("Pool limits: ");
   });
 });

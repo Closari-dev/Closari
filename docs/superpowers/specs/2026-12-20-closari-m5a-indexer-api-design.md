@@ -84,7 +84,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | D33 | Quotes | `eth_call` of `quoteBuy`/`quoteSell`, `prices()` and `state()` at one pinned block, served with that block. "Price after" is computed off-chain from those prices and `b` and labelled as such | Backend §11 "API quotes equal on-chain quotes exactly" | controller default |
 | D34 | Build | EIP-3009 typed data for `buyWithAuthorization`, or Permit2 witness typed data after the probe sees `FacetNotFound()` (`0x800ab12c`), plus calldata for a direct send. Gas limit = estimate × (1 + `GAS_MARGIN_BPS`), default 2,500, floor 2,000 | Backend §3.10; M4 spec §10 (estimates about 9% low) | controller default |
 | D35 | USDG domain | USDG has no `eip712Domain()` or `version()`: the API derives the EIP-712 domain by matching `DOMAIN_SEPARATOR()` against `name()` with versions "1" and "2", or takes `USDG_EIP712_NAME`/`USDG_EIP712_VERSION`. No match: EIP-3009 mode is off and Permit2 or direct sends are offered | Backend §1 USDG row | controller default |
-| D36 | USDG probe | `authorizationState(address,bytes32)` every 10 min in the API; result kept in `service_state` and shown in `/v1/status` | Backend §3.10 | controller default |
+| D36 | USDG probe | `authorizationState(address,bytes32)` every 10 min in the API; result kept in `api_state` and shown in `/v1/status` | Backend §3.10 | controller default |
 | D37 | Intents | `trades.build` stores the intent (`trade_intents`, kept until its deadline) and gives an `intentId`, so a client can relay by id and signature (M6) | Backend §4.6 | controller default |
 | D38 | Relay | Enabled only with `RELAYER_PRIVATE_KEY`. Off-chain signature check, then simulation, then send. 20 relayed trades per account per UTC day; global caps per UTC day in trades and in gas; every relay recorded; kill switch by env, database flag and automatic pause. Devnet key: an anvil test key with no role | Backend §4.5, §7 T11 | controller default |
 | D39 | Relay scope | Buys only. Sells pay `msg.sender` and are never relayed; deposits and claims are not relayed in M5a | Backend §3.10 | controller default |
@@ -113,7 +113,7 @@ Every row is a controller default. Where it overrides or reconciles a source, th
 | P8 | Versions | Hono 4.13.27, postgres.js 3.4.11, `@trpc/server` 11.37.2, `@hono/trpc-server` 0.4.2, zod 4.6.7, drizzle-orm 0.45.4, drizzle-kit 0.31.11; images by digest. Hono 5 and postgres.js 4 are an M8 move | §3 | planning |
 | P9 | Dependency lock | `DEPENDENCIES.lock` gains `ts` and `images`, checked by `check-deps.ts` | §3 | planning |
 | P10 | Migrations | drizzle-kit `0000_init` plus hand-written `0001_timescale`; our runner under an advisory lock; `SCHEMA_VERSION = 2`; the aggregate is created `WITH NO DATA` | D49 | planning |
-| P11 | Roles | Created by ops; the migration grants conditionally; `closari_api` also writes `alerts` and `service_state` | D48 | planning |
+| P11 | Roles | Created by ops; the migration grants conditionally; `closari_api` also writes `api_alerts` and `api_state` (until schema version 3: `alerts` and `service_state`) | D48 | planning |
 | P12 | Launch date | `LAUNCH_DATE` is an indexer setting copied to `service_state`; `/v1/stats` reads it there | D53 | planning |
 | P13 | Build simulation | The direct path from the owner; `TransferFromFailed()` means funds not checked and `FALLBACK_GAS`; the signed call is simulated at relay | D34, §8.4 | planning |
 | P14 | tRPC errors | Nearest tRPC code, with `apiCode` and `httpStatus` in `error.data`; REST uses §8.7 exactly | §8.7 | planning |
@@ -216,7 +216,7 @@ hypertables).
 | `staking_events` | `Staked`, `Unstaked`, `TiersSet` (amounts only; balances are read live) |
 | `config_events` | `ListingPaused`, `TemplateSet`, `ListingBountySet`, `FeesSet`, `BountiesSet`, `LimitsSet`, `TreasurySet`, `GuardianVoided` |
 | `alerts` | `key`, `code`, `severity` (`info`, `warn`, `critical`), `source` (`indexer`, `monitor`, `api`), `detail` JSON, `first_seen`, `last_seen`, `count`, `resolved_at` |
-| `service_state` | Key-value: USDG mode and last probe, relay pause flag, last reconcile, last monitor run, head per RPC |
+| `service_state` | Key-value, the indexer's: last reconcile, last monitor run, head per RPC. The API's USDG mode and relay pause flag are in `api_state`, its alerts in `api_alerts` |
 
 Dropped from Backend §5: `keeper_jobs` (D6). Renamed: `settlement_attempts` → `settlement_actions` (D6).
 
@@ -412,7 +412,7 @@ sets `resolved_at`.
 | Late settlement | No `DayFinal` by `closeTs + 30 min` for a listed day | warn |
 | Position mismatch | §6.5 check found a difference | warn |
 | Ingest health | `noAssets`, `startBlockAfterAssets`, `logsUnpageable`, `reorgBeyondWindow`, three failed ticks | critical or warn as named |
-| API-side (raised by the API, same table) | USDG probe switched mode; relayer balance below `RELAY_MIN_BALANCE_WEI`; relay auto-paused | warn |
+| API-side (raised by the API, in `api_alerts`) | USDG probe switched mode; relayer balance below `RELAY_MIN_BALANCE_WEI`; relay auto-paused | warn |
 
 - The invariant checks read every market not yet swept at the head, in batches, every 60 seconds; markets traded
   in the last tick are checked at once.
@@ -539,8 +539,10 @@ validBefore, signature, permit? }` for stateless clients. Steps, each failing wi
 Kill switch and safety:
 
 - `RELAY_ENABLED=false` in env; `bun run --cwd apps/api relay:pause` and `relay:resume` flip the database flag.
-- Automatic pause after 5 consecutive reverted relays, or when the relayer balance is below
-  `RELAY_MIN_BALANCE_WEI`. Each raises an alert.
+- Automatic pause when the relayer balance is below `RELAY_MIN_BALANCE_WEI`, with an alert.
+- An account whose last 5 relays of the UTC day all reverted gets no more of them that day (`RELAY_ACCOUNT_CAP`). Reverts
+  are counted for the account, so that one person cannot stop relaying for everybody. Five in a row over at least 3
+  accounts are the alert `relayReverts`, and pause nothing.
 - The relayer key holds ETH for gas only and has no role. It is never the keeper's key. On the devnet it is an anvil
   test key with no role.
 - A relayer cannot change any trade field without breaking the signature (Backend §3.10), so relaying never takes
@@ -581,7 +583,7 @@ Kill switch and safety:
 ### 8.6 Rate limits, keys and stake links
 
 Token buckets, refilled per second, keyed by client IP (from the trusted proxy, D42) and by API key when one is
-sent as `Authorization: Bearer cls_…`.
+sent as `Authorization: Bearer cls_…`. All keys of one tier on one IP also share one bucket of that tier's size, so more keys give a connection no more.
 
 | Class | Per IP, no key | Key, tier 0 | Tier 1 | Tier 2 | Tier 3 |
 |---|---|---|---|---|---|

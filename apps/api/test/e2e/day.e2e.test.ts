@@ -169,7 +169,7 @@ async function caughtUp(ix: Indexer) {
 /** Critical alerts of a database: open ones only, or every one ever raised (resolved or not). */
 const criticals = async (db: TestDb, openOnly: boolean) =>
   (
-    await db.sql`select key from alerts where severity = 'critical' and (resolved_at is null or not ${openOnly})`
+    await db.sql`select key from (select * from alerts union all select * from api_alerts) a where severity = 'critical' and (resolved_at is null or not ${openOnly})`
   ).map((r) => r.key as string);
 
 /** One run of every monitor job over indexer A (its cheap checks and the invariant sweep); no critical alert is open

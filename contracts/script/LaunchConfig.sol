@@ -37,6 +37,8 @@ library LaunchConfig {
         uint256[] tieBandBps;
         uint256[] volBps;
         uint256[] budgets;
+        // Days that may have other times: those with markets, which nobody can change, and those that a correction names.
+        uint256[] otherDays;
     }
 
     /// @param budgets "canary" for the launch day's, "launch" for the ones after it.
@@ -106,6 +108,9 @@ abstract contract ConfigChecks is DeployedChecks {
                 ++next;
             } else {
                 ok = s.closeTs == 0;
+            }
+            for (uint256 k; k < c.otherDays.length; ++k) {
+                if (c.otherDays[k] == day) ok = true;
             }
             _require(ok, string.concat("calendar: day ", vm_.toString(day)));
         }

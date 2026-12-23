@@ -588,7 +588,8 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   it is reviewed and committed before the broadcast. `--spare <address>` adds the prediction of a second fresh deployer, so
   that a failed transaction, which uses a deployer up, costs no second wait for CI. After it, the code on the chain is compared with this build, the script's
   checks run once more on the chain, and every transaction is found there by the deployer's nonce (success, address). Only
-  then `4663.json` is written: addresses, the opening block, transaction hashes, the commit and the manifest's sha256.
+  then `4663.json` is written: addresses, the three multisigs, the opening
+  block, transaction hashes, the commit and the manifest's sha256.
 - **The build.** `contracts/deployments/code-hashes.json` holds the hashes of every contract and of the two scripts. CI builds each
   commit from the lockfile and fails when the file says anything else. The command compares its own build with the file, and the
   linked code with that build, before anything is sent. A live broadcast also asks GitHub whether CI has accepted exactly this
@@ -620,8 +621,12 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   says what each call does in the words of the alert that a proposal raises, and refuses a step that comes too early or
   twice. It sends nothing.
 - **Every signer reads the file.** `bun run launch:read <file>` says the same lines from the file alone, on the signer's own
-  computer: the Safe it is for, and the contract, function and amounts of each call. It refuses a file that was changed
-  since it was written. In Safe's app the calls with single values, the money's among them, show their function and
+  computer: the multisig it is for, and the contract, function, receiver and amounts of each call. Somebody may have changed
+  the file on its way, and Safe's checksum has no key and leaves the title out. So it prints nothing of the file as it
+  stands: it refuses every title that `launch:batch` does not write, every Safe that is none of the three in the deploy's
+  record, and a trial file that does anything else than the trial. Last it prints a hash of the calls (80 bits, over the
+  chain, the Safe and each call), which `launch:batch` printed too and which the signers get another way than the file. All
+  launch commands leave out characters that a terminal obeys instead of showing. In Safe's app the calls with single values, the money's among them, show their function and
   arguments. A rehearsal writes to another folder (`contracts/launch-rehearsal`) with "REHEARSAL" in the title, and no deploy
   starts while such a file lies in `contracts/launch`.
 - `--try --safe <address>` writes a file with two calls that change nothing. Before the launch the signers of each multisig
@@ -655,8 +660,15 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   names no amount: the pool takes no deposit then, and what the day costs is not known.
 - **USDG sent with a plain transfer** counts nowhere. `--book` calls `HousePool.bookTransfer()`, which only the depositor can,
   and which needs 1,000,000 shares: a normal deposit comes before it.
-- For the guardian: `--pause` and `--resume`, `--cancel <proposal>` (the owner can as well), `--skip` and `--unskip` a stock's day,
-  and `--void` with the reason that is published. A pause, a cancel, a skip, a void and a withdrawal are possible at any time,
+- **A correction has two proposals**, one for the calendar and one for everything else, in one file and with a second step
+  each. `ExchangeCalendar.setSessions` refuses a day that has markets, and one such day undoes the whole proposal, while
+  anybody can list a day right after the bell before it (audit of 2026-12-23). So the calendar's part leaves out the days
+  that have markets, and those that somebody could list within the delay and 12 hours, unless listing is paused or the
+  guardian leaves that day out for every stock. The checks of §8.4 let a listed day keep its times and name it.
+- For the guardian: `--pause` and `--resume`, `--cancel <proposal>` (the owner can as well), `--skip` and `--unskip` a stock's day or
+  every day from one to another (a stock whose feed has died cannot be taken off the list),
+  and `--void` with a reason that is published directly after the void was executed, never before: whoever knows of a void while
+  trading is open buys the cheap side and gains for sure. A pause, a cancel, a skip, a void and a withdrawal are possible at any time,
   also while a value is wrong or a proposal is pending. They read only the newest state, so they do not depend on a search
   through the timelock's events, which the other commands make in parts of 100,000 blocks, or fewer if the RPC refuses.
   `--resume` is not possible at any time.
@@ -705,9 +717,15 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
 
 ### 8.6 Source verification
 
-`contracts/script/verify-4663.sh` verifies every deployed contract on the 4663 explorer with the exact compiler,
-optimiser and library settings and the constructor arguments from `4663.json`. The explorer and its API key are a
-team item. The live launch check confirms that every address shows verified source.
+- `bun run launch:verify` builds one request in the compiler's standard JSON for each contract: its own sources, the settings with
+  `bytecodeHash: none`, and the linked libraries. It compiles each one alone with the compiler that it names, and the result
+  with the constructor's arguments has to be the creation code that the deploy sends. Nothing is sent. The rehearsal runs it.
+- `--send` publishes after the deploy, never before and never from a rehearsal. Sourcify serves 4663 without a key (checked
+  2026-12-23) and compares creation and runtime code with the chain itself. The explorer, a Blockscout, fetches Sourcify's
+  matches by its own documentation, and gets the sources directly when the manifest names its API and the variable of a key.
+  Etherscan serves 4663 on a paid plan only and is not used.
+- A market is Solady's minimal proxy. Blockscout's `eip_1167.ex` lists exactly this code, so it leads to the implementation.
+- Nothing in the launch waits for this step.
 
 ### 8.7 Runbooks
 

@@ -38,6 +38,10 @@ export const CHAIN_TABLES = [
   "indexer_meta",
 ] as const;
 export const API_TABLES = ["api_keys", "api_key_links", "trade_intents", "relays"] as const;
+/** The API's alerts and settings. Not in the nightly backup: they say how a running service is. */
+export const API_STATE_TABLES = ["api_alerts", "api_state"] as const;
+/** The same of the indexer and its monitor. The API must not be able to write them. */
+export const SHARED_TABLES = ["alerts", "service_state"] as const;
 /** What a reorg deletes from the fork block: every event table by `block`, and `pool_snapshots` by `read_block`. */
 export const REORG_DELETES: readonly { table: string; column: string }[] = [
   ...EVENT_TABLES.map((table) => ({ table, column: "block" })),

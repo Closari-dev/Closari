@@ -1,4 +1,4 @@
-import { getState, type Sql, setState } from "@closari/db";
+import { getApiState, type Sql, setApiState } from "@closari/db";
 import { type AlertBook, type Logger, revertName, safeErrorText } from "@closari/service";
 import {
   type Address,
@@ -96,7 +96,7 @@ export class UsdgService {
   ) {}
 
   async init(): Promise<void> {
-    const prev = await getState<{ mode: UsdgMode }>(this.o.sql, "usdg.mode");
+    const prev = await getApiState<{ mode: UsdgMode }>(this.o.sql, "usdg.mode");
     if (prev?.mode === "eip3009" || prev?.mode === "permit2") this.mode = prev.mode;
     this.domain = await deriveDomain(
       this.o.client,
@@ -122,7 +122,7 @@ export class UsdgService {
         "usdgProbeFailed",
         "the USDG EIP-3009 probe failed; the previous mode stays",
       );
-      await setState(this.o.sql, "usdg.mode", {
+      await setApiState(this.o.sql, "usdg.mode", {
         mode: this.mode,
         at: now,
         domain: this.domain !== null,
@@ -141,7 +141,7 @@ export class UsdgService {
         { from: this.mode, to: r },
       );
     this.mode = r;
-    await setState(this.o.sql, "usdg.mode", {
+    await setApiState(this.o.sql, "usdg.mode", {
       mode: r,
       at: now,
       domain: this.domain !== null,

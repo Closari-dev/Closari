@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Address, Hex } from "viem";
 import type { Script } from "./hashes.ts";
 import { CONTRACTS_DIR } from "./predict.ts";
+import { clean } from "./terminal.ts";
 
 /** `local`: a rehearsal on an anvil node of this computer. */
 export type Mode = "live" | "local";
@@ -51,17 +52,17 @@ export async function copyLines(
 ): Promise<void> {
   const { host, pathname, search } = new URL(url);
   const secrets = [url, `${host}${pathname}${search}`, pathname.length > 1 ? pathname : ""];
-  const clean = (line: string) =>
-    secrets.filter(Boolean).reduce((text, s) => text.replaceAll(s, "<rpc>"), line);
+  const shown = (line: string) =>
+    secrets.filter(Boolean).reduce((text, s) => text.replaceAll(s, "<rpc>"), clean(line));
   const decoder = new TextDecoder();
   let rest = "";
   for await (const chunk of stream) {
     rest += decoder.decode(chunk, { stream: true });
     const lines = rest.split("\n");
     rest = lines.pop() ?? "";
-    for (const line of lines) print(clean(line.replace(/\r$/, "")));
+    for (const line of lines) print(shown(line));
   }
-  if (rest) print(clean(rest));
+  if (rest) print(shown(rest));
 }
 
 type Print = (line: string) => void;

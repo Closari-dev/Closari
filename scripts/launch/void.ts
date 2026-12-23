@@ -50,7 +50,11 @@ export const voidEntry = (market: VoidMarket, reason: string, now: bigint): stri
   `- **${iso(now).slice(0, 10)}**: ${market.ticker}, trading day ${calendar.isoOf(market.dayId)}, market ` +
   `\`${getAddress(market.address)}\`. Reason: "${reason}" \`reasonHash\`: \`${reasonHash(reason)}\``;
 
-/** What to do with the entries and the file, in this order. */
+/**
+ * What to do with the file and the entries, in this order. The entry comes last: a void pays the average price and gives the
+ * fees back, so whoever hears of it while trading is open buys the cheap side and gains for sure (audit of 2026-12-23). The
+ * hash on the chain shows afterwards that the reason was settled before.
+ */
 export const voidSteps = (
   markets: readonly VoidMarket[],
   reason: string,
@@ -61,10 +65,12 @@ export const voidSteps = (
     `reason          ${reason}`,
     `reasonHash      ${reasonHash(reason)}`,
     "",
-    '1. Publish this in docs/guardian-voids.md, in place of "No guardian void so far." if that still stands there:',
+    "TELL NOBODY BUT THE SIGNERS BEFORE IT IS EXECUTED: NO COMMIT, NO POST, NO MESSAGE.",
+    "Whoever hears of a void while trading is open can take the pool's money with it. Safe's app shows a waiting transaction to",
+    "everybody from the first signature on.",
+    `1. Get all signers on a call, and only then sign. Sign and execute without a pause, before ${iso(earliest)}, when trading ends.`,
+    '2. Directly after it is executed, publish this in docs/guardian-voids.md, in place of "No guardian void so far." if that still stands there:',
     "",
     ...markets.map((m) => voidEntry(m, reason, now)),
-    "",
-    `2. Then sign the file. It has to be executed before ${iso(earliest)}, when trading ends.`,
   ];
 };

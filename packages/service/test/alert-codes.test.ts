@@ -87,6 +87,7 @@ describe("ALERT_CODES", () => {
         "poolTooSmall",
         // Settings that change soon, or without a wait.
         "timelockProposed",
+        "timelockWatchReset",
         "timelockNoDelay",
         // Ingestion that stands still or misses data, and a silent monitor.
         "noAssets",

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { housePoolAbi, iLMSRMarketAbi, lMSRMarketAbi } from "@closari/core";
-import { setState } from "@closari/db";
+import { setApiState } from "@closari/db";
 import { noPg } from "@closari/db/testing";
 import { send, usdgAbi } from "@closari/indexer/testing";
 import { acct, PERMIT2 } from "@closari/keeper/anvil";
@@ -28,7 +28,7 @@ import {
   RECEIVE_WITH_AUTHORIZATION,
 } from "../../src/trade/intent.ts";
 import { RelayService } from "../../src/trade/relay.ts";
-import { relayReverts, resetReverts, resumeRelay } from "../../src/trade/relay-state.ts";
+import { resumeRelay } from "../../src/trade/relay-state.ts";
 import { deriveDomain, type UsdgService } from "../../src/trade/usdg.ts";
 import { type Stack, startStack } from "../stack.ts";
 import { call } from "../support.ts";
@@ -355,27 +355,40 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
   }, 300_000);
 
   /** Relay rows outside any cap day, in status `sent`, for the counter and sweep tests. */
-  const fakeSent = async (n: number, extra: { tx?: Hex; ageSeconds?: number } = {}) => {
+  const fakeSent = async (
+    n: number,
+    extra: { tx?: Hex; ageSeconds?: number; owner?: Address; day?: string } = {},
+  ) => {
     const ids: number[] = [];
     for (let i = 0; i < n; i++) {
       const id = Buffer.from(crypto.getRandomValues(new Uint8Array(32)));
       const tx = extra.tx ? Buffer.from(extra.tx.slice(2), "hex") : null;
       const [r] = await s.t.sql`
         insert into relays (intent_id, account, market, mode, utc_day, status, tx, created_at)
-        values (${id}, ${Buffer.from(acct(3).address.slice(2), "hex")}, ${Buffer.from(m0.slice(2), "hex")},
-                'eip3009', '2000-01-01', 'sent', ${tx}, now() - make_interval(secs => ${extra.ageSeconds ?? 0}))
+        values (${id}, ${Buffer.from((extra.owner ?? acct(3).address).slice(2), "hex")}, ${Buffer.from(m0.slice(2), "hex")},
+                'eip3009', ${extra.day ?? "2000-01-01"}, 'sent', ${tx}, now() - make_interval(secs => ${extra.ageSeconds ?? 0}))
         returning id`;
       ids.push(Number(r?.id));
     }
     return ids;
   };
   const paused = async () =>
-    (await s.t.sql`select value from service_state where key = 'relay.paused'`)[0]?.value;
-  const reverts = async () => relayReverts(s.t.sql);
+    (await s.t.sql`select value from api_state where key = 'relay.paused'`)[0]?.value;
+  /** The newest relays that reverted without a mined one after them, since the last reset. */
+  let mark = 0;
+  const reverts = async () => {
+    const rows = await s.t.sql`
+      select status from relays where id > ${mark} and status in ('mined', 'reverted') order by id desc`;
+    const end = rows.findIndex((r) => r.status === "mined");
+    return end < 0 ? rows.length : end;
+  };
+  const resetReverts = async () => {
+    mark = Number((await s.t.sql`select coalesce(max(id), 0)::int as n from relays`)[0]?.n);
+  };
   const openAlert = async (key: string) =>
     (
       await s.t
-        .sql`select count(*)::int as n from alerts where key = ${key} and resolved_at is null`
+        .sql`select count(*)::int as n from api_alerts where key = ${key} and resolved_at is null`
     )[0]?.n;
   /** Sends without a simulation or an estimate, so a reverting call is mined; returns the hash. */
   const sendUnchecked = async (
@@ -397,8 +410,8 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     return hash;
   };
 
-  test("pause flag, consecutive reverts kept across a restart, resume resets, low balance, and no key", async () => {
-    await setState(s.t.sql, "relay.paused", true);
+  test("pause flag and resume, low balance, no key, and the switch in the environment", async () => {
+    await setApiState(s.t.sql, "relay.paused", true);
     const x = await signedBuy(acct(11));
     expect(
       await err(
@@ -406,35 +419,6 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       ),
     ).toMatchObject({ code: "RELAY_DISABLED" });
     await resumeRelay(s.t.sql);
-    const relay = s.deps.services.relay as RelayService;
-    const rows = await fakeSent(7);
-    // A row's outcome is recorded once.
-    expect(await relay.recordOutcome(rows[0] as number, "reverted", 21_000n, 1n)).toBe(true);
-    expect(await relay.recordOutcome(rows[0] as number, "reverted", 21_000n, 1n)).toBe(false);
-    for (const id of rows.slice(1, 3)) await relay.recordOutcome(id, "reverted", 21_000n, 1n);
-    expect(await reverts()).toBe(3);
-    // A restarted API keeps counting from the database.
-    const again = await openApi(loadApiConfig(s.env), { log: () => {} });
-    const relay2 = again.services.relay as RelayService;
-    await relay2.recordOutcome(rows[3] as number, "reverted", 21_000n, 1n);
-    expect(await paused()).toBe(false);
-    await relay2.recordOutcome(rows[4] as number, "reverted", 21_000n, 1n);
-    expect(await paused()).toBe(true);
-    expect(await openAlert("relayAutoPaused:reverts")).toBe(1);
-    expect(await reverts()).toBe(0); // the pause resets the counter
-    await close(again);
-    // relay:resume clears the flag, resets the counter and resolves the alert; one more revert does not pause.
-    await relay.recordOutcome(rows[5] as number, "reverted", 21_000n, 1n);
-    expect(await reverts()).toBe(1);
-    await resumeRelay(s.t.sql);
-    expect([await paused(), await reverts(), await openAlert("relayAutoPaused:reverts")]).toEqual([
-      false,
-      0,
-      0,
-    ]);
-    await relay.recordOutcome(rows[6] as number, "reverted", 21_000n, 1n);
-    expect([await paused(), await reverts()]).toEqual([false, 1]);
-    await resetReverts(s.t.sql);
     const low = await openApi(
       loadApiConfig({ ...s.env, RELAY_MIN_BALANCE_WEI: (10n ** 30n).toString() }),
       { log: () => {} },
@@ -483,6 +467,63 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     await close(off);
   });
 
+  // Five reverted relays in a row paused relaying for everybody, and one person can make them.
+  test("reverts in a row end relaying for their account for the day, also after a restart, and for nobody else", async () => {
+    const relay = s.deps.services.relay as RelayService;
+    const today = new Date().toISOString().slice(0, 10);
+    const one = acct(11);
+    const relayed = async (owner: ReturnType<typeof acct>, app = s.app) => {
+      const x = await signedBuy(owner);
+      return post(
+        s,
+        "/v1/trades/relay",
+        { intentId: x.build.intentId, signature: x.signature },
+        app,
+      );
+    };
+    const rows = await fakeSent(5, { owner: one.address, day: today });
+    for (const id of rows.slice(0, 4)) await relay.recordOutcome(id, "reverted", 21_000n, 1n);
+    // Of another day, or superseded: they do not count.
+    const [old] = await fakeSent(1, { owner: one.address });
+    await relay.recordOutcome(old as number, "reverted", 21_000n, 1n);
+    const [other] = await fakeSent(1, { owner: one.address, day: today });
+    await relay.recordOutcome(other as number, "superseded", 21_000n, 1n);
+    const mined = await data(relayed(one));
+    expect(await waitMined(mined.relayId as number)).toBe("mined");
+    // A mined relay ends the row: five more are needed.
+    const more = await fakeSent(5, { owner: one.address, day: today });
+    for (const id of more) {
+      // A row's outcome is recorded once.
+      expect(await relay.recordOutcome(id, "reverted", 21_000n, 1n)).toBe(true);
+      expect(await relay.recordOutcome(id, "reverted", 21_000n, 1n)).toBe(false);
+    }
+    const refused = { code: "RELAY_ACCOUNT_CAP", details: { revertsInARow: 5 } };
+    expect(await err(relayed(one))).toMatchObject(refused);
+    const again = await openApi(loadApiConfig(s.env), { log: () => {} });
+    expect(await err(relayed(one, createApp(again)))).toMatchObject(refused);
+    await close(again);
+    expect([(await paused()) === true, await openAlert("relayReverts")]).toEqual([false, 0]);
+    const free = await data(relayed(acct(9)));
+    expect(await waitMined(free.relayId as number)).toBe("mined");
+    await s.t
+      .sql`update relays set status = 'dropped' where status = 'reverted' or id = ${rows[4] as number}`;
+  });
+
+  test("reverts in a row over several accounts are an alert, and relaying goes on; a mined relay ends it", async () => {
+    const relay = s.deps.services.relay as RelayService;
+    const ids: number[] = [];
+    // Two accounts are not enough, however many reverts they make.
+    for (const n of [3, 3, 4, 3, 4]) ids.push(...(await fakeSent(1, { owner: acct(n).address })));
+    for (const id of ids) await relay.recordOutcome(id, "reverted", 21_000n, 1n);
+    expect(await openAlert("relayReverts")).toBe(0);
+    const [third] = await fakeSent(1, { owner: acct(5).address });
+    await relay.recordOutcome(third as number, "reverted", 21_000n, 1n);
+    expect([await openAlert("relayReverts"), (await paused()) === true]).toEqual([1, false]);
+    const [ok] = await fakeSent(1);
+    await relay.recordOutcome(ok as number, "mined", 21_000n, 1n);
+    expect(await openAlert("relayReverts")).toBe(0);
+  });
+
   test("the sweep resolves stale sent rows: mined, reverted (counted), and unknown to the chain (dropped)", async () => {
     const relay = s.deps.services.relay as RelayService;
     const okHash = await sendUnchecked(acct(6), s.usdg, usdgAbi, "approve", [m0, 2n ** 255n]);
@@ -514,7 +555,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect((await status(freshRow))?.status).toBe("sent");
     // Swept in id order: the mined row resets the counter, the reverted one counts.
     expect(await reverts()).toBe(1);
-    await resetReverts(s.t.sql);
+    await resetReverts();
     await s.t.sql`update relays set status = 'dropped' where id = ${freshRow as number}`;
   });
 
@@ -542,7 +583,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
   });
 
   test("a reverted relay whose intent was traded in another transaction is superseded and not counted", async () => {
-    await resetReverts(s.t.sql);
+    await resetReverts();
     const relay = s.deps.services.relay as RelayService;
     const { build, signature } = await signedBuy(acct(9));
     const t = intentFromJson(build.intent as IntentJson);
@@ -567,11 +608,11 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       "reverted",
     );
     expect(await reverts()).toBe(1);
-    await resetReverts(s.t.sql);
+    await resetReverts();
   });
 
   test("a nonce spent without a trade is a counted revert: Permit2 invalidateUnorderedNonces, and an EIP-3009 authorisation to another payee", async () => {
-    await resetReverts(s.t.sql);
+    await resetReverts();
     const relay = s.deps.services.relay as RelayService;
     // Permit2: the owner invalidates the intent's nonce, so the relayed buy reverts.
     const p = await signedBuy(acct(7), "permit2");
@@ -618,7 +659,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     const eid = await relayRow(e.build.intentId as string, owner.address, "eip3009");
     expect(await relay.settleReceipt(eid, await reverted(await blockNow()))).toBe("reverted");
     expect(await reverts()).toBe(2);
-    await resetReverts(s.t.sql);
+    await resetReverts();
   });
 
   /** Spends an EIP-3009 nonce without a trade: an authorisation the owner pays to themself. */
@@ -672,7 +713,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
   };
 
   test("superseded is bound to this intent: a sibling intent (another salt) and a direct buy of the same size stay reverted", async () => {
-    await resetReverts(s.t.sql);
+    await resetReverts();
     const relay = s.deps.services.relay as RelayService;
     const owner = acct(9);
     const start = Number((await s.chain.client.getBlock()).timestamp);
@@ -728,7 +769,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       now + 3_600,
     );
     expect(await relay.settleReceipt(lid, await reverted(await blockNow()))).toBe("reverted");
-    await resetReverts(s.t.sql);
+    await resetReverts();
   });
 
   test("the superseded claim is atomic: two concurrent settlements of one row record it once", async () => {
@@ -1111,7 +1152,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     );
     expect(await waitMined(r.relayId as number)).toBe("mined");
     expect((await sharesOf()) - before).toBe(2_000_000n);
-    const [alert] = await s.t.sql`select code from alerts where key = 'usdgModeChanged'`;
+    const [alert] = await s.t.sql`select code from api_alerts where key = 'usdgModeChanged'`;
     expect(alert?.code).toBe("usdgModeChanged");
     await send(s.chain, acct(0), s.usdg, usdgAbi, "setFacetRemoved", [false]);
     await usdg.refresh();
@@ -1204,7 +1245,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         await at(open - left);
         expect(await err(post(s, "/v1/trades/relay", x.order))).toMatchObject(halted());
       }
-      expect([await rowsOf(x.order.intentId), await relayReverts(s.t.sql)]).toEqual([0, 0]);
+      expect([await rowsOf(x.order.intentId), await reverts()]).toEqual([0, 0]);
       // The last second has a quote and leaves a trade no time: the caller's deadline is not what is wrong.
       expect(await data(quote("sell"))).toMatchObject({ rampActive: true, blockTs: open - 1 });
       for (const body of [{}, { side: "sell" }, { mode: "direct" }, { deadline: open + 60 }])
@@ -1267,7 +1308,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         const claims = await data(post(s, "/v1/claims/build", { account: acct(6).address }));
         expect(claims.calls).toEqual([]);
       }
-      expect([await rowsOf(late.intentId), await relayReverts(s.t.sql)]).toEqual([0, 0]);
+      expect([await rowsOf(late.intentId), await reverts()]).toEqual([0, 0]);
       // The open can come between a build's quote and its simulation.
       const deps = { ...s.deps, chain: { ...s.deps.chain, head: async () => early } };
       const crossing = buildTrade(deps, {

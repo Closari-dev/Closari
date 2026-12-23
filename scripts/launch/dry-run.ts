@@ -54,6 +54,7 @@ import { depositorOf } from "./manifest.ts";
 import { runCommand } from "./open.ts";
 import { CONTRACTS_DIR, predict, predictedPath } from "./predict.ts";
 import { startRelay } from "./relay.ts";
+import { complain, say } from "./terminal.ts";
 import { completeJson, movedTo, synthetic } from "./testing.ts";
 import { usdg } from "./words.ts";
 
@@ -258,8 +259,8 @@ export async function dryRun(options: DryRun): Promise<void> {
       if (!file || !safe) throw new Error("the command names no file or no multisig");
       // A rehearsal's file ends launch:read with 1: nobody signs one outside a rehearsal.
       const read = await type(["bun", "run", "--silent", "launch:read", file], { code: 1 });
-      const lines = read.split("\n").filter((l) => /^( {3}- |\d+\. )/.test(l));
-      if (lines.length === 0) throw new Error("launch:read says nothing");
+      const lines = read.split("\n").filter((l) => /^( {3}- |\d+\. |calls hash )/.test(l));
+      if (lines.length < 2) throw new Error("launch:read says nothing");
       expects(written, ...lines);
       const receipt = await execute(safe, file);
       return { written, receipt };
@@ -316,7 +317,8 @@ export async function dryRun(options: DryRun): Promise<void> {
         const text = await bun("batch", "--try", "--safe", safe);
         expects(text, "accepts this Safe", `those of the ${role} multisig`);
         const file = /^file {12}(\S+)$/m.exec(text)?.[1] ?? "";
-        await bun("read", file);
+        const [hash = "no hash"] = /^calls hash .+$/m.exec(await bun("read", file)) ?? [];
+        expects(text, hash);
         await execute({ address: safe, owners, threshold }, file);
       }
     });
@@ -355,6 +357,8 @@ export async function dryRun(options: DryRun): Promise<void> {
     await stage("Step 3: what was deployed is what the manifest says", async () => {
       await bun("post-deploy");
       expects(await bun("code"), "contracts have the code of this build");
+      expects(await bun("verify"), "10 requests are right. Nothing was sent");
+      await type(["bun", "run", "--silent", "launch:verify", "--send"], { code: 1 });
     });
 
     /**
@@ -516,15 +520,22 @@ export async function dryRun(options: DryRun): Promise<void> {
         aside(`${trader} has ${usdg(await copy.usdgOf(trader))} left and holds shares`);
       expects(await bun("pool"), "all 9 traded markets", "nothing to do");
     });
-    await stage("The guardian voids one market, with a published reason", async () => {
-      const { written } = await sign(
-        "--void",
-        voided,
-        "--reason",
-        "A rehearsal, nothing happened.",
-      );
-      expects(written, "Publish this in docs/guardian-voids.md");
-    });
+    await stage(
+      "The guardian voids one market, and its reason is published afterwards",
+      async () => {
+        const { written } = await sign(
+          "--void",
+          voided,
+          "--reason",
+          "A rehearsal, nothing happened.",
+        );
+        expects(
+          written,
+          "TELL NOBODY",
+          "after it is executed, publish this in docs/guardian-voids.md",
+        );
+      },
+    );
     await clock(session.openTs);
     await stage("Trading ends when the session opens", async () => {
       const { side, args } = order("buy", 0, SHARE, 2_000_000n);
@@ -619,12 +630,12 @@ if (import.meta.main) {
   const parsed = parseDryRun(process.argv.slice(2));
   const { RPC_4663: upstream, RPC_4663_ARCHIVE: archive } = process.env;
   if (typeof parsed === "string") {
-    console.error(parsed);
+    complain(parsed);
     process.exitCode = 2;
   } else
     await runCommand(async () => {
       if (!upstream) throw new Error("RPC_4663 is not set: there is no chain to copy");
-      await dryRun({ upstream, archive, print: console.log, ...parsed });
+      await dryRun({ upstream, archive, print: say, ...parsed });
       return true;
     });
 }

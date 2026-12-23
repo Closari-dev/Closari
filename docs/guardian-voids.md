@@ -1,6 +1,6 @@
 # Guardian voids
 
-The guardian belongs to the same team that funds the pool. It can void a market before its trading ends: every share is then paid at its average price since the listing, and the fees come back. That is meant for an unscheduled exchange closure, but the contract does not check the reason: it stores only a hash of it, in the `GuardianVoided` event of the market factory. Closari publishes every guardian void here, with its reason.
+The guardian belongs to the same team that funds the pool. It can void a market before its trading ends: every share is then paid at its average price since the listing, and the fees come back. That is meant for an unscheduled exchange closure, but the contract does not check the reason: it stores only a hash of it, in the `GuardianVoided` event of the market factory. Closari publishes every guardian void here with its reason, directly after it was executed and never before: whoever knew of it while trading is open could buy at the pool's expense. The hash on the chain shows that the reason was settled before the void.
 
 **No guardian void so far.**
 

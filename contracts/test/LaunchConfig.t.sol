@@ -155,6 +155,20 @@ contract LaunchConfigTest is LaunchFixture {
         _fails(string.concat("calendar: day ", vm.toString(extra)));
     }
 
+    /// @dev Only for the days that are named: a day with markets keeps its times, whatever the manifest says.
+    function test_calendar_namedDaysMayDiffer() public {
+        uint256 open = config.openTs[1];
+        uint256 extra = MON + 7;
+        _session(MON + 1, open, open + 12_600);
+        _session(extra, extra * 86_400 + 52_200, extra * 86_400 + 75_600);
+        config.otherDays.push(extra);
+        _fails(string.concat("calendar: day ", vm.toString(uint256(MON + 1))));
+        config.otherDays.push(MON + 1);
+        _passes();
+        _session(MON + 2, 0, 0);
+        _fails(string.concat("calendar: day ", vm.toString(uint256(MON + 2))));
+    }
+
     function test_assets_eachWrongField() public {
         StockTokenAllowList list = StockTokenAllowList(d.allowList);
         address token = input.assets[1].token;

@@ -101,6 +101,21 @@ describe("protocol tools", () => {
     ).toBe(true);
     await b.close();
   });
+  test("closari_check_access tells an unknown country from a listed one", async () => {
+    const body = env({
+      ...GEO_OPEN,
+      country: null,
+      blocked: true,
+      reason: "noCountry",
+      mode: "strict",
+    });
+    const s = await connect([{ method: "GET", path: "/v1/geo", body }], { tools });
+    const r = await s.client.callTool({ name: "closari_check_access", arguments: {} });
+    expect(textOf(r)).toStartWith(
+      "New positions are refused because this caller's country could not be determined (geofence mode strict). ",
+    );
+    await s.close();
+  });
   test("closari_create_api_key shows the key once with how to set it; the key is never logged", async () => {
     const s = await connect(
       [

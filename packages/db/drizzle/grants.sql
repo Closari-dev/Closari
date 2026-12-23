@@ -7,8 +7,10 @@ BEGIN
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO closari_api;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO closari_api;
     GRANT INSERT, UPDATE, DELETE ON api_keys, api_key_links, trade_intents, relays TO closari_api;
-    -- The spec gives the API these two as well: API-side alerts (D27), the USDG probe (D36), the relay pause (D38).
-    GRANT INSERT, UPDATE ON alerts, service_state TO closari_api;
+    -- API-side alerts (D27), the USDG probe (D36) and the relay pause (D38) have tables of their own.
+    GRANT INSERT, UPDATE ON api_alerts, api_state TO closari_api;
+    -- Up to version 3 the API wrote the indexer's too. Whoever may write a table may also lock it: no right is left.
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON alerts, service_state FROM closari_api;
     GRANT USAGE, SELECT ON SEQUENCE relays_id_seq TO closari_api;
   END IF;
 END $$;
@@ -23,6 +25,7 @@ BEGIN
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO closari_indexer;
     -- The API owns these tables; the indexer only reads them.
     REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON api_keys, api_key_links, trade_intents, relays FROM closari_indexer;
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON api_alerts, api_state FROM closari_indexer;
     -- UPDATE too: when the indexer owns the sequence (production), it holds UPDATE, and nextval() accepts either.
     REVOKE USAGE, UPDATE ON SEQUENCE relays_id_seq FROM closari_indexer;
   END IF;

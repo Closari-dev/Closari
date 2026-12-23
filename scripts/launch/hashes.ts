@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Abi, type Hex, keccak256, stringToHex } from "viem";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
+import { complain, say } from "./terminal.ts";
 
 export const HASHES_PATH = join(CONTRACTS_DIR, "deployments/code-hashes.json");
 const BUILD = join(CONTRACTS_DIR, "out");
@@ -95,22 +96,22 @@ export function linkedCreation(artifact: Artifact, libraries: Record<string, Hex
 function main(argv: string[]): number {
   const [command, ...rest] = argv;
   if ((command !== "--check" && command !== "--write") || rest.length) {
-    console.error("usage: bun run launch:hashes --check | --write");
+    complain("usage: bun run launch:hashes --check | --write");
     return 2;
   }
   const build = codeHashes();
   if (command === "--write") {
     writeJson(HASHES_PATH, build);
-    console.log("wrote contracts/deployments/code-hashes.json");
+    say("wrote contracts/deployments/code-hashes.json");
     return 0;
   }
   const problems = hashProblems(build, committedHashes());
   if (problems.length === 0) {
-    console.log(`the build has the ${Object.keys(build).length} committed code hashes`);
+    say(`the build has the ${Object.keys(build).length} committed code hashes`);
     return 0;
   }
   // CI prints the file as it must be: a build from the lockfile, on another computer than the author's.
-  console.error(`${problems.join("\n")}\nthis build gives:\n${JSON.stringify(build, null, 2)}`);
+  complain(`${problems.join("\n")}\nthis build gives:\n${JSON.stringify(build, null, 2)}`);
   return 1;
 }
 

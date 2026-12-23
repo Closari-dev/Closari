@@ -7,10 +7,19 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { calendar, housePoolAbi, marketFactoryAbi, timelock } from "@closari/core";
-import { type Abi, type Address, encodeFunctionData, type Hex, parseAbi, toHex } from "viem";
+import {
+  type Abi,
+  type Address,
+  encodeAbiParameters,
+  encodeFunctionData,
+  type Hex,
+  keccak256,
+  parseAbi,
+  toHex,
+} from "viem";
 import { type BuilderFile, callOf, type Kind, MODE, proposal } from "../../launch/batch.ts";
 import { chainFindings } from "../../launch/check.ts";
-import { deploy, readRepository } from "../../launch/deploy.ts";
+import { deploy, readDeployment, readRepository } from "../../launch/deploy.ts";
 import { FILES, LOCAL_DEPLOYED_PATH, notedPath } from "../../launch/files.ts";
 import { committedHashes } from "../../launch/hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "../../launch/input.ts";
@@ -80,9 +89,11 @@ const deployNow = () =>
 async function sign(kind: Kind) {
   const { batch, files } = await make(kind);
   const text = textOf(files[0] as string);
-  const read = readBatchFile(text, a);
+  const read = readBatchFile(text, readDeployment(LOCAL_DEPLOYED_PATH));
   for (const words of read.words) expect(lines).toContain(words);
   expect(read.safe).toBe(batch.from.address);
+  expect(read.role).toBe(batch.from.role);
+  expect(lines).toContain(`calls hash      ${read.hash}`);
   expect(read.isRehearsal).toBe(true);
   const role = Object.keys(safes).find((r) => safes[r] === batch.from.address) as Role;
   const data = multiSend(callsOf(files[0] as string));
@@ -93,8 +104,8 @@ async function sign(kind: Kind) {
 const advice = () =>
   lines.find((l) => /^(nothing to do|look again|Top up|NO DAY|money is|listing is)/.test(l));
 /** The command that launch:batch prints for the second step, with an account of the node in place of the hardware wallet. */
-function castLine(): string {
-  const line = lines.find((l) => l.includes("cast send")) ?? "";
+function castLine(which = 0): string {
+  const line = lines.filter((l) => l.includes("cast send"))[which] ?? "";
   const [, to, file] = /cast send (0x\w{40}) "\$\(cat (\S+)\)" --rpc-url/.exec(line) ?? [];
   const from = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
   const args = ["send", to ?? "", textOf(file ?? ""), "--rpc-url", node.rpc, "--unlocked"];
@@ -154,7 +165,7 @@ test(
     const file = await makeTry(safe, print, env);
     expect(said()).toContain("the deploy's check of a multisig's creation accepts this Safe");
     expect(said()).toContain("its owners and threshold are those of the owner multisig");
-    for (const words of readBatchFile(textOf(file), a).words) expect(lines).toContain(words);
+    for (const words of readBatchFile(textOf(file), null).words) expect(lines).toContain(words);
     const eth = await node.client.getBalance({ address: safe });
     const data = multiSend(callsOf(file));
     await node.execSafe({ ...twin, address: safe }, MULTI_SEND, data, 1);
@@ -191,6 +202,11 @@ describe("the setup", () => {
     "has to come before the money, and the check fails before it",
     async () => {
       await expect(make({ name: "test-deposit" })).rejects.toThrow("the setup comes before this");
+      const record = readFileSync(LOCAL_DEPLOYED_PATH, "utf8");
+      const { multisigs } = JSON.parse(record) as { multisigs: Record<Role, Address> };
+      writeFileSync(LOCAL_DEPLOYED_PATH, record.replaceAll(multisigs.guardian, multisigs.owner));
+      await expect(make({ name: "pause" })).rejects.toThrow("launch:read would refuse the file");
+      writeFileSync(LOCAL_DEPLOYED_PATH, record);
       expect(await check()).toBe(false);
       expect(said()).toContain("WrongValue");
     },
@@ -233,7 +249,7 @@ describe("the setup", () => {
       // A quarter of the 32,000,000 that a transaction may use on an Arbitrum chain.
       expect(receipt.gasUsed).toBeLessThan(8_000_000n);
       const state = { address: a.timelock, abi: timelock.timelockAbi } as const;
-      const args = [batch.id as Hex] as const;
+      const args = [batch.ids[0] as Hex] as const;
       const operation = { ...state, functionName: "operationState", args } as const;
       expect(await node.client.readContract(operation)).toBe(timelock.OPERATION.done);
       expect(await check()).toBe(true);
@@ -281,6 +297,33 @@ describe("the setup", () => {
       expect(said()).toContain(
         "proposals       3 executed so far, each from a file of launch:batch",
       );
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "the calendar is corrected in a proposal of its own",
+    async () => {
+      const correct = { name: "correct", budgets: "canary" } as const;
+      writeManifest((raw) => {
+        raw.calendar.quarters.push("2027Q2");
+        raw.bounties.close = "3000000";
+      });
+      const { batch, files } = await sign(correct);
+      expect(batch.words).toHaveLength(4);
+      expect(files).toEqual(
+        ["", "-execute", "-execute-2"].map((x) => `contracts/launch-rehearsal/correct${x}.json`),
+      );
+      expect(said()).toContain("in Git Bash, proposal 2 of 2:");
+      await wait(HOUR);
+      const [calendarFirst, rest] = [castLine(0), castLine(1)];
+      expect([calendarFirst, rest]).toEqual(["sent", "sent"]);
+      expect(await check()).toBe(true);
+      writeManifest();
+      await sign(correct); // the ten days after the last quarter are looked at, and closed again
+      await wait(HOUR);
+      expect([castLine(0), castLine(1)]).toEqual(["sent", "sent"]);
+      expect(await check()).toBe(true);
     },
     5 * MINUTES,
   );
@@ -473,6 +516,42 @@ describe("the launch day", () => {
   );
 
   test(
+    "a day with markets keeps its times, and the day after it needs the guardian before a correction",
+    async () => {
+      const correct = { name: "correct", budgets: "canary" } as const;
+      const next = calendar.sessionFor("2027-02-11") as calendar.Session;
+      const slotOf = (day: number) =>
+        keccak256(encodeAbiParameters([{ type: "uint32" }, { type: "uint256" }], [day, 0n]));
+      const write = (s: calendar.Session, closeTs: number) =>
+        node.test.setStorageAt({
+          ...{ address: a.calendar, index: slotOf(s.dayId) },
+          value: toHex((BigInt(closeTs) << 64n) | BigInt(s.openTs), { size: 32 }),
+        });
+      await write(session, session.closeTs - 3 * HOUR);
+      expect(await check()).toBe(true);
+      expect(said()).toContain(`NOTICE: the markets of ${DAY} were listed with other times`);
+      await expect(make(correct)).rejects.toThrow(`CANNOT BE CHANGED: ${DAY}`);
+      expect((await make({ name: "pause" })).files).toHaveLength(1);
+
+      await write(next, next.closeTs - 3 * HOUR);
+      expect(await check()).toBe(false);
+      expect(said()).toContain(`calendar: day ${next.dayId}`);
+      await expect(make(correct)).rejects.toThrow("--skip all 2027-02-11, or --pause");
+      const skip = { ticker: "all", day: "2027-02-11", to: "2027-02-12" };
+      await sign({ name: "skip", ...skip });
+      const { batch } = await make(correct);
+      expect(batch.words[1]).toContain("1 days from 2027-02-11 to 2027-02-11");
+      expect(said()).toContain("2027-02-11 has to stay left out");
+
+      await sign({ name: "unskip", ...skip });
+      await write(session, session.closeTs);
+      await write(next, next.closeTs);
+      expect(await check()).toBe(true);
+    },
+    5 * MINUTES,
+  );
+
+  test(
     "trades that lower the pool's worst case ask for no money",
     async () => {
       const { abi } = built("MockUSDG");
@@ -517,7 +596,7 @@ describe("the launch day", () => {
     "every emergency file is written also when the RPC refuses to search old blocks",
     async () => {
       const raise = await sign({ name: "budgets", budgets: "launch" });
-      const id = raise.batch.id as Hex;
+      const id = raise.batch.ids[0] as Hex;
       const provider = without(node.rpc, "eth_getLogs");
       process.env[m.chain.rpcEnv] = provider.rpc;
       try {
@@ -583,7 +662,7 @@ describe("after the launch day", () => {
     expect(batch.wait).toBe(BigInt(delay));
     expect(await check()).toBe(false);
     expect(lines.at(-1)).toStartWith("1 PROPOSAL PENDING: anybody can execute");
-    expect(lines.at(-1)).toEndWith(`bun run launch:batch --cancel ${batch.id}`);
+    expect(lines.at(-1)).toEndWith(`bun run launch:batch --cancel ${batch.ids[0]}`);
     const [execute] = callsOf(files[1] as string) as [{ to: Address; data: Hex }];
     await expect(node.sendRaw(execute.to, execute.data)).rejects.toThrow();
     await expect(make(kind)).rejects.toThrow("a proposal is pending");
@@ -597,7 +676,7 @@ describe("after the launch day", () => {
     "the budgets rise one hour after the proposal, also when an earlier one was cancelled",
     async () => {
       const { batch } = await sign(raise);
-      await sign({ name: "cancel", id: batch.id as Hex, by: "owner" });
+      await sign({ name: "cancel", id: batch.ids[0] as Hex, by: "owner" });
       expect(await check()).toBe(true);
       await propose(raise, HOUR);
       expect(await check("launch")).toBe(true);

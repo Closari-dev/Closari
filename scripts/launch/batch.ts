@@ -29,8 +29,9 @@ import {
   stringToHex,
   zeroHash,
 } from "viem";
-import type { ChainAsset, ChainConfig, SessionTimes } from "./chain-config.ts";
-import { type CompleteManifest, launchSessions, PINNED } from "./input.ts";
+import { type ChainAsset, type ChainConfig, differingDays } from "./chain-config.ts";
+import type { Role } from "./deploy.ts";
+import { type CompleteManifest, PINNED } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
 import type { Addresses } from "./predict.ts";
 import { reasonHash, reasonProblem } from "./void.ts";
@@ -59,7 +60,8 @@ export type Kind =
   | { name: "top-up"; amount: bigint }
   /** `now` is as much as the free cash pays at once, `all` everything, through the queue. */
   | { name: "withdraw"; shares: bigint | "now" | "all" }
-  | { name: "skip" | "unskip"; ticker: string; day: string }
+  /** With `to`, every trading day from `day` to that one. */
+  | { name: "skip" | "unskip"; ticker: string; day: string; to?: string }
   | { name: "void"; markets: Address[]; reason: string };
 
 /** What a batch depends on, read from the chain at one block. */
@@ -136,20 +138,93 @@ function assetCalls(
   return [...own, ...others.map(({ token, asset }) => set(token, { ...asset, listed: false }))];
 }
 
-/** `setSessions` for the manifest's days. With `now`, only for those that differ, and it closes days that are too many. */
-function calendarCalls(m: CompleteManifest, a: Addresses, now: ChainConfig | null): Call[] {
-  const wanted = new Map<number, SessionTimes>(
-    launchSessions(m).map((s) => [
-      s.dayId,
-      { openTs: BigInt(s.openTs), closeTs: BigInt(s.closeTs) },
-    ]),
+/** What the signers and the second step may take on top of the timelock's delay. */
+const SIGNING = 12n * 3_600n;
+/** As in the factory: how far it looks for the trading day before, and when a listing comes too late. */
+const [LOOKBACK, NO_LISTING_BEFORE_HALT] = [10, 3_600n];
+/** From when on anybody can list a day, by the calendar on the chain; null when nobody can, now or later. */
+function listableFrom(
+  day: number,
+  { sessions, time, paused, leftOut }: ChainConfig,
+): bigint | null {
+  const { openTs, closeTs } = sessions.get(day) ?? { openTs: 0n, closeTs: 0n };
+  if (closeTs === 0n || paused || leftOut.has(day) || time + NO_LISTING_BEFORE_HALT >= openTs)
+    return null;
+  for (let back = 1; back <= LOOKBACK; back++) {
+    const before = sessions.get(day - back);
+    if (before && before.closeTs !== 0n) return before.closeTs;
+  }
+  return 0n;
+}
+
+/**
+ * The days that differ from the manifest's. A day with markets can never be changed, and one such day makes a whole proposal
+ * fail (audit of 2026-12-23, L4). So a day that anybody could list before the proposal is executed is `near`: it needs the
+ * guardian first.
+ */
+export function calendarPlan(m: CompleteManifest, now: ChainConfig, delay: bigint) {
+  const plan = {
+    change: [] as number[],
+    near: [] as { day: number; from: bigint }[],
+    locked: [] as number[],
+    /** The moment at which a day of `change` can be listed; null when none can. */
+    before: null as bigint | null,
+  };
+  for (const day of differingDays(m, now.sessions).keys()) {
+    const from = listableFrom(day, now);
+    if (now.locked.has(day)) plan.locked.push(day);
+    else if (from !== null && from <= now.time + delay + SIGNING) plan.near.push({ day, from });
+    else {
+      plan.change.push(day);
+      if (from !== null && (plan.before === null || from < plan.before)) plan.before = from;
+    }
+  }
+  return plan;
+}
+
+const utc = (ts: bigint) => `${new Date(Number(ts) * 1_000).toISOString().slice(0, 16)} UTC`;
+/** What the calendar's part of a correction leaves out, and what it depends on. */
+function calendarNotes(
+  { change, near, locked, before }: ReturnType<typeof calendarPlan>,
+  now: ChainConfig,
+): string[] {
+  const isos = (days: number[]) => days.map(calendar.isoOf).join(", ");
+  const held = change.filter((day) => now.leftOut.has(day));
+  return [
+    ...(locked.length
+      ? [
+          `CANNOT BE CHANGED: ${isos(locked)}. This day has markets already, and they keep its times. If they cannot settle that way: --void, before trading ends.`,
+        ]
+      : []),
+    ...near.map(
+      ({ day, from }) =>
+        `LEFT OUT: ${calendar.isoOf(day)}. Anybody can list it ${from <= now.time ? "now" : `from ${utc(from)} on`}, before this proposal is sure to be executed, and then the proposal would fail. ` +
+        `The guardian comes first: --skip all ${calendar.isoOf(day)}, or --pause. Once that is executed, run this command again.`,
+    ),
+    ...(change.length && now.paused
+      ? ["Listing has to stay paused until the calendar's proposal is executed."]
+      : []),
+    ...(held.length && !now.paused
+      ? [`${isos(held)} has to stay left out until the calendar's proposal is executed.`]
+      : []),
+    ...(before === null
+      ? []
+      : [
+          `The calendar's proposal has to be executed before ${utc(before)}. From then on one of its days can be listed, and then it fails.`,
+        ]),
+  ];
+}
+
+/** `setSessions` for the manifest's days: all of them, or only `days`. */
+function calendarCalls(
+  m: CompleteManifest,
+  a: Addresses,
+  now: ChainConfig | null,
+  only?: readonly number[],
+): Call[] {
+  const days = [...differingDays(m, now?.sessions ?? null)].filter(
+    ([day]) => !only || only.includes(day),
   );
-  for (const day of now?.sessions.keys() ?? [])
-    if (!wanted.has(day)) wanted.set(day, { openTs: 0n, closeTs: 0n });
-  const days = [...wanted].filter(([day, { openTs, closeTs }]) => {
-    const has = now?.sessions.get(day);
-    return !(has && has.openTs === openTs && has.closeTs === closeTs);
-  });
   if (days.length === 0) return [];
   return [
     send(a.calendar, exchangeCalendarAbi, "setSessions", [
@@ -166,7 +241,7 @@ function tiersCall(m: CompleteManifest, a: Addresses): Call {
 const delayCall = (a: Addresses, seconds: number) =>
   send(a.timelock, timelock.timelockAbi, "setMinDelay", [BigInt(seconds)]);
 
-/** Every setting of the manifest but the delay. With `now`, only those that differ from the chain. */
+/** Every setting of the manifest but the delay and the calendar. With `now`, only those that differ from the chain. */
 function settings(
   m: CompleteManifest,
   a: Addresses,
@@ -187,7 +262,6 @@ function settings(
   ) => (has && same(has, wanted) ? [] : [make()]);
   const template = now && [...now.strikeBps, "|", ...now.edgeBps];
   return [
-    ...calendarCalls(m, a, now),
     ...assetCalls(m, a, budgets, now),
     ...call(template ?? undefined, [...strikeBps, "|", ...edgeBps], () =>
       send(a.factory, marketFactoryAbi, "setTemplate", [strikeBps, edgeBps]),
@@ -206,28 +280,40 @@ function settings(
   ];
 }
 
-/** The calls that the timelock makes. The setup's last one gives it its delay: whatever follows has to wait. */
+/**
+ * The proposals of a step, each with the calls that the timelock makes. The setup's last call gives it its delay: whatever
+ * follows has to wait. A correction has one proposal for the calendar and one for everything else, so that neither can make
+ * the other one fail.
+ */
 export function timelockCalls(
   kind: Kind,
   m: CompleteManifest,
   a: Addresses,
-  { stakingIsLive, config }: Pick<ChainState, "stakingIsLive" | "config">,
-): Call[] {
+  { stakingIsLive, config, delay }: Pick<ChainState, "stakingIsLive" | "config" | "delay">,
+): Call[][] {
   switch (kind.name) {
     case "setup":
       return [
-        ...settings(m, a, "canary", stakingIsLive, null),
-        delayCall(a, m.timelock.launchDelaySeconds),
+        [
+          ...calendarCalls(m, a, null),
+          ...settings(m, a, "canary", stakingIsLive, null),
+          delayCall(a, m.timelock.launchDelaySeconds),
+        ],
       ];
     case "final-delay":
-      return [delayCall(a, m.timelock.delaySeconds)];
+      return [[delayCall(a, m.timelock.delaySeconds)]];
     case "tiers":
       if (!stakingIsLive) throw new Error("staking is not live: a call to it would do nothing");
-      return [tiersCall(m, a)];
+      return [[tiersCall(m, a)]];
     case "budgets":
-      return assetCalls(m, a, kind.budgets, config);
-    case "correct":
-      return settings(m, a, kind.budgets, stakingIsLive, config);
+      return [assetCalls(m, a, kind.budgets, config)];
+    case "correct": {
+      const only = config ? calendarPlan(m, config, delay).change : undefined;
+      return [
+        calendarCalls(m, a, config, only),
+        settings(m, a, kind.budgets, stakingIsLive, config),
+      ];
+    }
     default:
       return [];
   }
@@ -329,9 +415,9 @@ function poolBatch(
   chain: ChainState,
 ): Pick<Batch, "from" | "transactions" | "notes"> | null {
   const depositor = depositorOf(m);
-  const role = Object.entries(m.multisigs).find(([, s]) =>
-    isAddressEqual(s.address, depositor),
-  )?.[0];
+  const role = (Object.keys(m.multisigs) as Role[]).find((r) =>
+    isAddressEqual(m.multisigs[r].address, depositor),
+  );
   if (!role) throw new Error("the pool's depositor is none of the manifest's multisigs");
   const from = { role, address: depositor };
   const { pool } = chain;
@@ -419,17 +505,36 @@ function poolBatch(
 /** One multisig's transaction, and what anybody can send once `wait` seconds have passed. */
 export type Batch = {
   name: string;
-  from: { role: string; address: Address };
+  from: { role: Role; address: Address };
   transactions: Call[];
   wait: bigint;
+  /** One call for each proposal. */
   later: Call[];
-  /** The proposal in the timelock, if there is one. */
-  id: Hex | null;
+  /** The proposals in the timelock. */
+  ids: Hex[];
   /** What it does, as launch:read says it from the file. */
   words: string[];
   /** What the file does not show. */
   notes: string[];
 };
+
+/** So many days of every stock fit into one transaction many times over. */
+const MOST_DAYS = 100;
+/** The days of a skip. One day may be missing in this repository's calendar: it can still be in the chain's. */
+export function daysOf({ day, to }: { day: string; to?: string }): number[] {
+  if (to !== undefined) {
+    const days = calendar.sessionsBetween(day, to).map(({ dayId }) => dayId);
+    if (days.length === 0) throw new Error(`there is no trading day from ${day} to ${to}`);
+    if (days.length > MOST_DAYS)
+      throw new Error(`${days.length} trading days are too many at once: at most ${MOST_DAYS}`);
+    return days;
+  }
+  const id = calendar.dayIdOf(day);
+  const weekday = new Date(id * 86_400_000).getUTCDay();
+  if (calendar.isoOf(id) !== day || weekday === 0 || weekday === 6)
+    throw new Error(`${day} is no trading day`);
+  return [id];
+}
 
 function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | null {
   const factory = (name: string, args: readonly unknown[]) =>
@@ -447,10 +552,15 @@ function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | 
       const all = Object.entries(m.assets);
       const stocks = kind.ticker === "all" ? all : all.filter(([ticker]) => ticker === kind.ticker);
       if (stocks.length === 0) throw new Error(`${kind.ticker} is not in the manifest`);
-      if (!calendar.sessionFor(kind.day)) throw new Error(`${kind.day} is no trading day`);
-      const day = calendar.dayIdOf(kind.day);
-      const tokens = stocks.map(([, { token }]) => token);
-      return [factory("setSkip", [tokens, tokens.map(() => day), kind.name === "skip"])];
+      const days = daysOf(kind);
+      const pairs = stocks.flatMap(([, { token }]) => days.map((day) => [token, day] as const));
+      return [
+        factory("setSkip", [
+          pairs.map(([token]) => token),
+          pairs.map(([, day]) => day),
+          kind.name === "skip",
+        ]),
+      ];
     }
     default:
       return null;
@@ -482,14 +592,14 @@ export function buildBatch(
 ): Batch {
   const known: Known = { addresses: a, stocks: m.assets };
   const direct = (batch: Pick<Batch, "from" | "transactions" | "notes">): Batch => ({
-    ...{ name: kind.name, wait: 0n, later: [], id: null },
+    ...{ name: kind.name, wait: 0n, later: [], ids: [] },
     ...batch,
     words: inWords(batch.transactions, batch.from.address, known),
   });
   const money = poolBatch(kind, m, a, chain);
   if (money) return direct(money);
-  const guardian = { role: "guardian", address: m.multisigs.guardian.address };
-  const owner = { role: "owner", address: m.multisigs.owner.address };
+  const guardian = { role: "guardian" as const, address: m.multisigs.guardian.address };
+  const owner = { role: "owner" as const, address: m.multisigs.owner.address };
   const guarding = guardianCalls(kind, m, a);
   if (guarding)
     return direct({ from: guardian, transactions: guarding, notes: guardianNotes(kind) });
@@ -501,18 +611,30 @@ export function buildBatch(
       notes: [`The ${kind.by === "owner" ? "guardian" : "owner"} multisig could do it as well.`],
     });
 
-  const calls = timelockCalls(kind, m, a, chain);
-  if (calls.length === 0) throw new Error("nothing changes: there is no batch to make");
+  const groups = timelockCalls(kind, m, a, chain).filter((calls) => calls.length > 0);
+  const { config } = chain;
+  const notes =
+    kind.name === "correct" && config
+      ? calendarNotes(calendarPlan(m, config, chain.delay), config)
+      : [];
+  if (groups.length === 0)
+    throw new Error(["nothing changes: there is no batch to make", ...notes].join("\n"));
   // Without a delay both go into one transaction of the multisig: if a call fails, nothing is left behind, not even the
   // proposal, which anybody could execute at any later time.
   const now = kind.name === "setup";
-  const { executionData, id } = proposal(calls, kind.name, manifestHash, now ? 0n : chain.block);
-  const propose = send(a.timelock, abi, "propose", [MODE, executionData, chain.delay]);
-  const execute = send(a.timelock, abi, "execute", [MODE, executionData]);
-  const transactions = now ? [propose, execute] : [propose];
+  const made = groups.map((calls) => {
+    const { executionData, id } = proposal(calls, kind.name, manifestHash, now ? 0n : chain.block);
+    return {
+      id,
+      propose: send(a.timelock, abi, "propose", [MODE, executionData, chain.delay]),
+      execute: send(a.timelock, abi, "execute", [MODE, executionData]),
+    };
+  });
+  const executes = made.map(({ execute }) => execute);
+  const transactions = [...made.map(({ propose }) => propose), ...(now ? executes : [])];
   return {
-    ...direct({ from: owner, transactions, notes: [] }),
-    ...{ wait: chain.delay, later: now ? [] : [execute], id },
+    ...direct({ from: owner, transactions, notes }),
+    ...{ wait: chain.delay, later: now ? [] : executes, ids: made.map(({ id }) => id) },
   };
 }
 
@@ -597,6 +719,18 @@ export function builderFile(
   return { ...file, meta: { ...file.meta, checksum: checksumOf(file) } };
 }
 
+const CALLS = [{ type: "uint256" }, { type: "address" }, BATCH[0]] as const;
+/**
+ * A short name for exactly these calls, in this order, from this Safe on this chain. The signers compare it over another way
+ * than the one on which the file came. It has 80 bits: whoever makes a file can try one variant after the other until a
+ * shorter one fits.
+ */
+export function callsHash(safe: Address, transactions: readonly Transaction[]): string {
+  const calls = transactions.map(({ to, data }) => ({ to, value: 0n, data }));
+  const hash = keccak256(encodeAbiParameters(CALLS, [4663n, safe, calls]));
+  return (hash.slice(2, 22).match(/.{4}/g) as string[]).join(" ");
+}
+
 /** The call that the app makes of an entry of a file. */
 export function callOf({ to, data, contractMethod, contractInputsValues }: FileCall): Transaction {
   if (data) return { to, data };
@@ -635,9 +769,10 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
   guardian   --pause, --resume    no new markets, or new markets again
              --cancel <id>        stop a proposal of the timelock; with --by owner the owner signs it
              --skip <ticker|all> <day>, --unskip <ticker|all> <day>
-                                  a trading day that is not listed, such as 2027-03-10
+                                  a trading day that is not listed, such as 2027-03-10, or every one from a day to
+                                  another, such as 2027-03-10..2027-03-31
              --void <market>[,<market>] --reason "<text>"
-                                  end markets before their trading ends, with the reason that is published
+                                  end markets before their trading ends; the reason is published right after
   anybody    --try --safe <address>
                                   two calls that change nothing, for a throwaway Safe: how signing works`;
 
@@ -682,10 +817,16 @@ export function parseBatchArgs(
       kinds.push({ name: "cancel", id: id.toLowerCase() as Hex, by: "guardian" });
     } else if (arg === "--by") by = next();
     else if (arg === "--skip" || arg === "--unskip") {
-      const [ticker, day] = [next(), next()];
-      if (!/^(all|[A-Z][A-Z0-9.]*)$/.test(ticker) || !/^\d{4}-\d{2}-\d{2}$/.test(day))
-        return `${arg} takes a ticker, or all, and a day, such as ${arg} NVDA 2027-03-10`;
-      kinds.push({ name: arg === "--skip" ? "skip" : "unskip", ticker, day });
+      const [ticker, days] = [next(), next()];
+      const [, day, to] = /^(\d{4}-\d{2}-\d{2})(?:\.\.(\d{4}-\d{2}-\d{2}))?$/.exec(days) ?? [];
+      if (!/^(all|[A-Z][A-Z0-9.]*)$/.test(ticker) || !day)
+        return `${arg} takes a ticker, or all, and a day, such as ${arg} NVDA 2027-03-10, or days, such as 2027-03-10..2027-03-31`;
+      kinds.push({
+        name: arg === "--skip" ? "skip" : "unskip",
+        ticker,
+        day,
+        ...(to ? { to } : {}),
+      });
     } else if (arg === "--void") {
       const markets = next().split(",");
       if (!markets.every((market) => isAddress(market)))
