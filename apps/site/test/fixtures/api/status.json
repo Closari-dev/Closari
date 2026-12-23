@@ -61,10 +61,12 @@
       },
       "caps": {
         "perAccount": 20,
+        "perConnection": 100,
         "trades": 200,
         "gasWei": "1000000000000000000",
         "maxGasPerTrade": "600000"
-      }
+      },
+      "minGross": "1000000"
     },
     "geofence": {
       "mode": "header"

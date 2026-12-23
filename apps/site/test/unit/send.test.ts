@@ -17,7 +17,6 @@ import {
   type Call,
   decodeRevert,
   ERROR_TEXT,
-  GAS_MARGIN_BPS,
   NO_GAS_TEXT,
   sendCall,
   TxError,
@@ -25,7 +24,6 @@ import {
   toTxError,
   UNKNOWN_TEXT,
   waitForHash,
-  withMargin,
 } from "../../src/live/tx/send.ts";
 
 const MARKET = getAddress("0x1111111111111111111111111111111111111111");
@@ -45,23 +43,6 @@ function revertOf(data: Hex) {
   });
 }
 const slippage = () => revertOf(encodeErrorResult({ abi: iLMSRMarketAbi, errorName: "Slippage" }));
-
-describe("withMargin", () => {
-  test("adds 25% rounded up and 80,000", () => {
-    expect(withMargin(100_000n)).toBe(205_000n);
-    expect(withMargin(3n)).toBe(80_004n);
-    expect(withMargin(100_000n, 2000)).toBe(200_000n);
-  });
-  test("covers a trade estimated in another trade's second and run at 8:30:00 ET", () => {
-    // Measured by the second audit: 193,131 at the estimate, 265,046 at execution.
-    expect(withMargin(193_131n)).toBeGreaterThan(265_046n);
-  });
-  test("refuses a margin below 20%", () => {
-    expect(() => withMargin(1n, 1999)).toThrow(RangeError);
-    expect(GAS_MARGIN_BPS).toBeGreaterThanOrEqual(2000);
-    expect(GAS_MARGIN_BPS).toBe(2500);
-  });
-});
 
 describe("decodeRevert", () => {
   test("decodes a known error by name", () => {

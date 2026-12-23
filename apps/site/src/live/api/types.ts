@@ -52,6 +52,7 @@ export const ERROR_CODES = [
   "STAKE_LINK_INVALID",
   "GEO_BLOCKED",
   "RATE_LIMITED",
+  "BODY_TOO_LARGE",
   "MARKET_NOT_TRADING",
   "MARKET_HALTED",
   "CORPORATE_ACTION_STOP",
@@ -61,6 +62,8 @@ export const ERROR_CODES = [
   "SIGNATURE_INVALID",
   "RELAY_DISABLED",
   "RELAY_ACCOUNT_CAP",
+  "RELAY_CONNECTION_CAP",
+  "RELAY_ORDER_TOO_SMALL",
   "RELAY_GLOBAL_CAP",
   "RELAY_DUPLICATE",
   "RELAY_OWNER_CONTRACT",
@@ -260,7 +263,10 @@ export type Status = Wire<
       settlement: StatusSettlement[];
       relay: Narrow<
         RawStatus["relay"],
-        { caps: Narrow<RawStatus["relay"]["caps"], { gasWei: string; maxGasPerTrade: string }> }
+        {
+          caps: Narrow<RawStatus["relay"]["caps"], { gasWei: string; maxGasPerTrade: string }>;
+          minGross: string;
+        }
       >;
     }
   >,

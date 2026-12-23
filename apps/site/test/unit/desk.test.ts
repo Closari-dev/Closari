@@ -73,6 +73,7 @@ import {
   terminalPath,
   ticketClock,
   ticketReason,
+  tooSmallToRelay,
   toPoints,
   tradeCash,
   UNCONFIRMED_TEXT,
@@ -665,6 +666,13 @@ describe("refusals and errors", () => {
       expect(refusalText("RELAY_ACCOUNT_CAP", details)).toBe(
         "Gas-free orders are off for this account until midnight UTC. Send from your wallet instead.",
       );
+    expect(refusalText("RELAY_CONNECTION_CAP")).toBe(
+      "This internet connection has no gas-free orders left today. Send from your wallet instead.",
+    );
+    expect(refusalText("RELAY_ORDER_TOO_SMALL")).toBe(
+      "This order is too small to be gas-free. Make it larger, or send from your wallet.",
+    );
+    expect(refusalText("BODY_TOO_LARGE")).toBe("The request is too large.");
     expect(refusalText("UNKNOWN")).toBe("The request could not be completed.");
   });
   test("signed order window is chain time, strictly before the deadline", () => {
@@ -685,6 +693,13 @@ describe("refusals and errors", () => {
     );
     const bound = new GuardError("quote.bound", "The on-chain price moved past your limit.");
     expect(guardText(bound)).toBe("The on-chain price moved past your limit.");
+  });
+  test("an order under the relayer's least goes from the wallet", () => {
+    const relay = { minGross: "1000000" };
+    expect(tooSmallToRelay("999999", relay)).toBe(1_000_000n);
+    expect(tooSmallToRelay("1000000", relay)).toBeNull();
+    expect(tooSmallToRelay("1", undefined)).toBeNull();
+    expect(tooSmallToRelay("1", {})).toBeNull();
   });
   test("flow errors", () => {
     expect(flowErrorText(new TxError("cancelled", null, "whatever"))).toBe(

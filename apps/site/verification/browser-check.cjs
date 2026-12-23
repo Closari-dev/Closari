@@ -127,8 +127,10 @@ const error = [],
     );
     await page.getByRole("button", { name: "Review paper buy" }).click();
     check(
-      "Review explains void TWAP",
-      (await page.locator(".review-modal").innerText()).includes("60 minutes"),
+      "Review explains what a void pays",
+      (await page.locator(".review-modal").innerText()).includes(
+        "a dividend or a split, every share is paid at its opening price",
+      ),
     );
     await page.getByRole("button", { name: "Confirm paper buy" }).click();
     await page.locator(".trade-notice").waitFor();

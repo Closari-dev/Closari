@@ -430,6 +430,8 @@ describe("buy", () => {
   test.each([
     "RELAY_DISABLED",
     "RELAY_ACCOUNT_CAP",
+    "RELAY_CONNECTION_CAP",
+    "RELAY_ORDER_TOO_SMALL",
     "GEO_BLOCKED",
     "SIGNATURE_INVALID",
     "RELAY_OWNER_CONTRACT",
@@ -621,6 +623,8 @@ describe("buy", () => {
   test.each([
     "RELAY_DISABLED",
     "RELAY_ACCOUNT_CAP",
+    "RELAY_CONNECTION_CAP",
+    "RELAY_ORDER_TOO_SMALL",
     "RELAY_GLOBAL_CAP",
     "USDG_MODE_CHANGED",
     "RELAY_OWNER_CONTRACT",

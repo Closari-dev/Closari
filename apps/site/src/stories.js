@@ -1,3 +1,5 @@
+import { VOID_PAYS } from "./voids.js";
+
 import { PAPER_DESK } from "./live/env.ts";
 export const chapters = [
   {
@@ -79,7 +81,7 @@ export const chapters = [
       [
         "Variable",
         "A close too near the strike",
-        "If the settlement price is within 0.5% of $190, the market voids. The 100 shares redeem at the time-weighted Yes price over the final hour of trading, or the shorter trading life. The 0.18 USDG fee comes back as well.",
+        "If the settlement price is within 0.5% of $190, the market voids. The 100 shares are paid at the average Yes price over the last hour of trading. The 0.18 USDG fee comes back as well.",
       ],
     ],
     link: ["Open this ticket", "/terminal/nvda"],
@@ -207,7 +209,8 @@ export const faq = [
   ],
   [
     "What do I receive on a void?",
-    "Each share redeems at its outcome’s time-weighted price over the last 60 minutes of trading, or the whole trading life if it was shorter. A guardian void uses the market’s entire trading life. Trading fees paid on that market are refunded. The amount you receive can differ from your original purchase. The guardian belongs to the same team that funds the pool, and Closari publishes every guardian void with its reason.",
+    VOID_PAYS +
+      " The amount you receive can differ from what you paid. The guardian belongs to the same team that funds the pool, and Closari publishes every guardian void with its reason.",
     "Trading and settlement",
   ],
   [

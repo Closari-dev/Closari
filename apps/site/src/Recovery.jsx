@@ -1,3 +1,4 @@
+import { VOID_PAYS } from "./voids";
 import React from "react";
 import { Bracket } from "./shared";
 import { siteConfig } from "./live/env.ts";
@@ -32,7 +33,7 @@ const exits = [
         fn: "claim(account)",
         file: "LMSRMarket.sol",
         who: "Anyone. The USDG goes to `account`, never to the caller.",
-        when: "Once the market has resolved or voided; while it trades the call reverts. A resolved market pays 1 USDG per winning share. A voided market pays each outcome’s shares at its void price, plus the fees that account paid on that market. An account already paid, or owed nothing, gets nothing. If USDG refuses the transfer, the claim is deferred: the account stays unclaimed and can claim again later.",
+        when: "Once the market has resolved or voided; while it trades the call reverts. A resolved market pays 1 USDG per winning share. " + VOID_PAYS + " An account already paid, or owed nothing, gets nothing. If USDG refuses the transfer, the claim is deferred: the account stays unclaimed and can claim again later.",
       },
       {
         // LMSRMarket.claimMany -> MarketSettlement.claimBatch

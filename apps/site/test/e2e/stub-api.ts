@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import {
   clsrStakingAbi,
+  gas as gasRules,
   housePoolAbi,
   iUSDGAbi,
   lMSRMarketAbi,
@@ -71,7 +72,6 @@ import type {
   TypedDataJson,
 } from "../../src/live/api/types.ts";
 import { intentFromApi, intentHash } from "../../src/live/tx/guard.ts";
-import { withMargin } from "../../src/live/tx/send.ts";
 
 // The API's rule text comes from core (Chainlink settlement spec §11.9), so the stub reads as the API does.
 const SETTLEMENT_RULE = settlement.SETTLEMENT_RULE;
@@ -568,7 +568,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
     } as const;
     let gas: bigint;
     try {
-      gas = withMargin(await client.estimateContractGas(call as never));
+      gas = gasRules.gasLimit(await client.estimateContractGas(call as never));
     } catch (e) {
       throw new HttpError("SIMULATION_REVERTED", "simulation reverted", {
         error: (e as Error).message.split("\n")[0],
@@ -856,10 +856,12 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         today: { trades: relaySeq, feeWei: "0" },
         caps: {
           perAccount: RELAY_CAP,
+          perConnection: 100,
           trades: 500,
           gasWei: "1000000000000000000",
           maxGasPerTrade: "600000",
         },
+        minGross: "1000000",
       },
       geofence: { mode: "header" },
       builds: { indexer: null, api: "stub" },

@@ -12,6 +12,7 @@ import { chapters, articles } from "./stories";
 import Chapter, { Questions, LocalTimes } from "./Chapters";
 import { Icon, Bracket } from "./shared";
 import { GUARDIAN_VOIDS } from "./links";
+import { VOID_PAYS } from "./voids";
 import RecoveryPage from "./Recovery";
 import "./editorial.css";
 const marketURL = (a, f) =>
@@ -347,7 +348,7 @@ const documents = {
       ],
       [
         "Void payment",
-        "The standard redemption price is time-weighted over the last sixty minutes before trading stopped, or the shorter trading life. A guardian void uses the full trading life. Each account also receives its fees paid on that market.",
+        VOID_PAYS,
       ],
     ],
   },
