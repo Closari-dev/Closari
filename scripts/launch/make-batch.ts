@@ -217,9 +217,9 @@ export async function makeBatch(
   print(`every signer    bun run launch:read ${files[0]}, and compare its lines with these`);
   if (execute) {
     const wait = timelock.duration(batch.wait);
-    print(`then            ${wait} after the proposal, anybody with a little ETH:`);
+    print(`then            ${wait} after the proposal, anybody with a little ETH, in Git Bash:`);
     print(
-      `                cast send ${execute.to} "$(cat contracts/${folder}/${batch.name}-execute.hex)" --rpc-url "$RPC_4663" --ledger`,
+      `                cast send ${execute.to} "$(cat contracts/${folder}/${batch.name}-execute.hex)" --rpc-url "$RPC_4663" --ledger --hd-path "<path>"`,
     );
     print(`                or a multisig with ${files[1]}`);
   }

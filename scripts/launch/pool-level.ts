@@ -6,6 +6,7 @@
 import { housePoolAbi, marketFactoryAbi } from "@closari/core";
 import type { ChainState } from "./batch.ts";
 import type { ChainConfig } from "./chain-config.ts";
+import { launchSessions } from "./input.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { largest, poolNeeded } from "./pool.ts";
 import { usdg } from "./words.ts";
@@ -67,12 +68,24 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
   const { pool, bountyFund, config } = state;
   if (!config) throw new Error("the settings were not read");
   const at = { address: deployment.addresses.pool, abi: housePoolAbi, blockNumber } as const;
+  const { timestamp } = await client.getBlock({ blockNumber });
+  const factory = { address: deployment.addresses.factory, abi: marketFactoryAbi } as const;
+  const ahead = launchSessions(manifest).filter((s) => s.openTs > timestamp);
+  const days = Object.entries(manifest.assets).flatMap(([ticker, { token }]) =>
+    ahead.map(({ dayId, iso }) => ({ ticker, token, dayId, iso })),
+  );
+  const skips = await Promise.all(
+    days.map(({ token, dayId }) =>
+      client.readContract({
+        ...{ ...factory, functionName: "isSkipped", blockNumber },
+        args: [token, dayId],
+      }),
+    ),
+  );
+  const skipped = days.filter((_, i) => skips[i]).map(({ ticker, iso }) => `${ticker} ${iso}`);
   const [traded, paused] = await Promise.all([
     client.readContract({ ...at, functionName: "tradedLiveMarkets" }),
-    client.readContract({
-      ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber },
-      functionName: "listingPaused",
-    }),
+    client.readContract({ ...factory, functionName: "listingPaused", blockNumber }),
   ]);
   return [
     `pool's value    ${usdg(pool.navInstant)}: ${usdg(pool.freeCash)} are free, ${usdg(pool.reserved)} are in open markets`,
@@ -83,6 +96,7 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
       : []),
     `bounty fund     ${usdg(bountyFund)}`,
     `listing         ${paused ? "is PAUSED" : "is open"}`,
+    `days left out   ${skipped.join(", ") || "none"}`,
     ...(traded > 0n
       ? [`now             ${traded} markets are trading, and the value counts each at its worst`]
       : []),

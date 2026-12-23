@@ -434,12 +434,30 @@ describe("the pool's money", () => {
     expect(() => take(5_000_000n, { queued: 5_012_501n })).toThrow("only 5.012499 USDG are free");
   });
 
+  test("as much as the free cash pays goes out at once, and a million shares stay", () => {
+    const now = (change: Partial<ChainState["pool"]> = {}) => {
+      const pool = { ...TEN, ...change };
+      const batch = make({ name: "withdraw", shares: "now" }, chain({ pool, config: null }));
+      return decoded(batch.transactions)[0]?.args;
+    };
+    expect(now()?.slice(0, 2)).toEqual([9_000_000n, treasury.address]);
+    expect(now({ shares: 4_000_000n })?.[0]).toBe(4_000_000n);
+    // Half of the value is in open markets, or belongs to the queue.
+    expect(now({ freeCash: 5_012_500n })?.[0]).toBe(5_000_000n);
+    expect(now({ queued: 5_012_500n })?.[0]).toBe(5_000_000n);
+    for (const nothing of [{ freeCash: 0n }, { queued: 10_025_000n }, { supply: 1_000_000n }])
+      expect(() => now(nothing)).toThrow("nothing can be paid at once");
+  });
+
   test("everything goes out through the queue, to the depositor", () => {
     const all = make({ name: "withdraw", shares: "all" }, chain({ pool: TEN, config: null }));
     expect(decoded(all.transactions)).toEqual([
       { to: a.pool, functionName: "requestWithdraw", args: [9_999_000n, treasury.address] },
     ]);
     expect(all.words[0]).toContain("Their value will go to this Safe. This cannot be cancelled.");
+    expect(all.notes[0]).toBe(
+      "This is final: it cannot be taken back, and no new day is funded until it is paid.",
+    );
     expect(all.notes.join(" ")).toContain("an instant exit pays only from free cash");
     const none = chain({ pool: { ...TEN, shares: 0n } });
     expect(() => make({ name: "withdraw", shares: "all" }, none)).toThrow("no shares");
@@ -578,6 +596,11 @@ describe("the guardian's batches", () => {
       "   PLTR is not listed for 2027-03-10.",
     ]);
     expect(skip("unskip", "PLTR").words).toEqual(["1. PLTR can be listed again for 2027-03-10."]);
+    // Until the bell of the trading day before, whatever lies between.
+    const until = (on: string) => skip("skip", "NVDA", on).notes[0];
+    expect(until(day)).toContain("before the bell on 2027-03-09, 16:00 ET (21:00 UTC)");
+    expect(until("2026-12-28")).toContain("before the bell on 2026-12-24, 13:00 ET (18:00 UTC)");
+    expect(skip("unskip", "NVDA").notes[0]).toContain("left out for a reason");
     expect(() => skip("skip", "SPY")).toThrow("not in the manifest");
     expect(() => skip("skip", "NVDA", "2027-03-13")).toThrow("no trading day");
   });
@@ -970,7 +993,8 @@ test("the command lines", () => {
   for (const wrong of ["0", "1500000000", "1,500", "1.5", "-3", ""])
     expect(kind("--top-up", wrong)).toContain("whole USDG");
   expect(kind("--withdraw", "1500.25")).toEqual({ name: "withdraw", shares: 1_500_250_000n });
-  expect(kind("--withdraw", "all")).toEqual({ name: "withdraw", shares: "all" });
+  for (const shares of ["all", "now"] as const)
+    expect(kind("--withdraw", shares)).toEqual({ name: "withdraw", shares });
   for (const wrong of ["", "1,500", "1.1234567", "-1", "ALL"])
     expect(kind("--withdraw", wrong)).toContain("a number of pool shares");
   expect(kind("--withdraw", "0")).toContain("more than 0");

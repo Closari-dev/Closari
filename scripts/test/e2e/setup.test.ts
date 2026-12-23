@@ -157,6 +157,25 @@ test(
     await makeTry(await node.makeSafe({ ...twin, threshold: 1 }), print, env);
     expect(said()).toContain("NONE of the manifest's multisigs");
     await expect(makeTry(a.pool, print, env)).rejects.toThrow("no factory of Safe made it");
+    // Before the manifest is complete: it compares what is there, and still refuses a real multisig.
+    const early = join(folder, "early.json");
+    const raw = completeJson();
+    raw.multisigs.owner = { address: safes.owner, owners: ["REPLACE"], threshold: 3 };
+    raw.multisigs.treasury = { address: "REPLACE", owners: "REPLACE", threshold: "REPLACE" };
+    writeFileSync(early, JSON.stringify(raw));
+    const unfinished = { ...env, LAUNCH_MANIFEST: early };
+    lines.length = 0;
+    await makeTry(safe, print, unfinished);
+    expect(said()).toContain(
+      "does not name the signers of the owner and the treasury multisig yet",
+    );
+    const { guardian } = m.multisigs;
+    await makeTry(await node.makeSafe(guardian), print, unfinished);
+    expect(said()).toContain("those of the guardian multisig");
+    await expect(makeTry(safes.owner as Address, print, unfinished)).rejects.toThrow("throwaway");
+    lines.length = 0;
+    await makeTry(safe, print, { RPC_4663: node.rpc });
+    expect(said()).toContain("make sure yourself that this is none of the three multisigs");
     rmSync(join(CONTRACTS_DIR, "..", file), { force: true });
   },
   5 * MINUTES,
@@ -391,6 +410,8 @@ describe("the launch day", () => {
         await node.send(clFeed, abi, "push", [18_812_000_000n, now]);
       await sign({ name: "skip", ticker: "TSLA", day: DAY });
       expect(said()).toContain(`1. TSLA is not listed for ${DAY}.`);
+      expect(await check()).toBe(true);
+      expect(said()).toContain(`days left out   TSLA ${DAY}`);
       const tsla = m.assets.TSLA?.token as Address;
       const listing = node.client.simulateContract({
         ...{ address: a.factory, abi: marketFactoryAbi, functionName: "listDay" },
@@ -468,6 +489,7 @@ describe("the launch day", () => {
           { name: "pause" },
           { name: "cancel", id, by: "guardian" },
           { name: "withdraw", shares: 1_000_000n },
+          { name: "withdraw", shares: "now" },
           { name: "withdraw", shares: "all" },
           { name: "skip", ticker: "all", day: "2027-02-11" },
           { name: "unskip", ticker: "all", day: "2027-02-11" },

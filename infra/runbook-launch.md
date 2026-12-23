@@ -2,6 +2,8 @@
 
 For a launch on Monday 2026-12-28, with everything set up on Sunday 2026-12-27. New York is UTC-5 on these days. The design behind each step is in the [M8 spec](../docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md), §8.
 
+All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` is empty.
+
 **Five rules**
 
 1. One person reads the steps out, another one does them. Nobody skips a check because the last one passed.
@@ -99,7 +101,7 @@ All signed by the **treasury** (or by the manifest's depositor). In this order; 
 5. `bun run launch:batch --bounties`: 300 USDG for whoever lists and settles. A day of three stocks pays 12. This money cannot be taken out again.
 6. `bun run launch:post-config` again.
 
-*Good:* the pool is worth the opening amount, "nothing to do". *Undo:* `--withdraw <shares>` or `--withdraw all`.
+*Good:* the pool is worth the opening amount, "nothing to do". *Undo:* `--withdraw <shares>`, and `bun run launch:pool` afterwards, which says whether the next day can still be listed. Everything: see Emergency.
 
 ## 6. Services and pages
 
@@ -129,7 +131,7 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
    | Less than 2,800 | No day can be listed at 140 USDG a market |
 
    A deposit works only between the evening's last sweep and 9:00 ET the next morning, 30 minutes before trading ends.
-3. **Larger budgets**, not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The pool must be worth what the larger budgets need (the table in spec §8.7; 7,250 USDG for 250 a market). The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.
+3. **Larger budgets**, not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The pool must be worth what the larger budgets need (the table in spec §8.7; 7,250 USDG for 250 a market). The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed, with their own `--hd-path`; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.
 4. **More stocks.** The pool needs the larger of budget / 5% and day / 50%, plus the budgets of all stocks but the last one. Five stocks need 5,880 USDG at 140 a market. With less, somebody can keep the last stock from being listed with trades of a few USDG.
 5. **The final delay**, when the launch is stable and by the manifest's `finalDelayBy` at the latest: `bun run launch:batch --final-delay`, one hour, the second step, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
 
@@ -137,10 +139,14 @@ After every proposal: commit `contracts/deployments/4663-proposals.json`.
 
 ## Days to leave out
 
-Somebody who knows before 9:30 ET that a day will be void can take almost the whole day's budget (1,237 of 1,260 USDG in the review's test). So before the day is listed the guardian leaves it out: `bun run launch:batch --skip <ticker|all> <day>`, and `--unskip` to take it back.
+Somebody who knows before 9:30 ET that a day will be void can take almost the whole day's budget (1,237 of 1,260 USDG in the review's test). So the guardian leaves such a day out: `bun run launch:batch --skip <ticker|all> <day>`.
 
 - A split or a dividend step of a stock at or after 9:30 ET: that stock.
 - An announced closure, or an early close: `all`.
+
+**It has to be executed before 16:00 ET on the trading day before** (13:00 ET if that one closes early). Right after the bell the keeper lists the next day, and a skip that comes later succeeds and changes nothing. If the time is too close, `--pause` first. `bun run launch:pool` shows the days that are left out.
+
+`--unskip <ticker|all> <day>` opens the day again. It was left out for a reason: make sure that the reason is gone.
 
 ## Emergency
 
@@ -151,7 +157,8 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 | Something is wrong, stop new days | `launch:batch --pause` | guardian |
 | **An alert about a proposal that nobody can explain.** There is one hour | `launch:batch --cancel <id>`. The id is in the alert | guardian; or the owner, with `--by owner` |
 | An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. It prints the entry for `docs/guardian-voids.md`. Publish the entry, then sign. Every void has its reason there | guardian |
-| The team wants its money out | `--pause`, then `launch:batch --withdraw all`. It goes through the queue and is paid after the next traded sweep or 24 hours. A part of it at once, from the free cash: `--withdraw <shares>` | guardian, then treasury |
+| The team wants its money out | 1. `--pause`. 2. `launch:batch --withdraw now`: as much as the free cash pays at once. 3. `launch:batch --withdraw all` for the rest, through the queue: paid after the next traded sweep or 24 hours. **3 is final.** It cannot be taken back, and no new day is funded until it is paid | guardian, then treasury |
+| The RPC does not answer | Set the variable to the second provider's URL (`export RPC_4663=...`) and repeat the command | |
 | The owner multisig may be in other hands | Cancel every proposal, pause, take the money out. Whoever has the owner can propose again every time | guardian, treasury |
 
 **A wrong value on the chain** is no emergency move, it takes an hour. Example: the close bounty should be 3 USDG instead of 2.

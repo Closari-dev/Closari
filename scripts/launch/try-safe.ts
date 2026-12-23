@@ -24,7 +24,7 @@ import {
 } from "viem";
 import { builderFile, type Call } from "./batch.ts";
 import { PINNED } from "./input.ts";
-import { type LaunchManifest, loadManifest } from "./manifest.ts";
+import { isPlaceholder, type LaunchManifest, loadManifest } from "./manifest.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 import { checkCreation } from "./safe.ts";
 import { inWords } from "./words.ts";
@@ -63,12 +63,19 @@ const ownersAbi = parseAbi([
   "function getOwners() view returns (address[])",
   "function getThreshold() view returns (uint256)",
 ]);
-/** The multisigs of the manifest that have this Safe's owners and threshold. */
-async function twinsOf(
-  client: PublicClient,
-  safe: Address,
-  multisigs: LaunchManifest["multisigs"],
-): Promise<string[]> {
+type Signers = Record<string, { owners: readonly string[]; threshold: number }>;
+/** The multisigs whose signers the manifest names already, and the roles that are still open. */
+function signersOf(multisigs: LaunchManifest["multisigs"]): { named: Signers; open: string[] } {
+  const named: Signers = {};
+  const open: string[] = [];
+  for (const [role, { owners, threshold }] of Object.entries(multisigs))
+    if (isPlaceholder(owners) || isPlaceholder(threshold) || owners.some(isPlaceholder))
+      open.push(role);
+    else named[role] = { owners, threshold };
+  return { named, open };
+}
+/** Those that have this Safe's owners and threshold. */
+async function twinsOf(client: PublicClient, safe: Address, multisigs: Signers): Promise<string[]> {
   const read = { address: safe, abi: ownersAbi } as const;
   const owners = await client.readContract({ ...read, functionName: "getOwners" });
   const threshold = await client.readContract({ ...read, functionName: "getThreshold" });
@@ -78,10 +85,7 @@ async function twinsOf(
       .sort()
       .join();
   return Object.entries(multisigs)
-    .filter(
-      ([, m]) =>
-        list(m.owners as readonly string[]) === list(owners) && BigInt(m.threshold) === threshold,
-    )
+    .filter(([, m]) => list(m.owners) === list(owners) && BigInt(m.threshold) === threshold)
     .map(([role]) => role);
 }
 
@@ -99,6 +103,10 @@ export async function makeTry(
     throw new Error(
       `${safe} is the ${role} multisig: take a throwaway Safe, the deploy refuses one that was used`,
     );
+  if (!multisigs)
+    print(
+      "LAUNCH_MANIFEST is not set: make sure yourself that this is none of the three multisigs. The deploy refuses one that was used",
+    );
   const transactions = tryCalls(safe);
   if (env.RPC_4663) {
     const client = createPublicClient({ transport: http(env.RPC_4663) }) as PublicClient;
@@ -109,12 +117,18 @@ export async function makeTry(
     for (const { to, data } of transactions) await client.call({ account: safe, to, data });
     print("the deploy's check of a multisig's creation accepts this Safe");
     if (multisigs) {
-      const twins = await twinsOf(client, safe, multisigs);
-      print(
-        twins.length
-          ? `its owners and threshold are those of the ${twins.join(" and the ")} multisig`
-          : "NONE of the manifest's multisigs has these owners and this threshold: this try proves nothing about them",
-      );
+      const { named, open } = signersOf(multisigs);
+      const twins = await twinsOf(client, safe, named);
+      const missing = open.length
+        ? `the manifest does not name the signers of the ${open.join(" and the ")} multisig yet`
+        : "";
+      if (twins.length)
+        print(`its owners and threshold are those of the ${twins.join(" and the ")} multisig`);
+      else if (missing) print(`${missing}: whose signers these are was not checked`);
+      else
+        print(
+          "NONE of the manifest's multisigs has these owners and this threshold: this try proves nothing about them",
+        );
     }
   } else print("RPC_4663 is not set: the Safe itself was not looked at");
   const words = inWords(transactions, safe, { addresses: null, stocks: {} });

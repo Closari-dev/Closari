@@ -57,7 +57,8 @@ export type Kind =
   | { name: "budgets" | "correct"; budgets: Budgets }
   | { name: "cancel"; id: Hex; by: "guardian" | "owner" }
   | { name: "top-up"; amount: bigint }
-  | { name: "withdraw"; shares: bigint | "all" }
+  /** `now` is as much as the free cash pays at once, `all` everything, through the queue. */
+  | { name: "withdraw"; shares: bigint | "now" | "all" }
   | { name: "skip" | "unskip"; ticker: string; day: string }
   | { name: "void"; markets: Address[]; reason: string };
 
@@ -308,6 +309,19 @@ function withdraw(
   };
 }
 
+/** As many shares as can be paid at once: what the free cash covers, and never the 1,000,000 that stay. */
+function sharesNow({ pool }: ChainState): bigint {
+  const free = pool.freeCash > pool.queued ? pool.freeCash - pool.queued : 0n;
+  const covered = pool.navInstant === 0n ? 0n : (free * pool.supply) / pool.navInstant;
+  const shares = [pool.shares, pool.supply - MIN_SHARES, covered].reduce(smaller);
+  if (shares <= 0n)
+    throw new Error(
+      "nothing can be paid at once: the cash is in open markets or belongs to the queue. Use --withdraw all, or wait for the sweeps",
+    );
+  return shares;
+}
+const smaller = (x: bigint, y: bigint): bigint => (x > y ? y : x);
+
 function poolBatch(
   kind: Kind,
   m: CompleteManifest,
@@ -335,13 +349,20 @@ function poolBatch(
       if (pool.supply === 0n) throw new Error("the pool has no test deposit yet");
       return { from, ...withdraw(a, depositor, TEST_SHARES, chain) };
     case "withdraw":
-      if (kind.shares !== "all") return { from, ...withdraw(a, depositor, kind.shares, chain) };
+      if (kind.shares !== "all") {
+        const shares = kind.shares === "now" ? sharesNow(chain) : kind.shares;
+        const { transactions, notes } = withdraw(a, depositor, shares, chain);
+        const after =
+          "Run launch:pool afterwards: it says whether the next day can still be listed.";
+        return { from, transactions, notes: [...notes, after] };
+      }
       if (pool.shares === 0n) throw new Error("the depositor has no shares");
       return {
         from,
         transactions: [send(a.pool, housePoolAbi, "requestWithdraw", [pool.shares, depositor])],
         notes: [
-          `Everything goes through the queue: an instant exit pays only from free cash, ${usdg(pool.freeCash)} now, and may not empty the pool.`,
+          "This is final: it cannot be taken back, and no new day is funded until it is paid.",
+          `Everything goes through the queue: an instant exit pays only from free cash, ${usdg(pool.freeCash)} now, and may not empty the pool. For that part, sign --withdraw now before this one.`,
           "It is paid without an exit fee once no traded market is open, after the next traded sweep or 24 hours. The keeper sends that, and anybody can: HousePool.processQueue.",
           "Pause the listing before it (--pause), or new markets take the cash again.",
         ],
@@ -436,6 +457,22 @@ function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | 
   }
 }
 
+/** The keeper lists a day as soon as the one before it is over: a skip that is executed later changes nothing. */
+function guardianNotes(kind: Kind): string[] {
+  if (kind.name === "unskip")
+    return [
+      "The day was left out for a reason. Make sure that the reason is gone: a day whose void can be foreseen costs almost its whole budget.",
+    ];
+  if (kind.name !== "skip") return [];
+  const day = calendar.dayIdOf(kind.day);
+  const before = calendar.sessionsBetween(calendar.isoOf(day - 10), calendar.isoOf(day - 1)).at(-1);
+  if (!before) return [];
+  const utc = new Date(before.closeTs * 1_000).toISOString().slice(11, 16);
+  return [
+    `It has to be executed before the bell on ${before.iso}, ${before.early ? "13:00" : "16:00"} ET (${utc} UTC): the keeper lists the day right after it. If that is too close, --pause first.`,
+  ];
+}
+
 export function buildBatch(
   kind: Kind,
   m: CompleteManifest,
@@ -454,7 +491,8 @@ export function buildBatch(
   const guardian = { role: "guardian", address: m.multisigs.guardian.address };
   const owner = { role: "owner", address: m.multisigs.owner.address };
   const guarding = guardianCalls(kind, m, a);
-  if (guarding) return direct({ from: guardian, transactions: guarding, notes: [] });
+  if (guarding)
+    return direct({ from: guardian, transactions: guarding, notes: guardianNotes(kind) });
   const abi = timelock.timelockAbi;
   if (kind.name === "cancel")
     return direct({
@@ -591,7 +629,8 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --top-up <USDG>      more money for the pool, in whole USDG
              --book               count USDG that was sent to the pool with a plain transfer
              --withdraw <shares>  money out of the pool at once, from its free cash
-             --withdraw all       everything out, through the queue
+             --withdraw now       as much as the free cash pays at once
+             --withdraw all       everything out, through the queue; this is final
   treasury   --bounties           fill the fund that pays for listing and settling
   guardian   --pause, --resume    no new markets, or new markets again
              --cancel <id>        stop a proposal of the timelock; with --by owner the owner signs it
@@ -631,9 +670,10 @@ export function parseBatchArgs(
       kinds.push({ name: "top-up", amount: parseUnits(assets, 6) });
     } else if (arg === "--withdraw") {
       const shares = next();
-      if (shares !== "all" && !/^(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$/.test(shares))
-        return "--withdraw takes a number of pool shares, such as 1500 or 1500.25, or all";
-      const units = shares === "all" ? shares : parseUnits(shares, 6);
+      const isWord = shares === "all" || shares === "now";
+      if (!isWord && !/^(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$/.test(shares))
+        return "--withdraw takes a number of pool shares, such as 1500 or 1500.25, or now, or all";
+      const units = isWord ? shares : parseUnits(shares, 6);
       if (units === 0n) return "--withdraw takes more than 0 shares";
       kinds.push({ name: "withdraw", shares: units });
     } else if (arg === "--cancel") {

@@ -646,7 +646,7 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   bounty fund up to the manifest's amount and never above, since nothing takes it out again. A deposit is approve and
   `deposit` with the depositor as the receiver, and asks for at least 99% of today's shares. The steps are held to this order.
   A withdrawal that would leave fewer than 1,000,000 shares (about 1 USDG) is refused, because the 1,000 shares that belong
-  to nobody would then take a real part of what comes in later. `--withdraw <shares>` pays at once from the free cash, and
+  to nobody would then take a real part of what comes in later. `--withdraw <shares>` pays at once from the free cash (`now` takes all of it that can go), and
   `--withdraw all` goes through the queue. The receiver is always the depositor.
 - **The pool's level** is its value (`navInstant`), not its free cash: the next day's budgets leave the free cash right after
   the sweeps, without a loss. `bun run launch:pool` says in one line whether to top up and by how much, at the settings of the
