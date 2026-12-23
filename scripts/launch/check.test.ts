@@ -369,6 +369,8 @@ describe("before listing starts", () => {
     const host = (backupTarget: string | null) =>
       questionsOf({ service: { ...m.service, backupTarget } })[0]?.[2];
     expect(host("x")).toContain("younger than 26 hours");
+    expect(host("x")).not.toContain("Last fetch:");
+    expect(host("pull: fetched daily by the team's computer")).toContain("Last fetch:");
     expect(host(null)).toEndWith("nothing MISSING but the backup");
   });
 });

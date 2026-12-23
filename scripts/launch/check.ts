@@ -372,7 +372,9 @@ export const questionsOf = ({ service }: Pick<LaunchManifest, "service">): Quest
     "team",
     service.backupTarget === null
       ? "On the host, `switch-to-mainnet.sh --dry-run` named nothing MISSING but the backup"
-      : "On the host, `switch-to-mainnet.sh --dry-run` named nothing MISSING, and a backup is younger than 26 hours",
+      : service.backupTarget.startsWith("pull")
+        ? "On the host, `switch-to-mainnet.sh --dry-run` named nothing MISSING, a backup is younger than 26 hours, and its line `Last fetch:` shows a time in the last 3 days"
+        : "On the host, `switch-to-mainnet.sh --dry-run` named nothing MISSING, and a backup is younger than 26 hours",
   ],
   [
     "alerts",
