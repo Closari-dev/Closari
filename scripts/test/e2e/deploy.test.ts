@@ -415,7 +415,7 @@ describe("a broadcast that is cut off", () => {
         data: "0x5b600056", // a loop without an end
         gas: 100_000n,
       });
-      const receipt = await node.client.waitForTransactionReceipt({ hash });
+      const receipt = await node.receiptOf(hash);
       expect(receipt.status).toBe("reverted");
       for (const flags of [SEND, GO_ON, {}]) {
         const again = live(flags);
@@ -713,7 +713,7 @@ describe("staking", () => {
       writeManifest(withToken(token));
       const wallet = createWalletClient({ account: STAKER, transport: http(node.rpc) });
       const hash = await wallet.sendTransaction({ chain: null, to: HOLDER, gas: 21_000n });
-      await node.client.waitForTransactionReceipt({ hash });
+      await node.receiptOf(hash);
       for (const flags of [SEND, GO_ON])
         await expect(live({ ...STAKING, ...flags })).rejects.toThrow(
           /made no contract, .* is lost for good/,

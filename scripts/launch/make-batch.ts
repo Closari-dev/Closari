@@ -184,7 +184,7 @@ export async function makeBatch(
   });
   const env = { ...phaseAfter(kind, open, chain), LAUNCH_REHEARSAL: rehearsal };
   const only = alone ? "test_showsThePool" : undefined;
-  if (!(await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print, only)))
+  if (!(await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print, { only })))
     throw new Error("the batch fails on a copy of the chain, so no file was written: see above");
 
   const title = `${mode === "local" ? `${REHEARSAL} ` : ""}Closari ${batch.name}`;

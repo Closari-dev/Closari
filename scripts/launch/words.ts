@@ -20,6 +20,7 @@ import {
   keccak256,
 } from "viem";
 import { PINNED } from "./input.ts";
+import { amount, usdg } from "./pool.ts";
 import type { Addresses } from "./predict.ts";
 
 export type Transaction = { to: Address; data: Hex };
@@ -29,14 +30,7 @@ export type Known = {
   stocks: Readonly<Record<string, { token: Address; clFeed: Address }>>;
 };
 
-/** An amount with 6 decimals, without the zeros at its end. */
-export function amount(x: bigint): string {
-  const rest = String(x % 1_000_000n)
-    .padStart(6, "0")
-    .replace(/0+$/, "");
-  return `${(x / 1_000_000n).toLocaleString("en-US")}${rest ? `.${rest}` : ""}`;
-}
-export const usdg = (x: bigint): string => `${amount(x)} USDG`;
+export { amount, usdg };
 
 const TWO_WORDS = [{ type: "bytes32" }, { type: "bytes32" }] as const;
 /** The name that the timelock gives a proposal. */

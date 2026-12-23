@@ -23,6 +23,7 @@ import {
   parseEther,
   size,
   stringToHex,
+  TransactionReceiptNotFoundError,
   toHex,
   zeroAddress,
   zeroHash,
@@ -192,6 +193,13 @@ export function cutAfter(rpc: string, count: number) {
   return { rpc: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
 
+/** A copy of a live chain reads state from far away while it mines, which takes seconds and not minutes. */
+const RECEIPT_LIMIT_MS = 60_000;
+const notYet = (e: unknown): null => {
+  if (e instanceof TransactionReceiptNotFoundError) return null;
+  throw e;
+};
+
 /** An account of the node, to pay for the mocks. */
 const OPERATOR = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" as Address;
 
@@ -239,8 +247,24 @@ export async function startLocal4663(
     }
   }
 
+  /**
+   * Asks for the receipt until it is there. viem's own wait asks once, and then again only when a new block appears: on a node
+   * that mines only when a transaction comes, no block follows, and a receipt that was a moment late is never seen. Four of
+   * seven rehearsals on a copy of the live chain stopped at that.
+   */
+  const receiptOf = async (hash: Hex) => {
+    const until = Date.now() + RECEIPT_LIMIT_MS;
+    let r = await client.getTransactionReceipt({ hash }).catch(notYet);
+    while (!r) {
+      if (Date.now() > until) throw new Error(await whyMissing(hash));
+      await Bun.sleep(100);
+      r = await client.getTransactionReceipt({ hash }).catch(notYet);
+    }
+    return r;
+  };
+  /** The receipt of a transaction that has to succeed. */
   const receipt = async (hash: Hex) => {
-    const r = await client.waitForTransactionReceipt({ hash });
+    const r = await receiptOf(hash);
     if (r.status !== "success") {
       const { gas } = await client.getTransaction({ hash });
       const empty = r.gasUsed * 100n >= gas * 98n ? `: it ran out of its ${gas} gas` : "";
@@ -268,6 +292,25 @@ export async function startLocal4663(
     return getAddress(r.contractAddress as Address);
   };
   let safes = 0;
+  /** What the node knows of a transaction that it does not mine. */
+  const whyMissing = async (hash: Hex): Promise<string> => {
+    const tx = await client.getTransaction({ hash }).catch(() => null);
+    const pool = await test.getTxpoolStatus();
+    const block = await client.getBlock();
+    const lines = [
+      `transaction ${hash} has no receipt after ${RECEIPT_LIMIT_MS / 1_000} s`,
+      `the pool has ${pool.pending} pending and ${pool.queued} queued transactions`,
+      `block ${block.number} of ${block.timestamp}, base fee ${block.baseFeePerGas}`,
+    ];
+    if (!tx) return [...lines, "the node does not know the transaction"].join("; ");
+    const nonce = (blockTag: "latest" | "pending") =>
+      client.getTransactionCount({ address: tx.from, blockTag });
+    return [
+      ...lines,
+      `it has the nonce ${tx.nonce}, and its sender ${tx.from} is at ${await nonce("latest")}, pending ${await nonce("pending")}`,
+      `it offers ${tx.maxFeePerGas ?? tx.gasPrice} for each of ${tx.gas} gas`,
+    ].join("; ");
+  };
   const slot = (address: Address, index: Hex, value: Hex) =>
     test.setStorageAt({ address, index, value: pad(value, { size: 32 }) });
 
@@ -427,6 +470,7 @@ export async function startLocal4663(
     create,
     prepare,
     sendRaw,
+    receiptOf,
     usdgOf,
     installSafes,
     makeSafe,

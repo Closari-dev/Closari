@@ -35,6 +35,7 @@ import {
   copyLines,
   environmentProblem,
   isMisleading,
+  testResult,
 } from "./forge.ts";
 import { type Artifact, codeHashes, hashProblems, linkedCreation } from "./hashes.ts";
 import { type CompleteManifest, launchInput, PINNED, readManifest } from "./input.ts";
@@ -864,4 +865,25 @@ test("forge's advice to add --broadcast to its own command is not passed on", ()
   expect(isMisleading(advice)).toBe(true);
   for (const line of ["Script ran successfully.", "ONCHAIN EXECUTION COMPLETE & SUCCESSFUL.", ""])
     expect(isMisleading(line)).toBe(false);
+});
+
+test("what forge says of its tests counts only when every one ran and passed", () => {
+  const suite = "Ran 1 test suite in 5ms (4ms CPU time)";
+  const ok = [
+    "[PASS] test_a() (gas: 1)",
+    `${suite}: 5 tests passed, 0 failed, 0 skipped (5 total tests)`,
+  ];
+  expect(testResult(ok)).toEqual({ passed: 5, skipped: [] });
+  const one = [`${suite}: 1 tests passed, 0 failed, 0 skipped (1 total tests)`];
+  expect(testResult(one).passed).toBe(1);
+  const skip = "[SKIP: staking is not live yet: its address is reserved] test_staking() (gas: 0)";
+  const some = [skip, `${suite}: 7 tests passed, 0 failed, 1 skipped (8 total tests)`];
+  const why = "staking is not live yet: its address is reserved";
+  expect(testResult(some)).toEqual({ passed: 7, skipped: [why] });
+  // One that skips without a word, or that is not shown, is none that anybody allowed.
+  expect(testResult([some[1] as string]).passed).toBe(0);
+  expect(testResult([`${suite}: 4 tests passed, 1 failed, 0 skipped (5 total tests)`]).passed).toBe(
+    0,
+  );
+  expect(testResult([]).passed).toBe(0);
 });

@@ -15,6 +15,15 @@ export type Limits = { maxBudgetBps: number; maxReservedBps: number };
 const BUDGET_STEP = 10_000_000n;
 const CENT = 10_000n;
 
+/** An amount with 6 decimals, without the zeros at its end. */
+export function amount(x: bigint): string {
+  const rest = String(x % 1_000_000n)
+    .padStart(6, "0")
+    .replace(/0+$/, "");
+  return `${(x / 1_000_000n).toLocaleString("en-US")}${rest ? `.${rest}` : ""}`;
+}
+export const usdg = (x: bigint): string => `${amount(x)} USDG`;
+
 /** The largest amount of a list; 0 for an empty one. */
 export function largest(list: readonly bigint[]): bigint {
   let most = 0n;

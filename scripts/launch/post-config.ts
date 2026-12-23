@@ -105,7 +105,6 @@ export async function postConfig(
     ...([client, addresses.timelock, BigInt(deployment.block), block, print] as const),
   );
   const pending = await stillPending(client, addresses.timelock, made.proposed, block);
-  for (const p of pending) print(pendingLine(p));
   const noted = readNoted(notedPath(recordPath));
   const unknown = strangers(made.executed, noted);
   const stocks = Object.entries(open.manifest.assets).map(
@@ -120,11 +119,31 @@ export async function postConfig(
   const env = { LAUNCH_BUDGETS: phase.budgets, LAUNCH_DELAY: phase.delay };
   const same = await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print);
   for (const line of await poolLines(open, await readState(open, true))) print(line);
-  if (!same) print("a value differs from the manifest: see above");
-  if (pending.length === 0) print("no proposal is pending");
-  if (unknown.length === 0)
-    print(`proposals executed so far: ${made.executed.length}, each from a file of launch:batch`);
+  for (const line of verdict(same, made.executed.length, unknown.length, pending)) print(line);
   return same && pending.length === 0 && unknown.length === 0;
+}
+
+/** The closing lines: what is wrong comes last, a pending proposal at the very end, because somebody may have to hurry. */
+export function verdict(
+  same: boolean,
+  executed: number,
+  unknown: number,
+  pending: readonly Pending[],
+): string[] {
+  const many = (n: number) => (n === 1 ? "1 PROPOSAL" : `${n} PROPOSALS`);
+  const wrong = [
+    ...(same ? [] : ["A VALUE DIFFERS FROM THE MANIFEST: see above"]),
+    ...(unknown ? [`${many(unknown)} RAN THAT NO FILE OF THIS CHECKOUT HAD: see above`] : []),
+    ...pending.map(
+      ({ id, ready }, i) =>
+        `${i === 0 ? `${many(pending.length)} PENDING: a` : "A"}nybody can execute ${id} from ` +
+        `${new Date(Number(ready) * 1_000).toISOString()} on. If nobody can explain it: bun run launch:batch --cancel ${id}`,
+    ),
+  ];
+  return [
+    `proposals       ${executed} executed so far${unknown ? "" : ", each from a file of launch:batch"}`,
+    ...(wrong.length ? wrong : ["everything is as the manifest says, and no proposal is pending"]),
+  ];
 }
 
 const USAGE =

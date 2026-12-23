@@ -146,7 +146,8 @@ export function runScript(
 
 /**
  * Runs one of the checks in contracts/test/fork against the chain. True only when every test in it ran and passed: a test
- * that skips has checked nothing.
+ * that skips has checked nothing, unless `maySkip` says that one is allowed to. When all is well one line says so; when it
+ * is not, everything that forge has said is shown.
  */
 export async function forgeTest(
   path: string,
@@ -154,17 +155,34 @@ export async function forgeTest(
   url: string,
   env: Record<string, string>,
   print: Print,
-  only?: string,
+  { only, maySkip = false }: { only?: string | undefined; maySkip?: boolean } = {},
 ): Promise<boolean> {
-  let summary = "";
-  const passed = await forge(
+  const lines: string[] = [];
+  print("checking on a copy of the chain ...");
+  const ended = await forge(
     ["test", "--match-path", path, ...(only ? ["--match-test", only] : []), "-vv"],
     { ...env, DEPLOYMENT_FILE: recordFile, REQUIRE_DEPLOYMENT: "true" },
     url,
-    (line) => {
-      if (/\btests? passed, /.test(line)) summary = line;
-      print(line);
-    },
+    (line) => lines.push(line),
   );
-  return passed && /: [1-9][0-9]* tests? passed, 0 failed, 0 skipped/.test(summary);
+  const { passed, skipped } = testResult(lines);
+  if (ended && passed > 0 && (skipped.length === 0 || maySkip)) {
+    print(
+      `${passed} checks of the chain passed${skipped.map((why) => `; not checked: ${why}`).join("")}`,
+    );
+    return true;
+  }
+  for (const line of lines) print(line);
+  return false;
+}
+/** How many tests passed, and why others were skipped. Zero when one failed or forge said nothing of it. */
+export function testResult(lines: readonly string[]): { passed: number; skipped: string[] } {
+  const total = lines
+    .map((l) => /: (\d+) tests? passed, 0 failed, (\d+) skipped/.exec(l))
+    .find(Boolean);
+  const skipped = lines.flatMap(
+    (l) => /^\[SKIP(?:: (.*))?\] /.exec(l)?.[1] ?? (l.startsWith("[SKIP") ? "a test" : []),
+  );
+  if (!total || Number(total[2]) !== skipped.length) return { passed: 0, skipped };
+  return { passed: Number(total[1]), skipped };
 }

@@ -51,6 +51,7 @@ import {
   readNoted,
   stillPending,
   strangers,
+  verdict,
 } from "./post-config.ts";
 import { predict } from "./predict.ts";
 import { pinnedStocks, readBatchFile } from "./read.ts";
@@ -992,6 +993,25 @@ describe("proposals in the timelock", () => {
     ]);
     // One that answers nothing is an error, never "nothing pending".
     await expect(operations(node(all, 0).client, at, 10n, 999n)).rejects.toThrow("too long");
+  });
+
+  test("come last in the check's output, the pending ones at the very end", () => {
+    const pending = [{ id: "0x01" as Hex, ready: 1_798_459_200n }];
+    const good = verdict(true, 2, 0, []);
+    expect(good[0]).toBe("proposals       2 executed so far, each from a file of launch:batch");
+    expect(good.at(-1)).toBe("everything is as the manifest says, and no proposal is pending");
+    expect(verdict(true, 1, 0, pending).at(-1)).toBe(
+      "1 PROPOSAL PENDING: anybody can execute 0x01 from 2026-12-28T12:00:00.000Z on. If nobody can explain it: " +
+        "bun run launch:batch --cancel 0x01",
+    );
+    const all = verdict(false, 3, 1, [...pending, { id: "0x02", ready: 1_798_459_200n }]);
+    expect(all.slice(1).map((line) => line.split(":")[0])).toEqual([
+      "A VALUE DIFFERS FROM THE MANIFEST",
+      "1 PROPOSAL RAN THAT NO FILE OF THIS CHECKOUT HAD",
+      "2 PROPOSALS PENDING",
+      "Anybody can execute 0x02 from 2026-12-28T12",
+    ]);
+    expect(all[0]).not.toContain("each from a file");
   });
 
   test("that were executed and that no file had are named", () => {

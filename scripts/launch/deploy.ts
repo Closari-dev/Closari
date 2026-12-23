@@ -352,7 +352,7 @@ export async function deploy(
   const { stakingDeployer, token } = manifest.clsr;
   if (staking && !token) throw new Error("clsr.token is null: $CLSR is not launched yet");
 
-  const client = createPublicClient({ transport: http(url), pollingInterval: 1_000 });
+  const client = createPublicClient({ transport: http(url) });
   const chainId = await client.getChainId();
   if (chainId !== 4663) throw new Error(`the RPC is of chain ${chainId}, not 4663`);
   const mode: Mode = (await isAnvil(client)) ? "local" : "live";

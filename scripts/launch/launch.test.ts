@@ -21,7 +21,15 @@ import {
   SCHEMA_PATH,
   schemaText,
 } from "./manifest.ts";
-import { largest, leastBudget, leastBudgets, MIN_BUDGET, poolCarries, poolNeeded } from "./pool.ts";
+import {
+  largest,
+  leastBudget,
+  leastBudgets,
+  MIN_BUDGET,
+  poolCarries,
+  poolNeeded,
+  usdg,
+} from "./pool.ts";
 import { secretIn } from "./secrets.ts";
 import {
   completeJson,
@@ -1563,7 +1571,7 @@ describe("rules", () => {
       ]);
       const what = problems[0]?.what;
       expect(what).toStartWith("needed at launch, for the canary budgets: ");
-      expect(what).toMatch(/9 markets needs a pool of 4060000000, .* and of 3640000000, /);
+      expect(what).toMatch(/9 markets needs a pool of 4,060 USDG, .* and of 3,640 USDG, /);
       // Both limits stand at the contract's caps: neither is a way out.
       expect(what).not.toContain("less with a higher");
     });
@@ -1573,7 +1581,7 @@ describe("rules", () => {
       const problems = opening("7249999999");
       expect(problems.map((p) => p.later)).toEqual([true]);
       expect(problems[0]?.what).toStartWith("needed before the budgets are raised: ");
-      expect(problems[0]?.what).toMatch(/a pool of 7250000000, .* and of 6500000000, /);
+      expect(problems[0]?.what).toMatch(/a pool of 7,250 USDG, .* and of 6,500 USDG, /);
     });
 
     test("covers the marks of all stocks but the last: a fourth needs 4,620 USDG, a fifth 5,880", () => {
@@ -1592,7 +1600,7 @@ describe("rules", () => {
         expect(at(amount)).toEqual([]);
         const problems = at(amount - 1n);
         expect(problems.map((p) => [p.item, p.owner])).toEqual([["pool.openingAmount", team]]);
-        expect(problems[0]?.what).toContain(` and of ${amount}, so that trades cannot keep`);
+        expect(problems[0]?.what).toContain(` and of ${usdg(amount)}, so that trades cannot keep`);
       }
     });
 

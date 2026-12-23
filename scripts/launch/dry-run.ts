@@ -455,7 +455,7 @@ export async function dryRun(options: DryRun): Promise<void> {
       const { written } = await sign("--budgets", "launch");
       const id = /Proposal (0x\w{64})/.exec(written)?.[1] ?? "";
       const text = await type(["bun", "run", "--silent", "launch:post-config"], { code: 1 });
-      expects(text, `proposal ${id} is pending`);
+      expects(text, "1 PROPOSAL PENDING", `--cancel ${id}`);
       await sign("--cancel", id);
       expects(await bun("post-config"), "no proposal is pending");
     });

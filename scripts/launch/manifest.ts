@@ -21,6 +21,7 @@ import {
   poolCarries,
   poolNeeded,
   type Template,
+  usdg,
 } from "./pool.ts";
 import { secretIn } from "./secrets.ts";
 
@@ -719,8 +720,8 @@ function checkPool(m: LaunchManifest, { problems, team }: Collector) {
     const { afterWorstDay, forLastStock, markets } = day;
     if (BigInt(openingAmount) >= largest([afterWorstDay, forLastStock])) return null;
     return (
-      `a day of ${markets} markets needs a pool of ${afterWorstDay}, so that the largest one still fits after a day that cost ` +
-      `all it can, and of ${forLastStock}, so that trades cannot keep the last stock from being listed` +
+      `a day of ${markets} markets needs a pool of ${usdg(afterWorstDay)}, so that the largest one still fits after a day that cost ` +
+      `all it can, and of ${usdg(forLastStock)}, so that trades cannot keep the last stock from being listed` +
       `${wayOut("maxBudgetBps", POOL.MAX_BUDGET_BPS_CAP)}${wayOut("maxReservedBps", POOL.MAX_RESERVED_BPS_CAP)}; ` +
       "fewer stocks, fewer strikes and smaller budgets need less"
     );

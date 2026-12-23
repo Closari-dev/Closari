@@ -17,7 +17,7 @@
     "launch:predict": "bun run scripts/launch/predict.ts",
     "launch:input": "bun run scripts/launch/input.ts",
     "launch:deploy": "bun run scripts/launch/deploy.ts",
-    "launch:post-deploy": "bun run launch:input && FOUNDRY_LINT_LINT_ON_BUILD=false REQUIRE_DEPLOYMENT=true forge test --root contracts --match-path test/fork/PostDeploy.t.sol -vv",
+    "launch:post-deploy": "bun run scripts/launch/post-deploy.ts",
     "launch:batch": "bun run scripts/launch/make-batch.ts",
     "launch:read": "bun run scripts/launch/read.ts",
     "launch:pool": "bun run scripts/launch/pool-level.ts",

@@ -236,7 +236,9 @@ describe("the setup", () => {
       expect(await node.client.readContract(operation)).toBe(timelock.OPERATION.done);
       expect(await check()).toBe(true);
       expect(said()).toContain("no proposal is pending");
-      expect(said()).toContain("proposals executed so far: 1, each from a file of launch:batch");
+      expect(said()).toContain(
+        "proposals       1 executed so far, each from a file of launch:batch",
+      );
       await expect(make({ name: "setup" })).rejects.toThrow("has run already");
     },
     5 * MINUTES,
@@ -274,7 +276,9 @@ describe("the setup", () => {
       await wait(HOUR);
       expect(castLine()).toBe("sent");
       expect(await check()).toBe(true);
-      expect(said()).toContain("proposals executed so far: 3, each from a file of launch:batch");
+      expect(said()).toContain(
+        "proposals       3 executed so far, each from a file of launch:batch",
+      );
     },
     5 * MINUTES,
   );
@@ -552,7 +556,8 @@ describe("after the launch day", () => {
     const { batch, files } = await sign(kind);
     expect(batch.wait).toBe(BigInt(delay));
     expect(await check()).toBe(false);
-    expect(said()).toContain(`proposal ${batch.id} is pending`);
+    expect(lines.at(-1)).toStartWith("1 PROPOSAL PENDING: anybody can execute");
+    expect(lines.at(-1)).toEndWith(`bun run launch:batch --cancel ${batch.id}`);
     const [execute] = callsOf(files[1] as string) as [{ to: Address; data: Hex }];
     await expect(node.sendRaw(execute.to, execute.data)).rejects.toThrow();
     await expect(make(kind)).rejects.toThrow("a proposal is pending");
@@ -625,7 +630,8 @@ describe("after the launch day", () => {
       expect(await check("launch", "final")).toBe(false);
       expect(said()).toContain(`proposal ${id} was executed, and no file of this checkout had it`);
       expect(said()).toContain("   - Bounty for listing: 1 USDG.");
-      expect(said()).not.toContain("a value differs from the manifest");
+      expect(said()).not.toContain("A VALUE DIFFERS");
+      expect(lines.at(-1)).toStartWith("1 PROPOSAL RAN THAT NO FILE OF THIS CHECKOUT HAD");
     },
     5 * MINUTES,
   );

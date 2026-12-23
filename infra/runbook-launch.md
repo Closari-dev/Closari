@@ -51,9 +51,11 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
 
 8. **The manifest**, outside the repository, with every value and sign-off filled in. `bun run launch:manifest --check <path>` finds nothing but what is needed later.
 9. On the computer that deploys: a clean checkout, `bun install --frozen-lockfile`, `LAUNCH_MANIFEST` set to the manifest's path, and an archive RPC in the variable that the manifest names. The checks read old blocks.
-10. **Predict, commit, push, and wait for CI:** `bun run launch:predict --spare <spare deployer>` writes `contracts/deployments/4663.predicted.json` with the addresses of both deployers. Commit it. The deploy takes only a commit on which CI is green, and a full CI run takes about half an hour. Nothing may be committed after that until the deploy is done.
-11. `bun run launch:deploy` without `--broadcast` passes: it runs every check against the chain and sends nothing.
-12. **The rehearsal with the real manifest**, on a computer that reaches the chain: `RPC_4663=<url> bun run launch:dry-run --manifest <path>`. It goes through this whole runbook on a copy of the chain in some minutes and sends nothing to the chain itself. Read `contracts/launch-rehearsal/rehearsal.log`: it shows every command with what you will see on Sunday.
+10. **Saturday evening, on the server: the rehearsal with the real manifest.** After the three real multisigs exist, and before the next point: `RPC_4663=<url> bun run launch:dry-run --manifest <path>`. It goes through this whole runbook on a copy of the chain in about three minutes, and sends nothing to the chain itself. It takes the real deployer, multisigs, owners and thresholds, so it is the best check of them that there is. Then read `contracts/launch-rehearsal/rehearsal.log`: it shows every command with what you will see on Sunday.
+
+    *Good:* its last lines are "the whole launch went through on a copy of the live chain". Anything else is cleared up before the addresses are committed.
+11. **Predict, commit, push, and wait for CI:** `bun run launch:predict --spare <spare deployer>` writes `contracts/deployments/4663.predicted.json` with the addresses of both deployers. Commit it. The deploy takes only a commit on which CI is green, and a full CI run takes about half an hour. Nothing may be committed after that until the deploy is done.
+12. `bun run launch:deploy` without `--broadcast` passes: it runs every check against the chain and sends nothing.
 13. **The host** is prepared (infra/README.md, "Mainnet on the shared host", steps 1 to 6), webhooks tried, one backup made.
 
 ## 1. Rehearse
@@ -89,7 +91,7 @@ Each part is the same movement:
 2. `bun run launch:batch --setup`, signed by the **owner**: two calls, `propose` and `execute`, in one transaction. They must stay in one transaction.
 3. `bun run launch:post-config`, and commit `contracts/deployments/4663-proposals.json`. This file has the ids of our own proposals. The check needs it to tell them from foreign ones.
 
-*Good:* every value is the manifest's, the delay is 1 hour, "no proposal is pending". *Undo:* `--correct canary` (below), one hour each. No money is in yet.
+*Good:* the last line is "everything is as the manifest says, and no proposal is pending", and `echo $?` right after the command says 0. In every other case it says 1, and the last lines say what is wrong. A pending proposal always comes last, with the command that cancels it. *Undo:* `--correct canary` (below), one hour each. No money is in yet.
 
 ## 5. Put the money in
 
