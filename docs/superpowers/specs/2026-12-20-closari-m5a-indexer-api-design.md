@@ -597,7 +597,8 @@ everybody for half a second, each question is asked once per block, and up to 60
 (`apps/api/src/reads.ts`). `RPC_MAX_PER_SECOND` (20) bounds the requests: half for these reads, half for building trades. Under
 load a request carries more and answers a little later. When the RPC gives nothing, the last head and the last answer to the same
 quote go on for 10 seconds with their own block and time; a trade is always built on a new read. `bun run api:load` measures
-it.
+it. The public RPC of chain 4663 publishes no limit. On 2026-12-23 it took 35 small requests a second for 10 seconds without a
+refusal, and 60 reads in one `eth_call`, tried singly (`bun run api:rpc-limit`).
 
 - **Keys.** `POST /v1/keys` (at most 5 per IP per UTC day) creates `cls_` + 32 random bytes in base64url. The key
   is shown once and only its SHA-256 is stored. Keys unused for 90 days are deleted.
