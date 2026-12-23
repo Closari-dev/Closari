@@ -119,6 +119,8 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(async ({ page }) => {
   await assertClean(page, errors);
+  // A request that an interception still holds when the test ends would fail the next test.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 /** How far the page is wider than the screen. */
