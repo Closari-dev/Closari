@@ -1,10 +1,13 @@
-// Paces the reloads of something that the stream already keeps current on the screen: one now and then while messages
-// come in, one after the last of them, none while the tab is hidden, and growing waits after a refusal (a 429 above all).
+// Paces what an open page asks for again while messages come in: one request now and then, one after the last message,
+// none while the tab is hidden, and growing waits after a refusal (a 429 above all).
 
-/** At most one reload in this time. The stream's own trades are on the chart at once. */
+/** The price history: at most one reload in this time. The stream's own trades are on the chart at once. */
 export const RELOAD_EVERY_MS = 15_000;
 /** The waits after one failure, two in a row, and so on; the last one stays. */
 export const RETRY_MS: readonly number[] = [5_000, 10_000, 20_000, 40_000, 80_000, 160_000];
+
+/** The ticket's quote while prices move. A visitor's connection has 120 reads a minute, and a quote costs two. */
+export const QUOTE_PACE = { everyMs: 3_000, retryMs: [3_000, 6_000, 12_000, 24_000] } as const;
 
 export type Pacer = {
   /** Something changed: load as soon as the pace allows. Any number of calls until then are one load. */
@@ -16,6 +19,8 @@ export type Pacer = {
 
 type Opts = {
   hidden: () => boolean;
+  everyMs?: number;
+  retryMs?: readonly number[];
   now?: () => number;
   setTimeout?: (run: () => void, ms: number) => unknown;
   clearTimeout?: (timer: unknown) => void;
@@ -23,6 +28,7 @@ type Opts = {
 
 /** `load` rejects when it failed; it is then asked for again without a further `ask`. */
 export function createPacer(load: () => Promise<unknown>, opts: Opts): Pacer {
+  const { everyMs = RELOAD_EVERY_MS, retryMs = RETRY_MS } = opts;
   const now = opts.now ?? Date.now;
   const setT = opts.setTimeout ?? ((run, ms) => setTimeout(run, ms));
   const clearT = opts.clearTimeout ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
@@ -46,7 +52,7 @@ export function createPacer(load: () => Promise<unknown>, opts: Opts): Pacer {
   const run = () => {
     wanted = false;
     loading = true;
-    notBefore = now() + RELOAD_EVERY_MS;
+    notBefore = now() + everyMs;
     load()
       .then(
         () => {
@@ -54,7 +60,7 @@ export function createPacer(load: () => Promise<unknown>, opts: Opts): Pacer {
         },
         () => {
           wanted = true;
-          notBefore = now() + (RETRY_MS[Math.min(failures, RETRY_MS.length - 1)] as number);
+          notBefore = now() + (retryMs[Math.min(failures, retryMs.length - 1)] as number);
           failures += 1;
         },
       )

@@ -1,15 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ApiMarket, History, StreamMessage } from "../live/api/types.ts";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type { Address } from "viem";
+import { createApiClient } from "../live/api/client.ts";
+import type { ApiMarket, History, Quote, StreamMessage } from "../live/api/types.ts";
 import {
   addToBars,
+  apiBlockTs,
   barsAfter,
   historyPoints,
   historyQuery,
   type LiveBar,
+  laterTs,
   type Period,
   type Point,
+  quoteRequest,
 } from "../live/desk.ts";
-import { createPacer, type Pacer } from "../live/pacer.ts";
+import { createPacer, type Pacer, QUOTE_PACE } from "../live/pacer.ts";
 import { useLive } from "./context.ts";
 
 type Loaded<T> = { data: T | null; error: unknown; loading: boolean };
@@ -126,7 +138,7 @@ export function usePriceHistory(
         throw e;
       }
     };
-    const p = createPacer(load, { hidden: () => document.visibilityState === "hidden" });
+    const p = createPacer(load, { hidden: isHidden });
     pacer.current = p;
     document.addEventListener("visibilitychange", p.wake);
     p.ask();
@@ -152,6 +164,80 @@ export function usePriceHistory(
     [read, bars],
   );
   return { status: read ? "ok" : failed ? "error" : "loading", points, onTrade };
+}
+
+const isHidden = () => document.visibilityState === "hidden";
+/** Typing is one change. */
+const DEBOUNCE_MS = 300;
+
+/**
+ * The ticket's quote. A change by the user (or `renew`: after a fill, or for a new review) asks at once; `refresh`, the
+ * moving prices, at the pacer's pace. A refusal keeps the last quote of the same order and is tried again.
+ */
+export function useQuote(
+  order: {
+    market: Address;
+    side: "buy" | "sell";
+    outcome: number;
+    shares: bigint | null;
+    account: Address | null;
+    slippageBps: number;
+  },
+  trading: boolean,
+  refresh: number,
+  renew: number,
+  /** Takes the block time of each answer. Block time only moves forward, so it holds for any market. */
+  setBlockTs: Dispatch<SetStateAction<number | null>>,
+): { quote: Quote | null; error: unknown } {
+  const { cfg } = useLive();
+  const { market, side, outcome, shares, account, slippageBps } = order;
+  const key = `${market}|${side}|${outcome}|${shares ?? ""}|${account ?? ""}`;
+  const [quote, setQuote] = useState<{ key: string; q: Quote } | null>(null);
+  const [failure, setFailure] = useState<{ key: string; e: unknown } | null>(null);
+  const pacer = useRef<Pacer | null>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `renew` and the slippage ask at once, too
+  useEffect(() => {
+    if (shares === null || !trading) return;
+    const ctrl = new AbortController();
+    const client = createApiClient(cfg.apiUrl, { signal: ctrl.signal });
+    const load = async () => {
+      try {
+        const q = (await client.quote(market, quoteRequest({ outcome, shares, side, account })))
+          .data;
+        if (ctrl.signal.aborted) return;
+        setQuote({ key, q });
+        setFailure(null);
+        setBlockTs((prev) => laterTs(prev, apiBlockTs({ quote: q })));
+      } catch (e) {
+        if (ctrl.signal.aborted) return;
+        setFailure({ key, e });
+        setBlockTs((prev) => laterTs(prev, apiBlockTs({ error: e })));
+        throw e;
+      }
+    };
+    const p = createPacer(load, { hidden: isHidden, ...QUOTE_PACE });
+    const timer = setTimeout(() => {
+      pacer.current = p;
+      p.ask();
+    }, DEBOUNCE_MS);
+    document.addEventListener("visibilitychange", p.wake);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", p.wake);
+      pacer.current = null;
+      p.stop();
+      ctrl.abort();
+    };
+  }, [market, outcome, shares, side, account, key, slippageBps, renew, trading, cfg.apiUrl]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each price update asks
+  useEffect(() => pacer.current?.ask(), [refresh]);
+
+  return {
+    quote: quote?.key === key ? quote.q : null,
+    error: failure?.key === key ? failure.e : null,
+  };
 }
 
 const BLOCK_TIME_MS = 5_000;

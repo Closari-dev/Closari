@@ -1,8 +1,8 @@
 // How often an open page asks for the price history again.
 import { describe, expect, test } from "bun:test";
-import { createPacer, RELOAD_EVERY_MS, RETRY_MS } from "../../src/live/pacer.ts";
+import { createPacer, QUOTE_PACE, RELOAD_EVERY_MS, RETRY_MS } from "../../src/live/pacer.ts";
 
-function harness() {
+function harness(pace: { everyMs?: number; retryMs?: readonly number[] } = {}) {
   let time = 1_000_000;
   let timers: { at: number; run: () => void }[] = [];
   const h = { hidden: false, fail: false, loads: [] as number[] };
@@ -16,6 +16,7 @@ function harness() {
       if (h.fail) throw new Error("429");
     },
     {
+      ...pace,
       hidden: () => h.hidden,
       now: () => time,
       setTimeout: (run, ms) => {
@@ -54,6 +55,21 @@ describe("the pace of the history's reloads", () => {
     await h.pass(10 * RELOAD_EVERY_MS);
     expect(h.loads).toEqual([0, 1, 2, 3, 4].map((n) => n * RELOAD_EVERY_MS));
     expect(h.timers()).toBe(0);
+  });
+  test("the quote: a price every 200 ms for 12 seconds, then a refusal", async () => {
+    const h = harness(QUOTE_PACE);
+    for (let i = 0; i < 60; i++) {
+      h.pacer.ask();
+      await h.pass(200);
+    }
+    await h.pass(30_000);
+    expect(h.loads).toEqual([0, 3_000, 6_000, 9_000, 12_000]);
+    h.fail = true;
+    const from = h.loads.length;
+    h.pacer.ask();
+    await h.pass(100_000);
+    const waits = h.loads.slice(from).map((t, i, all) => t - (all[i - 1] ?? t));
+    expect(waits.slice(0, 6)).toEqual([0, 3_000, 6_000, 12_000, 24_000, 24_000]);
   });
   test("a single trade loads at once and once", async () => {
     const h = harness();
