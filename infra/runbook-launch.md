@@ -120,15 +120,14 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
 ## 8. Every evening
 
 1. After 16:05 ET: every stock has a result, with the round and its time, and every market is swept.
-2. **Does the pool need money?** `bun run launch:pool`. Its last line says "nothing to do", or how much to top up and with which command. It goes by the pool's **value**. The free cash is lower without any loss, because the keeper lists the next day right after the sweeps.
+2. **Does the pool need money?** `bun run launch:pool`. Its last line says "nothing to do", or how much to top up and with which command. It goes by **what the pool holds**: its free cash and the budgets in open markets together. This figure stands still from the last sweep of one evening to the next one, so the answer is the same at any time in between. The free cash alone falls when a day is listed, without any loss.
 
-   | The pool is worth | What the tool says |
+   | The pool holds | What the tool says |
    | --- | --- |
-   | After the last sweep, 4,060 USDG or more | Nothing to do |
-   | After the last sweep, less than 4,060 | Top up to 5,000. One more bad day would close the markets |
-   | While markets trade, 3,640 or more | Nothing to do. The value then has the open day's worst case in it already, and 3,640 are what the next listing needs |
-   | While markets trade, less than 3,640 | Top up what is missing for the next listing, and look again after the sweeps |
-   | Less than 2,800 | No day can be listed at 140 USDG a market |
+   | 4,060 USDG or more | Nothing to do |
+   | Less than 4,060 | Top up to 5,000. One more bad day would close the markets |
+   | Less than 2,800, and no day is listed | No day can be listed at 140 USDG a market |
+   | A traded day waits for its sweeps, from 9:00 ET on | Look again after tonight's last sweep. What the day costs is not known before that. If it could close the markets, the tool says so: have the money ready |
 
    A deposit works only between the evening's last sweep and 9:00 ET the next morning, 30 minutes before trading ends.
 3. **Larger budgets**, not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The pool must be worth what the larger budgets need (the table in spec §8.7; 7,250 USDG for 250 a market). The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed, with their own `--hd-path`; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.

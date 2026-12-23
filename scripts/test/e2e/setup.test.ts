@@ -87,6 +87,8 @@ async function sign(kind: Kind) {
   const receipt = await node.execSafe(m.multisigs[role] as Multisig, MULTI_SEND, data, 1);
   return { batch, files, receipt };
 }
+/** The line that says whether the pool needs money. */
+const advice = () => lines.find((l) => /^(nothing to do|look again|Top up|NO DAY)/.test(l));
 /** The command that launch:batch prints for the second step, with an account of the node in place of the hardware wallet. */
 function castLine(): string {
   const line = lines.find((l) => l.includes("cast send")) ?? "";
@@ -320,7 +322,7 @@ describe("the money", () => {
       expect(bounties).toBe(BigInt(m.pool.bountyFund));
       await expect(make({ name: "bounties" })).rejects.toThrow("all that the manifest says");
       expect(await check()).toBe(true);
-      expect(said()).toContain("nothing to do: the pool is worth 5,250 USDG");
+      expect(said()).toContain("nothing to do: the pool holds 5,250 USDG");
     },
     5 * MINUTES,
   );
@@ -361,7 +363,7 @@ describe("the money", () => {
       const got = (await node.usdgOf(treasury)) - before;
       expect(Number(got)).toBeCloseTo(1_995_000_000, -3);
       expect(await check()).toBe(true);
-      expect(said()).toMatch(/Top up 1,04\d USDG: the pool is worth 3,95\d/);
+      expect(said()).toMatch(/Top up 1,04\d USDG: the pool holds 3,95\d/);
       await sign({ name: "top-up", amount: 1_050_000_000n });
       expect(await check()).toBe(true);
       expect(said()).toContain("nothing to do");
@@ -452,6 +454,8 @@ describe("the launch day", () => {
           ...{ address: a.pool, abi: housePoolAbi, functionName: "navInstant" },
         });
       const before = await value();
+      expect(await check()).toBe(true);
+      const answer = advice();
       const limit = 200_000_000n;
       for (const at of listed) {
         await node.send(USDG, abi, "approve", [at, limit], trader);
@@ -469,9 +473,10 @@ describe("the launch day", () => {
       const now = await value();
       expect(now).toBeLessThan(before);
       expect(await check()).toBe(true);
-      expect(said()).toContain("9 markets are trading");
-      expect(said()).toContain("even if every open market goes against it");
-      expect(said()).toContain("3,640 USDG are enough for the next day");
+      // The answer is the one from before the trades: the budgets count in full until the sweeps.
+      expect(said()).toContain("if all 9 traded markets go against it");
+      expect(advice()).toBe(answer);
+      expect(answer).toStartWith("nothing to do");
       await expect(make({ name: "fund" })).rejects.toThrow("the opening is over");
     },
     5 * MINUTES,
@@ -532,6 +537,9 @@ describe("the launch day", () => {
       await node.test.setNextBlockTimestamp({ timestamp: BigInt(session.openTs) });
       await node.test.mine({ blocks: 1 });
       await expect(make(kind([listed[1] as Address]))).rejects.toThrow("has ended");
+      // What the day costs shows with its sweeps.
+      expect(await check()).toBe(true);
+      expect(advice()).toStartWith("look again after tonight's last sweep");
     },
     5 * MINUTES,
   );
@@ -561,7 +569,6 @@ describe("after the launch day", () => {
       expect(await check()).toBe(true);
       await propose(raise, HOUR);
       expect(await check("launch")).toBe(true);
-      expect(said()).toMatch(/Top up [\d,]+ USDG.* 6,500 USDG it takes to list/);
       expect(await check("canary")).toBe(false);
     },
     5 * MINUTES,
