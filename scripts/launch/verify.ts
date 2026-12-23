@@ -24,6 +24,7 @@ import { type CompleteManifest, readManifest } from "./input.ts";
 import { runCommand } from "./open.ts";
 import { CONTRACTS_DIR, predict, samePrediction } from "./predict.ts";
 import { type DeployStep, mainSteps, stakingSteps, stepInput } from "./progress.ts";
+import { complain, say } from "./terminal.ts";
 
 const SOURCIFY = "https://sourcify.dev/server";
 const CHAIN = 4663;
@@ -336,7 +337,7 @@ export function parseVerify(
 if (import.meta.main) {
   const parsed = parseVerify(process.argv.slice(2));
   if (typeof parsed === "string") {
-    console.error(parsed);
+    complain(parsed);
     process.exitCode = 2;
   } else
     await runCommand(async () => {
@@ -359,13 +360,13 @@ if (import.meta.main) {
         const problem = compileProblem(request, findSolc(request.compilerVersion));
         if (problem) wrong++;
         const count = Object.keys(request.input.sources).length;
-        console.log(
+        say(
           `${problem ? "WRONG" : "ok   "} ${request.identifier} at ${request.at}: ${problem ?? `${count} sources give the code that the deploy sends`}`,
         );
       }
       if (wrong) throw new Error("nothing is sent: a request does not give the deployed code");
       if (!parsed.send) {
-        console.log(
+        say(
           `${requests.length} requests are right. Nothing was sent; --send publishes the sources after the deploy`,
         );
         return true;
@@ -373,10 +374,10 @@ if (import.meta.main) {
       const { explorerUrl, explorerApiKeyEnv } = m.chain.verification;
       const key = explorerApiKeyEnv ? process.env[explorerApiKeyEnv] : undefined;
       if (explorerUrl && !key)
-        console.log(`NOTICE: ${explorerApiKeyEnv} is not set, so the sources go to Sourcify only`);
+        say(`NOTICE: ${explorerApiKeyEnv} is not set, so the sources go to Sourcify only`);
       const services = [sourcify(), ...(explorerUrl && key ? [explorer(explorerUrl, key)] : [])];
-      const open = await publishAll(requests, services, console.log);
-      console.log(
+      const open = await publishAll(requests, services, say);
+      say(
         open
           ? `${open} are open. Nothing waits for this: run the same command again later`
           : `the sources are published: https://repo.sourcify.dev/${CHAIN}/${requests.at(-1)?.at}`,

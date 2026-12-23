@@ -9,7 +9,6 @@
 // cut out of everything forge prints.
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { safeErrorText } from "@closari/core";
 import {
   type Address,
   createPublicClient,
@@ -26,13 +25,7 @@ import {
 import chainPins from "../../contracts/config/chain.4663.json";
 import { ciProblem } from "./ci.ts";
 import { checkCode, deployValues, type Mismatch, stakingCodeHash } from "./code.ts";
-import {
-  DEPLOYED_PATH,
-  FILES,
-  LOCAL_DEPLOYED_PATH,
-  misplacedRehearsals,
-  notedPath,
-} from "./files.ts";
+import { DEPLOYED_PATH, FILES, LOCAL_DEPLOYED_PATH, misplacedFiles, notedPath } from "./files.ts";
 import {
   broadcastFolder,
   buildFolder,
@@ -75,6 +68,7 @@ import {
   stepInput,
 } from "./progress.ts";
 import { checkCreation } from "./safe.ts";
+import { ask, complain, errorText, say } from "./terminal.ts";
 
 const USAGE = `usage: bun run launch:deploy [--staking] [--continue] [--manifest <path>]
          simulates: runs every check and sends nothing
@@ -95,7 +89,11 @@ export type StakingRecord = {
   commit: string;
   manifestHash: Hex;
 };
+/** Whoever signs a file of launch:batch. */
+export type Role = "owner" | "guardian" | "treasury";
 export type Deployment = Prediction & {
+  /** launch:read takes a file for one of these and for no other Safe. */
+  multisigs: Record<Role, Address>;
   /** The block of the opening transaction: an indexer starts here. */
   block: number;
   commit: string;
@@ -343,10 +341,10 @@ export async function deploy(
   const { staking, goesOn, broadcast, signer } = options;
   const surroundings = environmentProblem(process.env, existsSync(join(CONTRACTS_DIR, ".env")));
   if (surroundings) throw new Error(surroundings);
-  const misplaced = misplacedRehearsals(join(CONTRACTS_DIR, FILES.live));
+  const misplaced = misplacedFiles(join(CONTRACTS_DIR, FILES.live));
   if (misplaced.length)
     throw new Error(
-      `delete ${misplaced.join(", ")} from contracts/${FILES.live}: they come from a rehearsal, and somebody could sign them`,
+      `delete ${misplaced.join(", ")} from contracts/${FILES.live}: they come from a rehearsal or not from launch:batch, and somebody could sign them`,
     );
   const { manifest, hash } = readManifest(options.manifest);
   const url = process.env[manifest.chain.rpcEnv];
@@ -485,8 +483,10 @@ export async function deploy(
     io.print(`ClsrStaking is live. CLSR_STAKING_CODEHASH=${codeHash}`);
   } else {
     const hashes = Object.fromEntries(steps.map(({ key }, i) => [key, transactions[i]?.hash]));
+    const { owner, guardian, treasury } = manifest.multisigs;
     const record: Deployment = {
       ...prediction,
+      multisigs: { owner: owner.address, guardian: guardian.address, treasury: treasury.address },
       block: Number(opening.block),
       commit,
       manifestHash: hash,
@@ -505,16 +505,14 @@ export async function deploy(
 if (import.meta.main) {
   const options = parseArgs(process.argv.slice(2));
   if (typeof options === "string") {
-    console.error(`${options}\n${USAGE}`);
+    complain(`${options}\n${USAGE}`);
     process.exitCode = 2;
   } else {
     try {
-      const path = await deploy(options, { print: console.log, ask: (q) => prompt(`${q}\n>`) });
-      if (path) console.log(`the record is ${path}`);
+      const path = await deploy(options, { print: say, ask });
+      if (path) say(`the record is ${path}`);
     } catch (e) {
-      // viem's own message carries the RPC URL; the errors of this repository have no short message.
-      const fromChain = typeof e === "object" && e !== null && "shortMessage" in e;
-      console.error(fromChain ? safeErrorText(e) : (e as Error).message);
+      complain(errorText(e));
       process.exitCode = 1;
     }
   }

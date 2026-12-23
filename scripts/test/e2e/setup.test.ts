@@ -10,7 +10,7 @@ import { calendar, housePoolAbi, marketFactoryAbi, timelock } from "@closari/cor
 import { type Abi, type Address, encodeFunctionData, type Hex, parseAbi, toHex } from "viem";
 import { type BuilderFile, callOf, type Kind, MODE, proposal } from "../../launch/batch.ts";
 import { chainFindings } from "../../launch/check.ts";
-import { deploy, readRepository } from "../../launch/deploy.ts";
+import { deploy, readDeployment, readRepository } from "../../launch/deploy.ts";
 import { FILES, LOCAL_DEPLOYED_PATH, notedPath } from "../../launch/files.ts";
 import { committedHashes } from "../../launch/hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "../../launch/input.ts";
@@ -80,9 +80,11 @@ const deployNow = () =>
 async function sign(kind: Kind) {
   const { batch, files } = await make(kind);
   const text = textOf(files[0] as string);
-  const read = readBatchFile(text, a);
+  const read = readBatchFile(text, readDeployment(LOCAL_DEPLOYED_PATH));
   for (const words of read.words) expect(lines).toContain(words);
   expect(read.safe).toBe(batch.from.address);
+  expect(read.role).toBe(batch.from.role);
+  expect(lines).toContain(`calls hash      ${read.hash}`);
   expect(read.isRehearsal).toBe(true);
   const role = Object.keys(safes).find((r) => safes[r] === batch.from.address) as Role;
   const data = multiSend(callsOf(files[0] as string));
@@ -154,7 +156,7 @@ test(
     const file = await makeTry(safe, print, env);
     expect(said()).toContain("the deploy's check of a multisig's creation accepts this Safe");
     expect(said()).toContain("its owners and threshold are those of the owner multisig");
-    for (const words of readBatchFile(textOf(file), a).words) expect(lines).toContain(words);
+    for (const words of readBatchFile(textOf(file), null).words) expect(lines).toContain(words);
     const eth = await node.client.getBalance({ address: safe });
     const data = multiSend(callsOf(file));
     await node.execSafe({ ...twin, address: safe }, MULTI_SEND, data, 1);
@@ -191,6 +193,11 @@ describe("the setup", () => {
     "has to come before the money, and the check fails before it",
     async () => {
       await expect(make({ name: "test-deposit" })).rejects.toThrow("the setup comes before this");
+      const record = readFileSync(LOCAL_DEPLOYED_PATH, "utf8");
+      const { multisigs } = JSON.parse(record) as { multisigs: Record<Role, Address> };
+      writeFileSync(LOCAL_DEPLOYED_PATH, record.replaceAll(multisigs.guardian, multisigs.owner));
+      await expect(make({ name: "pause" })).rejects.toThrow("launch:read would refuse the file");
+      writeFileSync(LOCAL_DEPLOYED_PATH, record);
       expect(await check()).toBe(false);
       expect(said()).toContain("WrongValue");
     },

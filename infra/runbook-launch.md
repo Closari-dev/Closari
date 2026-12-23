@@ -38,7 +38,7 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
 2. **Every signer proves their key, before anything is final.** The guardian and the depositor are fixed for good on Sunday. If too few signers can sign, the money is lost and the deploy is useless. For each of the three, the same people make a throwaway Safe with the same owners and the same threshold. Then `LAUNCH_MANIFEST=<path> RPC_4663=<url> bun run launch:batch --try --safe <throwaway address>` says whether the deploy would accept a Safe made this way and whose owners it has, and writes a file with two calls that change nothing. The signers open it under "Transaction Builder", compare it with the printed lines, sign, and execute it.
 
    *Good:* three transactions, one from each throwaway Safe, with as many signatures as the real one needs.
-3. Every signer can run `bun run launch:read <file>` in a checkout of this repository. It says in words what a file does.
+3. Every signer can run `bun run launch:read <file>` in a checkout of this repository. It says in words what a file does, and it refuses a file that is for none of the three multisigs or that names itself anything but what our tool writes. It needs the newest commit: the record of the deploy in it names the multisigs.
 
 **Accounts and money**
 
@@ -88,7 +88,8 @@ Each part is the same movement:
 
 - the command tries the calls on a copy of the chain, writes a file and prints what it does;
 - one signer opens the file in the multisig's Safe, under "Transaction Builder";
-- **every signer** runs `bun run launch:read <file>` on their own computer. Its lines, the printed ones and the app show the same calls, and the Safe's address is the one of the app;
+- **every signer** runs `bun run launch:read <file>` on their own computer. Its lines, the printed ones and the app show the same calls, and the Safe's address is the one of the app. When it ends with an error, nobody signs;
+- **the calls hash is compared by voice.** The command prints it, five groups of four, and `launch:read` works it out again from the file. Whoever made the file reads it to the signers on a call, or sends it another way than the file: somebody who can change the file on its way can change a message beside it too. One different digit: nobody signs;
 - they sign, and one of them executes.
 
 1. `bun run launch:batch --pause`, signed by the **guardian**: no day is listed yet.

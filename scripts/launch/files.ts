@@ -1,6 +1,7 @@
 // Where the launch tools keep what they write. A rehearsal and the live chain share no file.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Kind } from "./batch.ts";
 import type { Mode } from "./forge.ts";
 import { CONTRACTS_DIR } from "./predict.ts";
 
@@ -19,13 +20,54 @@ export const FILES = {
 /** In the title of every file of a rehearsal. */
 export const REHEARSAL = "REHEARSAL";
 
-/** The files of a rehearsal in a folder that is not theirs, where somebody could take one for a real one. */
-export function misplacedRehearsals(folder: string): string[] {
+/** Every step of launch:batch. True when it has a second file, which executes the proposal of the one before. */
+const STEPS: Readonly<Record<Kind["name"], boolean>> = {
+  setup: false,
+  "final-delay": true,
+  "test-deposit": false,
+  "test-withdrawal": false,
+  fund: false,
+  book: false,
+  bounties: false,
+  pause: false,
+  resume: false,
+  tiers: true,
+  budgets: true,
+  correct: true,
+  cancel: false,
+  "top-up": false,
+  withdraw: false,
+  skip: false,
+  unskip: false,
+  void: false,
+};
+/** The title of launch:batch --try. */
+export const TRY_TITLE = "Closari try";
+export const titleOf = (
+  step: Kind["name"],
+  { isRehearsal = false, executes = false }: { isRehearsal?: boolean; executes?: boolean } = {},
+): string => `${isRehearsal ? `${REHEARSAL} ` : ""}Closari ${step}${executes ? " execute" : ""}`;
+const titles = (isRehearsal: boolean): Set<string> =>
+  new Set(
+    (Object.keys(STEPS) as Kind["name"][]).flatMap((step) =>
+      (STEPS[step] ? [false, true] : [false]).map((executes) =>
+        titleOf(step, { isRehearsal, executes }),
+      ),
+    ),
+  );
+/** Every title that a file can have. Safe's checksum leaves the title out, so anybody can change it: no other is printed. */
+export const TITLES: Readonly<Record<Mode, ReadonlySet<string>>> = {
+  live: titles(false).add(TRY_TITLE),
+  local: titles(true),
+};
+
+/** The files in the folder of the real ones that are a rehearsal's or not launch:batch's: somebody could sign one. */
+export function misplacedFiles(folder: string): string[] {
   if (!existsSync(folder)) return [];
   return readdirSync(folder)
     .filter((name) => name.endsWith(".json"))
     .filter((name) => {
       const file = JSON.parse(readFileSync(join(folder, name), "utf8"));
-      return String(file?.meta?.name ?? "").includes(REHEARSAL);
+      return file?.meta !== undefined && !TITLES.live.has(file.meta?.name);
     });
 }

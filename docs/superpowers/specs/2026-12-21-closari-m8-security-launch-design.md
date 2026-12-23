@@ -588,7 +588,8 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   it is reviewed and committed before the broadcast. `--spare <address>` adds the prediction of a second fresh deployer, so
   that a failed transaction, which uses a deployer up, costs no second wait for CI. After it, the code on the chain is compared with this build, the script's
   checks run once more on the chain, and every transaction is found there by the deployer's nonce (success, address). Only
-  then `4663.json` is written: addresses, the opening block, transaction hashes, the commit and the manifest's sha256.
+  then `4663.json` is written: addresses, the three multisigs, the opening
+  block, transaction hashes, the commit and the manifest's sha256.
 - **The build.** `contracts/deployments/code-hashes.json` holds the hashes of every contract and of the two scripts. CI builds each
   commit from the lockfile and fails when the file says anything else. The command compares its own build with the file, and the
   linked code with that build, before anything is sent. A live broadcast also asks GitHub whether CI has accepted exactly this
@@ -620,8 +621,12 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   says what each call does in the words of the alert that a proposal raises, and refuses a step that comes too early or
   twice. It sends nothing.
 - **Every signer reads the file.** `bun run launch:read <file>` says the same lines from the file alone, on the signer's own
-  computer: the Safe it is for, and the contract, function and amounts of each call. It refuses a file that was changed
-  since it was written. In Safe's app the calls with single values, the money's among them, show their function and
+  computer: the multisig it is for, and the contract, function, receiver and amounts of each call. Somebody may have changed
+  the file on its way, and Safe's checksum has no key and leaves the title out. So it prints nothing of the file as it
+  stands: it refuses every title that `launch:batch` does not write, every Safe that is none of the three in the deploy's
+  record, and a trial file that does anything else than the trial. Last it prints a hash of the calls (80 bits, over the
+  chain, the Safe and each call), which `launch:batch` printed too and which the signers get another way than the file. All
+  launch commands leave out characters that a terminal obeys instead of showing. In Safe's app the calls with single values, the money's among them, show their function and
   arguments. A rehearsal writes to another folder (`contracts/launch-rehearsal`) with "REHEARSAL" in the title, and no deploy
   starts while such a file lies in `contracts/launch`.
 - `--try --safe <address>` writes a file with two calls that change nothing. Before the launch the signers of each multisig

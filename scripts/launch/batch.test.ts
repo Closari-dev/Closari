@@ -38,7 +38,7 @@ import {
   timelockCalls,
 } from "./batch.ts";
 import type { ChainConfig } from "./chain-config.ts";
-import { misplacedRehearsals } from "./files.ts";
+import { misplacedFiles, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
 import { outOfOrder } from "./make-batch.ts";
 import { dayNeeds, poolAdvice } from "./pool-level.ts";
@@ -73,6 +73,11 @@ const manifest = (change?: (raw: RawManifest) => void) =>
 const m = manifest();
 const { addresses: a } = predict(m.deployer, m.clsr.stakingDeployer);
 const { owner, guardian, treasury } = m.multisigs;
+/** What launch:read takes from the record of the deploy. */
+const RECORD = {
+  addresses: a,
+  multisigs: { owner: owner.address, guardian: guardian.address, treasury: treasury.address },
+};
 const HASH = keccak256("0x01");
 const EMPTY: ChainState["pool"] = {
   ...{ supply: 0n, navDeposit: 0n, navInstant: 0n, freeCash: 0n },
@@ -375,7 +380,7 @@ describe("the pool's money", () => {
     ]);
     expect(opening.words).toEqual([
       `1. The pool (${a.pool}) may take up to 10 USDG from this Safe.`,
-      "2. 10 USDG go into the pool. At least 9.999 pool shares go to this Safe.",
+      `2. 10 USDG go into the pool. At least 9.999 pool shares go to this Safe (${treasury.address}).`,
     ]);
   });
 
@@ -455,7 +460,9 @@ describe("the pool's money", () => {
     expect(decoded(all.transactions)).toEqual([
       { to: a.pool, functionName: "requestWithdraw", args: [9_999_000n, treasury.address] },
     ]);
-    expect(all.words[0]).toContain("Their value will go to this Safe. This cannot be cancelled.");
+    expect(all.words[0]).toContain(
+      `Their value will go to this Safe (${treasury.address}). This cannot be cancelled.`,
+    );
     expect(all.notes[0]).toBe(
       "This is final: it cannot be taken back, and no new day is funded until it is paid.",
     );
@@ -822,33 +829,33 @@ describe("the file for Safe's Transaction Builder", () => {
   });
 
   test("is read by a signer in the words that were printed when it was written", () => {
-    const read = readBatchFile(text, a);
+    const read = readBatchFile(text, RECORD);
     expect(read.words).toEqual(words);
-    expect(read).toMatchObject({ safe: treasury.address, isRehearsal: false });
+    expect(read).toMatchObject({ safe: treasury.address, role: "treasury", isRehearsal: false });
     for (const kind of [
       { name: "correct", budgets: "launch" },
       { name: "final-delay" },
     ] as Kind[]) {
       const batch = make(kind, chain({ config: configured(m, { fees: [1, 2] }) }));
-      const made = builderFile("x", [], batch.from.address, batch.transactions, 0);
-      expect(readBatchFile(JSON.stringify(made), a).words).toEqual(batch.words);
+      const made = builderFile(titleOf(kind.name), [], batch.from.address, batch.transactions, 0);
+      expect(readBatchFile(JSON.stringify(made), RECORD).words).toEqual(batch.words);
     }
     expect(Object.keys(pinnedStocks())).toContain("NVDA");
   });
 
   test("a rehearsal's file shows that the shares would go to somebody else", () => {
-    const other = { ...file, meta: { ...file.meta, createdFromSafeAddress: address(0x66) } };
-    const made = builderFile("REHEARSAL Closari fund", [], address(0x66), transactions, 0);
-    expect(made.transactions).toEqual(other.transactions);
-    const read = readBatchFile(JSON.stringify(made), a);
+    const made = builderFile("REHEARSAL Closari fund", [], owner.address, transactions, 0);
+    const read = readBatchFile(JSON.stringify(made), RECORD);
     expect(read.isRehearsal).toBe(true);
     expect(read.words[1]).toContain(`go to ANOTHER ACCOUNT (${treasury.address})`);
   });
 
   test("is refused when it was changed, is for another chain or sends ETH", () => {
-    expect(() => readBatchFile(text.replace("10000000", "90000000"), a)).toThrow("was changed");
-    expect(() => readBatchFile("{}", a)).toThrow("no file of launch:batch");
-    expect(() => readBatchFile("not JSON", a)).toThrow("no file of launch:batch");
+    expect(() => readBatchFile(text.replace("10000000", "90000000"), RECORD)).toThrow(
+      "was changed",
+    );
+    expect(() => readBatchFile("{}", RECORD)).toThrow("no file of launch:batch");
+    expect(() => readBatchFile("not JSON", RECORD)).toThrow("no file of launch:batch");
     const again = (change: (f: typeof file) => void) => {
       const copy = JSON.parse(text) as typeof file;
       change(copy);
@@ -859,17 +866,19 @@ describe("the file for Safe's Transaction Builder", () => {
     const eth = again((f) => {
       (f.transactions[0] as { value: string }).value = "1";
     });
-    expect(() => readBatchFile(eth, a)).toThrow("sends ETH");
+    expect(() => readBatchFile(eth, RECORD)).toThrow("sends ETH");
     const other = again((f) => {
       f.chainId = "1";
     });
-    expect(() => readBatchFile(other, a)).toThrow("for chain 1");
+    expect(() => readBatchFile(other, RECORD)).toThrow("for another chain than 4663");
   });
 
   test("a plain transfer and an unknown contract stand out", () => {
     const send = (to: Address, data: Hex) =>
-      readBatchFile(JSON.stringify(builderFile("x", [], treasury.address, [{ to, data }], 0)), a)
-        .words[0];
+      readBatchFile(
+        JSON.stringify(builderFile("Closari fund", [], treasury.address, [{ to, data }], 0)),
+        RECORD,
+      ).words[0];
     const amount = `${pad32(a.pool)}${5_000_000_000n.toString(16).padStart(64, "0")}`;
     expect(send(PINNED.usdg.address, `0xa9059cbb${amount}`)).toMatch(
       /^1\. A PLAIN TRANSFER of 5,000 USDG to the pool \(0x/,
@@ -882,13 +891,13 @@ describe("the file for Safe's Transaction Builder", () => {
 
   test("of a rehearsal is found in the folder of the real ones", async () => {
     const folder = mkdtempSync(join(tmpdir(), "closari-files-"));
-    expect(misplacedRehearsals(join(folder, "none"))).toEqual([]);
+    expect(misplacedFiles(join(folder, "none"))).toEqual([]);
     await Bun.write(join(folder, "input.json"), "{}");
     await Bun.write(join(folder, "fund.json"), text);
-    expect(misplacedRehearsals(folder)).toEqual([]);
+    expect(misplacedFiles(folder)).toEqual([]);
     const made = builderFile("REHEARSAL Closari fund", [], address(0x66), transactions, 0);
     await Bun.write(join(folder, "fund.json"), JSON.stringify(made));
-    expect(misplacedRehearsals(folder)).toEqual(["fund.json"]);
+    expect(misplacedFiles(folder)).toEqual(["fund.json"]);
   });
 });
 
@@ -900,11 +909,11 @@ describe("the trial file", () => {
     expect(decoded([approve as Transaction])).toEqual([
       { to: PINNED.usdg.address, functionName: "approve", args: [SAFE, 0n] },
     ]);
-    const made = builderFile("try", [], SAFE, tryCalls(SAFE), 0);
+    const made = builderFile("Closari try", [], SAFE, tryCalls(SAFE), 0);
     expect(made.transactions.map(({ value }) => value)).toEqual(["0", "0"]);
     expect(readBatchFile(JSON.stringify(made), null).words).toEqual([
       "1. 0 ETH go from this Safe to itself: nothing changes.",
-      "2. This Safe may take up to 0 USDG from this Safe.",
+      `2. This Safe (${SAFE}) may take up to 0 USDG from this Safe.`,
     ]);
     expect(trySteps(SAFE)).toHaveLength(3);
   });

@@ -13,11 +13,12 @@ import {
   builderFile,
   type Call,
   type ChainState,
+  callsHash,
   type Kind,
   parseBatchArgs,
   TEST_DEPOSIT,
 } from "./batch.ts";
-import { FILES, notedPath, REHEARSAL } from "./files.ts";
+import { FILES, notedPath, titleOf } from "./files.ts";
 import { forgeTest } from "./forge.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import {
@@ -28,6 +29,7 @@ import {
   stillPending,
 } from "./post-config.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
+import { complain, say } from "./terminal.ts";
 import { makeTry, parseTry } from "./try-safe.ts";
 import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
 import { amount, inWords, usdg } from "./words.ts";
@@ -172,6 +174,12 @@ export async function makeBatch(
   if (kind.name === "skip") await checkNotListed(open, kind.ticker, kind.day);
   const voided = kind.name === "void" ? await readMarkets(open, kind.markets) : null;
   const batch = buildBatch(kind, manifest, addresses, hash, chain);
+  const { from } = batch;
+  const recorded = deployment.multisigs[from.role];
+  if (!isAddressEqual(recorded, from.address))
+    throw new Error(
+      `the record of the deploy has ${recorded} as the ${from.role} multisig, not ${from.address}: launch:read would refuse the file`,
+    );
 
   // The same calls from the same account on a copy of the chain, and then every check on the result.
   const folder = FILES[mode];
@@ -187,20 +195,20 @@ export async function makeBatch(
   if (!(await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print, { only })))
     throw new Error("the batch fails on a copy of the chain, so no file was written: see above");
 
-  const title = `${mode === "local" ? `${REHEARSAL} ` : ""}Closari ${batch.name}`;
+  const isRehearsal = mode === "local";
   const files: string[] = [];
-  const write = (suffix: string, words: string[], calls: Call[]) => {
-    const file = `${folder}/${batch.name}${suffix}.json`;
-    const name = `${title}${suffix.replace("-", " ")}`;
-    const content = builderFile(name, words, batch.from.address, calls, now);
+  const write = (executes: boolean, words: string[], calls: Call[]) => {
+    const file = `${folder}/${kind.name}${executes ? "-execute" : ""}.json`;
+    const name = titleOf(kind.name, { isRehearsal, executes });
+    const content = builderFile(name, words, from.address, calls, now);
     writeJson(join(CONTRACTS_DIR, file), content);
     files.push(`contracts/${file}`);
   };
-  write("", batch.words, batch.transactions);
+  write(false, batch.words, batch.transactions);
   const [execute] = batch.later;
   if (execute) {
     const known = { addresses, stocks: manifest.assets };
-    write("-execute", inWords(batch.later, batch.from.address, known), batch.later);
+    write(true, inWords(batch.later, from.address, known), batch.later);
     writeFileSync(join(CONTRACTS_DIR, folder, `${batch.name}-execute.hex`), execute.data);
   }
   if (batch.id)
@@ -209,19 +217,23 @@ export async function makeBatch(
     });
 
   print("");
-  print(`${title}, tried on a copy of the chain at block ${block}:`);
+  print(`${titleOf(kind.name, { isRehearsal })}, tried on a copy of the chain at block ${block}:`);
   for (const line of batch.words) print(line);
   for (const line of batch.notes) print(line);
-  print(`signed by       the ${batch.from.role} multisig, ${batch.from.address}`);
+  print(`signed by       the ${from.role} multisig, ${from.address}`);
+  print(`calls hash      ${callsHash(from.address, batch.transactions)}`);
   print(`file            ${files[0]}`);
   print(`every signer    bun run launch:read ${files[0]}, and compare its lines with these`);
+  print("                Give them the calls hash on a call, or another way than the file");
   if (execute) {
     const wait = timelock.duration(batch.wait);
     print(`then            ${wait} after the proposal, anybody with a little ETH, in Git Bash:`);
     print(
       `                cast send ${execute.to} "$(cat contracts/${folder}/${batch.name}-execute.hex)" --rpc-url "$RPC_4663" --ledger --hd-path "<path>"`,
     );
-    print(`                or a multisig with ${files[1]}`);
+    print(
+      `                or a multisig with ${files[1]}, calls hash ${callsHash(from.address, batch.later)}`,
+    );
   }
   if (batch.id)
     print("commit          contracts/deployments/4663-proposals.json, which has the proposal's id");
@@ -246,12 +258,12 @@ if (import.meta.main) {
   const trial = parseTry(argv);
   const parsed = typeof trial === "string" ? trial : trial ? null : parseBatchArgs(argv);
   if (typeof parsed === "string") {
-    console.error(`${parsed}\n${BATCH_USAGE}`);
+    complain(`${parsed}\n${BATCH_USAGE}`);
     process.exitCode = 2;
   } else
     await runCommand(async () => {
-      if (parsed) await makeBatch(parsed.kind, parsed.manifest, console.log);
-      else if (trial) await makeTry((trial as { safe: Address }).safe, console.log);
+      if (parsed) await makeBatch(parsed.kind, parsed.manifest, say);
+      else if (trial) await makeTry((trial as { safe: Address }).safe, say);
       return true;
     });
 }

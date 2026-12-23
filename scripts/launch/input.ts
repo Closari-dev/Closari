@@ -18,6 +18,7 @@ import {
   type LaunchManifest,
   loadManifest,
 } from "./manifest.ts";
+import { complain, errorText, say } from "./terminal.ts";
 
 export const INPUT_PATH = join(import.meta.dir, "../../contracts/launch/input.json");
 
@@ -135,9 +136,9 @@ if (import.meta.main) {
   try {
     const { manifest, hash } = readManifest(process.argv[2]);
     writeInput(manifest, hash);
-    console.log(`wrote contracts/launch/input.json from the manifest with sha256 ${hash.slice(2)}`);
+    say(`wrote contracts/launch/input.json from the manifest with sha256 ${hash.slice(2)}`);
   } catch (e) {
-    console.error((e as Error).message);
+    complain(errorText(e));
     process.exitCode = 1;
   }
 }

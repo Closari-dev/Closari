@@ -18,6 +18,7 @@ import { forgeTest } from "./forge.ts";
 import { openDeployment, readState, runCommand } from "./open.ts";
 import { poolLines } from "./pool-level.ts";
 import { writeJson } from "./predict.ts";
+import { complain, say } from "./terminal.ts";
 
 const { timelockAbi, OPERATION } = timelock;
 const EVENTS = [
@@ -165,7 +166,7 @@ export function parsePhase(argv: readonly string[]): { manifest?: string; phase:
 if (import.meta.main) {
   const parsed = parsePhase(process.argv.slice(2));
   if (typeof parsed === "string") {
-    console.error(parsed);
+    complain(parsed);
     process.exitCode = 2;
-  } else await runCommand(() => postConfig(parsed.manifest, parsed.phase, console.log));
+  } else await runCommand(() => postConfig(parsed.manifest, parsed.phase, say));
 }

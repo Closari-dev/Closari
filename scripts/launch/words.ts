@@ -53,7 +53,7 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
   const { addresses: a, stocks } = known;
   const is = (key: keyof Addresses) => a !== null && isAddressEqual(to, a[key]);
   const nameOf = (account: Address): string => {
-    if (isAddressEqual(account, safe)) return "this Safe";
+    if (isAddressEqual(account, safe)) return `this Safe (${getAddress(account)})`;
     const name = a && NAMES.find(([key]) => isAddressEqual(account, a[key]))?.[1];
     return `${name ?? "ANOTHER ACCOUNT"} (${getAddress(account)})`;
   };

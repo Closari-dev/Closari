@@ -22,7 +22,8 @@ import {
   type PublicClient,
   parseAbi,
 } from "viem";
-import { builderFile, type Call } from "./batch.ts";
+import { builderFile, type Call, callsHash } from "./batch.ts";
+import { TRY_TITLE } from "./files.ts";
 import { PINNED } from "./input.ts";
 import { isPlaceholder, type LaunchManifest, loadManifest } from "./manifest.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
@@ -30,8 +31,6 @@ import { checkCreation } from "./safe.ts";
 import { inWords } from "./words.ts";
 
 const FILE = "launch/try.json";
-/** The title of the file. */
-export const TRY_TITLE = "Closari try";
 export const TRY_USAGE = "usage: bun run launch:batch --try --safe <address>";
 
 /** The Safe of the command line; a text is what is wrong with it; null when it is not about a trial. */
@@ -137,6 +136,7 @@ export async function makeTry(
   writeJson(join(CONTRACTS_DIR, FILE), builderFile(TRY_TITLE, words, safe, transactions, now));
   for (const line of words) print(line);
   print(`file            contracts/${FILE}`);
+  print(`calls hash      ${callsHash(safe, transactions)}`);
   for (const line of trySteps(safe)) print(line);
   return `contracts/${FILE}`;
 }

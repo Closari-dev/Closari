@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hideUrl, housePoolAbi, safeErrorText, strikes } from "@closari/core";
+import { hideUrl, housePoolAbi, strikes } from "@closari/core";
 import { createPublicClient, http, isAddressEqual, type PublicClient } from "viem";
 import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
 import { type Repository, readRepository } from "./deploy.ts";
@@ -26,6 +26,7 @@ import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
 import { CONTRACTS_DIR, predict, predictionsProblem, samePrediction } from "./predict.ts";
+import { ask, complain, errorText, oneLine, say } from "./terminal.ts";
 import { usdg } from "./words.ts";
 
 const ROOT = join(CONTRACTS_DIR, "..");
@@ -38,7 +39,8 @@ export type Finding = {
   later?: boolean;
 };
 const item = (name: string, owner: Finding["owner"], problem: string | null): Finding => ({
-  ...{ item: name, owner, problem },
+  // Part of it can be what a service has answered.
+  ...{ item: name, owner, problem: problem === null ? null : oneLine(problem) },
 });
 
 // ------------------------------------------------------------------------------------------------------- before the deploy
@@ -198,8 +200,7 @@ async function measure(
   try {
     return item(name, owner, await check());
   } catch (e) {
-    const text = e instanceof Error && !("shortMessage" in e) ? e.message : safeErrorText(e);
-    return item(name, owner, `could not be checked: ${text}`);
+    return item(name, owner, `could not be checked: ${errorText(e)}`);
   }
 }
 
@@ -424,7 +425,7 @@ export function parseCheck(
 if (import.meta.main) {
   const parsed = parseCheck(process.argv.slice(2));
   if (typeof parsed === "string") {
-    console.error(parsed);
+    complain(parsed);
     process.exitCode = 2;
   } else
     await runCommand(async () => {
@@ -434,11 +435,11 @@ if (import.meta.main) {
       if (parsed.live) {
         const second = process.env.RPC_4663_SECOND;
         if (second) hideUrl(second);
-        const open = await openDeployment(path, console.log);
+        const open = await openDeployment(path, say);
         const { client, manifest, deployment } = open;
         const pool = { address: deployment.addresses.pool, abi: housePoolAbi } as const;
         findings.push(
-          ...(await chainFindings(open, path, console.log)),
+          ...(await chainFindings(open, path, say)),
           await measure("second RPC", "team", async () =>
             second
               ? secondRpcProblem(client, createPublicClient({ transport: http(second) }))
@@ -447,11 +448,11 @@ if (import.meta.main) {
           ...(await serviceFindings(manifest, {
             freeCash: () => client.readContract({ ...pool, functionName: "freeCash" }),
           })),
-          ...personFindings((question) => prompt(`${question}\n>`)),
+          ...personFindings(ask),
         );
       }
       const { lines, passed } = report(findings);
-      for (const line of lines) console.log(line);
+      for (const line of lines) say(line);
       return passed;
     });
 }

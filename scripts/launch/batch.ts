@@ -30,6 +30,7 @@ import {
   zeroHash,
 } from "viem";
 import type { ChainAsset, ChainConfig, SessionTimes } from "./chain-config.ts";
+import type { Role } from "./deploy.ts";
 import { type CompleteManifest, launchSessions, PINNED } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
 import type { Addresses } from "./predict.ts";
@@ -329,9 +330,9 @@ function poolBatch(
   chain: ChainState,
 ): Pick<Batch, "from" | "transactions" | "notes"> | null {
   const depositor = depositorOf(m);
-  const role = Object.entries(m.multisigs).find(([, s]) =>
-    isAddressEqual(s.address, depositor),
-  )?.[0];
+  const role = (Object.keys(m.multisigs) as Role[]).find((r) =>
+    isAddressEqual(m.multisigs[r].address, depositor),
+  );
   if (!role) throw new Error("the pool's depositor is none of the manifest's multisigs");
   const from = { role, address: depositor };
   const { pool } = chain;
@@ -419,7 +420,7 @@ function poolBatch(
 /** One multisig's transaction, and what anybody can send once `wait` seconds have passed. */
 export type Batch = {
   name: string;
-  from: { role: string; address: Address };
+  from: { role: Role; address: Address };
   transactions: Call[];
   wait: bigint;
   later: Call[];
@@ -488,8 +489,8 @@ export function buildBatch(
   });
   const money = poolBatch(kind, m, a, chain);
   if (money) return direct(money);
-  const guardian = { role: "guardian", address: m.multisigs.guardian.address };
-  const owner = { role: "owner", address: m.multisigs.owner.address };
+  const guardian = { role: "guardian" as const, address: m.multisigs.guardian.address };
+  const owner = { role: "owner" as const, address: m.multisigs.owner.address };
   const guarding = guardianCalls(kind, m, a);
   if (guarding)
     return direct({ from: guardian, transactions: guarding, notes: guardianNotes(kind) });
@@ -595,6 +596,18 @@ export function builderFile(
     }),
   };
   return { ...file, meta: { ...file.meta, checksum: checksumOf(file) } };
+}
+
+const CALLS = [{ type: "uint256" }, { type: "address" }, BATCH[0]] as const;
+/**
+ * A short name for exactly these calls, in this order, from this Safe on this chain. The signers compare it over another way
+ * than the one on which the file came. It has 80 bits: whoever makes a file can try one variant after the other until a
+ * shorter one fits.
+ */
+export function callsHash(safe: Address, transactions: readonly Transaction[]): string {
+  const calls = transactions.map(({ to, data }) => ({ to, value: 0n, data }));
+  const hash = keccak256(encodeAbiParameters(CALLS, [4663n, safe, calls]));
+  return (hash.slice(2, 22).match(/.{4}/g) as string[]).join(" ");
 }
 
 /** The call that the app makes of an entry of a file. */

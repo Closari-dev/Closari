@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { type Address, getAddress, getContractAddress, isAddress, isAddressEqual } from "viem";
 import { type CompleteManifest, readManifest } from "./input.ts";
+import { complain, errorText, say } from "./terminal.ts";
 
 export const CONTRACTS_DIR = join(import.meta.dir, "../../contracts");
 export const PREDICTED_PATH = join(CONTRACTS_DIR, "deployments/4663.predicted.json");
@@ -119,10 +120,10 @@ if (import.meta.main) {
     const all = predictions(manifest, at < 0 ? undefined : spare);
     const path = predictedPath(process.env);
     writeJson(path, all);
-    console.log(JSON.stringify(all, null, 2));
-    console.log(`wrote contracts/${relative(CONTRACTS_DIR, path).replaceAll("\\", "/")}`);
+    say(JSON.stringify(all, null, 2));
+    say(`wrote contracts/${relative(CONTRACTS_DIR, path).replaceAll("\\", "/")}`);
   } catch (e) {
-    console.error((e as Error).message);
+    complain(errorText(e));
     process.exitCode = 1;
   }
 }

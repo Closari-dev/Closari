@@ -54,6 +54,7 @@ import { depositorOf } from "./manifest.ts";
 import { runCommand } from "./open.ts";
 import { CONTRACTS_DIR, predict, predictedPath } from "./predict.ts";
 import { startRelay } from "./relay.ts";
+import { complain, say } from "./terminal.ts";
 import { completeJson, movedTo, synthetic } from "./testing.ts";
 import { usdg } from "./words.ts";
 
@@ -258,8 +259,8 @@ export async function dryRun(options: DryRun): Promise<void> {
       if (!file || !safe) throw new Error("the command names no file or no multisig");
       // A rehearsal's file ends launch:read with 1: nobody signs one outside a rehearsal.
       const read = await type(["bun", "run", "--silent", "launch:read", file], { code: 1 });
-      const lines = read.split("\n").filter((l) => /^( {3}- |\d+\. )/.test(l));
-      if (lines.length === 0) throw new Error("launch:read says nothing");
+      const lines = read.split("\n").filter((l) => /^( {3}- |\d+\. |calls hash )/.test(l));
+      if (lines.length < 2) throw new Error("launch:read says nothing");
       expects(written, ...lines);
       const receipt = await execute(safe, file);
       return { written, receipt };
@@ -316,7 +317,8 @@ export async function dryRun(options: DryRun): Promise<void> {
         const text = await bun("batch", "--try", "--safe", safe);
         expects(text, "accepts this Safe", `those of the ${role} multisig`);
         const file = /^file {12}(\S+)$/m.exec(text)?.[1] ?? "";
-        await bun("read", file);
+        const [hash = "no hash"] = /^calls hash .+$/m.exec(await bun("read", file)) ?? [];
+        expects(text, hash);
         await execute({ address: safe, owners, threshold }, file);
       }
     });
@@ -621,12 +623,12 @@ if (import.meta.main) {
   const parsed = parseDryRun(process.argv.slice(2));
   const { RPC_4663: upstream, RPC_4663_ARCHIVE: archive } = process.env;
   if (typeof parsed === "string") {
-    console.error(parsed);
+    complain(parsed);
     process.exitCode = 2;
   } else
     await runCommand(async () => {
       if (!upstream) throw new Error("RPC_4663 is not set: there is no chain to copy");
-      await dryRun({ upstream, archive, print: console.log, ...parsed });
+      await dryRun({ upstream, archive, print: say, ...parsed });
       return true;
     });
 }

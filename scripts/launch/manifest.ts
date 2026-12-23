@@ -24,6 +24,7 @@ import {
   usdg,
 } from "./pool.ts";
 import { secretIn } from "./secrets.ts";
+import { say } from "./terminal.ts";
 
 const {
   "lib/Constants.sol": CORE,
@@ -1174,4 +1175,4 @@ export function run(
   return 2;
 }
 
-if (import.meta.main) process.exitCode = run(process.argv.slice(2), console.log);
+if (import.meta.main) process.exitCode = run(process.argv.slice(2), say);
