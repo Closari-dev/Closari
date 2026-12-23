@@ -1,16 +1,14 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
-import { createApiClient } from "../live/api/client.ts";
 import type { Quote } from "../live/api/types.ts";
 import type { MarketCheck } from "../live/chain/settings.ts";
 import { resultText, tradingEnded } from "../live/clock.ts";
 import {
-  apiBlockTs,
   feeShare,
-  laterTs,
+  isLate,
   NETWORK,
   priceAfter,
-  quoteRequest,
+  quoteNote,
   readSlippage,
   saveSlippage,
   slippageFromInput,
@@ -31,6 +29,7 @@ import { maxTotalFor, SLIPPAGE_MAX_BPS, SLIPPAGE_MIN_BPS } from "../live/tx/orde
 import { ExecutionPreview } from "../MarketInstruments.jsx";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
+import { useQuote } from "./hooks.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
 
 export type Side = "buy" | "sell";
@@ -43,7 +42,6 @@ export type Review = {
 };
 
 const QUICK = [10, 50, 100, 250] as const;
-const DEBOUNCE_MS = 300;
 
 function storage(): Storage | null {
   try {
@@ -130,6 +128,7 @@ export default function LiveTicket({
   held,
   next,
   refresh,
+  renew,
   notice,
   onReview,
 }: {
@@ -143,8 +142,10 @@ export default function LiveTicket({
   held: bigint | null;
   /** The next trading day's markets, once they are open; only read after the end of trading. */
   next: { date: string; href: string } | null;
-  /** Bumped on each price update and after a fill: the quote is fetched again. */
+  /** Bumped on each price update: the quote follows at its own pace. */
   refresh: number;
+  /** Bumped after a fill and for a new review: the quote is fetched at once. */
+  renew: number;
   notice: string;
   onReview(r: Review): void;
 }) {
@@ -156,44 +157,18 @@ export default function LiveTicket({
   const shares = parseWholeShares(raw);
   const account = wallet.status === "connected" ? wallet.account : null;
 
-  const key = `${view.address}|${side}|${outcome}|${shares ?? ""}|${account ?? ""}`;
-  const [quote, setQuote] = useState<{ key: string; q: Quote } | null>(null);
-  const [failure, setFailure] = useState<{ key: string; e: unknown } | null>(null);
-  // The API's block time from the last quote answer: block time only moves forward, so it holds for any market.
+  // The API's block time, from the quote's answers.
   const [apiTs, setApiTs] = useState<number | null>(null);
   const clock = ticketClock(blockTs, apiTs);
   const ended = tradingEnded(view, clock);
   const trading = view.state === "TRADING" && !ended;
-
-  // Debounced; a newer input or price update aborts the request in flight.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` re-fetches on each price update
-  useEffect(() => {
-    if (shares === null || !trading) return;
-    const ctrl = new AbortController();
-    const client = createApiClient(cfg.apiUrl, { signal: ctrl.signal });
-    const timer = setTimeout(() => {
-      client.quote(view.address, quoteRequest({ outcome, shares, side, account })).then(
-        (r) => {
-          if (ctrl.signal.aborted) return;
-          setQuote({ key, q: r.data });
-          setFailure(null);
-          setApiTs((prev) => laterTs(prev, apiBlockTs({ quote: r.data })));
-        },
-        (e: unknown) => {
-          if (ctrl.signal.aborted) return;
-          setFailure({ key, e });
-          setApiTs((prev) => laterTs(prev, apiBlockTs({ error: e })));
-        },
-      );
-    }, DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [view.address, outcome, shares, side, account, key, refresh, trading, cfg.apiUrl]);
-
-  const q = quote?.key === key ? quote.q : null;
-  const quoteError = failure?.key === key ? failure.e : null;
+  const { quote: q, error: quoteError } = useQuote(
+    { market: view.address, side, outcome, shares, account, slippageBps },
+    trading,
+    refresh,
+    renew,
+    setApiTs,
+  );
   const reason = ticketReason({
     side,
     walletReady: wallet.status === "connected" && onRightChain,
@@ -325,7 +300,7 @@ export default function LiveTicket({
           The fee rises until trading ends at {etWithLocal(view.haltTs)}.
         </p>
       )}
-      <p className="live-desk-note">{q ? `Quote at block ${q.block}` : "Fetching a quote…"}</p>
+      <p className="live-desk-note">{quoteNote(q, isLate(quoteError))}</p>
       {/* The first reason replaces the call to action (spec §6). */}
       {reason === NETWORK ? (
         <NetworkGuard>{null}</NetworkGuard>

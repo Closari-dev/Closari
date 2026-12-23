@@ -28,6 +28,7 @@ import {
   historyPoints,
   historyQuery,
   intentAnswer,
+  isLate,
   type LiveBar,
   laterDay,
   laterTs,
@@ -42,9 +43,11 @@ import {
   POSITIONS_LOADING,
   paperPath,
   parseSelection,
+  pastLimit,
   positionLabel,
   positionMark,
   priceAfter,
+  quoteNote,
   type ReasonInput,
   railTickers,
   rangeLookups,
@@ -53,6 +56,7 @@ import {
   referencePrice,
   refusalText,
   relayPathText,
+  reviewLimit,
   type SignedBuy,
   type SignedInput,
   SLIPPAGE_KEY,
@@ -463,6 +467,27 @@ describe("ticketReason", () => {
     for (const market of ["unread", "loading"] as const)
       expect(ticketReason({ ...sell, market })).toBeNull();
   });
+  test("an API that asks for patience is no reason: the ticket keeps its quote", () => {
+    const late = new ApiError("RATE_LIMITED", 429, "Too many requests");
+    expect(ticketReason({ ...ok, quoteError: late })).toBeNull();
+    expect(isLate(late)).toBe(true);
+    expect(isLate(new ApiError("NETWORK", 0, ""))).toBe(false);
+    expect(quoteNote({ block: 7 }, false)).toBe("Quote at block 7");
+    expect(quoteNote({ block: 7 }, true)).toBe(
+      "Quote at block 7, a little old. A new one is on its way.",
+    );
+    expect(quoteNote(null, true)).toBe("The quote is late. It is on its way.");
+    expect(quoteNote(null, false)).toBe("Fetching a quote…");
+  });
+  test("the review's limit comes from the ticket's quote, whatever a newer one says", () => {
+    const r = { quote: { total: "10000000" }, slippageBps: 50 };
+    expect(reviewLimit("buy", r)).toBe(10_050_000n);
+    expect(reviewLimit("sell", r)).toBe(9_950_000n);
+    expect(pastLimit("buy", 10_050_000n, 10_050_000n)).toBe(false);
+    expect(pastLimit("buy", 10_050_001n, 10_050_000n)).toBe(true);
+    expect(pastLimit("sell", 9_950_000n, 9_950_000n)).toBe(false);
+    expect(pastLimit("sell", 9_949_999n, 9_950_000n)).toBe(true);
+  });
   test("each reason in order", () => {
     // Every condition fails at once; peel them off one at a time.
     let i: ReasonInput = {
@@ -473,7 +498,7 @@ describe("ticketReason", () => {
       state: "VOIDED",
       blockTs: 300,
       shares: null,
-      quoteError: new ApiError("RATE_LIMITED", 429, ""),
+      quoteError: new ApiError("NETWORK", 0, ""),
     };
     expect(ticketReason(i)).toBe(NETWORK);
     i = { ...i, walletReady: true };
@@ -491,7 +516,7 @@ describe("ticketReason", () => {
     i = { ...i, blockTs: null };
     expect(ticketReason(i)).toBe(BAD_SHARES);
     i = { ...i, shares: 5_000_000n };
-    expect(ticketReason(i)).toBe("Too many requests. Try again shortly.");
+    expect(ticketReason(i)).toBe("The Closari API could not be reached.");
     i = { ...i, quoteError: null, side: "sell" };
     expect(ticketReason(i)).toBe(POSITIONS_LOADING);
     expect(ticketReason({ ...i, held: 4_500_000n })).toBe("You hold 4.5 shares of this outcome.");
