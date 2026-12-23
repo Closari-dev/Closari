@@ -1,8 +1,8 @@
 import type { Address } from "viem";
-import { errorText } from "../live/api/client.ts";
-import type { Account, BuilderInfo, DeferredClaim } from "../live/api/types.ts";
+import { ApiError, errorText } from "../live/api/client.ts";
+import type { Account, BuilderInfo, DeferredClaim, Meta } from "../live/api/types.ts";
 import { tradingEnded } from "../live/clock.ts";
-import { ENDED, terminalPath } from "../live/desk.ts";
+import { ENDED, SETTLING, terminalPath } from "../live/desk.ts";
 import { etDateTime, formatShares, formatUsdg, localClock, shortAddress } from "../live/format.ts";
 import { allows, geoBlockedText } from "../live/geo.ts";
 import { FORMAT_OF } from "../live/markets.ts";
@@ -18,12 +18,18 @@ import {
 import { claim, claimBuilder } from "../live/tx/flows.ts";
 import { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
-import { useApi, useBlockTime } from "./hooks.ts";
+import { useAccountRead, useBlockTime } from "./hooks.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
 import { ConnectPrompt, Empty, Figures, Page, Panel } from "./PageParts.tsx";
 
 const REFRESH_MS = 30_000;
 const STATE_TEXT = { TRADING: "Trading", RESOLVED: "Resolved", VOIDED: "Voided" } as const;
+
+/** An account that never was a builder has no record: that is an answer, not a failure to try again. */
+function noRecord(e: unknown): { data: null; meta: Meta } {
+  if (!(e instanceof ApiError && e.code === "NOT_FOUND")) throw e;
+  return { data: null, meta: { apiVersion: "1", chainId: 0, indexedBlock: null, headBlock: null } };
+}
 
 function signedUsdg(v: bigint): string {
   return v > 0n ? `+${formatUsdg(v)}` : formatUsdg(v);
@@ -312,24 +318,16 @@ function Summary({ account }: { account: Account }) {
 }
 
 export default function Portfolio(_props: { route: string }) {
-  const { api, wallet, reorgEpoch } = useLive();
+  const { wallet } = useLive();
   const account = wallet.status === "connected" ? wallet.account : null;
-  const acct = useApi(
-    async () => (account ? (await api.account(account)).data : null),
-    [api, account, reorgEpoch],
-    { refreshMs: REFRESH_MS },
-  );
+  const acct = useAccountRead((api, who) => api.account(who), REFRESH_MS);
   // Anyone may be a builder; an account that never was one has no accruals (or no record).
-  const builder = useApi(
-    async () => (account ? (await api.builder(account)).data : null),
-    [api, account, reorgEpoch],
+  const builder = useAccountRead<BuilderInfo | null>(
+    (api, who) => api.builder(who).catch(noRecord),
+    REFRESH_MS,
   );
   // /v1/accounts carries no deferred flag; /v1/positions lists deferred claims.
-  const held = useApi(
-    async () => (account ? (await api.positions(account)).data : null),
-    [api, account, reorgEpoch],
-    { refreshMs: REFRESH_MS },
-  );
+  const held = useAccountRead((api, who) => api.positions(who), REFRESH_MS);
   const reload = () => {
     acct.reload();
     builder.reload();
@@ -351,6 +349,7 @@ export default function Portfolio(_props: { route: string }) {
       {a ? (
         <div className="live-page-grid">
           <div className="live-col">
+            {!acct.settled && <p className="live-note">{SETTLING}</p>}
             <Positions account={a} />
             <Totals account={a} />
           </div>

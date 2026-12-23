@@ -32,6 +32,10 @@ export type Live = {
   streamStatus: StreamStatus;
   reorgEpoch: number;
   steps: TxStep[];
+  /** The newest block with a confirmed transaction of this page; 0 before any. */
+  ownBlock: number;
+  /** The newest block that the API said it has indexed; 0 after a reorg. */
+  indexed: { current: number };
   pushStep(s: TxStep): void;
   clearSteps(): void;
   openConnect(): void;

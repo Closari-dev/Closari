@@ -1,3 +1,4 @@
+import { lMSRMarketAbi } from "@closari/core";
 import {
   type Dispatch,
   type SetStateAction,
@@ -7,8 +8,8 @@ import {
   useState,
 } from "react";
 import type { Address } from "viem";
-import { createApiClient } from "../live/api/client.ts";
-import type { ApiMarket, History, Quote, StreamMessage } from "../live/api/types.ts";
+import { type ApiClient, createApiClient } from "../live/api/client.ts";
+import type { ApiMarket, History, Meta, Quote, StreamMessage } from "../live/api/types.ts";
 import {
   addToBars,
   apiBlockTs,
@@ -22,6 +23,7 @@ import {
   quoteRequest,
 } from "../live/desk.ts";
 import { createPacer, type Pacer, QUOTE_PACE } from "../live/pacer.ts";
+import { createSettled, type Dated, type Settled } from "../live/settled.ts";
 import { useLive } from "./context.ts";
 
 type Loaded<T> = { data: T | null; error: unknown; loading: boolean };
@@ -74,6 +76,111 @@ export function useApi<T>(
 
   const reload = useCallback(() => runRef.current(), []);
   return { ...state, reload };
+}
+
+type SettledRead<T> = {
+  data: T | null;
+  error: unknown;
+  /** False while the data may miss an own transaction. */
+  settled: boolean;
+  reload(): void;
+};
+
+/** Like useApi, for reads that must show the user's own transactions: see live/settled.ts. */
+export function useSettled<T>(
+  load: () => Promise<Dated<T | null>>,
+  deps: readonly unknown[],
+  opts: { refreshMs?: number; known?: () => number } = {},
+): SettledRead<T> {
+  const { ownBlock } = useLive();
+  const [state, setState] = useState<Omit<SettledRead<T>, "reload">>({
+    data: null,
+    error: null,
+    settled: true,
+  });
+  const latest = useRef({ load, known: opts.known, ownBlock });
+  latest.current = { load, known: opts.known, ownBlock };
+  const core = useRef<Settled | null>(null);
+  const everyMs = opts.refreshMs;
+
+  // The caller owns the dependency list (plus refreshMs).
+  useEffect(() => {
+    setState({ data: null, error: null, settled: true });
+    const s = createSettled<T | null>(
+      () => latest.current.load(),
+      {
+        onValue: (data, settled) => setState({ data, error: null, settled }),
+        onError: (error) => setState((p) => ({ ...p, error })),
+        onOutdated: () => setState((p) => ({ ...p, settled: false })),
+        known: () => latest.current.known?.() ?? 0,
+        everyMs,
+      },
+      latest.current.ownBlock,
+    );
+    core.current = s;
+    return () => {
+      core.current = null;
+      s.stop();
+    };
+  }, [...deps, everyMs]);
+  useEffect(() => core.current?.need(ownBlock), [ownBlock]);
+
+  const reload = useCallback(() => core.current?.reload(), []);
+  return { ...state, reload };
+}
+
+/**
+ * What the API says about the connected account. The API reads its data before the block that it names, so an answer
+ * counts as holding block B only when it names B or later and the API was known to be at B before the question.
+ */
+export function useAccountRead<T>(
+  read: (api: ApiClient, account: Address) => Promise<{ data: T; meta: Meta }>,
+  refreshMs: number,
+): SettledRead<T> {
+  const { api, wallet, reorgEpoch, indexed } = useLive();
+  const account = wallet.status === "connected" ? wallet.account : null;
+  return useSettled<T>(
+    async () => {
+      if (!account) return { value: null, block: Number.POSITIVE_INFINITY };
+      const before = indexed.current;
+      const { data, meta } = await read(api, account);
+      const named = meta.indexedBlock ?? 0;
+      indexed.current = Math.max(indexed.current, named);
+      return { value: data, block: Math.min(before, named) };
+    },
+    [api, account, reorgEpoch],
+    { refreshMs, known: () => indexed.current },
+  );
+}
+
+/** The connected account's shares of each outcome of a market, read on the chain: a sale never waits for the API. */
+export function useChainShares(
+  market: Address,
+  outcomes: number,
+  refreshMs: number,
+): SettledRead<bigint[]> {
+  const { reader, wallet } = useLive();
+  const account = wallet.status === "connected" ? wallet.account : null;
+  return useSettled<bigint[]>(
+    async () => {
+      if (!account) return { value: null, block: Number.POSITIVE_INFINITY };
+      const { number } = await reader.getBlock({ blockTag: "latest" });
+      const value = await Promise.all(
+        Array.from({ length: outcomes }, (_, i) =>
+          reader.readContract({
+            address: market,
+            abi: lMSRMarketAbi,
+            functionName: "shares",
+            args: [account, i],
+            blockNumber: number,
+          }),
+        ),
+      );
+      return { value, block: Number(number) };
+    },
+    [reader, market, outcomes, account],
+    { refreshMs },
+  );
 }
 
 /** Subscribes to one stream channel while mounted; `null` subscribes to nothing. */

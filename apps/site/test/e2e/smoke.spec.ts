@@ -29,6 +29,7 @@ const GUARDIAN = mnemonicToAccount(MNEMONIC, { addressIndex: 2 });
 // Account 0 deployed the contracts and funded the pool.
 const FUNDER = mnemonicToAccount(MNEMONIC, { addressIndex: 0 });
 const DATE = "2026-11-25";
+const CORS = { "access-control-allow-origin": "*" };
 const REAL = process.env.CLOSARI_E2E_STACK === "real";
 // The real stack's final day is the one before DATE (chain-setup.ts SETTLED_DATE): the indexer builds its proof
 // bundle from the keeper's mock Chainlink rounds. The stub serves its fixture bundle for DATE.
@@ -465,6 +466,55 @@ test("2f. no quote for now (429): the ticket keeps its last one and says so; the
   await expect(r.getByRole("button", { name: "Confirm buy" })).toHaveCount(0);
   await r.getByRole("button", { name: "Review a new quote" }).click();
   await expect(r).toBeHidden();
+});
+
+test("2g. the API is behind a buy: the shares can be sold at once, and the positions follow by themselves", async ({
+  page,
+}) => {
+  // The recorded race: the account as it was before the fill, answered after it, for as long as `behind` says.
+  let behind = false;
+  let before = "";
+  let old = 0;
+  await page.route(/\/v1\/accounts\/0x[0-9a-fA-F]{40}$/, async (route) => {
+    if (behind) {
+      old += 1;
+      return route.fulfill({ contentType: "application/json", body: before, headers: CORS });
+    }
+    const response = await route.fetch();
+    before = await response.text();
+    await route.fulfill({ response, body: before });
+  });
+  await page.goto("/terminal/tsla");
+  await connect(page);
+  const t = ticket(page);
+  await reviewBuy(page, "10");
+  await expect.poll(() => before).toContain('"positions"');
+  behind = true;
+  await review(page).getByRole("button", { name: "Confirm buy" }).click();
+  await expect(t).toContainText("Bought 10 Yes shares.", { timeout: 60_000 });
+
+  // The chain says what can be sold.
+  await t.getByRole("button", { name: "Sell", exact: true }).click();
+  await t.getByRole("button", { name: /^Yes/ }).click();
+  await t.getByLabel("Shares to sell").fill("4");
+  await expect(t.getByRole("button", { name: "Review sell" })).toBeEnabled({ timeout: 15_000 });
+  await expect(t.locator(".ticket-balance")).toContainText("10 shares");
+  // The list says that it is behind, and is asked for until it is not.
+  const records = page.getByRole("toolbar", { name: "Market records" });
+  await records.getByRole("button", { name: /^Positions/ }).click();
+  await expect(page.getByText("Your last transaction is on the chain.")).toBeVisible();
+  await expect.poll(() => old, { timeout: 15_000 }).toBeGreaterThan(2);
+  behind = false;
+  const row = page.locator(".ledger").getByRole("row").filter({ hasText: "TSLA" });
+  await expect(row).toContainText("10", { timeout: 35_000 });
+  await expect(page.getByText("Your last transaction is on the chain.")).toHaveCount(0);
+
+  // After a sale too.
+  await t.getByRole("button", { name: "Review sell" }).click();
+  await review(page).getByRole("button", { name: "Confirm sell" }).click();
+  await expect(t).toContainText("Sold 4 Yes shares.", { timeout: 60_000 });
+  await expect(t.locator(".ticket-balance")).toContainText("6 shares", { timeout: 15_000 });
+  await expect(row).toContainText("6", { timeout: 35_000 });
 });
 
 test("3. buy 10 Yes through the relay; outcome 1 on chain; the portfolio lists it", async ({

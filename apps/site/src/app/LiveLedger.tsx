@@ -7,6 +7,7 @@ import {
   positionLabel,
   positionMark,
   rangeLookups,
+  SETTLING,
   settlementHeading,
   settlementPriceText,
   terminalPath,
@@ -129,11 +130,13 @@ function Settlement({
 
 function Positions({
   positions,
+  settling,
   connected,
   day,
   current,
 }: {
   positions: Position[] | null;
+  settling: boolean;
   connected: boolean;
   day: ApiMarket[];
   /** The desk's market with its live prices. */
@@ -164,10 +167,12 @@ function Positions({
   if (positions === null) return <p className="ledger-empty">Loading…</p>;
   const held = positions.filter((p) => BigInt(p.shares) > 0n);
   if (!held.length) {
+    if (settling) return <p className="ledger-empty">{SETTLING}</p>;
     return <p className="ledger-empty">Your positions will appear here after your first fill.</p>;
   }
   return (
     <div className="table-wrap">
+      {settling && <p className="live-note">{SETTLING}</p>}
       <table>
         <thead>
           <tr>
@@ -265,6 +270,7 @@ export default function LiveLedger({
   outcome,
   onChoose,
   positions,
+  settling,
   connected,
   trades,
   tradesLoading,
@@ -278,6 +284,8 @@ export default function LiveLedger({
   outcome: number;
   onChoose(i: number): void;
   positions: Position[] | null;
+  /** The positions may miss the user's last transaction. */
+  settling: boolean;
   connected: boolean;
   trades: ApiTrade[];
   tradesLoading: boolean;
@@ -291,7 +299,7 @@ export default function LiveLedger({
         {TABS.map((name) => (
           <button type="button" key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>
             {name}
-            {name === "Positions" && connected && <sup>{count}</sup>}
+            {name === "Positions" && connected && <sup>{settling ? "…" : count}</sup>}
           </button>
         ))}
       </div>
@@ -314,7 +322,13 @@ export default function LiveLedger({
         </div>
       )}
       {tab === "Positions" && (
-        <Positions positions={positions} connected={connected} day={day} current={market} />
+        <Positions
+          positions={positions}
+          settling={settling}
+          connected={connected}
+          day={day}
+          current={market}
+        />
       )}
       {tab === "Activity" && (
         <Activity trades={trades} loading={tradesLoading} labels={view.labels} />

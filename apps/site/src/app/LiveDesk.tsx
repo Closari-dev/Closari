@@ -53,7 +53,14 @@ import { pctOffset, universe } from "../markets.js";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
 import GeoBanner from "./GeoBanner.tsx";
-import { useApi, useBlockTime, usePriceHistory, useStreamChannel } from "./hooks.ts";
+import {
+  useAccountRead,
+  useApi,
+  useBlockTime,
+  useChainShares,
+  usePriceHistory,
+  useStreamChannel,
+} from "./hooks.ts";
 import LiveChart from "./LiveChart.tsx";
 import LiveLedger, { type Tab } from "./LiveLedger.tsx";
 import LiveTicket from "./LiveTicket.tsx";
@@ -62,6 +69,8 @@ import { TestMoney } from "./TestNetwork.tsx";
 import "../terminal.css";
 
 const POLL_MS = 10_000;
+/** Holdings, when nothing happens here: a trade from another page or device. */
+const ACCOUNT_MS = 30_000;
 /** How often a day whose trading has ended looks for the next day's markets. */
 const LATER_MS = 60_000;
 const NEUTRAL = "#8b8b93";
@@ -449,10 +458,8 @@ function Desk({
   });
 
   const account = wallet.status === "connected" ? wallet.account : null;
-  const acct = useApi(
-    async () => (account ? (await api.account(account)).data : null),
-    [api, account],
-  );
+  const acct = useAccountRead((a, who) => a.account(who), ACCOUNT_MS);
+  const onChainShares = useChainShares(address, base.outcomes, ACCOUNT_MS);
 
   const [selected, setSelected] = useState(() => {
     const n = base.outcomes;
@@ -467,7 +474,10 @@ function Desk({
   const [tab, setTab] = useState<Tab>("Outcomes");
 
   const held = useMemo(() => {
-    if (!account || !acct.data) return null;
+    if (!account) return null;
+    if (onChainShares.data) return onChainShares.data[outcome] ?? 0n;
+    // Without an answer from the chain the API's word counts, unless it may be older than the last transaction.
+    if (!acct.data || !acct.settled) return null;
     let sum = 0n;
     for (const p of acct.data.positions) {
       if (p.market.toLowerCase() === address.toLowerCase() && p.outcome === outcome) {
@@ -475,7 +485,7 @@ function Desk({
       }
     }
     return sum;
-  }, [account, acct.data, address, outcome]);
+  }, [account, onChainShares.data, acct.data, acct.settled, address, outcome]);
 
   const current = view.pricesWad[outcome];
   const historyPoints = history.points;
@@ -488,6 +498,7 @@ function Desk({
   const win = historyQuery(period, blockTs, base);
 
   const reloadAcct = acct.reload;
+  const reloadShares = onChainShares.reload;
   const reloadTrades = trades.reload;
   // Ticks from above: skip the value seen at mount (a remount must not reload twice).
   const seenReload = useRef(reloadTick);
@@ -495,9 +506,10 @@ function Desk({
     if (seenReload.current === reloadTick) return;
     seenReload.current = reloadTick;
     reloadAcct();
+    reloadShares();
     reloadDetail();
     reloadTrades();
-  }, [reloadTick, reloadAcct, reloadDetail, reloadTrades]);
+  }, [reloadTick, reloadAcct, reloadShares, reloadDetail, reloadTrades]);
   useEffect(() => {
     if (notice) setTab("Positions");
   }, [notice]);
@@ -655,6 +667,7 @@ function Desk({
             onChoose={setSelected}
             positions={account ? (acct.data?.positions ?? null) : null}
             connected={account !== null}
+            settling={!acct.settled}
             trades={shownTrades}
             tradesLoading={trades.loading}
             day={day}

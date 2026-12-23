@@ -18,7 +18,7 @@ import { SLIPPAGE_DEFAULT_BPS } from "../live/tx/order.ts";
 import { TxError } from "../live/tx/send.ts";
 import AmountForm, { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
-import { useApi, useStreamChannel } from "./hooks.ts";
+import { useAccountRead, useApi, useStreamChannel } from "./hooks.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
 import { Empty, Figures, Page, Panel } from "./PageParts.tsx";
 import { PoolInfo } from "./PoolPanels.tsx";
@@ -293,11 +293,7 @@ export default function Pool(_props: { route: string }) {
     if (m.type === "pool") pool.reload();
   });
   // Account details from the API; refreshed so a failed or slow read recovers.
-  const acct = useApi(
-    async () => (account ? (await api.account(account)).data : null),
-    [api, account, reorgEpoch],
-    { refreshMs: REFRESH_MS },
-  );
+  const acct = useAccountRead((a, who) => a.account(who), REFRESH_MS);
   // Exits never wait on the API: the share balance and any owed payout are read on chain.
   const lpChain = useApi(
     async () =>

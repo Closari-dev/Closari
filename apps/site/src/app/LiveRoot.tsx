@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createApiClient } from "../live/api/client.ts";
 import { createStream, reopenWatch, type StreamStatus } from "../live/api/stream.ts";
@@ -58,6 +58,8 @@ export default function LiveRoot({
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("closed");
   const [reorgEpoch, setReorgEpoch] = useState(0);
   const [steps, setSteps] = useState<TxStep[]>([]);
+  const [ownBlock, setOwnBlock] = useState(0);
+  const indexed = useRef(0);
   const [connectOpen, setConnectOpen] = useState(false);
   // Forgotten on a reorg: the day can be listed again at the same addresses with other strikes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reorgEpoch` starts a new cache
@@ -142,15 +144,20 @@ export default function LiveRoot({
     // Registered before the first subscribe, which opens the socket and reports "connecting".
     // A reopen after a drop may have missed a reorg message: reload as on a reorg.
     const reopened = reopenWatch();
+    const restart = () => {
+      indexed.current = 0;
+      setReorgEpoch((e) => e + 1);
+    };
     const offSocket = stream.onStatus((s) => {
       setStreamStatus(s);
-      if (reopened(s)) setReorgEpoch((e) => e + 1);
+      if (reopened(s)) restart();
     });
     const offStatus = stream.subscribe("status", (m) => {
-      if (m.type === "heartbeat")
-        setHeartbeat({ indexedBlock: m.indexedBlock, headBlock: m.headBlock });
+      if (m.type !== "heartbeat") return;
+      indexed.current = Math.max(indexed.current, m.indexedBlock ?? 0);
+      setHeartbeat({ indexedBlock: m.indexedBlock, headBlock: m.headBlock });
     });
-    const offReorg = stream.onReorg(() => setReorgEpoch((e) => e + 1));
+    const offReorg = stream.onReorg(restart);
     return () => {
       offSocket();
       offStatus();
@@ -167,6 +174,8 @@ export default function LiveRoot({
   );
 
   const pushStep = useCallback((s: TxStep) => {
+    const { block } = s;
+    if (s.status === "confirmed" && block !== null) setOwnBlock((b) => Math.max(b, block));
     setSteps((prev) => {
       const i = prev.findIndex((p) => p.id === s.id);
       const next = i < 0 ? [...prev, s] : prev.map((p, j) => (j === i ? s : p));
@@ -206,6 +215,8 @@ export default function LiveRoot({
       streamStatus,
       reorgEpoch,
       steps,
+      ownBlock,
+      indexed,
       pushStep,
       clearSteps,
       openConnect,
@@ -230,6 +241,7 @@ export default function LiveRoot({
     streamStatus,
     reorgEpoch,
     steps,
+    ownBlock,
     pushStep,
     clearSteps,
     openConnect,

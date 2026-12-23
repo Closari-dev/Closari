@@ -288,6 +288,8 @@ export const BAD_SHARES = "Enter 1–1,000,000 whole shares.";
 export const CONTRACTS_LOADING = "Reading contract addresses from the network…";
 export const CONTRACTS_ERROR = "Contract addresses could not be read from the network.";
 export const POSITIONS_LOADING = "Reading your positions…";
+/** Beside a list from the API that may not hold the user's last transaction yet. */
+export const SETTLING = "Your last transaction is on the chain. This list follows in a moment.";
 
 /** The API asks for patience (429). The quote is asked for again soon, so this is never an error on the ticket. */
 export const isLate = (e: unknown): boolean => e instanceof ApiError && e.code === "RATE_LIMITED";
