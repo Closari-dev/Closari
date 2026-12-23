@@ -76,6 +76,13 @@ Delete everything in `contracts/launch/`. Then `bun run launch:deploy`.
 
 `bun run launch:post-deploy` and `bun run launch:code`. Commit `contracts/deployments/4663.json` and push it, so that every signer has it.
 
+Then tag the commit that was deployed. It is the one in the record, not the one that added the record:
+
+    git tag -a v1.0.0 "$(bun -e 'console.log(require("./contracts/deployments/4663.json").commit)')" -m "Closari 1.0.0, deployed on Robinhood Chain (4663)"
+    git push origin v1.0.0
+
+In the evening, put the date into `CHANGELOG.md`, and on GitHub under "Releases" make a release from the tag with that text.
+
 *Good:* both pass. From here on the multisigs may be used.
 
 **At any time from now on**, while the multisigs sign: `bun run launch:verify --send` publishes the sources of the contracts, so that everybody can read them. It runs only in a clean checkout whose `contracts/` is that of the deploy's commit, because the code does not show a comment. Before it sends anything it compiles each request on its own and compares the result with the deployed code. When Sourcify already has sources for one of our addresses, it compares them with ours and names every difference. The sources go to Sourcify, which needs no key. The chain's explorer (robinhoodchain.blockscout.com) takes them from there by itself, by its own documentation. To send them there directly as well, put `"explorerUrl": "https://api.blockscout.com/v2/api"` and `"explorerApiKeyEnv": "BLOCKSCOUT_API_KEY"` into the manifest's `chain.verification` before the deploy, and set that variable to a key from dev.blockscout.com. The key never goes into a file of this repository. Markets need nothing: the explorer knows their code as a proxy and leads to `LMSRMarket`.
@@ -154,15 +161,32 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
 
 ## Days to leave out
 
-Somebody who knows before 9:30 ET that a day will be void can take almost the whole day's budget (1,237 of 1,260 USDG in the review's test). So the guardian leaves such a day out: `bun run launch:batch --skip <ticker|all> <day>`.
+Whoever knows before 9:30 ET that a day will be void can trade on it.
 
-- A split or a dividend step of a stock at or after 9:30 ET: that stock.
+- **A void for a dividend or a split** pays every share the market's opening price and gives the fees back. No trade can move that price, so the pool keeps its budget. But somebody who foresees the void can still buy the side that has fallen since the opening, and gains at the expense of the traders who bought it before (214 USDG in the audit's test).
+- **Every other void** pays an average, which can be pushed. It costs the pool almost the whole day's budget (1,237 of 1,260 USDG in the review's test), and other traders pay as well.
+
+So the guardian leaves such a day out: `bun run launch:batch --skip <ticker|all> <day>`.
+
+- **A dividend or split step of a stock, whatever the hour:** skip that stock's ex-day, `launch:batch --skip <ticker> <ex-day>`, executed before the bell of the trading day before. The step normally comes on the evening before, between about 20:15 and 21:15 ET. When the alert says that it has been applied, `launch:batch --unskip <ticker> <ex-day>` opens the day again, until 8:30 ET, and the keeper lists it. Or leave the day out.
 - An announced closure, or an early close: `all`.
 - **A price feed that has died:** every day of that stock, `--skip NVDA 2027-03-10..2027-03-31`. The stock cannot be taken off the list, because the contract asks the feed for a price even then. The range goes to the last day of the calendar on the chain; when the calendar gets another quarter, skip that one first.
 
-**On the last trading day of every month, look up the ex-dividend days of the next two months** for every listed stock, at the company's own investor page, and skip each of them at once. Of the launch stocks NVDA pays a dividend every quarter: the last one had the record date 2026-12-02, and the next date comes with the results at the end of February, normally for a day in March. TSLA has never declared or paid a cash dividend (Form 10-K for 2025, Item 5, filed 2026-01-29, accession 0001628280-26-003952), and neither has PLTR (Form 10-K for 2023); look all the same. Before another stock is added, look up its days first. It is not enough that our keeper leaves a day out: anybody can list it.
+**As soon as a company announces an ex-day:** enter it with its source in `packages/core/src/calendar/steps.ts` and deploy keeper and indexer. Without the entry no alert comes, and the keeper lists the day. The token gives no notice: on NVDA's ex-day 2026-12-02 it showed no pending change when the day was listed, and the new multiplier came at 20:15:54 ET.
 
-**It has to be executed before 16:00 ET on the trading day before** (13:00 ET if that one closes early). Right after the bell the keeper lists the next day, and a skip that comes later succeeds and changes nothing. If the time is too close, `--pause` first. `bun run launch:pool` shows the days that are left out.
+**On the last trading day of every month, look for ex-days that nobody has entered yet,** for every listed stock and the next two months, at the company's own investor page. Enter each one and skip it at once. Of the launch stocks NVDA pays a dividend every quarter: the last one had the record date 2026-12-02, and the next date comes with the results at the end of February, normally for a day in March. TSLA has never declared or paid a cash dividend (Form 10-K for 2025, Item 5, filed 2026-01-29, accession 0001628280-26-003952), and neither has PLTR (Form 10-K for 2023); look all the same. Before another stock is added, look up its days first. It is not enough that our keeper leaves a day out: anybody can list it.
+
+**A dividend or a split, step by step.** For an ex-day on Thursday, 2027-03-11:
+
+1. Before Wednesday's bell: note the token's multiplier, `cast call <token> "uiMultiplier()(uint256)" --rpc-url "$RPC_4663"`, and execute `--skip NVDA 2027-03-11`.
+2. On Wednesday evening the alert says that the step has been applied. To see it yourself, ask again: the number has changed. No alert and no change: the day stays skipped.
+3. Only then `--unskip NVDA 2027-03-11`, until 8:30 ET on the day itself. The keeper lists it with the new multiplier, and it settles like any other.
+4. No signers in the evening, or a doubt: leave the day out. One stock less for a day is no loss.
+5. A step that comes in the session itself, after 9:30 ET: the day stays skipped.
+
+**If the day was listed all the same, no guardian void after the step.** From the step on nobody can trade, and the day voids by itself at the opening prices, which nobody can push. A guardian void pays the average since the listing instead, with every hour in which somebody has pushed the price.
+
+**A skip has to be executed before 16:00 ET on the trading day before** (13:00 ET if that one closes early). Right after the bell the keeper lists the next day, and for a day that is listed the tool refuses the skip: it would change nothing. An ex-day that stands in `steps.ts` is held back by the keeper, so there a late skip still works as long as nobody else has listed the day. If the time is too close, `--pause` first. `bun run launch:pool` shows the days that are left out.
 
 `--unskip <ticker|all> <day>` opens the day again. It was left out for a reason: make sure that the reason is gone.
 
@@ -185,6 +209,7 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 | Something is wrong, stop new days | `launch:batch --pause` | guardian |
 | **An alert about a proposal that nobody can explain.** There is one hour | `launch:batch --cancel <id>`. The id is in the alert | guardian; or the owner, with `--by owner` |
 | An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. **Tell nobody before it is executed**: see "A void" below | guardian |
+| **Alert: a stock token or its oracle is paused before 9:30 ET** | Void that stock's markets within about three hours: `launch:batch --void <market>[,<market>] --reason "<text>"`, and **tell nobody before it is executed** (see "A void" below). If the pause lasts until the settlement, the day voids at the average of the last hour of trading, and a price that somebody pushed right before the pause would be paid. A guardian void pays the average since the listing instead, in which a short push hardly counts. The sooner, the less a push pays: in the review's test it lost its maker money after ten minutes, one hour and three hours, and gained after eleven. The cost: the stock's day is cancelled, also when the pause would have ended by itself. **Not after a dividend or split step** (has `uiMultiplier` changed, or is a new one announced in `newUIMultiplier`?): then the contract pays the opening prices by itself, and a guardian void would pay the pushed hours | guardian |
 | The team wants its money out | 1. `--pause`. 2. `launch:batch --withdraw now`: as much as the free cash pays at once. 3. Only after 2 was executed: `launch:batch --withdraw all` for the rest, through the queue, paid after the next traded sweep or 24 hours. A file that was made earlier has the old number of shares and fails. **3 is final.** It cannot be taken back, and no new day is funded until it is paid | guardian, then treasury |
 | The RPC does not answer | Set the variable to the second provider's URL (`export RPC_4663=...`) and repeat the command | |
 | The owner multisig may be in other hands | Cancel every proposal, pause, take the money out. Whoever has the owner can propose again every time | guardian, treasury |
@@ -196,7 +221,7 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 3. Sign and execute at once. Safe's app shows a waiting transaction to everybody who looks at the multisig, from the first signature on: from there to the execution it has to be a minute, not an hour.
 4. Directly afterwards, publish the entry that the command printed in `docs/guardian-voids.md`, and tell the traders. Every void has its reason there. The hash on the chain shows that the reason was settled before.
 
-If a day has to be paused or left out as well, the void comes first: a pause makes people look for a reason. A `--pause` or a `--skip` by itself can be announced early. It touches no open market, and nobody gains from knowing it. Only do not give a reason that would also end a market which is open now.
+**Never after a dividend or split step**: see "Days to leave out". If a day has to be paused or left out as well, the void comes first: a pause makes people look for a reason. A `--pause` or a `--skip` by itself can be announced early. It touches no open market, and nobody gains from knowing it. Only do not give a reason that would also end a market which is open now.
 
 **A frozen market.** If USDG's issuer freezes the address of a market that was traded, its money cannot move and its last sweep never comes. Then the factory lists no new day, for any stock, and the pool takes no deposit and pays no queue, until the issuer ends the freeze. No function writes the market off, and no multisig can help. What still works for users: they trade in the other open markets until 9:30 ET, those settle and pay, every claim there goes through, and a claim in the frozen market is kept and can be made again after the freeze. For the team: `--withdraw now` pays from the free cash. If the freeze does not end, the way out is a new deployment with new deployers and new multisigs. Say so on the site, and leave the old pages up so that everybody can claim.
 
@@ -214,6 +239,7 @@ If a day has to be paused or left out as well, the void comes first: a pause mak
 | Step | What you see | What to do |
 | --- | --- | --- |
 | 1, 2 | A refusal before anything is sent | Nothing has happened. Correct what it names and start again |
+| 1, 2 | "CI did not accept", with a green and a red run | One commit can have a run for each branch, and all have to be green. Open the red one and read why. A chance failure: "Re-run jobs", "Re-run failed jobs", about 15 minutes. A real fault: a new commit |
 | 1, 2 | "CI has not run", "commit this" | The commit is not the one that CI accepted. Push it and wait: about half an hour |
 | 2 | "go on with --continue", or the connection broke | `bun run launch:deploy --continue --broadcast --ledger --hd-path "<path>"`. It reads from the chain how far the deploy is. Never repeat it without `--continue` |
 | 2 | "does not show the result ... yet" | The node is behind. Wait a minute, `--continue`, or another RPC |

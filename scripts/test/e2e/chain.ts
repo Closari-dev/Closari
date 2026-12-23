@@ -12,6 +12,7 @@ import {
   createTestClient,
   createWalletClient,
   defineChain,
+  encodeDeployData,
   encodeFunctionData,
   getAddress,
   type Hex,
@@ -192,6 +193,13 @@ const notYet = (e: unknown): null => {
 /** An account of the node, to pay for the mocks. */
 const OPERATOR = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" as Address;
 
+/**
+ * What a transaction gets on top of the node's estimate. A market writes its averages once a second and a checkpoint at 8:30
+ * ET, so the same trade can need 37% more in the next block than in the one of the estimate: 193,131 and 265,046 gas in the
+ * audit of 2026-12-23 (L-4, L-9). A share of the estimate alone is too little for a small one.
+ */
+export const withMargin = (estimate: bigint): bigint => (estimate * 5n) / 4n + 80_000n;
+
 export type Local = Awaited<ReturnType<typeof startLocal4663>>;
 
 /** With `fork` the node starts as a copy of another chain at its newest block, and only reads from it. */
@@ -268,16 +276,19 @@ export async function startLocal4663(
     functionName: string,
     args: readonly unknown[] = [],
     from: Address = OPERATOR,
-    gas?: bigint,
   ) => {
     const wallet = createWalletClient({ account: from, chain, transport });
     const call = { address: to, abi, functionName, args };
-    return receipt(await wallet.writeContract(gas ? { ...call, gas } : call));
+    const gas = withMargin(await client.estimateContractGas({ ...call, account: from }));
+    return receipt(await wallet.writeContract({ ...call, gas }));
   };
   const create = async (name: string, args: readonly unknown[] = [], file = name) => {
     const { abi, bytecode } = built(name, file);
     const wallet = createWalletClient({ account: OPERATOR, chain, transport });
-    const r = await receipt(await wallet.deployContract({ abi, bytecode: bytecode.object, args }));
+    const code = { abi, bytecode: bytecode.object, args };
+    const data = encodeDeployData(code);
+    const gas = withMargin(await client.estimateGas({ account: OPERATOR, data }));
+    const r = await receipt(await wallet.deployContract({ ...code, gas }));
     return getAddress(r.contractAddress as Address);
   };
   /** The salt of the Safes made here: the same on every node. A copy can have Safes of these owners, so it starts anywhere. */
@@ -318,7 +329,8 @@ export async function startLocal4663(
   /** A call with ready data, from an account of the node: anybody's. */
   const sendRaw = async (to: Address, data: Hex) => {
     const wallet = createWalletClient({ account: OPERATOR, chain, transport });
-    return receipt(await wallet.sendTransaction({ to, data }));
+    const gas = withMargin(await client.estimateGas({ account: OPERATOR, to, data }));
+    return receipt(await wallet.sendTransaction({ to, data, gas }));
   };
   const usdgOf = (account: Address) =>
     client.readContract({

@@ -572,7 +572,8 @@ function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | 
 function guardianNotes(kind: Kind): string[] {
   if (kind.name === "unskip")
     return [
-      "The day was left out for a reason. Make sure that the reason is gone: a day whose void can be foreseen costs almost its whole budget.",
+      "The day was left out for a reason. Make sure that the reason is gone: whoever foresees a void trades on it, against the pool and against other traders.",
+      'After a dividend or a split: only when the token shows its new uiMultiplier (runbook, "Days to leave out").',
     ];
   if (kind.name !== "skip") return [];
   const day = calendar.dayIdOf(kind.day);

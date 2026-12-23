@@ -7,12 +7,12 @@ import { type Address, getAddress } from "viem";
 import PINNED_FILE from "../../contracts/config/assets.4663.json";
 import { CAPS } from "./caps.ts";
 import {
-  acceptedNotices,
   completeManifest,
   depositorOf,
   isPlaceholder,
   loadManifest,
   MAX_BUDGET,
+  manifestNotices,
   manifestProblems,
   manifestSchema,
   NO_BACKUP,
@@ -1889,6 +1889,39 @@ describe("rules", () => {
   });
 });
 
+describe("the treasury's signers", () => {
+  const noticesOf = (change: (m: RawManifest) => void) =>
+    manifestNotices(syntheticManifest(change)).filter(({ item }) => item === "treasury signers");
+
+  test("may be signers of the other two, and that is a notice and no fault", () => {
+    expect(noticesOf(() => {})).toEqual([]);
+    const change = (m: RawManifest) => {
+      const [own, ...others] = m.multisigs.treasury.owners;
+      const [fromOwner] = m.multisigs.owner.owners;
+      m.multisigs.treasury.owners = [own, fromOwner.toLowerCase(), ...others.slice(1)];
+    };
+    expect(problemsOf(change)).toEqual([]);
+    const [notice, ...more] = noticesOf(change);
+    expect(more).toEqual([]);
+    expect(notice?.notice).toMatch(/^the treasury shares 1 signer with the owner multisig: 0x/);
+    expect(notice?.notice).not.toContain("Together");
+  });
+
+  test("are named when they are enough to sign for it, for each of the two", () => {
+    const change = (m: RawManifest) => {
+      const { owner, guardian, treasury } = m.multisigs;
+      treasury.owners = [...owner.owners.slice(0, 2), guardian.owners[0]];
+    };
+    const notices = noticesOf(change).map(({ notice }) => notice);
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toMatch(
+      /shares 2 signers with the owner multisig: .*Together they can sign/,
+    );
+    expect(notices[1]).toMatch(/shares 1 signer with the guardian multisig/);
+    expect(notices[1]).not.toContain("Together");
+  });
+});
+
 describe("a launch without a spare keeper or an off-host backup", () => {
   const BLOCK = { by: "Example signer", date: "2027-02-12" };
   const spare = (m: RawManifest) => {
@@ -1897,7 +1930,7 @@ describe("a launch without a spare keeper or an off-host backup", () => {
   };
   const items = (change: (m: RawManifest) => void) => problemsOf(change).map((p) => p.item);
   const noticesOf = (change: (m: RawManifest) => void) =>
-    acceptedNotices(syntheticManifest(change)).map(({ item }) => item);
+    manifestNotices(syntheticManifest(change)).map(({ item }) => item);
 
   test("is complete with a named and dated acceptance of each, and a notice for each", () => {
     expect(items(() => {})).toEqual([]); // the example: no spare keeper, and accepted
@@ -1915,7 +1948,7 @@ describe("a launch without a spare keeper or an off-host backup", () => {
     };
     expect(items(onlyBackup)).toEqual([]);
     expect(noticesOf(onlyBackup)).toEqual(["backup"]);
-    const [notice] = acceptedNotices(syntheticManifest());
+    const [notice] = manifestNotices(syntheticManifest());
     expect(notice?.notice).toContain("Accepted by Example signer, 2027-02-12");
   });
 

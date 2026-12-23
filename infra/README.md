@@ -38,7 +38,7 @@ On the shared host nothing uses this workflow: the scripts there run under a per
 A workflow file cannot set these:
 
 - Settings → Environments → `production`: **required reviewers**, at least one, with "Prevent self-review" when two people have access; deployment branches: `main` only; the four secrets above.
-- Settings → Rules → a ruleset for `main`: a pull request before merging with one approval; the jobs of `ci` as required status checks (`checks`, `contracts`, `fork`, `keeper`, `services`, `host`, `static-analysis`, `site`, `site-e2e`); no force push; no deletion.
+- Settings → Rules → a ruleset for `main`: a pull request before merging with one approval; the jobs of `ci` as required status checks (all ten: `checks`, `contracts`, `fork`, `keeper`, `launch`, `services`, `host`, `static-analysis`, `site`, `site-e2e`); no force push; no deletion.
 - Settings → Actions → General: approval for every run from an outside contributor's fork; the workflow token read-only; "Allow GitHub Actions to create and approve pull requests" off.
 - Settings → Code security: secret scanning with push protection, and private vulnerability reporting.
 - Every account with write access: two-factor authentication with an app or a key, not by SMS.
