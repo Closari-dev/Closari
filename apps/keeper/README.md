@@ -49,6 +49,12 @@ A day can be listed until an hour before its session opens. When a token that sh
 
 A traded market that is not swept keeps the pool closed for every new day (`SweepsPending`). The keeper looks after the last five sessions of its tokens. The markets of the next day, which trade from the evening on, and those that somebody else listed for a stock that `TOKENS` leaves out are counted too, until two hours after their bell. When the pool counts more traded markets than all of these, the keeper goes back ten days per tick to `START_BLOCK`, over every token that was ever on the allow-list, also those that `TOKENS` leaves out, and then expires, settles and sweeps what it finds. A market that is still not swept three hours after its bell, or ten minutes after it was found, is named by the critical alert `marketNotSwept:<market>`. The traders of such an old day claim by themselves: the keeper pushes claims for recent days only.
 
+## Days that wait for a dividend or split step
+
+A day that is listed before such a step will be void, and somebody who pushes its prices just before the step takes money from the pool and from other traders. So the keeper does not list a stock's day while a step is still to come: the token has a change pending that takes effect by an hour after the day's bell, or the day is on the list of known ex-days in `packages/core/src/calendar/steps.ts` and the token has not had its step since the bell before. It says so once, in an info line and in the warn `dayHeldBack:<token>:<day>`, and lists the day within a tick or two after the step. If the step has not come by an hour before the open, the day stays out, and that is no `dayNotListed`.
+
+The token gives no notice of a dividend step, so the list is what counts: enter each ex-day with its source as soon as the company announces it, and deploy the keeper and the indexer with it. Anybody else can still list the day, so the guardian has to skip it too (`multiplierPending` in infra/README.md).
+
 Run: `bun run keeper` with the environment from `infra/shared-host/keeper.env.example` (all settings: spec §7). Tests: `bun test apps/keeper/test/unit`; end to end on anvil (needs `anvil` and `forge`): `bun run keeper:e2e`.
 
 On anvil set `MOCK_ROUNDS=true`: before it settles a day the keeper writes that day's rounds into the local `MockProxy` feeds (a walk within ±2% of the reference, a round per 0.5% step and the close round 30 s before the bell), and before a listing it gives a feed silent for 20 h a fresh round.

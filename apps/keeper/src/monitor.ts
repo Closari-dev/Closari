@@ -206,7 +206,7 @@ export async function runMonitor(
 
   const listed = new Set(s.tokens.filter((t) => t.listed).map((t) => t.token));
   for (const u of s.unlisted) {
-    if (!listed.has(u.token) || u.skipped || s.listingPaused) continue;
+    if (!listed.has(u.token) || u.skipped || u.forStep || s.listingPaused) continue;
     if (!cfg.listEarlyClose && isEarlyClose(u.openTs, u.closeTs)) continue;
     // A token that joined after listing had ended could not have been listed. When that cannot be read, better one alert more.
     const since = await inp.tokenSince(u.token).catch(() => undefined);

@@ -24,6 +24,7 @@ import {
   feeRouterAbi,
   housePoolAbi,
   iLMSRMarketAbi,
+  iStockTokenAbi,
   marketFactoryAbi,
   settlementOracleAbi,
   stockTokenAllowListAbi,
@@ -129,6 +130,10 @@ export class StubChain {
   /** Traded markets that the pool counts and no day has. */
   ghosts = 0;
   skipped = false;
+  /** What every stock token says of its multiplier. */
+  multiplier = { now: 10n ** 18n, next: 10n ** 18n, effectiveAt: 0n };
+  /** The stock tokens answer nothing. */
+  tokensFail = false;
   /** How often each view was called. */
   readonly reads: Record<string, number> = {};
   /** A market whose claimable() fails. */
@@ -445,7 +450,10 @@ export class StubChain {
   }
 
   private abi(to: Address): Abi {
-    const abi = ABIS[to.toLowerCase()] ?? (this.marketAt(to) ? iLMSRMarketAbi : undefined);
+    const abi =
+      ABIS[to.toLowerCase()] ??
+      (this.marketAt(to) ? iLMSRMarketAbi : undefined) ??
+      (this.tokens.some((t) => t.toLowerCase() === to.toLowerCase()) ? iStockTokenAbi : undefined);
     if (!abi) throw new Error(`no contract at ${to}`);
     return abi;
   }
@@ -461,6 +469,8 @@ export class StubChain {
   /** The contracts' refusals that matter here. */
   private revert(name: string, args: readonly unknown[], to: Address): RpcError | undefined {
     if (name === "claimable" && to.toLowerCase() === this.unreadableClaims?.toLowerCase())
+      return { code: -32603, message: "Internal error" };
+    if (this.tokensFail && this.tokens.some((t) => t.toLowerCase() === to.toLowerCase()))
       return { code: -32603, message: "Internal error" };
     const errorName =
       this.refuse[name] ??
@@ -534,6 +544,12 @@ export class StubChain {
         return [0n, BigInt(m?.close.dayVoid ?? 0)];
       case "tradedLiveMarkets":
         return BigInt(this.tradedLive());
+      case "uiMultiplier":
+        return this.multiplier.now;
+      case "newUIMultiplier":
+        return this.multiplier.next;
+      case "effectiveAt":
+        return this.multiplier.effectiveAt;
       case "isSkipped":
         return this.skipped;
       case "queueHead":
