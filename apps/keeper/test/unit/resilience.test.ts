@@ -256,8 +256,8 @@ describe("a day that was not listed", () => {
       chain.now += 300;
     }
     const lines = () => k.lines.map((l) => JSON.parse(l));
-    const stuck = lines().find((l) => l.alert === `action:listDay:stuck:${T}:${FRI}`);
-    expect(stuck?.msg).toContain("deposit, or lower the budgets");
+    const small = lines().find((l) => l.alert === `poolTooSmall:${FRI}`);
+    expect(small?.msg).toContain("too small");
     chain.now = openOf(FRI) - 3_600 - 5;
     await k.keeper.tick();
     const key = `dayNotListed:${T}:${FRI}`;
@@ -269,8 +269,8 @@ describe("a day that was not listed", () => {
       lastRefusal: "NoMarketsOpened",
       msg: expect.stringContaining("deposit, or lower the budgets"),
     });
-    // The stuck alert is over, since nothing can be tried any more; this one is not.
-    expect(k.resolved()).toContain(`action:listDay:stuck:${T}:${FRI}`);
+    // The alert about the pool is over, since nothing can be tried any more; this one is not.
+    expect(k.resolved()).toContain(`poolTooSmall:${FRI}`);
     expect(k.resolved()).not.toContain(key);
     chain.now += 3_600;
     await k.keeper.tick();

@@ -480,6 +480,11 @@ export class StubChain {
       : undefined;
   }
 
+  /** As if this day had not been listed. */
+  unlist(token: Address, dayId: number): void {
+    this.days.delete(`${token.toLowerCase()}:${dayId}`);
+  }
+
   private tradedLive(): number {
     return this.ghosts + [...this.days.values()].filter((d) => d.live && d.traded).length;
   }

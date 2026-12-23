@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   dayIdOf,
+  etToUtcSeconds,
+  feedsReopenAt,
   haltTs,
   isoOf,
   LISTING_ENDS_BEFORE_OPEN,
@@ -67,6 +69,29 @@ describe("NYSE calendar", () => {
 
   test("listing ends an hour before the open, so a market has its whole fee ramp and void average", () => {
     expect(LISTING_ENDS_BEFORE_OPEN).toBe(3_600);
+  });
+
+  test("the feeds rest from 20:00 ET of the last session's day until 20:00 ET of the evening before the next one", () => {
+    const at = (now: [string, number, number], day: string) => {
+      const reopens = feedsReopenAt(etToUtcSeconds(...now), dayIdOf(day));
+      return reopens === null ? null : new Date(reopens * 1_000).toISOString();
+    };
+    // The launch: Thursday 24 is an early close, Friday 25 a holiday, then the weekend. 20:00 ET is 01:00 UTC.
+    expect(at(["2026-12-24", 19, 59], "2026-12-28")).toBeNull();
+    expect(at(["2026-12-24", 20, 0], "2026-12-28")).toBe("2026-12-28T01:00:00.000Z");
+    expect(at(["2026-12-25", 12, 0], "2026-12-28")).toBe("2026-12-28T01:00:00.000Z");
+    expect(at(["2026-12-27", 19, 59], "2026-12-28")).toBe("2026-12-28T01:00:00.000Z");
+    expect(at(["2026-12-27", 20, 0], "2026-12-28")).toBeNull();
+    // A usual weekend, and a holiday in the middle of a week.
+    expect(at(["2026-12-05", 9, 0], "2026-12-07")).toBe("2026-12-07T01:00:00.000Z");
+    expect(at(["2026-11-25", 21, 0], "2026-11-27")).toBe("2026-11-27T01:00:00.000Z");
+    // Between two sessions in a row they never rest: an old reference is a fault then.
+    expect(at(["2026-12-21", 16, 0], "2026-12-22")).toBeNull();
+    expect(at(["2026-12-21", 23, 59], "2026-12-22")).toBeNull();
+    // Not a trading day, or beyond the tables: nothing is known, so nothing is excused.
+    expect(at(["2026-12-26", 9, 0], "2026-12-25")).toBeNull();
+    expect(feedsReopenAt(etToUtcSeconds("2026-12-26", 9, 0), dayIdOf("2028-01-03"))).toBeNull();
+    expect(feedsReopenAt(0, dayIdOf("2026-11-02"))).toBeNull();
   });
 
   test("day ids round-trip and ranges are bounded", () => {
