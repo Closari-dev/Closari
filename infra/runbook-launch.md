@@ -37,8 +37,10 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
 1. **Three multisigs**, made in Safe's app on Robinhood Chain (4663): owner, guardian, treasury. Version 1.5.0 or 1.4.1. Choose "Pay now", so that they are on the chain. No modules, no guards. The owner and the guardian share no signer. Then leave them alone (rule 2).
 2. **Every signer proves their key, before anything is final.** The guardian and the depositor are fixed for good on Sunday. If too few signers can sign, the money is lost and the deploy is useless. For each of the three, the same people make a throwaway Safe with the same owners and the same threshold. Then `LAUNCH_MANIFEST=<path> RPC_4663=<url> bun run launch:batch --try --safe <throwaway address>` says whether the deploy would accept a Safe made this way and whose owners it has, and writes a file with two calls that change nothing. The signers open it under "Transaction Builder", compare it with the printed lines, sign, and execute it.
 
+   **This is also the practice for the hashes**, with the real app and the real devices. The command prints the safeTxHash, the domain hash and the message hash that the app must show. Every signer runs `RPC_4663=<url> bun run launch:read <file> --nonce <n> --no-manifest`, opens the transaction in the app, tab "Hashes", and compares; then the domain hash and the message hash on the device. If one of them differs although nobody did anything wrong, the app makes the transaction in another way than our tool thinks: tell the team before Sunday.
+
    *Good:* three transactions, one from each throwaway Safe, with as many signatures as the real one needs.
-3. Every signer can run `bun run launch:read <file>` in a checkout of this repository. It says in words what a file does, and it refuses a file that is for none of the three multisigs or that names itself anything but what our tool writes. It needs the newest commit: the record of the deploy in it names the multisigs.
+3. Every signer can run `bun run launch:read <file> --nonce <n>` in a checkout of this repository. It says in words what a file does, and it refuses a file that is for none of the three multisigs or that names itself anything but what our tool writes. It needs the newest commit: the record of the deploy in it names the multisigs.
 
 **Accounts and money**
 
@@ -76,7 +78,7 @@ Delete everything in `contracts/launch/`. Then `bun run launch:deploy`.
 
 *Good:* both pass. From here on the multisigs may be used.
 
-**At any time from now on**, while the multisigs sign: `bun run launch:verify --send` publishes the sources of the contracts, so that everybody can read them. Before it sends anything it compiles each request on its own and compares the result with the deployed code. The sources go to Sourcify, which needs no key. The chain's explorer (robinhoodchain.blockscout.com) takes them from there by itself, by its own documentation. To send them there directly as well, put `"explorerUrl": "https://api.blockscout.com/v2/api"` and `"explorerApiKeyEnv": "BLOCKSCOUT_API_KEY"` into the manifest's `chain.verification` before the deploy, and set that variable to a key from dev.blockscout.com. The key never goes into a file of this repository. Markets need nothing: the explorer knows their code as a proxy and leads to `LMSRMarket`.
+**At any time from now on**, while the multisigs sign: `bun run launch:verify --send` publishes the sources of the contracts, so that everybody can read them. It runs only in a clean checkout whose `contracts/` is that of the deploy's commit, because the code does not show a comment. Before it sends anything it compiles each request on its own and compares the result with the deployed code. When Sourcify already has sources for one of our addresses, it compares them with ours and names every difference. The sources go to Sourcify, which needs no key. The chain's explorer (robinhoodchain.blockscout.com) takes them from there by itself, by its own documentation. To send them there directly as well, put `"explorerUrl": "https://api.blockscout.com/v2/api"` and `"explorerApiKeyEnv": "BLOCKSCOUT_API_KEY"` into the manifest's `chain.verification` before the deploy, and set that variable to a key from dev.blockscout.com. The key never goes into a file of this repository. Markets need nothing: the explorer knows their code as a proxy and leads to `LMSRMarket`.
 
 *Good:* "the sources are published". *If it fails:* **nothing waits for it.** Go on with step 4 and run the same command again later. It says which contract is open and why, and leaves out what Sourcify has already.
 
@@ -87,10 +89,11 @@ Until this step is done the timelock has no delay, and anyone may list a day. So
 Each part is the same movement:
 
 - the command tries the calls on a copy of the chain, writes a file and prints what it does;
-- one signer opens the file in the multisig's Safe, under "Transaction Builder";
-- **every signer** runs `bun run launch:read <file>` on their own computer. Its lines, the printed ones and the app show the same calls, and the Safe's address is the one of the app. When it ends with an error, nobody signs;
+- one signer opens the file in the multisig's Safe, under "Transaction Builder". The app then has a transaction with a nonce;
+- **every signer** runs `bun run launch:read <file> --nonce <the nonce in the app>` on their own computer, best with an RPC in `RPC_4663`. Its lines, the printed ones and the app show the same calls, and the Safe's address is the one of the app. When it ends with an error, nobody signs;
 - **the calls hash is compared by voice.** The command prints it, five groups of four, and `launch:read` works it out again from the file. Whoever made the file reads it to the signers on a call, or sends it another way than the file: somebody who can change the file on its way can change a message beside it too. One different digit: nobody signs;
-- they sign, and one of them executes.
+- **every signer compares what is queued, before signing.** The file is not what they sign: whoever put it into the app could have queued other calls. In the app: open the transaction, tab "Hashes" (part of its details); the nonce and the **safeTxHash** are the ones of `launch:read`, character by character. On the hardware wallet: the **domain hash** and the **message hash** are the ones of `launch:read`. One difference: nobody signs, and the transaction is rejected in the app;
+- they sign. **Whoever executes compares the safeTxHash once more**, right before.
 
 1. `bun run launch:batch --pause`, signed by the **guardian**: no day is listed yet.
 2. `bun run launch:batch --setup`, signed by the **owner**: two calls, `propose` and `execute`, in one transaction. They must stay in one transaction.
@@ -157,7 +160,7 @@ Somebody who knows before 9:30 ET that a day will be void can take almost the wh
 - An announced closure, or an early close: `all`.
 - **A price feed that has died:** every day of that stock, `--skip NVDA 2027-03-10..2027-03-31`. The stock cannot be taken off the list, because the contract asks the feed for a price even then. The range goes to the last day of the calendar on the chain; when the calendar gets another quarter, skip that one first.
 
-**On the last trading day of every month, look up the ex-dividend days of the next two months** for every listed stock, at the company's own investor page, and skip each of them at once. Of the launch stocks NVDA pays a dividend every quarter: the last one had the record date 2026-12-02, and the next date comes with the results at the end of February, normally for a day in March. TSLA and PLTR have never paid one, by their annual reports; look all the same. Before another stock is added, look up its days first. It is not enough that our keeper leaves a day out: anybody can list it.
+**On the last trading day of every month, look up the ex-dividend days of the next two months** for every listed stock, at the company's own investor page, and skip each of them at once. Of the launch stocks NVDA pays a dividend every quarter: the last one had the record date 2026-12-02, and the next date comes with the results at the end of February, normally for a day in March. TSLA has never declared or paid a cash dividend (Form 10-K for 2025, Item 5, filed 2026-01-29, accession 0001628280-26-003952), and neither has PLTR (Form 10-K for 2023); look all the same. Before another stock is added, look up its days first. It is not enough that our keeper leaves a day out: anybody can list it.
 
 **It has to be executed before 16:00 ET on the trading day before** (13:00 ET if that one closes early). Right after the bell the keeper lists the next day, and a skip that comes later succeeds and changes nothing. If the time is too close, `--pause` first. `bun run launch:pool` shows the days that are left out.
 
@@ -170,7 +173,7 @@ Somebody who knows before 9:30 ET that a day will be void can take almost the wh
 | Minute | Who | What |
 | --- | --- | --- |
 | 0 to 2 | whoever has it | If new days may be wrong: make the `--pause` file and send it to the guardian's signers. A pause that was not needed costs nothing: open markets go on, settle and pay |
-| 2 to 5 | two signers of the guardian | `launch:read`, sign, execute. An unknown proposal comes before everything else: `--cancel <id>` |
+| 2 to 5 | two signers of the guardian | `launch:read` with the nonce, compare the hashes in the app and on the device, sign, execute. An unknown proposal comes before everything else: `--cancel <id>` |
 | 2 to 5 | whoever has it | `bun run launch:post-config` and `/api/v1/status`: is it the contracts, the money, or only the services? |
 | 5 to 10 | the host | Only the services: infra/README.md, "Alerts", has a line for each code. The contracts go on without the host, but somebody has to settle within two hours of the bell |
 | 5 to 10 | whoever decides | One plain sentence to the traders on the site or on X, but not while an open market may still have to be voided (see "A void"): what does not work, that open markets are paid by the contract, and when the next word comes. No cause before it is known |
@@ -218,6 +221,7 @@ If a day has to be paused or left out as well, the void comes first: a pause mak
 | 2 | "the chain and this manifest disagree" | Stop. The manifest or the commit was changed in between: go back to the one that was used |
 | 3 | A difference | Do not set up. Nobody has money in it. Find the reason, deploy again with new accounts |
 | 4 or later | The deploy itself was wrong | Take the money out. A new deploy needs new deployers **and three new multisigs**: these have sent transactions and are refused |
+| 4 or later | The safeTxHash in the app is another one than `launch:read` prints | Nobody signs. Is the nonce the one in the app? Is it the Safe that the command names? If both are right, reject the transaction in the app, make the file anew and let another signer put it in. If it differs again, stop: the computer or the app of a signer may be in other hands |
 | 4 | The setup transaction fails | Nothing of it is left, the delay is still 0. Make a new file and sign that. Do not send `propose` alone |
 | 4 | `launch:post-config` names a pending proposal | `--cancel` with the id it prints. Without that anybody can execute it, for good |
 | 4 or later | `launch:post-config`: "was executed, and no file of this checkout had it" | Is `4663-proposals.json` the newest one? If so, somebody else has used the owner multisig: see Emergency |

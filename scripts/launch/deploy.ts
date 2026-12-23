@@ -68,6 +68,7 @@ import {
   stepInput,
 } from "./progress.ts";
 import { checkCreation } from "./safe.ts";
+import { readSafe, type SafeVersion } from "./safe-tx.ts";
 import { ask, complain, errorText, say } from "./terminal.ts";
 
 const USAGE = `usage: bun run launch:deploy [--staking] [--continue] [--manifest <path>]
@@ -94,6 +95,8 @@ export type Role = "owner" | "guardian" | "treasury";
 export type Deployment = Prediction & {
   /** launch:read takes a file for one of these and for no other Safe. */
   multisigs: Record<Role, Address>;
+  /** It decides through which contract Safe's app makes several calls, and so what the signers see. */
+  safeVersions: Record<Role, SafeVersion>;
   /** The block of the opening transaction: an indexer starts here. */
   block: number;
   commit: string;
@@ -168,12 +171,12 @@ export type Repository = {
   /** Where a live deploy is recorded. */
   recordPath: string;
 };
+export function git(...args: string[]): string {
+  const p = Bun.spawnSync(["git", ...args], { cwd: join(CONTRACTS_DIR, "..") });
+  if (p.exitCode !== 0) throw new Error(`git ${args[0]} failed`);
+  return p.stdout.toString().trim();
+}
 export function readRepository(): Repository {
-  const git = (...args: string[]): string => {
-    const p = Bun.spawnSync(["git", ...args], { cwd: join(CONTRACTS_DIR, "..") });
-    if (p.exitCode !== 0) throw new Error(`git ${args[0]} failed`);
-    return p.stdout.toString().trim();
-  };
   const commit = git("rev-parse", "HEAD");
   return {
     commit,
@@ -484,9 +487,16 @@ export async function deploy(
   } else {
     const hashes = Object.fromEntries(steps.map(({ key }, i) => [key, transactions[i]?.hash]));
     const { owner, guardian, treasury } = manifest.multisigs;
+    const versionOf = async ({ address }: { address: Address }) =>
+      (await readSafe(client, address)).version;
     const record: Deployment = {
       ...prediction,
       multisigs: { owner: owner.address, guardian: guardian.address, treasury: treasury.address },
+      safeVersions: {
+        owner: await versionOf(owner),
+        guardian: await versionOf(guardian),
+        treasury: await versionOf(treasury),
+      },
       block: Number(opening.block),
       commit,
       manifestHash: hash,

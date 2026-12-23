@@ -92,7 +92,8 @@ export type ChainState = {
 /** A call that Safe's app can show with its name and arguments, when each of them is a single value. */
 export type Call = Transaction & { method?: { item: AbiFunction; args: readonly unknown[] } };
 const SIMPLE = /^(address|bool|bytes32|uint[0-9]+)$/;
-function send(to: Address, abi: Abi, functionName: string, args: readonly unknown[]): Call {
+/** A call as every step makes it. */
+export function send(to: Address, abi: Abi, functionName: string, args: readonly unknown[]): Call {
   const data = encodeFunctionData({ abi, functionName, args });
   const item = getAbiItem({ abi, name: functionName }) as AbiFunction;
   const readable = item.inputs.every(({ name, type }) => name && SIMPLE.test(type));
@@ -711,7 +712,10 @@ export function builderFile(
         ...{ ...common, data: null },
         contractMethod: { name: method.item.name, payable: false, inputs },
         contractInputsValues: Object.fromEntries(
-          inputs.map(({ name }, i) => [name, String(method.args[i])]),
+          inputs.map(({ name, type }, i) => [
+            name,
+            type === "address" ? getAddress(method.args[i] as Address) : String(method.args[i]),
+          ]),
         ),
       };
     }),
@@ -730,6 +734,9 @@ export function callsHash(safe: Address, transactions: readonly Transaction[]): 
   const hash = keccak256(encodeAbiParameters(CALLS, [4663n, safe, calls]));
   return (hash.slice(2, 22).match(/.{4}/g) as string[]).join(" ");
 }
+
+/** How a file is written down. */
+export const fileText = (file: BuilderFile): string => `${JSON.stringify(file, null, 2)}\n`;
 
 /** The call that the app makes of an entry of a file. */
 export function callOf({ to, data, contractMethod, contractInputsValues }: FileCall): Transaction {

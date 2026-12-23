@@ -13,7 +13,6 @@ import {
   createWalletClient,
   defineChain,
   encodeFunctionData,
-  encodePacked,
   getAddress,
   type Hex,
   http,
@@ -21,7 +20,6 @@ import {
   pad,
   parseAbi,
   parseEther,
-  size,
   stringToHex,
   TransactionReceiptNotFoundError,
   toHex,
@@ -30,6 +28,14 @@ import {
 } from "viem";
 import { copyLines } from "../../launch/forge.ts";
 import { type CompleteManifest, PINNED } from "../../launch/input.ts";
+import {
+  encodings,
+  MULTI_SENDS,
+  readSafe,
+  SAFE_VERSIONS,
+  type SafeVersion,
+} from "../../launch/safe-tx.ts";
+import type { Transaction } from "../../launch/words.ts";
 
 const CONTRACTS = join(import.meta.dir, "../../../contracts");
 const FIXTURES = join(CONTRACTS, "test/fixtures");
@@ -64,8 +70,7 @@ const SAFES = {
     handler: ["0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4", "handler150"],
     l2Setup: ["0x900C7589200010D6C6eCaaE5B06EBe653bc2D82a", "l2Setup150"],
   },
-} as const satisfies Record<string, Record<string, readonly [Address, string]>>;
-export type SafeVersion = keyof typeof SAFES;
+} as const satisfies Record<SafeVersion, Record<string, readonly [Address, string]>>;
 export const safeAbi = parseAbi([
   "function createProxyWithNonce(address singleton, bytes initializer, uint256 saltNonce) returns (address)",
   "function setup(address[] owners, uint256 threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)",
@@ -77,22 +82,6 @@ export const safeAbi = parseAbi([
   "function isModuleEnabled(address module) view returns (bool)",
   "function getModulesPaginated(address start, uint256 pageSize) view returns (address[] array, address next)",
 ]);
-/** The contract through which the app makes several calls in one transaction (MultiSendCallOnly 1.5.0). */
-export const MULTI_SEND = "0xA83c336B20401Af773B6219BA5027174338D1836" as Address;
-/** What the app makes of the calls of a file: the data of one delegate call to MULTI_SEND. */
-export function multiSend(calls: readonly { to: Address; data: Hex }[]): Hex {
-  const packed = calls.map(({ to, data }) =>
-    encodePacked(
-      ["uint8", "address", "uint256", "uint256", "bytes"],
-      [0, to, 0n, BigInt(size(data)), data],
-    ),
-  );
-  return encodeFunctionData({
-    abi: parseAbi(["function multiSend(bytes transactions) payable"]),
-    functionName: "multiSend",
-    args: [concat(packed)],
-  });
-}
 /** Where the app sends a payment of 0: its mark. */
 const APP_MARK = "0x5afe7A11E7000000000000000000000000000000" as Address;
 
@@ -291,7 +280,8 @@ export async function startLocal4663(
     const r = await receipt(await wallet.deployContract({ abi, bytecode: bytecode.object, args }));
     return getAddress(r.contractAddress as Address);
   };
-  let safes = 0;
+  /** The salt of the Safes made here. A copied chain can have Safes of the same owners already, so it starts anywhere. */
+  let salt = BigInt(Math.floor(Math.random() * 2 ** 48));
   /** What the node knows of a transaction that it does not mine. */
   const whyMissing = async (hash: Hex): Promise<string> => {
     const tx = await client.getTransaction({ hash }).catch(() => null);
@@ -319,7 +309,11 @@ export async function startLocal4663(
     for (const contracts of Object.values(SAFES))
       for (const [address, name] of Object.values(contracts))
         await test.setCode({ address, bytecode: SAFE_CODE[name] as Hex });
-    await test.setCode({ address: MULTI_SEND, bytecode: SAFE_CODE.multiSend150 as Hex });
+    for (const version of SAFE_VERSIONS)
+      await test.setCode({
+        address: MULTI_SENDS[version][0].address,
+        bytecode: SAFE_CODE[`multiSend${version.replaceAll(".", "")}`] as Hex,
+      });
   };
   /** A call with ready data, from an account of the node: anybody's. */
   const sendRaw = async (to: Address, data: Hex) => {
@@ -361,7 +355,7 @@ export async function startLocal4663(
     return fromFactory(v.factory[0], l2Setup ? v.safe[0] : v.safeL2[0], initializer);
   };
   const fromFactory = async (factory: Address, singleton: Address, initializer: Hex) => {
-    const args = [singleton, initializer, BigInt(++safes)] as const;
+    const args = [singleton, initializer, ++salt] as const;
     const { result } = await client.simulateContract({
       account: OPERATOR,
       address: factory,
@@ -422,6 +416,24 @@ export async function startLocal4663(
     const signatures = concat(signers.map((a) => concat([pad(a), pad("0x00"), "0x01"])));
     return send(address, safeAbi as Abi, "execTransaction", [...tx, signatures]);
   };
+  /**
+   * The calls of a file as the app sends them. `shown` is what launch:read has said: the hash that the Safe's own contract
+   * gives this transaction has to be in it.
+   */
+  const execFile = async (safe: Multisig, calls: readonly Transaction[], shown: string) => {
+    const { nonce, version } = await readSafe(client, safe.address);
+    const { to, data, operation } = encodings(calls, version)[0].tx;
+    const none = zeroAddress;
+    const hash = await client.readContract({
+      ...{ address: safe.address, abi: safeAbi, functionName: "getTransactionHash" },
+      args: [to, 0n, data, operation, 0n, 0n, 0n, none, none, nonce],
+    });
+    if (!shown.includes(`safeTxHash      ${hash}`))
+      throw new Error(
+        `the Safe ${safe.address} gives this transaction the hash ${hash}, and nobody was told that`,
+      );
+    return execSafe(safe, to, data, operation);
+  };
   /** A Safe counts its transactions in its slot 5. */
   const setSafeNonce = (address: Address, n: number) =>
     slot(address, toHex(5, { size: 32 }), toHex(n));
@@ -476,6 +488,7 @@ export async function startLocal4663(
     makeSafe,
     makeRiggedSafe,
     execSafe,
+    execFile,
     setSafeNonce,
     stop: async () => {
       node.kill();

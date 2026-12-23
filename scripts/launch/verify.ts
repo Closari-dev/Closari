@@ -16,7 +16,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Address, type Hex, keccak256 } from "viem";
 import { deployValues } from "./code.ts";
-import { type Deployment, readDeployment } from "./deploy.ts";
+import { type Deployment, git, readDeployment } from "./deploy.ts";
 import { DEPLOYED_PATH } from "./files.ts";
 import { buildFolder, buildPlain } from "./forge.ts";
 import { codeHashes, committedHashes, hashProblems } from "./hashes.ts";
@@ -24,7 +24,7 @@ import { type CompleteManifest, readManifest } from "./input.ts";
 import { runCommand } from "./open.ts";
 import { CONTRACTS_DIR, predict, samePrediction } from "./predict.ts";
 import { type DeployStep, mainSteps, stakingSteps, stepInput } from "./progress.ts";
-import { complain, say } from "./terminal.ts";
+import { complain, oneLine, say } from "./terminal.ts";
 
 const SOURCIFY = "https://sourcify.dev/server";
 const CHAIN = 4663;
@@ -180,6 +180,31 @@ export function compileProblem(request: Request, solc: string): string | null {
     : "it compiles to other code than the deploy sends";
 }
 
+/**
+ * The code does not show a comment, so the compiler's proof says nothing about them: what is sent has to be what everybody can
+ * read in the commit of the deploy. The records of the deploy came later, and are no sources.
+ */
+export function sourcesProblem(
+  commits: readonly string[],
+  run: (...args: string[]) => string = git,
+): string | null {
+  const back = "Publish from a clean checkout of the commit that added the deploy's record";
+  if (run("status", "--porcelain") !== "") return `files are changed or not committed. ${back}`;
+  for (const commit of commits) {
+    if (!/^[0-9a-f]{40}$/.test(commit)) return "the record of the deploy names no commit";
+    const paths = ["contracts", "bun.lock", ":(exclude)contracts/deployments"];
+    let changed: string;
+    try {
+      changed = run("diff", "--name-only", commit, "HEAD", "--", ...paths);
+    } catch {
+      return `this checkout does not have the commit of the deploy, ${commit}: fetch it`;
+    }
+    if (changed !== "")
+      return `contracts/ is not as in the commit of the deploy, ${commit}: ${changed.split("\n").slice(0, 3).join(", ")}. ${back}`;
+  }
+  return null;
+}
+
 // --------------------------------------------------------------------------------------------------------------- the services
 
 export type Http = (url: string, init?: RequestInit) => Promise<Response>;
@@ -198,21 +223,33 @@ const HTTP: Http = (url, init) => fetch(url, { ...init, signal: AbortSignal.time
  * may say "match" where it could not say "exact_match": both the creation and the runtime code are the same then.
  */
 export function sourcify(http: Http = HTTP, { tries, waitMs }: Patience = PATIENCE): Service {
-  const matched = async (at: Address): Promise<string | null> => {
-    const fields = "creationMatch,runtimeMatch";
+  const matched = async ({ at, input }: Request): Promise<string | null> => {
+    const fields = "creationMatch,runtimeMatch,sources";
     const response = await http(`${SOURCIFY}/v2/contract/${CHAIN}/${at}?fields=${fields}`);
     if (response.status === 404) return "it does not know the contract";
     if (!response.ok) return `it answers ${response.status}`;
-    const found = (await response.json()) as Record<string, string | null>;
-    const open = ["creationMatch", "runtimeMatch"].filter(
-      (k) => !/^(exact_)?match$/.test(found[k] ?? ""),
+    const found = (await response.json()) as Record<"creationMatch" | "runtimeMatch", unknown> & {
+      sources?: Record<string, { content?: string }> | null;
+    };
+    const open = (["creationMatch", "runtimeMatch"] as const).filter(
+      (k) => !/^(exact_)?match$/.test(String(found[k])),
     );
-    return open.length ? `the sources are there, but it reports no ${open.join(" and no ")}` : null;
+    if (open.length) return `the sources are there, but it reports no ${open.join(" and no ")}`;
+    // Comments and names of files change no code, so somebody else can have published other sources that match as well.
+    const theirs = found.sources ?? {};
+    const other = [...new Set([...Object.keys(input.sources), ...Object.keys(theirs)])].filter(
+      (path) => theirs[path]?.content !== input.sources[path]?.content,
+    );
+    const more = other.length > 3 ? ` and ${other.length - 3} more` : "";
+    return other.length
+      ? `IT HAS OTHER SOURCES for this address than ours: ${other.slice(0, 3).map(oneLine).join(", ")}${more}. Look at them: somebody else may have published them`
+      : null;
   };
   return {
     name: "Sourcify",
     publish: async (request) => {
-      if ((await matched(request.at)) === null) return null;
+      const before = await matched(request);
+      if (before === null || before.startsWith("IT HAS OTHER SOURCES")) return before;
       const { input, compilerVersion, identifier, transaction } = request;
       const sent = await http(`${SOURCIFY}/v2/verify/${CHAIN}/${request.at}`, {
         method: "POST",
@@ -237,7 +274,7 @@ export function sourcify(http: Http = HTTP, { tries, waitMs }: Patience = PATIEN
           error?: { customCode: string; message: string } | null;
         };
         if (!job.isJobCompleted) continue;
-        return job.error ? `${job.error.customCode}: ${job.error.message}` : matched(request.at);
+        return job.error ? `${job.error.customCode}: ${job.error.message}` : matched(request);
       }
       return "it has not answered yet: run the command again in some minutes";
     },
@@ -350,6 +387,11 @@ if (import.meta.main) {
         throw new Error(
           "the sources are published after the deploy: there is no record of one yet",
         );
+      if (parsed.send && record) {
+        const commits = [record.commit, ...(record.staking ? [record.staking.commit] : [])];
+        const problem = sourcesProblem(commits);
+        if (problem) throw new Error(`nothing is sent: ${problem}`);
+      }
       await buildPlain(file ? "local" : "live", "http://127.0.0.1", () => {});
       const out = buildFolder(file ? "local" : "live", "plain");
       const other = hashProblems(codeHashes(out), committedHashes());

@@ -31,6 +31,7 @@ import {
   stillPending,
 } from "./post-config.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
+import { hashLines, readSafe } from "./safe-tx.ts";
 import { complain, say } from "./terminal.ts";
 import { makeTry, parseTry } from "./try-safe.ts";
 import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
@@ -236,9 +237,17 @@ export async function makeBatch(
   for (const line of batch.notes) print(line);
   print(`signed by       the ${from.role} multisig, ${from.address}`);
   print(`calls hash      ${callsHash(from.address, batch.transactions)}`);
+  // The Safe's next nonce. When something else waits in the app already, it gives a later one.
+  const { nonce, version } = await readSafe(client, from.address);
+  for (const line of hashLines(from.address, batch.transactions, nonce, version)) print(line);
   print(`file            ${files[0]}`);
-  print(`every signer    bun run launch:read ${files[0]}, and compare its lines with these`);
-  print("                Give them the calls hash on a call, or another way than the file");
+  print(`every signer    bun run launch:read ${files[0]} --nonce ${nonce}`);
+  print(
+    "                with the nonce that the app shows, and compares the lines with these. Give them the calls hash on",
+  );
+  print(
+    "                a call, or another way than the file. Then the safeTxHash in the app, and both hashes on the device",
+  );
   for (const [i, execute] of batch.later.entries()) {
     const wait = timelock.duration(batch.wait);
     const which = batch.later.length > 1 ? `, proposal ${i + 1} of ${batch.later.length}` : "";

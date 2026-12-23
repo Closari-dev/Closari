@@ -28,6 +28,7 @@ import { PINNED } from "./input.ts";
 import { isPlaceholder, type LaunchManifest, loadManifest } from "./manifest.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 import { checkCreation } from "./safe.ts";
+import { hashLines, readSafe, type SafeVersion } from "./safe-tx.ts";
 import { inWords } from "./words.ts";
 
 const FILE = "launch/try.json";
@@ -57,7 +58,10 @@ export function tryCalls(safe: Address): Call[] {
 export const trySteps = (safe: Address): string[] => [
   `1. In the app of ${safe}, "Transaction Builder" opens the file without a warning and lists two transactions.`,
   `2. One sends 0 ETH to ${safe}. The other one calls approve on ${PINNED.usdg.address} (USDG) with the amount 0.`,
-  "3. After signing and executing, the history shows one transaction with both calls, a success, and no balance has changed.",
+  '3. Before anybody signs: in the app, open the transaction and its tab "Hashes". The nonce and safeTxHash are the ones above, character by character.',
+  "4. The hardware wallet shows the domain hash and the message hash. Both are the ones above. If one is not, nobody signs, and you tell the team: that is what this practice is for.",
+  "5. Whoever executes compares the safeTxHash once more, right before.",
+  "6. After executing, the history shows one transaction with both calls, a success, and no balance has changed.",
 ];
 
 const ownersAbi = parseAbi([
@@ -109,6 +113,7 @@ export async function makeTry(
       "LAUNCH_MANIFEST is not set: make sure yourself that this is none of the three multisigs. The deploy refuses one that was used",
     );
   const transactions = tryCalls(safe);
+  let known: { nonce: bigint; version: SafeVersion | null } = { nonce: 0n, version: null };
   if (env.RPC_4663) {
     const client = createPublicClient({ transport: http(env.RPC_4663) }) as PublicClient;
     const chainId = await client.getChainId();
@@ -117,6 +122,7 @@ export async function makeTry(
     if (fault) throw new Error(`${safe}: ${fault}. The deploy would refuse such a multisig`);
     for (const { to, data } of transactions) await client.call({ account: safe, to, data });
     print("the deploy's check of a multisig's creation accepts this Safe");
+    known = await readSafe(client, safe);
     if (multisigs) {
       const { named, open } = signersOf(multisigs);
       const twins = await twinsOf(client, safe, named);
@@ -137,6 +143,11 @@ export async function makeTry(
   for (const line of words) print(line);
   print(`file            contracts/${FILE}`);
   print(`calls hash      ${callsHash(safe, transactions)}`);
+  if (!known.version) print("The Safe's version decides which of these hashes the app shows:");
+  for (const line of hashLines(safe, transactions, known.nonce, known.version)) print(line);
+  print(
+    `every signer    bun run launch:read contracts/${FILE} --nonce ${known.nonce} --no-manifest`,
+  );
   for (const line of trySteps(safe)) print(line);
   return `contracts/${FILE}`;
 }

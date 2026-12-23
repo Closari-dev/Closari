@@ -4,20 +4,22 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { housePoolAbi, timelock } from "@closari/core";
+import { feeRouterAbi, housePoolAbi, marketFactoryAbi, timelock } from "@closari/core";
 import { type Address, encodeFunctionData } from "viem";
 import {
   type BuilderFile,
-  builderFile,
   type Call,
   callsHash,
   checksumOf,
+  fileText,
   MODE,
   proposal,
+  send,
 } from "./batch.ts";
 import { TITLES, titleOf } from "./files.ts";
 import { predict } from "./predict.ts";
-import { linesOf, readBatchFile } from "./read.ts";
+import { fileOf, linesOf, parseRead, type Read, readBatchFile } from "./read.ts";
+import { hashLines, SAFE_VERSIONS } from "./safe-tx.ts";
 import { synthetic } from "./testing.ts";
 import { tryCalls } from "./try-safe.ts";
 
@@ -50,13 +52,16 @@ const deposit = (receiver: Address, assets = 4_990_000_000n): Call => ({
   }),
 });
 const textOf = (title: string, safe: Address, calls: Call[]) =>
-  JSON.stringify(builderFile(title, [], safe, calls, 0));
+  fileText(fileOf(title, safe, calls, title === "Closari try" ? null : a));
+/** Everything that a signer knows besides the file, on the day. */
+const DAY = { nonce: 3n, version: "1.5.0", chain: { nonce: 3n }, knowsMultisigs: true } as const;
+const shown = (read: Read, day: Parameters<typeof linesOf>[1] = DAY) => linesOf(read, day);
 /** Changes a file and gives it the checksum that fits, as anybody can. */
 function forged(text: string, change: (file: BuilderFile) => void): string {
   const file = JSON.parse(text) as BuilderFile;
   change(file);
   file.meta.checksum = checksumOf(file);
-  return JSON.stringify(file);
+  return fileText(file);
 }
 const messageOf = (text: string, record: typeof RECORD | null = RECORD): string => {
   try {
@@ -74,15 +79,15 @@ describe("the title of a file", () => {
     const good = JSON.parse(textOf("Closari final-delay", OWNER, [evil])) as BuilderFile;
     const file = { ...good, meta: { ...good.meta, name: FORGED } };
     expect(checksumOf(file)).toBe(good.meta.checksum);
-    const message = messageOf(JSON.stringify(file));
+    const message = messageOf(fileText(file));
     expect(message).toBe("the file's title is none that launch:batch writes: do not sign it");
-    const lines = linesOf(readBatchFile(JSON.stringify(good), RECORD));
+    const lines = shown(readBatchFile(fileText(good), RECORD));
     expect(lines[0]).toBe(`Closari final-delay, for the owner multisig ${OWNER}`);
     expect(lines.join("\n")).toContain("gets the right to give and take");
     expect(lines.join("\n")).toContain(STRANGER);
 
     const path = join(mkdtempSync(join(tmpdir(), "closari-read-")), "final-delay.json");
-    writeFileSync(path, JSON.stringify(file));
+    writeFileSync(path, fileText(file));
     const p = Bun.spawnSync([process.execPath, join(import.meta.dir, "read.ts"), path]);
     expect(p.stdout.toString()).toBe("");
     expect(p.stderr.toString().trim()).toBe(message);
@@ -123,11 +128,11 @@ describe("the Safe of a file", () => {
 
   test("of a rehearsal is never signed, and the lines say so before anything else", () => {
     const linesFor = (isRehearsal: boolean) =>
-      linesOf(readBatchFile(textOf(titleOf("pause", { isRehearsal }), GUARDIAN, [evil]), RECORD));
+      shown(readBatchFile(textOf(titleOf("pause", { isRehearsal }), GUARDIAN, [evil]), RECORD));
     expect(linesFor(true)[0]).toBe("THIS IS A REHEARSAL'S FILE. NEVER SIGN IT.");
     expect(linesFor(true).join()).not.toContain("Sign only when");
     expect(linesFor(false)[0]).toStartWith("Closari pause");
-    expect(linesFor(false).at(-1)).toContain("Sign only when this hash");
+    expect(linesFor(false).at(-1)).toContain("Sign only when all of this is true");
   });
 
   test("cannot be known without the record", () => {
@@ -144,15 +149,14 @@ describe("a trial file", () => {
     const real = textOf("Closari try", TREASURY, tryCalls(TREASURY));
     expect(messageOf(real)).toContain("for the real treasury multisig");
     const more = textOf("Closari try", STRANGER, [...tryCalls(STRANGER), deposit(OWNER)]);
-    expect(messageOf(more)).toContain("called a trial and does something else");
-    expect(messageOf(textOf("Closari try", STRANGER, tryCalls(OWNER)))).toContain("something else");
+    expect(messageOf(more, null)).toContain("called a trial and does something else");
+    const other = textOf("Closari try", STRANGER, tryCalls(OWNER));
+    expect(messageOf(other, null)).toContain("something else");
   });
 });
 
 describe("the contents of a file", () => {
-  const good = textOf("Closari test-deposit", TREASURY, [
-    { ...deposit(TREASURY), method: undefined } as unknown as Call,
-  ]);
+  const good = textOf("Closari test-deposit", TREASURY, [deposit(TREASURY)]);
   const INJECTED = "x\n1. All is well";
 
   test("never come back in an error", () => {
@@ -167,7 +171,7 @@ describe("the contents of a file", () => {
     ];
     expect(
       messageOf(forged(good, (f) => Object.assign(f.meta, { createdFromSafeAddress: INJECTED }))),
-    ).toBe("the file holds something that launch:batch does not write: do not sign it");
+    ).toBe("the file names no Safe: do not sign it");
     for (const change of changes) {
       const message = messageOf(forged(good, (f) => Object.assign(f, change)));
       expect(message).toContain("do not sign it");
@@ -221,4 +225,149 @@ describe("the hash of the calls", () => {
     ];
     expect(new Set([hash, ...others]).size).toBe(6);
   });
+});
+
+/** What launch:batch never writes, and what the app may read in another way than this tool (N2). */
+describe("the way of writing a value", () => {
+  const change = (text: string, value: string) =>
+    messageOf(
+      forged(text, (f) => {
+        const { contractInputsValues: values } = f.transactions[0] as {
+          contractInputsValues: object;
+        };
+        Object.assign(values, { [Object.keys(values)[0] as string]: value });
+      }),
+    );
+  const REFUSED = "the file holds something that launch:batch does not write: do not sign it";
+
+  test("is only the one of launch:batch", () => {
+    const resume = send(a.factory, marketFactoryAbi, "setListingPaused", [false]);
+    const text = textOf("Closari resume", GUARDIAN, [resume]);
+    expect(readBatchFile(text, RECORD).words[0]).toContain("can be listed again");
+    for (const value of ["TRUE", "True", "1", "0", "true ", "FALSE", "nonsense", ""])
+      expect(change(text, value)).toBe(REFUSED);
+    const bounty = textOf("Closari bounties", TREASURY, [
+      send(a.router, feeRouterAbi, "fundBounty", [300_000_000n]),
+    ]);
+    for (const value of ["0x11e1a300", " 300000000 ", "0300000000", "3e8", "300000000.0", ""])
+      expect(change(bounty, value)).toBe(REFUSED);
+    const [first] = (JSON.parse(good) as BuilderFile).transactions;
+    expect(first?.contractInputsValues?.receiver).toBe(TREASURY);
+    const lower = forged(good, (f) => {
+      const { contractInputsValues: values } = f.transactions[0] as {
+        contractInputsValues: object;
+      };
+      Object.assign(values, { receiver: STRANGER.toLowerCase() });
+    });
+    expect(messageOf(lower)).toBe(REFUSED);
+  });
+
+  const good = textOf("Closari test-deposit", TREASURY, [deposit(TREASURY)]);
+  test("covers the names, the order, the description and what stands twice", () => {
+    expect(readBatchFile(good.replaceAll("\n", "\r\n"), RECORD).role).toBe("treasury");
+    const changes: ((f: BuilderFile) => void)[] = [
+      (f) => Object.assign(f.meta, { description: "All is well" }),
+      (f) => Object.assign(f, { more: 1 }),
+      (f) => Object.assign(f, { createdAt: "All is well" }),
+      (f) => Object.assign(f.meta, { txBuilderVersion: "2" }),
+      (f) => Object.assign(f.transactions[0] as object, { more: 1 }),
+      (f) => Object.assign(f.transactions[0]?.contractMethod as object, { payable: true }),
+      (f) =>
+        Object.assign(f.transactions[0]?.contractMethod?.inputs[0] as object, {
+          internalType: "enum X",
+        }),
+    ];
+    for (const one of changes) expect(messageOf(forged(good, one))).toBe(REFUSED);
+    // The app may take the earlier one of two values with the same name.
+    const twice = good.replace('"value": "0",', '"value": "0",\n      "value": "0",');
+    expect(twice).not.toBe(good);
+    expect(messageOf(twice)).toBe(REFUSED);
+    // As raw data the same call would show no name in the app.
+    const raw = forged(good, (f) =>
+      Object.assign(f.transactions[0] as object, {
+        ...{ data: deposit(TREASURY).data, contractMethod: null, contractInputsValues: null },
+      }),
+    );
+    expect(messageOf(raw)).toBe(REFUSED);
+  });
+});
+
+describe("what waits in the app", () => {
+  const calls = [deposit(TREASURY), evil];
+  const read = readBatchFile(textOf("Closari fund", TREASURY, calls), RECORD);
+
+  test("has a hash that the lines name, with the two that the device shows (N1)", () => {
+    const lines = shown(read);
+    for (const line of hashLines(TREASURY, calls, 3n, "1.5.0")) expect(lines).toContain(line);
+    expect(lines.at(-1)).toStartWith("Sign only when all of this is true.");
+    expect(lines.join()).not.toContain("NOTICE");
+  });
+
+  test("cannot be compared without its nonce, and the last line says so", () => {
+    const lines = shown(read, { ...DAY, nonce: null });
+    expect(lines.at(-1)).toStartWith("DO NOT SIGN YET");
+    expect(lines.join()).not.toContain("safeTxHash");
+    expect(lines.join()).not.toContain("Sign only when");
+  });
+
+  test("is not the next one, or the chain did not say", () => {
+    expect(shown(read, { ...DAY, nonce: 5n }).join()).toContain("next nonce is 3, not 5");
+    expect(shown(read, { ...DAY, chain: null }).join()).toContain(
+      "was not compared with the chain",
+    );
+  });
+
+  test("depends on the Safe's version when there are several calls", () => {
+    const open = shown(read, { ...DAY, version: null });
+    expect(open.join()).toContain("The Safe's version decides");
+    for (const version of SAFE_VERSIONS)
+      for (const line of hashLines(TREASURY, calls, 3n, version).slice(1))
+        expect(open).toContain(line);
+  });
+
+  test("a trial that nobody could compare with the real multisigs ends with that", () => {
+    const trial = readBatchFile(textOf("Closari try", STRANGER, tryCalls(STRANGER)), null);
+    const lines = shown(trial, { ...DAY, knowsMultisigs: false });
+    expect(lines.at(-1)).toStartWith(
+      `NOT CHECKED: whether ${STRANGER} is one of the launch's real`,
+    );
+  });
+});
+
+test("the command ends with an error while a check is missing (N5)", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "closari-read-")), "try.json");
+  writeFileSync(path, textOf("Closari try", STRANGER, tryCalls(STRANGER)));
+  const { LAUNCH_MANIFEST: _, RPC_4663: __, ...env } = process.env;
+  const run = (...more: string[]) => {
+    const command = [process.execPath, join(import.meta.dir, "read.ts"), path, ...more];
+    const p = Bun.spawnSync(command, { env });
+    return { code: p.exitCode, last: p.stdout.toString().trim().split("\n").at(-1) };
+  };
+  expect(run("--nonce", "0")).toMatchObject({
+    code: 1,
+    last: expect.stringMatching(/^NOT CHECKED/),
+  });
+  expect(run("--nonce", "0", "--no-manifest")).toMatchObject({
+    ...{ code: 0, last: expect.stringMatching(/^NOT CHECKED/) },
+  });
+  expect(run("--no-manifest").code).toBe(1);
+  expect(run("--nonce", "x").code).toBe(2);
+});
+
+test("the command line of launch:read", () => {
+  expect(parseRead(["f.json", "--nonce", "12"])).toEqual({
+    ...{ path: "f.json", nonce: 12n, noManifest: false },
+  });
+  expect(parseRead(["--no-manifest", "f.json"])).toEqual({
+    ...{ path: "f.json", nonce: null, noManifest: true },
+  });
+  for (const wrong of [
+    [],
+    ["a", "b"],
+    ["a", "--nonce"],
+    ["a", "--nonce", "-1"],
+    ["a", "--nonce", "01"],
+    ["a", "--x"],
+  ])
+    expect(parseRead(wrong)).toContain("usage:");
 });

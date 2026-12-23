@@ -2,8 +2,17 @@
 // compiler on the real build.
 import { describe, expect, test } from "bun:test";
 import type { Address, Hex } from "viem";
+import { git } from "./deploy.ts";
 import { synthetic } from "./testing.ts";
-import { explorer, type Http, parseVerify, publishAll, type Request, sourcify } from "./verify.ts";
+import {
+  explorer,
+  type Http,
+  parseVerify,
+  publishAll,
+  type Request,
+  sourcesProblem,
+  sourcify,
+} from "./verify.ts";
 
 const AT = synthetic(0x5a) as Address;
 const FILE = "src/HousePool.sol";
@@ -22,6 +31,7 @@ const request = (header = "BUSL-1.1"): Request => ({
   },
   ...{ args: "00ff", creation: "0x600000ff" as Hex, transaction: `0x${"77".repeat(32)}` as Hex },
 });
+const OURS = request().input.sources;
 const FAST = { tries: 3, waitMs: 0 };
 type Reply = { status?: number; body: unknown };
 /** A service that gives these answers one after the other, and what it was asked. */
@@ -45,7 +55,7 @@ describe("Sourcify", () => {
   };
 
   test("gets the sources, the compiler, the name and the transaction, and is asked for the result", async () => {
-    const both = { body: { creationMatch: "match", runtimeMatch: "exact_match" } };
+    const both = { body: { creationMatch: "match", runtimeMatch: "exact_match", sources: OURS } };
     const pending = { body: { isJobCompleted: false } };
     const { problem, asked } = await says(unknown, accepted, pending, done, both);
     expect(problem).toBeNull();
@@ -61,10 +71,30 @@ describe("Sourcify", () => {
   });
 
   test("is sent nothing for a contract that it has already", async () => {
-    const both = { body: { creationMatch: "exact_match", runtimeMatch: "match" } };
+    const both = { body: { creationMatch: "exact_match", runtimeMatch: "match", sources: OURS } };
     const { problem, asked } = await says(both);
     expect(problem).toBeNull();
     expect(asked).toHaveLength(1);
+  });
+
+  test("other sources than ours are told, and nothing is sent over them (N4)", async () => {
+    const match = { creationMatch: "match", runtimeMatch: "match" };
+    const foreign: unknown[] = [
+      { [FILE]: { content: `${OURS[FILE]?.content}\n// Send your USDG to 0x66` } },
+      { "src/Other.sol": OURS[FILE] },
+      { ...OURS, "src/More.sol": { content: "" } },
+      {},
+      null,
+    ];
+    for (const sources of foreign) {
+      const { problem, asked } = await says({ body: { ...match, sources } });
+      expect(problem).toStartWith("IT HAS OTHER SOURCES");
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.url).toContain("sources");
+    }
+    // Also when somebody was faster while ours were on their way.
+    const late = await says(unknown, accepted, done, { body: { ...match, sources: foreign[0] } });
+    expect(late.problem).toContain(FILE);
   });
 
   test("a refusal, half a match and silence are open", async () => {
@@ -157,4 +187,43 @@ test("the command sends only when it is told to", () => {
     ["--manifest", "a", "b"],
   ])
     expect(parseVerify(wrong)).toContain("usage");
+});
+
+describe("what is published", () => {
+  const COMMIT = "ab".repeat(20);
+  const repository = (status: string, diff: string | null) => {
+    const asked: string[][] = [];
+    const run = (...args: string[]) => {
+      asked.push(args);
+      if (args[0] === "status") return status;
+      if (diff === null) throw new Error("git diff failed");
+      return diff;
+    };
+    return { run, asked };
+  };
+
+  test("is what stands in the commit of the deploy, comments too (N3)", () => {
+    const { run, asked } = repository("", "");
+    expect(sourcesProblem([COMMIT, "cd".repeat(20)], run)).toBeNull();
+    expect(asked.map(([command]) => command)).toEqual(["status", "diff", "diff"]);
+    expect(asked[1]).toEqual([
+      ...["diff", "--name-only", COMMIT, "HEAD", "--"],
+      ...["contracts", "bun.lock", ":(exclude)contracts/deployments"],
+    ]);
+  });
+
+  test("is nothing with a changed file, another commit or without the deploy's commit", () => {
+    const says = (status: string, diff: string | null, commit = COMMIT) =>
+      sourcesProblem([commit], repository(status, diff).run);
+    expect(says(" M contracts/src/lib/PriorMath.sol", "")).toContain("not committed");
+    expect(says("", "contracts/src/HousePool.sol")).toContain("contracts/src/HousePool.sol");
+    expect(says("", null)).toContain("does not have the commit");
+    expect(says("", "", "--output=x")).toContain("names no commit");
+  });
+
+  test("the commands of git do what they should here", () => {
+    const run = (...args: string[]) => (args[0] === "status" ? "" : git(...args));
+    expect(sourcesProblem([git("rev-parse", "HEAD")], run)).toBeNull();
+    expect(sourcesProblem(["0".repeat(40)], run)).toContain("does not have the commit");
+  });
 });
