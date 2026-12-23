@@ -65,8 +65,10 @@ export class ApiError extends Error {
     readonly code: ApiCode,
     readonly details?: Record<string, unknown>,
     readonly retryAfter?: number,
+    /** A fixed text of copy/ that says more than the code's own. */
+    message: string = ERROR_MESSAGES[code],
   ) {
-    super(ERROR_MESSAGES[code]);
+    super(message);
     this.name = "ApiError";
   }
 }

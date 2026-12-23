@@ -1,5 +1,5 @@
 -- The API's alerts and state get tables of their own, so that the API needs no right to write the indexer's: whoever
--- breaks into the public API could otherwise move the timelock watch's position, resolve its alerts or lock its table
+-- breaks into the public API could otherwise move the timelock watch's position, resolve its alerts or lock its table.
 -- The rights themselves are in grants.sql, which migrate() applies after this.
 CREATE TABLE "api_alerts" (
 	"key" text PRIMARY KEY NOT NULL,
