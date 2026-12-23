@@ -22,13 +22,14 @@ PASSWORDS=$ENVS/postgres # root only: the services get theirs in DATABASE_URL
 site_built() {
   local dist=$REPO/apps/site/dist
   [ -s "$dist/security-headers.conf" ] && [ -s "$dist/index.html" ] && [ -d "$dist/assets" ] || return 1
-  [ ! -e "$DEPLOYED" ] || { [ -n "$(deployed_factory)" ] && grep -rqi --include='*.js' "$(deployed_factory)" "$dist/assets"; }
+  [ -n "$(deployed_factory)" ] && grep -rqi --include='*.js' "$(deployed_factory)" "$dist/assets"
 }
 step "What must hold"
 need "the checkout $REPO" test -d "$REPO/.git"
 need "the dependencies are installed" test -d "$REPO/node_modules"
 need "$BUN" test -x "$BUN"
-need "the site build in $REPO/apps/site/dist" site_built
+# Before the contracts are deployed there is no factory to build the site for: everything else is prepared all the same.
+if [ -e "$DEPLOYED" ]; then need "the site build for the deployed factory in $REPO/apps/site/dist" site_built; fi
 need "$ROLES" test -s "$ROLES"
 need "Docker" docker info
 if [ ${#PROBLEMS[@]} -gt 0 ] && [ "$DRY" = 0 ]; then die "nothing was changed"; fi
@@ -49,19 +50,6 @@ run chmod -R go-w "$REPO" "$MAIN/bin"
 
 # An env file from its section of production.env.example ("# ===== <name>.env").
 section() { awk -v want="# ===== $1.env" '/^# =====/ { on = ($0 == want) } on' "$HERE/production.env.example"; }
-# Replaces or appends KEY=value. The value passes through shell builtins only, never through an argument list that other
-# users of the host could read.
-set_env() {
-  local f=$ENVS/$1.env t
-  if [ "$DRY" = 1 ]; then say "  would set $2 in $f"; return 0; fi
-  t=$(umask 077 && mktemp "$f.XXXXXX")
-  # 1: no other line, which is fine. Anything else is a file that could not be read, and must not be replaced.
-  { grep -v "^$2=" "$f" || [ $? = 1 ]; printf '%s=%s\n' "$2" "$3"; } >"$t"
-  chown root:closari "$t"
-  chmod 640 "$t"
-  mv "$t" "$f"
-}
-
 step "Env files, root:closari 640; one that exists is kept"
 for s in "${SERVICES[@]}"; do
   if [ -e "$ENVS/$s.env" ]; then say "  $ENVS/$s.env exists"; continue; fi
@@ -102,6 +90,31 @@ for s in indexer api; do
   set_env "$s" DATABASE_URL "postgres://closari_$s:$(cat "$PASSWORDS/$s" 2>/dev/null || true)@127.0.0.1:$PG_PORT/closari"
 done
 
+# Made here, so that nobody has to handle them. They hold gas money only and have no role: a lost one is replaced by a new one. Only
+# a line that is there and empty gets a key. One that has a value is never touched, and one that was taken out stays out.
+gas_key() {
+  local env=$1 name=$2 who=$3 line key address
+  if [ "$DRY" = 1 ]; then say "  would make $name in $env.env if its line is empty, and print the address"; return 0; fi
+  line=$(grep "^$name=" "$ENVS/$env.env" | tail -n 1) || [ -r "$ENVS/$env.env" ] || die "$ENVS/$env.env cannot be read"
+  case $line in
+    "") say "  $who: no $name in $env.env, so it gets none"; return 0 ;;
+    "$name=")
+      key=0x$(openssl rand -hex 32)
+      [ ${#key} = 66 ] || die "openssl made no key"
+      set_env "$env" "$name" "$key"
+      ;;
+    *) key=${line#*=} ;;
+  esac
+  # The key goes in on stdin. systemd-run and not runuser, which would stay in this shell's folder: closari may not be able to open it.
+  address=$(printf '%s' "$key" | systemd-run --quiet --wait --pipe --collect -p User=closari -p WorkingDirectory="$REPO" \
+    "$BUN" run "$REPO/apps/keeper/scripts/address-of.ts") ||
+    die "$name in $env.env is not a private key"
+  say "  $who: $address"
+}
+step "The gas keys of the keeper and the relayer; these addresses need ETH on chain 4663"
+gas_key keeper KEEPER_PRIVATE_KEY "keeper "
+gas_key api RELAYER_PRIVATE_KEY "relayer"
+
 step "The deployment's addresses"
 if [ -s "$DEPLOYED" ]; then
   for s in indexer api keeper; do set_env "$s" FACTORY_ADDRESS "$(deployed_factory)"; done
@@ -128,16 +141,19 @@ for u in closari-backup@.service closari-backup-nightly.timer closari-backup-wee
 done
 run systemctl daemon-reload
 
-step "The site and nginx's files for mainnet; nothing serves them until the switch"
-run rm -rf "$WEB.new"
-run cp -r "$REPO/apps/site/dist" "$WEB.new"
-run rm -rf "$WEB.old"
-if [ "$DRY" = 1 ] || [ -d "$WEB" ]; then run mv "$WEB" "$WEB.old"; fi
-run mv "$WEB.new" "$WEB"
+step "nginx's files and the site for mainnet; nothing serves them until the switch"
 run install -m 644 "$HERE/nginx-locations.conf" "$NGX/mainnet/locations.conf"
-run install -m 644 "$REPO/apps/site/dist/security-headers.conf" "$NGX/mainnet/headers.conf"
-run ln -sfn "$WEB" "$NGX/mainnet/site"
+if [ "$DRY" = 1 ] || [ -e "$DEPLOYED" ]; then
+  run rm -rf "$WEB.new"
+  run cp -r "$REPO/apps/site/dist" "$WEB.new"
+  run rm -rf "$WEB.old"
+  if [ "$DRY" = 1 ] || [ -d "$WEB" ]; then run mv "$WEB" "$WEB.old"; fi
+  run mv "$WEB.new" "$WEB"
+  run install -m 644 "$REPO/apps/site/dist/security-headers.conf" "$NGX/mainnet/headers.conf"
+  run ln -sfn "$WEB" "$NGX/mainnet/site"
+else
+  say "  no contracts yet: the site comes when this runs again after the deploy"
+fi
 
 step "Done"
-say "Fill in the empty keys of $ENVS/*.env (never in a command's arguments), set up the backup and let both kinds run once"
-say "(infra/README.md, \"Backups\"). Then switch-to-mainnet.sh --dry-run says what is still missing."
+say "What is left is in infra/runbook-host.md. switch-to-mainnet.sh --dry-run names everything that is still missing."

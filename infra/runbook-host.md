@@ -1,0 +1,269 @@
+# Host runbook
+
+What is done on the server for the launch on Monday 2026-12-28. The contracts' side is `infra/runbook-launch.md`; the two meet at three points, **A**, **B** and **C**. How the parts work, and why, is in `infra/README.md`, "Mainnet on the shared host". The step numbers are the same there.
+
+New York is UTC-5 on these days. `<host>` is the server as ssh knows it, `<domain>` the site's name. On the server, once for each terminal:
+
+    H=/opt/closari-mainnet/repo/infra/shared-host/production
+
+**Rules**
+
+1. A step that does not print what stands under *Good* stops here until its row under [When a step fails](#when-a-step-fails) is done.
+2. No key, webhook address or RPC address in a command, a chat or a screenshot. They are typed into an editor or into `enter-secrets.sh`.
+3. `prepare-mainnet.sh`, `switch-to-mainnet.sh` and `switch-to-devnet.sh` have a `--dry-run` that changes nothing.
+
+## When
+
+| ET | UTC | What | Who |
+| --- | --- | --- | --- |
+| Thu 24 or Fri 25 | | Steps 1 to 6, beside the running test network. Not on Thursday 12:55 to 15:30 ET (17:55 to 20:30 UTC): the test network settles its early close | host |
+| after step 3 | | **A.** The addresses of the keeper and the relayer go into the launch manifest and to whoever sends the ETH | host → launch |
+| by Sat 26 evening | | ETH is in both wallets. The commit to launch is final and green | user, launch |
+| Sun 27, after the deploy is checked | after 15:00 | **B.** `4663.json` and the site build come to the host: step 7 | launch → host |
+| Sun, after the money is in the pool | | Steps 8 to 10: the switch | host |
+| Sun, after step 10 | | **C.** `"health":"ok"` lets the launch go on: the guardian resumes listing | host → launch |
+| **Sun 20:00** | **Mon 01:00** | The feeds write again. By 20:20 ET nine markets are listed: [step 11](#11-sunday-2000-et-the-opening-listing) | host watches |
+| **Mon 08:30** | **Mon 13:30** | The last moment to list Monday | |
+| Mon 09:30 | Mon 14:30 | Trading ends | |
+| Mon 16:05 | Mon 21:05 | The keeper settles: [step 12](#12-monday) | host watches |
+| Mon 21:30 | Tue 02:30 | The nightly backup | |
+
+## Thursday or Friday, beside the test network
+
+Before step 1: `free -m` shows at least 1,000 MB under "available", and `df -h /` at least 10 GB. The mainnet database runs beside the test network's from step 3 on, with 512 MB at most.
+
+### 1. The vhost takes its parts from one link
+
+The vhost on the host is not the one in the repository:
+
+| On the host | What that means here |
+| --- | --- |
+| `/etc/nginx/sites-enabled/closari` is a link to the file in `sites-available` | Edit the file, never the link. Copies go to the home folder: nginx would load one in `sites-enabled` too |
+| The security headers are in `snippets/closari-security.conf`, included in four places | The devnet's `headers.conf` includes that snippet, so whoever changes it for the test network goes on as before. The four places take `active/headers.conf`: with the snippet, mainnet's pages would keep the test network's policy, and the browser would refuse the RPC of chain 4663. The `Cache-Control` lines stay where they are |
+| `location ^~ /testnet/` is in the vhost | It moves, and so do `/api/v1/stream`, `/api/` and, if it is there, `/mcp`. One that stays behind is there twice after the switch, and nginx refuses that |
+| The zones are in `conf.d/closari-testnet-zones.conf` | They stay: a zone cannot stand inside a server block, and the way back needs them |
+| `/opt/closari` is the test network | Nothing here writes to it. Mainnet is in `/opt/closari-mainnet` and `/var/www/closari-mainnet` |
+
+Two new files in the home folder, and nothing else yet:
+
+    V=/etc/nginx/sites-available/closari; N=/etc/nginx/closari
+    sudo cp -a $V ~/closari.vhost.before && rm -f ~/locations.conf
+    awk -v out="$HOME/locations.conf" -v N=$N '
+      !d && /^[ \t]*location[^{]*\/(api|mcp|testnet)/ { d = 1; n = 0 }
+      d { print > out; n += gsub(/\{/, "{") - gsub(/\}/, "}"); if (n <= 0) d = 0; next }
+      $1 == "root" && $2 == "/var/www/closari;" { print "    root " N "/active/site;"; print "    include " N "/active/locations.conf;"; next }
+      { gsub(/(\/etc\/nginx\/)?snippets\/closari-security\.conf/, N "/active/headers.conf"); print }' $V > ~/closari.vhost.new
+    grep -E '^[[:space:]]*location' ~/locations.conf; echo; grep -nE '^[[:space:]]*(root|location|include .*closari)' ~/closari.vhost.new
+
+*Good:* above the empty line `/api/v1/stream`, `/api/`, `/testnet/` and perhaps `/mcp`. Below it one `root .../active/site`, one `include .../active/locations.conf`, the site's own locations, and `include .../active/headers.conf` four times. *Otherwise* nothing has changed: correct the two files by hand. Then:
+
+    sudo install -d $N/devnet && sudo ln -sfn /var/www/closari $N/devnet/site && sudo ln -sfn devnet $N/active
+    echo 'include /etc/nginx/snippets/closari-security.conf;' | sudo tee $N/devnet/headers.conf
+    sudo install -m 644 ~/locations.conf $N/devnet/locations.conf && sudo install -m 644 ~/closari.vhost.new $V
+    sudo nginx -t && sudo systemctl reload nginx
+    sudo nginx -T 2>/dev/null | grep -cE '^[^#]*map .*[$]closari_connection_upgrade'
+
+*Good:* "test is successful" and, from the last line, `1`. With `0` the map that mainnet's locations use is missing: its line is in the head of `infra/shared-host/nginx-closari-api.conf`, and belongs into a file in `/etc/nginx/conf.d/`. From another computer everything is as before:
+
+    curl -sI https://<domain>/ | grep -io 'connect-src[^;]*'               # the same as before step 1
+    curl -s https://<domain>/api/v1/status | grep -o '"chainId":[0-9]*'    # "chainId":31337
+    curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<domain>/testnet/rpc -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'   # 200
+
+*Otherwise:* `sudo cp ~/closari.vhost.before /etc/nginx/sites-available/closari && sudo nginx -t && sudo systemctl reload nginx`. Do it at once, even when `nginx -t` failed and visitors see nothing: the next reload by anybody on this host would fail too.
+
+### 2. The checkout
+
+    sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin
+    git clone https://github.com/Closari-dev/Closari.git /opt/closari-mainnet/repo && cd /opt/closari-mainnet/repo && git checkout <commit> && bun install --frozen-lockfile
+    install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun && /opt/closari-mainnet/bin/bun --version
+
+*Good:* the version that `.bun-version` names. The commit can still change until Saturday: step 7 brings the final one.
+
+### 3. Prepare, and point A
+
+    sudo $H/prepare-mainnet.sh
+
+*Good:* it ends with "== Done", says "no contracts yet: the site comes when this runs again", and prints two lines:
+
+      keeper : 0x...
+      relayer: 0x...
+
+**Point A:** these two addresses go into the launch manifest and to whoever sends the ETH: 0.1 for the keeper, 0.01 for the relayer. The keys were made on the server, and nobody has to see them. It can be run again at any time: it keeps every key, password and setting that exists.
+
+Now mainnet's locations are on the host. This tries nginx with them, where only this command sees it:
+
+    sudo unshare -m sh -c 'N=/etc/nginx/closari; cp -a $N/mainnet /run/closari-try && cp $N/devnet/headers.conf /run/closari-try/ && mount --bind /run/closari-try $N/devnet && nginx -t'; sudo rm -r /run/closari-try
+
+*Good:* "test is successful". *Otherwise* it names the line. "duplicate location" is one that step 1 left in the vhost, and "unknown ... variable" is the map of step 1.
+
+### 4. The settings
+
+Yours, with `sudoedit /etc/closari/<file>.env`:
+
+| File | Key | Value |
+| --- | --- | --- |
+| `indexer`, `api`, `keeper` | `RPC_URL` | the archive RPC |
+| `indexer`, `keeper` | `RPC_URL_SECONDARY` | the chain's public RPC: another provider, so that they do not fail together |
+| `indexer` | `CONFIRMATIONS`, `REORG_WINDOW` | from the measurement of chain 4663 |
+| `indexer` | `LAUNCH_DATE` | `2026-12-28` |
+| `indexer` | `TIMELOCK_FINAL_DELAY_BY` | the manifest's `finalDelayBy` |
+| `mcp` | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,<domain>` |
+| `backup` | `BACKUP_TARGET` | `<user>@<backup host>:./` |
+
+`FACTORY_ADDRESS` and `START_BLOCK` stay empty until step 7. `TOKENS` in `keeper.env` names NVDA, TSLA and PLTR. It must always equal the stocks on the allow-list: a stock that is listed there and missing here is never listed by our keeper, and can hold up the others.
+
+The user's, in a terminal of their own. It asks for the webhook's address and for the public backup key, shows neither, and sends one test message:
+
+    ssh -t <host> sudo /opt/closari-mainnet/repo/infra/shared-host/production/enter-secrets.sh
+
+*Good:* "took the test message, and the address is saved", then "saved". **The user says that the message reached the phone, with a sound.**
+
+### 5. The wallets
+
+    for a in <keeper> <relayer>; do /opt/closari/toolchain/foundry/bin/cast balance --ether $a --rpc-url <public RPC>; done
+
+*Good:* 0.1 and 0.01, by Saturday evening. With less than 0.05 the keeper's own check stops the switch.
+
+### 6. The backup, and what is still missing
+
+Setup once: `infra/README.md`, "Backups", steps 2 to 4 (the packages, the ssh key, the other host's own key). Then both kinds, and the timers:
+
+    sudo systemctl start closari-backup@nightly && sudo systemctl start closari-backup@weekly && cat /var/lib/closari-backup/last-success
+    sudo systemctl enable --now closari-backup-nightly.timer closari-backup-weekly.timer
+
+*Good:* a line with the time, `closari-weekly-...dump.age` and its size. On the other host lie two files.
+
+**Try the way back of a backup now**, while nothing depends on it. The user, on the computer with the private key: `age -d -i closari-backup.key <the weekly file> | head -c 5` prints `PGDMP`.
+
+    sudo $H/switch-to-mainnet.sh --dry-run | grep MISSING
+
+*Good:* exactly these twelve lines, all of which step 7 brings. Anything else is missing now.
+
+      MISSING  contracts/deployments/4663.json (the mainnet deploy wrote it)
+      MISSING  the site build for chain 4663 in /var/www/closari-mainnet, with the deployed factory in it
+      MISSING  nginx: /etc/nginx/closari/mainnet/headers.conf
+      MISSING  nginx: the configuration with mainnet's files is valid
+      MISSING  indexer.env has a value for every key (empty: FACTORY_ADDRESS START_BLOCK)
+      MISSING  indexer.env names the deployed factory
+      MISSING  indexer.env starts at the deployment's block
+      MISSING  api.env has a value for every key (empty: FACTORY_ADDRESS)
+      MISSING  api.env names the deployed factory
+      MISSING  keeper.env has a value for every key (empty: FACTORY_ADDRESS START_BLOCK)
+      MISSING  keeper.env names the deployed factory
+      MISSING  keeper.env starts at the deployment's block
+
+## Sunday
+
+### 7. Point B: the contracts' record and the site
+
+On the server, when the final commit is another one than in step 2. The final commit is the one that was deployed (`"commit"` in `4663.json`), not the later one that adds this file to the repository:
+
+    cd /opt/closari-mainnet/repo && sudo git fetch origin && sudo git checkout <commit> && sudo /opt/closari-mainnet/bin/bun install --frozen-lockfile
+
+On the computer that deployed, in its checkout, after `launch:post-deploy` and `launch:code` have passed. On Windows in Git Bash, not in PowerShell:
+
+    FACTORY=$(bun -e 'console.log(require("./contracts/deployments/4663.json").addresses.factory)'); echo $FACTORY
+    VITE_CLOSARI_API_URL=https://<domain>/api VITE_CLOSARI_CHAIN_ID=4663 VITE_CLOSARI_RPC_URL=<public RPC> VITE_CLOSARI_FACTORY=$FACTORY bun run site:build:live && node apps/site/verification/bundle-check.mjs --mainnet
+    tar -cf ../closari-4663.tar contracts/deployments/4663.json apps/site/dist && sha256sum ../closari-4663.tar && scp ../closari-4663.tar <host>:
+
+*Good:* the factory is the one that everybody has on paper, and the bundle check passes. Then on the server. The checkout is mainnet's, not `/opt/closari/repo`:
+
+    sha256sum ~/closari-4663.tar
+    cd /opt/closari-mainnet/repo && { [ ! -e apps/site/dist ] || sudo mv apps/site/dist apps/site/dist.$(date +%s); } && sudo tar -xf ~/closari-4663.tar --no-same-owner && sudo $H/prepare-mainnet.sh
+
+*Good:* the same sum on both computers, "factory 0x..., block ..." with the same factory, and the two addresses of step 3 again. The test network's site is untouched: this one is in `/var/www/closari-mainnet`.
+
+### 8. Nothing is missing
+
+    sudo $H/switch-to-mainnet.sh --dry-run | grep -c MISSING
+
+*Good:* `0`. Only go on when the launch says that the pool has its money and listing is paused.
+
+### 9. The switch
+
+    sudo $H/switch-to-mainnet.sh
+
+It starts the database, makes a backup if the last one is older than 26 hours, and runs each service's own check: settings, chain, contracts, database, wallets. Then it asks for the chain id: type `4663`. From there it takes about a minute, in which the site and the test network are away.
+
+*Good:* "ok" before all four checks, "/etc/nginx/closari/active -> mainnet", "== Done".
+
+*Otherwise:* before the chain id is typed nothing has changed, and it says what is missing. After it, it says "the switch did not finish": correct the cause and run it again, or go back with `sudo $H/switch-to-devnet.sh`. Neither touches the contracts. While listing is paused, there is no hurry.
+
+### 10. Point C: the look from outside
+
+From another computer, up to five minutes after the switch:
+
+    curl -s https://<domain>/api/v1/status | head -c 40; echo                          # {"data":{"health":"ok","indexer":{"cursor
+    curl -s https://<domain>/api/v1/status | grep -o '"chainId":[0-9]*'                 # "chainId":4663
+    curl -s -o /dev/null -w '%{http_code}\n' https://<domain>/testnet/rpc               # 404
+    curl -sI https://<domain>/ | grep -io 'connect-src[^;]*'                            # names the public RPC of chain 4663
+
+And in a browser: the site has no banner of the test network, a wallet connects on Robinhood Chain, and the pool page shows the opening amount.
+
+**Point C:** `"health":"ok"` goes to the launch, whose guardian now resumes listing. The user starts the uptime check: `https://<domain>/api/v1/status` contains `"health":"ok"`, asked every minute, or as often as the provider's plan allows (`infra/README.md`, "The check from outside").
+
+### 11. Sunday 20:00 ET, the opening listing
+
+20:00 ET is 01:00 UTC on Monday.
+
+    sudo journalctl -u closari-mainnet-keeper -o cat -f | grep -E 'feeds rest|listDay|poolTooSmall|"level":"error"'
+
+*Good:* before the hour one line "the feeds rest, and the next listing waits for them", then for each stock "listDay retry" with `ReferenceStale` about every ten minutes, and no alert. By 20:20 ET three times "listDay sent". Then, from another computer, three markets for each stock:
+
+    curl -s 'https://<domain>/api/v1/markets?state=TRADING' | grep -o '"ticker":"[A-Z]*"' | sort | uniq -c      # 3 NVDA, 3 PLTR, 3 TSLA
+
+*Otherwise:* the last moment is Monday 08:30 ET (13:30 UTC). The keeper tries again every ten minutes at the latest, and what it says about the refusal is under [When a step fails](#when-a-step-fails).
+
+### 12. Monday
+
+| ET | UTC | What to see |
+| --- | --- | --- |
+| 09:30 | 14:30 | The site takes no more trades |
+| 16:05 to 16:20 | 21:05 to 21:20 | In the keeper's log: "settleClose sent" and "settle sent", three times each; "distribute sent" for every market with fees; nine "sweep sent"; then three "listDay sent" for Tuesday |
+| 16:30 | 21:30 | No alert `lateSettlement`. If it comes: anybody can settle until 18:00 ET (23:00 UTC), `infra/runbook-launch.md` |
+| 21:30 | Tue 02:30 | `cat /var/lib/closari-backup/last-success` shows the night's backup |
+
+**Alerts that are expected**
+
+- `tieZone` (warn), about every second day: a price ended so close to a strike that nobody can say on which side. Those markets are void and pay by their average price. Nothing is to be done.
+- `timelockProposed` (critical), whenever the team changes a setting. Compare it with what was announced.
+- `poolTooSmall` (critical), every week or two in the evening: the pool has lost enough that a stock finds no room. Top it up the same evening (`infra/runbook-launch.md`, "The pool's level"); the keeper lists within ten minutes.
+
+Everything else has a row in `infra/README.md`, "Alerts".
+
+## The way back
+
+    sudo $H/switch-to-devnet.sh        # asks for: stop mainnet
+
+*Good:* "... runs" for everything that ran before, the price mirror before the keeper, and "== Done". What is not back is named, and running it again starts it.
+
+Before the opening listing this costs nothing. **After it, open positions stay on chain 4663 without a keeper of ours:** start the spare keeper on another computer before, or somebody has to settle by hand each day before 18:00 ET. The data of both networks stays, and `switch-to-mainnet.sh` goes on from there.
+
+After more than an hour without the test network its chain is behind the clock: `infra/README.md`, "Devnet clock".
+
+## When a step fails
+
+| Step | What you see | What to do |
+| --- | --- | --- |
+| 1 | `nginx -t` fails | Nothing has changed for visitors. Read the line it names, or put the copy back |
+| 3 | "KEEPER_PRIVATE_KEY in keeper.env is not a private key" | Somebody wrote into the line. Empty it (`KEEPER_PRIVATE_KEY=`) and run it again: it makes a new key, with a new address for point A |
+| 4 | "did not take the test message" | The webhook's address is wrong or was deleted. Make a new one in the channel |
+| 6 | The backup fails | `sudo journalctl -u closari-backup@nightly -n 30 -o cat` names the step. "copying": the other host, its ssh key or `known_hosts` |
+| 6 or 8 | "the site's vhost includes ..." or "has the root ..." is MISSING | Somebody has changed the vhost since step 1. Do step 1 again from the vhost as it is now |
+| 7 | The two sums differ | Do not go on. Send it again |
+| Any later `git checkout` | "untracked working tree files would be overwritten", with `4663.json` | The file came with step 7, and the repository has it too by now. `sudo mv contracts/deployments/4663.json ~/`, repeat the checkout, and compare the two with `cmp`: they must be the same |
+| 8 | "the configuration with mainnet's files is valid" is MISSING | `sudo unshare -m sh -c 'mount --bind /etc/nginx/closari/mainnet /etc/nginx/closari/devnet && nginx -t'` names the line |
+| 7 | "the site build for the deployed factory" is MISSING | The build was made for another factory: `echo $FACTORY` and build again |
+| 8 | "the checkout has no local changes (...)" | It names the files. Look at `sudo git -C /opt/closari-mainnet/repo diff`, then `sudo git -C /opt/closari-mainnet/repo checkout -- <file>` |
+| 9 | "its newest block is ... s old" | That RPC stands still. Another provider into the settings |
+| 9 | "it holds ... ETH and needs ..." | Point A: the ETH is not there yet |
+| 9 | "RPC_ARCHIVE is true, but the node does not serve old state" | The primary RPC is not an archive node |
+| 9 | "it is of chain 31337" or "of factory 0x..." | The database was filled from another deployment: `sudo $PWD/infra/shared-host/with-env.sh /etc/closari/indexer.env /opt/closari-mainnet/bin/bun run apps/indexer/src/main.ts --reset`, in the checkout |
+| 9 | "somebody still listens on port 18620" | A service that was started by hand: `sudo ss -ltnp 'sport = :18620'` names it |
+| 10 | `health` is `noAssets` | The setup of the contracts has not run, or `START_BLOCK` is after it |
+| 10 | `health` is `monitorStale` after five minutes | `sudo journalctl -u closari-mainnet-indexer -n 50 -o cat` |
+| 10 | `health` is `headOld` or `indexOld` | The primary RPC stands still, or the indexer does not get on: its log |
+| 11 | `ReferenceStale` after 20:20 ET | The feeds have not written yet. Wait; after an hour look at the feed in the explorer |
+| 11 | `ListingIsPaused` | The guardian has not resumed listing |
+| 11 | `poolTooSmall` | The pool holds less than planned: `infra/runbook-launch.md`, step 5 |
+| 12 | A unit restarts again and again | `sudo journalctl -u closari-mainnet-<name> -n 50 -o cat`. A setting that was changed takes effect with `sudo systemctl restart closari-mainnet-<name>` |

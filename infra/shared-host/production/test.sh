@@ -87,6 +87,7 @@ E
   stub curl <<'E'
 #!/usr/bin/env bash
 echo "curl $*" >>/tmp/calls
+case "$*" in *http_code*) cat >/dev/null; cat /tmp/hook-answers; exit 0 ;; esac
 [ -e /tmp/api-down ] && exit 7
 if [ -e /tmp/api-chain ]; then chain=$(cat /tmp/api-chain); elif [ "$(cat /tmp/units/closari-mainnet-api 2>/dev/null)" = active ]; then chain=4663; else chain=31337; fi
 echo "{\"data\":{\"indexer\":{\"cursor\":12345}},\"meta\":{\"apiVersion\":\"1\",\"chainId\":$chain,\"indexedBlock\":1}}"
@@ -94,11 +95,17 @@ E
   stub systemd-run <<'E'
 #!/usr/bin/env bash
 echo "systemd-run $*" >>/tmp/calls
+case "$*" in *address-of*) exec /opt/closari-mainnet/bin/bun run address-of ;; esac
 ! grep -qsF "$(printf '%s' "$*" | grep -oE 'apps/[a-z]+' | head -n 1)" /tmp/check-fails
+E
+  stub unshare <<'E'
+#!/usr/bin/env bash
+echo "unshare $*" >>/tmp/calls
+[ ! -e /tmp/mainnet-clashes ]
 E
   stub openssl <<'E'
 #!/usr/bin/env bash
-od -An -N24 -tx1 /dev/urandom | tr -d ' \n'
+od -An -N"${!#}" -tx1 /dev/urandom | tr -d ' \n'
 E
   stub ss <<'E'
 #!/usr/bin/env bash
@@ -122,10 +129,10 @@ E
 
 # The host as it is today: the devnet and its services run, beside another project's.
 fresh_host() {
-  rm -rf /tmp/docker-vague /tmp/db-down /tmp/backup-fails /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
+  rm -rf /tmp/mainnet-clashes /tmp/docker-vague /tmp/db-down /tmp/backup-fails /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
     /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
   userdel closari 2>/dev/null
-  mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-enabled /etc/systemd/system
+  mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/systemd/system
   for u in testnet price-mirror mcp api indexer devnet; do echo active >"$SYS/closari-$u"; done
   echo inactive >"$SYS/closari-keeper"
   echo active >"$SYS/otherproject"
@@ -133,7 +140,9 @@ fresh_host() {
   mkdir -p /etc/nginx/closari/devnet
   echo '# devnet' >/etc/nginx/closari/devnet/locations.conf
   ln -s devnet /etc/nginx/closari/active
-  echo 'include /etc/nginx/closari/active/locations.conf;' >/etc/nginx/sites-enabled/closari
+  printf '%s\n' 'root /etc/nginx/closari/active/site;' 'include /etc/nginx/closari/active/locations.conf;' \
+    '  include /etc/nginx/closari/active/headers.conf;' >/etc/nginx/sites-available/closari
+  ln -s /etc/nginx/sites-available/closari /etc/nginx/sites-enabled/closari # as deploy.sh does
   echo 'server { }' >/etc/nginx/sites-enabled/otherproject
 }
 # What the operator brings: the checkout, Bun and the site build.
@@ -144,10 +153,18 @@ checkout() {
   cp -r "$SRC/../../postgres-init" "$r/infra/"
   for s in indexer api keeper; do mkdir -p "$r/apps/$s/src"; echo 'if (argv.includes("--check"))' >"$r/apps/$s/src/main.ts"; done
   cp -r "$SRC/../../backup" "$r/infra/"
+  mkdir -p "$r/apps/keeper/scripts"
   mkdir -p "$r/apps/mcp/src"
   echo 'if (argv.includes("--check"))' >"$r/apps/mcp/src/main-http.ts"
   echo 1.4.2 >"$r/.bun-version"
-  printf '#!/bin/sh\necho 1.4.2\n' >/opt/closari-mainnet/bin/bun
+  # The address of a key is made up from its end: enough to see that the right key was asked about, on stdin.
+  cat >/opt/closari-mainnet/bin/bun <<'E'
+#!/bin/bash
+case "$*" in
+  *address-of*) read -r k; [ ${#k} = 66 ] || exit 1; echo "0xADDRESS${k: -6}" ;;
+  *) echo 1.4.2 ;;
+esac
+E
   chmod +x /opt/closari-mainnet/bin/bun
   echo '<html>' >"$r/apps/site/dist/index.html"
   echo "const f='$FACTORY'" >"$r/apps/site/dist/assets/a.js"
@@ -208,9 +225,9 @@ for s in indexer api mcp keeper; do
   [ "$(stat -c '%U:%G:%a' "/etc/closari/$s.env")" = root:closari:640 ]; ok "$s.env is root:closari 640" $?
 done
 E=/etc/closari
-grep -q '^KEEPER_PRIVATE_KEY=' $E/keeper.env && ! grep -q KEEPER_PRIVATE_KEY $E/api.env $E/mcp.env $E/indexer.env
+grep -qE '^KEEPER_PRIVATE_KEY=0x[0-9a-f]{64}$' $E/keeper.env && ! grep -q KEEPER_PRIVATE_KEY $E/api.env $E/mcp.env $E/indexer.env
 ok "only the keeper gets the keeper's key" $?
-grep -q '^RELAYER_PRIVATE_KEY=' $E/api.env && ! grep -q RELAYER_PRIVATE_KEY $E/keeper.env $E/mcp.env $E/indexer.env
+grep -qE '^RELAYER_PRIVATE_KEY=0x[0-9a-f]{64}$' $E/api.env && ! grep -q RELAYER_PRIVATE_KEY $E/keeper.env $E/mcp.env $E/indexer.env
 ok "only the API gets the relayer's key" $?
 [ "$(grep -c '^FACTORY_ADDRESS=' $E/keeper.env)" = 1 ] && grep -qx "FACTORY_ADDRESS=$FACTORY" $E/keeper.env
 ok "the factory's address is written once, and is not its transaction" $?
@@ -222,18 +239,75 @@ grep -q 'ALTER ROLE closari_api PASSWORD' /tmp/sql && ! grep -qF "$pw" /tmp/sql;
 [ "$(cat /tmp/sql-env)" = "$(cat $E/postgres/indexer) $pw" ]; ok "the passwords reach it in the environment" $?
 [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "prepare leaves nginx with the devnet" $?
 not_called "prepare starts and stops no service" 'systemctl (enable|disable|start|stop)'
-sum=$(cat $E/*.env $E/postgres/* | md5sum)
+sum=$(cat $E/*.env $E/postgres/* | sort | md5sum)
 run_script prepare-mainnet.sh ''
-[ "$CODE" = 0 ] && [ "$sum" = "$(cat $E/*.env $E/postgres/* | md5sum)" ]; ok "a second run keeps every password and setting" $?
+[ "$CODE" = 0 ] && [ "$sum" = "$(cat $E/*.env $E/postgres/* | sort | md5sum)" ]; ok "a second run keeps every password and setting" $?
 
 [ "$(stat -c %a /etc/closari/backup.env)" = 600 ] && [ -e "/etc/systemd/system/closari-backup@.service" ]
 ok "the backup's settings are root's alone, and its unit is there" $?
 
+k=$(sed -n 's/^KEEPER_PRIVATE_KEY=//p' $E/keeper.env)
+has "the keeper's address is printed" "0xADDRESS${k: -6}"
+hasnt "its key is not" "$k"
+! grep -qF "$k" "$CALLS"; ok "nor is the key in an argument" $?
+sed -i '/^RELAYER_PRIVATE_KEY=/d' $E/api.env
+run_script prepare-mainnet.sh ''
+! grep -q RELAYER_PRIVATE_KEY $E/api.env; ok "a line that was taken out stays out" $?
+sed -i 's/^KEEPER_PRIVATE_KEY=.*/KEEPER_PRIVATE_KEY=0xshort/' $E/keeper.env
+run_script prepare-mainnet.sh ''
+[ "$CODE" = 1 ] && grep -qx KEEPER_PRIVATE_KEY=0xshort $E/keeper.env; ok "a value that is no key is named, never replaced" $?
+has "and says where" "KEEPER_PRIVATE_KEY in keeper.env is not a private key"
+
+# ---- before the contracts exist: everything but the site
+fresh_host
+checkout
+mv $HERE/../../../contracts/deployments/4663.json /tmp/4663.json
+rm -r $HERE/../../../apps/site/dist
+run_script prepare-mainnet.sh ''
+ok "prepare ends well before the contracts are deployed" "$CODE"
+has "and says that the site comes later" "no contracts yet"
+[ -s /etc/nginx/closari/mainnet/locations.conf ] && [ ! -e /var/www/closari-mainnet ]; ok "nginx's locations are there, the site is not" $?
+run_script switch-to-mainnet.sh '' --dry-run
+has "the switch names what the deploy brings" "MISSING  contracts/deployments/4663.json"
+
+# ---- enter-secrets.sh
+AGE=age1$(printf 'q%.0s' $(seq 58))
+HOOK='https://hooks.test/services/T0k3n?x=1&y=2'
+echo 204 >/tmp/hook-answers
+run_script enter-secrets.sh "$HOOK"$'\n'"  $AGE "
+ok "the webhook and the public key are taken" "$CODE"
+for f in indexer api keeper; do [ "$(grep -c "^ALERT_WEBHOOK_URL_[A-Z]*=$HOOK\$" $E/$f.env)" = 2 ]; ok "both levels are in $f.env" $?; done
+grep -qxF "BACKUP_ALERT_WEBHOOK_URL=$HOOK" $E/backup.env && grep -qx "BACKUP_AGE_RECIPIENT=$AGE" $E/backup.env; ok "and the backup has both" $?
+[ "$(stat -c '%U:%G:%a' $E/backup.env)" = root:root:600 ] && [ "$(stat -c '%U:%G:%a' $E/keeper.env)" = root:closari:640 ]; ok "owners and modes stay" $?
+hasnt "the address is not shown" "T0k3n"
+! grep -q T0k3n "$CALLS"; ok "nor in an argument" $?
+[ "$(grep -c '^curl' "$CALLS")" = 1 ]; ok "one test message was sent" $?
+sum=$(cat $E/*.env | md5sum)
+run_script enter-secrets.sh $'\n'
+[ "$CODE" = 0 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ] && [ ! -s "$CALLS" ]; ok "Enter alone changes nothing and sends nothing" $?
+echo 404 >/tmp/hook-answers
+run_script enter-secrets.sh 'https://hooks.test/services/other'
+[ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "a webhook that refuses the message is not saved" $?
+for bad in 'http://hooks.test/x' 'https://hooks.test/a"b' 'hello'; do
+  run_script enter-secrets.sh "$bad"
+  [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ] && [ ! -s "$CALLS" ]; ok "no webhook address: $bad" $?
+done
+run_script enter-secrets.sh $'\nAGE-SECRET-KEY-1ABCDEF'
+[ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "the private key is not taken" $?
+has "and the person is told" "PRIVATE key"
+hasnt "without showing it" "1ABCDEF"
+run_script enter-secrets.sh '' "$HOOK"
+[ "$CODE" = 1 ]; ok "an argument is refused: others could read it" $?
+
 # ---- an empty key is named; no value is ever shown
+fresh_host
+checkout
+run_script prepare-mainnet.sh ''
+pw=$(cat $E/postgres/api)
 backed_up
 run_script switch-to-mainnet.sh 4663
 [ "$CODE" = 1 ]; ok "empty keys are refused" $?
-has "the empty keys are named" "KEEPER_PRIVATE_KEY"
+has "the empty keys are named" "LAUNCH_DATE"
 hasnt "a password is not shown" "$pw"
 
 # ---- each thing that must hold is checked: break it on a ready host, and the switch refuses before any change
@@ -262,7 +336,12 @@ refuses "closari in the docker group" "none of the groups" sh -c 'groupadd -f do
 refuses "a deployment without a factory" "api.env names the deployed factory" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^FACTORY_ADDRESS=.*/FACTORY_ADDRESS=/' $E/api.env"
 refuses "a deployment without a block" "keeper.env starts at" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^START_BLOCK=.*/START_BLOCK=/' $E/keeper.env"
 refuses "a site built for another factory" "site build" sh -c 'echo x >/var/www/closari-mainnet/assets/a.js'
-refuses "a vhost that does not include the link" "vhost includes" sh -c 'echo >/etc/nginx/sites-enabled/closari'
+V=/etc/nginx/sites-available/closari
+refuses "a vhost with locations of its own only" "active/locations.conf" sed -i '/locations.conf/d' $V
+refuses "a vhost that has the include in a comment" "active/locations.conf" sed -i 's/^include/# include/' $V
+refuses "a vhost with the devnet's headers" "active/headers.conf" sed -i 's|closari/active/headers.conf|snippets/closari-security.conf|' $V
+refuses "a vhost with the devnet's site" "the root /etc/nginx/closari/active/site" sed -i 's|^root .*|root /var/www/closari;|' $V
+refuses "a vhost that does not go with mainnet's files" "with mainnet's files is valid" touch /tmp/mainnet-clashes
 refuses "no way back for nginx" "the way back" rm /etc/nginx/closari/devnet/locations.conf
 refuses "a folder where the link should be" "active is a link" sh -c 'rm /etc/nginx/closari/active; mkdir /etc/nginx/closari/active'
 refuses "a systemd that does not answer" "systemd says of every unit" touch /tmp/systemd-silent

@@ -307,25 +307,26 @@ If the real feed or its RPC does not answer, the mirror writes nothing, tries ag
 
 ### Mainnet on the shared host
 
-Mainnet runs on the same host as the devnet and takes its place: the two never run together. `infra/shared-host/production/` holds four units (`closari-mainnet-indexer`, `-api`, `-mcp`, `-keeper`), a database container of their own (`closari-mainnet-postgres`, `127.0.0.1:18633`) and three scripts. Each has a `--dry-run` that changes nothing and names everything that is missing:
+Mainnet runs on the same host as the devnet and takes its place: the two never run together. `infra/shared-host/production/` holds four units (`closari-mainnet-indexer`, `-api`, `-mcp`, `-keeper`), a database container of their own (`closari-mainnet-postgres`, `127.0.0.1:18633`) and four scripts. The first three have a `--dry-run` that changes nothing and names everything that is missing:
 
 | Script | What it does |
 | --- | --- |
-| `prepare-mainnet.sh` | Beside the running devnet: the user `closari`, the folders, the database, the env files, the migrations, nginx's files. Serves nothing. Can be run again at any time |
+| `prepare-mainnet.sh` | Beside the running devnet: the user `closari`, the folders, the database, the env files, the gas keys of the keeper and the relayer, the migrations, nginx's files. Serves nothing. Can be run again at any time: it keeps every key, password and setting that exists |
 | `switch-to-mainnet.sh` | Runs every service's `--check`, asks for the chain id, stops the devnet and the public test network, starts mainnet, points nginx at it |
 | `switch-to-devnet.sh` | The way back |
+| `enter-secrets.sh` | For the owner of the alert channel and the backup key, in a terminal of their own: asks for the webhook's address and the public backup key, shows neither, sends one test message, and saves them |
 
 The services run as `closari`: no login, no sudo, not in the `docker` group, no capability, a read-only file system, a system call filter, and memory limits that stay under 1.5 GB with the database. The env files in `/etc/closari` belong to root (mode 640, group `closari`), and the services themselves cannot open them. What remains: all four run as one user, so a service that is broken into can read the environment of the other three from `/proc`. The two keys there, the keeper's and the relayer's, hold gas money only and have no role. No other project's vhost, container or unit is touched.
 
-A code change never authorizes a switch: run this only on the team's go-ahead.
+A code change never authorizes a switch: run this only on the team's go-ahead. [`runbook-host.md`](runbook-host.md) has the same steps for the launch, each as a command with what it must print, and with the times.
 
 **Once, before the launch day**
 
-1. nginx. The site's vhost must take what differs between the two networks from one link. Make `/etc/nginx/closari/devnet/` with three things: `locations.conf` with the `/api/`, `/mcp` and `/testnet/` locations that stand in the vhost today; `headers.conf` with the `add_header` lines that its locations repeat; and `site`, a link to `/var/www/closari`. Then `sudo ln -s devnet /etc/nginx/closari/active`. In the vhost, replace those lines: `root /etc/nginx/closari/active/site;`, once `include /etc/nginx/closari/active/locations.conf;`, and in every location `include /etc/nginx/closari/active/headers.conf;`. `sudo nginx -t && sudo systemctl reload nginx`, and check that the site, `/api/v1/status` and `/testnet/rpc` answer as before.
+1. nginx. The site's vhost must take what differs between the two networks from one link. Make `/etc/nginx/closari/devnet/` with three things: `locations.conf` with the `/api/`, `/mcp` and `/testnet/` locations that stand in the vhost today; `headers.conf` with the security headers that its locations repeat (or an `include` of the snippet that holds them), without the `Cache-Control` lines, which stay; and `site`, a link to `/var/www/closari`. Then `sudo ln -s devnet /etc/nginx/closari/active`. In the vhost, replace those lines: `root /etc/nginx/closari/active/site;`, once `include /etc/nginx/closari/active/locations.conf;`, and in every location `include /etc/nginx/closari/active/headers.conf;`. No `/api/`, `/mcp` or `/testnet/` location stays in the vhost: after the switch it would be there twice, and nginx refuses that. `switch-to-mainnet.sh` tests nginx with mainnet's files before it stops anything. `sudo nginx -t && sudo systemctl reload nginx`, and check that the site, `/api/v1/status` and `/testnet/rpc` answer as before.
 2. The checkout, in the commit to launch: `sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin`, `git clone https://github.com/Closari-dev/Closari.git /opt/closari-mainnet/repo`, `git checkout <commit>` and `bun install --frozen-lockfile` in it, and `install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun`. `prepare-mainnet.sh` then gives all of it to root.
-3. `sudo /opt/closari-mainnet/repo/infra/shared-host/production/prepare-mainnet.sh`.
-4. Fill in the empty keys of `/etc/closari/*.env`, in an editor (`sudoedit`), never in a command. `production.env.example` explains each one.
-5. Try the webhooks. No check does that, because a check sends nothing. This posts one message to each, prints the answers (200 or 204), and both must appear in the channel and on a phone:
+3. `sudo /opt/closari-mainnet/repo/infra/shared-host/production/prepare-mainnet.sh`. Where `KEEPER_PRIVATE_KEY` and `RELAYER_PRIVATE_KEY` are empty it makes them, and it prints the two addresses only: those need the gas money.
+4. Fill in the other empty keys of `/etc/closari/*.env`, in an editor (`sudoedit`), never in a command. `production.env.example` explains each one. The webhook's address and the public backup key come from their owner, in a terminal of their own: `ssh -t <host> sudo /opt/closari-mainnet/repo/infra/shared-host/production/enter-secrets.sh`. It posts one message before it saves the address, and that message must appear in the channel and on a phone.
+5. The gas money: 0.1 ETH for the keeper, 0.01 ETH for the relayer. If the webhooks were not entered with `enter-secrets.sh`, or to try the saved ones again (no check does that, because a check sends nothing): this posts one message to each and prints the answers (200 or 204).
 
        sudo infra/shared-host/with-env.sh /etc/closari/keeper.env bash -c 'for u in "$ALERT_WEBHOOK_URL_CRITICAL" "$ALERT_WEBHOOK_URL_WARN"; do
          printf "url = \"%s\"\n" "$u" | curl -sS -o /dev/null -w "%{http_code}\n" -K - -H "content-type: application/json" -d "{\"text\":\"Closari: a test\",\"content\":\"Closari: a test\"}"; done'
@@ -356,7 +357,7 @@ A dump goes straight from `pg_dump` into `age`, which encrypts it to a public ke
 
 Setup, after `prepare-mainnet.sh` (which installs the units and `/etc/closari/backup.env`):
 
-1. On a computer that is **not** this host: `age-keygen -o closari-backup.key`. Keep the file in two safe places. Whoever loses it loses every backup, and whoever has it can read them all. Its public key (`age1...`) goes into `BACKUP_AGE_RECIPIENT`.
+1. On a computer that is **not** this host: `age-keygen -o closari-backup.key`. Keep the file in two safe places. Whoever loses it loses every backup, and whoever has it can read them all. Its public key (`age1...`) goes into `BACKUP_AGE_RECIPIENT`, with `enter-secrets.sh`.
 2. On this host: `sudo apt install age rsync`, then `sudo ssh-keygen -t ed25519 -N '' -f /etc/closari/backup/id_ed25519`.
 3. On the other host, with another provider: a user of its own with `restrict,command="/usr/bin/rrsync /srv/closari-backup" <the public key>` in its `authorized_keys`. `BACKUP_TARGET` is then `<user>@<host>:./`, where `./` means that folder. A target without a folder is refused: with a key that is not tied it would be the root of the other host. This host can also delete there, so let the other side keep snapshots of the folder that this key cannot reach: somebody who takes this host over must not be able to take the backups along.
 4. `ssh-keyscan -t ed25519 <host>` from this host, compare it with the fingerprint that the other provider shows, and write it to `/etc/closari/backup/known_hosts`.

@@ -36,7 +36,14 @@ same_block() { same "$(env_value "$1" START_BLOCK)" "$(deployed_block)"; }
 # main.ts without a --check of its own would ignore the argument and start the service.
 has_check() { grep -q -- '"--check"' "$REPO/$(entry "$1")"; }
 site_built() { [ -f "$WEB/index.html" ] && [ -n "$(deployed_factory)" ] && grep -rqi --include='*.js' "$(deployed_factory)" "$WEB/assets"; }
-vhost_includes() { grep -rqsF "include $NGX/active/locations.conf;" /etc/nginx/sites-enabled/; }
+# -R, not -r: in sites-enabled stand links to the vhosts, and -r does not follow them.
+vhost_has() { grep -REqs "^[^#]*$1[[:space:]]+$NGX/active/$2;" /etc/nginx/sites-enabled/; }
+# nginx as it will be after the switch. In a mount namespace of its own mainnet's files lie over the devnet's, for this command only.
+# It finds what the vhost still has twice (a /testnet/ location of its own, for example) before anything is stopped.
+valid_with_mainnet() {
+  # shellcheck disable=SC2016
+  unshare -m sh -c 'mount --bind "$1/mainnet" "$1/devnet" && nginx -t' sh "$NGX"
+}
 backup_worked_once() { [ -s /var/lib/closari-backup/last-success-weekly ]; }
 backup_is_fresh() { [ -n "$(find /var/lib/closari-backup/last-success -newermt '26 hours ago' 2>/dev/null)" ]; }
 backup_goes_on() { systemctl is-enabled --quiet closari-backup-nightly.timer && systemctl is-enabled --quiet closari-backup-weekly.timer; }
@@ -70,9 +77,12 @@ need "the site build for chain 4663 in $WEB, with the deployed factory in it" si
 need "nginx: $NGX/mainnet/locations.conf" test -s "$NGX/mainnet/locations.conf"
 need "nginx: $NGX/mainnet/headers.conf" test -s "$NGX/mainnet/headers.conf"
 need "nginx: $NGX/devnet/locations.conf, the way back" test -s "$NGX/devnet/locations.conf"
-need "nginx: the site's vhost includes $NGX/active/locations.conf" vhost_includes
+need "nginx: the site's vhost includes $NGX/active/locations.conf" vhost_has include locations.conf
+need "nginx: the site's vhost includes $NGX/active/headers.conf" vhost_has include headers.conf
+need "nginx: the site's vhost has the root $NGX/active/site" vhost_has root site
 need "nginx: $NGX/active is a link" active_is_link
 need "nginx: the configuration as it is now is valid" nginx -t
+need "nginx: the configuration with mainnet's files is valid" valid_with_mainnet
 need "systemd says of every unit whether it exists and runs" systemd_answers
 need "a whole backup of the mainnet database that worked (closari-backup@weekly)" backup_worked_once
 need "the timers of the backup are enabled" backup_goes_on
@@ -175,4 +185,4 @@ switching=0
 
 step "Done"
 say "Check from another computer: the site, https://<domain>/api/v1/status (cursor near the head, no critical alert),"
-say "https://<domain>/testnet/rpc (404), and journalctl -u closari-mainnet-keeper -n 20. Then run launch:check --live."
+say "https://<domain>/testnet/rpc (404), and journalctl -u closari-mainnet-keeper -n 20. Then go on in infra/runbook-host.md."
