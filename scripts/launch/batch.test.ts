@@ -508,13 +508,19 @@ describe("does the pool need money", () => {
   const DAY = 1_260;
   const units = (x: number) => BigInt(Math.round(x * 1e6));
   /** A pool that holds so much: before the listing, or with a listed day whose trades count so much as lost at worst. */
-  const says = (holds: number, day?: { atWorst: number; waits?: boolean }) =>
+  type State = { queued?: number; paused?: boolean };
+  const says = (
+    holds: number,
+    day?: { atWorst: number; waits?: boolean } | null,
+    { queued = 0, paused = false }: State = {},
+  ) =>
     poolAdvice(
       {
         freeCash: units(day ? holds - DAY : holds),
         reserved: units(day ? DAY : 0),
         worst: units(holds - (day?.atWorst ?? 0)),
         waits: day?.waits ?? false,
+        ...{ queued: units(queued), paused },
       },
       needs,
       OPENING,
@@ -535,7 +541,8 @@ describe("does the pool need money", () => {
     expect(says(2_799)).toMatch(/^NO DAY CAN BE LISTED below 2,800 USDG\. Top up 2,201 USDG/);
     // Larger budgets than the opening amount carries.
     const large = { needed: 7_250_000_000n, least: 1n };
-    const level = { freeCash: 6_000_000_000n, reserved: 0n, worst: 6_000_000_000n, waits: false };
+    const cash = { freeCash: 6_000_000_000n, reserved: 0n, worst: 6_000_000_000n };
+    const level = { ...cash, waits: false, queued: 0n, paused: false };
     expect(poolAdvice(level, large, OPENING)).toStartWith("Top up 1,250 USDG");
   });
 
@@ -549,6 +556,18 @@ describe("does the pool need money", () => {
     }
     // A day is listed: whatever is missing, "no day can be listed" would be wrong.
     expect(says(2_700, { atWorst: 0 })).toStartWith("Top up 2,300 USDG");
+  });
+
+  test("asks for no money while the team takes it out, or while listing is paused", () => {
+    for (const day of [null, { atWorst: 60 }, { atWorst: 351, waits: true }])
+      for (const holds of [5_000, 2_000])
+        expect(says(holds, day, { queued: 1_500, paused: true })).toBe(
+          "money is on its way out: 1,500 USDG of it wait in the queue, and no new day is funded until they are paid",
+        );
+    const paused = says(5.0125, null, { paused: true });
+    expect(paused).toStartWith("listing is paused, so nothing is needed now.");
+    expect(paused).toContain("has to hold 4,060 USDG, and it holds 5.0125 USDG");
+    expect(says(5_000, null, { paused: true })).toStartWith("nothing to do");
   });
 
   test("while a day waits for its last sweep it names no amount", () => {

@@ -53,7 +53,8 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
 9. On the computer that deploys: a clean checkout, `bun install --frozen-lockfile`, `LAUNCH_MANIFEST` set to the manifest's path, and an archive RPC in the variable that the manifest names. The checks read old blocks.
 10. **Predict, commit, push, and wait for CI:** `bun run launch:predict --spare <spare deployer>` writes `contracts/deployments/4663.predicted.json` with the addresses of both deployers. Commit it. The deploy takes only a commit on which CI is green, and a full CI run takes about half an hour. Nothing may be committed after that until the deploy is done.
 11. `bun run launch:deploy` without `--broadcast` passes: it runs every check against the chain and sends nothing.
-12. **The host** is prepared (infra/README.md, "Mainnet on the shared host", steps 1 to 6), webhooks tried, one backup made.
+12. **The rehearsal with the real manifest**, on a computer that reaches the chain: `RPC_4663=<url> bun run launch:dry-run --manifest <path>`. It goes through this whole runbook on a copy of the chain in some minutes and sends nothing to the chain itself. Read `contracts/launch-rehearsal/rehearsal.log`: it shows every command with what you will see on Sunday.
+13. **The host** is prepared (infra/README.md, "Mainnet on the shared host", steps 1 to 6), webhooks tried, one backup made.
 
 ## 1. Rehearse
 
@@ -127,6 +128,7 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
    | 4,060 USDG or more | Nothing to do |
    | Less than 4,060 | Top up to 5,000. One more bad day would close the markets |
    | Less than 2,800, and no day is listed | No day can be listed at 140 USDG a market |
+   | Money waits in the queue, or listing is paused | No amount: the team wants the money out, or needs none now |
    | A traded day waits for its sweeps, from 9:00 ET on | Look again after tonight's last sweep. What the day costs is not known before that. If it could close the markets, the tool says so: have the money ready |
 
    A deposit works only between the evening's last sweep and 9:00 ET the next morning, 30 minutes before trading ends.
@@ -156,7 +158,7 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 | Something is wrong, stop new days | `launch:batch --pause` | guardian |
 | **An alert about a proposal that nobody can explain.** There is one hour | `launch:batch --cancel <id>`. The id is in the alert | guardian; or the owner, with `--by owner` |
 | An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. It prints the entry for `docs/guardian-voids.md`. Publish the entry, then sign. Every void has its reason there | guardian |
-| The team wants its money out | 1. `--pause`. 2. `launch:batch --withdraw now`: as much as the free cash pays at once. 3. `launch:batch --withdraw all` for the rest, through the queue: paid after the next traded sweep or 24 hours. **3 is final.** It cannot be taken back, and no new day is funded until it is paid | guardian, then treasury |
+| The team wants its money out | 1. `--pause`. 2. `launch:batch --withdraw now`: as much as the free cash pays at once. 3. Only after 2 was executed: `launch:batch --withdraw all` for the rest, through the queue, paid after the next traded sweep or 24 hours. A file that was made earlier has the old number of shares and fails. **3 is final.** It cannot be taken back, and no new day is funded until it is paid | guardian, then treasury |
 | The RPC does not answer | Set the variable to the second provider's URL (`export RPC_4663=...`) and repeat the command | |
 | The owner multisig may be in other hands | Cancel every proposal, pause, take the money out. Whoever has the owner can propose again every time | guardian, treasury |
 

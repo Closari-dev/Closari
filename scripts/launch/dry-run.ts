@@ -1,0 +1,632 @@
+// The launch, rehearsed on a copy of the live chain (M8 spec §8.5): infra/runbook-launch.md from the practice Safes to the
+// evening of the launch day, with the real USDG, stock tokens, price feeds and Safe contracts, and with the same commands
+// that people type on the day.
+//
+//   RPC_4663=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..10>] [--archive-limit <calls>]
+//     [--port <port>]
+//
+// It prints one line for each step. Everything that a person would see goes to contracts/launch-rehearsal/rehearsal.log.
+// Without a manifest it takes the example's values and made-up accounts, with the dates moved to the next launch day that can
+// still be prepared, and the chain's own Safe factories make the multisigs. With one it uses that manifest's accounts and Safes.
+// Every transaction goes to an anvil node of this computer that started from the chain's newest block and only reads from it.
+// RPC_4663_ARCHIVE, if set, is asked only for state that the first RPC has dropped; those calls are counted and limited.
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  calendar,
+  feeRouterAbi,
+  housePoolAbi,
+  iUSDGAbi,
+  lMSRMarketAbi,
+  marketFactoryAbi,
+  settlementOracleAbi,
+} from "@closari/core";
+import {
+  type Abi,
+  type Address,
+  encodeAbiParameters,
+  type Hex,
+  keccak256,
+  maxUint256,
+  parseAbi,
+  toHex,
+} from "viem";
+import {
+  cutAfter,
+  type Local,
+  MULTI_SEND,
+  type Multisig,
+  multiSend,
+  startLocal4663,
+} from "../test/e2e/chain.ts";
+import { type BuilderFile, callOf } from "./batch.ts";
+import { FILES, LOCAL_DEPLOYED_PATH, notedPath } from "./files.ts";
+import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
+import { depositorOf } from "./manifest.ts";
+import { runCommand } from "./open.ts";
+import { CONTRACTS_DIR, PREDICTED_PATH, predict } from "./predict.ts";
+import { startRelay } from "./relay.ts";
+import { completeJson, movedTo, synthetic } from "./testing.ts";
+import { usdg } from "./words.ts";
+
+const ROOT = join(CONTRACTS_DIR, "..");
+const LOG = join(CONTRACTS_DIR, FILES.local, "rehearsal.log");
+const PORT = 18_617;
+const HOUR = 3_600;
+/** 10:00 ET on the day before the launch day. */
+const DEPLOYED_BEFORE_OPEN = 23 * HOUR + 30 * 60;
+/** The feeds write again at 20:00 ET on Sunday. The day is listed ten minutes later. */
+const LISTED_BEFORE_OPEN = 13 * HOUR + 20 * 60;
+/** Chainlink's aggregator can hold a new round back for some minutes, so the copy's clock is ahead of the round. */
+const WRITTEN_BEFORE_LISTING = 9 * 60;
+/** The spare deployer's account in the prediction. */
+const SPARE = synthetic(0x13) as Address;
+
+/** The earliest full trading day whose eve is still ahead at `now`: the launch day itself, until that has passed. */
+export function nextLaunchDay(now: number): calendar.Session {
+  const from = calendar.isoOf(Math.floor(now / 86_400));
+  const day = calendar
+    .sessionsBetween(from, calendar.COVERED_TO)
+    .find((s) => !s.early && s.openTs - DEPLOYED_BEFORE_OPEN > now);
+  if (!day) throw new Error("core's calendar table has no full trading day left");
+  return day;
+}
+
+// ------------------------------------------------------------------------------------------------------- the price feeds
+
+const feedAbi = parseAbi([
+  "function aggregator() view returns (address)",
+  "function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80)",
+]);
+/** A round as Chainlink's DualAggregator 1.0.0 packs it: int192 answer, uint32 observed, uint32 recorded. */
+export const packedRound = (answer: bigint, observed: bigint, recorded: bigint): Hex =>
+  toHex((recorded << 224n) | (observed << 192n) | BigInt.asUintN(192, answer), { size: 32 });
+export const roundSlot = (round: bigint, slot: bigint): Hex =>
+  keccak256(encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [round, slot]));
+
+export type WriteRound = (node: Local, feed: Address, at: bigint) => Promise<void>;
+/**
+ * Gives a feed's newest round a new time, as if the feed had written its price at `at`: a copy of the chain gets no rounds of
+ * its own. The place of the round is looked for, never assumed: a slot counts only if it holds exactly what the feed answers.
+ */
+export async function writeRound(
+  node: Pick<Local, "client" | "test">,
+  feed: Address,
+  at: bigint,
+): Promise<void> {
+  const read = { address: feed, abi: feedAbi } as const;
+  const aggregator = await node.client.readContract({ ...read, functionName: "aggregator" });
+  const latest = () => node.client.readContract({ ...read, functionName: "latestRoundData" });
+  const [id, answer, observed, recorded] = await latest();
+  const round = id & (2n ** 64n - 1n); // the proxy's id has the phase above the aggregator's own number
+  const now = packedRound(answer, observed, recorded);
+  for (let slot = 0n; slot < 64n; slot++) {
+    const index = roundSlot(round, slot);
+    if ((await node.client.getStorageAt({ address: aggregator, slot: index })) !== now) continue;
+    const value = packedRound(answer, at - 13n, at);
+    await node.test.setStorageAt({ address: aggregator, index, value });
+    const [sameId, sameAnswer, , updatedAt] = await latest();
+    if (sameId === id && sameAnswer === answer && updatedAt === at) return;
+    throw new Error(`the feed ${feed} does not answer with the round that was written`);
+  }
+  throw new Error(`the newest round of the feed ${feed} is not where its aggregator keeps rounds`);
+}
+
+// ----------------------------------------------------------------------------------------------------------- the rehearsal
+
+export type DryRun = {
+  /** The chain to copy, and a node with its past state. */
+  upstream: string;
+  archive?: string | undefined;
+  archiveLimit?: number;
+  manifest?: string;
+  /** The deploy loses its connection after so many transactions. */
+  stopAfter?: number;
+  /** A free port of this computer for the copy. */
+  port?: number;
+  print: (line: string) => void;
+  writeRound?: WriteRound;
+};
+
+const clockText = (ts: number, timeZone: string) =>
+  new Date(ts * 1_000).toLocaleString("en-GB", {
+    ...{ timeZone, weekday: "short", hour: "2-digit", minute: "2-digit" },
+  });
+const timeOf = (ts: number) =>
+  `${clockText(ts, "America/New_York")} ET, ${clockText(ts, "UTC")} UTC`;
+function equal<T>(what: string, got: T, wanted: T): void {
+  if (got !== wanted) throw new Error(`${what}: ${got}, and ${wanted} was expected`);
+}
+
+export async function dryRun(options: DryRun): Promise<void> {
+  const { upstream, archive, archiveLimit = 2_000, print, port = PORT } = options;
+  const stopAfter = options.stopAfter ?? 1 + Math.floor(Math.random() * 10);
+  const folder = mkdtempSync(join(tmpdir(), "closari-dry-run-"));
+  mkdirSync(dirname(LOG), { recursive: true });
+  writeFileSync(LOG, "");
+  const log = (line = "") => appendFileSync(LOG, `${line}\n`);
+  /** What a person would do by hand or see elsewhere, in brackets: it is no output of a command. */
+  const aside = (line: string) => log(`  [${line}]`);
+
+  const relay = startRelay({ upstream, archive, limit: archiveLimit });
+  const committed = existsSync(PREDICTED_PATH) ? readFileSync(PREDICTED_PATH) : null;
+  let node: Local | undefined;
+  let step = "the copy of the chain";
+  try {
+    node = await startLocal4663(port, { url: relay.url, print: log });
+    const { client, test } = node;
+    const copy = node;
+    const latest = await client.getBlock();
+    const began = Number(latest.timestamp);
+    print(`a copy of chain 4663 at block ${latest.number}, ${timeOf(began)}`);
+
+    const now = async () => Number((await client.getBlock()).timestamp);
+    /** Moves the copy's clock, never back. */
+    const clock = async (to: number) => {
+      if (to <= (await now())) return;
+      await test.setNextBlockTimestamp({ timestamp: BigInt(to) });
+      await test.mine({ blocks: 1 });
+    };
+    const stage = async <T>(what: string, run: () => Promise<T>): Promise<T> => {
+      step = what;
+      log(`\n${"=".repeat(100)}\n${what}\n${timeOf(await now())}\n${"=".repeat(100)}`);
+      const from = Date.now();
+      const done = await run();
+      print(`ok   ${what} (${Math.round((Date.now() - from) / 1_000)} s)`);
+      return done;
+    };
+
+    // ------------------------------------------------------------------ the commands
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      ...{ RPC_4663: copy.rpc, RPC_4663_ARCHIVE: undefined, NO_COLOR: "1" },
+      DEPLOYMENT_FILE: "deployments/local/4663.json",
+    };
+    /**
+     * Runs a command as a person types it, and logs what it says. A phrase that it asks for is typed as it stands there. An
+     * exit code other than `code` stops the rehearsal.
+     */
+    const type = async (
+      command: string[],
+      { code = 0, rpc }: { code?: number; rpc?: string } = {},
+    ) => {
+      const shown = command
+        .filter((word) => word !== "--silent")
+        .map((word) => (/[ "$]/.test(word) ? `"${word}"` : word));
+      log(`\n$ ${shown.join(" ")}`);
+      const p = Bun.spawn(command, {
+        ...{ cwd: ROOT, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+        env: rpc ? { ...env, RPC_4663: rpc } : env,
+      });
+      let text = "";
+      let typed = false;
+      const read = async (stream: ReadableStream<Uint8Array>) => {
+        const decoder = new TextDecoder();
+        for await (const chunk of stream) {
+          const part = decoder.decode(chunk, { stream: true });
+          text += part;
+          appendFileSync(LOG, part);
+          const phrase = typed ? null : /type: (.+)\n/.exec(text)?.[1];
+          if (!phrase) continue;
+          typed = true;
+          log(phrase);
+          p.stdin.write(`${phrase}\n`);
+          p.stdin.flush();
+        }
+      };
+      await Promise.all([read(p.stdout), read(p.stderr)]);
+      const ended = await p.exited;
+      if (ended !== code)
+        throw new Error(
+          `${command.join(" ")} ended with ${ended}, and ${code} was expected:\n${text.trim().split("\n").slice(-25).join("\n")}`,
+        );
+      return text;
+    };
+    const bun = (command: string, ...args: string[]) =>
+      type(["bun", "run", "--silent", `launch:${command}`, ...args]);
+    const expects = (text: string, ...parts: (string | RegExp)[]) => {
+      for (const part of parts)
+        if (typeof part === "string" ? !text.includes(part) : !part.test(text))
+          throw new Error(`the output has no ${part}`);
+    };
+
+    /** A file goes through a Safe as in its app, with as many owners as it needs. */
+    const execute = async (safe: Multisig, file: string) => {
+      const { transactions } = JSON.parse(readFileSync(join(ROOT, file), "utf8")) as BuilderFile;
+      const calls = transactions.map(callOf);
+      const receipt = await copy.execSafe(safe, MULTI_SEND, multiSend(calls), 1);
+      aside(
+        `${safe.threshold} owners of ${safe.address} signed ${file} in Safe's app, and one executed it: ${receipt.gasUsed} gas`,
+      );
+      return receipt;
+    };
+    /** The movement of the runbook: write the file, read it on a signer's computer, sign it, execute it. */
+    const sign = async (...what: string[]) => {
+      const written = await bun("batch", ...what);
+      const file = /^file {12}(\S+)$/m.exec(written)?.[1] ?? "";
+      const address = /^signed by {7}the \w+ multisig, (0x\w{40})$/m.exec(written)?.[1];
+      const safe = Object.values(m.multisigs).find((s) => s.address === address);
+      if (!file || !safe) throw new Error("the command names no file or no multisig");
+      // A rehearsal's file ends launch:read with 1: nobody signs one outside a rehearsal.
+      const read = await type(["bun", "run", "--silent", "launch:read", file], { code: 1 });
+      const lines = read.split("\n").filter((l) => /^( {3}- |\d+\. )/.test(l));
+      if (lines.length === 0) throw new Error("launch:read says nothing");
+      expects(written, ...lines);
+      const receipt = await execute(safe, file);
+      return { written, receipt };
+    };
+    /** The `cast send` line that the command printed, with an account of the node in place of the hardware wallet. */
+    const second = async (written: string) => {
+      const found = /cast send (0x\w{40}) "\$\(cat (\S+)\)" --rpc-url/.exec(written);
+      if (!found) throw new Error("the command prints no line for the second step");
+      const [, to = "", file = ""] = found;
+      aside(`anybody: cast send ${to} "$(cat ${file})"`);
+      await copy.sendRaw(to as Address, readFileSync(join(ROOT, file), "utf8") as Hex);
+    };
+
+    // ------------------------------------------------------------------ the manifest
+    let path = options.manifest;
+    const makes = path === undefined;
+    const raw = completeJson();
+    if (!path) {
+      const day = nextLaunchDay(began);
+      movedTo(raw, day.iso);
+      path = join(folder, "manifest.json");
+      await clock(day.openTs - DEPLOYED_BEFORE_OPEN - 12 * HOUR);
+    } else {
+      const { manifest } = readManifest(path);
+      const day = calendar.sessionFor(manifest.launchDate);
+      if (!day || day.openTs - DEPLOYED_BEFORE_OPEN <= began)
+        throw new Error(`the eve of the launch day ${manifest.launchDate} is over`);
+      Object.assign(raw, manifest);
+      await clock(day.openTs - DEPLOYED_BEFORE_OPEN - 12 * HOUR);
+    }
+    const manifestPath = path;
+    env.LAUNCH_MANIFEST = manifestPath;
+    const roles = ["owner", "guardian", "treasury"] as const;
+    if (makes)
+      await stage("Before Sunday: Safe's own factories make the three multisigs", async () => {
+        const versions = { owner: "1.5.0", guardian: "1.4.1", treasury: "1.5.0" } as const;
+        for (const role of roles) {
+          const version = versions[role];
+          raw.multisigs[role].address = await copy.makeSafe(raw.multisigs[role], { version });
+          aside(`${role}: a Safe ${version} at ${raw.multisigs[role].address}`);
+        }
+        writeFileSync(manifestPath, JSON.stringify(raw, null, 2));
+      });
+    const { manifest } = readManifest(manifestPath);
+    const m: CompleteManifest = manifest;
+    const session = calendar.sessionFor(m.launchDate) as calendar.Session;
+    const { addresses: a } = predict(m.deployer, m.clsr.stakingDeployer);
+    const depositor = depositorOf(m);
+
+    await stage("Before Sunday: every signer tries a practice Safe", async () => {
+      for (const role of roles) {
+        const { owners, threshold } = m.multisigs[role];
+        const safe = await copy.makeSafe({ owners, threshold });
+        const text = await bun("batch", "--try", "--safe", safe);
+        expects(text, "accepts this Safe", `those of the ${role} multisig`);
+        const file = /^file {12}(\S+)$/m.exec(text)?.[1] ?? "";
+        await bun("read", file);
+        await execute({ address: safe, owners, threshold }, file);
+      }
+    });
+    await stage("Before Sunday: the manifest and the prediction", async () => {
+      await bun("manifest", "--check", manifestPath);
+      const text = await bun("predict", "--spare", SPARE);
+      expects(text, a.pool);
+      aside("the prediction is committed and pushed, and CI is green on that commit");
+    });
+
+    // ------------------------------------------------------------------ Sunday
+    await clock(session.openTs - DEPLOYED_BEFORE_OPEN);
+    await test.setBalance({ address: m.deployer, value: 10n ** 19n });
+    const count = (address: Address) => client.getTransactionCount({ address });
+    const SEND = ["bun", "run", "--silent", "launch:deploy", "--broadcast", "--unlocked"];
+    await stage("Step 1: the deploy is simulated", async () => {
+      expects(await bun("deploy"), "simulated only: nothing was sent");
+    });
+    await stage(
+      `Step 2: the deploy, whose connection breaks after transaction ${stopAfter} of 11`,
+      async () => {
+        const wire = cutAfter(copy.rpc, stopAfter);
+        try {
+          const text = await type(SEND, { code: 1, rpc: wire.rpc });
+          expects(text, `${stopAfter} of 11`, "--continue");
+        } finally {
+          wire.stop();
+        }
+        equal("the transactions of the deployer", await count(m.deployer), stopAfter);
+      },
+    );
+    await stage("Step 2: the deploy goes on with --continue", async () => {
+      expects(await type([...SEND, "--continue"]), "the record is written");
+      equal("the transactions of the deployer", await count(m.deployer), 11);
+    });
+    await stage("Step 3: what was deployed is what the manifest says", async () => {
+      await bun("post-deploy");
+      expects(await bun("code"), "contracts have the code of this build");
+    });
+
+    /**
+     * A call of anybody. A refusal stops the rehearsal with the contract's reason. The gas is the estimate and 30%, like the
+     * site's: a market writes its averages once a second, so a trade that is estimated in the second of the last one and mined
+     * in the next needs more than the estimate says.
+     */
+    const act = async (
+      address: Address,
+      abi: Abi,
+      functionName: string,
+      args: readonly unknown[] = [],
+      from?: Address,
+    ) => {
+      const call = { address, abi, functionName, args, ...(from ? { account: from } : {}) };
+      await client.simulateContract(call as never).catch((e: Error) => {
+        throw new Error(`${functionName} at ${address}: ${e.message}`);
+      });
+      const gas = await client.estimateContractGas({
+        ...{ account: from ?? synthetic(0xa3), ...call },
+      } as never);
+      return copy.send(address, abi, functionName, args, from, (gas * 13n) / 10n);
+    };
+    const usdgAt = { address: PINNED.usdg.address, abi: iUSDGAbi as Abi } as const;
+    /** Gives an account real USDG on the copy: its balance is written where the token keeps it. */
+    const deal = async (to: Address, assets: bigint, who: string) => {
+      const params = [to, usdgAt.address, toHex(assets)];
+      await test.request({ method: "anvil_dealERC20", params } as never).catch(() => {});
+      if ((await copy.usdgOf(to)) !== assets) await fromHolder(to, assets);
+      equal(`the USDG of ${to}`, await copy.usdgOf(to), assets);
+      aside(`${who} has ${usdg(assets)}`);
+    };
+    /** The other way: an account that has enough of it on the real chain sends it on the copy. */
+    const fromHolder = async (to: Address, assets: bigint) => {
+      const had = await copy.usdgOf(to);
+      const missing = assets - had;
+      const logs = await client.getLogs({
+        address: usdgAt.address,
+        event: parseAbi([
+          "event Transfer(address indexed from, address indexed to, uint256 value)",
+        ])[0],
+        fromBlock: latest.number - 5_000n,
+        toBlock: latest.number,
+      });
+      const seen = [...new Set(logs.flatMap(({ args }) => [args.to, args.from]))];
+      for (const holder of seen) {
+        if (!holder || holder === to || (await copy.usdgOf(holder)) < missing) continue;
+        await test.setBalance({ address: holder, value: 10n ** 18n });
+        await act(usdgAt.address, usdgAt.abi, "transfer", [to, missing], holder);
+        return;
+      }
+      throw new Error(`no account with ${usdg(missing)} was found on the chain`);
+    };
+    await deal(depositor, 20_000_000n, "the depositor");
+    const simulated = async (address: Address, abi: Abi, functionName: string, args: unknown[]) =>
+      client.simulateContract({ address, abi, functionName, args }).then(
+        () => null,
+        (e: Error) => e.message,
+      );
+    /** Only this refusal counts: another failure would prove nothing. */
+    const refused = async (error: string, ...call: Parameters<typeof simulated>) => {
+      const message = await simulated(...call);
+      if (!message?.includes(error))
+        throw new Error(
+          `${error} was expected, and the answer is: ${message ?? "it goes through"}`,
+        );
+      aside(`${call[2]} is refused: ${error}`);
+    };
+    const factoryAbi = marketFactoryAbi as Abi;
+    const stocks = Object.entries(m.assets);
+    const anyToken = Object.values(m.assets)[0]?.token as Address;
+
+    await stage("Step 4: the guardian pauses listing", () => sign("--pause"));
+    await stage("Step 4: the owner sets everything up in one transaction", async () => {
+      const { receipt } = await sign("--setup");
+      print(`     it used ${receipt.gasUsed} gas`);
+    });
+    await stage("Step 4: every value is the manifest's, and no proposal is pending", async () => {
+      expects(await bun("post-config"), "no proposal is pending", "listing is paused");
+      await refused("ListingIsPaused", a.factory, factoryAbi, "listDay", [anyToken, session.dayId]);
+    });
+
+    await stage("Step 5: a test deposit, and a part of it back", async () => {
+      await sign("--test-deposit");
+      await sign("--test-withdrawal");
+    });
+    await stage("Step 5: the rest of the money", async () => {
+      await deal(depositor, BigInt(m.pool.openingAmount), "the depositor");
+      await sign("--fund");
+      await deal(m.multisigs.treasury.address, BigInt(m.pool.bountyFund), "the treasury");
+      await sign("--bounties");
+      const pool = { address: a.pool, abi: housePoolAbi } as const;
+      const cash = await client.readContract({ ...pool, functionName: "freeCash" });
+      equal("the pool's free cash", cash, BigInt(m.pool.openingAmount));
+      expects(await bun("post-config"), "nothing to do");
+    });
+    await stage("A proposal that nobody can explain is found and cancelled", async () => {
+      const { written } = await sign("--budgets", "launch");
+      const id = /Proposal (0x\w{64})/.exec(written)?.[1] ?? "";
+      const text = await type(["bun", "run", "--silent", "launch:post-config"], { code: 1 });
+      expects(text, `proposal ${id} is pending`);
+      await sign("--cancel", id);
+      expects(await bun("post-config"), "no proposal is pending");
+    });
+
+    await clock(session.openTs - LISTED_BEFORE_OPEN - 15 * 60);
+    await stage("Step 7: the guardian resumes listing, and the feeds still stand", async () => {
+      await sign("--resume");
+      await refused("ReferenceStale", a.factory, factoryAbi, "listDay", [anyToken, session.dayId]);
+    });
+
+    // ------------------------------------------------------------------ the launch day
+    const listedAt = session.openTs - LISTED_BEFORE_OPEN;
+    await clock(listedAt);
+    const write = async (at: number) => {
+      for (const [, { clFeed }] of stocks)
+        await (options.writeRound ?? writeRound)(copy, clFeed, BigInt(at));
+      aside(`the feeds wrote their real prices at ${timeOf(at)}`);
+    };
+    const markets: Address[] = [];
+    await stage("Step 7: the feeds write again, and anybody lists the launch day", async () => {
+      await write(listedAt - WRITTEN_BEFORE_LISTING);
+      const wanted = m.template.strikeBps.length + (m.template.edgeBps.length ? 1 : 0);
+      for (const [ticker, { token }] of stocks) {
+        const args = [token, session.dayId] as const;
+        const problem = await simulated(a.factory, factoryAbi, "listDay", [...args]);
+        if (problem) throw new Error(`${ticker} cannot be listed: ${problem}`);
+        await act(a.factory, factoryAbi, "listDay", args);
+        const read = { address: a.factory, abi: marketFactoryAbi } as const;
+        const made = await client.readContract({ ...read, functionName: "marketsOf", args });
+        const { refPrice8 } = await client.readContract({ ...read, functionName: "dayInfo", args });
+        equal(`the markets of ${ticker}`, made.length, wanted);
+        aside(`${ticker} at ${Number(refPrice8) / 1e8} USD: ${made.join(", ")}`);
+        markets.push(...made);
+      }
+      expects(await bun("pool"), "nothing to do", "are in open markets");
+    });
+
+    const traders = [synthetic(0xa1), synthetic(0xa2)] as [Address, Address];
+    const marketAbi = lMSRMarketAbi as Abi;
+    const SHARE = 1_000_000n;
+    const [voided, ...others] = markets as [Address, ...Address[]];
+    const order = (side: "buy" | "sell", outcome: number, shares: bigint, limit: bigint) =>
+      ({ side, args: [outcome, shares, limit, BigInt(session.closeTs), depositor] }) as const;
+    await stage("Trades with real USDG in every market", async () => {
+      for (const [i, trader] of traders.entries()) {
+        await test.setBalance({ address: trader, value: 10n ** 18n });
+        await deal(trader, 1_000_000_000n, `trader ${i + 1}`);
+        for (const market of markets) {
+          await act(usdgAt.address, usdgAt.abi, "approve", [market, maxUint256], trader);
+          const { side, args } = order("buy", i, 20n * SHARE, 20_000_000n);
+          await act(market, marketAbi, side, args, trader);
+        }
+      }
+      const [market] = others as [Address];
+      const { side, args } = order("sell", 0, 5n * SHARE, 0n);
+      await act(market, marketAbi, side, args, traders[0]);
+      for (const trader of traders)
+        aside(`${trader} has ${usdg(await copy.usdgOf(trader))} left and holds shares`);
+      expects(await bun("pool"), "all 9 traded markets", "nothing to do");
+    });
+    await stage("The guardian voids one market, with a published reason", async () => {
+      const { written } = await sign(
+        "--void",
+        voided,
+        "--reason",
+        "A rehearsal, nothing happened.",
+      );
+      expects(written, "Publish this in docs/guardian-voids.md");
+    });
+    await clock(session.openTs);
+    await stage("Trading ends when the session opens", async () => {
+      const { side, args } = order("buy", 0, SHARE, 2_000_000n);
+      await refused("Halted", others[0] as Address, marketAbi, side, [...args]);
+    });
+
+    await clock(session.closeTs + 5 * 60 + 5);
+    const oracleAbi = settlementOracleAbi as Abi;
+    await stage("The bell: the day is settled from the feeds, paid and swept", async () => {
+      await write(session.closeTs - 40);
+      for (const [ticker, { token, clFeed }] of stocks) {
+        const read = { address: clFeed, abi: feedAbi, functionName: "latestRoundData" } as const;
+        const [round, answer] = await client.readContract(read);
+        await act(a.oracle, oracleAbi, "settleClose", [token, session.dayId, round]);
+        await act(a.oracle, oracleAbi, "settleMarkets", [token, session.dayId, 0n, 99n]);
+        aside(`${ticker} settled at ${Number(answer) / 1e8} USD from round ${round}`);
+      }
+      for (const market of markets) {
+        const state = { address: market, abi: lMSRMarketAbi, functionName: "state" } as const;
+        const final = await client.readContract(state); // 1 resolved, 2 void
+        equal(`the state of ${market}`, final, market === voided ? 2 : 1);
+        if (final === 1) await act(a.router, feeRouterAbi as Abi, "distribute", [market]);
+        await act(market, marketAbi, "claimMany", [traders]);
+        await act(market, marketAbi, "sweep");
+      }
+      for (const [i, trader] of traders.entries())
+        aside(`trader ${i + 1} ends the day with ${usdg(await copy.usdgOf(trader))} of 1,000`);
+      const pool = { address: a.pool, abi: housePoolAbi } as const;
+      equal(
+        "what is left in open markets",
+        await client.readContract({ ...pool, functionName: "reserved" }),
+        0n,
+      );
+      expects(await bun("post-config"), "a file of launch:batch", "the pool holds");
+    });
+
+    await stage("Step 8: the pool falls under its mark, and is topped up", async () => {
+      expects(await bun("pool"), "nothing to do");
+      await sign("--withdraw", "1300");
+      const text = await bun("pool");
+      expects(text, "Top up");
+      const amount = /--top-up (\d+)$/m.exec(text)?.[1];
+      if (!amount) throw new Error("the tool names no amount");
+      await deal(depositor, BigInt(amount) * 1_000_000n, "the depositor");
+      await sign("--top-up", amount);
+      expects(await bun("pool"), "nothing to do");
+    });
+    await stage("The final delay: proposed, and executed one hour later", async () => {
+      const { written } = await sign("--final-delay");
+      await clock((await now()) + m.timelock.launchDelaySeconds + 1);
+      await second(written);
+      expects(await bun("post-config", "--delay", "final"), "no proposal is pending");
+    });
+    print("the whole launch went through on a copy of the live chain");
+  } catch (e) {
+    print(`FAIL ${step}`);
+    log(`\nFAIL ${step}\n${(e as Error).message}`);
+    throw e;
+  } finally {
+    await node?.stop();
+    relay.stop();
+    print(
+      `the archive node was asked ${relay.archived()} times (limit ${archiveLimit}), of ${relay.total()} calls in all`,
+    );
+    print(`everything that a person would have seen: ${LOG}`);
+    if (committed) writeFileSync(PREDICTED_PATH, committed);
+    else rmSync(PREDICTED_PATH, { force: true });
+    rmSync(folder, { recursive: true, force: true });
+    const left = [LOCAL_DEPLOYED_PATH, notedPath(LOCAL_DEPLOYED_PATH)];
+    for (const file of [...left, join(CONTRACTS_DIR, FILES.live, "try.json")])
+      rmSync(file, { force: true });
+  }
+}
+
+const USAGE =
+  "usage: RPC_4663=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..10>] [--archive-limit <calls>] [--port <port>]";
+export function parseDryRun(
+  argv: readonly string[],
+): Pick<DryRun, "manifest" | "stopAfter" | "archiveLimit" | "port"> | string {
+  const o: Pick<DryRun, "manifest" | "stopAfter" | "archiveLimit" | "port"> = {};
+  for (let i = 0; i < argv.length; i += 2) {
+    const [option, value = ""] = [argv[i], argv[i + 1]];
+    if (option === "--manifest" && value) o.manifest = value;
+    else if (option === "--stop-after" && /^([1-9]|10)$/.test(value)) o.stopAfter = Number(value);
+    else if (option === "--archive-limit" && /^\d{1,6}$/.test(value))
+      o.archiveLimit = Number(value);
+    else if (option === "--port" && /^[1-9]\d{3,4}$/.test(value)) o.port = Number(value);
+    else return USAGE;
+  }
+  return o;
+}
+
+if (import.meta.main) {
+  const parsed = parseDryRun(process.argv.slice(2));
+  const { RPC_4663: upstream, RPC_4663_ARCHIVE: archive } = process.env;
+  if (typeof parsed === "string") {
+    console.error(parsed);
+    process.exitCode = 2;
+  } else
+    await runCommand(async () => {
+      if (!upstream) throw new Error("RPC_4663 is not set: there is no chain to copy");
+      await dryRun({ upstream, archive, print: console.log, ...parsed });
+      return true;
+    });
+}

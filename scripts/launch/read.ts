@@ -12,6 +12,7 @@ import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH, REHEARSAL } from "./files.ts";
 import { loadManifest } from "./manifest.ts";
 import { runCommand } from "./open.ts";
 import { CONTRACTS_DIR } from "./predict.ts";
+import { TRY_TITLE } from "./try-safe.ts";
 import { inWords, type Known } from "./words.ts";
 
 /** The stocks as they are pinned in contracts/config/assets.4663.json. */
@@ -46,12 +47,14 @@ export function readBatchFile(text: string, addresses: Known["addresses"]): Read
 }
 
 /** The manifest's name for a Safe, on a computer that has the manifest. */
-function roleOf(safe: string): string {
+function roleOf(safe: string, isTry: boolean): string {
   const path = process.env.LAUNCH_MANIFEST;
   if (!path) return "";
   const found = Object.entries(loadManifest(path).multisigs).find(([, m]) =>
     isAddressEqual(m.address as `0x${string}`, safe as `0x${string}`),
   );
+  if (isTry)
+    return found ? `: THIS IS THE REAL ${found[0].toUpperCase()} MULTISIG, DO NOT SIGN` : "";
   return found ? `, the ${found[0]} multisig` : ", NONE OF THE MANIFEST'S MULTISIGS";
 }
 
@@ -66,13 +69,14 @@ if (import.meta.main) {
       const record = text.includes(REHEARSAL) ? LOCAL_DEPLOYED_PATH : DEPLOYED_PATH;
       const addresses = existsSync(record) ? readDeployment(record).addresses : null;
       const { title, safe, words, isRehearsal } = readBatchFile(text, addresses);
+      const isTry = title === TRY_TITLE;
       if (isRehearsal) console.log("THIS IS A REHEARSAL'S FILE. NEVER SIGN IT.");
-      else if (!addresses)
+      else if (!addresses && !isTry)
         console.log(
           "NOTICE: this checkout has no record of the deploy (contracts/deployments/4663.json), so it does not know our " +
-            "contracts. Only a trial file can be read without it: pull the newest commit for any other one.",
+            "contracts. Pull the newest commit and read the file again.",
         );
-      console.log(`${title}, for the Safe ${safe}${roleOf(safe)}`);
+      console.log(`${title}, for the Safe ${safe}${roleOf(safe, isTry)}`);
       for (const line of words) console.log(line);
       return !isRehearsal;
     });

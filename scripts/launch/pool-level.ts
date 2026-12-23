@@ -33,11 +33,16 @@ export type Level = {
   worst: bigint;
   /** Traded markets wait for the end of their day, and the pool takes no deposit until their last sweep. */
   waits: boolean;
+  /** What waits in the queue for withdrawals. It is in the free cash and the budgets still. */
+  queued: bigint;
+  paused: boolean;
 };
 /** One line: nothing to do, or how much to add. `opening` is the amount to fill up to. */
 export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigint): string {
-  const { freeCash, reserved, worst, waits } = level;
+  const { freeCash, reserved, worst, waits, queued, paused } = level;
   const holds = freeCash + reserved;
+  if (queued > 0n)
+    return `money is on its way out: ${usdg(queued)} of it wait in the queue, and no new day is funded until they are paid`;
   if (waits) {
     // What these markets cost shows with their sweeps: an amount would be a guess now.
     const ready =
@@ -48,6 +53,8 @@ export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigi
   }
   if (holds >= needed)
     return `nothing to do: the pool holds ${usdg(holds)}, and ${usdg(needed)} are enough`;
+  if (paused)
+    return `listing is paused, so nothing is needed now. Before it goes on, the pool has to hold ${usdg(needed)}, and it holds ${usdg(holds)}`;
   const missing = (largest([opening, needed]) - holds + ONE - 1n) / ONE;
   const closed =
     reserved === 0n && holds < least ? `NO DAY CAN BE LISTED below ${usdg(least)}. ` : "";
@@ -83,12 +90,20 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
     client.readContract({ ...at, functionName: "freezeFrom" }),
     client.readContract({ ...factory, functionName: "listingPaused", blockNumber }),
   ]);
-  const { freeCash, reserved, navInstant: worst } = pool;
-  const level = { freeCash, reserved, worst, waits: traded > 0n && timestamp >= freezeFrom };
+  const { freeCash, reserved, queued, navInstant: worst } = pool;
+  const waits = traded > 0n && timestamp >= freezeFrom;
+  const level = { freeCash, reserved, worst, waits, queued, paused };
   return [
     `the pool holds  ${usdg(pool.freeCash + pool.reserved)}: ${usdg(pool.freeCash)} are free, ${usdg(pool.reserved)} are in open markets`,
     ...(traded > 0n
-      ? [`at worst        ${usdg(pool.navInstant)}, if all ${traded} traded markets go against it`]
+      ? [
+          `at worst        ${usdg(pool.navInstant)} with the trades so far, if all ${traded} traded markets go against it. More trades can lower it`,
+        ]
+      : []),
+    ...(pool.queued > 0n
+      ? [
+          `on its way out  ${usdg(pool.queued)}: this money waits in the queue and is still counted above`,
+        ]
       : []),
     ...(pool.unbooked > 0n
       ? [

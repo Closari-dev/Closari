@@ -362,7 +362,7 @@ function poolBatch(
         transactions: [send(a.pool, housePoolAbi, "requestWithdraw", [pool.shares, depositor])],
         notes: [
           "This is final: it cannot be taken back, and no new day is funded until it is paid.",
-          `Everything goes through the queue: an instant exit pays only from free cash, ${usdg(pool.freeCash)} now, and may not empty the pool. For that part, sign --withdraw now before this one.`,
+          `Everything goes through the queue: an instant exit pays only from free cash, ${usdg(pool.freeCash)} now, and may not empty the pool. For that part, --withdraw now comes before this one. Make this file only after that one was executed: it names the number of shares, and fails when they are fewer.`,
           "It is paid without an exit fee once no traded market is open, after the next traded sweep or 24 hours. The keeper sends that, and anybody can: HousePool.processQueue.",
           "Pause the listing before it (--pause), or new markets take the cash again.",
         ],

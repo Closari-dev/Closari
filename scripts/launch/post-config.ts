@@ -123,7 +123,7 @@ export async function postConfig(
   if (!same) print("a value differs from the manifest: see above");
   if (pending.length === 0) print("no proposal is pending");
   if (unknown.length === 0)
-    print(`${made.executed.length} proposals were executed, each from a file of launch:batch`);
+    print(`proposals executed so far: ${made.executed.length}, each from a file of launch:batch`);
   return same && pending.length === 0 && unknown.length === 0;
 }
 

@@ -410,7 +410,8 @@ export async function deploy(
     return findTransactions(client, run.sender, opening, inputs, block);
   };
 
-  await checkHistory(client, run.sender);
+  // A rehearsal's own transactions are always at hand, also on a copy of a chain whose node has no history.
+  if (mode === "live") await checkHistory(client, run.sender);
   let transactions = await compare(sent, progress.block);
   if (!staking && sent < steps.length)
     for (const [role, { address }] of Object.entries(manifest.multisigs)) {

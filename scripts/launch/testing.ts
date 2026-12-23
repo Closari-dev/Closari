@@ -2,6 +2,7 @@
 // replaced by an obviously synthetic value: nothing in it belongs to a person, a multisig or a server.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { calendar } from "@closari/core";
 import { type LaunchManifest, parseManifest } from "./manifest.ts";
 
 export const EXAMPLE_PATH = join(import.meta.dir, "../../infra/launch/manifest.example.json");
@@ -29,7 +30,6 @@ const FILLED: RawManifest = {
   timelock: { setupDate: "2027-02-10", finalDelayBy: "2027-03-03" },
   clsr: { stakingDeployer: synthetic(0x12) },
   fees: { launchPeriod: { endDate: "2027-03-03" } },
-  pool: { bountyFund: "5000000000" },
   calendar: { quarters: ["2027Q1"] },
   signoffs: {
     feeSplit: SIGNED,
@@ -66,6 +66,25 @@ export const exampleJson = (): RawManifest => JSON.parse(readFileSync(EXAMPLE_PA
 
 /** A complete manifest as JSON, with no $CLSR yet (a valid launch order, M8 spec §8.1). */
 export const completeJson = (): RawManifest => merge(exampleJson(), FILLED);
+
+/** A manifest with every date moved to the launch day `iso`: set up on the day before, as for a launch on a Monday. */
+export function movedTo(raw: RawManifest, iso: string): RawManifest {
+  const day = calendar.dayIdOf(iso);
+  const setup = calendar.isoOf(day - 1);
+  const later = calendar.isoOf(day + 14);
+  const [year, quarter] = [Number(setup.slice(0, 4)), Math.ceil(Number(setup.slice(5, 7)) / 3)];
+  const next = quarter === 4 ? `${year + 1}Q1` : `${year}Q${quarter + 1}`;
+  const full = calendar
+    .sessionsBetween(calendar.isoOf(day - 21), calendar.isoOf(day - 7))
+    .filter((s) => !s.early);
+  raw.launchDate = iso;
+  Object.assign(raw.timelock, { setupDate: setup, finalDelayBy: later });
+  raw.fees.launchPeriod.endDate = later;
+  raw.calendar.quarters = [`${year}Q${quarter}`, next];
+  for (const signoff of Object.values(raw.signoffs) as RawManifest[]) signoff.date = setup;
+  raw.signoffs.replay.windowEnd = full.at(-1)?.iso;
+  return raw;
+}
 
 /** The complete manifest, parsed; `change` edits its JSON before the parse. */
 export function syntheticManifest(change: (raw: RawManifest) => void = () => {}): LaunchManifest {

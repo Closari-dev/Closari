@@ -27,6 +27,7 @@ import {
   zeroAddress,
   zeroHash,
 } from "viem";
+import { copyLines } from "../../launch/forge.ts";
 import { type CompleteManifest, PINNED } from "../../launch/input.ts";
 
 const CONTRACTS = join(import.meta.dir, "../../../contracts");
@@ -173,22 +174,52 @@ export function without(rpc: string, refused: string) {
   return { rpc: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
 
+/** The node behind a connection that breaks after `count` transactions, and stays broken for every later one. */
+export function cutAfter(rpc: string, count: number) {
+  let sent = 0;
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) => {
+      const body = await request.text();
+      const { method } = JSON.parse(body) as { method?: string };
+      if (/^eth_send(Raw)?Transaction$/.test(method ?? "") && sent++ >= count)
+        return new Response("the connection broke", { status: 503 });
+      const headers = { "content-type": "application/json" };
+      return fetch(rpc, { method: "POST", body, headers });
+    },
+  });
+  return { rpc: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+}
+
 /** An account of the node, to pay for the mocks. */
 const OPERATOR = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" as Address;
 
 export type Local = Awaited<ReturnType<typeof startLocal4663>>;
 
-export async function startLocal4663(port: number) {
+/** With `fork` the node starts as a copy of another chain at its newest block, and only reads from it. */
+export async function startLocal4663(
+  port: number,
+  fork?: { url: string; print: (line: string) => void },
+) {
   const rpc = `http://127.0.0.1:${port}`;
   const taken = await fetch(rpc, { method: "POST" }).then(
     () => true,
     () => false,
   );
   if (taken) throw new Error(`port ${port} is taken: another run may be using it`);
-  const node = Bun.spawn(
-    ["anvil", "--port", String(port), "--chain-id", "4663", "--auto-impersonate", "--silent"],
-    { stdout: "ignore", stderr: "inherit" },
-  );
+  const args = ["--port", String(port), "--chain-id", "4663", "--auto-impersonate", "--silent"];
+  // A chain of the Arbitrum kind has no real limit for a block's gas, and a node of this kind needs one.
+  if (fork)
+    args.push(
+      ...["--fork-url", fork.url, "--no-storage-caching", "--gas-limit", "100000000"],
+      ...["--retries", "10", "--fork-retry-backoff", "1000", "--timeout", "60000"],
+    );
+  const node = Bun.spawn(["anvil", ...args], {
+    stdout: "ignore",
+    stderr: fork ? "pipe" : "inherit",
+  });
+  if (fork && node.stderr) void copyLines(node.stderr, fork.url, fork.print);
   const chain = defineChain({
     id: 4663,
     name: "local 4663",
@@ -203,14 +234,18 @@ export async function startLocal4663(port: number) {
       await client.getChainId();
       break;
     } catch (e) {
-      if (i > 100) throw e;
+      if (i > (fork ? 600 : 100) || node.exitCode !== null) throw e;
       await Bun.sleep(100);
     }
   }
 
   const receipt = async (hash: Hex) => {
     const r = await client.waitForTransactionReceipt({ hash });
-    if (r.status !== "success") throw new Error(`transaction ${hash} failed`);
+    if (r.status !== "success") {
+      const { gas } = await client.getTransaction({ hash });
+      const empty = r.gasUsed * 100n >= gas * 98n ? `: it ran out of its ${gas} gas` : "";
+      throw new Error(`transaction ${hash} failed${empty}`);
+    }
     return r;
   };
   /** Sends a call from any account; the node needs no key. */
@@ -220,9 +255,11 @@ export async function startLocal4663(port: number) {
     functionName: string,
     args: readonly unknown[] = [],
     from: Address = OPERATOR,
+    gas?: bigint,
   ) => {
     const wallet = createWalletClient({ account: from, chain, transport });
-    return receipt(await wallet.writeContract({ address: to, abi, functionName, args }));
+    const call = { address: to, abi, functionName, args };
+    return receipt(await wallet.writeContract(gas ? { ...call, gas } : call));
   };
   const create = async (name: string, args: readonly unknown[] = [], file = name) => {
     const { abi, bytecode } = built(name, file);

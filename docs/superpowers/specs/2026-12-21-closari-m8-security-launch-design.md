@@ -689,13 +689,19 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
 
 ### 8.5 Dry runs
 
-- CI job `deploy-dry-run` (D25): anvil forks 4663 at `latest` from the public RPC; the example manifest's multisigs
-  are etched with a minimal Safe-like stub at fresh addresses (owners, threshold, nonce 0); `DeployMainnet` runs
-  against the fork node without `--broadcast` and then with broadcast to the local fork only; `PostDeploy` runs; the
-  setup batch is proposed and executed in one block; `PostConfig` runs; a day is listed against a real proxy
-  at `latest` (no fixture needed).
-- Before the real broadcast, the operator repeats the run on a host that reaches 4663 with the real manifest. The
-  runbook gives the commands; the output and the predicted file are attached to the go decision.
+- `bun run launch:dry-run` rehearses the launch on a copy of the live chain at its newest block (D25). It runs the commands of the
+  runbook as processes of their own, from the practice Safes to the evening of the launch day: the chain's own factories
+  make the multisigs, the deploy loses its connection after a random transaction and goes on, every file goes through a real
+  Safe and the multi-send contract, a foreign proposal is cancelled, and the day is listed, traded, voided in part, settled,
+  swept and topped up with the real USDG, stock tokens and feeds.
+- **Its limits.** A copy gets no new rounds, so the newest real round of each feed gets a new time in the aggregator's storage;
+  the price stays the real one, and the settlement price equals the reference price. The keeper, the site and the host are
+  not part of it. The dates move to the next launch day that can still be prepared.
+- It prints one line for each step, and writes everything that a person would see to `contracts/launch-rehearsal/rehearsal.log`.
+  The first RPC may be the public one. State that it has dropped comes from `RPC_4663_ARCHIVE`, with a count and a limit.
+  Nothing that could send a transaction is passed on to either.
+- CI runs it against a stand-in with the same code (`launch:e2e`). Before the launch it runs on a host that reaches 4663, and once
+  more with the real manifest (`--manifest <path>`); the log goes with the go decision.
 
 ### 8.6 Source verification
 

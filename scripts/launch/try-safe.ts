@@ -30,6 +30,8 @@ import { checkCreation } from "./safe.ts";
 import { inWords } from "./words.ts";
 
 const FILE = "launch/try.json";
+/** The title of the file. */
+export const TRY_TITLE = "Closari try";
 export const TRY_USAGE = "usage: bun run launch:batch --try --safe <address>";
 
 /** The Safe of the command line; a text is what is wrong with it; null when it is not about a trial. */
@@ -132,7 +134,7 @@ export async function makeTry(
     }
   } else print("RPC_4663 is not set: the Safe itself was not looked at");
   const words = inWords(transactions, safe, { addresses: null, stocks: {} });
-  writeJson(join(CONTRACTS_DIR, FILE), builderFile("Closari try", words, safe, transactions, now));
+  writeJson(join(CONTRACTS_DIR, FILE), builderFile(TRY_TITLE, words, safe, transactions, now));
   for (const line of words) print(line);
   print(`file            contracts/${FILE}`);
   for (const line of trySteps(safe)) print(line);

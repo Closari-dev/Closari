@@ -20,6 +20,7 @@ import {
   parseAbi,
   size,
 } from "viem";
+import { buildFolder, buildPlain } from "./forge.ts";
 import { type Artifact, readArtifact } from "./hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
@@ -273,16 +274,22 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   const { manifest } = readManifest(argv[0]);
-  const { addresses, staking } = JSON.parse(
-    readFileSync(join(CONTRACTS_DIR, "deployments/4663.json"), "utf8"),
-  ) as { addresses: Addresses; staking: { token: Address } | null };
+  // A rehearsal names its own record.
+  const record = process.env.DEPLOYMENT_FILE ?? "deployments/4663.json";
+  const { addresses, staking } = JSON.parse(readFileSync(join(CONTRACTS_DIR, record), "utf8")) as {
+    addresses: Addresses;
+    staking: { token: Address } | null;
+  };
   const url = process.env[manifest.chain.rpcEnv];
   if (!url) throw new Error(`${manifest.chain.rpcEnv} is not set`);
+  // The build of the deploy: a clean checkout has no other one.
+  const mode = record.includes("/local/") ? "local" : "live";
+  await buildPlain(mode, url, () => {});
   const contracts = deployedContracts(addresses, deployValues(manifest));
   if (staking)
     contracts.push(stakingContract(addresses.staking, staking.token, addresses.timelock));
   const client = createPublicClient({ transport: http(url) });
-  const found = await checkCode(client, contracts, addresses);
+  const found = await checkCode(client, contracts, addresses, buildFolder(mode, "plain"));
   for (const { contract, what, expected, actual } of found)
     console.error(`${contract}: ${what}\n  this build  ${expected}\n  the chain   ${actual}`);
   if (found.length === 0) console.log(`${contracts.length} contracts have the code of this build`);

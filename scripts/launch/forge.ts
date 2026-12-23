@@ -65,15 +65,28 @@ export async function copyLines(
 }
 
 type Print = (line: string) => void;
+/**
+ * Lines of forge that a person must not see among ours: after a simulation it says to add --broadcast to the command, and
+ * that would send without a single check of deploy.ts.
+ */
+export const isMisleading = (line: string): boolean => line.startsWith("SIMULATION COMPLETE.");
 async function forge(
   args: string[],
   env: Record<string, string>,
   url: string,
-  print: Print,
+  printed: Print,
 ): Promise<boolean> {
+  const print = (line: string) => {
+    if (!isMisleading(line)) printed(line);
+  };
+  // Without the linter: its notes would bury the summary that has to be read before the phrase is typed.
   const p = Bun.spawn(["forge", ...args], {
     cwd: CONTRACTS_DIR,
-    env: { ...cleanEnvironment(process.env), ...env, RPC_4663: url },
+    env: {
+      ...cleanEnvironment(process.env),
+      ...env,
+      ...{ RPC_4663: url, FOUNDRY_LINT_LINT_ON_BUILD: "false" },
+    },
     stdin: "inherit", // a keystore's password
     stdout: "pipe",
     stderr: "pipe",

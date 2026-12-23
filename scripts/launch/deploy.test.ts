@@ -34,6 +34,7 @@ import {
   cleanEnvironment,
   copyLines,
   environmentProblem,
+  isMisleading,
 } from "./forge.ts";
 import { type Artifact, codeHashes, hashProblems, linkedCreation } from "./hashes.ts";
 import { type CompleteManifest, launchInput, PINNED, readManifest } from "./input.ts";
@@ -855,4 +856,12 @@ test("the pinned beacon is the one that the token scan found", () => {
 test("the steps are the eleven transactions of the design", () => {
   expect(STEPS).toHaveLength(11);
   expect(STEPS[4]).toBe("timelockInitialize");
+});
+
+test("forge's advice to add --broadcast to its own command is not passed on", () => {
+  const advice =
+    "SIMULATION COMPLETE. To broadcast these transactions, add --broadcast and wallet configuration(s) to the previous command.";
+  expect(isMisleading(advice)).toBe(true);
+  for (const line of ["Script ran successfully.", "ONCHAIN EXECUTION COMPLETE & SUCCESSFUL.", ""])
+    expect(isMisleading(line)).toBe(false);
 });

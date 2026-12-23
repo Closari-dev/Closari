@@ -88,7 +88,8 @@ async function sign(kind: Kind) {
   return { batch, files, receipt };
 }
 /** The line that says whether the pool needs money. */
-const advice = () => lines.find((l) => /^(nothing to do|look again|Top up|NO DAY)/.test(l));
+const advice = () =>
+  lines.find((l) => /^(nothing to do|look again|Top up|NO DAY|money is|listing is)/.test(l));
 /** The command that launch:batch prints for the second step, with an account of the node in place of the hardware wallet. */
 function castLine(): string {
   const line = lines.find((l) => l.includes("cast send")) ?? "";
@@ -235,7 +236,7 @@ describe("the setup", () => {
       expect(await node.client.readContract(operation)).toBe(timelock.OPERATION.done);
       expect(await check()).toBe(true);
       expect(said()).toContain("no proposal is pending");
-      expect(said()).toContain("1 proposals were executed, each from a file of launch:batch");
+      expect(said()).toContain("proposals executed so far: 1, each from a file of launch:batch");
       await expect(make({ name: "setup" })).rejects.toThrow("has run already");
     },
     5 * MINUTES,
@@ -273,7 +274,7 @@ describe("the setup", () => {
       await wait(HOUR);
       expect(castLine()).toBe("sent");
       expect(await check()).toBe(true);
-      expect(said()).toContain("3 proposals were executed, each from a file of launch:batch");
+      expect(said()).toContain("proposals executed so far: 3, each from a file of launch:batch");
     },
     5 * MINUTES,
   );
@@ -474,7 +475,7 @@ describe("the launch day", () => {
       expect(now).toBeLessThan(before);
       expect(await check()).toBe(true);
       // The answer is the one from before the trades: the budgets count in full until the sweeps.
-      expect(said()).toContain("if all 9 traded markets go against it");
+      expect(said()).toContain("with the trades so far, if all 9 traded markets go against it");
       expect(advice()).toBe(answer);
       expect(answer).toStartWith("nothing to do");
       await expect(make({ name: "fund" })).rejects.toThrow("the opening is over");
@@ -605,6 +606,8 @@ describe("after the launch day", () => {
       await sign({ name: "withdraw", shares: "all" });
       expect(await shares(safes.treasury as Address)).toBe(0n);
       expect(await pool("queuedShares")).toBe(own);
+      expect(await check("launch", "final")).toBe(true);
+      expect(advice()).toStartWith("money is on its way out");
     },
     5 * MINUTES,
   );
