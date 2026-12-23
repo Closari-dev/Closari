@@ -6,7 +6,7 @@ export const RELOAD_EVERY_MS = 15_000;
 /** The waits after one failure, two in a row, and so on; the last one stays. */
 export const RETRY_MS: readonly number[] = [5_000, 10_000, 20_000, 40_000, 80_000, 160_000];
 
-/** The ticket's quote while prices move. A visitor's connection has 120 reads a minute, and a quote costs two. */
+/** The ticket's quote while prices move. A visitor's connection has 600 reads a minute, and a quote costs two. */
 export const QUOTE_PACE = { everyMs: 3_000, retryMs: [3_000, 6_000, 12_000, 24_000] } as const;
 
 export type Pacer = {
