@@ -23,7 +23,7 @@ export type ExDay = {
  *  two multipliers were equal, and the new one came at 20:15:54 ET, four hours later
  *  (replay/datasets/sample/tokens/NVDA.jsonl). So each day has to be entered here as soon as the company announces it,
  *  and the keeper and the monitor deployed with it before the bell of the session before. US stocks settle in one day,
- *  so the ex-day of a cash dividend is normally its record date. TSLA and PLTR have never paid one. */
+ *  so the ex-day of a cash dividend is normally its record date. */
 export const EX_DAYS: readonly ExDay[] = [
   {
     ticker: "NVDA",
@@ -34,6 +34,51 @@ export const EX_DAYS: readonly ExDay[] = [
       "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-third-quarter-fiscal-2027",
   },
 ];
+
+export type StepCheck = {
+  ticker: string;
+  token: `0x${string}`;
+  /** Up to and with this day (YYYY-MM-DD) every ex-day of the stock is in EX_DAYS, as far as the source goes. */
+  checkedUntil: string;
+  source: string;
+};
+
+/** How far EX_DAYS was checked, for every listed stock. A list that nobody keeps looks like one without a step ahead, so the
+ *  monitor warns before a date runs out (`stepListEnds`, `stepListEnded`). To renew one: look at the company's investor
+ *  page, enter the ex-days that it names, then the new date with its source. A date ends where the next news is expected:
+ *  NVDA names its next dividend with the results at the end of February. TSLA and PLTR say in their annual reports that
+ *  they never paid one, and the next reports are due at the end of January and in the middle of February. */
+export const STEP_CHECKS: readonly StepCheck[] = [
+  {
+    ticker: "NVDA",
+    token: "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
+    checkedUntil: "2027-02-26",
+    source:
+      "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-third-quarter-fiscal-2027",
+  },
+  {
+    ticker: "TSLA",
+    token: "0x322f0929c4625ed5bad873c95208d54e1c003b2d",
+    checkedUntil: "2027-01-29",
+    source: "https://www.sec.gov/Archives/edgar/data/1318605/000162828026003952/tsla-20251231.htm",
+  },
+  {
+    ticker: "PLTR",
+    token: "0x894e1ec2d74ffe5aef8dc8a9e84686accb964f2a",
+    checkedUntil: "2027-02-16",
+    source:
+      "https://www.sec.gov/Archives/edgar/data/0001321655/000132165526000011/pltr-20251231.htm",
+  },
+];
+
+export const stepCheckOf = (
+  token: string,
+  checks: readonly StepCheck[] = STEP_CHECKS,
+): StepCheck | undefined => checks.find((c) => c.token.toLowerCase() === token.toLowerCase());
+
+/** The days left until a date runs out, counted in UTC: 0 on its last day, below 0 once it has passed. */
+export const checkedDaysLeft = (c: StepCheck, now: number): number =>
+  dayIdOf(c.checkedUntil) - Math.floor(now / 86_400);
 
 /** A step that comes late keeps the sessions of so many calendar days after the ex-day back too: a long weekend. */
 const LATE_STEP_DAYS = 4;

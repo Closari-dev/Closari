@@ -8,7 +8,7 @@ import type { Finding, IndexerCtx, Job } from "../context.ts";
 import { getCursor } from "../meta.ts";
 import type { MonitorChain } from "./data.ts";
 import { inSync, MonitorRun } from "./monitor.ts";
-import { STEP_NOTICE, type StepStates, stepFindings } from "./steps.ts";
+import { listAgeFindings, STEP_NOTICE, type StepStates, stepFindings } from "./steps.ts";
 
 /** From this long before the open on, a day without its listing is an alert, and until the bell. The day's markets
  *  trade only until the open, so every hour without them counts. The keeper lists at the latest LIST_WAIT_SECONDS
@@ -106,6 +106,13 @@ async function sessionTokens(ix: IndexerCtx, now: number): Promise<SessionToken[
   }));
 }
 
+async function listedAssets(ix: IndexerCtx): Promise<{ token: Address; ticker: string }[]> {
+  const rows = (await ix.db.execute(
+    dsql`select token, ticker from assets where listed order by ticker`,
+  )) as unknown as { token: Buffer; ticker: string }[];
+  return rows.map((r) => ({ token: toAddress(r.token), ticker: r.ticker }));
+}
+
 async function listingPaused(ix: IndexerCtx): Promise<boolean> {
   const [row] = (await ix.db.execute(dsql`
     select args->>'paused' as paused from config_events where kind = 'ListingPaused'
@@ -116,6 +123,7 @@ async function listingPaused(ix: IndexerCtx): Promise<boolean> {
 export function nextListingJob(
   chain: Pick<MonitorChain, "heads" | "steps">,
   exDays: readonly steps.ExDay[] = steps.EX_DAYS,
+  checks: readonly steps.StepCheck[] = steps.STEP_CHECKS,
 ): Job {
   return {
     name: "monitor.nextListing",
@@ -128,6 +136,12 @@ export function nextListingJob(
       const now = (await ix.reader.block(cur.block)).timestamp;
       const run = new MonitorRun(ix);
       await run.load();
+      const age = listAgeFindings(await listedAssets(ix), now, ix.chainId, checks);
+      for (const code of ["stepListEnds", "stepListEnded"] as const)
+        await run.raiseAndSettle(
+          `${code}:`,
+          age.filter((f) => f.code === code),
+        );
       const rows = await sessionTokens(ix, now);
       const states = new Map<Address, steps.StepState | null>();
       let failure: unknown;

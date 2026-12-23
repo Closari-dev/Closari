@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { getContractAddress } from "viem";
 import {
+  exDaysProblem,
   type Finding,
   marketsProblem,
   type Offline,
@@ -55,6 +56,7 @@ const replay = (change: (json: Report["json"]) => void = () => {}): Report => {
   return { name: "report.json", sha256: HASH, json };
 };
 const world = (change: Partial<Offline> = {}): Offline => ({
+  now: Date.UTC(2026, 11, 28) / 1_000,
   ...{ manifest: m, reports: [replay()], contractsTrees: [TREE], licenceText: "" },
   headers: new Map([
     ["src/A.sol", "BUSL-1.1"],
@@ -120,6 +122,11 @@ describe("before the deploy", () => {
       ["replay", { reports: [] }, /There: none/],
       ["licence", { licenceText: "Licensor: REPLACE" }, /LICENSE/],
       [
+        "ex-days",
+        { now: Date.UTC(2027, 0, 30) / 1_000 },
+        /TSLA was checked only until 2027-01-29$/,
+      ],
+      [
         "external review",
         {
           manifest: manifest((raw) => {
@@ -155,6 +162,16 @@ describe("before the deploy", () => {
       expect(findings.map((f) => f.item)).toEqual([name]);
       expect(findings[0]?.problem).toMatch(reason);
     }
+  });
+
+  test("a stock that nobody has checked for ex-days is named, and the last day of a date still counts", () => {
+    const other = structuredClone(m) as LaunchManifest;
+    (other.assets.PLTR as { token: string }).token = `0x${"12".repeat(20)}`;
+    const now = Date.UTC(2027, 0, 29, 23) / 1_000;
+    expect(exDaysProblem(m, now)).toBeNull();
+    expect(exDaysProblem(other, now)).toBe(
+      "packages/core/src/calendar/steps.ts: PLTR has no entry in STEP_CHECKS",
+    );
   });
 
   test("the replay has to be the signed one, on these contracts, for this launch", () => {

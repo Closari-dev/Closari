@@ -1,4 +1,5 @@
 // `main.ts --check [chain id]`: see packages/service/src/check.ts.
+import { steps } from "@closari/core";
 import {
   CheckFailure,
   checkChain,
@@ -43,6 +44,21 @@ export function checkKeeper(
         });
       const reserve = reserveOf(cfg, chain.chainId);
       const live = chain.chainId === LIVE_CHAIN_ID;
+      if (live && cfg.tokens)
+        await check.part("the known ex-days of TOKENS", (note) => {
+          const none = (cfg.tokens ?? []).filter((t) => !steps.stepCheckOf(t));
+          if (none.length)
+            throw new CheckFailure(
+              `packages/core/src/calendar/steps.ts does not say how far they were checked for ${none.join(", ")}`,
+            );
+          for (const t of cfg.tokens ?? []) {
+            const c = steps.stepCheckOf(t);
+            if (c) note(`${c.ticker} until ${c.checkedUntil}`);
+          }
+          return true;
+        });
+      else if (live)
+        check.notice("TOKENS is not set, so the known ex-days are not compared with the stocks");
       await checkWallet(check, {
         what: "gas money of",
         client: chain.client,

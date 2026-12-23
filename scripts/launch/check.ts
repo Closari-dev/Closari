@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hideUrl, housePoolAbi, strikes } from "@closari/core";
+import { hideUrl, housePoolAbi, steps, strikes } from "@closari/core";
 import { createPublicClient, http, isAddressEqual, type PublicClient } from "viem";
 import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
 import { type Repository, readRepository } from "./deploy.ts";
@@ -105,7 +105,22 @@ export function replayProblem(
   return wrong.length ? `${found.name}: ${[...new Set(wrong)].join("; ")}` : null;
 }
 
+/** What is missing in the list of known ex-days (packages/core/src/calendar/steps.ts) for these stocks; null when nothing is.
+ *  A dividend or split step gives no notice on the token, so only that list warns of one. */
+export function exDaysProblem(m: LaunchManifest, now: number): string | null {
+  const wrong = Object.entries(m.assets).flatMap(([ticker, { token }]) => {
+    const check = steps.stepCheckOf(token);
+    if (!check) return [`${ticker} has no entry in STEP_CHECKS`];
+    return steps.checkedDaysLeft(check, now) < 0
+      ? [`${ticker} was checked only until ${check.checkedUntil}`]
+      : [];
+  });
+  return wrong.length ? `packages/core/src/calendar/steps.ts: ${wrong.join("; ")}` : null;
+}
+
 export type Offline = {
+  /** Unix seconds. */
+  now: number;
   manifest: LaunchManifest;
   reports: readonly Report[];
   /** Git's names for contracts/src as this commit has it: with the licence, and as it was reviewed (licence.ts). */
@@ -150,6 +165,7 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
     ),
     item("replay", "team", replayProblem(m, world.reports, world.contractsTrees)),
     item("licence", "team", licenceOf(m, world)),
+    item("ex-days", "tooling", exDaysProblem(m, world.now)),
     item(
       "external review",
       "team",
@@ -180,6 +196,7 @@ export function readOffline(manifest: LaunchManifest): Offline {
   // A replay of the reviewed sources counts for this commit only while nothing but the licence was added to them.
   const same = tree === frozen.tree && sourcesHash() === frozen.sourcesSha256;
   return {
+    now: Math.floor(Date.now() / 1_000),
     manifest,
     reports: (existsSync(reports) ? readdirSync(reports) : [])
       .filter((name) => name.endsWith(".json"))

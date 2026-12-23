@@ -8,9 +8,13 @@ import { MONITOR_STALE_S } from "./monitor-watch.ts";
 export const HEAD_OLD_S = 120;
 export const INDEX_OLD_S = 300;
 
-/** Critical for whoever reads them once, and open for the 48 hours that a planned change waits, or for a day after a void by the
- *  guardian: a check that fails all that time would hide a real fault. They have their own post, and stand in `alerts.open`. */
-const NEWS: ReadonlySet<string> = new Set<AlertCode>(["timelockProposed", "guardianVoid"]);
+/** Critical for whoever reads them once, and open for the 48 hours that a planned change waits, for a day after a void by the
+ *  guardian, or until somebody has looked up a stock's ex-days: a check that fails all that time would hide a real fault. They have their own post, and stand in `alerts.open`. */
+const NEWS: ReadonlySet<string> = new Set<AlertCode>([
+  "timelockProposed",
+  "guardianVoid",
+  "stepListEnded",
+]);
 
 /** "ok", or everything that is wrong, separated by commas: `headOld`, `indexOld`, `monitorStale` and the codes of the open
  *  critical alerts, except NEWS. */
