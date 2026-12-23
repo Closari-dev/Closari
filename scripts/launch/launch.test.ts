@@ -7,6 +7,7 @@ import { type Address, getAddress } from "viem";
 import PINNED_FILE from "../../contracts/config/assets.4663.json";
 import { CAPS } from "./caps.ts";
 import {
+  acceptedNotices,
   completeManifest,
   depositorOf,
   isPlaceholder,
@@ -14,7 +15,9 @@ import {
   MAX_BUDGET,
   manifestProblems,
   manifestSchema,
+  NO_BACKUP,
   NO_REVIEW,
+  NO_SPARE,
   type Problem,
   parseManifest,
   run,
@@ -682,8 +685,10 @@ describe("the example", () => {
       ],
       "Production domains": ["service.domains.site", "service.domains.api", "service.domains.mcp"],
       "RPC providers": ["service.rpcProviders.primary", "service.rpcProviders.secondary"],
-      "Host switch-over and hot spare": ["signoffs.hostSwitchOver.by", "service.hotSpare"],
-      "Keeper, spare and relayer ETH; bounty fund": ["service.keeper.spareFundingWei"],
+      "Host switch-over, and a launch accepted without a hot spare": [
+        "signoffs.hostSwitchOver.by",
+        "signoffs.reducedOperations.by",
+      ],
       "Alert routes, uptime provider, backup target": [
         "service.alerts.onCall",
         "service.alerts.uptimeProvider",
@@ -1881,6 +1886,92 @@ describe("rules", () => {
       ["service.domains.api", team],
       ["launchDate", team],
     ]);
+  });
+});
+
+describe("a launch without a spare keeper or an off-host backup", () => {
+  const BLOCK = { by: "Example signer", date: "2027-02-12" };
+  const spare = (m: RawManifest) => {
+    m.service.hotSpare = "Example host on other infrastructure";
+    m.service.keeper.spareFundingWei = "100000000000000000";
+  };
+  const items = (change: (m: RawManifest) => void) => problemsOf(change).map((p) => p.item);
+  const noticesOf = (change: (m: RawManifest) => void) =>
+    acceptedNotices(syntheticManifest(change)).map(({ item }) => item);
+
+  test("is complete with a named and dated acceptance of each, and a notice for each", () => {
+    expect(items(() => {})).toEqual([]); // the example: no spare keeper, and accepted
+    expect(noticesOf(() => {})).toEqual(["spare keeper"]);
+    const both = (m: RawManifest) => {
+      m.service.backupTarget = null;
+      m.signoffs.reducedOperations.backup = NO_BACKUP;
+    };
+    expect(items(both)).toEqual([]);
+    expect(noticesOf(both)).toEqual(["spare keeper", "backup"]);
+    const onlyBackup = (m: RawManifest) => {
+      spare(m);
+      m.service.backupTarget = null;
+      m.signoffs.reducedOperations = { backup: NO_BACKUP, ...BLOCK };
+    };
+    expect(items(onlyBackup)).toEqual([]);
+    expect(noticesOf(onlyBackup)).toEqual(["backup"]);
+    const [notice] = acceptedNotices(syntheticManifest());
+    expect(notice?.notice).toContain("Accepted by Example signer, 2027-02-12");
+  });
+
+  test("with everything in place needs no such block", () => {
+    const whole = (m: RawManifest) => {
+      spare(m);
+      delete m.signoffs.reducedOperations;
+    };
+    expect(items(whole)).toEqual([]);
+    expect(noticesOf(whole)).toEqual([]);
+  });
+
+  test("is refused without the acceptance, or with one for something that is there", () => {
+    const [problem] = problemsOf((m) => delete m.signoffs.reducedOperations);
+    expect(problem).toMatchObject({ item: "service.hotSpare", owner: "team" });
+    expect(problem?.what).toContain(NO_SPARE);
+    const cases: [(m: RawManifest) => void, string[]][] = [
+      [(m) => (m.service.backupTarget = null), ["service.backupTarget"]],
+      [spare, ["signoffs.reducedOperations.spareKeeper"]],
+      [
+        (m) => (m.signoffs.reducedOperations.backup = NO_BACKUP),
+        ["signoffs.reducedOperations.backup"],
+      ],
+      [(m) => (m.service.keeper.spareFundingWei = "1"), ["service.keeper.spareFundingWei"]],
+      [
+        (m) => {
+          spare(m);
+          m.signoffs.reducedOperations = { ...BLOCK };
+        },
+        ["signoffs.reducedOperations"],
+      ],
+      [
+        (m) => (m.signoffs.reducedOperations.date = "2027-02-18"),
+        ["signoffs.reducedOperations.date"],
+      ],
+      [(m) => (m.signoffs.reducedOperations.by = "REPLACE"), ["signoffs.reducedOperations.by"]],
+    ];
+    for (const [change, wanted] of cases) expect(items(change)).toEqual(wanted);
+  });
+
+  test("has a name, a date and exactly these words", () => {
+    for (const change of [
+      (m: RawManifest) => delete m.signoffs.reducedOperations.by,
+      (m: RawManifest) => delete m.signoffs.reducedOperations.date,
+      (m: RawManifest) => (m.signoffs.reducedOperations.spareKeeper = "yes"),
+      (m: RawManifest) => (m.signoffs.reducedOperations = null),
+    ])
+      expect(() => syntheticManifest(change)).toThrow("signoffs.reducedOperations");
+  });
+
+  test("--check prints the notice", () => {
+    const lines: string[] = [];
+    expect(run(["--check", EXAMPLE_PATH], (line) => lines.push(line))).toBe(1);
+    const text = lines.join("\n");
+    expect(text).toContain("NOTICE spare keeper: there is none.");
+    expect(text).toContain("Accepted by nobody yet, without a date");
   });
 });
 

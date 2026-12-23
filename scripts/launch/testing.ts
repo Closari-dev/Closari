@@ -41,14 +41,13 @@ const FILLED: RawManifest = {
     replay: { reportHash: `sha256:${"b2".repeat(32)}`, windowEnd: "2027-02-10", ...SIGNED },
     realWalletTest: SIGNED,
     hostSwitchOver: SIGNED,
+    reducedOperations: SIGNED,
   },
   service: {
-    hotSpare: "Example host on other infrastructure",
     domains: { site: "app.example.org", api: "api.example.org", mcp: "mcp.example.org" },
     rpcProviders: { primary: "Example provider A", secondary: "Example provider B" },
     alerts: { onCall: "Example on-call channel", uptimeProvider: "Example uptime service" },
     backupTarget: "Example off-host store",
-    keeper: { spareFundingWei: "100000000000000000" },
   },
   launchDate: "2027-02-17",
 };

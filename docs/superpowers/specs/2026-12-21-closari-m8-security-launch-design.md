@@ -554,6 +554,9 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   the three checked multisigs, and shows it before the phrase.
 - **External review.** `signoffs.externalReview` holds a report's hash, or `accepted` with the words "launch without an
   external review"; both have a name and a date (M9 H8).
+- **What is missing at the launch.** `service.hotSpare` with `service.keeper.spareFundingWei`, and `service.backupTarget`, can
+  be null. Each then needs its words in `signoffs.reducedOperations`, with a name and a date; without them it is a problem,
+  and so is an acceptance of something that is there. `launch:check` shows a notice.
 - **Halt.** `signoffs.halt.at` is `"open"`: trading in a day's markets ends when that day's session opens (M9 H1).
 - The schema file is generated from the zod schema, and a test keeps the two equal.
 

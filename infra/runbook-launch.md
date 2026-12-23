@@ -51,7 +51,7 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
 
 **The commit**
 
-8. **The manifest**, outside the repository, with every value and sign-off filled in. `bun run launch:manifest --check <path>` finds nothing but what is needed later.
+8. **The manifest**, outside the repository, with every value and sign-off filled in. `bun run launch:manifest --check <path>` finds nothing but what is needed later. **No spare keeper, or no backup outside the host, on the first day?** Then say so: `service.hotSpare` and `service.keeper.spareFundingWei` are `null`, or `service.backupTarget` is, and somebody accepts it by name and date in `signoffs.reducedOperations`, with `"spareKeeper": "launch without a spare keeper"` or `"backup": "launch without an off-host backup"`. The checks then show a notice.
 9. On the computer that deploys: a clean checkout, `bun install --frozen-lockfile`, `LAUNCH_MANIFEST` set to the manifest's path, and an archive RPC in the variable that the manifest names. The checks read old blocks.
 10. **Saturday evening, on the server: the rehearsal with the real manifest.** After the three real multisigs exist, and before the next point: `RPC_4663=<url> bun run launch:dry-run --manifest <path>`. It goes through this whole runbook on a copy of the chain in about three minutes, and sends nothing to the chain itself. It takes the real deployer, multisigs, owners and thresholds, so it is the best check of them that there is. Then read `contracts/launch-rehearsal/rehearsal.log`: it shows every command with what you will see on Sunday.
 
@@ -122,7 +122,7 @@ The host's steps 7 to 10 in infra/README.md: factory address and start block, `s
 
 ## 7. Open
 
-`bun run launch:check --live`, with the second provider's URL in `RPC_4663_SECOND`. It checks the contracts, the settings, the money, the site, the API, the MCP server and both RPCs, and then asks five questions that only a person can answer. Type "yes" only for what you have seen. What it cannot read counts as open.
+`bun run launch:check --live`, with the second provider's URL in `RPC_4663_SECOND`. It checks the contracts, the settings, the money, the site, the API, the MCP server and both RPCs, and then asks four or five questions that only a person can answer. Type "yes" only for what you have seen. What it cannot read counts as open.
 
 *Good:* "nothing speaks against going on". Otherwise it names each open point and who supplies it, and listing stays paused.
 
@@ -231,7 +231,7 @@ If a day has to be paused or left out as well, the void comes first: a pause mak
 | 6 | The switch stops | It names the way back. The contracts do not mind: listing is still paused |
 | 7 | No markets at 20:15 ET | Read the refusal in the keeper's log. `ReferenceStale`: the feed has not written, wait. `NoMarketsOpened`: the pool is too small, deposit or lower the budgets. `ListingIsPaused`: step 7 |
 | 7 | Still none at 8:15 ET | Monday is lost, nothing else. The guardian pauses, and the launch moves to the next full trading day |
-| 8 | No result at 16:35 ET | An alert is open. Anyone can settle: start the spare keeper. After 18:00 ET the day can be voided, and every share is paid at its average price |
+| 8 | No result at 16:35 ET | An alert is open. Anyone can settle: start the spare keeper, or without one restart the keeper on the host. After 18:00 ET the day can be voided, and every share is paid at its average price |
 
 ### USDG was sent with "Send"
 
