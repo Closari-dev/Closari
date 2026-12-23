@@ -77,8 +77,16 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
   });
 
   test("a calm day raises nothing", async () => {
+    const beats: string[] = [];
+    ix.beat = (part) => beats.push(part);
     await cheap.run(ix);
     expect(await open()).toEqual([]);
+    expect(beats).toEqual(["checks"]);
+    // Without its database a run completes nothing, and gives no sign of life.
+    const gone = { ...ix, sql: Object.assign(() => Promise.reject(new Error("gone")), ix.sql) };
+    await cheap.run(gone as never).catch(() => {});
+    expect(beats).toEqual(["checks"]);
+    ix.beat = undefined;
   });
 
   test("a void by the guardian is posted once, with the market and the reason's hash, and is over after a day", async () => {

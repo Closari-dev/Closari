@@ -384,13 +384,17 @@ describe.skipIf(noPg())("the timelock monitor (launch design §8.3)", () => {
       },
     };
     const open = [`timelockProposed:${p.id}:${p.ready} critical`];
+    const beats: string[] = [];
+    s.ix.beat = (part) => beats.push(part);
     for (let i = 0; i < 2; i++) {
       await expect(s.run(broken)).rejects.toThrow("header not found");
       expect(await s.open()).toEqual(open);
     }
     expect(s.posts).toHaveLength(1);
+    expect(beats).toEqual([]); // no sign of life from a watch that cannot see
     await s.run();
     expect(await s.open()).toEqual(open);
+    expect(beats).toEqual(["timelock"]);
   });
 
   test("it reads on from where it was, a page at a time, and keeps no more than it needs", async () => {

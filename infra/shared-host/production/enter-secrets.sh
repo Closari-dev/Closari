@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# For the person who owns the alert channel and the backup key: asks for the webhook's address and the backup's public key, shows
-# neither, tries the webhook with one message, and writes both into the settings in /etc/closari. Run it in your own terminal:
+# For the person who owns the alert channel, the backup key and the account at the outside service: asks for the webhook's address,
+# the backup's public key and the two heartbeat addresses, shows none of them, tries the webhook with one message, and writes them
+# into the settings in /etc/closari. Run it in your own terminal:
 #
 #   ssh -t <host> sudo /opt/closari-mainnet/repo/infra/shared-host/production/enter-secrets.sh
 #
@@ -60,6 +61,26 @@ case $key in
     ;;
 esac
 
+# The indexer (with its watch of the timelock) and the keeper call an address each while they do their work. The service behind it
+# raises the alarm when the calls stop. Nothing is called here: after one signal it would miss the next ones until the switch.
+heartbeat() { # <service> <the other one> <question>
+  local url
+  url=$(ask "$3")
+  if [ -z "$url" ]; then
+    say "  unchanged"
+  elif [[ ! $url =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?!*+,\;=%\&-]+$ ]]; then
+    die "that is no heartbeat address (https://...); it was not saved"
+  elif [ "$url" = "$(env_value "$2" HEARTBEAT_URL)" ]; then
+    die "$2 has this address already. With one address for both, one of them could end unnoticed; it was not saved"
+  else
+    set_env "$1" HEARTBEAT_URL "$url"
+    say "  saved. Nothing was called: whether it is right shows at the outside service, after the switch"
+  fi
+}
+step "The heartbeats (optional): two addresses from a service outside this host"
+heartbeat indexer keeper "Paste the address for the indexer"
+heartbeat keeper indexer "Paste the address for the keeper, another one"
+
 step "Done"
-say "Nothing was shown and nothing is in the shell's history. If the mainnet services run already, they take a new webhook after:"
+say "Nothing was shown and nothing is in the shell's history. If the mainnet services run already, they take new addresses after:"
 say "  sudo systemctl restart closari-mainnet-indexer closari-mainnet-api closari-mainnet-keeper"

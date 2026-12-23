@@ -113,7 +113,7 @@ if [ "$REDEPLOY" = "1" ]; then check_listable_day; fi
 log "build"
 cd "$REPO"
 git submodule update --init --recursive
-bun install --frozen-lockfile
+bun install --frozen-lockfile --ignore-scripts
 bun run site:build
 (cd contracts && forge build)
 

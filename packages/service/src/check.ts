@@ -46,6 +46,11 @@ export class SelfCheck {
     }
   }
 
+  /** Something to know that is no fault. */
+  notice(text: string): void {
+    this.write(`  notice   ${text}`);
+  }
+
   /** The last line and the exit code. */
   done(): 0 | 1 {
     this.write(
@@ -153,6 +158,15 @@ export function checkWebhooks(
     if (problems.length) throw new CheckFailure(problems.join("; "));
     return true;
   });
+}
+
+/** The settings have refused an address that is none. Nothing is sent: a check must not feign a sign of life. */
+export function checkHeartbeat(check: SelfCheck, url: string | undefined): void {
+  check.notice(
+    url === undefined
+      ? "no heartbeat: without HEARTBEAT_URL nobody outside hears of it when this service ends"
+      : "HEARTBEAT_URL is set (nothing was sent)",
+  );
 }
 
 /** An account that pays for transactions holds at least `least`. */

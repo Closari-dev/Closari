@@ -57,6 +57,26 @@ async function start(
 const refusal = { code: -32603, message: "Internal error at https://rpc.example/v2/k3yS3cr3t" };
 const calls = (c: StubChain) => c.sent.map((x) => x.call);
 
+describe("the heartbeat to an outside service", () => {
+  test("a tick that did its work calls it; one that failed does not, and its own failure stops nothing", async () => {
+    const asked: string[] = [];
+    const heartbeatFetch = (async (url: string) => {
+      asked.push(url);
+      throw new TypeError(`no route to ${url}`);
+    }) as unknown as typeof fetch;
+    const url = "https://beat.example/T0k3n";
+    const k = await start({ HEARTBEAT_URL: url }, { heartbeatFetch });
+    k.chain.fail.eth_getBlockByNumber = refusal;
+    await k.keeper.tick().catch(() => {});
+    expect(asked).toEqual([]);
+    k.chain.fail = {};
+    await k.quiet();
+    expect(asked).toEqual([url]);
+    expect(k.lines.filter((l) => l.includes("heartbeat failed"))).toHaveLength(1);
+    expect(k.lines.join()).not.toMatch(/T0k3n|beat\.example/);
+  });
+});
+
 describe("event logs that cannot be read", () => {
   test("the known tokens' closes and markets still settle; one alert, over when the logs are back", async () => {
     const k = await start({}, { syncWaitMs: 200 });

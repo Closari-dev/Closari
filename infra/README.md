@@ -215,7 +215,7 @@ The body is one JSON object with `alert` (the key: the code, often followed by t
 
 #### Database ownership and roles (production)
 
-- **Who migrates.** The indexer applies the migrations at start (`bun run db:migrate` does the same by hand), under an advisory lock, always as `closari_indexer`. That role owns the database and the `public` schema, so it owns every table and Timescale object it creates, and the migration's `ALTER DEFAULT PRIVILEGES` (which only covers objects created by the migrating role) gives `closari_api` `SELECT` on every later table. Never run migrations as a superuser: the tables would then belong to it and later migrations by the indexer would fail.
+- **Who migrates.** The indexer applies the migrations at start (`bun run db:migrate` does the same by hand), under a lock on `closari_migrations` that the API's role cannot take, always as `closari_indexer`. That role owns the database and the `public` schema, so it owns every table and Timescale object it creates, and the migration's `ALTER DEFAULT PRIVILEGES` (which only covers objects created by the migrating role) gives `closari_api` `SELECT` on every later table. Never run migrations as a superuser: the tables would then belong to it and later migrations by the indexer would fail.
 - **Roles and privileges.** Ops create the two roles (`deploy.sh` on the shared host, `postgres-init/10-roles.sh` in Compose); the migration only grants to roles that exist and warns when one is missing. `closari_indexer` writes the chain tables and holds `CREATE` on `public`. `closari_api` reads everything, writes only `api_keys`, `api_key_links`, `trade_intents`, `relays`, `api_alerts` and `api_state`, and has **no `CREATE` privilege**: it can neither create nor alter tables. Check with `\dp` and `\dn+ public` after the first start.
 - **The extension** is created by a superuser once (`CREATE EXTENSION timescaledb`), by `deploy.sh` or the init script, before the first migration.
 - **A database created before the last `0000_init` change must be reset.** `0000_init.sql` was edited in place while M5a was in review, and migrations are recorded by name, so an older database is not updated. Drop and recreate it (`DROP DATABASE closari`, recreate it, roles and extension as above) and let the indexer re-ingest from `START_BLOCK`. Nothing is deployed to a production chain yet, so no data is lost this way; once one is, schema changes become new numbered migrations only.
@@ -318,7 +318,7 @@ Mainnet runs on the same host as the devnet and takes its place: the two never r
 | `switch-to-mainnet.sh` | Runs every service's `--check`, asks for the chain id, stops the devnet and the public test network, starts mainnet, points nginx at it |
 | `switch-to-devnet.sh` | The way back |
 | `country/update.sh` | Gets this month's country map for nginx ([below](#the-country-map)) |
-| `enter-secrets.sh` | For the owner of the alert channel and the backup key, in a terminal of their own: asks for the webhook's address and the public backup key, shows neither, sends one test message, and saves them |
+| `enter-secrets.sh` | For the owner of the alert channel, the backup key and the outside service's account, in a terminal of their own: asks for the webhook's address, the public backup key and the two heartbeat addresses, shows none, sends one test message to the webhook, and saves them |
 
 Each service runs as a user of its own (`closari-indexer`, `-api`, `-mcp`, `-keeper`): no login, no sudo, not in the `docker` group, no capability, a read-only file system, a system call filter, and memory limits that stay under 1.5 GB with the database. The env files in `/etc/closari` are root's alone (mode 600): systemd reads them before it changes to the service's user. A service that is broken into can read its own environment, and neither the files nor the environment of the other three. The two keys there, the keeper's and the relayer's, hold gas money only and have no role. No other project's vhost, container or unit is touched.
 
@@ -409,6 +409,8 @@ Every alert comes from this host. When the host, its network or a node is gone, 
 
 - `GET https://<domain>/api/v1/status` must answer 200 within 10 seconds **and contain `"health":"ok"`**. Page the critical channel after 3 failures in a row.
 - `GET https://<domain>/` must answer 200.
+
+**Heartbeats.** The answer above comes from the API, and so from this host. `HEARTBEAT_URL` turns the direction round: the indexer calls it when both the monitor and its watch of the timelock have completed a run, and the keeper calls its own after a completed tick, with a plain GET, at most once a minute. A service outside raises the alarm when the calls stop. The setting is optional, https only, and a secret like the webhooks. A call that fails is logged once (`heartbeat failed`) and holds up nothing. `--check` says "no heartbeat" where there is none and sends nothing. [`runbook-host.md`](runbook-host.md), step 4, names a service.
 
 `health` stands at the start of the body. It is `ok`, or it names what is wrong, separated by commas:
 

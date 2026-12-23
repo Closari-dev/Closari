@@ -2,6 +2,7 @@ import {
   type AlertWebhooks,
   alertWebhooks,
   envReader,
+  heartbeatUrl,
   LIVE_CHAIN_ID,
   MOCK_CHAIN_ID,
   ServiceConfigError,
@@ -19,6 +20,7 @@ export type KeeperConfig = {
   /** Anvil only: write the local MockProxy feeds' rounds (spec §11.1). */
   mockRounds: boolean;
   alertWebhooks: AlertWebhooks;
+  heartbeatUrl?: string;
   actionDelaySeconds: number;
   tickSeconds: number;
   listWaitSeconds: number;
@@ -83,6 +85,7 @@ export function loadConfig(
     startBlock: big("START_BLOCK"),
     mockRounds: bool("MOCK_ROUNDS", false),
     alertWebhooks: alertWebhooks(r),
+    heartbeatUrl: heartbeatUrl(r),
     actionDelaySeconds: int("ACTION_DELAY_SECONDS", 0),
     tickSeconds: int("TICK_SECONDS", 5, 1),
     listWaitSeconds: int("LIST_WAIT_SECONDS", 9_000),

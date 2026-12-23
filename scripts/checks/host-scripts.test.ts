@@ -119,6 +119,11 @@ describe("10-roles.sh: the passwords never enter the SQL text or an argument", (
 describe("deploy.sh", () => {
   const text = readFileSync(join(HOST, "deploy.sh"), "utf8");
 
+  test("no package runs a script of its own on the host that mainnet shares", () => {
+    const installs = text.split("\n").filter((l) => /\bbun (install|add|i)\b/.test(l));
+    expect(installs).toEqual(["bun install --frozen-lockfile --ignore-scripts"]);
+  });
+
   test("it writes a DATABASE_URL that the services accept, whatever the password", async () => {
     const fn = /^url_part\(\) \{[\s\S]*?^\}/m.exec(text)?.[0] ?? "";
     const f = join(dir, "x.password");

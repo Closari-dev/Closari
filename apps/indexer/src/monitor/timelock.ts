@@ -266,6 +266,7 @@ export function timelockJob(chain: MonitorChain): Job {
         (p) => pending.includes(p) || BigInt(p.block) > BigInt(seen.scanned) - OVERLAP,
       );
       await setState(ix.sql, STATE, seen);
+      ix.beat?.("timelock");
     },
   };
 }

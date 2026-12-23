@@ -65,6 +65,18 @@ describe.skipIf(noPg())("indexer --check", () => {
     expect(n).toMatchObject({ meta: 0, state: 0, alerts: 0 });
   }, 60_000);
 
+  test("no heartbeat is a notice and no fault; one that is set is never shown", async () => {
+    const none = await check(env(), "4663");
+    expect(none.out).toContain("  notice   no heartbeat: without HEARTBEAT_URL nobody outside");
+    expect([none.missing, none.code]).toEqual([[], 0]);
+    const set = await check(env({ HEARTBEAT_URL: "https://beat.check.invalid/T0k3n" }), "4663");
+    expect(set.out).toContain("  notice   HEARTBEAT_URL is set (nothing was sent)");
+    expect([set.missing, set.code]).toEqual([[], 0]);
+    const bad = await check(env({ HEARTBEAT_URL: "http://beat.check.invalid/T0k3n" }), "4663");
+    expect(bad.missing[0]).toEndWith("HEARTBEAT_URL must be an https URL without a user");
+    expect(set.out + bad.out + set.err + bad.err).not.toMatch(/T0k3n|check\.invalid/);
+  }, 60_000);
+
   test("RPC_ARCHIVE=true is not believed; the launch's days are needed on the live chain", async () => {
     a.archive = false;
     const r = await check(env(), "4663");

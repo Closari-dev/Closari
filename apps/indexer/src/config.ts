@@ -1,4 +1,10 @@
-import { type AlertWebhooks, alertWebhooks, envReader, ServiceConfigError } from "@closari/service";
+import {
+  type AlertWebhooks,
+  alertWebhooks,
+  envReader,
+  heartbeatUrl,
+  ServiceConfigError,
+} from "@closari/service";
 import type { Address } from "viem";
 
 export type IndexerConfig = {
@@ -19,6 +25,7 @@ export type IndexerConfig = {
    *  manifest. */
   timelockFinalDelayBy?: string;
   alertWebhooks: AlertWebhooks;
+  heartbeatUrl?: string;
   lagAlertBlocks: number;
   reservedAlertBps: number;
   /** The monitor's own timer (spec §7), default 15 s. */
@@ -32,7 +39,7 @@ export type IndexerConfig = {
 const isDay = (s: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toJSON()?.slice(0, 10) === s;
 
-/** Spec §10.1. Secrets (DATABASE_URL, the ALERT_WEBHOOK_URL variables, RPC URLs with keys) never appear in messages. */
+/** Spec §10.1. Secrets (DATABASE_URL, the ALERT_WEBHOOK_URL variables, HEARTBEAT_URL, RPC URLs with keys) never appear in messages. */
 export function loadIndexerConfig(env: Record<string, string | undefined>): IndexerConfig {
   const r = envReader(env);
   const databaseUrl = r.postgres("DATABASE_URL");
@@ -66,6 +73,7 @@ export function loadIndexerConfig(env: Record<string, string | undefined>): Inde
     launchDate,
     timelockFinalDelayBy: finalDelayBy,
     alertWebhooks: alertWebhooks(r),
+    heartbeatUrl: heartbeatUrl(r),
     lagAlertBlocks: r.int("LAG_ALERT_BLOCKS", 300, 1),
     reservedAlertBps: r.int("RESERVED_ALERT_BPS", 3_500),
     monitorEveryMs: r.int("MONITOR_INTERVAL_MS", 15_000, 1_000),
