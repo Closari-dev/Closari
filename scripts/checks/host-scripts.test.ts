@@ -196,6 +196,27 @@ echo end`,
   });
 });
 
+test("no script with pipefail cuts a command off: head, grep -q or sed q end early, and the broken pipe before them counts as a failure", () => {
+  const cut =
+    /[^|]\|\s*(?:head\b|grep\s+(?:-\S+\s+)*-(?:[a-zA-Z]*q|m)|sed\s+(?:-\S+\s+)*'?[0-9$/][^|]*q\b)/;
+  expect(cut.test("age -d x | head -c 5")).toBe(true);
+  expect(cut.test("x |\n  grep -qF y")).toBe(true);
+  expect(cut.test("x | sed -n '5q'")).toBe(true);
+  expect(cut.test("x | sed -n 1,5p")).toBe(false);
+  expect(cut.test("[ -s x ] || grep -q y x")).toBe(false);
+  const files = Bun.spawnSync(["git", "ls-files", "infra"], { cwd: ROOT })
+    .stdout.toString()
+    .split("\n")
+    .filter((f) => f.endsWith(".sh"));
+  const texts = files.map((f) => [f, readFileSync(join(ROOT, f), "utf8")] as const);
+  const strict = texts.filter(([, t]) => /^set .*pipefail/m.test(t));
+  expect(strict.length).toBeGreaterThan(10);
+  for (const [f, t] of strict) {
+    const code = t.replace(/^\s*#.*$/gm, "");
+    expect([f, cut.exec(code)?.[0]]).toEqual([f, undefined]);
+  }
+});
+
 test("the programs of the workspaces are executable: bun install makes them so, and git would call that a local change", () => {
   const git = (...args: string[]) =>
     Bun.spawnSync(["git", ...args], { cwd: ROOT })

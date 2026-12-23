@@ -88,7 +88,7 @@ for bad in "BACKUP_AGE_RECIPIENT=" "BACKUP_AGE_RECIPIENT=AGE-SECRET-KEY-1ABC" "B
   fresh
   backup nightly "$bad"
   [ "$CODE" = 1 ] && ! grep -q '^docker exec' "$T/calls"; ok "refused before any dump: $bad" $?
-  ! printf '%s' "$OUT" | grep -q "SECRET-KEY"; ok "and its value is not shown" $?
+  [[ $OUT != *SECRET-KEY* ]]; ok "and its value is not shown" $?
 done
 fresh
 backup hourly
@@ -104,7 +104,7 @@ for what in dump age; do
   grep -q "$HOOK" "$T/curl-stdin" && ! grep -q "T0k3n" "$T/calls"; ok "one post, its URL in no argument: $what" $?
   grep -q '"code":"backupFailed","severity":"warn","msg":"The nightly backup failed while dumping' "$T/calls"; ok "the post says what failed: $what" $?
   grep -q '"text":"WARN: The nightly backup failed while dumping[^"]*","content":"WARN: The nightly backup failed while dumping' "$T/calls"; ok "and a chat can show it: $what" $?
-  ! printf '%s' "$OUT" | grep -q "T0k3n"; ok "the output does not show the URL: $what" $?
+  [[ $OUT != *T0k3n* ]]; ok "the output does not show the URL: $what" $?
 done
 fresh
 rmdir "$T/there"
@@ -162,7 +162,7 @@ stub ssh <<'E'
 echo "ssh $*" >>"$T/calls"
 [ ! -e "$T/ssh-fails" ] || exit 255
 export SSH_ORIGINAL_COMMAND=${!#} CLOSARI_BACKUPS=$T/here CLOSARI_FETCH_STATE=$T/fetched
-if [ -e "$T/cuts" ] && [[ $SSH_ORIGINAL_COMMAND == get* ]]; then bash "$HERE/serve.sh" | head -c 10; exit 0; fi
+if [ -e "$T/cuts" ] && [[ $SSH_ORIGINAL_COMMAND == get* ]]; then bash "$HERE/serve.sh" >"$T/whole"; head -c 10 "$T/whole"; exit 0; fi
 if [ -e "$T/lies" ] && [ "$SSH_ORIGINAL_COMMAND" = list ]; then cat "$T/lies"; exit 0; fi
 exec bash "$HERE/serve.sh"
 E
@@ -184,7 +184,7 @@ pull weekly
 ok "with pull a backup ends well" "$CODE"
 [ "$(count "$T/here" '*.dump.age')" = 2 ] && [ -z "$(ls -A "$T/there")" ] && [ -s "$T/state/last-success-weekly" ]
 ok "both files stay here, and the stamps are written" $?
-has_text() { printf '%s' "$OUT" | grep -q "$1"; }
+has_text() { grep -q "$1" <<<"$OUT"; }
 has_text "on this host only until it is fetched (last fetch: never)"; ok "and it says that nobody has fetched" $?
 [ "$(stat -c %a "$T/here/"*nightly*.age)" = 640 ]; ok "the group can read them, others cannot" $?
 fetch

@@ -67,7 +67,7 @@ service_check() {
 
 step "What must hold"
 need "the checkout $REPO, owned by root and writable by nobody else" owned_by_root "$REPO"
-changes=$(local_changes | head -n 5 | paste -sd ' ' -)
+changes=$(local_changes | sed -n 1,5p | paste -sd ' ' -)
 need "the checkout has no local changes${changes:+ ($changes)}" test -z "$changes"
 need "contracts/deployments/4663.json (the mainnet deploy wrote it)" test -s "$DEPLOYED"
 need "$BUN in the version of .bun-version" right_bun

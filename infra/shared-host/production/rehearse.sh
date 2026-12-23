@@ -29,7 +29,7 @@ show() {
   local u
   for u in "${UNITS[@]}"; do
     echo "---- $u"
-    systemctl status "$u" --no-pager --lines 0 2>/dev/null | head -n 5 || true
+    systemctl status "$u" --no-pager --lines 0 2>/dev/null | sed -n 1,5p || true
     sudo journalctl -u "$u" -n 25 --no-pager -o cat 2>/dev/null || true
   done
 }
@@ -158,13 +158,26 @@ done
 ssh-keyscan -t ed25519 127.0.0.1 2>/dev/null >>~/.ssh/known_hosts
 "$REPO/infra/backup/fetch.sh" closari-fetch@127.0.0.1 "$RUNNER_TEMP/fetched" "$RUNNER_TEMP/fetch" || fail "the fetch"
 [ "$(find "$RUNNER_TEMP/fetched" -name '*.dump.age' | wc -l)" = 2 ] || fail "not both backups were fetched"
-age -d -i "$RUNNER_TEMP/backup.key" "$RUNNER_TEMP"/fetched/closari-weekly-*.dump.age | head -c 5 | grep -qx PGDMP || fail "the fetched copy is no dump"
-fetcher() { ssh -n -i "$RUNNER_TEMP/fetch" -o IdentitiesOnly=yes -o BatchMode=yes "$@"; }
-if fetcher closari-fetch@127.0.0.1 id; then fail "the fetch key runs a command"; fi
-if fetcher closari-fetch@127.0.0.1; then fail "the fetch key gets a shell"; fi
-if fetcher closari-fetch@127.0.0.1 "get ../../../etc/passwd"; then fail "the fetch key reads another file"; fi
-if sftp -b /dev/null -i "$RUNNER_TEMP/fetch" -o IdentitiesOnly=yes closari-fetch@127.0.0.1; then fail "the fetch key opens sftp"; fi
-if fetcher -o ExitOnForwardFailure=yes -W 127.0.0.1:18633 closari-fetch@127.0.0.1; then fail "the fetch key forwards a port"; fi
+age -d -i "$RUNNER_TEMP/backup.key" -o "$RUNNER_TEMP/fetched.dump" "$RUNNER_TEMP"/fetched/closari-weekly-*.dump.age
+[ "$(head -c 5 "$RUNNER_TEMP/fetched.dump")" = PGDMP ] || fail "the fetched copy is no dump"
+# refused <what> <what it says> <command>: the command ends by itself, not well, and says that. A command that still runs after 20
+# seconds was let in.
+refused() {
+  local what=$1 says=$2 out code=0
+  shift 2
+  out=$(timeout 20 "$@" 2>&1 </dev/null) || code=$?
+  echo "$what: exit $code, ${out:0:200}"
+  case $code in 0 | 124) fail "the fetch key was let in: $what" ;; esac
+  has "$out" "$says" || fail "refused for another reason: $what"
+}
+fetcher=(ssh -n -i "$RUNNER_TEMP/fetch" -o IdentitiesOnly=yes -o BatchMode=yes)
+refused "a command" "only: list, get" "${fetcher[@]}" closari-fetch@127.0.0.1 id
+refused "a shell" "only: list, get" "${fetcher[@]}" closari-fetch@127.0.0.1
+refused "another file" "only: list, get" "${fetcher[@]}" closari-fetch@127.0.0.1 "get ../../../etc/passwd"
+refused "sftp" "" sftp -b /dev/null -i "$RUNNER_TEMP/fetch" -o IdentitiesOnly=yes closari-fetch@127.0.0.1
+refused "a port" "" "${fetcher[@]}" -W 127.0.0.1:18633 closari-fetch@127.0.0.1
+# The two that say nothing of ours were not refused because the way in is broken.
+has "$("${fetcher[@]}" closari-fetch@127.0.0.1 list)" closari-weekly- || fail "the fetch key does not get in any more"
 
 step "The switch, with each service's own check under its unit's limits"
 echo 4663 | sudo "$HERE/switch-to-mainnet.sh"

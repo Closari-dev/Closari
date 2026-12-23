@@ -137,10 +137,12 @@ database_answers() {
 stop_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then run docker stop "$1"; fi; }
 start_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then run docker start "$1"; fi; }
 
+# "sed -n 1p" and not "head -n 1", here and elsewhere: head ends early, the command before it then ends with a broken pipe, and with
+# pipefail that counts as a failure.
 # The values of a deployment. JSON.stringify keeps the order of the keys: the deploy's own "block" is the earliest one, and
 # "factory" is an address (40 digits) in one place and a transaction (64) in the other.
-deployed_factory() { grep -oE '"factory": *"0x[0-9a-fA-F]{40}"' "$DEPLOYED" | grep -oE '0x[0-9a-fA-F]{40}' | head -n 1; }
-deployed_block() { grep -oE '"block": *[0-9]+' "$DEPLOYED" | grep -oE '[0-9]+' | head -n 1; }
+deployed_factory() { grep -oE '"factory": *"0x[0-9a-fA-F]{40}"' "$DEPLOYED" | grep -oE '0x[0-9a-fA-F]{40}' | sed -n 1p; }
+deployed_block() { grep -oE '"block": *[0-9]+' "$DEPLOYED" | grep -oE '[0-9]+' | sed -n 1p; }
 
 # set_env <file> <KEY> <value>: replaces or appends KEY=value in /etc/closari/<file>.env, and keeps the file's owner and mode. The
 # value passes through shell builtins only, never through an argument list that other users of the host could read.

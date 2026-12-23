@@ -22,12 +22,13 @@ passed=0
 failed=0
 
 ok() { if [ "$2" = 0 ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAIL: $1"; fi; }
-has() { printf '%s' "$OUT" | grep -qF -- "$2"; ok "$1" $?; }
-hasnt() { ! printf '%s' "$OUT" | grep -qF -- "$2"; ok "$1" $?; }
+# No pipe into "grep -q": it ends at the match, and with pipefail the broken pipe behind it would turn a find into a miss.
+has() { [[ $OUT == *"$2"* ]]; ok "$1" $?; }
+hasnt() { [[ $OUT != *"$2"* ]]; ok "$1" $?; }
 called() { grep -qF -- "$2" "$CALLS"; ok "$1" $?; }
 not_called() { ! grep -qE -- "$2" "$CALLS"; ok "$1" $?; }
 # The line number of a call; the order of two calls.
-line() { grep -nF -- "$1" "$CALLS" | head -n 1 | cut -d: -f1; }
+line() { grep -nF -- "$1" "$CALLS" | sed -n 1p | cut -d: -f1; }
 before() { local a b; a=$(line "$2"); b=$(line "$3"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; ok "$1" $?; }
 # run_script <name> <input> [args]: runs it, keeps its output in OUT and its exit code in CODE.
 run_script() {
@@ -96,7 +97,7 @@ E
 #!/usr/bin/env bash
 echo "systemd-run $*" >>/tmp/calls
 case "$*" in *address-of*) exec /opt/closari-mainnet/bin/bun run address-of ;; esac
-! grep -qsF "$(printf '%s' "$*" | grep -oE 'apps/[a-z]+' | head -n 1)" /tmp/check-fails
+! grep -qsF "$(printf '%s' "$*" | grep -oE 'apps/[a-z]+' | sed -n 1p)" /tmp/check-fails
 E
   stub unshare <<'E'
 #!/usr/bin/env bash
@@ -251,7 +252,7 @@ ok "the factory's address is written once, and is not its transaction" $?
 grep -qx START_BLOCK=777 $E/indexer.env; ok "START_BLOCK is the deploy's block, not staking's" $?
 pw=$(cat $E/postgres/api)
 grep -qx "DATABASE_URL=postgres://closari_api:$pw@127.0.0.1:18633/closari" $E/api.env; ok "the API gets its own database role" $?
-! grep -qF "$pw" "$CALLS" && ! printf '%s' "$OUT" | grep -qF "$pw"; ok "no password is in an argument or in the output" $?
+! grep -qF "$pw" "$CALLS" && [[ $OUT != *"$pw"* ]]; ok "no password is in an argument or in the output" $?
 grep -q 'ALTER ROLE closari_api PASSWORD' /tmp/sql && ! grep -qF "$pw" /tmp/sql; ok "the roles' SQL holds no password" $?
 [ "$(cat /tmp/sql-env)" = "$(cat $E/postgres/indexer) $pw" ]; ok "the passwords reach it in the environment" $?
 [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "prepare leaves nginx with the devnet" $?

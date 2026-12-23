@@ -94,12 +94,12 @@ wait_rpc() {
 log "toolchain"
 want_bun=$(cat "$REPO/.bun-version")
 [ "$(bun --version)" = "$want_bun" ] || { echo "Bun $want_bun is required (found $(bun --version))"; exit 1; }
-if ! "$FOUNDRY_BIN/forge" --version 2>/dev/null | grep -q "${FOUNDRY_VERSION#v}"; then
+if [[ $("$FOUNDRY_BIN/forge" --version 2>/dev/null) != *"${FOUNDRY_VERSION#v}"* ]]; then
   mkdir -p "$FOUNDRY_BIN"
   curl -fsSL "https://github.com/foundry-rs/foundry/releases/download/$FOUNDRY_VERSION/foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz" |
     tar -xz -C "$FOUNDRY_BIN" forge cast anvil
 fi
-forge --version | head -1
+forge --version | sed -n 1p
 
 # DeployLocal lists a day and reverts when there is none, from an hour before a session until its close. A reset at
 # such a time would leave an empty chain, so this is checked here, before the build, and again before the reset.

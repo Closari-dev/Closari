@@ -152,7 +152,7 @@ Then both kinds, and the timers:
 
 *Good:* a line with the time, `closari-weekly-...dump.age` and its size. On the other host lie two files. In pull mode the user fetches them now (`infra/README.md`, "Backups"): "2 new; everything up to closari-... is in ...".
 
-**Try the way back of a backup now**, while nothing depends on it. The user, on the computer with the private key: `age -d -i closari-backup.key <the weekly file> | head -c 5` prints `PGDMP`.
+**Try the way back of a backup now**, while nothing depends on it. The user, on the computer with the private key: `age -d -i closari-backup.key <the weekly file> | head -c 5` prints `PGDMP` (on Windows in Git Bash). A line of `age` about a broken pipe after it is normal: `head` stops after five letters.
 
     sudo $H/switch-to-mainnet.sh --dry-run | grep MISSING
 
