@@ -1,11 +1,12 @@
-import { lMSRMarketAbi } from "@closari/core";
+import { iLMSRMarketAbi, lMSRMarketAbi } from "@closari/core";
 import { fromTs, jsonb, numeric, type Sql, toAddress, toHex, tsParam } from "@closari/db";
-import { isInsufficientFunds, isKnown, safeErrorText } from "@closari/service";
+import { isInsufficientFunds, isKnown, safeErrorText, withErrors } from "@closari/service";
 import {
   type Abi,
   type Address,
   type Hex,
   isAddressEqual,
+  type PublicClient,
   parseSignature,
   recoverTypedDataAddress,
   TransactionNotFoundError,
@@ -65,6 +66,7 @@ type Receipt = {
   effectiveGasPrice: bigint;
   blockNumber: bigint;
 };
+const QUOTE_ABI = withErrors(iLMSRMarketAbi as Abi) as typeof iLMSRMarketAbi;
 const b = (h: string) => Buffer.from(h.slice(2), "hex");
 /** The relays that count as used (spec P21), the one definition behind the caps, `/v1/status` and
  *  `/v1/accounts` `relaysToday`. A `sent` row holds its reservation (gas limit × max fee) in fee_wei until its
@@ -98,6 +100,9 @@ export class RelayService {
   /** Serialises everything from the duplicate and cap checks to the broadcast, so concurrent requests cannot pass a
    *  cap, a pause cannot be missed, and the relayer's nonces stay in order. */
   private gate: Promise<unknown> = Promise.resolve();
+  /** The relays of each connection (rateIdOf) in the UTC day `day`. In memory only: an address is never stored, and what a
+   *  restart forgets, the caps in the database still bound. */
+  private connections = { day: "", used: new Map<string, number>() };
 
   constructor(
     private readonly deps: ApiDeps,
@@ -124,7 +129,7 @@ export class RelayService {
   }
 
   /** Spec §8.4 relay steps 1 and 3–8 (step 2, the geofence, is in the procedure). Buys only (D39). */
-  async relay(input: RelayInput): Promise<{ relayId: number; txHash: Hex }> {
+  async relay(input: RelayInput, connection: string): Promise<{ relayId: number; txHash: Hex }> {
     const deps = this.deps;
     const client = deps.client;
     // The relayer's call is always simulated first; without a chain client nothing is sent.
@@ -174,6 +179,7 @@ export class RelayService {
     // A contract wallet or an EIP-7702 delegated account can make its own call revert or burn gas at the relayer's
     // cost (a fallback, a hook on the token pull): such owners send their trades directly.
     await this.refuseCode(t.owner);
+    await this.refuseSmall(client, t);
     let call: Call;
     try {
       call =
@@ -215,13 +221,40 @@ export class RelayService {
     // its deadline, or the market's halt if that is sooner (after which it cannot trade), plus the purge grace.
     const store =
       "intentId" in input ? null : { expiresAt: Math.min(Number(t.deadline), meta.haltTs) };
-    return this.exclusive(() => this.gateAndSend(meta, t, id, mode, call, store));
+    return this.exclusive(() => this.gateAndSend(meta, t, id, mode, call, store, connection));
   }
 
   /** RELAY_OWNER_CONTRACT when the owner holds code (a contract wallet or an EIP-7702 delegation). */
   private async refuseCode(owner: Address): Promise<void> {
     const code = await this.deps.client?.getCode({ address: owner });
     if (code && code !== "0x") throw new ApiError("RELAY_OWNER_CONTRACT");
+  }
+
+  /** Every relay uses one of the day's, whatever its size: orders of next to nothing could use them all up. */
+  private async refuseSmall(client: PublicClient, t: Intent): Promise<void> {
+    const least = this.deps.cfg.relayMinGross;
+    if (least === 0n) return;
+    let gross: bigint;
+    try {
+      [gross] = await client.readContract({
+        address: t.market,
+        abi: QUOTE_ABI,
+        functionName: "quoteBuy",
+        args: [t.outcome, t.shares, t.owner],
+      });
+    } catch (e) {
+      throw await this.prepareError(e);
+    }
+    if (gross < least)
+      throw new ApiError("RELAY_ORDER_TOO_SMALL", {
+        gross: gross.toString(),
+        minGross: least.toString(),
+      });
+  }
+
+  private usedBy(connection: string, day: string): number {
+    if (this.connections.day !== day) this.connections = { day, used: new Map() };
+    return this.connections.used.get(connection) ?? 0;
   }
 
   private async gateAndSend(
@@ -231,6 +264,7 @@ export class RelayService {
     mode: "eip3009" | "permit2",
     call: Call,
     store: { expiresAt: number } | null,
+    connection: string,
   ): Promise<{ relayId: number; txHash: Hex }> {
     const deps = this.deps;
     const sql = deps.sql;
@@ -248,6 +282,9 @@ export class RelayService {
       throw new ApiError("RELAY_ACCOUNT_CAP", { perDay: deps.cfg.relayPerAccountDay });
     if ((await revertsInARow(sql, b(t.owner), day, ACCOUNT_REVERTS)) >= ACCOUNT_REVERTS)
       throw new ApiError("RELAY_ACCOUNT_CAP", { revertsInARow: ACCOUNT_REVERTS });
+    const perConnection = deps.cfg.relayPerConnectionDay;
+    if (this.usedBy(connection, day) >= perConnection)
+      throw new ApiError("RELAY_CONNECTION_CAP", { perDay: perConnection });
     const [all] = await sql<{ n: number; gas: string }[]>`
       select count(*)::int as n, coalesce(sum(fee_wei), 0)::text as gas from relays
       where utc_day = ${day} and status in ${sql(RELAY_COUNTED)}`;
@@ -292,10 +329,13 @@ export class RelayService {
       returning id`;
     if (!row) throw new ApiError("RELAY_DUPLICATE");
     const relayId = Number(row.id);
+    const count = () => this.connections.used.set(connection, this.usedBy(connection, day) + 1);
     try {
       await this.sender.broadcast(p);
+      count();
     } catch (e) {
       if (maybeBroadcast(e) && (!nodeSawIt(e) || (await this.known(p.hash)))) {
+        count();
         // It may be in the mempool: keep the row `sent` with its hash; the receipt sweep resolves it.
         deps.log("warn", "relay broadcast unconfirmed", { relayId, error: safeErrorText(e) });
         return { relayId, txHash: p.hash };

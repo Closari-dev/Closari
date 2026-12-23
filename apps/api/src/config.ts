@@ -1,4 +1,10 @@
-import { type AlertWebhooks, alertWebhooks, envReader, ServiceConfigError } from "@closari/service";
+import {
+  type AlertWebhooks,
+  alertWebhooks,
+  envReader,
+  LIVE_CHAIN_ID,
+  ServiceConfigError,
+} from "@closari/service";
 import type { Address, Hex } from "viem";
 import { parseCidr } from "./client.ts";
 import { RPC_MAX_PER_SECOND } from "./reads.ts";
@@ -29,6 +35,10 @@ export type ApiConfig = {
   relayEnabled: boolean;
   relayPublicTestAccounts: boolean;
   relayPerAccountDay: number;
+  /** Relays of one connection a UTC day, over all accounts. */
+  relayPerConnectionDay: number;
+  /** The least cost of a relayed buy before its fee, in USDG base units. */
+  relayMinGross: bigint;
   relayDailyMax: number;
   relayMaxGas: bigint;
   relayDailyGasWei: bigint;
@@ -47,6 +57,15 @@ const list = (v: string | undefined) =>
         .map((x) => x.trim())
         .filter(Boolean)
     : [];
+
+/** What can only be checked once the RPC has named its chain. In `header` mode a request without a country passes, so on the
+ *  live chain a proxy that sends none would block nobody. */
+export function assertLiveSettings(cfg: Pick<ApiConfig, "geofenceMode">, chainId: number): void {
+  if (chainId === LIVE_CHAIN_ID && cfg.geofenceMode !== "strict")
+    throw new ServiceConfigError("api", [
+      `GEOFENCE_MODE must be strict on chain ${LIVE_CHAIN_ID}: any other mode lets a request without a country open positions`,
+    ]);
+}
 
 /** Spec §10.2. Secrets (DATABASE_URL, RELAYER_PRIVATE_KEY, the ALERT_WEBHOOK_URL variables) never appear in messages. */
 export function loadApiConfig(env: Record<string, string | undefined>): ApiConfig {
@@ -87,6 +106,8 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     // Local test runs trade with anvil's public accounts. Never set it where strangers can reach the API.
     relayPublicTestAccounts: r.bool("RELAY_PUBLIC_TEST_ACCOUNTS", false),
     relayPerAccountDay: r.int("RELAY_PER_ACCOUNT_DAY", 20, 1),
+    relayPerConnectionDay: r.int("RELAY_PER_CONNECTION_DAY", 100, 1),
+    relayMinGross: r.big("RELAY_MIN_GROSS", 1_000_000n) ?? 1_000_000n,
     relayDailyMax,
     relayMaxGas,
     // Default: every relay of a full day at the gas ceiling and a typical 1 gwei fee

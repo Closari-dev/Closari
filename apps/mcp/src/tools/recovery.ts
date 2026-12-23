@@ -177,11 +177,16 @@ function lpOutput(
 ): ToolOutput {
   const receiver = i.receiver ?? i.owner;
   const sharesText = fromUnits(o.shares, o.decimals);
+  const elsewhere =
+    receiver.toLowerCase() === i.owner.toLowerCase()
+      ? null
+      : RECOVERY_TEXT.lpOtherReceiver(receiver, i.owner);
+  const built =
+    o.kind === "withdrawInstant"
+      ? `Built an instant LP withdrawal of ${sharesText} shares for at least ${usdg(o.minAssets ?? 0n)}, paid to ${receiver}.`
+      : `Built a queued LP withdrawal request of ${sharesText} shares, paid to ${receiver} in queue order.`;
   return {
-    summary:
-      o.kind === "withdrawInstant"
-        ? `Built an instant LP withdrawal of ${sharesText} shares for at least ${usdg(o.minAssets ?? 0n)}, paid to ${receiver}.`
-        : `Built a queued LP withdrawal request of ${sharesText} shares, paid to ${receiver} in queue order.`,
+    summary: elsewhere ? `${elsewhere} ${built}` : built,
     data: {
       kind: o.kind,
       call: o.call,
@@ -211,6 +216,7 @@ function lpOutput(
       decimals: o.decimalsNote,
     },
     nextSteps: [
+      ...(elsewhere ? [elsewhere] : []),
       RECOVERY_TEXT.lpSend,
       ...(o.kind === "requestWithdraw" ? [RECOVERY_TEXT.lpQueued] : []),
     ],

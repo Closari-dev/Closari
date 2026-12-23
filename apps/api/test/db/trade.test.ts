@@ -16,7 +16,7 @@ import {
 } from "viem";
 import { foundry } from "viem/chains";
 import { createApp } from "../../src/app.ts";
-import { loadApiConfig } from "../../src/config.ts";
+import { loadApiConfig, RELAY_MAX_GAS_DEFAULT } from "../../src/config.ts";
 import { type ApiDeps, openApi } from "../../src/deps.ts";
 import { buildTrade, FALLBACK_GAS } from "../../src/trade/build.ts";
 import {
@@ -42,10 +42,10 @@ const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 let ipSeq = 0;
 /** Each request from its own client IP (the peer is the trusted proxy), so the per-IP buckets never interfere. */
 const nextIp = () => `10.200.${(ipSeq >> 8) & 255}.${ipSeq++ & 255}`;
-const post = (s: Stack, path: string, body: unknown, app = s.app) =>
+const post = (s: Stack, path: string, body: unknown, app = s.app, ip = nextIp()) =>
   call(app, path, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-real-ip": nextIp() },
+    headers: { "content-type": "application/json", "x-real-ip": ip },
     body: JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
   });
 const data = async (r: Response | Promise<Response>) => {
@@ -75,7 +75,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
   async function signedBuy(
     owner: ReturnType<typeof acct>,
     mode: "eip3009" | "permit2" = "eip3009",
-    shares = 1_000_000n,
+    shares = 10_000_000n,
   ) {
     const b = await data(
       post(s, "/v1/trades/build", {
@@ -204,7 +204,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       functionName: "shares",
       args: [owner.address, 1],
     })) as bigint;
-    expect(shares).toBe(1_000_000n);
+    expect(shares).toBe(10_000_000n);
     expect(
       await err(post(s, "/v1/trades/relay", { intentId: build.intentId, signature })),
     ).toMatchObject({ code: "RELAY_DUPLICATE" });
@@ -321,7 +321,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect([poor.gasSource, poor.fundsChecked, (poor.direct as { gas: string }).gas]).toEqual([
       "fallback",
       false,
-      ((FALLBACK_GAS.buy * 12_500n) / 10_000n).toString(),
+      ((FALLBACK_GAS.buy * 12_500n) / 10_000n + 80_000n).toString(),
     ]);
     expect((poor.approve as { spender: string }).spender).toBe(m0);
   });
@@ -804,8 +804,8 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       market: m0,
       owner: owner.address,
       outcome: 1,
-      shares: "1000000",
-      maxTotal: "2000000",
+      shares: "3000000",
+      maxTotal: "4000000",
       deadline: String(head + 300),
       builder: ZERO,
       salt: `0x${"c1".repeat(32)}`,
@@ -842,8 +842,8 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       post(s, "/v1/trades/build", {
         ...raw,
         side: "buy",
-        shares: 1_000_000n,
-        maxTotal: 2_000_000n,
+        shares: 3_000_000n,
+        maxTotal: 4_000_000n,
         deadline: head + 300,
         mode: "eip3009",
       }),
@@ -906,6 +906,74 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     }
   });
 
+  test("one connection has its relays a day, over all accounts; another connection goes on", async () => {
+    const deps = await openApi(loadApiConfig({ ...s.env, RELAY_PER_CONNECTION_DAY: "2" }), {
+      log: () => {},
+    });
+    const app = createApp(deps);
+    const from = async (ip: string, n: number) => {
+      const x = await signedBuy(acct(n));
+      const order = { intentId: x.build.intentId, signature: x.signature };
+      return { x, r: await post(s, "/v1/trades/relay", order, app, ip) };
+    };
+    const minedFrom = async (ip: string, n: number) => {
+      const { r } = await from(ip, n);
+      expect(await waitMined((await data(r)).relayId as number)).toBe("mined");
+    };
+    try {
+      await s.t.sql`update relays set utc_day = utc_day - 1 where status <> 'sent'`;
+      await minedFrom("2001:db8:1:1::1", 9);
+      // The same home: an IPv6 client counts by its /64.
+      await minedFrom("2001:db8:1:1::2", 10);
+      const { x, r } = await from("2001:db8:1:1::3", 11);
+      expect([r.status, Number(r.headers.get("retry-after")) > 0]).toEqual([429, true]);
+      expect(await err(r)).toMatchObject({
+        code: "RELAY_CONNECTION_CAP",
+        details: { perDay: 2 },
+        message: expect.stringContaining("Send the transaction directly"),
+      });
+      expect(
+        await s.t
+          .sql`select id from relays where intent_id = ${Buffer.from((x.build.intentId as string).slice(2), "hex")}`,
+      ).toHaveLength(0);
+      await minedFrom("2001:db8:1:2::1", 11);
+      // The next day it has them again.
+      deps.now = () => Math.floor(Date.now() / 1_000) + 86_400;
+      await minedFrom("2001:db8:1:1::3", 9);
+    } finally {
+      await close(deps);
+    }
+  });
+
+  test("a buy that costs less than the least order is not relayed, whatever its limit says", async () => {
+    const small = await signedBuy(acct(9), "eip3009", 100_000n);
+    const order = { intentId: small.build.intentId, signature: small.signature };
+    const e = await err(post(s, "/v1/trades/relay", order));
+    expect(e).toMatchObject({ code: "RELAY_ORDER_TOO_SMALL", details: { minGross: "1000000" } });
+    const gross = Number(e.details?.gross);
+    expect([gross > 50_000, gross < 100_000]).toEqual([true, true]); // a tenth of a share
+    // A high maxTotal is no order size: it only limits.
+    const b = await data(
+      post(s, "/v1/trades/build", {
+        market: m0,
+        owner: acct(9).address,
+        outcome: 1,
+        side: "buy",
+        shares: 100_000n,
+        maxTotal: 50_000_000n,
+        mode: "eip3009",
+      }),
+    );
+    const signature = await acct(9).signTypedData(b.typedData as never);
+    expect(
+      await err(post(s, "/v1/trades/relay", { intentId: b.intentId, signature })),
+    ).toMatchObject({ code: "RELAY_ORDER_TOO_SMALL" });
+    // The owner can still send it: only the relayer refuses.
+    expect((small.build.direct as { data: string }).data).toStartWith("0x");
+    const status = await data(call(s.app, "/v1/status"));
+    expect(status.relay).toMatchObject({ caps: { perConnection: 100 }, minGross: "1000000" });
+  });
+
   test("an owner with code is refused; an estimate above RELAY_MAX_GAS is refused; a fee cap below the base fee is refused", async () => {
     const owner = acct(8);
     const x = await signedBuy(owner);
@@ -947,9 +1015,9 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       ),
     );
     expect(n).toMatchObject({ code: "RELAY_GAS_LIMIT" });
-    expect(BigInt(n.details?.gasLimit as string) >= ((est - 5_000n) * 12_500n) / 10_000n).toBe(
-      true,
-    );
+    expect(
+      BigInt(n.details?.gasLimit as string) >= ((est - 5_000n) * 12_500n) / 10_000n + 80_000n,
+    ).toBe(true);
     await close(near);
     expect(
       await s.t
@@ -1002,7 +1070,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     });
     const stubbed = new RelayService(s.deps, stub);
     const failed = await stubbed
-      .relay({ intentId: x.build.intentId as Hex, signature: x.signature })
+      .relay({ intentId: x.build.intentId as Hex, signature: x.signature }, "test")
       .then(
         () => null,
         (e: { code?: string }) => e.code,
@@ -1127,7 +1195,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       ),
     ).toMatchObject({ code: "USDG_MODE_CHANGED" });
     const owner = acct(7);
-    const p = await signedBuy(owner, "permit2", 2_000_000n);
+    const p = await signedBuy(owner, "permit2", 20_000_000n);
     expect(p.build.mode).toBe("permit2");
     expect(p.build.witnessTypeString).toContain("ClosariTrade witness)");
     // Solady's ERC20 (MockUSDG) gives Permit2 an infinite allowance: no approval, and the build asks for none.
@@ -1151,7 +1219,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       post(s, "/v1/trades/relay", { intentId: p.build.intentId, signature: p.signature as Hex }),
     );
     expect(await waitMined(r.relayId as number)).toBe("mined");
-    expect((await sharesOf()) - before).toBe(2_000_000n);
+    expect((await sharesOf()) - before).toBe(20_000_000n);
     const [alert] = await s.t.sql`select code from api_alerts where key = 'usdgModeChanged'`;
     expect(alert?.code).toBe("usdgModeChanged");
     await send(s.chain, acct(0), s.usdg, usdgAbi, "setFacetRemoved", [false]);
@@ -1219,6 +1287,76 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       await resumeRelay(s.t.sql);
     });
 
+    test("at 8:30 ET, when the void window starts, a buy built in the second of the last trade has gas enough, sent or relayed", async () => {
+      const start = open - 3_600;
+      const range = s.markets.at(-1) as Address;
+      expect(Number((await s.chain.client.getBlock()).timestamp)).toBeLessThan(start - 60);
+      await at(start - 30);
+      const trade = (market: Address) =>
+        send(s.chain, acct(6), market, iLMSRMarketAbi, "buy", [
+          1,
+          1_000_000n,
+          2n ** 255n,
+          2n ** 63n,
+          ZERO,
+        ]);
+      await send(s.chain, acct(6), s.usdg, usdgAbi, "approve", [range, 2n ** 255n]);
+      const signedRange = await data(
+        build({ market: range, owner: acct(9).address, shares: 20_000_000n, mode: "eip3009" }),
+      );
+      const signature = await acct(9).signTypedData(signedRange.typedData as never);
+      await trade(range);
+      // The chain's seconds are the clock's: a build that ends in the next one has a larger estimate, and is made again.
+      let b: Record<string, unknown>;
+      for (let i = 0; ; i++) {
+        expect(i).toBeLessThan(10);
+        await Bun.sleep(1_010 - (Date.now() % 1_000));
+        const second = Math.floor(Date.now() / 1_000);
+        await trade(m0);
+        b = await data(build({ mode: "direct" }));
+        if (Math.floor(Date.now() / 1_000) === second) break;
+      }
+      const direct = b.direct as { to: Address; data: Hex; gas: string };
+      // Both wait for the one block of 8:30:00.
+      await s.chain.test.setAutomine(false);
+      let hashes: Hex[];
+      try {
+        const relayed = await data(
+          post(s, "/v1/trades/relay", { intentId: signedRange.intentId, signature }),
+        );
+        const wallet = createWalletClient({
+          account: acct(6),
+          chain: foundry,
+          transport: http(s.chain.rpc),
+        });
+        const sent = await wallet.sendTransaction({
+          to: direct.to,
+          data: direct.data,
+          gas: BigInt(direct.gas),
+        });
+        hashes = [sent, relayed.txHash as Hex];
+        await s.chain.test.setNextBlockTimestamp({ timestamp: BigInt(start) });
+        await s.chain.test.mine({ blocks: 1 });
+      } finally {
+        await s.chain.test.setAutomine(true);
+      }
+      expect(b.gasSource).toBe("estimate");
+      const runs = await Promise.all(
+        hashes.map(async (hash) => {
+          const r = await s.chain.client.waitForTransactionReceipt({ hash });
+          const { gas } = await s.chain.client.getTransaction({ hash });
+          const block = await s.chain.client.getBlock({ blockNumber: r.blockNumber });
+          expect([r.status, Number(block.timestamp)]).toEqual(["success", start]);
+          expect(r.gasUsed < gas).toBe(true);
+          return { used: r.gasUsed, limit: gas };
+        }),
+      );
+      const [own, relayed] = runs as [(typeof runs)[0], (typeof runs)[0]];
+      // The estimate and 25% alone would not have been enough: else the test would prove nothing.
+      expect(own.used > own.limit - 80_000n).toBe(true);
+      expect(relayed.limit <= RELAY_MAX_GAS_DEFAULT).toBe(true);
+    });
+
     test("in the last two minutes: the higher fee is in the quote, the deadline stays before the halt, and a relay lands", async () => {
       await at(open - 90);
       early = await s.deps.chain.head();
@@ -1267,7 +1405,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
       });
       const head = async () => ({ number: 1n, timestamp: heads.shift() ?? open });
       const service = new RelayService({ ...s.deps, chain: { ...s.deps.chain, head } }, sender);
-      const e = await service.relay({ ...late, intentId: late.intentId as Hex }).then(
+      const e = await service.relay({ ...late, intentId: late.intentId as Hex }, "test").then(
         () => null,
         (x: { code?: string }) => x.code,
       );
@@ -1284,10 +1422,10 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         now: () => open,
         chain: { ...s.deps.chain, head: async () => ({ number: 1n, timestamp: open - 60 }) },
       };
-      const late2 = new RelayService(stale, sender).relay({
-        ...late,
-        intentId: late.intentId as Hex,
-      });
+      const late2 = new RelayService(stale, sender).relay(
+        { ...late, intentId: late.intentId as Hex },
+        "test",
+      );
       expect(await late2.catch((x: unknown) => x)).toMatchObject({ code: "MARKET_HALTED" });
     });
 

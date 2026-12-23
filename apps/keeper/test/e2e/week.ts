@@ -358,6 +358,7 @@ export async function runWeek(o: Run) {
           dayId: s.dayId,
           openTs: s.openTs,
           closeTs: s.closeTs,
+          prevCloseTs: sessions[sessions.indexOf(s) - 1]?.closeTs ?? 0,
           earlyClose: s.early,
           skipped: false,
           listed: c.days.has(`${token.toLowerCase()}:${s.dayId}`),

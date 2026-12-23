@@ -32,6 +32,7 @@ describe.skipIf(noPg())("api --check", () => {
     RELAYER_PRIVATE_KEY: `0x${"5e".repeat(32)}`,
     RELAY_MIN_BALANCE_WEI: "20000000000000000",
     MAX_FEE_GWEI: "1",
+    GEOFENCE_MODE: "strict",
     ALERT_WEBHOOK_URL: HOOK,
     ...over,
   });
@@ -66,6 +67,12 @@ describe.skipIf(noPg())("api --check", () => {
   test("what must not be on the live chain, a relayer without money, one that is switched off", async () => {
     const r = await check(env({ RELAY_PUBLIC_TEST_ACCOUNTS: "true", MAX_FEE_GWEI: "" }), "4663");
     expect(r.missing[0]).toContain("RELAY_PUBLIC_TEST_ACCOUNTS must not be set on the live chain");
+    for (const args of [["4663"], []])
+      for (const mode of ["header", "off"]) {
+        const geo = await check(env({ GEOFENCE_MODE: mode }), ...args);
+        expect([geo.code, geo.missing.length]).toEqual([1, 1]);
+        expect(geo.missing[0]).toContain("GEOFENCE_MODE");
+      }
     expect(r.missing[0]).toContain("MAX_FEE_GWEI is not set");
     a.balance = 10n ** 16n;
     expect((await check(env(), "4663")).missing[0]).toContain("needs 0.0200 ETH");

@@ -155,10 +155,13 @@ export const statusGet = proc({
         today: { trades: Number(use?.n ?? 0), feeWei: use?.gas ?? "0" },
         caps: {
           perAccount: cfg.relayPerAccountDay,
+          perConnection: cfg.relayPerConnectionDay,
           trades: cfg.relayDailyMax,
           gasWei: enc.big(cfg.relayDailyGasWei),
           maxGasPerTrade: enc.big(cfg.relayMaxGas),
         },
+        /** The least cost of a relayed buy before its fee, in USDG base units. */
+        minGross: enc.big(cfg.relayMinGross),
       },
       geofence: { mode: cfg.geofenceMode },
       builds: { indexer: await getState<string>(sql, "indexer.build"), api: ctx.deps.build },

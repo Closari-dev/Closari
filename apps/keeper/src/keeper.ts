@@ -1,4 +1,4 @@
-import { settlement } from "@closari/core";
+import { settlement, type steps } from "@closari/core";
 import {
   type AlertSink,
   type Contracts,
@@ -25,6 +25,7 @@ import {
   type Action,
   actionKey,
   ESSENTIAL,
+  heldBack,
   nextFirstSeen,
   type PlannerMemory,
   plan,
@@ -59,6 +60,8 @@ export type KeeperOptions = {
   headTimeoutMs?: number;
   /** The wall clock in milliseconds (default Date.now). */
   now?: () => number;
+  /** The known ex-days (default steps.EX_DAYS of @closari/core). */
+  exDays?: readonly steps.ExDay[];
   /** Stands in for fetch in the calls to HEARTBEAT_URL. */
   heartbeatFetch?: typeof fetch;
 };
@@ -179,6 +182,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         cache,
         skipDays,
         oldDays: old.found.values(),
+        exDays: opts.exDays,
       },
       head,
     );
@@ -239,6 +243,30 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       deferred: r.deferred,
       deferredAccounts: r.deferredAccounts,
     });
+  };
+
+  /** Says once for each day that it waits for a dividend or split step. */
+  const sayHeldBack = (s: Snapshot) => {
+    for (const { token, dayId, step } of heldBack(s, rules)) {
+      if (!step) continue;
+      const why =
+        step.by === "token"
+          ? { by: step.by, effectiveAt: step.effectiveAt }
+          : {
+              by: step.by,
+              ticker: step.exDay.ticker,
+              exDay: step.exDay.day,
+              kind: step.exDay.kind,
+            };
+      const fired = alerts.raise(
+        "dayHeldBack",
+        `${token}:${dayId}`,
+        "the keeper does not list this day yet: a dividend or split step of the stock is still to come, and anybody else can list the day before it",
+        { token, dayId, ...why },
+        { once: true },
+      );
+      if (fired) log("info", "the day waits for the stock's step", { token, dayId, ...why });
+    }
   };
 
   /** Reads the event logs as far as they come in time. Returns whether all of them up to `head` are known. */
@@ -444,6 +472,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     if (s) {
       const snap = s;
       const newTrades = discovery.takeTrades();
+      sayHeldBack(snap);
       // Only listings actually made at the wait deadline (spec §6.2).
       const forced = done.results
         .filter((r) => r.status === "sent" && r.action.kind === "listDay" && r.action.forced)

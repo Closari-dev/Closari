@@ -27,6 +27,7 @@ import { checkMeta, getCursor, isHalted } from "./meta.ts";
 import { rpcMonitorChain } from "./monitor/data.ts";
 import { monitorJobs, startMonitor } from "./monitor/monitor.ts";
 import { nextListingJob } from "./monitor/next-listing.ts";
+import { pausesJob } from "./monitor/pauses.ts";
 import { requeueCapped } from "./proofs/job.ts";
 import { chainReader, probeArchive, type Reader } from "./reader.ts";
 import { assetsConfigPath, loadAssetsConfig, TickerBook } from "./tickers.ts";
@@ -230,7 +231,11 @@ export async function openIndexer(
     });
     installDerived(ctx);
     const chain = rpcMonitorChain(rc.client, contracts, rc.client2);
-    const monitor = [...monitorJobs(chain, cfg.monitorEveryMs), nextListingJob(chain)];
+    const monitor = [
+      ...monitorJobs(chain, cfg.monitorEveryMs),
+      nextListingJob(chain),
+      pausesJob(chain),
+    ];
     const built = buildIndexer(ctx, pager, rc, h.sql, () => h.close());
     built.startMonitor = () => startMonitor(ctx, monitor);
     return built;
