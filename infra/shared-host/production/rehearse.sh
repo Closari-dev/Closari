@@ -92,7 +92,8 @@ sudo systemctl reload nginx
 step "Prepare"
 sudo "$HERE/prepare-mainnet.sh" --dry-run
 if id closari >/dev/null 2>&1; then fail "the dry run created the user"; fi
-sudo "$HERE/prepare-mainnet.sh"
+sudo "$HERE/prepare-mainnet.sh" | tee "$RUNNER_TEMP/prepare.log"
+[ "$(grep -cE '^  (keeper |relayer): 0x[0-9a-fA-F]{40}$' "$RUNNER_TEMP/prepare.log")" = 2 ] || fail "it does not print the two addresses"
 
 step "The settings: made-up keys, two hosts for the RPCs"
 set_key() { # <file> <key> <value>
@@ -108,8 +109,6 @@ set_key indexer CONFIRMATIONS 0
 set_key indexer REORG_WINDOW 64
 set_key indexer LAUNCH_DATE 2026-12-23
 set_key indexer TIMELOCK_FINAL_DELAY_BY 2026-12-30
-set_key api RELAYER_PRIVATE_KEY "0x$(openssl rand -hex 32)"
-set_key keeper KEEPER_PRIVATE_KEY "0x$(openssl rand -hex 32)"
 set_key mcp MCP_ALLOWED_HOSTS localhost,127.0.0.1
 
 step "Without a backup the switch refuses, and the devnet goes on"

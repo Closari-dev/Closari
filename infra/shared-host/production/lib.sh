@@ -141,6 +141,18 @@ start_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then 
 deployed_factory() { grep -oE '"factory": *"0x[0-9a-fA-F]{40}"' "$DEPLOYED" | grep -oE '0x[0-9a-fA-F]{40}' | head -n 1; }
 deployed_block() { grep -oE '"block": *[0-9]+' "$DEPLOYED" | grep -oE '[0-9]+' | head -n 1; }
 
+# set_env <file> <KEY> <value>: replaces or appends KEY=value in /etc/closari/<file>.env, and keeps the file's owner and mode. The
+# value passes through shell builtins only, never through an argument list that other users of the host could read.
+set_env() {
+  local f=$ENVS/$1.env t
+  if [ "$DRY" = 1 ]; then say "  would set $2 in $f"; return 0; fi
+  t=$(umask 077 && mktemp "$f.XXXXXX")
+  # 1: no other line, which is fine. Anything else is a file that could not be read, and must not be replaced.
+  { grep -v "^$2=" "$f" || [ $? = 1 ]; printf '%s=%s\n' "$2" "$3"; } >"$t"
+  chown --reference="$f" "$t"
+  chmod --reference="$f" "$t"
+  mv "$t" "$f"
+}
 env_value() { sed -n "s/^$2=//p" "$ENVS/$1.env" | tail -n 1; }
 
 # Points nginx at devnet or mainnet: the site, its headers and the /api/, /mcp and /testnet/ locations change together.

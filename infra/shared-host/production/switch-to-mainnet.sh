@@ -175,4 +175,4 @@ switching=0
 
 step "Done"
 say "Check from another computer: the site, https://<domain>/api/v1/status (cursor near the head, no critical alert),"
-say "https://<domain>/testnet/rpc (404), and journalctl -u closari-mainnet-keeper -n 20. Then run launch:check --live."
+say "https://<domain>/testnet/rpc (404), and journalctl -u closari-mainnet-keeper -n 20. Then go on in infra/runbook-host.md."
