@@ -7,6 +7,7 @@ import type {
   History,
   IntentStatus,
 } from "../../src/live/api/types.ts";
+import { CHECKING, DIFFERS, UNREAD } from "../../src/live/chain/settings.ts";
 import {
   afterError,
   apiBlockTs,
@@ -388,6 +389,7 @@ describe("ticketReason", () => {
     side: "buy",
     walletReady: true,
     contracts: "ready",
+    market: "ok",
     geoAllowsBuy: true,
     state: "TRADING",
     blockTs: 100,
@@ -399,6 +401,15 @@ describe("ticketReason", () => {
   test("no reason when everything is in order", () => {
     expect(ticketReason(ok)).toBeNull();
     expect(ticketReason({ ...ok, side: "sell", held: 100_000_000n })).toBeNull();
+  });
+  test("the chain's word about the market: a difference blocks both sides, no answer only buying", () => {
+    const sell: ReasonInput = { ...ok, side: "sell", held: 100_000_000n };
+    expect(ticketReason({ ...ok, market: "differs", walletReady: false })).toBe(DIFFERS);
+    expect(ticketReason({ ...sell, market: "differs" })).toBe(DIFFERS);
+    expect(ticketReason({ ...ok, market: "unread" })).toBe(UNREAD);
+    expect(ticketReason({ ...ok, market: "loading" })).toBe(CHECKING);
+    for (const market of ["unread", "loading"] as const)
+      expect(ticketReason({ ...sell, market })).toBeNull();
   });
   test("each reason in order", () => {
     // Every condition fails at once; peel them off one at a time.

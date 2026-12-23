@@ -263,6 +263,37 @@ for (const [name, width, height] of [
   });
 }
 
+test("2c. an API that shows one market under another one's address: neither side can be traded", async ({
+  page,
+}) => {
+  type Row = Record<string, unknown> & { address: string; ticker: string; slot: number };
+  const list = (await (await fetch(`${API}/v1/markets?date=${DATE}&limit=200`)).json()) as {
+    data: Row[];
+  };
+  const nvda = await nvdaStrike();
+  const shown = list.data.find((m) => m.address === nvda.address) as Row;
+  const other = list.data.find((m) => m.ticker === "TSLA" && m.slot === shown.slot) as Row;
+  const lie = (m: Row): Row => (m.address === nvda.address ? { ...m, address: other.address } : m);
+  await page.route(/\/v1\/markets\?/, (route) =>
+    route.fulfill({
+      json: { ...list, data: list.data.filter((m) => m !== other).map(lie), nextCursor: null },
+    }),
+  );
+  await page.route(new RegExp(`/v1/markets/${other.address}$`, "i"), async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: Row };
+    await route.fulfill({ response, json: { ...body, data: { ...body.data, ...lie(shown) } } });
+  });
+  await page.goto("/terminal/nvda");
+  await expect(page.getByRole("heading", { name: /^Will NVDA close above/ })).toBeVisible();
+  const t = ticket(page);
+  const refused = "This page and the chain do not say the same about this market.";
+  await expect(t).toContainText(refused, { timeout: 30_000 });
+  await t.getByRole("button", { name: "Sell", exact: true }).click();
+  await expect(t).toContainText(refused);
+  await expect(t.getByRole("button", { name: /^Review/ })).toHaveCount(0);
+});
+
 test("3. buy 10 Yes through the relay; outcome 1 on chain; the portfolio lists it", async ({
   page,
 }) => {

@@ -165,6 +165,14 @@ describe("the ticket's choice reaches the quote and the order as the on-chain in
     const r = { outcome, shares: 10n, quote: QUOTE, slippageBps: 50 };
     expect(buyInput(view, r, true)).toEqual({
       market: above.address,
+      shown: {
+        ticker: view.ticker,
+        date: view.date,
+        kind: "ABOVE",
+        edges8: [STRIKE],
+        outcomes: 2,
+        haltTs: 1900,
+      },
       outcome: 1,
       shares: 10n,
       quotedTotal: 123_456n,

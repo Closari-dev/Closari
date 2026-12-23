@@ -12,10 +12,18 @@ import {
   type Quote,
   type StreamMessage,
 } from "./api/types.ts";
+import { CHECKING, DIFFERS, type MarketCheck, UNREAD } from "./chain/settings.ts";
 import { tradingEnded } from "./clock.ts";
 import { formatShares, formatUsdg, MINUS, price8ToUsd, WAD } from "./format.ts";
 import { GeoRefused } from "./geo.ts";
-import { type Format, LEVELS, outcomeName, pickMarket } from "./markets.ts";
+import {
+  type Format,
+  LEVELS,
+  type MarketView,
+  outcomeName,
+  pickMarket,
+  shownOf,
+} from "./markets.ts";
 import { type BuyInput, RelayRefused, type SellInput, type SignedBuy } from "./tx/flows.ts";
 import { GuardError } from "./tx/guard.ts";
 import { clampSlippage, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
@@ -252,6 +260,8 @@ export type ReasonInput = {
   /** Connected and on the configured chain. */
   walletReady: boolean;
   contracts: "ready" | "loading" | "error";
+  /** The market on the screen against its settings on the chain. */
+  market: MarketCheck;
   geoAllowsBuy: boolean;
   state: MarketState;
   blockTs: number | null;
@@ -265,15 +275,18 @@ export type ReasonInput = {
 
 /**
  * The first reason the order cannot go ahead, or null. NETWORK means "show NetworkGuard".
- * Order (spec §6): wallet and chain, geo (buys), state, halt, input, quote, holding.
+ * Order (spec §6): wallet and chain, geo (buys), state, halt, the chain's word about the market (buys), input, quote,
+ * holding. Before all of them: a market that is not the one on the screen.
  */
 export function ticketReason(i: ReasonInput): string | null {
+  if (i.market === "differs") return DIFFERS;
   if (!i.walletReady) return NETWORK;
   if (i.contracts === "error") return CONTRACTS_ERROR;
   if (i.contracts === "loading") return CONTRACTS_LOADING;
   if (i.side === "buy" && !i.geoAllowsBuy) return GEO_BUY;
   if (i.state !== "TRADING") return NOT_TRADING;
   if (i.blockTs !== null && i.blockTs >= i.haltTs) return HALTED;
+  if (i.side === "buy" && i.market !== "ok") return i.market === "loading" ? CHECKING : UNREAD;
   if (i.shares === null) return BAD_SHARES;
   if (i.quoteError) return errorText(i.quoteError);
   if (i.side === "sell") {
@@ -516,13 +529,10 @@ type Reviewed = {
 };
 
 /** A reviewed buy → the flow input; the outcome stays the on-chain index the ticket picked. */
-export function buyInput(
-  view: { address: Address; haltTs: number },
-  r: Reviewed,
-  relayAllowed: boolean,
-): BuyInput {
+export function buyInput(view: MarketView, r: Reviewed, relayAllowed: boolean): BuyInput {
   return {
     market: view.address,
+    shown: shownOf(view),
     outcome: r.outcome,
     shares: r.shares,
     quotedTotal: BigInt(r.quote.total),
@@ -533,9 +543,10 @@ export function buyInput(
 }
 
 /** A reviewed sell → the flow input (the quote's total is the net proceeds). */
-export function sellInput(view: { address: Address; haltTs: number }, r: Reviewed): SellInput {
+export function sellInput(view: MarketView, r: Reviewed): SellInput {
   return {
     market: view.address,
+    shown: shownOf(view),
     outcome: r.outcome,
     shares: r.shares,
     quotedNet: BigInt(r.quote.total),

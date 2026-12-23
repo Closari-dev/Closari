@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
 import { createApiClient } from "../live/api/client.ts";
 import type { Quote } from "../live/api/types.ts";
+import type { MarketCheck } from "../live/chain/settings.ts";
 import { resultText, tradingEnded } from "../live/clock.ts";
 import {
   apiBlockTs,
@@ -125,6 +126,7 @@ export default function LiveTicket({
   blockTs,
   outcome,
   setOutcome,
+  check,
   held,
   next,
   refresh,
@@ -135,6 +137,8 @@ export default function LiveTicket({
   blockTs: number | null;
   outcome: number;
   setOutcome(i: number): void;
+  /** Whether the chain confirms the market on the screen. */
+  check: MarketCheck;
   /** Shares held in the selected outcome (base units); null while unknown or disconnected. */
   held: bigint | null;
   /** The next trading day's markets, once they are open; only read after the end of trading. */
@@ -193,6 +197,7 @@ export default function LiveTicket({
   const reason = ticketReason({
     side,
     walletReady: wallet.status === "connected" && onRightChain,
+    market: check,
     contracts: contracts ? "ready" : contractsError ? "error" : "loading",
     geoAllowsBuy: allows(geo, "buy"),
     state: view.state,
