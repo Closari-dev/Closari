@@ -6,7 +6,7 @@ import { createApp, MAX_BATCH } from "../../src/app.ts";
 import { installAccess } from "../../src/deps.ts";
 import { ApiError } from "../../src/errors.ts";
 import { hashKey, newKey } from "../../src/keys.ts";
-import { RateLimiter } from "../../src/limits.ts";
+import { LIMITS, RateLimiter } from "../../src/limits.ts";
 import { call, testDeps } from "../support.ts";
 
 const FAKE_RELAY = {
@@ -178,9 +178,9 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
     expect((await call(strict, "/v1/pool")).status).toBe(200);
   });
 
-  test("IP bucket: 120 reads a minute, then 429 with Retry-After; a key has its own larger bucket", async () => {
+  test("IP bucket: 600 reads a minute, then 429 with Retry-After; a key has its own larger bucket", async () => {
     const a = app();
-    for (let i = 0; i < 120; i++)
+    for (let i = 0; i < LIMITS.read[0]; i++)
       expect((await call(a, "/v1/pool", {}, "10.9.9.9")).status).toBe(200);
     const r = await call(a, "/v1/pool", {}, "10.9.9.9");
     expect(r.status).toBe(429);
@@ -224,7 +224,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
 
   test("clients behind the trusted proxy get their own buckets from X-Real-IP", async () => {
     const a = app();
-    for (let i = 0; i < 20; i++)
+    for (let i = 0; i < LIMITS.build[0]; i++)
       expect(
         (await post(a, "/v1/claims/build", { account: S.bob }, { "x-real-ip": "203.0.113.1" }))
           .status,
@@ -255,30 +255,37 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       ((await r.json()) as { error?: { data: { apiCode: string } } }[]).filter(
         (x) => x.error?.data.apiCode === "RATE_LIMITED",
       ).length;
-    // 4 × 25 + 21 = 121 reads against a bucket of 120: exactly one is refused.
-    for (let i = 0; i < 4; i++) expect(await limited(await batch(25))).toBe(0);
+    // 24 × 25 + 1 = 601 reads against a bucket of 600: exactly one is refused.
+    for (let i = 0; i < 23; i++) expect(await limited(await batch(25))).toBe(0);
+    expect(await limited(await batch(5))).toBe(0);
     const r = await batch(21);
     expect(r.status).toBe(207);
     expect(await limited(r.clone())).toBe(1);
     expect(Number(r.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
     // The bucket is spent: a single read is refused too.
     expect((await call(a, "/v1/pool", {}, peer)).status).toBe(429);
-    // Mutations: 21 builds in one POST batch, the build bucket holds 20.
+    // Mutations: 63 builds in POST batches, the build bucket holds 60.
     const m = 21;
-    const r2 = await call(
-      a,
-      `/trpc/${Array(m).fill("claims.build").join(",")}?batch=1`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(
-          Object.fromEntries(Array.from({ length: m }, (_, i) => [String(i), { account: S.bob }])),
-        ),
-      },
-      "10.6.6.7",
-    );
+    const builds = () =>
+      call(
+        a,
+        `/trpc/${Array(m).fill("claims.build").join(",")}?batch=1`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(
+            Object.fromEntries(
+              Array.from({ length: m }, (_, i) => [String(i), { account: S.bob }]),
+            ),
+          ),
+        },
+        "10.6.6.7",
+      );
+    for (let i = 0; i < 2; i++) expect((await builds()).status).toBe(200);
+    // 42 of the 60 are used, so 3 of these 21 are too many.
+    const r2 = await builds();
     const items2 = (await r2.json()) as { error?: { data: { apiCode: string } } }[];
-    expect(items2.filter((x) => x.error?.data.apiCode === "RATE_LIMITED").length).toBe(1);
+    expect(items2.filter((x) => x.error?.data.apiCode === "RATE_LIMITED").length).toBe(3);
     expect(r2.headers.get("retry-after")).not.toBeNull();
     // A single tRPC call that is limited is a 429 with Retry-After.
     const r3 = await call(a, "/trpc/pool.get", {}, peer);
@@ -314,11 +321,11 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
 
   test("invalid input is charged before it is parsed (REST and tRPC)", async () => {
     const a = app();
-    for (let i = 0; i < 10; i++)
+    for (let i = 0; i < 20; i++)
       expect((await post(a, "/v1/claims/build", { account: "nope" }, {}, "10.8.8.1")).status).toBe(
         400,
       );
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 20; i++) {
       const r = await call(
         a,
         "/v1/claims/build",
@@ -327,7 +334,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       );
       expect(r.status).toBe(400);
     }
-    for (let i = 0; i < 5; i++)
+    for (let i = 0; i < 20; i++)
       expect(
         (await post(a, "/trpc/claims.build", { account: "nope" }, {}, "10.8.8.1")).status,
       ).toBe(400);
@@ -364,7 +371,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       401,
       "API_KEY_INVALID",
     ]);
-    for (let i = 0; i < 119; i++)
+    for (let i = 0; i < LIMITS.read[0] - 1; i++)
       expect((await call(a, "/v1/pool", bad, "10.5.5.5")).status).toBe(401);
     expect((await call(a, "/v1/pool", bad, "10.5.5.5")).status).toBe(429);
     const malformed = await call(

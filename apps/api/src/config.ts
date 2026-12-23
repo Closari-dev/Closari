@@ -1,6 +1,7 @@
 import { type AlertWebhooks, alertWebhooks, envReader, ServiceConfigError } from "@closari/service";
 import type { Address, Hex } from "viem";
 import { parseCidr } from "./client.ts";
+import { RPC_MAX_PER_SECOND } from "./reads.ts";
 
 /** Gas ceiling of one relayed transaction (RELAY_MAX_GAS): the build's FALLBACK_GAS.buy. A relay whose estimate is
  *  above it is refused, and no relayed transaction is sent with a higher gas limit. */
@@ -35,6 +36,8 @@ export type ApiConfig = {
   maxFeeGwei?: bigint;
   alertWebhooks: AlertWebhooks;
   rpcBatchSize: number;
+  /** The API's requests to the RPC for quotes, pages and builds together. */
+  rpcMaxPerSecond: number;
 };
 
 const list = (v: string | undefined) =>
@@ -94,6 +97,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     maxFeeGwei: r.big("MAX_FEE_GWEI"),
     alertWebhooks: alertWebhooks(r),
     rpcBatchSize: r.int("RPC_BATCH_SIZE", 100, 1),
+    rpcMaxPerSecond: r.int("RPC_MAX_PER_SECOND", RPC_MAX_PER_SECOND, 4),
   };
   if (r.problems.length) throw new ServiceConfigError("api", r.problems);
   return cfg;

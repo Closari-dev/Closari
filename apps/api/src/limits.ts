@@ -5,11 +5,13 @@ import type { KeyRow, KeyService } from "./keys.ts";
 import { Lru } from "./lru.ts";
 import type { Cls, Guard } from "./procs/registry.ts";
 
-/** Per minute; index 0 = per IP without a key, 1–4 = API key at staking tier 0–3 (spec §8.6). */
+/** Per minute; index 0 = per IP without a key, 1–4 = API key at staking tier 0–3 (spec §8.6). An open trading page costs
+ *  about 46 reads a minute, and an office or a mobile network puts many people behind one address: 600 are 13 pages. A
+ *  key never gives less than no key. */
 export const LIMITS = {
-  read: [120, 300, 600, 1_200, 2_400],
-  build: [20, 60, 120, 240, 480],
-  relay: [5, 10, 10, 20, 20],
+  read: [600, 900, 1_200, 1_800, 2_400],
+  build: [60, 90, 120, 240, 480],
+  relay: [20, 20, 20, 30, 30],
 } as const;
 export type Bucket = keyof typeof LIMITS;
 /** Idle buckets are dropped after 10 minutes (a full bucket refills in at most one). */

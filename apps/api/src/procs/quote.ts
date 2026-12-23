@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { marketMeta, quoteAt } from "../trade/quote.ts";
+import { marketMeta, quoteOrLast } from "../trade/quote.ts";
 import { ok, proc } from "./registry.ts";
 import { zAddress, zUint256 } from "./schemas.ts";
 
@@ -22,7 +22,7 @@ export const marketsQuote = proc({
     const meta = await marketMeta(ctx.deps.sql, i.address);
     return ok(
       ctx,
-      await quoteAt(ctx.deps, meta, {
+      await quoteOrLast(ctx.deps, meta, {
         outcome: i.outcome,
         shares: i.shares,
         side: i.side,

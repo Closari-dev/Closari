@@ -32,6 +32,8 @@
     "testnet": "bun run apps/testnet/src/main.ts",
     "testnet:mirror": "bun run apps/testnet/src/mirror/main.ts",
     "services:test": "bun test packages/db/test apps/indexer/test/db apps/api/test/db --timeout 600000",
+    "api:rpc-limit": "bun run apps/api/test/load/rpc-limit.ts",
+    "api:load": "bun run apps/api/test/load/visitors.ts",
     "services:e2e": "bun test apps/api/test/e2e --timeout 1200000",
     "testnet:e2e": "bun test apps/testnet/test/e2e --timeout 600000",
     "test:ts": "bun test scripts/checks scripts/release scripts/launch packages/core packages/service apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit apps/mcp/test/unit apps/replay/test/unit apps/testnet/test/unit apps/site/test/unit && bun test packages/db/test --timeout 120000",

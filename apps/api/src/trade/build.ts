@@ -4,6 +4,7 @@ import { withErrors } from "@closari/service";
 import { type Abi, type Address, encodeFunctionData, type Hex, parseAbi, toHex } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
+import { buildTurn, readsOf } from "../reads.ts";
 import {
   eip3009TypedData,
   type Intent,
@@ -103,7 +104,9 @@ export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildRes
   let gas: bigint | null = null;
   const req = { address: i.market, abi: ABI, functionName: fn, args, account: i.owner } as never;
   try {
+    await buildTurn(client);
     await client.simulateContract(req);
+    await buildTurn(client);
     gas = await client.estimateContractGas(req);
   } catch (e) {
     const name = revertOf(e);
@@ -120,6 +123,7 @@ export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildRes
   let approve: BuildResult["approve"] = null;
   if (i.side === "buy" && mode !== "eip3009") {
     const spender = mode === "permit2" ? PERMIT2 : i.market;
+    await buildTurn(client);
     const allowance = await client.readContract({
       address: deps.contracts.usdg,
       abi: usdgAbi,
@@ -147,11 +151,10 @@ export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildRes
   const typedJson = typed ? jsonSafeTyped(typed) : null;
   const witnessTypeString =
     mode === "permit2"
-      ? await client.readContract({
-          address: i.market,
-          abi: lMSRMarketAbi,
-          functionName: "WITNESS_TYPE_STRING",
-        })
+      ? await readsOf(client).read<string>(
+          { address: i.market, abi: lMSRMarketAbi, functionName: "WITNESS_TYPE_STRING" },
+          BigInt(q.block),
+        )
       : null;
   const intent = intentJson(t);
   const sql = deps.sql;

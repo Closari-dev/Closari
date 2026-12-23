@@ -130,7 +130,7 @@ const until = async (pred: () => boolean | Promise<boolean>, ms = 10_000) => {
   return pred();
 };
 
-/** Moves the chain to `ts` and waits until the API sees it: it uses a head again for up to 250 ms. */
+/** Moves the chain to `ts` and waits until the API sees it: it uses a head again for up to half a second. */
 async function at(ts: number) {
   await chain.at(ts);
   expect(await until(async () => (await deps.chain.head()).timestamp >= ts)).toBe(true);
