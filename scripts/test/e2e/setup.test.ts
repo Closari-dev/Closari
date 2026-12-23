@@ -418,6 +418,44 @@ describe("the launch day", () => {
   );
 
   test(
+    "trades that lower the pool's worst case ask for no money",
+    async () => {
+      const { abi } = built("MockUSDG");
+      const market = built("LMSRMarket").abi;
+      const trader = "0x000000000000000000000000000000000000c1a5";
+      await node.test.setBalance({ address: trader, value: 10n ** 18n });
+      await node.send(USDG, abi, "mint", [trader, 10_000_000_000n]);
+      const value = () =>
+        node.client.readContract({
+          ...{ address: a.pool, abi: housePoolAbi, functionName: "navInstant" },
+        });
+      const before = await value();
+      const limit = 200_000_000n;
+      for (const at of listed) {
+        await node.send(USDG, abi, "approve", [at, limit], trader);
+        const args = [0, 50_000_000n, limit, BigInt(session.openTs), trader];
+        const call = {
+          address: at,
+          abi: market,
+          functionName: "buy",
+          args,
+          account: trader,
+        } as const;
+        await node.client.simulateContract(call);
+        await node.send(at, market, "buy", args, trader);
+      }
+      const now = await value();
+      expect(now).toBeLessThan(before);
+      expect(await check()).toBe(true);
+      expect(said()).toContain("9 markets are trading");
+      expect(said()).toContain("even if every open market goes against it");
+      expect(said()).toContain("3,640 USDG are enough for the next day");
+      await expect(make({ name: "fund" })).rejects.toThrow("the opening is over");
+    },
+    5 * MINUTES,
+  );
+
+  test(
     "one market is voided by the guardian with a reason that anybody can check",
     async () => {
       const reason = "The exchange stays closed today, announced at 6:40 ET.";
@@ -469,7 +507,7 @@ describe("after the launch day", () => {
       expect(await check()).toBe(true);
       await propose(raise, HOUR);
       expect(await check("launch")).toBe(true);
-      expect(said()).toMatch(/Top up [\d,]+ USDG.* 7,250 USDG with which/);
+      expect(said()).toMatch(/Top up [\d,]+ USDG.* 6,500 USDG it takes to list/);
       expect(await check("canary")).toBe(false);
     },
     5 * MINUTES,

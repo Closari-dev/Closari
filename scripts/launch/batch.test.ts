@@ -74,7 +74,7 @@ const { owner, guardian, treasury } = m.multisigs;
 const HASH = keccak256("0x01");
 const EMPTY: ChainState["pool"] = {
   ...{ supply: 0n, navDeposit: 0n, navInstant: 0n, freeCash: 0n },
-  ...{ unbooked: 0n, shares: 0n, queued: 0n },
+  ...{ reserved: 0n, unbooked: 0n, shares: 0n, queued: 0n },
 };
 /** After the test deposit and the withdrawal of half of it. */
 const TESTED: ChainState["pool"] = {
@@ -382,8 +382,11 @@ describe("the pool's money", () => {
     const rest = 5_000_000_000n - TESTED.freeCash;
     const least = (((rest * TESTED.supply) / TESTED.navDeposit) * 99n) / 100n;
     expect(deposited({ name: "fund" })?.args).toEqual([rest, treasury.address, least]);
-    const full = chain({ pool: { ...TESTED, freeCash: 5_000_000_000n } });
+    const full = chain({ pool: { ...TESTED, navInstant: 5_000_000_000n } });
     expect(() => make({ name: "fund" }, full)).toThrow("use --top-up");
+    // Once a day is listed, its budgets are not in the free cash and are not lost: nothing to fill up.
+    const open = { ...TESTED, navInstant: 4_800_000_000n, reserved: 1_260_000_000n };
+    expect(() => make({ name: "fund" }, chain({ pool: open }))).toThrow("the opening is over");
     expect(deposited({ name: "top-up", amount: 1_500_000_000n }, full)?.args[0]).toBe(
       1_500_000_000n,
     );
@@ -482,26 +485,46 @@ describe("the pool's money", () => {
 
 describe("does the pool need money", () => {
   const needs = dayNeeds(configured());
-  const says = (value: bigint) => poolAdvice(value * 1_000_000n, needs, 5_000_000_000n);
+  const OPENING = 5_000_000_000n;
+  const says = (value: number, traded = false) =>
+    poolAdvice(BigInt(value * 1e6), needs, OPENING, traded);
 
-  test("goes by its value, at the settings of the chain", () => {
-    expect(needs).toEqual({ needed: 4_060_000_000n, least: 2_800_000_000n });
+  test("goes by the settings of the chain", () => {
+    expect(needs).toEqual({
+      ...{ afterWorstDay: 4_060_000_000n, nextListing: 3_640_000_000n, least: 2_800_000_000n },
+    });
     const none = configured().assets.map((x) => ({ ...x, asset: { ...x.asset, listed: false } }));
-    expect(dayNeeds(configured(m, { assets: none })).needed).toBe(0n);
+    expect(dayNeeds(configured(m, { assets: none })).afterWorstDay).toBe(0n);
   });
 
-  test("one line says it: nothing to do, or how much, up to the opening amount", () => {
-    expect(says(5_000n)).toBe(
+  test("after the sweeps one line says it: nothing to do, or how much, up to the opening amount", () => {
+    expect(says(5_000)).toBe(
       "nothing to do: the pool is worth 5,000 USDG, and 4,060 USDG are enough",
     );
-    expect(says(4_060n)).toStartWith("nothing to do");
-    expect(says(4_059n)).toMatch(/^Top up 941 USDG: .*--top-up 941$/);
-    expect(poolAdvice(4_059_999_999n, needs, 5_000_000_000n)).toStartWith("Top up 941 USDG");
-    expect(says(2_800n)).toStartWith("Top up 2,200 USDG");
-    expect(says(2_799n)).toMatch(/^NO DAY CAN BE LISTED below 2,800 USDG\. Top up 2,201 USDG/);
+    expect(says(4_060)).toStartWith("nothing to do");
+    expect(says(4_059)).toMatch(/^Top up 941 USDG: .*--top-up 941$/);
+    expect(says(4_059.999999)).toStartWith("Top up 941 USDG");
+    expect(says(2_800)).toStartWith("Top up 2,200 USDG");
+    expect(says(2_799)).toMatch(/^NO DAY CAN BE LISTED below 2,800 USDG\. Top up 2,201 USDG/);
     // Larger budgets than the opening amount carries.
-    const large = { needed: 7_250_000_000n, least: 5_000_000_000n };
-    expect(poolAdvice(6_000_000_000n, large, 5_000_000_000n)).toStartWith("Top up 1,250 USDG");
+    const large = { afterWorstDay: 7_250_000_000n, nextListing: 6_500_000_000n, least: 1n };
+    expect(poolAdvice(6_000_000_000n, large, OPENING, false)).toStartWith("Top up 1,250 USDG");
+  });
+
+  test("while markets trade, the loss that the value holds already is not counted again", () => {
+    // Worth 4,400 after the sweeps. An hour later the next day's trades have lowered the worst case by 351.
+    expect(says(4_400)).toStartWith("nothing to do");
+    expect(says(4_049, true)).toBe(
+      "nothing to do: the pool is worth 4,049 USDG even if every open market goes against it, and 3,640 USDG are " +
+        "enough for the next day",
+    );
+    expect(says(4_049)).toStartWith("Top up 951 USDG");
+    expect(says(3_640, true)).toStartWith("nothing to do");
+    // Only what the next listing lacks: the open day may still end better.
+    expect(says(3_639, true)).toMatch(
+      /^Top up 1 USDG: .*less than the 3,640 USDG it takes to list/,
+    );
+    expect(says(2_799, true)).toMatch(/^NO DAY CAN BE LISTED.*--top-up 841$/);
   });
 });
 

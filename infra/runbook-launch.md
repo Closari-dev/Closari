@@ -122,8 +122,10 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
 
    | The pool is worth | What the tool says |
    | --- | --- |
-   | 4,060 USDG or more | Nothing to do |
-   | Less than 4,060 | Top up to 5,000 the same evening. One more bad day would close the markets |
+   | After the last sweep, 4,060 USDG or more | Nothing to do |
+   | After the last sweep, less than 4,060 | Top up to 5,000. One more bad day would close the markets |
+   | While markets trade, 3,640 or more | Nothing to do. The value then has the open day's worst case in it already, and 3,640 are what the next listing needs |
+   | While markets trade, less than 3,640 | Top up what is missing for the next listing, and look again after the sweeps |
    | Less than 2,800 | No day can be listed at 140 USDG a market |
 
    A deposit works only between the evening's last sweep and 9:00 ET the next morning, 30 minutes before trading ends.

@@ -74,6 +74,8 @@ export type ChainState = {
     navDeposit: bigint;
     navInstant: bigint;
     freeCash: bigint;
+    /** The budgets that are out in open markets. */
+    reserved: bigint;
     /** USDG that reached the pool by a plain transfer: in its balance, and counted nowhere. */
     unbooked: bigint;
     /** The depositor's shares, and what the queue takes from the free cash before anybody else. */
@@ -345,10 +347,14 @@ function poolBatch(
         ],
       };
     case "fund": {
-      const rest = BigInt(m.pool.openingAmount) - pool.freeCash;
+      if (pool.reserved > 0n)
+        throw new Error(
+          "markets are open, so the opening is over: launch:pool says whether the pool needs money, and --top-up adds it",
+        );
+      const rest = BigInt(m.pool.openingAmount) - pool.navInstant;
       if (rest <= 0n)
         throw new Error(
-          `the pool has ${usdg(pool.freeCash)} already: use --top-up for more than the opening amount`,
+          `the pool is worth ${usdg(pool.navInstant)} already: use --top-up for more than the opening amount`,
         );
       return into(rest);
     }

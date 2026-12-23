@@ -1,4 +1,5 @@
-// Does the pool need money? `bun run launch:pool [--manifest <path>]`, every evening after the last sweep.
+// Does the pool need money? `bun run launch:pool [--manifest <path>]`, every evening after the last sweep. It is right at any
+// other time as well.
 //
 // What counts is the pool's value, not its free cash: the keeper lists the next day right after the sweeps, and that moves
 // the day's budgets out of the free cash without any loss.
@@ -11,30 +12,52 @@ import { usdg } from "./words.ts";
 
 const ONE = 1_000_000n;
 
-/** What a day with the settings of the chain needs: to go on after the worst day, and to be listed at all. */
-export function dayNeeds(config: ChainConfig): { needed: bigint; least: bigint } {
+/** What the pool has to be worth, with the settings of the chain. */
+export type Needs = {
+  /** To list the next day in full, also after a day that costs all it can. */
+  afterWorstDay: bigint;
+  /** To list the next day in full. */
+  nextListing: bigint;
+  /** To list any day at all. */
+  least: bigint;
+};
+export function dayNeeds(config: ChainConfig): Needs {
   const stocks = config.assets.filter(({ asset }) => asset.listed).map(({ asset }) => asset);
   const [maxBudgetBps, maxReservedBps, exitFeeBps] = config.limits;
   const template = { strikeBps: [...config.strikeBps], edgeBps: [...config.edgeBps] };
   const { afterWorstDay, forLastStock, cost } = poolNeeded(template, stocks, {
     ...{ maxBudgetBps, maxReservedBps, exitFeeBps },
   });
-  return { needed: largest([afterWorstDay, forLastStock]), least: afterWorstDay - cost };
+  return {
+    afterWorstDay: largest([afterWorstDay, forLastStock]),
+    nextListing: forLastStock,
+    least: afterWorstDay - cost,
+  };
 }
 
-/** One line: nothing to do, or how much to add. `opening` is the amount to fill up to. */
-export function poolAdvice(
-  value: bigint,
-  { needed, least }: { needed: bigint; least: bigint },
-  opening: bigint,
-): string {
+/**
+ * One line: nothing to do, or how much to add. `opening` is the amount to fill up to.
+ *
+ * While traded markets are open, the pool's value counts each of them at its worst: the loss of that day is in it already. It
+ * then only has to carry the next listing. Between the last sweep and the next trade nothing is counted ahead, and it has to
+ * carry a day that costs all it can as well.
+ */
+export function poolAdvice(value: bigint, needs: Needs, opening: bigint, traded: boolean): string {
+  const needed = traded ? needs.nextListing : needs.afterWorstDay;
+  const worth = traded
+    ? `the pool is worth ${usdg(value)} even if every open market goes against it`
+    : `the pool is worth ${usdg(value)}`;
   if (value >= needed)
-    return `nothing to do: the pool is worth ${usdg(value)}, and ${usdg(needed)} are enough`;
-  const missing = (largest([opening, needed]) - value + ONE - 1n) / ONE;
-  const closed = value < least ? `NO DAY CAN BE LISTED below ${usdg(least)}. ` : "";
+    return `nothing to do: ${worth}, and ${usdg(needed)} are enough${traded ? " for the next day" : ""}`;
+  const target = traded ? needed : largest([opening, needed]);
+  const missing = (target - value + ONE - 1n) / ONE;
+  const closed = value < needs.least ? `NO DAY CAN BE LISTED below ${usdg(needs.least)}. ` : "";
+  const why = traded
+    ? "it takes to list the next day"
+    : "with which it goes on after a day that costs all it can";
   return (
-    `${closed}Top up ${missing.toLocaleString("en-US")} USDG: the pool is worth ${usdg(value)}, less than the ` +
-    `${usdg(needed)} with which it goes on after a day that costs all it can. bun run launch:batch --top-up ${missing}`
+    `${closed}Top up ${missing.toLocaleString("en-US")} USDG: ${worth}, less than the ${usdg(needed)} ${why}. ` +
+    `bun run launch:batch --top-up ${missing}`
   );
 }
 
@@ -44,8 +67,7 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
   const { pool, bountyFund, config } = state;
   if (!config) throw new Error("the settings were not read");
   const at = { address: deployment.addresses.pool, abi: housePoolAbi, blockNumber } as const;
-  const [reserved, traded, paused] = await Promise.all([
-    client.readContract({ ...at, functionName: "reserved" }),
+  const [traded, paused] = await Promise.all([
     client.readContract({ ...at, functionName: "tradedLiveMarkets" }),
     client.readContract({
       ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber },
@@ -53,7 +75,7 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
     }),
   ]);
   return [
-    `pool's value    ${usdg(pool.navInstant)}: ${usdg(pool.freeCash)} are free, ${usdg(reserved)} are in open markets`,
+    `pool's value    ${usdg(pool.navInstant)}: ${usdg(pool.freeCash)} are free, ${usdg(pool.reserved)} are in open markets`,
     ...(pool.unbooked > 0n
       ? [
           `not counted     ${usdg(pool.unbooked)} came by a plain transfer: bun run launch:batch --book`,
@@ -62,11 +84,12 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
     `bounty fund     ${usdg(bountyFund)}`,
     `listing         ${paused ? "is PAUSED" : "is open"}`,
     ...(traded > 0n
-      ? [
-          `now             ${traded} markets are trading, and the value counts each at its worst: look again after the last sweep`,
-        ]
+      ? [`now             ${traded} markets are trading, and the value counts each at its worst`]
       : []),
-    poolAdvice(pool.navInstant, dayNeeds(config), BigInt(manifest.pool.openingAmount)),
+    poolAdvice(
+      ...([pool.navInstant, dayNeeds(config), BigInt(manifest.pool.openingAmount)] as const),
+      traded > 0n,
+    ),
   ];
 }
 

@@ -650,7 +650,9 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   `--withdraw all` goes through the queue. The receiver is always the depositor.
 - **The pool's level** is its value (`navInstant`), not its free cash: the next day's budgets leave the free cash right after
   the sweeps, without a loss. `bun run launch:pool` says in one line whether to top up and by how much, at the settings of the
-  chain; `launch:post-config` prints it too.
+  chain; `launch:post-config` prints it too. After the last sweep the value has to carry a worst day and the listing after it
+  (4,060 USDG at the launch). While traded markets are open it counts each at its worst, so that day's loss is in it already,
+  and it has to carry the next listing only (3,640).
 - **USDG sent with a plain transfer** counts nowhere. `--book` calls `HousePool.bookTransfer()`, which only the depositor can,
   and which needs 1,000,000 shares: a normal deposit comes before it.
 - For the guardian: `--pause` and `--resume`, `--cancel <proposal>` (the owner can as well), `--skip` and `--unskip` a stock's day,

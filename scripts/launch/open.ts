@@ -68,6 +68,7 @@ export async function readState(
     navDeposit,
     navInstant,
     freeCash,
+    reserved,
     owed,
     queued,
     shares,
@@ -85,6 +86,7 @@ export async function readState(
     client.readContract({ ...pool, functionName: "navDeposit" }),
     client.readContract({ ...pool, functionName: "navInstant" }),
     client.readContract({ ...pool, functionName: "freeCash" }),
+    client.readContract({ ...pool, functionName: "reserved" }),
     client.readContract({ ...pool, functionName: "owedTotal" }),
     client.readContract({ ...pool, functionName: "queuedAssetsEstimate" }),
     client.readContract({ ...pool, functionName: "balanceOf", args: [depositorOf(manifest)] }),
@@ -97,7 +99,7 @@ export async function readState(
   const unbooked = balance - freeCash - owed;
   return {
     ...{ block: blockNumber, delay, stakingIsLive, bountyFund },
-    pool: { supply, navDeposit, navInstant, freeCash, unbooked, shares, queued },
+    pool: { supply, navDeposit, navInstant, freeCash, reserved, unbooked, shares, queued },
     config: withConfig ? await readConfig(client, manifest, a, blockNumber, stakingIsLive) : null,
   };
 }
