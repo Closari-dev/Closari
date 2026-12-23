@@ -147,9 +147,16 @@ describe("the paper desk prices like the contract", () => {
 });
 
 describe("what the team can change", () => {
-  test("the README, the settlement guide and the pool page say it in the same words", () => {
-    expect(README).toContain(poolCopy.POWERS);
+  test("the settlement guide and the pool page say it in the same words, and the README says the same things", () => {
     expect(EDITORIAL).toContain(poolCopy.POWERS);
+    expect(file("apps/site/src/app/PoolPanels.tsx")).toContain("{poolCopy.POWERS}");
+    for (const fact of [
+      "no role can move anybody's funds or stop a claim",
+      "The owner multisig chooses what future markets settle on.",
+      "A day that is listed already keeps its feed.",
+      "The owner multisig can propose another delay, a shorter one or none. That proposal waits for the delay in force",
+    ])
+      expect(README).toContain(fact);
     for (const path of ["README.md", "docs/keep-access-to-your-funds.md"])
       expect([path, file(path)]).toEqual([path, expect.not.stringMatching(/admin path/i)]);
   });

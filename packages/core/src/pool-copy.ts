@@ -11,7 +11,8 @@ export const EXITS_SHIFT_RISK =
 export const POOL_FUNDING =
   "The Closari team funds the pool. It takes no deposits from anyone else.";
 
-/** What the owner can and cannot do. The site's settlement guide, the pool page and the README say the same. */
+/** What the owner can and cannot do. The site's settlement guide and the pool page show it; the README's
+ *  "Honest boundaries" says the same in more words. */
 export const POWERS =
   "No role can move funds or stop a claim. The owner multisig can choose the price feed for days that are not listed yet, and so what they settle on, and it can shorten the delay before a change; each of these changes has to wait out the delay in force.";
 
