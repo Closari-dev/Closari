@@ -10,6 +10,7 @@ import {
 import type { Address } from "viem";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
 import type { ApiMarket, ApiMarketDetail, ApiTrade } from "../live/api/types.ts";
+import { compareShown, type MarketCheck } from "../live/chain/settings.ts";
 import { networkLabel } from "../live/chains.ts";
 import { clockLine, tradingEnded } from "../live/clock.ts";
 import {
@@ -43,6 +44,7 @@ import {
   levelOf,
   outcomePicks,
   pickMarket,
+  shownOf,
   toMarketView,
 } from "../live/markets.ts";
 import { settlementPath } from "../live/records.ts";
@@ -366,7 +368,7 @@ function Desk({
   staleTick: number;
   onReview(item: ReviewItem): void;
 }) {
-  const { api, wallet, streamStatus } = useLive();
+  const { api, wallet, streamStatus, isMarket, settings } = useLive();
   const address = base.address;
   const detail = useApi<ApiMarketDetail>(
     async () => (await api.market(address)).data,
@@ -387,6 +389,20 @@ function Desk({
     [base, detail.data, patch],
   );
   const view = useMemo(() => toMarketView(src, day), [src, day]);
+  // Read when the market is opened, so that an order waits for nothing. Asked again until the chain answers; an answer
+  // is kept, so later rounds send no request.
+  const onChain = useApi(
+    () => Promise.all([isMarket(address), settings(address)]),
+    [isMarket, settings, address],
+    { refreshMs: POLL_MS },
+  );
+  const check: MarketCheck = onChain.data
+    ? onChain.data[0]
+      ? compareShown(shownOf(view), onChain.data[1])
+      : "differs"
+    : onChain.error
+      ? "unread"
+      : "loading";
   // Chain time only (markets.get sends a block number, not its time).
   const blockTs = chainTs;
   const block = patch.block ?? detail.data?.live.block ?? null;
@@ -659,6 +675,7 @@ function Desk({
             blockTs={blockTs}
             outcome={outcome}
             setOutcome={setSelected}
+            check={check}
             held={held}
             next={next}
             refresh={refresh}

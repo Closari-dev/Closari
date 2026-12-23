@@ -120,7 +120,7 @@ describe("api fixtures", () => {
       expect(m.rule.settlement).toBe(settlement.SETTLEMENT_RULE);
       expect(m.rule.void).toBe(settlement.VOID_RULE);
     }
-    expect(typed.status.data.indexer.schemaVersion).toBe(3);
+    expect(typed.status.data.indexer.schemaVersion).toBe(4);
   });
 
   test("big integers are decimal strings", () => {

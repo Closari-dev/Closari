@@ -4,6 +4,7 @@ import type { ApiClient } from "../live/api/client.ts";
 import type { Stream, StreamStatus } from "../live/api/stream.ts";
 import type { Status } from "../live/api/types.ts";
 import type { Contracts } from "../live/chain/discover.ts";
+import type { ReadSettings } from "../live/chain/settings.ts";
 import type { LiveConfig } from "../live/config.ts";
 import type { GeoState } from "../live/geo.ts";
 import type { FlowDeps } from "../live/tx/flows.ts";
@@ -21,6 +22,7 @@ export type Live = {
   wallet: SessionState;
   onRightChain: boolean;
   isMarket: (m: Address) => Promise<boolean>;
+  settings: ReadSettings;
   geo: GeoState;
   /** False until the first /v1/geo answer or failure, so the banner does not flash on load. */
   geoChecked: boolean;
