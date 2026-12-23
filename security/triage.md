@@ -50,7 +50,7 @@ The gate matches at `Contract.function` level: a second finding of the same dete
 | Known issue (M9), accepted | USDG sent to the router | `FeeRouter` | Accepted | USDG that reaches the router by a plain transfer is not booked and cannot come back: the router pays out only what `distribute` and `fundBounty` recorded. For the pool the depositor can book such a transfer (`HousePool.bookTransfer`, C40); the router holds only fees on their way and the bounty fund, and has no such function. Use `fundBounty`, never a plain transfer. A deposit with a wrong `receiver` cannot be undone either: that address owns the shares. |
 | Known issue (M9), accepted | The pool's address frozen by USDG's issuer | `HousePool`, `LMSRMarket.sweep` | Accepted | While USDG's issuer has frozen the pool's address, nothing moves in or out of it: no deposit, exit, new budget or sweep. An unswept traded market also holds back every new listing (C34). Traders are paid by the markets, which hold their own USDG, so claims go on (`test_frozenPool_sweepReverts_claimsPaid`). Only the issuer can end it. |
 | Audit of 2026-12-23 (M-1) | A price push before a dividend or split step | `MarketSettlement.voidFinal` | Fixed | Found before the deployment to mainnet. On the evening before an ex-date the token's step stops all trading, so a price pushed a minute earlier stood through the whole void window and was paid, by the pool and by the other traders. This table said that it costs the day's budget at most, which left the traders out. Now a `CORP_ACTION` void pays the opening prices, which no trade moves (C41): the same push loses 707 USDG instead of gaining 615, and the pool gets its whole budget back after any trades. What stays: buyers who paid more than the opening price lose the difference, and somebody who foresees the step can take part of it by buying the side under its opening price (121 USDG in the test, never from the pool). Listing such a day after its step avoids both. Covered by `test/DividendEve.t.sol`, `testFuzz_corpAction_poolKeepsItsBudget` and `invariant_corpActionKeepsTheBudget`. Chainlink settlement spec §8.2. |
-| Known issue (M9), accepted | A void that is foreseen before the open | `SettlementOracle.settleClose`, `LMSRMarket` | Accepted | A void other than `CORP_ACTION` pays the average prices of the hour before the open. Somebody who knows by then that a day will void can push prices and is paid at the cost of the pool, up to the day's whole budget of that token, and of the other traders. While trading is open others can trade the push back. They cannot when the token itself stops trading: a pause of its oracle that starts before the open and lasts until settlement (`ORACLE_PAUSED`; in the test 615 USDG on a day of 420 USDG budget, 372 of it from the pool), or a stepped day that nobody settles within two hours of the bell (`NO_PRICE`; one `settleClose` by anybody prevents it, and the keeper sends it at 16:05:01). A guardian void after a step pays the averages of the whole life, pushed hours included: the guardian does not void such a day. Covered by `test_pushBeforeAPause` and `test_push_expiredOrGuardianVoidAfterTheStep_stillPaysTheAverages` in `test/DividendEve.t.sol`. |
+| Known issue (M9), accepted | A void that is foreseen before the open | `SettlementOracle.settleClose`, `LMSRMarket` | Accepted | A void other than `CORP_ACTION` pays the average prices of the hour before the open. Somebody who knows by then that a day will void can push prices and is paid at the cost of the pool, up to the day's whole budget of that token, and of the other traders. While trading is open others can trade the push back. They cannot when the token itself stops trading: a pause of its oracle that starts before the open and lasts until settlement (`ORACLE_PAUSED`; in the test 615 USDG on a day of 420 USDG budget, 372 of it from the pool), or a stepped day that nobody settles within two hours of the bell (`NO_PRICE`; one `settleClose` by anybody prevents it, and the keeper sends it at 16:05:01). A guardian void after a step pays the averages of the whole life, pushed hours included: the guardian does not void such a day. Why a pause does not pay the opening prices, and what the guardian does instead: "Why a pause pays averages" below. Covered by the `test_push*` tests in `test/DividendEve.t.sol`. |
 | Known issue (M9), accepted | The guardian's interest in the pool | `MarketFactory.guardianVoid` | Accepted | The guardian belongs to the team that funds the pool, so a void before the open can save the team's own money: it pays average prices instead of a result. The contract cannot judge the reason. It takes one with every void (`reasonHash`, in the event `GuardianVoided`), and it allows none after the open, when the result starts to show. Traders are told that the team funds the pool and that a guardian can void before the open. |
 | Known issue (M9), accepted | Budget cap for a pool of the team's own money | `HousePool.MAX_BUDGET_BPS_CAP` | Accepted | One market may take up to 5% of the pool (2% until 2026-12-23) and all live markets up to 50%, so one day can cost up to half of the pool. A market's loss is bounded by its budget, not by this cap, and the pool can always pay. The cap is set for a pool that only the team funds: a pool open to others must not use this version's limits without a new decision (C39). |
 | Known issue (M8s), accepted | Feed operator control | `SettlementOracle.settleClose`, `MarketFactory.listDay`, `StockTokenAllowList.setAsset` | Accepted | The proxy owner can switch aggregators (a new phase, possibly mis-scaled at its start: covered by the jump and scale guards and the `feedPhaseChange` alert), set an access controller (every read would revert, so every day ends `NO_PRICE` through `voidExpired`: the `feedAccessController` alert is critical and listings pause), or change the deviation threshold (the `feedStepAboveBand` alert and a timelocked band change, 48 h behind). Listed for the external review. |
@@ -64,6 +64,40 @@ CI runs `bun audit --audit-level high`. A finding is fixed, or accepted with a r
 |---|---|---|---|
 | `vite` 7.2.2 | GHSA-v2wj-q39q-566r, GHSA-p9ff-h696-f583, GHSA-587h-7wmj-h5pm (high), GHSA-p4f5-76q4-ffq7 (critical) | Fixed: 7.3.8 | All four are about the development server, which no host runs. It also builds the site, so it is not left behind |
 | `ws` 8.21.0, through `viem` | GHSA-37g9-w4hg-h9qr (high) | Fixed: 8.23.0, by an override in `package.json` | The services call their nodes over HTTP, so nothing opens this socket. Remove the override once `viem` asks for 8.23.0 or later |
+
+## Why a pause pays averages
+
+A corporate action pays the opening prices (C41), a pause of the token's oracle (`ORACLE_PAUSED`) does not. Decided on
+2026-12-23 after the review of that change; `test/DividendEve.t.sol` measures both tables, with 140 USDG a market.
+
+**The honest case decides it.** A pause can come after trading has ended at 9:30 ET, foreseen by nobody, and last until
+settlement. Nobody pushed anything. One trader had bought the likely side of each market up to a price:
+
+| Bought up to | At the averages (the rule), USDG | At the opening prices, USDG |
+|---|---|---|
+| 70% | +27 | −28 |
+| 80% | +55 | −62 |
+| 93% | +126 | −188 |
+| 97% | +162 | −302 |
+
+At the opening prices an honest trader would lose that money, all of it to the pool, which is the team's own, and nobody
+could prevent it after 9:30.
+
+**The attack is narrow and has a remedy.** It needs a pause that somebody foresees, that starts before the open and lasts
+until settlement, with no change of the multiplier made or staged in the window (with one the reason is `CORP_ACTION`). None
+of 720 token readings over 30 days showed a pause. When one comes before the open, the guardian voids that stock's markets
+at once. A guardian void pays the averages of the whole life, in which one pushed minute hardly counts at the beginning:
+
+| Guardian void after the pause | Attacker, USDG | Pool, USDG |
+|---|---|---|
+| 10 minutes | −845 | +844 |
+| 1 hour | −636 | +670 |
+| 3 hours | −317 | +404 |
+| 11 hours | +154 | +12 |
+| never | +615 | −372 |
+
+So within about three hours. After a step of the multiplier it is the other way round: no guardian void, because the day
+voids by itself at the opening prices.
 
 ## Coverage per-file exceptions
 

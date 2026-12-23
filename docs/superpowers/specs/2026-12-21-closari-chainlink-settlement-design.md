@@ -528,7 +528,9 @@ either way; what the other does not take goes to the pool. The cure for that is 
 - `ORACLE_PAUSED` (615 USDG): when the issuer pauses the token's oracle before the open, the pause lasts until settlement,
   and no change of the multiplier has happened or is staged up to an hour after the bell. With such a change the reason is
   `CORP_ACTION`, because the oracle looks at the multiplier before the pause. In 30 recorded days no pause was seen in 720
-  readings of twelve tokens, at listing and at settlement.
+  readings of twelve tokens, at listing and at settlement. It stays with the averages on purpose: a pause can also come
+  after 9:30 ET, foreseen by nobody, and the opening prices would then cost an honest trader money for the pool's gain.
+  Before the open the remedy is a prompt guardian void (`security/triage.md`, "Why a pause pays averages").
 
 ## 9. Contract changes
 

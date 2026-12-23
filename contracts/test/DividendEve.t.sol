@@ -16,7 +16,9 @@ contract DividendEveTest is PoolFixture {
         Step, // the multiplier changes: CORP_ACTION
         Pause, // the token's oracle is paused and still is at settlement, no change staged in the window: ORACLE_PAUSED
         Expired, // the multiplier changes and nobody settles for two hours: NO_PRICE
-        Guardian // the multiplier changes and the guardian voids the day before the open: GUARDIAN
+        Guardian, // the multiplier changes and the guardian voids the day before the open: GUARDIAN
+        PauseGuardian, // the pause, and the guardian voids `voidAfter` later: GUARDIAN
+        LatePause // the pause comes after trading has ended, foreseen by nobody: ORACLE_PAUSED
     }
 
     enum Alice {
@@ -33,6 +35,7 @@ contract DividendEveTest is PoolFixture {
     }
 
     uint64 internal constant EVE = THU_CLOSE + 5 hours; // 21:00 ET
+    uint64 internal voidAfter;
 
     function _launch(uint96 budget) internal returns (LMSRMarket[3] memory m) {
         int16[] memory e = new int16[](2);
@@ -80,14 +83,16 @@ contract DividendEveTest is PoolFixture {
             if (what == Alice.BuysCheap) _pushTo(m[i], alice, other[i], m[i].config().priorWad[other[i]]);
         }
         vm.warp(EVE);
-        if (end == End.Pause) nvda.setOraclePaused(true);
-        else nvda.setMultiplier(1.002e18);
+        if (end == End.LatePause) vm.warp(FRI_OPEN + 1 hours);
+        if (end == End.Step || end == End.Expired || end == End.Guardian) nvda.setMultiplier(1.002e18);
+        else nvda.setOraclePaused(true);
         vm.prank(bob);
-        vm.expectRevert(ILMSRMarket.CorporateActionVisible.selector); // bob cannot trade the push back
+        bytes4 stop = end == End.LatePause ? ILMSRMarket.Halted.selector : ILMSRMarket.CorporateActionVisible.selector;
+        vm.expectRevert(stop); // bob cannot trade the push back
         m[0].sell(1, 1, 0, type(uint64).max, address(0));
 
-        if (end == End.Guardian) {
-            vm.warp(FRI_OPEN - 1 hours);
+        if (end == End.Guardian || end == End.PauseGuardian) {
+            vm.warp(end == End.Guardian ? FRI_OPEN - 1 hours : EVE + voidAfter);
             for (uint256 i; i < 3; ++i) {
                 vm.prank(guardian);
                 factory.guardianVoid(address(m[i]), keccak256("step"));
@@ -190,5 +195,42 @@ contract DividendEveTest is PoolFixture {
         assertEq(g.reason, uint8(ISettlementOracle.VoidReason.GUARDIAN));
         assertGt(e.alice, 0);
         assertGt(g.alice, 0);
+    }
+
+    /// The remedy for a pause before the open: a guardian void soon after it. It pays the averages of the whole life, in
+    /// which a push of one minute hardly counts at the beginning.
+    function test_pushBeforeAPause_promptGuardianVoid_takesTheGain() public {
+        uint256 snap = vm.snapshotState();
+        uint64[4] memory wait = [uint64(10 minutes), 1 hours, 3 hours, 11 hours];
+        int256 before = type(int256).min;
+        for (uint256 i; i < 4; ++i) {
+            voidAfter = wait[i];
+            Result memory r = _evening(140e6, 80e16, Alice.Pushes, End.PauseGuardian);
+            vm.revertToState(snap);
+            _show(string.concat("pause, void after min ", vm.toString(wait[i] / 60)), r);
+            assertEq(r.reason, uint8(ISettlementOracle.VoidReason.GUARDIAN));
+            assertGt(r.alice, before, "every hour helps her");
+            before = r.alice;
+            if (wait[i] <= 3 hours) assertLt(r.alice, 0, "within three hours the push loses");
+            assertGt(r.pool, 0);
+        }
+    }
+
+    /// Why a pause does not pay the opening prices: it can come after trading has ended, foreseen by nobody. Then an
+    /// honest trader is paid at the prices of the last hour, which is what the shares were worth.
+    function test_unforeseenPauseAfterTheOpen_paysAnHonestTraderTheAverages() public {
+        uint256 snap = vm.snapshotState();
+        uint256[4] memory bobTo = [uint256(70e16), 80e16, 93e16, 97e16];
+        for (uint256 i; i < 4; ++i) {
+            Result memory r = _evening(140e6, bobTo[i], Alice.Away, End.LatePause);
+            vm.revertToState(snap);
+            Result memory opening = _evening(140e6, bobTo[i], Alice.Away, End.Step); // what the opening prices would pay
+            vm.revertToState(snap);
+            _show(string.concat("late pause, bob to ", vm.toString(bobTo[i] / 1e16)), r);
+            _show("    at the opening prices", opening);
+            assertEq(r.reason, uint8(ISettlementOracle.VoidReason.ORACLE_PAUSED));
+            assertGt(r.bob, 0);
+            assertLt(opening.bob, 0);
+        }
     }
 }
