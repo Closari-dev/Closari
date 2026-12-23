@@ -68,7 +68,7 @@ export function testDeps(
     contracts: CONTRACTS,
     chain,
     log,
-    alerts: new AlertBook(createAlerts({ log }), alertStore(sql), "api", log),
+    alerts: new AlertBook(createAlerts({ log }), alertStore(sql, "api_alerts"), "api", log),
     guards: [],
     meta: metaFn(sql, chain, 31337),
     now: () => NOW,

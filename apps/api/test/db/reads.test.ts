@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { settlement } from "@closari/core";
+import { SCHEMA_VERSION } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { SCENARIO as S, seedFull } from "@closari/indexer/testing";
 import { createApp } from "../../src/app.ts";
@@ -186,7 +187,7 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
     };
     expect([status.indexer.cursor, status.indexer.schemaVersion, status.geofence.mode]).toEqual([
       S.lastBlock,
-      3,
+      SCHEMA_VERSION,
       "header",
     ]);
     expect(status.settlement).toEqual([
@@ -250,7 +251,7 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
 
   test("the API refuses an older schema (D49)", async () => {
     const empty = await freshDatabase({ migrate: false });
-    await expect(checkSchema(empty.sql)).rejects.toThrow(/older than 3/);
+    await expect(checkSchema(empty.sql)).rejects.toThrow(`older than ${SCHEMA_VERSION}`);
     await empty.drop();
   });
 });

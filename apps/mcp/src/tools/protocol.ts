@@ -51,7 +51,7 @@ export const checkAccess = defineTool({
     const r = await api.geo();
     const g = r.data;
     const summary = g.blocked
-      ? `New positions are refused for this caller's jurisdiction (geofence mode ${g.mode}). ${GEO_OPEN_NOTE}`
+      ? `New positions are refused ${g.reason === "noCountry" ? "because this caller's country could not be determined" : "for this caller's jurisdiction"} (geofence mode ${g.mode}). ${GEO_OPEN_NOTE}`
       : `New positions are open for this caller (geofence mode ${g.mode}).`;
     return { summary, data: g, meta: r.meta };
   },

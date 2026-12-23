@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   HYPERTABLES,
   migrate,
+  openDb,
   pastConcurrentRefresh,
   REORG_DELETES,
   refreshPrice1m,
@@ -9,7 +10,7 @@ import {
   schemaVersion,
   statements,
 } from "../src/index.ts";
-import { freshDatabase, noPg, type TestDb } from "../src/testing.ts";
+import { freshDatabase, noPg, ownedDatabase, type TestDb } from "../src/testing.ts";
 
 describe.skipIf(noPg())("migrations (Postgres)", () => {
   let t: TestDb;
@@ -28,8 +29,13 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
     ]);
     expect(await migrate(t.sql)).toBe(SCHEMA_VERSION);
     const rows = await t.sql<{ tag: string }[]>`select tag from closari_migrations order by id`;
-    expect(rows.map((r) => r.tag)).toEqual(["0000_init", "0001_timescale", "0002_chainlink"]);
-    expect(SCHEMA_VERSION).toBe(3);
+    expect(rows.map((r) => r.tag)).toEqual([
+      "0000_init",
+      "0001_timescale",
+      "0002_chainlink",
+      "0003_api_state",
+    ]);
+    expect(SCHEMA_VERSION).toBe(4);
   });
 
   test("three hypertables, their compression policies and the 1-minute aggregate", async () => {
@@ -227,13 +233,72 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
         expect.arrayContaining(["role", "round_id", "answer", "started_at", "updated_at", "block"]),
       );
       // The indexer's alerts and state go, as `indexer --reset` does; the API's stay.
-      expect((await d.sql`select key from alerts order by key`).map((r) => r.key)).toEqual([
-        "apiKey:x",
-      ]);
-      expect((await d.sql`select key from service_state order by key`).map((r) => r.key)).toEqual([
-        "usdg.mode",
-      ]);
+      const keys = async (table: string) =>
+        (await d.sql.unsafe(`select key from ${table} order by key`)).map((r) => r.key);
+      expect([await keys("alerts"), await keys("api_alerts")]).toEqual([[], ["apiKey:x"]]);
+      expect([await keys("service_state"), await keys("api_state")]).toEqual([[], ["usdg.mode"]]);
     } finally {
+      await d.drop();
+    }
+  });
+
+  test("0003 on a database in use: the API's state and alerts move, everything else stays, and its old rights go", async () => {
+    const d = await ownedDatabase();
+    const ix = openDb(d.urlAs("closari_indexer"), { max: 1 });
+    const api = openDb(d.urlAs("closari_api"), { max: 1 });
+    try {
+      await ix.sql`create table closari_migrations (
+        id integer primary key, tag text not null, applied_at timestamptz not null default now())`;
+      for (const [id, tag] of ["0000_init", "0001_timescale", "0002_chainlink"].entries()) {
+        for (const s of statements(tag)) await ix.sql.unsafe(s);
+        await ix.sql`insert into closari_migrations (id, tag) values (${id}, ${tag})`;
+      }
+      // The rights as version 3 gave them.
+      await ix.sql.unsafe(`grant usage on schema public to closari_api;
+        grant select on all tables in schema public to closari_api;
+        grant insert, update on alerts, service_state to closari_api`);
+      const watch = { scanned: 77, caughtUp: true, executed: true, proposals: [] };
+      await ix.sql`insert into service_state (key, value) values
+        ('indexer.timelock', ${JSON.stringify(watch)}::text::jsonb), ('launchDate', '"2026-12-28"'::jsonb)`;
+      await api.sql`insert into service_state (key, value) values
+        ('relay.paused', 'true'::jsonb), ('relay.reverts', '3'::jsonb), ('usdg.mode', '{"mode":"permit2"}'::jsonb)`;
+      for (const [h, key, source] of [
+        [ix, "timelockProposed:1", "monitor"],
+        [ix, "noAssets", "indexer"],
+        [api, "relayAutoPaused:lowBalance", "api"],
+      ] as const)
+        await h.sql`insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count)
+          values (${key}, 'c', 'warn', ${source}, 'm', '{"a":1}'::jsonb, now(), now(), 4)`;
+
+      expect(await migrate(ix.sql)).toBe(4);
+
+      const rows = async (table: string, value: string) =>
+        (await d.sql.unsafe(`select key, ${value} as v from ${table} order by key`)).map((r) => [
+          r.key,
+          r.v,
+        ]);
+      // The count of reverted relays is gone: they are counted for each account from its own relays.
+      expect(await rows("api_state", "value")).toEqual([
+        ["relay.paused", true],
+        ["usdg.mode", { mode: "permit2" }],
+      ]);
+      expect(await rows("service_state", "value")).toEqual([
+        ["indexer.timelock", watch],
+        ["launchDate", "2026-12-28"],
+      ]);
+      expect(await rows("api_alerts", "count")).toEqual([["relayAutoPaused:lowBalance", 4]]);
+      expect(await rows("alerts", "count")).toEqual([
+        ["noAssets", 4],
+        ["timelockProposed:1", 4],
+      ]);
+      for (const table of ["service_state", "alerts"])
+        expect(await api.sql.unsafe(`update ${table} set key = key`).catch(String)).toContain(
+          "permission denied",
+        );
+      await api.sql`update api_state set value = 'false' where key = 'relay.paused'`;
+    } finally {
+      await ix.close();
+      await api.close();
       await d.drop();
     }
   });

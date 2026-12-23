@@ -187,8 +187,25 @@ export const SENTENCES: ReadonlyMap<string, (args: never, c: TimelockContracts) 
     ],
   ] as [string, (args: never, c: TimelockContracts) => string][]);
 
+/** The settings that can neither move money, nor weaken a protection, nor change what a market settles on: fees,
+ *  bounties and staking tiers with hard caps in the contracts, and the strikes of the days to come. Every other call is
+ *  alarming, one that nobody has classed included. */
+const ROUTINE: ReadonlySet<string> = new Set([
+  "MarketFactory.setFees",
+  "MarketFactory.setListingBounty",
+  "MarketFactory.setTemplate",
+  "SettlementOracle.setBounties",
+  "ClsrStaking.setTiers",
+]);
+
+export type Judged = {
+  text: string;
+  /** It can do harm, or nobody can judge it from here. */
+  alarm: boolean;
+};
+
 /** One call in words. A call that is not known is never left out: its address, function and value are given. */
-export function inWords(call: TimelockCall, c: TimelockContracts): string {
+export function judged(call: TimelockCall, c: TimelockContracts): Judged {
   const to = getAddress(isAddressEqual(call.to, zeroAddress) ? c.timelock : call.to);
   const contracts: [string, Address, Abi][] = [
     ["Timelock", c.timelock, timelockAbi],
@@ -205,24 +222,45 @@ export function inWords(call: TimelockCall, c: TimelockContracts): string {
   try {
     if (!name || !abi) throw new Error("not one of our contracts");
     const { functionName, args = [] } = decodeFunctionData({ abi, data: call.data });
-    const sentence = SENTENCES.get(`${name}.${functionName}`);
-    return `${sentence ? sentence(args as never, c) : `${name}.${functionName}(${args.map(plain).join(", ")}).`}${sends}`;
+    const what = `${name}.${functionName}`;
+    const sentence = SENTENCES.get(what);
+    return {
+      text: `${sentence ? sentence(args as never, c) : `${what}(${args.map(plain).join(", ")}).`}${sends}`,
+      alarm: call.value > 0n || !ROUTINE.has(what),
+    };
   } catch {
     const what = call.data === "0x" ? "without data" : `function ${call.data.slice(0, 10)}`;
-    return `AN UNKNOWN CALL to ${name ?? to}, ${what}.${sends}`;
+    return { text: `AN UNKNOWN CALL to ${name ?? to}, ${what}.${sends}`, alarm: true };
   }
 }
+export const inWords = (call: TimelockCall, c: TimelockContracts): string => judged(call, c).text;
 
-/** What a sentence says that weakens a protection, or that nobody can judge from here. */
-const ALARMS =
-  /^THE TIMELOCK'S DELAY BECOMES 0|LOSES the right| gets the right| role \d+ of the timelock|ANOTHER PRICE FEED|^AN UNKNOWN CALL|It sends /;
+/** A chat message holds 2,000 characters, and an alert has more to say than this. */
+const TEXT_MAX = 1_200;
+const ONE_MAX = 400;
+const clip = (s: string) => (s.length > ONE_MAX ? `${s.slice(0, ONE_MAX - 1)}…` : s);
 
-/** At most `max` of the sentences in one text, those that name a danger on top, and how many are left out. */
-export function summary(sentences: readonly string[], max = 4): string {
-  const alarms = sentences.filter((s) => ALARMS.test(s));
-  const all = [...alarms, ...sentences.filter((s) => !ALARMS.test(s))];
-  const left = all.length - max;
-  return [...all.slice(0, max), ...(left > 0 ? [`And ${left} more.`] : [])].join(" ");
+/** The calls in one text: every alarming one on top, then harmless ones up to `max` in all, and how many are left out.
+ *  When not even the alarming ones fit, the text begins with that. */
+export function summary(calls: readonly Judged[], max = 4): string {
+  const alarms = calls.filter((x) => x.alarm).map((x) => clip(x.text));
+  const harmless = calls.filter((x) => !x.alarm).map((x) => clip(x.text));
+  const shown: string[] = [];
+  for (let room = TEXT_MAX; shown.length < alarms.length; ) {
+    const next = alarms[shown.length] as string;
+    room -= next.length + 1;
+    if (room < 0) break;
+    shown.push(next);
+  }
+  const hidden = alarms.length - shown.length;
+  const warning = hidden
+    ? [
+        `${alarms.length} CALLS THAT CAN DO HARM, AND ONLY ${shown.length} OF THEM ARE IN THIS TEXT. READ THEM ALL.`,
+      ]
+    : [];
+  const rest = hidden ? [] : harmless.slice(0, Math.max(0, max - shown.length));
+  const left = calls.length - shown.length - rest.length;
+  return [...warning, ...shown, ...rest, ...(left > 0 ? [`And ${left} more.`] : [])].join(" ");
 }
 
 const plain = (x: unknown): string =>

@@ -42,6 +42,47 @@ describe("token buckets (spec §8.6)", () => {
     for (let i = 0; i < LIMITS.read[0]; i++) await guard(ctx(null), read);
     await expect(guard(ctx(null), read)).rejects.toMatchObject({ code: "RATE_LIMITED" });
   });
+  // Each new key brought a bucket of its own, and a connection may make five a day.
+  test("one connection's keys of a tier share that tier's limit, however many they are", async () => {
+    const now = 0;
+    const row = (apiKey: string) => ({ hash: apiKey, account: null, expiresAt: null });
+    const keys = {
+      peek: row,
+      withTier: async (r: { hash: string }) => ({
+        ...r,
+        tier: r.hash.startsWith("staked") ? 4 : 0,
+      }),
+    };
+    const deps = { services: { keys } } as unknown as ApiDeps;
+    const guard = rateGuard(deps, new RateLimiter(() => now));
+    const spend = async (cls: string, apiKey: string | null, ip: string) => {
+      const ctx = { deps, client: { ip, apiKey } } as unknown as Ctx;
+      for (let n = 0; ; n++)
+        try {
+          await guard(ctx, { cls } as AnyProc);
+        } catch (e) {
+          expect(e).toMatchObject({ code: "RATE_LIMITED" });
+          return n;
+        }
+    };
+    const me = "2001:db8:1:2::1";
+    for (const [cls, limits] of [
+      ["build", LIMITS.build],
+      ["relay", LIMITS.relay],
+      ["read", LIMITS.read],
+    ] as const) {
+      let all = 0;
+      for (let i = 0; i < 150; i++)
+        all += await spend(cls, `free-${cls}-${i}`, `2001:db8:1:2::${(i + 1).toString(16)}`);
+      expect(all).toBe(limits[1]);
+      expect(await spend(cls, null, me)).toBe(limits[0]);
+      // A staker behind the same address keeps their own limit, and somebody else is not touched.
+      expect(await spend(cls, `staked-${cls}`, me)).toBe(limits[4]);
+      expect(await spend(cls, `other-${cls}`, "2001:db8:1:3::1")).toBe(limits[1]);
+      // A key gets no more by moving to another address.
+      expect(await spend(cls, `other-${cls}`, "2001:db8:1:4::1")).toBe(0);
+    }
+  });
   test("IPv6 clients are counted by /64: rotating the low 64 bits shares one bucket", async () => {
     const deps = { services: { keys: {} } } as unknown as ApiDeps;
     const guard = rateGuard(deps, new RateLimiter(() => 0));

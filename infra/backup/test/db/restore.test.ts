@@ -13,12 +13,14 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
+  API_STATE_TABLES,
   API_TABLES,
   CHAIN_TABLES,
   checkDatabase,
   migrate,
   openDb,
   refreshPrice1m,
+  SCHEMA_VERSION,
   type Sql,
 } from "@closari/db";
 import { noPg, ownedDatabase } from "@closari/db/testing";
@@ -82,6 +84,7 @@ const EVERYTHING = [
   ...API_TABLES,
   "alerts",
   "service_state",
+  ...API_STATE_TABLES,
   "closari_migrations",
   "price_1m",
 ];
@@ -152,7 +155,7 @@ describe.skipIf(noPg() || !CONTAINER)("the restore drill", () => {
       insert into api_keys (key_hash, key_prefix, last_used_day) values ('\\x01', 'cls_abcd', '2026-12-22');
       insert into relays (intent_id, account, market, mode, utc_day, status)
         select decode(lpad(i::text, 2, '0'), 'hex'), '\\x03', '\\x04', 'permit', '2026-12-20', 'sent' from generate_series(1, 7) i;
-      insert into service_state (key, value) values ('relay.paused', 'true');`);
+      insert into api_state (key, value) values ('relay.paused', 'true');`);
     await api.close();
     before = await contents(source.sql, EVERYTHING);
   }, 120_000);
@@ -178,7 +181,7 @@ describe.skipIf(noPg() || !CONTAINER)("the restore drill", () => {
       expect(lines.filter((l) => l.startsWith("  MISSING"))).toEqual([]);
     }
     const ix = openDb(t.urlAs("closari_indexer"), { max: 1 });
-    expect(await migrate(ix.sql)).toBe(3);
+    expect(await migrate(ix.sql)).toBe(SCHEMA_VERSION);
     const [h] = await ix.sql`select count(*)::int as n from timescaledb_information.hypertables
       where hypertable_schema = 'public'`;
     expect(h?.n).toBe(3);

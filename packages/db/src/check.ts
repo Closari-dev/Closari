@@ -4,28 +4,28 @@ import type { Address } from "viem";
 import { openDb, type Sql } from "./client.ts";
 import { dbErrorText } from "./error-text.ts";
 import { SCHEMA_VERSION, schemaVersion } from "./migrate.ts";
-import { API_TABLES, CHAIN_TABLES } from "./tables.ts";
+import { API_STATE_TABLES, API_TABLES, CHAIN_TABLES, SHARED_TABLES } from "./tables.ts";
 
 type Rights = { tables: readonly string[]; may: readonly string[] };
-const SHARED = ["alerts", "service_state"];
+const API_OWN = [...API_TABLES, ...API_STATE_TABLES];
 const WRITE = ["INSERT", "UPDATE", "DELETE"];
 /** What each service does to the tables (drizzle/grants.sql), and what it must not be able to do. */
 const RIGHTS: Record<"indexer" | "api", { needs: Rights[]; not: Rights }> = {
   indexer: {
     needs: [
-      { tables: [...CHAIN_TABLES, ...SHARED], may: ["SELECT", ...WRITE] },
+      { tables: [...CHAIN_TABLES, ...SHARED_TABLES], may: ["SELECT", ...WRITE] },
       { tables: CHAIN_TABLES, may: ["TRUNCATE"] },
-      { tables: API_TABLES, may: ["SELECT"] },
+      { tables: API_OWN, may: ["SELECT"] },
     ],
-    not: { tables: API_TABLES, may: WRITE },
+    not: { tables: API_OWN, may: WRITE },
   },
   api: {
     needs: [
-      { tables: [...CHAIN_TABLES, ...API_TABLES, ...SHARED, "price_1m"], may: ["SELECT"] },
+      { tables: [...CHAIN_TABLES, ...API_OWN, ...SHARED_TABLES, "price_1m"], may: ["SELECT"] },
       { tables: API_TABLES, may: WRITE },
-      { tables: SHARED, may: ["INSERT", "UPDATE"] },
+      { tables: API_STATE_TABLES, may: ["INSERT", "UPDATE"] },
     ],
-    not: { tables: CHAIN_TABLES, may: WRITE },
+    not: { tables: [...CHAIN_TABLES, ...SHARED_TABLES], may: [...WRITE, "TRUNCATE"] },
   },
 };
 

@@ -18,7 +18,8 @@ Every final day gets a settlement record (Chainlink round evidence), verified at
 
 The monitor watches the factory's timelock on its own loop, every 15 seconds and from the chain's head, so it goes on while ingestion lags or is halted.
 
-- `timelockProposed` (critical): every proposal, at once, with its id, what its calls do and the time from which anyone can execute it. Calls that weaken a protection come on top: another price feed for a listed token, a role of the timelock given or taken, a delay of 0, an unknown call. It is also raised for a proposal that was executed between two runs or while the monitor was down. It resolves when the proposal is executed or cancelled.
+- `timelockProposed` (critical): every proposal, at once, with its id, what its calls do and the time from which anyone can execute it. Calls that can do harm come on top, all of them: everything except the fees, the bounties, the market template and the staking tiers, and so also every call that the monitor does not know. When they do not fit in one message, the text begins with how many are missing. It is also raised for a proposal that was executed between two runs or while the monitor was down. It resolves when the proposal is executed or cancelled.
+- `timelockWatchReset` (critical): the watch's stored position was above the chain's head or no number. The watch starts again from `START_BLOCK`.
 - `timelockUnexecuted` (warn): the time has come, and the proposal is neither executed nor cancelled.
 - `timelockNoDelay` (critical) and `timelockDelayShort` (warn), on chain 4663 only: the delay is 0 after the setup, or under 48 hours after `TIMELOCK_FINAL_DELAY_BY`. Without that setting a short delay warns from the start.
 

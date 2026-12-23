@@ -11,8 +11,8 @@ type Layout = {
 
 const relay =
   "insert into relays (intent_id, account, market, mode, utc_day, status) values ('\\x02', '\\x03', '\\x04', 'permit', '2026-12-20', 'sent')";
-const alert =
-  "insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count) values ('k', 'c', 'warn', 'api', 'm', '{}', now(), now(), 1)";
+const alertIn = (table: string) =>
+  `insert into ${table} (key, code, severity, source, msg, detail, first_seen, last_seen, count) values ('k', 'c', 'warn', 'api', 'm', '{}', now(), now(), 1)`;
 
 /** The role-access assertions (D48), the same for every layout. */
 function roleAssertions(layout: () => Layout): void {
@@ -23,9 +23,39 @@ function roleAssertions(layout: () => Layout): void {
     await asApi("select count(*) from trades");
     await asApi("select count(*) from price_1m");
   });
-  test("the API role writes its own tables, alerts and service_state", async () => {
+  test("the API role writes its own tables, its state and its alerts", async () => {
     await asApi("insert into api_keys (key_hash, key_prefix) values ('\\x01', 'cls_abcd')");
-    await asApi("insert into service_state (key, value) values ('relay.paused', 'false')");
+    await asApi("insert into api_state (key, value) values ('relay.paused', 'false')");
+    await asApi("update api_state set value = 'true' where key = 'relay.paused'");
+    await asApi(alertIn("api_alerts"));
+    await asApi("update api_alerts set resolved_at = now() where key = 'k'");
+  });
+  // Whoever breaks into the public API must not be able to silence the monitor, whose memory is
+  // service_state and whose voice is alerts. A right to write is also one to lock the table, and that stops it as well.
+  test("the API role reads the indexer's state and alerts, and cannot write, resolve, empty or lock them", async () => {
+    for (const q of [
+      "insert into service_state (key, value) values ('indexer.timelock', '{\"scanned\": 1000000000000000}') on conflict (key) do update set value = excluded.value",
+      "update service_state set value = '0'",
+      "delete from service_state",
+      "truncate service_state",
+      "do $$ begin lock table service_state in access exclusive mode; end $$",
+      "do $$ begin lock table service_state in row exclusive mode; end $$",
+      alertIn("alerts"),
+      "update alerts set resolved_at = now()",
+      "delete from alerts",
+      "truncate alerts",
+      "do $$ begin lock table alerts in access exclusive mode; end $$",
+      "select * from alerts for update",
+    ])
+      await expect(asApi(q)).rejects.toThrow(/permission denied/);
+    await asApi("select * from service_state");
+    await asApi("select * from alerts");
+  });
+  test("the indexer writes the shared state and alerts, not the API's", async () => {
+    await asIndexer("insert into service_state (key, value) values ('indexer.x', '1')");
+    await asIndexer(alertIn("alerts"));
+    for (const q of ["delete from api_state", "update api_alerts set count = 2"])
+      await expect(asIndexer(q)).rejects.toThrow(/permission denied/);
   });
   test("the API role cannot write chain tables", async () => {
     await expect(asApi("delete from markets")).rejects.toThrow(/permission denied/);
@@ -33,8 +63,7 @@ function roleAssertions(layout: () => Layout): void {
       /permission denied/,
     );
   });
-  test("the API role can insert into alerts, and use its own sequence (relays)", async () => {
-    await asApi(alert);
+  test("the API role can use its own sequence (relays)", async () => {
     await asApi(relay);
   });
   test("the API role cannot write closari_migrations, and has no other sequence", async () => {

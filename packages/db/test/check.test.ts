@@ -28,7 +28,7 @@ describe.skipIf(noPg())("checkDatabase", () => {
   test("a database without the schema: the migrations are named, and none is run", async () => {
     for (const service of both)
       expect((await run({ service })).missing).toEqual([
-        "  MISSING  the database's schema: it is version 0, this build's is 3; run the migrations",
+        "  MISSING  the database's schema: it is version 0, this build's is 4; run the migrations",
       ]);
     const [r] = await t.sql`select count(*)::int as n from pg_tables where schemaname = 'public'`;
     expect(r?.n).toBe(0);
@@ -48,7 +48,7 @@ describe.skipIf(noPg())("checkDatabase", () => {
 
   test("the other service's user, a superuser, a right too few", async () => {
     expect((await run({ url: t.urlAs("closari_api") })).missing[0]).toContain(
-      "it lacks DELETE on alerts, DELETE on assets, INSERT on assets and ",
+      "it lacks DELETE on alerts, INSERT on alerts, UPDATE on alerts and ",
     );
     expect((await run({ service: "api", url: t.urlAs("closari_indexer") })).missing[0]).toContain(
       "it lacks DELETE on api_key_links",
@@ -63,6 +63,12 @@ describe.skipIf(noPg())("checkDatabase", () => {
       "  MISSING  the user's rights on the tables: it must not have INSERT on trades",
     ]);
     await t.sql`revoke insert on trades from closari_api`;
+    // What the API had until version 3, and what would let it silence the monitor.
+    await t.sql`grant update on service_state to closari_api`;
+    expect((await run({ service: "api" })).missing).toEqual([
+      "  MISSING  the user's rights on the tables: it must not have UPDATE on service_state",
+    ]);
+    await t.sql`revoke update on service_state from closari_api`;
     expect((await run({ service: "api" })).code).toBe(0);
   });
 

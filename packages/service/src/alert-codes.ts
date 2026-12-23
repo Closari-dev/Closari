@@ -446,6 +446,14 @@ export const ALERT_CODES = {
     action:
       "Compare its calls with a change the owner multisig announced, and have the owner or the guardian multisig cancel it before that time if they differ.",
   },
+  timelockWatchReset: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The stored position of the timelock watch was above the chain's head or no number, so the watch may have been blind. It starts again from START_BLOCK.",
+    action:
+      "Read the timelock's Proposed and Executed events since the last known proposal by hand, and find out who wrote the position, which only the indexer's database user can.",
+  },
   timelockNoDelay: {
     severity: "critical",
     raisedBy: ["monitor"],
@@ -521,10 +529,17 @@ export const ALERT_CODES = {
   relayAutoPaused: {
     severity: "warn",
     raisedBy: ["api"],
-    meaning:
-      "The API paused relaying by itself, after reverted relays in a row or for a low relayer balance.",
+    meaning: "The API paused relaying by itself, because the relayer's balance is low.",
     action:
       "Fix the reason named in the alert, then run `bun run --cwd apps/api relay:resume`, which also resolves it.",
+  },
+  relayReverts: {
+    severity: "warn",
+    raisedBy: ["api"],
+    meaning:
+      "The last 5 relays all reverted, and they were of at least 3 accounts, so the cause is hardly one user. Relaying goes on within its daily gas budget.",
+    action:
+      "Look up the reverted transactions; if the cause is ours, run `bun run --cwd apps/api relay:pause` until it is fixed.",
   },
   relayFeeCap: {
     severity: "warn",

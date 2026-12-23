@@ -1,6 +1,7 @@
 import { geo } from "@closari/core";
 import type { ClientInfo } from "./client.ts";
 import type { ApiConfig } from "./config.ts";
+import { GEO_NO_COUNTRY } from "./copy/geo.ts";
 import { ApiError } from "./errors.ts";
 import type { Ctx } from "./procs/registry.ts";
 
@@ -45,5 +46,7 @@ export function geoDecision(
 /** New exposure only: buys and relays. Reads, sells, claims and withdrawals never call this. */
 export function assertOpen(ctx: Ctx, scope: GeoScope): void {
   const d = geoDecision(ctx.deps.cfg, ctx.client);
-  if (d.blocked) throw new ApiError("GEO_BLOCKED", { scope, reason: d.reason });
+  if (!d.blocked) return;
+  const text = d.reason === "noCountry" ? GEO_NO_COUNTRY : undefined;
+  throw new ApiError("GEO_BLOCKED", { scope, reason: d.reason }, undefined, text);
 }

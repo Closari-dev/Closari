@@ -20,7 +20,7 @@ describe.skipIf(noPg())(
     beforeEach(async () => {
       now = START;
       await t.sql`delete from service_state`;
-      await t.sql`delete from alerts`;
+      await t.sql`delete from api_alerts`;
     });
     /** The two loops of the monitor whose silence matters, as each leaves its mark. */
     const ran = async (at: { checks?: number; timelock?: number }) => {
@@ -32,9 +32,9 @@ describe.skipIf(noPg())(
     };
     const deps = () => testDeps(t.sql, { now: () => now });
     const open = async () =>
-      (await t.sql`select msg from alerts where key = 'monitorStale' and resolved_at is null`).map(
-        (r) => r.msg as string,
-      );
+      (
+        await t.sql`select msg from api_alerts where key = 'monitorStale' and resolved_at is null`
+      ).map((r) => r.msg as string);
 
     test("raised once a loop's last run is more than 5 minutes old, and cleared when it runs again", async () => {
       const check = watchMonitor(deps());
