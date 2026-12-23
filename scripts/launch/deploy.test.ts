@@ -1,7 +1,7 @@
 // The deploy tools without a chain. scripts/test/e2e/deploy.test.ts runs them against a node.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -39,7 +39,17 @@ import {
 } from "./forge.ts";
 import { type Artifact, codeHashes, hashProblems, linkedCreation } from "./hashes.ts";
 import { type CompleteManifest, launchInput, PINNED, readManifest } from "./input.ts";
-import { predict, predictions, STEPS, samePrediction } from "./predict.ts";
+import {
+  isMadeUp,
+  PREDICTED_PATH,
+  predict,
+  predictedPath,
+  predictions,
+  predictionsProblem,
+  readPredictions,
+  STEPS,
+  samePrediction,
+} from "./predict.ts";
 import {
   checkHistory,
   type DeployStep,
@@ -165,6 +175,35 @@ describe("the command line", () => {
   });
 });
 
+describe("a rehearsal's prediction", () => {
+  test("lies beside its record, and only the rehearsal's own mark moves it there", () => {
+    const local = predictedPath({ DEPLOYMENT_FILE: "deployments/local/4663.json" });
+    expect(local.replaceAll("\\", "/")).toEndWith(
+      "contracts/deployments/local/4663.predicted.json",
+    );
+    for (const other of [undefined, "", "deployments/4663.json", "deployments/local/other.json"])
+      expect(predictedPath({ DEPLOYMENT_FILE: other })).toBe(PREDICTED_PATH);
+  });
+
+  test("is refused in the place of the real one", () => {
+    const { pool, oracle } = PREDICTED.addresses; // two addresses as real ones look
+    expect(isMadeUp(DEPLOYER)).toBe(true);
+    expect(isMadeUp(`0x${"aB".repeat(20)}`)).toBe(true);
+    expect(isMadeUp(pool)).toBe(false);
+    const real = predict(pool, oracle);
+    expect(predictionsProblem([real])).toBeNull();
+    for (const p of [predict(DEPLOYER, oracle), predict(pool, STAKER)])
+      expect(predictionsProblem([real, p])).toContain("is of a rehearsal");
+    expect(
+      liveProblem(["--ledger"], PREDICTED, { predictions: [PREDICTED], changed: "" }),
+    ).toContain("is of a rehearsal");
+  });
+
+  test("is not the one that this commit holds", () => {
+    if (existsSync(PREDICTED_PATH)) expect(predictionsProblem(readPredictions())).toBeNull();
+  });
+});
+
 test("a spare deployer has a prediction of its own beside the manifest's", () => {
   const m = syntheticManifest() as CompleteManifest;
   const spare = address(0x91);
@@ -182,17 +221,20 @@ test("a spare deployer has a prediction of its own beside the manifest's", () =>
 });
 
 describe("a broadcast to the live chain", () => {
-  const repository = { predictions: [PREDICTED], changed: "" };
+  // Accounts as real ones look: a made-up one is refused.
+  const { pool, oracle } = PREDICTED.addresses;
+  const real = predict(pool, oracle);
+  const repository = { predictions: [real], changed: "" };
   const problem = (change: object, signer = ["--ledger"]) =>
-    liveProblem(signer, PREDICTED, { ...repository, ...change });
+    liveProblem(signer, real, { ...repository, ...change });
 
   test("needs a reviewed prediction and a commit", () => {
     expect(problem({})).toBeNull();
     expect(problem({}, ["--unlocked"])).toContain("local anvil node");
     expect(problem({ predictions: [] })).toContain("launch:predict");
-    const other = predict(STAKER, DEPLOYER);
+    const other = predict(oracle, pool);
     expect(problem({ predictions: [other] })).toContain("other deployers");
-    expect(problem({ predictions: [other, PREDICTED] })).toBeNull();
+    expect(problem({ predictions: [other, real] })).toBeNull();
     const changed = "M packages/core/src/index.ts";
     expect(problem({ changed })).toContain(changed);
     // The staking deploy may follow before the record of the main one is committed.

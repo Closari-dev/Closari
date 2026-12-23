@@ -5,12 +5,29 @@
 //   writes contracts/deployments/4663.predicted.json, to be reviewed and committed. `--spare` is a second fresh account: a
 //   transaction that fails uses its deployer up, and CI has then accepted the commit for the other one already.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { type Address, getAddress, getContractAddress, isAddress, isAddressEqual } from "viem";
 import { type CompleteManifest, readManifest } from "./input.ts";
 
 export const CONTRACTS_DIR = join(import.meta.dir, "../../contracts");
 export const PREDICTED_PATH = join(CONTRACTS_DIR, "deployments/4663.predicted.json");
+const LOCAL_PREDICTED_PATH = join(CONTRACTS_DIR, "deployments/local/4663.predicted.json");
+/**
+ * Where launch:predict writes. A rehearsal says with DEPLOYMENT_FILE that its record is the local one, and its prediction then
+ * lies beside that, in a folder that git ignores. Nothing else moves it.
+ */
+export const predictedPath = (env: Record<string, string | undefined>): string =>
+  env.DEPLOYMENT_FILE === "deployments/local/4663.json" ? LOCAL_PREDICTED_PATH : PREDICTED_PATH;
+
+/** One byte, twenty times: an account that a test or a rehearsal has made up. Nobody has its key. */
+export const isMadeUp = (account: string): boolean => /^0x([0-9a-f]{2})\1{19}$/i.test(account);
+/** What is wrong with the committed predictions, whoever's manifest it is; null when nothing is. */
+export function predictionsProblem(all: readonly Prediction[]): string | null {
+  const made = all.flatMap((p) => [p.deployer, p.stakingDeployer]).filter(isMadeUp);
+  return made.length
+    ? `contracts/deployments/4663.predicted.json is of a rehearsal, with the made-up account ${made[0]}: remove it`
+    : null;
+}
 
 /** The deployer's transactions: the index is the nonce. All but `timelockInitialize` create a contract. */
 export const STEPS = [
@@ -100,9 +117,10 @@ if (import.meta.main) {
     const [, spare = ""] = at < 0 ? [] : argv.splice(at, 2);
     const { manifest } = readManifest(argv[0]);
     const all = predictions(manifest, at < 0 ? undefined : spare);
-    writeJson(PREDICTED_PATH, all);
+    const path = predictedPath(process.env);
+    writeJson(path, all);
     console.log(JSON.stringify(all, null, 2));
-    console.log("wrote contracts/deployments/4663.predicted.json");
+    console.log(`wrote contracts/${relative(CONTRACTS_DIR, path).replaceAll("\\", "/")}`);
   } catch (e) {
     console.error((e as Error).message);
     process.exitCode = 1;

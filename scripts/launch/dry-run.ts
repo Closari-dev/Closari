@@ -12,7 +12,6 @@
 // RPC_4663_ARCHIVE, if set, is asked only for state that the first RPC has dropped; those calls are counted and limited.
 import {
   appendFileSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -53,7 +52,7 @@ import { FILES, LOCAL_DEPLOYED_PATH, notedPath } from "./files.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
 import { runCommand } from "./open.ts";
-import { CONTRACTS_DIR, PREDICTED_PATH, predict } from "./predict.ts";
+import { CONTRACTS_DIR, predict, predictedPath } from "./predict.ts";
 import { startRelay } from "./relay.ts";
 import { completeJson, movedTo, synthetic } from "./testing.ts";
 import { usdg } from "./words.ts";
@@ -68,6 +67,8 @@ const DEPLOYED_BEFORE_OPEN = 23 * HOUR + 30 * 60;
 const LISTED_BEFORE_OPEN = 13 * HOUR + 20 * 60;
 /** Chainlink's aggregator can hold a new round back for some minutes, so the copy's clock is ahead of the round. */
 const WRITTEN_BEFORE_LISTING = 9 * 60;
+/** Tells the commands that the record, and the prediction beside it, are a rehearsal's. */
+const REHEARSED = { DEPLOYMENT_FILE: "deployments/local/4663.json" };
 /** The spare deployer's account in the prediction. */
 const SPARE = synthetic(0x13) as Address;
 
@@ -158,7 +159,6 @@ export async function dryRun(options: DryRun): Promise<void> {
   const aside = (line: string) => log(`  [${line}]`);
 
   const relay = startRelay({ upstream, archive, limit: archiveLimit });
-  const committed = existsSync(PREDICTED_PATH) ? readFileSync(PREDICTED_PATH) : null;
   let node: Local | undefined;
   let step = "the copy of the chain";
   try {
@@ -189,7 +189,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     const env: Record<string, string | undefined> = {
       ...process.env,
       ...{ RPC_4663: copy.rpc, RPC_4663_ARCHIVE: undefined, NO_COLOR: "1" },
-      DEPLOYMENT_FILE: "deployments/local/4663.json",
+      ...REHEARSED,
     };
     /**
      * Runs a command as a person types it, and logs what it says. A phrase that it asks for is typed as it stands there. An
@@ -323,7 +323,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     await stage("Before Sunday: the manifest and the prediction", async () => {
       await bun("manifest", "--check", manifestPath);
       const text = await bun("predict", "--spare", SPARE);
-      expects(text, a.pool);
+      expects(text, a.pool, "wrote contracts/deployments/local/4663.predicted.json");
       aside("the prediction is committed and pushed, and CI is green on that commit");
     });
 
@@ -590,10 +590,8 @@ export async function dryRun(options: DryRun): Promise<void> {
       `the archive node was asked ${relay.archived()} times (limit ${archiveLimit}), of ${relay.total()} calls in all`,
     );
     print(`everything that a person would have seen: ${LOG}`);
-    if (committed) writeFileSync(PREDICTED_PATH, committed);
-    else rmSync(PREDICTED_PATH, { force: true });
     rmSync(folder, { recursive: true, force: true });
-    const left = [LOCAL_DEPLOYED_PATH, notedPath(LOCAL_DEPLOYED_PATH)];
+    const left = [LOCAL_DEPLOYED_PATH, notedPath(LOCAL_DEPLOYED_PATH), predictedPath(REHEARSED)];
     for (const file of [...left, join(CONTRACTS_DIR, FILES.live, "try.json")])
       rmSync(file, { force: true });
   }

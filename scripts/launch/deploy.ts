@@ -58,6 +58,7 @@ import {
   PREDICTED_PATH,
   type Prediction,
   predict,
+  predictionsProblem,
   readPredictions,
   type Step,
   samePrediction,
@@ -224,6 +225,8 @@ export function liveProblem(
   if (signer.includes("--unlocked")) return ONLY_UNLOCKED;
   if (repository.predictions.length === 0)
     return "no contracts/deployments/4663.predicted.json: run bun run launch:predict, review it and commit it";
+  const madeUp = predictionsProblem(repository.predictions);
+  if (madeUp) return madeUp;
   if (!repository.predictions.some((reviewed) => samePrediction(reviewed, prediction)))
     return "contracts/deployments/4663.predicted.json is of other deployers than the manifest's";
   // The record of the main deploy may still wait for its commit when staking follows.
