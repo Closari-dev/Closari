@@ -121,6 +121,15 @@ describe("the Safe of a file", () => {
         ).toMatchObject({ role, isRehearsal });
   });
 
+  test("of a rehearsal is never signed, and the lines say so before anything else", () => {
+    const linesFor = (isRehearsal: boolean) =>
+      linesOf(readBatchFile(textOf(titleOf("pause", { isRehearsal }), GUARDIAN, [evil]), RECORD));
+    expect(linesFor(true)[0]).toBe("THIS IS A REHEARSAL'S FILE. NEVER SIGN IT.");
+    expect(linesFor(true).join()).not.toContain("Sign only when");
+    expect(linesFor(false)[0]).toStartWith("Closari pause");
+    expect(linesFor(false).at(-1)).toContain("Sign only when this hash");
+  });
+
   test("cannot be known without the record", () => {
     const text = textOf("Closari fund", TREASURY, [deposit(TREASURY)]);
     expect(messageOf(text, null)).toContain("Pull the newest commit");

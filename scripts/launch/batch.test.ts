@@ -398,6 +398,23 @@ describe("a correction", () => {
       expect(() => correctIt(state([WED], bell + HOUR))).toThrow("Anybody can list it now");
     });
 
+    test("counts from the bell of the trading day before, also over a weekend, and names the earliest day", () => {
+      const [FRI, MON, NEXT] = ["2027-03-05", "2027-03-08", "2027-03-09"].map(calendar.dayIdOf) as [
+        number,
+        number,
+        number,
+      ];
+      const friday = timesOf(FRI).closeTs;
+      for (const days of [
+        [MON, NEXT],
+        [NEXT, MON],
+      ])
+        expect(correctIt(state(days, friday - 24n * HOUR)).notes).toEqual([
+          expect.stringContaining("before 2027-03-05T21:00 UTC"),
+        ]);
+      expect(() => correctIt(state([MON], friday - HOUR))).toThrow("from 2027-03-05T21:00 UTC on");
+    });
+
     test("changes a near day once the guardian holds it back, or when nobody can list it any more", () => {
       const at = bell - HOUR;
       const paused = correctIt(state([WED], at, { paused: true }));
@@ -733,7 +750,7 @@ describe("the guardian's batches", () => {
     expect(until("2026-12-28")).toContain("before the bell on 2026-12-24, 13:00 ET (18:00 UTC)");
     expect(skip("unskip", "NVDA").notes[0]).toContain("left out for a reason");
     expect(() => skip("skip", "SPY")).toThrow("not in the manifest");
-    for (const no of ["2027-03-13", "2027-02-31"])
+    for (const no of ["2027-03-13", "2027-03-14", "2027-02-31"])
       expect(() => skip("skip", "NVDA", no)).toThrow("no trading day");
     // Good Friday: closed in this repository's calendar, perhaps not yet in the chain's.
     expect(skip("skip", "NVDA", "2027-03-26").words).toHaveLength(1);
