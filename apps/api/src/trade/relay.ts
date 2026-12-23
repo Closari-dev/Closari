@@ -23,7 +23,7 @@ import {
   permit2TypedData,
 } from "./intent.ts";
 import { assertNotHalted, type MarketMeta, marketMeta, tradingTime } from "./quote.ts";
-import { bumpReverts, pauseRelay, relayPaused, resetReverts } from "./relay-state.ts";
+import { accountsReverting, pauseRelay, relayPaused, revertsInARow } from "./relay-state.ts";
 import { maybeBroadcast, nodeSawIt, revertOf } from "./revert.ts";
 import { type Call, FeeCapError, GasCeilingError, type Prepared, type TxSender } from "./sender.ts";
 import {
@@ -36,7 +36,12 @@ import {
 } from "./supersede.ts";
 import type { UsdgService } from "./usdg.ts";
 
-export const AUTO_PAUSE_REVERTS = 5;
+/** An account whose last relays of the UTC day all reverted, this many, gets no more of them that day. */
+export const ACCOUNT_REVERTS = 5;
+/** The operator hears of it when this many relays in a row reverted, of at least REVERTING_ACCOUNTS accounts: then it is
+ *  hardly the accounts' doing. Relaying goes on: what reverts can cost is bounded by the daily gas budget. */
+export const REVERTS_ALERT = 5;
+export const REVERTING_ACCOUNTS = 3;
 /** anvil's chain id: the local devnet and the public test network. */
 const ANVIL_CHAIN_ID = 31_337;
 /** Receipt sweep period, and the age after which a `sent` row the chain does not know is marked dropped. */
@@ -71,7 +76,7 @@ export const RELAY_COUNTED: readonly string[] = ["sent", "mined", "reverted", "s
 const BLOCKING = ["sent", "mined", "reverted", "superseded"];
 
 /** A relay needs this long between its check and its block. One that is mined after its deadline or the halt reverts
- *  at the relayer's cost, and reverts in a row pause the relay. */
+ *  at the relayer's cost, and reverts in a row end the day's relays for the account. */
 const RELAY_LEAD_SECONDS = 5;
 /** The halt goes before the deadline, which always ends before it: "expired" would send the owner to build again. */
 function assertInTime(m: MarketMeta, t: Intent, now: number): void {
@@ -103,7 +108,7 @@ export class RelayService {
     return this.deps.services.usdg as UsdgService | undefined;
   }
 
-  /** The env switch (RELAY_ENABLED) and the database flag (relay.paused, set by relay:pause or an auto-pause). */
+  /** The env switch (RELAY_ENABLED) and the database flag (relay.paused, set by relay:pause or a low balance). */
   async enabled(): Promise<boolean> {
     return this.deps.cfg.relayEnabled && !(await relayPaused(this.deps.sql));
   }
@@ -241,6 +246,8 @@ export class RelayService {
       where account = ${b(t.owner)} and utc_day = ${day} and status in ${sql(RELAY_COUNTED)}`;
     if ((mine?.n ?? 0) >= deps.cfg.relayPerAccountDay)
       throw new ApiError("RELAY_ACCOUNT_CAP", { perDay: deps.cfg.relayPerAccountDay });
+    if ((await revertsInARow(sql, b(t.owner), day, ACCOUNT_REVERTS)) >= ACCOUNT_REVERTS)
+      throw new ApiError("RELAY_ACCOUNT_CAP", { revertsInARow: ACCOUNT_REVERTS });
     const [all] = await sql<{ n: number; gas: string }[]>`
       select count(*)::int as n, coalesce(sum(fee_wei), 0)::text as gas from relays
       where utc_day = ${day} and status in ${sql(RELAY_COUNTED)}`;
@@ -399,8 +406,8 @@ export class RelayService {
   }
 
   /** Transactions that traded this very intent before the relayer's reverted one, oldest first. A spent nonce is not
-   *  enough (an owner can cancel or invalidate it without trading, which would hide their reverts from the
-   *  auto-pause). Each candidate, within SUPERSEDE_LOOKBACK_BLOCKS up to the revert and mined no earlier than the
+   *  enough (an owner can cancel or invalidate it without trading, which would hide their reverts from
+   *  revertsInARow). Each candidate, within SUPERSEDE_LOOKBACK_BLOCKS up to the revert and mined no earlier than the
    *  relay row (less SUPERSEDE_CLOCK_SKEW_SECONDS), must:
    *  - be a direct call of the market's buyWithAuthorization or buyWithPermit2 whose intent hashes to this row's id
    *    (not a sibling intent with another salt, not a direct buy; a call through another contract does not count);
@@ -477,7 +484,8 @@ export class RelayService {
   }
 
   /** Records a `sent` row's outcome once (a second call for the same row changes nothing and returns false).
-   *  Consecutive reverts are counted in service_state; the fifth pauses relaying (spec §8.4 kill switch). */
+   *  Reverts in a row end relaying for their account for the day (gateAndSend); over several accounts they are an
+   *  alert, which the next mined relay ends. */
   async recordOutcome(
     relayId: number,
     status: RelayOutcome,
@@ -489,10 +497,15 @@ export class RelayService {
       update relays set status = ${status}, gas_used = ${Number(gasUsed)}, fee_wei = ${numeric(sql, feeWei)}
       where id = ${relayId} and status = 'sent' returning id`;
     if (!row) return false;
-    if (status === "mined") await resetReverts(sql);
+    if (status === "mined") await this.deps.alerts.clear("relayReverts");
     else if (status === "reverted") {
-      const n = await bumpReverts(sql);
-      if (n >= AUTO_PAUSE_REVERTS) await this.pause("reverts", { consecutive: n });
+      const accounts = await accountsReverting(sql, REVERTS_ALERT);
+      if (accounts >= REVERTING_ACCOUNTS)
+        await this.deps.alerts.raise(
+          "relayReverts",
+          "relayReverts",
+          `the last ${REVERTS_ALERT} relays reverted, of ${accounts} accounts`,
+        );
     }
     return true;
   }

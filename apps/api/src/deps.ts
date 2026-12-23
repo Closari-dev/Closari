@@ -113,7 +113,7 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
     chain,
     client: rc.client,
     log,
-    alerts: new AlertBook(sink, alertStore(h.sql), "api", log),
+    alerts: new AlertBook(sink, alertStore(h.sql, "api_alerts"), "api", log),
     guards: [],
     meta: metaFn(h.sql, chain, rc.chainId),
     now: () => Math.floor(Date.now() / 1_000),

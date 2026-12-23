@@ -157,6 +157,37 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
     expect(vol.threshold).toBe("500000000000");
   });
 
+  test("status shows the indexer's alerts and the API's own, which are kept apart", async () => {
+    const [ix, api] = [alertStore(t.sql), alertStore(t.sql, "api_alerts")];
+    const shown = async () => {
+      const { open, resolved7d } = (await json(call(createApp(testDeps(t.sql)), "/v1/status"))).data
+        .alerts as Record<string, { key: string; source: string; count: number }[]>;
+      const mine = (x: typeof open) =>
+        x
+          ?.filter((a) => a.key === "l4")
+          .map((a) => [a.source, a.count])
+          .sort();
+      return [mine(open), mine(resolved7d)];
+    };
+    const row = { code: "relayFeeCap", key: "l4", msg: "m" } as const;
+    await ix.upsert(alertRow("indexer", row));
+    for (let i = 0; i < 2; i++) await api.upsert(alertRow("api", row));
+    try {
+      expect(await shown()).toEqual([
+        [
+          ["api", 2],
+          ["indexer", 1],
+        ],
+        [],
+      ]);
+      await api.resolve("l4");
+      expect(await shown()).toEqual([[["indexer", 1]], [["api", 2]]]);
+    } finally {
+      await t.sql`delete from alerts where key = 'l4'`;
+      await t.sql`delete from api_alerts where key = 'l4'`;
+    }
+  });
+
   test("the closari_api role (not a superuser) reads everything the endpoints read", async () => {
     const [role] = await t.sql<
       { rolsuper: boolean }[]
@@ -187,6 +218,8 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
       "indexer_cursor",
       "block_hashes",
       "service_state",
+      "api_alerts",
+      "api_state",
     ].map((x) => `public.${x}`);
     if (mat) tables.push(`${mat.s}.${mat.n}`);
     await t.sql.begin(async (tx) => {

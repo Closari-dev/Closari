@@ -82,6 +82,58 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
     expect([body.error.data.apiCode, body.error.data.httpStatus]).toEqual(["GEO_BLOCKED", 451]);
   });
 
+  // Production runs strict: a visitor whose country nobody could tell keeps every exit.
+  test("strict: an unknown country is refused buys and relays, with the reason, and nothing else", async () => {
+    const a = app({ GEOFENCE_MODE: "strict" });
+    for (const [i, country] of [null, "XX", ""].entries()) {
+      const headers: Record<string, string> = {
+        "x-real-ip": `198.51.100.${i + 1}`,
+        ...(country === null ? {} : { "x-closari-country": country }),
+      };
+      for (const [path, body, scope] of [
+        ["/v1/trades/build", BUY, "buy"],
+        ["/v1/trades/build", { ...BUY, mode: "direct" }, "buy"],
+        ["/v1/trades/relay", RELAY, "relay"],
+      ] as const) {
+        const r = await post(a, path, body, headers);
+        expect([r.status, await r.json()]).toEqual([
+          451,
+          {
+            error: {
+              code: "GEO_BLOCKED",
+              message:
+                "Your country could not be determined, so new positions cannot be opened through this API. Exits stay open.",
+              details: { scope, reason: "noCountry" },
+            },
+          },
+        ]);
+      }
+      // A sell reaches the chain, which this test has none of; it is not the geofence that stops it.
+      const sell = await post(a, "/v1/trades/build", { ...BUY, side: "sell" }, headers);
+      expect(((await sell.json()) as { error: { code: string } }).error.code).toBe("UPSTREAM_RPC");
+      const open: [string, unknown][] = [
+        ["/v1/claims/build", { account: S.bob }],
+        ["/v1/pool/build", { kind: "withdrawInstant", owner: S.lp, shares: "1000000" }],
+        ["/v1/pool/build", { kind: "requestWithdraw", owner: S.lp, shares: "1000000" }],
+        ["/v1/pool/build", { kind: "claimWithdrawal", receiver: S.lp }],
+      ];
+      for (const [path, body] of open)
+        expect((await post(a, path, body, headers)).status).toBe(200);
+      for (const path of [
+        `/v1/markets/${S.m0}`,
+        `/v1/positions/${S.bob}`,
+        "/v1/pool",
+        "/v1/status",
+      ])
+        expect((await call(a, path, { headers })).status).toBe(200);
+      const g = (await (await call(a, "/v1/geo", { headers })).json()) as { data: object };
+      expect(g.data).toMatchObject({ blocked: true, reason: "noCountry", mode: "strict" });
+    }
+    // A known country that is not on the list may buy: the refusal is then no 451.
+    const jp = await post(a, "/v1/trades/build", BUY, { "x-closari-country": "JP" });
+    expect(jp.status).not.toBe(451);
+  });
+
   test("open: reads, sells, claims, withdrawals, intents and the geo endpoint", async () => {
     const a = app({ GEOFENCE_REGION_HEADER: "X-Closari-Region" });
     expect((await call(a, `/v1/markets/${S.m0}`, { headers: US })).status).toBe(200);
@@ -160,7 +212,8 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
     const rows = await t.sql<{ j: string }[]>`
       select row_to_json(k)::text as j from api_keys k
       union all select row_to_json(l)::text from api_key_links l
-      union all select row_to_json(a)::text from alerts a`;
+      union all select row_to_json(a)::text from alerts a
+      union all select row_to_json(a)::text from api_alerts a`;
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows)
       for (const f of forms) expect(r.j.toLowerCase()).not.toContain(f.toLowerCase());
@@ -337,7 +390,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
     expect(warns.length).toBe(1);
     await until(async () => {
       const [al] = await t.sql<{ severity: string }[]>`
-        select severity from alerts where key = 'proxyNoRealIp' and resolved_at is null`;
+        select severity from api_alerts where key = 'proxyNoRealIp' and resolved_at is null`;
       return al?.severity === "warn";
     });
   });

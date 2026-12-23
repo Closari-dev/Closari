@@ -90,7 +90,7 @@ export function rpcTimelockChain(
   };
 }
 
-type Kept = { id: Hex; block: number; tx: Hex; ready: string; calls: string[] | null };
+type Kept = { id: Hex; block: number; tx: Hex; ready: string; calls: timelock.Judged[] | null };
 type Seen = {
   /** The newest block looked at. */
   scanned: number;
@@ -110,6 +110,18 @@ const PAGES_PER_RUN = 20;
 const iso = (seconds: bigint): string =>
   seconds < 8_640_000_000_000n ? new Date(Number(seconds) * 1_000).toISOString() : "never";
 const suffix = (p: Kept) => `${p.id}:${p.ready}`;
+const textsOf = (p: Kept) => p.calls?.map((x) => x.text) ?? null;
+
+/** The stored position, when it can be one. A position from which no block up to the head would be read is none: the
+ *  watch would complete its runs and see nothing. A node may be behind it by the overlap. */
+function usable(seen: Seen, head: bigint): boolean {
+  return Number.isSafeInteger(seen.scanned) && BigInt(seen.scanned) + 1n - OVERLAP <= head;
+}
+/** Builds before this one kept a call as its text alone. */
+const withJudgement = (p: Kept): Kept => ({
+  ...p,
+  calls: p.calls?.map((x) => (typeof x === "string" ? { text: x, alarm: true } : x)) ?? null,
+});
 
 function proposedFinding(p: Kept): Finding {
   const at = iso(BigInt(p.ready));
@@ -120,7 +132,7 @@ function proposedFinding(p: Kept): Finding {
     code: "timelockProposed",
     key: `timelockProposed:${suffix(p)}`,
     msg: `Timelock proposal, open to anyone's execution from ${at.slice(0, 16).replace("T", " ")} UTC: ${what}`,
-    detail: { operation: p.id, executableAt: at, block: p.block, tx: p.tx, calls: p.calls },
+    detail: { operation: p.id, executableAt: at, block: p.block, tx: p.tx, calls: textsOf(p) },
   };
 }
 
@@ -128,7 +140,7 @@ const unexecutedFinding = (p: Kept): Finding => ({
   code: "timelockUnexecuted",
   key: `timelockUnexecuted:${suffix(p)}`,
   msg: `Anyone can execute a timelock proposal since ${iso(BigInt(p.ready)).slice(0, 16).replace("T", " ")} UTC, and nobody has executed or cancelled it: ${p.calls ? timelock.summary(p.calls, 2) : "ITS CALLS CANNOT BE READ."}`,
-  detail: { operation: p.id, executableAt: iso(BigInt(p.ready)), calls: p.calls },
+  detail: { operation: p.id, executableAt: iso(BigInt(p.ready)), calls: textsOf(p) },
 });
 
 /** The delay itself. Only on chain 4663: a local chain's timelock never has one. */
@@ -190,12 +202,20 @@ export function timelockJob(chain: MonitorChain): Job {
       const run = new MonitorRun(ix);
       await run.load();
       const start = ix.cfg.startBlock;
-      const seen = (await getState<Seen>(ix.sql, STATE)) ?? {
-        scanned: Number(start) - 1,
-        caughtUp: false,
-        executed: false,
-        proposals: [],
-      };
+      const stored = await getState<Seen>(ix.sql, STATE);
+      const reset = stored !== null && !usable(stored, head);
+      const seen: Seen =
+        stored && !reset
+          ? { ...stored, proposals: stored.proposals.map(withJudgement) }
+          : { scanned: Number(start) - 1, caughtUp: false, executed: false, proposals: [] };
+      if (reset)
+        await run.raise({
+          code: "timelockWatchReset",
+          key: "timelockWatchReset",
+          msg: "The timelock watch's stored position was not one that this chain can have. The watch reads the past again; what was proposed and executed in the meantime is not told.",
+          detail: { stored: String(stored.scanned), head: Number(head) },
+        });
+      else await run.resolve("timelockWatchReset");
       const news = seen.caughtUp;
 
       let from = BigInt(seen.scanned) + 1n - OVERLAP;
@@ -207,7 +227,7 @@ export function timelockJob(chain: MonitorChain): Job {
           if (seen.proposals.some((k) => k.id === p.id && k.ready === ready && k.block === p.block))
             continue;
           const c = await contractsOf(ix, await tl.address());
-          const kept = { ...p, ready, calls: p.calls?.map((x) => timelock.inWords(x, c)) ?? null };
+          const kept = { ...p, ready, calls: p.calls?.map((x) => timelock.judged(x, c)) ?? null };
           seen.proposals.push(kept);
           // Before anything else can fail. It may be executed already: that is news too.
           const f = proposedFinding(kept);

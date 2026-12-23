@@ -15,7 +15,8 @@ export const ERROR_MESSAGES = {
   USDG_MODE_CHANGED: "The signing mode changed since this trade was built. Build it again.",
   SIGNATURE_INVALID: "The signature does not match the intent owner.",
   RELAY_DISABLED: "Relaying is not available now. Send the transaction directly.",
-  RELAY_ACCOUNT_CAP: "This account has used today's relayed trades.",
+  RELAY_ACCOUNT_CAP:
+    "This account has no relayed trades left today. Send the transaction directly.",
   RELAY_GLOBAL_CAP: "Today's relay budget is used up. Send the transaction directly.",
   RELAY_DUPLICATE: "This intent was already relayed.",
   RELAY_OWNER_CONTRACT:

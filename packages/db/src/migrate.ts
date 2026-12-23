@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ReservedSql } from "postgres";
 import type { Sql } from "./client.ts";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const MIGRATE_LOCK = 73_516_001;
 const DIR = join(import.meta.dir, "..", "drizzle");
 const ROLES = ["closari_indexer", "closari_api"];

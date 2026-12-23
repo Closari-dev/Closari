@@ -1,5 +1,5 @@
-// bun run --cwd apps/api relay:pause | relay:resume: flips the database pause flag (spec §8.4 kill switch). Both reset
-// the consecutive-revert counter; resume also resolves the relayAutoPaused:* alerts.
+// bun run --cwd apps/api relay:pause | relay:resume: flips the database pause flag (spec §8.4 kill switch). Resume
+// also resolves the relayAutoPaused:* alerts.
 import { dbErrorText, openDb } from "@closari/db";
 import { pauseRelay, resumeRelay } from "./trade/relay-state.ts";
 

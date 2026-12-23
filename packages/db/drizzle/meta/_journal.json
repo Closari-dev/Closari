@@ -22,6 +22,13 @@
       "when": 1797872543824,
       "tag": "0002_chainlink",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798030138888,
+      "tag": "0003_api_state",
+      "breakpoints": true
     }
   ]
 }
