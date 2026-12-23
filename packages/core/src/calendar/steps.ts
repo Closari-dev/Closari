@@ -1,6 +1,6 @@
 // The steps of a stock token's multiplier: a dividend or a split. A day that is listed before a step and settled after it
-// is void, and its trading stops the moment the step can be seen on the token. A void pays the average prices of the last
-// hour before the open, so whoever pushes a price just before the step keeps it. Such a day is listed after its step.
+// is void, and its trading stops the moment the step can be seen on the token. Whoever foresees that can trade just before
+// it at the cost of the others. Such a day is listed after its step.
 import { CA_AFTER } from "../settlement/rules.ts";
 import { dayIdOf, isoOf, LISTING_ENDS_BEFORE_OPEN, sessionFor } from "./nyse.ts";
 

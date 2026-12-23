@@ -211,7 +211,7 @@ export const ALERT_CODES = {
     severity: "warn",
     raisedBy: ["monitor"],
     meaning:
-      "A dividend or split step of a listed stock is ahead: the token has a change pending, or the day is on the list of known ex-days (packages/core/src/calendar/steps.ts). A day that is listed before the step will be void, and somebody who pushes its prices before the step takes money from the pool and from other traders. The alert says so again when the step has been applied and the day is still left out.",
+      "A dividend or split step of a listed stock is ahead: the token has a change pending, or the day is on the list of known ex-days (packages/core/src/calendar/steps.ts). A day that is listed before the step will be void, and whoever foresees that can trade just before the step at the cost of the others. The alert says so again when the step has been applied and the day is still left out.",
     action:
       "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the bell of the trading day before, and open it again with `--unskip` after the step has been applied.",
   },
