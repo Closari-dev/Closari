@@ -119,7 +119,7 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D47 | WalletConnect | Added as a lazily loaded wallet source, used only when a project id is configured; its CSP origins are added only in that case | M5b B16 |
 | D48 | Dependency audit | `bun audit` at high severity in CI; findings fixed or triaged in `triage.md` | none |
 | D49 | Copy word list | One Overview §14 list in `scripts/checks/`, shared by the API, site and MCP copy checks | M5b §13 item 3; M6 §11 |
-| D50 | Licence | The launch check verifies that every SPDX header matches the chosen licence; the switch is a mechanical edit | Backend §13 item 12 |
+| D50 | Licence | Decided by the user on 2026-12-23: BUSL-1.1 for the contracts' code, licensor Closari. Controller defaults, which the legal check can still change: use grant for work with the deployed contracts, change date 2030-12-27, change licence MIT. The third-party files keep MIT; services, site and tools are not decided. Only the header lines changed: `contracts/deployments/frozen-sources.json` has the reviewed tree, the new one and one hash of the sources without their first line, and a test compares them | Backend §13 item 12 |
 | D51 | Chainlink cross-check | Retired: Chainlink is the settlement source (Chainlink settlement design C1). Whether to contact the feed operator is a team choice and does not block launch | Backend §13 item 7 |
 | D52 | Fork block | CI pins `FORK_BLOCK` once an archive RPC secret exists; until then fork tests run at `latest` | M1 §7.1 |
 | D53 | Nightly replay | The nightly job replays the newest trading day with the public RPC; it adds token state when the archive RPC secret exists | Backend §10 item 10; amended by the Chainlink settlement design |
@@ -852,7 +852,7 @@ sign-off are team items.
 | Pool opening amount; the pool's real balance reaches it before listing starts | team, checked by M8 tooling | yes |
 | $CLSR supply and distribution plan; staking tier thresholds | team | yes |
 | Fee split sign-off (80/10/5/5 as a fee split, Backend §13 item 15) | team | yes |
-| Licence (MIT or BUSL) | team | yes |
+| Licence of the contracts: decided, BUSL-1.1 (D50); its sign-off in the manifest | team | yes |
 | Halt time sign-off in the manifest: at the open (M9 H1, D17) | team | yes |
 | Launch `volBps` and fee values (M2 carry) | team | yes |
 | Multisig signers, multisig deployment on 4663, thresholds | team | yes |

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice ERC-8056 surface. No immutables, so every deployment shares one codehash (the "genuine" proxy shape).

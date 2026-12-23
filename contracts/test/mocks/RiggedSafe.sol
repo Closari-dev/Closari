@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice Two ways in which the maker of a Safe could keep a way in. Both leave the genuine Safe's code, owners, threshold

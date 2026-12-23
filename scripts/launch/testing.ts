@@ -35,7 +35,7 @@ const FILLED: RawManifest = {
     feeSplit: SIGNED,
     halt: SIGNED,
     launchValues: SIGNED,
-    licence: { spdx: "MIT", ...SIGNED },
+    licence: SIGNED,
     legal: { geofenceSource: "Example source", geofenceLicence: "Example licence", ...SIGNED },
     externalReview: SIGNED,
     replay: { reportHash: `sha256:${"b2".repeat(32)}`, windowEnd: "2027-02-10", ...SIGNED },

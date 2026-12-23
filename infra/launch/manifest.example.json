@@ -62,7 +62,7 @@
     "feeSplit": { "poolBps": 8000, "treasuryBps": 1000, "bountyBps": 500, "builderBps": 500, "by": "REPLACE", "date": "REPLACE" },
     "halt": { "at": "open", "by": "REPLACE", "date": "REPLACE" },
     "launchValues": { "by": "REPLACE", "date": "REPLACE" },
-    "licence": { "spdx": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
+    "licence": { "spdx": "BUSL-1.1", "by": "REPLACE", "date": "REPLACE" },
     "legal": { "geofenceSource": "REPLACE", "geofenceLicence": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
     "externalReview": { "accepted": "launch without an external review", "by": "REPLACE", "date": "REPLACE" },
     "replay": { "reportHash": "REPLACE", "windowEnd": "REPLACE", "by": "REPLACE", "date": "REPLACE" },

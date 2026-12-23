@@ -274,4 +274,4 @@ Then rebuild and re-freeze:
 
 Media masters (films, campaign, art sources) and internal working documents are kept outside this public repository.
 
-**Licence:** not yet chosen (MIT or BUSL is an open decision); all source files are `UNLICENSED` until then.
+**Licence:** the contracts' code (`contracts/`) is under the Business Source License 1.1, see [LICENSE](LICENSE): anybody may use it to work with the contracts that Closari has deployed, and from 2030-12-27 at the latest it is under MIT. A file that names another licence is under that one. For the rest of this repository (services, site, tools) no licence is decided yet.

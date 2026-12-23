@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice $CLSR staking for base-fee discounts only; holds tokens, receives no fees (Backend §3.9).

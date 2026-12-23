@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice Constants shared by the factory, the market and (M3) the oracle: one definition each (M1 obligation 5).

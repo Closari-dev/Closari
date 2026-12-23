@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice USDG surface used by Closari: ERC-20, EIP-2612 permit, EIP-3009 authorizations.

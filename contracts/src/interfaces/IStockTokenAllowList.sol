@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice Genuine-token check plus the timelocked token → feed mapping (Backend §3.2, Chainlink settlement spec §10.4).

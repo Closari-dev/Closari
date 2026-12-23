@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice ERC-8056 subset exposed by Robinhood Chain stock tokens (advisory, read on the token).

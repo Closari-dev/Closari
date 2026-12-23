@@ -599,7 +599,7 @@ describe("reading the file", () => {
   });
 
   test("a key's name inside a text is not a second key", () => {
-    const by = '"licence":{"spdx":"MIT","by":"Example signer"';
+    const by = '"licence":{"spdx":"BUSL-1.1","by":"Example signer"';
     const quoting = by.replace("Example signer", () => 'the \\"by\\": field, {date}: \\\\');
     expect(faultsOfText(by, quoting)).toBe("");
   });
@@ -661,7 +661,7 @@ describe("the example", () => {
     const items = manifestProblems(loadManifest(EXAMPLE_PATH)).map((p) => p.item);
     const rows: Record<string, string[]> = {
       "Fee split sign-off": ["signoffs.feeSplit.by"],
-      Licence: ["signoffs.licence.spdx"],
+      Licence: ["signoffs.licence.by"],
       "Halt time sign-off": ["signoffs.halt.by"],
       "Launch volBps and fee values": ["signoffs.launchValues.by"],
       "Multisig signers, deployment and thresholds": [

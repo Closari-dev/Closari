@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice One Chainlink aggregator: one phase of a proxy. Rounds are keyed by the aggregator's own 64-bit round id

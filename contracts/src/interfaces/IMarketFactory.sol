@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice Lists the daily template markets for a stock token (Backend §3.3, Chainlink settlement spec §8 and §10.2).

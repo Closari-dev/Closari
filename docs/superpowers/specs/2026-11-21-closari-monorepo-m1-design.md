@@ -26,7 +26,7 @@ Set up the single Closari repository and deliver milestone **M1** of the Backend
 | Package manager | Bun for everything, including the site | The site has three exact-pinned deps (react 19.2.0, react-dom 19.2.0, vite 7.2.2), so moving off pnpm is trivial; §10 requires `bun install --frozen-lockfile` |
 | Media | Outside git, in a local media folder | ~180 MB of films, campaign and raster masters the site does not load |
 | Web server | Caddy | SPA fallback and automatic TLS in a few lines |
-| Licence | `SPDX-License-Identifier: UNLICENSED` | Open question 12 (MIT vs BUSL) is undecided; switching later is a one-line search-and-replace |
+| Licence | `SPDX-License-Identifier: BUSL-1.1` for the contracts since 2026-12-23 (was `UNLICENSED`) | Open question 12, decided by the user: M8 spec D50 |
 | Void rule | The audit's 60-minute TWAP rule (lifetime window for guardian voids) | The audit log amends the Overview; interfaces must match it |
 
 **GitHub access:** pushes use a per-repository deploy key with write access; repository settings are managed in the GitHub UI by the repository owner.

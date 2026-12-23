@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
 /// @notice Immutable 80/10/5/5 fee split: pool / treasury / settler bounties / builder rebates (Backend §3.8).
