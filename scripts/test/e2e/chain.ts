@@ -280,8 +280,8 @@ export async function startLocal4663(
     const r = await receipt(await wallet.deployContract({ abi, bytecode: bytecode.object, args }));
     return getAddress(r.contractAddress as Address);
   };
-  /** The salt of the Safes made here. A copied chain can have Safes of the same owners already, so it starts anywhere. */
-  let salt = BigInt(Math.floor(Math.random() * 2 ** 48));
+  /** The salt of the Safes made here: the same on every node. A copy can have Safes of these owners, so it starts anywhere. */
+  let salt = fork ? BigInt(Math.floor(Math.random() * 2 ** 48)) : 0n;
   /** What the node knows of a transaction that it does not mine. */
   const whyMissing = async (hash: Hex): Promise<string> => {
     const tx = await client.getTransaction({ hash }).catch(() => null);
