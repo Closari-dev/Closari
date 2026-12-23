@@ -1,5 +1,6 @@
 import type { Address } from "viem";
 import type { ApiMarket, Kind, MarketRule, MarketState } from "./api/types.ts";
+import type { Shown } from "./chain/settings.ts";
 import { price8ToUsd } from "./format.ts";
 
 export type Format = "Strike" | "Range";
@@ -158,6 +159,12 @@ export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
     voidReason: m.voidReason,
     rule: m.rule,
   };
+}
+
+/** What the screen says about a market, for the comparison with the chain (chain/settings.ts). */
+export function shownOf(v: MarketView): Shown {
+  const { ticker, date, kind, edges8, haltTs } = v;
+  return { ticker, date, kind, edges8, outcomes: v.labels.length, haltTs };
 }
 
 export function pickMarket(

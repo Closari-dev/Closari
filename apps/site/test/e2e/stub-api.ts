@@ -830,7 +830,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         lastMonitor: ts,
         monitorAgeSeconds: 9,
         timelockWatchAgeSeconds: 6,
-        schemaVersion: 3,
+        schemaVersion: 4,
         halted: null,
       },
       alerts: {

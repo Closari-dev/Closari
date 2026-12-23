@@ -14,6 +14,7 @@ import {
 import { type ApiClient, ApiError } from "../../src/live/api/client.ts";
 import type { BuildRequest, BuildResponse, TypedDataJson } from "../../src/live/api/types.ts";
 import type { Contracts } from "../../src/live/chain/discover.ts";
+import type { MarketSettings, Shown } from "../../src/live/chain/settings.ts";
 import type { LiveConfig } from "../../src/live/config.ts";
 import {
   type BuyInput,
@@ -91,8 +92,17 @@ const DOMAIN_SEPARATOR = hashDomain({
 
 const BLOCK_TS = 1_795_639_000;
 const HALT = 1_795_640_100;
+const shown: Shown = {
+  ticker: "NVDA",
+  date: "2026-11-25",
+  kind: "ABOVE",
+  edges8: [19_000_000_000n],
+  outcomes: 2,
+  haltTs: HALT,
+};
 const buyInput: BuyInput = {
   market: MARKET,
+  shown,
   outcome: 1,
   shares: 100_000_000n,
   quotedTotal: 62_400_000n,
@@ -194,6 +204,8 @@ type Answer = unknown | ((address: Address, args: readonly unknown[]) => unknown
 type Opts = {
   answers?: Record<string, Answer>;
   isMarket?: boolean;
+  /** What the chain says about the market, over what is shown; null: no answer. */
+  settings?: Partial<MarketSettings> | null;
   build?: (req: BuildRequest) => Promise<BuildResponse>;
   relay?: () => Promise<{ relayId: number; txHash: Hex }>;
   receiptTo?: Address;
@@ -334,6 +346,10 @@ function harness(o: Opts = {}) {
       log.push("isMarket");
       return o.isMarket ?? true;
     },
+    settings: async (_m) => {
+      if (o.settings === null) throw new Error("no answer");
+      return { ...shown, ...o.settings };
+    },
   };
   const steps: TxStep[] = [];
   const onStep = (s: TxStep) => steps.push({ ...s });
@@ -452,6 +468,17 @@ describe("buy", () => {
       label: "Relay the order",
     });
     expect(h.writes).toEqual([]);
+  });
+
+  test("a relay refusal keeps the API's details", async () => {
+    const details = { reason: "noCountry" };
+    const h = harness({
+      relay: () => Promise.reject(new ApiError("GEO_BLOCKED", 451, "", details)),
+    });
+    await expect(buy(h.d, buyInput, h.onStep)).rejects.toMatchObject({
+      code: "GEO_BLOCKED",
+      details,
+    });
   });
 
   test("a receipt wait that fails after relay keeps the hash and is unknown", async () => {
@@ -812,13 +839,56 @@ describe("sendSignedBuy", () => {
   });
 });
 
+describe("the market on the screen is the market on the chain", () => {
+  const sellInput = {
+    market: MARKET,
+    shown,
+    outcome: 1,
+    shares: 5n,
+    quotedNet: 49_100_000n,
+    slippageBps: 50,
+    haltTs: HALT,
+  };
+  test("a difference: nothing is built, signed or sent, by relay, from the wallet or as a sale", async () => {
+    for (const settings of [{ ticker: "TSLA" }, { edges8: [1n] }, { date: "2026-11-24" }]) {
+      const h = harness({ settings });
+      for (const run of [
+        () => buy(h.d, buyInput, h.onStep),
+        () => buy(h.d, { ...buyInput, relayAllowed: false }, h.onStep),
+        () => sell(h.d, sellInput, h.onStep),
+      ])
+        await expect(run()).rejects.toMatchObject({ check: "market.shown" });
+      expect(h.log).toEqual(["isMarket", "isMarket", "isMarket"]);
+    }
+  });
+  test("no answer from the chain, or a token unknown here: no purchase, but a sale goes through", async () => {
+    for (const settings of [null, { ticker: null }]) {
+      const h = harness({ settings });
+      for (const relayAllowed of [true, false])
+        await expect(buy(h.d, { ...buyInput, relayAllowed }, h.onStep)).rejects.toMatchObject({
+          check: "market.unread",
+        });
+      expect([h.builds, h.signs, h.writes]).toEqual([[], [], []]);
+      expect(await sell(h.d, sellInput, h.onStep)).toBe(TX);
+    }
+  });
+});
+
 describe("sell", () => {
   test("refuses a market the factory does not know", async () => {
     const h = harness({ isMarket: false });
     await expect(
       sell(
         h.d,
-        { market: MARKET, outcome: 1, shares: 5n, quotedNet: 1n, slippageBps: 50, haltTs: HALT },
+        {
+          market: MARKET,
+          shown,
+          outcome: 1,
+          shares: 5n,
+          quotedNet: 1n,
+          slippageBps: 50,
+          haltTs: HALT,
+        },
         h.onStep,
       ),
     ).rejects.toMatchObject({ check: "market.known" });
@@ -831,6 +901,7 @@ describe("sell", () => {
       h.d,
       {
         market: MARKET,
+        shown,
         outcome: 1,
         shares: 5n,
         quotedNet: 49_100_000n,
@@ -851,6 +922,7 @@ describe("sell", () => {
         h.d,
         {
           market: MARKET,
+          shown,
           outcome: 1,
           shares: 5n,
           quotedNet: 49_100_000n,

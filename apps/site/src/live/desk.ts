@@ -12,10 +12,18 @@ import {
   type Quote,
   type StreamMessage,
 } from "./api/types.ts";
+import { CHECKING, DIFFERS, type MarketCheck, UNREAD } from "./chain/settings.ts";
 import { tradingEnded } from "./clock.ts";
 import { formatShares, formatUsdg, MINUS, price8ToUsd, WAD } from "./format.ts";
 import { GeoRefused } from "./geo.ts";
-import { type Format, LEVELS, outcomeName, pickMarket } from "./markets.ts";
+import {
+  type Format,
+  LEVELS,
+  type MarketView,
+  outcomeName,
+  pickMarket,
+  shownOf,
+} from "./markets.ts";
 import { type BuyInput, RelayRefused, type SellInput, type SignedBuy } from "./tx/flows.ts";
 import { GuardError } from "./tx/guard.ts";
 import { clampSlippage, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
@@ -241,7 +249,6 @@ export function withLive(points: Point[], live: Point | null): Point[] {
 export const NETWORK = "network";
 export const NOT_TRADING = "This market is not trading.";
 export const HALTED = "Trading has ended for this market.";
-export const GEO_BUY = "New positions are not available from your region.";
 export const BAD_SHARES = "Enter 1–1,000,000 whole shares.";
 export const CONTRACTS_LOADING = "Reading contract addresses from the network…";
 export const CONTRACTS_ERROR = "Contract addresses could not be read from the network.";
@@ -252,7 +259,10 @@ export type ReasonInput = {
   /** Connected and on the configured chain. */
   walletReady: boolean;
   contracts: "ready" | "loading" | "error";
-  geoAllowsBuy: boolean;
+  /** The market on the screen against its settings on the chain. */
+  market: MarketCheck;
+  /** Why the region policy refuses a buy; null when it does not. */
+  geoBuy: string | null;
   state: MarketState;
   blockTs: number | null;
   haltTs: number;
@@ -265,15 +275,18 @@ export type ReasonInput = {
 
 /**
  * The first reason the order cannot go ahead, or null. NETWORK means "show NetworkGuard".
- * Order (spec §6): wallet and chain, geo (buys), state, halt, input, quote, holding.
+ * Order (spec §6): wallet and chain, geo (buys), state, halt, the chain's word about the market (buys), input, quote,
+ * holding. Before all of them: a market that is not the one on the screen.
  */
 export function ticketReason(i: ReasonInput): string | null {
+  if (i.market === "differs") return DIFFERS;
   if (!i.walletReady) return NETWORK;
   if (i.contracts === "error") return CONTRACTS_ERROR;
   if (i.contracts === "loading") return CONTRACTS_LOADING;
-  if (i.side === "buy" && !i.geoAllowsBuy) return GEO_BUY;
+  if (i.side === "buy" && i.geoBuy !== null) return i.geoBuy;
   if (i.state !== "TRADING") return NOT_TRADING;
   if (i.blockTs !== null && i.blockTs >= i.haltTs) return HALTED;
+  if (i.side === "buy" && i.market !== "ok") return i.market === "loading" ? CHECKING : UNREAD;
   if (i.shares === null) return BAD_SHARES;
   if (i.quoteError) return errorText(i.quoteError);
   if (i.side === "sell") {
@@ -465,10 +478,10 @@ export const NOT_FILLED_TEXT = "The relay's transaction did not fill this order.
 export const SIGNED_EXPIRED_TEXT = "This signed order has expired. Review a new quote.";
 
 /** The sentence for a RelayRefused code (B39, B41). */
-export function refusalText(code: string): string {
+export function refusalText(code: string, details?: Record<string, unknown>): string {
   if (code === "UNCONFIRMED") return UNCONFIRMED_TEXT;
   if (code === "NOT_FILLED") return NOT_FILLED_TEXT;
-  return errorText(new ApiError(code as ApiError["code"], 0, ""));
+  return errorText(new ApiError(code as ApiError["code"], 0, "", details));
 }
 
 /** A signed order can still be sent from the wallet while the block time is before its deadline. */
@@ -516,13 +529,10 @@ type Reviewed = {
 };
 
 /** A reviewed buy → the flow input; the outcome stays the on-chain index the ticket picked. */
-export function buyInput(
-  view: { address: Address; haltTs: number },
-  r: Reviewed,
-  relayAllowed: boolean,
-): BuyInput {
+export function buyInput(view: MarketView, r: Reviewed, relayAllowed: boolean): BuyInput {
   return {
     market: view.address,
+    shown: shownOf(view),
     outcome: r.outcome,
     shares: r.shares,
     quotedTotal: BigInt(r.quote.total),
@@ -533,9 +543,10 @@ export function buyInput(
 }
 
 /** A reviewed sell → the flow input (the quote's total is the net proceeds). */
-export function sellInput(view: { address: Address; haltTs: number }, r: Reviewed): SellInput {
+export function sellInput(view: MarketView, r: Reviewed): SellInput {
   return {
     market: view.address,
+    shown: shownOf(view),
     outcome: r.outcome,
     shares: r.shares,
     quotedNet: BigInt(r.quote.total),

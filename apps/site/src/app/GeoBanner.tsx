@@ -1,5 +1,6 @@
 import { geo as geoList } from "@closari/core";
 import { IP_GEOLOCATION } from "../links.js";
+import { geoNotice } from "../live/geo.ts";
 import { useLive } from "./context.ts";
 
 type Entry = { code: string; reason: string };
@@ -19,11 +20,8 @@ const REGIONS = byReason(geoList.BLOCKED_REGIONS);
 
 export default function GeoBanner() {
   const { geo, geoChecked } = useLive();
-  if (geo.kind === "open" || !geoChecked) return null;
-  const text =
-    geo.kind === "blocked"
-      ? `New positions are not available from your region${geo.country ? ` (${geo.country})` : ""}. You can still sell, claim, withdraw from the pool and unstake.`
-      : "Region check unavailable. New positions are paused until it can be read.";
+  const text = geoNotice(geo);
+  if (text === null || !geoChecked) return null;
   return (
     <section className="live-banner live-geo" aria-label="Region">
       <p className="live-flag">Notice · Region</p>

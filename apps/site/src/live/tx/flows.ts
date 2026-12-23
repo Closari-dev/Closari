@@ -12,6 +12,7 @@ import {
 import { type ApiClient, ApiError } from "../api/client.ts";
 import type { BuildResponse } from "../api/types.ts";
 import { type Contracts, withMarketFacts } from "../chain/discover.ts";
+import { compareShown, DIFFERS, type ReadSettings, type Shown, UNREAD } from "../chain/settings.ts";
 import type { LiveConfig } from "../config.ts";
 import { previewInstant } from "../lp.ts";
 import {
@@ -49,9 +50,13 @@ export type FlowDeps = SendDeps & {
   contracts: Contracts;
   cfg: LiveConfig;
   isMarket: (m: Address) => Promise<boolean>;
+  /** A market's own settings on the chain. */
+  settings: ReadSettings;
 };
 export type BuyInput = {
   market: Address;
+  /** The market as the review shows it. */
+  shown: Shown;
   outcome: number;
   shares: bigint;
   quotedTotal: bigint;
@@ -61,6 +66,7 @@ export type BuyInput = {
 };
 export type SellInput = {
   market: Address;
+  shown: Shown;
   outcome: number;
   shares: bigint;
   quotedNet: bigint;
@@ -122,6 +128,22 @@ async function send(d: FlowDeps, call: Call, label: string, onStep: OnStep): Pro
 async function requireMarket(d: FlowDeps, market: Address): Promise<boolean> {
   const known = await d.isMarket(market);
   if (known !== true) throw new GuardError("market.known", "This is not a Closari market.");
+  return known;
+}
+
+/** requireMarket, and the market is the one on the screen. The desk read the settings when the market was opened, so
+ *  nothing is waited for here. Without an answer from the chain nothing is bought, but a holder can still sell. */
+async function requireShown(
+  d: FlowDeps,
+  i: BuyInput | SellInput,
+  side: "buy" | "sell",
+): Promise<boolean> {
+  const read = d.settings(i.market).catch(() => null);
+  const known = await requireMarket(d, i.market);
+  const chain = await read;
+  const check = chain === null ? "unread" : compareShown(i.shown, chain);
+  if (check === "differs") throw new GuardError("market.shown", DIFFERS);
+  if (check === "unread" && side === "buy") throw new GuardError("market.unread", UNREAD);
   return known;
 }
 
@@ -202,6 +224,8 @@ export class RelayRefused extends Error {
     readonly signed: SignedBuy,
     readonly code: string,
     readonly txHash: Hex | null,
+    /** The API's details of the refusal. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(
       "The relay did not confirm this signed order. You can send it from your wallet until it expires.",
@@ -349,7 +373,7 @@ async function relayBuy(
       block: null,
       error: maybe ? UNKNOWN_TEXT : "The relay refused this order.",
     });
-    throw new RelayRefused(signed, code, null);
+    throw new RelayRefused(signed, code, null, e instanceof ApiError ? e.details : undefined);
   }
   try {
     await waitForHash(d, txHash, relay.label, onStep, {
@@ -373,7 +397,7 @@ export async function buy(
   onStep: OnStep,
 ): Promise<{ path: "relay" | "direct"; hash: Hex }> {
   const slippage = requireSlippage(i.slippageBps);
-  const isMarket = await requireMarket(d, i.market);
+  const isMarket = await requireShown(d, i, "buy");
   const block = await latest(d);
   const [gross, fee] = await d.reader.readContract({
     address: i.market,
@@ -526,7 +550,7 @@ export async function sendSignedBuy(d: FlowDeps, signed: SignedBuy, onStep: OnSt
 
 /** Spec §6.3: on-chain re-quote, minNet, then a direct sell. */
 export async function sell(d: FlowDeps, i: SellInput, onStep: OnStep): Promise<Hex> {
-  await requireMarket(d, i.market);
+  await requireShown(d, i, "sell");
   const block = await latest(d);
   const [gross, fee] = await d.reader.readContract({
     address: i.market,

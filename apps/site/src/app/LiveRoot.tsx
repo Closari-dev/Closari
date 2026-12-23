@@ -10,6 +10,7 @@ import {
   discover,
   discoveryRetryMs,
 } from "../live/chain/discover.ts";
+import { createSettingsReader } from "../live/chain/settings.ts";
 import type { LiveConfig } from "../live/config.ts";
 import { type GeoState, geoState } from "../live/geo.ts";
 import type { FlowDeps } from "../live/tx/flows.ts";
@@ -58,6 +59,9 @@ export default function LiveRoot({
   const [reorgEpoch, setReorgEpoch] = useState(0);
   const [steps, setSteps] = useState<TxStep[]>([]);
   const [connectOpen, setConnectOpen] = useState(false);
+  // Forgotten on a reorg: the day can be listed again at the same addresses with other strikes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reorgEpoch` starts a new cache
+  const settings = useMemo(() => createSettingsReader(reader, cfg), [reader, cfg, reorgEpoch]);
 
   // Contract discovery runs once per session (discover itself does not cache). A failure is shown
   // and retried with backoff (2 s doubling to 30 s) until it succeeds, which clears the error.
@@ -180,7 +184,8 @@ export default function LiveRoot({
       if (!onRightChain || !contracts || !wallet.account) return null;
       const wc = session.walletClient();
       if (!wc) return null;
-      return { reader, wallet: wc, account: wallet.account, api, contracts, cfg, isMarket };
+      const { account } = wallet;
+      return { reader, wallet: wc, account, api, contracts, cfg, isMarket, settings };
     };
     return {
       cfg,
@@ -193,6 +198,7 @@ export default function LiveRoot({
       wallet,
       onRightChain,
       isMarket,
+      settings,
       geo,
       geoChecked,
       status,
@@ -216,6 +222,7 @@ export default function LiveRoot({
     wallet,
     onRightChain,
     isMarket,
+    settings,
     geo,
     geoChecked,
     status,

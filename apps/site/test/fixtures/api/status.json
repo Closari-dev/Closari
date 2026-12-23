@@ -13,7 +13,7 @@
       "lastMonitor": 1795530600,
       "monitorAgeSeconds": 9,
       "timelockWatchAgeSeconds": 6,
-      "schemaVersion": 3,
+      "schemaVersion": 4,
       "halted": null
     },
     "alerts": {
