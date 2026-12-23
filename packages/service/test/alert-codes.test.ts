@@ -72,6 +72,7 @@ describe("ALERT_CODES", () => {
         "lateSettlement",
         "guardianVoid",
         "oraclePausedTrading",
+        "stepListEnded",
         "feedUnreadable",
         "feedAccessController",
         "feedPhaseChange",

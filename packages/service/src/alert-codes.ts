@@ -301,6 +301,22 @@ export const ALERT_CODES = {
     action:
       "Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDG from the pool's depositor address, or lower the budgets.",
   },
+  stepListEnds: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The list of known ex-days was checked for a listed stock only until a day that is at most 14 days away. The alert comes once a day until the date is renewed.",
+    action:
+      "Look on the company's investor page for dividends and splits, enter each ex-day and the new `checkedUntil` date with its source in packages/core/src/calendar/steps.ts, and deploy the keeper and the indexer.",
+  },
+  stepListEnded: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The day until which the ex-days of a listed stock were checked has passed, or was never entered. The keeper goes on listing the stock, and a dividend or split step would come without an alert. It comes once a day until the date is renewed.",
+    action:
+      "Look on the company's investor page for dividends and splits, enter each ex-day and the new `checkedUntil` date with its source in packages/core/src/calendar/steps.ts, and deploy the keeper and the indexer.",
+  },
   dayHeldBack: {
     severity: "warn",
     raisedBy: ["keeper"],

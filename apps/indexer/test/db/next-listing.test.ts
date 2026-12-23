@@ -10,7 +10,7 @@ import {
   type SessionToken,
   unlistedSessions,
 } from "../../src/monitor/next-listing.ts";
-import { STEP_NOTICE, stepFindings } from "../../src/monitor/steps.ts";
+import { listAgeFindings, STEP_NOTICE, stepFindings } from "../../src/monitor/steps.ts";
 import { A, SCENARIO as S, scenarioLogs, scenarioReader, testCtx } from "../support/index.ts";
 
 const OPEN = 1_000_000;
@@ -74,6 +74,37 @@ const said = (effectiveAt: number, next = E18): steps.StepState => ({
   uiMultiplier: E18,
   newUIMultiplier: next,
   effectiveAt: BigInt(effectiveAt),
+});
+
+describe("listAgeFindings", () => {
+  const checks: steps.StepCheck[] = [
+    { ticker: "NVDA", token: A(1), checkedUntil: "2027-02-26", source: "https://example.com" },
+  ];
+  const listed = [{ token: A(1), ticker: "NVDA" }];
+  const day = (iso: string) => calendar.dayIdOf(iso);
+  const on = (iso: string, chainId = 4_663, stocks = listed) =>
+    listAgeFindings(stocks, day(iso) * 86_400 + 3_600, chainId, checks);
+
+  test("a warn from 14 days before, a new one each day, and critical once the date has passed", () => {
+    expect(on("2027-02-11")).toEqual([]);
+    for (const [iso, code] of [
+      ["2027-02-12", "stepListEnds"],
+      ["2027-02-13", "stepListEnds"],
+      ["2027-02-26", "stepListEnds"],
+      ["2027-02-27", "stepListEnded"],
+      ["2027-02-28", "stepListEnded"],
+    ] as const)
+      expect(on(iso).map((f) => [f.code, f.key, f.once])).toEqual([
+        [code, `${code}:${A(1)}:${day(iso)}`, true],
+      ]);
+    expect(on("2027-02-12")[0]?.msg).toContain("NVDA are checked only until 2027-02-26");
+  });
+
+  test("a stock without an entry is critical on the live chain, and nothing on another one", () => {
+    const other = [{ token: A(9), ticker: "NEW" }];
+    expect(on("2027-01-01", 4_663, other).map((f) => f.code)).toEqual(["stepListEnded"]);
+    expect(on("2027-01-01", 31_337, other)).toEqual([]);
+  });
 });
 
 describe("stepFindings", () => {
@@ -258,6 +289,33 @@ describe.skipIf(noPg())("the monitor's check of the next session", () => {
     answer = () => said(1);
     await withSteps.run(ix);
     expect(await pending()).toEqual([]);
+  });
+
+  test("the date of the list: one open alert a day, over once it is renewed; a stock off the list needs none", async () => {
+    const open_ = async () =>
+      (
+        await t.sql`select key, severity from alerts where resolved_at is null and code like 'stepList%'`
+      ).map((r) => `${r.key}:${r.severity}`);
+    const until = (iso: string) =>
+      nextListingJob(
+        {},
+        [],
+        [{ ticker: "NVDA", token: S.token, checkedUntil: iso, source: "https://example.com" }],
+      ).run(ix);
+    now = calendar.dayIdOf("2027-02-20") * 86_400;
+    await until("2027-02-26");
+    now += 86_400;
+    await until("2027-02-26");
+    const today = calendar.dayIdOf("2027-02-21");
+    expect(await open_()).toEqual([`stepListEnds:${S.token}:${today}:warn`]);
+    await until("2027-02-20");
+    expect(await open_()).toEqual([`stepListEnded:${S.token}:${today}:critical`]);
+    await t.sql`update assets set listed = false`;
+    await until("2027-02-20");
+    expect(await open_()).toEqual([]);
+    await t.sql`update assets set listed = true`;
+    await until("2027-05-28");
+    expect(await open_()).toEqual([]);
   });
 
   test("a skip and a pause count, as they are stored", async () => {

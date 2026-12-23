@@ -1,6 +1,7 @@
 // Is a dividend or split step of a listed stock ahead? A day that is listed before it will be void, and anybody can list
 // one, so the guardian has to hear of it while there is time to skip the day.
 import { calendar, steps } from "@closari/core";
+import { LIVE_CHAIN_ID } from "@closari/service";
 import type { Address } from "viem";
 import type { Finding } from "../context.ts";
 import type { SessionToken } from "./next-listing.ts";
@@ -9,6 +10,55 @@ import type { SessionToken } from "./next-listing.ts";
 export const STEP_NOTICE = 8 * 86_400;
 /** From this long before the bell after which the day can be listed, it comes every hour. Before that it comes once. */
 const URGENT = 86_400;
+
+/** The warn comes so many days before a date runs out. */
+const LIST_NOTICE_DAYS = 14;
+
+/** Whether somebody still keeps the list of ex-days for each listed stock: once a day from 14 days before its date runs out
+ *  on. The keeper lists all the same. Other chains have tokens of their own, which no list knows. */
+export function listAgeFindings(
+  listed: readonly { token: Address; ticker: string }[],
+  now: number,
+  chainId: number,
+  checks: readonly steps.StepCheck[] = steps.STEP_CHECKS,
+): Finding[] {
+  const out: Finding[] = [];
+  const today = Math.floor(now / 86_400);
+  for (const { token, ticker } of listed) {
+    const check = steps.stepCheckOf(token, checks);
+    if (!check) {
+      if (chainId === LIVE_CHAIN_ID)
+        out.push({
+          code: "stepListEnded",
+          key: `stepListEnded:${token}:${today}`,
+          msg: `${ticker} is listed and nobody has entered how far its ex-days were checked: a dividend or split step would come without an alert`,
+          detail: { token, ticker },
+          once: true,
+        });
+      continue;
+    }
+    const left = steps.checkedDaysLeft(check, now);
+    if (left > LIST_NOTICE_DAYS) continue;
+    const detail = { token, ticker, checkedUntil: check.checkedUntil, source: check.source };
+    if (left >= 0)
+      out.push({
+        code: "stepListEnds",
+        key: `stepListEnds:${token}:${today}`,
+        msg: `the ex-days of ${ticker} are checked only until ${check.checkedUntil}`,
+        detail,
+        once: true,
+      });
+    else
+      out.push({
+        code: "stepListEnded",
+        key: `stepListEnded:${token}:${today}`,
+        msg: `the ex-days of ${ticker} were checked until ${check.checkedUntil}, and that has passed: a dividend or split step would come without an alert`,
+        detail,
+        once: true,
+      });
+  }
+  return out;
+}
 
 /** The states read from the tokens; null: this one did not answer. */
 export type StepStates = ReadonlyMap<Address, steps.StepState | null>;

@@ -55,6 +55,21 @@ describe("keeper --check", () => {
       expect([...x.asked].filter((m) => /send|Transaction|getLogs/.test(m))).toEqual([]);
   }, 30_000);
 
+  test("a stock without a date in the list of ex-days is a fault on the live chain", async () => {
+    const nvda = "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec";
+    const known = await check(env({ TOKENS: nvda }), "4663");
+    expect([known.missing, known.code]).toEqual([[], 0]);
+    expect(known.out).toMatch(/the known ex-days of TOKENS \(NVDA until \d{4}-\d\d-\d\d\)/);
+    const other = `0x${"12".repeat(20)}`;
+    const r = await check(env({ TOKENS: `${nvda},${other}` }), "4663");
+    expect([r.missing.length, r.code]).toEqual([1, 1]);
+    expect(r.missing[0]).toContain(other);
+    expect(r.missing[0]).not.toContain(nvda);
+    // The test network has tokens of its own.
+    a.chainId = b.chainId = 31337;
+    expect((await check(env({ TOKENS: other }), "31337")).missing).toEqual([]);
+  }, 30_000);
+
   test("no heartbeat is a notice and no fault; one that is set is never shown", async () => {
     const none = await check(env(), "4663");
     expect(none.out).toContain("  notice   no heartbeat: without HEARTBEAT_URL nobody outside");

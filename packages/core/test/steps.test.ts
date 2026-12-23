@@ -47,6 +47,39 @@ describe("the list of known ex-days", () => {
   });
 });
 
+describe("how far the list was checked", () => {
+  const text = (path: string) => readFileSync(join(ROOT, path), "utf8");
+  test("every stock of the launch has a date and a source, under its own token", () => {
+    const { assets } = JSON.parse(text("infra/launch/manifest.example.json")) as {
+      assets: Record<string, { token: string }>;
+    };
+    for (const [ticker, { token }] of Object.entries(assets)) {
+      const check = steps.stepCheckOf(token.toUpperCase().replace("0X", "0x"));
+      expect([ticker, check?.ticker]).toEqual([ticker, ticker]);
+    }
+    const env = text("infra/shared-host/production/production.env.example");
+    const tokens = /^TOKENS=(.+)$/m.exec(env)?.[1]?.trim().split(",") ?? [];
+    expect(tokens.length).toBeGreaterThan(0);
+    for (const t of tokens) expect([t, steps.stepCheckOf(t) !== undefined]).toEqual([t, true]);
+  });
+  test("each entry is well formed, once per token, and every ex-day belongs to a checked stock", () => {
+    for (const c of steps.STEP_CHECKS) {
+      expect(calendar.isoOf(calendar.dayIdOf(c.checkedUntil))).toBe(c.checkedUntil);
+      expect(c.source).toStartWith("https://");
+    }
+    const tokens = steps.STEP_CHECKS.map((c) => c.token.toLowerCase());
+    expect(new Set(tokens).size).toBe(tokens.length);
+    for (const e of steps.EX_DAYS) expect(tokens).toContain(e.token.toLowerCase());
+  });
+  test("the days left: 0 on the last day, then below", () => {
+    const c = { ...(steps.STEP_CHECKS[0] as steps.StepCheck), checkedUntil: "2027-02-26" };
+    const end = calendar.dayIdOf("2027-02-27") * 86_400;
+    expect(steps.checkedDaysLeft(c, end - 1)).toBe(0);
+    expect(steps.checkedDaysLeft(c, end)).toBe(-1);
+    expect(steps.checkedDaysLeft(c, end - 15 * 86_400)).toBe(14);
+  });
+});
+
 describe("stepAhead", () => {
   test("NVDA's recorded step: unseen on the token at its listing, held by the list, free after it", () => {
     const [before, after] = [read(recorded.listing), read(recorded.settlement)];
