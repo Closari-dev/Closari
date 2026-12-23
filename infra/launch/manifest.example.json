@@ -67,11 +67,12 @@
     "externalReview": { "accepted": "launch without an external review", "by": "REPLACE", "date": "REPLACE" },
     "replay": { "reportHash": "REPLACE", "windowEnd": "REPLACE", "by": "REPLACE", "date": "REPLACE" },
     "realWalletTest": { "by": "REPLACE", "date": "REPLACE" },
-    "hostSwitchOver": { "by": "REPLACE", "date": "REPLACE" }
+    "hostSwitchOver": { "by": "REPLACE", "date": "REPLACE" },
+    "reducedOperations": { "spareKeeper": "launch without a spare keeper", "by": "REPLACE", "date": "REPLACE" }
   },
   "service": {
     "host": "shared",
-    "hotSpare": "REPLACE",
+    "hotSpare": null,
     "domains": { "site": "REPLACE", "api": "REPLACE", "mcp": "REPLACE" },
     "rpcProviders": { "primary": "REPLACE", "secondary": "REPLACE" },
     "walletConnectProjectIdEnv": "VITE_WALLETCONNECT_PROJECT_ID",
@@ -89,7 +90,7 @@
       "dailyGasWei": "5000000000000000",
       "fundingWei": "10000000000000000"
     },
-    "keeper": { "fundingWei": "100000000000000000", "spareFundingWei": "REPLACE" }
+    "keeper": { "fundingWei": "100000000000000000", "spareFundingWei": null }
   },
   "launchDate": "2026-12-28"
 }

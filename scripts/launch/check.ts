@@ -16,6 +16,7 @@ import { buildFolder, buildPlain } from "./forge.ts";
 import type { CompleteManifest } from "./input.ts";
 import { licenceHeaders, licenceProblem, licenceText, readFrozen, sourcesHash } from "./licence.ts";
 import {
+  acceptedNotices,
   depositorOf,
   isPlaceholder,
   type LaunchManifest,
@@ -37,6 +38,8 @@ export type Finding = {
   problem: string | null;
   owner: "team" | "tooling";
   later?: boolean;
+  /** The launch goes without it, and somebody has accepted that. */
+  notice?: string;
 };
 const item = (name: string, owner: Finding["owner"], problem: string | null): Finding => ({
   // Part of it can be what a service has answered.
@@ -141,6 +144,9 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
       bands.length
         ? `they state a tie band of 0.5%, and ${bands.map(([t]) => t).join(", ")} has another one`
         : null,
+    ),
+    ...acceptedNotices(m).map(
+      ({ item: name, notice }): Finding => ({ ...item(name, "team", null), notice }),
     ),
     item("replay", "team", replayProblem(m, world.reports, world.contractsTrees)),
     item("licence", "team", licenceOf(m, world)),
@@ -358,11 +364,17 @@ export async function serviceFindings(
 }
 
 /** What only a person can see. Each question is answered with "yes" when it is so. */
-export const QUESTIONS: readonly [name: string, owner: Finding["owner"], question: string][] = [
+type Question = [name: string, owner: Finding["owner"], question: string];
+/** What the manifest says is missing is a notice, and nobody is asked to confirm that it is there. */
+export const questionsOf = ({ service }: Pick<LaunchManifest, "service">): Question[] => [
   [
     "host",
     "team",
-    "On the host, `switch-to-mainnet.sh --dry-run` named nothing MISSING, and a backup is younger than 26 hours",
+    service.backupTarget === null
+      ? "On the host, `switch-to-mainnet.sh --dry-run` named nothing MISSING but the backup"
+      : service.backupTarget.startsWith("pull")
+        ? "On the host, `switch-to-mainnet.sh --dry-run` named nothing MISSING, a backup is younger than 26 hours, and its line `Last fetch:` shows a time in the last 3 days"
+        : "On the host, `switch-to-mainnet.sh --dry-run` named nothing MISSING, and a backup is younger than 26 hours",
   ],
   [
     "alerts",
@@ -374,15 +386,22 @@ export const QUESTIONS: readonly [name: string, owner: Finding["owner"], questio
     "team",
     "The uptime provider asks for the status page and has reported no fault",
   ],
-  [
-    "spare keeper",
-    "team",
-    "The spare keeper is ready on other infrastructure, with a key of its own and ETH, or the team launches without one",
-  ],
+  ...(service.hotSpare === null
+    ? []
+    : [
+        [
+          "spare keeper",
+          "team",
+          "The spare keeper is ready on other infrastructure, with a key of its own and ETH",
+        ] satisfies Question,
+      ]),
   ["wallets", "team", "The keeper and the relayer have their ETH on chain 4663"],
 ];
-export const personFindings = (ask: (question: string) => string | null): Finding[] =>
-  QUESTIONS.map(([name, owner, question]) =>
+export const personFindings = (
+  m: Pick<LaunchManifest, "service">,
+  ask: (question: string) => string | null,
+): Finding[] =>
+  questionsOf(m).map(([name, owner, question]) =>
     item(
       name,
       owner,
@@ -403,7 +422,8 @@ export function report(findings: readonly Finding[]): { lines: string[]; passed:
   return {
     passed: now.length === 0,
     lines: [
-      ...findings.filter((f) => f.problem === null).map((f) => `ok   ${f.item}`),
+      ...findings.filter((f) => f.problem === null && !f.notice).map((f) => `ok   ${f.item}`),
+      ...findings.filter((f) => f.notice).map((f) => `NOTICE ${f.item}: ${f.notice}`),
       ...(now.length ? ["", `NOT YET: ${now.length} open`, ...now.map(line)] : []),
       ...(later.length ? ["", "needed later, not for the launch day:", ...later.map(line)] : []),
       "",
@@ -448,7 +468,7 @@ if (import.meta.main) {
           ...(await serviceFindings(manifest, {
             freeCash: () => client.readContract({ ...pool, functionName: "freeCash" }),
           })),
-          ...personFindings(ask),
+          ...personFindings(manifest, ask),
         );
       }
       const { lines, passed } = report(findings);

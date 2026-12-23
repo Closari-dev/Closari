@@ -383,11 +383,28 @@ Setup, after `prepare-mainnet.sh` (which installs the units and `/etc/closari/ba
 
    What went wrong is in `journalctl -u closari-backup@nightly -n 30`.
 
+**Without another host that is always on: `BACKUP_TARGET=pull`.** The same encrypted files stay on this host, the newest 14 nightly and 8 weekly ones, and another computer fetches them whenever it is on. This is the weaker way: **if the host's disk dies, everything since the last fetch is lost for good.** That is the API keys, their stake links, the trade intents and the relays; positions, money and results are on the chain. `switch-to-mainnet.sh` says so, with the time of the last fetch, before it asks for the chain id. Each night the host looks at that time, and after 3 days without a fetch it posts `backupNotFetched` (warn) to the backup's webhook, every night until somebody comes. Steps 1 and 5 above stay, `rsync` and steps 2 to 4 are not needed. Instead:
+
+1. On the computer that fetches, a key for this only: `ssh-keygen -t ed25519 -f ~/.ssh/closari_fetch`. It needs no passphrase to run by itself, and whoever steals it gets encrypted files. The public half goes to the operator of the host.
+2. On the host: `sudo /opt/closari-mainnet/repo/infra/backup/allow-fetch.sh < closari_fetch.pub`. It makes the user `closari-fetch`, ties the key to `serve.sh`, and sets `BACKUP_TARGET=pull`. That key can list the backups, read them, and say "done". It gets no shell, no other file, no sftp and no forwarding, and it can delete nothing. sshd's configuration is not touched; if it lets only some users in, the script says so.
+3. On the other computer, once: `ssh -i ~/.ssh/closari_fetch closari-fetch@<host> list`. Compare the fingerprint that ssh shows with the one that step 2 printed.
+4. Fetch, by hand or once a day. Each file's size and SHA-256 are checked; nothing is deleted, there or here.
+
+       powershell -ExecutionPolicy RemoteSigned -File infra\backup\fetch.ps1 -From closari-fetch@<host> -To <folder>     # Windows
+       infra/backup/fetch.sh closari-fetch@<host> <folder>                                                            # Linux, macOS
+
+   On Windows once a day, and as soon as possible when the computer was off, in PowerShell:
+
+       $a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy RemoteSigned -File "<repo>\infra\backup\fetch.ps1" -From closari-fetch@<host> -To "<folder>"'
+       Register-ScheduledTask -TaskName 'Closari backups' -Action $a -Trigger (New-ScheduledTaskTrigger -Daily -At 12:00) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
+
+   Keep the private `age` key somewhere else than these files, or have a second copy of it: with both on one disk, that disk is enough to read every backup, and losing it loses both.
+
 Restore. The key stays on the computer it is on, and the dump goes through a pipe:
 
     age -d -i closari-backup.key <file> | ssh <host> sudo /opt/closari-mainnet/repo/infra/backup/restore.sh <weekly|nightly> closari-mainnet-postgres closari
 
-- **The API's tables only** (the usual case on a new host): `prepare-mainnet.sh` makes an empty, migrated database; restore the nightly backup into it, then start the indexer, which reads the chain again from `START_BLOCK`. That needs an archive RPC. Settings that live in `service_state` start anew: pause the relay again if it was paused.
+- **The API's tables only** (the usual case on a new host): `prepare-mainnet.sh` makes an empty, migrated database; restore the nightly backup into it, then start the indexer, which reads the chain again from `START_BLOCK`. That needs an archive RPC. Settings that live in `api_state` start anew: pause the relay again if it was paused.
 - **Everything:** restore the weekly backup beside the database that is there, as `closari_restored` (the last word of the command above; `restore.sh` creates it). Nothing is dropped, and the old database stays until the new one has proven itself. When it is complete:
 
        sudo systemctl stop closari-mainnet-keeper closari-mainnet-mcp closari-mainnet-api closari-mainnet-indexer

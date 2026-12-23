@@ -1,6 +1,7 @@
 import { poolCopy } from "@closari/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Hex } from "viem";
+import type { Quote } from "../live/api/types.ts";
 import {
   afterError,
   buyInput,
@@ -10,9 +11,13 @@ import {
   INTENT_POLL_MS,
   type IntentAnswer,
   intentAnswer,
+  PAST_LIMIT,
+  pastLimit,
   priceAfter,
+  quoteRequest,
   refusalText,
   relayPathText,
+  reviewLimit,
   type SignedBuy,
   type SignedState,
   sellInput,
@@ -108,7 +113,7 @@ export default function ReviewDialog({
   /** Fetch a new quote. */
   onStale(): void;
 }) {
-  const { api, cfg, contracts, flowDeps, geo, pushStep, reader, status } = useLive();
+  const { api, cfg, contracts, flowDeps, geo, pushStep, reader, status, wallet } = useLive();
   const modal = useRef<HTMLDialogElement | null>(null);
   const inFlight = useRef(false);
   const [running, setRunning] = useState(false);
@@ -122,6 +127,8 @@ export default function ReviewDialog({
   // The site's own receipt check of a relay order the API reports mined (B7, §6.4): per phase and hash.
   const [proof, setProof] = useState<{ phase: Phase; hash: Hex; result: FillProof } | null>(null);
   const proofStarted = useRef<{ phase: Phase; hash: Hex } | null>(null);
+  // The quote asked for when this review opened; null when it did not come.
+  const [fresh, setFresh] = useState<{ item: ReviewItem; q: Quote | null } | null>(null);
   const relayAllowed = !!status?.relay.enabled && !status.relay.paused;
 
   // A new review starts clean; closing (item null) also stops any intent polling below.
@@ -138,6 +145,26 @@ export default function ReviewDialog({
     if (item && !el.open) el.showModal();
     else if (!item && el.open) el.close();
   }, [item]);
+
+  // The prices of this moment, for the numbers on the review. The limit stays the ticket's, and the order asks the chain
+  // for the price once more, so nothing waits for this.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per review
+  useEffect(() => {
+    if (!item) return;
+    let alive = true;
+    const { r, view } = item;
+    const account = wallet.status === "connected" ? wallet.account : null;
+    const show = (q: Quote | null) => {
+      if (alive && !inFlight.current) setFresh({ item, q });
+    };
+    api.quote(view.address, quoteRequest({ ...r, account })).then(
+      (a) => show(a.data),
+      () => show(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [item, api]);
 
   const mine = phase.kind === "signed" ? intentAnswer(answer, phase.signed.intentId) : null;
   const toProve =
@@ -242,7 +269,10 @@ export default function ReviewDialog({
   }
   const { r, view } = item;
   const buying = r.side === "buy";
-  const q = r.quote;
+  const now = fresh?.item === item ? fresh : null;
+  const q = now?.q ?? r.quote;
+  const late = now !== null && now.q === null;
+  const limit = reviewLimit(r.side, r);
   const after = priceAfter(q);
 
   const onStep = (s: TxStep) => {
@@ -330,6 +360,7 @@ export default function ReviewDialog({
     ["Price after (computed off-chain)", after === null ? "—" : wadToCents(after)],
     ["Fee included", formatUsdg(BigInt(q.fee))],
     [buying ? "Total cost" : "Net proceeds", formatUsdg(BigInt(q.total))],
+    [buying ? "Most you pay at your limit" : "Least you get at your limit", formatUsdg(limit)],
   ];
   if (buying) lines.push(["Payout if correct", formatUsdg(r.shares)]);
   const path =
@@ -397,6 +428,13 @@ export default function ReviewDialog({
         )}
       </div>
     );
+  } else if (!running && pastLimit(r.side, BigInt(q.total), limit)) {
+    body = (
+      <div className="live-desk-refusal" role="alert">
+        <p>{PAST_LIMIT}</p>
+        {endButtons}
+      </div>
+    );
   } else {
     body = (
       <button type="button" className="ticket-cta" disabled={running} onClick={confirm}>
@@ -417,7 +455,10 @@ export default function ReviewDialog({
       aria-labelledby="live-review-title"
     >
       <div className="modal-top">
-        <p className="eyebrow">Order preview / Quote at block {q.block}</p>
+        <p className="eyebrow">
+          Order preview / Quote at block {q.block}
+          {late ? ", a little old" : ""}
+        </p>
         <button type="button" aria-label="Close review" disabled={running} onClick={close}>
           <Icon name="close" />
         </button>

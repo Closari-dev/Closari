@@ -68,6 +68,9 @@ export const MAX_BUDGET = BigInt(lmsr.Dec.ln(2).mul(CORE.B_MAX.toString()).floor
 
 /** The words with which the team accepts a launch without an external review (M9 H8). */
 export const NO_REVIEW = "launch without an external review";
+/** And for what the operation can lack at the launch. The manifest says it with null, and somebody accepts it by name. */
+export const NO_SPARE = "launch without a spare keeper";
+export const NO_BACKUP = "launch without an off-host backup";
 
 // ---------------------------------------------------------------------------------------------------------- shape
 
@@ -301,10 +304,22 @@ export const manifestSchema = section({
     }),
     realWalletTest: signed("the test run with real wallets", {}),
     hostSwitchOver: signed("the rehearsed switch-over of the shared host", {}),
+    reducedOperations: signed("a launch without a spare keeper or an off-host backup", {
+      spareKeeper: open(z.literal(NO_SPARE), `must be "${NO_SPARE}"`)
+        .optional()
+        .describe("goes with service.hotSpare: null and service.keeper.spareFundingWei: null"),
+      backup: open(z.literal(NO_BACKUP), `must be "${NO_BACKUP}"`)
+        .optional()
+        .describe("goes with service.backupTarget: null"),
+    })
+      .optional()
+      .describe("only when something is missing at the launch"),
   }),
   service: section({
     host: open(z.literal("shared"), 'must be "shared"').describe("where the services run"),
-    hotSpare: text.describe("host of the spare keeper, on separate infrastructure"),
+    hotSpare: text
+      .nullable()
+      .describe("host of the spare keeper, on separate infrastructure; null when there is none"),
     domains: section({
       site: host.describe("the site's host name"),
       api: host.describe("the API's host name"),
@@ -321,7 +336,9 @@ export const manifestSchema = section({
       onCall: text.describe("the on-call channel behind the critical webhook"),
       uptimeProvider: text.describe("the service that watches the public endpoints"),
     }),
-    backupTarget: text.describe("the off-host store for encrypted backups"),
+    backupTarget: text
+      .nullable()
+      .describe("the off-host store for encrypted backups; null when there is none"),
     relayer: section({
       perAccountDay: whole(1).describe("relayed trades per account and day"),
       dailyMax: whole(1).describe("relayed trades per day"),
@@ -331,7 +348,9 @@ export const manifestSchema = section({
     }),
     keeper: section({
       fundingWei: funds.describe("ETH the keeper starts with, wei"),
-      spareFundingWei: funds.describe("ETH the spare keeper starts with, wei"),
+      spareFundingWei: funds
+        .nullable()
+        .describe("ETH the spare keeper starts with, wei; null without a spare keeper"),
     }),
   }),
   launchDate: date.describe("launch day D, a full trading day"),
@@ -942,6 +961,56 @@ function checkSignoffs({ signoffs, launchDate }: LaunchManifest, { team, tooling
     );
 }
 
+/** What the operation lacks is said twice, by a null and by a named acceptance, and the two have to agree. */
+function checkOperations({ signoffs, service }: LaunchManifest, { team }: Collector) {
+  const { reducedOperations: accepted } = signoffs;
+  const { hotSpare, backupTarget, keeper } = service;
+  if ((hotSpare === null) !== (keeper.spareFundingWei === null))
+    team(
+      "service.keeper.spareFundingWei",
+      "and service.hotSpare go together: both have a value, or both are null",
+    );
+  const agree = (item: string, isMissing: boolean, words: string, key: string, has: boolean) => {
+    if (isMissing && !has)
+      team(
+        item,
+        `is null: put it in, or accept it in signoffs.reducedOperations.${key}: "${words}"`,
+      );
+    if (!isMissing && has)
+      team(`signoffs.reducedOperations.${key}`, `says "${words}", and ${item} is not null`);
+  };
+  const [spare, backup] = [accepted?.spareKeeper, accepted?.backup];
+  agree("service.hotSpare", hotSpare === null, NO_SPARE, "spareKeeper", spare !== undefined);
+  agree("service.backupTarget", backupTarget === null, NO_BACKUP, "backup", backup !== undefined);
+  if (accepted && spare === undefined && backup === undefined)
+    team("signoffs.reducedOperations", "accepts nothing: name what is missing, or leave it out");
+}
+
+/** What the launch goes without, and who has accepted it, once the manifest has nothing against it. */
+export function acceptedNotices(m: LaunchManifest): { item: string; notice: string }[] {
+  const { reducedOperations: accepted } = m.signoffs;
+  if (!accepted) return [];
+  const who = `Accepted by ${isPlaceholder(accepted.by) ? "nobody yet" : accepted.by}, ${isPlaceholder(accepted.date) ? "without a date" : accepted.date}`;
+  return [
+    ...(accepted.spareKeeper
+      ? [
+          {
+            item: "spare keeper",
+            notice: `there is none. If the host fails, somebody has to settle by hand within two hours of the bell, and list the next day. ${who}`,
+          },
+        ]
+      : []),
+    ...(accepted.backup
+      ? [
+          {
+            item: "backup",
+            notice: `there is none outside the host. If the host is lost, the API keys, their stake links, the trade intents and the relays are lost. ${who}`,
+          },
+        ]
+      : []),
+  ];
+}
+
 const TABLE = `core's calendar table (${calendar.COVERED_FROM} to ${calendar.COVERED_TO})`;
 const inTable = (from: string, to: string): boolean =>
   from >= calendar.COVERED_FROM && to <= calendar.COVERED_TO;
@@ -1030,6 +1099,7 @@ export function manifestProblems(m: LaunchManifest): Problem[] {
     checkAssets,
     checkCanary,
     checkSignoffs,
+    checkOperations,
     checkCalendar,
   ])
     check(m, collect);
@@ -1137,6 +1207,7 @@ function check(path: string, print: (line: string) => void): number {
   const all = manifestProblems(manifest);
   const problems = all.filter((p) => !p.later);
   const later = all.filter((p) => p.later);
+  for (const { item, notice } of acceptedNotices(manifest)) print(`NOTICE ${item}: ${notice}`);
   for (const p of problems) print(problemLine(p));
   if (later.length) print("needed later, not for the launch day:");
   for (const p of later) print(problemLine(p));

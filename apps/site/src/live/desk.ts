@@ -26,7 +26,7 @@ import {
 } from "./markets.ts";
 import { type BuyInput, RelayRefused, type SellInput, type SignedBuy } from "./tx/flows.ts";
 import { GuardError } from "./tx/guard.ts";
-import { clampSlippage, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
+import { clampSlippage, maxTotalFor, minNetFor, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
 import { TxError, UNKNOWN_TEXT } from "./tx/send.ts";
 
 export const FORMATS: readonly Format[] = ["Strike", "Range"];
@@ -289,6 +289,18 @@ export const CONTRACTS_LOADING = "Reading contract addresses from the network…
 export const CONTRACTS_ERROR = "Contract addresses could not be read from the network.";
 export const POSITIONS_LOADING = "Reading your positions…";
 
+/** The API asks for patience (429). The quote is asked for again soon, so this is never an error on the ticket. */
+export const isLate = (e: unknown): boolean => e instanceof ApiError && e.code === "RATE_LIMITED";
+
+/** The line under the quote. */
+export function quoteNote(q: Pick<Quote, "block"> | null, late: boolean): string {
+  if (q)
+    return late
+      ? `Quote at block ${q.block}, a little old. A new one is on its way.`
+      : `Quote at block ${q.block}`;
+  return late ? "The quote is late. It is on its way." : "Fetching a quote…";
+}
+
 export type ReasonInput = {
   side: "buy" | "sell";
   /** Connected and on the configured chain. */
@@ -323,7 +335,7 @@ export function ticketReason(i: ReasonInput): string | null {
   if (i.blockTs !== null && i.blockTs >= i.haltTs) return HALTED;
   if (i.side === "buy" && i.market !== "ok") return i.market === "loading" ? CHECKING : UNREAD;
   if (i.shares === null) return BAD_SHARES;
-  if (i.quoteError) return errorText(i.quoteError);
+  if (i.quoteError && !isLate(i.quoteError)) return errorText(i.quoteError);
   if (i.side === "sell") {
     if (i.held === null) return POSITIONS_LOADING;
     if (i.shares > i.held) return `You hold ${formatShares(i.held)} shares of this outcome.`;
@@ -562,6 +574,18 @@ type Reviewed = {
   quote: Pick<Quote, "total">;
   slippageBps: number;
 };
+
+export const PAST_LIMIT = "The price has moved past your limit. Review a new quote.";
+
+/** The most that a reviewed buy pays, or the least that a sell brings: from the quote on the ticket, as in the flows. */
+export function reviewLimit(side: "buy" | "sell", r: Pick<Reviewed, "quote" | "slippageBps">) {
+  const total = BigInt(r.quote.total);
+  return side === "buy" ? maxTotalFor(total, r.slippageBps) : minNetFor(total, r.slippageBps);
+}
+
+/** Whether a newer quote's total no longer fits the limit. */
+export const pastLimit = (side: "buy" | "sell", total: bigint, limit: bigint): boolean =>
+  side === "buy" ? total > limit : total < limit;
 
 /** A reviewed buy → the flow input; the outcome stays the on-chain index the ticket picked. */
 export function buyInput(view: MarketView, r: Reviewed, relayAllowed: boolean): BuyInput {

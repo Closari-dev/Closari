@@ -1440,6 +1440,63 @@
             "date"
           ],
           "additionalProperties": false
+        },
+        "reducedOperations": {
+          "description": "only when something is missing at the launch",
+          "type": "object",
+          "properties": {
+            "spareKeeper": {
+              "description": "goes with service.hotSpare: null and service.keeper.spareFundingWei: null",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "launch without a spare keeper"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ]
+            },
+            "backup": {
+              "description": "goes with service.backupTarget: null",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "launch without an off-host backup"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ]
+            },
+            "by": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "who signed off a launch without a spare keeper or an off-host backup"
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                }
+              ],
+              "description": "date of the sign-off of a launch without a spare keeper or an off-host backup"
+            }
+          },
+          "required": [
+            "by",
+            "date"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1472,10 +1529,17 @@
           "description": "where the services run"
         },
         "hotSpare": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200,
-          "description": "host of the spare keeper, on separate infrastructure"
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "host of the spare keeper, on separate infrastructure; null when there is none"
         },
         "domains": {
           "type": "object",
@@ -1613,10 +1677,17 @@
           "additionalProperties": false
         },
         "backupTarget": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200,
-          "description": "the off-host store for encrypted backups"
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the off-host store for encrypted backups; null when there is none"
         },
         "relayer": {
           "type": "object",
@@ -1718,15 +1789,22 @@
             "spareFundingWei": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "pattern": "^[1-9][0-9]{0,27}$"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,27}$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                    }
+                  ]
                 },
                 {
-                  "type": "string",
-                  "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+                  "type": "null"
                 }
               ],
-              "description": "ETH the spare keeper starts with, wei"
+              "description": "ETH the spare keeper starts with, wei; null without a spare keeper"
             }
           },
           "required": [

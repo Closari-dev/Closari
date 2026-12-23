@@ -311,6 +311,24 @@ run_script prepare-mainnet.sh ''
 [ "$CODE" = 1 ]; ok "a systemd that says nothing is no proof that it is stopped" $?
 rm /tmp/systemd-silent
 
+# ---- pull mode: prepare keeps the folder's rights, and the switch says what is at stake
+ready_host
+groupadd -f closari-fetch
+chgrp closari-fetch /var/backups/closari
+chmod 2750 /var/backups/closari
+sed -i 's/^BACKUP_TARGET=.*/BACKUP_TARGET=pull/' $E/backup.env
+run_script prepare-mainnet.sh ''
+[ "$(stat -c '%U:%G:%a' /var/backups/closari)" = root:closari-fetch:2750 ]; ok "prepare leaves the backup folder readable for the one who fetches" $?
+run_script switch-to-mainnet.sh no
+has "the switch says that the copies are on this disk only" "Last fetch: never."
+has "and what is lost with it" "is lost for good: API keys"
+mkdir -p /var/lib/closari-fetch/state
+echo x >/var/lib/closari-fetch/state/last-fetch
+run_script switch-to-mainnet.sh 4663
+ok "and goes on with it" "$CODE"
+has "with the time of the last fetch" "Last fetch: 20"
+rm -r /var/lib/closari-fetch /var/backups/closari
+
 # ---- before the contracts exist: everything but the site
 fresh_host
 checkout

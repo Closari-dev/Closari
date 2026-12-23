@@ -8,7 +8,7 @@ import {
   offlineFindings,
   parseCheck,
   personFindings,
-  QUESTIONS,
+  questionsOf,
   type Report,
   readOffline,
   replayProblem,
@@ -89,6 +89,21 @@ describe("before the deploy", () => {
       ...["replay", "prediction"],
     ]);
     expect(report(findings).passed).toBe(false);
+  });
+
+  test("what the team goes without is a notice with the name, and holds nothing back", async () => {
+    const findings = await offlineFindings(world());
+    const { lines, passed } = report(findings);
+    expect(passed).toBe(true);
+    const notices = lines.filter((l) => l.startsWith("NOTICE"));
+    expect(notices).toEqual([expect.stringMatching(/^NOTICE spare keeper: .*Accepted by Example/)]);
+    expect(lines).not.toContain("ok   spare keeper");
+    const raw = manifest((m) => {
+      delete m.signoffs.reducedOperations;
+    });
+    const refused = report(await offlineFindings(world({ manifest: raw })));
+    expect(refused.passed).toBe(false);
+    expect(refused.lines.join()).toContain("service.hotSpare: is null");
   });
 
   test("each other item is refused on its own", async () => {
@@ -337,15 +352,26 @@ describe("before listing starts", () => {
     const asked: string[] = [];
     const answers = (answer: string | null) =>
       open(
-        personFindings((question) => {
+        personFindings(m, (question) => {
           asked.push(question);
           return answer;
         }),
       ).length;
     expect(answers(" Yes ")).toBe(0);
     for (const other of [null, "", "y", "no", "yes?"])
-      expect(answers(other)).toBe(QUESTIONS.length);
+      expect(answers(other)).toBe(questionsOf(m).length);
     expect(asked[0]).toContain("MISSING");
+    // Nobody is asked to confirm what the manifest says is missing.
+    const names = (hotSpare: string | null, backupTarget: string | null) =>
+      questionsOf({ service: { ...m.service, hotSpare, backupTarget } }).map(([name]) => name);
+    expect(names(null, "x")).toEqual(["host", "alerts", "outside watch", "wallets"]);
+    expect(names("x", "x")).toContain("spare keeper");
+    const host = (backupTarget: string | null) =>
+      questionsOf({ service: { ...m.service, backupTarget } })[0]?.[2];
+    expect(host("x")).toContain("younger than 26 hours");
+    expect(host("x")).not.toContain("Last fetch:");
+    expect(host("pull: fetched daily by the team's computer")).toContain("Last fetch:");
+    expect(host(null)).toEndWith("nothing MISSING but the backup");
   });
 });
 
