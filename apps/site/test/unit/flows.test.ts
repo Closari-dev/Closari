@@ -470,6 +470,17 @@ describe("buy", () => {
     expect(h.writes).toEqual([]);
   });
 
+  test("a relay refusal keeps the API's details", async () => {
+    const details = { reason: "noCountry" };
+    const h = harness({
+      relay: () => Promise.reject(new ApiError("GEO_BLOCKED", 451, "", details)),
+    });
+    await expect(buy(h.d, buyInput, h.onStep)).rejects.toMatchObject({
+      code: "GEO_BLOCKED",
+      details,
+    });
+  });
+
   test("a receipt wait that fails after relay keeps the hash and is unknown", async () => {
     const h = harness({ receiptFails: true });
     const err = await buy(h.d, buyInput, h.onStep).catch((e) => e);

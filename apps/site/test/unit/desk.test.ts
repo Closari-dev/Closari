@@ -20,7 +20,6 @@ import {
   feeShare,
   fillToProve,
   flowErrorText,
-  GEO_BUY,
   guardText,
   HALTED,
   historyQuery,
@@ -71,6 +70,7 @@ import {
   USED_TEXT,
   withLive,
 } from "../../src/live/desk.ts";
+import { NO_COUNTRY_BUY, REGION_BUY } from "../../src/live/geo.ts";
 import { RelayRefused } from "../../src/live/tx/flows.ts";
 import { GuardError } from "../../src/live/tx/guard.ts";
 import { TxError } from "../../src/live/tx/send.ts";
@@ -390,7 +390,7 @@ describe("ticketReason", () => {
     walletReady: true,
     contracts: "ready",
     market: "ok",
-    geoAllowsBuy: true,
+    geoBuy: null,
     state: "TRADING",
     blockTs: 100,
     haltTs: 200,
@@ -417,7 +417,7 @@ describe("ticketReason", () => {
       ...ok,
       walletReady: false,
       contracts: "error",
-      geoAllowsBuy: false,
+      geoBuy: REGION_BUY,
       state: "VOIDED",
       blockTs: 300,
       shares: null,
@@ -428,9 +428,10 @@ describe("ticketReason", () => {
     expect(ticketReason(i)).toBe(CONTRACTS_ERROR);
     expect(ticketReason({ ...i, contracts: "loading" })).toBe(CONTRACTS_LOADING);
     i = { ...i, contracts: "ready" };
-    expect(ticketReason(i)).toBe(GEO_BUY);
+    expect(ticketReason(i)).toBe(REGION_BUY);
+    expect(ticketReason({ ...i, geoBuy: NO_COUNTRY_BUY })).toBe(NO_COUNTRY_BUY);
     expect(ticketReason({ ...i, side: "sell" })).toBe(NOT_TRADING); // geo never blocks a sell
-    i = { ...i, geoAllowsBuy: true };
+    i = { ...i, geoBuy: null };
     expect(ticketReason(i)).toBe(NOT_TRADING);
     i = { ...i, state: "TRADING" };
     expect(ticketReason(i)).toBe(HALTED);
@@ -581,6 +582,12 @@ describe("refusals and errors", () => {
     expect(refusalText("RELAY_FEE_CAP")).toBe(
       "Network fees are above the relay's limit right now. Try again later, or send from your wallet.",
     );
+    expect(refusalText("GEO_BLOCKED", { reason: "noCountry" })).toBe(NO_COUNTRY_BUY);
+    // The day's number of orders, and five failed ones in a row.
+    for (const details of [{ perDay: 20 }, { revertsInARow: 5 }, undefined])
+      expect(refusalText("RELAY_ACCOUNT_CAP", details)).toBe(
+        "Gas-free orders are off for this account until midnight UTC. Send from your wallet instead.",
+      );
     expect(refusalText("UNKNOWN")).toBe("The request could not be completed.");
   });
   test("signed order window is chain time, strictly before the deadline", () => {
@@ -609,7 +616,10 @@ describe("refusals and errors", () => {
     expect(
       flowErrorText(new TxError("revert", "Halted", "Trading has ended for this market.")),
     ).toBe("Trading has ended for this market.");
-    expect(flowErrorText(new ApiError("GEO_BLOCKED", 451, ""))).toBe(GEO_BUY);
+    expect(flowErrorText(new ApiError("GEO_BLOCKED", 451, ""))).toBe(REGION_BUY);
+    const reason = (r: string) => new ApiError("GEO_BLOCKED", 451, "", { reason: r });
+    expect(flowErrorText(reason("country"))).toBe(REGION_BUY);
+    expect(flowErrorText(reason("noCountry"))).toBe(NO_COUNTRY_BUY);
     expect(flowErrorText(new Error("x"))).toBe("The request could not be completed.");
   });
 });

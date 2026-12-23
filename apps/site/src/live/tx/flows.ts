@@ -224,6 +224,8 @@ export class RelayRefused extends Error {
     readonly signed: SignedBuy,
     readonly code: string,
     readonly txHash: Hex | null,
+    /** The API's details of the refusal. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(
       "The relay did not confirm this signed order. You can send it from your wallet until it expires.",
@@ -371,7 +373,7 @@ async function relayBuy(
       block: null,
       error: maybe ? UNKNOWN_TEXT : "The relay refused this order.",
     });
-    throw new RelayRefused(signed, code, null);
+    throw new RelayRefused(signed, code, null, e instanceof ApiError ? e.details : undefined);
   }
   try {
     await waitForHash(d, txHash, relay.label, onStep, {

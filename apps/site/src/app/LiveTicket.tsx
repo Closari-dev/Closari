@@ -25,7 +25,7 @@ import {
   parseWholeShares,
   wadToCents,
 } from "../live/format.ts";
-import { allows } from "../live/geo.ts";
+import { geoBlockedText } from "../live/geo.ts";
 import { type MarketView, outcomeButtons } from "../live/markets.ts";
 import { maxTotalFor, SLIPPAGE_MAX_BPS, SLIPPAGE_MIN_BPS } from "../live/tx/order.ts";
 import { ExecutionPreview } from "../MarketInstruments.jsx";
@@ -199,7 +199,7 @@ export default function LiveTicket({
     walletReady: wallet.status === "connected" && onRightChain,
     market: check,
     contracts: contracts ? "ready" : contractsError ? "error" : "loading",
-    geoAllowsBuy: allows(geo, "buy"),
+    geoBuy: geoBlockedText(geo, "buy"),
     state: view.state,
     blockTs: clock,
     haltTs: view.haltTs,

@@ -51,6 +51,7 @@ type Phase =
       signed: SignedBuy;
       source: "relay" | "wallet";
       code: string;
+      details?: Record<string, unknown>;
       hash: Hex | null;
     };
 
@@ -265,6 +266,7 @@ export default function ReviewDialog({
           signed: x.signed,
           source: "relay",
           code: x.code,
+          details: x.details,
           hash: x.txHash,
         });
       } else if (next.kind === "unknown") {
@@ -361,7 +363,7 @@ export default function ReviewDialog({
     const hash = signedHash(phase.source, mine?.status ?? null, phase.hash);
     body = (
       <div className="live-desk-refusal" role="alert">
-        {phase.source === "relay" && <p>{refusalText(phase.code)}</p>}
+        {phase.source === "relay" && <p>{refusalText(phase.code, phase.details)}</p>}
         <p className="live-desk-signed">{signedText(signedState)}</p>
         {hash && <TxHash hash={hash} explorerUrl={cfg.explorerUrl} />}
         {signedState === "offer" && (

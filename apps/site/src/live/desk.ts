@@ -249,7 +249,6 @@ export function withLive(points: Point[], live: Point | null): Point[] {
 export const NETWORK = "network";
 export const NOT_TRADING = "This market is not trading.";
 export const HALTED = "Trading has ended for this market.";
-export const GEO_BUY = "New positions are not available from your region.";
 export const BAD_SHARES = "Enter 1–1,000,000 whole shares.";
 export const CONTRACTS_LOADING = "Reading contract addresses from the network…";
 export const CONTRACTS_ERROR = "Contract addresses could not be read from the network.";
@@ -262,7 +261,8 @@ export type ReasonInput = {
   contracts: "ready" | "loading" | "error";
   /** The market on the screen against its settings on the chain. */
   market: MarketCheck;
-  geoAllowsBuy: boolean;
+  /** Why the region policy refuses a buy; null when it does not. */
+  geoBuy: string | null;
   state: MarketState;
   blockTs: number | null;
   haltTs: number;
@@ -283,7 +283,7 @@ export function ticketReason(i: ReasonInput): string | null {
   if (!i.walletReady) return NETWORK;
   if (i.contracts === "error") return CONTRACTS_ERROR;
   if (i.contracts === "loading") return CONTRACTS_LOADING;
-  if (i.side === "buy" && !i.geoAllowsBuy) return GEO_BUY;
+  if (i.side === "buy" && i.geoBuy !== null) return i.geoBuy;
   if (i.state !== "TRADING") return NOT_TRADING;
   if (i.blockTs !== null && i.blockTs >= i.haltTs) return HALTED;
   if (i.side === "buy" && i.market !== "ok") return i.market === "loading" ? CHECKING : UNREAD;
@@ -478,10 +478,10 @@ export const NOT_FILLED_TEXT = "The relay's transaction did not fill this order.
 export const SIGNED_EXPIRED_TEXT = "This signed order has expired. Review a new quote.";
 
 /** The sentence for a RelayRefused code (B39, B41). */
-export function refusalText(code: string): string {
+export function refusalText(code: string, details?: Record<string, unknown>): string {
   if (code === "UNCONFIRMED") return UNCONFIRMED_TEXT;
   if (code === "NOT_FILLED") return NOT_FILLED_TEXT;
-  return errorText(new ApiError(code as ApiError["code"], 0, ""));
+  return errorText(new ApiError(code as ApiError["code"], 0, "", details));
 }
 
 /** A signed order can still be sent from the wallet while the block time is before its deadline. */

@@ -12,11 +12,14 @@ export type Action =
 export type GeoState =
   | { kind: "open" }
   | { kind: "blocked"; country: string | null }
+  /** The API could not determine the country, and takes no buys then. */
+  | { kind: "noCountry" }
   | { kind: "unknown" };
 
 export function geoState(g: Geo | null, error: boolean): GeoState {
   if (error || g === null) return { kind: "unknown" };
-  return g.blocked ? { kind: "blocked", country: g.country } : { kind: "open" };
+  if (!g.blocked) return { kind: "open" };
+  return g.reason === "noCountry" ? { kind: "noCountry" } : { kind: "blocked", country: g.country };
 }
 
 const NEEDS_OPEN: ReadonlySet<Action> = new Set<Action>(["buy", "stake"]);
@@ -29,12 +32,34 @@ export function allows(state: GeoState, a: Action): boolean {
 export const REGION_UNKNOWN =
   "Region check unavailable. New positions are paused until it can be read.";
 
+export const REGION_BUY = "New positions are not available from your region.";
+export const NO_COUNTRY_BUY =
+  "Your country could not be determined, so new positions are not available. Everything you hold can still be sold or claimed.";
+
+/** The notice above the pages; null when everything is open. */
+export function geoNotice(state: GeoState): string | null {
+  const exits = "You can still sell, claim, withdraw from the pool and unstake.";
+  switch (state.kind) {
+    case "open":
+      return null;
+    case "unknown":
+      return REGION_UNKNOWN;
+    case "noCountry":
+      return `Your country could not be determined, so new positions and new stakes are not available. ${exits}`;
+    case "blocked":
+      return `New positions are not available from your region${state.country ? ` (${state.country})` : ""}. ${exits}`;
+  }
+}
+
 /** The sentence shown in place of an action the policy refuses; null when `allows` lets it through. */
 export function geoBlockedText(state: GeoState, a: Action): string | null {
   if (allows(state, a)) return null;
   if (state.kind === "unknown") return REGION_UNKNOWN;
+  if (state.kind === "noCountry" && a === "stake")
+    return "Your country could not be determined, so new stakes are not available.";
+  if (state.kind === "noCountry") return NO_COUNTRY_BUY;
   if (a === "stake") return "New stakes are not available from your region.";
-  if (a === "buy") return "New positions are not available from your region.";
+  if (a === "buy") return REGION_BUY;
   return "This action is not available from your region.";
 }
 

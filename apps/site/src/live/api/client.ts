@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem";
+import { NO_COUNTRY_BUY, REGION_BUY } from "../geo.ts";
 import { revertNameText } from "../tx/send.ts";
 import type {
   Account,
@@ -227,13 +228,16 @@ export function errorText(e: unknown): string {
   if (!(e instanceof ApiError)) return "The request could not be completed.";
   switch (e.code) {
     case "GEO_BLOCKED":
-      return "New positions are not available from your region.";
+      return e.details?.reason === "noCountry" ? NO_COUNTRY_BUY : REGION_BUY;
     case "MARKET_HALTED":
       return "Trading has ended for this market.";
     case "MARKET_NOT_TRADING":
       return "This market is not trading.";
     case "CORPORATE_ACTION_STOP":
       return "Trading is stopped for a corporate action on this token.";
+    // The day's number of relayed orders, or five that failed in a row: both end with the UTC day.
+    case "RELAY_ACCOUNT_CAP":
+      return "Gas-free orders are off for this account until midnight UTC. Send from your wallet instead.";
     case "RELAY_OWNER_CONTRACT":
       return "This wallet is a contract account, so the relay cannot send for it. Send from your wallet instead.";
     case "RELAY_GAS_LIMIT":

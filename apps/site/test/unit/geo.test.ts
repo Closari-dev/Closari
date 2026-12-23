@@ -6,7 +6,9 @@ import {
   allows,
   GeoRefused,
   geoBlockedText,
+  geoNotice,
   geoState,
+  NO_COUNTRY_BUY,
   REGION_UNKNOWN,
   requireAllowed,
 } from "../../src/live/geo.ts";
@@ -37,11 +39,18 @@ describe("geo", () => {
     };
     expect(geoState(blocked, false)).toEqual({ kind: "blocked", country: "FR" });
     expect(geoState({ ...blocked, blocked: false }, false)).toEqual({ kind: "open" });
+    expect(geoState({ ...blocked, country: null, reason: "noCountry" }, false)).toEqual({
+      kind: "noCountry",
+    });
   });
   test("policy", () => {
     for (const a of all) {
       expect(allows({ kind: "open" }, a)).toBe(true);
-      for (const s of [{ kind: "unknown" }, { kind: "blocked", country: "FR" }] as const) {
+      for (const s of [
+        { kind: "unknown" },
+        { kind: "noCountry" },
+        { kind: "blocked", country: "FR" },
+      ] as const) {
         expect(allows(s, a)).toBe(!gated.includes(a));
       }
     }
@@ -58,6 +67,20 @@ describe("geoBlockedText", () => {
       expect(geoBlockedText(blocked, a)).toBeNull();
       expect(geoBlockedText(unknown, a)).toBeNull();
     }
+  });
+  test("an unknown country is told so, not that a region is blocked", () => {
+    const s = { kind: "noCountry" } as const;
+    expect(geoBlockedText(s, "buy")).toBe(NO_COUNTRY_BUY);
+    for (const text of [geoBlockedText(s, "buy"), geoBlockedText(s, "stake"), geoNotice(s)]) {
+      expect(text).toStartWith("Your country could not be determined");
+      expect(text).not.toContain("region");
+    }
+    for (const a of all.filter((x) => !gated.includes(x))) expect(geoBlockedText(s, a)).toBeNull();
+    expect(geoNotice(open)).toBeNull();
+    expect(geoNotice(unknown)).toBe(REGION_UNKNOWN);
+    expect(geoNotice(blocked)).toStartWith(
+      "New positions are not available from your region (FR). You can still sell",
+    );
   });
   test("a sentence per refused action", () => {
     expect(geoBlockedText(blocked, "buy")).toBe(
