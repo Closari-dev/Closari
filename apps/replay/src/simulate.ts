@@ -317,7 +317,7 @@ function simulateMarket(
   uninformedUpTo(haltTs);
 
   const voided = typeof market.outcome !== "number";
-  // MarketSettlement.voidFinal: a corporate action pays the opening prices, any other void the averages.
+  // Settlement spec §8.2 (C41): a corporate action pays the opening prices, any other void the averages.
   const pays = !voided
     ? floored.map((_, k) => (k === market.outcome ? 1 : 0))
     : market.outcome === "CORP_ACTION"
