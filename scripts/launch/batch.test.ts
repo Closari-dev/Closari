@@ -340,6 +340,11 @@ describe("a correction", () => {
     const [line, ...more] = correct(configured(m, { assets: [wrong, ...others] }));
     expect(line).toMatch(/^NVDA: .*volatility 3%/);
     expect(more).toEqual([]);
+    // One that somebody took off the list comes back.
+    const unlistedNvda = { ...nvda, asset: { ...nvda.asset, listed: false } };
+    expect(correct(configured(m, { assets: [unlistedNvda, ...others] }))[0]).toMatch(
+      /^NVDA: .*, listed\.$/,
+    );
     const extra = { ...nvda, ticker: "SPY", token: address(0x99) };
     const [off] = correct(configured(m, { assets: [...assets, extra] }));
     expect(off).toMatch(/not listed any more\.$/);
@@ -786,6 +791,9 @@ describe("the file for Safe's Transaction Builder", () => {
       /^1\. A PLAIN TRANSFER of 5,000 USDG to the pool \(0x/,
     );
     expect(send(address(0x66), "0x12345678")).toContain("AN UNKNOWN CALL");
+    // enableModule(address): a Safe that calls itself can give its control away.
+    const module: Hex = `0x610b5925${pad32(address(0x66))}`;
+    expect(send(treasury.address, module)).toContain(`AN UNKNOWN CALL to ${treasury.address}`);
   });
 
   test("of a rehearsal is found in the folder of the real ones", async () => {

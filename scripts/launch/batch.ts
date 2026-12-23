@@ -141,8 +141,8 @@ function calendarCalls(m: CompleteManifest, a: Addresses, now: ChainConfig | nul
       { openTs: BigInt(s.openTs), closeTs: BigInt(s.closeTs) },
     ]),
   );
-  for (const [day, { closeTs }] of now?.sessions ?? [])
-    if (closeTs !== 0n && !wanted.has(day)) wanted.set(day, { openTs: 0n, closeTs: 0n });
+  for (const day of now?.sessions.keys() ?? [])
+    if (!wanted.has(day)) wanted.set(day, { openTs: 0n, closeTs: 0n });
   const days = [...wanted].filter(([day, { openTs, closeTs }]) => {
     const has = now?.sessions.get(day);
     return !(has && has.openTs === openTs && has.closeTs === closeTs);
