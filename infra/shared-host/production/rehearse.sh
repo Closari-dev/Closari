@@ -41,7 +41,7 @@ step "What the operator brings: the checkout, Bun, the dependencies, the site bu
 sudo install -d -o "$(id -un)" "$MAIN" "$MAIN/bin"
 git clone --quiet --no-local "$SRC" "$REPO"
 install -m 755 "$(readlink -f "$(command -v bun)")" "$MAIN/bin/bun"
-(cd "$REPO" && bun install --frozen-lockfile)
+(cd "$REPO" && bun install --frozen-lockfile --ignore-scripts)
 mkdir -p "$REPO/apps/site/dist/assets"
 echo '<!doctype html><title>rehearsal</title>' >"$REPO/apps/site/dist/index.html"
 echo "export const factory='$FACTORY'" >"$REPO/apps/site/dist/assets/index.js"
@@ -77,6 +77,9 @@ sudo tee /etc/nginx/sites-available/closari >/dev/null <<EOF
 map \$http_upgrade \$closari_connection_upgrade { default upgrade; '' close; }
 server {
     listen 127.0.0.1:$WEB_PORT;
+    # The rehearsal says with this header who the client is.
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-Test-Address;
     root /etc/nginx/closari/active/site;
     include /etc/nginx/closari/active/locations.conf;
     location / {
@@ -115,8 +118,18 @@ set_key mcp MCP_ALLOWED_HOSTS localhost,127.0.0.1
 step "Without a backup the switch refuses, and the devnet goes on"
 if echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/refused.log" 2>&1; then fail "it did not refuse"; fi
 grep -q "a whole backup of the mainnet database" "$RUNNER_TEMP/refused.log" || fail "it does not name the backup"
-[ "$(grep -c '^  MISSING' "$RUNNER_TEMP/refused.log")" = 2 ] || { cat "$RUNNER_TEMP/refused.log"; fail "something else is missing too"; }
+grep -q "a country map that is not older" "$RUNNER_TEMP/refused.log" || fail "it does not name the country map"
+[ "$(grep -c '^  MISSING' "$RUNNER_TEMP/refused.log")" = 7 ] || { cat "$RUNNER_TEMP/refused.log"; fail "something else is missing too"; }
 for u in "${DEVNET[@]}"; do systemctl is-active --quiet "$u" || fail "$u was stopped"; done
+
+step "The country map, from a made-up file of the real one's size, within the limits of its script"
+"$MAIN/bin/bun" "$HERE/country/fixture.ts" >"$RUNNER_TEMP/countries.csv.gz"
+sudo "$HERE/country/update.sh" --from "$RUNNER_TEMP/countries.csv.gz"
+echo "8.8.8.0,8.8.8.255,US" | gzip >"$RUNNER_TEMP/half.csv.gz"
+map=$(readlink /etc/nginx/closari/country/current)
+if sudo "$HERE/country/update.sh" --from "$RUNNER_TEMP/half.csv.gz"; then fail "it took a file with one row"; fi
+[ "$(readlink /etc/nginx/closari/country/current)" = "$map" ] || fail "the old map is not in place any more"
+sudo systemctl enable --now --quiet closari-country.timer
 
 step "Both backups, by their own unit, over ssh to this machine"
 age-keygen -o "$RUNNER_TEMP/backup.key" 2>/dev/null
@@ -165,6 +178,16 @@ answer=$(curl -fsS -X POST "$site/mcp" -H 'Content-Type: application/json' -H 'A
   -H 'Host: localhost' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rehearsal","version":"0"}}}')
 has "$answer" serverInfo || fail "the MCP server does not answer through nginx"
 
+step "The country block, through nginx and the real API"
+country() { curl -fsS "$site/api/v1/geo" -H "X-Test-Address: $1" -H 'X-Closari-Country: JP'; }
+for want in '8.8.8.8 "country":"US" "blocked":true' '2001:4860:4860::8888 "country":"US" "blocked":true' \
+  '130.59.31.80 "country":"CH" "blocked":true' '133.11.0.1 "country":"JP" "blocked":false' '192.0.2.1 "country":null "blocked":true'; do
+  read -r address country blocked <<<"$want"
+  answer=$(country "$address")
+  if ! has "$answer" "$country" || ! has "$answer" "$blocked"; then echo "$answer"; fail "the country block for $address"; fi
+  echo "$address: $country $blocked"
+done
+
 step "What a broken-into service could reach"
 inside() { # a command with the keeper's user and limits
   local props=() line
@@ -185,6 +208,7 @@ kept_from() {
   if inside "$@" >/dev/null 2>&1; then reached+=("$what"); else echo "kept from it: $what"; fi
 }
 kept_from "the settings files" /bin/cat /etc/closari/api.env
+kept_from "the API's environment, with the relayer's key" /bin/cat "/proc/$(systemctl show -p MainPID --value closari-mainnet-api)/environ"
 kept_from "the database's files" /bin/ls "$MAIN/pgdata"
 kept_from "writing to the checkout" /usr/bin/test -w "$REPO"
 # The socket's name stays visible: systemd puts one in its place that nobody can open.

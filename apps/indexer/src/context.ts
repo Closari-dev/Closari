@@ -13,6 +13,8 @@ export type Finding = {
   key: string;
   msg: string;
   detail?: Record<string, unknown>;
+  /** News, not a state: posted once and not again every hour while the alert is open. */
+  once?: boolean;
 };
 
 export type Touched = {

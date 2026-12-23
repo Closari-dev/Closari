@@ -212,6 +212,21 @@ export async function lateSettlementData(ix: IndexerCtx) {
   }));
 }
 
+export async function guardianVoidData(ix: IndexerCtx) {
+  const rows = await q<{ market: string; reason: string; tx: Buffer; ts: string }>(
+    ix,
+    dsql`select args->>'market' as market, args->>'reasonHash' as reason, tx,
+           extract(epoch from ts)::bigint::text as ts
+         from config_events where kind = 'GuardianVoided' order by block, log_index`,
+  );
+  return rows.map((r) => ({
+    market: r.market,
+    reasonHash: r.reason,
+    tx: `0x${r.tx.toString("hex")}`,
+    ts: Number(r.ts),
+  }));
+}
+
 /** Every stored bundle, complete or not: `ok` is the verifier's verdict, `recompute_ok` is null for an incomplete one. */
 export async function bundleData(ix: IndexerCtx): Promise<BundleRow[]> {
   const rows = await q<{

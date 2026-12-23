@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { Address } from "viem";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
+import { IP_GEOLOCATION } from "../links.js";
 import type { ApiMarket, ApiMarketDetail, ApiTrade } from "../live/api/types.ts";
 import { networkLabel } from "../live/chains.ts";
 import { clockLine, tradingEnded } from "../live/clock.ts";
@@ -179,7 +180,10 @@ function Footer({ ticker, block }: { ticker: string; block: number | null }) {
     <div className="desk-footer">
       <span>
         {networkLabel(cfg)} · Prices from the Closari API
-        {block !== null ? ` at block ${block}` : ""}
+        {block !== null ? ` at block ${block}` : ""} ·{" "}
+        <a href={IP_GEOLOCATION.href} target="_blank" rel="noopener noreferrer">
+          {IP_GEOLOCATION.label}
+        </a>
       </span>
       <a href={paperPath(ticker)}>Paper terminal ↗</a>
     </div>

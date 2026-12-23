@@ -1,0 +1,23 @@
+# The monthly country map (update.sh). Started by closari-country.timer. In a folder of its own, away from the services' units whose
+# limits CI measures: it must test and reload the host's nginx, so it is root with fewer limits than those.
+[Unit]
+Description=Closari country map for nginx
+Wants=network-online.target
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/closari-mainnet/repo/infra/shared-host/production/country/update.sh
+Environment=CLOSARI_BY_TIMER=1
+TimeoutStartSec=40min
+Nice=10
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/etc/nginx
+PrivateTmp=true
+ProtectClock=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictRealtime=true
+LockPersonality=true

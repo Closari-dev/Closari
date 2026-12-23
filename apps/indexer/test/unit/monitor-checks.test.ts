@@ -135,10 +135,10 @@ describe("monitor rules (spec §7)", () => {
 
   test("late settlement", () => {
     expect(
-      keys(lateSettlement([{ token: A(1), dayId: 5, closeTs: 1_000, final: false }], 2_801)),
+      keys(lateSettlement([{ token: A(1), dayId: 5, closeTs: 1_000, final: false }], 1_601)),
     ).toEqual([`lateSettlement:${A(1)}:5`]);
     expect(
-      lateSettlement([{ token: A(1), dayId: 5, closeTs: 1_000, final: false }], 2_800),
+      lateSettlement([{ token: A(1), dayId: 5, closeTs: 1_000, final: false }], 1_600),
     ).toEqual([]);
     expect(lateSettlement([{ token: A(1), dayId: 5, closeTs: 1_000, final: true }], 9_999)).toEqual(
       [],

@@ -25,9 +25,12 @@ local_changes() {
   git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null || say "git does not answer"
 }
 right_bun() { same "$("$BUN" --version)" "$(cat "$REPO/.bun-version")"; }
-no_groups() { id closari && [ -z "$(id -nG closari | tr ' ' '\n' | grep -xE 'docker|sudo|adm|wheel' || true)" ]; }
-no_login() { [ "$(getent passwd closari | cut -d: -f7)" = /usr/sbin/nologin ]; }
-env_mode() { [ "$(stat -c '%U:%G:%a' "$ENVS/$1.env")" = root:closari:640 ]; }
+# Exactly its own group, no login shell.
+own_user() { [ "$(id -nG "$1")" = "$1" ] && [ "$(getent passwd "$1" | cut -d: -f7)" = /usr/sbin/nologin ]; }
+env_mode() { [ "$(stat -c '%U:%G:%a' "$ENVS/$1.env")" = root:root:600 ]; }
+geofence_strict() { [ "$(env_value api GEOFENCE_MODE)" = strict ]; }
+country_map_fresh() { [ -n "$(find "$NGX/country/current/v4.map" -newermt '70 days ago' 2>/dev/null)" ]; }
+country_map_used() { cmp -s "$HERE/country/nginx-country.conf" /etc/nginx/conf.d/closari-country.conf; }
 # A key left empty in the example is one to fill in: the names are shown, never a value.
 empty_keys() { grep -oE '^[A-Z0-9_]+=[[:space:]]*$' "$ENVS/$1.env" | tr -d '= ' | paste -sd ' ' -; }
 no_devnet_value() { ! grep -qE '^(MOCK_ROUNDS=true|RPC_URL(_SECONDARY)?=http://(127\.0\.0\.1|localhost))' "$ENVS/$1.env"; }
@@ -69,8 +72,7 @@ need "the checkout has no local changes${changes:+ ($changes)}" test -z "$change
 need "contracts/deployments/4663.json (the mainnet deploy wrote it)" test -s "$DEPLOYED"
 need "$BUN in the version of .bun-version" right_bun
 need "the dependencies are installed" test -d "$REPO/node_modules"
-need "the user closari, without a login shell" no_login
-need "closari is in none of the groups docker, sudo, adm and wheel" no_groups
+for s in "${SERVICES[@]}"; do need "the user closari-$s, without a login shell and in no other group" own_user "closari-$s"; done
 need "Docker" docker info
 need "the database container $PG_MAINNET" container_exists "$PG_MAINNET"
 need "the site build for chain 4663 in $WEB, with the deployed factory in it" site_built
@@ -81,13 +83,18 @@ need "nginx: the site's vhost includes $NGX/active/locations.conf" vhost_has inc
 need "nginx: the site's vhost includes $NGX/active/headers.conf" vhost_has include headers.conf
 need "nginx: the site's vhost has the root $NGX/active/site" vhost_has root site
 need "nginx: $NGX/active is a link" active_is_link
+need "nginx: a country map that is not older than 70 days (country/update.sh)" country_map_fresh
+need "nginx: /etc/nginx/conf.d/closari-country.conf is this version's" country_map_used
+need "nginx: it knows the country of some addresses in the US and Switzerland" "$HERE/country/try.sh" "$NGX/country/current"
+need "the timer of the country map is enabled" systemctl is-enabled --quiet closari-country.timer
+need "api.env has GEOFENCE_MODE=strict: without a country nobody opens a position" geofence_strict
 need "nginx: the configuration as it is now is valid" nginx -t
 need "nginx: the configuration with mainnet's files is valid" valid_with_mainnet
 need "systemd says of every unit whether it exists and runs" systemd_answers
 need "a whole backup of the mainnet database that worked (closari-backup@weekly)" backup_worked_once
 need "the timers of the backup are enabled" backup_goes_on
 for s in "${SERVICES[@]}"; do
-  need "$ENVS/$s.env, root:closari, mode 640" env_mode "$s"
+  need "$ENVS/$s.env, root:root, mode 600" env_mode "$s"
   if [ -r "$ENVS/$s.env" ]; then
     empty=$(empty_keys "$s" || true)
     need "$s.env has a value for every key${empty:+ (empty: $empty)}" test -z "$empty"

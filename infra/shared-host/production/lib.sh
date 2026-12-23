@@ -7,7 +7,7 @@
 MAIN=/opt/closari-mainnet      # root-owned: the checkout, Bun, the database's files
 REPO=$MAIN/repo
 BUN=$MAIN/bin/bun
-ENVS=/etc/closari              # one env file per service: root:closari 640
+ENVS=/etc/closari              # one env file per service: root's alone; systemd reads them before it changes to the user
 NGX=/etc/nginx/closari         # devnet/ and mainnet/, and "active", a link to one of them, which the vhost includes
 WEB=/var/www/closari-mainnet   # the live site build for chain 4663
 STATE=/var/lib/closari-switch  # which devnet units ran before the switch
@@ -22,6 +22,7 @@ API=http://127.0.0.1:18620
 DEVNET_UNITS=(closari-testnet closari-mcp closari-keeper closari-price-mirror closari-api closari-indexer closari-devnet)
 MAINNET_UNITS=(closari-mainnet-keeper closari-mainnet-mcp closari-mainnet-api closari-mainnet-indexer)
 SERVICES=(indexer api mcp keeper)
+# Each service runs as a user of its own, closari-<service>: one that is broken into cannot read another one's keys from /proc.
 
 DRY=0
 PROBLEMS=()

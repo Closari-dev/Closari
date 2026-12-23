@@ -8,8 +8,9 @@ After=network-online.target docker.service
 StartLimitIntervalSec=0
 
 [Service]
-User=closari
-Group=closari
+# Its own user: no other service can read its environment, and it cannot read theirs.
+User=closari-keeper
+Group=closari-keeper
 WorkingDirectory=/opt/closari-mainnet/repo
 Environment=NODE_ENV=production
 Environment=BUN_RUNTIME_TRANSPILER_CACHE_PATH=0

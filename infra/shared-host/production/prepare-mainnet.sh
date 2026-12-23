@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares the shared host for mainnet beside the running devnet: the user closari, the folders, a database container of its
+# Prepares the shared host for mainnet beside the running devnet: a user for each service, the folders, a database container of its
 # own, one env file per service, the migrations, and nginx's files for the switch. It starts no Closari service and serves
 # nothing. Running it again is safe: it keeps every password, env file and database that exists.
 #
@@ -34,30 +34,37 @@ need "$ROLES" test -s "$ROLES"
 need "Docker" docker info
 if [ ${#PROBLEMS[@]} -gt 0 ] && [ "$DRY" = 0 ]; then die "nothing was changed"; fi
 
-step "The user closari: no login, no home, no extra group"
-if id closari >/dev/null 2>&1; then
-  say "  exists"
-else
-  run useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin closari
-fi
+step "A user for each service: no login, no home, no extra group"
+for s in "${SERVICES[@]}"; do
+  if id "closari-$s" >/dev/null 2>&1; then
+    say "  closari-$s exists"
+  else
+    run useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "closari-$s"
+  fi
+done
+if id closari >/dev/null 2>&1; then say "  closari, from an earlier version of this script, is not used any more and owns nothing"; fi
 
 step "Folders"
 run install -d -m 755 "$MAIN" "$NGX" "$NGX/mainnet" "$(dirname "$WEB")"
-run install -d -m 750 -o root -g closari "$ENVS"
+run install -d -m 700 -o root -g root "$ENVS"
 run install -d -m 700 "$PASSWORDS"
 run chown -R root:root "$REPO" "$MAIN/bin"
 run chmod -R go-w "$REPO" "$MAIN/bin"
 
 # An env file from its section of production.env.example ("# ===== <name>.env").
 section() { awk -v want="# ===== $1.env" '/^# =====/ { on = ($0 == want) } on' "$HERE/production.env.example"; }
-step "Env files, root:closari 640; one that exists is kept"
+step "Env files, root's alone; one that exists keeps its settings"
 for s in "${SERVICES[@]}"; do
-  if [ -e "$ENVS/$s.env" ]; then say "  $ENVS/$s.env exists"; continue; fi
-  if [ "$DRY" = 1 ]; then say "  would write $ENVS/$s.env from production.env.example"; continue; fi
-  (umask 077 && section "$s" >"$ENVS/$s.env")
-  chown root:closari "$ENVS/$s.env"
-  chmod 640 "$ENVS/$s.env"
-  say "  $ENVS/$s.env"
+  if [ "$DRY" = 1 ]; then say "  would write $ENVS/$s.env from production.env.example if it does not exist"; continue; fi
+  if [ -e "$ENVS/$s.env" ]; then
+    say "  $ENVS/$s.env exists"
+  else
+    (umask 077 && section "$s" >"$ENVS/$s.env")
+    say "  $ENVS/$s.env"
+  fi
+  # Also for a file of an earlier version, which the group closari could read.
+  chown root:root "$ENVS/$s.env"
+  chmod 600 "$ENVS/$s.env"
 done
 
 step "The database: a container of its own on 127.0.0.1:$PG_PORT"
@@ -105,8 +112,8 @@ gas_key() {
       ;;
     *) key=${line#*=} ;;
   esac
-  # The key goes in on stdin. systemd-run and not runuser, which would stay in this shell's folder: closari may not be able to open it.
-  address=$(printf '%s' "$key" | systemd-run --quiet --wait --pipe --collect -p User=closari -p WorkingDirectory="$REPO" \
+  # The key goes in on stdin. systemd-run and not runuser, which would stay in this shell's folder: the service's user may not be able to open it.
+  address=$(printf '%s' "$key" | systemd-run --quiet --wait --pipe --collect -p "User=closari-$env" -p WorkingDirectory="$REPO" \
     "$BUN" run "$REPO/apps/keeper/scripts/address-of.ts") ||
     die "$name in $env.env is not a private key"
   say "  $who: $address"
@@ -124,11 +131,11 @@ else
   say "  $DEPLOYED does not exist yet: run this again after the mainnet deploy"
 fi
 
-step "Migrations, as the user closari"
-run systemd-run --quiet --wait --pipe --collect -p User=closari -p EnvironmentFile="$ENVS/indexer.env" \
+step "Migrations, as the indexer's user"
+run systemd-run --quiet --wait --pipe --collect -p User=closari-indexer -p EnvironmentFile="$ENVS/indexer.env" \
   -p WorkingDirectory="$REPO" "$BUN" run packages/db/scripts/migrate.ts
 
-step "The backup: folders, settings and units; the timers start by hand (infra/README.md, \"Backups\")"
+step "The backup and the country map: folders, settings and units; the timers start by hand (infra/README.md)"
 run install -d -m 700 /var/backups/closari "$ENVS/backup"
 run install -d -m 755 /var/lib/closari-backup
 if [ -e "$ENVS/backup.env" ]; then
@@ -138,6 +145,9 @@ else
 fi
 for u in closari-backup@.service closari-backup-nightly.timer closari-backup-weekly.timer; do
   run install -m 644 "$REPO/infra/backup/$u" /etc/systemd/system/
+done
+for u in closari-country.service closari-country.timer; do
+  run install -m 644 "$HERE/country/$u" /etc/systemd/system/
 done
 run systemctl daemon-reload
 

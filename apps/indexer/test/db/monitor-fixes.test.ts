@@ -64,6 +64,8 @@ describe.skipIf(noPg())("monitor review fixes", () => {
     });
     installDerived(ix);
     await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+    // The scenario's guardian void has a test of its own in monitor.test.ts.
+    await t.sql`update config_events set kind = 'held back' where kind = 'GuardianVoided'`;
     await bundleJob.run(ix);
     ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
     ix.recentTrades.clear();

@@ -74,7 +74,7 @@ Two new files in the home folder, and nothing else yet:
 ### 2. The checkout
 
     sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin
-    git clone https://github.com/Closari-dev/Closari.git /opt/closari-mainnet/repo && cd /opt/closari-mainnet/repo && git checkout <commit> && bun install --frozen-lockfile
+    git clone https://github.com/Closari-dev/Closari.git /opt/closari-mainnet/repo && cd /opt/closari-mainnet/repo && git checkout <commit> && bun install --frozen-lockfile --ignore-scripts
     install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun && /opt/closari-mainnet/bin/bun --version
 
 *Good:* the version that `.bun-version` names. The commit can still change until Saturday: step 7 brings the final one.
@@ -90,11 +90,19 @@ Two new files in the home folder, and nothing else yet:
 
 **Point A:** these two addresses go into the launch manifest and to whoever sends the ETH: 0.1 for the keeper, 0.01 for the relayer. The keys were made on the server, and nobody has to see them. It can be run again at any time: it keeps every key, password and setting that exists.
 
+Then the country map, which mainnet's locations need. It fetches one file of 5 MB from db-ip.com (`infra/README.md`, "The country map"):
+
+    sudo $H/country/update.sh && sudo systemctl enable --now closari-country.timer
+
+*Good:* five lines "ok", "memory:" with less than 100 MB, "test is successful", and ".../country/current -> 2026...". Write down the share of unknown addresses that it prints. *Otherwise* it says why, and nginx is as before.
+
+**On a host that was prepared on 23 December,** three things more: run `prepare-mainnet.sh` once again (it gives each service its own user and keeps every key, password and setting, so the two addresses stay the same); set `GEOFENCE_MODE=strict` in `/etc/closari/api.env`, because it does not change a setting that exists; and leave the user `closari` alone, which nothing uses any more.
+
 Now mainnet's locations are on the host. This tries nginx with them, where only this command sees it:
 
     sudo unshare -m sh -c 'N=/etc/nginx/closari; cp -a $N/mainnet /run/closari-try && cp $N/devnet/headers.conf /run/closari-try/ && mount --bind /run/closari-try $N/devnet && nginx -t'; sudo rm -r /run/closari-try
 
-*Good:* "test is successful". *Otherwise* it names the line. "duplicate location" is one that step 1 left in the vhost, and "unknown ... variable" is the map of step 1.
+*Good:* "test is successful". *Otherwise* it names the line. "duplicate location" is one that step 1 left in the vhost, and "unknown ... variable" is the map of step 1 (`closari_connection_upgrade`) or the country map (`closari_country`).
 
 ### 4. The settings
 
@@ -158,7 +166,7 @@ Setup once: `infra/README.md`, "Backups", steps 2 to 4 (the packages, the ssh ke
 
 On the server, when the final commit is another one than in step 2. The final commit is the one that was deployed (`"commit"` in `4663.json`), not the later one that adds this file to the repository:
 
-    cd /opt/closari-mainnet/repo && sudo git fetch origin && sudo git checkout <commit> && sudo /opt/closari-mainnet/bin/bun install --frozen-lockfile
+    cd /opt/closari-mainnet/repo && sudo git fetch origin && sudo git checkout <commit> && sudo /opt/closari-mainnet/bin/bun install --frozen-lockfile --ignore-scripts
 
 On the computer that deployed, in its checkout, after `launch:post-deploy` and `launch:code` have passed. On Windows in Git Bash, not in PowerShell:
 
@@ -220,7 +228,7 @@ And in a browser: the site has no banner of the test network, a wallet connects 
 | --- | --- | --- |
 | 09:30 | 14:30 | The site takes no more trades |
 | 16:05 to 16:20 | 21:05 to 21:20 | In the keeper's log: "settleClose sent" and "settle sent", three times each; "distribute sent" for every market with fees; nine "sweep sent"; then three "listDay sent" for Tuesday |
-| 16:30 | 21:30 | No alert `lateSettlement`. If it comes: anybody can settle until 18:00 ET (23:00 UTC), `infra/runbook-launch.md` |
+| 16:10 | 21:10 | No alert `lateSettlement`. If it comes: anybody can settle until 18:00 ET (23:00 UTC), `infra/runbook-launch.md` |
 | 21:30 | Tue 02:30 | `cat /var/lib/closari-backup/last-success` shows the night's backup |
 
 **Alerts that are expected**
