@@ -379,7 +379,7 @@ describe("closari_build_lp_claim from the chain (D34)", () => {
 describe("closari_build_trade in recovery mode: sells only (D34)", () => {
   const sell = { address: M2, owner: OWNER, outcome: 1, shares: "2", side: "sell" };
 
-  test("quoteSell at the head, minNet from slippage, the deadline, the builder, and gas = estimate × 1.25", async () => {
+  test("quoteSell at the head, minNet from slippage, the deadline, the builder, and gas = estimate × 1.25 + 80,000", async () => {
     const { s, port, gasCalls } = await recovery({ cfg: { builder: addr(0xcc) } });
     port.gas = 100_001n;
     const r = await run(s, "closari_build_trade", sell);
@@ -401,8 +401,8 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     expect(data.approve).toBeNull();
     expect(data.typedData).toBeNull();
     expect(data.gasSource).toBe("estimate");
-    // 100,001 × 1.25 = 125,001.25, rounded up: never under 1.25 × the estimate.
-    expect(data.direct.gas).toBe("125002");
+    // 100,001 × 1.25 = 125,001.25, rounded up, and 80,000 for the start of the void window.
+    expect(data.direct.gas).toBe("205002");
     expect([data.direct.to, data.direct.value]).toEqual([M2, "0"]);
     const d = decodeFunctionData({ abi: iLMSRMarketAbi, data: data.direct.data });
     expect(d.functionName).toBe("sell");
@@ -476,12 +476,12 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     await none.s.close();
   });
 
-  test("an estimate that fails without a decoded revert falls back to 500,000 × 1.25", async () => {
+  test("an estimate that fails without a decoded revert falls back to 500,000 × 1.25 + 80,000", async () => {
     const { s, port, lines } = await recovery();
     port.gas = downError;
     const r = await run(s, "closari_build_trade", sell);
     const data = sc(r).data as { direct: { gas: string }; gasSource: string };
-    expect([data.direct.gas, data.gasSource]).toEqual(["625000", "fallback"]);
+    expect([data.direct.gas, data.gasSource]).toEqual(["705000", "fallback"]);
     expect(sc(r).nextSteps).toEqual([NEXT_STEPS.directSell, RECOVERY_TEXT.gasFallback]);
     expect(`${textOf(r)}${lines.join("")}`).not.toContain("secret");
     await s.close();
@@ -608,8 +608,22 @@ describe("closari_build_lp_withdraw (D34)", () => {
       exitFee: "0.05 USDG",
       decimals: RECOVERY_TEXT.lpDecimalsChain,
     });
-    expect(x.nextSteps).toEqual([RECOVERY_TEXT.lpSend]);
+    // The money goes to somebody else: that is said before anything else.
+    const warning = RECOVERY_TEXT.lpOtherReceiver(RECV, OWNER);
+    expect(warning).toContain(`goes to ${RECV}, which is not the owner ${OWNER}`);
+    expect(x.nextSteps).toEqual([warning, RECOVERY_TEXT.lpSend]);
+    expect(textOf(r)).toContain(`${warning} Built an instant LP withdrawal`);
     expect(s.calls.length).toBe(0);
+    // The owner named as the receiver, in whatever spelling, is no other receiver.
+    for (const receiver of [undefined, OWNER, OWNER.toLowerCase()]) {
+      const same = await run(s, "closari_build_lp_withdraw", {
+        owner: OWNER,
+        shares: "10",
+        kind: "instant",
+        ...(receiver ? { receiver } : {}),
+      });
+      expect(textOf(same)).not.toContain("WARNING");
+    }
     await s.close();
   });
 
@@ -759,7 +773,11 @@ describe("closari_build_lp_withdraw (D34)", () => {
       receiver: RECV,
     });
     expect(sc(r).display).toMatchObject({ decimals: RECOVERY_TEXT.lpDecimalsDefault });
-    expect(sc(r).nextSteps).toEqual([RECOVERY_TEXT.lpSend, RECOVERY_TEXT.lpQueued]);
+    expect(sc(r).nextSteps).toEqual([
+      RECOVERY_TEXT.lpOtherReceiver(RECV, OWNER),
+      RECOVERY_TEXT.lpSend,
+      RECOVERY_TEXT.lpQueued,
+    ]);
     await s.close();
   });
 
@@ -1199,7 +1217,7 @@ describe("Task 11 fix round 1", () => {
     await a.close();
   });
 
-  test("item 4: the fallback gas is 625,000 with the same rounding", async () => {
+  test("item 4: the fallback gas is 705,000 with the same rounding", async () => {
     const { s, port } = await recovery();
     port.gas = downError;
     const r = await run(s, "closari_build_trade", {
@@ -1209,7 +1227,7 @@ describe("Task 11 fix round 1", () => {
       shares: "1",
       side: "sell",
     });
-    expect((sc(r).data as { direct: { gas: string } }).direct.gas).toBe("625000");
+    expect((sc(r).data as { direct: { gas: string } }).direct.gas).toBe("705000");
     await s.close();
   });
 

@@ -1,6 +1,7 @@
 import { safeErrorText } from "@closari/service";
 import { trpcServer } from "@hono/trpc-server";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { type ClientInfo, clientInfo, realIpOf } from "./client.ts";
 import type { ApiDeps } from "./deps.ts";
@@ -10,6 +11,8 @@ import { ALL_PROCS, appRouter } from "./router.ts";
 
 /** At most this many procedures in one tRPC batch request. */
 export const MAX_BATCH = 25;
+/** No request comes near this: the largest, a batch of 25 signed buys, is about 20 KB. */
+export const MAX_BODY_BYTES = 64 * 1_024;
 
 export type Env = { Variables: { client: ClientInfo }; Bindings: { peer?: string } };
 
@@ -45,6 +48,17 @@ export function createApp(deps: ApiDeps, procs = ALL_PROCS): Hono<Env> {
     c.set("client", client);
     await next();
   });
+  // Whatever stands in front: the body is not read past the limit.
+  app.use(
+    "*",
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: (c) => {
+        const e = new ApiError("BODY_TOO_LARGE", { maxBytes: MAX_BODY_BYTES });
+        return c.json(errorBody(e), httpStatus(e.code) as never);
+      },
+    }),
+  );
   app.use(
     "/trpc/*",
     trpcServer({

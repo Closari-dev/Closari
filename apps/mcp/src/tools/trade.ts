@@ -1,4 +1,4 @@
-import { iLMSRMarketAbi, poolCopy } from "@closari/core";
+import { gas as gasRules, iLMSRMarketAbi, poolCopy } from "@closari/core";
 import { type Address, zeroAddress } from "viem";
 import { z } from "zod";
 import { ApiFailure, type BuildBody } from "../api/client.ts";
@@ -45,9 +45,8 @@ export function nextStepsFor(b: BuildResult): string[] {
   return steps;
 }
 
-/** D34: a sell's gas limit is the estimate plus 25%; when the estimate fails without a decoded revert, the fallback
- *  500,000 plus 25%. */
-export const GAS_MARGIN_BPS = 12_500n;
+/** D34: a sell's gas limit is core's gas.gasLimit (the estimate plus 25% and 80,000) of the estimate, or of this when the
+ *  estimate fails without a decoded revert. */
 export const GAS_FALLBACK = 500_000n;
 const BPS = 10_000n;
 const DEADLINE_SECONDS = 120;
@@ -125,7 +124,7 @@ async function sellFromChain(deps: ToolDeps, i: TradeInput): Promise<ToolOutput>
     gasSource = "fallback";
     gas = GAS_FALLBACK;
   }
-  gas = (gas * GAS_MARGIN_BPS + BPS - 1n) / BPS; // rounded up: never under 1.25 × the estimate
+  gas = gasRules.gasLimit(gas);
   const label = outcomeLabel(m.kindName, i.outcome);
   const quote = {
     block: Number(head.number),

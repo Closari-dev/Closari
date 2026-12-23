@@ -210,9 +210,10 @@ export const ALERT_CODES = {
   multiplierPending: {
     severity: "warn",
     raisedBy: ["monitor"],
-    meaning: "A listed token has a multiplier change pending for today or tomorrow.",
+    meaning:
+      "A dividend or split step of a listed stock is ahead: the token has a change pending, or the day is on the list of known ex-days (packages/core/src/calendar/steps.ts). A day that is listed before the step will be void, and whoever foresees that can trade just before the step at the cost of the others. The alert says so again when the step has been applied and the day is still left out.",
     action:
-      "Check the corporate action behind it, and have the guardian skip the day it takes effect.",
+      "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the bell of the trading day before, and open it again with `--unskip` after the step has been applied.",
   },
   calendar: {
     severity: "critical",
@@ -283,6 +284,14 @@ export const ALERT_CODES = {
       "A token's day was not listed in time and can no longer be listed: listing ends an hour before the open. The alert names the last refusal.",
     action:
       "Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDG from the pool's depositor address, or lower the budgets.",
+  },
+  dayHeldBack: {
+    severity: "warn",
+    raisedBy: ["keeper"],
+    meaning:
+      "The keeper does not list a stock's next day yet, because a dividend or split step of the stock is still to come. It lists the day by itself after the step. Anybody else can list it before.",
+    action:
+      "If the day is not skipped yet, have the guardian skip it now (`bun run launch:batch --skip <ticker> <day>`), which works as long as nobody has listed it, and open it again with `--unskip` after the step has been applied.",
   },
   poolTooSmall: {
     severity: "critical",

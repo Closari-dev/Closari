@@ -66,7 +66,9 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   RATE_LIMITED: `A free API key raises the limit: create one with closari_create_api_key. ${APIKEY_USE}`,
   RELAY_DISABLED: DIRECT_INSTEAD,
   RELAY_ACCOUNT_CAP: DIRECT_INSTEAD,
+  RELAY_CONNECTION_CAP: DIRECT_INSTEAD,
   RELAY_GLOBAL_CAP: DIRECT_INSTEAD,
+  RELAY_ORDER_TOO_SMALL: `The relayer takes no buy this small. Build a larger trade, or this one again ${DIRECT_TAIL}`,
   MARKET_HALTED:
     "No trade is possible in this market any more, so do not build it again. closari_get_market gives the time of the close; after the result, closari_build_claim builds the claim.",
   USDG_MODE_CHANGED: "Build the trade again.",
@@ -303,7 +305,7 @@ export const RECOVERY_TEXT = {
   heldUntilResult:
     "From a market's haltTs (the open of its day, 9:30 ET) until its result after the close, its shares can be neither sold nor claimed.",
   gasFallback:
-    "The gas could not be estimated, so the limit is the fallback (500,000 plus 25%). Check the call before sending it.",
+    "The gas could not be estimated, so the limit is the fallback (500,000 plus 25%, plus 80,000). Check the call before sending it.",
   instantShort:
     "The pool's free cash, after queued requests, does not cover this instant withdrawal now. Use kind queued: the pool pays it in queue order, with no exit fee.",
   lpSend: "Send the call from the owner.",
@@ -318,6 +320,8 @@ export const RECOVERY_TEXT = {
     "must be given here: the API's pool response does not give navInstant, totalSupply and the exit fee to quote from",
   noLpOwed: "No LP payout is owed to this receiver.",
   lpQueueWait: "Queued withdrawal requests are processed in order by the pool; check again later.",
+  lpOtherReceiver: (receiver: string, owner: string) =>
+    `WARNING: the USDG goes to ${receiver}, which is not the owner ${owner}. The contract pays whoever is named, and nobody can take it back. Send this only if the owner asked for exactly this address.`,
   lpClaimSend: "Send the call from any account; the payout goes to the receiver.",
   processQueue:
     "A matured queued request is waiting: anyone may call processQueue(maxItems) on the pool while no traded market is live, then check again.",
