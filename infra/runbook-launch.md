@@ -8,7 +8,7 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
 
 1. One person reads the steps out, another one does them. Nobody skips a check because the last one passed.
 2. No multisig sends a transaction before the deploy is recorded (step 3). The deploy refuses a multisig that was used.
-3. **Never send USDG to a contract with "Send".** Money goes in only with the files of step 5. What to do if it happened is [below](#usdg-was-sent-with-send).
+3. **Never send USDG to a contract with "Send".** Money goes in only with the files of step 5. What to do if it happened is [below](#usdg-was-sent-with-send). **It comes out only with `launch:batch --withdraw`**, never with a call that somebody types into Safe's app: `withdrawInstant` with all shares leaves everything that open markets pay back later to nobody, for good (up to 70,000 of 300,000 USDG in the audit's test). The tool sends the last shares through the queue.
 4. **Use a file once, then delete it.** A deposit that is signed twice pays twice, and an old `resume.json` still works after a later pause. Look at the Safe's history before anybody signs again.
 5. A step that fails stops the launch until its row under [When a step fails](#when-a-step-fails) is done. The contracts cannot be changed, and no step has to be finished in a hurry: the launch day can move.
 
@@ -147,7 +147,7 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
 4. **More stocks.** The pool needs the larger of budget / 5% and day / 50%, plus the budgets of all stocks but the last one. Five stocks need 5,880 USDG at 140 a market. With less, somebody can keep the last stock from being listed with trades of a few USDG.
 5. **The final delay**, when the launch is stable and by the manifest's `finalDelayBy` at the latest: `bun run launch:batch --final-delay`, one hour, the second step, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
 
-After every proposal: commit `contracts/deployments/4663-proposals.json`.
+**After every transaction of a multisig, and after every second step:** `bun run launch:post-config`, with the options of the phase (`--budgets launch`, `--delay final`). Between a proposal and its second step it names that one proposal as pending and nothing else. After every proposal also commit `contracts/deployments/4663-proposals.json`. A proposal never expires, and anybody can execute one that is ready: this check is what finds one that was forgotten.
 
 ## Days to leave out
 
@@ -155,6 +155,9 @@ Somebody who knows before 9:30 ET that a day will be void can take almost the wh
 
 - A split or a dividend step of a stock at or after 9:30 ET: that stock.
 - An announced closure, or an early close: `all`.
+- **A price feed that has died:** every day of that stock, `--skip NVDA 2027-03-10..2027-03-31`. The stock cannot be taken off the list, because the contract asks the feed for a price even then. The range goes to the last day of the calendar on the chain; when the calendar gets another quarter, skip that one first.
+
+**On the last trading day of every month, look up the ex-dividend days of the next two months** for every listed stock, at the company's own investor page, and skip each of them at once. Of the launch stocks NVDA pays a dividend every quarter: the last one had the record date 2026-12-02, and the next date comes with the results at the end of February, normally for a day in March. TSLA and PLTR have never paid one, by their annual reports; look all the same. Before another stock is added, look up its days first. It is not enough that our keeper leaves a day out: anybody can list it.
 
 **It has to be executed before 16:00 ET on the trading day before** (13:00 ET if that one closes early). Right after the bell the keeper lists the next day, and a skip that comes later succeeds and changes nothing. If the time is too close, `--pause` first. `bun run launch:pool` shows the days that are left out.
 
@@ -192,12 +195,16 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 
 If a day has to be paused or left out as well, the void comes first: a pause makes people look for a reason. A `--pause` or a `--skip` by itself can be announced early. It touches no open market, and nobody gains from knowing it. Only do not give a reason that would also end a market which is open now.
 
+**A frozen market.** If USDG's issuer freezes the address of a market that was traded, its money cannot move and its last sweep never comes. Then the factory lists no new day, for any stock, and the pool takes no deposit and pays no queue, until the issuer ends the freeze. No function writes the market off, and no multisig can help. What still works for users: they trade in the other open markets until 9:30 ET, those settle and pay, every claim there goes through, and a claim in the frozen market is kept and can be made again after the freeze. For the team: `--withdraw now` pays from the free cash. If the freeze does not end, the way out is a new deployment with new deployers and new multisigs. Say so on the site, and leave the old pages up so that everybody can claim.
+
 **A wrong value on the chain** is no emergency move, it takes an hour. Example: the close bounty should be 3 USDG instead of 2.
 
 1. Change `bounties.close` to `"3000000"` in the manifest. `bun run launch:manifest --check <path>`.
 2. `bun run launch:batch --correct canary` (`launch` once the larger budgets are in force). It compares every setting with the chain and proposes only what differs, here one line: "Bounties: 3 USDG for settling a close". If it lists anything else, stop and find out why.
 3. The owner signs. One hour later the printed `cast send` line.
 4. `bun run launch:post-config`. It says that the manifest was changed after the deploy. That is right here.
+
+**A wrong day in the calendar** goes the same way, with these differences. It gets a proposal of its own in the same file, with its own `cast send` line. A day that has markets can never be changed, and a proposal with such a day fails as a whole. So the command leaves out every day that anybody could list within the delay and 12 hours, and says so: first the guardian skips that day (`--skip all <day>`) or pauses, then the same command again. It prints until when the proposal has to be executed.
 
 ## When a step fails
 
@@ -214,6 +221,7 @@ If a day has to be paused or left out as well, the void comes first: a pause mak
 | 4 | The setup transaction fails | Nothing of it is left, the delay is still 0. Make a new file and sign that. Do not send `propose` alone |
 | 4 | `launch:post-config` names a pending proposal | `--cancel` with the id it prints. Without that anybody can execute it, for good |
 | 4 or later | `launch:post-config`: "was executed, and no file of this checkout had it" | Is `4663-proposals.json` the newest one? If so, somebody else has used the owner multisig: see Emergency |
+| 4 or later | The second step of a calendar correction fails with `DayLocked` | Somebody has listed one of its days first. `--cancel` that proposal and run `--correct` again: it leaves the day out |
 | 5 | A deposit fails with `Slippage` | The file is old. Make a new one |
 | 5 | `DepositsFrozen` | A traded day is open and past 9:00 ET. After the evening's last sweep it works again |
 | 6 | The switch stops | It names the way back. The contracts do not mind: listing is still paused |

@@ -100,7 +100,8 @@ function configured(of = m, change: Partial<ChainConfig> = {}): ChainConfig {
   );
   const budget = BigInt(of.canary.budgetAbove);
   return {
-    sessions,
+    // Long before the calendar's earliest day: no day can be listed yet.
+    ...{ sessions, time: 1_798_000_000n, paused: false, locked: new Set(), leftOut: new Set() },
     assets: Object.entries(of.assets).map(([ticker, x]) => ({
       ...{ ticker, token: x.token },
       asset: {
@@ -164,7 +165,7 @@ describe("the setup batch", () => {
 
   test("holds every setting in the order of the design, and the delay comes last", () => {
     const words = [
-      new RegExp(`^1\\. Proposal ${setup.id}, which anybody can execute at once:$`),
+      new RegExp(`^1\\. Proposal ${setup.ids[0]}, which anybody can execute at once:$`),
       /Trading calendar: 34 days from 2027-02-10 to 2027-03-31, 0 of them closed\.$/,
       /NVDA: price feed .* \(unchanged\), tie band 0\.5%, volatility 3%, .* 140 USDG \(above\) and 140 USDG \(range\), listed\.$/,
       /TSLA: .*volatility 3\.8%/,
@@ -175,7 +176,7 @@ describe("the setup batch", () => {
       /Pool limits: at most 5% of the pool for one market and 50% for all open ones; exit fee 0\.25%\.$/,
       /Bounty for listing: 1 USDG\.$/,
       /The timelock's delay becomes 1 h\.$/,
-      new RegExp(`^2\\. Executes proposal ${setup.id}\\.$`),
+      new RegExp(`^2\\. Executes proposal ${setup.ids[0]}\\.$`),
     ];
     expect(setup.words).toHaveLength(words.length);
     for (const [i, word] of words.entries()) expect(setup.words[i]).toMatch(word);
@@ -190,15 +191,16 @@ describe("the setup batch", () => {
   });
 
   test("sets the staking tiers only when staking is there to take them", () => {
+    const state = { config: null, delay: 0n };
     const calls = (stakingIsLive: boolean, of = manifest(launched)) =>
-      timelockCalls({ name: "setup" }, of, a, { stakingIsLive, config: null });
+      timelockCalls({ name: "setup" }, of, a, { stakingIsLive, ...state })[0] ?? [];
     expect(calls(true)).toHaveLength(11);
     expect(calls(false)).toHaveLength(10);
     expect(calls(true, m)).toHaveLength(10); // no tiers in the manifest yet
     expect(calls(true).at(-1)?.to).toBe(a.timelock);
     // A call to an address without code succeeds and does nothing.
     const tiers = (stakingIsLive: boolean, of = manifest(launched)) =>
-      timelockCalls({ name: "tiers" }, of, a, { stakingIsLive, config: null });
+      timelockCalls({ name: "tiers" }, of, a, { stakingIsLive, ...state });
     expect(() => tiers(false)).toThrow("staking is not live");
     expect(() => tiers(true, m)).toThrow("staking.tiers is null");
     expect(tiers(true)).toHaveLength(1);
@@ -257,7 +259,7 @@ describe("the owner's later batches", () => {
       expect(args[2]).toBe(delay);
       // The id that the timelock gives the proposal, which the alert names.
       const [mode, executionData] = args as [Hex, Hex];
-      expect(batch.id).toBe(keccak256(`${mode}${keccak256(executionData).slice(2)}` as Hex));
+      expect(batch.ids).toEqual([keccak256(`${mode}${keccak256(executionData).slice(2)}` as Hex)]);
     }
     expect(make({ name: "final-delay" }).words).toEqual([
       expect.stringMatching(/^1\. Proposal 0x.*, which anybody can execute 1 h later:$/),
@@ -291,7 +293,7 @@ describe("the owner's later batches", () => {
     expect(predecessor).toBe(zeroHash);
     expect(salt).not.toBe(zeroHash);
     const id = (kind: Kind, block = 1_000n, hash: Hex = HASH) =>
-      buildBatch(kind, m, a, hash, chain({ block })).id;
+      buildBatch(kind, m, a, hash, chain({ block })).ids[0];
     expect(id(LAUNCH)).toBe(id(LAUNCH));
     // The timelock takes no proposal twice: up, down and up again has to work.
     expect(id(LAUNCH, 1_001n)).not.toBe(id(LAUNCH));
@@ -338,6 +340,91 @@ describe("a correction", () => {
     // A day outside the manifest that is closed is as it should be.
     const closed = new Map([...sessions, [saturday, { openTs: 0n, closeTs: 0n }]]);
     expect(() => correct(configured(m, { sessions: closed }))).toThrow("nothing changes");
+  });
+
+  describe("of the calendar", () => {
+    const HOUR = 3_600n;
+    const [TUE, WED, THU] = ["2027-03-09", "2027-03-10", "2027-03-11"].map(calendar.dayIdOf) as [
+      number,
+      number,
+      number,
+    ];
+    const { sessions } = configured();
+    const timesOf = (day: number) => sessions.get(day) as { openTs: bigint; closeTs: bigint };
+    /** The chain has an early close on these days, and it is `time` there. */
+    const state = (days: number[], time: bigint, change: Partial<ChainConfig> = {}) => {
+      const wrong = days.map((day) => {
+        const { openTs, closeTs } = timesOf(day);
+        return [day, { openTs, closeTs: closeTs - 3n * HOUR }] as const;
+      });
+      const all = new Map([...sessions, ...wrong]);
+      return chain({ config: configured(m, { sessions: all, time, ...change }) });
+    };
+    const correctIt = (at: ChainState) => make({ name: "correct", budgets: "canary" }, at);
+    const bell = timesOf(TUE).closeTs;
+
+    test("has a proposal of its own, so that one that fails keeps nothing else back", () => {
+      const batch = correctIt(state([THU], bell - 48n * HOUR, { fees: [50, 250] }));
+      expect(names(batch.transactions)).toEqual(["propose", "propose"]);
+      expect(names(batch.later)).toEqual(["execute", "execute"]);
+      expect(new Set(batch.ids).size).toBe(2);
+      expect(batch.words).toEqual([
+        `1. Proposal ${batch.ids[0]}, which anybody can execute 1 h later:`,
+        "   - Trading calendar: 1 days from 2027-03-11 to 2027-03-11, 0 of them closed.",
+        `2. Proposal ${batch.ids[1]}, which anybody can execute 1 h later:`,
+        expect.stringMatching(/^ {3}- Trading fee: 0\.25%/),
+      ]);
+      // On Wednesday at 16:00 ET anybody can list Thursday.
+      expect(batch.notes).toEqual([
+        expect.stringContaining("has to be executed before 2027-03-10T21:00 UTC"),
+      ]);
+    });
+
+    test("leaves out a day that anybody can list before the proposal runs, and names the guardian", () => {
+      // Wednesday can be listed from Tuesday's bell on. The proposal needs an hour, the signers up to twelve.
+      const near = state([WED, THU], bell - 13n * HOUR);
+      const { words, notes } = correctIt(near);
+      expect(words[1]).toContain("1 days from 2027-03-11 to 2027-03-11");
+      expect(notes[0]).toStartWith(
+        "LEFT OUT: 2027-03-10. Anybody can list it from 2027-03-09T21:00 UTC on",
+      );
+      expect(notes[0]).toContain("--skip all 2027-03-10, or --pause");
+      expect(correctIt(state([WED], bell - 13n * HOUR - 1n)).words).toHaveLength(2);
+      // With 48 hours in force two more days are near.
+      const slow = { ...near, delay: 172_800n };
+      expect(() => correctIt(slow)).toThrow(
+        /nothing changes.*\nLEFT OUT: 2027-03-10.*\nLEFT OUT: 2027-03-11/,
+      );
+      expect(() => correctIt(state([WED], bell + HOUR))).toThrow("Anybody can list it now");
+    });
+
+    test("changes a near day once the guardian holds it back, or when nobody can list it any more", () => {
+      const at = bell - HOUR;
+      const paused = correctIt(state([WED], at, { paused: true }));
+      expect(paused.words).toHaveLength(2);
+      expect(paused.notes).toEqual([expect.stringContaining("Listing has to stay paused")]);
+      const skipped = correctIt(state([WED], at, { leftOut: new Set([WED]) }));
+      expect(skipped.notes).toEqual([
+        expect.stringContaining("2027-03-10 has to stay left out until"),
+      ]);
+      const tooLate = timesOf(WED).openTs - HOUR;
+      expect(() => correctIt(state([WED], tooLate - 1n))).toThrow("LEFT OUT");
+      expect(correctIt(state([WED], tooLate)).notes).toEqual([]);
+      // A day that the chain does not have at all cannot be listed.
+      const missing = new Map([...sessions].filter(([day]) => day !== WED));
+      const config = configured(m, { sessions: missing, time: at });
+      expect(correctIt(chain({ config })).words).toHaveLength(2);
+    });
+
+    test("never touches a day that has markets", () => {
+      const locked = { locked: new Set([WED]) };
+      const only = state([WED], bell + HOUR, locked);
+      expect(() => correctIt(only)).toThrow(/nothing changes.*\nCANNOT BE CHANGED: 2027-03-10/);
+      const { words, notes } = correctIt(state([WED], bell + HOUR, { ...locked, fees: [50, 250] }));
+      expect(words[1]).toContain("Trading fee");
+      expect(words).toHaveLength(2);
+      expect(notes).toEqual([expect.stringContaining("CANNOT BE CHANGED: 2027-03-10")]);
+    });
   });
 
   test("puts one stock right, and takes one off the list that the manifest does not have", () => {
@@ -646,7 +733,26 @@ describe("the guardian's batches", () => {
     expect(until("2026-12-28")).toContain("before the bell on 2026-12-24, 13:00 ET (18:00 UTC)");
     expect(skip("unskip", "NVDA").notes[0]).toContain("left out for a reason");
     expect(() => skip("skip", "SPY")).toThrow("not in the manifest");
-    expect(() => skip("skip", "NVDA", "2027-03-13")).toThrow("no trading day");
+    for (const no of ["2027-03-13", "2027-02-31"])
+      expect(() => skip("skip", "NVDA", no)).toThrow("no trading day");
+    // Good Friday: closed in this repository's calendar, perhaps not yet in the chain's.
+    expect(skip("skip", "NVDA", "2027-03-26").words).toHaveLength(1);
+  });
+
+  test("leave out every day of a stock whose feed has died", () => {
+    const skip = (day: string, to: string, ticker = "NVDA") =>
+      make({ name: "skip", ticker, day, to }, chain({ config: null }));
+    const batch = skip("2027-03-25", "2027-03-30");
+    const days = ["2027-03-25", "2027-03-29", "2027-03-30"];
+    const token = getAddress(m.assets.NVDA?.token as Address);
+    expect(decoded(batch.transactions)[0]?.args).toEqual([
+      ...[days.map(() => token), days.map(calendar.dayIdOf), true],
+    ]);
+    expect(batch.words).toEqual([`1. NVDA is not listed for ${days.join(", ")}.`]);
+    expect(batch.notes[0]).toContain("before the bell on 2027-03-24");
+    expect(skip("2027-03-25", "2027-03-30", "all").words).toHaveLength(3);
+    expect(() => skip("2027-03-30", "2027-03-25")).toThrow("no trading day from");
+    expect(() => skip("2027-01-01", "2027-12-31")).toThrow("at most 100");
   });
 });
 
@@ -1078,7 +1184,16 @@ test("the command lines", () => {
   const skip = { ticker: "NVDA", day: "2027-03-10" };
   expect(kind("--skip", "NVDA", "2027-03-10")).toEqual({ name: "skip", ...skip });
   expect(kind("--unskip", "all", "2027-03-10")).toEqual({ name: "unskip", ...skip, ticker: "all" });
-  for (const wrong of [["NVDA"], ["2027-03-10", "NVDA"], ["nvda", "2027-03-10"], ["NVDA", "10.3."]])
+  expect(kind("--skip", "NVDA", "2027-03-10..2027-03-31")).toEqual({
+    ...{ name: "skip", ...skip, to: "2027-03-31" },
+  });
+  for (const wrong of [
+    ...[["NVDA"], ["2027-03-10", "NVDA"], ["nvda", "2027-03-10"], ["NVDA", "10.3."]],
+    ...[
+      ["NVDA", "2027-03-10.."],
+      ["NVDA", "2027-03-10..2027-03-31..2027-04-01"],
+    ],
+  ])
     expect(kind("--skip", ...wrong)).toContain("takes a ticker, or all, and a day");
 
   const [x, y] = [address(0x81), address(0x82)];

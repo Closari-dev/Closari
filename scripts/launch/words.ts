@@ -122,9 +122,15 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       ];
     case "setSkip": {
       const [tokens, days, skip] = args as unknown as [Address[], number[], boolean];
-      return tokens.map(
-        (token, i) =>
-          `${tickerOf(token)} ${skip ? "is not listed for" : "can be listed again for"} ${calendar.isoOf(days[i] as number)}.`,
+      const lines: { token: Address; days: string[] }[] = [];
+      for (const [i, token] of tokens.entries()) {
+        const [day, last] = [calendar.isoOf(days[i] as number), lines.at(-1)];
+        if (last?.token === token) last.days.push(day);
+        else lines.push({ token, days: [day] });
+      }
+      return lines.map(
+        ({ token, days }) =>
+          `${tickerOf(token)} ${skip ? "is not listed for" : "can be listed again for"} ${days.join(", ")}.`,
       );
     }
     case "guardianVoid":

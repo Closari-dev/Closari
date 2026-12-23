@@ -12,9 +12,10 @@ import {Test, console2} from "forge-std/Test.sol";
 
 /// @notice The configured contracts against the launch manifest (M8 spec §8.4). `bun run launch:post-config` runs it on the
 ///         chain, with LAUNCH_BUDGETS (canary or launch) and LAUNCH_DELAY (launch or final), and looks for pending proposals
-///         itself. With LAUNCH_REHEARSAL, the name of a file, it makes that file's calls before it checks: this is how
-///         `bun run launch:batch` tries a batch on a copy of the chain before anybody signs it. Without a deployment it
-///         skips; REQUIRE_DEPLOYMENT makes that a failure.
+///         itself. LAUNCH_OTHER_DAYS are the days that may differ from the manifest's calendar. With LAUNCH_REHEARSAL, the
+///         name of a file, it makes that file's calls before it checks: this is how `bun run launch:batch` tries a batch on
+///         a copy of the chain before anybody signs it. Without a deployment it skips; REQUIRE_DEPLOYMENT makes that a
+///         failure.
 contract PostConfigTest is Test, ConfigChecks, LaunchChecks {
     string internal missing;
     string internal inputJson;
@@ -70,7 +71,11 @@ contract PostConfigTest is Test, ConfigChecks, LaunchChecks {
     function test_everyValueIsTheManifests() public onlyDeployed {
         (LaunchInput.Input memory input, LaunchInput.Deployed memory d) = _read();
         string memory budgets = vm.envOr("LAUNCH_BUDGETS", string("canary"));
-        _checkConfig(input, LaunchConfig.read(inputJson, budgets), d, _knownTokens());
+        LaunchConfig.Config memory c = LaunchConfig.read(inputJson, budgets);
+        if (bytes(vm.envOr("LAUNCH_OTHER_DAYS", string(""))).length != 0) {
+            c.otherDays = vm.envUint("LAUNCH_OTHER_DAYS", ",");
+        }
+        _checkConfig(input, c, d, _knownTokens());
     }
 
     function test_theDelayIsThatOfThePhase() public onlyDeployed {

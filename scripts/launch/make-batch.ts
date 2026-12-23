@@ -13,7 +13,9 @@ import {
   builderFile,
   type Call,
   type ChainState,
+  calendarPlan,
   callsHash,
+  daysOf,
   type Kind,
   parseBatchArgs,
   TEST_DEPOSIT,
@@ -110,18 +112,23 @@ async function readMarkets(
 }
 
 /** A skip changes nothing for a day that is listed. */
-async function checkNotListed(open: Open, ticker: string, day: string): Promise<void> {
+async function checkNotListed(open: Open, ticker: string, days: number[]): Promise<void> {
   const { client, manifest, deployment, block: blockNumber } = open;
   for (const [name, { token }] of Object.entries(manifest.assets)) {
     if (ticker !== "all" && ticker !== name) continue;
-    const { createdTs } = await client.readContract({
-      ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber },
-      functionName: "dayInfo",
-      args: [token, calendar.dayIdOf(day)],
-    });
-    if (createdTs !== 0n)
+    const infos = await Promise.all(
+      days.map((day) =>
+        client.readContract({
+          ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber },
+          functionName: "dayInfo",
+          args: [token, day],
+        }),
+      ),
+    );
+    const at = infos.findIndex(({ createdTs }) => createdTs !== 0n);
+    if (at >= 0)
       throw new Error(
-        `${name} is listed for ${day} already, and a skip does not change that: --void ends its markets before 9:30 ET`,
+        `${name} is listed for ${calendar.isoOf(days[at] as number)} already, and a skip does not change that: --void ends its markets before 9:30 ET`,
       );
   }
 }
@@ -136,17 +143,23 @@ async function pendingNow(
   return stillPending(client, at, proposed, block);
 }
 
-/** What the checks must find once the batch has run: the phase the chain is in, moved on by the batch. */
+/**
+ * What the checks must find once the batch has run: the phase the chain is in, moved on by the batch. A listed day keeps its
+ * times whatever the calendar says, and a correction leaves out the days that need the guardian first.
+ */
 function phaseAfter(kind: Kind, { manifest: m }: Open, { delay, config }: ChainState) {
   const raised = Object.entries(m.assets).some(([ticker, { token }]) => {
     const now = config?.assets.find((x) => isAddressEqual(x.token, token))?.asset.budgetAbove;
     const [canary, launch] = [budgetOf(m, ticker, "canary"), budgetOf(m, ticker, "launch")];
     return launch !== canary && now === launch;
   });
+  const plan = config && calendarPlan(m, config, delay);
+  const near = kind.name === "correct" ? (plan?.near.map(({ day }) => day) ?? []) : [];
   const final = kind.name === "final-delay" || delay === BigInt(m.timelock.delaySeconds);
   return {
     LAUNCH_BUDGETS: "budgets" in kind ? kind.budgets : raised ? "launch" : "canary",
     LAUNCH_DELAY: final ? "final" : "launch",
+    LAUNCH_OTHER_DAYS: [...(plan?.locked ?? []), ...near].join(","),
   };
 }
 
@@ -171,7 +184,7 @@ export async function makeBatch(
   for (const p of pending) print(pendingLine(p));
   const problem = outOfOrder(kind, chain, pending);
   if (problem) throw new Error(problem);
-  if (kind.name === "skip") await checkNotListed(open, kind.ticker, kind.day);
+  if (kind.name === "skip") await checkNotListed(open, kind.ticker, daysOf(kind));
   const voided = kind.name === "void" ? await readMarkets(open, kind.markets) : null;
   const batch = buildBatch(kind, manifest, addresses, hash, chain);
   const { from } = batch;
@@ -197,23 +210,24 @@ export async function makeBatch(
 
   const isRehearsal = mode === "local";
   const files: string[] = [];
-  const write = (executes: boolean, words: string[], calls: Call[]) => {
-    const file = `${folder}/${kind.name}${executes ? "-execute" : ""}.json`;
-    const name = titleOf(kind.name, { isRehearsal, executes });
+  const write = (suffix: string, words: string[], calls: Call[]) => {
+    const file = `${folder}/${kind.name}${suffix}.json`;
+    const name = titleOf(kind.name, { isRehearsal, executes: suffix !== "" });
     const content = builderFile(name, words, from.address, calls, now);
     writeJson(join(CONTRACTS_DIR, file), content);
     files.push(`contracts/${file}`);
   };
-  write(false, batch.words, batch.transactions);
-  const [execute] = batch.later;
-  if (execute) {
+  write("", batch.words, batch.transactions);
+  // A proposal that fails must not keep another one from being executed: each has a file of its own.
+  const second = (i: number) => `-execute${i === 0 ? "" : `-${i + 1}`}`;
+  for (const [i, execute] of batch.later.entries()) {
     const known = { addresses, stocks: manifest.assets };
-    write(true, inWords(batch.later, from.address, known), batch.later);
-    writeFileSync(join(CONTRACTS_DIR, folder, `${batch.name}-execute.hex`), execute.data);
+    write(second(i), inWords([execute], from.address, known), [execute]);
+    writeFileSync(join(CONTRACTS_DIR, folder, `${kind.name}${second(i)}.hex`), execute.data);
   }
-  if (batch.id)
+  for (const id of batch.ids)
     noteProposal(notedPath(recordPath), {
-      ...{ id: batch.id, step: batch.name, manifestHash: hash, words: batch.words },
+      ...{ id, step: batch.name, manifestHash: hash, words: batch.words },
     });
 
   print("");
@@ -225,17 +239,20 @@ export async function makeBatch(
   print(`file            ${files[0]}`);
   print(`every signer    bun run launch:read ${files[0]}, and compare its lines with these`);
   print("                Give them the calls hash on a call, or another way than the file");
-  if (execute) {
+  for (const [i, execute] of batch.later.entries()) {
     const wait = timelock.duration(batch.wait);
-    print(`then            ${wait} after the proposal, anybody with a little ETH, in Git Bash:`);
+    const which = batch.later.length > 1 ? `, proposal ${i + 1} of ${batch.later.length}` : "";
     print(
-      `                cast send ${execute.to} "$(cat contracts/${folder}/${batch.name}-execute.hex)" --rpc-url "$RPC_4663" --ledger --hd-path "<path>"`,
+      `then            ${wait} after the proposal, anybody with a little ETH, in Git Bash${which}:`,
     );
     print(
-      `                or a multisig with ${files[1]}, calls hash ${callsHash(from.address, batch.later)}`,
+      `                cast send ${execute.to} "$(cat contracts/${folder}/${kind.name}${second(i)}.hex)" --rpc-url "$RPC_4663" --ledger --hd-path "<path>"`,
+    );
+    print(
+      `                or a multisig with ${files[i + 1]}, calls hash ${callsHash(from.address, [execute])}`,
     );
   }
-  if (batch.id)
+  if (batch.ids.length)
     print("commit          contracts/deployments/4663-proposals.json, which has the proposal's id");
   if (kind.name === "setup")
     print("If it fails when it is signed, nothing is left behind: make a new file and sign that.");

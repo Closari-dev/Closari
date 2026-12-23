@@ -27,6 +27,14 @@ export type ChainAsset = {
 export type ChainConfig = {
   /** Every day from ten before the manifest's earliest to ten after its last; a closed day has zeros. */
   sessions: ReadonlyMap<number, SessionTimes>;
+  /** The chain's time when all this was read. */
+  time: bigint;
+  /** No day can be listed at all. */
+  paused: boolean;
+  /** Of the days that differ from the manifest's: those that have markets, which locks them for good. */
+  locked: ReadonlySet<number>;
+  /** Of the days that differ: those that the guardian leaves out for every stock of the manifest. */
+  leftOut: ReadonlySet<number>;
   /** Every stock token that the manifest or the repository knows. */
   assets: readonly { ticker: string; token: Address; asset: ChainAsset }[];
   strikeBps: readonly number[];
@@ -50,6 +58,27 @@ export function knownStocks(m: Pick<CompleteManifest, "assets">): [string, Addre
   return [...own, ...others.map(([t, token]): [string, Address] => [t, getAddress(token)])];
 }
 
+/** The days whose times on the chain are not the manifest's, with the manifest's. A day that is too many gets zeros. */
+export function differingDays(
+  m: CompleteManifest,
+  sessions: ChainConfig["sessions"] | null,
+): Map<number, SessionTimes> {
+  const wanted = new Map<number, SessionTimes>(
+    launchSessions(m).map((s) => [
+      s.dayId,
+      { openTs: BigInt(s.openTs), closeTs: BigInt(s.closeTs) },
+    ]),
+  );
+  for (const day of sessions?.keys() ?? [])
+    if (!wanted.has(day)) wanted.set(day, { openTs: 0n, closeTs: 0n });
+  return new Map(
+    [...wanted].filter(([day, { openTs, closeTs }]) => {
+      const has = sessions?.get(day);
+      return !(has && has.openTs === openTs && has.closeTs === closeTs);
+    }),
+  );
+}
+
 export async function readConfig(
   client: PublicClient,
   m: CompleteManifest,
@@ -61,48 +90,74 @@ export async function readConfig(
   const [from, to] = [(days[0] ?? 0) - 10, (days.at(-1) ?? 0) + 10];
   const window = Array.from({ length: to - from }, (_, i) => from + i);
   const factory = { address: a.factory, abi: marketFactoryAbi, blockNumber } as const;
-  const [sessions, assets, template, fees, listingBounty, bounties, limits, tiers] =
-    await Promise.all([
-      Promise.all(
-        window.map((day) =>
-          client.readContract({
-            ...{ address: a.calendar, abi: exchangeCalendarAbi, blockNumber },
-            functionName: "session",
-            args: [day],
-          }),
+  const [
+    { timestamp: time },
+    paused,
+    times,
+    assets,
+    template,
+    fees,
+    listingBounty,
+    bounties,
+    limits,
+    tiers,
+  ] = await Promise.all([
+    client.getBlock({ blockNumber }),
+    client.readContract({ ...factory, functionName: "listingPaused" }),
+    Promise.all(
+      window.map((day) =>
+        client.readContract({
+          ...{ address: a.calendar, abi: exchangeCalendarAbi, blockNumber },
+          functionName: "session",
+          args: [day],
+        }),
+      ),
+    ),
+    Promise.all(
+      knownStocks(m).map(async ([ticker, token]) => ({
+        ticker,
+        token,
+        asset: await client.readContract({
+          ...{ address: a.allowList, abi: stockTokenAllowListAbi, blockNumber },
+          functionName: "asset",
+          args: [token],
+        }),
+      })),
+    ),
+    client.readContract({ ...factory, functionName: "template" }),
+    client.readContract({ ...factory, functionName: "fees" }),
+    client.readContract({ ...factory, functionName: "listingBounty" }),
+    client.readContract({
+      ...{ address: a.oracle, abi: settlementOracleAbi, blockNumber },
+      functionName: "bounties",
+    }),
+    client.readContract({
+      ...{ address: a.pool, abi: housePoolAbi, blockNumber },
+      functionName: "limits",
+    }),
+    stakingIsLive
+      ? client.readContract({
+          ...{ address: a.staking, abi: clsrStakingAbi, blockNumber },
+          functionName: "tiers",
+        })
+      : null,
+  ]);
+  const sessions = new Map(window.map((day, i) => [day, times[i] as SessionTimes]));
+  const [locked, leftOut] = [new Set<number>(), new Set<number>()];
+  await Promise.all(
+    [...differingDays(m, sessions).keys()].map(async (day) => {
+      const [hasMarkets, ...skips] = await Promise.all([
+        client.readContract({ ...factory, functionName: "hasMarkets", args: [day] }),
+        ...Object.values(m.assets).map(({ token }) =>
+          client.readContract({ ...factory, functionName: "isSkipped", args: [token, day] }),
         ),
-      ),
-      Promise.all(
-        knownStocks(m).map(async ([ticker, token]) => ({
-          ticker,
-          token,
-          asset: await client.readContract({
-            ...{ address: a.allowList, abi: stockTokenAllowListAbi, blockNumber },
-            functionName: "asset",
-            args: [token],
-          }),
-        })),
-      ),
-      client.readContract({ ...factory, functionName: "template" }),
-      client.readContract({ ...factory, functionName: "fees" }),
-      client.readContract({ ...factory, functionName: "listingBounty" }),
-      client.readContract({
-        ...{ address: a.oracle, abi: settlementOracleAbi, blockNumber },
-        functionName: "bounties",
-      }),
-      client.readContract({
-        ...{ address: a.pool, abi: housePoolAbi, blockNumber },
-        functionName: "limits",
-      }),
-      stakingIsLive
-        ? client.readContract({
-            ...{ address: a.staking, abi: clsrStakingAbi, blockNumber },
-            functionName: "tiers",
-          })
-        : null,
-    ]);
+      ]);
+      if (hasMarkets) locked.add(day);
+      if (skips.every(Boolean)) leftOut.add(day);
+    }),
+  );
   return {
-    sessions: new Map(window.map((day, i) => [day, sessions[i] as SessionTimes])),
+    ...{ sessions, time, paused, locked, leftOut },
     ...{ assets, fees, listingBounty, bounties, limits, tiers },
     strikeBps: template[0],
     edgeBps: template[1],

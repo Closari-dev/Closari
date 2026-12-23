@@ -660,7 +660,13 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   names no amount: the pool takes no deposit then, and what the day costs is not known.
 - **USDG sent with a plain transfer** counts nowhere. `--book` calls `HousePool.bookTransfer()`, which only the depositor can,
   and which needs 1,000,000 shares: a normal deposit comes before it.
-- For the guardian: `--pause` and `--resume`, `--cancel <proposal>` (the owner can as well), `--skip` and `--unskip` a stock's day,
+- **A correction has two proposals**, one for the calendar and one for everything else, in one file and with a second step
+  each. `ExchangeCalendar.setSessions` refuses a day that has markets, and one such day undoes the whole proposal, while
+  anybody can list a day right after the bell before it (audit of 2026-12-23). So the calendar's part leaves out the days
+  that have markets, and those that somebody could list within the delay and 12 hours, unless listing is paused or the
+  guardian leaves that day out for every stock. The checks of §8.4 let a listed day keep its times and name it.
+- For the guardian: `--pause` and `--resume`, `--cancel <proposal>` (the owner can as well), `--skip` and `--unskip` a stock's day or
+  every day from one to another (a stock whose feed has died cannot be taken off the list),
   and `--void` with a reason that is published directly after the void was executed, never before: whoever knows of a void while
   trading is open buys the cheap side and gains for sure. A pause, a cancel, a skip, a void and a withdrawal are possible at any time,
   also while a value is wrong or a proposal is pending. They read only the newest state, so they do not depend on a search
