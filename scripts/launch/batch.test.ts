@@ -31,6 +31,7 @@ import {
   type ChainState,
   callOf,
   checksumOf,
+  fileText,
   type Kind,
   MODE,
   parseBatchArgs,
@@ -54,7 +55,7 @@ import {
   verdict,
 } from "./post-config.ts";
 import { predict } from "./predict.ts";
-import { pinnedStocks, readBatchFile } from "./read.ts";
+import { fileOf, pinnedStocks, readBatchFile } from "./read.ts";
 import { completeJson, type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
 import { makeTry, parseTry, tryCalls, trySteps } from "./try-safe.ts";
 import {
@@ -897,7 +898,7 @@ describe("the file for Safe's Transaction Builder", () => {
     1_798_000_000_000,
   );
   /** A trip through JSON, which is how the app and launch:read see it. */
-  const text = JSON.stringify(file);
+  const text = fileText(file);
 
   test("is for this chain and this Safe, and shows functions, names and amounts", () => {
     expect(file).toMatchObject({ version: "1.0", chainId: "4663" });
@@ -909,6 +910,16 @@ describe("the file for Safe's Transaction Builder", () => {
         ...{ assets: "10000000", receiver: treasury.address, minShares: "9999000" },
       },
     });
+  });
+
+  test("can be read when the manifest has its addresses in lower case", () => {
+    const of = manifest((raw) => {
+      raw.multisigs.treasury.address = raw.multisigs.treasury.address.toLowerCase();
+    });
+    const batch = make({ name: "test-deposit" }, chain({ pool: EMPTY }), of);
+    const { from: signer, transactions: calls } = batch;
+    const made = builderFile("Closari test-deposit", batch.words, signer.address, calls, 0);
+    expect(readBatchFile(fileText(made), RECORD).words).toEqual(batch.words);
   });
 
   test("every kind of call comes out of the file as it went in", () => {
@@ -965,15 +976,16 @@ describe("the file for Safe's Transaction Builder", () => {
       { name: "final-delay" },
     ] as Kind[]) {
       const batch = make(kind, chain({ config: configured(m, { fees: [1, 2] }) }));
-      const made = builderFile(titleOf(kind.name), [], batch.from.address, batch.transactions, 0);
-      expect(readBatchFile(JSON.stringify(made), RECORD).words).toEqual(batch.words);
+      const { from: signer, transactions: calls } = batch;
+      const made = builderFile(titleOf(kind.name), batch.words, signer.address, calls, 0);
+      expect(readBatchFile(fileText(made), RECORD).words).toEqual(batch.words);
     }
     expect(Object.keys(pinnedStocks())).toContain("NVDA");
   });
 
   test("a rehearsal's file shows that the shares would go to somebody else", () => {
-    const made = builderFile("REHEARSAL Closari fund", [], owner.address, transactions, 0);
-    const read = readBatchFile(JSON.stringify(made), RECORD);
+    const made = fileOf("REHEARSAL Closari fund", owner.address, transactions, a);
+    const read = readBatchFile(fileText(made), RECORD);
     expect(read.isRehearsal).toBe(true);
     expect(read.words[1]).toContain(`go to ANOTHER ACCOUNT (${treasury.address})`);
   });
@@ -989,7 +1001,7 @@ describe("the file for Safe's Transaction Builder", () => {
       change(copy);
       const { checksum: _, ...meta } = copy.meta;
       const body = { ...copy, meta: { ...meta, checksum: checksumOf(copy) } };
-      return JSON.stringify(body);
+      return fileText(body);
     };
     const eth = again((f) => {
       (f.transactions[0] as { value: string }).value = "1";
@@ -1003,10 +1015,8 @@ describe("the file for Safe's Transaction Builder", () => {
 
   test("a plain transfer and an unknown contract stand out", () => {
     const send = (to: Address, data: Hex) =>
-      readBatchFile(
-        JSON.stringify(builderFile("Closari fund", [], treasury.address, [{ to, data }], 0)),
-        RECORD,
-      ).words[0];
+      readBatchFile(fileText(fileOf("Closari fund", treasury.address, [{ to, data }], a)), RECORD)
+        .words[0];
     const amount = `${pad32(a.pool)}${5_000_000_000n.toString(16).padStart(64, "0")}`;
     expect(send(PINNED.usdg.address, `0xa9059cbb${amount}`)).toMatch(
       /^1\. A PLAIN TRANSFER of 5,000 USDG to the pool \(0x/,
@@ -1037,13 +1047,16 @@ describe("the trial file", () => {
     expect(decoded([approve as Transaction])).toEqual([
       { to: PINNED.usdg.address, functionName: "approve", args: [SAFE, 0n] },
     ]);
-    const made = builderFile("Closari try", [], SAFE, tryCalls(SAFE), 0);
+    const made = fileOf("Closari try", SAFE, tryCalls(SAFE), null);
     expect(made.transactions.map(({ value }) => value)).toEqual(["0", "0"]);
-    expect(readBatchFile(JSON.stringify(made), null).words).toEqual([
+    expect(readBatchFile(fileText(made), null).words).toEqual([
       "1. 0 ETH go from this Safe to itself: nothing changes.",
       `2. This Safe (${SAFE}) may take up to 0 USDG from this Safe.`,
     ]);
-    expect(trySteps(SAFE)).toHaveLength(3);
+    const steps = trySteps(SAFE);
+    expect(steps.map((step) => step.slice(0, 2))).toEqual(["1.", "2.", "3.", "4.", "5.", "6."]);
+    expect(steps[2]).toContain('tab "Hashes"');
+    expect(steps[3]).toContain("domain hash and the message hash");
   });
 
   test("is refused for one of the launch's multisigs", async () => {

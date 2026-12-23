@@ -28,17 +28,11 @@ import { openDeployment } from "../../launch/open.ts";
 import { postConfig } from "../../launch/post-config.ts";
 import { type Addresses, CONTRACTS_DIR, predict } from "../../launch/predict.ts";
 import { readBatchFile } from "../../launch/read.ts";
+import { askSafe, hashLines, SAFE_VERSIONS } from "../../launch/safe-tx.ts";
 import { completeJson, type RawManifest } from "../../launch/testing.ts";
-import { makeTry } from "../../launch/try-safe.ts";
-import {
-  built,
-  type Local,
-  MULTI_SEND,
-  type Multisig,
-  multiSend,
-  startLocal4663,
-  without,
-} from "./chain.ts";
+import { makeTry, tryCalls } from "../../launch/try-safe.ts";
+import type { Transaction } from "../../launch/words.ts";
+import { built, type Local, type Multisig, startLocal4663, without } from "./chain.ts";
 
 const PORT = 18615;
 const MINUTES = 60_000;
@@ -96,8 +90,8 @@ async function sign(kind: Kind) {
   expect(lines).toContain(`calls hash      ${read.hash}`);
   expect(read.isRehearsal).toBe(true);
   const role = Object.keys(safes).find((r) => safes[r] === batch.from.address) as Role;
-  const data = multiSend(callsOf(files[0] as string));
-  const receipt = await node.execSafe(m.multisigs[role] as Multisig, MULTI_SEND, data, 1);
+  const calls = callsOf(files[0] as string);
+  const receipt = await node.execFile(m.multisigs[role] as Multisig, calls, said());
   return { batch, files, receipt };
 }
 /** The line that says whether the pool needs money. */
@@ -167,8 +161,7 @@ test(
     expect(said()).toContain("its owners and threshold are those of the owner multisig");
     for (const words of readBatchFile(textOf(file), null).words) expect(lines).toContain(words);
     const eth = await node.client.getBalance({ address: safe });
-    const data = multiSend(callsOf(file));
-    await node.execSafe({ ...twin, address: safe }, MULTI_SEND, data, 1);
+    await node.execFile({ ...twin, address: safe }, callsOf(file), said());
     expect(await node.client.getBalance({ address: safe })).toBe(eth);
     await makeTry(await node.makeSafe({ ...twin, threshold: 1 }), print, env);
     expect(said()).toContain("NONE of the manifest's multisigs");
@@ -193,6 +186,32 @@ test(
     await makeTry(safe, print, { RPC_4663: node.rpc });
     expect(said()).toContain("make sure yourself that this is none of the three multisigs");
     rmSync(join(CONTRACTS_DIR, "..", file), { force: true });
+  },
+  5 * MINUTES,
+);
+
+test(
+  "a Safe of every version gives the hashes that the signers are told, and runs what the app makes of a file",
+  async () => {
+    const twin = { owners: m.multisigs.owner.owners, threshold: m.multisigs.owner.threshold };
+    for (const version of SAFE_VERSIONS) {
+      const address = await node.makeSafe(twin, { version });
+      expect(await askSafe(node.rpc, address)).toEqual({ nonce: 0n, version });
+      const [toItself, approve] = tryCalls(address) as [Transaction, Transaction];
+      for (const [nonce, calls] of [[toItself, approve], [approve]].entries()) {
+        const lines = hashLines(address, calls, BigInt(nonce), version);
+        // The Safe's own contract works the hash out again, and so does its domain.
+        await node.execFile({ ...twin, address }, calls, lines.join("\n"));
+        const domain = await node.client.readContract({
+          ...{ address, abi: parseAbi(["function domainSeparator() view returns (bytes32)"]) },
+          functionName: "domainSeparator",
+        });
+        expect(lines).toContain(`domain hash     ${domain}`);
+      }
+      await expect(node.execFile({ ...twin, address }, [approve], "")).rejects.toThrow("told that");
+      expect((await askSafe(node.rpc, address)).nonce).toBe(2n);
+    }
+    await expect(askSafe(node.rpc, a.pool)).rejects.toThrow();
   },
   5 * MINUTES,
 );

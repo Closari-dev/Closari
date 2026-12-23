@@ -48,10 +48,22 @@ const NAMES: [keyof Addresses, string][] = [
   ["staking", "the staking contract"],
 ];
 
+/** The interface of the contract at `to`; null for one that is not ours and not USDG. */
+export function abiOf(to: Address, a: Addresses | null): Abi | null {
+  const ours: [keyof Addresses, Abi][] = [
+    ["pool", housePoolAbi],
+    ["router", feeRouterAbi],
+    ["factory", marketFactoryAbi],
+    ["timelock", timelock.timelockAbi],
+    ["staking", clsrStakingAbi],
+  ];
+  if (isAddressEqual(to, PINNED.usdg.address)) return iUSDGAbi;
+  return ours.find(([key]) => a !== null && isAddressEqual(to, a[key]))?.[1] ?? null;
+}
+
 /** One transaction of `safe`: a sentence, and below it one for each call that a proposal holds. */
 function describe({ to, data }: Transaction, safe: Address, known: Known): string[] {
   const { addresses: a, stocks } = known;
-  const is = (key: keyof Addresses) => a !== null && isAddressEqual(to, a[key]);
   const nameOf = (account: Address): string => {
     if (isAddressEqual(account, safe)) return `this Safe (${getAddress(account)})`;
     const name = a && NAMES.find(([key]) => isAddressEqual(account, a[key]))?.[1];
@@ -70,24 +82,12 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
 
   if (isAddressEqual(to, safe) && data === "0x")
     return ["0 ETH go from this Safe to itself: nothing changes."];
-  const abi = isAddressEqual(to, PINNED.usdg.address)
-    ? iUSDGAbi
-    : is("pool")
-      ? housePoolAbi
-      : is("router")
-        ? feeRouterAbi
-        : is("factory")
-          ? marketFactoryAbi
-          : is("timelock")
-            ? timelock.timelockAbi
-            : is("staking")
-              ? clsrStakingAbi
-              : null;
+  const abi = abiOf(to, a);
   const otherwise = [inWords({ to, value: 0n, data })];
   if (!abi) return otherwise;
   let call: { functionName: string; args?: readonly unknown[] };
   try {
-    call = decodeFunctionData({ abi: abi as Abi, data });
+    call = decodeFunctionData({ abi, data });
   } catch {
     return otherwise;
   }

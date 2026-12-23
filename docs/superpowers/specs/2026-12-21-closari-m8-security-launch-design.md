@@ -625,10 +625,17 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   the file on its way, and Safe's checksum has no key and leaves the title out. So it prints nothing of the file as it
   stands: it refuses every title that `launch:batch` does not write, every Safe that is none of the three in the deploy's
   record, and a trial file that does anything else than the trial. Last it prints a hash of the calls (80 bits, over the
-  chain, the Safe and each call), which `launch:batch` printed too and which the signers get another way than the file. All
-  launch commands leave out characters that a terminal obeys instead of showing. In Safe's app the calls with single values, the money's among them, show their function and
-  arguments. A rehearsal writes to another folder (`contracts/launch-rehearsal`) with "REHEARSAL" in the title, and no deploy
-  starts while such a file lies in `contracts/launch`.
+  chain, the Safe and each call), which `launch:batch` printed too and which the signers get another way than the file. It
+  takes a file only in the exact text that `launch:batch` writes, because the app could read a value written in another way
+  as something else.
+- **What waits in the app is what they sign.** With `--nonce` the command works out the safeTxHash, the domain hash and the
+  message hash that Safe's app and the hardware wallet must show for these calls: one call as it is, more calls as a delegate
+  call to MultiSendCallOnly of the Safe's version, as the app's source code does it. Every signer compares them in the app
+  and on the device. The rehearsal compares them with `getTransactionHash` of Safes 1.3.0, 1.4.1 and 1.5.0. The deploy's
+  record has the version of each multisig, so this needs no RPC; with one, the nonce is compared as well. All launch commands
+  leave out characters that a terminal obeys instead of showing. In Safe's app the calls with single values, the money's
+  among them, show their function and arguments. A rehearsal writes to another folder (`contracts/launch-rehearsal`) with
+  "REHEARSAL" in the title, and no deploy starts while such a file lies in `contracts/launch`.
 - `--try --safe <address>` writes a file with two calls that change nothing. Before the launch the signers of each multisig
   execute it with a throwaway Safe of the same owners and threshold: the guardian and the depositor are final once deployed,
   and nothing else would show in time that they cannot sign.

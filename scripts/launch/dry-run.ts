@@ -39,14 +39,7 @@ import {
   parseAbi,
   toHex,
 } from "viem";
-import {
-  cutAfter,
-  type Local,
-  MULTI_SEND,
-  type Multisig,
-  multiSend,
-  startLocal4663,
-} from "../test/e2e/chain.ts";
+import { cutAfter, type Local, type Multisig, startLocal4663 } from "../test/e2e/chain.ts";
 import { type BuilderFile, callOf } from "./batch.ts";
 import { FILES, LOCAL_DEPLOYED_PATH, notedPath } from "./files.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
@@ -70,6 +63,8 @@ const LISTED_BEFORE_OPEN = 13 * HOUR + 20 * 60;
 const WRITTEN_BEFORE_LISTING = 9 * 60;
 /** Tells the commands that the record, and the prediction beside it, are a rehearsal's. */
 const REHEARSED = { DEPLOYMENT_FILE: "deployments/local/4663.json" };
+/** One practice Safe in every version that the deploy accepts. */
+const PRACTICE = { owner: "1.5.0", guardian: "1.4.1", treasury: "1.3.0" } as const;
 /** The spare deployer's account in the prediction. */
 const SPARE = synthetic(0x13) as Address;
 
@@ -241,10 +236,10 @@ export async function dryRun(options: DryRun): Promise<void> {
     };
 
     /** A file goes through a Safe as in its app, with as many owners as it needs. */
-    const execute = async (safe: Multisig, file: string) => {
+    const execute = async (safe: Multisig, file: string, shown: string) => {
       const { transactions } = JSON.parse(readFileSync(join(ROOT, file), "utf8")) as BuilderFile;
       const calls = transactions.map(callOf);
-      const receipt = await copy.execSafe(safe, MULTI_SEND, multiSend(calls), 1);
+      const receipt = await copy.execFile(safe, calls, shown);
       aside(
         `${safe.threshold} owners of ${safe.address} signed ${file} in Safe's app, and one executed it: ${receipt.gasUsed} gas`,
       );
@@ -258,11 +253,14 @@ export async function dryRun(options: DryRun): Promise<void> {
       const safe = Object.values(m.multisigs).find((s) => s.address === address);
       if (!file || !safe) throw new Error("the command names no file or no multisig");
       // A rehearsal's file ends launch:read with 1: nobody signs one outside a rehearsal.
-      const read = await type(["bun", "run", "--silent", "launch:read", file], { code: 1 });
-      const lines = read.split("\n").filter((l) => /^( {3}- |\d+\. |calls hash )/.test(l));
-      if (lines.length < 2) throw new Error("launch:read says nothing");
+      const nonce = /^every signer .* --nonce (\d+)$/m.exec(written)?.[1] ?? "";
+      const command = ["bun", "run", "--silent", "launch:read", file, "--nonce", nonce];
+      const read = await type(command, { code: 1 });
+      const compared = /^( {3}- |\d+\. |calls hash |safeTxHash |domain hash |message hash )/;
+      const lines = read.split("\n").filter((l) => compared.test(l));
+      if (lines.length < 5) throw new Error("launch:read says nothing");
       expects(written, ...lines);
-      const receipt = await execute(safe, file);
+      const receipt = await execute(safe, file, read);
       return { written, receipt };
     };
     /** The `cast send` line that the command printed, with an account of the node in place of the hardware wallet. */
@@ -313,13 +311,14 @@ export async function dryRun(options: DryRun): Promise<void> {
     await stage("Before Sunday: every signer tries a practice Safe", async () => {
       for (const role of roles) {
         const { owners, threshold } = m.multisigs[role];
-        const safe = await copy.makeSafe({ owners, threshold });
+        const safe = await copy.makeSafe({ owners, threshold }, { version: PRACTICE[role] });
         const text = await bun("batch", "--try", "--safe", safe);
         expects(text, "accepts this Safe", `those of the ${role} multisig`);
         const file = /^file {12}(\S+)$/m.exec(text)?.[1] ?? "";
-        const [hash = "no hash"] = /^calls hash .+$/m.exec(await bun("read", file)) ?? [];
-        expects(text, hash);
-        await execute({ address: safe, owners, threshold }, file);
+        const read = await bun("read", file, "--nonce", "0");
+        for (const name of ["calls hash", "safeTxHash", "domain hash", "message hash"])
+          expects(text, new RegExp(`^${name} .+$`, "m").exec(read)?.[0] ?? `line of the ${name}`);
+        await execute({ address: safe, owners, threshold }, file, read);
       }
     });
     await stage("Before Sunday: the manifest and the prediction", async () => {

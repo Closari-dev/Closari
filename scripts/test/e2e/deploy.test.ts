@@ -29,6 +29,7 @@ import { runScript } from "../../launch/forge.ts";
 import { committedHashes } from "../../launch/hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "../../launch/input.ts";
 import { CONTRACTS_DIR, type Prediction, predict } from "../../launch/predict.ts";
+import { SAFE_VERSIONS } from "../../launch/safe-tx.ts";
 import { completeJson, type RawManifest, synthetic } from "../../launch/testing.ts";
 import {
   asLiveChain,
@@ -583,6 +584,8 @@ describe("after the deploy", () => {
       expect(recorded().multisigs).toEqual({
         ...{ owner: owner.address, guardian: guardian.address, treasury: treasury.address },
       });
+      for (const version of Object.values(recorded().safeVersions))
+        expect(SAFE_VERSIONS).toContain(version);
       await expect(live(SEND)).rejects.toThrow("11 of 11 transactions");
       await live({ goesOn: true });
       expect(said()).toContain("recorded already");
