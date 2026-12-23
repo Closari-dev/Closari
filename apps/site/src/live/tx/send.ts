@@ -2,6 +2,7 @@ import {
   clsrStakingAbi,
   exchangeCalendarAbi,
   feeRouterAbi,
+  gas,
   housePoolAbi,
   iUSDGAbi,
   lMSRMarketAbi,
@@ -21,17 +22,6 @@ import {
   type WalletClient,
 } from "viem";
 import { walletErrorText } from "../wallet/session.ts";
-
-export const GAS_MARGIN_BPS = 2500;
-const GAS_MARGIN_MIN_BPS = 2000;
-
-/** ceil(estimate × (10000 + bps) / 10000). A margin below 20% is refused. */
-export function withMargin(estimate: bigint, bps: number = GAS_MARGIN_BPS): bigint {
-  if (!Number.isInteger(bps) || bps < GAS_MARGIN_MIN_BPS)
-    throw new RangeError("gas margin too low");
-  const num = estimate * BigInt(10_000 + bps);
-  return (num + 9_999n) / 10_000n;
-}
 
 export type TxStep = {
   id: string;
@@ -310,7 +300,7 @@ export async function sendCall(
   try {
     hash = await d.wallet.writeContract({
       ...req,
-      gas: withMargin(estimate),
+      gas: gas.gasLimit(estimate),
       account: d.account,
       chain: d.wallet.chain,
     } as never);

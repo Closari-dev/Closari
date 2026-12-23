@@ -106,7 +106,7 @@ const error = [],
     check(
       "NVDA 100-share quote matches source example",
       (await page.locator(".quote-lines").first().innerText()).includes(
-        "62.72 USDG",
+        "71.31 USDG",
       ),
     );
     await page.getByRole("button", { name: "Add to watchlist" }).click();
@@ -127,14 +127,16 @@ const error = [],
     );
     await page.getByRole("button", { name: "Review paper buy" }).click();
     check(
-      "Review explains void TWAP",
-      (await page.locator(".review-modal").innerText()).includes("60 minutes"),
+      "Review explains what a void pays",
+      (await page.locator(".review-modal").innerText()).includes(
+        "a dividend or a split, every share is paid at its opening price",
+      ),
     );
     await page.getByRole("button", { name: "Confirm paper buy" }).click();
     await page.locator(".trade-notice").waitFor();
     check(
       "Buy leaves expected paper cash",
-      (await page.locator(".ticket-balance").innerText()).includes("9,937.28"),
+      (await page.locator(".ticket-balance").innerText()).includes("9,928.69"),
     );
     await page.reload();
     await page.getByRole("button", { name: /Positions/ }).click();

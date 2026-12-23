@@ -265,7 +265,7 @@ export const FIELD = {
   shares:
     "Number of shares in whole shares, for example 100 or 2.5 (up to 6 decimals). A winning share pays 1 USDG",
   side: "buy or sell (default buy)",
-  maxTotal: "Buys only: the most USDG to pay including the fee, in whole USDG (for example 62.80)",
+  maxTotal: "Buys only: the most USDG to pay including the fee, in whole USDG (for example 71.50)",
   minNet: "Sells only: the least USDG to receive after the fee, in whole USDG",
   slippageBps: "Allowed price move in basis points when no limit is given, 0 to 500 (default 50)",
   deadline:

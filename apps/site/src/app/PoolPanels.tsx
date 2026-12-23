@@ -95,9 +95,9 @@ function Contracts({ pool }: { pool: Pool }) {
         <p>{poolCopy.delayText(pool.timelock.minDelaySeconds)}</p>
         <p>
           A change can set the pool's limits and the fees and sizes of new markets, within caps
-          fixed in the code. It cannot change the fees of a market that is already listed, move your
-          shares or stop a payout.
+          fixed in the code. It cannot change the fees of a market that is already listed.
         </p>
+        <p>{poolCopy.POWERS}</p>
       </div>
     </Panel>
   );

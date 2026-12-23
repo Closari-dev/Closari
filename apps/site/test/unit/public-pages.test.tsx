@@ -10,6 +10,7 @@ import { GUARDIAN_VOIDS } from "../../src/links.js";
 import { contract, dailyMarkets, marketPath, strikeLevels, universe } from "../../src/markets.js";
 import { Footer } from "../../src/shared.jsx";
 import { articles, chapters, roadmap } from "../../src/stories.js";
+import { VOID_PAYS } from "../../src/voids.js";
 
 const real = Object.getOwnPropertyDescriptor(globalThis, "location");
 /** The pages read the browser's location; bun has none. */
@@ -110,6 +111,30 @@ test("a trader can read whose the guardian is, what it can do and that each void
   const file = GUARDIAN_VOIDS.split("/blob/main/")[1] ?? "";
   const list = readFileSync(join(import.meta.dir, "../../../..", file), "utf8");
   expect(list).toContain("cast keccak");
+});
+
+test("what a void pays stands on the FAQ, the settlement guide and the recovery page, in the same words", () => {
+  expect(VOID_PAYS).toContain(
+    "because of a dividend or a split, every share is paid at its opening price",
+  );
+  expect(VOID_PAYS).toContain("over the last hour of trading");
+  for (const route of ["/field/faq", "/docs/settlement", "/if-closari-stops"])
+    expect([route, page(route)]).toEqual([route, expect.stringContaining(VOID_PAYS)]);
+  const said = (f: string) => readFileSync(join(import.meta.dir, "../../src", f), "utf8");
+  // The paper review and the live one import the sentence; nobody keeps an older one.
+  for (const f of ["Terminal.jsx", "app/ReviewDialog.tsx"])
+    expect(said(f)).toContain("{VOID_PAYS}");
+  for (const f of [
+    "Terminal.jsx",
+    "Editorial.jsx",
+    "Recovery.jsx",
+    "stories.js",
+    "app/ReviewDialog.tsx",
+  ])
+    expect([f, said(f)]).toEqual([
+      f,
+      expect.not.stringMatching(/time-weighted|60 minutes|sixty minutes/),
+    ]);
 });
 
 test("the review status is what it is today, and no page promises a review or a replay", () => {

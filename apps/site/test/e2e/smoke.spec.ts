@@ -490,6 +490,21 @@ test("3. buy 10 Yes through the relay; outcome 1 on chain; the portfolio lists i
   await expect(row.getByRole("cell").nth(2)).toHaveText(String((before + 10n * SHARE) / SHARE));
 });
 
+test("3b. an order too small for the relayer: the review says so, and it goes from the wallet", async ({
+  page,
+}) => {
+  const m = await nvdaStrike();
+  const before = await yesShares(m.address);
+  await openTerminal(page);
+  await reviewBuy(page, "1");
+  await expect(review(page)).toContainText("Orders under 1.00 USDG are too small to be gas-free.");
+  await expect(review(page)).not.toContainText("Signed order");
+  await review(page).getByRole("button", { name: "Confirm buy" }).click();
+  await expectConfirmed(page, "Buy shares");
+  await expect(ticket(page)).toContainText("Bought 1 Yes shares. Sent from your wallet.");
+  expect(await yesShares(m.address)).toBe(before + SHARE);
+});
+
 test("4. with the relay off, buy 10 Yes directly: approval, then buy", async ({ page }) => {
   const m = await nvdaStrike();
   const before = await yesShares(m.address);

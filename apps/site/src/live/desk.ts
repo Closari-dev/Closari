@@ -510,6 +510,15 @@ export function saveSlippage(storage: Pick<Storage, "setItem"> | null, bps: numb
   }
 }
 
+/** The least order that the relayer sends, when this one is under it; null otherwise. It goes from the wallet then. */
+export function tooSmallToRelay(
+  gross: string,
+  relay: { minGross?: string } | undefined,
+): bigint | null {
+  const least = BigInt(relay?.minGross ?? "0"); // an API older than the site does not say
+  return BigInt(gross) < least ? least : null;
+}
+
 /**
  * The review's path line for a relayed buy. Gas-free only when USDG signs with EIP-3009: in Permit2
  * mode (or before the API has probed USDG) an exact Permit2 approval may be sent from the wallet first.
