@@ -90,7 +90,7 @@ test("a stranger adds the network, gets test money, trades and sells; the pool a
   const buy = t.getByRole("button", { name: "Review buy" });
   await expect(buy).toBeEnabled({ timeout: 30_000 });
   await buy.click();
-  const review = page.getByRole("dialog", { name: /^(Buy|Sell) \d+ shares$/ });
+  const review = page.getByRole("dialog", { name: /^(Buy|Sell) [\d.]+ shares$/ });
   await review.getByRole("button", { name: "Confirm buy" }).click();
   await confirmed(page, "Approve USDG");
   await confirmed(page, "Buy shares");

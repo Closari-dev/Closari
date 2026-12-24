@@ -172,7 +172,7 @@ async function reviewBuy(page: Page, shares: string): Promise<void> {
   await review.click();
 }
 
-const review = (page: Page) => page.getByRole("dialog", { name: /^(Buy|Sell) \d+ shares$/ });
+const review = (page: Page) => page.getByRole("dialog", { name: /^(Buy|Sell) [\d.]+ shares$/ });
 
 test("1. the paper desk in a live build makes no request to anvil or the API", async ({ page }) => {
   const urls: string[] = [];
