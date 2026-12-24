@@ -260,9 +260,8 @@ whose 1.1 KB headroom was an M8 risk. Bringing UP/DOWN back needs a precise open
 The feed only moves on 0.5% steps, so the market price at the bell lies within about 0.5% of `S`. If a strike is
 more than that from `S`, the true price at the bell is on the same side of it as `S`, and the outcome is what a
 precise price would have given. Inside the band the answer is uncertain, so the market voids and every position is
-paid at the void prices of M3 §5 (the 60-minute time-weighted average before `haltTs`, with fees refunded; a corporate
-action pays otherwise, §8.2). The
-void and refund mechanics are unchanged.
+paid its market's opening price, with fees refunded (C43, §8.2). Until 2026-12-24 it was the void price of M3 §5, the
+60-minute time-weighted average before `haltTs`.
 
 ### 6.2 Rule and parameters
 
@@ -531,6 +530,10 @@ either way; what the other does not take goes to the pool. The cure for that is 
 
 - *A strike at the price*, which is the launch template: the opening price is about even, and so is the chance at a tie. Who
   bought dearer gets less back than they paid, who bought cheaper gets more, and the pool keeps the difference.
+- *An early buyer who was right* loses the gain on a tie. Whoever bought at 0.50 and saw the price at 0.90 is paid about 0.50,
+  not 0.90. Selling before the open keeps the gain.
+- *The pool gains on average.* It never gets less than its budget on a tie, and it keeps what buyers paid above the opening
+  prices. The team funds the pool, so the texts for traders must say what a tie pays.
 - *A strike away from the price*, at ±1.5%: the opening price is about 0.31 or 0.69, while a stock that ended on the strike
   was an even chance. When the stock stands on such a strike before the open, the side with the higher opening price is worth
   a little more than its chance.
@@ -554,7 +557,11 @@ either way; what the other does not take goes to the pool. The cure for that is 
   readings of twelve tokens, at listing and at settlement. It stays with the averages on purpose: a pause can also come
   after 9:30 ET, foreseen by nobody, and the opening prices would then cost an honest trader money for the pool's gain.
   Before the open the remedy is a prompt guardian void (`security/triage.md`, "Why a pause pays averages").
-- `BAD_PRICE` and `STALE`: the feed's round at the bell is unusable. Nobody can count on one before the open.
+- `BAD_PRICE` and `STALE`: the feed's round at the bell is unusable. A `STALE` day can be seen coming. A round counts for
+  24 hours and 15 minutes, so a feed that has written nothing since before 15:45 ET of the day before, and is still silent in
+  the morning, will void the day unless it writes again. In the review's run the day voided `STALE` and a push took 2.58 USDG
+  from the pool of one market. The remedy is a guardian void in the evening or the early morning, before a push weighs in the
+  average of the whole life.
 
 ### 8.3 The smallest market is one share (C42)
 
@@ -567,8 +574,10 @@ the price at listing, with 3 USDG each (M8 spec §8.1). Such a market has `b` of
 - *Rounding.* `x` and `b` are WAD, so a base unit is still a millionth of a share. A buy costs one to two base units more
   than the exact price and a sale pays one to two less, at every size. Fees round up to at least one unit. The least trade,
   one base unit, costs three and pays nothing back.
-- *Loss bound.* `b · ln(1 / p_min) ≤ budget` holds as before, so a market never costs more than its budget. Everything
-  that a price push can win or lose is in proportion to the budget: the tables of §8.2 hold with 3 / 140 of the amounts.
+- *Loss bound.* `b · ln(1 / p_min) ≤ budget` holds as before, so a market never costs more than its budget. What a price
+  push costs, and what it can take from the pool, is in proportion to the budget. The tables of §8.2 hold with 3 / 140 of
+  the amounts, because there the positions are in proportion too. What a push can take from other traders grows with their
+  positions, whatever the budget (`security/triage.md`).
 - *The pool.* Its limits are ratios. It lists while it holds 60 USDG (3 is then 5%). From 69 USDG it lists again after a day
   that cost all three budgets, and from 66 USDG nobody can stop the last stock by pushing the first two.
 - *Fees of a few units.* The router's shares round down, to zero if need be, and the pool takes the rest.
@@ -890,7 +899,7 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 
 - Change: behaviour, no ABI change. `PriorMath.liquidity` and `MarketSettlement.validateConfig` take `b` from 1 share on; it
   was 100 shares. `IMarketFactory` is not touched. Its comment on skip reason 2 still says "outside [1e3, 1e6] shares". The
-  lower bound there was wrong before this change too (100 since M2, 1 now); it is listed in `security/triage.md`.
+  lower bound there was wrong before this change too (100 since M2, 1 now). The next entry corrects it.
 - Why: a launch pool of 100 USDG could not open a market (user decision of 2026-12-24; §8.3, C42).
 - Affects: M4 keeper and M6 (smaller amounts, no new rule), M5a and M5b (prices that move far with a small trade), M8a replay
   (`B_MIN` in its settings), M8 deploy (the copied constant in the launch checks, the code hashes of `PriorMath` and
@@ -1306,14 +1315,13 @@ commit is pinned (M8 D2, D45).
   token-days (SPY excluded) the gap to the official close exceeded 0.5%, at most 0.76%; a market can then resolve
   differently from the official close when its strike lies between the two. Disclosed in the copy; precise
   settlement needs a new contract (C30).
-- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the launch template. Voids pay void prices, not
-  cost. A void that is likely before the halt raises the value of pushing the void-window price (T13). Since C36 the halt
-  is hours before the bell. A tie is then not certain while the market trades, but it can be likely: with the stock on a
+- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the C13 template, and more with a strike at the price.
+  Voids pay void prices, not cost. Since C36 the halt is hours before the bell. A tie is then not certain while the market trades, but it can be likely: with the stock on a
   strike at 9:29 ET the chance is about 13% to 17% for NVDA and 38% to 48% for SPY (a rough normal model, internal audit
-  of 2026-12-23). News in the last hour makes that an option for late buyers, because a void pays the average of sixty
-  minutes and gives the fees back. Measured at 140 USDG, with a price of 0.70 for 59 minutes and then 0.50: buying the side
-  that fell for 2 USDG pays from a void chance of 8.3% on, for 5 USDG from 10.1%, for 22 USDG from 19.1%. The loss stays
-  within the market's budget and is a part of what the pool is expected to lose. It is accepted for the launch stocks. SPY
+  of 2026-12-23). Since C43 a tie pays the opening prices, so pushing the last hour's price wins nothing on one. What stays
+  is an option for late buyers: when the price has moved away from its opening, the side that trades under its opening
+  price is worth a little more than its chance, by the chance of a tie times the difference. That gain never comes out of
+  the pool's budget, and nobody else's payout depends on it (§8.2). It is accepted for the launch stocks. SPY
   and QQQ must not be listed with a band of 0.5%. The replay's manipulator trader measures a push of the price itself against
   M3's `test_void_lastMinutePush_unprofitable`.
 - **Single source.** With no cross-check, a wrong but plausible answer within a factor of 2 settles. The guards catch

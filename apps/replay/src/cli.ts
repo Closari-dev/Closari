@@ -11,7 +11,14 @@ import { readDataset, verifyDataset, writeDataset } from "./dataset.ts";
 import { hints } from "./prepare.ts";
 import { RULES, replay } from "./reference.ts";
 import { startRelay } from "./relay.ts";
-import { buildReport, type Mismatches, renderReport, type Source, verdict } from "./report.ts";
+import {
+  buildReport,
+  type Mismatches,
+  REPORTED,
+  renderReport,
+  type Source,
+  verdict,
+} from "./report.ts";
 import { checkChain, PUBLIC_RPC, pacedRpc, viemChain } from "./rpc.ts";
 import { isProfile, PROFILES, type Profile, volBpsOf } from "./settings.ts";
 import {
@@ -21,7 +28,7 @@ import {
   leastPool,
   poolPlan,
   simulate,
-  TRADING,
+  tradingOf,
 } from "./simulate.ts";
 import { syntheticDataset } from "./synthetic.ts";
 import { rehearsalEnd, windowEnding } from "./window.ts";
@@ -46,7 +53,7 @@ const USAGE = `usage: bun run replay <command>
   simulate <id> [--opening <USDG>] [--below <USDG>] [--to <USDG>]
                    what the pool gains or loses when a skilled trader trades the dataset's days
   report <id>      write replay/reports/<id>.md and .json from the runs of both profiles
-The steps from run to simulate take a profile after the id: ${Object.keys(PROFILES).join(" (the default) or ")}. They
+The steps from run to simulate take a profile after the id: production (the default), launch or nine. They
 write to replay/out/<id>/<profile>.`;
 
 function generate(): number {
@@ -297,8 +304,7 @@ async function prepare(run: Run, d = readDataset(join(DATASETS, run.id))): Promi
 function simulation(id: string, profile: Profile, asked: Partial<Funding>): number {
   if (verify(id) !== 0) return 1;
   const settings = PROFILES[profile];
-  const trading = { ...TRADING, baseFeeBps: settings.baseFeeBps };
-  const rows = simulate(readDataset(join(DATASETS, id)), settings, trading);
+  const rows = simulate(readDataset(join(DATASETS, id)), settings, tradingOf(settings));
   const out = join(OUT, id, profile);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, "simulation.jsonl"), rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
@@ -313,10 +319,13 @@ function simulation(id: string, profile: Profile, asked: Partial<Funding>): numb
   const least = leastPool(settings, perDay);
   // Under this, one bad day could leave too little for the next listing.
   const safe = least + (perDay * Number(settings.budget)) / 1e6;
-  const opening = asked.opening ?? Math.ceil(safe / 1_000) * 1_000;
+  const opening = asked.opening ?? settings.pool ?? Math.ceil(safe / 1_000) * 1_000;
   const funding = { opening, least, below: asked.below ?? safe, to: asked.to ?? opening };
   const plan = poolPlan(days, funding);
-  const usdg = (x: number) => `${Math.round(x).toLocaleString("en-US")} USDG`;
+  // Cents only for a small pool.
+  const digits = least < 1_000 ? 2 : 0;
+  const usdg = (x: number) =>
+    `${x.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} USDG`;
   const say = (line: string) => console.log(`${id} ${profile}: ${line}`);
   say(
     `simulation on ${days.length} days that are over, ${gate.markets} markets, one skilled trader`,
@@ -470,7 +479,7 @@ async function forkCommand([id, ...rest]: string[]): Promise<number | null> {
     say(`expects up to about ${expected} archive calls for a run that knows nothing yet`);
     say(`${relay.calls()} calls were made by earlier runs, the limit for all runs is ${maxCalls}`);
     let bad = 0;
-    for (const profile of ["launch", "production"] as const) {
+    for (const profile of REPORTED) {
       const run = { id, profile, name: `${id} fork ${profile}`, out: join(base, profile) };
       if ((await prepare(run, d)) !== 0) return 1;
       for (const file of [FORK, SOURCE]) rmSync(join(run.out, file), { force: true });

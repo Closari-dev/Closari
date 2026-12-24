@@ -104,9 +104,18 @@ same latest round as the dataset has.
 It also gives the number of token-days the dataset covers, and `verify` prints it. A step that compares results must fail
 when it has fewer.
 
+## The profiles
+
+`src/settings.ts` holds them. The report has a section for each of the first two.
+
+- **launch**: the launch day with a pool of 100 USDG. NVDA, TSLA and PLTR, one ABOVE market a stock with its strike at the
+  listing's price, 3 USDG each, no RANGE market.
+- **production**: the template that the factory is deployed with, six strikes and the range, 2,000 USDG each, every stock.
+- **nine**: three markets a stock, the strikes at 1.5% and the range, 140 USDG each. For a larger pool.
+
 ## The simulation
 
-`bun run replay simulate <id> [launch|production] [--opening 5000] [--below 4060] [--to 5000]` lets one skilled trader trade every market of the
+`bun run replay simulate <id> [launch|production|nine] [--opening 100] [--below 69] [--to 100]` lets one skilled trader trade every market of the
 dataset's days from the listing until the session opens. He sees every feed round at once and moves each price to the fair
 one whenever that pays after fees and gas. The rules are `LMSRMarket`'s, and every market is booked with core's exact cost
 function. It prints the pool's result by day, how long a pool of a given size could have listed, the top-ups it needed
@@ -122,6 +131,11 @@ clock while the feed moves in steps of 0.5%, that there are several traders, and
 for the production one. The budget gate comes from the simulation. Run both profiles before it. A gate without data is "not measured" and does not pass. The report
 names the dataset by the hash of its `manifest.json` and the contracts by the git tree of `contracts/src`. It refuses to run
 on uncommitted code, and does not count a replay that ran on other contracts or data.
+
+**The limit for ABOVE markets in the tie zone.** Production and `nine` have a fixed one, 8% and 10%, and never a looser one
+than `tieRule` gives. The launch profile has `tieRule` alone (`src/settings.ts`): the share that the volatility model expects
+of the template, plus two standard errors for the number of markets, rounded up to a whole percent. That was decided on
+2026-12-24, after the window to 2026-12-21 had shown 12.4% against the 10% of before, and the report says so.
 
 ## The window
 

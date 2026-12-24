@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { calendar, strikes } from "@closari/core";
+import { calendar, lmsr, strikes } from "@closari/core";
 import { type Address, getAddress } from "viem";
 import PINNED_FILE from "../../contracts/config/assets.4663.json";
 import { CAPS } from "./caps.ts";
@@ -25,6 +25,7 @@ import {
   schemaText,
 } from "./manifest.ts";
 import {
+  LEAST_MARKET,
   largest,
   leastBudget,
   leastBudgets,
@@ -35,13 +36,22 @@ import {
 } from "./pool.ts";
 import { secretIn } from "./secrets.ts";
 import {
-  completeJson,
   EXAMPLE_PATH,
   exampleJson,
+  larger,
+  completeJson as launchJson,
+  syntheticManifest as launchManifest,
   type RawManifest,
   synthetic,
-  syntheticManifest,
 } from "./testing.ts";
+
+/** Most cases use the larger plan, which has every kind of market; the launch's own plan has cases of its own. */
+const completeJson = (): RawManifest => larger(launchJson());
+const syntheticManifest = (change: (raw: RawManifest) => void = () => {}) =>
+  launchManifest((raw) => {
+    larger(raw);
+    change(raw);
+  });
 
 // Some tests write temporary files or start a process, and a busy disk stalls those past bun's 5 seconds.
 setDefaultTimeout(60_000);
@@ -76,7 +86,7 @@ describe("numbers copied from the contracts", () => {
   });
 
   test("the least budget: b = budget / ln(1 / 2%) reaches B_MIN, and one base unit less does not", () => {
-    expect(MIN_BUDGET).toBe(391_202_301n);
+    expect(MIN_BUDGET).toBe(3_912_024n);
     // PriorMath.liquidity in integers: lnWad(50e18) = 3.912023005428146058e18.
     const b = (budget: bigint) => (budget * 10n ** 18n) / (3_912_023_005_428_146_058n + 1n);
     expect(b(MIN_BUDGET) >= CAPS["lib/Constants.sol"].B_MIN).toBe(true);
@@ -643,9 +653,8 @@ const placeholders = (v: unknown, at = ""): string[] => {
 describe("the example", () => {
   test("parses, and its problems are exactly its placeholders, all for the team, in section order", () => {
     const example = loadManifest(EXAMPLE_PATH);
-    // Its opening amount is enough for the launch day, not for the budgets after it.
-    const later = manifestProblems(example).filter((p) => p.later);
-    expect(later.map((p) => p.item)).toEqual(["pool.openingAmount"]);
+    // Its opening amount is enough for the launch day and for the budgets after it, which are the same.
+    expect(manifestProblems(example).filter((p) => p.later)).toEqual([]);
     const problems = manifestProblems(example).filter((p) => !p.later);
     const expected = placeholders(exampleJson());
     expect(expected.length).toBeGreaterThan(40);
@@ -700,24 +709,27 @@ describe("the example", () => {
       expect([row, wanted.filter((w) => !items.includes(w))]).toEqual([row, []]);
   });
 
-  test("is the launch of 2026-12-28: three stocks, three markets each, 140 USDG a market, 5,000 USDG from the team", () => {
+  test("is the launch of 2026-12-28: three stocks, one market each, 3 USDG a market, 100 USDG from the team", () => {
     const m = loadManifest(EXAMPLE_PATH);
     expect(Object.keys(m.assets)).toEqual(["NVDA", "TSLA", "PLTR"]);
-    expect(m.template).toEqual({ strikeBps: [-150, 150], edgeBps: [-150, 150] });
-    expect(m.canary).toEqual({ budgetAbove: "140000000", budgetRange: "140000000" });
+    expect(m.template).toEqual({ strikeBps: [0], edgeBps: [] });
+    expect(m.canary).toEqual({ budgetAbove: "3000000", budgetRange: "3000000" });
+    for (const { budgetAbove } of Object.values(m.assets)) expect(budgetAbove).toBe("3000000");
+    expect(m.bounties).toEqual({ close: "20000", batch: "10000", listing: "10000" });
+    expect(m.pool.bountyFund).toBe("5000000");
     expect(m.pool.limits).toMatchObject({ maxBudgetBps: 500, maxReservedBps: 5_000 });
-    expect(m.pool.openingAmount).toBe("5000000000");
+    expect(m.pool.openingAmount).toBe("100000000");
     expect(m.pool.depositor).toBeUndefined(); // the treasury multisig
     expect(m.timelock.setupDate).toBe("2026-12-27");
     expect(m.launchDate).toBe("2026-12-28");
     expect(m.signoffs.externalReview).toMatchObject({ accepted: NO_REVIEW });
     // Filled in with a sign-off for each blank, the example itself can launch: its dates fit each other.
-    const raw = completeJson();
+    const raw = launchJson();
     for (const key of ["timelock", "launchDate", "calendar"]) raw[key] = exampleJson()[key];
     raw.fees = exampleJson().fees;
     for (const signoff of Object.values(raw.signoffs) as RawManifest[]) signoff.date = "2026-12-26";
     raw.signoffs.replay.windowEnd = "2026-12-21";
-    expect(manifestProblems(parseManifest(raw)).filter((p) => !p.later)).toEqual([]);
+    expect(manifestProblems(parseManifest(raw))).toEqual([]);
   });
 
   test("a $CLSR that is not launched yet is not a problem, but its staking deployer is needed", () => {
@@ -1424,16 +1436,18 @@ describe("rules", () => {
     );
     expect(above.map((p) => p.item)).toEqual(both);
     for (const p of above) expect(p.what).toMatch(/launch budget of TSLA$/);
-    const small = problemsOf(
-      (m) => (m.canary = { budgetAbove: "50000000", budgetRange: "50000000" }),
-    );
+    const small = problemsOf((m) => (m.canary = { budgetAbove: "500000", budgetRange: "500000" }));
     expect(small.map((p) => p.item)).toEqual(both);
     for (const p of small) expect(p.what).toMatch(/ is too small: .*NVDA, TSLA, PLTR$/);
-    expect(small[0]?.what).toContain("118890000");
+    expect(small[0]?.what).toContain("under 1400000 the factory skips markets at some prices");
+    expect(small[0]?.what).toContain("under 1 USDG a market has hardly any depth");
   });
 
   describe("the least budget of each stock", () => {
-    /** Budgets in base units: measured with PriorMath.raw, floorNormalize and liquidity for the launch template. */
+    /**
+     * Budgets in base units: measured with PriorMath.raw, floorNormalize and liquidity for the template of the larger plan,
+     * for a market of 100 shares. The smallest market has 1 share now, and b rises with the budget.
+     */
     const MEASURED: Record<string, [vol: number, down: bigint, up: bigint, range: bigint]> = {
       NVDA: [300, 116_316_386n, 118_883_788n, 118_883_788n],
       TSLA: [380, 104_286_003n, 107_702_424n, 118_107_962n],
@@ -1449,18 +1463,62 @@ describe("rules", () => {
       MU: [320, 112_674_414n, 115_466_653n, 115_466_653n],
     };
 
-    test("is the contract's own, rounded up by 0.02 USDG at most, never down", () => {
+    test("covers the contract's own for the exact strikes, with room for the tick", () => {
       for (const [ticker, [vol, down, up, range]] of Object.entries(MEASURED))
         for (const [bps, contract] of [
           [[-150], down],
           [[150], up],
           [[-150, 150], range],
         ] as [number[], bigint][]) {
-          const over = leastBudget(bps, vol) - contract;
-          expect([ticker, bps, over >= 0n && over <= 20_000n]).toEqual([ticker, bps, true]);
+          const least = leastBudget(bps, vol);
+          const exact = (contract + 99n) / 100n;
+          expect([ticker, bps, least >= exact || least === MIN_BUDGET]).toEqual([
+            ticker,
+            bps,
+            true,
+          ]);
+          expect(least).toBeLessThanOrEqual(MIN_BUDGET);
         }
       // The 2% floor under every opening price is the upper bound.
       expect(leastBudget([3_000], 100)).toBe(MIN_BUDGET);
+    });
+
+    test("opens every market at every price from 50 USD on, whatever the tick does (review of 2026-12-24, L-2)", () => {
+      const tick = BigInt(PINNED_FILE.tickPrice8);
+      const wad = 10n ** 18n;
+      /** The shares that PriorMath.liquidity gives a market of this budget, at this price. */
+      const sharesAt = (price: bigint, bps: number[], vol: number, budget: bigint): number => {
+        const at = bps.map((b) => strikes.strike(price, b, tick));
+        const lowest = Math.min(...lmsr.rawPrior(price, at, vol).map(Number));
+        return Number(budget) / 1e6 / Math.log(1 / Math.max(lowest, 0.02));
+      };
+      expect(wad).toBe(CAPS["lib/Constants.sol"].PRIOR_MIN * 50n);
+      for (const vol of [300, 380, 410])
+        for (const bps of [[0], [-150], [150], [-150, 150]]) {
+          const least = leastBudget(bps, vol);
+          for (let i = 0; i < 60; i++) {
+            const price = 5_000_000_000n + BigInt(i) * 337_770_007n;
+            expect([bps, price, sharesAt(price, bps, vol, least) >= 1]).toEqual([bps, price, true]);
+          }
+        }
+      // What the review measured: 0.70 USDG list PLTR near 170 USD at some prices only.
+      const near = Array.from({ length: 60 }, (_, i) => 17_000_000_000n + BigInt(i) * 10_000_003n);
+      const lists = near.filter((price) => sharesAt(price, [0], 410, 700_000n) >= 1).length;
+      expect(lists).toBeGreaterThan(5);
+      expect(lists).toBeLessThan(55);
+    });
+
+    test("is 1 USDG at least for a strike at the price, and 1.40 for the 1.5% template", () => {
+      for (const vol of [100, 300, 380, 410])
+        expect(leastBudget([0], vol)).toBeGreaterThanOrEqual(1_000_000n);
+      expect(leastBudget([0], 300)).toBe(LEAST_MARKET);
+      for (const vol of [300, 380, 410]) {
+        const { budgetAbove, budgetRange } = leastBudgets(
+          { strikeBps: [-150, 150], edgeBps: [-150, 150] },
+          vol,
+        );
+        expect(largest([budgetAbove, budgetRange])).toBeGreaterThanOrEqual(1_400_000n);
+      }
     });
 
     test("is the largest one of its markets, for each kind", () => {
@@ -1503,7 +1561,7 @@ describe("rules", () => {
     test("names every stock that a canary budget is too small for", () => {
       // Enough for every ABOVE market, too little for two RANGE markets.
       const problems = small((m) => {
-        m.canary = { budgetAbove: "118890000", budgetRange: "118890000" };
+        m.canary = { budgetAbove: "1400000", budgetRange: "1400000" };
         m.assets.TSLA.volBps = 410;
       });
       expect(problems.map((p) => p.item)).toEqual(["canary.budgetRange"]);
@@ -1511,7 +1569,15 @@ describe("rules", () => {
     });
 
     test("rises when a calmer stock or a farther strike is added", () => {
-      const calm = small((m) => (m.assets.NVDA.volBps = 100));
+      const two = { budgetAbove: "2000000", budgetRange: "2000000" };
+      const tight = (m: RawManifest) => {
+        for (const asset of [m.canary, ...Object.values(m.assets)]) Object.assign(asset, two);
+      };
+      expect(small(tight)).toEqual([]);
+      const calm = small((m) => {
+        tight(m);
+        m.assets.NVDA.volBps = 100;
+      });
       expect(calm.map((p) => p.item)).toEqual([
         "assets.NVDA.budgetAbove",
         "assets.NVDA.budgetRange",
@@ -1519,8 +1585,8 @@ describe("rules", () => {
         "canary.budgetRange",
       ]);
       const far = small((m) => {
+        tight(m);
         m.template.strikeBps = [-150, 150, 1_500];
-        m.pool.openingAmount = "13750000000"; // four markets a stock cost more
       });
       expect(new Set(far.map((p) => p.item))).toEqual(
         new Set([
@@ -1686,7 +1752,7 @@ describe("rules", () => {
       }
     });
 
-    test("the launch profile: 140 USDG a market for three stocks, 1,260 USDG a day at most; AMD and MU join later", () => {
+    test("the launch profile: the larger plan: 140 USDG a market for three stocks, 1,260 USDG a day at most; others join later", () => {
       const stocks = (usdg: bigint) =>
         poolCarries(usdg * 1_000_000n, { template, limits, vols, ...at(140) }).stocks;
       expect(carries(4_060, { least: 3 })).toEqual([140, 3, 1_260]);
@@ -1696,15 +1762,15 @@ describe("rules", () => {
       expect(stocks(4_620n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD"]);
       expect(stocks(5_879n)).toHaveLength(4);
       expect(stocks(5_880n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD", "MU"]);
-      // META needs 140.33 USDG, so no larger pool adds it at this budget.
-      expect(stocks(100_000n)).toHaveLength(5);
+      // The smallest market has 1 share, so 140 USDG open the markets of every stock.
+      expect(stocks(100_000n)).toHaveLength(Object.keys(vols).length);
     });
 
-    test("whole steps of 10 USDG; a budget that is too small or too large for the pool opens nothing", () => {
+    test("round amounts; a budget that is too small or too large for the pool opens nothing", () => {
       expect(carries(4_059, { least: 3 })).toEqual([130, 3, 1_170]);
       expect(carries(3_219)).toEqual([130, 1, 390]); // 140 needs 3,220 for one stock
       expect(carries(3_220)).toEqual([140, 1, 420]);
-      expect(carries(1_200)).toEqual([50, 0, 0]);
+      expect(carries(1_200)).toEqual([52, 1, 156]); // steps of 1 USDG under 100
       expect(carries(0)).toEqual([0, 0, 0]);
       expect(carries(3_449, at(150))).toEqual([150, 0, 0]);
     });
@@ -1733,6 +1799,22 @@ describe("rules", () => {
             expect(needs(budget)).toBeLessThanOrEqual(pool * 1_000_000n);
             expect(needs(budget + 10_000_000n)).toBeGreaterThan(pool * 1_000_000n);
           }
+    });
+
+    test("the launch: 3 USDG a market, 9 USDG a day at most, and up to 4.3 USDG a market", () => {
+      const one = { strikeBps: [0], edgeBps: [] };
+      const launch = (pool: bigint, budget?: bigint) =>
+        poolCarries(pool, {
+          ...{ template: one, limits, vols: { NVDA: 300, TSLA: 380, PLTR: 410 }, least: 3 },
+          ...(budget ? { budget } : {}),
+        });
+      expect(launch(100_000_000n)).toMatchObject({ budget: 4_300_000n, cost: 12_900_000n });
+      expect(launch(69_000_000n, 3_000_000n)).toMatchObject({ cost: 9_000_000n });
+      expect(launch(68_999_999n, 3_000_000n).stocks).toHaveLength(2);
+      const three = Array(3).fill({ budgetAbove: 3_000_000n, budgetRange: 3_000_000n });
+      expect(poolNeeded(one, three, limits)).toEqual({
+        ...{ afterWorstDay: 69_000_000n, forLastStock: 66_000_000n, cost: 9_000_000n },
+      });
     });
 
     test("agrees with the pool that a day needs", () => {
@@ -2206,10 +2288,14 @@ describe("the schema file and the command", () => {
     const problems = manifestProblems(loadManifest(EXAMPLE_PATH));
     for (const p of problems)
       expect(example.text).toContain(`${p.owner.padEnd(7)}  ${p.item}: ${p.what}\n`);
-    expect(example.text).toContain(`${problems.length - 1} problems`); // one is for later
-    expect(example.text).toContain(
-      "\nneeded later, not for the launch day:\nteam     pool.openingAmount: needed before the budgets are raised: ",
-    );
+    expect(example.text).toContain(`${problems.length} problems`);
+    expect(example.text).not.toContain("needed later");
+    for (const line of [
+      "A pool of 100 USDG takes budgets of up to 4.3 USDG a market with 3 stocks.",
+      "The launch day, 3 markets at the canary budgets, can cost the pool 9 USDG at most: 9% of the opening amount.",
+      "The launch budgets need a pool of 69 USDG, and a day at them can cost it 9 USDG at most.",
+    ])
+      expect(example.text.split("\n")).toContain(line);
 
     const dir = mkdtempSync(join(tmpdir(), "closari-launch-"));
     try {
@@ -2219,8 +2305,7 @@ describe("the schema file and the command", () => {
       expect(complete.code).toBe(0);
       const limits = [
         "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key under 20 characters. Read the file before you pass it on.",
-        "Strikes and RANGE edges were checked for prices of 50 USD and above.",
-        "The least budgets are for strikes as the template says. Rounded to the tick, a market can need more, and then does not open that day.",
+        "Strikes, RANGE edges and least budgets were checked for prices of 50 USD and above, with the tick's rounding.",
       ];
       const roomyPool = () => ({ ...completeJson().pool, openingAmount: "7250000000" });
       expect(complete.text).toEndWith(
@@ -2276,13 +2361,13 @@ describe("the schema file and the command", () => {
         "  pool.openingAmount: 50,000,000,000,000,000 USDG",
         "  assets.NVDA.budgetAbove: 250 USDG",
         "  canary.budgetRange: 140 USDG",
-        "  service.relayer.dailyGasWei: 0.005 ETH",
-        "  service.keeper.fundingWei: 0.1 ETH",
+        "  service.relayer.dailyGasWei: 0.0005 ETH",
+        "  service.keeper.fundingWei: 0.003 ETH",
       ])
         expect(printed).toContain(line);
       // The example's placeholders are listed as problems, not as amounts.
       const example = call("--check", EXAMPLE_PATH).text;
-      expect(example).toContain("  bounties.close: 2 USDG\n");
+      expect(example).toContain("  bounties.close: 0.02 USDG\n");
       expect(example).not.toMatch(/^ {2}service\.keeper\.spareFundingWei/m);
     } finally {
       rmSync(dir, { recursive: true, force: true });

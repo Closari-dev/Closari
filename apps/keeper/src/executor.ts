@@ -16,11 +16,13 @@ import type { MockIo, MockRounds } from "./mock-rounds.ts";
 import type { Action } from "./planner.ts";
 import type { DaySnap, Snapshot } from "./snapshot.ts";
 import { dayTag } from "./stuck.ts";
-import { type Call, FeeCapError, type Receipt, TxInFlight, TxSender } from "./tx.ts";
+import { type Call, FeeCapError, type Receipt, ReserveError, TxInFlight, TxSender } from "./tx.ts";
 
 /** `pending`: sent, but without a receipt yet; its result follows from resume() in a later tick. */
 export type ExecStatus = "sent" | "skipped" | "retry" | "alert" | "reverted" | "pending";
 export type ExecResult = {
+  /** Not sent, because the wallet keeps the rest for settling. */
+  reserve?: boolean;
   action: Action;
   status: ExecStatus;
   hash?: Hex;
@@ -128,20 +130,27 @@ export class Executor {
   }
 
   /** Runs one action. No receipt is waited for past `deadline` (Date.now() milliseconds); a transaction that is still
-   *  out then is `pending`. */
-  async run(a: Action, s: Snapshot, deadline = Number.POSITIVE_INFINITY): Promise<ExecResult> {
+   *  out then is `pending`. `keep`: a payment that could leave less than this in the wallet is not sent (`reserve`). */
+  async run(
+    a: Action,
+    s: Snapshot,
+    deadline = Number.POSITIVE_INFINITY,
+    keep?: bigint,
+  ): Promise<ExecResult> {
     if (this.busy) return { action: a, status: "pending" };
     const tries = a.kind === "settleClose" ? HINT_TRIES : 1;
     for (let attempt = 1; ; attempt++) {
       try {
         const { call, asked } = await this.build(a, s, deadline);
-        const receipt = await this.tx.send(call, a, deadline);
+        const receipt = await this.tx.send(call, a, deadline, keep);
         // Only a transaction that went out shows that the wallet can pay; its balance alone does not.
         this.d.alerts.resolve("balance", "empty");
         const r = await this.outcome(a, call, receipt);
         return asked === undefined ? r : { ...r, asked };
       } catch (e) {
         if (e instanceof TxInFlight) return { action: a, status: "pending", hash: e.hash };
+        if (e instanceof ReserveError)
+          return { action: a, status: "skipped", reserve: true, error: e.message };
         const name = e instanceof StaleReceipt ? e.errorName : revertName(e);
         if (
           attempt < tries &&

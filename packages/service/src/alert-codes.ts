@@ -362,7 +362,7 @@ export const ALERT_CODES = {
     severity: "critical",
     raisedBy: ["keeper"],
     meaning:
-      "The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI): it only settles, sweeps and lists, works off the withdrawal queue down to half of that, and pays nobody. With `empty` in the key it cannot pay for a transaction at all.",
+      "The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI), or a claim would take it below that: it only settles, sweeps and lists, works off the withdrawal queue down to half of that, and pays nobody. With `empty` in the key it cannot pay for a transaction at all.",
     action: "Send ETH for gas to the keeper's address.",
   },
   headStale: {

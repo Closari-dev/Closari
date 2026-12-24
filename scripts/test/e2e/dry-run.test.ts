@@ -5,11 +5,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Address, Hex } from "viem";
-import { type DryRun, dryRun, nextLaunchDay } from "../../launch/dry-run.ts";
+import { type DryRun, dryRun, moved, nextLaunchDay } from "../../launch/dry-run.ts";
 import { buildFolder } from "../../launch/forge.ts";
 import type { CompleteManifest } from "../../launch/input.ts";
 import { CONTRACTS_DIR } from "../../launch/predict.ts";
-import { completeJson, movedTo, syntheticManifest } from "../../launch/testing.ts";
+import { completeJson, larger, movedTo, syntheticManifest } from "../../launch/testing.ts";
 import { compileProblem, findSolc, type Request, requestsOf } from "../../launch/verify.ts";
 import { built, type Local, startLocal4663 } from "./chain.ts";
 
@@ -29,8 +29,8 @@ async function rehearse(more: Partial<DryRun> = {}) {
   const failed = await dryRun({
     upstream: upstream.rpc,
     print: (line) => lines.push(line),
-    writeRound: async (node, feed, at) => {
-      await node.send(feed as Address, built("MockProxy").abi, "push", [PRICE, at]);
+    writeRound: async (node, feed, at, bps) => {
+      await node.send(feed as Address, built("MockProxy").abi, "push", [moved(PRICE, bps), at]);
     },
     ...more,
   }).then(
@@ -50,7 +50,11 @@ test(
     expect(failed).toBeNull();
     expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(21);
     expect(lines).toContain("the whole launch went through on a copy of the live chain");
+    // The launch's own plan: three markets of 3 USDG, a pool of 100, and the marks of 69 and 60.
     for (const words of [
+      "if all 3 traded markets go against it",
+      "the pool holds 100 USDG, and 69 USDG are enough",
+      "with which it goes on after a day that costs all it can",
       "$ bun run launch:deploy --broadcast --unlocked --continue",
       "$ bun run launch:batch --setup",
       "Sun 10:00 ET, Sun 15:00 UTC",
@@ -136,7 +140,8 @@ test(
   "with a manifest it takes the accounts and the multisigs that are on the chain already",
   async () => {
     const now = Number((await upstream.client.getBlock()).timestamp);
-    const raw = movedTo(completeJson(), nextLaunchDay(now).iso);
+    // The larger plan: nine markets of 140 USDG, and larger budgets later.
+    const raw = movedTo(larger(completeJson()), nextLaunchDay(now).iso);
     // Made before, by another version than the practice Safes of the rehearsal.
     for (const role of ["owner", "guardian", "treasury"])
       raw.multisigs[role].address = await upstream.makeSafe(raw.multisigs[role], {
@@ -150,6 +155,8 @@ test(
     expect(failed).toBeNull();
     expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(20);
     expect(log).toContain(`owner          ${raw.multisigs.owner.address}`);
+    expect(log).toContain("if all 9 traded markets go against it");
+    expect(log).toContain("$ bun run launch:batch --budgets launch");
     expect(log).toContain(`launch:manifest --check ${path}`);
     // Their manifest is not touched, and the real Safes have sent nothing.
     expect(readFileSync(path, "utf8")).toBe(JSON.stringify(raw));

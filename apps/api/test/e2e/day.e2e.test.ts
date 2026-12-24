@@ -467,6 +467,62 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
     await runMonitor();
   }, 600_000);
 
+  test("the tied market pays its opening prices, not the moved ones: on the chain, in the tables and in the API", async () => {
+    await caughtUp(ixA);
+    const E18 = 10n ** 18n;
+    // This market of NVDA was traded on both sides, so its price has left the opening.
+    const { priorWad: opening } = await read<{ priorWad: readonly bigint[] }>(
+      m0,
+      iLMSRMarketAbi,
+      "config",
+    );
+    const average = await a.sql<{ p: string }[]>`
+      select price_wad::text as p from price_points where market = ${Buffer.from(m0.slice(2), "hex")}
+      and outcome = 1 order by ts desc, block desc, log_index desc limit 1`;
+    expect(BigInt(average[0]?.p as string)).not.toBe(opening[1] as bigint);
+    const [, reason, prices] = await read<readonly [number, number, readonly bigint[]]>(
+      m0,
+      iLMSRMarketAbi,
+      "finalInfo",
+    );
+    expect([settlement.voidReasonName(Number(reason)), prices]).toEqual(["TIE_ZONE", opening]);
+    const m = await json(call(app, `/v1/markets/${m0}`, { headers: CLIENT }));
+    expect(m).toMatchObject({
+      state: "VOIDED",
+      voidReason: "TIE_ZONE",
+      winner: null,
+      priorWad: opening.map(String),
+      voidPricesWad: opening.map(String),
+    });
+
+    // What each trader was owed the block before the claim, what the claim paid, and what the tables say.
+    const claims = await chain.client.getLogs({
+      address: m0,
+      event: getAbiItem({ abi: iLMSRMarketAbi, name: "Claimed" }),
+      fromBlock: 0n,
+    });
+    expect(claims.length).toBeGreaterThanOrEqual(2);
+    for (const l of claims) {
+      const account = l.args.account as Address;
+      const before = (l.blockNumber as bigint) - 1n;
+      const held = await Promise.all(
+        opening.map((_, k) => read<bigint>(m0, iLMSRMarketAbi, "shares", [account, k], before)),
+      );
+      const [row] = await a.sql<{ claimed: string }[]>`
+        select claimed::text from pnl where market = ${Buffer.from(m0.slice(2), "hex")}
+        and account = ${Buffer.from(account.slice(2), "hex")}`;
+      const shares = held.reduce((sum, x, k) => sum + (x * (opening[k] as bigint)) / E18, 0n);
+      const due = await read<bigint>(m0, iLMSRMarketAbi, "claimable", [account], before);
+      expect(due).toBeGreaterThan(shares); // the fees come back too
+      expect([l.args.amount, BigInt(row?.claimed as string)]).toEqual([due, due]);
+      expect(await read<bigint>(m0, iLMSRMarketAbi, "claimable", [account])).toBe(0n);
+    }
+    // The pool has its whole budget back: buyers have paid at least the opening prices.
+    const [swept] = await a.sql<{ budget: string; back: string }[]>`
+      select budget::text, swept_to_pool::text as back from markets where address = ${Buffer.from(m0.slice(2), "hex")}`;
+    expect(BigInt(swept?.back as string)).toBeGreaterThanOrEqual(BigInt(swept?.budget as string));
+  }, 300_000);
+
   test("after the unfreeze the deferred LP payout is pushed; the builder claims its rebates", async () => {
     await send(chain, acct(0), c.usdg, usdgAbi, "setFrozen", [RECEIVER.address, false]);
     await chain.test.increaseTime({ seconds: 600 });

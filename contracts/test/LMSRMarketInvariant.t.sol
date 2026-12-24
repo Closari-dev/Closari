@@ -33,6 +33,7 @@ contract MarketHandler is Test {
     uint256 public endedResolve;
     uint256 public endedVoid;
     uint256 public endedCorpAction;
+    uint256 public endedTie;
     uint256 public claimsPaid;
     uint256 public sweeps;
 
@@ -94,12 +95,12 @@ contract MarketHandler is Test {
     }
 
     /// @dev Ends the market rarely (after 20 trades, about 1 call in 64): guardian void before the halt, resolve after
-    ///      the close, or a settlement void after the halt, by a tie or by a corporate action. The trading invariants
+    ///      the close, or a settlement void after the halt: by a pause (averages), a corporate action or a tie (opening prices). The trading invariants
     ///      keep their depth.
     function end(uint256 r) external {
         ++calls;
         if (m.state() != ILMSRMarket.State.Trading || buys + sells < 20 || r % 64 != 0) return;
-        uint256 mode = (r >> 8) % 4;
+        uint256 mode = (r >> 8) % 5;
         if (mode == 0 && block.timestamp < halt) {
             vm.prank(factoryAddr);
             m.voidMarket(9);
@@ -117,8 +118,9 @@ contract MarketHandler is Test {
         }
         if (block.timestamp < halt) vm.warp(halt);
         vm.prank(oracle);
-        m.voidMarket(mode == 3 ? 4 : 3);
+        m.voidMarket(mode == 3 ? 4 : mode == 4 ? 3 : 5);
         if (mode == 3) ++endedCorpAction;
+        else if (mode == 4) ++endedTie;
         else ++endedVoid;
     }
 
@@ -187,10 +189,10 @@ contract LMSRMarketInvariantTest is MarketFixture {
         assertLe(s, 1e18);
     }
 
-    /// A corporate action pays the opening prices, and the pool's budget is whole after any sequence of trades.
-    function invariant_corpActionKeepsTheBudget() public view {
+    /// A tie and a corporate action pay the opening prices, and the pool's budget is whole after any sequence of trades.
+    function invariant_tieAndCorpActionKeepTheBudget() public view {
         (, uint8 reason, uint256[] memory v) = m.finalInfo();
-        if (reason != 4) return;
+        if (reason != 3 && reason != 4) return;
         uint256[] memory prior = m.config().priorWad;
         for (uint256 i; i < v.length; ++i) {
             assertEq(v[i], prior[i]);
@@ -259,7 +261,7 @@ contract LMSRMarketInvariantTest is MarketFixture {
 
     /// @dev Drives the handler's end, claim and sweep actions on one fresh market per end path.
     function test_handler_reachesEveryEndPath() public {
-        for (uint256 mode; mode < 4; ++mode) {
+        for (uint256 mode; mode < 5; ++mode) {
             vm.warp(CREATED); // an earlier path's end warps the clock forward
             uint256[] memory prior = new uint256[](5);
             (prior[0], prior[1], prior[2], prior[3], prior[4]) = (5e16, 2e17, 5e17, 2e17, 5e16);
@@ -276,6 +278,7 @@ contract LMSRMarketInvariantTest is MarketFixture {
             assertEq(hh.endedResolve(), mode == 1 ? 1 : 0);
             assertEq(hh.endedVoid(), mode == 2 ? 1 : 0);
             assertEq(hh.endedCorpAction(), mode == 3 ? 1 : 0);
+            assertEq(hh.endedTie(), mode == 4 ? 1 : 0);
             hh.claimAll();
             hh.sweepNow();
             assertFalse(hh.claimFailed());
@@ -283,7 +286,8 @@ contract LMSRMarketInvariantTest is MarketFixture {
             assertEq(hh.sweeps(), 1);
             (, uint8 reason,) = mk.finalInfo();
             if (mode == 0) assertEq(reason, 9);
-            if (mode == 2) assertEq(reason, 3);
+            if (mode == 2) assertEq(reason, 5);
+            if (mode == 4) assertEq(reason, 3);
             if (mode == 3) assertEq(reason, 4);
         }
     }

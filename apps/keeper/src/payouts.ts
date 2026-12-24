@@ -22,18 +22,18 @@ export type PayoutDeps = {
   client: PublicClient;
   contracts: Contracts;
   discovery: Discovery;
-  cfg: Pick<KeeperConfig, "claimTraders" | "claimMaxAgeDays" | "rpcBatchSize">;
+  cfg: Pick<KeeperConfig, "claimTraders" | "claimMin" | "claimMaxAgeDays" | "rpcBatchSize">;
   log: Logger;
 };
 
 export class Payouts {
-  /** Per final market, the accounts that have nothing to claim: that stays so. */
+  /** Per final market, the accounts that have nothing to claim, or less than CLAIM_MIN: that stays so. */
   readonly paid = new Map<Address, Set<Address>>();
   private next = 0;
 
   constructor(private readonly d: PayoutDeps) {}
 
-  /** Every known trader of a final market has been seen with nothing left to claim. */
+  /** Every known trader of a final market has been seen with nothing left that the keeper would pay. */
   settled(m: MarketSnap): boolean {
     return !this.d.cfg.claimTraders || this.open(m.address).length === 0;
   }
@@ -53,6 +53,7 @@ export class Payouts {
     const claims = new Map<Address, Address[]>();
     const receivers: Address[] = [];
     const errors: unknown[] = [];
+    const small = new Map<Address, { accounts: Address[]; amount: bigint }>();
     const { rpcBatchSize } = this.d.cfg;
     const gate = limiter(rpcBatchSize);
     let done = 0;
@@ -67,7 +68,15 @@ export class Payouts {
               if (amount === 0n) this.d.discovery.deferredReceivers.delete(item.receiver);
               else receivers.push(item.receiver);
             } else if (amount === 0n) this.markPaid(item.market, [item.account]);
-            else claims.set(item.market, [...(claims.get(item.market) ?? []), item.account]);
+            else if (amount < this.d.cfg.claimMin) {
+              // Anybody can make thousands of tiny positions, and paying one costs the keeper more than it is worth.
+              this.markPaid(item.market, [item.account]);
+              const seen = small.get(item.market) ?? { accounts: [], amount: 0n };
+              small.set(item.market, {
+                accounts: [...seen.accounts, item.account],
+                amount: seen.amount + amount,
+              });
+            } else claims.set(item.market, [...(claims.get(item.market) ?? []), item.account]);
           } catch (e) {
             errors.push(e);
           }
@@ -76,6 +85,14 @@ export class Payouts {
       done += batch.length;
     }
     this.next = from + done;
+    // Once: from now on they count as done here. Twenty names are enough to look one up.
+    for (const [market, { accounts, amount }] of small)
+      this.d.log("info", "claims below CLAIM_MIN are left to their traders", {
+        market,
+        claims: accounts.length,
+        amount,
+        accounts: accounts.slice(0, 20),
+      });
     if (errors.length)
       this.d.log("warn", "payouts not read; they wait for a later tick", {
         reads: errors.length,

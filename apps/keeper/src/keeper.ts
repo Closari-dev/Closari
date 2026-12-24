@@ -110,6 +110,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const old = new OldDays();
   /** By dayKey: why the last listDay was refused. */
   const refusals = new Map<string, string>();
+  /** Days whose single tie is in the log. They leave the snapshot after LOOKBACK_DAYS, so this grows by a few keys a month. */
+  const oneTies = new Set<string>();
   /** Days whose wait for the feeds was logged. */
   const waited = new Set<number>();
   const doneDays = new Set<string>();
@@ -293,9 +295,14 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   };
 
   type Done = { planned: Action[]; results: ExecResult[] };
+  /** Claims wait, because the wallet is down to what it keeps for settling. */
+  let claimsWait = false;
   const runOne = async (a: Action, s: Snapshot, deadline: number, done: Done) => {
-    const r = await executor.run(a, s, deadline);
-    record(a, r, s);
+    // canPay asks what is there; this also counts what the transaction itself may take. The queue goes on without it: no day can
+    // be listed while a request waits.
+    const keep = ESSENTIAL.has(a.kind) || a.kind === "processQueue" ? undefined : rules.reserveWei;
+    const r = await executor.run(a, s, deadline, keep);
+    if (!r.reserve) record(a, r, s);
     done.results.push(r);
     return r;
   };
@@ -350,11 +357,16 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     const waits = (key: string) => (backoff.get(key)?.until ?? 0) > s.now;
     const planned = planPayouts(await payouts.read(s, waits, deadline), cfg);
     payoutKeys = planned.map(actionKey);
+    claimsWait = false;
     for (const a of planned) {
       if (waits(actionKey(a))) continue;
       if (executor.busy || Date.now() >= deadline || !(await canPay(a))) return;
       done.planned.push(a);
       const r = await runOne(a, s, deadline, done);
+      if (r.reserve) {
+        claimsWait = true;
+        return;
+      }
       if (a.kind !== "claimMany" || r.status !== "sent") continue;
       const refused = new Set(r.deferredAccounts?.map((x) => x.toLowerCase()));
       payouts.markPaid(
@@ -464,7 +476,11 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         });
       else if (s.tokens.length > 0) alerts.resolve("noTokens", null);
       noteEarlyClose(s);
-      if (await act(s, deadline, done)) await pay(s, deadline, done);
+      // What has just been settled or swept can make room for the next step, up to the listing. That one goes ahead of the claims, so they
+      // wait for a tick with nothing of the kind to send. A step that is refused holds nobody up.
+      const wasAble = await act(s, deadline, done);
+      const moved = done.results.some((r) => r.status === "sent" && ESSENTIAL.has(r.action.kind));
+      if (wasAble && !moved) await pay(s, deadline, done);
     } catch (e) {
       failures.push(e);
     }
@@ -506,6 +522,12 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
             foundAt: (key) => old.found.get(key)?.foundAt,
             // Only with every log read are all tokens known, and with them all days.
             marketMissing: old.notFound && synced,
+            claimsWait,
+            oneTie: (key, fields) => {
+              if (oneTies.has(key)) return;
+              oneTies.add(key);
+              log("info", "a market ended in its tie band and is void", fields);
+            },
           },
           rules,
           alerts,

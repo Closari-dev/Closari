@@ -46,6 +46,13 @@ export const TRADING: Trading = {
   noise: null,
 };
 
+/** One skilled trader at the profile's fee and gas. */
+export const tradingOf = ({ baseFeeBps, gas }: Settings): Trading => ({
+  ...TRADING,
+  baseFeeBps,
+  gas,
+});
+
 export type MarketResult = {
   ticker: string;
   iso: string;
@@ -143,7 +150,7 @@ class Market {
   }
 
   /** The average price of each outcome from `from` to `to`: what a share of a void market pays, except after a corporate
-   *  action. */
+   *  action or a tie. */
   average(from: number, to: number): number[] {
     const sum = this.sold.map(() => 0);
     this.path.forEach(({ ts, p }, i) => {
@@ -317,10 +324,11 @@ function simulateMarket(
   uninformedUpTo(haltTs);
 
   const voided = typeof market.outcome !== "number";
-  // Settlement spec §8.2 (C41): a corporate action pays the opening prices, any other void the averages.
+  // Settlement spec §8.2: a corporate action and a tie pay the opening prices, any other void the averages.
+  const atOpening = market.outcome === "CORP_ACTION" || market.outcome === "TIE_ZONE";
   const pays = !voided
     ? floored.map((_, k) => (k === market.outcome ? 1 : 0))
-    : market.outcome === "CORP_ACTION"
+    : atOpening
       ? floored
       : m.average(haltTs - VOID_WINDOW, haltTs);
   const owed = (held: readonly number[]) =>
@@ -388,7 +396,7 @@ export function simulate(d: Dataset, settings: Settings, trading: Trading): Mark
       const market = { kind: "ABOVE" as const, edges: [usd(x.strike8)], outcome: x.outcome, index };
       out.push(simulateMarket(day, market, settings, trading));
     });
-    if (r.range.edges8.length > 0) {
+    if (r.range && r.range.edges8.length > 0) {
       const index = r.above.length;
       const { edges8, outcome } = r.range;
       const market = { kind: "RANGE" as const, edges: edges8.map(usd), outcome, index };
