@@ -67,13 +67,16 @@ describe("the simulation on the synthetic days", () => {
     for (const r of voided) expect(r.poolFees).toBe(0);
   });
 
-  test("after a corporate action the pool has its whole budget, because the opening prices are paid", () => {
+  test("after a corporate action or a tie the pool has its whole budget: the opening prices are paid", () => {
     const rows = [...run(), ...run({ noise }), ...run({ gas: 0 })];
-    const stepped = rows.filter((r) => r.outcome === "CORP_ACTION" && r.volume.skilled > 0);
-    expect(stepped.length).toBeGreaterThan(5);
-    for (const r of stepped) expect(r.poolBeforeFees).toBeGreaterThanOrEqual(-1e-6);
+    const atOpening = ["CORP_ACTION", "TIE_ZONE"];
+    for (const reason of atOpening) {
+      const some = rows.filter((r) => r.outcome === reason && r.volume.skilled > 0);
+      expect(some.length).toBeGreaterThan(5);
+      for (const r of some) expect(r.poolBeforeFees).toBeGreaterThanOrEqual(-1e-6);
+    }
     // The averages of every other void can cost it money.
-    const others = rows.filter((r) => r.voided && r.outcome !== "CORP_ACTION");
+    const others = rows.filter((r) => r.voided && !atOpening.includes(String(r.outcome)));
     expect(others.some((r) => r.poolBeforeFees < -1)).toBe(true);
   });
 

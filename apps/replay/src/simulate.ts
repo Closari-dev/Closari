@@ -150,7 +150,7 @@ class Market {
   }
 
   /** The average price of each outcome from `from` to `to`: what a share of a void market pays, except after a corporate
-   *  action. */
+   *  action or a tie. */
   average(from: number, to: number): number[] {
     const sum = this.sold.map(() => 0);
     this.path.forEach(({ ts, p }, i) => {
@@ -324,10 +324,11 @@ function simulateMarket(
   uninformedUpTo(haltTs);
 
   const voided = typeof market.outcome !== "number";
-  // Settlement spec §8.2 (C41): a corporate action pays the opening prices, any other void the averages.
+  // Settlement spec §8.2: a corporate action and a tie pay the opening prices, any other void the averages.
+  const atOpening = market.outcome === "CORP_ACTION" || market.outcome === "TIE_ZONE";
   const pays = !voided
     ? floored.map((_, k) => (k === market.outcome ? 1 : 0))
-    : market.outcome === "CORP_ACTION"
+    : atOpening
       ? floored
       : m.average(haltTs - VOID_WINDOW, haltTs);
   const owed = (held: readonly number[]) =>

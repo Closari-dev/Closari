@@ -472,7 +472,7 @@ function voidSentence({ voids: { markets, voided } }: Section): string | null {
   const every = Math.round(markets / voided);
   const often =
     every < 2 ? "Most markets end void" : `About one market in ${WORDS[every] ?? every} ends void`;
-  return `${often} with the launch profile: ${voided} of ${markets} in this window. A void market has no winner, and its fees go back to the traders.`;
+  return `${often} with the launch profile: ${voided} of ${markets} in this window. A void market has no winner. Its fees go back to the traders, and after a tie or a corporate action its shares pay their opening prices.`;
 }
 
 /** How the limit for ties was found, for a profile whose limit is the rule alone. */
