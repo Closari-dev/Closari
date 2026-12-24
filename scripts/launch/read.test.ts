@@ -102,8 +102,8 @@ describe("the title of a file", () => {
     for (const title of ["constructor", "toString"])
       expect(messageOf(textOf(`Closari ${title}`, TREASURY, []))).toContain("title");
     expect([...TITLES.live]).toContain("Closari final-delay execute");
-    expect(TITLES.live.size).toBe(18 + 4 + 1);
-    expect(TITLES.local.size).toBe(18 + 4);
+    expect(TITLES.live.size).toBe(20 + 5 + 1);
+    expect(TITLES.local.size).toBe(20 + 5);
     for (const title of TITLES.local) expect(title).toStartWith("REHEARSAL Closari ");
   });
 });
@@ -311,7 +311,12 @@ describe("what waits in the app", () => {
   });
 
   test("is not the next one, or the chain did not say", () => {
-    expect(shown(read, { ...DAY, nonce: 5n }).join()).toContain("next nonce is 3, not 5");
+    const later = { ...DAY, nonce: 5n };
+    expect(shown(read, later).join()).toContain("next nonce is 3, not 5");
+    expect(shown(read, later).join()).not.toContain("prepared");
+    // The guardian has a --close-deposits ready in the app: a pause must not wait behind it.
+    const pause = readBatchFile(textOf("Closari pause", GUARDIAN, [evil]), RECORD);
+    expect(shown(pause, later).join()).toContain("set the nonce 3 in the app");
     expect(shown(read, { ...DAY, chain: null }).join()).toContain(
       "was not compared with the chain",
     );

@@ -73,6 +73,7 @@ export async function readState(
     owed,
     queued,
     shares,
+    cap,
     balance,
   ] = await Promise.all([
     client.readContract({
@@ -91,6 +92,7 @@ export async function readState(
     client.readContract({ ...pool, functionName: "owedTotal" }),
     client.readContract({ ...pool, functionName: "queuedAssetsEstimate" }),
     client.readContract({ ...pool, functionName: "balanceOf", args: [depositorOf(manifest)] }),
+    client.readContract({ ...pool, functionName: "depositCap" }),
     client.readContract({
       ...{ address: PINNED.usdg.address, abi: iUSDGAbi, blockNumber },
       functionName: "balanceOf",
@@ -100,7 +102,7 @@ export async function readState(
   const unbooked = balance - freeCash - owed;
   return {
     ...{ block: blockNumber, delay, stakingIsLive, bountyFund },
-    pool: { supply, navDeposit, navInstant, freeCash, reserved, unbooked, shares, queued },
+    pool: { supply, navDeposit, navInstant, freeCash, reserved, unbooked, shares, queued, cap },
     config: withConfig ? await readConfig(client, manifest, a, blockNumber, stakingIsLive) : null,
   };
 }

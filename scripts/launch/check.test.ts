@@ -1,7 +1,9 @@
 // The launch check without a chain. scripts/test/e2e/setup.test.ts runs its chain part against a node.
 import { describe, expect, test } from "bun:test";
+import { poolCopy } from "@closari/core";
 import { getContractAddress } from "viem";
 import {
+  closedFinding,
   exDaysProblem,
   type Finding,
   marketsProblem,
@@ -17,6 +19,7 @@ import {
   secondRpcProblem,
   serviceFindings,
 } from "./check.ts";
+import { apiOf, disclosureProblem } from "./deposit-cap.ts";
 import type { CompleteManifest } from "./input.ts";
 import { type LaunchManifest, loadManifest, manifestProblems } from "./manifest.ts";
 import { predict } from "./predict.ts";
@@ -327,6 +330,7 @@ describe("before listing starts", () => {
     [`https://${domains.api}/v1/status`]: { health: "ok", relay: { caps } },
     [`https://${domains.api}/v1/pool`]: {
       ...{ freeCash: "5000000000", funding: { depositor: m.multisigs.treasury.address } },
+      disclosure: { version: poolCopy.DISCLOSURE_VERSION },
     },
     [`https://${domains.api}/v1/stats`]: { from: m.launchDate, phase: "launched" },
     [`https://${domains.mcp}/mcp`]: 405,
@@ -348,6 +352,41 @@ describe("before listing starts", () => {
     return Object.fromEntries(open(findings).map((f) => [f.item, f.problem]));
   };
 
+  test("the risks for depositors have to be there, in this commit's words, unless the pool stays closed", async () => {
+    const pool = `https://${domains.api}/v1/pool`;
+    const with_ = (change: object) =>
+      services({ [pool]: { ...(good[pool] as object), ...change } });
+    for (const disclosure of [undefined, {}, { version: "2026-01-01" }])
+      expect((await with_({ disclosure }))["risks for depositors"]).toContain(
+        "does not have the risks",
+      );
+    const depositor = m.multisigs.treasury.address;
+    const says = (body: unknown, status = 200) =>
+      disclosureProblem(domains, depositor, async () => Response.json(body, { status }));
+    const data = { funding: { depositor }, disclosure: { version: poolCopy.DISCLOSURE_VERSION } };
+    expect(await says({ data, meta: { chainId: 4663 } })).toBeNull();
+    expect(await says({ data, meta: { chainId: 1 } })).toContain("another chain");
+    expect(await says({ data: { ...data, funding: {} }, meta: { chainId: 4663 } })).toContain(
+      "other contracts",
+    );
+    expect(await says({}, 503)).toContain("answers 503");
+    expect(await says("no JSON object")).toContain("does not answer as it should");
+    expect(apiOf({ site: "x.org", api: "x.org" })).toBe("https://x.org/api/v1");
+    expect(apiOf({ site: "x.org", api: "api.x.org" })).toBe("https://api.x.org/v1");
+  });
+
+  test("a closed pool holds no market back, and is said", () => {
+    expect(closedFinding(0n, 0n).notice).toBe("they are closed, as the manifest says");
+    expect(closedFinding(0n, 10_000_000_000n).notice).toContain("--deposit-cap 10000");
+    expect(closedFinding(10_000_000_000n, 10_000_000_000n)).toEqual({});
+    expect(closedFinding(null, 1n)).toEqual({});
+    const { lines, passed } = report([
+      { item: "deposits", problem: null, owner: "team", ...closedFinding(0n, 0n) },
+    ]);
+    expect(passed).toBe(true);
+    expect(lines[0]).toBe("NOTICE deposits: they are closed, as the manifest says");
+  });
+
   test("the site, the API and the MCP server serve this launch", async () => {
     expect(await services()).toEqual({});
     const status = `https://${domains.api}/v1/status`;
@@ -362,6 +401,7 @@ describe("before listing starts", () => {
       "site",
       "API",
       "API's contracts",
+      "risks for depositors",
       "launch date",
       "MCP server",
     ]);

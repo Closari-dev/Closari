@@ -6,6 +6,8 @@ import { CAPS } from "./caps.ts";
 
 const { B_MIN, PRIOR_MIN } = CAPS["lib/Constants.sol"];
 const { BPS } = CAPS["HousePool.sol"];
+/** HousePool.DEAD_SHARES: the opening deposit gives so many shares to nobody. */
+export const DEAD_SHARES = 1_000n;
 const { Dec } = lmsr;
 
 export type Template = { strikeBps: readonly number[]; edgeBps: readonly number[] };

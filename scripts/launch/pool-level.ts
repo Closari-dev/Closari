@@ -6,9 +6,11 @@
 import { housePoolAbi, marketFactoryAbi } from "@closari/core";
 import type { ChainState } from "./batch.ts";
 import type { ChainConfig } from "./chain-config.ts";
+import { type CapProposal, capIn, depositLines } from "./deposit-cap.ts";
 import { launchSessions } from "./input.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { largest, poolNeeded } from "./pool.ts";
+import { operations, stillPending } from "./proposals.ts";
 import { complain, say } from "./terminal.ts";
 import { usdg } from "./words.ts";
 
@@ -34,15 +36,17 @@ export type Level = {
   worst: bigint;
   /** Traded markets wait for the end of their day, and the pool takes no deposit until their last sweep. */
   waits: boolean;
-  /** What waits in the queue for withdrawals. It is in the free cash and the budgets still. */
+  /** What waits in the queue for withdrawals, anybody's. It is in the free cash and the budgets still. */
   queued: bigint;
   paused: boolean;
 };
 /** One line: nothing to do, or how much to add. `opening` is the amount to fill up to. */
 export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigint): string {
-  const { freeCash, reserved, worst, waits, queued, paused } = level;
-  const holds = freeCash + reserved;
-  if (queued > 0n)
+  const { freeCash, reserved, waits, queued, paused } = level;
+  // What waits in the queue belongs to those who leave, and the pool cannot count on it.
+  const [holds, worst] = [freeCash + reserved - queued, level.worst - queued];
+  const besides = queued > 0n ? `, without the ${usdg(queued)} that wait in the queue` : "";
+  if (queued > 0n && paused)
     return `money is on its way out: ${usdg(queued)} of it wait in the queue, and no new day is funded until they are paid`;
   if (waits) {
     // What these markets cost shows with their sweeps: an amount would be a guess now.
@@ -53,14 +57,14 @@ export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigi
     return `look again after tonight's last sweep: until then the pool takes no deposit.${ready}`;
   }
   if (holds >= needed)
-    return `nothing to do: the pool holds ${usdg(holds)}, and ${usdg(needed)} are enough`;
+    return `nothing to do: the pool holds ${usdg(holds)}${besides}, and ${usdg(needed)} are enough`;
   if (paused)
     return `listing is paused, so nothing is needed now. Before it goes on, the pool has to hold ${usdg(needed)}, and it holds ${usdg(holds)}`;
   const missing = (largest([opening, needed]) - holds + ONE - 1n) / ONE;
   const closed =
     reserved === 0n && holds < least ? `NO DAY CAN BE LISTED below ${usdg(least)}. ` : "";
   return (
-    `${closed}Top up ${missing.toLocaleString("en-US")} USDG: the pool holds ${usdg(holds)}, less than the ` +
+    `${closed}Top up ${missing.toLocaleString("en-US")} USDG: the pool holds ${usdg(holds)}${besides}, less than the ` +
     `${usdg(needed)} with which it goes on after a day that costs all it can. bun run launch:batch --top-up ${missing}`
   );
 }
@@ -68,6 +72,28 @@ export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigi
 /** "all 3 traded markets go", or "the traded market goes". */
 export const tradedMarkets = (count: bigint): string =>
   count === 1n ? "the traded market goes" : `all ${count} traded markets go`;
+
+/** The proposals that set the cap and that somebody can still execute; null when the RPC does not say. */
+export async function capProposals(
+  { client, deployment, block }: Open,
+  print: (line: string) => void = () => {},
+): Promise<CapProposal[] | null> {
+  const { timelock: at, pool } = deployment.addresses;
+  try {
+    const { proposed } = await operations(client, at, BigInt(deployment.block), block, print);
+    const setting = proposed.flatMap(({ id, executionData }) => {
+      const cap = capIn(executionData, pool);
+      return cap === null ? [] : [{ id, cap }];
+    });
+    const pending = await stillPending(client, at, setting, block);
+    return pending.map(({ id, ready }) => ({
+      ...{ id, ready },
+      cap: setting.find((own) => own.id === id)?.cap ?? 0n,
+    }));
+  } catch {
+    return null;
+  }
+}
 
 /** The pool, the bounties and the listing, for a person. The last line says what to do. */
 export async function poolLines(open: Open, state: ChainState): Promise<string[]> {
@@ -112,12 +138,17 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
       : []),
     ...(pool.unbooked > 0n
       ? [
-          `not counted     ${usdg(pool.unbooked)} came by a plain transfer: bun run launch:batch --book`,
+          `not counted     ${usdg(pool.unbooked)} came by a plain transfer: ${
+            pool.cap > 0n
+              ? "bun run launch:batch --close-deposits FIRST, then --book. Until then whoever deposits takes a part of it"
+              : "bun run launch:batch --book"
+          }`,
         ]
       : []),
     `bounty fund     ${usdg(bountyFund)}`,
     `listing         ${paused ? "is PAUSED" : "is open"}`,
     `days left out   ${skipped.join(", ") || "none"}`,
+    ...depositLines(pool, dayNeeds(config).needed, await capProposals(open)),
     poolAdvice(level, dayNeeds(config), BigInt(manifest.pool.openingAmount)),
   ];
 }

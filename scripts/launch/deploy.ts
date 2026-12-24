@@ -46,6 +46,7 @@ import {
 } from "./hashes.ts";
 import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
+import { usdg } from "./pool.ts";
 import {
   CONTRACTS_DIR,
   PREDICTED_PATH,
@@ -201,8 +202,8 @@ export function confirmation(run: {
   return `${run.local ? "rehearse: " : ""}${what} to 4663 from ${run.sender}${start}`;
 }
 
-export function confirm(phrase: string, ask: Io["ask"]): void {
-  if (ask(`This cannot be undone. To go on, type: ${phrase}`)?.trim() !== phrase)
+export function confirm(phrase: string, ask: Io["ask"], why = "This cannot be undone."): void {
+  if (ask(`${why} To go on, type: ${phrase}`)?.trim() !== phrase)
     throw new Error("not confirmed: nothing was sent");
 }
 
@@ -325,6 +326,7 @@ function summary(m: CompleteManifest, run: ScriptRun, prediction: Prediction, co
     `guardian       ${m.multisigs.guardian.address}`,
     `treasury       ${m.multisigs.treasury.address}`,
     `depositor      ${depositorOf(m)}${m.pool.depositor ? "" : " (the treasury)"}`,
+    `deposits       closed for everybody else${m.pool.depositCap === "0" ? "" : `, until the owner opens them up to ${usdg(BigInt(m.pool.depositCap))}`}`,
     `staking from   ${m.clsr.stakingDeployer}`,
     `factory        ${a.factory}`,
     `timelock       ${a.timelock}`,

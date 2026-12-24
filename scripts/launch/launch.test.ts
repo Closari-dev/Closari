@@ -717,7 +717,8 @@ describe("the example", () => {
     for (const { budgetAbove } of Object.values(m.assets)) expect(budgetAbove).toBe("3000000");
     expect(m.bounties).toEqual({ close: "20000", batch: "10000", listing: "10000" });
     expect(m.pool.bountyFund).toBe("5000000");
-    expect(m.pool.limits).toMatchObject({ maxBudgetBps: 500, maxReservedBps: 5_000 });
+    expect(m.pool.limits).toMatchObject({ maxBudgetBps: 500, maxReservedBps: 2_000 });
+    expect(m.pool.depositCap).toBe("10000000000"); // 10,000 USDG, the team's 100 included
     expect(m.pool.openingAmount).toBe("100000000");
     expect(m.pool.depositor).toBeUndefined(); // the treasury multisig
     expect(m.timelock.setupDate).toBe("2026-12-27");
@@ -787,6 +788,7 @@ describe("rules", () => {
         Object.assign(m.assets.TSLA, { tieBandBps: 200, volBps: 2_000 });
         m.canary = { budgetAbove: "391202301", budgetRange: "391202301" };
         m.multisigs.owner.threshold = 5;
+        m.pool.depositCap = "0";
         m.pool.openingAmount = "10000000000000";
         m.pool.depositor = synthetic(0x21);
         m.signoffs.halt.date = "2027-02-17";
@@ -1172,9 +1174,30 @@ describe("rules", () => {
     ],
     [
       "an opening amount above 10,000,000 USDG, as an amount with 18 decimals is",
-      (m) => (m.pool.openingAmount = "10000000000001"),
+      (m) => Object.assign(m.pool, { openingAmount: "10000000000001", depositCap: "0" }),
       "pool.openingAmount",
       /10000000000000/,
+      team,
+    ],
+    [
+      "a deposit cap that leaves no room beside the team's money",
+      (m) => (m.pool.depositCap = m.pool.openingAmount),
+      "pool.depositCap",
+      /leaves no room.*or 0 for no deposits but the team's/,
+      team,
+    ],
+    [
+      "a deposit cap above 10,000,000 USDG",
+      (m) => (m.pool.depositCap = "10000001000000"),
+      "pool.depositCap",
+      /10,000,000 USDG/,
+      team,
+    ],
+    [
+      "a deposit cap with a part of a USDG",
+      (m) => (m.pool.depositCap = "5000000000001"),
+      "pool.depositCap",
+      /whole number of USDG/,
       team,
     ],
     [

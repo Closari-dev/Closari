@@ -83,6 +83,12 @@ export type TimelockContracts = {
 const pct = (bps: number) => `${bps / 100}%`;
 const signed = (bps: number) => `${bps > 0 ? "+" : ""}${pct(bps)}`;
 const usdg = (x: bigint) => `${formatUnits(x, 6)} USDG`;
+/** 1000000000 is "1,000". */
+const grouped = (x: bigint): string => {
+  const [whole = "0", part] = formatUnits(x, 6).split(".");
+  const text = whole.replace(/\B(?=(\d{3})+$)/g, ",");
+  return part ? `${text}.${part}` : text;
+};
 /** "1 h 30 min". */
 export function duration(s: bigint): string {
   const [h, min, sec] = [s / 3_600n, (s % 3_600n) / 60n, s % 60n];
@@ -146,6 +152,13 @@ export const SENTENCES: ReadonlyMap<string, (args: never, c: TimelockContracts) 
       "HousePool.setLimits",
       ([budget, reserved, exit]: number[]) =>
         `Pool limits: at most ${pct(budget as number)} of the pool for one market and ${pct(reserved as number)} for all open ones; exit fee ${pct(exit as number)}.`,
+    ],
+    [
+      "HousePool.setDepositCap",
+      ([cap]: [bigint]) =>
+        cap === 0n
+          ? "Only the treasury can deposit."
+          : `Deposits by everybody are open while the pool is worth up to ${grouped(cap)} USDG with them.`,
     ],
     [
       "MarketFactory.setFees",

@@ -716,7 +716,7 @@
           "additionalProperties": false
         },
         "depositor": {
-          "description": "the only account that can deposit in the pool, one of the multisigs; the treasury if left out",
+          "description": "the account that can always deposit in the pool, one of the multisigs; the treasury if left out",
           "anyOf": [
             {
               "type": "string",
@@ -741,6 +741,19 @@
           ],
           "description": "USDG the team puts in the pool before listing starts, base units"
         },
+        "depositCap": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,27})$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
+            }
+          ],
+          "description": "everybody can deposit while the pool is worth this much at most, the team's part included, USDG base units; 0 when only the team can"
+        },
         "bountyFund": {
           "anyOf": [
             {
@@ -758,6 +771,7 @@
       "required": [
         "limits",
         "openingAmount",
+        "depositCap",
         "bountyFund"
       ],
       "additionalProperties": false

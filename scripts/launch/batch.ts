@@ -31,9 +31,10 @@ import {
 } from "viem";
 import { type ChainAsset, type ChainConfig, differingDays } from "./chain-config.ts";
 import type { Role } from "./deploy.ts";
+import { capProblem, closedNotice, stakesOf } from "./deposit-cap.ts";
 import { type CompleteManifest, PINNED } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
-import { dayBudgets } from "./pool.ts";
+import { DEAD_SHARES, dayBudgets } from "./pool.ts";
 import type { Addresses } from "./predict.ts";
 import { reasonHash, reasonProblem } from "./void.ts";
 import { amount, inWords, type Known, proposalId, type Transaction, usdg } from "./words.ts";
@@ -59,6 +60,10 @@ export type Kind =
   | { name: "budgets" | "correct"; budgets: Budgets }
   | { name: "cancel"; id: Hex; by: "guardian" | "owner" }
   | { name: "top-up"; amount: bigint }
+  /** `deposit-cap` opens the pool for everybody, by the owner and the timelock; the guardian closes it at once. */
+  | { name: "deposit-cap"; cap: bigint }
+  /** `cancel`: the waiting proposals that would open the pool again. */
+  | { name: "close-deposits"; cancel: readonly Hex[] }
   /** `now` is as much as the free cash pays at once, `all` everything, through the queue. */
   | { name: "withdraw"; shares: bigint | "now" | "all" }
   /** With `to`, every trading day from `day` to that one. */
@@ -85,6 +90,8 @@ export type ChainState = {
     /** The depositor's shares, and what the queue takes from the free cash before anybody else. */
     shares: bigint;
     queued: bigint;
+    /** Everybody can deposit while the pool is worth this much at most; 0 when only the treasury can. */
+    cap: bigint;
   };
   /** The settings on the chain. Null for a step that has to work whatever they are. */
   config: ChainConfig | null;
@@ -240,6 +247,7 @@ function tiersCall(m: CompleteManifest, a: Addresses): Call {
   if (!m.staking.tiers) throw new Error("staking.tiers is null: put the tiers in the manifest");
   return send(a.staking, clsrStakingAbi, "setTiers", [m.staking.tiers.map(BigInt)]);
 }
+const capCall = (a: Addresses, cap: bigint) => send(a.pool, housePoolAbi, "setDepositCap", [cap]);
 const delayCall = (a: Addresses, seconds: number) =>
   send(a.timelock, timelock.timelockAbi, "setMinDelay", [BigInt(seconds)]);
 
@@ -291,8 +299,16 @@ export function timelockCalls(
   kind: Kind,
   m: CompleteManifest,
   a: Addresses,
-  { stakingIsLive, config, delay }: Pick<ChainState, "stakingIsLive" | "config" | "delay">,
+  {
+    stakingIsLive,
+    config,
+    delay,
+    pool: { cap },
+  }: Pick<ChainState, "stakingIsLive" | "config" | "delay"> & {
+    pool: Pick<ChainState["pool"], "cap">;
+  },
 ): Call[][] {
+  const wantedCap = BigInt(m.pool.depositCap);
   switch (kind.name) {
     case "setup":
       return [
@@ -309,11 +325,17 @@ export function timelockCalls(
       return [[tiersCall(m, a)]];
     case "budgets":
       return [assetCalls(m, a, kind.budgets, config)];
+    case "deposit-cap":
+      return [cap === kind.cap ? [] : [capCall(a, kind.cap)]];
     case "correct": {
       const only = config ? calendarPlan(m, config, delay).change : undefined;
       return [
         calendarCalls(m, a, config, only),
-        settings(m, a, kind.budgets, stakingIsLive, config),
+        [
+          ...settings(m, a, kind.budgets, stakingIsLive, config),
+          // Closed is no fault: opening it is a step of its own, and the guardian may have closed it for a reason.
+          ...(capProblem(cap, wantedCap) ? [capCall(a, wantedCap)] : []),
+        ],
       ];
     }
     default:
@@ -350,8 +372,8 @@ export function proposal(calls: readonly Transaction[], name: string, manifestHa
 /** The opening deposit that is only a test, and the part of it that comes back (M9 H12). */
 export const TEST_DEPOSIT = 10_000_000n;
 export const TEST_SHARES = 5_000_000n;
-/** HousePool.DEAD_SHARES: the opening deposit gives so many shares to nobody. */
-const DEAD_SHARES = 1_000n;
+/** HousePool: the least that a request for the queue is worth. */
+export const MIN_REQUEST = 10_000_000n;
 /** HousePool.MIN_SHARES_TO_BOOK. With fewer shares the dead ones would own a real part of what is booked. */
 export const MIN_SHARES = 1_000_000n;
 const almost = (x: bigint) => (x * 99n) / 100n;
@@ -395,6 +417,33 @@ function withdraw(
     ],
     notes: [`At today's value that is ${usdg(value)}, less the exit fee.`],
   };
+}
+
+/** Booked money belongs to all shares. */
+function bookedForOthers(pool: ChainState["pool"]): string[] {
+  const { others } = stakesOf(pool);
+  if (others === 0n) return [];
+  const part = (pool.unbooked * others) / pool.navInstant;
+  return [
+    `${usdg(part)} OF THEM GO TO OTHERS FOR GOOD, who hold ${usdg(others)} of the pool. Has somebody come in since the transfer? Then think first: the pool's deposits stand on the chain.`,
+  ];
+}
+
+/** What a full exit of the team means for everybody else in the pool. */
+function othersStay(pool: ChainState["pool"]): string[] {
+  const { others } = stakesOf(pool);
+  return [
+    ...(pool.cap > 0n
+      ? [
+          "DEPOSITS ARE OPEN: --close-deposits first, or somebody puts money into a pool that the team is leaving.",
+        ]
+      : []),
+    ...(others > 0n
+      ? [
+          `OTHERS STAY BEHIND with ${usdg(others)}, and carry every later loss alone. Leave listing paused, and say on the site that the team takes its money out before this is signed. They can take theirs out as before.`,
+        ]
+      : []),
+  ];
 }
 
 /** As many shares as can be paid at once: what the free cash covers, and never the 1,000,000 that stay. */
@@ -445,6 +494,10 @@ function poolBatch(
         return { from, transactions, notes: [...notes, after] };
       }
       if (pool.shares === 0n) throw new Error("the depositor has no shares");
+      if ((pool.shares * pool.navInstant) / pool.supply < MIN_REQUEST)
+        throw new Error(
+          `the queue takes no request that is worth less than ${usdg(MIN_REQUEST)}: use --withdraw now, or --withdraw <shares>`,
+        );
       return {
         from,
         transactions: [send(a.pool, housePoolAbi, "requestWithdraw", [pool.shares, depositor])],
@@ -453,6 +506,7 @@ function poolBatch(
           `Everything goes through the queue: an instant exit pays only from free cash, ${usdg(pool.freeCash)} now, and may not empty the pool. For that part, --withdraw now comes before this one. Make this file only after that one was executed: it names the number of shares, and fails when they are fewer.`,
           "It is paid without an exit fee once no traded market is open, after the next traded sweep or 24 hours. The keeper sends that, and anybody can: HousePool.processQueue.",
           "Pause the listing before it (--pause), or new markets take the cash again.",
+          ...othersStay(pool),
         ],
       };
     case "fund": {
@@ -460,10 +514,12 @@ function poolBatch(
         throw new Error(
           "markets are open, so the opening is over: launch:pool says whether the pool needs money, and --top-up adds it",
         );
-      const rest = BigInt(m.pool.openingAmount) - pool.navInstant;
+      // Other people's money is no part of what the team puts in.
+      const { team } = stakesOf(pool);
+      const rest = BigInt(m.pool.openingAmount) - team;
       if (rest <= 0n)
         throw new Error(
-          `the pool is worth ${usdg(pool.navInstant)} already: use --top-up for more than the opening amount`,
+          `the team's part of the pool is worth ${usdg(team)} already: use --top-up for more than the opening amount`,
         );
       return into(rest);
     }
@@ -477,10 +533,15 @@ function poolBatch(
           `the pool has fewer than ${MIN_SHARES} shares, and nobody's shares would take a part of the money for good. ` +
             "Make a normal deposit, then book",
         );
+      if (pool.cap > 0n)
+        throw new Error(
+          `deposits are open, and everybody can see the ${usdg(pool.unbooked)}: whoever deposits before they are booked takes a part of them. ` +
+            "--close-deposits first, then this again",
+        );
       return {
         from,
         transactions: [send(a.pool, housePoolAbi, "bookTransfer", [])],
-        notes: [`${usdg(pool.unbooked)} are booked.`],
+        notes: [`${usdg(pool.unbooked)} are booked.`, ...bookedForOthers(pool)],
       };
     case "bounties": {
       const rest = BigInt(m.pool.bountyFund) - chain.bountyFund;
@@ -542,6 +603,11 @@ function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | 
   const factory = (name: string, args: readonly unknown[]) =>
     send(a.factory, marketFactoryAbi, name, args);
   switch (kind.name) {
+    case "close-deposits":
+      return [
+        send(a.pool, housePoolAbi, "closeDeposits", []),
+        ...kind.cancel.map((id) => send(a.timelock, timelock.timelockAbi, "cancel", [id])),
+      ];
     case "pause":
     case "resume":
       return [factory("setListingPaused", [kind.name === "pause"])];
@@ -571,6 +637,10 @@ function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | 
 
 /** The keeper lists a day as soon as the one before it is over: a skip that is executed later changes nothing. */
 function guardianNotes(kind: Kind): string[] {
+  if (kind.name === "close-deposits")
+    return [
+      "Whoever has shares keeps them and can take the money out as before. Opening deposits again takes the owner and the timelock: --deposit-cap.",
+    ];
   if (kind.name === "unskip")
     return [
       "The day was left out for a reason. Make sure that the reason is gone: whoever foresees a void trades on it, against the pool and against other traders.",
@@ -634,11 +704,24 @@ export function buildBatch(
       notes: [`The ${kind.by === "owner" ? "guardian" : "owner"} multisig could do it as well.`],
     });
 
+  if (kind.name === "deposit-cap" && kind.cap !== BigInt(m.pool.depositCap))
+    throw new Error(
+      `the manifest says ${usdg(BigInt(m.pool.depositCap))}: change pool.depositCap there first, so that every check knows the same cap`,
+    );
   const groups = timelockCalls(kind, m, a, chain).filter((calls) => calls.length > 0);
   const { config } = chain;
   const notes = [
     ...(kind.name === "correct" && config
-      ? calendarNotes(calendarPlan(m, config, chain.delay), config)
+      ? [
+          ...calendarNotes(calendarPlan(m, config, chain.delay), config),
+          ...(groups.length === 0 ? closedNotice(chain.pool.cap, BigInt(m.pool.depositCap)) : []),
+        ]
+      : []),
+    ...(kind.name === "deposit-cap"
+      ? [
+          `CHECK THE AMOUNT: everybody can then deposit until the pool is worth ${usdg(kind.cap)}. The team's part counts: the pool is worth ${usdg(chain.pool.navDeposit)} now.`,
+          "One hour after it is signed anybody can execute it. If something is not right by then: --cancel, by the guardian.",
+        ]
       : []),
     ...(groups.flat().some(({ to }) => isAddressEqual(to, a.allowList))
       ? [dayNote(kind, m, config)]
@@ -790,6 +873,7 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
                                   every setting that differs from the manifest, with these budgets
              --final-delay        the timelock's final delay
              --only tiers         the staking tiers, once staking is live
+             --deposit-cap <USDG> everybody can deposit until the pool is worth this much; the manifest's pool.depositCap
   depositor  --test-deposit       10 USDG into the pool: the opening one, to see that shares arrive
              --test-withdrawal    half of it back
              --fund               the rest of the opening amount
@@ -800,6 +884,7 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --withdraw all       everything out, through the queue; this is final
   treasury   --bounties           fill the fund that pays for listing and settling
   guardian   --pause, --resume    no new markets, or new markets again
+             --close-deposits     at once, nobody but the treasury can deposit; withdrawals go on
              --cancel <id>        stop a proposal of the timelock; with --by owner the owner signs it
              --skip <ticker|all> <day>, --unskip <ticker|all> <day>
                                   a trading day that is not listed, such as 2027-03-10, or every one from a day to
@@ -832,6 +917,12 @@ export function parseBatchArgs(
     } else if (arg === "--only") {
       if (next() !== "tiers") return "--only takes tiers";
       kinds.push({ name: "tiers" });
+    } else if (arg === "--close-deposits") kinds.push({ name: "close-deposits", cancel: [] });
+    else if (arg === "--deposit-cap") {
+      const cap = next();
+      if (!/^[1-9][0-9]{0,7}$/.test(cap))
+        return "--deposit-cap takes whole USDG, such as 10000. To close deposits: --close-deposits";
+      kinds.push({ name: "deposit-cap", cap: parseUnits(cap, 6) });
     } else if (arg === "--top-up") {
       const assets = next();
       if (!/^[1-9][0-9]{0,6}$/.test(assets)) return "--top-up takes whole USDG, such as 1500";

@@ -39,22 +39,14 @@ import {
   timelockCalls,
 } from "./batch.ts";
 import type { ChainConfig } from "./chain-config.ts";
+import { capIn, capProblem, depositLines, stakesOf } from "./deposit-cap.ts";
 import { misplacedFiles, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
-import { outOfOrder } from "./make-batch.ts";
+import { besidePrepared, closing, outOfOrder } from "./make-batch.ts";
 import { dayNeeds, poolAdvice, tradedMarkets } from "./pool-level.ts";
-import {
-  LOG_SPAN,
-  noteProposal,
-  type Operation,
-  operations,
-  parsePhase,
-  readNoted,
-  stillPending,
-  strangers,
-  verdict,
-} from "./post-config.ts";
+import { noteProposal, parsePhase, readNoted, strangers, verdict } from "./post-config.ts";
 import { predict } from "./predict.ts";
+import { LOG_SPAN, type Operation, operations, stillPending } from "./proposals.ts";
 import { fileOf, pinnedStocks, readBatchFile } from "./read.ts";
 import {
   larger,
@@ -96,7 +88,7 @@ const RECORD = {
 const HASH = keccak256("0x01");
 const EMPTY: ChainState["pool"] = {
   ...{ supply: 0n, navDeposit: 0n, navInstant: 0n, freeCash: 0n },
-  ...{ reserved: 0n, unbooked: 0n, shares: 0n, queued: 0n },
+  ...{ reserved: 0n, unbooked: 0n, shares: 0n, queued: 0n, cap: 0n },
 };
 /** After the test deposit and the withdrawal of half of it. */
 const TESTED: ChainState["pool"] = {
@@ -207,7 +199,7 @@ describe("the setup batch", () => {
   });
 
   test("sets the staking tiers only when staking is there to take them", () => {
-    const state = { config: null, delay: 0n };
+    const state = { config: null, delay: 0n, pool: { cap: 0n } };
     const calls = (stakingIsLive: boolean, of = manifest(launched)) =>
       timelockCalls({ name: "setup" }, of, a, { stakingIsLive, ...state })[0] ?? [];
     expect(calls(true)).toHaveLength(11);
@@ -725,6 +717,210 @@ describe("the launch's own plan: 100 USDG and one market a stock", () => {
   });
 });
 
+describe("deposits of everybody", () => {
+  const small = launchManifest() as CompleteManifest;
+  const CAP = 10_000_000_000n;
+  /** 100 USDG of the team and 60 of others, at 1 USDG a share. */
+  const SHARED: ChainState["pool"] = {
+    ...{ supply: 160_000_000n, shares: 99_999_000n, navDeposit: 160_000_000n },
+    ...{ navInstant: 160_000_000n, freeCash: 160_000_000n, reserved: 0n },
+    ...{ unbooked: 0n, queued: 0n, cap: CAP },
+  };
+  const state = (pool: Partial<ChainState["pool"]> = {}, of = small) =>
+    chain({ config: configured(of), pool: { ...SHARED, ...pool } });
+  const ID = keccak256("0x77");
+  const open: Kind = { name: "deposit-cap", cap: CAP };
+
+  test("the setup says nothing of them, and the pool stays closed", () => {
+    const { transactions, words } = make(
+      { name: "setup" },
+      chain({ delay: 0n, pool: EMPTY, config: null }),
+      small,
+    );
+    expect(JSON.stringify(decoded(transactions), (_, v) => String(v))).not.toContain(
+      "setDepositCap",
+    );
+    expect(words.join()).not.toMatch(/deposit/i);
+  });
+
+  test("are opened by the owner, through the timelock, as far as the manifest says", () => {
+    const batch = make(open, state({ cap: 0n }), small);
+    expect(batch.from.role).toBe("owner");
+    expect(names(batch.transactions)).toEqual(["propose"]);
+    expect(batch.words[1]).toBe(
+      "   - Deposits by everybody are open while the pool is worth up to 10,000 USDG with them.",
+    );
+    expect(batch.notes[0]).toContain(
+      "everybody can then deposit until the pool is worth 10,000 USDG",
+    );
+    expect(() => make(open, state(), small)).toThrow("nothing changes");
+    expect(() =>
+      make({ name: "deposit-cap", cap: 1_000_000_000n }, state({ cap: 0n }), small),
+    ).toThrow("the manifest says 10,000 USDG");
+    const closed = launchManifest((raw) => (raw.pool.depositCap = "0")) as CompleteManifest;
+    expect(() => make(open, state({ cap: 0n }, closed), closed)).toThrow(
+      "the manifest says 0 USDG",
+    );
+  });
+
+  test("come after the treasury's test deposit and test withdrawal, and one after the other", () => {
+    const says = (supply: bigint, pending: Hex[] = [], delay = 3_600n) =>
+      outOfOrder(
+        open,
+        { delay, pool: { ...SHARED, supply } },
+        pending.map((id) => ({ id })),
+      );
+    expect(says(0n)).toContain("no stranger is the first in the pool");
+    expect(says(10_000_000n)).toContain("test withdrawal come before this");
+    expect(says(5_001_000n)).toBeNull();
+    expect(says(5_001_000n, [ID])).toContain("a proposal is pending");
+    expect(says(5_001_000n, [], 0n)).toContain("the setup comes before this");
+    // Listing waits for the proposal, and does not wait for open deposits.
+    const resume = (pending: Hex[]) =>
+      outOfOrder(
+        { name: "resume" },
+        { delay: 3_600n, pool: SHARED },
+        pending.map((id) => ({ id })),
+      );
+    expect(resume([ID])).toContain("before listing goes on");
+    expect(resume([])).toBeNull();
+  });
+
+  test("are closed by the guardian at once, with every waiting proposal that opens them again", () => {
+    const batch = make({ name: "close-deposits", cancel: [ID] }, state(), small);
+    expect(batch.from.role).toBe("guardian");
+    expect(names(batch.transactions)).toEqual(["closeDeposits", "cancel"]);
+    expect(batch.words).toEqual([
+      "1. Nobody but the treasury can deposit in the pool any more, at once. Withdrawals go on as before.",
+      `2. Proposal ${ID} is cancelled: nobody can execute it any more.`,
+    ]);
+    const { from: signer, transactions, words } = batch;
+    const file = builderFile("Closari close-deposits", words, signer.address, transactions, 0);
+    expect(readBatchFile(fileText(file), RECORD).words).toEqual(words);
+    expect(
+      outOfOrder({ name: "close-deposits", cancel: [] }, { delay: 0n, pool: EMPTY }, [{ id: ID }]),
+    ).toBeNull();
+  });
+
+  test("a prepared closing keeps no other file of the guardian waiting", () => {
+    const [ready, ...more] = besidePrepared("close-deposits", "guardian", 7n);
+    expect(ready).toContain("ONE signer signs it");
+    expect(more).toEqual([]);
+    for (const name of ["pause", "resume", "void", "skip", "cancel"] as const)
+      expect(besidePrepared(name, "guardian", 7n)[0]).toContain("Set the nonce 7 in the app");
+    expect(besidePrepared("fund", "treasury", 7n)).toEqual([]);
+    expect(besidePrepared("cancel", "owner", 7n)).toEqual([]);
+  });
+
+  test("are not called closed while a proposal waits, or while nobody knows", () => {
+    const NOW = 1_000_000n;
+    const waits = (ready: bigint, cap = CAP) => [{ id: ID, cap, ready }];
+    expect(closing(CAP, waits(NOW + 3_000n), NOW)).toEqual({ cancel: [ID], notes: [] });
+    // It could be executed before the guardian's file is, and then a file with both calls would fail as a whole.
+    for (const ready of [NOW - 1n, NOW + 1_800n]) {
+      const { cancel, notes } = closing(CAP, waits(ready), NOW);
+      expect(cancel).toEqual([]);
+      expect(notes[0]).toMatch(/^NOT CLOSED FOR GOOD YET: .*--cancel 0x/);
+    }
+    expect(closing(CAP, null, NOW).notes[0]).toContain("THE RPC DID NOT SAY");
+    expect(closing(CAP, [], NOW)).toEqual({ cancel: [], notes: [] });
+    expect(closing(0n, waits(NOW + 3_000n), NOW).cancel).toEqual([ID]);
+    for (const waiting of [[], waits(NOW, 0n)])
+      expect(() => closing(0n, waiting, NOW)).toThrow("closed already");
+
+    const lines = (cap: bigint, waiting: Parameters<typeof depositLines>[2]) =>
+      depositLines({ ...SHARED, cap }, 69_000_000n, waiting).join("\n");
+    expect(lines(0n, [])).toEndWith("deposits        are closed for everybody but the treasury");
+    expect(lines(0n, waits(NOW))).toContain("THIS CAN CHANGE:");
+    expect(lines(0n, waits(NOW))).toContain(`proposal ${ID} opens them up to 10,000 USDG`);
+    expect(lines(0n, waits(NOW))).toContain("from 1970-01-12T13:46:40Z on");
+    expect(lines(0n, null)).toContain("COULD NOT BE READ");
+    expect(lines(CAP, [])).toEndWith("up to 10,000 USDG in all: there is room for 9,840 USDG");
+    expect(lines(160_000_000n, [])).toEndWith("the pool is FULL");
+  });
+
+  test("a proposal that sets the cap is known by its calls", () => {
+    const { ids, transactions } = make(open, state({ cap: 0n }), small);
+    const [{ args = [] } = {}] = decoded(transactions);
+    expect(ids).toHaveLength(1);
+    expect(capIn(args[1] as Hex, a.pool)).toBe(CAP);
+    expect(capIn(args[1] as Hex, a.router)).toBeNull();
+    const other = make({ name: "final-delay" }, state(), small);
+    expect(capIn(decoded(other.transactions)[0]?.args[1] as Hex, a.pool)).toBeNull();
+    expect(capIn("0x", a.pool)).toBeNull();
+  });
+
+  test("the pool's lines say whose money it is, and what is left without the others", () => {
+    const lines = depositLines(SHARED, 69_000_000n, []);
+    expect(lines[0]).toBe(
+      "whose money     100 USDG are the team's and 60 USDG belong to others, who can take them out at any time",
+    );
+    expect(lines.join()).not.toContain("NOTICE");
+    const thin = { ...SHARED, shares: 39_999_000n };
+    expect(depositLines(thin, 69_000_000n, [])[1]).toContain("have a top-up of 29 USDG ready");
+    expect(depositLines({ ...SHARED, shares: 159_999_000n }, 69_000_000n, [])).toHaveLength(1);
+    expect(stakesOf(EMPTY)).toEqual({ team: 0n, others: 0n });
+  });
+
+  test("more money in the pool changes no budget and no mark", () => {
+    const rich = state({
+      supply: 9_000_000_000n,
+      navInstant: 9_000_000_000n,
+      navDeposit: 9_000_000_000n,
+      freeCash: 9_000_000_000n,
+    });
+    for (const kind of [
+      { name: "budgets", budgets: "launch" },
+      { name: "correct", budgets: "launch" },
+    ] as Kind[])
+      expect(() => make(kind, rich, small)).toThrow("nothing changes");
+    expect(dayNeeds(configured(small))).toEqual({ needed: 69_000_000n, least: 60_000_000n });
+  });
+
+  test("the team's own steps count its own part only", () => {
+    const early = { supply: 65_000_000n, shares: 4_999_000n, navInstant: 65_000_000n };
+    const [, deposit] = decoded(make({ name: "fund" }, state(early), small).transactions);
+    expect(deposit?.args[0]).toBe(95_000_000n);
+    expect(() => make({ name: "fund" }, state(), small)).toThrow(
+      "the team's part of the pool is worth 100 USDG",
+    );
+    const all = make({ name: "withdraw", shares: "all" }, state(), small);
+    expect(decoded(all.transactions)[0]?.args[0]).toBe(SHARED.shares);
+    expect(all.notes.join("\n")).toContain("DEPOSITS ARE OPEN: --close-deposits first");
+    expect(all.notes.join("\n")).toContain("OTHERS STAY BEHIND with 60 USDG");
+    const alone = state({ supply: 100_000_000n, navInstant: 100_000_000n, cap: 0n });
+    expect(make({ name: "withdraw", shares: "all" }, alone, small).notes.join()).not.toMatch(
+      /OTHERS|OPEN/,
+    );
+    expect(() =>
+      make({ name: "withdraw", shares: "all" }, state({ shares: 9_999_999n }), small),
+    ).toThrow("less than 10 USDG");
+  });
+
+  test("USDG that came by a plain transfer is booked only when deposits are closed", () => {
+    const sent = { unbooked: 32_000_000n };
+    expect(() => make({ name: "book" }, state(sent), small)).toThrow("--close-deposits first");
+    const booked = make({ name: "book" }, state({ ...sent, cap: 0n }), small);
+    expect(booked.notes[1]).toMatch(/^12 USDG OF THEM GO TO OTHERS FOR GOOD, who hold 60 USDG/);
+  });
+
+  test("a correction sets a cap that differs, and leaves a closed pool closed", () => {
+    const correct: Kind = { name: "correct", budgets: "canary" };
+    const wrong = make(correct, state({ cap: 1_000_000_000n }), small);
+    expect(wrong.words[1]).toContain("up to 10,000 USDG with them");
+    expect(() => make(correct, state({ cap: 0n }), small)).toThrow(
+      /nothing changes.*\nNOTICE: deposits are closed, and the manifest opens them up to 10,000 USDG: bun run launch:batch --deposit-cap 10000/,
+    );
+    const none = launchManifest((raw) => (raw.pool.depositCap = "0")) as CompleteManifest;
+    expect(make(correct, state({}, none), none).words[1]).toContain(
+      "Only the treasury can deposit.",
+    );
+    expect(() => make(correct, state({ cap: 0n }, none), none)).toThrow(/nothing changes[^\n]*$/);
+    expect(capProblem(CAP, 0n)).toContain("the manifest says that it takes none");
+    expect(capProblem(0n, CAP)).toBeNull();
+  });
+});
+
 describe("does the pool need money", () => {
   const needs = dayNeeds(configured());
   const OPENING = 5_000_000_000n;
@@ -788,6 +984,13 @@ describe("does the pool need money", () => {
           "money is on its way out: 1,500 USDG of it wait in the queue, and no new day is funded until they are paid",
         );
     const paused = says(5.0125, null, { paused: true });
+    // Somebody else's small request is no exit of the team: the pool goes on without that money.
+    expect(says(5_000, null, { queued: 10 })).toBe(
+      "nothing to do: the pool holds 4,990 USDG, without the 10 USDG that wait in the queue, and 4,060 USDG are enough",
+    );
+    expect(says(4_065, null, { queued: 10 })).toMatch(
+      /^Top up 945 USDG: the pool holds 4,055 USDG, without the 10 USDG/,
+    );
     expect(paused).toStartWith("listing is paused, so nothing is needed now.");
     expect(paused).toContain("has to hold 4,060 USDG, and it holds 5.0125 USDG");
     expect(says(5_000, null, { paused: true })).toStartWith("nothing to do");
@@ -1048,7 +1251,12 @@ describe("the file for Safe's Transaction Builder", () => {
     ];
     const pool = {
       ...TESTED,
-      ...{ supply: 10_000_000n, freeCash: 10_000_000n, shares: 9_999_000n },
+      ...{
+        supply: 20_000_000n,
+        freeCash: 20_000_000n,
+        navInstant: 20_000_000n,
+        shares: 19_999_000n,
+      },
     };
     for (const kind of kinds) {
       const batch = make(kind, chain({ config, pool }));
@@ -1308,6 +1516,10 @@ test("the command lines", () => {
   expect(kind("--top-up", "1500")).toEqual({ name: "top-up", amount: 1_500_000_000n });
   for (const wrong of ["0", "1500000000", "1,500", "1.5", "-3", ""])
     expect(kind("--top-up", wrong)).toContain("whole USDG");
+  expect(kind("--deposit-cap", "10000")).toEqual({ name: "deposit-cap", cap: 10_000_000_000n });
+  for (const wrong of ["0", "", "1,000", "0.5", "100000000"])
+    expect(kind("--deposit-cap", wrong)).toContain("--deposit-cap takes whole USDG");
+  expect(kind("--close-deposits")).toEqual({ name: "close-deposits", cancel: [] });
   expect(kind("--withdraw", "1500.25")).toEqual({ name: "withdraw", shares: 1_500_250_000n });
   for (const shares of ["all", "now"] as const)
     expect(kind("--withdraw", shares)).toEqual({ name: "withdraw", shares });
