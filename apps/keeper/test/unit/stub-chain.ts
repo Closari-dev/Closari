@@ -115,6 +115,8 @@ export class StubChain {
   /** The keeper's wallet, and what each processQueue takes out of it. */
   balance = 10n ** 18n;
   costOfBatch = 0n;
+  /** A processQueue takes its whole gas limit at the most it offers out of the wallet: the worst case. */
+  batchTakesItsLimit = false;
   /** What a trade leaves its trader to claim: 5 USDG. */
   claim = 5_000_000n;
   /** What each claimMany takes out of the wallet. */
@@ -249,6 +251,8 @@ export class StubChain {
       const failed = to ? this.revert(call, args, to) : undefined;
       const logs = failed || !to ? [] : this.apply(call, args, to);
       const items = logs.length || 1;
+      if (call === "processQueue" && this.batchTakesItsLimit)
+        this.balance -= (BigInt((30_000 + items * QUEUE_ITEM_GAS) * 12) * tx.maxFee) / 10n;
       this.receipts.set(tx.hash, {
         status: failed ? "0x0" : "0x1",
         gasUsed: numberToHex(call === "processQueue" ? items * QUEUE_ITEM_GAS : 0x20000),

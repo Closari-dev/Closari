@@ -29,6 +29,7 @@ const base = {
   foundAt: () => undefined,
   marketMissing: false,
   claimsWait: false,
+  gasPrice: 0n,
   oneTie: () => {},
 };
 
@@ -100,6 +101,26 @@ describe("monitor", () => {
     expect(await run(tied(D - 1, 2, 8))).toEqual([[], []]);
     // Not before all of them have ended.
     expect(await run(tied(D - 1, 2, 3, 1))).toEqual([[], []]);
+  });
+
+  test("requests that will cost more than the wallet has for them are critical while there is time to send gas money", async () => {
+    const [reserve, price] = [5n * 10n ** 14n, 20_000_000n]; // 0.0005 ETH, 0.02 gwei
+    const run = async (queued: number, balance: bigint) => {
+      const a = quiet();
+      const s = snap({ now: CLOSE - 20_000 });
+      const pool = { ...s.pool, queued, maturedQueuePending: false };
+      const cfg = { ...mcfg, reserveWei: reserve };
+      await runMonitor({ ...base, gasPrice: price, s: { ...s, pool, balance } }, cfg, a);
+      return a.sent.map((x) => x.key);
+    };
+    const start = 3n * 10n ** 15n; // 0.003 ETH
+    // As many as a pool of 10,000 USDG can make: twice from a full wallet, and named before the third evening.
+    expect(await run(1_000, start)).toEqual([]);
+    expect(await run(1_000, (start * 6n) / 10n)).toEqual([]);
+    expect(await run(1_000, (start * 5n) / 10n)).toEqual(["balance:queue"]);
+    // An ordinary day has a few of them, or none, and says nothing down to the reserve.
+    expect(await run(5, reserve)).toEqual([]);
+    expect(await run(0, reserve)).toEqual([]);
   });
 
   test("a trade at or after the halt alerts; one from before the keeper started is history", async () => {

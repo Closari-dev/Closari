@@ -424,6 +424,17 @@ export class TxSender {
     return { market: { max: base * 2n + tip, tip }, next: raised(base) };
   }
 
+  /** The largest gas limit that can be sent now with `keep` still in the wallet, whatever the transaction uses of it. */
+  async gasAbove(keep: bigint): Promise<bigint> {
+    const { address } = this.d.clients.account;
+    const [balance, { market }] = await Promise.all([
+      this.c.getBalance({ address }),
+      this.market(),
+    ]);
+    const { max } = this.withinCap(market);
+    return balance <= keep ? 0n : max === 0n ? 2n ** 63n : (balance - keep) / max;
+  }
+
   /** The gas limit the call would be sent with. */
   async gasFor(call: Call): Promise<bigint> {
     return withMargin(await this.c.estimateContractGas(this.request(call)));

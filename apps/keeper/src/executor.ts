@@ -141,7 +141,7 @@ export class Executor {
     const tries = a.kind === "settleClose" ? HINT_TRIES : 1;
     for (let attempt = 1; ; attempt++) {
       try {
-        const { call, asked } = await this.build(a, s, deadline);
+        const { call, asked } = await this.build(a, s, deadline, keep);
         const receipt = await this.tx.send(call, a, deadline, keep);
         // Only a transaction that went out shows that the wallet can pay; its balance alone does not.
         this.d.alerts.resolve("balance", "empty");
@@ -291,14 +291,16 @@ export class Executor {
     a: Action,
     s: Snapshot,
     deadline: number,
+    keep?: bigint,
   ): Promise<{ call: Call; asked?: number }> {
-    if (a.kind === "processQueue") return this.queueBatch(a.maxItems);
+    if (a.kind === "processQueue") return this.queueBatch(a.maxItems, keep);
     return { call: await this.callFor(a, s, deadline) };
   }
 
   /** As many requests as fit the gas of one batch, at most `most`. A request takes about 60,000 to 100,000 gas, so the
-   *  estimate decides. processQueue stops by itself at a request that is not matured or that the pool cannot pay. */
-  private async queueBatch(most: number): Promise<{ call: Call; asked: number }> {
+   *  estimate decides. With `keep`, also no more than the wallet can pay for with that much left in it: anybody can fill the queue,
+   *  and settling must not wait for gas money because of it. processQueue stops by itself at a request that is not matured or that the pool cannot pay. */
+  private async queueBatch(most: number, keep?: bigint): Promise<{ call: Call; asked: number }> {
     const batch = (n: number): Call => ({
       address: this.d.contracts.pool,
       abi: housePoolAbi,
@@ -306,7 +308,12 @@ export class Executor {
       args: [BigInt(n)],
     });
     const quarter = (await this.c.getBlock()).gasLimit / 4n;
-    const room = quarter < QUEUE_GAS_MAX ? quarter : QUEUE_GAS_MAX;
+    let room = quarter < QUEUE_GAS_MAX ? quarter : QUEUE_GAS_MAX;
+    if (keep !== undefined) {
+      const paid = await this.tx.gasAbove(keep);
+      if (paid < room) room = paid;
+      if (room === 0n) throw new ReserveError();
+    }
     let n = most;
     for (let gas = 0n; n > 1; ) {
       gas = await this.tx.gasFor(batch(n));

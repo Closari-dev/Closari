@@ -282,7 +282,7 @@ describe("N4: the queue is worked off down to half the reserve", () => {
   }, 30_000);
 
   test("below 0.025 ETH the rest is for settling", async () => {
-    expect((await run(25n)).calls()).toContain("processQueue");
-    expect((await run(24n)).calls()).toEqual(["settleClose", "settleMarkets", "sweep"]);
+    expect((await run(26n)).calls()).toContain("processQueue");
+    expect((await run(25n)).calls()).toEqual(["settleClose", "settleMarkets", "sweep"]);
   }, 60_000);
 });

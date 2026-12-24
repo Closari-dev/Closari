@@ -11,7 +11,7 @@ import {
   stockTokenAllowListAbi,
 } from "@closari/core";
 import { type Contracts, discoverContracts, jsonLogger } from "@closari/service";
-import { type Address, createWalletClient, http, parseAbi, zeroAddress } from "viem";
+import { type Address, createWalletClient, http, parseAbi, toHex, zeroAddress } from "viem";
 import { foundry } from "viem/chains";
 import { loadConfig } from "../../src/config.ts";
 import type { ExecResult } from "../../src/executor.ts";
@@ -21,7 +21,9 @@ import { acct, type Chain, deployLocal, keyOf, startAnvil, tickerTokens } from "
 
 const PORT = Number(process.env.KEEPER_TEST_RPC_PORT ?? 18_599) + 7;
 const T0 = 1_795_608_000; // Wed 2026-11-25 07:00 ET
-const [WED, MON, TUE] = [20_782, 20_787, 20_788];
+const [WED, MON, TUE, WED2] = [20_782, 20_787, 20_788, 20_789];
+/** As many as strangers can make in a pool of 10,000 USDG at 10 USDG each. */
+const REQUESTS = 990;
 const STOCKS = ["NVDA", "TSLA", "PLTR"];
 const BASE_FEE = 20_000_000n; // 0.02 gwei
 const WALLET = 3_000_000_000_000_000n; // 0.003 ETH
@@ -42,6 +44,7 @@ let node: ReturnType<typeof Bun.serve>;
 const rounds = new MockRounds({ plan: (q) => ({ price8: (q.refPrice8 * 105n) / 100n }) });
 const lines: string[] = [];
 const TRADER = acct(6);
+const STRANGER = acct(8);
 const log = jsonLogger((l) => lines.push(l), "debug");
 
 const read = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
@@ -69,6 +72,21 @@ async function write(
 const balance = () => chain.client.getBalance({ address: keeper.address });
 const markets = (t: Address, d: number) =>
   read<Address[]>(c.factory, marketFactoryAbi, "marketsOf", [t, d]);
+
+/** One share of the side that wins, in each stock's market of the day. */
+async function trade(d: number) {
+  for (const t of tokens) {
+    const m = (await markets(t, d))[0] as Address;
+    await write(TRADER, usdg, usdgAbi, "approve", [m, 2n ** 255n]);
+    await write(TRADER, m, iLMSRMarketAbi, "buy", [
+      0,
+      1_000_000n,
+      2n ** 255n,
+      2n ** 63n,
+      zeroAddress,
+    ]);
+  }
+}
 
 /** Ticks at the live chain's price of gas until nothing has been sent for 24 seconds. */
 async function idle(): Promise<ExecResult[]> {
@@ -265,20 +283,58 @@ test("a day of three markets, from the listing to the next one, for well under 0
   expect(alerts()).toEqual([]);
 }, 300_000);
 
-test("at the reserve it goes on settling and listing, pays nobody, and says so", async () => {
-  for (const t of tokens) {
-    const m = (await markets(t, TUE))[0] as Address;
-    await write(TRADER, usdg, usdgAbi, "approve", [m, 2n ** 255n]);
-    await write(TRADER, m, iLMSRMarketAbi, "buy", [
-      0,
-      1_000_000n,
-      2n ** 255n,
-      2n ** 63n,
-      zeroAddress,
-    ]);
-  }
-  await chain.test.setBalance({ address: keeper.address, value: RESERVE - 1n });
+test("the worst evening: 990 requests worth 10 USDG each are paid before the next day is listed, and the wallet carries it", async () => {
+  // The treasury may deposit for somebody else, so these shares are a stranger's: about as much as a pool of 10,000 USDG lets in.
+  await write(acct(0), usdg, usdgAbi, "mint", [acct(0).address, 20_000_000_000n]);
+  await write(acct(0), usdg, usdgAbi, "approve", [c.pool, 2n ** 255n]);
+  await write(acct(0), c.pool, housePoolAbi, "deposit", [10_000_000_000n, STRANGER.address, 0n]);
+  await trade(TUE);
+  const price = async (shares: bigint) =>
+    (shares * (await read<bigint>(c.pool, housePoolAbi, "navInstant"))) /
+    (await read<bigint>(c.pool, housePoolAbi, "totalSupply"));
+  // The instant exit works while the markets trade.
+  const had = await read<bigint>(usdg, usdgAbi, "balanceOf", [STRANGER.address]);
+  await write(STRANGER, c.pool, housePoolAbi, "withdrawInstant", [
+    20_000_000n,
+    STRANGER.address,
+    0n,
+  ]);
+  const got = (await read<bigint>(usdg, usdgAbi, "balanceOf", [STRANGER.address])) - had;
+  expect(got).toBeGreaterThan(((await price(20_000_000n)) * 99n) / 100n);
+  // Each to an address that has never held USDG: the dearest kind for the keeper.
+  const shares =
+    (10_050_000n * (await read<bigint>(c.pool, housePoolAbi, "totalSupply"))) /
+    (await read<bigint>(c.pool, housePoolAbi, "navInstant"));
+  expect(await price(shares)).toBeGreaterThanOrEqual(10_000_000n);
+  const receiver = (i: number) => toHex(0x1000_0000n + BigInt(i), { size: 20 });
+  for (let i = 0; i < REQUESTS; i++)
+    await write(STRANGER, c.pool, housePoolAbi, "requestWithdraw", [shares, receiver(i)]);
+
+  await chain.test.setBalance({ address: keeper.address, value: WALLET });
   await chain.at(T0 + 6 * 86_400 + 9 * 3_600 + settlement.SETTLE_DELAY + 5); // Tuesday 16:05 ET
+  const rs = await idle();
+  const spent = WALLET - (await balance());
+  const order = rs.filter((r) => r.status === "sent").map((r) => r.action.kind);
+  expect(order.lastIndexOf("sweep")).toBeLessThan(order.indexOf("processQueue"));
+  expect(order.lastIndexOf("processQueue")).toBeLessThan(order.indexOf("listDay"));
+  for (const t of tokens) expect((await markets(t, WED2)).length).toBe(1);
+  for (const i of [0, REQUESTS - 1])
+    expect(await read<bigint>(usdg, usdgAbi, "balanceOf", [receiver(i)])).toBeGreaterThan(
+      9_900_000n,
+    );
+  const queue = rs.filter((r) => r.action.kind === "processQueue");
+  const gas = queue.reduce((n, r) => n + (r.gasUsed ?? 0n), 0n);
+  console.log(
+    `${REQUESTS} requests: ${gas} gas in ${queue.length} transactions, ${gas / BigInt(REQUESTS)} each, ${Number(gas * BASE_FEE) / 1e18} ETH; the whole evening ${Number(spent) / 1e18} ETH`,
+  );
+  // Two such evenings in a row, and the third is announced before it begins (monitor.ts).
+  expect(spent * 2n).toBeLessThan(WALLET - RESERVE);
+}, 600_000);
+
+test("at the reserve it goes on settling and listing, pays nobody, and says so", async () => {
+  await trade(WED2);
+  await chain.test.setBalance({ address: keeper.address, value: RESERVE - 1n });
+  await chain.at(T0 + 7 * 86_400 + 9 * 3_600 + settlement.SETTLE_DELAY + 5); // Wednesday 16:05 ET
   const n = count(await idle());
   expect(n).toMatchObject({ settleClose: 3, settle: 3, distribute: 3, sweep: 3, listDay: 3 });
   expect([n.claimMany, n.claimBounty, n.claimTreasury]).toEqual([undefined, undefined, undefined]);

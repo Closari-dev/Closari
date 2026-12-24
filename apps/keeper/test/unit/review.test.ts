@@ -5,7 +5,7 @@ import { getAddress } from "viem";
 import { ConfigError, loadConfig } from "../../src/config.ts";
 import { createKeeper, type KeeperOptions } from "../../src/keeper.ts";
 import { addr, CLOSE, D, T1 } from "./fixtures.ts";
-import { FACTORY, StubChain } from "./stub-chain.ts";
+import { FACTORY, QUEUE_ITEM_GAS, StubChain } from "./stub-chain.ts";
 
 const GWEI = 10n ** 9n;
 const T = getAddress(T1);
@@ -270,17 +270,33 @@ describe("I4: gas is kept back for settling", () => {
     expect(k.calls()).toEqual(["settleClose", "settleMarkets", "sweep", "listDay"]);
   }, 60_000);
 
-  test("the queue stops as soon as it reaches half the reserve, within a tick too", async () => {
+  test("the queue is worked off down to half the reserve, in smaller batches at the end, and never below it", async () => {
+    const floor = 10n ** 18n;
     const c = new StubChain();
+    c.baseFee = 20_000_000n; // 0.02 gwei
     c.now = 600;
-    const k = await boot(c, { MIN_BALANCE_WEI: (2n * 10n ** 18n).toString() });
+    const k = await boot(c, { MIN_BALANCE_WEI: (2n * floor).toString() });
     while (c.day().live) await k.keeper.tick();
     c.queue.tail = 10_000;
-    c.balance = 10n ** 18n + 5n;
-    c.costOfBatch = 2n;
-    for (let i = 0; i < 4; i++) await k.keeper.tick();
-    expect(k.count("processQueue")).toBe(3);
-  }, 30_000);
+    // Gas money for a full batch at the most that is offered, and for part of a second one. The stub takes all of it.
+    const offered = 2n * c.baseFee;
+    c.balance = floor + 12_000_000n * offered;
+    c.batchTakesItsLimit = true;
+    const seen: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const before = c.queue.head;
+      await k.keeper.tick();
+      if (c.queue.head > before) seen.push(c.queue.head - before);
+      expect(c.balance).toBeGreaterThanOrEqual(floor);
+    }
+    expect(k.count("processQueue")).toBeGreaterThan(1);
+    // What is left would not pay for one more request.
+    expect(c.balance - floor).toBeLessThan(
+      ((30_000n + BigInt(QUEUE_ITEM_GAS)) * 12n * offered) / 10n,
+    );
+    // And settling is not touched by any of it.
+    expect(k.critical()).toContain("balance");
+  }, 60_000);
 
   test("claims come after settling, sweeping and listing, and stop before the reserve, not after it", async () => {
     const reserve = 10n ** 18n;

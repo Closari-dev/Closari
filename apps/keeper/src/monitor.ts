@@ -3,7 +3,7 @@ import type { AlertSink, RpcName } from "@closari/service";
 import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { TradeSeen } from "./discovery.ts";
-import type { Action } from "./planner.ts";
+import { type Action, queueFloor } from "./planner.ts";
 import { dayKey, type Snapshot } from "./snapshot.ts";
 import { adviceFor } from "./stuck.ts";
 import { isEarlyClose, VoidReason } from "./time.ts";
@@ -41,6 +41,8 @@ export type MonitorInput = {
   marketMissing: boolean;
   /** A claim was not paid, because it would have taken the wallet below the reserve. */
   claimsWait: boolean;
+  /** The base fee of the newest block: what a unit of gas costs on chain 4663. */
+  gasPrice: bigint;
   /** One market of a day ended in its tie band. Called on every run; `key` names the token and the day. */
   oneTie: (key: string, fields: Record<string, unknown>) => void;
 };
@@ -48,6 +50,10 @@ export type MonitorInput = {
 /** A traded market is normally swept minutes after its close, and at the latest once its settle window has closed and
  *  the day has expired. This many seconds after the bell, it is stuck. */
 const SWEPT_BY = settlement.SETTLE_WINDOW + 3_600;
+/** What paying out one queued request takes, with some room: 40,000 gas in our tests, and the real USDG's own checks on top. */
+const QUEUED_GAS = 60_000n;
+/** And the rest of an evening with three markets: settling, sweeping and listing. */
+const EVENING_GAS = 5_000_000n;
 /** An old day is found and swept within a few ticks. */
 const OLD_SWEPT_BY = 600;
 
@@ -247,6 +253,17 @@ export async function runMonitor(
       );
     }
 
+  // Requests that were made today are worked off after the bell, before the next day can be listed. Told now, somebody has the time to
+  // send gas money; told when the wallet is empty, it is the evening already.
+  const evening = (BigInt(s.pool.queued) * QUEUED_GAS + EVENING_GAS) * inp.gasPrice;
+  if (s.pool.queued > 0 && s.balance < queueFloor(cfg.reserveWei) + evening)
+    alerts.raise(
+      "balance",
+      "queue",
+      "the withdrawal requests that wait need more gas money than the keeper has for them; until they are paid out no day can be listed",
+      { balance: s.balance, requests: s.pool.queued, needed: queueFloor(cfg.reserveWei) + evening },
+    );
+  else alerts.resolve("balance", "queue");
   if (s.balance < cfg.reserveWei || inp.claimsWait)
     alerts.raise("balance", null, "the keeper's gas money is down to what it keeps for settling", {
       balance: s.balance,
