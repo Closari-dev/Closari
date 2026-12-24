@@ -79,6 +79,14 @@ contract PostDeployTest is Test, DeployedChecks {
         _checkNotConfigured(input, d);
     }
 
+    function test_othersCannotDepositBeforeTheSetup() public onlyDeployed {
+        (, LaunchInput.Deployed memory d) = _read();
+        vm.skip(
+            Timelock(payable(d.timelock)).minDelay() != 0, "the setup batch has run: the owner may have opened deposits"
+        );
+        _checkOthersCannotDeposit(d);
+    }
+
     function test_staking() public onlyDeployed {
         (LaunchInput.Input memory input, LaunchInput.Deployed memory d) = _read();
         if (d.staking.code.length == 0) {

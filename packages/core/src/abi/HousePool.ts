@@ -137,6 +137,19 @@ export const housePoolAbi = [
   },
   {
     "type": "function",
+    "name": "MIN_REQUEST",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MIN_SHARES_TO_BOOK",
     "inputs": [],
     "outputs": [
@@ -300,6 +313,13 @@ export const housePoolAbi = [
   },
   {
     "type": "function",
+    "name": "closeDeposits",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "decimals",
     "inputs": [],
     "outputs": [
@@ -339,6 +359,19 @@ export const housePoolAbi = [
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "depositCap",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -861,6 +894,19 @@ export const housePoolAbi = [
   },
   {
     "type": "function",
+    "name": "setDepositCap",
+    "inputs": [
+      {
+        "name": "cap",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setLimits",
     "inputs": [
       {
@@ -1132,6 +1178,19 @@ export const housePoolAbi = [
   },
   {
     "type": "event",
+    "name": "DepositCapSet",
+    "inputs": [
+      {
+        "name": "cap",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "LimitsSet",
     "inputs": [
       {
@@ -1364,6 +1423,11 @@ export const housePoolAbi = [
   },
   {
     "type": "error",
+    "name": "DepositCapReached",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "DepositsFrozen",
     "inputs": []
   },
@@ -1414,6 +1478,11 @@ export const housePoolAbi = [
   },
   {
     "type": "error",
+    "name": "NotGuardian",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "NotMarket",
     "inputs": []
   },
@@ -1450,6 +1519,11 @@ export const housePoolAbi = [
   {
     "type": "error",
     "name": "Reentrancy",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RequestTooSmall",
     "inputs": []
   },
   {

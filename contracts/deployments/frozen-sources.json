@@ -1,8 +1,8 @@
 {
-  "tree": "978b287d5934a1708c6b4e21948caff3a5779db0",
-  "reviewedTree": "978b287d5934a1708c6b4e21948caff3a5779db0",
-  "review": "independent review of 2026-12-24: approved. Tree bc17d2bf (the smallest market) with one condition, M-1, which the tie rule closes; tree 978b287d (the tie rule) without a condition. It is an internal review and does not replace an outside audit",
-  "sourcesSha256": "1d1b808daf34ac5eabe7da05456ee6dc7868be7a9003ffac2548876559541802",
+  "tree": "25e0f05994677f31b586b41afd2f2f870613e309",
+  "reviewedTree": "25e0f05994677f31b586b41afd2f2f870613e309",
+  "review": "pending: the tree before this one was approved on 2026-12-24; its change, deposits by everybody up to a cap, was not reviewed yet",
+  "sourcesSha256": "2ee69c517b1070db6c18deab97ba737d02b8dd5cdb60c2641ad5a597a219dd0a",
   "history": [
     {
       "tree": "fe78a753a6a09590b2d57d8751bb7df2c2c17d3a",
@@ -28,6 +28,11 @@
       "tree": "978b287d5934a1708c6b4e21948caff3a5779db0",
       "date": "2026-12-24",
       "reason": "one change of behaviour: a tie voids at the opening prices (review finding M-1, spec C43), and two comments in the interfaces. A replay of the trees before it does not count"
+    },
+    {
+      "tree": "25e0f05994677f31b586b41afd2f2f870613e309",
+      "date": "2026-12-24",
+      "reason": "one change of behaviour: everybody may deposit into the pool up to a cap, and a withdrawal request is worth 10 USDG or more (spec C44). Nothing in the markets or the settlement changes"
     }
   ]
 }
