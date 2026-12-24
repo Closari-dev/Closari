@@ -5,6 +5,7 @@ import {
   contract,
   marketPath,
   marketBudget,
+  paperTemplate,
   money,
   percent,
   pctOffset,
@@ -157,7 +158,7 @@ export function MarketTerms({ market, account }) {
     <div className="market-terms">
       <dl>
         {[
-          ["Market budget", money(marketBudget) + " USDG"],
+          ["Paper market budget", money(marketBudget) + " USDG"],
           ["Liquidity parameter", money(market.b) + " shares"],
           ["Paper volume", money(volume) + " USDG"],
           ["Listing multiplier", asset.multiplier.toFixed(6) + "×"],
@@ -171,7 +172,7 @@ export function MarketTerms({ market, account }) {
         ))}
       </dl>
       <p>
-        In the last 30 minutes of trading an extra fee rises to 2.50%. Staking
+        {paperTemplate} In the last 30 minutes of trading an extra fee rises to 2.50%. Staking
         discounts apply only to the base fee.
       </p>
       {format === "Range" && (

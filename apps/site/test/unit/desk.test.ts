@@ -73,6 +73,7 @@ import {
   terminalPath,
   ticketClock,
   ticketReason,
+  tieText,
   tooSmallToRelay,
   toPoints,
   tradeCash,
@@ -123,6 +124,8 @@ describe("parseSelection", () => {
     expect(s.outcome).toBeNull();
     expect(parseSelection("/terminal/nvda?format=Up%2Fdown").format).toBe("Strike"); // no such format any more
     expect(parseSelection("/terminal/nvda?format=Nope&level=400").level).toBeNull();
+    expect(parseSelection("/terminal/nvda?level=0").level).toBe(0);
+    expect(parseSelection("/terminal/nvda").level).toBeNull();
   });
 });
 
@@ -452,6 +455,7 @@ describe("ticketReason", () => {
     blockTs: 100,
     haltTs: 200,
     shares: 100_000_000n,
+    largest: 500_000_000n,
     quoteError: null,
     held: null,
   };
@@ -488,6 +492,18 @@ describe("ticketReason", () => {
     expect(pastLimit("buy", 10_050_001n, 10_050_000n)).toBe(true);
     expect(pastLimit("sell", 9_950_000n, 9_950_000n)).toBe(false);
     expect(pastLimit("sell", 9_949_999n, 9_950_000n)).toBe(true);
+  });
+  test("an order that the market cannot take names the largest one, before any quote", () => {
+    const small = { ...ok, shares: 30_000_000n, largest: 29_200_000n };
+    const text =
+      "This market takes at most 29.2 shares in one order. A larger one would push a price under 0.1¢.";
+    expect(ticketReason(small)).toBe(text);
+    expect(ticketReason({ ...small, shares: 29_200_000n })).toBeNull();
+    expect(ticketReason({ ...small, side: "sell", held: 40_000_000n })).toBe(text);
+    // Who holds less hears that.
+    expect(ticketReason({ ...small, side: "sell", held: 2_000_000n })).toContain(
+      "You hold 2 shares",
+    );
   });
   test("each reason in order", () => {
     // Every condition fails at once; peel them off one at a time.
@@ -672,6 +688,9 @@ describe("refusals and errors", () => {
     expect(refusalText("RELAY_ORDER_TOO_SMALL")).toBe(
       "This order is too small to be gas-free. Make it larger, or send from your wallet.",
     );
+    expect(refusalText("RELAY_ORDER_TOO_SMALL", { gross: "100000", minGross: "250000" })).toBe(
+      "This order is too small to be gas-free: the least is 0.25 USDG. Make it larger, or send from your wallet.",
+    );
     expect(refusalText("BODY_TOO_LARGE")).toBe("The request is too large.");
     expect(refusalText("UNKNOWN")).toBe("The request could not be completed.");
   });
@@ -700,6 +719,26 @@ describe("refusals and errors", () => {
     expect(tooSmallToRelay("1000000", relay)).toBeNull();
     expect(tooSmallToRelay("1", undefined)).toBeNull();
     expect(tooSmallToRelay("1", {})).toBeNull();
+  });
+  test("a size that the API refuses in the quote names the largest one", () => {
+    const refused = (details: Record<string, unknown>) =>
+      flowErrorText(new ApiError("SIMULATION_REVERTED", 422, "", details));
+    expect(refused({ error: "PriceOutOfBounds", maxShares: "29912345" })).toBe(
+      "This market takes at most 29.91 shares in one order. A larger one would push a price under 0.1¢.",
+    );
+    for (const maxShares of [undefined, "x", 5])
+      expect(refused({ error: "PriceOutOfBounds", maxShares })).toContain("Enter fewer shares.");
+  });
+  test("what a tie pays the buyer, and that it is less when more was paid", () => {
+    const wad = (cents: number) => BigInt(cents) * 10n ** 16n;
+    const at = (average: number) =>
+      tieText({ shares: 2_000_000n, averageWad: wad(average), openingWad: wad(50) });
+    expect(at(45)).toBe(
+      "If it is a tie, you get about 0.50 USDG a share, 1.00 USDG for this order, and the fee back.",
+    );
+    expect(at(80)).toBe(
+      "If it is a tie, you get about 0.50 USDG a share, 1.00 USDG for this order, and the fee back. That is less than the 0.80 USDG a share that you pay.",
+    );
   });
   test("flow errors", () => {
     expect(flowErrorText(new TxError("cancelled", null, "whatever"))).toBe(

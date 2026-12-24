@@ -6,7 +6,7 @@ import { type Live, LiveContext } from "../../src/app/context.ts";
 import ReviewDialog from "../../src/app/ReviewDialog.tsx";
 import type { ApiMarket, Quote } from "../../src/live/api/types.ts";
 import { toMarketView } from "../../src/live/markets.ts";
-import { VOID_PAYS } from "../../src/voids.js";
+import { OTHER_VOIDS, TIE_PAST, TIE_RULE } from "../../src/voids.js";
 import markets from "../fixtures/api/markets.json" with { type: "json" };
 import buyQuote from "../fixtures/api/quote-buy.json" with { type: "json" };
 
@@ -17,12 +17,12 @@ const live = {
   geo: { kind: "open" },
 } as unknown as Live;
 const none = () => {};
-const render = (side: "buy" | "sell") =>
+const render = (side: "buy" | "sell", markets = day) =>
   renderToStaticMarkup(
     <LiveContext.Provider value={live}>
       <ReviewDialog
         item={{
-          view: toMarketView(day[0] as ApiMarket, day),
+          view: toMarketView(day[0] as ApiMarket, markets),
           r: {
             side,
             outcome: 1,
@@ -42,7 +42,20 @@ const render = (side: "buy" | "sell") =>
 
 describe("order review", () => {
   test("a buy and a sell say what a void pays: a dividend or a split pays the opening price", () => {
-    for (const side of ["buy", "sell"] as const) expect(render(side)).toContain(VOID_PAYS);
+    for (const side of ["buy", "sell"] as const) {
+      expect(render(side)).toContain(TIE_RULE);
+      expect(render(side)).toContain(OTHER_VOIDS);
+      // How often it happened is known for the strike at the listing's price only; this day has seven markets.
+      expect(render(side)).not.toContain(TIE_PAST);
+      expect(render(side, [day[0] as ApiMarket])).toContain(`${TIE_RULE} ${TIE_PAST}`);
+    }
+  });
+  test("a buy says what a tie pays in USDG, before anybody confirms", () => {
+    // 10 shares at 42.2 cents on average; the fixture's market opened at 50 cents.
+    expect(render("buy")).toContain(
+      "If it is a tie, you get about 0.50 USDG a share, 5.00 USDG for this order, and the fee back.",
+    );
+    expect(render("sell")).not.toContain("If it is a tie, you get");
   });
   for (const side of ["buy", "sell"] as const)
     test(`the contracts' review status stands directly above "Confirm ${side}"`, () => {

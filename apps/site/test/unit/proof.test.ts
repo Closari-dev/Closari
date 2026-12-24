@@ -342,6 +342,7 @@ describe("disagreement", () => {
     offline,
     chain,
     skipped: null,
+    openings: new Map(),
   });
   const server = (o: Partial<proof.Verification> = {}): proof.Verification => ({
     level: 1,

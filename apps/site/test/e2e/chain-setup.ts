@@ -117,6 +117,8 @@ async function idle(chain: Chain, k: Keeper, lines: string[]): Promise<void> {
 export type SetupOptions = {
   /** Start a day earlier and settle SETTLED_DAY_ID (listed, opened, closed, final and swept) before DAY_ID. */
   settledDay?: boolean;
+  /** DeployLocal's launch profile: one market a stock, 3 USDG each, a pool of 100 USDG (template.ts). */
+  small?: boolean;
 };
 
 /**
@@ -191,7 +193,11 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
     chain.client.readContract({ address, abi, functionName, args } as never) as Promise<T>;
 
   await chain.at(start + 1);
-  const factory = await deployLocal(chain.rpc, [...TICKERS]);
+  const factory = await deployLocal(
+    chain.rpc,
+    [...TICKERS],
+    opts.small ? { CLOSARI_LOCAL_PROFILE: "launch" } : {},
+  );
   await placePermit2(chain.test);
   const c = await discoverContracts(chain.client, factory);
   const usdg = await read<Address>(c.pool, housePoolAbi, "USDG");
@@ -242,7 +248,9 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
       DAY_ID,
     ]);
     const listed = list.filter((m) => m !== zeroAddress);
-    if (listed.length !== 7) throw new Error(`${t}: ${listed.length} markets listed, expected 7`);
+    const want = opts.small ? 1 : 7;
+    if (listed.length !== want)
+      throw new Error(`${t}: ${listed.length} markets listed, expected ${want}`);
     markets.push(...listed);
   }
 

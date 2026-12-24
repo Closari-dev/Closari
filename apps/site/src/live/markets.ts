@@ -10,11 +10,18 @@ export const FORMAT_OF: Readonly<Record<Kind, Format>> = {
 };
 /** The factory's strike template (Chainlink settlement spec C13), in bps from the reference. */
 export const LEVELS: readonly number[] = [-500, -300, -150, 150, 300, 500];
-/** The launch template: two strikes and one range (M9 H7). */
-const LAUNCH_LEVELS: readonly number[] = [-150, 150];
+/** The launch: one strike at the price of the listing, and no range. The pool may grow into the others later. */
+const AT_LISTING: readonly number[] = [0];
 /** The templates by their number of strikes. */
-const TEMPLATES: readonly (readonly number[])[] = [LEVELS, LAUNCH_LEVELS];
-const DEFAULT_LEVEL = 150;
+const TEMPLATES: readonly (readonly number[])[] = [LEVELS, [-150, 150], AT_LISTING];
+/** Every level that a link may name. */
+export const LINK_LEVELS: readonly number[] = [...LEVELS, ...AT_LISTING];
+/** The strike that a desk opens on when the day has it. */
+export const DEFAULT_LEVEL = 150;
+
+/** "+1.5%", or in words for the strike at the listing's price. */
+export const levelText = (level: number): string =>
+  level === 0 ? "at the price of the listing" : `${level > 0 ? "+" : "−"}${Math.abs(level / 100)}%`;
 
 export type MarketView = {
   address: Address;
@@ -31,6 +38,10 @@ export type MarketView = {
   /** The strike's share-price equivalent from the API (ABOVE only, display only). */
   shareEquivalent8: bigint | null;
   pricesWad: bigint[];
+  /** The prices at the listing: what a tie, a dividend or a split pays. */
+  openingWad: bigint[];
+  /** The market's depth: what sizes fit it (live/size.ts). */
+  bWad: bigint;
   state: MarketState;
   /** When the market was listed: its trading starts there. */
   createdTs: number;
@@ -52,16 +63,16 @@ export function levelOf(m: ApiMarket, siblings: ApiMarket[]): number | null {
   group.sort((a, b) => (edgeOf(a) < edgeOf(b) ? -1 : edgeOf(a) > edgeOf(b) ? 1 : 0));
   const i = group.findIndex((s) => s.address === m.address);
   // The API sends neither the reference price nor the template. A market's slot is its position in the template, the
-  // strikes before the range, so the day's range market tells how many strikes the template has.
-  const range = siblings.find(
-    (s) => s.kind === "RANGE" && s.ticker === m.ticker && s.date === m.date,
-  );
-  const strikes = range?.slot ?? Math.max(group.length, ...group.map((s) => s.slot + 1));
+  // strikes before the range, so a range market of the day, whatever its stock, tells how many strikes the template has.
+  // Without one the highest slot of the day does.
+  const day = siblings.filter((s) => s.date === m.date);
+  const range = day.find((s) => s.kind === "RANGE");
+  const strikes = range?.slot ?? Math.max(group.length, ...day.map((s) => s.slot + 1));
   const template =
     TEMPLATES.find((t) => t.length === strikes) ?? TEMPLATES.find((t) => t.length === group.length);
   if (i >= 0 && template?.length === group.length) return template[i] ?? null;
   // Partial set (a strike collapsed and was skipped): the slot alone. Without a range market the six strikes are taken
-  // for the template, unless no slot is past the launch template's.
+  // for the template, unless no slot of the day is past a smaller one's.
   return Number.isInteger(m.slot) ? ((template ?? LEVELS)[m.slot] ?? null) : null;
 }
 
@@ -150,6 +161,8 @@ export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
     strike8,
     shareEquivalent8: eq === undefined ? null : BigInt(eq),
     pricesWad: m.lastPricesWad.map((p) => BigInt(p)),
+    openingWad: m.priorWad.map((p) => BigInt(p)),
+    bWad: BigInt(m.bWad),
     state: m.state,
     createdTs: m.createdTs,
     haltTs: m.haltTs,
@@ -163,8 +176,8 @@ export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
 
 /** What the screen says about a market, for the comparison with the chain (chain/settings.ts). */
 export function shownOf(v: MarketView): Shown {
-  const { ticker, date, kind, edges8, haltTs } = v;
-  return { ticker, date, kind, edges8, outcomes: v.labels.length, haltTs };
+  const { ticker, date, kind, edges8, haltTs, openingWad } = v;
+  return { ticker, date, kind, edges8, outcomes: v.labels.length, haltTs, openingWad };
 }
 
 export function pickMarket(
@@ -175,7 +188,10 @@ export function pickMarket(
     const a = q.address.toLowerCase();
     return list.find((m) => m.address.toLowerCase() === a) ?? null;
   }
-  const same = list.filter((m) => m.ticker === q.ticker && FORMAT_OF[m.kind] === q.format);
+  // A stock with one market: every link to the stock leads there, also one with a format or a level of another day.
+  const own = list.filter((m) => m.ticker === q.ticker);
+  if (own.length === 1) return own[0] ?? null;
+  const same = own.filter((m) => FORMAT_OF[m.kind] === q.format);
   if (q.format !== "Strike") return same[0] ?? null;
   const want = q.level ?? DEFAULT_LEVEL;
   const exact = same.find((m) => levelOf(m, list) === want) ?? null;

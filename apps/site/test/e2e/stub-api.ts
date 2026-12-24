@@ -72,6 +72,7 @@ import type {
   TypedDataJson,
 } from "../../src/live/api/types.ts";
 import { intentFromApi, intentHash } from "../../src/live/tx/guard.ts";
+import { MIN_GROSS } from "./template.ts";
 
 // The API's rule text comes from core (Chainlink settlement spec §11.9), so the stub reads as the API does.
 const SETTLEMENT_RULE = settlement.SETTLEMENT_RULE;
@@ -861,7 +862,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
           gasWei: "1000000000000000000",
           maxGasPerTrade: "600000",
         },
-        minGross: "1000000",
+        minGross: String(MIN_GROSS),
       },
       geofence: { mode: "header" },
       builds: { indexer: null, api: "stub" },

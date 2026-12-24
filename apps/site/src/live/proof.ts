@@ -1,6 +1,6 @@
 // The settlement page's record wording (Chainlink settlement spec §11.5, §11.8, C21) and the in-browser check on
 // core's verifier: level 1 on the record alone, then level 2 through this site's RPC. Level 3 never runs here.
-import { type proof, settlement, units } from "@closari/core";
+import { lMSRMarketAbi, type proof, settlement, units } from "@closari/core";
 import type { Address, PublicClient } from "viem";
 import type { Kind, Settlement, StatusSettlement, Verification } from "./api/types.ts";
 import { etDateTime, price8ToUsd, wadToCents } from "./format.ts";
@@ -278,6 +278,9 @@ export type BrowserCheck = {
   offline: CheckRun;
   chain: CheckRun | null;
   skipped: ChainSkipped | null;
+  /** By lower-case market address: whether its void prices are its opening prices, for the reasons that pay those. A
+   *  market that could not be read is missing. */
+  openings: ReadonlyMap<string, boolean>;
 };
 
 /** Notes are shown as text: anything that still looks like a URL is blanked (core already uses safeErrorText). */
@@ -305,6 +308,45 @@ const UNREAD: Readonly<Record<proof.ChainUnread, ChainSkipped>> = {
   behind: "behind",
 };
 
+/** The reasons that pay a market's opening prices (MarketSettlement.voidFinal). */
+const PAYS_OPENING: ReadonlySet<string> = new Set(["TIE_ZONE", "CORP_ACTION"]);
+export const paysOpening = (m: { state: string; voidReason: string | null }): boolean =>
+  m.state === "VOIDED" && m.voidReason !== null && PAYS_OPENING.has(m.voidReason);
+
+/** The record's void prices against the opening prices in each market's own settings on the chain. */
+async function checkOpenings(
+  bundle: Settlement,
+  client: PublicClient,
+): Promise<ReadonlyMap<string, boolean>> {
+  const out = new Map<string, boolean>();
+  await Promise.all(
+    bundle.markets.filter(paysOpening).map(async (m) => {
+      try {
+        const { priorWad } = await client.readContract({
+          address: m.address,
+          abi: lMSRMarketAbi,
+          functionName: "config",
+        });
+        const same =
+          priorWad.length === m.voidPricesWad.length &&
+          priorWad.every((p, i) => String(p) === m.voidPricesWad[i]);
+        out.set(m.address.toLowerCase(), same);
+      } catch {
+        // not read: nothing is said about it
+      }
+    }),
+  );
+  return out;
+}
+
+/** The line under a void market's prices after the check in this browser. */
+export function openingLine(same: boolean | undefined): string | null {
+  if (same === undefined) return null;
+  return same
+    ? "These are the opening prices, read from the market on the chain."
+    : "These are not the opening prices that the market on the chain has.";
+}
+
 /**
  * Level 1 on the record alone, then, given this site's client, level 2 through the configured RPC (spec C21). A
  * network with no contract at the record's feed, no answer, or a latest block before the settlement skips the chain run
@@ -317,26 +359,29 @@ export async function checkInBrowser(
   const { proof } = await import("@closari/core");
   // The served bundle is core's Bundle plus the indexer's summary, which the verifier ignores.
   const offline = runOf(bundle, await proof.verifyBundle(bundle));
-  if (!client) return { offline, chain: null, skipped: null };
+  const openings = client ? await checkOpenings(bundle, client) : new Map<string, boolean>();
+  if (!client) return { offline, chain: null, skipped: null, openings };
   let code: string | undefined;
   try {
     code = await client.getCode({ address: bundle.clFeed });
   } catch {
-    return { offline, chain: null, skipped: "unreachable" };
+    return { offline, chain: null, skipped: "unreachable", openings };
   }
-  if (!code || code === "0x") return { offline, chain: null, skipped: "noContract" };
+  if (!code || code === "0x") return { offline, chain: null, skipped: "noContract", openings };
   const reader = proof.viemChainReader(client, false);
   const v = await proof.verifyBundle(bundle, reader);
   // The verifier reads the feed only for a record that passes level 1 with a close round, through a network that has
   // the settlement block: otherwise nothing was read.
-  if (v.chainUnread !== null) return { offline, chain: null, skipped: UNREAD[v.chainUnread] };
+  if (v.chainUnread !== null)
+    return { offline, chain: null, skipped: UNREAD[v.chainUnread], openings };
   if (v.rpc === "none")
     return {
       offline,
       chain: null,
       skipped: bundle.close.finalKind === "expired" ? "expired" : "belowLevel1",
+      openings,
     };
-  return { offline, chain: runOf(bundle, v), skipped: null };
+  return { offline, chain: runOf(bundle, v), skipped: null, openings };
 }
 
 const CHAIN_CHECKS = ["chain.round", "chain.after", "chain.phase"];

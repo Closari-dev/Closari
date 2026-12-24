@@ -17,13 +17,16 @@ import { tradingEnded } from "./clock.ts";
 import { formatShares, formatUsdg, MINUS, price8ToUsd, WAD } from "./format.ts";
 import { GeoRefused } from "./geo.ts";
 import {
+  DEFAULT_LEVEL,
+  FORMAT_OF,
   type Format,
-  LEVELS,
+  LINK_LEVELS,
   type MarketView,
   outcomeName,
   pickMarket,
   shownOf,
 } from "./markets.ts";
+import { tooLargeText } from "./size.ts";
 import { type BuyInput, RelayRefused, type SellInput, type SignedBuy } from "./tx/flows.ts";
 import { GuardError } from "./tx/guard.ts";
 import { clampSlippage, maxTotalFor, minNetFor, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
@@ -31,7 +34,6 @@ import { TxError, UNKNOWN_TEXT } from "./tx/send.ts";
 
 export const FORMATS: readonly Format[] = ["Strike", "Range"];
 export const DEFAULT_TICKER = "NVDA";
-const DEFAULT_LEVEL = 150; // the +1.5% strike, LEVELS' default
 
 export type Selection = {
   ticker: string;
@@ -52,7 +54,8 @@ export function parseSelection(route: string): Selection {
   const f = url.searchParams.get("format");
   const format = FORMATS.find((x) => x === f) ?? "Strike";
   const lv = Number(url.searchParams.get("level"));
-  const level = format === "Strike" && LEVELS.includes(lv) ? lv : null;
+  const asked = url.searchParams.has("level");
+  const level = format === "Strike" && asked && LINK_LEVELS.includes(lv) ? lv : null;
   const m = url.searchParams.get("market");
   const address = m !== null && /^0x[0-9a-fA-F]{40}$/.test(m) ? (m as Address) : null;
   const o = url.searchParams.get("outcome");
@@ -148,9 +151,11 @@ export function defaultOutcome(kind: ApiMarket["kind"], n: number): number {
   return kind === "RANGE" ? Math.floor(n / 2) : n > 1 ? 1 : 0;
 }
 
-/** A ticker's reference market for a format: the +1.5% strike or the Range market. */
+/** A ticker's reference market for a format: the usual strike, or the nearest one that the day has; or the Range market.
+ *  null when the day has no market of that format. */
 export function referenceMarket(list: ApiMarket[], ticker: string, format: Format) {
-  return pickMarket(list, { ticker, format, level: null, address: null });
+  const m = pickMarket(list, { ticker, format, level: null, address: null });
+  return m && FORMAT_OF[m.kind] === format ? m : null;
 }
 
 /** Strike: Yes; Range: the middle bucket. */
@@ -284,7 +289,7 @@ export function withLive(points: Point[], live: Point | null): Point[] {
 export const NETWORK = "network";
 export const NOT_TRADING = "This market is not trading.";
 export const HALTED = "Trading has ended for this market.";
-export const BAD_SHARES = "Enter 1–1,000,000 whole shares.";
+export const BAD_SHARES = "Enter a number of shares above 0, at most 1,000,000.";
 export const CONTRACTS_LOADING = "Reading contract addresses from the network…";
 export const CONTRACTS_ERROR = "Contract addresses could not be read from the network.";
 export const POSITIONS_LOADING = "Reading your positions…";
@@ -315,8 +320,10 @@ export type ReasonInput = {
   state: MarketState;
   blockTs: number | null;
   haltTs: number;
-  /** Parsed whole shares in base units; null when the input is not valid. */
+  /** Parsed shares in base units; null when the input is not valid. */
   shares: bigint | null;
+  /** The largest order that the market's prices allow. */
+  largest: bigint;
   quoteError: unknown;
   /** Shares held in this outcome; null while unknown. */
   held: bigint | null;
@@ -324,8 +331,8 @@ export type ReasonInput = {
 
 /**
  * The first reason the order cannot go ahead, or null. NETWORK means "show NetworkGuard".
- * Order (spec §6): wallet and chain, geo (buys), state, halt, the chain's word about the market (buys), input, quote,
- * holding. Before all of them: a market that is not the one on the screen.
+ * Order (spec §6): wallet and chain, geo (buys), state, halt, the chain's word about the market (buys), input,
+ * holding, size, quote. Before all of them: a market that is not the one on the screen.
  */
 export function ticketReason(i: ReasonInput): string | null {
   if (i.market === "differs") return DIFFERS;
@@ -337,11 +344,12 @@ export function ticketReason(i: ReasonInput): string | null {
   if (i.blockTs !== null && i.blockTs >= i.haltTs) return HALTED;
   if (i.side === "buy" && i.market !== "ok") return i.market === "loading" ? CHECKING : UNREAD;
   if (i.shares === null) return BAD_SHARES;
-  if (i.quoteError && !isLate(i.quoteError)) return errorText(i.quoteError);
   if (i.side === "sell") {
     if (i.held === null) return POSITIONS_LOADING;
     if (i.shares > i.held) return `You hold ${formatShares(i.held)} shares of this outcome.`;
   }
+  if (i.shares > i.largest) return tooLargeText(i.largest);
+  if (i.quoteError && !isLate(i.quoteError)) return errorText(i.quoteError);
   return null;
 }
 
@@ -592,6 +600,15 @@ export const PAST_LIMIT = "The price has moved past your limit. Review a new quo
 export function reviewLimit(side: "buy" | "sell", r: Pick<Reviewed, "quote" | "slippageBps">) {
   const total = BigInt(r.quote.total);
   return side === "buy" ? maxTotalFor(total, r.slippageBps) : minNetFor(total, r.slippageBps);
+}
+
+/** What a buyer gets on a tie: the opening price of each share, whatever was paid for it. */
+export function tieText(o: { shares: bigint; averageWad: bigint; openingWad: bigint }): string {
+  const each = (wad: bigint) => formatUsdg(wad / 10n ** 12n);
+  const pays = `If it is a tie, you get about ${each(o.openingWad)} a share, ${formatUsdg(markValue(o.shares, o.openingWad))} for this order, and the fee back.`;
+  return o.averageWad > o.openingWad
+    ? `${pays} That is less than the ${each(o.averageWad)} a share that you pay.`
+    : pays;
 }
 
 /** Whether a newer quote's total no longer fits the limit. */

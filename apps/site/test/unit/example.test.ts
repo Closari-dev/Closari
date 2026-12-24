@@ -1,4 +1,4 @@
-// The figures of the worked example (100 NVDA Yes at 0.62) and of a market's depth, computed from the shared maths at the
+// The figures of the worked example (2 NVDA Yes in a launch market) and of a market's depth, computed from the shared maths at the
 // launch size and fee, and compared with what the README, the pages and the paper desk say.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -9,8 +9,11 @@ import manifest from "../../../../infra/launch/manifest.example.json" with { typ
 import {
   baseFeeBps,
   contract,
+  launch,
+  launchMarket,
   marketBudget,
   openingPrices,
+  paperTemplate,
   quote,
   strikeLevels,
   universe,
@@ -23,7 +26,8 @@ const README = file("README.md");
 const EDITORIAL = file("apps/site/src/Editorial.jsx");
 const STORIES = file("apps/site/src/stories.js");
 
-const BUDGET = BigInt(manifest.canary.budgetAbove);
+const SMALL = BigInt(launch.budget) * 1_000_000n;
+const PAPER = BigInt(marketBudget) * 1_000_000n;
 const FEE = manifest.fees.launchPeriod.baseFeeBps;
 const RAMP = manifest.fees.rampMaxBps;
 const VOLS: Record<string, number> = assets.volBps;
@@ -42,7 +46,7 @@ function market(ref8: bigint, edges8: bigint[], vol: number, budget: bigint, now
     b: b.toNumber() / 1e6,
     opening: opening.map((q) => q.toNumber()),
     buy(outcome: number, shares: number) {
-      const cost = lmsr.buyExact(x, bWad, outcome, BigInt(shares) * 1_000_000n).ceil();
+      const cost = lmsr.buyExact(x, bWad, outcome, BigInt(Math.round(shares * 1e6))).ceil();
       const fee = (bps: number) => cost.mul(bps).div(10_000).ceil().toNumber() / 1e6;
       const weight = p.map((q, i) =>
         q.mul(Dec.exp(new Dec(i === outcome ? shares * 1e6 : 0).div(b))).toNumber(),
@@ -52,64 +56,106 @@ function market(ref8: bigint, edges8: bigint[], vol: number, budget: bigint, now
     },
   };
 }
-const MOVED = [0.38, 0.62];
-const nvda = market(usd8(187.19), [usd8(190)], VOLS.NVDA as number, BUDGET, MOVED);
-const buy = nvda.buy(1, 100);
+const LAUNCH = launchMarket();
+const nvda = market(
+  usd8(LAUNCH.reference),
+  [usd8(LAUNCH.strike)],
+  VOLS.NVDA as number,
+  SMALL,
+  null,
+);
+const buy = nvda.buy(1, 2);
 const two = (x: number) => x.toFixed(2);
 
-describe("the worked example", () => {
+describe("the worked example: 2 Yes shares of the launch market on NVDA", () => {
   test("the second audit's figures come out of the same maths: its strike lies 1.5% under the price at listing", () => {
     const at = (budget: bigint) =>
-      two(market(10n ** 12n, [985n * 10n ** 9n], 300, budget, MOVED).buy(1, 100).cost);
+      two(market(10n ** 12n, [985n * 10n ** 9n], 300, budget, [0.38, 0.62]).buy(1, 100).cost);
     expect([at(140_000_000n), at(250_000_000n)]).toEqual(["70.95", "67.24"]);
+  });
+
+  test("the strike is the price at listing, rounded to the tick", () => {
+    expect([LAUNCH.reference, LAUNCH.strike]).toEqual([187.19, 187]);
+    for (const text of [README, STORIES]) expect(text).toContain("above $187.00");
   });
 
   test("the README, the case study and the strike note show what the contract charges", () => {
     const total = buy.cost + buy.fee(FEE);
-    const [cost, fee, sum] = [two(buy.cost), two(buy.fee(FEE)), two(total)];
+    const [cost, sum, fee] = [two(buy.cost), two(total), buy.fee(FEE).toFixed(4)];
     const after = `${(buy.after * 100).toFixed(1)}¢`;
-    expect(README).toContain(`buying 100 YES costs ${cost} USDG plus the 0.25% launch fee`);
-    expect(README).toContain(`(${sum} USDG in total) and moves YES to about ${two(buy.after)}`);
+    expect(README).toContain(
+      `buying 2 YES costs ${cost} USDG plus the 0.25% launch fee of ${fee} USDG`,
+    );
+    expect(README).toContain(`and moves YES to about ${two(buy.after)}`);
     expect(README).toContain(`pays up to ${two(buy.fee(FEE + RAMP))} USDG in fees`);
     expect(STORIES).toContain(`A ${sum} USDG ticket`);
-    expect(STORIES).toContain(`a 100-share buy costs ${cost} USDG before fees`);
+    expect(STORIES).toContain(`A 2-share buy costs ${cost} USDG before fees`);
+    expect(STORIES).toContain(`not ${two(2 * Number(two(nvda.opening[1] as number)))}`);
     expect(STORIES).toContain(`fee adds ${fee} USDG`);
+    expect(STORIES).toContain(`the entry cost at ${sum} USDG`);
     expect(STORIES).toContain(`the next Yes quote at about ${after}`);
-    expect(STORIES).toContain(`leaves a gain of ${two(100 - total)} USDG`);
+    expect(STORIES).toContain(`leaves a gain of ${two(2 - total)} USDG`);
     expect(STORIES).toContain(`loses the ${sum} USDG paid`);
-    expect(STORIES).toContain(`The ${fee} USDG fee comes back`);
+    // A tie pays the opening price, whatever was paid.
+    const tie = 2 * (nvda.opening[1] as number);
+    expect(STORIES).toContain(`so the ticket gives back ${two(tie)} USDG and the ${fee} USDG fee`);
+    expect(STORIES).toContain(`That is ${two(buy.cost - tie)} USDG less than the shares cost`);
     expect(EDITORIAL).toContain(`costs about ${cost} USDG before fees`);
-    expect(EDITORIAL).toContain(`the total rounds to ${sum} USDG`);
+    expect(EDITORIAL).toContain(`${Math.round((buy.cost / 2) * 100)}¢ a share on average`);
+    expect(EDITORIAL).toContain(`the total still rounds to ${sum} USDG`);
     expect(EDITORIAL).toContain(`quotes Yes at about ${after}`);
     expect(EDITORIAL).toContain(`would add up to ${two(buy.fee(RAMP))} USDG`);
     expect(FEE).toBe(25);
   });
 
-  test("the depth: b from the budget and the lowest opening price", () => {
-    const [b, opens] = [Math.round(nvda.b), nvda.opening[1] as number];
-    expect(README).toContain(`opens YES at about ${two(opens)}, so it has b ≈ ${b} shares`);
-    expect(EDITORIAL).toContain(`opened Yes at about ${Math.round(opens * 100)}¢`);
-    expect(EDITORIAL).toContain(`liquidity parameter of about ${b} shares`);
-    const budget = `${BUDGET / 1_000_000n} USDG`;
-    expect(README).toContain(`can lose at most ${budget}`);
-    expect(EDITORIAL).toContain(`the launch budget of ${budget}`);
-    expect(STORIES).toContain(`A launch budget of ${budget}`);
-    for (const text of [README, EDITORIAL, STORIES])
-      expect(text).not.toMatch(/2,000 USDG|2,885|62\.41|62\.72|ln\(n\)/);
+  test("what 1 USDG does to the price", () => {
+    const p = nvda.opening[1] as number;
+    // Shares for 1 USDG: b ln(1 + (e^(1/b) - 1) / p).
+    const shares = nvda.b * Math.log(1 + Math.expm1(1 / nvda.b) / p);
+    const after = nvda.buy(1, shares);
+    expect(after.cost).toBeCloseTo(1, 4);
+    expect([Math.round(p * 100), Math.round(after.after * 100)]).toEqual([51, 61]);
+    expect(README).toContain("A buy of 1 USDG moves it from 0.51 to about 0.61.");
+    expect(STORIES).toContain("1 USDG of Yes moves the price from 51¢ to about 61¢");
   });
 
-  test("the range note", () => {
-    const tsla = market(usd8(400), [usd8(394), usd8(406)], VOLS.TSLA as number, BUDGET, null);
+  test("the depth: b from the budget and the lowest opening price", () => {
+    const [no, yes] = nvda.opening as [number, number];
+    expect(README).toContain(
+      `opens at about ${two(yes)} and ${two(no)}, so it has b ≈ ${nvda.b.toFixed(1)} shares`,
+    );
+    expect(README).toContain("can lose at most 3 USDG");
+    expect(README).toContain("A pool of 100 USDG, funded by the team, and 3 USDG for each market.");
+    expect(EDITORIAL).toContain(`at about ${Math.round(yes * 100)}¢ and ${Math.round(no * 100)}¢`);
+    expect(EDITORIAL).toContain(`liquidity parameter of about ${nvda.b.toFixed(1)} shares`);
+    expect(LAUNCH.b).toBeCloseTo(nvda.b, 4);
+    expect(quote(LAUNCH, [], 0, 2, "Buy")?.total).toBeCloseTo(buy.cost + buy.fee(FEE), 5);
+    for (const text of [README, EDITORIAL, STORIES])
+      expect(text).not.toMatch(/2,000 USDG|2,885|71\.13|71\.31|100 YES|118 shares|ln\(n\)/);
+  });
+
+  test("the range note is the paper desk's", () => {
+    const tsla = market(usd8(400), [usd8(394), usd8(406)], VOLS.TSLA as number, PAPER, null);
     const [low, mid, high] = tsla.opening.map((p) => `${Math.round(p * 100)}¢`);
+    expect(EDITORIAL).toContain(
+      "The launch has no range markets; the paper desk shows them with 140 USDG each.",
+    );
     expect(EDITORIAL).toContain(`They start at about ${low}, ${mid} and ${high}.`);
     expect(EDITORIAL).toContain(`bucket cost about ${two(tsla.buy(1, 50).cost)} USDG before fees`);
+  });
+
+  test("wherever the paper desk shows a size it says that it is another template", () => {
+    expect(paperTemplate).toContain(`seven markets a stock with ${marketBudget} USDG each`);
+    expect(paperTemplate).toContain(`one market a stock with ${launch.budget} USDG`);
+    expect(strikeLevels.length + 1).toBe(7);
+    expect(STORIES).toContain(paperTemplate);
+    for (const f of ["Terminal.jsx", "MarketInstruments.jsx"])
+      expect(file(`apps/site/src/${f}`)).toContain("{paperTemplate}");
   });
 });
 
 describe("the paper desk prices like the contract", () => {
-  test("the launch size, fee and volatilities", () => {
-    expect(BigInt(marketBudget) * 1_000_000n).toBe(BUDGET);
-    expect(manifest.canary.budgetRange).toBe(manifest.canary.budgetAbove);
+  test("the launch fee and volatilities", () => {
     expect(baseFeeBps).toBe(FEE);
     for (const a of universe)
       expect([a.ticker, a.volBps]).toEqual([a.ticker, VOLS[a.ticker as string]]);
@@ -118,10 +164,12 @@ describe("the paper desk prices like the contract", () => {
   test("the example, to a hundredth of a cent", () => {
     const m = contract(universe[0], "Strike");
     const q = quote(m, [], 0, 100, "Buy");
-    expect(m.b).toBeCloseTo(nvda.b, 3);
-    expect(q?.value).toBeCloseTo(buy.cost, 4);
-    expect(q?.total).toBeCloseTo(buy.cost + buy.fee(FEE), 4);
-    expect(q?.priceAfter).toBeCloseTo(buy.after, 5);
+    const exact = market(usd8(187.19), [usd8(190)], VOLS.NVDA as number, PAPER, [0.38, 0.62]);
+    const fill = exact.buy(1, 100);
+    expect(m.b).toBeCloseTo(exact.b, 3);
+    expect(q?.value).toBeCloseTo(fill.cost, 4);
+    expect(q?.total).toBeCloseTo(fill.cost + fill.fee(FEE), 4);
+    expect(q?.priceAfter).toBeCloseTo(fill.after, 5);
   });
 
   test("the depth of every market of every stock", () => {
@@ -131,7 +179,7 @@ describe("the paper desk prices like the contract", () => {
         const edges = (level === "daily" ? (m.boundaries as number[]) : [m.strike as number]).map(
           usd8,
         );
-        const exact = market(usd8(m.reference as number), edges, a.volBps as number, BUDGET, null);
+        const exact = market(usd8(m.reference as number), edges, a.volBps as number, PAPER, null);
         expect(Math.abs(m.b / exact.b - 1)).toBeLessThan(1e-5);
         if (level === "daily")
           for (const [i, p] of m.probabilities.entries())

@@ -53,8 +53,9 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
   Expired: "The order expired before it was mined. Try again.",
   Slippage: "The price moved past your limit. Review the new quote.",
   CorporateActionVisible: "Trading is stopped for a corporate action on this token.",
-  PriceOutOfBounds: "This trade would move the price outside the allowed range.",
-  TradeTooLarge: "This trade is larger than the market allows.",
+  PriceOutOfBounds:
+    "This order is too large for the market now: it would push a price under 0.1¢. Enter fewer shares.",
+  TradeTooLarge: "This order is larger than the market allows. Enter fewer shares.",
   NotTrading: "This market is not trading.",
   BadOutcome: "That outcome does not exist in this market.",
   ZeroShares: "Enter a number of shares above zero.",

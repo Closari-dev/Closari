@@ -16,8 +16,8 @@ import {
   MINUS,
   parseAmount,
   parseClsr,
+  parseShares,
   parseUsdg,
-  parseWholeShares,
   plainUnits,
   price8ToUsd,
   shortAddress,
@@ -94,11 +94,19 @@ describe("format", () => {
       "2 d 17 h",
     ]);
   });
-  test("parseWholeShares", () => {
-    expect(parseWholeShares("100")).toBe(100_000_000n);
-    for (const s of ["0", "1.5", "1e3", "-1", "1000001", "", " 1"]) {
-      expect(parseWholeShares(s)).toBeNull();
-    }
+  test("parseShares: parts of a share too, never nothing or more than a million", () => {
+    expect(parseShares("100")).toBe(100_000_000n);
+    expect(parseShares("0.5")).toBe(500_000n);
+    expect(parseShares("1000000")).toBe(1_000_000_000_000n);
+    for (const x of ["", "0", "0.0", "-1", "1e3", "1,5", "0.0000001", "1000000.1", "x"])
+      expect(parseShares(x)).toBeNull();
+  });
+  test("an amount under a cent keeps its digits", () => {
+    expect(formatUsdg(2_830n)).toBe("0.0028 USDG");
+    expect(formatUsdg(12n)).toBe("0.000012 USDG");
+    expect(formatUsdg(10_000n)).toBe("0.01 USDG");
+    expect(formatUsdg(0n)).toBe("0.00 USDG");
+    expect(formatUsdg(-2_830n)).toBe("−0.0028 USDG");
   });
   test("parseUsdg", () => {
     expect(parseUsdg("12.5")).toBe(12_500_000n);

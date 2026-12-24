@@ -41,7 +41,9 @@ import { price8ToUsd, wadToCents } from "../live/format.ts";
 import {
   type Format,
   LEVELS,
+  LINK_LEVELS,
   levelOf,
+  levelText,
   outcomePicks,
   pickMarket,
   shownOf,
@@ -151,7 +153,7 @@ function Rail({
       <div className="ticker-list">
         {tickers.map((t) => {
           const a = assetOf(t);
-          const m = referenceMarket(day, t, sel.format);
+          const m = pickMarket(day, { ticker: t, format: sel.format, level: null, address: null });
           const p = m ? referencePrice(m) : null;
           const small =
             m === null
@@ -202,7 +204,7 @@ function Footer({ ticker, block }: { ticker: string; block: number | null }) {
 
 function Missing({ day, sel }: { day: ApiMarket[]; sel: Selection }) {
   const formats = FORMATS.filter((f) => referenceMarket(day, sel.ticker, f) !== null);
-  const levels = LEVELS.filter((lv) =>
+  const levels = LINK_LEVELS.filter((lv) =>
     day.some((m) => m.ticker === sel.ticker && m.kind === "ABOVE" && levelOf(m, day) === lv),
   );
   const others = railTickers(day, KNOWN).filter((t) => t !== sel.ticker);
@@ -228,7 +230,7 @@ function Missing({ day, sel }: { day: ApiMarket[]; sel: Selection }) {
                       date: sel.date,
                     })}
                   >
-                    Strike {pctOffset(lv)} ↗
+                    Strike {levelText(lv)} ↗
                   </a>
                 </li>
               ))}
@@ -523,6 +525,7 @@ function Desk({
     Strike: (
       <>
         Token strike <b>{price8ToUsd(view.strike8 ?? 0n)}</b>
+        {view.level === 0 && <small>the price at listing, rounded</small>}
       </>
     ),
     Range:
@@ -535,10 +538,12 @@ function Desk({
       ),
   };
   const label = view.labels[outcome] ?? "";
+  // What the day has decides what there is to choose from: a stock with one market has no formats and no ladder.
+  const formats = FORMATS.filter((f) => referenceMarket(day, view.ticker, f) !== null);
   const strikes = LEVELS.map((lv) => ({
     lv,
     m: day.find((x) => x.ticker === view.ticker && x.kind === "ABOVE" && levelOf(x, day) === lv),
-  }));
+  })).filter((x) => x.m !== undefined);
   const line = clockLine(view, blockTs);
   // Between the end of trading and the result, the next day's markets are one click away once they are listed.
   const ended = tradingEnded(view, blockTs);
@@ -593,17 +598,19 @@ function Desk({
               </div>
             </div>
             <div className="format-bar">
-              <div className="format-tabs">
-                {FORMATS.map((f) => (
-                  <a
-                    key={f}
-                    href={terminalPath(view.ticker, { format: f, date: sel.date })}
-                    aria-current={view.format === f ? "page" : undefined}
-                  >
-                    {f}
-                  </a>
-                ))}
-              </div>
+              {formats.length > 1 && (
+                <div className="format-tabs">
+                  {formats.map((f) => (
+                    <a
+                      key={f}
+                      href={terminalPath(view.ticker, { format: f, date: sel.date })}
+                      aria-current={view.format === f ? "page" : undefined}
+                    >
+                      {f}
+                    </a>
+                  ))}
+                </div>
+              )}
               <span>
                 {formatLine[view.format]}
                 {view.shareEquivalent8 !== null && (
@@ -611,7 +618,7 @@ function Desk({
                 )}
               </span>
             </div>
-            {view.format === "Strike" && (
+            {view.format === "Strike" && strikes.length > 1 && (
               <nav className="strike-board" aria-label="Daily strike markets">
                 <div className="instrument-label">
                   <span>Strike ladder</span>
