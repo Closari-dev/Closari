@@ -352,7 +352,9 @@ contract PoolReviewDaysTest is PoolReviewBase {
                 ++tally[2];
             } catch {}
         }
-        assertLe(hp.sumWorst(), 9e6, "worst is never above the budgets");
+        // Each trade rounds for the market and leaves less than two spare units there. After a round trip they are cash of the
+        // pool that no trader has a claim on, so the worst case can stand that much above the budgets (release run, 2026-12-24).
+        assertLe(hp.sumWorst(), 9e6 + 2 * tally[2], "worst is above the budgets by the trades' rounding at most");
         assertGe(hp.sumBest(), 9e6, "best is never under the budgets");
     }
 
@@ -361,6 +363,11 @@ contract PoolReviewDaysTest is PoolReviewBase {
     /// forge-config: release.fuzz.runs = 100000
     function testFuzz_randomDays(uint256 seed) public {
         _day(seed);
+    }
+
+    /// The day on which the release run found the rounding of round trips in the worst case: 3 units above the budgets.
+    function test_randomDays_roundTripsLeaveSpareUnits() public {
+        _day(11_404);
     }
 
     /// The random days say something only if the outside depositors really come and go.
