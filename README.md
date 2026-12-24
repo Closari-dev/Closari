@@ -128,11 +128,11 @@ the cap. **Read this before you do:**
 - Shares worth less than 10 USDG cannot be queued. When others have queued so much that the queue takes all of the
   free cash, whoever holds less has to wait until the evening's last settlement.
 
-At launch the cap is 10,000 USDG for the whole pool, the team's 100 USDG included. The contract refuses a deposit above
-it. The pool receives 80% of the trading fees and carries what traders win. It can lose on a day; a winning share is paid all
-the same, from the USDG its own market holds. The pool page shows the size of the pool, its cap and the room
-left, what is reserved, the most a day can cost it and the measured result since the launch, losses included, never a
-rate or a forecast.
+At launch the cap is 10,000 USDG for the whole pool, the team's 100 USDG included. The contract refuses a deposit
+above it. The pool receives 80% of the trading fees and carries what traders win. It can lose on a day; a winning
+share is paid all the same, from the USDG its own market holds. The pool page shows the size of the pool, its cap and
+the room left, what is reserved, the most a day can cost it and the measured result since the launch, losses included,
+never a rate or a forecast.
 
 A change to the contracts' settings (the pool's limits, the fees and sizes of new markets) waits in a timelock before it
 takes effect: 1 hour during the launch period, 48 hours after it. The pool page shows the delay in force, read from the
@@ -205,8 +205,8 @@ both. The config is read at build time:
 If any required value is missing or invalid the build is a paper build. `apps/site/env/devnet/.env.devnet` holds
 loopback values for a local devnet; `bun run site:build:live` builds with it.
 
-Pages in a live build: the terminal, **portfolio** (positions, fills, estimated and final P&L), **pool** (its
-size, what a day can cost it and its result; withdrawals for an account that holds pool shares), **staking** ($CLSR tiers and API keys), **settlements** (per-market settlement detail), **status**
+Pages in a live build: the terminal, **portfolio** (positions, fills, estimated and final P&L), **pool** (deposits
+and withdrawals, its size and cap, what a day can cost it and its result), **staking** ($CLSR tiers and API keys), **settlements** (per-market settlement detail), **status**
 (service state, halts and relay), and **stats**. Two pages are in every build, paper or live: **recovery** (keep
 access to your funds: Closari never holds keys and cannot restore a lost one) and **if Closari stops** (each exit
 that lives in the contracts, with the contract, function and who may call it). The network is shown in the header
@@ -250,8 +250,8 @@ Open design decisions are tracked in the
   guardian can cancel the change while it waits, and belongs to the same team.
 - **The 48 hours are a promise, not a limit in the code.** The owner multisig can propose another delay, a shorter one or
   none. That proposal waits for the delay in force, and anybody can see it on the chain.
-- **The house pool can lose**, up to the full budget of every market on a given day. Whoever holds
-  pool shares carries that loss: the team, and everybody who deposited.
+- **The house pool can lose**, up to the full budget of every market on a given day. Whoever holds pool
+  shares carries that loss: the team, and everybody who deposited.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
   If it froze a Closari market, no new day could be listed until it ends the freeze.
 - **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).
