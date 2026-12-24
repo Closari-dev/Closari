@@ -35,6 +35,7 @@ import {
   encodeAbiParameters,
   formatUnits,
   type Hex,
+  isAddressEqual,
   keccak256,
   maxUint256,
   parseAbi,
@@ -68,6 +69,8 @@ const WRITTEN_BEFORE_LISTING = 9 * 60;
 const REHEARSED = { DEPLOYMENT_FILE: "deployments/local/4663.json" };
 /** One practice Safe in every version that the deploy accepts. */
 const PRACTICE = { owner: "1.5.0", guardian: "1.4.1", treasury: "1.3.0" } as const;
+/** ISettlementOracle.VoidReason. */
+const TIE_ZONE = 3;
 /** The spare deployer's account in the prediction. */
 const SPARE = synthetic(0x13) as Address;
 
@@ -495,10 +498,13 @@ export async function dryRun(options: DryRun): Promise<void> {
     // ------------------------------------------------------------------ the launch day
     const listedAt = session.openTs - LISTED_BEFORE_OPEN;
     await clock(listedAt);
-    const write = async (at: number, moveBps = (_: { tieBandBps: number }) => 0) => {
-      for (const [ticker, asset] of stocks) {
-        const bps = moveBps(asset);
-        await (options.writeRound ?? writeRound)(copy, asset.clFeed, BigInt(at), bps);
+    const write = async (
+      at: number,
+      moveOf: (ticker: string, bandBps: number) => number = () => 0,
+    ) => {
+      for (const [ticker, { clFeed, tieBandBps }] of stocks) {
+        const bps = moveOf(ticker, tieBandBps);
+        await (options.writeRound ?? writeRound)(copy, clFeed, BigInt(at), bps);
         aside(
           `the feed of ${ticker} wrote its real price${bps ? `, moved by ${bps / 100}%,` : ""} at ${timeOf(at)}`,
         );
@@ -585,7 +591,12 @@ export async function dryRun(options: DryRun): Promise<void> {
     await clock(session.closeTs + 5 * 60 + 5);
     const oracleAbi = settlementOracleAbi as Abi;
     await stage("The bell: the day is settled from the feeds, paid and swept", async () => {
-      await write(session.closeTs - 40, ({ tieBandBps }) => dayMove(m.template, tieBandBps));
+      // The last stock ends right on a strike or an edge, the others away from all of them.
+      const [line] = [...m.template.strikeBps, ...m.template.edgeBps] as [number];
+      const tied = stocks.length > 1 ? stocks.at(-1)?.[0] : undefined;
+      await write(session.closeTs - 40, (ticker, bandBps) =>
+        ticker === tied ? line : dayMove(m.template, bandBps),
+      );
       for (const [ticker, { token, clFeed }] of stocks) {
         const read = { address: clFeed, abi: feedAbi, functionName: "latestRoundData" } as const;
         const [round, answer] = await client.readContract(read);
@@ -593,14 +604,72 @@ export async function dryRun(options: DryRun): Promise<void> {
         await act(a.oracle, oracleAbi, "settleMarkets", [token, session.dayId, 0n, 99n]);
         aside(`${ticker} settled at ${Number(answer) / 1e8} USD from round ${round}`);
       }
+      const ends = { resolved: 0, tie: 0 };
       for (const market of markets) {
-        const state = { address: market, abi: lMSRMarketAbi, functionName: "state" } as const;
-        const final = await client.readContract(state); // 1 resolved, 2 void
-        equal(`the state of ${market}`, final, market === voided ? 2 : 1);
-        if (final === 1) await act(a.router, feeRouterAbi as Abi, "distribute", [market]);
+        const read = { address: market, abi: lMSRMarketAbi } as const;
+        const { edges, budget, priorWad, token } = await client.readContract({
+          ...{ ...read, functionName: "config" },
+        });
+        const { price8 } = await client.readContract({
+          ...{ address: a.oracle, abi: settlementOracleAbi, functionName: "closeResult" },
+          args: [token, session.dayId],
+        });
+        const band = BigInt(
+          stocks.find(([, s]) => isAddressEqual(s.token, token))?.[1].tieBandBps ?? 0,
+        );
+        const distance = (edge: bigint) => (price8 > edge ? price8 - edge : edge - price8);
+        const isTie =
+          market !== voided && edges.some((edge) => distance(edge) * 10_000n <= band * price8);
+        const final = await client.readContract({ ...read, functionName: "state" }); // 1 resolved, 2 void
+        equal(`the state of ${market}`, final, market === voided || isTie ? 2 : 1);
+        if (final === 1) {
+          ends.resolved++;
+          await act(a.router, feeRouterAbi as Abi, "distribute", [market]);
+        }
+        if (isTie) {
+          ends.tie++;
+          const [, reason, paid] = await client.readContract({
+            ...read,
+            functionName: "finalInfo",
+          });
+          equal(`the reason of the void of ${market}`, reason, TIE_ZONE);
+          equal(`what the tie of ${market} pays`, paid.join(), priorWad.join());
+          for (const trader of traders) {
+            const [due, fees, ...held] = await Promise.all([
+              client.readContract({ ...read, functionName: "claimable", args: [trader] }),
+              client.readContract({ ...read, functionName: "feesPaid", args: [trader] }),
+              ...priorWad.map((_, outcome) =>
+                client.readContract({ ...read, functionName: "shares", args: [trader, outcome] }),
+              ),
+            ]);
+            const worth = held.reduce(
+              (sum, shares, i) => sum + (shares * (priorWad[i] as bigint)) / 10n ** 18n,
+              fees,
+            );
+            // Rounded down once for all outcomes or for each.
+            if (due < worth || due > worth + BigInt(held.length))
+              throw new Error(
+                `the tie of ${market} owes ${trader} ${usdg(due)}, and its shares at the opening prices with the fees are ${usdg(worth)}`,
+              );
+          }
+        }
         await act(market, marketAbi, "claimMany", [traders]);
+        const cash = () =>
+          client.readContract({ address: a.pool, abi: housePoolAbi, functionName: "freeCash" });
+        const before = await cash();
         await act(market, marketAbi, "sweep");
+        const back = (await cash()) - before;
+        // A void rounds up what it keeps for each outcome: some millionths of a USDG can stay.
+        if (isTie && back + BigInt(priorWad.length) < budget)
+          throw new Error(
+            `the tie of ${market} gave the pool ${usdg(back)} back, of ${usdg(budget)}`,
+          );
+        aside(
+          `${market} ${isTie ? "ended as a tie at its opening prices" : final === 1 ? "is resolved" : "is void"}: ${usdg(back)} of its budget of ${usdg(budget)} came back`,
+        );
       }
+      if (ends.resolved === 0 || (tied && ends.tie === 0))
+        throw new Error(`${ends.resolved} markets were resolved and ${ends.tie} ended as a tie`);
       for (const [i, trader] of traders.entries())
         aside(
           `trader ${i + 1} ends the day with ${usdg(await copy.usdgOf(trader))} of ${usdg(bring)}`,

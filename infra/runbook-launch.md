@@ -183,8 +183,8 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
 
 Whoever knows before 9:30 ET that a day will be void can trade on it.
 
-- **A void for a dividend or a split** pays every share the market's opening price and gives the fees back. No trade can move that price, so the pool keeps its budget. But somebody who foresees the void can still buy the side that has fallen since the opening, and gains at the expense of the traders who bought it before (214 USDG in the audit's test).
-- **Every other void** pays an average, which can be pushed. It costs the pool almost the whole day's budget (98% in the review's test), and other traders pay as well.
+- **A void for a tie, a dividend or a split** pays every share the market's opening price and gives the fees back. No trade can move that price, so the pool keeps its budget. But somebody who foresees the void can still buy the side that has fallen since the opening, and gains at the expense of the traders who bought it before (214 USDG in the audit's test).
+- **Every other void** (by the guardian, for a paused oracle, or because no usable price came) pays an average, which can be pushed. It costs the pool almost the whole day's budget (98% in the review's test), and other traders pay as well.
 
 So the guardian leaves such a day out: `bun run launch:batch --skip <ticker|all> <day>`.
 
