@@ -2,7 +2,7 @@
 
 For a launch on Monday 2026-12-28, with everything set up on Sunday 2026-12-27. New York is UTC-5 on these days. The design behind each step is in the [M8 spec](../docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md), §8.
 
-**The plan in numbers:** 100 USDG in the pool, three stocks, one market a stock ("does it close above the price at the listing?"), 3 USDG a market. A day costs the pool 9 USDG at most. The amounts below are of this plan. The tools read them from the manifest and the chain, so when the plan grows, their output counts and not this text.
+**The plan in numbers:** 100 USDG of the team in the pool, deposits of everybody until the pool is worth 10,000 USDG, three stocks, one market a stock ("does it close above the price at the listing?"), 3 USDG a market. A day costs the pool 9 USDG at most, however much money is in it: more deposits change no budget. The amounts below are of this plan. The tools read them from the manifest and the chain, so when the plan grows, their output counts and not this text.
 
 All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` is empty.
 
@@ -10,7 +10,7 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
 
 1. One person reads the steps out, another one does them. Nobody skips a check because the last one passed.
 2. No multisig sends a transaction before the deploy is recorded (step 3). The deploy refuses a multisig that was used.
-3. **Never send USDG to a contract with "Send".** Money goes in only with the files of step 5. What to do if it happened is [below](#usdg-was-sent-with-send). **It comes out only with `launch:batch --withdraw`**, never with a call that somebody types into Safe's app: `withdrawInstant` with all shares leaves everything that open markets pay back later to nobody, for good (up to 70,000 of 300,000 USDG in the audit's test). The tool sends the last shares through the queue.
+3. **Never send USDG to a contract with "Send".** Money goes in only with the files of step 5. A plain transfer to the pool is visible to everybody and belongs to nobody until it is booked: whoever deposits in between takes a part of it, most of it with a large deposit. What to do if it happened is [below](#usdg-was-sent-with-send). **It comes out only with `launch:batch --withdraw`**, never with a call that somebody types into Safe's app: `withdrawInstant` with all shares leaves everything that open markets pay back later to nobody, for good (up to 70,000 of 300,000 USDG in the audit's test). The tool sends the last shares through the queue.
 4. **Use a file once, then delete it.** A deposit that is signed twice pays twice, and an old `resume.json` still works after a later pause. Look at the Safe's history before anybody signs again.
 5. A step that fails stops the launch until its row under [When a step fails](#when-a-step-fails) is done. The contracts cannot be changed, and no step has to be finished in a hurry: the launch day can move.
 
@@ -44,6 +44,7 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
    | `--pause` | guardian | its signers 2 and 3 |
    | `--setup` | owner | its signers 2 and 3 |
    | `--test-deposit` (10 USDG), then `--test-withdrawal` | treasury | two for the one, two for the other, so that all three have signed once |
+   | `--deposit-cap 10000`, after the test withdrawal | owner | its signer 1 and one of the other two |
 
    The numbers are the order in the manifest. Signer 1 of the owner and signer 1 of the guardian are signers of the treasury too, and prove their key there. Is that different in your manifest: spread the signatures so that every name has signed once. **Somebody cannot sign: stop before `--fund`.** Only 10 USDG are at risk then. The way out is a new deploy with new deployers and new multisigs.
 
@@ -133,11 +134,15 @@ All signed by the **treasury** (or by the manifest's depositor). In this order; 
 1. `bun run launch:batch --test-deposit`: 10 of the 100 USDG go in, signed by two of the three. Look at the treasury's pool shares: 9.999.
 2. `bun run launch:batch --test-withdrawal`: about half comes back, 4.99 USDG. The third signer is one of the two who sign it. The way out works.
 
+3. **Propose to open deposits:** `bun run launch:batch --deposit-cap 10000`, signed by the **owner**, signer 1 and one of the others. It opens nothing yet. One hour later anybody can execute it, and that hour runs while you do the next points and step 6. The setup leaves deposits closed on purpose: nobody comes in before the treasury has seen that money goes in and out again.
+
+   *Does the manifest say `"depositCap": "0"`?* Then the pool stays closed, there is no such file, and everything else goes on. Days later it is opened in the same way, after the manifest has got the cap.
+
    **Stop here and count:** has every signer of all three multisigs signed once today? Only then go on.
-3. **Only now** the rest of the USDG goes from your wallet to the treasury multisig, with an ordinary "Send". The multisig is not a contract of ours: here "Send" is right.
-4. `bun run launch:batch --fund`: the rest of the opening amount.
-5. `bun run launch:batch --bounties`: 5 USDG for whoever lists and settles. A day of three stocks pays 0.12. This money cannot be taken out again.
-6. `bun run launch:post-config` again.
+4. **Only now** the rest of the USDG goes from your wallet to the treasury multisig, with an ordinary "Send". The multisig is not a contract of ours: here "Send" is right.
+5. `bun run launch:batch --fund`: the rest of the opening amount.
+6. `bun run launch:batch --bounties`: 5 USDG for whoever lists and settles. A day of three stocks pays 0.12. This money cannot be taken out again.
+7. `bun run launch:post-config` again. Until point 3 is executed it names that one proposal as pending.
 
 *Good:* the pool is worth 100 USDG, "nothing to do: the pool holds 100 USDG, and 69 USDG are enough". *Undo:* `--withdraw <shares>`, and `bun run launch:pool` afterwards, which says whether the next day can still be listed. Everything: see Emergency.
 
@@ -145,7 +150,11 @@ All signed by the **treasury** (or by the manifest's depositor). In this order; 
 
 The host's steps 7 to 10 in infra/README.md: factory address and start block, `switch-to-mainnet.sh --dry-run`, the switch, and the look from another computer.
 
-*Good:* `/api/v1/status` starts with `"health":"ok"`. The pages say that trading ends when the session opens, that the team funds the pool, and that there was no external review. *Undo:* `switch-to-devnet.sh`.
+*Good:* `/api/v1/status` starts with `"health":"ok"`. The pages say that trading ends when the session opens, what a depositor can lose, and that there was no external review. *Undo:* `switch-to-devnet.sh`.
+
+**Now open deposits:** the `cast send` line that `--deposit-cap` printed, by anybody, at the earliest one hour after the proposal. Look at the pool page first: the risks stand above the form, and a visitor from a blocked country cannot deposit there. The contract itself knows no countries. Then `bun run launch:post-config`.
+
+*Good:* "deposits        are open for everybody up to 10,000 USDG in all", and no proposal is pending. *Undo:* `bun run launch:batch --close-deposits`, signed by the **guardian**, at once. Something is not right yet: leave the proposal, or cancel it. But as long as it waits, anybody can execute it.
 
 ## 7. Open
 
@@ -153,7 +162,7 @@ The host's steps 7 to 10 in infra/README.md: factory address and start block, `s
 
 *Good:* "nothing speaks against going on". Otherwise it names each open point and who supplies it, and listing stays paused.
 
-`bun run launch:batch --resume`, signed by the **guardian**. It is written only while every value is the manifest's and no proposal is pending.
+`bun run launch:batch --resume`, signed by the **guardian**. It is written only while every value is the manifest's and no proposal is pending, the one that opens deposits included.
 
 On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the feeds write at 20:00 ET. Then the keeper lists three markets.
 
@@ -162,19 +171,21 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
 ## 8. Every evening
 
 1. After 16:05 ET: every stock has a result, with the round and its time, and every market is swept.
-2. **Does the pool need money?** `bun run launch:pool`. Its last line says "nothing to do", or how much to top up and with which command. It goes by **what the pool holds**: its free cash and the budgets in open markets together. This figure stands still from the last sweep of one evening to the next one, so the answer is the same at any time in between. The free cash alone falls when a day is listed, without any loss.
+2. **Does the pool need money?** `bun run launch:pool`. Its last line says "nothing to do", or how much to top up and with which command. It goes by **what the pool holds**: its free cash and the budgets in open markets together. This figure stands still from the last sweep of one evening to the next one, so the answer is the same at any time in between. The free cash alone falls when a day is listed, without any loss. What waits in the queue for withdrawals is taken off.
+
+   **Not all of it is the team's.** The line "whose money" says how much belongs to others. They can take it out at any time, so the tool warns when the team's part alone would be under the mark: have that much ready. More money in the pool is no reason for larger budgets. They stay at 3 USDG a market until somebody decides otherwise.
 
    | The pool holds | What the tool says |
    | --- | --- |
    | 69 USDG or more | Nothing to do |
    | Less than 69 | Top up to 100. One more bad day would close the markets |
    | Less than 60, and no day is listed | No day can be listed at 3 USDG a market: a market may take 5% of the pool |
-   | Money waits in the queue, or listing is paused | No amount: the team wants the money out, or needs none now |
+   | Listing is paused | No amount: the team wants its money out, or needs none now |
    | A traded day waits for its sweeps, from 9:00 ET on | Look again after tonight's last sweep. What the day costs is not known before that. If it could close the markets, the tool says so: have the money ready |
 
    A deposit works only between the evening's last sweep and 9:00 ET the next morning, 30 minutes before trading ends.
 3. **Larger budgets**, not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The launch plan has the same budgets for the launch day and for later, so `--budgets launch` says "nothing changes" until the manifest is changed: `budgetAbove` and `budgetRange` of each stock, and `pool.openingAmount`. `bun run launch:manifest --check <path>` then says what pool they need: 230 USDG for 10 a market with one market a stock, and 7,250 for 250 with three (spec §8.7). Top up first. The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed, with their own `--hd-path`; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.
-4. **More stocks.** The pool needs the larger of budget / 5% and day / 50%, plus the budgets of all stocks but the last one. Five stocks need 75 USDG at 3 a market and one market a stock, and 5,880 at 140 with three. With less, somebody can keep the last stock from being listed with small trades.
+4. **More stocks.** The pool needs the larger of budget / 5% and day / 20% (`pool.limits`), plus the budgets of all stocks but the last one. Five stocks need 87 USDG at 3 a market and one market a stock. With less, somebody can keep the last stock from being listed with small trades.
 5. **The final delay**, when the launch is stable and by the manifest's `finalDelayBy` at the latest: `bun run launch:batch --final-delay`, one hour, the second step, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
 
 **After every transaction of a multisig, and after every second step:** `bun run launch:post-config`, with the options of the phase (`--budgets launch`, `--delay final`). Between a proposal and its second step it names that one proposal as pending and nothing else. After every proposal also commit `contracts/deployments/4663-proposals.json`. A proposal never expires, and anybody can execute one that is ready: this check is what finds one that was forgotten.
@@ -231,9 +242,10 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 | A listed stock's token has made its step (dividend, split) and the day is open | Nothing. **No guardian void after a step**: it would pay the averages, pushed prices included. The day voids by itself at settlement, at the opening prices | |
 | An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. **Tell nobody before it is executed**: see "A void" below | guardian |
 | **Alert: a stock token or its oracle is paused before 9:30 ET** | Void that stock's markets within about three hours: `launch:batch --void <market>[,<market>] --reason "<text>"`, and **tell nobody before it is executed** (see "A void" below). If the pause lasts until the settlement, the day voids at the average of the last hour of trading, and a price that somebody pushed right before the pause would be paid. A guardian void pays the average since the listing instead, in which a short push hardly counts. The sooner, the less a push pays: in the review's test it lost its maker money after ten minutes, one hour and three hours, and gained after eleven. The cost: the stock's day is cancelled, also when the pause would have ended by itself. **Not after a dividend or split step** (has `uiMultiplier` changed, or is a new one announced in `newUIMultiplier`?): then the contract pays the opening prices by itself, and a guardian void would pay the pushed hours | guardian |
-| The team wants its money out | 1. `--pause`. 2. `launch:batch --withdraw now`: as much as the free cash pays at once. 3. Only after 2 was executed: `launch:batch --withdraw all` for the rest, through the queue, paid after the next traded sweep or 24 hours. A file that was made earlier has the old number of shares and fails. **3 is final.** It cannot be taken back, and no new day is funded until it is paid | guardian, then treasury |
+| **Something is wrong with the pool, or deposits must stop** | `launch:batch --close-deposits`. At once nobody but the treasury can deposit. Withdrawals go on, and nobody can stop them. **A waiting proposal that sets the cap opens the pool again** once its hour is over, and anybody can execute it: the tool puts its cancellation into the same file, or says that it needs a second one. `launch:pool` does not say "closed" while such a proposal waits | guardian |
+| The team wants its money out | 1. `--pause` and `--close-deposits`. Do others have money in the pool? Say on the site that the team leaves, before you sign: they carry every later loss alone. 2. `launch:batch --withdraw now`: as much as the free cash pays at once. 3. Only after 2 was executed: `launch:batch --withdraw all` for the rest, through the queue, paid after the next traded sweep or 24 hours. A file that was made earlier has the old number of shares and fails. **3 is final.** It cannot be taken back. The queue takes no request under 10 USDG | guardian, then treasury |
 | The RPC does not answer | Set the variable to the second provider's URL (`export RPC_4663=...`) and repeat the command | |
-| The owner multisig may be in other hands | Cancel every proposal, pause, take the money out. Whoever has the owner can propose again every time | guardian, treasury |
+| The owner multisig may be in other hands | Cancel every proposal, pause, close deposits, tell the depositors, take the money out. Whoever has the owner can propose again every time | guardian, treasury |
 
 **A void** pays every share its average price and gives the fees back. Whoever hears of it while trading is open buys the cheap side and gains for sure, with the pool's money. So the order is:
 
@@ -282,7 +294,10 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 
 ### USDG was sent with "Send"
 
-- **To the pool.** It is not lost, but it counts nowhere. If the pool has no shares yet, make the test deposit. Then `bun run launch:batch --book`, signed by the depositor. The money then belongs to all shares that exist, which are the depositor's.
+- **To the pool.** It is not lost, but it counts nowhere. If the pool has no shares yet, make the test deposit. Then:
+  1. **Close deposits first**, `bun run launch:batch --close-deposits` (guardian). Everybody can see the money, and whoever deposits before it is booked gets a part of it. The tool refuses to book while deposits are open.
+  2. `bun run launch:pool`: does anybody else hold shares? `bun run launch:batch --book` says how much of the money would go to them, for good. Book only if nobody has come in since the transfer, or if that part is small enough to lose.
+  3. Open deposits again with `--deposit-cap 10000`, one hour.
 - **To the router, the factory, a market or any other contract.** It is lost. No one can take it out, the team included.
 - **A deposit with another receiver.** The shares belong to that account. Only its owner can give them back.
 
