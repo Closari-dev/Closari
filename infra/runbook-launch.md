@@ -102,7 +102,7 @@ Then tag the commit that was deployed. It is the one in the record, not the one 
 
 In the evening, put the date into `CHANGELOG.md`, and on GitHub under "Releases" make a release from the tag with that text.
 
-*Good:* both pass. From here on the multisigs may be used.
+*Good:* both pass. From here on the multisigs may be used. `launch:post-deploy` is for this moment only: it also asks that nobody but the treasury can deposit, which changes in step 6. Later the check is `launch:post-config`.
 
 **At any time from now on**, while the multisigs sign: `bun run launch:verify --send` publishes the sources of the contracts, so that everybody can read them. It runs only in a clean checkout whose `contracts/` is that of the deploy's commit, because the code does not show a comment. Before it sends anything it compiles each request on its own and compares the result with the deployed code. When Sourcify already has sources for one of our addresses, it compares them with ours and names every difference. The sources go to Sourcify, which needs no key. The chain's explorer (robinhoodchain.blockscout.com) takes them from there by itself, by its own documentation. To send them there directly as well, put `"explorerUrl": "https://api.blockscout.com/v2/api"` and `"explorerApiKeyEnv": "BLOCKSCOUT_API_KEY"` into the manifest's `chain.verification` before the deploy, and set that variable to a key from dev.blockscout.com. The key never goes into a file of this repository. Markets need nothing: the explorer knows their code as a proxy and leads to `LMSRMarket`.
 
