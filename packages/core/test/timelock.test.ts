@@ -317,7 +317,7 @@ describe("a call of a proposal in words", () => {
         if (/onlyTimelock/.test(m[2] ?? "") || /msg\.sender != timelock/.test(m[3] ?? ""))
           guarded.push(`${file.replace(".sol", "")}.${m[1]}`);
     }
-    expect(guarded).toHaveLength(9);
+    expect(guarded).toHaveLength(10);
     expect(guarded.filter((g) => !timelock.SENTENCES.has(g))).toEqual([]);
   });
 });

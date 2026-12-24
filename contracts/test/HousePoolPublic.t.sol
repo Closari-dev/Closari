@@ -284,6 +284,53 @@ contract HousePoolPublicTest is PoolUnitFixture {
         assertGt(_process(5), 0);
     }
 
+    /// One stranger with nearly everything asks for it all on a Friday evening, after the next day was listed. The head of
+    /// the queue needs the budgets that are out, so it holds back everybody until the next day's sweeps, and no longer.
+    function test_hugeRequestAtTheHead_overAWeekend() public {
+        _join(lp1, cap - seed);
+        _withdraw(depositor, _all(depositor) - 1e6);
+        StubPoolMarket m = _stub(T0 + 60 hours);
+        _allocate(m, budget);
+        _request(lp1, _all(lp1));
+        vm.warp(T0 + 2 days);
+        assertTrue(hp.maturedQueuePending());
+        assertEq(_process(5), 0, "the free cash does not cover the head");
+        uint256 rest = _all(depositor);
+        vm.prank(depositor);
+        vm.expectRevert(IHousePool.InsufficientFreeCash.selector);
+        hp.withdrawInstant(rest, depositor, 0);
+        vm.warp(T0 + 67 hours);
+        _sweep(m, budget);
+        assertGt(_process(5), 0);
+        assertGt(_withdraw(depositor, rest), 0);
+    }
+
+    /// Fees with hardly any shares left make a share dear. Whoever joins then loses one share's price at most, and
+    /// `minShares` refuses even that.
+    function testFuzz_fewShares_dearShares(uint256 fees, uint256 assets) public {
+        _join(lp1, 1e6);
+        _withdraw(depositor, _all(depositor));
+        _withdraw(lp1, _all(lp1) - 1);
+        _addFees(bound(fees, 1, 100e6));
+        uint256 price = hp.navDeposit() / hp.totalSupply() + 1;
+        assets = bound(assets, 5e6, cap / 2);
+        uint256 sh = _join(lp2, assets);
+        assertGe(sh * hp.navInstant() / hp.totalSupply() + price + 1, assets);
+    }
+
+    /// KNOWN (triage): markets that are pushed make a deposit dear, because it pays the best case. `minShares` from
+    /// navInstant is the depositor's protection.
+    function test_pushedMarks_minSharesProtects() public {
+        StubPoolMarket m = _stub(HALT);
+        _allocate(m, budget);
+        uint256 fair = 100e6 * hp.totalSupply() / hp.navInstant();
+        _mark(m, -int256(budget), int256(4 * budget));
+        _give(lp1, 100e6);
+        vm.prank(lp1);
+        vm.expectRevert(IHousePool.Slippage.selector);
+        hp.deposit(100e6, lp1, fair);
+    }
+
     /// Closed and frozen touch deposits only.
     function test_withdrawalsWork_closedAndFrozen() public {
         _join(lp1, 1_000e6);
