@@ -1137,7 +1137,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     });
   });
 
-  test("pool build: the holder's exits, and no deposit: the pool takes none from the public", async () => {
+  test("pool build: the holder's exits, with the receiver and the least amount that were asked for", async () => {
     const holder = acct(6).address;
     const to = acct(7).address;
     for (const [body, functionName, args] of [
@@ -1147,9 +1147,9 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         [1_000n, holder, 990n],
       ],
       [
-        { kind: "requestWithdraw", owner: holder, shares: 1_000n, receiver: to },
+        { kind: "requestWithdraw", owner: holder, shares: 20_000_000n, receiver: to },
         "requestWithdraw",
-        [1_000n, to],
+        [20_000_000n, to],
       ],
       [{ kind: "claimWithdrawal", receiver: holder }, "claimWithdrawal", [holder]],
     ] as const) {
@@ -1161,13 +1161,6 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         args,
       } as never);
     }
-    const refused = await post(s, "/v1/pool/build", {
-      kind: "deposit",
-      from: holder,
-      assets: 100_000_000n,
-    });
-    expect(refused.status).toBe(400);
-    expect(await err(refused)).toMatchObject({ code: "BAD_REQUEST" });
   });
 
   test("the USDG domain match and its override (D35)", async () => {

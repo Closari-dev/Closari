@@ -41,11 +41,12 @@ describe("pool copy", () => {
     const d = C.poolDisclosure(TODAY);
     expect(d.points).toEqual([
       "You can lose money, up to all of it. The pool takes the other side of every trade.",
-      "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average.",
+      "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDG a day.",
       "The markets use up to 9 USDG a day of the pool, whatever its size. The rest lies unused in the contracts and brings in nothing.",
       "The open markets together can use at most 20% of the pool.",
       "With 1 hour of notice the team can raise the budgets, choose another price source and raise the exit fee to 1%. If the team's keys were stolen, up to 50% of the pool could be at risk in one day.",
-      "A deposit can be worth less right after it is made, while trades are open. The best time is after the day's settlement.",
+      "The guardian, also the team, can void a market before trading ends; that can move money between traders and the pool.",
+      "A deposit can be worth less right after it is made, while trades are open, and is then often refused. The best time is after the day's settlement and before the next day's opening trade.",
       "The contracts have not had an external review yet.",
       "The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free cash in the pool, and a queued one waits until the day's traded markets are settled. The issuer of USDG can freeze the pool's address.",
       "Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.",
@@ -96,14 +97,14 @@ describe("pool copy", () => {
       reservedCapBps: null,
       minRequest: null,
     });
-    expect(none.points).toHaveLength(11);
+    expect(none.points).toHaveLength(12);
     expect(none.points.filter((p) => p.includes("could not be read"))).toHaveLength(3);
   });
 
   test("the minimums", () => {
-    expect(C.MIN_DEPOSIT).toBe(5_000_000n);
+    expect(C.MIN_DEPOSIT).toBe(12_000_000n);
     expect(C.minimumsText(C.MIN_DEPOSIT, "10000000", 25)).toBe(
-      "A deposit is at least 5 USDG. A queued withdrawal must be worth at least 10 USDG at the current value; whoever holds less leaves by the instant withdrawal, with its 0.25% fee.",
+      "A deposit is at least 12 USDG. A queued withdrawal must be worth at least 10 USDG at the current value; whoever holds less leaves by the instant withdrawal, with its 0.25% fee.",
     );
     expect(C.minimumsText("5000000", null, null)).toContain("could not be read now; whoever");
   });

@@ -7,6 +7,9 @@ export const DEAD_SHARES = 1_000n;
  *  a pool of 100 USDG one trade of about 1 USDG moves the price that far. */
 export const ENTRY_COST_BPS = 100;
 export const MAX_ENTRY_COST_BPS = 300;
+/** A deposit also gets at least this part of the shares that it would get now: the allowed cost alone would leave a push of
+ *  the open markets that much to take, after the quote and before the deposit. */
+export const MIN_SHARES_BPS = 9_990n;
 /** An exit is protected this far below its quoted value. */
 export const EXIT_SLIPPAGE_BPS = 50n;
 
@@ -14,7 +17,8 @@ export type PoolValue = { totalSupply: bigint; navInstant: bigint; navDeposit: b
 export type DepositQuote = {
   /** What the pool mints now. */
   shares: bigint;
-  /** The least shares with which the deposit costs no more than allowed. */
+  /** The least shares to ask for: the larger of the number with which the deposit costs no more than allowed, and
+   *  MIN_SHARES_BPS of what it gives now. */
   minShares: bigint;
   /** What `shares` are worth for a withdrawal right after the deposit, before the exit fee. */
   worth: bigint;
@@ -26,7 +30,8 @@ export type DepositQuote = {
 };
 
 /** Deposits are priced at the markets' best case (navDeposit) and withdrawals at their worst (navInstant). While trades are
- *  open the two differ, and somebody can widen the gap on purpose just before a deposit. */
+ *  open the two differ, and somebody can widen the gap on purpose just before a deposit. All three figures have to be of one
+ *  block, read on the chain: with values of two blocks the least number can be far too low. */
 export function depositQuote(
   p: PoolValue,
   assets: bigint,
@@ -51,8 +56,10 @@ export function depositQuote(
   // m · (navInstant + assets) / (supply + m) ≥ least, solved for m and rounded up.
   const least = (assets * keep + BPS - 1n) / BPS;
   const den = p.navInstant + assets - least;
-  const minShares = den > 0n ? (least * p.totalSupply + den - 1n) / den : 0n;
-  const fair = shares > 0n && minShares > 0n && shares >= minShares;
+  const byCost = den > 0n ? (least * p.totalSupply + den - 1n) / den : 0n;
+  const byShares = (shares * MIN_SHARES_BPS + BPS - 1n) / BPS;
+  const minShares = byCost > byShares ? byCost : byShares;
+  const fair = shares > 0n && byCost > 0n && shares >= byCost;
   return { shares, minShares, ...costOf(worth), fair };
 }
 
