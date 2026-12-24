@@ -150,13 +150,6 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
     expect(pre.headers.get("access-control-allow-credentials")).toBeNull();
   });
 
-  test("stats: the 500,000 USDG threshold is a decimal string", async () => {
-    const app = createApp(testDeps(t.sql));
-    const s = (await json(call(app, "/v1/stats"))).data;
-    const vol = s.thresholds.find((x: { metric: string }) => x.metric === "cumulativeVolume");
-    expect(vol.threshold).toBe("500000000000");
-  });
-
   test("status shows the indexer's alerts and the API's own, which are kept apart", async () => {
     const [ix, api] = [alertStore(t.sql), alertStore(t.sql, "api_alerts")];
     const shown = async () => {

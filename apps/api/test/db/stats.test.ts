@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { calendar, KILL_CRITERIA } from "@closari/core";
+import { calendar, settlement, THRESHOLDS_NOTE, type Threshold } from "@closari/core";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { createApp } from "../../src/app.ts";
+import { thresholdStates } from "../../src/procs/stats.ts";
 import { call, testDeps } from "../support.ts";
 
 type Stats = {
+  value: { uniqueWallets: number; cumulativeVolume: string; activeMarkets7dAvg: number };
   thresholds: { metric: string; offsetDays: number; threshold: number | string }[];
+  thresholdsNote: string | null;
   activeMarketsByDay: { date: string; active: number }[];
   safety: {
     dayVoidRate: { date: string; rate: number }[];
@@ -16,6 +19,46 @@ type Stats = {
 
 const DAY1 = calendar.dayIdOf("2026-12-07"); // a Monday: five trading days follow each other
 const TS = "2026-12-07T20:00:00Z";
+
+describe("the growth thresholds, when there are some", () => {
+  // Those of the large launch: they come back when the pool grows.
+  const LARGE: readonly Threshold[] = [
+    { metric: "uniqueWallets", offsetDays: 14, threshold: 250 },
+    { metric: "cumulativeVolume", offsetDays: 30, threshold: "500000000000" },
+    { metric: "activeMarkets7dAvg", offsetDays: 60, threshold: 15 },
+  ];
+  const at = (o: object = {}) =>
+    thresholdStates(LARGE, {
+      launched: true,
+      base: DAY1,
+      today: DAY1 + 60,
+      upTo: async () => ({ wallets: 250, volume: 500_000_000_000n }),
+      avg7: () => 15,
+      ...o,
+    });
+  test("reached exactly is a pass, a unit less a miss; none is judged before its day", async () => {
+    expect((await at()).map((t) => [t.status, t.valueAtDate, t.threshold])).toEqual([
+      ["PASS", "250", 250],
+      ["PASS", "500000000000", "500000000000"],
+      ["PASS", "15", 15],
+    ]);
+    const less = await at({
+      upTo: async () => ({ wallets: 249, volume: 499_999_999_999n }),
+      avg7: () => 14.9,
+    });
+    expect(less.map((t) => t.status)).toEqual(["MISS", "MISS", "MISS"]);
+    expect((await at({ today: DAY1 + 29 })).map((t) => t.status)).toEqual([
+      "PASS",
+      "PENDING",
+      "PENDING",
+    ]);
+    expect((await at({ launched: false })).map((t) => [t.status, t.date])).toEqual([
+      ["PRE_LAUNCH", null],
+      ["PRE_LAUNCH", null],
+      ["PRE_LAUNCH", null],
+    ]);
+  });
+});
 
 /** Rows on the exact boundary of each rule of the table: a unit slip (percent for rate, > for ≥) changes the answer. */
 describe.skipIf(noPg())("stats against the kill-criteria table (D43)", () => {
@@ -56,11 +99,10 @@ describe.skipIf(noPg())("stats against the kill-criteria table (D43)", () => {
     await t?.drop();
   });
 
-  test("the thresholds are the table's", async () => {
+  test("the small launch has no thresholds: an empty list, the reason, and the real figures", async () => {
     const s = await stats();
-    expect(
-      s.thresholds.map(({ metric, offsetDays, threshold }) => ({ metric, offsetDays, threshold })),
-    ).toEqual([...KILL_CRITERIA.thresholds]);
+    expect([s.thresholds, s.thresholdsNote]).toEqual([[], THRESHOLDS_NOTE]);
+    expect(s.value).toEqual({ uniqueWallets: 0, cumulativeVolume: "0", activeMarkets7dAvg: 0 });
   });
 
   test("active: 10 trades or 1,000 USDG; 9 trades just under it are not", async () => {
@@ -83,6 +125,25 @@ describe.skipIf(noPg())("stats against the kill-criteria table (D43)", () => {
     await t.sql`delete from settlements where day_id = ${DAY1}`;
     await settled(1, 10, 2);
     expect((await stats()).safety.threeDayRule).toBe(false);
+  });
+
+  test("one tie among three stocks on three days in a row is no stop; one missing price on each is", async () => {
+    await t.sql`delete from settlements`;
+    for (const d of [0, 1, 2]) {
+      await settled(d, 3, 0);
+      // The market is void and the stock's day has its price: that is how the chain records a tie.
+      await market(30 + d, d, "3000000", "3000000");
+      await t.sql`update markets set void_reason = ${settlement.VoidReason.TIE_ZONE}
+        where address = decode(lpad(to_hex(${30 + d}::int), 40, '0'), 'hex')`;
+    }
+    const tied = (await stats()).safety;
+    expect([tied.threeDayRule, tied.dayVoidRate.map((d) => d.rate)]).toEqual([false, [0, 0, 0]]);
+    for (const d of [0, 1, 2])
+      await t.sql`update settlements set day_void = ${settlement.VoidReason.NO_PRICE}
+        where day_id = ${DAY1 + d} and token = decode(lpad(to_hex(1), 40, '0'), 'hex')`;
+    expect((await stats()).safety.threeDayRule).toBe(true);
+    await t.sql`delete from markets where slot between 30 and 32`;
+    await t.sql`delete from settlements`;
   });
 
   test("void loss: exactly 25% of the budgets over 5 days is not above; one base unit more is", async () => {

@@ -234,7 +234,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_get_stats: {
     title: "Stats",
     description:
-      "Launch metrics by trading day against their published thresholds: unique trading wallets, volume, active markets and safety stops.",
+      "Launch metrics by trading day: unique trading wallets, volume, active markets and safety stops, with the published growth targets when there are any (thresholdsNote says why there are none).",
   },
   closari_check_access: {
     title: "Check access",

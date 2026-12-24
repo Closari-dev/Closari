@@ -928,6 +928,14 @@ sign-off are team items.
 
 ### 10.3 Kill criteria and safety stops
 
+- **Changed on 2026-12-24 (user decision): the small launch has no growth thresholds.** With a pool of 100 USDG and three
+  markets a day the figures below cannot be reached and say nothing. `KILL_CRITERIA.thresholds` is empty. `/v1/stats`
+  goes on answering with the real figures, and its field `thresholdsNote` says: "This is a small test launch. Growth
+  targets will follow when the pool gets larger." The figures below stay on record as those of the large launch. They
+  are set again, by a decision, when the pool grows.
+- **The safety stops stay as they are.** For the day-void stop it is now written down what counts: voided token-days in
+  percent of the day's final ones, and a tie is no voided day. It voids one market, the stock's day is final at a price,
+  and so it counts below the line only. The API and the monitor have always counted this way; tests pin it.
 - `KILL_CRITERIA` in `@closari/core` (D43): D+14 unique trading wallets ≥ 250; D+30 cumulative gross volume
   ≥ 500,000 USDG; D+60 active markets per day (≥ 10 trades or ≥ 1,000 USDG gross) 7-day average ≥ 15. `/v1/stats`
   (M5a §8.10) and the site's stats page read it; a test pins the numbers to Backend §12.
