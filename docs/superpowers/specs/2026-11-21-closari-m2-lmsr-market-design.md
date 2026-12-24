@@ -24,7 +24,7 @@ M2 delivers `LMSRMarket`, the clone implementation that `MarketFactory` opens ei
 | Loss bound | Worst-case loss ≤ budget is kept. `b = budget / ln(1 / p0_min)`, so far strikes get less depth per budget dollar |
 | Prior floor | `PRIOR_MIN = 0.02` (code constant). No outcome opens below 2% or above 98%, so `b ≥ budget / ln 50 ≈ 0.256 · budget` |
 | Fee parameters | Snapshotted into `Config` at listing (`baseFeeBps`, `rampMaxBps`), set on the factory by the timelock, with hard caps `base ≤ 200` and `rampMax ≤ 500` in code |
-| B_MIN | 100 shares (was 1,000), so far strikes at launch budgets still list |
+| B_MIN | 1 share since 2026-12-24 (Chainlink settlement design C42). It was 100 shares, and 1,000 before that, so far strikes at launch budgets still list |
 | Settlement functions | Present in the ABI, revert `NotYetImplemented()` until M3 |
 | Shared constants | `src/lib/Constants.sol` holds `CA_AFTER`, `HALT_BEFORE_CLOSE` (removed 2026-12-23: `haltTs` is the session's open, Chainlink settlement design C36), `P_MIN`, `PRIOR_MIN` and `VOID_TWAP_WINDOW`. The factory switches to it (obligation 5) |
 | Implementation lock | The `LMSRMarket` constructor marks the implementation initialised (obligation 6) |
