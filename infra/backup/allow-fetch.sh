@@ -12,6 +12,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../shared-host/production/lib.sh"
 [ $# = 0 ] || die "usage: $(basename "$0") < <public key file>"
 need_root
+cd / # the caller's folder can be closed to the user below, and find wants to go back to it
 FETCHER=closari-fetch
 HOME_DIR=/var/lib/closari-fetch
 DIR=/var/backups/closari

@@ -378,7 +378,7 @@ A dump goes straight from `pg_dump` into `age`, which encrypts it to a public ke
 
 Setup, after `prepare-mainnet.sh` (which installs the units and `/etc/closari/backup.env`):
 
-1. On a computer that is **not** this host: `age-keygen -o closari-backup.key`. Keep the file in two safe places. Whoever loses it loses every backup, and whoever has it can read them all. Its public key (`age1...`) goes into `BACKUP_AGE_RECIPIENT`, with `enter-secrets.sh`.
+1. On a computer that is **not** this host: `age-keygen -pq=false -o closari-backup.key` (before age 1.3 without `-pq=false`; the newer post-quantum keys, `age1pq1...`, are not read by the age 1.2 of this host). Keep the file in two safe places. Whoever loses it loses every backup, and whoever has it can read them all. Its public key (`age1...`) goes into `BACKUP_AGE_RECIPIENT`, with `enter-secrets.sh`.
 2. On this host: `sudo apt install age rsync`, then `sudo ssh-keygen -t ed25519 -N '' -f /etc/closari/backup/id_ed25519`.
 3. On the other host, with another provider: a user of its own with `restrict,command="/usr/bin/rrsync /srv/closari-backup" <the public key>` in its `authorized_keys`. `BACKUP_TARGET` is then `<user>@<host>:./`, where `./` means that folder. A target without a folder is refused: with a key that is not tied it would be the root of the other host. This host can also delete there, so let the other side keep snapshots of the folder that this key cannot reach: somebody who takes this host over must not be able to take the backups along.
 4. `ssh-keyscan -t ed25519 <host>` from this host, compare it with the fingerprint that the other provider shows, and write it to `/etc/closari/backup/known_hosts`.

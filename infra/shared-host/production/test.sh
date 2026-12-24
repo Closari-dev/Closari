@@ -377,6 +377,9 @@ run_script enter-secrets.sh $'\nAGE-SECRET-KEY-1ABCDEF'
 [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "the private key is not taken" $?
 has "and the person is told" "PRIVATE key"
 hasnt "without showing it" "1ABCDEF"
+run_script enter-secrets.sh $'\nage1pq1gvqv2fv3ef2cen4cw2d6'
+[ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "a post-quantum key is not taken" $?
+has "and the person is told how to make the other kind" "age-keygen -pq=false"
 BEAT=https://beat.test/ping
 for f in indexer keeper; do ! grep -q '^HEARTBEAT_URL=' $E/$f.env; ok "$f.env needs no heartbeat" $?; done
 run_script enter-secrets.sh $'\n\n'" $BEAT/1nd3xer?x=1&y=2 "$'\n'"$BEAT/k33per"

@@ -73,10 +73,11 @@ else
 fi
 
 step "2 of 4: the public key of the backups"
-key=$(ask "Paste the line that starts with age1 (from \"age-keygen -o closari-backup.key\")")
+key=$(ask "Paste the line that starts with age1 (from \"age-keygen -pq=false -o closari-backup.key\")")
 case $key in
   "") say "  unchanged" ;;
   *AGE-SECRET-KEY*) die "that is the PRIVATE key. It was not saved, and it must not leave your computer: paste the public one, which starts with age1" ;;
+  age1pq1*) die "that is a post-quantum key, which this host's age cannot use; it was not saved. Make a classic one: age-keygen -pq=false -o <a new file>" ;;
   *)
     [[ $key =~ ^age1[0-9a-z]{58}$ ]] || die "that is no public key of age (age1 and 58 more characters); it was not saved"
     set_env backup BACKUP_AGE_RECIPIENT "$key"
