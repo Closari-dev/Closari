@@ -244,6 +244,18 @@ The user looks at the outside service: both checks are up, with a signal less th
 | 16:10 | 21:10 | No alert `lateSettlement`. If it comes: anybody can settle until 18:00 ET (23:00 UTC), `infra/runbook-launch.md` |
 | 21:30 | Tue 02:30 | `cat /var/lib/closari-backup/last-success` shows the night's backup |
 
+**Every trading day at 20:15 ET, again at 07:00 ET, and whenever somebody is awake before 09:30: do the feeds write?** From any checkout, with the public RPC:
+
+    RPC_URL=<public RPC> bun run apps/keeper/scripts/feed-silence.ts
+
+*Good:* "ok" for each stock. `SILENT` means no round since 15:45 ET of the last session (12:45 after an early close). If it stays so, the day ends without a price (`STALE`), and whoever sees that early can push the average that a void pays, with up to 2.58 USDG of the pool in each market. A feed writes as soon as the price is 0.5% away from its last round, or after 24 hours. So compare the stock's price now, on any page that shows trading before the session, with the two prices that the command names:
+
+- **Outside them: the feed has stopped.** The guardian voids this stock's markets at once, in the evening or early in the morning, not at 09:00: every hour makes the void easier to foresee. `infra/runbook-launch.md`, "A void": tell nobody before it is executed.
+- **Between them: the feed had no reason to write.** Do not void. Look again an hour later, and once more by 08:15.
+- **No price to be had: void,** as if it had stopped.
+
+There is no alert for this, because no rule could tell the two apart in time: `feedStale` comes only during the session, when trading has ended. In the 34 sessions from 3 November to 21 December, NVDA, TSLA and PLTR were never silent at 04:00 ET or later; quieter stocks were in up to 4 mornings of 33, and none of those days ended as `STALE`. So with these three, take a `SILENT` seriously.
+
 **Alerts that are expected**
 
 - No alert, but about every third day a line "a market ended in its tie band and is void" in the keeper's log: a price ended so close to the strike that nobody can say on which side. That market is void and pays every share its opening price. Nothing is to be done.

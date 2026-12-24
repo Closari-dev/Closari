@@ -288,6 +288,7 @@ export async function runWeek(o: Run) {
   const c = weekChain(tokens, o.from, o.nav ?? 5_000, o.history, o.size);
   o.before?.(c);
   c.lossPerMarket = o.loss ?? 0;
+  const stockOf = (a: string) => tokens.findIndex((t) => t.toLowerCase() === a.toLowerCase());
   const lines: any[] = [];
   const log = jsonLogger((l) => lines.push({ at: ts(c), ...JSON.parse(l) }), "debug");
   const alerts = createAlerts({ log, clock: () => ts(c) });
@@ -338,7 +339,7 @@ export async function runWeek(o: Run) {
     c.round = bell ? bell.closeTs - 60 : o.feed ? o.feed(t) : t - 100;
     // Somebody trades in several markets, from half a minute after the listing until the last tick before 9:30.
     for (const d of c.days.values() as Iterable<any>) {
-      if (o.ties) d.tie = o.ties(d.dayId, tokens.indexOf(d.token), d.slot);
+      if (o.ties) d.tie = o.ties(d.dayId, stockOf(d.token), d.slot);
       if (t >= sessionOf(d.dayId).openTs || t < d.listedAt + 30 || rnd(12) !== 0) continue;
       c.trade(addr(0xbb00 + rnd(60)), d);
       trades++;
