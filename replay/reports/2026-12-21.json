@@ -11,7 +11,7 @@
       "manifestSha256": "16e7cb55c9592b2cf8ff3ff6dc2e03a05440aba9867f02c1852f1693f33c7c44"
     },
     "contracts": {
-      "commit": "0985a65cc8ff1340baa3a50ce746aba3ec2e1a20",
+      "commit": "4e5bf01388ae174fa402d2fee47c757431c7f078",
       "tree": "25e0f05994677f31b586b41afd2f2f870613e309"
     }
   },
@@ -99,9 +99,29 @@
         "voided": 12
       },
       "simulated": {
-        "days": 30,
-        "down": 20,
-        "lossOnAverage": true
+        "atStake": 9,
+        "base": {
+          "days": 30,
+          "down": 20,
+          "average": -1.3744381456794352
+        },
+        "others": [
+          {
+            "days": 30,
+            "down": 21,
+            "average": -1.3337031930184808
+          },
+          {
+            "days": 30,
+            "down": 18,
+            "average": -1.2446972623049686
+          },
+          {
+            "days": 30,
+            "down": 21,
+            "average": -1.2140544188113587
+          }
+        ]
       },
       "ties": {
         "expected": 0.11111859620355452,
@@ -453,11 +473,7 @@
         "markets": 2520,
         "voided": 295
       },
-      "simulated": {
-        "days": 30,
-        "down": 21,
-        "lossOnAverage": true
-      },
+      "simulated": null,
       "ties": {
         "expected": 0.06954328329201738,
         "standardError": 0.005516459927357741,

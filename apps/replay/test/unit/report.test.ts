@@ -181,7 +181,8 @@ describe("a gate passes only on data", () => {
       /- \*\*The launch profile:\*\* .* The limit of one gate was set after its result was seen\./,
     );
     // Whoever deposits reads what the simulation found, from the simulation itself: SYNA, SYNB and SYNC at 3 USDG each.
-    const { atStake, base, others } = launch.simulated;
+    const { atStake, base, others } = launch.simulated as NonNullable<Section["simulated"]>;
+    expect(production(r).simulated).toBeNull();
     expect([base.days, base.down > 0 && base.down < 12, atStake]).toEqual([12, true, 9]);
     expect(others.map((x) => x.days)).toEqual([12, 12, 12]);
     expect(text).toContain("Whoever deposits can lose money, up to all of it");
