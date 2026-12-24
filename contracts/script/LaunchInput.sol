@@ -57,7 +57,7 @@ library LaunchInput {
         bytes32 manifestHash;
         address deployer;
         address stakingDeployer;
-        address depositor; // the only account whose deposits the pool takes
+        address depositor; // deposits into the pool without a limit, and before anybody else
         Multisig[] multisigs;
         uint256 launchDelay;
         uint256 finalDelay;

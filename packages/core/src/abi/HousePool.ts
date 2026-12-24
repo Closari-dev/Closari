@@ -137,6 +137,19 @@ export const housePoolAbi = [
   },
   {
     "type": "function",
+    "name": "MIN_REQUEST",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MIN_SHARES_TO_BOOK",
     "inputs": [],
     "outputs": [
@@ -1410,6 +1423,11 @@ export const housePoolAbi = [
   },
   {
     "type": "error",
+    "name": "DepositCapReached",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "DepositsFrozen",
     "inputs": []
   },
@@ -1465,6 +1483,11 @@ export const housePoolAbi = [
   },
   {
     "type": "error",
+    "name": "NotGuardian",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "NotMarket",
     "inputs": []
   },
@@ -1501,6 +1524,11 @@ export const housePoolAbi = [
   {
     "type": "error",
     "name": "Reentrancy",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RequestTooSmall",
     "inputs": []
   },
   {

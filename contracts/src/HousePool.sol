@@ -11,6 +11,11 @@ import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.so
 import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
+/// @dev The guardian lives in the factory; IMarketFactory does not declare the getter.
+interface IPoolGuardian {
+    function guardian() external view returns (address);
+}
+
 /// @notice The single USDG house pool (M7 spec §3, Backend §3.7). LPs hold a plain ERC-20 share ("CLSR-LP"). The pool
 ///         keeps its own ledger and never prices off `balanceOf`, so donations change nothing. Two prices:
 ///         `navInstant = freeCash + Σ worst` for instant exits, caps and the queue; `navDeposit = freeCash + Σ best`
@@ -38,13 +43,20 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     error ZeroAddress();
     /// @notice The sweeping market is resolved and its fees are not yet distributed: `FeeRouter.distribute` it first.
     error FeesFirst();
-    /// @notice Only `depositor` may put money into the pool for shares. Declared here because IHousePool is frozen.
+    /// @notice Deposits are closed to everybody but `depositor`, or nobody holds shares. bookTransfer uses it too.
+    ///         Declared here, like the errors below, because IHousePool is frozen.
     error NotDepositor();
+    /// @notice With this deposit the pool would be worth more than `depositCap`.
+    error DepositCapReached();
+    /// @notice The request is worth less than MIN_REQUEST: withdrawInstant takes any amount.
+    error RequestTooSmall();
+    error NotGuardian();
     /// @notice bookTransfer: fewer than MIN_SHARES_TO_BOOK shares exist, so the dead shares, which nobody owns, would
     ///         take a real part of the money for good. Deposit, then book.
     error TooFewShares();
     /// @notice USDG that reached the pool by a plain transfer now counts as its cash. No shares were minted.
     event TransferBooked(uint256 amount);
+    event DepositCapSet(uint256 cap);
 
     bytes32 public constant DEPOSIT_TYPEHASH =
         keccak256("ClosariDeposit(address from,uint256 assets,address receiver,uint256 minShares,bytes32 salt)");
@@ -53,8 +65,11 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     uint256 public constant MIN_SHARES_TO_BOOK = 1e6; // the dead shares are then at most 0.1%
     uint64 public constant FREEZE_BEFORE_HALT = 1_800;
     uint64 public constant QUEUE_MATURITY = 24 hours;
-    /// @dev One market may take up to 5% of the pool. Set for a pool that its own team funds (`depositor`): a pool open
-    ///      to others needs a new decision on this cap (M9 H10).
+    /// @dev Listing waits for every matured request (maturedQueuePending), so dust in the queue would hold it up at the
+    ///      cost of whoever processes it.
+    uint256 public constant MIN_REQUEST = 10e6;
+    /// @dev One market may take up to 5% of the pool. Kept when the pool opened to others (C44): a small pool needs it,
+    ///      and what a market can lose is its budget.
     uint16 public constant MAX_BUDGET_BPS_CAP = 500;
     uint16 public constant MAX_RESERVED_BPS_CAP = 5_000;
     uint16 public constant EXIT_FEE_BPS_CAP = 100;
@@ -64,8 +79,10 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     address public immutable router;
     address public immutable factory;
     address public immutable timelock;
-    /// @notice The one address that may deposit (M9 H3): the team funds the pool. Set at deployment, for good.
+    /// @notice The team's address: it deposits without a limit, and only it books transfers. Set at deployment.
     address public immutable depositor;
+    /// @notice Others may deposit while the pool's value for deposits, theirs included, is at most this. 0: closed.
+    uint256 public depositCap;
 
     uint256 public freeCash;
     uint256 public reserved;
@@ -139,7 +156,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         nonReentrant
         returns (uint256 shares)
     {
-        if (msg.sender != depositor) revert NotDepositor();
+        _checkDepositor(msg.sender, assets);
         shares = _deposit(assets, receiver, minShares);
         USDG.safeTransferFrom(msg.sender, address(this), assets);
         emit Deposit(msg.sender, receiver, assets, shares);
@@ -159,7 +176,7 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         bytes32 r,
         bytes32 s
     ) external nonReentrant returns (uint256 shares) {
-        if (from != depositor) revert NotDepositor(); // whoever relays it
+        _checkDepositor(from, assets); // whoever relays it
         shares = _deposit(assets, receiver, minShares);
         bytes32 nonce = _depositNonce(from, assets, receiver, minShares, salt);
         _receive(from, assets, validAfter, validBefore, nonce, v, r, s);
@@ -188,11 +205,13 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     }
 
     /// @dev The shares move into the pool and stay in totalSupply until processed, so the queue is priced with
-    ///      everyone else. Requests cannot be cancelled.
+    ///      everyone else. Requests cannot be cancelled. MIN_REQUEST has no exception for a whole balance: with one,
+    ///      dust could be spread over many addresses. Less than that leaves by withdrawInstant.
     function requestWithdraw(uint256 shares, address receiver) external nonReentrant returns (uint256 id) {
         if (shares == 0) revert ZeroAmount();
         if (receiver == address(0)) revert ZeroAddress();
         _transfer(msg.sender, address(this), shares);
+        if (FixedPointMathLib.mulDiv(shares, navInstant(), totalSupply()) < MIN_REQUEST) revert RequestTooSmall();
         id = queueTail++;
         requests[id] =
             Request({owner: msg.sender, requestedAt: uint64(block.timestamp), receiver: receiver, shares: shares});
@@ -313,6 +332,18 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         _setLimits(maxBudgetBps, maxReservedBps, exitFeeBps);
     }
 
+    /// @notice Opens deposits to everybody up to `cap`, or closes them with 0. Withdrawals never depend on it.
+    function setDepositCap(uint256 cap) external onlyTimelock {
+        _setDepositCap(cap);
+    }
+
+    /// @notice The guardian closes deposits at once and cannot open them. A proposal that sets the cap and still waits
+    ///         in the timelock opens them again when it is executed, unless it is cancelled.
+    function closeDeposits() external {
+        if (msg.sender != IPoolGuardian(factory).guardian()) revert NotGuardian();
+        _setDepositCap(0);
+    }
+
     function limits() external view returns (uint16, uint16, uint16) {
         return (_maxBudgetBps, _maxReservedBps, _exitFeeBps);
     }
@@ -342,6 +373,15 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
     }
 
     // ------------------------------------------------------------------ internals
+
+    /// @dev While markets are open the cap is held against the best case, as the price is, so open trades can only make
+    ///      the room smaller. A pool without a holder, only the dead shares at most, starts with the depositor.
+    function _checkDepositor(address from, uint256 assets) internal view {
+        if (from == depositor) return;
+        uint256 cap = depositCap;
+        if (cap == 0 || totalSupply() <= DEAD_SHARES) revert NotDepositor();
+        if (assets > cap || navDeposit() > cap - assets) revert DepositCapReached();
+    }
 
     function _deposit(uint256 assets, address receiver, uint256 minShares) internal returns (uint256 shares) {
         if (assets == 0) revert ZeroAmount();
@@ -434,6 +474,11 @@ contract HousePool is IHousePool, ERC20, ReentrancyGuardTransient {
         }
         (_maxBudgetBps, _maxReservedBps, _exitFeeBps) = (maxBudgetBps, maxReservedBps, exitFeeBps);
         emit LimitsSet(maxBudgetBps, maxReservedBps, exitFeeBps);
+    }
+
+    function _setDepositCap(uint256 cap) internal {
+        depositCap = cap;
+        emit DepositCapSet(cap);
     }
 
     /// @dev The one maturity rule, shared by processQueue and maturedQueuePending.

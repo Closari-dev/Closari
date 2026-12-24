@@ -34,9 +34,10 @@ interface IHousePool {
     event WithdrawClaimed(address indexed receiver, uint256 assets);
     event LimitsSet(uint16 maxBudgetBps, uint16 maxReservedBps, uint16 exitFeeBps);
 
-    /// @notice Only the pool's depositor (HousePool.depositor()); `receiver` gets the shares.
+    /// @notice The pool's depositor (HousePool.depositor()) at any time, anybody else within HousePool.depositCap().
+    ///         `receiver` gets the shares.
     function deposit(uint256 assets, address receiver, uint256 minShares) external returns (uint256 shares);
-    /// @notice Anyone may relay it; `from` must be the pool's depositor.
+    /// @notice Anyone may relay it; `from` pays and must be allowed to deposit (see deposit).
     function depositWithAuthorization(
         address from,
         uint256 assets,
@@ -51,6 +52,7 @@ interface IHousePool {
     ) external returns (uint256);
     /// @notice Pays at once, less the exit fee. A payout USDG refuses reverts the whole call; nothing is deferred.
     function withdrawInstant(uint256 shares, address receiver, uint256 minAssets) external returns (uint256 assets);
+    /// @notice Shares worth HousePool.MIN_REQUEST or more; less leaves by withdrawInstant.
     function requestWithdraw(uint256 shares, address receiver) external returns (uint256 id);
     function processQueue(uint256 maxItems) external;
     /// @notice Anyone; pays `receiver` what refused queue payouts left owed to it. Nothing owed: returns. A transfer
