@@ -10,7 +10,7 @@ import {
   tieRule,
   volBpsOf,
 } from "./settings.ts";
-import { budgetGate, simulate, tradingOf } from "./simulate.ts";
+import { budgetGate, byDay, simulate, tradingOf } from "./simulate.ts";
 import type { Dataset, DayResult, Expected, Outcome } from "./types.ts";
 
 type Listed = DayResult & Exclude<Expected, { refused: string }>;
@@ -59,6 +59,8 @@ export type Section = {
   gates: Gate[];
   /** The markets that opened on the gates' stocks, and those of them that ended void for any reason. */
   voids: { markets: number; voided: number };
+  /** The simulated days, how many of them cost the pool money, and whether all of them together did. No amounts. */
+  simulated: { days: number; down: number; lossOnAverage: boolean };
   /** What the volatility model expects of the ABOVE markets, and whether the gate's limit is that rule alone. */
   ties: (TieRule & { isLimit: boolean; byStock: TieRow[] }) | null;
   /** For information: what the feed already gave when trading ended. */
@@ -223,7 +225,9 @@ function section(
 
   // One skilled trader on these days (simulate.ts). The gate asks for the budgets only.
   const trading = tradingOf(PROFILES[profile]);
-  const budget = budgetGate(simulate(d, PROFILES[profile], trading));
+  const simulated = simulate(d, PROFILES[profile], trading);
+  const budget = budgetGate(simulated);
+  const results = byDay(simulated).map((x) => x.result);
 
   const gates = [
     gate({
@@ -306,6 +310,11 @@ function section(
     voids: {
       markets: opened.length,
       voided: opened.filter((m) => typeof m.outcome !== "number").length,
+    },
+    simulated: {
+      days: results.length,
+      down: results.filter((x) => x < 0).length,
+      lossOnAverage: results.reduce((a, x) => a + x, 0) < 0,
     },
     ties: rule && { ...rule, isLimit, byStock: tieRows },
     decided: decidedAtHalt(d, profile, listed),
@@ -475,6 +484,16 @@ function voidSentence({ voids: { markets, voided } }: Section): string | null {
   return `${often} with the launch profile: ${voided} of ${markets} in this window. A void market has no winner. Its fees go back to the traders, and after a tie or a corporate action its shares pay their opening prices.`;
 }
 
+/** Others than the team may deposit, so the report says what the simulation of the launch profile found. The site, the API
+ *  and the MCP server show the same sentence. */
+function poolText({ simulated: { days, down, lossOnAverage } }: Section, id: string): string {
+  const starts =
+    "The team starts the pool, and others may add to it up to a cap. Whoever deposits can lose money, up to all of it: the pool takes the other side of every trade.";
+  if (days === 0) return `${starts} There is no simulation of the launch profile on this data.`;
+  const average = lossOnAverage ? ", and on average" : "";
+  return `${starts} In our simulation of ${days} past trading days with one skilled trader, the pool lost money on ${down} of the ${days} days${average}. The simulated trader sees every update of the price feed at once and trades each market whenever its price is off by more than the fee and the gas. To repeat it, with the dataset named at the end: \`bun run replay simulate ${id} launch\`. It is a simulation on days that are over and says nothing about other days.`;
+}
+
 /** How the limit for ties was found, for a profile whose limit is the rule alone. */
 function tieText({ ties }: Section): string[] {
   if (!ties?.isLimit) return [];
@@ -519,7 +538,7 @@ export function renderReport(r: Report): string {
       .join("\n"),
     ...r.sections.flatMap((s) => (s.profile === "launch" ? (voidSentence(s) ?? []) : [])),
     "A gate without data does not pass. Early closes are left out, because the keeper does not list them.",
-    "The team funds the pool. The pool's simulated result is not part of this report.",
+    ...r.sections.flatMap((s) => (s.profile === "launch" ? [poolText(s, source.dataset.id)] : [])),
   ];
   for (const s of r.sections)
     parts.push(
