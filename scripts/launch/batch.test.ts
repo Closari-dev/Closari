@@ -650,9 +650,7 @@ describe("the launch's own plan: 100 USDG and one market a stock", () => {
     );
     const text = words.join("\n");
     expect(text).toMatch(/NVDA: .* 3 USDG \(above\) and 3 USDG \(range\), listed\./);
-    expect(text).toContain(
-      "Markets of a day: one strike at the reference price, and no range.",
-    );
+    expect(text).toContain("Markets of a day: one strike at the reference price, and no range.");
     expect(text).not.toContain("1.5%");
     expect(words.at(-2)).toBe(
       "   - IN ALL: 3 USDG for each market of NVDA, TSLA, PLTR. A day has 3 markets and can cost the pool 9 USDG at most.",
