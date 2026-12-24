@@ -61,8 +61,12 @@ export const RELAY_UNCERTAIN =
 export const RELAY_IN_PROGRESS =
   "A relay of this intent may be in progress; check closari_get_intent_status again shortly; do not send a direct trade.";
 
+/** No tool here builds a deposit: what a depositor has to read and accept stands on the site's pool page. */
+export const DEPOSIT_ON_SITE =
+  "Deposits are made on the Closari site's pool page; no tool here builds one.";
+
 export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
-  GEO_BLOCKED: `This applies to buys and relays from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
+  GEO_BLOCKED: `This applies to buys, relays and pool deposits from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
   RATE_LIMITED: `A free API key raises the limit: create one with closari_create_api_key. ${APIKEY_USE}`,
   RELAY_DISABLED: DIRECT_INSTEAD,
   RELAY_ACCOUNT_CAP: DIRECT_INSTEAD,
@@ -79,6 +83,8 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
     "The network fee is above the relayer's cap now. Try again later, or build the trade again with mode direct and send it from the owner.",
   RELAY_DUPLICATE:
     "Check closari_get_intent_status for this intent; do not send a direct trade for the same purpose.",
+  WITHDRAW_REQUEST_TOO_SMALL:
+    "Use kind instant: it takes any amount, less the exit fee. min and value in the details are in units of 0.000001 USDG.",
   SIMULATION_REVERTED:
     "Read error in the details. PriceOutOfBounds or TradeTooLarge: the trade is too large for this market, so make it smaller; maxShares, when given, is the largest one in units of 0.000001 shares. Slippage: the price has moved, so quote again.",
   RECOVERY_UNSUPPORTED: `The tools that work in recovery mode: ${RECOVERY_TOOLS.join(", ")}.`,
@@ -224,7 +230,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   },
   closari_get_pool: {
     title: "House pool",
-    description: `The house pool: free and reserved USDG, both NAVs, NAV per share, limits, the withdrawal queue, the most the newest listed day can cost, and the measured pool return of the last 7 and 30 days. ${poolCopy.POOL_FUNDING} The pool can lose; no rate of growth is promised. A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it. The summary gives the delay in force.`,
+    description: `The house pool: its USDG, NAVs, limits and queue, whether it takes deposits, the most the newest listed day can cost, and its measured result over 7 and 30 days and since the launch. ${poolCopy.POOL_FUNDING} ${DEPOSIT_ON_SITE} ${poolCopy.LOSE_ALL} ${poolCopy.SIMULATION} A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it. The summary gives the delay in force.`,
   },
   closari_get_status: {
     title: "Status",

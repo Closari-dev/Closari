@@ -1,6 +1,6 @@
 // GET /v1/pool: the fields behind the pool page (return, the day's most loss, who funds it, delay in force).
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { housePoolAbi, poolCopy } from "@closari/core";
+import { housePoolAbi, poolCopy, poolMath } from "@closari/core";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { CONTRACTS, SCENARIO as S, seedFull } from "@closari/indexer/testing";
 import { type Address, decodeFunctionData, getAddress, type Hex } from "viem";
@@ -34,6 +34,7 @@ type Pool = {
     freezeFrom: number | null;
     reopensAfter: number | null;
     dayBudget: string | null;
+    entry: { assets: string; worth: string; fair: boolean };
   };
   queue: { minRequest: string | null };
   disclosure: poolCopy.PoolDisclosure;
@@ -246,7 +247,14 @@ describe.skipIf(noPg())("the pool page's fields", () => {
       const one = await get(seeded);
       expect(one.deposits.dayBudget).toBe(above.toString());
       expect(one.disclosure).toEqual(
-        poolCopy.poolDisclosure({ dayBudget: above, maxReservedBps: 4_000, delaySeconds: 3_600 }),
+        poolCopy.poolDisclosure({
+          dayBudget: above,
+          maxReservedBps: 4_000,
+          delaySeconds: 3_600,
+          exitFeeCapBps: 100,
+          reservedCapBps: 5_000,
+          minRequest: 10_000_000n,
+        }),
       );
       await seeded.sql`delete from config_events where block > 900000`;
     });
@@ -278,20 +286,27 @@ describe.skipIf(noPg())("the pool page's fields", () => {
     test("a deposit comes with its least shares, an exact approval and everything that has to be read", async () => {
       const { data: d } = await build(deposit("100000000"));
       // 100 USDG at 301,000 USDG for 300,000 shares.
-      expect([d?.expectedShares, d?.minShares]).toEqual(["99667774", "99169435"]);
+      const q = poolMath.depositQuote(await stubChain().pool(), 100_000_000n);
+      expect([d?.expectedShares, d?.worthAfter]).toEqual(["99667774", "99667884"]);
+      expect([d?.minShares, q.minShares > 98_990_000n]).toEqual([q.minShares.toString(), true]);
       const c = d?.call as { to: Address; data: Hex };
       expect(c.to).toBe(CONTRACTS.pool);
       expect(decodeFunctionData({ abi: housePoolAbi, data: c.data })).toEqual({
         functionName: "deposit",
-        args: [100_000_000n, S.alice, 99_169_435n],
+        args: [100_000_000n, S.alice, q.minShares],
       });
       expect(d?.approve).toMatchObject({ spender: CONTRACTS.pool, amount: "100000000" });
       const { points, accept } = d?.disclosure as poolCopy.PoolDisclosure;
       expect(points).toContain(poolCopy.LOSE_ALL);
       expect(points).toContain(poolCopy.SIMULATION);
       expect(accept).toBe(poolCopy.ACCEPT_RISK);
-      const own = await build(deposit("100000000", { minShares: "5", receiver: S.bob }));
-      expect(own.data?.minShares).toBe("5");
+      // The caller's own least number counts only when it is stricter.
+      const least = async (minShares: string) =>
+        (await build(deposit("100000000", { minShares, receiver: S.bob }))).data?.minShares;
+      expect([await least("5"), await least("99600000")]).toEqual([
+        q.minShares.toString(),
+        "99600000",
+      ]);
     });
 
     test("what the contract would refuse is refused before anything is signed, with the reason", async () => {
@@ -319,6 +334,45 @@ describe.skipIf(noPg())("the pool page's fields", () => {
       expect((await refusal(deposit("100000000"), poolWith({ depositCap: null })))[1]).toBe(
         "UPSTREAM_RPC",
       );
+    });
+
+    test("a price stretched by open trades is refused with its figures, and the pool answer shows it", async () => {
+      // 1,000 USDG into a pool of 200 whose best case and worst case lie 14 apart.
+      const stretched = poolWith({
+        totalSupply: 200_000_000n,
+        navInstant: 186_000_000n,
+        navDeposit: 200_000_000n,
+      });
+      const [status, code, details] = await refusal(deposit("1000000000"), stretched);
+      expect([status, code]).toEqual([409, "DEPOSIT_PRICE_STRETCHED"]);
+      expect(details).toMatchObject({ assets: "1000000000", leastWorth: "990000000" });
+      expect(Number((details as { worth: string }).worth)).toBeLessThan(990_000_000);
+      expect((await get(empty, stretched)).deposits.entry).toMatchObject({
+        assets: "100000000",
+        fair: false,
+      });
+      const calm = (await get(empty)).deposits.entry;
+      expect([calm.fair, calm.worth]).toEqual([true, "99667884"]);
+    });
+
+    test("an instant exit asks for 0.5% less than it pays now, unless the caller says otherwise", async () => {
+      const exit = { kind: "withdrawInstant", owner: S.alice, shares: "100000000" };
+      const { data: d } = await build(exit);
+      expect([d?.expectedAssets, d?.minAssets]).toEqual(["99750000", "99251250"]);
+      const args = decodeFunctionData({
+        abi: housePoolAbi,
+        data: (d?.call as { data: Hex }).data,
+      }).args;
+      expect(args).toEqual([100_000_000n, S.alice, 99_251_250n]);
+      expect((await build({ ...exit, minAssets: "7" })).data?.minAssets).toBe("7");
+      const down = stubChain({
+        pool: async () => {
+          throw new Error("no answer");
+        },
+      });
+      // Never an exit without protection; with the caller's own amount it needs no chain.
+      expect((await build(exit, down)).status).toBe(500);
+      expect((await build({ ...exit, minAssets: "7" }, down)).status).toBe(200);
     });
 
     test("the team's address: no cap and no minimum bind it, the freeze does", async () => {
@@ -354,7 +408,7 @@ describe.skipIf(noPg())("the pool page's fields", () => {
         { min: "10000000", value: "9999999" },
       ]);
       expect((await build(exit("requestWithdraw", "10000000"))).status).toBe(200);
-      expect((await build(exit("withdrawInstant", "1"))).status).toBe(200);
+      expect((await build(exit("withdrawInstant", "1000"))).status).toBe(200);
       // An exit is built whatever the deposits do, and without the chain.
       const down = stubChain({
         pool: async () => {
