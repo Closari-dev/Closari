@@ -36,15 +36,56 @@ export const QUEUE_RULE =
 /** Beside the tick. */
 export const ACCEPT_RISK = "I have read this. I can lose all of the money that I deposit.";
 
+/** `bps`: the pool's `maxReservedBps`, for all markets that are open together; null when not read. */
+export function dayLimit(bps: number | null): string {
+  return bps === null
+    ? "The contract limits what the open markets can use of the pool together; the limit could not be read now."
+    : `The open markets together can use at most ${bps / 100}% of the pool.`;
+}
+/** `delaySeconds`: the timelock's minDelay(); null when not read. */
+export function changesText(delaySeconds: number | null): string {
+  const what = "The team can change limits, budgets and price feeds";
+  if (delaySeconds === null)
+    return `${what} after it announces the change; how long it has to wait could not be read now.`;
+  return delaySeconds === 0
+    ? `${what} at once: there is no delay now.`
+    : `${what} ${durationText(delaySeconds)} after it announces the change.`;
+}
+
+/** The least deposit of anybody but the team, in USDG base units. A rule of the API and the site, not of the contract; the
+ *  API's POOL_MIN_DEPOSIT can set another one, which `/v1/pool` names. */
+export const MIN_DEPOSIT = 5_000_000n;
+/** The least deposit, and the least worth of a withdrawal request, which the contract sets. Null: not read. */
+export function minimumsText(
+  minDeposit: bigint | string,
+  minRequest: bigint | string | null,
+  exitFeeBps: number | null,
+): string {
+  const fee = exitFeeBps === null ? "its fee" : `its ${exitFeeBps / 100}% fee`;
+  const least =
+    minRequest === null
+      ? "A queued withdrawal has a least worth too, which could not be read now"
+      : `A queued withdrawal must be worth at least ${usdgText(BigInt(minRequest))} USDG at the current value`;
+  return `A deposit is at least ${usdgText(BigInt(minDeposit))} USDG. ${least}; whoever holds less leaves by the instant withdrawal, with ${fee}.`;
+}
+
 /** Raise it when a point changes its meaning, so that a kept consent can be told from one to the new text. */
 export const DISCLOSURE_VERSION = "2026-12-24";
 export type PoolDisclosure = { version: string; points: string[]; accept: string };
-export const poolDisclosure = (dayBudget: bigint | string | null): PoolDisclosure => ({
+/** The figures in force; null for each one that could not be read, and then the text says so. */
+export type DisclosureFigures = {
+  dayBudget: bigint | string | null;
+  maxReservedBps: number | null;
+  delaySeconds: number | null;
+};
+export const poolDisclosure = (f: DisclosureFigures): PoolDisclosure => ({
   version: DISCLOSURE_VERSION,
   points: [
     LOSE_ALL,
     SIMULATION,
-    dailyUse(dayBudget),
+    dailyUse(f.dayBudget),
+    dayLimit(f.maxReservedBps),
+    changesText(f.delaySeconds),
     CONTRACT_REVIEW,
     CLOSING,
     FREEZE_RULE,

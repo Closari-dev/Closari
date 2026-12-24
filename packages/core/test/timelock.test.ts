@@ -146,6 +146,12 @@ describe("a call of a proposal in words", () => {
     expect(of(C.pool, housePoolAbi, "setLimits", [200, 5_000, 50])).toBe(
       "Pool limits: at most 2% of the pool for one market and 50% for all open ones; exit fee 0.5%.",
     );
+    const cap = (x: bigint) => of(C.pool, housePoolAbi, "setDepositCap", [x]);
+    expect(cap(1_000_000_000n)).toBe(
+      "Deposits by everybody are open while the pool is worth up to 1,000 USDG with them.",
+    );
+    expect(cap(1_234_567_500_000n)).toContain("up to 1,234,567.5 USDG");
+    expect(cap(0n)).toBe("Only the treasury can deposit.");
     expect(of(C.factory, marketFactoryAbi, "setFees", [100, 300])).toBe(
       "Trading fee: 1%, and up to 3% more before the halt.",
     );
@@ -219,6 +225,11 @@ describe("a call of a proposal in words", () => {
     "Timelock.setRole": t("setRole", [A(9), 9n, true]),
     "StockTokenAllowList.setAsset": call(C.allowList, setAsset()),
     "HousePool.setLimits": call(C.pool, encoded(housePoolAbi, "setLimits", [500, 5_000, 25])),
+    // It lets more of other people's money in.
+    "HousePool.setDepositCap": call(
+      C.pool,
+      encoded(housePoolAbi, "setDepositCap", [1_000_000_000n]),
+    ),
     "FeeRouter.setTreasury": call(C.router, encoded(feeRouterAbi, "setTreasury", [A(0xee)])),
     "ExchangeCalendar.setSessions": call(
       C.calendar,
