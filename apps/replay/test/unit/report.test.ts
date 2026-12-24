@@ -180,12 +180,14 @@ describe("a gate passes only on data", () => {
     expect(text).toMatch(
       /- \*\*The launch profile:\*\* .* The limit of one gate was set after its result was seen\./,
     );
-    // A depositor reads what the simulation found, from the simulation itself, and no amount.
-    const { days, down, lossOnAverage } = launch.simulated;
-    expect([days, down > 0 && down < days]).toEqual([12, true]);
+    // Whoever deposits reads what the simulation found, from the simulation itself: SYNA, SYNB and SYNC at 3 USDG each.
+    const { atStake, base, others } = launch.simulated;
+    expect([base.days, base.down > 0 && base.down < 12, atStake]).toEqual([12, true, 9]);
+    expect(others.map((x) => x.days)).toEqual([12, 12, 12]);
     expect(text).toContain("Whoever deposits can lose money, up to all of it");
+    const mean = `${base.average < 0 ? "" : "it gained "}${Math.abs(base.average).toFixed(2)}`;
     expect(text).toContain(
-      `In our simulation of 12 past trading days with one skilled trader, the pool lost money on ${down} of the 12 days${lossOnAverage ? ", and on average" : ""}.`,
+      `the pool lost money on ${base.down} of the 12 days, and on average ${mean} USDG a day. At most 9 USDG a day were at stake`,
     );
     expect(text).toContain("`bun run replay simulate synthetic launch`");
     // Once, in the launch section: production has its fixed limit.
@@ -194,6 +196,24 @@ describe("a gate passes only on data", () => {
     expect(text).toContain("it only catches a large problem");
     expect(text).not.toMatch(/NaN|undefined|null|Infinity/);
     expect(text).toContain("| ABOVE at 1.5% |");
+  });
+
+  test("the sentence for whoever deposits, with the figures of the launch window", () => {
+    const r = structuredClone(BASE);
+    const day = (down: number, average: number) => ({ days: 30, down, average });
+    (r.sections[0] as Section).simulated = {
+      atStake: 9,
+      base: day(20, -1.374),
+      others: [day(21, -1.334), day(18, -1.245), day(21, -1.214)],
+    };
+    const text = renderReport(r);
+    // Word for word what the site, the API and the MCP server show.
+    expect(text).toContain(
+      "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDG a day.",
+    );
+    expect(text).toContain(
+      "the pool lost money on 18 to 21 of the 30 days, and it lost 1.21 to 1.33 USDG a day on average.",
+    );
   });
 
   test("a stock far above its expected ties is named, one near it is not", () => {

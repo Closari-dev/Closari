@@ -10,7 +10,14 @@ import {
   tieRule,
   volBpsOf,
 } from "./settings.ts";
-import { budgetGate, byDay, simulate, tradingOf } from "./simulate.ts";
+import {
+  budgetGate,
+  byDay,
+  type MarketResult,
+  simulate,
+  type Trading,
+  tradingOf,
+} from "./simulate.ts";
 import type { Dataset, DayResult, Expected, Outcome } from "./types.ts";
 
 type Listed = DayResult & Exclude<Expected, { refused: string }>;
@@ -48,6 +55,8 @@ export type StockRow = {
   above: { markets: number; ties: number };
   range: { markets: number; ties: number };
 };
+/** Simulated days, how many of them cost the pool money, and its result of an average day in USDG after its fees. */
+export type PoolDays = { days: number; down: number; average: number };
 export type TieRow = { ticker: string; markets: number; ties: number; expected: number };
 export type Section = {
   profile: Reported;
@@ -59,8 +68,8 @@ export type Section = {
   gates: Gate[];
   /** The markets that opened on the gates' stocks, and those of them that ended void for any reason. */
   voids: { markets: number; voided: number };
-  /** The simulated days, how many of them cost the pool money, and whether all of them together did. No amounts. */
-  simulated: { days: number; down: number; lossOnAverage: boolean };
+  /** The pool's result in the simulation, with the profile's own assumptions; for the launch profile with others too. */
+  simulated: { atStake: number; base: PoolDays; others: PoolDays[] };
   /** What the volatility model expects of the ABOVE markets, and whether the gate's limit is that rule alone. */
   ties: (TieRule & { isLimit: boolean; byStock: TieRow[] }) | null;
   /** For information: what the feed already gave when trading ended. */
@@ -174,6 +183,28 @@ const sessionOf = (d: Dataset, iso: string) =>
   d.sessions.find((s) => s.iso === iso) as calendar.Session;
 const bellOf = (d: Dataset, iso: string): number => sessionOf(d, iso).closeTs;
 
+/** What the simulation is repeated with, to show how much its result depends on what it assumes. */
+const OTHER_ASSUMPTIONS: Partial<Trading>[] = [
+  { gas: 0 },
+  { gas: 0.5 },
+  { noise: { multiple: 5, size: 1, seed: 1 } },
+];
+function poolDays(rows: readonly MarketResult[]): PoolDays {
+  const results = byDay(rows).map((x) => x.result);
+  const sum = results.reduce((a, x) => a + x, 0);
+  return {
+    days: results.length,
+    down: results.filter((x) => x < 0).length,
+    average: results.length === 0 ? 0 : sum / results.length,
+  };
+}
+/** The budgets of the day with the most of them: the most that the pool can lose on one day. */
+function dearestDay(rows: readonly MarketResult[]): number {
+  const days = new Map<string, number>();
+  for (const r of rows) days.set(r.iso, (days.get(r.iso) ?? 0) + r.budget);
+  return Math.max(0, ...days.values());
+}
+
 /** Beside the gate whose limit is `tieRule` alone. */
 const LIMIT_NOTE =
   "the limit was set on 2026-12-24, after this window's value was seen, see under the table";
@@ -227,7 +258,6 @@ function section(
   const trading = tradingOf(PROFILES[profile]);
   const simulated = simulate(d, PROFILES[profile], trading);
   const budget = budgetGate(simulated);
-  const results = byDay(simulated).map((x) => x.result);
 
   const gates = [
     gate({
@@ -312,9 +342,11 @@ function section(
       voided: opened.filter((m) => typeof m.outcome !== "number").length,
     },
     simulated: {
-      days: results.length,
-      down: results.filter((x) => x < 0).length,
-      lossOnAverage: results.reduce((a, x) => a + x, 0) < 0,
+      atStake: dearestDay(simulated),
+      base: poolDays(simulated),
+      others: (profile === "launch" ? OTHER_ASSUMPTIONS : []).map((change) =>
+        poolDays(simulate(d, PROFILES[profile], { ...trading, ...change })),
+      ),
     },
     ties: rule && { ...rule, isLimit, byStock: tieRows },
     decided: decidedAtHalt(d, profile, listed),
@@ -484,14 +516,29 @@ function voidSentence({ voids: { markets, voided } }: Section): string | null {
   return `${often} with the launch profile: ${voided} of ${markets} in this window. A void market has no winner. Its fees go back to the traders, and after a tie or a corporate action its shares pay their opening prices.`;
 }
 
+const cents = (x: number) => Math.abs(x).toFixed(2);
+const span = (a: string, b: string) => (a === b ? a : `${a} to ${b}`);
+
 /** Others than the team may deposit, so the report says what the simulation of the launch profile found. The site, the API
  *  and the MCP server show the same sentence. */
-function poolText({ simulated: { days, down, lossOnAverage } }: Section, id: string): string {
+function poolText({ simulated: { atStake, base, others } }: Section, id: string): string[] {
   const starts =
     "The team starts the pool, and others may add to it up to a cap. Whoever deposits can lose money, up to all of it: the pool takes the other side of every trade.";
-  if (days === 0) return `${starts} There is no simulation of the launch profile on this data.`;
-  const average = lossOnAverage ? ", and on average" : "";
-  return `${starts} In our simulation of ${days} past trading days with one skilled trader, the pool lost money on ${down} of the ${days} days${average}. The simulated trader sees every update of the price feed at once and trades each market whenever its price is off by more than the fee and the gas. To repeat it, with the dataset named at the end: \`bun run replay simulate ${id} launch\`. It is a simulation on days that are over and says nothing about other days.`;
+  if (base.days === 0)
+    return [`${starts} There is no simulation of the launch profile on this data.`];
+  const { days, down, average } = base;
+  const mean = `${average < 0 ? "" : "it gained "}${cents(average)} USDG a day`;
+  const downs = others.map((x) => x.down).sort(ascending);
+  const averages = others.map((x) => x.average).sort(ascending);
+  const [worst, best] = [averages[0] ?? 0, averages.at(-1) ?? 0];
+  const range =
+    best < 0
+      ? `it lost ${span(cents(best), cents(worst))} USDG a day on average`
+      : `its average day was between ${worst.toFixed(2)} and ${best.toFixed(2)} USDG`;
+  return [
+    `${starts} In our simulation of ${days} past trading days with one skilled trader, the pool lost money on ${down} of the ${days} days, and on average ${mean}. At most ${atStake} USDG a day were at stake: the budgets of a day's markets, whatever the size of the pool.`,
+    `The simulated trader sees every update of the price feed at once and trades each market whenever its price is off by more than the fee and the gas. With other assumptions (no cost for gas, 0.50 USDG for each trade, or random trades by others of five times the budgets) the pool lost money on ${span(String(downs[0]), String(downs.at(-1)))} of the ${days} days, and ${range}. To repeat it, with the dataset named at the end: \`bun run replay simulate ${id} launch\`. It is a simulation on days that are over and says nothing about other days.`,
+  ];
 }
 
 /** How the limit for ties was found, for a profile whose limit is the rule alone. */
@@ -538,7 +585,7 @@ export function renderReport(r: Report): string {
       .join("\n"),
     ...r.sections.flatMap((s) => (s.profile === "launch" ? (voidSentence(s) ?? []) : [])),
     "A gate without data does not pass. Early closes are left out, because the keeper does not list them.",
-    ...r.sections.flatMap((s) => (s.profile === "launch" ? [poolText(s, source.dataset.id)] : [])),
+    ...r.sections.flatMap((s) => (s.profile === "launch" ? poolText(s, source.dataset.id) : [])),
   ];
   for (const s of r.sections)
     parts.push(
