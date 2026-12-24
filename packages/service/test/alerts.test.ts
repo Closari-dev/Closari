@@ -244,8 +244,11 @@ describe("the sink's routing", () => {
     async (_, answer) => {
       const k = setup({ ALERT_WEBHOOK_URL: BOTH }, answer);
       k.sink.raise("reserved", null, "m");
+      const warnings = () => parsed(k.lines).filter((l) => l.level === "warn");
+      // The tries are timed. A busy machine needs longer for them, and a fifth one must not follow.
+      for (let i = 0; i < 200 && warnings().length < 4; i++) await Bun.sleep(10);
       await Bun.sleep(20);
-      const failed = parsed(k.lines).filter((l) => l.level === "warn");
+      const failed = warnings();
       expect(failed.map((l) => [l.msg, l.alert, l.error, l.attempt])).toEqual([
         ["alert webhook failed", "reserved", "TypeError", 1],
         ["alert webhook failed", "reserved", "TypeError", 2],
