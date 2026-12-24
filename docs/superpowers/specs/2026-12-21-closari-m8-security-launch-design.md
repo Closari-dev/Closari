@@ -93,7 +93,7 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D21 | Launch configuration | Calendar, assets (each with its `tieBandBps`), the template (no UP/DOWN), fees, bounties (close and batch), staking tiers, pool limits and listing bounty go through the timelock as one generated multisig batch, proposed and executed right after the deploy, before any outside money is in the contracts. Its last call sets the timelock's delay to 1 hour for the launch period. One later call sets the final 48 hours, once the launch is stable and at most 21 days after the setup | User decision, 2026-12-22: the launch must not take a week (was: 48 h from the start); amended by the Chainlink settlement design |
 | D22 | Parameters | All deploy and launch values come from a launch manifest kept outside the repository; the repository holds its schema and a placeholder example (§8.1). Code constants (fee split, halt, caps, windows) are asserted against the manifest's sign-off, never set | none |
 | D23 | Fresh multisigs | The deploy refuses unless each multisig has code, nonce 0, the manifest's owners and threshold (proposal 3-of-5 owner, 2-of-4 guardian) and no owner shared with the other | Backend §8 "fails if either multisig has been used" |
-| D24 | Pool opening | The team funds the pool (M9 H3, H4). One address may deposit, a constructor value of `HousePool`: the treasury multisig, unless the manifest names another. The guardian keeps listing paused until the pool holds the manifest's opening amount | User decision, 2026-12-23 (was: open deposits, 2026-12-22; before that a seed multisig) |
+| D24 | Pool opening | Since 2026-12-24 the pool takes deposits from everybody up to `pool.depositCap`, 10,000 USDG at the launch (settlement design C44). It is deployed closed; the owner opens it after the treasury's first deposits. Before that: the team funds the pool (M9 H3, H4). One address may deposit, a constructor value of `HousePool`: the treasury multisig, unless the manifest names another. The guardian keeps listing paused until the pool holds the manifest's opening amount | User decision, 2026-12-23 (was: open deposits, 2026-12-22; before that a seed multisig) |
 | D25 | Dry runs | CI: a 4663 fork at `latest` on the public RPC, the example manifest, stub multisigs, no broadcast to 4663, then the post-deploy and post-config checks. Before the real broadcast: the same run with the real manifest on a host that reaches 4663 | none |
 | D26 | Canary day | The Backend §11 one-day dry run is the public launch day itself, with small budgets: 3 USDG per market since 2026-12-24 (§8.1), before that 140 USDG in the small launch profile (was 50 USDG, which is under the factory's least liquidity and opens no market; each stock has its own least budget, §8.1). There is no separate day before the launch. Budgets rise through the timelock the same evening, one hour after the proposal, and only after every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn | Backend §11 M8 acceptance; amended by the Chainlink settlement design |
 | D27 | Production host | Amended 2026-12-21 by the user: production runs on the shared host and replaces the devnet there once it is validated; there is no dedicated host. The two never run together, and each keeps its data (`infra/shared-host/production`). The services run under a non-sudo service user with systemd hardening. Signed container images are deferred after launch; a deploy is a pinned commit with a frozen lockfile | Backend §10 containers |
@@ -340,7 +340,7 @@ and for RANGE markets, counted on the markets that have a winner, because no ear
 that ends in the tie zone; the rate over all markets stands beside it. It is information, not a gate. The report states each
 metric's sample size and which token-days lacked data.
 
-**The pool.** The team funds it and nobody else can deposit (M9 H3). The report shows the budget gate and says that the
+**The pool.** The team starts it, and others may deposit up to a cap (settlement design C44). The report shows the budget gate and says that the
 pool's simulated result is not part of it.
 
 ### 6.7 When data is missing
@@ -532,9 +532,11 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   | Opening amount | 100 USDG | 5,000 USDG |
   | No listing with less than | 60 USDG | 2,800 USDG |
   | Top up when under | 69 USDG, back to 100 | 4,060 USDG, back to 5,000 |
+  | Limit for all open markets | 2,000 bps | 5,000 bps |
+  | Deposits of others | up to 10,000 USDG in the whole pool, closed until the owner opens them | none |
   | Bounties: close, batch, listing | 0.02, 0.01, 0.01 USDG, from a fund of 5 USDG | 2, 1, 1 USDG |
 
-  Fees, pool limits, trading hours, volatilities, tie band and delays stay as they were. It needs the smallest market of one
+  Fees, the other pool limits, trading hours, volatilities, tie band and delays stay as they were. It needs the smallest market of one
   share (settlement design C42). The rules below hold for both; where they work out an amount, it is the one of the old
   profile. For 69 USDG the rule of "Opening amount" reads 3 / 5% + 9, and 3 / 5% + 6 = 66 for the last stock.
 - **Small launch profile** (the example until 2026-12-24): NVDA, TSLA and PLTR; strikes at ±1.5% and one RANGE market with edges at ±1.5%, so
@@ -542,7 +544,7 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   market and 5,000 bps for all open ones, both the contract's caps (M9 H10). AMD and MU join when the pool carries them (§8.7).
 - **What a day can cost.** A market never costs more than its budget, so the budgets of one day count: 1,260 of 5,000 USDG on the
   launch day, 25%. The contract holds a day at `maxReservedBps`, 5,000 at the launch, its cap. A limit of 20% stood here while
-  outsiders were to fund the pool; only the team does now (M9 H10).
+  outsiders were to fund the pool, went when only the team did (M9 H10), and is back since 2026-12-24 (settlement design C44).
 - **Least budget, per stock.** (The amounts are those of the old least liquidity of 100 shares. Since 2026-12-24 it is 1 share
   and every amount here is a hundredth: 3.92 USDG is enough for every market, and 0.70 USDG for one at even prices.)
   A market opens only when its liquidity reaches 100 shares, and that depends on its lowest
