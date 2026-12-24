@@ -19,20 +19,13 @@ export const poolBuild = proc({
       assets: zUint256,
       receiver: zAddress.optional(),
       minShares: zUint256.optional(),
-      slippageBps: z
-        .number()
-        .int()
-        .min(0)
-        .max(500)
-        .default(50)
-        .describe("Allowed change of the share price in bps when minShares is not given"),
     }),
     z.object({
       kind: z.literal("withdrawInstant"),
       owner: zAddress,
       shares: zUint256,
       receiver: zAddress.optional(),
-      minAssets: zUint256.default(0n),
+      minAssets: zUint256.optional().describe("Default: 0.5% below what the pool pays now"),
     }),
     z.object({
       kind: z.literal("requestWithdraw"),

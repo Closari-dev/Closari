@@ -181,8 +181,8 @@ describe("closari_build_trade", () => {
     );
     await s.close();
   });
-  test("the geofence hint names what the API builds: no pool deposit among it", () => {
-    expect(ERROR_HINTS.GEO_BLOCKED).toStartWith("This applies to buys and relays from");
+  test("the geofence hint names what the API refuses", () => {
+    expect(ERROR_HINTS.GEO_BLOCKED).toStartWith("This applies to buys, relays and pool deposits");
   });
 
   test("GEO_BLOCKED is plain (D7)", async () => {

@@ -1,12 +1,13 @@
-import { calendar, poolCopy } from "@closari/core";
+import { calendar, poolCopy, poolMath } from "@closari/core";
 import { tsParam } from "@closari/db";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
-import { dayBudget, depositState } from "../trade/deposits.ts";
+import { dayBudget, depositState, disclosureNow } from "../trade/deposits.ts";
 import { ok, proc } from "./registry.ts";
 
 const E6 = 1_000_000n;
 const DAY = 86_400;
+const ENTRY_SAMPLE = 100n * E6;
 type Snap = {
   nav_instant: string;
   nav_deposit: string;
@@ -151,6 +152,7 @@ export const poolGet = proc({
       const from = await settledAt(start);
       return !last || last.ts <= start ? null : returnBetween(from);
     };
+    const entry = poolMath.depositQuote(p, ENTRY_SAMPLE);
     const launchPrice = launch && nps(launch.nav, launch.supply);
     const [deposits, budget] = await Promise.all([
       depositState(sql, p, head.timestamp),
@@ -213,12 +215,14 @@ export const poolGet = proc({
         freezeFrom: deposits.freezeFrom,
         reopensAfter: deposits.reopensAfter,
         dayBudget: budget === null ? null : budget.toString(),
+        /** What 100 USDG would be worth right after a deposit now: less while open trades stretch the price. */
+        entry: {
+          assets: ENTRY_SAMPLE.toString(),
+          worth: entry.worth.toString(),
+          fair: entry.fair,
+        },
       },
-      disclosure: poolCopy.poolDisclosure({
-        dayBudget: budget,
-        maxReservedBps: p.limits.maxReservedBps,
-        delaySeconds: minDelay,
-      }),
+      disclosure: disclosureNow(p, budget, minDelay),
       // The team's own address, which the cap does not bind. Null: the read failed.
       funding: { depositor, note: poolCopy.POOL_FUNDING },
       timelock: { minDelaySeconds: minDelay },

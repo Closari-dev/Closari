@@ -17,6 +17,9 @@ export type PoolLiveRead = {
   owedTotal: bigint;
   /** The cap on the whole pool for deposits, 0 when they are closed; null when it could not be read. */
   depositCap: bigint | null;
+  /** How far the timelock can ever raise two limits (constants of the pool); null when they could not be read. */
+  reservedCapBps: number | null;
+  exitFeeCapBps: number | null;
   /** The least worth of a withdrawal request; null when it could not be read. */
   minRequest: bigint | null;
   /** When deposits freeze (unix seconds); null when no freeze is set. */
@@ -99,6 +102,8 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         freezeFrom,
         depositCap,
         minRequest,
+        reservedCap,
+        exitFeeCap,
         limits,
       ] = await Promise.all([
         p("freeCash"),
@@ -115,6 +120,8 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         // One of these figures must not take the rest of the answer with it.
         p("depositCap").catch(() => null),
         p("MIN_REQUEST").catch(() => null),
+        p("MAX_RESERVED_BPS_CAP").catch(() => null),
+        p("EXIT_FEE_BPS_CAP").catch(() => null),
         r<readonly [number, number, number]>(c.pool, housePoolAbi, "limits", [], number),
       ]);
       return {
@@ -131,6 +138,8 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         owedTotal,
         depositCap,
         minRequest,
+        reservedCapBps: reservedCap === null ? null : Number(reservedCap),
+        exitFeeCapBps: exitFeeCap === null ? null : Number(exitFeeCap),
         freezeFrom: freezeFrom === NO_FREEZE ? null : Number(freezeFrom),
         limits: {
           maxBudgetBps: Number(limits[0]),

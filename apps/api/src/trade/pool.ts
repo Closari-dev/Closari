@@ -1,8 +1,8 @@
-import { housePoolAbi, poolCopy } from "@closari/core";
+import { housePoolAbi, poolMath } from "@closari/core";
 import { type Address, encodeFunctionData, type Hex, isAddressEqual } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
-import { DEAD_SHARES, dayBudget, depositState, isFrozen } from "./deposits.ts";
+import { dayBudget, depositState, disclosureNow, isFrozen } from "./deposits.ts";
 import { usdgAbi } from "./usdg.ts";
 
 export type DepositInput = {
@@ -10,8 +10,8 @@ export type DepositInput = {
   from: Address;
   assets: bigint;
   receiver?: Address;
+  /** The caller's own least number of shares; it can only be stricter than the rule. */
   minShares?: bigint;
-  slippageBps: number;
 };
 export type PoolExitInput =
   | {
@@ -19,7 +19,7 @@ export type PoolExitInput =
       owner: Address;
       shares: bigint;
       receiver?: Address;
-      minAssets: bigint;
+      minAssets?: bigint;
     }
   | { kind: "requestWithdraw"; owner: Address; shares: bigint; receiver?: Address }
   | { kind: "claimWithdrawal"; receiver: Address };
@@ -34,11 +34,15 @@ const poolCall = (pool: Address, functionName: string, args: readonly unknown[])
 export async function buildExit(deps: Pick<ApiDeps, "contracts" | "chain">, i: PoolExitInput) {
   const { pool } = deps.contracts;
   switch (i.kind) {
-    case "withdrawInstant":
+    case "withdrawInstant": {
+      const { minAssets, ...quote } = await exitTerms(deps, i.shares, i.minAssets);
       return {
         kind: i.kind,
-        call: poolCall(pool, "withdrawInstant", [i.shares, i.receiver ?? i.owner, i.minAssets]),
+        call: poolCall(pool, "withdrawInstant", [i.shares, i.receiver ?? i.owner, minAssets]),
+        minAssets: minAssets.toString(),
+        ...quote,
       };
+    }
     case "requestWithdraw": {
       // An exit is built also when the chain cannot be read: then the contract is the one that refuses.
       const p = await deps.chain.pool().catch(() => null);
@@ -58,6 +62,19 @@ export async function buildExit(deps: Pick<ApiDeps, "contracts" | "chain">, i: P
     case "claimWithdrawal":
       return { kind: i.kind, call: poolCall(pool, "claimWithdrawal", [i.receiver]) };
   }
+}
+
+/** Without a least amount of the caller's own, one just below what the pool pays now: an exit is never left open. */
+async function exitTerms(deps: Pick<ApiDeps, "chain">, shares: bigint, own: bigint | undefined) {
+  const p = own === undefined ? await deps.chain.pool() : await deps.chain.pool().catch(() => null);
+  const q = p && poolMath.exitQuote(p, shares, p.limits.exitFeeBps);
+  const minAssets = own ?? q?.minAssets ?? 0n;
+  if (own === undefined && minAssets === 0n)
+    throw new ApiError("BAD_REQUEST", {
+      field: "shares",
+      issue: "too small to be protected by a least amount; give minAssets",
+    });
+  return { minAssets, expectedAssets: q ? q.assets.toString() : null };
 }
 
 /** A deposit: calldata with an exact approval. What the contract would refuse now is refused here, with the reason; what the
@@ -85,15 +102,16 @@ export async function buildDeposit(deps: ApiDeps, i: DepositInput) {
       freezeFrom: s.freezeFrom,
       reopensAfter: s.reopensAfter,
     });
-  let expected = 0n;
-  if (p.totalSupply === 0n) expected = i.assets - DEAD_SHARES;
-  else if (p.navDeposit > 0n) expected = (i.assets * p.totalSupply) / p.navDeposit;
-  const minShares = i.minShares ?? (expected * (10_000n - BigInt(i.slippageBps))) / 10_000n;
-  if (expected <= 0n || minShares === 0n)
-    throw new ApiError("BAD_REQUEST", {
-      field: "assets",
-      issue: "too small to be protected by a least number of shares",
+  const q = poolMath.depositQuote(p, i.assets);
+  // Somebody can push the open markets' prices, wait for a deposit and sell the push back at the depositor's cost.
+  if (!q.fair)
+    throw new ApiError("DEPOSIT_PRICE_STRETCHED", {
+      assets: i.assets.toString(),
+      worth: q.worth.toString(),
+      leastWorth: ((i.assets * poolMath.MIN_ENTRY_BPS) / 10_000n).toString(),
+      reopensAfter: s.reopensAfter,
     });
+  const minShares = i.minShares && i.minShares > q.minShares ? i.minShares : q.minShares;
   const allowance = deps.client
     ? await deps.client.readContract({
         address: usdg,
@@ -116,12 +134,10 @@ export async function buildDeposit(deps: ApiDeps, i: DepositInput) {
             amount: i.assets.toString(),
           }
         : null,
-    expectedShares: expected.toString(),
+    expectedShares: q.shares.toString(),
     minShares: minShares.toString(),
-    disclosure: poolCopy.poolDisclosure({
-      dayBudget: await dayBudget(deps.sql),
-      maxReservedBps: p.limits.maxReservedBps,
-      delaySeconds,
-    }),
+    /** What those shares are worth for a withdrawal right after the deposit, before the exit fee. */
+    worthAfter: q.worth.toString(),
+    disclosure: disclosureNow(p, await dayBudget(deps.sql), delaySeconds),
   };
 }

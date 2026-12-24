@@ -117,7 +117,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       const open: [string, unknown][] = [
         ["/v1/claims/build", { account: S.bob }],
         ["/v1/pool/build", { kind: "withdrawInstant", owner: S.lp, shares: "1000000" }],
-        ["/v1/pool/build", { kind: "requestWithdraw", owner: S.lp, shares: "1000000" }],
+        ["/v1/pool/build", { kind: "requestWithdraw", owner: S.lp, shares: "10000000" }],
         ["/v1/pool/build", { kind: "claimWithdrawal", receiver: S.lp }],
       ];
       for (const [path, body] of open)

@@ -264,7 +264,7 @@ describe("ApiClient failures (spec D7, D16, D19)", () => {
     expect(r2.calls.length).toBe(2);
   });
   test("the code catalogue lists the M5a codes and the new relay codes (D28)", () => {
-    expect(API_CODES.length).toBe(27); // AWAITING_OPEN left with UP/DOWN (Chainlink settlement spec C11)
+    expect(API_CODES.length).toBe(33); // AWAITING_OPEN left with UP/DOWN (Chainlink settlement spec C11)
     for (const c of ["RELAY_OWNER_CONTRACT", "RELAY_GAS_LIMIT", "RELAY_FEE_CAP", "INTERNAL"])
       expect(API_CODES as readonly string[]).toContain(c);
   });

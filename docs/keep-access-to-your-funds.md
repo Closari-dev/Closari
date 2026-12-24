@@ -16,7 +16,7 @@ Two roles can act on the contracts: the timelock, held by a multisig, and the gu
 
 Closari runs on Robinhood Chain (chain id 4663). Use an RPC for that chain.
 
-**The guardian** (`MarketFactory`, `onlyGuardian`) belongs to the same team that funds the pool. It can void a market before its trading ends, at average prices, as the list says; Closari publishes every such void with its reason in [the list of guardian voids](guardian-voids.md).
+**The guardian** (`MarketFactory`, `onlyGuardian`) belongs to the Closari team, which has its own money in the pool. It can void a market before its trading ends, at average prices, as the list says; Closari publishes every such void with its reason in [the list of guardian voids](guardian-voids.md).
 
 - `guardianVoid(market, reasonHash)` voids one market, and only before that market's trading ends (`haltTs`, when that day's US session opens, 9:30 ET). After that it reverts. A guardian void is meant for an unscheduled closure, but the contract does not check the reason: it stores only a hash of it in the `GuardianVoided` event. Positions in a voided market are paid at the market's void prices, not at 1 USDG per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. If a window has zero length (a void in the block of the listing), every outcome pays the outcome's starting price when the market was listed (its prior). The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
 - `setListingPaused(bool)` stops new listings. Markets already listed keep trading and settling.
@@ -59,7 +59,7 @@ Every function below is on a contract you can call from any wallet. None needs C
 
 Notes.
 
-- The house pool takes deposits from the team's address only (`depositor()` on the pool). Whoever holds pool shares can leave as the table shows.
+- **The house pool.** Anybody can deposit USDG while deposits are open: `depositCap()` on the pool is the most that the whole pool may be worth with a new deposit, and 0 means closed. The Closari team's own address (`depositor()`) is not bound by it. The team can close deposits at once. It cannot stop a withdrawal. You can lose what you deposit, up to all of it: the pool takes the other side of every trade. Two ways lead out, as the table shows. `withdrawInstant` takes any amount and pays at once, less the exit fee, as far as the pool's free cash covers it. `requestWithdraw` has no fee and takes only shares that are worth at least `MIN_REQUEST()` at the current value (10 USDG); smaller holdings leave by the instant withdrawal. The site and the API ask for a deposit of at least 5 USDG; the contract does not.
 - From a market's halt until its result after the close, its shares can be neither sold nor claimed. That is about 6.5 hours on a full session day. If nobody settles the day, the safety nets below give the result.
 - Shares in a market are tied to the address that bought them. `claim(account)` can be sent by anyone, but the USDG always goes to `account`.
 - Contract amounts are in base units. USDG and pool shares have 6 decimals, so 1 pool share is `1000000`. The staked token has the decimals its own `decimals()` reports.

@@ -1,7 +1,7 @@
 // Whether the pool takes a deposit now, as HousePool decides it: closed (a cap of 0, or nobody holds shares yet), frozen (a
 // traded market is open and its freeze has started), full (the pool is worth its cap), or open. The team's address is
 // bound by the freeze only.
-import { settlement } from "@closari/core";
+import { poolCopy, poolMath, settlement } from "@closari/core";
 import type { Sql } from "@closari/db";
 import type { PoolLiveRead } from "../chain.ts";
 
@@ -16,9 +16,6 @@ export type DepositState = {
   reopensAfter: number | null;
 };
 
-/** HousePool mints this many shares to nobody in the opening deposit, which is the team's. */
-export const DEAD_SHARES = 1_000n;
-
 export const isFrozen = (p: Pick<PoolLiveRead, "freezeFrom">, now: number): boolean =>
   p.freezeFrom !== null && now >= p.freezeFrom;
 
@@ -32,7 +29,7 @@ export async function depositState(
   const room = cap === null ? null : cap > p.navDeposit ? cap - p.navDeposit : 0n;
   let status: DepositState["status"] = "open";
   if (cap === null) status = null;
-  else if (cap === 0n || p.totalSupply <= DEAD_SHARES) status = "closed";
+  else if (cap === 0n || p.totalSupply <= poolMath.DEAD_SHARES) status = "closed";
   else if (isFrozen(p, now)) status = "frozen";
   else if (room === 0n) status = "full";
   let reopensAfter: number | null = null;
@@ -44,6 +41,21 @@ export async function depositState(
   }
   return { status, cap, room, freezeFrom, reopensAfter };
 }
+
+/** The disclosure with the figures in force. */
+export const disclosureNow = (
+  p: Pick<PoolLiveRead, "limits" | "reservedCapBps" | "exitFeeCapBps" | "minRequest">,
+  budget: bigint | null,
+  delaySeconds: number | null,
+): poolCopy.PoolDisclosure =>
+  poolCopy.poolDisclosure({
+    dayBudget: budget,
+    maxReservedBps: p.limits.maxReservedBps,
+    delaySeconds,
+    exitFeeCapBps: p.exitFeeCapBps,
+    reservedCapBps: p.reservedCapBps,
+    minRequest: p.minRequest,
+  });
 
 /** What the markets of one day can use of the pool, by the settings that count for the next listing: for each listed stock
  *  one budget a strike, and one for the range when there is one. Null while no template or stock is known. */
