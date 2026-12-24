@@ -20,14 +20,16 @@ import {
 import type { CompleteManifest } from "./input.ts";
 import { type LaunchManifest, loadManifest, manifestProblems } from "./manifest.ts";
 import { predict } from "./predict.ts";
-import { EXAMPLE_PATH, type RawManifest, syntheticManifest } from "./testing.ts";
+import { EXAMPLE_PATH, larger, type RawManifest, syntheticManifest } from "./testing.ts";
 
 const HASH = "b2".repeat(32); // the report that the synthetic manifest signs
 const TREE = "7e".repeat(20);
 /** Accounts as real ones look: a made-up one is refused in the prediction. */
 const real = (nonce: bigint) => getContractAddress({ from: `0x${"11".repeat(20)}`, nonce });
+/** The larger plan, which has every kind of market. */
 const manifest = (change: (raw: RawManifest) => void = () => {}) =>
   syntheticManifest((raw) => {
+    larger(raw);
     raw.deployer = real(1n);
     raw.clsr.stakingDeployer = real(2n);
     change(raw);
@@ -79,6 +81,26 @@ describe("before the deploy", () => {
     expect(passed).toBe(true);
     expect(lines.at(-1)).toBe("nothing speaks against going on");
     expect(lines).toContain("needed later, not for the launch day:");
+  });
+
+  test("the launch's own plan passes with a replay of its one market a stock, and needs nothing later", async () => {
+    const small = syntheticManifest((raw) => {
+      raw.deployer = m.deployer;
+      raw.clsr.stakingDeployer = m.clsr.stakingDeployer;
+    }) as CompleteManifest;
+    const report30 = (template: Partial<Report["json"]["sections"][number]>) =>
+      replay((json) => {
+        Object.assign(json.sections[0] as object, template);
+      });
+    const own = { strikeBps: [0], edgeBps: [], budget: "3000000" };
+    const { lines, passed } = report(
+      await offlineFindings(world({ manifest: small, reports: [report30(own)] })),
+    );
+    expect(lines.filter((l) => l.startsWith("  "))).toEqual([]);
+    expect(passed).toBe(true);
+    expect(lines).not.toContain("needed later, not for the launch day:");
+    const other = await offlineFindings(world({ manifest: small }));
+    expect(open(other).map((f) => f.item)).toEqual(["replay"]);
   });
 
   test("the example is refused with every value that is missing", async () => {
@@ -274,6 +296,12 @@ describe("before listing starts", () => {
     expect(await marketsProblem(feed(1_200_000_000n), m)).toContain(
       "NVDA at 12 USD does not open every market: lower its tick",
     );
+  });
+
+  test("a market at the price of the listing opens at any price", async () => {
+    const small = syntheticManifest() as CompleteManifest;
+    for (const price of [18_812_000_000n, 1_200_000_000n, 5_012_345_678n])
+      expect(await marketsProblem(feed(price), small)).toBeNull();
   });
 
   test("the second provider has the same chain", async () => {

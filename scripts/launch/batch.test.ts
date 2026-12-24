@@ -42,7 +42,7 @@ import type { ChainConfig } from "./chain-config.ts";
 import { misplacedFiles, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
 import { outOfOrder } from "./make-batch.ts";
-import { dayNeeds, poolAdvice } from "./pool-level.ts";
+import { dayNeeds, poolAdvice, tradedMarkets } from "./pool-level.ts";
 import {
   LOG_SPAN,
   noteProposal,
@@ -56,7 +56,13 @@ import {
 } from "./post-config.ts";
 import { predict } from "./predict.ts";
 import { fileOf, pinnedStocks, readBatchFile } from "./read.ts";
-import { completeJson, type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
+import {
+  larger,
+  completeJson as launchJson,
+  syntheticManifest as launchManifest,
+  type RawManifest,
+  synthetic,
+} from "./testing.ts";
 import { makeTry, parseTry, tryCalls, trySteps } from "./try-safe.ts";
 import {
   reasonHash,
@@ -67,6 +73,14 @@ import {
   voidSteps,
 } from "./void.ts";
 import type { Transaction } from "./words.ts";
+
+/** Most cases use the larger plan, which has every kind of market; the launch's own plan has cases of its own. */
+const completeJson = (): RawManifest => larger(launchJson());
+const syntheticManifest = (change: (raw: RawManifest) => void = () => {}) =>
+  launchManifest((raw) => {
+    larger(raw);
+    change(raw);
+  });
 
 const address = (byte: number) => synthetic(byte) as Address;
 const manifest = (change?: (raw: RawManifest) => void) =>
@@ -612,6 +626,70 @@ describe("the pool's money", () => {
     expect(fund.from).toEqual({ role: "owner", address: address(0x21) });
     const bounties = make({ name: "bounties" }, chain(), other);
     expect(bounties.from).toEqual({ role: "treasury", address: treasury.address });
+  });
+});
+
+describe("the launch's own plan: 100 USDG and one market a stock", () => {
+  const small = launchManifest() as CompleteManifest;
+  const state = (pool: Partial<ChainState["pool"]> = {}) =>
+    chain({ config: configured(small), pool: { ...TESTED, ...pool } });
+
+  test("the setup has one strike, no range and 3 USDG a market", () => {
+    const { words } = make(
+      { name: "setup" },
+      chain({ delay: 0n, pool: EMPTY, config: null }),
+      small,
+    );
+    const text = words.join("\n");
+    expect(text).toMatch(/NVDA: .* 3 USDG \(above\) and 3 USDG \(range\), listed\./);
+    expect(text).toMatch(/Markets of a day: strikes at .*0%/);
+    expect(text).not.toContain("1.5%");
+    expect(text).toContain("Bounties: 0.02 USDG for settling a close, 0.01 USDG");
+    expect(text).toContain("Bounty for listing: 0.01 USDG.");
+  });
+
+  test("the test deposit of 10 USDG is a part of the 100, and the rest makes it up", () => {
+    expect(make({ name: "test-deposit" }, state(EMPTY), small).words[1]).toContain(
+      "10 USDG go into",
+    );
+    const [, deposit] = decoded(make({ name: "fund" }, state(), small).transactions);
+    expect(deposit?.args[0]).toBe(100_000_000n - TESTED.navInstant);
+    const [, bounties] = decoded(make({ name: "bounties" }, state(), small).transactions);
+    expect(bounties?.args).toEqual([5_000_000n]);
+  });
+
+  test("one traded market or several", () => {
+    expect([1n, 3n].map(tradedMarkets)).toEqual([
+      "the traded market goes",
+      "all 3 traded markets go",
+    ]);
+  });
+
+  test("equal budgets for both phases leave nothing to raise", () => {
+    expect(() => make({ name: "budgets", budgets: "launch" }, state(), small)).toThrow(
+      "nothing changes",
+    );
+    expect(() => make({ name: "correct", budgets: "launch" }, state(), small)).toThrow(
+      "nothing changes",
+    );
+  });
+
+  test("the marks are 69 and 60 USDG, and the pool is filled up to 100", () => {
+    const needs = dayNeeds(configured(small));
+    expect(needs).toEqual({ needed: 69_000_000n, least: 60_000_000n });
+    const says = (holds: bigint, change: Partial<Parameters<typeof poolAdvice>[0]> = {}) => {
+      const level = { freeCash: holds, reserved: 0n, worst: holds, waits: false, queued: 0n };
+      return poolAdvice({ ...level, paused: false, ...change }, needs, 100_000_000n);
+    };
+    expect(says(100_000_000n)).toBe(
+      "nothing to do: the pool holds 100 USDG, and 69 USDG are enough",
+    );
+    expect(says(69_000_000n)).toStartWith("nothing to do");
+    expect(says(68_990_000n)).toMatch(/^Top up 32 USDG: the pool holds 68\.99 USDG.*--top-up 32$/);
+    expect(says(59_990_000n)).toMatch(/^NO DAY CAN BE LISTED below 60 USDG\. Top up 41 USDG/);
+    // With a listed day the budgets count, and the amount is the same.
+    const listed = { freeCash: 59_990_000n, reserved: 9_000_000n, worst: 59_990_000n };
+    expect(says(68_990_000n, listed)).toBe(says(68_990_000n));
   });
 });
 

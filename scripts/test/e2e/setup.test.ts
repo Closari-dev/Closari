@@ -29,11 +29,13 @@ import { postConfig } from "../../launch/post-config.ts";
 import { type Addresses, CONTRACTS_DIR, predict } from "../../launch/predict.ts";
 import { readBatchFile } from "../../launch/read.ts";
 import { askSafe, hashLines, SAFE_VERSIONS } from "../../launch/safe-tx.ts";
-import { completeJson, type RawManifest } from "../../launch/testing.ts";
+import { larger, completeJson as launchJson, type RawManifest } from "../../launch/testing.ts";
 import { makeTry, tryCalls } from "../../launch/try-safe.ts";
 import type { Transaction } from "../../launch/words.ts";
 import { built, type Local, type Multisig, startLocal4663, without } from "./chain.ts";
 
+/** The larger plan: every kind of market, and budgets that rise. The rehearsal (dry-run.test.ts) has the launch's own. */
+const completeJson = (): RawManifest => larger(launchJson());
 const PORT = 18615;
 const MINUTES = 60_000;
 const USDG = PINNED.usdg.address;

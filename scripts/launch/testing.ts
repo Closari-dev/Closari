@@ -66,6 +66,20 @@ export const exampleJson = (): RawManifest => JSON.parse(readFileSync(EXAMPLE_PA
 /** A complete manifest as JSON, with no $CLSR yet (a valid launch order, M8 spec §8.1). */
 export const completeJson = (): RawManifest => merge(exampleJson(), FILLED);
 
+/**
+ * The larger plan that a growing pool can come to: 5,000 USDG, two strikes and three buckets a stock, 140 USDG a market and
+ * 250 later. The tools read the sizes from the manifest and the chain, so everything has to work with both plans.
+ */
+export function larger(raw: RawManifest): RawManifest {
+  raw.template = { strikeBps: [-150, 150], edgeBps: [-150, 150] };
+  raw.canary = { budgetAbove: "140000000", budgetRange: "140000000" };
+  for (const asset of Object.values(raw.assets) as RawManifest[])
+    Object.assign(asset, { budgetAbove: "250000000", budgetRange: "250000000" });
+  Object.assign(raw.pool, { openingAmount: "5000000000", bountyFund: "300000000" });
+  raw.bounties = { close: "2000000", batch: "1000000", listing: "1000000" };
+  return raw;
+}
+
 /** A manifest with every date moved to the launch day `iso`: set up on the day before, as for a launch on a Monday. */
 export function movedTo(raw: RawManifest, iso: string): RawManifest {
   const day = calendar.dayIdOf(iso);

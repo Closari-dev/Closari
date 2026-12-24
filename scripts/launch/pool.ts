@@ -11,8 +11,10 @@ export type Template = { strikeBps: readonly number[]; edgeBps: readonly number[
 export type Budgets = { budgetAbove: bigint; budgetRange: bigint };
 export type Limits = { maxBudgetBps: number; maxReservedBps: number };
 
-/** Budgets for a pool size are given in whole steps of 10 USDG. */
-const BUDGET_STEP = 10_000_000n;
+/** Budgets for a pool size are given in round amounts: steps of 10 USDG from 100 on, of 1 from 10 on, and of 0.1 below. */
+const FINE_STEP = 100_000n;
+const stepOf = (budget: bigint): bigint =>
+  budget >= 100_000_000n ? 10_000_000n : budget >= 10_000_000n ? 1_000_000n : FINE_STEP;
 const CENT = 10_000n;
 
 /** An amount with 6 decimals, without the zeros at its end. */
@@ -106,7 +108,7 @@ type Offer = {
   limits: Limits;
   /** The stocks by ticker, in the order in which they join, each with its volatility. */
   vols: Record<string, number>;
-  /** The budget per market; without it, the largest, in whole steps, with which the pool carries `least` stocks. */
+  /** The budget per market; without it, the largest round one with which the pool carries `least` stocks. */
   budget?: bigint;
   least?: number;
 };
@@ -126,13 +128,14 @@ export function poolCarries(
     return largest([afterWorstDay, forLastStock]) <= pool;
   };
   // The need rises with the budget: halve the range of steps until the largest one that fits is left.
-  let [steps, tooMany] = [0n, pool / BUDGET_STEP + 1n];
+  let [steps, tooMany] = [0n, pool / FINE_STEP + 1n];
   while (tooMany - steps > 1n) {
     const middle = (steps + tooMany) / 2n;
-    if (fits(middle * BUDGET_STEP, least)) steps = middle;
+    if (fits(middle * FINE_STEP, least)) steps = middle;
     else tooMany = middle;
   }
-  const budget = wanted ?? steps * BUDGET_STEP;
+  const most = steps * FINE_STEP;
+  const budget = wanted ?? most - (most % stepOf(most));
   const opens = (vol: number) => {
     const { budgetAbove, budgetRange } = leastBudgets(template, vol);
     return budgetAbove <= budget && budgetRange <= budget;

@@ -20,13 +20,13 @@
     "rampMaxBps": 250,
     "launchPeriod": { "baseFeeBps": 25, "endDate": "2027-01-11" }
   },
-  "bounties": { "close": "2000000", "batch": "1000000", "listing": "1000000" },
+  "bounties": { "close": "20000", "batch": "10000", "listing": "10000" },
   "pool": {
     "limits": { "maxBudgetBps": 500, "maxReservedBps": 5000, "exitFeeBps": 25 },
-    "openingAmount": "5000000000",
-    "bountyFund": "300000000"
+    "openingAmount": "100000000",
+    "bountyFund": "5000000"
   },
-  "template": { "strikeBps": [-150, 150], "edgeBps": [-150, 150] },
+  "template": { "strikeBps": [0], "edgeBps": [] },
   "assets": {
     "NVDA": {
       "token": "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
@@ -34,8 +34,8 @@
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 300,
-      "budgetAbove": "250000000",
-      "budgetRange": "250000000"
+      "budgetAbove": "3000000",
+      "budgetRange": "3000000"
     },
     "TSLA": {
       "token": "0x322f0929c4625ed5bad873c95208d54e1c003b2d",
@@ -43,8 +43,8 @@
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 380,
-      "budgetAbove": "250000000",
-      "budgetRange": "250000000"
+      "budgetAbove": "3000000",
+      "budgetRange": "3000000"
     },
     "PLTR": {
       "token": "0x894e1ec2d74ffe5aef8dc8a9e84686accb964f2a",
@@ -52,12 +52,12 @@
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 410,
-      "budgetAbove": "250000000",
-      "budgetRange": "250000000"
+      "budgetAbove": "3000000",
+      "budgetRange": "3000000"
     }
   },
   "calendar": { "quarters": ["2026Q4", "2027Q1"] },
-  "canary": { "budgetAbove": "140000000", "budgetRange": "140000000" },
+  "canary": { "budgetAbove": "3000000", "budgetRange": "3000000" },
   "signoffs": {
     "feeSplit": { "poolBps": 8000, "treasuryBps": 1000, "bountyBps": 500, "builderBps": 500, "by": "REPLACE", "date": "REPLACE" },
     "halt": { "at": "open", "by": "REPLACE", "date": "REPLACE" },
@@ -87,10 +87,10 @@
       "perAccountDay": 20,
       "dailyMax": 500,
       "maxGas": 600000,
-      "dailyGasWei": "5000000000000000",
-      "fundingWei": "10000000000000000"
+      "dailyGasWei": "500000000000000",
+      "fundingWei": "1000000000000000"
     },
-    "keeper": { "fundingWei": "100000000000000000", "spareFundingWei": null }
+    "keeper": { "fundingWei": "3000000000000000", "spareFundingWei": null }
   },
   "launchDate": "2026-12-28"
 }

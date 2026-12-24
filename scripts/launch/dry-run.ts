@@ -33,6 +33,7 @@ import {
   type Abi,
   type Address,
   encodeAbiParameters,
+  formatUnits,
   type Hex,
   keccak256,
   maxUint256,
@@ -40,11 +41,13 @@ import {
   toHex,
 } from "viem";
 import { cutAfter, type Local, type Multisig, startLocal4663 } from "../test/e2e/chain.ts";
-import { type BuilderFile, callOf } from "./batch.ts";
+import { type BuilderFile, budgetOf, callOf } from "./batch.ts";
 import { FILES, LOCAL_DEPLOYED_PATH, notedPath } from "./files.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
 import { runCommand } from "./open.ts";
+import { largest, poolNeeded } from "./pool.ts";
+import { tradedMarkets } from "./pool-level.ts";
 import { CONTRACTS_DIR, predict, predictedPath } from "./predict.ts";
 import { startRelay } from "./relay.ts";
 import { complain, say } from "./terminal.ts";
@@ -90,15 +93,35 @@ export const packedRound = (answer: bigint, observed: bigint, recorded: bigint):
 export const roundSlot = (round: bigint, slot: bigint): Hex =>
   keccak256(encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [round, slot]));
 
-export type WriteRound = (node: Local, feed: Address, at: bigint) => Promise<void>;
+export type WriteRound = (node: Local, feed: Address, at: bigint, moveBps: number) => Promise<void>;
+/** A price that has moved by `bps`. */
+export const moved = (price: bigint, bps: number): bigint =>
+  (price * BigInt(10_000 + bps)) / 10_000n;
 /**
- * Gives a feed's newest round a new time, as if the feed had written its price at `at`: a copy of the chain gets no rounds of
- * its own. The place of the round is looked for, never assumed: a slot counts only if it holds exactly what the feed answers.
+ * How far the price moves on the launch day, in bps: a copy of the chain gets no new prices, and a market whose strike is the
+ * price at the listing would always void as a tie. It ends three tie bands away from every strike and edge of the template, a
+ * distance that the rounding of strikes does not use up.
+ */
+export function dayMove(
+  { strikeBps, edgeBps }: CompleteManifest["template"],
+  bandBps: number,
+): number {
+  const lines = [...strikeBps, ...edgeBps];
+  const isFar = (bps: number) => lines.every((line) => Math.abs(bps - line) >= 3 * bandBps);
+  let bps = 0;
+  while (!isFar(bps)) bps += bandBps;
+  return bps;
+}
+/**
+ * Gives a feed's newest round a new time, as if the feed had written its price at `at`, moved by `moveBps`: a copy of the
+ * chain gets no rounds of its own. The place of the round is looked for, never assumed: a slot counts only if it holds
+ * exactly what the feed answers.
  */
 export async function writeRound(
   node: Pick<Local, "client" | "test">,
   feed: Address,
   at: bigint,
+  moveBps = 0,
 ): Promise<void> {
   const read = { address: feed, abi: feedAbi } as const;
   const aggregator = await node.client.readContract({ ...read, functionName: "aggregator" });
@@ -109,10 +132,11 @@ export async function writeRound(
   for (let slot = 0n; slot < 64n; slot++) {
     const index = roundSlot(round, slot);
     if ((await node.client.getStorageAt({ address: aggregator, slot: index })) !== now) continue;
-    const value = packedRound(answer, at - 13n, at);
+    const price = moved(answer, moveBps);
+    const value = packedRound(price, at - 13n, at);
     await node.test.setStorageAt({ address: aggregator, index, value });
     const [sameId, sameAnswer, , updatedAt] = await latest();
-    if (sameId === id && sameAnswer === answer && updatedAt === at) return;
+    if (sameId === id && sameAnswer === price && updatedAt === at) return;
     throw new Error(`the feed ${feed} does not answer with the round that was written`);
   }
   throw new Error(`the newest round of the feed ${feed} is not where its aggregator keeps rounds`);
@@ -308,7 +332,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     const { addresses: a } = predict(m.deployer, m.clsr.stakingDeployer);
     const depositor = depositorOf(m);
 
-    await stage("Before Sunday: every signer tries a practice Safe", async () => {
+    await stage("Optional, before Sunday: every signer tries a practice Safe", async () => {
       for (const role of roles) {
         const { owners, threshold } = m.multisigs[role];
         const safe = await copy.makeSafe({ owners, threshold }, { version: PRACTICE[role] });
@@ -450,7 +474,11 @@ export async function dryRun(options: DryRun): Promise<void> {
       expects(await bun("post-config"), "nothing to do");
     });
     await stage("A proposal that nobody can explain is found and cancelled", async () => {
-      const { written } = await sign("--budgets", "launch");
+      // With equal budgets for both phases there is no such step, and the final delay is as good a proposal.
+      const raises = stocks.some(
+        ([ticker]) => budgetOf(m, ticker, "canary") !== budgetOf(m, ticker, "launch"),
+      );
+      const { written } = await sign(...(raises ? ["--budgets", "launch"] : ["--final-delay"]));
       const id = /Proposal (0x\w{64})/.exec(written)?.[1] ?? "";
       const text = await type(["bun", "run", "--silent", "launch:post-config"], { code: 1 });
       expects(text, "1 PROPOSAL PENDING", `--cancel ${id}`);
@@ -467,10 +495,14 @@ export async function dryRun(options: DryRun): Promise<void> {
     // ------------------------------------------------------------------ the launch day
     const listedAt = session.openTs - LISTED_BEFORE_OPEN;
     await clock(listedAt);
-    const write = async (at: number) => {
-      for (const [, { clFeed }] of stocks)
-        await (options.writeRound ?? writeRound)(copy, clFeed, BigInt(at));
-      aside(`the feeds wrote their real prices at ${timeOf(at)}`);
+    const write = async (at: number, moveBps = (_: { tieBandBps: number }) => 0) => {
+      for (const [ticker, asset] of stocks) {
+        const bps = moveBps(asset);
+        await (options.writeRound ?? writeRound)(copy, asset.clFeed, BigInt(at), bps);
+        aside(
+          `the feed of ${ticker} wrote its real price${bps ? `, moved by ${bps / 100}%,` : ""} at ${timeOf(at)}`,
+        );
+      }
     };
     const markets: Address[] = [];
     await stage("Step 7: the feeds write again, and anybody lists the launch day", async () => {
@@ -493,53 +525,67 @@ export async function dryRun(options: DryRun): Promise<void> {
 
     const traders = [synthetic(0xa1), synthetic(0xa2)] as [Address, Address];
     const marketAbi = lMSRMarketAbi as Abi;
-    const SHARE = 1_000_000n;
-    const [voided, ...others] = markets as [Address, ...Address[]];
+    // With a single market nothing is voided, or nothing would be left to settle.
+    const voided = markets.length > 1 ? markets[0] : undefined;
+    const open = markets.filter((market) => market !== voided);
+    /** A tenth of the shares that move a price by a lot: a trade is as large as the market allows, whatever its budget. */
+    const sizeOf = async (market: Address): Promise<bigint> => {
+      const read = { address: market, abi: lMSRMarketAbi, functionName: "config" } as const;
+      return (await client.readContract(read)).bWad / 10n ** 13n;
+    };
+    /** What a trader brings: every share costs less than 1 USDG, and the fee is on top. */
+    const bring =
+      largest([BigInt(m.canary.budgetAbove), BigInt(m.canary.budgetRange)]) *
+      BigInt(markets.length);
     const order = (side: "buy" | "sell", outcome: number, shares: bigint, limit: bigint) =>
       ({ side, args: [outcome, shares, limit, BigInt(session.closeTs), depositor] }) as const;
     await stage("Trades with real USDG in every market", async () => {
       for (const [i, trader] of traders.entries()) {
         await test.setBalance({ address: trader, value: 10n ** 18n });
-        await deal(trader, 1_000_000_000n, `trader ${i + 1}`);
+        await deal(trader, bring, `trader ${i + 1}`);
         for (const market of markets) {
           await act(usdgAt.address, usdgAt.abi, "approve", [market, maxUint256], trader);
-          const { side, args } = order("buy", i, 20n * SHARE, 20_000_000n);
+          const size = await sizeOf(market);
+          const { side, args } = order("buy", i, size, size);
           await act(market, marketAbi, side, args, trader);
         }
       }
-      const [market] = others as [Address];
-      const { side, args } = order("sell", 0, 5n * SHARE, 0n);
+      const [market] = open as [Address];
+      const { side, args } = order("sell", 0, (await sizeOf(market)) / 4n, 0n);
       await act(market, marketAbi, side, args, traders[0]);
       for (const trader of traders)
         aside(`${trader} has ${usdg(await copy.usdgOf(trader))} left and holds shares`);
-      expects(await bun("pool"), "all 9 traded markets", "nothing to do");
+      expects(await bun("pool"), tradedMarkets(BigInt(markets.length)), "nothing to do");
     });
-    await stage(
-      "The guardian voids one market, and its reason is published afterwards",
-      async () => {
-        const { written } = await sign(
-          "--void",
-          voided,
-          "--reason",
-          "A rehearsal, nothing happened.",
-        );
-        expects(
-          written,
-          "TELL NOBODY",
-          "after it is executed, publish this in docs/guardian-voids.md",
-        );
-      },
-    );
+    if (voided)
+      await stage(
+        "The guardian voids one market, and its reason is published afterwards",
+        async () => {
+          const { written } = await sign(
+            "--void",
+            voided,
+            "--reason",
+            "A rehearsal, nothing happened.",
+          );
+          expects(
+            written,
+            "TELL NOBODY",
+            "after it is executed, publish this in docs/guardian-voids.md",
+          );
+        },
+      );
     await clock(session.openTs);
     await stage("Trading ends when the session opens", async () => {
-      const { side, args } = order("buy", 0, SHARE, 2_000_000n);
-      await refused("Halted", others[0] as Address, marketAbi, side, [...args]);
+      const [market] = open as [Address];
+      const size = await sizeOf(market);
+      const { side, args } = order("buy", 0, size, size);
+      await refused("Halted", market, marketAbi, side, [...args]);
     });
 
     await clock(session.closeTs + 5 * 60 + 5);
     const oracleAbi = settlementOracleAbi as Abi;
     await stage("The bell: the day is settled from the feeds, paid and swept", async () => {
-      await write(session.closeTs - 40);
+      await write(session.closeTs - 40, ({ tieBandBps }) => dayMove(m.template, tieBandBps));
       for (const [ticker, { token, clFeed }] of stocks) {
         const read = { address: clFeed, abi: feedAbi, functionName: "latestRoundData" } as const;
         const [round, answer] = await client.readContract(read);
@@ -556,7 +602,9 @@ export async function dryRun(options: DryRun): Promise<void> {
         await act(market, marketAbi, "sweep");
       }
       for (const [i, trader] of traders.entries())
-        aside(`trader ${i + 1} ends the day with ${usdg(await copy.usdgOf(trader))} of 1,000`);
+        aside(
+          `trader ${i + 1} ends the day with ${usdg(await copy.usdgOf(trader))} of ${usdg(bring)}`,
+        );
       const pool = { address: a.pool, abi: housePoolAbi } as const;
       equal(
         "what is left in open markets",
@@ -566,9 +614,28 @@ export async function dryRun(options: DryRun): Promise<void> {
       expects(await bun("post-config"), "a file of launch:batch", "the pool holds");
     });
 
+    /** The shares whose way out leaves the pool a twentieth under what it has to hold. */
+    const sharesUnderTheMark = async (): Promise<string> => {
+      const pool = { address: a.pool, abi: housePoolAbi } as const;
+      const [cash, supply] = await Promise.all([
+        client.readContract({ ...pool, functionName: "freeCash" }),
+        client.readContract({ ...pool, functionName: "totalSupply" }),
+      ]);
+      const budgets = {
+        budgetAbove: BigInt(m.canary.budgetAbove),
+        budgetRange: BigInt(m.canary.budgetRange),
+      };
+      const needs = poolNeeded(
+        m.template,
+        stocks.map(() => budgets),
+        m.pool.limits,
+      );
+      const mark = largest([needs.afterWorstDay, needs.forLastStock]);
+      return formatUnits(((cash - (mark * 19n) / 20n) * supply) / cash, 6);
+    };
     await stage("Step 8: the pool falls under its mark, and is topped up", async () => {
       expects(await bun("pool"), "nothing to do");
-      await sign("--withdraw", "1300");
+      await sign("--withdraw", await sharesUnderTheMark());
       const text = await bun("pool");
       expects(text, "Top up");
       const amount = /--top-up (\d+)$/m.exec(text)?.[1];
