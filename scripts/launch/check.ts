@@ -265,7 +265,7 @@ export async function chainFindings(
         : null;
     }),
     await measure("settings", "team", async () =>
-      (await postConfig(path, { budgets: "canary", delay: "launch" }, print))
+      (await postConfig(path, { budgets: "canary" }, print))
         ? null
         : "launch:post-config fails: see above",
     ),

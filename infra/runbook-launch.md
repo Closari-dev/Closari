@@ -150,9 +150,22 @@ The host's steps 7 to 10 in infra/README.md: factory address and start block, `s
 **Now open deposits for everybody.** Only after the switch, and only with the legal yes. In this order:
 
 1. Look at the pool page on mainnet, on a phone too: the risks stand above the form, and the box has to be ticked. A visitor from a blocked country cannot deposit there. The contract itself knows neither risks nor countries.
-2. `bun run launch:batch --deposit-cap 10000`, signed by the **owner**, best by signer 1 and one of the others. The command asks the API whether it has the risks in this commit's words, and asks you to type the site's name.
-3. One hour later the `cast send` line that it printed, by anybody. As long as the proposal waits, `--resume` is refused.
-4. `bun run launch:post-config`.
+2. **Choose when the 48 hours begin.** Until then every change by the owner waits 1 hour.
+
+   | | With the opening | Later |
+   | --- | --- | --- |
+   | Command | `bun run launch:batch --deposit-cap 10000 --with-final-delay` | `bun run launch:batch --deposit-cap 10000` |
+   | What is signed | One proposal with both: the cap, then the delay. Both take effect together, or neither does | One proposal with the cap. The delay follows with `--final-delay` (step 8, point 5), by the manifest's `finalDelayBy` at the latest |
+   | For depositors | They always have 48 hours to leave before a change by the owner | At first they have 1 hour |
+   | A correction afterwards: a bounty, a fee, a limit, a price feed, the calendar, the cap | 48 hours. Days that can be listed within 60 hours need a skip or a pause first | 1 hour, until `--final-delay` |
+   | Opening again after `--close-deposits` | 48 hours | 1 hour |
+   | At once in both cases | Guardian: pause, skip, void, close deposits, cancel. Treasury: top-up, withdrawal | The same |
+
+   **Settle every correction before signing, afterwards it takes 48 hours.** So `bun run launch:post-config` first, and its last line has to say that everything is as the manifest says. Going back to 1 hour takes 48 hours too. What has to change on a fixed day, such as the fee at the end of the launch period, is proposed two days ahead.
+
+   The **owner** signs, best signer 1 and one of the others. The command asks the API whether it has the risks in this commit's words, and asks you to type the site's name.
+3. One hour later, in both cases, the `cast send` line that it printed, by anybody. As long as the proposal waits, `--resume` is refused.
+4. `bun run launch:post-config`. It takes both delays, and the line "delay" says which one is in force: 48 h or 1 h. `launch:check` and `--resume` say it too.
 
 *Good:* "deposits        are open for everybody up to 10,000 USDG in all", and no proposal is pending. *Undo:* `bun run launch:batch --close-deposits`, signed by the **guardian**, at once. It cancels the proposal too, if it still waits.
 
@@ -201,9 +214,9 @@ It does not help against a transfer that went to the pool by mistake: programs s
 4. **More stocks.** The pool needs the larger of budget / 5% and day / 20% (`pool.limits`), plus the budgets of all stocks but the last one. Five stocks need 87 USDG at 3 a market and one market a stock. With less, somebody can keep the last stock from being listed with small trades.
 
    **All stocks of a day are listed together, right after the sweep.** The keeper does that by itself. Whoever lists by hand lists all three in one go. If one is listed and traded and another one follows much later, for example after a weekend, one waiting withdrawal of 10 USDG can block the late one until the next sweep. Nothing is lost then: the stock has no market that day.
-5. **The final delay**, when the launch is stable and by the manifest's `finalDelayBy` at the latest: `bun run launch:batch --final-delay`, one hour, the second step, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
+5. **The final delay**, if it did not come with the opening of the pool (step 6): when the launch is stable and by the manifest's `finalDelayBy` at the latest. Settle every correction before signing, afterwards it takes 48 hours. `bun run launch:batch --final-delay`, one hour, the second step, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
 
-**After every transaction of a multisig, and after every second step:** `bun run launch:post-config`, with the options of the phase (`--budgets launch`, `--delay final`). Between a proposal and its second step it names that one proposal as pending and nothing else. After every proposal also commit `contracts/deployments/4663-proposals.json`. A proposal never expires, and anybody can execute one that is ready: this check is what finds one that was forgotten.
+**After every transaction of a multisig, and after every second step:** `bun run launch:post-config`, with `--budgets launch` if they were raised. It says which delay is in force; with `--delay final` it takes only the 48 hours. Between a proposal and its second step it names that one proposal as pending and nothing else. After every proposal also commit `contracts/deployments/4663-proposals.json`. A proposal never expires, and anybody can execute one that is ready: this check is what finds one that was forgotten.
 
 ## Days to leave out
 
@@ -255,7 +268,7 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 | What happens | Command | Who signs |
 | --- | --- | --- |
 | Something is wrong, stop new days | `launch:batch --pause` | guardian |
-| **An alert about a proposal that nobody can explain.** There is one hour | `launch:batch --cancel <id>`. The id is in the alert | guardian; or the owner, with `--by owner` |
+| **An alert about a proposal that nobody can explain.** There is one hour, or 48 with the final delay | `launch:batch --cancel <id>`. The id is in the alert | guardian; or the owner, with `--by owner` |
 | A listed stock's token has made its step (dividend, split) and the day is open | Nothing. **No guardian void after a step**: it would pay the averages, pushed prices included. The day voids by itself at settlement, at the opening prices | |
 | An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. **Tell nobody before it is executed**: see "A void" below | guardian |
 | **Alert: a stock token or its oracle is paused before 9:30 ET** | Void that stock's markets within about three hours: `launch:batch --void <market>[,<market>] --reason "<text>"`, and **tell nobody before it is executed** (see "A void" below). If the pause lasts until the settlement, the day voids at the average of the last hour of trading, and a price that somebody pushed right before the pause would be paid. A guardian void pays the average since the listing instead, in which a short push hardly counts. The sooner, the less a push pays: in the review's test it lost its maker money after ten minutes, one hour and three hours, and gained after eleven. The cost: the stock's day is cancelled, also when the pause would have ended by itself. **Not after a dividend or split step** (has `uiMultiplier` changed, or is a new one announced in `newUIMultiplier`?): then the contract pays the opening prices by itself, and a guardian void would pay the pushed hours | guardian |
@@ -275,11 +288,11 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 
 **A frozen market.** If USDG's issuer freezes the address of a market that was traded, its money cannot move and its last sweep never comes. Then the factory lists no new day, for any stock, and the pool takes no deposit and pays no queue, until the issuer ends the freeze. No function writes the market off, and no multisig can help. What still works for users: they trade in the other open markets until 9:30 ET, those settle and pay, every claim there goes through, and a claim in the frozen market is kept and can be made again after the freeze. For the team: `--withdraw now` pays from the free cash. If the freeze does not end, the way out is a new deployment with new deployers and new multisigs. Say so on the site, and leave the old pages up so that everybody can claim.
 
-**A wrong value on the chain** is no emergency move, it takes an hour. Example: the close bounty should be 0.03 USDG instead of 0.02.
+**A wrong value on the chain** is no emergency move, it takes an hour, or 48 hours once the final delay is in force. Example: the close bounty should be 0.03 USDG instead of 0.02.
 
 1. Change `bounties.close` to `"30000"` in the manifest. `bun run launch:manifest --check <path>`.
 2. `bun run launch:batch --correct canary` (`launch` once the larger budgets are in force). It compares every setting with the chain and proposes only what differs, here one line: "Bounties: 0.03 USDG for settling a close". If it lists anything else, stop and find out why.
-3. The owner signs. One hour later the printed `cast send` line.
+3. The owner signs. After the delay in force, which the command names, the printed `cast send` line.
 4. `bun run launch:post-config`. It says that the manifest was changed after the deploy. That is right here.
 
 **A wrong day in the calendar** goes the same way, with these differences. It gets a proposal of its own in the same file, with its own `cast send` line. A day that has markets can never be changed, and a proposal with such a day fails as a whole. So the command leaves out every day that anybody could list within the delay and 12 hours, and says so: first the guardian skips that day (`--skip all <day>`) or pauses, then the same command again. It prints until when the proposal has to be executed.
@@ -315,7 +328,7 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 - **To the pool.** It is not lost, but it counts nowhere. If the pool has no shares yet, make the test deposit. Then:
   1. **Close deposits first**, `bun run launch:batch --close-deposits` (guardian). Everybody can see the money, and whoever deposits before it is booked gets a part of it. The tool refuses to book while deposits are open.
   2. `bun run launch:pool`: does anybody else hold shares? `bun run launch:batch --book` says how much of the money would go to them, for good. Book only if nobody has come in since the transfer, or if that part is small enough to lose.
-  3. Open deposits again with `--deposit-cap 10000`, one hour.
+  3. Open deposits again with `--deposit-cap 10000`: one hour, or 48 with the final delay.
 - **To the router, the factory, a market or any other contract.** It is lost. No one can take it out, the team included.
 - **A deposit with another receiver.** The shares belong to that account. Only its owner can give them back.
 

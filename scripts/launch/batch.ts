@@ -61,8 +61,11 @@ export type Kind =
   | { name: "budgets" | "correct"; budgets: Budgets }
   | { name: "cancel"; id: Hex; by: "guardian" | "owner" }
   | { name: "top-up"; amount: bigint }
-  /** `deposit-cap` opens the pool for everybody, by the owner and the timelock; the guardian closes it at once. */
-  | { name: "deposit-cap"; cap: bigint }
+  /**
+   * `deposit-cap` opens the pool for everybody, by the owner and the timelock; the guardian closes it at once.
+   * `withFinalDelay`: the same proposal ends the launch delay, so that nobody else's money is ever in the pool without it.
+   */
+  | { name: "deposit-cap"; cap: bigint; withFinalDelay?: true }
   /** `cancel`: the waiting proposals that would open the pool again. */
   | { name: "close-deposits"; cancel: readonly Hex[] }
   /** `now` is as much as the free cash pays at once, `all` everything, through the queue. */
@@ -310,6 +313,8 @@ export function timelockCalls(
   },
 ): Call[][] {
   const wantedCap = BigInt(m.pool.depositCap);
+  const isFinal = delay === BigInt(m.timelock.delaySeconds);
+  const toFinal = isFinal ? [] : [delayCall(a, m.timelock.delaySeconds)];
   switch (kind.name) {
     case "setup":
       return [
@@ -320,14 +325,16 @@ export function timelockCalls(
         ],
       ];
     case "final-delay":
-      return [[delayCall(a, m.timelock.delaySeconds)]];
+      return [toFinal];
     case "tiers":
       if (!stakingIsLive) throw new Error("staking is not live: a call to it would do nothing");
       return [[tiersCall(m, a)]];
     case "budgets":
       return [assetCalls(m, a, kind.budgets, config)];
     case "deposit-cap":
-      return [cap === kind.cap ? [] : [capCall(a, kind.cap)]];
+      return [
+        cap === kind.cap ? [] : [capCall(a, kind.cap), ...(kind.withFinalDelay ? toFinal : [])],
+      ];
     case "correct": {
       const only = config ? calendarPlan(m, config, delay).change : undefined;
       return [
@@ -751,7 +758,13 @@ export function buildBatch(
     ...(kind.name === "deposit-cap"
       ? [
           `CHECK THE AMOUNT: everybody can then deposit until the pool is worth ${usdg(kind.cap)}. The team's part counts: the pool is worth ${usdg(chain.pool.navDeposit)} now.`,
-          "One hour after it is signed anybody can execute it. If something is not right by then: --cancel, by the guardian.",
+          `${timelock.duration(chain.delay)} after it is signed anybody can execute it. If something is not right by then: --cancel, by the guardian.`,
+        ]
+      : []),
+    ...(chain.delay !== BigInt(m.timelock.delaySeconds) &&
+    (kind.name === "final-delay" || (kind.name === "deposit-cap" && kind.withFinalDelay))
+      ? [
+          `SETTLE EVERY CORRECTION BEFORE YOU SIGN THIS: once it is executed, each one takes ${timelock.duration(BigInt(m.timelock.delaySeconds))}, and so does the way back to a shorter delay. The guardian's steps go on working at once.`,
         ]
       : []),
     ...(groups.flat().some(({ to }) => isAddressEqual(to, a.allowList))
@@ -906,7 +919,8 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
                                   every setting that differs from the manifest, with these budgets
              --final-delay        the timelock's final delay
              --only tiers         the staking tiers, once staking is live
-             --deposit-cap <USDG> everybody can deposit until the pool is worth this much; the manifest's pool.depositCap
+             --deposit-cap <USDG> everybody can deposit until the pool is worth this much; the manifest's pool.depositCap.
+                                  With --with-final-delay the same proposal sets the timelock's final delay
   depositor  --test-deposit       10 USDG into the pool: the opening one, to see that shares arrive
              --test-withdrawal    half of it back
              --fund               the rest of the opening amount
@@ -936,6 +950,7 @@ export function parseBatchArgs(
   let manifest: string | undefined;
   let reason: string | undefined;
   let by: string | undefined;
+  let withFinalDelay = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     const next = () => argv[++i] ?? "";
@@ -974,6 +989,7 @@ export function parseBatchArgs(
       if (!isHash(id)) return "--cancel takes the id of a proposal, 0x and 64 digits";
       kinds.push({ name: "cancel", id: id.toLowerCase() as Hex, by: "guardian" });
     } else if (arg === "--by") by = next();
+    else if (arg === "--with-final-delay") withFinalDelay = true;
     else if (arg === "--skip" || arg === "--unskip") {
       const [ticker, days] = [next(), next()];
       const [, day, to] = /^(\d{4}-\d{2}-\d{2})(?:\.\.(\d{4}-\d{2}-\d{2}))?$/.exec(days) ?? [];
@@ -1001,6 +1017,10 @@ export function parseBatchArgs(
     if (problem) return `${problem}. Give it with --reason "<text>"`;
     kind.reason = reason as string;
   } else if (reason !== undefined) return "--reason goes with --void";
+  if (withFinalDelay) {
+    if (kind.name !== "deposit-cap") return "--with-final-delay goes with --deposit-cap";
+    kind.withFinalDelay = true;
+  }
   if (by !== undefined) {
     if (kind.name !== "cancel" || (by !== "owner" && by !== "guardian"))
       return "--by goes with --cancel, and takes owner or guardian";

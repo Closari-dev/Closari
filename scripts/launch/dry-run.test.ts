@@ -161,6 +161,9 @@ test("the rehearsal's command line", () => {
   expect(parseDryRun([...all, "--port", "18700"])).toEqual({
     ...{ manifest: "m.json", stopAfter: 10, archiveLimit: 500, port: 18_700 },
   });
+  for (const finalDelay of ["with-opening", "later"] as const)
+    expect(parseDryRun(["--final-delay", finalDelay])).toEqual({ finalDelay });
+  expect(parseDryRun(["--final-delay", "never"])).toContain("usage");
   for (const wrong of [["--stop-after", "0"], ["--stop-after", "11"], ["--manifest"], ["--x", "1"]])
     expect(parseDryRun(wrong)).toContain("usage");
 });

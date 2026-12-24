@@ -42,9 +42,16 @@ import type { ChainConfig } from "./chain-config.ts";
 import { capIn, capProblem, depositLines, stakesOf } from "./deposit-cap.ts";
 import { misplacedFiles, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
-import { besidePrepared, closing, outOfOrder } from "./make-batch.ts";
+import { besidePrepared, closing, outOfOrder, phaseAfter } from "./make-batch.ts";
 import { dayNeeds, poolAdvice, tradedMarkets } from "./pool-level.ts";
-import { noteProposal, parsePhase, readNoted, strangers, verdict } from "./post-config.ts";
+import {
+  delayLine,
+  noteProposal,
+  parsePhase,
+  readNoted,
+  strangers,
+  verdict,
+} from "./post-config.ts";
 import { predict } from "./predict.ts";
 import { LOG_SPAN, type Operation, operations, stillPending } from "./proposals.ts";
 import { fileOf, pinnedStocks, readBatchFile } from "./read.ts";
@@ -784,6 +791,54 @@ describe("deposits of everybody", () => {
     expect(() => make(open, state({ cap: 0n }, closed), closed)).toThrow(
       "the manifest says 0 USDG",
     );
+  });
+
+  /** The setup of the chain after the opening, by either way. */
+  const [HOUR, DAYS] = [3_600n, 172_800n];
+  const phase = (kind: Kind, delay: bigint) =>
+    phaseAfter(kind, { manifest: small }, { ...state(), delay }).LAUNCH_DELAY;
+
+  test("with the option the same proposal sets the final delay, after the cap", () => {
+    const both: Kind = { ...open, withFinalDelay: true };
+    const batch = make(both, state({ cap: 0n }), small);
+    expect(names(batch.transactions)).toEqual(["propose"]);
+    expect([batch.ids.length, batch.later.length, batch.wait]).toEqual([1, 1, HOUR]);
+    expect(batch.words.slice(1)).toEqual([
+      "   - Deposits by everybody are open while the pool is worth up to 10,000 USDG with them.",
+      "   - The timelock's delay becomes 48 h.",
+    ]);
+    expect(batch.notes.join("\n")).toMatch(
+      /1 h after it is signed[\s\S]*SETTLE EVERY CORRECTION[\s\S]*48 h/,
+    );
+    // The guardian's closing finds the proposal by its cap, and cancels both parts with it.
+    expect(capIn(decoded(batch.transactions)[0]?.args[1] as Hex, a.pool)).toBe(CAP);
+    expect(phase(both, HOUR)).toBe("final");
+    expect(phase({ name: "resume" }, DAYS)).toBe("final");
+    // Once it is in force, an opening waits 48 hours and has nothing more to set.
+    const again = make(both, { ...state({ cap: 0n }), delay: DAYS }, small);
+    expect(again.words).toHaveLength(2);
+    expect(again.notes.join("\n")).toContain("48 h after it is signed");
+    expect(again.notes.join()).not.toContain("SETTLE");
+    expect(() => make({ name: "final-delay" }, { ...state(), delay: DAYS }, small)).toThrow(
+      "nothing changes",
+    );
+  });
+
+  test("without the option the delay stays the one of the launch", () => {
+    const batch = make(open, state({ cap: 0n }), small);
+    expect(batch.words).toHaveLength(2);
+    expect(batch.words.join()).not.toContain("delay");
+    expect(batch.notes.join()).not.toContain("SETTLE");
+    expect(phase(open, HOUR)).toBe("launch");
+    expect(phase({ name: "resume" }, HOUR)).toBe("launch");
+  });
+
+  test("the checks say which delay is in force", () => {
+    expect(delayLine(HOUR, small)).toBe(
+      `delay           1 h, the one of the launch. 48 h have to follow by ${small.timelock.finalDelayBy} at the latest`,
+    );
+    expect(delayLine(DAYS, small)).toContain("48 h, the final one");
+    expect(delayLine(7_200n, small)).toContain("AND THE MANIFEST HAS 1 h AND 48 h");
   });
 
   test("come after the treasury's test deposit and test withdrawal, and one after the other", () => {
@@ -1557,6 +1612,10 @@ test("the command lines", () => {
   for (const wrong of ["0", "1500000000", "1,500", "1.5", "-3", ""])
     expect(kind("--top-up", wrong)).toContain("whole USDG");
   expect(kind("--deposit-cap", "10000")).toEqual({ name: "deposit-cap", cap: 10_000_000_000n });
+  const both: Kind = { name: "deposit-cap", cap: 10_000_000_000n, withFinalDelay: true };
+  expect(kind("--deposit-cap", "10000", "--with-final-delay")).toEqual(both);
+  expect(kind("--with-final-delay", "--deposit-cap", "10000")).toEqual(both);
+  expect(kind("--resume", "--with-final-delay")).toContain("goes with --deposit-cap");
   for (const wrong of ["0", "", "1,000", "0.5", "100000000"])
     expect(kind("--deposit-cap", wrong)).toContain("--deposit-cap takes whole USDG");
   expect(kind("--close-deposits")).toEqual({ name: "close-deposits", cancel: [] });
@@ -1603,7 +1662,7 @@ test("the command lines", () => {
   expect(kind()).toContain("one thing");
   expect(read("--fund", "--manifest", "m.json")).toMatchObject({ manifest: "m.json" });
 
-  expect(parsePhase([])).toEqual({ phase: { budgets: "canary", delay: "launch" } });
+  expect(parsePhase([])).toEqual({ phase: { budgets: "canary" } });
   expect(parsePhase(["--budgets", "launch", "--delay", "final", "--manifest", "x"])).toEqual({
     ...{ manifest: "x", phase: { budgets: "launch", delay: "final" } },
   });

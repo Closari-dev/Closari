@@ -3,7 +3,8 @@
 //
 //   bun run launch:post-config [--budgets canary|launch] [--delay launch|final] [--manifest <path>]
 //
-// After the setup: no options. After the budgets were raised: --budgets launch. After the final delay: --delay final.
+// After the setup: no options. After the budgets were raised: --budgets launch. The timelock's delay may be the one of the
+// launch or the final one, and the output says which is in force; --delay takes only the one that it names.
 // The values are compared by contracts/test/fork/PostConfig.t.sol. The proposals are read here, from the timelock's events:
 // - One that is pending fails the check. A new delay does not reach a proposal made before it, so one that is left over from
 //   the setup could be executed at once, by anybody, for good.
@@ -17,6 +18,7 @@ import { calendarPlan } from "./batch.ts";
 import { capProblem, closedNotice } from "./deposit-cap.ts";
 import { notedPath } from "./files.ts";
 import { forgeTest } from "./forge.ts";
+import type { CompleteManifest } from "./input.ts";
 import { openDeployment, readState, runCommand } from "./open.ts";
 import { poolLines } from "./pool-level.ts";
 import { writeJson } from "./predict.ts";
@@ -39,7 +41,17 @@ export function noteProposal(path: string, noted: Noted): void {
 export const strangers = (executed: readonly Operation[], noted: readonly Noted[]): Operation[] =>
   executed.filter(({ id }) => !noted.some((own) => own.id === id));
 
-type Phase = { budgets: "canary" | "launch"; delay: "launch" | "final" };
+type Phase = { budgets: "canary" | "launch"; delay?: "launch" | "final" };
+/** Which of the manifest's two delays is in force. The final one can come with the opening of the pool, or later. */
+export function delayLine(delay: bigint, { timelock: t }: Pick<CompleteManifest, "timelock">) {
+  const [launch, final] = [BigInt(t.launchDelaySeconds), BigInt(t.delaySeconds)];
+  const [now, later] = [timelock.duration(delay), timelock.duration(final)];
+  if (delay === final)
+    return `delay           ${now}, the final one: every change by the owner waits that long`;
+  return delay === launch
+    ? `delay           ${now}, the one of the launch. ${later} have to follow by ${t.finalDelayBy} at the latest`
+    : `delay           ${now}, AND THE MANIFEST HAS ${timelock.duration(launch)} AND ${later}`;
+}
 export async function postConfig(
   manifest: string | undefined,
   phase: Phase,
@@ -70,13 +82,16 @@ export async function postConfig(
     print(
       `NOTICE: the markets of ${calendar.isoOf(day)} were listed with other times than the calendar of this commit has, and keep them`,
     );
+  const isFinal = state.delay === BigInt(open.manifest.timelock.delaySeconds);
   const env = {
-    ...{ LAUNCH_BUDGETS: phase.budgets, LAUNCH_DELAY: phase.delay },
+    ...{ LAUNCH_BUDGETS: phase.budgets },
+    LAUNCH_DELAY: phase.delay ?? (isFinal ? "final" : "launch"),
     LAUNCH_OTHER_DAYS: (days?.locked ?? []).join(","),
   };
   const [cap, wanted] = [state.pool.cap, BigInt(open.manifest.pool.depositCap)];
   const capFault = capProblem(cap, wanted);
   const checked = await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print);
+  print(delayLine(state.delay, open.manifest));
   if (capFault) print(capFault);
   const same = checked && !capFault;
   if (pending.length === 0) for (const line of closedNotice(cap, wanted)) print(line);
@@ -111,7 +126,7 @@ export function verdict(
 const USAGE =
   "usage: bun run launch:post-config [--budgets canary|launch] [--delay launch|final] [--manifest <path>]";
 export function parsePhase(argv: readonly string[]): { manifest?: string; phase: Phase } | string {
-  const phase: Phase = { budgets: "canary", delay: "launch" };
+  const phase: Phase = { budgets: "canary" };
   let manifest: string | undefined;
   for (let i = 0; i < argv.length; i += 2) {
     const [option, value] = [argv[i], argv[i + 1]];

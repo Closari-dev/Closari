@@ -27,7 +27,7 @@ import { forgeTest } from "./forge.ts";
 import { depositorOf } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { capProposals } from "./pool-level.ts";
-import { noteProposal, pendingLine } from "./post-config.ts";
+import { delayLine, noteProposal, pendingLine } from "./post-config.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 import { operations, type Pending, stillPending } from "./proposals.ts";
 import { hashLines, readSafe } from "./safe-tx.ts";
@@ -149,7 +149,11 @@ async function pendingNow(
  * What the checks must find once the batch has run: the phase the chain is in, moved on by the batch. A listed day keeps its
  * times whatever the calendar says, and a correction leaves out the days that need the guardian first.
  */
-function phaseAfter(kind: Kind, { manifest: m }: Open, { delay, config }: ChainState) {
+export function phaseAfter(
+  kind: Kind,
+  { manifest: m }: Pick<Open, "manifest">,
+  { delay, config }: ChainState,
+) {
   const raised = Object.entries(m.assets).some(([ticker, { token }]) => {
     const now = config?.assets.find((x) => isAddressEqual(x.token, token))?.asset.budgetAbove;
     const [canary, launch] = [budgetOf(m, ticker, "canary"), budgetOf(m, ticker, "launch")];
@@ -157,7 +161,10 @@ function phaseAfter(kind: Kind, { manifest: m }: Open, { delay, config }: ChainS
   });
   const plan = config && calendarPlan(m, config, delay);
   const near = kind.name === "correct" ? (plan?.near.map(({ day }) => day) ?? []) : [];
-  const final = kind.name === "final-delay" || delay === BigInt(m.timelock.delaySeconds);
+  const final =
+    kind.name === "final-delay" ||
+    (kind.name === "deposit-cap" && kind.withFinalDelay) ||
+    delay === BigInt(m.timelock.delaySeconds);
   return {
     LAUNCH_BUDGETS: "budgets" in kind ? kind.budgets : raised ? "launch" : "canary",
     LAUNCH_DELAY: final ? "final" : "launch",
@@ -254,6 +261,7 @@ export async function makeBatch(
   for (const p of pending) print(pendingLine(p));
   const problem = outOfOrder(kind, chain, pending);
   if (problem) throw new Error(problem);
+  if (kind.name === "resume") print(delayLine(chain.delay, manifest));
   if (kind.name === "deposit-cap") await beforeOpening(open, outside);
   if (kind.name === "skip") await checkNotListed(open, kind.ticker, daysOf(kind));
   const voided = kind.name === "void" ? await readMarkets(open, kind.markets) : null;
