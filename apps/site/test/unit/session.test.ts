@@ -171,7 +171,7 @@ describe("session", () => {
   });
   test("walletErrorText reads nested codes", () => {
     expect(walletErrorText({ cause: { code: 4100 } })).toBe(
-      "The wallet does not allow this site to use the account. Connect the wallet again and choose the account there.",
+      "The wallet does not allow this site to use that account. Check the account at the top of the page and try again, or connect the wallet anew.",
     );
     expect(walletErrorText({ data: { originalError: { code: -32002 } } })).toBe(
       "A request is already open in the wallet",
@@ -210,11 +210,35 @@ describe("session", () => {
     });
     test("gets nothing to sign for another account, and is asked twice at most", async () => {
       const other = refusing("eth_requestAccounts", ["0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]);
-      await expect(other.wallet.request(sign)).rejects.toEqual({ code: 4100 });
+      await expect(other.wallet.request(sign)).rejects.toMatchObject({ code: 4100 });
       expect(other.calls.filter((x) => x === sign.method)).toHaveLength(1);
       const never = refusing(null);
       await expect(never.wallet.request(sign)).rejects.toEqual({ code: 4100 });
       expect(never.calls.filter((x) => x === sign.method)).toHaveLength(3);
+    });
+    test("and has another account now: the page takes that one, and nothing is signed", async () => {
+      const OTHER = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+      let now = [ME];
+      const f = fakeProvider({
+        ...happy(),
+        eth_requestAccounts: () => now,
+        eth_accounts: () => now,
+        eth_signTypedData_v4: () => {
+          throw { code: 4100 };
+        },
+      });
+      const s = createSession(cfg, fakeDiscovery([wallet(f.provider)]), memStore());
+      await s.connect("io.test");
+      expect(s.state().account).toBe(ME);
+      now = [OTHER];
+      const typed = {
+        domain: { name: "x" },
+        types: { A: [{ name: "a", type: "uint256" }] },
+        primaryType: "A",
+        message: { a: 1n },
+      } as const;
+      await expect(s.walletClient()?.signTypedData({ account: ME, ...typed })).rejects.toThrow();
+      expect(s.state()).toMatchObject({ status: "connected", account: OTHER });
     });
     test("is not asked after a no of the person, or for a request that needs no account", async () => {
       const calls: string[] = [];

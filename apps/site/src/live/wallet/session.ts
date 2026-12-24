@@ -43,7 +43,7 @@ function codesOf(e: unknown): unknown[] {
 /** EIP-1193 "unauthorized": the wallet knows the site, and does not let it use this account (any more). */
 const UNAUTHORIZED = 4100;
 const NOT_ALLOWED =
-  "The wallet does not allow this site to use the account. Connect the wallet again and choose the account there.";
+  "The wallet does not allow this site to use that account. Check the account at the top of the page and try again, or connect the wallet anew.";
 /** What needs the account's permission. Reads and the chain's methods do not. */
 const NEEDS_ACCOUNT: ReadonlySet<string> = new Set(["eth_sendTransaction", "eth_signTypedData_v4"]);
 
@@ -53,13 +53,19 @@ const NEEDS_ACCOUNT: ReadonlySet<string> = new Set(["eth_sendTransaction", "eth_
  * same request goes out again only if the wallet then names the same account. A request that was refused with this code was
  * never shown to the person, so nothing is signed or sent twice.
  */
-export function askingAgain(provider: Eip1193, account: string): Pick<Eip1193, "request"> {
+export function askingAgain(
+  provider: Eip1193,
+  account: string,
+  /** The wallet allows other accounts only: the page should show the one it has now. */
+  onOthers: (accounts: unknown[]) => void = () => {},
+): Pick<Eip1193, "request"> {
   const allowed = async (): Promise<boolean> => {
     const list = await provider.request({ method: "eth_accounts" });
-    return (
-      Array.isArray(list) &&
-      list.some((x) => typeof x === "string" && x.toLowerCase() === account.toLowerCase())
-    );
+    if (!Array.isArray(list) || list.length === 0) return false;
+    if (list.some((x) => typeof x === "string" && x.toLowerCase() === account.toLowerCase()))
+      return true;
+    onOthers(list);
+    return false;
   };
   return {
     async request(args) {
@@ -74,7 +80,7 @@ export function askingAgain(provider: Eip1193, account: string): Pick<Eip1193, "
           { method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] },
         ]) {
           await provider.request(ask);
-          if (!(await allowed())) throw e;
+          if (!(await allowed())) throw { code: UNAUTHORIZED, cause: e };
           try {
             return await provider.request(args);
           } catch (again) {
@@ -135,17 +141,19 @@ export function createSession(
     set({ ...IDLE, error });
   };
 
+  function follow(provider: Eip1193, list: unknown) {
+    if (active?.provider !== provider || !Array.isArray(list)) return;
+    if (list.length === 0) return drop();
+    try {
+      set({ account: getAddress(list[0] as string) });
+    } catch {
+      // malformed account, ignore
+    }
+  }
+
   function attach(provider: Eip1193) {
     const live = () => active?.provider === provider;
-    const onAccounts = (list: unknown) => {
-      if (!live() || !Array.isArray(list)) return;
-      if (list.length === 0) return drop();
-      try {
-        set({ account: getAddress(list[0] as string) });
-      } catch {
-        // malformed account, ignore
-      }
-    };
+    const onAccounts = (list: unknown) => follow(provider, list);
     const onChain = (hex: unknown) => {
       if (!live() || typeof hex !== "string") return;
       try {
@@ -281,10 +289,11 @@ export function createSession(
     },
     walletClient() {
       if (st.status !== "connected" || !st.account || !active) return null;
+      const { provider } = active;
       return createWalletClient({
         account: st.account,
         chain: chainFor(cfg),
-        transport: custom(askingAgain(active.provider, st.account)),
+        transport: custom(askingAgain(provider, st.account, (list) => follow(provider, list))),
       });
     },
   };
