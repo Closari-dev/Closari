@@ -84,7 +84,7 @@ Reading logs from block 0 is slow on a public RPC. If you know the block where t
 
 ## Safety nets: settlement and payouts without the keeper
 
-The keeper normally lists days, settles each day's close from its Chainlink round and settles markets. It is a convenience. Each step is permissionless once its condition holds, so anyone can finish a day.
+The keeper normally lists days, settles each day's close from its Chainlink round and settles markets. It is a convenience. Each step is permissionless once its condition holds, so anyone can finish a day. The keeper also sends claims for traders, but not the small ones: what is below its minimum (0.10 USDG unless the operator sets another) waits in the market, and you can claim it yourself at any time. Claims never expire.
 
 | Contract | Function | Who may call | When |
 |---|---|---|---|
@@ -95,7 +95,7 @@ The keeper normally lists days, settles each day's close from its Chainlink roun
 | Market | `sweep()` | Anyone | Once per market, after it resolved or voided. On a resolved market it reverts `FeesFirst` until `distribute(market)` has run. It sends the cash that claims do not need back to the house pool. Claims do not wait for it |
 | House pool | `processQueue(maxItems)` | Anyone | While no market that has traded is still live (`tradedLiveMarkets()` is 0). It pays matured queued requests, starting with the oldest, while free cash covers each, and stops at the request it cannot cover. A request matures when the last traded market of the current window is swept (the pool's `windowOpenedAt` is reset when the count of live traded markets reaches 0), or 24 hours after it was made. Every market that traded must be swept before `processQueue` can run |
 
-If nobody settles a day's close within 2 hours of the bell, `voidExpired` and `settleMarkets` void the day and every position is paid at the void prices. A market whose strike or range edge lies within the day's tie band of the settlement price (0.5% at launch) voids the same way. An oracle void uses the 60-minute time-weighted average before trading ended; after a dividend step, a split or another corporate action it uses each outcome's starting price when the market was listed. Settling needs no signed data: the rounds and their timestamps are public on the token's Chainlink proxy, and anyone with an RPC can read them. Closari's price is the Chainlink price at the bell, accurate to ±0.5%; it is not the exchange's closing print.
+If nobody settles a day's close within 2 hours of the bell, `voidExpired` and `settleMarkets` void the day and every position is paid at the void prices. A market whose strike or range edge lies within the day's tie band of the settlement price (0.5% at launch) is void too. After such a tie, and after a dividend step, a split or another corporate action, the void price is each outcome's starting price when the market was listed, which no trade can move. Every other oracle void uses the 60-minute time-weighted average before trading ended. Settling needs no signed data: the rounds and their timestamps are public on the token's Chainlink proxy, and anyone with an RPC can read them. Closari's price is the Chainlink price at the bell, accurate to ±0.5%; it is not the exchange's closing print.
 
 ## Run the Closari MCP server locally in recovery mode
 

@@ -119,7 +119,8 @@ export const ALERT_CODES = {
   tieZone: {
     severity: "warn",
     raisedBy: ["keeper"],
-    meaning: "More than a quarter of a day's markets voided in their tie band.",
+    meaning:
+      "Two or more of a stock's markets of one day, and more than a quarter of them, voided in their tie band.",
     action: "Review the token's strike distances if this happens on several days.",
   },
   proofUnverifiable: {
