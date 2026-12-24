@@ -55,7 +55,8 @@ export type Expected =
       close: { roundId: string; price8: string; dayVoid: settlement.VoidReasonName };
       /** In template order. A market that was not opened has strike "0", or no edges. */
       above: { strike8: string; outcome: Outcome }[];
-      range: { edges8: string[]; outcome: Outcome };
+      /** null: the template has no range edges, so the listing has no place for a RANGE market. */
+      range: { edges8: string[]; outcome: Outcome } | null;
     };
 /** One line of a replay's output. With `token` "unknown", the corporate-action and pause guards were not measured. */
 export type DayResult = { ticker: string; iso: string; token: "read" | "unknown" } & Expected;

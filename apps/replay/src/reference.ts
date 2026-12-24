@@ -125,6 +125,7 @@ function replayDay(i: DayInput, rules: Rules): { expected: Expected; day: Past["
   const poor = (es: bigint[]) =>
     opens(latest.answer, es, volBpsOf(spec.ticker), settings.budget) ? null : 2;
   const skips = above.map((e) => (e === 0n ? 1 : poor([e])));
+  const hasRange = settings.edgeBps.length > 0;
   const narrow = settlement.rangeBucketNarrow(edges, spec.tieBandBps);
   const skippedRange = edges.length === 0 ? 4 : narrow ? 6 : poor(edges);
   if (skippedRange !== null && !skips.includes(null))
@@ -143,8 +144,9 @@ function replayDay(i: DayInput, rules: Rules): { expected: Expected; day: Past["
           ? { strike8: String(e), outcome: outcome("ABOVE", [e]) }
           : { strike8: "0", outcome: `SKIP_${skip}` };
       }),
-      range:
-        skippedRange === null
+      range: !hasRange
+        ? null
+        : skippedRange === null
           ? { edges8: edges.map(String), outcome: outcome("RANGE", edges) }
           : { edges8: [], outcome: `SKIP_${skippedRange}` },
     },

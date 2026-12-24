@@ -13,10 +13,12 @@ import {
   simulate,
   TRADING,
   type Trading,
+  tradingOf,
 } from "../../src/simulate.ts";
 
 const d = readDataset(join(import.meta.dir, "../../../../replay/datasets/synthetic"));
-const settings = { ...PROFILES.launch, stocks: undefined };
+const settings = { ...PROFILES.nine, stocks: undefined };
+const small = { ...PROFILES.launch, stocks: undefined };
 const run = (change: Partial<Trading> = {}) => simulate(d, settings, { ...TRADING, ...change });
 const total = (rows: MarketResult[], of: (r: MarketResult) => number) =>
   rows.reduce((a, r) => a + of(r), 0);
@@ -65,13 +67,16 @@ describe("the simulation on the synthetic days", () => {
     for (const r of voided) expect(r.poolFees).toBe(0);
   });
 
-  test("after a corporate action the pool has its whole budget, because the opening prices are paid", () => {
+  test("after a corporate action or a tie the pool has its whole budget: the opening prices are paid", () => {
     const rows = [...run(), ...run({ noise }), ...run({ gas: 0 })];
-    const stepped = rows.filter((r) => r.outcome === "CORP_ACTION" && r.volume.skilled > 0);
-    expect(stepped.length).toBeGreaterThan(5);
-    for (const r of stepped) expect(r.poolBeforeFees).toBeGreaterThanOrEqual(-1e-6);
+    const atOpening = ["CORP_ACTION", "TIE_ZONE"];
+    for (const reason of atOpening) {
+      const some = rows.filter((r) => r.outcome === reason && r.volume.skilled > 0);
+      expect(some.length).toBeGreaterThan(5);
+      for (const r of some) expect(r.poolBeforeFees).toBeGreaterThanOrEqual(-1e-6);
+    }
     // The averages of every other void can cost it money.
-    const others = rows.filter((r) => r.voided && r.outcome !== "CORP_ACTION");
+    const others = rows.filter((r) => r.voided && !atOpening.includes(String(r.outcome)));
     expect(others.some((r) => r.poolBeforeFees < -1)).toBe(true);
   });
 
@@ -80,6 +85,18 @@ describe("the simulation on the synthetic days", () => {
       expect(r.worstCase).toBeGreaterThanOrEqual(-r.budget);
       expect(r.poolBeforeFees).toBeGreaterThanOrEqual(r.worstCase - 1e-6);
     }
+  });
+
+  test("the launch profile: one market of 3 USDG a stock and day, traded, and never over its budget", () => {
+    const rows = simulate(d, small, tradingOf(small));
+    expect(rows).toHaveLength(34);
+    expect(rows.every((r) => r.kind === "ABOVE" && r.budget === 3)).toBe(true);
+    expect(total(rows, (r) => r.trades.skilled)).toBeGreaterThan(34);
+    expect(budgetGate(rows)).toMatchObject({ markets: 34, above: 0 });
+    // SYNA on 2026-11-17: strike and reference 100, so the opening prices are near one half, and b is 3 / ln(1 / 0.494).
+    const b = 3 / Math.log(1 / Math.min(...lmsr.rawPriorFast(100, [100], 0.03)));
+    expect(b).toBeCloseTo(4.254, 3);
+    expect(tradingOf(small)).toMatchObject({ baseFeeBps: 25, gas: 0.02, rampMaxBps: 250 });
   });
 
   test("the same seed gives the same trades, another seed others", () => {
@@ -131,8 +148,9 @@ describe("the pool over the days", () => {
   });
 
   test("the pool that a day needs: the limit for one market, or the one for all of them", () => {
-    expect(leastPool(PROFILES.launch, 9)).toBe(2_800); // 140 / 5%, over 1,260 / 50% = 2,520
-    expect(leastPool(PROFILES.launch, 15)).toBe(4_200); // 2,100 / 50%
+    expect(leastPool(PROFILES.launch, 3)).toBe(60); // 3 / 5%, over 9 / 50% = 18
+    expect(leastPool(PROFILES.nine, 9)).toBe(2_800); // 140 / 5%, over 1,260 / 50% = 2,520
+    expect(leastPool(PROFILES.nine, 15)).toBe(4_200); // 2,100 / 50%
     expect(leastPool(PROFILES.production, 7)).toBeCloseTo(266_666.67, 1); // 2,000 / 0.75%
   });
 
