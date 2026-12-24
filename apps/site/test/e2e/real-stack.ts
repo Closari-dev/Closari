@@ -20,6 +20,7 @@ import { loadApiConfig, openApi } from "@closari/api";
 import { freshDatabase, type TestDb } from "@closari/db/testing";
 import { type Indexer, loadIndexerConfig, openIndexer } from "@closari/indexer";
 import { keyOf } from "@closari/keeper/anvil";
+import { stringifyLine } from "@closari/service";
 import type { Server, ServerWebSocket } from "bun";
 import { getAddress } from "viem";
 import type { ApiDeps } from "../../../api/src/deps.ts";
@@ -60,7 +61,7 @@ function envFactory(): string {
 }
 
 const quiet = (level: string, msg: string, fields?: Record<string, unknown>) => {
-  if (level === "error") console.error(`${msg} ${JSON.stringify(fields ?? {})}`);
+  if (level === "error") console.error(`${msg} ${stringifyLine(fields ?? {})}`);
 };
 
 type Api = { deps: ApiDeps; hub: StreamHub; server: ReturnType<typeof serveApi> };

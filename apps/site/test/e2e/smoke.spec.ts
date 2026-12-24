@@ -599,8 +599,12 @@ test("2g. the API is behind a buy: the shares can be sold at once, and the posit
   await expect.poll(() => old, { timeout: 15_000 }).toBeGreaterThan(2);
   behind = false;
   const row = page.locator(".ledger").getByRole("row").filter({ hasText: "TSLA" });
-  await expect(row).toContainText(SIZE.buy, { timeout: 35_000 });
-  await expect(page.getByText("Your last transaction is on the chain.")).toHaveCount(0);
+  // The note goes when the list is as new as the chain. The row alone does not tell: a small size also stands in its other
+  // numbers.
+  await expect(page.getByText("Your last transaction is on the chain.")).toHaveCount(0, {
+    timeout: 35_000,
+  });
+  await expect(row).toContainText(SIZE.buy);
 
   // After a sale too.
   await t.getByRole("button", { name: "Review sell" }).click();
