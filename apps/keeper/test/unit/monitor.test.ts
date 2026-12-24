@@ -28,6 +28,8 @@ const base = {
   tokenSince: async () => undefined,
   foundAt: () => undefined,
   marketMissing: false,
+  claimsWait: false,
+  oneTie: () => {},
 };
 
 describe("monitor", () => {
@@ -63,6 +65,41 @@ describe("monitor", () => {
     const early = quiet();
     await runMonitor({ ...base, s: snap({ now: CLOSE + 419, days: [pending] }) }, mcfg, early);
     expect(early.sent).toEqual([]);
+  });
+
+  test("one tied market is a note, whatever the number of markets; two of a stock's three are a warning", async () => {
+    const tied = (dayId: number, ties: number, of: number, open = 0) =>
+      finishedDay({
+        dayId,
+        markets: Array.from({ length: of }, (_, i) =>
+          i < open
+            ? market(i)
+            : market(i, {
+                state: i < open + ties ? 2 : 1,
+                voidReason: i < open + ties ? 3 : 0,
+                live: false,
+              }),
+        ),
+      });
+    const run = async (...days: Snapshot["days"]) => {
+      const a = quiet();
+      const notes: string[] = [];
+      const oneTie = (key: string) => void notes.push(key);
+      await runMonitor({ ...base, oneTie, s: snap({ now: CLOSE + 420, days }) }, mcfg, a);
+      return [notes, a.sent.map((x) => x.key)];
+    };
+    const key = (d: number) => `${T1}:${d}`;
+    // The small launch: one market a stock.
+    expect(await run(tied(D - 1, 1, 1))).toEqual([[key(D - 1)], []]);
+    expect(await run(tied(D - 1, 0, 1))).toEqual([[], []]);
+    // Nine markets a day are three of each stock.
+    expect(await run(tied(D - 1, 1, 3))).toEqual([[key(D - 1)], []]);
+    expect(await run(tied(D - 1, 2, 3))).toEqual([[], [`tieZone:${key(D - 1)}`]]);
+    expect(await run(tied(D - 1, 3, 3))).toEqual([[], [`tieZone:${key(D - 1)}`]]);
+    // A quarter of the day's markets is not more than a quarter.
+    expect(await run(tied(D - 1, 2, 8))).toEqual([[], []]);
+    // Not before all of them have ended.
+    expect(await run(tied(D - 1, 2, 3, 1))).toEqual([[], []]);
   });
 
   test("a trade at or after the halt alerts; one from before the keeper started is history", async () => {

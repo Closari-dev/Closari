@@ -1,6 +1,6 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: it reaches into the stub chain's private parts and changes them
 // biome-ignore-all lint/style/noNonNullAssertion: fixed lists
-// A chain that follows the launch: NVDA, TSLA and PLTR with three markets a day, the real sessions, the listing rules of m9,
+// A chain that follows the launch: NVDA, TSLA and PLTR with three markets a day each, or as many as a run says, the real sessions, the listing rules of m9,
 // trades from the listing until 9:30, fees, claims, gas that is paid, and a pool that can lose money.
 import { calendar } from "@closari/core";
 import { ALERT_CODES, createAlerts, jsonLogger } from "@closari/service";
@@ -45,14 +45,24 @@ export const ts = (c: any): number => CLOSE + c.now;
 const sessionOf = (dayId: number): any => calendar.sessionFor(calendar.isoOf(dayId));
 export const HOUR = 3_600;
 
-export function weekChain(tokens: Address[], start: number, nav: number, history = 1) {
+/** What the template and the budgets give: `perStock` markets of `budget` USDG. */
+export type Size = { perStock: number; budget: number; wallet: bigint };
+const NINE: Size = { perStock: 3, budget: 140, wallet: 10n ** 17n };
+
+export function weekChain(
+  tokens: Address[],
+  start: number,
+  nav: number,
+  history = 1,
+  { perStock, budget, wallet }: Size = NINE,
+) {
   const c = new StubChain(tokens) as any;
   c.days.clear();
   c.logs.length = 0;
   c.now = start - CLOSE;
   c.chainId = 4663;
   c.baseFee = 20_000_000n; // 0.02 gwei
-  c.balance = 10n ** 17n; // 0.1 ETH
+  c.balance = wallet;
   c.since = start - history * 86_400;
   const pool = {
     nav,
@@ -79,13 +89,13 @@ export function weekChain(tokens: Address[], start: number, nav: number, history
   };
   c.setListed(true, 1n);
   const slots = (token: string, dayId: number): any[] =>
-    [0, 1, 2]
+    Array.from({ length: perStock }, (_, i) => i)
       .map((i) => c.days.get(`${token.toLowerCase()}:${dayId}${i ? `:${i}` : ""}`))
       .filter(Boolean);
   c.slots = slots;
   c.openDay = (token: Address, dayId: number) => {
     const markets: Address[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < perStock; i++) {
       const market = addr(
         0x1000_0000 * (i + 1) + Number(BigInt(token) & 0xffn) * 0x10_0000 + dayId,
       );
@@ -114,7 +124,7 @@ export function weekChain(tokens: Address[], start: number, nav: number, history
     c.queue.head < c.queue.tail &&
     pool.request !== null &&
     (pool.request < pool.opened || ts(c) >= pool.request + 86_400);
-  c.reserved = () => 140 * [...c.days.values()].filter((d: any) => d.live).length;
+  c.reserved = () => budget * [...c.days.values()].filter((d: any) => d.live).length;
 
   const read = c.read.bind(c);
   c.read = (name: string, args: any[], to: Address) => {
@@ -170,9 +180,11 @@ export function weekChain(tokens: Address[], start: number, nav: number, history
                   ? "PreviousDayNotFinal"
                   : t - c.round > 87_300
                     ? "ReferenceStale"
-                    : (c.reserved() + 420) * 2 > pool.nav
-                      ? "ReserveCapExceeded"
-                      : undefined;
+                    : budget * 20 > pool.nav
+                      ? "NoMarketsOpened"
+                      : (c.reserved() + perStock * budget) * 2 > pool.nav
+                        ? "ReserveCapExceeded"
+                        : undefined;
     }
     if (name === "settleClose")
       e ??=
@@ -255,6 +267,7 @@ export type Run = {
   tokens?: Address[];
   env?: Record<string, string>;
   nav?: number;
+  size?: Size;
   /** The contracts were deployed this many days before the start. */
   history?: number;
   /** Before the keeper starts. */
@@ -272,7 +285,7 @@ export type Run = {
 
 export async function runWeek(o: Run) {
   const tokens = o.tokens ?? STOCKS;
-  const c = weekChain(tokens, o.from, o.nav ?? 5_000, o.history);
+  const c = weekChain(tokens, o.from, o.nav ?? 5_000, o.history, o.size);
   o.before?.(c);
   c.lossPerMarket = o.loss ?? 0;
   const lines: any[] = [];

@@ -44,7 +44,12 @@ const taken = (port: number): Promise<boolean> =>
     () => false,
   );
 
-export async function startAnvil(port: number, genesisTs: number): Promise<Chain> {
+/** `more`: further options of anvil, such as the price of gas. */
+export async function startAnvil(
+  port: number,
+  genesisTs: number,
+  more: string[] = [],
+): Promise<Chain> {
   // An anvil left over from another run answers just as well, with its own time and contracts.
   if (await taken(port)) throw new Error(`port ${port} is taken: another chain would answer there`);
   const proc = Bun.spawn(
@@ -57,6 +62,7 @@ export async function startAnvil(port: number, genesisTs: number): Promise<Chain
       "--gas-limit",
       "60000000",
       "--silent",
+      ...more,
     ],
     { stdout: "ignore", stderr: "inherit" },
   );

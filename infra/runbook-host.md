@@ -22,7 +22,7 @@ New York is UTC-5 on these days. `<host>` is the server as ssh knows it, `<domai
 | Sun 27, after the deploy is checked | after 15:00 | **B.** `4663.json` and the site build come to the host: step 7 | launch → host |
 | Sun, after the money is in the pool | | Steps 8 to 10: the switch | host |
 | Sun, after step 10 | | **C.** `"health":"ok"` lets the launch go on: the guardian resumes listing | host → launch |
-| **Sun 20:00** | **Mon 01:00** | The feeds write again. By 20:20 ET nine markets are listed: [step 11](#11-sunday-2000-et-the-opening-listing) | host watches |
+| **Sun 20:00** | **Mon 01:00** | The feeds write again. By 20:20 ET three markets are listed: [step 11](#11-sunday-2000-et-the-opening-listing) | host watches |
 | **Mon 08:30** | **Mon 13:30** | The last moment to list Monday | |
 | Mon 09:30 | Mon 14:30 | Trading ends | |
 | Mon 16:05 | Mon 21:05 | The keeper settles: [step 12](#12-monday) | host watches |
@@ -88,7 +88,7 @@ Two new files in the home folder, and nothing else yet:
       keeper : 0x...
       relayer: 0x...
 
-**Point A:** these two addresses go into the launch manifest and to whoever sends the ETH: 0.1 for the keeper, 0.01 for the relayer. The keys were made on the server, and nobody has to see them. It can be run again at any time: it keeps every key, password and setting that exists.
+**Point A:** these two addresses go into the launch manifest and to whoever sends the ETH: 0.003 for the keeper, 0.001 for the relayer. The keys were made on the server, and nobody has to see them. It can be run again at any time: it keeps every key, password and setting that exists.
 
 Then the country map, which mainnet's locations need. It fetches one file of 5 MB from db-ip.com (`infra/README.md`, "The country map"):
 
@@ -96,7 +96,7 @@ Then the country map, which mainnet's locations need. It fetches one file of 5 M
 
 *Good:* "every row gives its own country", six lines "ok", "memory:" with less than 100 MB, "test is successful", and ".../country/current -> 2026...". Unknown should be 0.00% of IPv4 and about 2% of the IPv6 rows. *Otherwise* it says why, and nginx is as before.
 
-**On a host that was prepared on 23 December,** three things more: run `prepare-mainnet.sh` once again (it gives each service its own user and keeps every key, password and setting, so the two addresses stay the same); set `GEOFENCE_MODE=strict` in `/etc/closari/api.env`, because it does not change a setting that exists; and leave the user `closari` alone, which nothing uses any more.
+**On a host that was prepared before 24 December,** the settings of the small launch as well, because `prepare-mainnet.sh` never changes one that exists. In `/etc/closari/api.env`: `RELAY_DAILY_GAS_WEI=500000000000000`, `RELAY_MIN_BALANCE_WEI=200000000000000`, `RELAY_MIN_GROSS=250000`. In `/etc/closari/keeper.env`: `MIN_BALANCE_WEI=500000000000000`, `BOUNTY_CLAIM_MIN=500000`. With the old ones, the checks of both services refuse the small wallets. Then, on one that was prepared on 23 December, three things more: run `prepare-mainnet.sh` once again (it gives each service its own user and keeps every key, password and setting, so the two addresses stay the same); set `GEOFENCE_MODE=strict` in `/etc/closari/api.env`, because it does not change a setting that exists; and leave the user `closari` alone, which nothing uses any more.
 
 Now mainnet's locations are on the host. This tries nginx with them, where only this command sees it:
 
@@ -137,7 +137,7 @@ Then the user's own terminal. It asks for the webhook's address, the public back
 
     for a in <keeper> <relayer>; do /opt/closari/toolchain/foundry/bin/cast balance --ether $a --rpc-url <public RPC>; done
 
-*Good:* 0.1 and 0.01, by Saturday evening. With less than 0.05 the keeper's own check stops the switch.
+*Good:* 0.003 and 0.001, by Saturday evening. Below 0.0005 for the keeper or 0.0002 for the relayer the services' own checks stop the switch.
 
 ### 6. The backup, and what is still missing
 
@@ -229,9 +229,9 @@ The user looks at the outside service: both checks are up, with a signal less th
 
     sudo journalctl -u closari-mainnet-keeper -o cat -f | grep -E 'feeds rest|listDay|poolTooSmall|"level":"error"'
 
-*Good:* before the hour one line "the feeds rest, and the next listing waits for them", then for each stock "listDay retry" with `ReferenceStale` about every ten minutes, and no alert. By 20:20 ET three times "listDay sent". Then, from another computer, three markets for each stock:
+*Good:* before the hour one line "the feeds rest, and the next listing waits for them", then for each stock "listDay retry" with `ReferenceStale` about every ten minutes, and no alert. By 20:20 ET three times "listDay sent". Then, from another computer, one market for each stock:
 
-    curl -s 'https://<domain>/api/v1/markets?state=TRADING' | grep -o '"ticker":"[A-Z]*"' | sort | uniq -c      # 3 NVDA, 3 PLTR, 3 TSLA
+    curl -s 'https://<domain>/api/v1/markets?state=TRADING' | grep -o '"ticker":"[A-Z]*"' | sort | uniq -c      # 1 NVDA, 1 PLTR, 1 TSLA
 
 *Otherwise:* the last moment is Monday 08:30 ET (13:30 UTC). The keeper tries again every ten minutes at the latest, and what it says about the refusal is under [When a step fails](#when-a-step-fails).
 
@@ -240,17 +240,20 @@ The user looks at the outside service: both checks are up, with a signal less th
 | ET | UTC | What to see |
 | --- | --- | --- |
 | 09:30 | 14:30 | The site takes no more trades |
-| 16:05 to 16:20 | 21:05 to 21:20 | In the keeper's log: "settleClose sent" and "settle sent", three times each; "distribute sent" for every market with fees; nine "sweep sent"; then three "listDay sent" for Tuesday |
+| 16:05 to 16:20 | 21:05 to 21:20 | In the keeper's log: "settleClose sent" and "settle sent", three times each; "distribute sent" for every market with fees; three "sweep sent"; then three "listDay sent" for Tuesday |
 | 16:10 | 21:10 | No alert `lateSettlement`. If it comes: anybody can settle until 18:00 ET (23:00 UTC), `infra/runbook-launch.md` |
 | 21:30 | Tue 02:30 | `cat /var/lib/closari-backup/last-success` shows the night's backup |
 
 **Alerts that are expected**
 
-- `tieZone` (warn), about every second day: a price ended so close to a strike that nobody can say on which side. Those markets are void and pay by their average price. Nothing is to be done.
+- No alert, but about every third day a line "a market ended in its tie band and is void" in the keeper's log: a price ended so close to the strike that nobody can say on which side. That market is void and pays every share its opening price. Nothing is to be done.
 - `timelockProposed` (critical), whenever the team changes a setting. Compare it with what was announced.
-- `poolTooSmall` (critical), every week or two in the evening: the pool has lost enough that a stock finds no room. Top it up the same evening (`infra/runbook-launch.md`, "The pool's level"); the keeper lists within ten minutes.
+- `balance` (critical), when the keeper's wallet is down to 0.0005 ETH, after about 25 days: it goes on settling, sweeping and listing, and pays no claims until somebody sends ETH. Settling and listing cost about 1.83 million gas a stock and day, 0.00011 ETH for the three at 0.02 gwei; the claims it pays come on top, and each is at least 0.10 USDG (`CLAIM_MIN`).
+- `poolTooSmall` (critical), in an evening after some weeks: the pool has fallen below 60 USDG, and a market of 3 USDG finds no room. Better before that: below 69 USDG one more bad day would do it. Top it up to 100 USDG the same evening (`infra/runbook-launch.md`, "The pool's level"); the keeper lists within ten minutes.
 
 Everything else has a row in `infra/README.md`, "Alerts".
+
+**Nobody else does the keeper's work.** The bounties of the opening weeks (0.02, 0.01 and 0.01 USDG) do not pay an outsider for the gas and the trouble. If the keeper stops, nobody lists the next day, and nobody may settle this one: after 2 hours it can only be voided. So `lateSettlement`, `nextDayUnlisted` and a silent heartbeat are a matter of minutes, not of the next morning. By hand, from any account with a little ETH: `settleClose` and `listDay`, `infra/runbook-launch.md`.
 
 ## The way back
 

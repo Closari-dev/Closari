@@ -364,6 +364,15 @@ for bad in 'http://hooks.test/x' 'https://hooks.test/a"b' 'hello'; do
   run_script enter-secrets.sh "$bad"
   [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ] && [ ! -s "$CALLS" ]; ok "no webhook address: $bad" $?
 done
+for beat in https://hc-ping.com/0a1b-T0k3n https://HC-PING.com/x/keeper https://uptime.betterstack.com/api/v1/heartbeat/T0k3n \
+  https://cronitor.link/p/k/x https://heartbeat.uptimerobot.com/m1-x https://kuma.test/api/push/T0k3n; do
+  run_script enter-secrets.sh "$beat"
+  [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ] && [ ! -s "$CALLS" ]; ok "a heartbeat address is no webhook, and nothing is sent to it: ${beat:0:30}" $?
+  has "and it says where it belongs" "HEARTBEAT address, which belongs to question 3 or 4"
+  hasnt "without showing it" "T0k3n"
+done
+run_script enter-secrets.sh $'\n'
+for n in 1 2 3 4; do has "question $n says which of the four it is" "== $n of 4"; done
 run_script enter-secrets.sh $'\nAGE-SECRET-KEY-1ABCDEF'
 [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "the private key is not taken" $?
 has "and the person is told" "PRIVATE key"
@@ -389,6 +398,12 @@ done
 run_script enter-secrets.sh $'\n\n\n'"$BEAT/1nd3xer?x=1&y=2"
 [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "one address for both is refused" $?
 has "and the person is told why" "one of them could end unnoticed"
+echo 204 >/tmp/hook-answers
+run_script enter-secrets.sh "$BEAT/k33per"
+[ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ] && [ ! -s "$CALLS" ]; ok "nor is an address that is saved as a heartbeat, whatever the service" $?
+run_script enter-secrets.sh $'\n\n'"$HOOK"
+[ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "and the webhook is no heartbeat address" $?
+has "with the way out" "answer question 1 anew"
 run_script enter-secrets.sh '' "$HOOK"
 [ "$CODE" = 1 ]; ok "an argument is refused: others could read it" $?
 

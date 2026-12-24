@@ -39,6 +39,10 @@ export type MonitorInput = {
   foundAt: (key: string) => number | undefined;
   /** The pool counts a traded market that is nowhere to be found. */
   marketMissing: boolean;
+  /** A claim was not paid, because it would have taken the wallet below the reserve. */
+  claimsWait: boolean;
+  /** One market of a day ended in its tie band. Called on every run; `key` names the token and the day. */
+  oneTie: (key: string, fields: Record<string, unknown>) => void;
 };
 
 /** A traded market is normally swept minutes after its close, and at the latest once its settle window has closed and
@@ -170,9 +174,11 @@ export async function runMonitor(
       );
     const final = d.markets.filter((m) => m.state !== 0);
     const ties = final.filter((m) => m.voidReason === VoidReason.TIE_ZONE).length;
-    // Spec §11.1: above a quarter of the day's markets in the band (the launch template expects about 6% of ABOVE
-    // and 25% of RANGE markets).
-    if (final.length > 0 && final.length === d.markets.length && ties * 4 > final.length)
+    // Spec §11.1: above a quarter of the day's markets in the band. One alone is normal: at a strike near the price of the listing
+    // about one market in nine ends so.
+    if (final.length === d.markets.length && ties === 1)
+      inp.oneTie(tag, { ...info, markets: final.length });
+    if (final.length === d.markets.length && ties > 1 && ties * 4 > final.length)
       alerts.raise(
         "tieZone",
         tag,
@@ -241,7 +247,7 @@ export async function runMonitor(
       );
     }
 
-  if (s.balance < cfg.reserveWei)
+  if (s.balance < cfg.reserveWei || inp.claimsWait)
     alerts.raise("balance", null, "the keeper's gas money is down to what it keeps for settling", {
       balance: s.balance,
       reserve: cfg.reserveWei,

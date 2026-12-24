@@ -27,6 +27,8 @@ export type KeeperConfig = {
   listEarlyClose: boolean;
   maxQueueItems: number;
   claimTraders: boolean;
+  /** Base units of USDG. The keeper pays no smaller claim: its trader can still claim it. */
+  claimMin: bigint;
   claimChunk: number;
   claimMaxAgeDays: number;
   bountyClaimMin: bigint;
@@ -92,6 +94,7 @@ export function loadConfig(
     listEarlyClose: bool("LIST_EARLY_CLOSE", false),
     maxQueueItems: int("MAX_QUEUE_ITEMS", 150, 1),
     claimTraders: bool("CLAIM_TRADERS", true),
+    claimMin: big("CLAIM_MIN", 100_000n) ?? 100_000n,
     claimChunk: int("CLAIM_CHUNK", 100, 1),
     claimMaxAgeDays: int("CLAIM_MAX_AGE_DAYS", 90),
     bountyClaimMin: big("BOUNTY_CLAIM_MIN", 5_000_000n) ?? 5_000_000n,
