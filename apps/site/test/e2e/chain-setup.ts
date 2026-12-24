@@ -230,6 +230,8 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
       FACTORY_ADDRESS: factory,
       MOCK_ROUNDS: "true",
       BOUNTY_CLAIM_MIN: "1",
+      // In production the keeper pays traders out by itself; here the claim is the visitor's.
+      CLAIM_TRADERS: "false",
       LOG_CHUNK_BLOCKS: "5000",
     }),
     {

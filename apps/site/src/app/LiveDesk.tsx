@@ -65,7 +65,7 @@ import {
 } from "./hooks.ts";
 import LiveChart from "./LiveChart.tsx";
 import LiveLedger, { type Tab } from "./LiveLedger.tsx";
-import LiveTicket from "./LiveTicket.tsx";
+import LiveTicket, { type Draft } from "./LiveTicket.tsx";
 import ReviewDialog, { type ReviewItem } from "./ReviewDialog.tsx";
 import { TestMoney } from "./TestNetwork.tsx";
 import "../terminal.css";
@@ -271,6 +271,7 @@ export default function LiveDesk({ route }: { route: string }) {
   // open review, its refusal and its signed order.
   const [review, setReview] = useState<ReviewItem | null>(null);
   const [notice, setNotice] = useState<{ address: string; text: string } | null>(null);
+  const kept = useRef<Kept | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [staleTick, setStaleTick] = useState(0);
   const reviewAddress = review?.view.address ?? null;
@@ -344,6 +345,7 @@ export default function LiveDesk({ route }: { route: string }) {
           reloadTick={reloadTick}
           staleTick={staleTick}
           onReview={onReview}
+          kept={kept}
         />
       ) : (
         <>
@@ -360,6 +362,16 @@ export default function LiveDesk({ route }: { route: string }) {
   );
 }
 
+/** A visitor's choices in one market. */
+type Kept = {
+  address: string;
+  /** The outcome that the link named when they were made. */
+  linked: number | null;
+  outcome: number;
+  tab: Tab;
+  draft: Draft | null;
+};
+
 function Desk({
   base,
   day,
@@ -369,6 +381,7 @@ function Desk({
   reloadTick,
   staleTick,
   onReview,
+  kept,
 }: {
   base: ApiMarket;
   day: ApiMarket[];
@@ -381,6 +394,8 @@ function Desk({
   /** Bumped when the review asks for a new quote. */
   staleTick: number;
   onReview(item: ReviewItem): void;
+  /** What the visitor chose and entered here before the desk started anew. */
+  kept: { current: Kept | null };
 }) {
   const { api, wallet, streamStatus, isMarket, settings } = useLive();
   const address = base.address;
@@ -463,17 +478,30 @@ function Desk({
   const acct = useAccountRead((a, who) => a.account(who), ACCOUNT_MS);
   const onChainShares = useChainShares(address, base.outcomes, ACCOUNT_MS);
 
+  // The same market and the same link: the visitor's own choices go on.
+  const [before] = useState(() => {
+    const k = kept.current;
+    return k && k.address === address && k.linked === sel.outcome ? k : null;
+  });
   const [selected, setSelected] = useState(() => {
+    if (before) return before.outcome;
     const n = base.outcomes;
     return sel.outcome !== null && sel.outcome < n ? sel.outcome : defaultOutcome(base.kind, n);
   });
   // Follow the route's outcome when it changes for the same market.
   const nOutcomes = base.outcomes;
+  const linked = useRef(sel.outcome);
   useEffect(() => {
+    if (linked.current === sel.outcome) return;
+    linked.current = sel.outcome;
     if (sel.outcome !== null && sel.outcome < nOutcomes) setSelected(sel.outcome);
   }, [sel.outcome, nOutcomes]);
   const outcome = Math.min(selected, view.labels.length - 1);
-  const [tab, setTab] = useState<Tab>("Outcomes");
+  const [tab, setTab] = useState<Tab>(before?.tab ?? "Outcomes");
+  const [draft, setDraft] = useState<Draft | null>(before?.draft ?? null);
+  useEffect(() => {
+    kept.current = { address, linked: sel.outcome, outcome: selected, tab, draft };
+  }, [kept, address, sel.outcome, selected, tab, draft]);
 
   const held = useMemo(() => {
     if (!account) return null;
@@ -693,6 +721,8 @@ function Desk({
             refresh={refresh}
             renew={reloadTick + staleTick}
             notice={notice}
+            draft={draft}
+            onDraft={setDraft}
             onReview={(r) => onReview({ r, view })}
           />
           <section className="session-card">
