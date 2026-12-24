@@ -80,6 +80,11 @@ abstract contract DeployedChecks {
         _require(factory.guardian() == i.multisig("guardian"), "factory: guardian");
     }
 
+    /// @dev Only right after the deploy: the owner opens deposits to others later (settlement spec C44).
+    function _checkOthersCannotDeposit(LaunchInput.Deployed memory d) internal view {
+        _require(HousePool(d.pool).depositCap() == 0, "pool: deposits of others are closed at first");
+    }
+
     /// @dev D20: no admin, the owner multisig proposes, anyone executes, the owner and the guardian cancel. The lists are
     ///      compared whole, so nobody else holds a role, a deployer least of all.
     function _checkRoles(LaunchInput.Input memory i, LaunchInput.Deployed memory d) internal view {

@@ -228,7 +228,7 @@ contract PoolIntegrationTest is PoolFixture {
 
         vm.warp(block.timestamp + 1);
         vm.prank(seeder);
-        hp.requestWithdraw(_scaled(1_000), seeder); // inside the window: it does not block listing
+        hp.requestWithdraw(_scaled(10_000), seeder); // inside the window: it does not block listing
         assertEq(hp.navInstant(), hp.navDeposit(), "one price in the window");
         uint256 want = s * hp.navInstant() / hp.totalSupply();
         uint256 b0 = usdg.balanceOf(bob);
