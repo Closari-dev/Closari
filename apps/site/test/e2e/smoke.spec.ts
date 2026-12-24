@@ -4,7 +4,7 @@
 // `site:e2e:real` runs the same tests against the M5a indexer and API (real-stack.ts). Its /__control switches
 // use the real mechanisms (a trusted country header, the relay's database pause flag, an API restart with a
 // fee cap below the base fee), so every test runs in both modes; where the real stack differs, the test says so.
-import { settlement } from "@closari/core";
+import { lMSRMarketAbi, settlement } from "@closari/core";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   type Address,
@@ -18,7 +18,7 @@ import {
 } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import { formatShares, formatUsdg } from "../../src/live/format.ts";
+import { exactUsdg, formatShares, formatUsdg } from "../../src/live/format.ts";
 import { base, SIZE, SMALL } from "./template.ts";
 import { installCspListener, installWallet } from "./wallet-shim.ts";
 
@@ -861,6 +861,56 @@ test("6. geo blocked: buy, deposit and stake refused; sell and unstake stay open
   await expect(unstake.getByRole("button", { name: "Unstake", exact: true })).toBeEnabled({
     timeout: 30_000,
   });
+});
+
+test("9a. a tie: the portfolio shows what it pays, and the claim pays exactly that", async ({
+  page,
+}) => {
+  test.skip(!REAL || !SMALL, "the tied day is the settled day of the launch profile");
+  const res = await fetch(`${API}/v1/markets?ticker=SPY&kind=ABOVE&date=${SETTLED_DATE}`);
+  const m = ((await res.json()) as { data: Market[] }).data[0] as Market;
+  const at = { address: m.address, abi: lMSRMarketAbi } as const;
+  const due = await reader.readContract({ ...at, functionName: "claimable", args: [TRADER] });
+  // Two Yes shares at the opening price, whatever the buyer paid and wherever the price went, and the fee.
+  const { priorWad } = await reader.readContract({ ...at, functionName: "config" });
+  const held = (await (await fetch(`${API}/v1/positions/${TRADER}`)).json()) as {
+    data: { positions: { market: string; outcome: number; shares: string; feesPaid: string }[] };
+  };
+  const mine = held.data.positions.find((p) => p.market === m.address && p.outcome === 1);
+  expect(mine?.shares).toBe(String(2n * SHARE));
+  const fee = BigInt(mine?.feesPaid ?? 0);
+  expect(fee).toBeGreaterThan(0n);
+  expect(due).toBe((2n * SHARE * (priorWad[1] as bigint)) / 10n ** 18n + fee);
+
+  // The proof page: the void prices are the opening prices, also for this browser.
+  await page.goto(`/settlements/SPY/${SETTLED_DATE}`);
+  const markets = panel(page, "Markets");
+  await expect(markets).toContainText("(opening prices)", { timeout: 30_000 });
+  await panel(page, "Browser check").getByRole("button", { name: "Check in this browser" }).click();
+  await expect(markets).toContainText(
+    "These are the opening prices, read from the market on the chain.",
+    { timeout: 30_000 },
+  );
+
+  const usdg = await reader.readContract({ ...at, functionName: "USDG" });
+  const balance = () =>
+    reader.readContract({
+      address: usdg,
+      abi: balanceAbi,
+      functionName: "balanceOf",
+      args: [TRADER],
+    });
+  const before = await balance();
+  await page.goto("/portfolio");
+  await connect(page);
+  const row = panel(page, "Claims")
+    .getByRole("listitem")
+    .filter({ hasText: `SPY ${SETTLED_DATE}` });
+  await expect(row).toContainText(exactUsdg(due), { timeout: 30_000 });
+  await row.getByRole("button", { name: /^Claim SPY/ }).click();
+  await expectConfirmed(page, "Claim payout");
+  expect((await balance()) - before).toBe(due);
+  await expect(row).toHaveCount(0, { timeout: 30_000 });
 });
 
 test("9. guardian void: claim from the portfolio; the claimable row goes and USDG goes up", async ({
