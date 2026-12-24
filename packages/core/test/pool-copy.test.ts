@@ -77,6 +77,13 @@ describe("pool copy", () => {
     expect(C.entryText("944270000")).toBe(
       "Right after the deposit your shares would be worth 944.27 USDG.",
     );
+    expect(C.confirmEntryText({ worth: 97_600_000n, cost: 2_400_000n })).toBe(
+      "Right after the deposit your shares would be worth 97.6 USDG. 2.4 USDG go to those who are in the pool already. If you wait until after the day's settlement, a deposit does not have this cost.",
+    );
+    expect(C.refusedEntryText("16:05 ET")).toEndWith(
+      "Try again after 16:05 ET, when the day is settled.",
+    );
+    expect(C.refusedEntryText(null)).toEndWith("Try again after the day's settlement.");
     expect(C.entryCostText({ worth: 944_270_000n, cost: 55_730_000n, costBps: 558 })).toBe(
       "Right after the deposit your shares would be worth 944.27 USDG. That is 55.73 USDG (5.58%) less than you pay, because open trades stretch the pool's price. It settles minutes after the bell.",
     );

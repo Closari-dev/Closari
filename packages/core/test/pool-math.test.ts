@@ -21,11 +21,11 @@ describe("depositQuote", () => {
   });
 
   test("a price stretched by open trades is not fair: 1,000 USDG into a pool of 200 would be worth about 944", () => {
-    const p = { totalSupply: 200n * USDG, navInstant: 186_000_000n, navDeposit: 200n * USDG };
+    const p = { totalSupply: 200n * USDG, navInstant: 133_124_000n, navDeposit: 200n * USDG };
     const q = M.depositQuote(p, 1_000n * USDG);
     expect(q.fair).toBe(false);
     expect(q.worth).toBe(deposited(p, 1_000n * USDG, q.shares));
-    expect(q.worth).toBeLessThan(990n * USDG);
+    expect(q.worth / 10_000n).toBe(94_427n); // 944.27
     expect([q.cost, q.costBps > 100]).toEqual([1_000n * USDG - q.worth, true]);
   });
 

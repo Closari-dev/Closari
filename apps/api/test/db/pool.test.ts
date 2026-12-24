@@ -337,10 +337,10 @@ describe.skipIf(noPg())("the pool page's fields", () => {
     });
 
     test("a price stretched by open trades is refused with its figures, and the pool answer shows it", async () => {
-      // 1,000 USDG into a pool of 200 whose best case and worst case lie 14 apart.
+      // 1,000 USDG into a pool of 200 whose best case and worst case lie 67 apart.
       const stretched = poolWith({
         totalSupply: 200_000_000n,
-        navInstant: 186_000_000n,
+        navInstant: 133_124_000n,
         navDeposit: 200_000_000n,
       });
       const [status, code, details] = await refusal(deposit("1000000000"), stretched);
