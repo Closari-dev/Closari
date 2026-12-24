@@ -11,8 +11,8 @@
       "manifestSha256": "16e7cb55c9592b2cf8ff3ff6dc2e03a05440aba9867f02c1852f1693f33c7c44"
     },
     "contracts": {
-      "commit": "3c5612d6ea23434bcbec7c31be1bdd12d266f7f6",
-      "tree": "978b287d5934a1708c6b4e21948caff3a5779db0"
+      "commit": "0985a65cc8ff1340baa3a50ce746aba3ec2e1a20",
+      "tree": "25e0f05994677f31b586b41afd2f2f870613e309"
     }
   },
   "passed": {
@@ -97,6 +97,11 @@
       "voids": {
         "markets": 90,
         "voided": 12
+      },
+      "simulated": {
+        "days": 30,
+        "down": 20,
+        "lossOnAverage": true
       },
       "ties": {
         "expected": 0.11111859620355452,
@@ -447,6 +452,11 @@
       "voids": {
         "markets": 2520,
         "voided": 295
+      },
+      "simulated": {
+        "days": 30,
+        "down": 21,
+        "lossOnAverage": true
       },
       "ties": {
         "expected": 0.06954328329201738,
