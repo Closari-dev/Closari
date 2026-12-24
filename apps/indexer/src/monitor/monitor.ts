@@ -7,6 +7,7 @@ import {
   bundleFindings,
   dayVoidRolling,
   dayVoidStop,
+  depositCapChanges,
   FEED_ALERTS,
   type FeedRow,
   type FeedState,
@@ -31,6 +32,7 @@ import {
 import {
   bundleData,
   dayVoidData,
+  depositCapData,
   feedRows,
   guardianVoidData,
   lateSettlementData,
@@ -221,6 +223,14 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
       await check("lateSettlement", async () =>
         run.raiseAndSettle("lateSettlement:", lateSettlement(await lateSettlementData(ix), now)),
       );
+      await check("depositCap", async () => {
+        const fs = depositCapChanges(await depositCapData(ix), now);
+        for (const code of ["depositsClosed", "depositCapSet"] as const)
+          await run.raiseAndSettle(
+            `${code}:`,
+            fs.filter((f) => f.code === code),
+          );
+      });
       await check("guardianVoid", async () =>
         run.raiseAndSettle("guardianVoid:", guardianVoids(await guardianVoidData(ix), now)),
       );

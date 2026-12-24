@@ -55,5 +55,6 @@ export const CONFIG_HANDLERS: Record<string, Handler> = {
   ),
   "oracle.BountiesSet": configEvent("BountiesSet"),
   "pool.LimitsSet": configEvent("LimitsSet"),
+  "pool.DepositCapSet": configEvent("DepositCapSet"),
   "router.TreasurySet": configEvent("TreasurySet"),
 };

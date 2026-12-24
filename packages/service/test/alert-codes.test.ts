@@ -71,6 +71,7 @@ describe("ALERT_CODES", () => {
         "noDayFinal",
         "lateSettlement",
         "guardianVoid",
+        "depositsClosed",
         "oraclePausedTrading",
         "stepListEnded",
         "feedUnreadable",

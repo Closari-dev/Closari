@@ -26,6 +26,19 @@ describe("depositQuote", () => {
     expect(q.fair).toBe(false);
     expect(q.worth).toBe(deposited(p, 1_000n * USDG, q.shares));
     expect(q.worth).toBeLessThan(990n * USDG);
+    expect([q.cost, q.costBps > 100]).toEqual([1_000n * USDG - q.worth, true]);
+  });
+
+  test("one small trade in a pool of 100 costs a deposit between 1% and 3%: only for whoever agrees to it", () => {
+    const p = { totalSupply: 100n * USDG, navInstant: 98_800_000n, navDeposit: 100_600_000n };
+    const [strict, agreed] = [100, M.MAX_ENTRY_COST_BPS].map((c) =>
+      M.depositQuote(p, 20n * USDG, c),
+    );
+    expect([strict?.fair, agreed?.fair]).toEqual([false, true]);
+    expect(agreed?.costBps).toBeGreaterThan(100);
+    expect(agreed?.costBps).toBeLessThanOrEqual(300);
+    expect(M.depositQuote(p, 20n * USDG)).toEqual(strict as M.DepositQuote);
+    expect((agreed as M.DepositQuote).minShares).toBeLessThan((strict as M.DepositQuote).minShares);
   });
 
   test("minShares is the edge: that many are worth 99%, one less is not", () => {

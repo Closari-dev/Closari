@@ -1,3 +1,4 @@
+import { poolMath } from "@closari/core";
 import { z } from "zod";
 import { assertOpen } from "../geo.ts";
 import { buildDeposit, buildExit, type DepositInput, type PoolExitInput } from "../trade/pool.ts";
@@ -19,6 +20,13 @@ export const poolBuild = proc({
       assets: zUint256,
       receiver: zAddress.optional(),
       minShares: zUint256.optional(),
+      maxEntryCostBps: z
+        .number()
+        .int()
+        .min(0)
+        .max(poolMath.MAX_ENTRY_COST_BPS)
+        .default(poolMath.ENTRY_COST_BPS)
+        .describe("The most the deposit may cost at once, at the value for withdrawals, in bps"),
     }),
     z.object({
       kind: z.literal("withdrawInstant"),

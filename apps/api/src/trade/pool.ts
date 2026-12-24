@@ -1,4 +1,4 @@
-import { housePoolAbi, poolMath } from "@closari/core";
+import { housePoolAbi, poolCopy, poolMath } from "@closari/core";
 import { type Address, encodeFunctionData, type Hex, isAddressEqual } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
@@ -12,6 +12,8 @@ export type DepositInput = {
   receiver?: Address;
   /** The caller's own least number of shares; it can only be stricter than the rule. */
   minShares?: bigint;
+  /** What the deposit may cost at once, in bps. */
+  maxEntryCostBps: number;
 };
 export type PoolExitInput =
   | {
@@ -102,15 +104,22 @@ export async function buildDeposit(deps: ApiDeps, i: DepositInput) {
       freezeFrom: s.freezeFrom,
       reopensAfter: s.reopensAfter,
     });
-  const q = poolMath.depositQuote(p, i.assets);
+  const q = poolMath.depositQuote(p, i.assets, i.maxEntryCostBps);
   // Somebody can push the open markets' prices, wait for a deposit and sell the push back at the depositor's cost.
   if (!q.fair)
-    throw new ApiError("DEPOSIT_PRICE_STRETCHED", {
-      assets: i.assets.toString(),
-      worth: q.worth.toString(),
-      leastWorth: ((i.assets * poolMath.MIN_ENTRY_BPS) / 10_000n).toString(),
-      reopensAfter: s.reopensAfter,
-    });
+    throw new ApiError(
+      "DEPOSIT_PRICE_STRETCHED",
+      {
+        assets: i.assets.toString(),
+        worth: q.worth.toString(),
+        cost: q.cost.toString(),
+        costBps: q.costBps,
+        maxEntryCostBps: i.maxEntryCostBps,
+        reopensAfter: s.reopensAfter,
+      },
+      undefined,
+      poolCopy.entryCostText(q),
+    );
   const minShares = i.minShares && i.minShares > q.minShares ? i.minShares : q.minShares;
   const allowance = deps.client
     ? await deps.client.readContract({
@@ -138,6 +147,8 @@ export async function buildDeposit(deps: ApiDeps, i: DepositInput) {
     minShares: minShares.toString(),
     /** What those shares are worth for a withdrawal right after the deposit, before the exit fee. */
     worthAfter: q.worth.toString(),
+    entryCost: q.cost.toString(),
+    entryCostBps: q.costBps,
     disclosure: disclosureNow(p, await dayBudget(deps.sql), delaySeconds),
   };
 }

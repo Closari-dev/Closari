@@ -34,7 +34,7 @@ type Pool = {
     freezeFrom: number | null;
     reopensAfter: number | null;
     dayBudget: string | null;
-    entry: { assets: string; worth: string; fair: boolean };
+    entry: { assets: string; worth: string; costBps: number; fair: boolean };
   };
   queue: { minRequest: string | null };
   disclosure: poolCopy.PoolDisclosure;
@@ -296,10 +296,10 @@ describe.skipIf(noPg())("the pool page's fields", () => {
         args: [100_000_000n, S.alice, q.minShares],
       });
       expect(d?.approve).toMatchObject({ spender: CONTRACTS.pool, amount: "100000000" });
-      const { points, accept } = d?.disclosure as poolCopy.PoolDisclosure;
-      expect(points).toContain(poolCopy.LOSE_ALL);
-      expect(points).toContain(poolCopy.SIMULATION);
-      expect(accept).toBe(poolCopy.ACCEPT_RISK);
+      const read = d?.disclosure as poolCopy.PoolDisclosure | undefined;
+      expect(read?.points).toContain(poolCopy.LOSE_ALL);
+      expect(read?.points).toContain(poolCopy.SIMULATION);
+      expect(read?.accept).toBe(poolCopy.ACCEPT_RISK);
       // The caller's own least number counts only when it is stricter.
       const least = async (minShares: string) =>
         (await build(deposit("100000000", { minShares, receiver: S.bob }))).data?.minShares;
@@ -345,8 +345,23 @@ describe.skipIf(noPg())("the pool page's fields", () => {
       });
       const [status, code, details] = await refusal(deposit("1000000000"), stretched);
       expect([status, code]).toEqual([409, "DEPOSIT_PRICE_STRETCHED"]);
-      expect(details).toMatchObject({ assets: "1000000000", leastWorth: "990000000" });
-      expect(Number((details as { worth: string }).worth)).toBeLessThan(990_000_000);
+      const { worth, cost, costBps } = details as { worth: string; cost: string; costBps: number };
+      expect(details).toMatchObject({ assets: "1000000000", maxEntryCostBps: 100 });
+      expect([Number(worth) + Number(cost), costBps > 300]).toEqual([1_000_000_000, true]);
+      // Nobody can agree to more than 3%.
+      const more = (maxEntryCostBps: number) => deposit("1000000000", { maxEntryCostBps });
+      expect((await refusal(more(300), stretched))[1]).toBe("DEPOSIT_PRICE_STRETCHED");
+      expect((await refusal(more(301), stretched))[1]).toBe("BAD_REQUEST");
+      // A small trade in a pool of 100: refused by default, built for whoever agrees to the cost.
+      const small = poolWith({
+        totalSupply: 100_000_000n,
+        navInstant: 98_800_000n,
+        navDeposit: 100_600_000n,
+      });
+      expect((await refusal(deposit("20000000"), small))[1]).toBe("DEPOSIT_PRICE_STRETCHED");
+      const { data: d } = await build(deposit("20000000", { maxEntryCostBps: 300 }), small);
+      expect(d?.entryCostBps).toBeGreaterThan(100);
+      expect(Number(d?.minShares)).toBeLessThanOrEqual(Number(d?.expectedShares));
       expect((await get(empty, stretched)).deposits.entry).toMatchObject({
         assets: "100000000",
         fair: false,
@@ -359,10 +374,8 @@ describe.skipIf(noPg())("the pool page's fields", () => {
       const exit = { kind: "withdrawInstant", owner: S.alice, shares: "100000000" };
       const { data: d } = await build(exit);
       expect([d?.expectedAssets, d?.minAssets]).toEqual(["99750000", "99251250"]);
-      const args = decodeFunctionData({
-        abi: housePoolAbi,
-        data: (d?.call as { data: Hex }).data,
-      }).args;
+      const c = d?.call as { data: Hex } | undefined;
+      const { args } = decodeFunctionData({ abi: housePoolAbi, data: c?.data ?? "0x" });
       expect(args).toEqual([100_000_000n, S.alice, 99_251_250n]);
       expect((await build({ ...exit, minAssets: "7" })).data?.minAssets).toBe("7");
       const down = stubChain({

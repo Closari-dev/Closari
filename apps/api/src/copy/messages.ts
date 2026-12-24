@@ -35,7 +35,7 @@ export const ERROR_MESSAGES = {
     "Deposits pause until the day's traded markets are settled. Withdrawals stay open.",
   DEPOSIT_CAP_REACHED: "This deposit would take the pool above its cap. A smaller one may fit.",
   DEPOSIT_PRICE_STRETCHED:
-    "The pool's price is stretched by open trades: this deposit would lose more than 1% at once. Wait until they are settled, minutes after the bell.",
+    "The pool's price is stretched by open trades: this deposit would cost more at once than its limit. Wait until they are settled, minutes after the bell.",
   DEPOSIT_TOO_SMALL: "This deposit is below the least amount.",
   WITHDRAW_REQUEST_TOO_SMALL:
     "These shares are worth less than a queued withdrawal must be. Use the instant withdrawal, which takes any amount.",

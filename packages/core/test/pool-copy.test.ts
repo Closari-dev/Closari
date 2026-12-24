@@ -77,6 +77,9 @@ describe("pool copy", () => {
     expect(C.entryText("944270000")).toBe(
       "Right after the deposit your shares would be worth 944.27 USDG.",
     );
+    expect(C.entryCostText({ worth: 944_270_000n, cost: 55_730_000n, costBps: 558 })).toBe(
+      "Right after the deposit your shares would be worth 944.27 USDG. That is 55.73 USDG (5.58%) less than you pay, because open trades stretch the pool's price. It settles minutes after the bell.",
+    );
     expect(C.dayLimit(1_250)).toContain("at most 12.5% of the pool");
     const none = C.poolDisclosure({
       dayBudget: null,
