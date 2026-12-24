@@ -128,12 +128,12 @@ describe("market read tools", () => {
     ]);
     expect(
       textOf(r).startsWith(
-        "Quote at block 121: buying 100 shares of outcome 1 costs 62.72 USDG including a 0.31 USDG fee.",
+        "Quote at block 121: buying 100 shares of outcome 1 costs 62.72 USDG including a 0.312 USDG fee.",
       ),
     ).toBe(true);
     expect(structured<{ display: Record<string, unknown> }>(r).display).toMatchObject({
       total: "62.72 USDG",
-      fee: "0.31 USDG",
+      fee: "0.312 USDG",
       averagePrice: "0.6241",
       impliedChanceAfter: ["0.3720", "0.6280"],
     });
@@ -173,7 +173,7 @@ describe("market read tools", () => {
     });
     expect(
       textOf(r).startsWith(
-        "Quote at block 121: selling 100 shares of outcome 1 pays 62.09 USDG after a 0.31 USDG fee.",
+        "Quote at block 121: selling 100 shares of outcome 1 pays 62.09 USDG after a 0.312 USDG fee.",
       ),
     ).toBe(true);
     await s.close();

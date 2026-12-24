@@ -7,6 +7,7 @@ import {
   iLMSRMarketAbi,
   marketFactoryAbi,
   settlement,
+  stockTokenAllowListAbi,
 } from "@closari/core";
 import { freshDatabase, type TestDb } from "@closari/db/testing";
 import { type Indexer, loadIndexerConfig, openIndexer } from "@closari/indexer";
@@ -23,7 +24,8 @@ import {
 import { loadConfig } from "@closari/keeper/config";
 import { MockRounds } from "@closari/keeper/mock";
 import { discoverAll, type ServiceContracts } from "@closari/service";
-import { type Address, getAbiItem, parseAbi } from "viem";
+import { type Address, createWalletClient, getAbiItem, http, parseAbi } from "viem";
+import { foundry } from "viem/chains";
 import { createApp } from "../src/app.ts";
 import { loadApiConfig } from "../src/config.ts";
 import { type ApiDeps, openApi } from "../src/deps.ts";
@@ -48,7 +50,15 @@ export type Stack = {
   stop(): Promise<void>;
 };
 
-export async function startStack(port: number, env: Record<string, string> = {}): Promise<Stack> {
+/** What the launch pool of 100 USDG allows: one market a stock, at the price of the listing, with 3 USDG. */
+export const SMALL = { strikeBps: [0], edgeBps: [], budget: 3_000_000n };
+
+/** `template`: the markets of the listed day; without it those of DeployLocal's usual settings. */
+export async function startStack(
+  port: number,
+  env: Record<string, string> = {},
+  template?: { strikeBps: number[]; edgeBps: number[]; budget: bigint },
+): Promise<Stack> {
   const start = T0 - 8 * 86_400; // Tue 2026-11-17 07:00 ET: DeployLocal lists that day
   const chain = await startAnvil(port, start);
   try {
@@ -67,6 +77,7 @@ export async function startStack(port: number, env: Record<string, string> = {})
       await send(chain, a, c.clsr, erc20, "approve", [c.staking, amount * 10n ** 18n]);
       await send(chain, a, c.staking, clsrStakingAbi, "stake", [amount * 10n ** 18n]);
     }
+    if (template) await setTemplate(chain, c, factory, template);
     const keeper = await createKeeper(
       loadConfig({
         RPC_URL: chain.rpc,
@@ -161,6 +172,54 @@ export async function startStack(port: number, env: Record<string, string> = {})
     await chain.stop();
     throw e;
   }
+}
+
+/** As the owner does through the timelock, for the days that are listed from now on. */
+async function setTemplate(
+  chain: Chain,
+  c: ServiceContracts,
+  factory: Address,
+  t: { strikeBps: number[]; edgeBps: number[]; budget: bigint },
+): Promise<void> {
+  const { client, test } = chain;
+  const timelock = await client.readContract({
+    address: factory,
+    abi: marketFactoryAbi,
+    functionName: "timelock",
+  });
+  const [log] = await client.getLogs({
+    address: factory,
+    event: getAbiItem({ abi: marketFactoryAbi, name: "DayListed" }),
+    fromBlock: 0n,
+  });
+  const token = log?.args.token as Address;
+  const asset = await client.readContract({
+    address: c.allowList,
+    abi: stockTokenAllowListAbi,
+    functionName: "asset",
+    args: [token],
+  });
+  const w = createWalletClient({ account: timelock, chain: foundry, transport: http(chain.rpc) });
+  await test.impersonateAccount({ address: timelock });
+  await test.setBalance({ address: timelock, value: 10n ** 18n });
+  const hashes = [
+    await w.writeContract({
+      address: factory,
+      abi: marketFactoryAbi,
+      functionName: "setTemplate",
+      args: [t.strikeBps, t.edgeBps],
+    }),
+    await w.writeContract({
+      address: c.allowList,
+      abi: stockTokenAllowListAbi,
+      functionName: "setAsset",
+      args: [token, { ...asset, budgetAbove: t.budget, budgetRange: t.budget }],
+    }),
+  ];
+  for (const hash of hashes)
+    if ((await client.waitForTransactionReceipt({ hash })).status !== "success")
+      throw new Error("the template was not set");
+  await test.stopImpersonatingAccount({ address: timelock });
 }
 
 /** A day's markets, from the factory's DayListed logs (in slot order, skipped slots removed). */
