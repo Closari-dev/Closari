@@ -286,21 +286,20 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
 
   /** The wallet holds more than what is kept for settling. Asked before each payment: a tick can send hundreds. Without
    *  an answer nothing is paid. */
-  const canPay = (a: Action) => {
-    const least = a.kind === "processQueue" ? queueFloor(rules.reserveWei) : rules.reserveWei;
-    return clients.client.getBalance({ address }).then(
-      (balance) => balance >= least,
+  const leastFor = (a: Action) =>
+    a.kind === "processQueue" ? queueFloor(rules.reserveWei) : rules.reserveWei;
+  const canPay = (a: Action) =>
+    clients.client.getBalance({ address }).then(
+      (balance) => balance >= leastFor(a),
       () => false,
     );
-  };
 
   type Done = { planned: Action[]; results: ExecResult[] };
   /** Claims wait, because the wallet is down to what it keeps for settling. */
   let claimsWait = false;
   const runOne = async (a: Action, s: Snapshot, deadline: number, done: Done) => {
-    // canPay asks what is there; this also counts what the transaction itself may take. The queue goes on without it: no day can
-    // be listed while a request waits.
-    const keep = ESSENTIAL.has(a.kind) || a.kind === "processQueue" ? undefined : rules.reserveWei;
+    // canPay asks what is there; this also counts what the transaction itself may take.
+    const keep = ESSENTIAL.has(a.kind) ? undefined : leastFor(a);
     const r = await executor.run(a, s, deadline, keep);
     if (!r.reserve) record(a, r, s);
     done.results.push(r);
@@ -523,6 +522,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
             // Only with every log read are all tokens known, and with them all days.
             marketMissing: old.notFound && synced,
             claimsWait,
+            gasPrice: head.baseFeePerGas ?? 0n,
             oneTie: (key, fields) => {
               if (oneTies.has(key)) return;
               oneTies.add(key);
