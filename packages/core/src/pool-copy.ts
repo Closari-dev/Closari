@@ -35,6 +35,15 @@ export const ENTRY_COST =
 /** For one amount: what its shares are worth right after the deposit, in USDG base units. */
 export const entryText = (worth: bigint | string): string =>
   `Right after the deposit your shares would be worth ${usdgText(BigInt(worth))} USDG.`;
+/** The same with what it costs, for a deposit that costs more than its limit. */
+export const entryCostText = (q: { worth: bigint; cost: bigint; costBps: number }): string =>
+  `${entryText(q.worth)} That is ${usdgText(q.cost)} USDG (${(q.costBps / 100).toFixed(2)}%) less than you pay, because open trades stretch the pool's price. It settles minutes after the bell.`;
+/** Before a deposit that costs more than 1% at once and at most 3%: the depositor has to agree to it. */
+export const confirmEntryText = (q: { worth: bigint; cost: bigint }): string =>
+  `${entryText(q.worth)} ${usdgText(q.cost)} USDG go to those who are in the pool already. If you wait until after the day's settlement, a deposit does not have this cost.`;
+/** Above 3%. `reopensAt`: when the day is settled, in words, for example "16:05 ET"; null when not known. */
+export const refusedEntryText = (reopensAt: string | null): string =>
+  `Open trades stretch the pool's price: this deposit would cost more than 3% at once. Try again after ${reopensAt ?? "the day's settlement"}${reopensAt ? ", when the day is settled" : ""}.`;
 export const FREEZE_RULE =
   "Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.";
 export const QUEUE_RULE =

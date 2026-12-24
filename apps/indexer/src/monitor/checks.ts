@@ -1,5 +1,5 @@
 import { calendar } from "@closari/core";
-import type { Address } from "viem";
+import { type Address, formatUnits } from "viem";
 import type { Finding } from "../context.ts";
 
 export const HEAD_GAP_BLOCKS = 20n;
@@ -210,6 +210,37 @@ export function lateSettlement(
       msg: "no final close 10 minutes after the bell",
       detail: { token: d.token, dayId: d.dayId },
     }));
+}
+
+/** A change of the deposit cap stays open as an alert for a day. */
+export const CAP_NEWS_S = 86_400;
+
+/** Who may put money into the pool, and up to what, has changed. A closing is most often the guardian's (closeDeposits), who
+ *  needs no notice, so nobody has heard of it before; every other change was a proposal in the timelock. */
+export function depositCapChanges(
+  changes: { cap: bigint; tx: string; ts: number }[],
+  now: number,
+): Finding[] {
+  return changes
+    .filter((c) => now <= c.ts + CAP_NEWS_S)
+    .map((c): Finding => {
+      const detail = { cap: c.cap, tx: c.tx };
+      return c.cap === 0n
+        ? {
+            code: "depositsClosed",
+            key: `depositsClosed:${c.tx}`,
+            msg: "Deposits into the pool were closed to everybody but the treasury, by the guardian or by a timelock proposal. Withdrawals go on.",
+            detail,
+            once: true,
+          }
+        : {
+            code: "depositCapSet",
+            key: `depositCapSet:${c.tx}`,
+            msg: `Deposits into the pool are open to everybody, while the pool is worth up to ${formatUnits(c.cap, 6)} USDG with them.`,
+            detail,
+            once: true,
+          };
+    });
 }
 
 /** A guardian void stays open as an alert for a day. */

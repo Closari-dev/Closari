@@ -219,6 +219,7 @@ export const poolGet = proc({
         entry: {
           assets: ENTRY_SAMPLE.toString(),
           worth: entry.worth.toString(),
+          costBps: entry.costBps,
           fair: entry.fair,
         },
       },
