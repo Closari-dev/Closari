@@ -164,6 +164,33 @@ describe.skipIf(noPg())("one market of 3 USDG a stock", () => {
     expect(await waitMined(r.relayId as number)).toBe("mined");
   });
 
+  test("a build right after somebody's trade is made from the new price; a limit of the caller's own is kept", async () => {
+    const buyOne = () =>
+      send(s.chain, acct(6), m, iLMSRMarketAbi, "buy", [
+        1,
+        500_000n,
+        2n ** 255n,
+        2n ** 63n,
+        "0x0000000000000000000000000000000000000000",
+      ]);
+    const fresh = async () => {
+      await Bun.sleep(600);
+      return data(quote(500_000n));
+    };
+    const before = await fresh();
+    await buyOne();
+    const b = await data(build(500_000n));
+    const q = b.quote as { total: string; block: number };
+    expect(q.block).toBeGreaterThan(before.block as number);
+    expect(Number(q.total)).toBeGreaterThan(Number(before.total) * 1.005);
+    const old = await fresh();
+    await buyOne();
+    expect(await err(build(500_000n, { maxTotal: old.total }))).toMatchObject({
+      code: "SIMULATION_REVERTED",
+      details: { error: "Slippage" },
+    });
+  });
+
   test("a price that moved in between stops the order: nobody pays more than the limit of 0.5%", async () => {
     const order = await signed(1_000_000n);
     const w = createWalletClient({
