@@ -165,6 +165,9 @@ export function parseAmount(input: string, decimals: number): bigint | null {
   return v > 0n ? v : null;
 }
 
+/** The amount to its last digit: what a claim pays. */
+export const exactUsdg = (base: bigint): string => `${formatShares(base)} USDG`;
+
 /** A size in shares, parts of a share included: a small market trades in tenths. */
 export function parseShares(input: string): bigint | null {
   const n = parseAmount(input, 6);

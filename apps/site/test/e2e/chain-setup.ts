@@ -8,6 +8,7 @@ import {
   feeRouterAbi,
   housePoolAbi,
   iLMSRMarketAbi,
+  lMSRMarketAbi,
   marketFactoryAbi,
   settlement,
 } from "@closari/core";
@@ -36,6 +37,9 @@ export const SETTLED_DAY_ID = DAY_ID - 1;
 export const SETTLED_DATE = "2026-11-24";
 const DAY = 86_400;
 export const TICKERS = ["NVDA", "TSLA", "SPY"] as const;
+/** The stock whose settled day ends as a tie in the launch profile. */
+const TIED = "SPY";
+const TIED_SHARES = 2_000_000n;
 /** anvil account 1: the trader the wallet shim connects. DeployLocal also uses it as its multisig. */
 export const TRADER = acct(1);
 /** anvil account 2: DeployLocal's GUARDIAN. */
@@ -133,10 +137,12 @@ async function settleDay(
   c: { calendar: Address; pool: Address },
   factory: Address,
   tokens: Record<string, Address>,
+  whileTrading: () => Promise<void>,
 ): Promise<void> {
   const read = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
     chain.client.readContract({ address, abi, functionName, args } as never) as Promise<T>;
   await idle(chain, k, lines);
+  await whileTrading();
   const s = await read<{ openTs: bigint; closeTs: bigint }>(
     c.calendar,
     exchangeCalendarAbi,
@@ -216,6 +222,7 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
 
   // List the day for the tokens DeployLocal did not.
   const lines: string[] = [];
+  let tiedAt: bigint | null = null;
   const keeper = await createKeeper(
     loadConfig({
       RPC_URL: chain.rpc,
@@ -226,11 +233,32 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
       LOG_CHUNK_BLOCKS: "5000",
     }),
     {
-      rounds: new MockRounds(),
+      rounds: new MockRounds({
+        plan: (r) =>
+          tiedAt !== null && r.token === tokens[TIED] && r.dayId === SETTLED_DAY_ID
+            ? { price8: tiedAt }
+            : undefined,
+      }),
       log: jsonLogger((l) => lines.push(l), "debug"),
     },
   );
-  if (opts.settledDay) await settleDay(chain, keeper, lines, c, factory, tokens);
+  // On the launch's settled day SPY closes exactly at its strike: a tie, in which the trader holds 2 Yes shares.
+  const tie = async () => {
+    if (!opts.small) return;
+    const [market] = await read<readonly Address[]>(factory, marketFactoryAbi, "marketsOf", [
+      tokens[TIED],
+      SETTLED_DAY_ID,
+    ]);
+    if (!market || market === zeroAddress) throw new Error("the tied market is not listed");
+    const { edges } = await read<{ edges: readonly bigint[] }>(market, lMSRMarketAbi, "config");
+    tiedAt = edges[0] ?? null;
+    await write(chain, acct(0), usdg, usdgAbi, "mint", [TRADER.address, 10_000_000n]);
+    await write(chain, TRADER, usdg, usdgAbi, "approve", [market, 10_000_000n]);
+    const deadline = BigInt(start + 7_200);
+    const buy = [1, TIED_SHARES, 10_000_000n, deadline, zeroAddress];
+    await write(chain, TRADER, market, lMSRMarketAbi, "buy", buy);
+  };
+  if (opts.settledDay) await settleDay(chain, keeper, lines, c, factory, tokens, tie);
   await idle(chain, keeper, lines);
   const session = await read<{ openTs: bigint; closeTs: bigint }>(
     c.calendar,
