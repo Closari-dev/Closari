@@ -12,7 +12,9 @@ import {SettlementFixture} from "./SettlementFixture.sol";
 ///         ClsrStaking (M7 spec §8). Deploy order: token, staking, then the Fixture's calendar, allow-list, pool,
 ///         router, oracle, factory. The pool is seeded so every default listing fits the caps.
 abstract contract PoolFixture is SettlementFixture {
-    uint256 internal constant SEED = 300_000e6; // 2,000 USDG budgets at 0.75% need 266,667
+    /// @dev The opening deposit. 2,000 USDG budgets at 0.75% need 266,667. A small-pool suite sets both, and `MAX_BUDGET_BPS`.
+    uint256 internal SEED = 300_000e6;
+    uint16 internal MAX_BUDGET_BPS = 75; // the pool's own default
     uint256 internal constant CLSR_SUPPLY = 1_000_000_000e18;
 
     address internal treasury = makeAddr("treasury");
@@ -34,6 +36,14 @@ abstract contract PoolFixture is SettlementFixture {
         usdg.approve(address(hp), SEED);
         vm.prank(seeder);
         hp.deposit(SEED, seeder, 0);
+        if (MAX_BUDGET_BPS == 75) return;
+        vm.prank(timelock);
+        hp.setLimits(MAX_BUDGET_BPS, 4_000, 25);
+    }
+
+    /// @dev A reserve cap with room for `halves` / 2 budgets of the seeded pool.
+    function _reserveBps(uint256 halves) internal view returns (uint16) {
+        return uint16(halves * BUDGET * 10_000 / (2 * SEED));
     }
 
     /// @dev The one depositor (the seeder, M9 H3) pays; `who` receives the shares.

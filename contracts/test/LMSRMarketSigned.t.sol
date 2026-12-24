@@ -24,7 +24,7 @@ contract LMSRMarketSignedTest is MarketFixture {
         vm.etch(PERMIT2, vm.parseBytes(vm.readFile("test/fixtures/permit2.runtime.hex")));
         m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
         owner = vm.addr(ownerPk);
-        usdg.mint(owner, 10_000e6);
+        usdg.mint(owner, _scaled(10_000));
     }
 
     function _intent(uint256 maxTotal) internal view returns (ILMSRMarket.TradeIntent memory t) {
@@ -32,7 +32,7 @@ contract LMSRMarketSignedTest is MarketFixture {
             market: address(m),
             owner: owner,
             outcome: 1,
-            shares: 100e6,
+            shares: _scaled(100),
             maxTotal: maxTotal,
             deadline: uint64(block.timestamp + 600),
             builder: builder,
@@ -81,12 +81,12 @@ contract LMSRMarketSignedTest is MarketFixture {
     }
 
     function test_3009_creditsOwner_refundsExcess() public {
-        ILMSRMarket.TradeIntent memory t = _intent(80e6);
+        ILMSRMarket.TradeIntent memory t = _intent(_scaled(80));
         (uint8 v, bytes32 r, bytes32 s) = _sign3009(t);
         uint256 before = usdg.balanceOf(owner);
         vm.prank(relayer);
         uint256 total = m.buyWithAuthorization(t, block.timestamp - 1, block.timestamp + 600, v, r, s);
-        assertEq(m.shares(owner, 1), 100e6);
+        assertEq(m.shares(owner, 1), _scaled(100));
         assertEq(m.shares(relayer, 1), 0);
         assertLt(total, t.maxTotal); // a real excess exists
         assertEq(before - usdg.balanceOf(owner), total); // excess refunded to the owner
@@ -94,7 +94,7 @@ contract LMSRMarketSignedTest is MarketFixture {
     }
 
     function test_3009_slippageRevertsAtomically() public {
-        ILMSRMarket.TradeIntent memory t = _intent(10e6); // too low for 100 shares
+        ILMSRMarket.TradeIntent memory t = _intent(_scaled(10)); // too low for 100 shares
         (uint8 v, bytes32 r, bytes32 s) = _sign3009(t);
         vm.expectRevert(ILMSRMarket.Slippage.selector);
         m.buyWithAuthorization(t, block.timestamp - 1, block.timestamp + 600, v, r, s);
@@ -106,10 +106,10 @@ contract LMSRMarketSignedTest is MarketFixture {
     /// `InvalidSignature`. Swapping `owner` changes `from`: the signature recovers to the real owner, not to `from`,
     /// so that case is `InvalidSignature` too (the nonce is unused for the new `from`, the time window is valid).
     function testFuzz_intentTamper(uint8 field, uint256 noise) public {
-        ILMSRMarket.TradeIntent memory t = _intent(80e6);
+        ILMSRMarket.TradeIntent memory t = _intent(_scaled(80));
         (uint8 v, bytes32 r, bytes32 s) = _sign3009(t);
         field = uint8(bound(field, 0, 6));
-        noise = bound(noise, 1, 1e6);
+        noise = bound(noise, 1, _scaled(1));
         if (field == 0) t.outcome = 0;
         else if (field == 1) t.shares += noise;
         else if (field == 2) t.maxTotal += noise;
@@ -123,7 +123,7 @@ contract LMSRMarketSignedTest is MarketFixture {
     }
 
     function test_3009_wrongMarket() public {
-        ILMSRMarket.TradeIntent memory t = _intent(80e6);
+        ILMSRMarket.TradeIntent memory t = _intent(_scaled(80));
         t.market = address(0xBEEF);
         vm.expectRevert(ILMSRMarket.WrongMarket.selector);
         m.buyWithAuthorization(t, 0, type(uint256).max, 0, 0, 0);
@@ -168,13 +168,13 @@ contract LMSRMarketSignedTest is MarketFixture {
     function test_permit2_creditsOwner_refundsExcess() public {
         vm.prank(owner);
         usdg.approve(PERMIT2, type(uint256).max);
-        ILMSRMarket.TradeIntent memory t = _intent(80e6);
-        ISignatureTransfer.PermitTransferFrom memory p = _permit(80e6);
+        ILMSRMarket.TradeIntent memory t = _intent(_scaled(80));
+        ISignatureTransfer.PermitTransferFrom memory p = _permit(_scaled(80));
         bytes memory sig = _signPermit2(t, p);
         uint256 before = usdg.balanceOf(owner);
         vm.prank(relayer);
         uint256 total = m.buyWithPermit2(t, p, sig);
-        assertEq(m.shares(owner, 1), 100e6);
+        assertEq(m.shares(owner, 1), _scaled(100));
         assertEq(m.shares(relayer, 1), 0);
         assertLt(total, t.maxTotal); // a real excess exists
         assertEq(before - usdg.balanceOf(owner), total);
@@ -184,21 +184,21 @@ contract LMSRMarketSignedTest is MarketFixture {
     function test_permit2_slippageRevertsAtomically_sameSignatureLaterSucceeds() public {
         vm.prank(owner);
         usdg.approve(PERMIT2, type(uint256).max);
-        (uint256 g, uint256 f) = m.quoteBuy(1, 100e6, owner);
+        (uint256 g, uint256 f) = m.quoteBuy(1, _scaled(100), owner);
         ILMSRMarket.TradeIntent memory t = _intent(g + f); // exactly the current cost
         ISignatureTransfer.PermitTransferFrom memory p = _permit(g + f);
         bytes memory sig = _signPermit2(t, p);
-        _buy(m, bob, 1, 50e6); // the price of outcome 1 moves up
+        _buy(m, bob, 1, _scaled(50)); // the price of outcome 1 moves up
         uint256 before = usdg.balanceOf(owner);
         vm.prank(relayer);
         vm.expectRevert(ILMSRMarket.Slippage.selector);
         m.buyWithPermit2(t, p, sig);
         assertEq(usdg.balanceOf(owner), before);
-        _sell(m, bob, 1, 50e6); // x returns exactly to where it was
+        _sell(m, bob, 1, _scaled(50)); // x returns exactly to where it was
         vm.prank(relayer);
         uint256 total = m.buyWithPermit2(t, p, sig); // same signature, same nonce
         assertEq(total, g + f);
-        assertEq(m.shares(owner, 1), 100e6);
+        assertEq(m.shares(owner, 1), _scaled(100));
         assertEq(before - usdg.balanceOf(owner), total);
     }
 
@@ -206,8 +206,8 @@ contract LMSRMarketSignedTest is MarketFixture {
     function test_permit2_permittedAboveMaxTotal_pullsOnlyMaxTotal() public {
         vm.prank(owner);
         usdg.approve(PERMIT2, type(uint256).max);
-        ILMSRMarket.TradeIntent memory t = _intent(80e6);
-        ISignatureTransfer.PermitTransferFrom memory p = _permit(500e6);
+        ILMSRMarket.TradeIntent memory t = _intent(_scaled(80));
+        ISignatureTransfer.PermitTransferFrom memory p = _permit(_scaled(500));
         bytes memory sig = _signPermit2(t, p);
         uint256 before = usdg.balanceOf(owner);
         uint256 mBefore = usdg.balanceOf(address(m));
@@ -220,17 +220,17 @@ contract LMSRMarketSignedTest is MarketFixture {
     }
 
     function test_permit2_wrongMarket() public {
-        ILMSRMarket.TradeIntent memory t = _intent(80e6);
+        ILMSRMarket.TradeIntent memory t = _intent(_scaled(80));
         t.market = address(0xBEEF);
         vm.expectRevert(ILMSRMarket.WrongMarket.selector);
-        m.buyWithPermit2(t, _permit(80e6), "");
+        m.buyWithPermit2(t, _permit(_scaled(80)), "");
     }
 
     function test_permit2_witnessTamper_andWrongToken() public {
         vm.prank(owner);
         usdg.approve(PERMIT2, type(uint256).max);
-        ILMSRMarket.TradeIntent memory t = _intent(80e6);
-        ISignatureTransfer.PermitTransferFrom memory p = _permit(80e6);
+        ILMSRMarket.TradeIntent memory t = _intent(_scaled(80));
+        ISignatureTransfer.PermitTransferFrom memory p = _permit(_scaled(80));
         bytes memory sig = _signPermit2(t, p);
         t.shares += 1; // the witness no longer matches the signed one: Permit2 recovers another signer
         vm.expectRevert(InvalidSigner.selector);
@@ -240,5 +240,12 @@ contract LMSRMarketSignedTest is MarketFixture {
         p.permitted.token = address(other);
         vm.expectRevert(ILMSRMarket.WrongToken.selector);
         m.buyWithPermit2(t, p, sig);
+    }
+}
+
+/// @notice The same with markets of 4 USDG.
+contract LMSRMarketSignedSmallTest is LMSRMarketSignedTest {
+    constructor() {
+        BUDGET = 4e6;
     }
 }

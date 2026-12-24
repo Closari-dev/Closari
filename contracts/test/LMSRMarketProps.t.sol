@@ -113,7 +113,7 @@ contract LMSRMarketPropsTest is MarketFixture {
             ref[0] += p[0] * (at[i] - last);
             ref[1] += p[1] * (at[i] - last);
             last = at[i];
-            if (at[i] < HALT - 3_600) _buy(m, i % 2 == 0 ? alice : bob, uint8(i % 2), 50e6);
+            if (at[i] < HALT - 3_600) _buy(m, i % 2 == 0 ? alice : bob, uint8(i % 2), _scaled(50));
             p = m.prices();
         }
         uint256[] memory c = m.cumulativeAt(uint64(block.timestamp));
@@ -128,5 +128,12 @@ contract LMSRMarketPropsTest is MarketFixture {
         LMSRMarket q = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
         (, uint256[][2] memory cq) = q.checkpoints();
         assertEq(cq[0][0], uint256(HALT - 3_600 - CREATED) * 5e17);
+    }
+}
+
+/// @notice The same with markets of 4 USDG.
+contract LMSRMarketPropsSmallTest is LMSRMarketPropsTest {
+    constructor() {
+        BUDGET = 4e6;
     }
 }

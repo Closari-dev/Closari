@@ -19,7 +19,8 @@ abstract contract MarketFixture is Test {
     uint64 internal constant OPEN = 1_795_185_000;
     uint64 internal constant CLOSE = 1_795_208_400;
     uint64 internal constant HALT = OPEN; // trading ends when the session opens (M9 H1)
-    uint96 internal constant BUDGET = 2_000e6;
+    /// @dev The budget of a market. A small-market suite sets another one in its constructor.
+    uint96 internal BUDGET = 2_000e6;
 
     MockUSDG internal usdg;
     MockHousePool internal pool;
@@ -32,6 +33,11 @@ abstract contract MarketFixture is Test {
     address internal bob = makeAddr("bob");
     address internal carol = makeAddr("carol");
     address internal builder = makeAddr("builder");
+
+    /// @dev `n` whole USDG or shares in a suite with 2,000 USDG a market, scaled to `BUDGET`.
+    function _scaled(uint256 n) internal view returns (uint256) {
+        return n * BUDGET / 2_000;
+    }
 
     function setUp() public virtual {
         vm.warp(CREATED);

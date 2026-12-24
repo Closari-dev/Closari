@@ -22,7 +22,8 @@ contract LMSRReferenceTest is Test {
 
     function testFuzz_cost_vs_reference(uint256 seed, uint8 nRaw, uint256 bRaw, uint256 shRaw, uint8 kRaw) public {
         uint256 n = bound(nRaw, 2, 8);
-        uint256 bW = bound(bRaw, 100e6, 1e12) * 1e12; // b in [100, 1e6] shares
+        // b in [1, 1e6] shares, half of the runs in the small markets' [1, 100]
+        uint256 bW = (bRaw % 2 == 0 ? bound(bRaw >> 1, 1e6, 100e6) : bound(bRaw >> 1, 100e6, 1e12)) * 1e12;
         uint256 k = bound(kRaw, 0, n - 1);
         uint256[] memory x = new uint256[](n);
         for (uint256 i; i < n; ++i) {

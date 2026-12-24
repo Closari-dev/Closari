@@ -13,12 +13,11 @@ import {PoolFixture} from "./utils/PoolFixture.sol";
 ///         captures nothing through an instant exit or through the queue.
 contract PoolFeeCaptureTest is PoolFixture {
     address internal attacker = makeAddr("attacker");
-    uint256 internal constant D = 300_000e6; // the attacker's deposit, the size of the seed
     int64 internal constant TIE_S = 19_100_000_000; // on the +150 bps strike: market 3 and the range void TIE_ZONE
 
     function setUp() public override {
         super.setUp();
-        usdg.mint(seeder, D); // the depositor pays (M9 H3), the shares go to the attacker
+        usdg.mint(seeder, SEED); // the depositor pays (M9 H3), the shares go to the attacker: as many as the seed
         vm.prank(seeder);
         usdg.approve(address(hp), type(uint256).max);
     }
@@ -28,9 +27,9 @@ contract PoolFeeCaptureTest is PoolFixture {
         mk = _listAndFund();
         for (uint256 i; i < mk.length; ++i) {
             vm.prank(alice);
-            LMSRMarket(mk[i]).buy(1, 40e6, type(uint256).max, type(uint64).max, address(0));
+            LMSRMarket(mk[i]).buy(1, _scaled(40), type(uint256).max, type(uint64).max, address(0));
             vm.prank(bob);
-            LMSRMarket(mk[i]).buy(0, 40e6, type(uint256).max, type(uint64).max, address(0));
+            LMSRMarket(mk[i]).buy(0, _scaled(40), type(uint256).max, type(uint64).max, address(0));
         }
         assertEq(hp.tradedLiveMarkets(), mk.length);
         _closeAndSettleFri(TIE_S);
@@ -58,18 +57,18 @@ contract PoolFeeCaptureTest is PoolFixture {
     function bundleInstant(address[] memory mk) external returns (int256 profit) {
         _sweepAll(mk);
         vm.prank(seeder);
-        uint256 sh = hp.deposit(D, attacker, 0);
+        uint256 sh = hp.deposit(SEED, attacker, 0);
         _distributeAll(mk);
         vm.prank(attacker);
         uint256 out = hp.withdrawInstant(sh, attacker, 0);
-        profit = int256(out) - int256(D);
+        profit = int256(out) - int256(SEED);
     }
 
     /// @dev One transaction: sweep every final market, deposit, queue the exit, distribute.
     function bundleQueue(address[] memory mk) external {
         _sweepAll(mk);
         vm.prank(seeder);
-        uint256 sh = hp.deposit(D, attacker, 0);
+        uint256 sh = hp.deposit(SEED, attacker, 0);
         vm.prank(attacker);
         hp.requestWithdraw(sh, attacker);
         _distributeAll(mk);
@@ -77,7 +76,7 @@ contract PoolFeeCaptureTest is PoolFixture {
 
     function test_bundle_instantExit_refusedFeesFirst() public {
         vm.prank(timelock);
-        hp.setLimits(75, 4_000, 0); // the worst case: no exit fee at all
+        hp.setLimits(MAX_BUDGET_BPS, 4_000, 0); // the worst case: no exit fee at all
         address[] memory mk = _tradeDay();
         vm.expectRevert(HousePool.FeesFirst.selector);
         this.bundleInstant(mk);
@@ -121,7 +120,7 @@ contract PoolFeeCaptureTest is PoolFixture {
         }
         vm.prank(seeder);
         vm.expectRevert(IHousePool.DepositsFrozen.selector);
-        hp.deposit(D, attacker, 0); // one traded market is still live
+        hp.deposit(SEED, attacker, 0); // one traded market is still live
         LMSRMarket(mk[mk.length - 1]).sweep();
         assertEq(hp.tradedLiveMarkets(), 0, "the window is open");
         for (uint256 i; i < mk.length; ++i) {
@@ -133,14 +132,14 @@ contract PoolFeeCaptureTest is PoolFixture {
 
     function _instantExitProfit(uint16 exitFeeBps) internal returns (int256 profit) {
         vm.prank(timelock);
-        hp.setLimits(75, 4_000, exitFeeBps);
+        hp.setLimits(MAX_BUDGET_BPS, 4_000, exitFeeBps);
         address[] memory mk = _tradeDay();
         _distributeThenSweep(mk);
         vm.prank(seeder);
-        uint256 sh = hp.deposit(D, attacker, 0);
+        uint256 sh = hp.deposit(SEED, attacker, 0);
         vm.prank(attacker);
         uint256 out = hp.withdrawInstant(sh, attacker, 0);
-        profit = int256(out) - int256(D);
+        profit = int256(out) - int256(SEED);
         emit log_named_int("instant exit: attacker profit net of the exit fee (base units)", profit);
         assertLe(profit, 0, "a deposit made in the window captures no fee");
     }
@@ -159,15 +158,22 @@ contract PoolFeeCaptureTest is PoolFixture {
         _distributeThenSweep(mk);
         assertGt(hp.balanceOf(seeder) * hp.navInstant() / hp.totalSupply(), seederValue0, "the fees went to the LPs");
         vm.prank(seeder);
-        uint256 sh = hp.deposit(D, attacker, 0);
+        uint256 sh = hp.deposit(SEED, attacker, 0);
         vm.prank(attacker);
         hp.requestWithdraw(sh, attacker);
         vm.warp(block.timestamp + hp.QUEUE_MATURITY());
         hp.processQueue(10);
         assertEq(hp.queueHead(), 1, "the attacker's request was paid");
         uint256 out = usdg.balanceOf(attacker);
-        emit log_named_int("queue: attacker fee share (base units)", int256(out) - int256(D));
-        assertLe(out, D, "no fee share");
-        assertLe(D - out, 1, "only the rounding in the pool's favour");
+        emit log_named_int("queue: attacker fee share (base units)", int256(out) - int256(SEED));
+        assertLe(out, SEED, "no fee share");
+        assertLe(SEED - out, 1, "only the rounding in the pool's favour");
+    }
+}
+
+/// @notice The same with markets of 4 USDG and a pool of 100.
+contract PoolFeeCaptureSmallTest is PoolFeeCaptureTest {
+    constructor() {
+        (BUDGET, SEED, MAX_BUDGET_BPS) = (4e6, 100e6, 500);
     }
 }
