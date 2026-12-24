@@ -175,8 +175,6 @@ export function depositRefusal(
     : null;
 }
 
-export const BEST_TIME = "The best time is after the day's settlement and before the next trades.";
-
 export type Entry = poolMath.DepositQuote & {
   /** What the deposit loses at once: "small" is shown, "confirm" needs a second yes, "refused" is not sent. */
   step: "small" | "confirm" | "refused";

@@ -21,6 +21,7 @@ describe("the pool's words", () => {
       "CONTRACT_REVIEW",
       "CLOSING",
       "ENTRY_COST",
+      "GUARDIAN_VOID",
       "FREEZE_RULE",
       "QUEUE_RULE",
     ] as const)
@@ -54,6 +55,7 @@ describe("the pool's words", () => {
       words.CHANGES,
       words.ENTRY_COST,
       words.SMALL_HOLDING,
+      words.GUARDIAN_VOID,
     ])
       expect(README).toContain(t);
     expect(README).not.toMatch(/takes no deposits/);

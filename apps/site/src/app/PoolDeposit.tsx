@@ -15,7 +15,6 @@ import {
 import { geoBlockedText, requireAllowed } from "../live/geo.ts";
 import { previewInstant } from "../live/lp.ts";
 import {
-  BEST_TIME,
   depositRefusal,
   depositState,
   depositStateText,
@@ -25,6 +24,7 @@ import {
   type PoolState,
 } from "../live/pool-state.ts";
 import { deposit } from "../live/tx/flows.ts";
+import { BEST_TIME } from "../pool-words.js";
 import AmountForm, { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
 import { Panel } from "./PageParts.tsx";
@@ -195,6 +195,12 @@ export default function Deposit({
                 ` Deposits pause from ${etTime(open.pausesAt)} until the day's traded markets are settled.`}
             </p>
             <Disclosure pool={pool} state={state} accepted={accepted} onAccept={setAccepted} />
+            {act.busy && (
+              <p className="live-warn" role="note">
+                Sign within two minutes. If it takes longer, reject the request in your wallet and
+                start again: the pool can have changed, and the contract sets no deadline.
+              </p>
+            )}
             {costly && assets !== null && (
               <label className="live-warn live-second-yes">
                 <input

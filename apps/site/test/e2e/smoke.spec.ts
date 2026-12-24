@@ -337,8 +337,8 @@ test("7. pool: a stranger reads the disclosure, ticks it and deposits, within th
   await expect(form).toContainText(poolCopy.SIMULATION);
   await form.getByLabel("USDG to deposit").fill("60.000001");
   await expect(form.getByRole("status")).toContainText("There is room for 60.00 USDG.");
-  await form.getByLabel("USDG to deposit").fill("4.999999");
-  await expect(form.getByRole("status")).toContainText("A deposit is at least 5.00 USDG.");
+  await form.getByLabel("USDG to deposit").fill("11.999999");
+  await expect(form.getByRole("status")).toContainText("A deposit is at least 12.00 USDG.");
   await form.getByLabel("USDG to deposit").fill("50");
   await expect(form).toContainText(
     /Right after the deposit your shares would be worth\s*(50\.00|49\.99) USDG/,
@@ -829,8 +829,8 @@ async function stretch(
     reader.readContract({ ...at, functionName: "navInstant" }),
     reader.readContract({ ...at, functionName: "totalSupply" }),
   ]);
-  const { step } = entryOf(5n * SHARE, { navDeposit, navInstant, supply });
-  await form.getByLabel("USDG to deposit").fill("5");
+  const { step } = entryOf(12n * SHARE, { navDeposit, navInstant, supply });
+  await form.getByLabel("USDG to deposit").fill("12");
   await expect(form).toContainText("Right after the deposit your shares would be worth");
   await form.getByRole("checkbox").first().check();
   const send = form.getByRole("button", { name: "Deposit", exact: true });
@@ -861,6 +861,7 @@ test("7a. pool: closed, full and blocked by region; the exits stay open", async 
   };
   const shot = (name: string) =>
     SHOTS ? form.screenshot({ path: `${SHOTS}/pool-${name}.png` }) : undefined;
+  await setCap(10_000n * SHARE);
   await page.goto("/pool");
   await expect(form).toContainText("Room for deposits now", { timeout: 30_000 });
   await stretch(page, form, shot);
