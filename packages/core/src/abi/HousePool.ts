@@ -1423,6 +1423,11 @@ export const housePoolAbi = [
   },
   {
     "type": "error",
+    "name": "DepositCapReached",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "DepositsFrozen",
     "inputs": []
   },
@@ -1478,6 +1483,11 @@ export const housePoolAbi = [
   },
   {
     "type": "error",
+    "name": "NotGuardian",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "NotMarket",
     "inputs": []
   },
@@ -1514,6 +1524,11 @@ export const housePoolAbi = [
   {
     "type": "error",
     "name": "Reentrancy",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RequestTooSmall",
     "inputs": []
   },
   {

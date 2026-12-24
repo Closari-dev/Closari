@@ -29,9 +29,9 @@ import {Timelock} from "solady/accounts/Timelock.sol";
 ///         guards are the CLOSARI_LOCAL_DEPLOY=true flag plus an `anvil_nodeInfo` RPC probe that only anvil answers.
 ///         The hardcoded keys are anvil's PUBLIC test keys: never fund them on a live chain.
 ///         CLOSARI_LOCAL_PROFILE=launch deploys with the launch settings (infra/launch/manifest.example.json): one
-///         market a stock on the price at listing, 3 USDG a market, fees 25 / 250 bps, limits 500 / 5,000 / 25,
-///         bounties of 0.02 and 0.01 USDG, each launch stock's own volatility, a pool of 100 USDG, and a timelock that
-///         ends with one hour.
+///         market a stock on the price at listing, 3 USDG a market, fees 25 / 250 bps, limits 500 / 2,000 / 25,
+///         bounties of 0.02 and 0.01 USDG, each launch stock's own volatility, a pool of 100 USDG that
+///         takes deposits from everybody up to 10,000, and a timelock that ends with one hour.
 contract DeployLocal is Script {
     bytes32 constant MODE = 0x0100000000007821000100000000000000000000000000000000000000000000;
     // anvil default accounts 0, 1, 2 (public test keys)
@@ -46,6 +46,7 @@ contract DeployLocal is Script {
     uint96 constant BUDGET = 2_000e6;
     uint256 constant LAUNCH_POOL_SEED = 100e6;
     uint96 constant LAUNCH_BUDGET = 3e6;
+    uint256 constant LAUNCH_DEPOSIT_CAP = 10_000e6;
     uint256 constant LAUNCH_DELAY = 3_600;
     uint96 constant LAUNCH_CLOSE_BOUNTY = 20_000; // 0.02 USDG
     uint96 constant LAUNCH_BATCH_BOUNTY = 10_000;
@@ -265,7 +266,13 @@ contract DeployLocal is Script {
         );
         _viaTimelock(dep.timelock, factory, abi.encodeCall(MarketFactory.setFees, (25, 250)), "launch fees");
         _viaTimelock(
-            dep.timelock, address(dep.pool), abi.encodeCall(HousePool.setLimits, (500, 5_000, 25)), "launch limits"
+            dep.timelock, address(dep.pool), abi.encodeCall(HousePool.setLimits, (500, 2_000, 25)), "launch limits"
+        );
+        _viaTimelock(
+            dep.timelock,
+            address(dep.pool),
+            abi.encodeCall(HousePool.setDepositCap, (LAUNCH_DEPOSIT_CAP)),
+            "launch deposit cap"
         );
         _viaTimelock(
             dep.timelock, address(dep.timelock), abi.encodeCall(Timelock.setMinDelay, (LAUNCH_DELAY)), "launch delay"
@@ -305,6 +312,7 @@ contract DeployLocal is Script {
         require(dep.pool.router() == address(dep.router), "pool router");
         require(dep.pool.timelock() == address(dep.timelock), "pool timelock");
         require(dep.pool.depositor() == deployer, "pool depositor");
+        require(dep.pool.depositCap() == (launch ? LAUNCH_DEPOSIT_CAP : 0), "deposit cap");
         require(address(dep.router.pool()) == address(dep.pool), "router pool");
         require(address(dep.router.factory()) == address(dep.factory), "router factory");
         require(dep.router.oracle() == address(dep.oracle), "router oracle");

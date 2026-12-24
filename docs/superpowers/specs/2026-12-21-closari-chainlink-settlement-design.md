@@ -916,6 +916,20 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 - Affects: M5a (it stores the emitted prices, no change), M5b and M6 texts that say what a tie pays, M8a replay (the simulated
   payout of ties), M8 deploy (the code hash of `MarketSettlement`).
 
+#### 2026-12-24 — HousePool: everybody may deposit up to a cap; IHousePool: comments only
+
+- Change: behaviour and NatSpec, no change of `IHousePool`'s ABI. `deposit` and `depositWithAuthorization` take USDG from
+  anybody while `HousePool.depositCap()` is not 0, the pool's value for deposits stays within the cap with the deposit in it,
+  and somebody already holds shares. `depositor` stays without a limit. `requestWithdraw` refuses a request worth less than
+  10 USDG. Declared in `HousePool` itself: `depositCap()`, `setDepositCap(uint256)` (timelock), `closeDeposits()` (the
+  factory's guardian), the event `DepositCapSet`, the errors `DepositCapReached`, `RequestTooSmall` and `NotGuardian`, the
+  constant `MIN_REQUEST`.
+- Why: the user opens the pool to everybody from the launch on (decision of 2026-12-24; §8.4, C44). The minimum of a request
+  keeps dust in the queue from blocking the listings.
+- Affects: M4 keeper (requests of others in the queue), M5a (deposits and requests of others, the cap and its event), M5b and
+  M6 (deposit, its limits and its warning), M8 deploy (the cap in the manifest, the code hashes of `HousePool` and
+  `DeployMainnet`), M8a replay (nothing in the rules).
+
 ## 11. Off-chain changes
 
 ### 11.1 Keeper (`apps/keeper`)
