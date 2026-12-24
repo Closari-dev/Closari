@@ -160,7 +160,15 @@ describe("a gate passes only on data", () => {
       [0, 0],
       [0, 0],
     ]);
-    expect(gateOf(launch, "above-ties").basis).toEndWith("of 26 markets");
+    // The limit is the rule's, and the report says when it was set and what it stands on.
+    expect(launch.ties?.isLimit).toBe(true);
+    expect(gateOf(launch, "above-ties").limit).toBe(launch.ties?.limit as number);
+    expect(gateOf(launch, "above-ties").basis).toContain(
+      "of 26 markets; the limit was set on 2026-12-24, after this window's value was seen",
+    );
+    // 34 markets were listed; 8 days are void, and the ties come on top.
+    const ties = launch.byStock.reduce((n, s) => n + s.above.ties, 0);
+    expect(launch.voids).toEqual({ markets: 34, voided: 8 + ties });
     expect(gateOf(launch, "pool-loss-above-budget")).toMatchObject({ value: 0, status: "pass" });
     // The strike at the listing's price is the nearest one.
     expect(launch.decided.above.markets).toBe(26);
@@ -168,14 +176,43 @@ describe("a gate passes only on data", () => {
     const text = renderReport(r);
     expect(text).toContain("Strike 0%, no range market, 3 USDG for each market.");
     expect(text).toContain("| ABOVE at the listing's price |");
+    expect(text).toMatch(/About one market in (two|three|four) ends void with the launch profile/);
+    expect(text).toMatch(
+      /- \*\*The launch profile:\*\* .* The limit of one gate was set after its result was seen\./,
+    );
+    // Once, in the launch section: production has its fixed limit.
+    expect(text.split("was set after the result was known").length).toBe(2);
+    expect(text).toContain("The limit until then was 10%, and the template would have failed it.");
+    expect(text).toContain("it only catches a large problem");
+    expect(text).not.toMatch(/NaN|undefined|null|Infinity/);
     expect(text).toContain("| ABOVE at 1.5% |");
+  });
+
+  test("a stock far above its expected ties is named, one near it is not", () => {
+    const r = structuredClone(BASE);
+    const launch = r.sections[0] as Section;
+    launch.ties = {
+      expected: 0.111,
+      standardError: 0.0333,
+      limit: 0.18,
+      isLimit: true,
+      byStock: [
+        { ticker: "NVDA", markets: 29, ties: 2, expected: 0.132 },
+        { ticker: "TSLA", markets: 30, ties: 8, expected: 0.105 },
+        { ticker: "PLTR", markets: 30, ties: 5, expected: 0.097 },
+      ],
+    };
+    const text = renderReport(r);
+    expect(text).toContain("**To be watched: TSLA.** 8 of its 30 markets");
+    expect(text).toContain("Here 11.1% plus two times 3.3%, so 18.0%.");
+    expect(text.split("To be watched").length).toBe(2);
   });
 
   test("the launch profile has its own stocks, and nothing is measured without them", () => {
     const [launch] = BASE.sections;
     expect(launch?.stocks).toEqual(["NVDA", "TSLA", "PLTR"]);
     expect(gateOf(launch as Section, "above-ties")).toMatchObject({
-      limit: 0.1,
+      limit: 0,
       value: null,
       status: "not measured",
     });

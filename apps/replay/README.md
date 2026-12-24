@@ -132,6 +132,11 @@ for the production one. The budget gate comes from the simulation. Run both prof
 names the dataset by the hash of its `manifest.json` and the contracts by the git tree of `contracts/src`. It refuses to run
 on uncommitted code, and does not count a replay that ran on other contracts or data.
 
+**The limit for ABOVE markets in the tie zone.** Production and `nine` have a fixed one, 8% and 10%, and never a looser one
+than `tieRule` gives. The launch profile has `tieRule` alone (`src/settings.ts`): the share that the volatility model expects
+of the template, plus two standard errors for the number of markets, rounded up to a whole percent. That was decided on
+2026-12-24, after the window to 2026-12-21 had shown 12.4% against the 10% of before, and the report says so.
+
 ## The window
 
 `windowEnding(iso, days)` takes the newest full trading days on or before a date; early closes, weekends and holidays do

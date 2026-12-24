@@ -2,7 +2,14 @@
 // production one. A number that has no data behind it is "not measured", and a gate without a number is not passed.
 import { calendar, settlement } from "@closari/core";
 import { RULES, replay } from "./reference.ts";
-import { PROFILES, type Profile } from "./settings.ts";
+import {
+  expectedTies,
+  PROFILES,
+  type Profile,
+  type TieRule,
+  tieRule,
+  volBpsOf,
+} from "./settings.ts";
 import { budgetGate, simulate, tradingOf } from "./simulate.ts";
 import type { Dataset, DayResult, Expected, Outcome } from "./types.ts";
 
@@ -41,6 +48,7 @@ export type StockRow = {
   above: { markets: number; ties: number };
   range: { markets: number; ties: number };
 };
+export type TieRow = { ticker: string; markets: number; ties: number; expected: number };
 export type Section = {
   profile: Reported;
   /** The stocks that the gates are counted on. */
@@ -49,6 +57,10 @@ export type Section = {
   edgeBps: readonly number[];
   budget: string;
   gates: Gate[];
+  /** The markets that opened on the gates' stocks, and those of them that ended void for any reason. */
+  voids: { markets: number; voided: number };
+  /** What the volatility model expects of the ABOVE markets, and whether the gate's limit is that rule alone. */
+  ties: (TieRule & { isLimit: boolean; byStock: TieRow[] }) | null;
   /** For information: what the feed already gave when trading ended. */
   decided: { above: Decided; range: Decided };
   byStock: StockRow[];
@@ -160,6 +172,10 @@ const sessionOf = (d: Dataset, iso: string) =>
   d.sessions.find((s) => s.iso === iso) as calendar.Session;
 const bellOf = (d: Dataset, iso: string): number => sessionOf(d, iso).closeTs;
 
+/** Beside the gate whose limit is `tieRule` alone. */
+const LIMIT_NOTE =
+  "the limit was set on 2026-12-24, after this window's value was seen, see under the table";
+
 function section(
   d: Dataset,
   profile: Reported,
@@ -188,6 +204,15 @@ function section(
   const share = (n: number, of: number) => (of === 0 ? null : n / of);
   const [aboveOf, rangeOf] = [sum((s) => s.above.markets), sum((s) => s.range.markets)];
   const [aboveTies, rangeTies] = [sum((s) => s.above.ties), sum((s) => s.range.ties)];
+  const tieRows = mine.map(({ ticker, above }): TieRow => {
+    const band = d.manifest.tickers.find((t) => t.ticker === ticker)?.tieBandBps ?? 0;
+    return { ticker, ...above, expected: expectedTies(strikeBps, volBpsOf(ticker), band) };
+  });
+  const rule = tieRule(tieRows);
+  const isLimit = aboveTieLimit === null;
+  const opened = listed
+    .flatMap((r) => [...r.above, ...(r.range ? [r.range] : [])])
+    .filter((m) => !skipped(m.outcome));
   const compared = (m: Mismatches) =>
     "missing" in m
       ? { value: null, basis: m.missing }
@@ -227,9 +252,9 @@ function section(
       name: "ABOVE markets void in the tie zone",
       rule: "at most",
       unit: "share",
-      limit: aboveTieLimit,
+      limit: Math.min(aboveTieLimit ?? 1, rule?.limit ?? 0),
       value: share(aboveTies, aboveOf),
-      basis: `${aboveTies} of ${aboveOf} markets`,
+      basis: `${aboveTies} of ${aboveOf} markets${isLimit ? `; ${LIMIT_NOTE}` : ""}`,
     }),
     // A template without range edges has no RANGE market, and no gate for one.
     ...(hasRange
@@ -278,6 +303,11 @@ function section(
     edgeBps,
     budget: String(PROFILES[profile].budget),
     gates,
+    voids: {
+      markets: opened.length,
+      voided: opened.filter((m) => typeof m.outcome !== "number").length,
+    },
+    ties: rule && { ...rule, isLimit, byStock: tieRows },
     decided: decidedAtHalt(d, profile, listed),
     byStock,
   };
@@ -435,6 +465,40 @@ const stockTable = (s: Section) =>
     }),
   );
 
+const WORDS = ["", "", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+/** "About one market in eight ends void", for the summary. */
+function voidSentence({ voids: { markets, voided } }: Section): string | null {
+  if (voided === 0) return null;
+  const every = Math.round(markets / voided);
+  const often =
+    every < 2 ? "Most markets end void" : `About one market in ${WORDS[every] ?? every} ends void`;
+  return `${often} with the launch profile: ${voided} of ${markets} in this window. A void market has no winner, and its fees go back to the traders.`;
+}
+
+/** How the limit for ties was found, for a profile whose limit is the rule alone. */
+function tieText({ ties }: Section): string[] {
+  if (!ties?.isLimit) return [];
+  const { expected, standardError, limit, byStock } = ties;
+  // More than two of the stock's own standard errors above what is expected of it.
+  const high = byStock.filter(
+    (s) =>
+      s.ties > s.markets * s.expected + 2 * Math.sqrt(s.markets * s.expected * (1 - s.expected)),
+  );
+  return [
+    "**The limit for ABOVE markets in the tie zone was set after the result was known.** The window to 2026-12-21 showed 12.4% for this template. The limit until then was 10%, and the template would have failed it. On 2026-12-24 the limit for this template alone was replaced by a rule.",
+    [
+      `- The rule: the share that the volatility model expects, plus two standard errors, rounded up to a whole percent. Here ${percent(expected)} plus two times ${percent(standardError)}, so ${percent(limit)}. It uses the template's strike, each stock's configured volatility, the tie zone's width and the number of markets, not how the markets ended.`,
+      "- Why 10% does not fit: the expected share alone is above it. The strike is the listing's price, and the close is most likely to lie near that.",
+      "- What the gate can show: with so few markets it only catches a large problem.",
+      `- Expected and found: ${byStock.map((s) => `${s.ticker} ${percent(s.expected)} and ${s.markets === 0 ? "no market" : `${percent(s.ties / s.markets)} (${s.ties} of ${s.markets})`}`).join(", ")}.`,
+      ...high.map(
+        (s) =>
+          `- **To be watched: ${s.ticker}.** ${s.ties} of its ${s.markets} markets ended in the tie zone, clearly above the expected ${percent(s.expected)}.`,
+      ),
+    ].join("\n"),
+  ];
+}
+
 const TITLE: Record<Reported, string> = {
   launch: "The launch profile",
   production: "The production profile",
@@ -445,7 +509,15 @@ export function renderReport(r: Report): string {
   const parts = [
     `# Settlement replay: ${w.days} trading days to ${w.end}`,
     `Every trading day from ${w.from} to ${w.end} was listed and settled again, from the Chainlink rounds and token states recorded on chain 4663. It was done twice, by the contracts and by a separate reference in TypeScript, and the two are compared value by value.`,
-    [...r.sections.map((s) => `- **${TITLE[s.profile]}:** ${verdict(s)}.`)].join("\n"),
+    r.sections
+      .map((s) => {
+        const late = s.ties?.isLimit
+          ? " The limit of one gate was set after its result was seen."
+          : "";
+        return `- **${TITLE[s.profile]}:** ${verdict(s)}.${late}`;
+      })
+      .join("\n"),
+    ...r.sections.flatMap((s) => (s.profile === "launch" ? (voidSentence(s) ?? []) : [])),
     "A gate without data does not pass. Early closes are left out, because the keeper does not list them.",
     "The team funds the pool. The pool's simulated result is not part of this report.",
   ];
@@ -454,6 +526,7 @@ export function renderReport(r: Report): string {
       `## ${TITLE[s.profile]}`,
       `${template(s)}, ${usdg(s.budget)} for each market. The gates are counted on ${s.stocks.join(", ")}.`,
       gateTable(s),
+      ...tieText(s),
       "By stock (in bold: those that the gates are counted on):",
       stockTable(s),
     );

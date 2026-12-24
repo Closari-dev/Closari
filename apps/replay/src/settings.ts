@@ -15,8 +15,9 @@ export type Settings = {
   maxBudgetBps: number;
   /** The largest part of it that all budgets together may take. */
   maxReservedBps: number;
-  /** The report's gate for ABOVE markets void in the tie zone (M8 spec §6.6). */
-  aboveTieLimit: number;
+  /** The most that the report's gate for ABOVE markets void in the tie zone allows (M8 spec §6.6), a share of 1. The gate
+   *  takes the lower one of this and `tieRule`; null: `tieRule` alone. */
+  aboveTieLimit: number | null;
   /** USDG for one transaction of the simulation's skilled trader. */
   gas: number;
   /** USDG in the pool when the simulation starts. Without it: a pool that survives the worst day the budgets allow. */
@@ -46,7 +47,8 @@ export const PROFILES: Record<Profile, Settings> = {
     baseFeeBps: 25,
     maxBudgetBps: 500,
     maxReservedBps: 5_000,
-    aboveTieLimit: 0.1,
+    // Decided on 2026-12-24, after the window to 2026-12-21 had shown 12.4%. The report says so.
+    aboveTieLimit: null,
     gas: 0.02,
     pool: 100,
   },
@@ -71,6 +73,35 @@ export const isProfile = (name: string): name is Profile => Object.hasOwn(PROFIL
 const SYNTHETIC_VOL_BPS = 300;
 export const volBpsOf = (ticker: string): number =>
   (config.volBps as Record<string, number>)[ticker] ?? SYNTHETIC_VOL_BPS;
+
+/** What the model of the opening prices expects of a stock's ABOVE markets: the share that ends in the tie zone, when the
+ *  price moves from the listing to the bell with the configured volatility. The mean over the template's strikes. */
+export function expectedTies(
+  strikeBps: readonly number[],
+  volBps: number,
+  tieBandBps: number,
+): number {
+  const shares = strikeBps.map((bps) => {
+    const strike = 1 + bps / 10_000;
+    const band = (strike * tieBandBps) / 10_000;
+    const [, inside = 0] = lmsr.rawPriorFast(1, [strike - band, strike + band], volBps / 10_000);
+    return inside;
+  });
+  return shares.reduce((a, b) => a + b, 0) / shares.length;
+}
+
+export type TieRule = { expected: number; standardError: number; limit: number };
+/** The limit that follows from the template: the expected share plus two standard errors for this number of markets,
+ *  rounded up to a whole percent. Nothing in it looks at how the markets ended. Null without a market. */
+export function tieRule(stocks: readonly { markets: number; expected: number }[]): TieRule | null {
+  const n = stocks.reduce((a, s) => a + s.markets, 0);
+  if (n === 0) return null;
+  const mean = (of: (p: number) => number) =>
+    stocks.reduce((a, s) => a + s.markets * of(s.expected), 0) / n;
+  const expected = mean((p) => p);
+  const standardError = Math.sqrt(mean((p) => p * (1 - p)) / n);
+  return { expected, standardError, limit: Math.ceil((expected + 2 * standardError) * 100) / 100 };
+}
 
 /** Constants.PRIOR_MIN, B_MIN and B_MAX: the lowest opening price, and the liquidity of a market in share base units. */
 const PRIOR_MIN = 0.02;

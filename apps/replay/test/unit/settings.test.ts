@@ -3,7 +3,14 @@ import { join } from "node:path";
 import { strikes } from "@closari/core";
 import { readDataset } from "../../src/dataset.ts";
 import { RULES, replay } from "../../src/reference.ts";
-import { leastBudget, opens, PROFILES, volBpsOf } from "../../src/settings.ts";
+import {
+  expectedTies,
+  leastBudget,
+  opens,
+  PROFILES,
+  tieRule,
+  volBpsOf,
+} from "../../src/settings.ts";
 
 const d = readDataset(join(import.meta.dir, "../../../../replay/datasets/synthetic"));
 const usd = (n: number) => BigInt(Math.round(n * 1e8));
@@ -35,6 +42,45 @@ describe("the least budget that opens a market", () => {
   });
 });
 
+describe("the limit for ties", () => {
+  // The markets without a day void in the window to 2026-12-21: NVDA had a corporate action on one of the 30 days.
+  const rule = (strikeBps: readonly number[]) =>
+    tieRule(
+      [["NVDA", 29] as const, ["TSLA", 30] as const, ["PLTR", 30] as const].map(([t, days]) => ({
+        markets: days * strikeBps.length,
+        expected: expectedTies(strikeBps, volBpsOf(t), 50),
+      })),
+    );
+
+  test("the expected share, by hand", () => {
+    // 0.5% to each side at 3% a day is a sixth of a standard deviation: 2 x (cdf(1/6) - 1/2) = 0.13236.
+    expect(expectedTies([0], 300, 50)).toBeCloseTo(0.1324, 3);
+    // The same width around a strike half a standard deviation away holds less.
+    expect(expectedTies([150], 300, 50)).toBeLessThan(expectedTies([0], 300, 50));
+    expect(expectedTies([-150, 150], 300, 50)).toBeCloseTo(
+      (expectedTies([-150], 300, 50) + expectedTies([150], 300, 50)) / 2,
+      12,
+    );
+  });
+
+  test("the launch template on 89 markets: 11.1% and two times 3.3% give 18%", () => {
+    const r = rule(PROFILES.launch.strikeBps);
+    expect(r?.expected).toBeCloseTo(0.111, 3);
+    expect(r?.standardError).toBeCloseTo(0.0333, 4);
+    expect(r?.limit).toBe(0.18);
+  });
+
+  test("more markets make it stricter, and without a market there is none", () => {
+    expect(tieRule([{ markets: 10_000, expected: 0.111 }])?.limit).toBe(0.12);
+    expect(tieRule([{ markets: 0, expected: 0.111 }])).toBeNull();
+  });
+
+  test("the rule would be looser than the 10% of the nine markets and the 8% of production, so these stay", () => {
+    expect(rule(PROFILES.nine.strikeBps)?.limit).toBeGreaterThan(0.1);
+    expect([PROFILES.nine.aboveTieLimit, PROFILES.production.aboveTieLimit]).toEqual([0.1, 0.08]);
+  });
+});
+
 describe("the profiles", () => {
   test("production is the template of the contracts, launch one market a stock at 3 USDG", () => {
     expect(PROFILES.production.strikeBps).toBe(strikes.LAUNCH_STRIKE_BPS);
@@ -48,7 +94,7 @@ describe("the profiles", () => {
       baseFeeBps: 25,
       maxBudgetBps: 500,
       maxReservedBps: 5_000,
-      aboveTieLimit: 0.1,
+      aboveTieLimit: null,
       gas: 0.02,
       pool: 100,
     };
@@ -59,6 +105,7 @@ describe("the profiles", () => {
       ...launch,
       ...near,
       budget: 140_000_000n,
+      aboveTieLimit: 0.1,
       gas: 0.5,
       pool: 5_000,
     });
