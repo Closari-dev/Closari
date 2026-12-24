@@ -74,6 +74,14 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
     expect([at(140_000_000n), at(250_000_000n)]).toEqual(["70.95", "67.24"]);
   });
 
+  test("the launch of the texts is the launch manifest's", () => {
+    expect(manifest.canary.budgetAbove).toBe(String(SMALL));
+    expect(manifest.template).toEqual({ strikeBps: [0], edgeBps: [] });
+    expect(manifest.pool.openingAmount).toBe(String(launch.pool * 1e6));
+    expect(manifest.assets.NVDA.tickPrice8).toBe(launch.tick * 1e8);
+    expect(Object.keys(manifest.assets)).toEqual(["NVDA", "TSLA", "PLTR"]);
+  });
+
   test("the strike is the price at listing, rounded to the tick", () => {
     expect([LAUNCH.reference, LAUNCH.strike]).toEqual([187.19, 187]);
     for (const text of [README, STORIES]) expect(text).toContain("above $187.00");

@@ -11,6 +11,7 @@ import {
   marketFactoryAbi,
   poolCopy,
   settlement,
+  THRESHOLDS_NOTE,
   units,
 } from "@closari/core";
 import type { Server, ServerWebSocket } from "bun";
@@ -876,32 +877,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       phase: "pre-launch",
       from: date,
       value: { uniqueWallets: 0, cumulativeVolume: "0", activeMarkets7dAvg: 0 },
-      thresholds: [
-        {
-          metric: "uniqueWallets",
-          offsetDays: 14,
-          threshold: 250,
-          date: null,
-          status: "PRE_LAUNCH",
-          valueAtDate: null,
-        },
-        {
-          metric: "cumulativeVolume",
-          offsetDays: 30,
-          threshold: "500000000000",
-          date: null,
-          status: "PRE_LAUNCH",
-          valueAtDate: null,
-        },
-        {
-          metric: "activeMarkets7dAvg",
-          offsetDays: 60,
-          threshold: 15,
-          date: null,
-          status: "PRE_LAUNCH",
-          valueAtDate: null,
-        },
-      ],
+      thresholds: [],
+      thresholdsNote: THRESHOLDS_NOTE,
       activeMarketsByDay: [{ date, active: 0 }],
       safety: {
         dayVoidRate: [],

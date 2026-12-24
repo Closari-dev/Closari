@@ -23,6 +23,7 @@ import {
   pnlTotals,
 } from "../live/portfolio.ts";
 import { claim, claimBuilder } from "../live/tx/flows.ts";
+import { KEEPER_PAYS } from "../voids.js";
 import { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
 import { useAccountRead, useBlockTime } from "./hooks.ts";
@@ -181,6 +182,7 @@ function Claims({
           </div>
         </>
       )}
+      <p className="live-note">{KEEPER_PAYS}</p>
       <OutcomeLine outcome={act.outcome} />
     </Panel>
   );

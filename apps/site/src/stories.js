@@ -1,4 +1,4 @@
-import { TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
+import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
 
 import { PAPER_DESK } from "./live/env.ts";
 export const chapters = [
@@ -208,6 +208,12 @@ export const faq = [
   [
     "Can I sell before the result?",
     "Yes, until trading ends at 9:30 ET: you sell your shares back to the market maker. After that they stay as they are until the result, about 16:05 ET, or 13:05 ET on an early-close day. The paper desk lets you try a sale against shares you already hold.",
+    "Trading and settlement",
+  ],
+  [
+    "How do I get my payout?",
+    "Once a market has its result, each winning share can be claimed for 1 USDG on the portfolio page. " +
+      KEEPER_PAYS,
     "Trading and settlement",
   ],
   [

@@ -16,3 +16,7 @@ export const TIE_PAST =
 /** The other reasons, after TIE_RULE. */
 export const OTHER_VOIDS =
   "A dividend or a split voids a market too, and pays the opening price as well. Any other void pays the average price over the last hour of trading, or over the market’s whole life if the guardian voided it. The fees come back each time.";
+
+/** Who sends a payout (the keeper's CLAIM_MIN). */
+export const KEEPER_PAYS =
+  "The keeper pays claims of 0.10 USDG or more by itself, as long as its gas money lasts. A smaller claim stays yours: claim it yourself at any time.";
