@@ -244,6 +244,28 @@ The user looks at the outside service: both checks are up, with a signal less th
 | 16:10 | 21:10 | No alert `lateSettlement`. If it comes: anybody can settle until 18:00 ET (23:00 UTC), `infra/runbook-launch.md` |
 | 21:30 | Tue 02:30 | `cat /var/lib/closari-backup/last-success` shows the night's backup |
 
+**Before every session, at 20:15 ET the evening before and at 06:30 ET: do the feeds write?** From any checkout, with the public RPC:
+
+    RPC_URL=<public RPC> bun run apps/keeper/scripts/feed-silence.ts
+
+*Good:* "ok" for each stock. `SILENT` means no round since 15:45 ET of the last session (12:45 after an early close). If it stays so, the day ends without a price (`STALE`). Whoever sees that early can push the average that a void pays, with up to 2.58 USDG of the pool in each market. But silence alone proves nothing: a feed writes when the price is 0.5% away from its last round, or after 24 hours, and before that a quiet one looks the same.
+
+So one rule decides, and not a judgement, because the guardian belongs to the team whose money is in the pool:
+
+| | |
+| --- | --- |
+| **Price source** | The last trade that nasdaq.com shows for the stock, trades outside the session included. If that page gives none: finance.yahoo.com. No other source, and none chosen on the day |
+| **Figure** | The two prices that the command names, 0.5% below and above the last round |
+| **Outside them, or neither page gives a price** | The feed counts as stopped. The guardian voids **all** of this stock's open markets, whoever would gain by it |
+| **On them or between them** | No void. Look again at 07:15 ET, which is the last look |
+| **Time** | The void is executed by 08:00 ET. **None for this reason after 08:30 ET:** from then on its average takes in the hour in which it can be pushed most cheaply |
+
+At 20:15 ET the answer may be "between them" and at 06:30 "outside": then it is a void. Write down every `SILENT` with its look: time, page, price, last round. For a void this is the published reason, in these words, and nothing is told to anybody before it is executed (`infra/runbook-launch.md`, "A void"):
+
+    Feed of <stock> stopped: last round <price> at <time> ET, last trade on nasdaq.com <price> at <time> ET, more than 0.5% away; seen at <time> ET
+
+There is no alert for this, because no rule could tell the two apart in time: `feedStale` comes only during the session, when trading has ended. In the 34 sessions from 3 November to 21 December, NVDA, TSLA and PLTR were never silent at 04:00 ET or later. Quieter stocks were, on up to 4 mornings of 33, and none of those days ended as `STALE`.
+
 **Alerts that are expected**
 
 - No alert, but about every third day a line "a market ended in its tie band and is void" in the keeper's log: a price ended so close to the strike that nobody can say on which side. That market is void and pays every share its opening price. Nothing is to be done.
