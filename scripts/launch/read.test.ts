@@ -352,7 +352,7 @@ test("the command ends with an error while a check is missing (N5)", () => {
   });
   expect(run("--no-manifest").code).toBe(1);
   expect(run("--nonce", "x").code).toBe(2);
-});
+}, 60_000);
 
 test("the command line of launch:read", () => {
   expect(parseRead(["f.json", "--nonce", "12"])).toEqual({

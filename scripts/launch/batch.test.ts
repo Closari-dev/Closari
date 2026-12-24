@@ -42,7 +42,7 @@ import type { ChainConfig } from "./chain-config.ts";
 import { misplacedFiles, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
 import { outOfOrder } from "./make-batch.ts";
-import { dayNeeds, poolAdvice } from "./pool-level.ts";
+import { dayNeeds, poolAdvice, tradedMarkets } from "./pool-level.ts";
 import {
   LOG_SPAN,
   noteProposal,
@@ -56,7 +56,13 @@ import {
 } from "./post-config.ts";
 import { predict } from "./predict.ts";
 import { fileOf, pinnedStocks, readBatchFile } from "./read.ts";
-import { completeJson, type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
+import {
+  larger,
+  completeJson as launchJson,
+  syntheticManifest as launchManifest,
+  type RawManifest,
+  synthetic,
+} from "./testing.ts";
 import { makeTry, parseTry, tryCalls, trySteps } from "./try-safe.ts";
 import {
   reasonHash,
@@ -67,6 +73,14 @@ import {
   voidSteps,
 } from "./void.ts";
 import type { Transaction } from "./words.ts";
+
+/** Most cases use the larger plan, which has every kind of market; the launch's own plan has cases of its own. */
+const completeJson = (): RawManifest => larger(launchJson());
+const syntheticManifest = (change: (raw: RawManifest) => void = () => {}) =>
+  launchManifest((raw) => {
+    larger(raw);
+    change(raw);
+  });
 
 const address = (byte: number) => synthetic(byte) as Address;
 const manifest = (change?: (raw: RawManifest) => void) =>
@@ -177,6 +191,7 @@ describe("the setup batch", () => {
       /Pool limits: at most 5% of the pool for one market and 50% for all open ones; exit fee 0\.25%\.$/,
       /Bounty for listing: 1 USDG\.$/,
       /The timelock's delay becomes 1 h\.$/,
+      /IN ALL: 140 USDG for each market of NVDA, TSLA, PLTR\. A day has 9 markets and can cost the pool 1,260 USDG at most\.$/,
       new RegExp(`^2\\. Executes proposal ${setup.ids[0]}\\.$`),
     ];
     expect(setup.words).toHaveLength(words.length);
@@ -269,8 +284,14 @@ describe("the owner's later batches", () => {
   });
 
   test("raise and lower the budgets of the stocks whose budget changes, and refuse when none does", () => {
-    const { words } = make(LAUNCH);
-    expect(words).toHaveLength(4);
+    const { words, notes } = make(LAUNCH);
+    expect(words).toHaveLength(5);
+    expect(words[4]).toBe(
+      "   - IN ALL: 250 USDG for each market of NVDA, TSLA, PLTR. A day of these stocks can cost the pool 750 USDG at most with one market a stock, and 2,250 USDG with three.",
+    );
+    expect(notes).toEqual([
+      "CHECK THE AMOUNT: a day then has 9 markets and can cost the pool 2,250 USDG at most, 45% of the opening amount of 5,000 USDG.",
+    ]);
     expect(words[1]).toContain("NVDA");
     expect(words[1]).toContain("250 USDG (above) and 250 USDG (range)");
     expect(() => make({ name: "budgets", budgets: "canary" })).toThrow("nothing changes");
@@ -282,7 +303,7 @@ describe("the owner's later batches", () => {
     const config = { ...raised, assets };
     expect(() => make(LAUNCH, chain({ config }))).toThrow("nothing changes");
     const back = make({ name: "budgets", budgets: "canary" }, chain({ config }));
-    expect(back.words).toHaveLength(4);
+    expect(back.words).toHaveLength(5);
     expect(back.words[3]).toContain("140 USDG (above) and 140 USDG (range)");
   });
 
@@ -451,15 +472,16 @@ describe("a correction", () => {
     const wrong = { ...nvda, asset: { ...nvda.asset, volBps: 999 } };
     const [line, ...more] = correct(configured(m, { assets: [wrong, ...others] }));
     expect(line).toMatch(/^NVDA: .*volatility 3%/);
-    expect(more).toEqual([]);
+    expect(more).toEqual([expect.stringMatching(/^IN ALL: 140 USDG for each market of NVDA\./)]);
     // One that somebody took off the list comes back.
     const unlistedNvda = { ...nvda, asset: { ...nvda.asset, listed: false } };
     expect(correct(configured(m, { assets: [unlistedNvda, ...others] }))[0]).toMatch(
       /^NVDA: .*, listed\.$/,
     );
     const extra = { ...nvda, ticker: "SPY", token: address(0x99) };
-    const [off] = correct(configured(m, { assets: [...assets, extra] }));
+    const [off, ...rest] = correct(configured(m, { assets: [...assets, extra] }));
     expect(off).toMatch(/not listed any more\.$/);
+    expect(rest).toEqual([]);
     const unlisted = { ...extra, asset: { ...extra.asset, listed: false } };
     expect(() => correct(configured(m, { assets: [...assets, unlisted] }))).toThrow("nothing");
   });
@@ -612,6 +634,94 @@ describe("the pool's money", () => {
     expect(fund.from).toEqual({ role: "owner", address: address(0x21) });
     const bounties = make({ name: "bounties" }, chain(), other);
     expect(bounties.from).toEqual({ role: "treasury", address: treasury.address });
+  });
+});
+
+describe("the launch's own plan: 100 USDG and one market a stock", () => {
+  const small = launchManifest() as CompleteManifest;
+  const state = (pool: Partial<ChainState["pool"]> = {}) =>
+    chain({ config: configured(small), pool: { ...TESTED, ...pool } });
+
+  test("the setup has one strike, no range and 3 USDG a market", () => {
+    const { words } = make(
+      { name: "setup" },
+      chain({ delay: 0n, pool: EMPTY, config: null }),
+      small,
+    );
+    const text = words.join("\n");
+    expect(text).toMatch(/NVDA: .* 3 USDG \(above\) and 3 USDG \(range\), listed\./);
+    expect(text).toMatch(/Markets of a day: strikes at .*0%/);
+    expect(text).not.toContain("1.5%");
+    expect(words.at(-2)).toBe(
+      "   - IN ALL: 3 USDG for each market of NVDA, TSLA, PLTR. A day has 3 markets and can cost the pool 9 USDG at most.",
+    );
+    expect(text).toContain("Bounties: 0.02 USDG for settling a close, 0.01 USDG");
+    expect(text).toContain("Bounty for listing: 0.01 USDG.");
+  });
+
+  test("the test deposit of 10 USDG is a part of the 100, and the rest makes it up", () => {
+    expect(make({ name: "test-deposit" }, state(EMPTY), small).words[1]).toContain(
+      "10 USDG go into",
+    );
+    const [, deposit] = decoded(make({ name: "fund" }, state(), small).transactions);
+    expect(deposit?.args[0]).toBe(100_000_000n - TESTED.navInstant);
+    const [, bounties] = decoded(make({ name: "bounties" }, state(), small).transactions);
+    expect(bounties?.args).toEqual([5_000_000n]);
+  });
+
+  test("one traded market or several", () => {
+    expect([1n, 3n].map(tradedMarkets)).toEqual([
+      "the traded market goes",
+      "all 3 traded markets go",
+    ]);
+  });
+
+  test("two zeros too many or too few show in the words, in the note and to every signer", () => {
+    const setup = (budget: string) => {
+      const of = launchManifest((raw) => {
+        for (const x of [raw.canary, ...Object.values(raw.assets)] as RawManifest[])
+          Object.assign(x, { budgetAbove: budget, budgetRange: budget });
+      }) as CompleteManifest;
+      return make({ name: "setup" }, chain({ delay: 0n, pool: EMPTY, config: null }), of);
+    };
+    const right = setup("3000000");
+    expect(right.notes).toEqual([
+      "CHECK THE AMOUNT: a day then has 3 markets and can cost the pool 9 USDG at most, 9% of the opening amount of 100 USDG.",
+    ]);
+    const many = setup("300000000");
+    expect(many.notes[0]).toContain(
+      "can cost the pool 900 USDG at most, 900% of the opening amount",
+    );
+    expect(many.words.join()).toContain("IN ALL: 300 USDG for each market of");
+    const file = builderFile("Closari setup", many.words, owner.address, many.transactions, 0);
+    expect(readBatchFile(fileText(file), RECORD).words).toEqual(many.words);
+  });
+
+  test("equal budgets for both phases leave nothing to raise", () => {
+    expect(() => make({ name: "budgets", budgets: "launch" }, state(), small)).toThrow(
+      "nothing changes",
+    );
+    expect(() => make({ name: "correct", budgets: "launch" }, state(), small)).toThrow(
+      "nothing changes",
+    );
+  });
+
+  test("the marks are 69 and 60 USDG, and the pool is filled up to 100", () => {
+    const needs = dayNeeds(configured(small));
+    expect(needs).toEqual({ needed: 69_000_000n, least: 60_000_000n });
+    const says = (holds: bigint, change: Partial<Parameters<typeof poolAdvice>[0]> = {}) => {
+      const level = { freeCash: holds, reserved: 0n, worst: holds, waits: false, queued: 0n };
+      return poolAdvice({ ...level, paused: false, ...change }, needs, 100_000_000n);
+    };
+    expect(says(100_000_000n)).toBe(
+      "nothing to do: the pool holds 100 USDG, and 69 USDG are enough",
+    );
+    expect(says(69_000_000n)).toStartWith("nothing to do");
+    expect(says(68_990_000n)).toMatch(/^Top up 32 USDG: the pool holds 68\.99 USDG.*--top-up 32$/);
+    expect(says(59_990_000n)).toMatch(/^NO DAY CAN BE LISTED below 60 USDG\. Top up 41 USDG/);
+    // With a listed day the budgets count, and the amount is the same.
+    const listed = { freeCash: 59_990_000n, reserved: 9_000_000n, worst: 59_990_000n };
+    expect(says(68_990_000n, listed)).toBe(says(68_990_000n));
   });
 });
 

@@ -33,6 +33,7 @@ import { type ChainAsset, type ChainConfig, differingDays } from "./chain-config
 import type { Role } from "./deploy.ts";
 import { type CompleteManifest, PINNED } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
+import { dayBudgets } from "./pool.ts";
 import type { Addresses } from "./predict.ts";
 import { reasonHash, reasonProblem } from "./void.ts";
 import { amount, inWords, type Known, proposalId, type Transaction, usdg } from "./words.ts";
@@ -585,6 +586,26 @@ function guardianNotes(kind: Kind): string[] {
   ];
 }
 
+/** What a day costs at most once this step is done, beside the opening amount: a wrong number of zeros shows. */
+function dayNote(kind: Kind, m: CompleteManifest, config: ChainConfig | null): string {
+  const budgets = "budgets" in kind ? kind.budgets : "canary";
+  const template =
+    kind.name === "budgets" && config
+      ? { strikeBps: config.strikeBps, edgeBps: config.edgeBps }
+      : m.template;
+  const stocks = Object.keys(m.assets).map((ticker) => {
+    const budget = budgetOf(m, ticker, budgets);
+    return { budgetAbove: budget, budgetRange: budget };
+  });
+  const day = dayBudgets(template, stocks);
+  const cost = day.reduce((sum, budget) => sum + budget, 0n);
+  const opening = BigInt(m.pool.openingAmount);
+  return (
+    `CHECK THE AMOUNT: a day then has ${day.length} market${day.length === 1 ? "" : "s"} and can cost the pool ${usdg(cost)} at ` +
+    `most, ${Number((cost * 1_000n) / opening) / 10}% of the opening amount of ${usdg(opening)}.`
+  );
+}
+
 export function buildBatch(
   kind: Kind,
   m: CompleteManifest,
@@ -615,10 +636,14 @@ export function buildBatch(
 
   const groups = timelockCalls(kind, m, a, chain).filter((calls) => calls.length > 0);
   const { config } = chain;
-  const notes =
-    kind.name === "correct" && config
+  const notes = [
+    ...(kind.name === "correct" && config
       ? calendarNotes(calendarPlan(m, config, chain.delay), config)
-      : [];
+      : []),
+    ...(groups.flat().some(({ to }) => isAddressEqual(to, a.allowList))
+      ? [dayNote(kind, m, config)]
+      : []),
+  ];
   if (groups.length === 0)
     throw new Error(["nothing changes: there is no batch to make", ...notes].join("\n"));
   // Without a delay both go into one transaction of the multisig: if a call fails, nothing is left behind, not even the
