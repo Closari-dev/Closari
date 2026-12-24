@@ -639,7 +639,7 @@ describe("after the deploy", () => {
         },
       );
       // The reserved staking address is empty.
-      expect(p.stdout.toString()).toContain("7 passed; 0 failed; 1 skipped");
+      expect(p.stdout.toString()).toContain("8 passed; 0 failed; 1 skipped");
       expect(p.exitCode).toBe(0);
     },
     5 * MINUTES,
