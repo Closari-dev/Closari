@@ -1,6 +1,7 @@
 // What the pool can back: the least budget that opens a market (PriorMath.liquidity), the pool that a day of markets needs
 // and what a pool of a given size carries (HousePool.allocate). All amounts are USDG base units.
 import { lmsr } from "@closari/core";
+import pinnedAssets from "../../contracts/config/assets.4663.json";
 import { CAPS } from "./caps.ts";
 
 const { B_MIN, PRIOR_MIN } = CAPS["lib/Constants.sol"];
@@ -15,7 +16,14 @@ export type Limits = { maxBudgetBps: number; maxReservedBps: number };
 const FINE_STEP = 100_000n;
 const stepOf = (budget: bigint): bigint =>
   budget >= 100_000_000n ? 10_000_000n : budget >= 10_000_000n ? 1_000_000n : FINE_STEP;
-const CENT = 10_000n;
+/** Least budgets are rounded up to 5 cents, and no market gets less than 1 USDG: with less it has hardly any depth. */
+const LEAST_STEP = 50_000n;
+export const LEAST_MARKET = 1_000_000n;
+/**
+ * The lowest reference price for which a manifest is checked: 50 USD. Under it the tick rounds more coarsely, and the factory
+ * may skip a market that the check accepted. What passes here passes at every higher price.
+ */
+export const LEAST_REFERENCE_PRICE8 = 5_000_000_000n;
 
 /** An amount with 6 decimals, without the zeros at its end. */
 export function amount(x: bigint): string {
@@ -32,6 +40,7 @@ export function largest(list: readonly bigint[]): bigint {
   for (const amount of list) if (amount > most) most = amount;
   return most;
 }
+const upTo = (a: bigint, b: bigint): bigint => (a + b - 1n) / b;
 const sum = (list: readonly bigint[]): bigint => list.reduce((a, b) => a + b, 0n);
 
 /**
@@ -44,21 +53,36 @@ export const MIN_BUDGET = BigInt(
 
 /** The prior depends on the ratio of strike and reference only, so any reference price does; this one keeps every bp whole. */
 const REFERENCE = 1_000_000_000_000n;
+/** A strike is rounded to the tick, which moves it by half a tick at most: this much at the lowest reference price. */
+const SHIFT = (REFERENCE * BigInt(pinnedAssets.tickPrice8)) / (2n * LEAST_REFERENCE_PRICE8);
 const known = new Map<string, bigint>();
 /**
  * The least budget of the market that is split at `bps` from the reference price: one strike, or the edges of a RANGE
- * market. The contract's normal distribution is an approximation, good to 7.5e-8, which moves this by less than 0.001 USDG;
- * the result is rounded up to a cent beyond that. The strikes are taken as given: the tick's rounding can ask for more.
+ * market. The lowest opening price decides, and the tick can lower it: a strike or an edge moves by half a tick to either
+ * side. A budget that is enough only for some prices would make a day's markets a matter of luck, and whoever picks the second
+ * of the listing could pick which ones open (review of 2026-12-24, L-2). The contract's normal distribution is an
+ * approximation, good to 7.5e-8, which moves the result by much less than the rounding up.
  */
 export function leastBudget(bps: readonly number[], volBps: number): bigint {
   const key = `${bps.join()}|${volBps}`;
   const before = known.get(key);
   if (before !== undefined) return before;
   const at = bps.map((b) => (REFERENCE * BigInt(10_000 + b)) / 10_000n);
-  const lowest = Dec.min(...lmsr.rawPrior(REFERENCE, at, volBps));
+  const price = (edges: bigint[], outcome: number) =>
+    lmsr.rawPrior(REFERENCE, edges, volBps)[outcome] ?? new Dec(0);
+  // Each outcome at its lowest: the two at the ends with the edge moved outwards, one in between with both moved inwards.
+  const outcomes = [
+    price([(at[0] as bigint) - SHIFT], 0),
+    price([(at.at(-1) as bigint) + SHIFT], 1),
+    ...at.slice(1).map((high, i) => {
+      const [low, top] = [(at[i] as bigint) + SHIFT, high - SHIFT];
+      return low < top ? price([low, top], 1) : new Dec(0);
+    }),
+  ];
+  const lowest = Dec.min(...outcomes);
   const exact = Dec.ln(new Dec(1).div(lowest.gt(0) ? lowest : 1e-18)).mul(B_MIN.toString());
-  const cents = (BigInt(exact.ceil().toFixed(0)) + 1_000n + CENT - 1n) / CENT;
-  const least = cents * CENT < MIN_BUDGET ? cents * CENT : MIN_BUDGET;
+  const rounded = upTo(BigInt(exact.ceil().toFixed(0)) + 1_000n, LEAST_STEP) * LEAST_STEP;
+  const least = largest([LEAST_MARKET, rounded < MIN_BUDGET ? rounded : MIN_BUDGET]);
   known.set(key, least);
   return least;
 }
@@ -76,7 +100,6 @@ export const dayBudgets = ({ strikeBps, edgeBps }: Template, stocks: readonly Bu
     ...(edgeBps.length ? [b.budgetRange] : []),
   ]);
 
-const upTo = (a: bigint, b: bigint): bigint => (a + b - 1n) / b;
 /** The pool for a day whose largest market has the budget `most`; `stocks` are the budgets of each stock's markets together. */
 function neededFor(most: bigint, stocks: readonly bigint[], limits: Limits) {
   const cost = sum(stocks);

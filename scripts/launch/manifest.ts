@@ -14,6 +14,7 @@ import { CAPS } from "./caps.ts";
 import {
   type Budgets,
   dayBudgets,
+  LEAST_REFERENCE_PRICE8,
   type Limits,
   largest,
   leastBudgets,
@@ -49,11 +50,6 @@ const LAUNCH_PERIOD_MAX_DAYS = 30;
 const MIN_TIER = 10n ** 18n;
 /** 10,000,000 USDG. More is taken for an amount in the wrong unit. */
 const MAX_POOL_AMOUNT = 10_000_000_000_000n;
-/**
- * The lowest reference price for which the template is checked: 50 USD. Under it the tick rounds more coarsely, and the
- * factory may skip a market that this check accepted. Strikes and edges that pass here pass at every higher price.
- */
-const LEAST_REFERENCE_PRICE8 = 5_000_000_000n;
 const AT_LEAST_PRICE = "at a reference price of 50 USD";
 /** Half a strike tick, and the price of a template entry at the lowest reference price; both times 20,000, to be whole. */
 const HALF_TICK = 10_000n * BigInt(pinnedAssets.tickPrice8);
@@ -520,7 +516,9 @@ function collector() {
       const least = largest(short.map(([, l]) => l));
       team(
         item,
-        `${budget} is too small: under ${least} the factory skips markets of ${short.map(([t]) => t).join(", ")}`,
+        `${budget} is too small: under ${least} the factory skips markets at some prices, because the tick moves a strike by up ` +
+          `to half a step (reckoned ${AT_LEAST_PRICE}), and under 1 USDG a market has hardly any depth. This concerns ` +
+          short.map(([t]) => t).join(", "),
       );
     }
     if (BigInt(budget) > MAX_BUDGET)
@@ -1215,9 +1213,7 @@ function poolLines(m: LaunchManifest): string[] {
 const LIMITS = [
   "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key " +
     "under 20 characters. Read the file before you pass it on.",
-  "Strikes and RANGE edges were checked for prices of 50 USD and above.",
-  "The least budgets are for strikes as the template says. Rounded to the tick, a market can need more, and then does not " +
-    "open that day.",
+  "Strikes, RANGE edges and least budgets were checked for prices of 50 USD and above, with the tick's rounding.",
 ];
 
 function check(path: string, print: (line: string) => void): number {

@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { calendar, strikes } from "@closari/core";
+import { calendar, lmsr, strikes } from "@closari/core";
 import { type Address, getAddress } from "viem";
 import PINNED_FILE from "../../contracts/config/assets.4663.json";
 import { CAPS } from "./caps.ts";
@@ -25,6 +25,7 @@ import {
   schemaText,
 } from "./manifest.ts";
 import {
+  LEAST_MARKET,
   largest,
   leastBudget,
   leastBudgets,
@@ -1438,7 +1439,8 @@ describe("rules", () => {
     const small = problemsOf((m) => (m.canary = { budgetAbove: "500000", budgetRange: "500000" }));
     expect(small.map((p) => p.item)).toEqual(both);
     for (const p of small) expect(p.what).toMatch(/ is too small: .*NVDA, TSLA, PLTR$/);
-    expect(small[0]?.what).toContain("1190000");
+    expect(small[0]?.what).toContain("under 1400000 the factory skips markets at some prices");
+    expect(small[0]?.what).toContain("under 1 USDG a market has hardly any depth");
   });
 
   describe("the least budget of each stock", () => {
@@ -1461,18 +1463,62 @@ describe("rules", () => {
       MU: [320, 112_674_414n, 115_466_653n, 115_466_653n],
     };
 
-    test("is the contract's own, rounded up by 0.02 USDG at most, never down", () => {
+    test("covers the contract's own for the exact strikes, with room for the tick", () => {
       for (const [ticker, [vol, down, up, range]] of Object.entries(MEASURED))
         for (const [bps, contract] of [
           [[-150], down],
           [[150], up],
           [[-150, 150], range],
         ] as [number[], bigint][]) {
-          const over = leastBudget(bps, vol) - (contract + 99n) / 100n;
-          expect([ticker, bps, over >= 0n && over <= 20_000n]).toEqual([ticker, bps, true]);
+          const least = leastBudget(bps, vol);
+          const exact = (contract + 99n) / 100n;
+          expect([ticker, bps, least >= exact || least === MIN_BUDGET]).toEqual([
+            ticker,
+            bps,
+            true,
+          ]);
+          expect(least).toBeLessThanOrEqual(MIN_BUDGET);
         }
       // The 2% floor under every opening price is the upper bound.
       expect(leastBudget([3_000], 100)).toBe(MIN_BUDGET);
+    });
+
+    test("opens every market at every price from 50 USD on, whatever the tick does (review of 2026-12-24, L-2)", () => {
+      const tick = BigInt(PINNED_FILE.tickPrice8);
+      const wad = 10n ** 18n;
+      /** The shares that PriorMath.liquidity gives a market of this budget, at this price. */
+      const sharesAt = (price: bigint, bps: number[], vol: number, budget: bigint): number => {
+        const at = bps.map((b) => strikes.strike(price, b, tick));
+        const lowest = Math.min(...lmsr.rawPrior(price, at, vol).map(Number));
+        return Number(budget) / 1e6 / Math.log(1 / Math.max(lowest, 0.02));
+      };
+      expect(wad).toBe(CAPS["lib/Constants.sol"].PRIOR_MIN * 50n);
+      for (const vol of [300, 380, 410])
+        for (const bps of [[0], [-150], [150], [-150, 150]]) {
+          const least = leastBudget(bps, vol);
+          for (let i = 0; i < 60; i++) {
+            const price = 5_000_000_000n + BigInt(i) * 337_770_007n;
+            expect([bps, price, sharesAt(price, bps, vol, least) >= 1]).toEqual([bps, price, true]);
+          }
+        }
+      // What the review measured: 0.70 USDG list PLTR near 170 USD at some prices only.
+      const near = Array.from({ length: 60 }, (_, i) => 17_000_000_000n + BigInt(i) * 10_000_003n);
+      const lists = near.filter((price) => sharesAt(price, [0], 410, 700_000n) >= 1).length;
+      expect(lists).toBeGreaterThan(5);
+      expect(lists).toBeLessThan(55);
+    });
+
+    test("is 1 USDG at least for a strike at the price, and 1.40 for the 1.5% template", () => {
+      for (const vol of [100, 300, 380, 410])
+        expect(leastBudget([0], vol)).toBeGreaterThanOrEqual(1_000_000n);
+      expect(leastBudget([0], 300)).toBe(LEAST_MARKET);
+      for (const vol of [300, 380, 410]) {
+        const { budgetAbove, budgetRange } = leastBudgets(
+          { strikeBps: [-150, 150], edgeBps: [-150, 150] },
+          vol,
+        );
+        expect(largest([budgetAbove, budgetRange])).toBeGreaterThanOrEqual(1_400_000n);
+      }
     });
 
     test("is the largest one of its markets, for each kind", () => {
@@ -1515,7 +1561,7 @@ describe("rules", () => {
     test("names every stock that a canary budget is too small for", () => {
       // Enough for every ABOVE market, too little for two RANGE markets.
       const problems = small((m) => {
-        m.canary = { budgetAbove: "1190000", budgetRange: "1190000" };
+        m.canary = { budgetAbove: "1400000", budgetRange: "1400000" };
         m.assets.TSLA.volBps = 410;
       });
       expect(problems.map((p) => p.item)).toEqual(["canary.budgetRange"]);
@@ -1769,8 +1815,6 @@ describe("rules", () => {
       expect(poolNeeded(one, three, limits)).toEqual({
         ...{ afterWorstDay: 69_000_000n, forLastStock: 66_000_000n, cost: 9_000_000n },
       });
-      // A market at the price of the listing opens at about one half: 3 USDG give it more than 4 shares.
-      expect(leastBudget([0], 300)).toBe(710_000n); // ln 2 for 1 share, rounded up
     });
 
     test("agrees with the pool that a day needs", () => {
@@ -2261,8 +2305,7 @@ describe("the schema file and the command", () => {
       expect(complete.code).toBe(0);
       const limits = [
         "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key under 20 characters. Read the file before you pass it on.",
-        "Strikes and RANGE edges were checked for prices of 50 USD and above.",
-        "The least budgets are for strikes as the template says. Rounded to the tick, a market can need more, and then does not open that day.",
+        "Strikes, RANGE edges and least budgets were checked for prices of 50 USD and above, with the tick's rounding.",
       ];
       const roomyPool = () => ({ ...completeJson().pool, openingAmount: "7250000000" });
       expect(complete.text).toEndWith(

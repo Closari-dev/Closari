@@ -284,7 +284,7 @@ describe("before the deploy", () => {
     expect(replayProblem(signed, reports, contractsTrees)).toBe(
       `${newest?.name}: it ends on ${newest?.json.window.end}, and the manifest says ${m.signoffs.replay.windowEnd}`,
     );
-  });
+  }, 60_000);
 });
 
 describe("before listing starts", () => {

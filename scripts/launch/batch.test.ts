@@ -191,6 +191,7 @@ describe("the setup batch", () => {
       /Pool limits: at most 5% of the pool for one market and 50% for all open ones; exit fee 0\.25%\.$/,
       /Bounty for listing: 1 USDG\.$/,
       /The timelock's delay becomes 1 h\.$/,
+      /IN ALL: 140 USDG for each market of NVDA, TSLA, PLTR\. A day has 9 markets and can cost the pool 1,260 USDG at most\.$/,
       new RegExp(`^2\\. Executes proposal ${setup.ids[0]}\\.$`),
     ];
     expect(setup.words).toHaveLength(words.length);
@@ -283,8 +284,14 @@ describe("the owner's later batches", () => {
   });
 
   test("raise and lower the budgets of the stocks whose budget changes, and refuse when none does", () => {
-    const { words } = make(LAUNCH);
-    expect(words).toHaveLength(4);
+    const { words, notes } = make(LAUNCH);
+    expect(words).toHaveLength(5);
+    expect(words[4]).toBe(
+      "   - IN ALL: 250 USDG for each market of NVDA, TSLA, PLTR. A day of these stocks can cost the pool 750 USDG at most with one market a stock, and 2,250 USDG with three.",
+    );
+    expect(notes).toEqual([
+      "CHECK THE AMOUNT: a day then has 9 markets and can cost the pool 2,250 USDG at most, 45% of the opening amount of 5,000 USDG.",
+    ]);
     expect(words[1]).toContain("NVDA");
     expect(words[1]).toContain("250 USDG (above) and 250 USDG (range)");
     expect(() => make({ name: "budgets", budgets: "canary" })).toThrow("nothing changes");
@@ -296,7 +303,7 @@ describe("the owner's later batches", () => {
     const config = { ...raised, assets };
     expect(() => make(LAUNCH, chain({ config }))).toThrow("nothing changes");
     const back = make({ name: "budgets", budgets: "canary" }, chain({ config }));
-    expect(back.words).toHaveLength(4);
+    expect(back.words).toHaveLength(5);
     expect(back.words[3]).toContain("140 USDG (above) and 140 USDG (range)");
   });
 
@@ -465,15 +472,16 @@ describe("a correction", () => {
     const wrong = { ...nvda, asset: { ...nvda.asset, volBps: 999 } };
     const [line, ...more] = correct(configured(m, { assets: [wrong, ...others] }));
     expect(line).toMatch(/^NVDA: .*volatility 3%/);
-    expect(more).toEqual([]);
+    expect(more).toEqual([expect.stringMatching(/^IN ALL: 140 USDG for each market of NVDA\./)]);
     // One that somebody took off the list comes back.
     const unlistedNvda = { ...nvda, asset: { ...nvda.asset, listed: false } };
     expect(correct(configured(m, { assets: [unlistedNvda, ...others] }))[0]).toMatch(
       /^NVDA: .*, listed\.$/,
     );
     const extra = { ...nvda, ticker: "SPY", token: address(0x99) };
-    const [off] = correct(configured(m, { assets: [...assets, extra] }));
+    const [off, ...rest] = correct(configured(m, { assets: [...assets, extra] }));
     expect(off).toMatch(/not listed any more\.$/);
+    expect(rest).toEqual([]);
     const unlisted = { ...extra, asset: { ...extra.asset, listed: false } };
     expect(() => correct(configured(m, { assets: [...assets, unlisted] }))).toThrow("nothing");
   });
@@ -644,6 +652,9 @@ describe("the launch's own plan: 100 USDG and one market a stock", () => {
     expect(text).toMatch(/NVDA: .* 3 USDG \(above\) and 3 USDG \(range\), listed\./);
     expect(text).toMatch(/Markets of a day: strikes at .*0%/);
     expect(text).not.toContain("1.5%");
+    expect(words.at(-2)).toBe(
+      "   - IN ALL: 3 USDG for each market of NVDA, TSLA, PLTR. A day has 3 markets and can cost the pool 9 USDG at most.",
+    );
     expect(text).toContain("Bounties: 0.02 USDG for settling a close, 0.01 USDG");
     expect(text).toContain("Bounty for listing: 0.01 USDG.");
   });
@@ -663,6 +674,27 @@ describe("the launch's own plan: 100 USDG and one market a stock", () => {
       "the traded market goes",
       "all 3 traded markets go",
     ]);
+  });
+
+  test("two zeros too many or too few show in the words, in the note and to every signer", () => {
+    const setup = (budget: string) => {
+      const of = launchManifest((raw) => {
+        for (const x of [raw.canary, ...Object.values(raw.assets)] as RawManifest[])
+          Object.assign(x, { budgetAbove: budget, budgetRange: budget });
+      }) as CompleteManifest;
+      return make({ name: "setup" }, chain({ delay: 0n, pool: EMPTY, config: null }), of);
+    };
+    const right = setup("3000000");
+    expect(right.notes).toEqual([
+      "CHECK THE AMOUNT: a day then has 3 markets and can cost the pool 9 USDG at most, 9% of the opening amount of 100 USDG.",
+    ]);
+    const many = setup("300000000");
+    expect(many.notes[0]).toContain(
+      "can cost the pool 900 USDG at most, 900% of the opening amount",
+    );
+    expect(many.words.join()).toContain("IN ALL: 300 USDG for each market of");
+    const file = builderFile("Closari setup", many.words, owner.address, many.transactions, 0);
+    expect(readBatchFile(fileText(file), RECORD).words).toEqual(many.words);
   });
 
   test("equal budgets for both phases leave nothing to raise", () => {

@@ -304,6 +304,7 @@ describe("the setup", () => {
       expect(batch.words.slice(1)).toEqual([
         expect.stringMatching(/- TSLA: .*volatility 4%/),
         "   - Bounties: 3 USDG for settling a close, 1 USDG for settling its markets.",
+        expect.stringMatching(/- IN ALL: 140 USDG for each market of TSLA\. /),
       ]);
       expect(castLine()).toContain("0x"); // too early: the timelock refuses it
       await wait(HOUR);
