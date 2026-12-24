@@ -426,7 +426,7 @@ guardian keeps listing paused until the feed has written a new round.
 
 M8 D54 (a void streak forcing a listing after the open) no longer applies.
 
-### 8.1 The launch version: trading ends at the open, the team funds the pool
+### 8.1 The launch version: trading ends at the open, the team starts the pool
 
 **Trading hours (C36, C37).** A day's markets trade from their listing, usually minutes after settlement of the day
 before, until that day's session opens at 9:30 ET. The market maker's prices do not follow the stock, so nobody trades
@@ -488,8 +488,16 @@ others can hold shares, but nobody else can put money in.
 market can lose is its budget, whatever the pool's size (M2 §3), so the cap decides how large the pool must be, not
 whether it can pay: with the limits at 500 and 5,000, a pool lists a whole day while it holds at least 20 budgets and
 twice what the day takes. A bad day can take up to half of such a pool. That is the team's own money here. It would not be right for a pool that takes other people's
-money, which is why the limits of this version must not be used for one without a new decision. That decision is C44: the
-hard caps stay, the setting for all open markets goes down to 20%.
+money, which is why the limits of this version must not be used for one without a new decision.
+
+**The new decision (2026-12-24, C44)**, for a pool that is open to others:
+
+- budgets stay at 3 USDG a market, 9 USDG a day, as long as this version of the pool takes deposits from others;
+- the whole pool holds 10,000 USDG at most when others deposit;
+- the setting for all open markets is 2,000 bps. The hard caps of 5% and 50% stay in the code;
+- larger budgets need a new pool. What a push can add to the price of a deposit grows with the budgets, about eight times a
+  market's budget, and this version has no limit against it. A pool with larger budgets must refuse deposits while
+  `navDeposit` is well above `navInstant`. The contract cannot be changed, so that means a new deployment.
 
 ### 8.2 A corporate action and a tie pay the opening prices (C41, C43)
 
@@ -608,7 +616,9 @@ may relay. The contract does not know countries: the site and the API refuse blo
   before a sweep that is known to be good, or leaves before one that is known to be bad, at the cost of the others. In and
   out again never pays. A late depositor shares in the evening's base fee, and in the day's risk. Whoever pushes prices
   makes a deposit dear for that moment, and gains by it when they hold shares themselves. So every surface sets `minShares`
-  from `navInstant`.
+  from `navInstant`, read together with `totalSupply` on chain at one block, right before the signature. `deposit` has no
+  deadline: a quote that waits can be filled days later. A signed deposit gets a `validBefore` a few minutes ahead. Whoever
+  calls the contract directly with `minShares = 0` has no protection: at today's budgets one deposit can lose about 71 USDG.
 - **Getting out.** Nobody can stop withdrawals: not by closing deposits, not by pausing the listing, not in the deposit
   freeze. Only USDG's issuer can, by a pause or a freeze of the pool's address.
   - `withdrawInstant` pays at once, less 0.25%, from the free cash that the queue does not need. In the evening, between the
@@ -625,6 +635,11 @@ may relay. The contract does not know countries: the site and the API refuse blo
   sets all open markets to 20% (`maxReservedBps` 2,000). That holds at the listing: a day is listed only if its budgets are
   a fifth of the pool or less. If others leave afterwards, the same 9 USDG fall on those who stay. The last holder with 20
   USDG could lose nearly half.
+- **A freeze by USDG's issuer** of the router or of a traded market keeps that market from being swept. The queue, deposits
+  and new listings then stop for as long as it lasts, and queued requests cannot be cancelled. Whoever is outside the queue
+  can still leave at once. A later version should sweep on when the fee transfer is refused.
+- **All stocks are listed together**, right after the evening's sweeps. If one is listed and traded and another only a day
+  later, a request that is due by then blocks the second listing until the next sweep.
 - **What the owner can change.** Budgets, limits within the hard caps, price feeds and the cap, one hour after a public
   proposal during the launch and 48 hours after it later. One hour is short for a depositor who does not watch. Every
   surface says so.

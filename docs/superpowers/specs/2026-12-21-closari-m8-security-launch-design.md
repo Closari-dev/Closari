@@ -783,7 +783,7 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
    market (140 before 2026-12-24). Pass: every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above
    warn.
 7. **Raise the budgets, the same evening at the earliest.** (Since 2026-12-24 the budgets of the canary day and the launch
-   are the same, 3 USDG. This step is for the day when the team puts more into the pool.) The keeper lists the next day as soon as the last one is final,
+   are the same, 3 USDG. This step does not apply while the pool is open to others: larger budgets need a new pool, settlement design §8.1.) The keeper lists the next day as soon as the last one is final,
    and a listed day keeps its budgets. So the guardian pauses listings before D closes. After the pass, and only if the pool holds the
    amount of the next step, the owner multisig proposes the new budgets, and one hour later anyone executes. If it does not,
    the budgets stay as they are. The guardian then resumes listings, in time for the next day to be listed before 9:30 ET.
@@ -796,7 +796,8 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
 At the launch: 100 USDG in the pool, 3 USDG a market, one market for each of three stocks, 9 USDG a day at most (§8.1). The
 team tops it up to 100 when it is worth less than 69 after the evening's sweeps; under 60 no day can be listed.
 
-Growing with the pool. Stocks, then budgets and strikes rise with what the team puts in. For three markets per stock and pool
+Growing with the pool. (The plan for a pool that only the team funds. While others deposit, budgets stay at 3 USDG a market:
+settlement design §8.1.) Stocks, then budgets and strikes rise with what the team puts in. For three markets per stock and pool
 limits of 500 and 5,000 bps, by the rules of §8.1 (`poolCarries` in `scripts/launch/pool.ts`):
 
 | Pool, USDG | Budget per market, USDG | Stocks at most | Most a day can cost, USDG | Of the pool |
