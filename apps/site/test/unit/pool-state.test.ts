@@ -12,7 +12,6 @@ import {
   readPoolState,
   requestRefusal,
   STRETCHED_TEXT,
-  sharesFor,
 } from "../../src/live/pool-state.ts";
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
@@ -34,6 +33,8 @@ const state = (over: Partial<PoolState> = {}): PoolState => ({
   queueEstimate: 0n,
   exitFeeBps: 25,
   maxReservedBps: 2_000,
+  exitFeeCapBps: 100,
+  reservedCapBps: 5_000,
   minRequest: 10n * U,
   freezeFrom: null,
   tradedLive: 0n,
@@ -124,17 +125,12 @@ describe("what an amount is refused for", () => {
   });
 });
 
-test("shares are counted at the value for deposits, rounded down", () => {
-  expect(sharesFor(10n, { navDeposit: 3n, supply: 1n })).toBe(3n);
-  expect(sharesFor(10n, { navDeposit: 0n, supply: 1n })).toBe(0n);
-});
-
 describe("what a deposit is worth right after", () => {
   test("with no open trade it is worth what was paid", () => {
     expect(entryOf(50n * U, state())).toMatchObject({
       shares: 50n * U,
       worth: 50n * U,
-      stretched: false,
+      fair: true,
     });
   });
 
@@ -143,7 +139,7 @@ describe("what a deposit is worth right after", () => {
     const p = state({ supply: 10_000n * U, navDeposit: 10_600n * U, navInstant: 9_945n * U });
     const e = entryOf(1_000n * U, { ...p });
     expect(Number(e.worth) / 1e6).toBeCloseTo(943.6, 0);
-    expect(e.stretched).toBe(true);
+    expect(e.fair).toBe(false);
     const roomy = { ...p, cap: 100_000n * U };
     expect(depositRefusal(roomy, USER, 1_000n * U, LEAST)).toBe(STRETCHED_TEXT);
   });
@@ -194,6 +190,8 @@ describe("the read", () => {
     queuedAssetsEstimate: 0n,
     limits: [500, 2_000, 25],
     MIN_REQUEST: 10n * U,
+    EXIT_FEE_BPS_CAP: 100,
+    MAX_RESERVED_BPS_CAP: 5_000,
     freezeFrom: 2n ** 64n - 1n,
     tradedLiveMarkets: 0n,
     balanceOf: 5n,

@@ -51,6 +51,9 @@ function Disclosure({
     dayBudget: pool?.deposits.dayBudget ?? null,
     maxReservedBps: state?.maxReservedBps ?? pool?.limits.maxReservedBps ?? null,
     delaySeconds: pool?.timelock.minDelaySeconds ?? null,
+    exitFeeCapBps: state?.exitFeeCapBps ?? null,
+    reservedCapBps: state?.reservedCapBps ?? null,
+    minRequest: state?.minRequest ?? pool?.queue.minRequest ?? null,
   });
   return (
     <div className="live-risk live-disclosure">

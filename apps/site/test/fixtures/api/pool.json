@@ -100,7 +100,12 @@
       "min": "5000000",
       "freezeFrom": null,
       "reopensAfter": null,
-      "dayBudget": "9000000"
+      "dayBudget": "9000000",
+      "entry": {
+        "assets": "100000000",
+        "worth": "99552000",
+        "fair": true
+      }
     },
     "sharePrice": {
       "launch": "1000000",

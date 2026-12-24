@@ -1,7 +1,10 @@
 import {
+  CHANGES,
   CLOSING,
   CONTRACT_REVIEW,
   DAILY_USE,
+  DAY_LIMIT,
+  ENTRY_COST,
   FREEZE_RULE,
   GUARDIAN_TEAM,
   LAUNCH_CAP,
@@ -10,6 +13,7 @@ import {
   POOL_FUNDING,
   QUEUE_RULE,
   SIMULATION,
+  SMALL_HOLDING,
 } from "./pool-words.js";
 import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
 
@@ -255,17 +259,17 @@ export const faq = [
   ],
   [
     "Can I put money into the pool?",
-    `${POOL_FUNDING} ${LOSE_ALL} ${SIMULATION} ${DAILY_USE} ${CONTRACT_REVIEW} ${LAUNCH_CAP}`,
+    `${POOL_FUNDING} ${LOSE_ALL} ${SIMULATION} ${DAILY_USE} ${DAY_LIMIT} ${CHANGES} ${CONTRACT_REVIEW} ${LAUNCH_CAP}`,
     "The pool",
   ],
   [
     "How do I take money out of the pool?",
-    `At once, for a fee of 0.25%, as far as the pool’s free cash covers it, or through the queue. ${QUEUE_RULE} ${MINIMUMS}`,
+    `At once, for a fee of 0.25%, as far as the pool’s free cash covers it, or through the queue. ${QUEUE_RULE} ${MINIMUMS} ${SMALL_HOLDING}`,
     "The pool",
   ],
   [
     "When can I not deposit?",
-    `${FREEZE_RULE} ${CLOSING} When the pool has reached its cap there is no room either. None of this stops a withdrawal.`,
+    `${FREEZE_RULE} ${CLOSING} When the pool has reached its cap there is no room either. ${ENTRY_COST} The site refuses a deposit that would be worth less than 99% of its amount right after it.`,
     "The pool",
   ],
   [

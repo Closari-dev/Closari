@@ -623,7 +623,6 @@ export async function deposit(
     const refusal = depositRefusal(p, d.account, i.assets, i.least);
     if (refusal !== null) throw new GuardError("deposit.refused", refusal);
     const e = entryOf(i.assets, p);
-    if (e.minShares === 0n) throw new GuardError("deposit.small", "This amount is too small.");
     if (e.worth < minOut(i.shown, slippage)) throw new GuardError("deposit.moved", MOVED);
     return e.minShares;
   };

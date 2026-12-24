@@ -976,6 +976,8 @@ describe("pool", () => {
     totalSupply: 100_000_000n,
     freeCash: 200_000_000n,
     queuedAssetsEstimate: 0n,
+    EXIT_FEE_BPS_CAP: 100,
+    MAX_RESERVED_BPS_CAP: 5_000,
     limits: [500, 2_000, 25],
     freezeFrom: 2n ** 64n - 1n,
     tradedLiveMarkets: 0n,

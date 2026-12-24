@@ -7,10 +7,17 @@ export const LOSE_ALL =
 export const SIMULATION =
   "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average.";
 export const DAILY_USE =
-  "The markets use up to 9 USDG a day of the pool, whatever its size. The rest lies unused in the contracts and brings in nothing. Raising the budgets raises the risk; that takes the timelock.";
+  "The markets use up to 9 USDG a day of the pool, whatever its size. The rest lies unused in the contracts and brings in nothing.";
+export const DAY_LIMIT = "The open markets together can use at most 20% of the pool.";
+export const CHANGES =
+  "With 1 hour of notice the team can raise the budgets, choose another price source and raise the exit fee to 1%. If the team's keys were stolen, up to 50% of the pool could be at risk in one day.";
+export const ENTRY_COST =
+  "A deposit can be worth less right after it is made, while trades are open. The best time is after the day's settlement.";
+export const SMALL_HOLDING =
+  "Shares worth less than 10 USDG cannot be queued. When others have queued so much that the queue takes all of the free cash, whoever holds less has to wait until the evening's last settlement.";
 export const CONTRACT_REVIEW = "The contracts have not had an external review yet.";
 export const CLOSING =
-  "The team can close deposits at once. Nobody at Closari can stop withdrawals.";
+  "The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free cash in the pool, and a queued one waits until the day's traded markets are settled. The issuer of USDG can freeze the pool's address.";
 export const FREEZE_RULE =
   "Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.";
 export const QUEUE_RULE =

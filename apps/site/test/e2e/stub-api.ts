@@ -10,6 +10,7 @@ import {
   lmsr,
   marketFactoryAbi,
   poolCopy,
+  poolMath,
   settlement,
   THRESHOLDS_NOTE,
   units,
@@ -793,6 +794,10 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
             },
           }
         : null;
+    const entry = poolMath.depositQuote(
+      { totalSupply: supply, navInstant, navDeposit },
+      100_000_000n,
+    );
     const res: Pool = {
       block: Number(at),
       freeCash: s(freeCash),
@@ -819,6 +824,11 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         freezeFrom: null,
         reopensAfter: null,
         dayBudget: s(budgets),
+        entry: {
+          assets: "100000000",
+          worth: s(entry.worth),
+          fair: entry.fair,
+        },
       },
       sharePrice: {
         launch: firstPerShare ? s(firstPerShare.instant) : null,
@@ -831,6 +841,9 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         dayBudget: budgets,
         maxReservedBps: limits[1],
         delaySeconds: 0,
+        exitFeeCapBps: 100,
+        reservedCapBps: 5_000,
+        minRequest,
       }),
       changes: {
         days7: null,

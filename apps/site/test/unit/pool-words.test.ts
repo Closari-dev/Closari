@@ -20,11 +20,17 @@ describe("the pool's words", () => {
       "SIMULATION",
       "CONTRACT_REVIEW",
       "CLOSING",
+      "ENTRY_COST",
       "FREEZE_RULE",
       "QUEUE_RULE",
     ] as const)
       expect([k, words[k]]).toEqual([k, poolCopy[k]]);
     expect(words.DAILY_USE).toBe(poolCopy.dailyUse(DAY_BUDGET));
+    expect(words.DAY_LIMIT).toBe(poolCopy.dayLimit(2_000));
+    expect(words.CHANGES).toBe(
+      poolCopy.changesText({ delaySeconds: 3_600, exitFeeCapBps: 100, reservedCapBps: 5_000 }),
+    );
+    expect(words.SMALL_HOLDING).toBe(poolCopy.smallHolding(10_000_000n));
     expect(words.MINIMUMS).toBe(poolCopy.minimumsText(poolCopy.MIN_DEPOSIT, 10_000_000n, 25));
   });
 
@@ -44,6 +50,10 @@ describe("the pool's words", () => {
       words.FREEZE_RULE,
       words.QUEUE_RULE,
       words.MINIMUMS,
+      words.DAY_LIMIT,
+      words.CHANGES,
+      words.ENTRY_COST,
+      words.SMALL_HOLDING,
     ])
       expect(README).toContain(t);
     expect(README).not.toMatch(/takes no deposits/);

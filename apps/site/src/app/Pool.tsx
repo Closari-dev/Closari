@@ -19,7 +19,6 @@ import {
   type ExitFigures,
   exitFigures,
   requestRefusal,
-  smallHolderText,
 } from "../live/pool-state.ts";
 import { claimWithdrawal, requestWithdraw, withdrawInstant } from "../live/tx/flows.ts";
 import { minOut, SLIPPAGE_DEFAULT_BPS } from "../live/tx/order.ts";
@@ -120,7 +119,7 @@ function Withdraw({
                   this now. A queued withdrawal has no exit fee.
                 </p>
               )}
-              <p className="live-note">{smallHolderText(f)}</p>
+              <p className="live-note">{poolCopy.smallHolding(f?.minRequest ?? null)}</p>
             </>
           }
           blocked={geoBlockedText(geo, "withdrawInstant")}

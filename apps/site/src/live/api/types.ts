@@ -78,6 +78,7 @@ export const ERROR_CODES = [
   "DEPOSIT_CAP_REACHED",
   "DEPOSIT_TOO_SMALL",
   "WITHDRAW_REQUEST_TOO_SMALL",
+  "DEPOSIT_PRICE_STRETCHED",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;

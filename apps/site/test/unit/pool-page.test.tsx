@@ -42,7 +42,14 @@ describe("pool page", () => {
     const t = text(el);
     expect(t).toContain(poolCopy.POOL_FUNDING);
     // Nothing has been read yet: the text says so instead of a figure.
-    const none = { dayBudget: null, maxReservedBps: null, delaySeconds: null };
+    const none = {
+      dayBudget: null,
+      maxReservedBps: null,
+      delaySeconds: null,
+      exitFeeCapBps: null,
+      reservedCapBps: null,
+      minRequest: null,
+    };
     for (const p of poolCopy.poolDisclosure(none).points) expect(t).toContain(p);
     expect(t).not.toMatch(/Withdraw now|Your pool shares/);
   });
@@ -62,6 +69,8 @@ describe("pool page", () => {
       queueEstimate: 0n,
       exitFeeBps: 25,
       maxReservedBps: 2_000,
+      exitFeeCapBps: 100,
+      reservedCapBps: 5_000,
       minRequest: 10n * U,
       freezeFrom: null,
       tradedLive: 0n,
@@ -79,12 +88,15 @@ describe("pool page", () => {
       dayBudget: pool().deposits.dayBudget,
       maxReservedBps: 2_000,
       delaySeconds: 3_600,
+      exitFeeCapBps: 100,
+      reservedCapBps: 5_000,
+      minRequest: 10n * U,
     });
 
     test("every point, the tick unticked, the room, the cap and the minimums, before any button", () => {
       const t = text(form(state()));
       for (const p of POINTS.points) expect(t).toContain(p);
-      expect(t).toContain("The team can change limits, budgets and price feeds 1 hour after");
+      expect(t).toContain("With 1 hour of notice the team can raise the budgets");
       expect(t).toContain(POINTS.accept);
       const html = renderToStaticMarkup(form(state()));
       expect(html).toContain('type="checkbox"');
