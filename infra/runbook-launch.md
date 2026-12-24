@@ -30,7 +30,7 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
 | Mon 16:00 | Mon 21:00 | The bell | |
 | Mon 16:05 | Mon 21:05 | The keeper settles the day, then pays and sweeps | nobody |
 | Mon 18:00 | Mon 23:00 | A day that is still not settled can be voided by anyone | |
-| Mon evening | Tue | Does the pool need money? Larger budgets? (step 8) | treasury, owner |
+| Mon evening | Tue | Does the pool need money? The budgets stay (step 8) | treasury |
 
 ## Before Sunday
 
@@ -184,7 +184,7 @@ It does not help against a transfer that went to the pool by mistake: programs s
 1. After 16:05 ET: every stock has a result, with the round and its time, and every market is swept.
 2. **Does the pool need money?** `bun run launch:pool`. Its last line says "nothing to do", or how much to top up and with which command. It goes by **what the pool holds**: its free cash and the budgets in open markets together. This figure stands still from the last sweep of one evening to the next one, so the answer is the same at any time in between. The free cash alone falls when a day is listed, without any loss. What waits in the queue for withdrawals is taken off.
 
-   **Not all of it is the team's.** The line "whose money" says how much belongs to others. They can take it out at any time, so the tool warns when the team's part alone would be under the mark: have that much ready. More money in the pool is no reason for larger budgets. They stay at 3 USDG a market until somebody decides otherwise.
+   **Not all of it is the team's.** The line "whose money" says how much belongs to others. They can take it out at any time, so the tool warns when the team's part alone would be under the mark: have that much ready. More money in the pool is no reason for larger budgets: they stay at 3 USDG a market (point 3).
 
    | The pool holds | What the tool says |
    | --- | --- |
@@ -194,9 +194,13 @@ It does not help against a transfer that went to the pool by mistake: programs s
    | Listing is paused | No amount: the team wants its money out, or needs none now |
    | A traded day waits for its sweeps, from 9:00 ET on | Look again after tonight's last sweep. What the day costs is not known before that. If it could close the markets, the tool says so: have the money ready |
 
-   A deposit works only between the evening's last sweep and 9:00 ET the next morning, 30 minutes before trading ends.
-3. **Larger budgets**, not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The launch plan has the same budgets for the launch day and for later, so `--budgets launch` says "nothing changes" until the manifest is changed: `budgetAbove` and `budgetRange` of each stock, and `pool.openingAmount`. `bun run launch:manifest --check <path>` then says what pool they need: 230 USDG for 10 a market with one market a stock, and 7,250 for 250 with three (spec §8.7). Top up first. The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed, with their own `--hd-path`; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.
+   **Make, sign and execute a top-up in one go, between the evening's last sweep and the first trade.** A file older than that evening is made anew, also when some have signed it. Trades push the price that a deposit pays, and somebody can do that on purpose. So the file asks for at least 99.9% of the shares of that moment, and `launch:batch` writes none while the prices for a deposit and for a withdrawal are more than 1% apart. In a pool of 100 USDG a trade of about 1 USDG is enough for that. From 9:00 ET until the last sweep the pool takes no deposit at all.
+3. **Larger budgets: not while this pool is open to others.** They stay at 3 USDG a market. The larger the budgets, the more a depositor can lose to somebody who pushes the price just before the deposit, and this contract has no limit against it. Larger budgets together with deposits of everybody need a new contract with a limit on deposits at pushed prices, so a new deployment. The tool says so at `--budgets` too. What follows is only for a pool that is closed to others and stays closed.
+
+   Not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The launch plan has the same budgets for the launch day and for later, so `--budgets launch` says "nothing changes" until the manifest is changed: `budgetAbove` and `budgetRange` of each stock, and `pool.openingAmount`. `bun run launch:manifest --check <path>` then says what pool they need: 230 USDG for 10 a market with one market a stock, and 7,250 for 250 with three (spec §8.7). Top up first. The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed, with their own `--hd-path`; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.
 4. **More stocks.** The pool needs the larger of budget / 5% and day / 20% (`pool.limits`), plus the budgets of all stocks but the last one. Five stocks need 87 USDG at 3 a market and one market a stock. With less, somebody can keep the last stock from being listed with small trades.
+
+   **All stocks of a day are listed together, right after the sweep.** The keeper does that by itself. Whoever lists by hand lists all three in one go. If one is listed and traded and another one follows much later, for example after a weekend, one waiting withdrawal of 10 USDG can block the late one until the next sweep. Nothing is lost then: the stock has no market that day.
 5. **The final delay**, when the launch is stable and by the manifest's `finalDelayBy` at the latest: `bun run launch:batch --final-delay`, one hour, the second step, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
 
 **After every transaction of a multisig, and after every second step:** `bun run launch:post-config`, with the options of the phase (`--budgets launch`, `--delay final`). Between a proposal and its second step it names that one proposal as pending and nothing else. After every proposal also commit `contracts/deployments/4663-proposals.json`. A proposal never expires, and anybody can execute one that is ready: this check is what finds one that was forgotten.
@@ -298,7 +302,8 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 | 4 | `launch:post-config` names a pending proposal | `--cancel` with the id it prints. Without that anybody can execute it, for good |
 | 4 or later | `launch:post-config`: "was executed, and no file of this checkout had it" | Is `4663-proposals.json` the newest one? If so, somebody else has used the owner multisig: see Emergency |
 | 4 or later | The second step of a calendar correction fails with `DayLocked` | Somebody has listed one of its days first. `--cancel` that proposal and run `--correct` again: it leaves the day out |
-| 5 | A deposit fails with `Slippage` | The file is old. Make a new one |
+| 5 | A deposit fails with `Slippage` | The file is old, or somebody has traded since. Make a new one after the evening's last sweep |
+| 5 | `launch:batch` writes no deposit file: "more than 1% apart" | Open trades have pushed the price. Wait for the evening's last sweep, then make, sign and execute it before the first trade |
 | 5 | `DepositsFrozen` | A traded day is open and past 9:00 ET. After the evening's last sweep it works again |
 | 6 | The switch stops | It names the way back. The contracts do not mind: listing is still paused |
 | 7 | No markets at 20:15 ET | Read the refusal in the keeper's log. `ReferenceStale`: the feed has not written, wait. `NoMarketsOpened`: the pool is too small, deposit or lower the budgets. `ListingIsPaused`: step 7 |

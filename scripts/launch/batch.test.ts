@@ -283,6 +283,7 @@ describe("the owner's later batches", () => {
     );
     expect(notes).toEqual([
       "CHECK THE AMOUNT: a day then has 9 markets and can cost the pool 2,250 USDG at most, 45% of the opening amount of 5,000 USDG.",
+      expect.stringContaining("AFTER THIS THE POOL STAYS CLOSED TO OTHERS"),
     ]);
     expect(words[1]).toContain("NVDA");
     expect(words[1]).toContain("250 USDG (above) and 250 USDG (range)");
@@ -503,12 +504,14 @@ describe("the pool's money", () => {
     ]);
   });
 
-  test("the rest makes up the opening amount, and asks for 99% of today's shares", () => {
+  test("the rest makes up the opening amount, and asks for 99.9% of today's shares", () => {
     const deposited = (kind: Kind, state = chain()) => decoded(make(kind, state).transactions)[1];
     const rest = 5_000_000_000n - TESTED.freeCash;
-    const least = (((rest * TESTED.supply) / TESTED.navDeposit) * 99n) / 100n;
+    const shares = (rest * TESTED.supply) / TESTED.navDeposit;
+    const least = (shares * 999n + 999n) / 1_000n;
     expect(deposited({ name: "fund" })?.args).toEqual([rest, treasury.address, least]);
-    const full = chain({ pool: { ...TESTED, navInstant: 5_000_000_000n } });
+    const worth = { navInstant: 5_000_000_000n, navDeposit: 5_000_000_000n };
+    const full = chain({ pool: { ...TESTED, ...worth } });
     expect(() => make({ name: "fund" }, full)).toThrow("use --top-up");
     // Once a day is listed, its budgets are not in the free cash and are not lost: nothing to fill up.
     const open = { ...TESTED, navInstant: 4_800_000_000n, reserved: 1_260_000_000n };
@@ -518,6 +521,26 @@ describe("the pool's money", () => {
     );
     const broken = chain({ pool: { ...TESTED, navDeposit: 0n } });
     expect(() => make({ name: "fund" }, broken)).toThrow("no value");
+  });
+
+  test("a deposit asks for the larger of two numbers, and is refused while trades push its price", () => {
+    const top = (amount: bigint): Kind => ({ name: "top-up", amount });
+    const at = (navInstant: bigint) =>
+      chain({ pool: { ...TESTED, supply: 100_000_000n, navDeposit: 100_000_000n, navInstant } });
+    const least = (amount: bigint, navInstant: bigint) =>
+      decoded(make(top(amount), at(navInstant)).transactions)[1]?.args[2];
+    // Equal prices: 99.9% of the 50 shares of now is more than what a cost of 1% leaves.
+    expect(least(50_000_000n, 100_000_000n)).toBe(49_950_000n);
+    // 1% apart, the last pool that takes one. A small deposit costs nearly the whole 1% there, and core's number is larger.
+    const edge = least(1_000_000n, 99_000_000n) as bigint;
+    expect(edge).toBeGreaterThan(999_000n);
+    expect(edge).toBeLessThanOrEqual(1_000_000n);
+    for (const kind of [top(50_000_000n), top(1_000_000n), { name: "fund" }] as Kind[])
+      expect(() => make(kind, at(98_999_999n))).toThrow("more than 1% apart");
+    expect(make(top(50_000_000n), at(100_000_000n)).notes[0]).toContain("IN ONE EVENING");
+    expect(make({ name: "test-deposit" }, chain({ pool: EMPTY })).notes.join()).not.toContain(
+      "EVENING",
+    );
   });
 
   const TEN: ChainState["pool"] = {
@@ -877,8 +900,25 @@ describe("deposits of everybody", () => {
     expect(dayNeeds(configured(small))).toEqual({ needed: 69_000_000n, least: 60_000_000n });
   });
 
+  test("larger budgets are not for a pool that everybody can enter", () => {
+    const raise: Kind = { name: "budgets", budgets: "launch" };
+    const notes = (kind: Kind, cap: bigint, config = configured()) =>
+      make(kind, chain({ config, pool: { ...SHARED, cap } })).notes.join("\n");
+    expect(notes(raise, CAP)).toContain("DO NOT SIGN THIS WHILE EVERYBODY CAN DEPOSIT");
+    expect(notes({ name: "correct", budgets: "launch" }, CAP)).toContain("need a new contract");
+    expect(notes(raise, 0n)).toContain("AFTER THIS THE POOL STAYS CLOSED TO OTHERS");
+    const raised = configured();
+    for (const x of raised.assets) x.asset.budgetAbove = x.asset.budgetRange = 200_000_000n;
+    expect(notes({ name: "budgets", budgets: "canary" }, CAP, raised)).not.toContain(
+      "new contract",
+    );
+  });
+
   test("the team's own steps count its own part only", () => {
-    const early = { supply: 65_000_000n, shares: 4_999_000n, navInstant: 65_000_000n };
+    const early = {
+      ...{ supply: 65_000_000n, shares: 4_999_000n },
+      ...{ navInstant: 65_000_000n, navDeposit: 65_000_000n },
+    };
     const [, deposit] = decoded(make({ name: "fund" }, state(early), small).transactions);
     expect(deposit?.args[0]).toBe(95_000_000n);
     expect(() => make({ name: "fund" }, state(), small)).toThrow(
