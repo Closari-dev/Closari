@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { clsrStakingAbi, lMSRMarketAbi } from "@closari/core";
 import {
   type Address,
@@ -26,6 +26,7 @@ import {
   deposit,
   type FlowDeps,
   proveRelayFill,
+  QUOTE_MS,
   RelayRefused,
   requestWithdraw,
   sell,
@@ -991,9 +992,9 @@ describe("pool", () => {
     maxCostBps: 100,
     accepted: true,
   };
-  // 99% of 5 USDG in a pool of 200 USDG and 100 shares: 0.99 × 5 × 100 / (200 + 0.05), rounded up.
-  const LEAST_SHARES = 2_474_382n;
-  test("deposit reads the pool in one block, approves exactly and asks for shares worth 99%", async () => {
+  // It gives 2.5 shares now: 99.9% of them, which is more than the 2.474382 that would be worth 99% of the money.
+  const LEAST_SHARES = 2_497_500n;
+  test("deposit reads the pool in one block, approves exactly and asks for 99.9% of the shares", async () => {
     const h = harness({ answers: poolAnswers });
     await deposit(h.d, five, h.onStep);
     expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
@@ -1042,6 +1043,47 @@ describe("pool", () => {
     });
     await expect(deposit(h.d, five, h.onStep)).rejects.toThrow("Open trades stretch");
     expect(h.writes.map((w) => w.functionName)).toEqual(["approve"]);
+  });
+  test("a quote older than two minutes is made anew before the wallet opens, a younger one is kept", async () => {
+    for (const [waited, args] of [
+      [QUOTE_MS, 1],
+      [QUOTE_MS + 1, 2],
+    ] as const) {
+      const start = Date.now();
+      let simulated = 0;
+      let nav = 200_000_000n;
+      const h = harness({
+        answers: {
+          ...poolAnswers,
+          allowance: 5_000_000n,
+          navInstant: () => nav,
+          navDeposit: () => nav,
+        },
+      });
+      const { simulateContract } = h.d.reader;
+      h.d.reader.simulateContract = (async (c: never) => {
+        simulated += 1;
+        // Meanwhile the day was settled and the pool is worth more: fewer shares for the same money.
+        if (simulated === 1) {
+          setSystemTime(start + waited);
+          nav = 220_000_000n;
+        }
+        return simulateContract(c);
+      }) as never;
+      try {
+        setSystemTime(start);
+        await deposit(h.d, five, h.onStep);
+      } finally {
+        setSystemTime();
+      }
+      expect(simulated).toBe(args);
+      const sent = entryOf(five.assets, {
+        navDeposit: args === 1 ? 200_000_000n : 220_000_000n,
+        navInstant: args === 1 ? 200_000_000n : 220_000_000n,
+        supply: 100_000_000n,
+      });
+      expect(h.writes.map((w) => w.args[2])).toEqual([sent.minShares]);
+    }
   });
   test("deposit above 1% goes only as far as the cost that was confirmed", async () => {
     // 2% apart: 5 USDG are worth 4.90.

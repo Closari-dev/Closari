@@ -281,27 +281,35 @@ export async function waitForHash(
   return receipt;
 }
 
-/** simulate → estimate → write with the gas margin → wait on the site's RPC (spec §6.5). */
+/**
+ * simulate → estimate → write with the gas margin → wait on the site's RPC (spec §6.5). `renew` is asked last before the
+ * wallet opens: a call that has become old comes back made anew, and is simulated again; null keeps it.
+ */
 export async function sendCall(
   d: SendDeps,
   call: Call,
   label: string,
   onStep: (s: TxStep) => void,
+  renew?: () => Promise<Call | null>,
 ): Promise<TransactionReceipt> {
   const base = { id: stepId(label), label, hash: null };
-  const req = {
-    address: call.address,
-    abi: call.abi,
-    functionName: call.functionName,
-    args: call.args,
-  } as const;
-  let estimate: bigint;
-  try {
-    await d.reader.simulateContract({ account: d.account, ...req } as never);
-    estimate = await d.reader.estimateContractGas({ account: d.account, ...req } as never);
-  } catch (e) {
-    throw failStep(onStep, base, toTxError(e, "prepare"));
-  }
+  const prepare = async (c: Call) => {
+    const req = {
+      address: c.address,
+      abi: c.abi,
+      functionName: c.functionName,
+      args: c.args,
+    } as const;
+    try {
+      await d.reader.simulateContract({ account: d.account, ...req } as never);
+      const estimate = await d.reader.estimateContractGas({ account: d.account, ...req } as never);
+      return { req, estimate };
+    } catch (e) {
+      throw failStep(onStep, base, toTxError(e, "prepare"));
+    }
+  };
+  let { req, estimate } = await prepare(call);
+  for (let c = await renew?.(); c; c = await renew?.()) ({ req, estimate } = await prepare(c));
   onStep({ ...base, status: "wallet", block: null, error: null });
   let hash: Hex;
   try {

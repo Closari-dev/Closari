@@ -149,6 +149,20 @@ describe("what a deposit is worth right after", () => {
     );
   });
 
+  test("the least shares are the larger of the accepted cost and 99.9% of what it gives now", () => {
+    const at = (navDeposit: bigint, maxCostBps?: number) =>
+      entryOf(100n * U, { navDeposit, navInstant: 100_000n * U, supply: 100_000n * U }, maxCostBps);
+    const even = at(100_000n * U);
+    expect(even.minShares).toBe((even.shares * 999n) / 1_000n);
+    // Almost at the 1%: what is worth 99% is now the larger number.
+    const near = at(101_010n * U);
+    expect(near.minShares > (near.shares * 999n) / 1_000n).toBe(true);
+    expect(near.minShares <= near.shares).toBe(true);
+    // A larger accepted cost does not open more than 0.1%.
+    const wide = at(100_000n * U, 300);
+    expect(wide.minShares).toBe(even.minShares);
+  });
+
   test("up to 1% is small, up to 3% needs a second yes, above is refused", () => {
     // The deposit is part of the pool then: worth = 100 × 100,100 / (navDeposit + 100).
     const cost = (navDeposit: bigint) =>

@@ -7,6 +7,7 @@ import {
   ENTRY_COST,
   FREEZE_RULE,
   GUARDIAN_TEAM,
+  GUARDIAN_VOID,
   LAUNCH_CAP,
   LOSE_ALL,
   MINIMUMS,
@@ -259,7 +260,7 @@ export const faq = [
   ],
   [
     "Can I put money into the pool?",
-    `${POOL_FUNDING} ${LOSE_ALL} ${SIMULATION} ${DAILY_USE} ${DAY_LIMIT} ${CHANGES} ${CONTRACT_REVIEW} ${LAUNCH_CAP}`,
+    `${POOL_FUNDING} ${LOSE_ALL} ${SIMULATION} ${DAILY_USE} ${DAY_LIMIT} ${CHANGES} ${GUARDIAN_VOID} ${CONTRACT_REVIEW} ${LAUNCH_CAP}`,
     "The pool",
   ],
   [

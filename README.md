@@ -107,14 +107,16 @@ the cap. **Read this before you do:**
 
 - You can lose money, up to all of it. The pool takes the other side of every trade.
 - In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on
-  average.
+  average 1.37 USDG a day.
 - The markets use up to 9 USDG a day of the pool, whatever its size. The rest lies unused in the contracts and brings
   in nothing.
 - The open markets together can use at most 20% of the pool.
 - With 1 hour of notice the team can raise the budgets, choose another price source and raise the exit fee to 1%. If
   the team's keys were stolen, up to 50% of the pool could be at risk in one day.
-- A deposit can be worth less right after it is made, while trades are open. The best time is after the day's
-  settlement.
+- A deposit can be worth less right after it is made, while trades are open, and is then often refused. The best time
+  is after the day's settlement and before the next day's opening trade.
+- The guardian, also the team, can void a market before trading ends; that can move money between traders and the
+  pool.
 - The contracts have not had an external review yet.
 - The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free
   cash in the pool, and a queued one waits until the day's traded markets are settled. The issuer of USDG can freeze
@@ -123,8 +125,8 @@ the cap. **Read this before you do:**
 - You can withdraw at once for a fee of 0.25%, as far as the pool's free cash covers it, or through the queue. A queued
   withdrawal has no fee and cannot be cancelled. It is paid, oldest first, when the day's traded markets are settled, or
   once 24 hours have passed and no traded market is open, as far as the pool's free cash covers it.
-- A deposit is at least 5 USDG. A queued withdrawal must be worth at least 10 USDG at the current value; whoever holds
-  less leaves by the instant withdrawal, with its 0.25% fee.
+- A deposit is at least 12 USDG. A queued withdrawal must be worth at least 10 USDG at the current value; whoever
+  holds less leaves by the instant withdrawal, with its 0.25% fee.
 - Shares worth less than 10 USDG cannot be queued. When others have queued so much that the queue takes all of the
   free cash, whoever holds less has to wait until the evening's last settlement.
 

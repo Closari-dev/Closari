@@ -605,6 +605,9 @@ export async function claim(d: FlowDeps, markets: Address[], onStep: OnStep): Pr
 /** Expected assets per HousePool.withdrawInstant: floor(shares × navInstant / supply) less ceil(exit fee). */
 const MOVED = "The pool's value has moved since you saw it. Look at the new figure and try again.";
 
+/** A quote for a deposit older than this is made anew before the wallet opens. */
+export const QUOTE_MS = 120_000;
+
 /**
  * A deposit into the house pool from the wallet. `accepted`: the visitor has ticked the disclosure; nothing is sent
  * without it. `maxCostBps`: the most that the deposit may lose at once, 1% or what was confirmed. The pool is read on
@@ -617,28 +620,27 @@ export async function deposit(
 ): Promise<Hex> {
   if (!i.accepted) throw new GuardError("deposit.accepted", NOT_ACCEPTED);
   const { pool, usdg } = d.contracts;
-  const check = async (): Promise<bigint> => {
+  let quotedAt = 0;
+  const quote = async (): Promise<Call> => {
+    quotedAt = Date.now();
     const p = await readPoolState(d.reader, { pool, usdg }, d.account);
     const refusal = depositRefusal(p, d.account, i.assets, i.least);
     if (refusal !== null) throw new GuardError("deposit.refused", refusal);
     // Asked again with the chain's figures of now: no more cost than what was shown, or confirmed above 1%.
     const e = entryOf(i.assets, p, i.maxCostBps);
     if (!e.fair) throw new GuardError("deposit.moved", MOVED);
-    return e.minShares;
-  };
-  let minShares = await check();
-  if (await ensureAllowance(d, usdg, pool, i.assets, onStep)) minShares = await check();
-  return send(
-    d,
-    {
+    return {
       address: pool,
       abi: housePoolAbi,
       functionName: "deposit",
-      args: [i.assets, d.account, minShares],
-    },
-    "Deposit",
-    onStep,
-  );
+      args: [i.assets, d.account, e.minShares],
+    };
+  };
+  let call = await quote();
+  if (await ensureAllowance(d, usdg, pool, i.assets, onStep)) call = await quote();
+  // HousePool.deposit has no deadline: an old quote could go through after the day has changed the pool.
+  const renew = async () => (Date.now() - quotedAt > QUOTE_MS ? quote() : null);
+  return (await sendCall(d, call, "Deposit", onStep, renew)).transactionHash;
 }
 
 /** `shown`: what the page said that the withdrawal pays. The least accepted is the limit below that, not below what a

@@ -97,7 +97,7 @@
       "status": "open",
       "cap": "10000000000",
       "room": "8995000000",
-      "min": "5000000",
+      "min": "12000000",
       "freezeFrom": null,
       "reopensAfter": null,
       "dayBudget": "9000000",
@@ -116,7 +116,7 @@
       "note": "at the value for withdrawals, before the exit fee; not annualised and not a forecast"
     },
     "disclosure": {
-      "version": "2026-12-24",
+      "version": "2026-12-24.3",
       "points": [],
       "accept": ""
     }
