@@ -861,7 +861,9 @@ test("7a. pool: closed, full and blocked by region; the exits stay open", async 
   };
   const shot = (name: string) =>
     SHOTS ? form.screenshot({ path: `${SHOTS}/pool-${name}.png` }) : undefined;
-  await setCap(10_000n * SHARE);
+  // Above what the pool holds: the large day starts with 300,000 USDG, the launch with 100.
+  const roomy = (await poolValue()) + 10_000n * SHARE;
+  await setCap(roomy);
   await page.goto("/pool");
   await expect(form).toContainText("Room for deposits now", { timeout: 30_000 });
   await stretch(page, form, shot);
@@ -877,7 +879,7 @@ test("7a. pool: closed, full and blocked by region; the exits stay open", async 
   await expect(form).toContainText("The pool has reached its cap", { timeout: 30_000 });
   await exits();
   await shot("full");
-  await setCap(10_000n * SHARE);
+  await setCap(roomy);
   await control({ geoBlocked: true });
   await page.reload();
   await expect(form).toContainText("Deposits are not available from your region.", {
