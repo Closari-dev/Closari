@@ -226,7 +226,7 @@ describe.skipIf(noPg())("the pool page's fields", () => {
 
     test("the minimums, and what the markets of a day can use by the settings in force", async () => {
       const p = await get(empty);
-      expect([p.deposits.min, p.queue.minRequest]).toEqual(["5000000", "10000000"]);
+      expect([p.deposits.min, p.queue.minRequest]).toEqual(["12000000", "10000000"]);
       const other = await get(empty, poolWith({ minRequest: null }), {
         POOL_MIN_DEPOSIT: "7000000",
       });
@@ -288,7 +288,8 @@ describe.skipIf(noPg())("the pool page's fields", () => {
       // 100 USDG at 301,000 USDG for 300,000 shares.
       const q = poolMath.depositQuote(await stubChain().pool(), 100_000_000n);
       expect([d?.expectedShares, d?.worthAfter]).toEqual(["99667774", "99667884"]);
-      expect([d?.minShares, q.minShares > 98_990_000n]).toEqual([q.minShares.toString(), true]);
+      // 99.9% of the shares now.
+      expect([d?.minShares, q.minShares]).toEqual(["99568107", 99_568_107n]);
       const c = d?.call as { to: Address; data: Hex };
       expect(c.to).toBe(CONTRACTS.pool);
       expect(decodeFunctionData({ abi: housePoolAbi, data: c.data })).toEqual({
@@ -310,12 +311,12 @@ describe.skipIf(noPg())("the pool page's fields", () => {
     });
 
     test("what the contract would refuse is refused before anything is signed, with the reason", async () => {
-      expect(await refusal(deposit("4999999"))).toEqual([
+      expect(await refusal(deposit("11999999"))).toEqual([
         422,
         "DEPOSIT_TOO_SMALL",
-        { min: "5000000" },
+        { min: "12000000" },
       ]);
-      expect((await build(deposit("5000000"))).status).toBe(200);
+      expect((await build(deposit("12000000"))).status).toBe(200);
       expect(await refusal(deposit("9000000001"))).toEqual([
         409,
         "DEPOSIT_CAP_REACHED",

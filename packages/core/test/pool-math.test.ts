@@ -39,28 +39,40 @@ describe("depositQuote", () => {
     expect(agreed?.costBps).toBeLessThanOrEqual(300);
     expect(M.depositQuote(p, 20n * USDG)).toEqual(strict as M.DepositQuote);
     expect((agreed as M.DepositQuote).minShares).toBeLessThan((strict as M.DepositQuote).minShares);
+    // Whoever agrees to 3% leaves nobody 3% to take: at most a thousandth of the shares.
+    const { shares, minShares } = agreed as M.DepositQuote;
+    expect(minShares * 1_000n).toBeGreaterThanOrEqual(shares * 999n);
   });
 
-  test("minShares is the edge: that many are worth 99%, one less is not", () => {
+  test("minShares: 99.9% of the shares now, or more where the allowed cost asks for more", () => {
+    let byCost = 0;
     for (const [supply, instant, best] of [
-      [200n, 199n, 201n],
-      [100n, 95n, 96n],
-      [10_000n, 9_000n, 9_010n],
+      [200_000n, 199_000n, 201_000n],
+      [100_000n, 95_000n, 96_000n],
+      [10_000_000n, 9_000_000n, 9_010_000n],
+      // The cost lies just within 1%: the cost decides.
+      [100_000n, 98_900n, 100_000n],
     ] as const) {
       const p = {
-        totalSupply: supply * USDG,
-        navInstant: instant * USDG,
-        navDeposit: best * USDG,
+        totalSupply: supply * 1_000n,
+        navInstant: instant * 1_000n,
+        navDeposit: best * 1_000n,
       };
-      for (const assets of [5n * USDG, 77_777_777n, 9_000n * USDG]) {
-        const { minShares: m, shares, fair, worth } = M.depositQuote(p, assets);
-        const least = assets * 9_900n;
-        expect(deposited(p, assets, m + 1n) * 10_000n).toBeGreaterThanOrEqual(least);
-        expect(deposited(p, assets, m - 2n) * 10_000n).toBeLessThan(least);
-        expect(fair).toBe(shares >= m);
-        if (fair) expect((worth + 1n) * 10_000n).toBeGreaterThanOrEqual(least);
-      }
+      for (const assets of [2n * USDG, 12n * USDG, 77_777_777n, 9_000n * USDG])
+        for (const maxCostBps of [100, 300]) {
+          const { minShares: m, shares, fair } = M.depositQuote(p, assets, maxCostBps);
+          const floor = (shares * 9_990n + 9_999n) / 10_000n;
+          const least = assets * BigInt(10_000 - maxCostBps);
+          expect(m).toBeGreaterThanOrEqual(floor);
+          expect(deposited(p, assets, m + 1n) * 10_000n).toBeGreaterThanOrEqual(least);
+          if (m > floor) {
+            byCost++;
+            expect(deposited(p, assets, m - 2n) * 10_000n).toBeLessThan(least);
+          }
+          expect(fair).toBe(shares >= m);
+        }
     }
+    expect(byCost).toBeGreaterThan(0);
   });
 
   test("the opening deposit, and pools that take none", () => {

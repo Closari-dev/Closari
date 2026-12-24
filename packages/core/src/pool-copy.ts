@@ -17,7 +17,7 @@ export const LOSE_ALL =
   "You can lose money, up to all of it. The pool takes the other side of every trade.";
 /** The public form of the simulation's result. Never shorten or soften it. */
 export const SIMULATION =
-  "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average.";
+  "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDG a day.";
 /** `dayBudget`: what the markets of a day can use by the settings in force, in USDG base units; null when not known. */
 export function dailyUse(dayBudget: bigint | string | null): string {
   const amount =
@@ -26,12 +26,15 @@ export function dailyUse(dayBudget: bigint | string | null): string {
       : `The markets use up to ${usdgText(BigInt(dayBudget))} USDG a day of the pool, whatever its size.`;
   return `${amount} The rest lies unused in the contracts and brings in nothing.`;
 }
+/** What the guardian can move without a notice (docs/guardian-voids.md). */
+export const GUARDIAN_VOID =
+  "The guardian, also the team, can void a market before trading ends; that can move money between traders and the pool.";
 /** Not "nobody can stop withdrawals": free cash, the settlement and the issuer of USDG can. */
 export const CLOSING =
   "The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free cash in the pool, and a queued one waits until the day's traded markets are settled. The issuer of USDG can freeze the pool's address.";
 /** Deposits are priced at the open markets' best case, withdrawals at their worst (poolMath.depositQuote). */
 export const ENTRY_COST =
-  "A deposit can be worth less right after it is made, while trades are open. The best time is after the day's settlement.";
+  "A deposit can be worth less right after it is made, while trades are open, and is then often refused. The best time is after the day's settlement and before the next day's opening trade.";
 /** For one amount: what its shares are worth right after the deposit, in USDG base units. */
 export const entryText = (worth: bigint | string): string =>
   `Right after the deposit your shares would be worth ${usdgText(BigInt(worth))} USDG.`;
@@ -84,9 +87,10 @@ export function changesText(
   return `${when} the team can raise the budgets, choose another price source and ${fee}. If the team's keys were stolen, ${part} could be at risk in one day.`;
 }
 
-/** The least deposit of anybody but the team, in USDG base units. A rule of the API and the site, not of the contract; the
+/** The least deposit of anybody but the team, in USDG base units: somewhat more than the 10 USDG from which on shares can be
+ *  queued, so that a small loss does not take a depositor below that at once. A rule of the API and the site, not of the contract; the
  *  API's POOL_MIN_DEPOSIT can set another one, which `/v1/pool` names. */
-export const MIN_DEPOSIT = 5_000_000n;
+export const MIN_DEPOSIT = 12_000_000n;
 /** The least deposit, and the least worth of a withdrawal request, which the contract sets. Null: not read. */
 export function minimumsText(
   minDeposit: bigint | string,
@@ -102,7 +106,7 @@ export function minimumsText(
 }
 
 /** Raise it when a point changes its meaning, so that a kept consent can be told from one to the new text. */
-export const DISCLOSURE_VERSION = "2026-12-24.2";
+export const DISCLOSURE_VERSION = "2026-12-24.3";
 export type PoolDisclosure = { version: string; points: string[]; accept: string };
 /** The figures in force; null for each one that could not be read, and then the text says so. */
 export type DisclosureFigures = {
@@ -121,6 +125,7 @@ export const poolDisclosure = (f: DisclosureFigures): PoolDisclosure => ({
     dailyUse(f.dayBudget),
     dayLimit(f.maxReservedBps),
     changesText(f),
+    GUARDIAN_VOID,
     ENTRY_COST,
     CONTRACT_REVIEW,
     CLOSING,
