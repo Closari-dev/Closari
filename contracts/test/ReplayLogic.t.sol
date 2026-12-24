@@ -259,9 +259,12 @@ contract ReplayLogicTest is PoolFixture {
         );
     }
 
-    /// @dev The ABOVE markets in template order, then the RANGE market in the last place.
+    /// @dev The ABOVE markets in template order, then the RANGE market in the last place. A template without range edges
+    ///      has no such place, and the result says null.
     function _marketsJson(Asset memory a, address[] memory markets) internal view returns (string memory) {
-        uint256 last = markets.length - 1;
+        (int16[] memory strikes, int16[] memory edges) = factory.template();
+        uint256 last = strikes.length;
+        require(markets.length == last + (edges.length == 0 ? 0 : 1), "a listing has another number of places");
         string memory above;
         for (uint256 i; i < last; ++i) {
             string memory strike = markets[i] == address(0) ? _quoteInt(0) : _edges(markets[i]);
@@ -269,6 +272,7 @@ contract ReplayLogicTest is PoolFixture {
                 above, i == 0 ? "" : ",", '{"strike8":', strike, ',"outcome":', _outcome(markets[i], a.skips[i]), "}"
             );
         }
+        if (edges.length == 0) return string.concat(',"above":[', above, '],"range":null');
         return string.concat(
             ',"above":[',
             above,
