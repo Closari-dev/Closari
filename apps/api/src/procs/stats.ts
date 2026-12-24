@@ -1,4 +1,4 @@
-import { calendar, KILL_CRITERIA } from "@closari/core";
+import { calendar, KILL_CRITERIA, THRESHOLDS_NOTE, type Threshold } from "@closari/core";
 import { getState } from "@closari/db";
 import { z } from "zod";
 import { ok, proc } from "./registry.ts";
@@ -13,6 +13,40 @@ const ET = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 export const etDate = (unixSeconds: number): string => ET.format(new Date(unixSeconds * 1_000));
+
+type ThresholdState = Threshold & {
+  date: string | null;
+  status: "PRE_LAUNCH" | "PENDING" | "PASS" | "MISS";
+  valueAtDate: string | null;
+};
+/** Each threshold with its date and what was reached by then. `base`: the launch day; `launched`: whether it is set. */
+export function thresholdStates(
+  list: readonly Threshold[],
+  o: {
+    launched: boolean;
+    base: number;
+    today: number;
+    upTo: (lastDay: number) => Promise<{ wallets: number; volume: bigint }>;
+    avg7: (lastDay: number) => number;
+  },
+): Promise<ThresholdState[]> {
+  return Promise.all(
+    list.map(async (t): Promise<ThresholdState> => {
+      const day = o.base + t.offsetDays;
+      if (!o.launched) return { ...t, date: null, status: "PRE_LAUNCH", valueAtDate: null };
+      const date = calendar.isoOf(day);
+      if (o.today < day) return { ...t, date, status: "PENDING", valueAtDate: null };
+      const at = await o.upTo(day);
+      const [value, pass] =
+        t.metric === "uniqueWallets"
+          ? [at.wallets, at.wallets >= t.threshold]
+          : t.metric === "cumulativeVolume"
+            ? [at.volume, at.volume >= BigInt(t.threshold)]
+            : [o.avg7(day), o.avg7(day) >= t.threshold];
+      return { ...t, date, status: pass ? "PASS" : "MISS", valueAtDate: String(value) };
+    }),
+  );
+}
 
 export const statsGet = proc({
   name: "stats.get",
@@ -45,6 +79,7 @@ export const statsGet = proc({
       const w = perDay.filter((d) => d.day_id <= lastDay).slice(-7);
       return w.length ? w.reduce((s, d) => s + Number(d.active), 0) / w.length : 0;
     };
+    // day_void is the stock's day: a tie voids a market and leaves it 0.
     const voids = await sql<{ day_id: number; finals: string; voided: string }[]>`
       select day_id, count(*) filter (where final)::text as finals, count(*) filter (where final and day_void <> 0)::text as voided
       from settlements where kind = 0 and day_id >= ${base} group by day_id order by day_id`;
@@ -77,38 +112,20 @@ export const statsGet = proc({
       cumulativeVolume: now.volume.toString(),
       activeMarkets7dAvg: avg7(todayId),
     };
-    const thresholds = await Promise.all(
-      THRESHOLDS.map(async (t) => {
-        const day = base + t.offsetDays;
-        if (!launch) return { ...t, date: null, status: "PRE_LAUNCH" as const, valueAtDate: null };
-        if (todayId < day)
-          return { ...t, date: calendar.isoOf(day), status: "PENDING" as const, valueAtDate: null };
-        const at = await upTo(day);
-        const pass =
-          t.metric === "uniqueWallets"
-            ? at.wallets >= t.threshold
-            : t.metric === "cumulativeVolume"
-              ? at.volume >= BigInt(t.threshold)
-              : avg7(day) >= t.threshold;
-        const v =
-          t.metric === "uniqueWallets"
-            ? at.wallets
-            : t.metric === "cumulativeVolume"
-              ? at.volume
-              : avg7(day);
-        return {
-          ...t,
-          date: calendar.isoOf(day),
-          status: pass ? ("PASS" as const) : ("MISS" as const),
-          valueAtDate: String(v),
-        };
-      }),
-    );
+    const thresholds = await thresholdStates(THRESHOLDS, {
+      launched: !!launch,
+      base,
+      today: todayId,
+      upTo,
+      avg7,
+    });
     return ok(ctx, {
       phase: launch ? "launched" : "pre-launch",
       from: calendar.isoOf(base),
       value,
       thresholds,
+      /** Why there are none; null when there are. */
+      thresholdsNote: thresholds.length ? null : THRESHOLDS_NOTE,
       activeMarketsByDay: perDay.map((d) => ({
         date: calendar.isoOf(d.day_id),
         active: Number(d.active),
