@@ -206,6 +206,27 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
     await t.sql`delete from settlements where day_id > ${S.day}`;
   });
 
+  test("three days with one tie of three stocks raise nothing; with one missing price of three, the stop", async () => {
+    await t.sql`insert into settlements (token, day_id, kind, day_void, final)
+      select decode(lpad(to_hex(i), 40, '0'), 'hex'), d, 0, 0, true
+      from generate_series(${S.day + 1}::int, ${S.day + 3}::int) d, generate_series(1, 3) i`;
+    const [m] =
+      await t.sql`select state, void_reason, day_id from markets where address = ${bytes(S.m2)}`;
+    // A tie voids the market; the stock's day has its price.
+    await t.sql`update markets set state = 2, void_reason = 3, day_id = ${S.day + 3} where address = ${bytes(S.m2)}`;
+    await cheap.run(ix);
+    expect(await open()).toEqual([]);
+    await t.sql`update settlements set day_void = 6
+      where day_id > ${S.day} and token = decode(lpad(to_hex(1), 40, '0'), 'hex')`;
+    await cheap.run(ix);
+    expect(await open()).toEqual(["dayVoidStop:critical", "dayVoids7d:warn"]);
+    await t.sql`update markets set state = ${m?.state}, void_reason = ${m?.void_reason}, day_id = ${m?.day_id}
+      where address = ${bytes(S.m2)}`;
+    await t.sql`delete from settlements where day_id > ${S.day}`;
+    await cheap.run(ix);
+    expect(await open()).toEqual([]);
+  });
+
   test("void loss over 5 trading days", async () => {
     await t.sql`update markets set state = 2, swept = true, swept_to_pool = 1000000000 where address = ${bytes(S.m2)}`;
     await cheap.run(ix);

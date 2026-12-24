@@ -68,7 +68,8 @@ export const ALERT_CODES = {
   dayVoidStop: {
     severity: "critical",
     raisedBy: ["monitor"],
-    meaning: "Day voids were above 10% on each of the last 3 trading days (a safety stop).",
+    meaning:
+      "Day voids were above 10% on each of the last 3 trading days (a safety stop). A tie does not count: it voids one market, not the stock's day.",
     action:
       "Have the guardian pause listing until the reasons of the void days are understood and fixed.",
   },
@@ -112,7 +113,8 @@ export const ALERT_CODES = {
   dayVoids7d: {
     severity: "warn",
     raisedBy: ["monitor"],
-    meaning: "More than 10% of the token-days of the last 7 trading days ended void.",
+    meaning:
+      "More than 10% of the token-days of the last 7 trading days ended void. A tie does not count: it voids one market, not the stock's day.",
     action:
       "Review the reasons of the void days before 3 such days in a row raise the safety stop dayVoidStop.",
   },
