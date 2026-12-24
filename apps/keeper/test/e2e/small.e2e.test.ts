@@ -23,7 +23,7 @@ const PORT = Number(process.env.KEEPER_TEST_RPC_PORT ?? 18_599) + 7;
 const T0 = 1_795_608_000; // Wed 2026-11-25 07:00 ET
 const [WED, MON, TUE, WED2] = [20_782, 20_787, 20_788, 20_789];
 /** As many as strangers can make in a pool of 10,000 USDG at 10 USDG each. */
-const REQUESTS = 990;
+const REQUESTS = 980;
 const STOCKS = ["NVDA", "TSLA", "PLTR"];
 const BASE_FEE = 20_000_000n; // 0.02 gwei
 const WALLET = 3_000_000_000_000_000n; // 0.003 ETH
@@ -195,7 +195,7 @@ beforeAll(async () => {
       MOCK_ROUNDS: "true",
       MAX_FEE_GWEI: "1",
       MIN_BALANCE_WEI: String(RESERVE),
-      RESERVED_ALERT_BPS: "4500",
+      RESERVED_ALERT_BPS: "1800",
       BOUNTY_CLAIM_MIN: "200000",
     }),
     { rounds, log },
@@ -283,11 +283,15 @@ test("a day of three markets, from the listing to the next one, for well under 0
   expect(alerts()).toEqual([]);
 }, 300_000);
 
-test("the worst evening: 990 requests worth 10 USDG each are paid before the next day is listed, and the wallet carries it", async () => {
-  // The treasury may deposit for somebody else, so these shares are a stranger's: about as much as a pool of 10,000 USDG lets in.
-  await write(acct(0), usdg, usdgAbi, "mint", [acct(0).address, 20_000_000_000n]);
-  await write(acct(0), usdg, usdgAbi, "approve", [c.pool, 2n ** 255n]);
-  await write(acct(0), c.pool, housePoolAbi, "deposit", [10_000_000_000n, STRANGER.address, 0n]);
+test("the worst evening: 980 requests worth 10 USDG each are paid before the next day is listed, and the wallet carries it", async () => {
+  // A stranger takes all the room that the cap leaves.
+  const room =
+    (await read<bigint>(c.pool, housePoolAbi, "depositCap")) -
+    (await read<bigint>(c.pool, housePoolAbi, "navDeposit"));
+  expect(room).toBeGreaterThan(9_800_000_000n);
+  await write(acct(0), usdg, usdgAbi, "mint", [STRANGER.address, room]);
+  await write(STRANGER, usdg, usdgAbi, "approve", [c.pool, room]);
+  await write(STRANGER, c.pool, housePoolAbi, "deposit", [room, STRANGER.address, 0n]);
   await trade(TUE);
   const price = async (shares: bigint) =>
     (shares * (await read<bigint>(c.pool, housePoolAbi, "navInstant"))) /
@@ -303,7 +307,7 @@ test("the worst evening: 990 requests worth 10 USDG each are paid before the nex
   expect(got).toBeGreaterThan(((await price(20_000_000n)) * 99n) / 100n);
   // Each to an address that has never held USDG: the dearest kind for the keeper.
   const shares =
-    (10_050_000n * (await read<bigint>(c.pool, housePoolAbi, "totalSupply"))) /
+    (10_020_000n * (await read<bigint>(c.pool, housePoolAbi, "totalSupply"))) /
     (await read<bigint>(c.pool, housePoolAbi, "navInstant"));
   expect(await price(shares)).toBeGreaterThanOrEqual(10_000_000n);
   const receiver = (i: number) => toHex(0x1000_0000n + BigInt(i), { size: 20 });

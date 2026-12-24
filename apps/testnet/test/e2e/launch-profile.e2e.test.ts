@@ -1,6 +1,7 @@
 // CLOSARI_LOCAL_PROFILE=launch: the public test network with the launch settings, at real prices.
 import { afterEach, expect, test } from "bun:test";
 import { housePoolAbi, iLMSRMarketAbi, marketFactoryAbi, timelock } from "@closari/core";
+import { createKeeper } from "@closari/keeper";
 import {
   acct,
   type Chain,
@@ -9,6 +10,7 @@ import {
   startAnvil,
   tickerTokens,
 } from "@closari/keeper/anvil";
+import { loadConfig } from "@closari/keeper/config";
 import { discoverContracts } from "@closari/service";
 import {
   type Address,
@@ -34,6 +36,12 @@ const PRICES = {
   CLOSARI_LOCAL_PRICE8_PLTR: "20580000000",
 };
 const BUDGET = 3_000_000n;
+const CAP = 10_000_000_000n;
+const usdgAbi = parseAbi([
+  "function mint(address to, uint256 amount)",
+  "function approve(address spender, uint256 amount) returns (bool)",
+  "function balanceOf(address) view returns (uint256)",
+]);
 const oracleAbi = parseAbi(["function bounties() view returns (uint96, uint96)"]);
 /** Solady's Timelock, the batch mode that DeployLocal uses. */
 const MODE = "0x0100000000007821000100000000000000000000000000000000000000000000";
@@ -64,9 +72,10 @@ test("launch: three markets of 3 USDG at real prices, on 100 USDG, behind a time
   expect(await read<unknown>(factory, marketFactoryAbi, "fees")).toEqual([25, 250]);
   expect(await read<bigint>(factory, marketFactoryAbi, "listingBounty")).toBe(10_000n);
   expect(await read<unknown>(c.oracle, oracleAbi, "bounties")).toEqual([20_000n, 10_000n]);
-  expect(await read<unknown>(c.pool, housePoolAbi, "limits")).toEqual([500, 5_000, 25]);
+  expect(await read<unknown>(c.pool, housePoolAbi, "limits")).toEqual([500, 2_000, 25]);
   expect(await read<Address>(c.pool, housePoolAbi, "depositor")).toBe(acct(0).address);
   expect(await read<bigint>(c.pool, housePoolAbi, "totalSupply")).toBe(100_000_000n);
+  expect(await read<bigint>(c.pool, housePoolAbi, "depositCap")).toBe(CAP);
 
   // DeployLocal listed NVDA and traded on it; anybody lists the other two, as the keeper does.
   const wallet = createWalletClient({
@@ -140,6 +149,88 @@ test("launch: three markets of 3 USDG at real prices, on 100 USDG, behind a time
     });
   await expect(propose(3_599n)).rejects.toThrow(/TimelockInsufficientDelay/);
   await propose(3_600n);
+}, 300_000);
+
+test("launch: a stranger deposits up to the cap, leaves in part at once and in part by the queue, and the guardian closes only the way in", async () => {
+  chain = await startAnvil(PORT, T0);
+  const { client, at, rpc, test: node } = chain;
+  await at(T0 + 1);
+  const factory = await deployLocal(rpc, STOCKS, { CLOSARI_LOCAL_PROFILE: "launch", ...PRICES });
+  const c = await discoverContracts(client, factory);
+  const read = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
+    client.readContract({ address, abi, functionName, args } as never) as Promise<T>;
+  const usdg = await read<Address>(c.pool, housePoolAbi, "USDG");
+  const send = async (
+    account: ReturnType<typeof acct> | Address,
+    address: Address,
+    abi: unknown,
+    functionName: string,
+    args: unknown[],
+  ) => {
+    const { request } = await client.simulateContract({
+      account,
+      address,
+      abi,
+      functionName,
+      args,
+    } as never);
+    const wallet = createWalletClient({ account, chain: foundry, transport: http(rpc) });
+    const hash = await wallet.writeContract(request as never);
+    expect((await client.waitForTransactionReceipt({ hash })).status).toBe("success");
+  };
+  const stranger = acct(8);
+  const held = (who: Address) => read<bigint>(usdg, usdgAbi, "balanceOf", [who]);
+  const shares = () => read<bigint>(c.pool, housePoolAbi, "balanceOf", [stranger.address]);
+  await send(acct(0), usdg, usdgAbi, "mint", [stranger.address, 2n * CAP]);
+  await send(stranger, usdg, usdgAbi, "approve", [c.pool, 2n * CAP]);
+  const deposit = (amount: bigint) =>
+    send(stranger, c.pool, housePoolAbi, "deposit", [amount, stranger.address, 0n]);
+
+  // In: up to the cap, and not one unit more. A market is trading already.
+  await deposit(50_000_000n);
+  const room = CAP - (await read<bigint>(c.pool, housePoolAbi, "navDeposit"));
+  await expect(deposit(room + 1n)).rejects.toThrow(/DepositCapReached/);
+  await deposit(room);
+  await expect(deposit(1_000_000n)).rejects.toThrow(/DepositCapReached/);
+
+  // Out at once, any amount.
+  const before = await held(stranger.address);
+  await send(stranger, c.pool, housePoolAbi, "withdrawInstant", [1_000_000n, stranger.address, 0n]);
+  expect((await held(stranger.address)) - before).toBeGreaterThan(950_000n);
+
+  // By the queue, from 10 USDG on; the way in closed by the guardian changes nothing about it.
+  const receiver = acct(9).address;
+  const ask = (n: bigint) => send(stranger, c.pool, housePoolAbi, "requestWithdraw", [n, receiver]);
+  await expect(ask(9_000_000n)).rejects.toThrow(/RequestTooSmall/);
+  const guardian = await read<Address>(factory, marketFactoryAbi, "guardian");
+  await node.impersonateAccount({ address: guardian });
+  await node.setBalance({ address: guardian, value: 10n ** 18n });
+  await send(guardian, c.pool, housePoolAbi, "closeDeposits", []);
+  await expect(deposit(1_000_000n)).rejects.toThrow(/NotDepositor/);
+  await ask(await shares());
+
+  // The evening: the keeper settles, sweeps and pays the stranger, who lost or gained with the pool.
+  const keeper = await createKeeper(
+    loadConfig({
+      RPC_URL: rpc,
+      KEEPER_PRIVATE_KEY: keyOf(4),
+      FACTORY_ADDRESS: factory,
+      MOCK_ROUNDS: "true",
+    }),
+    { log: () => {} },
+  );
+  await at(T0 + 9 * 3_600 + 305); // 16:05 ET
+  for (let i = 0; i < 40 && (await held(receiver)) === 0n; i++) {
+    await keeper.tick();
+    await node.increaseTime({ seconds: 6 });
+    await node.mine({ blocks: 1 });
+  }
+  const paid = await held(receiver);
+  expect(paid).toBeGreaterThan((CAP * 98n) / 100n);
+  expect(paid).toBeLessThan(CAP);
+  // The team's part is what is left.
+  expect(await read<bigint>(c.pool, housePoolAbi, "navInstant")).toBeGreaterThan(90_000_000n);
+  expect(await read<bigint>(c.pool, housePoolAbi, "queuedShares")).toBe(0n);
 }, 300_000);
 
 test("a profile that does not exist stops the deploy", async () => {

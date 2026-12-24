@@ -200,7 +200,7 @@ describe("a visitor with a fresh key", () => {
       6n * SHARE,
     );
     await write(c.usdg, usdgAbi, "approve", [c.pool, 100_000_000n]);
-    // Only the team's address may deposit (M9 H3), on the test network as on the real chain.
+    // Without CLOSARI_LOCAL_PROFILE=launch the pool is deployed closed, as on the real chain before its setup.
     await expect(
       write(c.pool, housePoolAbi, "deposit", [100_000_000n, visitor.address, 0n]),
     ).rejects.toThrow("NotDepositor");

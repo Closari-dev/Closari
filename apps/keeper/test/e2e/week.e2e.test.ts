@@ -4,7 +4,8 @@ import { calendar } from "@closari/core";
 import { runWeek } from "./week.ts";
 
 const at = (iso: string) => Math.floor(Date.parse(iso) / 1_000);
-const env = { RESERVED_ALERT_BPS: "4500" }; // as in production.env.example
+// For nine markets on a pool that may reserve half of its size. The small launch has the value of production.env.example.
+const env = { RESERVED_ALERT_BPS: "4500" };
 
 test("Thanksgiving: a holiday, an early close that is not listed, a weekend and four settled days", async () => {
   const r = await runWeek({
@@ -44,9 +45,13 @@ test("the small launch: one market of 3 USDG a stock, 100 USDG and 0.003 ETH, fo
   const small = {
     from: at("2026-12-27T10:00:00-05:00"),
     to: at("2027-01-08T20:30:00-05:00"),
-    size: { perStock: 1, budget: 3, wallet: 3_000_000_000_000_000n },
+    size: { perStock: 1, budget: 3, wallet: 3_000_000_000_000_000n, reservedBps: 2_000 },
     nav: 100,
-    env: { ...env, MIN_BALANCE_WEI: "500000000000000", BOUNTY_CLAIM_MIN: "500000" },
+    env: {
+      RESERVED_ALERT_BPS: "1800",
+      MIN_BALANCE_WEI: "500000000000000",
+      BOUNTY_CLAIM_MIN: "500000",
+    },
   };
   // Every stock's market ties once: that is normal, and nobody is told.
   const r = await runWeek({ ...small, ties: (dayId, stock) => dayId % 5 === stock });
