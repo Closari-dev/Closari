@@ -453,3 +453,14 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
   the same day; Chainlink settlement spec §8.2, C41).
 - Affects: M5a (it stores the emitted prices, no change), M5b and M6 texts that say that every void pays the average, M8a
   replay (the simulated payout of corporate-action days), M8 deploy (the code hash of `MarketSettlement`).
+
+### 2026-12-24 — Constants.B_MIN: the smallest market is one share
+
+- Change: behaviour, no ABI change. `PriorMath.liquidity` and `MarketSettlement.validateConfig` take `b` from 1 share on; it
+  was 100 shares. `IMarketFactory` is not touched. Its comment on skip reason 2 still says "outside [1e3, 1e6] shares". The
+  lower bound there was wrong before this change too (100 since M2, 1 now); it is listed in `security/triage.md`.
+- Why: a launch pool of 100 USDG could not open a market (user decision of 2026-12-24; Chainlink settlement
+  spec §8.3, C42).
+- Affects: M4 keeper and M6 (smaller amounts, no new rule), M5a and M5b (prices that move far with a small trade), M8a replay
+  (`B_MIN` in its settings), M8 deploy (the copied constant in the launch checks, the code hashes of `PriorMath` and
+  `MarketSettlement`, the launch amounts).
