@@ -404,7 +404,13 @@ describe("the money", () => {
     async () => {
       const open = async () => {
         const findings = await chainFindings(await openDeployment(path), path, print);
-        expect(findings.map((f) => f.item)).toEqual(["contracts", "settings", "money", "markets"]);
+        expect(findings.map((f) => f.item)).toEqual([
+          "contracts",
+          "settings",
+          "money",
+          "deposits",
+          "markets",
+        ]);
         return Object.fromEntries(
           findings.filter((f) => f.problem !== null).map((f) => [f.item, f.problem]),
         );
@@ -739,7 +745,9 @@ describe("after the launch day", () => {
       expect(await shares(safes.treasury as Address)).toBe(0n);
       expect(await pool("queuedShares")).toBe(own);
       expect(await check("launch", "final")).toBe(true);
-      expect(advice()).toStartWith("money is on its way out");
+      // Anybody's request waits in the queue now, so it is a line of its own. The advice counts on what is left without it.
+      expect(said()).toMatch(/^on its way out {2}[\d,.]+ USDG: this money waits in the queue/m);
+      expect(advice()).toStartWith("look again after tonight's last sweep");
     },
     5 * MINUTES,
   );
