@@ -278,7 +278,8 @@ describe("before the deploy", () => {
     const newest = reports.at(-1);
     expect(newest?.sha256).toMatch(/^[0-9a-f]{64}$/);
     // The committed report is of the contracts of this commit, and has every field that is asked for.
-    const signed = manifest((raw) => {
+    // The replay is of the launch template, one market a stock, not of the larger plan that `manifest` gives.
+    const signed = syntheticManifest((raw) => {
       raw.signoffs.replay.reportHash = `sha256:${newest?.sha256}`;
     });
     expect(replayProblem(signed, reports, contractsTrees)).toBe(
