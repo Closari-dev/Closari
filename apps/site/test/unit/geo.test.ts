@@ -20,10 +20,11 @@ const all: Action[] = [
   "withdrawInstant",
   "requestWithdraw",
   "claimWithdrawal",
+  "deposit",
   "stake",
   "unstake",
 ];
-const gated = ["buy", "stake"];
+const gated = ["buy", "deposit", "stake"];
 describe("geo", () => {
   test("states", () => {
     expect(geoState(null, true)).toEqual({ kind: "unknown" });
@@ -79,7 +80,7 @@ describe("geoBlockedText", () => {
     expect(geoNotice(open)).toBeNull();
     expect(geoNotice(unknown)).toBe(REGION_UNKNOWN);
     expect(geoNotice(blocked)).toStartWith(
-      "New positions are not available from your region (FR). You can still sell",
+      "New positions and deposits are not available from your region (FR). You can still sell",
     );
   });
   test("a sentence per refused action", () => {

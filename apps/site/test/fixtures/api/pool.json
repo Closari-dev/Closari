@@ -18,7 +18,8 @@
       "length": "2",
       "queuedShares": "150000000",
       "estimate": "153000000",
-      "owedTotal": "0"
+      "owedTotal": "0",
+      "minRequest": "10000000"
     },
     "changes": {
       "days7": {
@@ -73,7 +74,12 @@
         "to": 1795554000,
         "bps": -210
       },
-      "note": "measured between two moments when every traded market was settled; not annualised and not a forecast"
+      "note": "measured between two moments when every traded market was settled; not annualised and not a forecast",
+      "sinceLaunch": {
+        "from": 1792526400,
+        "to": 1795554000,
+        "bps": -135
+      }
     },
     "dayLoss": {
       "date": "2026-11-25",
@@ -85,7 +91,33 @@
     },
     "funding": {
       "depositor": "0x37D78FD1c9F2e50fD4BA1864A536486D6f0ebdCa",
-      "note": "The Closari team funds the pool. It takes no deposits from anyone else."
+      "note": "The Closari team started the pool. While deposits are open, anybody outside the blocked countries can add to it, up to the cap."
+    },
+    "deposits": {
+      "status": "open",
+      "cap": "10000000000",
+      "room": "8995000000",
+      "min": "5000000",
+      "freezeFrom": null,
+      "reopensAfter": null,
+      "dayBudget": "9000000",
+      "entry": {
+        "assets": "100000000",
+        "worth": "99552000",
+        "fair": true
+      }
+    },
+    "sharePrice": {
+      "launch": "1000000",
+      "launchAt": 1792526400,
+      "now": "1020408",
+      "changeBps": 204,
+      "note": "at the value for withdrawals, before the exit fee; not annualised and not a forecast"
+    },
+    "disclosure": {
+      "version": "2026-12-24",
+      "points": [],
+      "accept": ""
     }
   },
   "meta": {

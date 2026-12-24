@@ -73,6 +73,12 @@ export const ERROR_CODES = [
   "UPSTREAM_RPC",
   "INDEXER_BEHIND",
   "INTERNAL",
+  "DEPOSITS_CLOSED",
+  "DEPOSITS_FROZEN",
+  "DEPOSIT_CAP_REACHED",
+  "DEPOSIT_TOO_SMALL",
+  "WITHDRAW_REQUEST_TOO_SMALL",
+  "DEPOSIT_PRICE_STRETCHED",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -196,6 +202,12 @@ export type Account = Narrow<
       valueAtNavInstant: string;
       valueAtNavDeposit: string;
       owedWithdrawal: string;
+      deposited: string;
+      withdrawn: string;
+      queuedValue: string;
+      /** Value now, plus what is queued and was paid out, less what was deposited. Null after a share transfer. */
+      result: string | null;
+      transferred: boolean;
     };
   }
 >;
@@ -219,6 +231,8 @@ export type Pool = Narrow<
       queuedShares: string;
       estimate: string;
       owedTotal: string;
+      /** Null: not read. */
+      minRequest: string | null;
     };
     changes: Narrow<
       RawPool["changes"],

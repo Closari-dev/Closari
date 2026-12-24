@@ -74,7 +74,15 @@ describe("decodeRevert", () => {
       expect(ERROR_TEXT[k]).toBeDefined();
     }
     expect(ERROR_TEXT.AwaitingOpen).toBeUndefined(); // that market kind is gone (Chainlink settlement spec §5)
-    for (const k of ["PriceOutOfBounds", "InsufficientFreeCash", "InsufficientStake"]) {
+    for (const k of [
+      "PriceOutOfBounds",
+      "InsufficientFreeCash",
+      "InsufficientStake",
+      "DepositCapReached",
+      "DepositsFrozen",
+      "NotDepositor",
+      "RequestTooSmall",
+    ]) {
       expect(ERROR_TEXT[k]).toBeDefined();
     }
   });

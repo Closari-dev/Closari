@@ -74,7 +74,7 @@ const exits = [
         fn: "requestWithdraw(shares, receiver)",
         file: "HousePool.sol",
         who: "The pool-share owner.",
-        when: "Any time. The shares move into the pool and the request cannot be cancelled. It is paid by `processQueue`, oldest first, with no exit fee.",
+        when: "Any time, for shares worth at least `MIN_REQUEST()` at `navInstant()` (10 USDG); a smaller request reverts, and `withdrawInstant` takes any amount. The shares move into the pool and the request cannot be cancelled. It is paid by `processQueue`, oldest first, with no exit fee.",
       },
       {
         // HousePool.processQueue, _matured

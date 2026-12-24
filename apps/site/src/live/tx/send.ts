@@ -62,6 +62,12 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
   InsufficientShares: "You do not hold enough shares for this sale.",
   WrongMarket: "The order names a different market.",
   WrongToken: "The order names a different token.",
+  DepositsFrozen: "Deposits are paused until the day's traded markets are settled.",
+  DepositCapReached: "This is more than the pool's cap allows. Enter a smaller amount.",
+  RequestTooSmall:
+    "A queued withdrawal this small is refused. Use the instant withdrawal: it has no minimum.",
+  NotDepositor: "Deposits are closed. Withdrawals stay open.",
+  PoolInsolvent: "The pool cannot take deposits right now.",
   InsufficientFreeCash: "The pool does not have enough free cash for this instant withdrawal.",
   ReserveCapExceeded: "The pool has reached its reserve limit.",
   InsufficientStake: "You do not have that much stake.",

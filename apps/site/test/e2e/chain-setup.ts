@@ -70,6 +70,8 @@ export type SetupResult = {
   tokens: Record<string, Address>;
   markets: Address[];
   dayId: number;
+  /** DAY_ID ends: the keeper settles and sweeps its markets and pays the pool's queue. */
+  passDay(): Promise<void>;
   stop(): Promise<void>;
 };
 
@@ -316,6 +318,26 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
     tokens,
     markets,
     dayId: DAY_ID,
+    passDay: async () => {
+      await chain.test.setIntervalMining({ interval: 0 });
+      await chain.test.setAutomine(true);
+      await chain.at(Number(session.closeTs) + settlement.SETTLE_DELAY + 1);
+      for (let i = 0; i < 300; i++) {
+        await keeper.tick();
+        await chain.test.increaseTime({ seconds: 30 });
+        await chain.test.mine({ blocks: 1 });
+        const [traded, first, end] = await Promise.all([
+          read<bigint>(c.pool, housePoolAbi, "tradedLiveMarkets"),
+          read<bigint>(c.pool, housePoolAbi, "queueHead"),
+          read<bigint>(c.pool, housePoolAbi, "queueTail"),
+        ]);
+        if (traded === 0n && first === end) {
+          await chain.test.setIntervalMining({ interval: 1 });
+          return;
+        }
+      }
+      throw new Error(`the day did not pass\n${lines.slice(-20).join("\n")}`);
+    },
     stop: () => chain.stop(),
   };
 }
