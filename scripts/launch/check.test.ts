@@ -401,6 +401,7 @@ describe("before listing starts", () => {
       "site",
       "API",
       "API's contracts",
+      "risks for depositors",
       "launch date",
       "MCP server",
     ]);
