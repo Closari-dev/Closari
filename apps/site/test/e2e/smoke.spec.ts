@@ -706,7 +706,7 @@ test("7. pool: nothing to deposit; an account with pool shares can queue a withd
   await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
   await expect(panel(page, "Your pool shares")).toHaveCount(0);
 
-  // The deployer funded the pool; it hands 100 of its shares to the trader.
+  // The deployer funded the pool; it hands some of its shares to the trader.
   const pool = await reader.readContract({
     address: await factoryAddress(),
     abi: parseAbi(["function pool() view returns (address)"]),
@@ -717,7 +717,7 @@ test("7. pool: nothing to deposit; an account with pool shares can queue a withd
     address: pool,
     abi: parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]),
     functionName: "transfer",
-    args: [TRADER, 100n * SHARE],
+    args: [TRADER, 10n * SHARE],
   });
   expect((await reader.waitForTransactionReceipt({ hash })).status).toBe("success");
   await page.reload();

@@ -98,7 +98,7 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
     expect(STORIES).toContain(`loses the ${sum} USDG paid`);
     // A tie pays the opening price, whatever was paid.
     const tie = 2 * (nvda.opening[1] as number);
-    expect(STORIES).toContain(`so the ticket returns ${two(tie)} USDG and the ${fee} USDG fee`);
+    expect(STORIES).toContain(`so the ticket gives back ${two(tie)} USDG and the ${fee} USDG fee`);
     expect(STORIES).toContain(`That is ${two(buy.cost - tie)} USDG less than the shares cost`);
     expect(EDITORIAL).toContain(`costs about ${cost} USDG before fees`);
     expect(EDITORIAL).toContain(`${Math.round((buy.cost / 2) * 100)}¢ a share on average`);

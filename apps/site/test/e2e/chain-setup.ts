@@ -10,8 +10,6 @@ import {
   iLMSRMarketAbi,
   marketFactoryAbi,
   settlement,
-  settlementOracleAbi,
-  stockTokenAllowListAbi,
 } from "@closari/core";
 import { createKeeper, type Keeper } from "@closari/keeper";
 import {
@@ -28,7 +26,6 @@ import { MockRounds } from "@closari/keeper/mock";
 import { discoverContracts, jsonLogger } from "@closari/service";
 import { type Address, createWalletClient, erc20Abi, http, parseAbi, zeroAddress } from "viem";
 import { foundry } from "viem/chains";
-import { LAUNCH } from "./template.ts";
 
 /** Wed 2026-11-25 12:00 UTC = 07:00 ET (the keeper e2e's T0). */
 export const T0 = 1_795_608_000;
@@ -120,44 +117,9 @@ async function idle(chain: Chain, k: Keeper, lines: string[]): Promise<void> {
 export type SetupOptions = {
   /** Start a day earlier and settle SETTLED_DAY_ID (listed, opened, closed, final and swept) before DAY_ID. */
   settledDay?: boolean;
-  /** The launch's settings for every day after the one that DeployLocal lists: one market a stock (template.ts). */
+  /** DeployLocal's launch profile: one market a stock, 3 USDG each, a pool of 100 USDG (template.ts). */
   small?: boolean;
 };
-
-/** The launch's template, sizes, fees, limits and bounties through DeployLocal's timelock, which has no delay. */
-async function launchSettings(
-  chain: Chain,
-  factory: Address,
-  c: { pool: Address; oracle: Address; allowList: Address },
-  tokens: Address[],
-): Promise<void> {
-  const timelock = (await chain.client.readContract({
-    address: factory,
-    abi: marketFactoryAbi,
-    functionName: "timelock",
-  })) as Address;
-  await chain.test.impersonateAccount({ address: timelock });
-  await chain.test.setBalance({ address: timelock, value: 10n ** 18n });
-  const set = (address: Address, abi: unknown, name: string, args: readonly unknown[]) =>
-    write(chain, timelock, address, abi, name, [...args]);
-  const { strikeBps, edgeBps, budget, fees, limits, bounties } = LAUNCH;
-  await set(factory, marketFactoryAbi, "setTemplate", [strikeBps, edgeBps]);
-  await set(factory, marketFactoryAbi, "setFees", fees);
-  await set(factory, marketFactoryAbi, "setListingBounty", [bounties.listing]);
-  await set(c.pool, housePoolAbi, "setLimits", limits);
-  await set(c.oracle, settlementOracleAbi, "setBounties", [bounties.close, bounties.batch]);
-  for (const token of tokens) {
-    const asset = (await chain.client.readContract({
-      address: c.allowList,
-      abi: stockTokenAllowListAbi,
-      functionName: "asset",
-      args: [token],
-    })) as object;
-    const small = { ...asset, budgetAbove: budget, budgetRange: budget };
-    await set(c.allowList, stockTokenAllowListAbi, "setAsset", [token, small]);
-  }
-  await chain.test.stopImpersonatingAccount({ address: timelock });
-}
 
 /**
  * SETTLED_DAY_ID from its morning (DeployLocal listed NVDA and traded on it): the keeper lists the other tokens,
@@ -231,7 +193,11 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
     chain.client.readContract({ address, abi, functionName, args } as never) as Promise<T>;
 
   await chain.at(start + 1);
-  const factory = await deployLocal(chain.rpc, [...TICKERS]);
+  const factory = await deployLocal(
+    chain.rpc,
+    [...TICKERS],
+    opts.small ? { CLOSARI_LOCAL_PROFILE: "launch" } : {},
+  );
   await placePermit2(chain.test);
   const c = await discoverContracts(chain.client, factory);
   const usdg = await read<Address>(c.pool, housePoolAbi, "USDG");
@@ -242,8 +208,6 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
   const tokens: Record<string, Address> = {};
   for (const t of TICKERS) if (all[t]) tokens[t] = all[t];
   if (Object.keys(tokens).length !== TICKERS.length) throw new Error("tokens not found");
-
-  if (opts.small) await launchSettings(chain, factory, c, Object.values(tokens));
 
   // The keeper's listing and close bounties come from the router: fund them as the keeper e2e does.
   await write(chain, acct(0), usdg, usdgAbi, "mint", [FUNDER.address, 1_000_000_000n]);

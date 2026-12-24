@@ -11,13 +11,5 @@ export const SIZE = SMALL
 
 export const base = (shares: string): bigint => BigInt(Math.round(Number(shares) * 1e6));
 
-/** The launch's budget of a market, its relayer's least order, and the deploy settings behind them. */
-export const LAUNCH = {
-  strikeBps: [0],
-  edgeBps: [] as number[],
-  budget: 3_000_000n,
-  minGross: 250_000n,
-  fees: [25, 250],
-  limits: [500, 5_000, 25],
-  bounties: { close: 20_000n, batch: 10_000n, listing: 10_000n },
-} as const;
+/** The launch's least order for the relayer (RELAY_MIN_GROSS), USDG base units. */
+export const MIN_GROSS = SMALL ? 250_000n : 1_000_000n;

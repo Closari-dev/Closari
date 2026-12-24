@@ -39,11 +39,13 @@ process.on("SIGINT", () => void stop(0));
 process.on("SIGTERM", () => void stop(0));
 
 try {
-  if (SMALL)
-    throw new Error("the stub's chain has no settled day before the launch's; use the real stack");
-  const chain = await setupChain(ANVIL_PORT, (a) => {
-    anvil = a;
-  });
+  const chain = await setupChain(
+    ANVIL_PORT,
+    (a) => {
+      anvil = a;
+    },
+    { small: SMALL },
+  );
   // The site is built with this address: DeployLocal is deterministic from a fresh anvil.
   const expected = envFactory();
   if (getAddress(chain.factory) !== expected) {

@@ -136,8 +136,8 @@ test("what a void pays stands on the FAQ, the settlement guide and the recovery 
   expect(readme.replace(/\s+/g, " ")).toContain(`${TIE_RULE} ${TIE_PAST}`);
   const said = (f: string) => readFileSync(join(import.meta.dir, "../../src", f), "utf8");
   // The paper review and the live one import the sentence; nobody keeps an older one.
-  for (const f of ["Terminal.jsx"])
-    expect(said(f)).toContain("{VOID_PAYS}");
+  expect(said("Terminal.jsx")).toContain("{VOID_PAYS}");
+  expect(said("app/ReviewDialog.tsx")).toContain("TIE_RULE : VOID_PAYS");
   for (const f of [
     "Terminal.jsx",
     "Editorial.jsx",

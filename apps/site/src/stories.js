@@ -84,7 +84,7 @@ export const chapters = [
       [
         "Variable",
         "A close too near the strike",
-        "If the settlement price is within 0.5% of $187, the market voids. Each share is paid at its opening price, about 51¢, so the ticket returns 1.02 USDG and the 0.0028 USDG fee. That is 0.12 USDG less than the shares cost, because this order moved the price.",
+        "If the settlement price is within 0.5% of $187, the market voids. Each share is paid at its opening price, about 51¢, so the ticket gives back 1.02 USDG and the 0.0028 USDG fee. That is 0.12 USDG less than the shares cost, because this order moved the price.",
       ],
     ],
     link: ["Open the NVDA desk", "/terminal/nvda"],
