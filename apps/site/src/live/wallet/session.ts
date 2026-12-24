@@ -40,10 +40,57 @@ function codesOf(e: unknown): unknown[] {
   return [x.code, cause, x.data?.originalError?.code];
 }
 
+/** EIP-1193 "unauthorized": the wallet knows the site, and does not let it use this account (any more). */
+const UNAUTHORIZED = 4100;
+const NOT_ALLOWED =
+  "The wallet does not allow this site to use the account. Connect the wallet again and choose the account there.";
+/** What needs the account's permission. Reads and the chain's methods do not. */
+const NEEDS_ACCOUNT: ReadonlySet<string> = new Set(["eth_sendTransaction", "eth_signTypedData_v4"]);
+
+/**
+ * The wallet's provider, which asks for the permission again when the wallet refuses the account. The permission can be gone
+ * although the wallet still names the account: it was taken back, ran out, or another account is chosen in the wallet. The
+ * same request goes out again only if the wallet then names the same account. A request that was refused with this code was
+ * never shown to the person, so nothing is signed or sent twice.
+ */
+export function askingAgain(provider: Eip1193, account: string): Pick<Eip1193, "request"> {
+  const allowed = async (): Promise<boolean> => {
+    const list = await provider.request({ method: "eth_accounts" });
+    return (
+      Array.isArray(list) &&
+      list.some((x) => typeof x === "string" && x.toLowerCase() === account.toLowerCase())
+    );
+  };
+  return {
+    async request(args) {
+      try {
+        return await provider.request(args);
+      } catch (e) {
+        if (!codesOf(e).includes(UNAUTHORIZED) || !NEEDS_ACCOUNT.has(args.method)) throw e;
+        // A wallet that believes the site is connected answers the first one without asking anybody. The second one always
+        // opens its list of accounts.
+        for (const ask of [
+          { method: "eth_requestAccounts" },
+          { method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] },
+        ]) {
+          await provider.request(ask);
+          if (!(await allowed())) throw e;
+          try {
+            return await provider.request(args);
+          } catch (again) {
+            if (!codesOf(again).includes(UNAUTHORIZED)) throw again;
+          }
+        }
+        throw e;
+      }
+    },
+  };
+}
+
 export function walletErrorText(e: unknown): string {
   const codes = codesOf(e);
   if (codes.includes(4001)) return "Cancelled in the wallet";
-  if (codes.includes(4100)) return "The wallet has not authorised this site";
+  if (codes.includes(UNAUTHORIZED)) return NOT_ALLOWED;
   if (codes.includes(-32002)) return "A request is already open in the wallet";
   return "The wallet could not complete the request";
 }
@@ -237,7 +284,7 @@ export function createSession(
       return createWalletClient({
         account: st.account,
         chain: chainFor(cfg),
-        transport: custom(active.provider),
+        transport: custom(askingAgain(active.provider, st.account)),
       });
     },
   };

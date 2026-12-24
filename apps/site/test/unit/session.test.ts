@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { Address } from "viem";
 import type { LiveConfig } from "../../src/live/config.ts";
 import type { Discovered, Eip1193, WalletDiscovery } from "../../src/live/wallet/discovery.ts";
-import { createSession, STORAGE_KEY, walletErrorText } from "../../src/live/wallet/session.ts";
+import {
+  askingAgain,
+  createSession,
+  STORAGE_KEY,
+  walletErrorText,
+} from "../../src/live/wallet/session.ts";
 
 const cfg: LiveConfig = {
   mode: "live",
@@ -166,12 +171,67 @@ describe("session", () => {
   });
   test("walletErrorText reads nested codes", () => {
     expect(walletErrorText({ cause: { code: 4100 } })).toBe(
-      "The wallet has not authorised this site",
+      "The wallet does not allow this site to use the account. Connect the wallet again and choose the account there.",
     );
     expect(walletErrorText({ data: { originalError: { code: -32002 } } })).toBe(
       "A request is already open in the wallet",
     );
     expect(walletErrorText(new Error("x"))).toBe("The wallet could not complete the request");
+  });
+
+  describe("a wallet that refuses the account (4100)", () => {
+    const ME = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+    const sign = { method: "eth_signTypedData_v4", params: [ME, "{}"] };
+    /** Refuses `method` until `opens` was asked; after that it names `accounts`. */
+    const refusing = (opens: string | null, accounts: string[] = [ME.toLowerCase()]) => {
+      const calls: string[] = [];
+      let open = false;
+      const request = async ({ method }: { method: string }) => {
+        calls.push(method);
+        if (method === opens) open = true;
+        if (method === "eth_accounts") return accounts;
+        if (method === "eth_requestAccounts" || method === "wallet_requestPermissions") return [];
+        if (!open) throw { code: 4100 };
+        return "0xsigned";
+      };
+      return { calls, wallet: askingAgain({ request }, ME) };
+    };
+
+    test("is asked for the permission, and the request goes out again", async () => {
+      const { calls, wallet } = refusing("eth_requestAccounts");
+      expect(await wallet.request(sign)).toBe("0xsigned");
+      expect(calls).toEqual([sign.method, "eth_requestAccounts", "eth_accounts", sign.method]);
+    });
+    test("that takes itself for connected opens its list of accounts", async () => {
+      const { calls, wallet } = refusing("wallet_requestPermissions");
+      expect(await wallet.request(sign)).toBe("0xsigned");
+      expect(calls.filter((x) => x === sign.method)).toHaveLength(3);
+      expect(calls).toContain("wallet_requestPermissions");
+    });
+    test("gets nothing to sign for another account, and is asked twice at most", async () => {
+      const other = refusing("eth_requestAccounts", ["0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"]);
+      await expect(other.wallet.request(sign)).rejects.toEqual({ code: 4100 });
+      expect(other.calls.filter((x) => x === sign.method)).toHaveLength(1);
+      const never = refusing(null);
+      await expect(never.wallet.request(sign)).rejects.toEqual({ code: 4100 });
+      expect(never.calls.filter((x) => x === sign.method)).toHaveLength(3);
+    });
+    test("is not asked after a no of the person, or for a request that needs no account", async () => {
+      const calls: string[] = [];
+      const no = (code: number) =>
+        askingAgain(
+          {
+            request: async ({ method }) => {
+              calls.push(method);
+              throw { code };
+            },
+          },
+          ME,
+        );
+      await expect(no(4001).request(sign)).rejects.toEqual({ code: 4001 });
+      await expect(no(4100).request({ method: "eth_chainId" })).rejects.toEqual({ code: 4100 });
+      expect(calls).toEqual([sign.method, "eth_chainId"]);
+    });
   });
 
   const deferred = () => {
