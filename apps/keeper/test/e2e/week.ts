@@ -46,15 +46,16 @@ const sessionOf = (dayId: number): any => calendar.sessionFor(calendar.isoOf(day
 export const HOUR = 3_600;
 
 /** What the template and the budgets give: `perStock` markets of `budget` USDG. */
-export type Size = { perStock: number; budget: number; wallet: bigint };
-const NINE: Size = { perStock: 3, budget: 140, wallet: 10n ** 17n };
+/** `reservedBps`: the most the pool may reserve, its maxReservedBps. */
+export type Size = { perStock: number; budget: number; wallet: bigint; reservedBps: number };
+const NINE: Size = { perStock: 3, budget: 140, wallet: 10n ** 17n, reservedBps: 5_000 };
 
 export function weekChain(
   tokens: Address[],
   start: number,
   nav: number,
   history = 1,
-  { perStock, budget, wallet }: Size = NINE,
+  { perStock, budget, wallet, reservedBps }: Size = NINE,
 ) {
   const c = new StubChain(tokens) as any;
   c.days.clear();
@@ -182,7 +183,7 @@ export function weekChain(
                     ? "ReferenceStale"
                     : budget * 20 > pool.nav
                       ? "NoMarketsOpened"
-                      : (c.reserved() + perStock * budget) * 2 > pool.nav
+                      : (c.reserved() + perStock * budget) * 10_000 > pool.nav * reservedBps
                         ? "ReserveCapExceeded"
                         : undefined;
     }

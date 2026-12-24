@@ -305,7 +305,7 @@ At a fresh deploy the feeds can start at the real prices, which gives the day th
 
 #### The launch settings on the test network
 
-`CLOSARI_LOCAL_PROFILE=launch` in the environment of `deploy.sh`, with `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,PLTR`, deploys what the launch manifest says: one market per stock ("closes above the price at listing"), 3 USDG per market, bounties of 0.02, 0.01 and 0.01 USDG, fees of 0.25% plus the ramp, pool limits of 500 / 5,000 / 25, each stock's own volatility, and a pool of 100 test USDG. Without it everything is as before. An unknown name stops the script before it changes anything.
+`CLOSARI_LOCAL_PROFILE=launch` in the environment of `deploy.sh`, with `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,PLTR`, deploys what the launch manifest says: one market per stock ("closes above the price at listing"), 3 USDG per market, bounties of 0.02, 0.01 and 0.01 USDG, fees of 0.25% plus the ramp, pool limits of 500 / 5,000 / 25, each stock's own volatility, and a pool of 100 test USDG that takes anybody's deposits up to 10,000 in all. Without it everything is as before. An unknown name stops the script before it changes anything.
 
 - The timelock ends with a delay of one hour, and nothing waits in it. A later change of a setting is proposed by anvil account 1, waits an hour and is then executed, as during the launch. Listing, trading, settlement, the faucet and the price mirror need no timelock.
 - `DeployLocal` lists NVDA's day only; the keeper lists the other stocks. It leaves out early-close days unless its env file says `LIST_EARLY_CLOSE=true`, so after a reset on the evening before one, only NVDA has markets until that day is over.
