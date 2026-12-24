@@ -260,9 +260,8 @@ whose 1.1 KB headroom was an M8 risk. Bringing UP/DOWN back needs a precise open
 The feed only moves on 0.5% steps, so the market price at the bell lies within about 0.5% of `S`. If a strike is
 more than that from `S`, the true price at the bell is on the same side of it as `S`, and the outcome is what a
 precise price would have given. Inside the band the answer is uncertain, so the market voids and every position is
-paid at the void prices of M3 §5 (the 60-minute time-weighted average before `haltTs`, with fees refunded; a corporate
-action pays otherwise, §8.2). The
-void and refund mechanics are unchanged.
+paid its market's opening price, with fees refunded (C43, §8.2). Until 2026-12-24 it was the void price of M3 §5, the
+60-minute time-weighted average before `haltTs`.
 
 ### 6.2 Rule and parameters
 
@@ -890,7 +889,7 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 
 - Change: behaviour, no ABI change. `PriorMath.liquidity` and `MarketSettlement.validateConfig` take `b` from 1 share on; it
   was 100 shares. `IMarketFactory` is not touched. Its comment on skip reason 2 still says "outside [1e3, 1e6] shares". The
-  lower bound there was wrong before this change too (100 since M2, 1 now); it is listed in `security/triage.md`.
+  lower bound there was wrong before this change too (100 since M2, 1 now). The next entry corrects it.
 - Why: a launch pool of 100 USDG could not open a market (user decision of 2026-12-24; §8.3, C42).
 - Affects: M4 keeper and M6 (smaller amounts, no new rule), M5a and M5b (prices that move far with a small trade), M8a replay
   (`B_MIN` in its settings), M8 deploy (the copied constant in the launch checks, the code hashes of `PriorMath` and
@@ -1306,14 +1305,13 @@ commit is pinned (M8 D2, D45).
   token-days (SPY excluded) the gap to the official close exceeded 0.5%, at most 0.76%; a market can then resolve
   differently from the official close when its strike lies between the two. Disclosed in the copy; precise
   settlement needs a new contract (C30).
-- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the launch template. Voids pay void prices, not
-  cost. A void that is likely before the halt raises the value of pushing the void-window price (T13). Since C36 the halt
-  is hours before the bell. A tie is then not certain while the market trades, but it can be likely: with the stock on a
+- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the C13 template, and more with a strike at the price.
+  Voids pay void prices, not cost. Since C36 the halt is hours before the bell. A tie is then not certain while the market trades, but it can be likely: with the stock on a
   strike at 9:29 ET the chance is about 13% to 17% for NVDA and 38% to 48% for SPY (a rough normal model, internal audit
-  of 2026-12-23). News in the last hour makes that an option for late buyers, because a void pays the average of sixty
-  minutes and gives the fees back. Measured at 140 USDG, with a price of 0.70 for 59 minutes and then 0.50: buying the side
-  that fell for 2 USDG pays from a void chance of 8.3% on, for 5 USDG from 10.1%, for 22 USDG from 19.1%. The loss stays
-  within the market's budget and is a part of what the pool is expected to lose. It is accepted for the launch stocks. SPY
+  of 2026-12-23). Since C43 a tie pays the opening prices, so pushing the last hour's price wins nothing on one. What stays
+  is an option for late buyers: when the price has moved away from its opening, the side that trades under its opening
+  price is worth a little more than its chance, by the chance of a tie times the difference. That gain never comes out of
+  the pool's budget, and nobody else's payout depends on it (§8.2). It is accepted for the launch stocks. SPY
   and QQQ must not be listed with a band of 0.5%. The replay's manipulator trader measures a push of the price itself against
   M3's `test_void_lastMinutePush_unprofitable`.
 - **Single source.** With no cross-check, a wrong but plausible answer within a factor of 2 settles. The guards catch

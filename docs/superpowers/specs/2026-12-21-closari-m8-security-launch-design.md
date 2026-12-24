@@ -1082,9 +1082,9 @@ user broadcast.
   the bell, not the official close. On 2.5% of token-days (SPY excluded) the gap to the official close exceeded
   0.5%, at most 0.76%; a market can then resolve differently from the official close when its strike lies between
   the two. Disclosed in the copy; precise settlement needs a new contract.
-- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the launch template. Voids pay void prices, not
-  cost, and a likely void becomes visible before the halt, which raises the value of pushing the void-window price
-  (T13). The replay's manipulator trader measures this.
+- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the template of six strikes, and more with a strike at
+  the price. Voids pay void prices, not cost. Since 2026-12-24 a tie pays the opening prices, which no trade moves
+  (settlement design C43), so a likely tie no longer makes a push of the last hour's price worth anything.
 - **Single source.** With no cross-check, a wrong but plausible answer within a factor of 2 settles. The guards catch
   outages, zero answers and scaling errors only. The monitor cannot compare against a second on-chain source.
 - **Feed operator control.** The proxy owner can switch aggregators (a new phase, possibly mis-scaled at the start:

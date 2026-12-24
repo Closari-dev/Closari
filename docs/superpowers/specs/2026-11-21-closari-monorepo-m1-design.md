@@ -458,7 +458,7 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
 
 - Change: behaviour, no ABI change. `PriorMath.liquidity` and `MarketSettlement.validateConfig` take `b` from 1 share on; it
   was 100 shares. `IMarketFactory` is not touched. Its comment on skip reason 2 still says "outside [1e3, 1e6] shares". The
-  lower bound there was wrong before this change too (100 since M2, 1 now); it is listed in `security/triage.md`.
+  lower bound there was wrong before this change too (100 since M2, 1 now). The next entry corrects it.
 - Why: a launch pool of 100 USDG could not open a market (user decision of 2026-12-24; Chainlink settlement
   spec §8.3, C42).
 - Affects: M4 keeper and M6 (smaller amounts, no new rule), M5a and M5b (prices that move far with a small trade), M8a replay
