@@ -52,6 +52,7 @@ contract DeployMainnet is Script, LaunchChecks, DeployedChecks {
         _checkRoles(i, d);
         _checkConstants(i, d);
         if (from < STEPS) _checkNotConfigured(i, d);
+        if (from < STEPS) _checkOthersCannotDeposit(d);
     }
 
     function _checkAndSend(LaunchInput.Input memory i, LaunchInput.Deployed memory d, address sender, uint256 from)
