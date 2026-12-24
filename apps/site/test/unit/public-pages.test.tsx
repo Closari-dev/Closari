@@ -10,7 +10,7 @@ import { GUARDIAN_VOIDS } from "../../src/links.js";
 import { contract, dailyMarkets, marketPath, strikeLevels, universe } from "../../src/markets.js";
 import { Footer } from "../../src/shared.jsx";
 import { articles, chapters, roadmap } from "../../src/stories.js";
-import { TIE_PAST, TIE_RULE, VOID_PAYS } from "../../src/voids.js";
+import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "../../src/voids.js";
 
 const real = Object.getOwnPropertyDescriptor(globalThis, "location");
 /** The pages read the browser's location; bun has none. */
@@ -149,6 +149,15 @@ test("what a void pays stands on the FAQ, the settlement guide and the recovery 
       f,
       expect.not.stringMatching(/time-weighted|60 minutes|sixty minutes/),
     ]);
+});
+
+test("who sends a payout, and that a small one is the holder's to claim", () => {
+  expect(page("/field/faq")).toContain(KEEPER_PAYS);
+  const read = (f: string) => readFileSync(join(import.meta.dir, "../../../..", f), "utf8");
+  expect(read("README.md")).toContain(KEEPER_PAYS);
+  expect(read("apps/site/src/app/Portfolio.tsx")).toContain("{KEEPER_PAYS}");
+  // The keeper's own default.
+  expect(read("apps/keeper/src/config.ts")).toContain('big("CLAIM_MIN", 100_000n)');
 });
 
 test("the review status is what it is today, and no page promises a review or a replay", () => {

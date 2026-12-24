@@ -1,11 +1,11 @@
 import { errorText } from "../live/api/client.ts";
 import type { Stats as StatsData } from "../live/api/types.ts";
-import { formatUsdg } from "../live/format.ts";
 import {
   dayRows,
   PRE_LAUNCH,
   rateText,
   safetyRows,
+  statUsdg,
   THRESHOLD_NAME,
   thresholdFigure,
   thresholdResult,
@@ -16,8 +16,9 @@ import { Empty, Figures, Page, Panel } from "./PageParts.tsx";
 
 const REFRESH_MS = 60_000;
 
-function Thresholds({ s }: { s: StatsData }) {
-  if (s.thresholds.length === 0) return <Empty>No thresholds reported.</Empty>;
+export function Thresholds({ s }: { s: StatsData }) {
+  if (s.thresholds.length === 0)
+    return <Empty>{s.thresholdsNote ?? "No growth targets reported."}</Empty>;
   return (
     <div className="table-wrap">
       <table className="live-table">
@@ -51,7 +52,7 @@ function Totals({ s }: { s: StatsData }) {
     <Figures
       rows={[
         ["Unique trading wallets", s.value.uniqueWallets.toLocaleString("en-US")],
-        ["Cumulative volume", formatUsdg(BigInt(s.value.cumulativeVolume), 0)],
+        ["Cumulative volume", statUsdg(BigInt(s.value.cumulativeVolume))],
         ["Active markets per day, 7-day average", s.value.activeMarkets7dAvg.toFixed(1)],
       ]}
     />
@@ -108,7 +109,7 @@ export default function Stats(_props: { route: string }) {
           ) : (
             <p className="live-note">Counted from {data.from}.</p>
           )}
-          <Panel title="Thresholds">
+          <Panel title="Growth targets">
             <Thresholds s={data} />
           </Panel>
           <Panel title="So far">
@@ -122,7 +123,7 @@ export default function Stats(_props: { route: string }) {
           </Panel>
         </div>
       ) : error ? null : (
-        <Panel title="Thresholds">
+        <Panel title="Growth targets">
           <Empty>Loading…</Empty>
         </Panel>
       )}

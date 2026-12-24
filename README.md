@@ -70,7 +70,7 @@ to every strike.
 | 9:30 – 16:00 | The US session. Nobody can buy or sell; every position waits for the result |
 | **16:00** | The bell. The last Chainlink round written at or before it sets the price |
 | **After 16:05:00** | Settlement opens. The five-minute wait gives every round written by the bell time to show on the feed. Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
-| Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDG each |
+| Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDG each. The keeper pays claims of 0.10 USDG or more by itself, as long as its gas money lasts. A smaller claim stays yours: claim it yourself at any time. |
 
 **What "close" means here.** Closari's close is **its own settlement price**: the Chainlink price at the bell,
 accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on

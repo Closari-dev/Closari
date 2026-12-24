@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
 import type { Quote } from "../live/api/types.ts";
 import type { MarketCheck } from "../live/chain/settings.ts";
@@ -28,6 +28,8 @@ import { useQuote } from "./hooks.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
 
 export type Side = "buy" | "sell";
+/** What the visitor has entered. The desk starts anew after a reorg or a reopened stream; this outlives it. */
+export type Draft = { side: Side; raw: string };
 export type Review = {
   side: Side;
   outcome: number;
@@ -123,12 +125,17 @@ export default function LiveTicket({
   refresh,
   renew,
   notice,
+  draft,
+  onDraft,
   onReview,
 }: {
   view: MarketView;
   blockTs: number | null;
   outcome: number;
   setOutcome(i: number): void;
+  /** Entered in this market before; null for a new one. */
+  draft: Draft | null;
+  onDraft(d: Draft): void;
   /** Whether the chain confirms the market on the screen. */
   check: MarketCheck;
   /** Shares held in the selected outcome (base units); null while unknown or disconnected. */
@@ -143,9 +150,10 @@ export default function LiveTicket({
   onReview(r: Review): void;
 }) {
   const { cfg, wallet, onRightChain, contracts, contractsError, geo } = useLive();
-  const [side, setSide] = useState<Side>("buy");
+  const [side, setSide] = useState<Side>(draft?.side ?? "buy");
   // The desk makes a new ticket for each market, so its sizes hold for as long as the ticket does.
-  const [raw, setRaw] = useState(() => String(defaultSize(view.bWad)));
+  const [raw, setRaw] = useState(() => draft?.raw ?? String(defaultSize(view.bWad)));
+  useEffect(() => onDraft({ side, raw }), [onDraft, side, raw]);
   const [slipRaw, setSlipRaw] = useState(() => String(readSlippage(storage())));
   const slippageBps = slippageFromInput(slipRaw);
   const shares = parseShares(raw);

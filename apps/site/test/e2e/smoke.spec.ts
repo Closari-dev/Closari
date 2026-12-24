@@ -564,6 +564,37 @@ test("2h. the desk shows what the day has: formats, strikes and sizes that fit t
   expect(await overflow(page)).toBe(0);
 });
 
+test("2i. a reorg notice while an order is being entered: outcome, side and size stay as chosen", async ({
+  page,
+}) => {
+  let notice = () => {};
+  await page.routeWebSocket(/\/v1\/stream$/, (ws) => {
+    ws.connectToServer();
+    notice = () => ws.send(JSON.stringify({ type: "reorg", fromBlock: 1 }));
+  });
+  let details = 0;
+  page.on("request", (r) => {
+    if (/\/v1\/markets\/0x[0-9a-fA-F]{40}$/.test(r.url())) details += 1;
+  });
+  await openTerminal(page);
+  const t = ticket(page);
+  const no = t.getByRole("button", { name: /^No/ });
+  await no.click();
+  await t.getByLabel("Shares to buy").fill(SIZE.part);
+  await expect(t.getByRole("button", { name: "Review buy" })).toBeEnabled({ timeout: 30_000 });
+  const before = details;
+  notice();
+  // The desk started anew: it has asked for the market again.
+  await expect.poll(() => details, { timeout: 15_000 }).toBeGreaterThan(before);
+  await expect(t.getByRole("button", { name: "Review buy" })).toBeEnabled({ timeout: 30_000 });
+  await expect(no).toHaveAttribute("aria-pressed", "true");
+  await expect(t.getByLabel("Shares to buy")).toHaveValue(SIZE.part);
+  await t.getByRole("button", { name: "Sell", exact: true }).click();
+  notice();
+  await expect(t.getByLabel("Shares to sell")).toHaveValue(SIZE.part);
+  await expect(no).toHaveAttribute("aria-pressed", "true");
+});
+
 test("3. buy Yes through the relay; outcome 1 on chain; the portfolio lists it", async ({
   page,
 }) => {

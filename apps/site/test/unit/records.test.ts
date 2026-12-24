@@ -102,6 +102,15 @@ describe("stats wording", () => {
     expect(rateText(0.125)).toBe("12.50%");
   });
 
+  test("amounts of a small launch keep their cents", () => {
+    expect(thresholdFigure("cumulativeVolume", "12340000")).toBe("12.34 USDG");
+    const [, loss] = safetyRows({
+      ...emptySafety,
+      voidLossWindows: [{ from: "2026-12-28", budget: "9000000", loss: "1250000", over25: false }],
+    });
+    expect(loss?.[1]).toBe("1.25 USDG of 9 USDG from 2026-12-28");
+  });
+
   test("safety stops", () => {
     const rows = safetyRows({
       ...emptySafety,
@@ -131,7 +140,7 @@ describe("stats wording", () => {
       ],
     });
     expect(voids).toEqual([
-      `${dayVoids.days}-day day-void rule`,
+      `${dayVoids.days}-day day-void rule (a tie does not count)`,
       `On: day voids above ${dayVoids.abovePct}% on ${dayVoids.days} consecutive trading days`,
     ]);
     expect(loss).toEqual([
