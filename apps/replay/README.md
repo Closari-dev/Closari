@@ -137,6 +137,39 @@ than `tieRule` gives. The launch profile has `tieRule` alone (`src/settings.ts`)
 of the template, plus two standard errors for the number of markets, rounded up to a whole percent. That was decided on
 2026-12-24, after the window to 2026-12-21 had shown 12.4% against the 10% of before, and the report says so.
 
+## Publishing a dataset
+
+Datasets are not in git, so nobody else can repeat a report until its dataset is attached to a GitHub release. The launch
+report's dataset is `2026-12-21`, and the release is the one of the launch tag. In Git Bash or on Linux, at the root of the
+repository:
+
+1. Pack it. The options keep the names of this computer's accounts out of the archive.
+
+   ```
+   bun run replay verify 2026-12-21
+   tar --owner=0 --group=0 --numeric-owner -czf closari-replay-2026-12-21.tar.gz -C replay/datasets 2026-12-21
+   ```
+
+2. Compare the hash of the packed manifest with "sha256 of its `manifest.json`" at the end of
+   `replay/reports/2026-12-21.md`. They must be equal. The manifest holds the hash of every other file.
+
+   ```
+   tar -xzOf closari-replay-2026-12-21.tar.gz 2026-12-21/manifest.json | sha256sum
+   ```
+
+3. Attach it to the release: on GitHub, Releases, the release of the tag, Edit, add the file, Update release. Or
+   `gh release upload v1.0.0 closari-replay-2026-12-21.tar.gz`.
+4. Check it as a stranger would, in a fresh clone at the release's tag, with the file downloaded from the release:
+
+   ```
+   bun install --frozen-lockfile
+   tar -xzf closari-replay-2026-12-21.tar.gz -C replay/datasets
+   bun run replay verify 2026-12-21
+   bun run replay simulate 2026-12-21 launch
+   ```
+
+   `verify` says `ok, 360 token-days`, and `simulate` prints the figures that the report gives for whoever deposits.
+
 ## The window
 
 `windowEnding(iso, days)` takes the newest full trading days on or before a date; early closes, weekends and holidays do
