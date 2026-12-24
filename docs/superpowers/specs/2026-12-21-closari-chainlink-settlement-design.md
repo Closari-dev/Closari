@@ -530,6 +530,10 @@ either way; what the other does not take goes to the pool. The cure for that is 
 
 - *A strike at the price*, which is the launch template: the opening price is about even, and so is the chance at a tie. Who
   bought dearer gets less back than they paid, who bought cheaper gets more, and the pool keeps the difference.
+- *An early buyer who was right* loses the gain on a tie. Whoever bought at 0.50 and saw the price at 0.90 is paid about 0.50,
+  not 0.90. Selling before the open keeps the gain.
+- *The pool gains on average.* It never gets less than its budget on a tie, and it keeps what buyers paid above the opening
+  prices. The team funds the pool, so the texts for traders must say what a tie pays.
 - *A strike away from the price*, at ±1.5%: the opening price is about 0.31 or 0.69, while a stock that ended on the strike
   was an even chance. When the stock stands on such a strike before the open, the side with the higher opening price is worth
   a little more than its chance.
@@ -553,7 +557,11 @@ either way; what the other does not take goes to the pool. The cure for that is 
   readings of twelve tokens, at listing and at settlement. It stays with the averages on purpose: a pause can also come
   after 9:30 ET, foreseen by nobody, and the opening prices would then cost an honest trader money for the pool's gain.
   Before the open the remedy is a prompt guardian void (`security/triage.md`, "Why a pause pays averages").
-- `BAD_PRICE` and `STALE`: the feed's round at the bell is unusable. Nobody can count on one before the open.
+- `BAD_PRICE` and `STALE`: the feed's round at the bell is unusable. A `STALE` day can be seen coming. A round counts for
+  24 hours and 15 minutes, so a feed that has written nothing since before 15:45 ET of the day before, and is still silent in
+  the morning, will void the day unless it writes again. In the review's run the day voided `STALE` and a push took 2.58 USDG
+  from the pool of one market. The remedy is a guardian void in the evening or the early morning, before a push weighs in the
+  average of the whole life.
 
 ### 8.3 The smallest market is one share (C42)
 
@@ -566,8 +574,10 @@ the price at listing, with 3 USDG each (M8 spec §8.1). Such a market has `b` of
 - *Rounding.* `x` and `b` are WAD, so a base unit is still a millionth of a share. A buy costs one to two base units more
   than the exact price and a sale pays one to two less, at every size. Fees round up to at least one unit. The least trade,
   one base unit, costs three and pays nothing back.
-- *Loss bound.* `b · ln(1 / p_min) ≤ budget` holds as before, so a market never costs more than its budget. Everything
-  that a price push can win or lose is in proportion to the budget: the tables of §8.2 hold with 3 / 140 of the amounts.
+- *Loss bound.* `b · ln(1 / p_min) ≤ budget` holds as before, so a market never costs more than its budget. What a price
+  push costs, and what it can take from the pool, is in proportion to the budget. The tables of §8.2 hold with 3 / 140 of
+  the amounts, because there the positions are in proportion too. What a push can take from other traders grows with their
+  positions, whatever the budget (`security/triage.md`).
 - *The pool.* Its limits are ratios. It lists while it holds 60 USDG (3 is then 5%). From 69 USDG it lists again after a day
   that cost all three budgets, and from 66 USDG nobody can stop the last stock by pushing the first two.
 - *Fees of a few units.* The router's shares round down, to zero if need be, and the pool takes the rest.
