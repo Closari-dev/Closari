@@ -8,6 +8,7 @@ import {
   housePoolAbi,
   iUSDGAbi,
   marketFactoryAbi,
+  poolMath,
   settlementOracleAbi,
   stockTokenAllowListAbi,
   timelock,
@@ -34,7 +35,7 @@ import type { Role } from "./deploy.ts";
 import { capProblem, closedNotice, stakesOf } from "./deposit-cap.ts";
 import { type CompleteManifest, PINNED } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
-import { DEAD_SHARES, dayBudgets } from "./pool.ts";
+import { dayBudgets } from "./pool.ts";
 import type { Addresses } from "./predict.ts";
 import { reasonHash, reasonProblem } from "./void.ts";
 import { amount, inWords, type Known, proposalId, type Transaction, usdg } from "./words.ts";
@@ -378,15 +379,24 @@ export const MIN_REQUEST = 10_000_000n;
 export const MIN_SHARES = 1_000_000n;
 const almost = (x: bigint) => (x * 99n) / 100n;
 
-/** `deposit`, and the least number of shares it must give: 1% under today's price, or exact for the opening one. */
+/**
+ * `deposit`, and the least number of shares it must give, by core's rule: exact for the opening one, and later the larger of
+ * the number with which it costs at most 1% at the price for withdrawals, and 99.9% of the shares that it would give now.
+ * Trades in open markets push the price of a deposit up and leave the one for withdrawals (fresh review, H-1). So no file is
+ * written while the two are more than 1% apart.
+ */
 function deposit(a: Addresses, depositor: Address, assets: bigint, { pool }: ChainState): Call[] {
-  if (pool.supply > 0n && pool.navDeposit === 0n)
+  const { supply, navDeposit, navInstant } = pool;
+  if (supply > 0n && navDeposit === 0n)
     throw new Error("the pool has shares and no value: it takes no deposit");
-  const least =
-    pool.supply === 0n ? assets - DEAD_SHARES : almost((assets * pool.supply) / pool.navDeposit);
+  const quote = poolMath.depositQuote({ totalSupply: supply, navDeposit, navInstant }, assets);
+  if (supply > 0n && ((navDeposit - navInstant) * 100n > navDeposit || !quote.fair))
+    throw new Error(
+      `open trades have pushed the price of a deposit: the pool is worth ${usdg(navDeposit)} for a deposit and ${usdg(navInstant)} for a withdrawal, more than 1% apart. Make the file between the evening's last sweep and the first trade`,
+    );
   return [
     send(PINNED.usdg.address, iUSDGAbi, "approve", [a.pool, assets]),
-    send(a.pool, housePoolAbi, "deposit", [assets, depositor, least]),
+    send(a.pool, housePoolAbi, "deposit", [assets, depositor, quote.minShares]),
   ];
 }
 
@@ -476,6 +486,11 @@ function poolBatch(
     from,
     transactions: deposit(a, depositor, assets, chain),
     notes: [
+      ...(kind.name === "top-up"
+        ? [
+            "MAKE, SIGN AND EXECUTE IT IN ONE EVENING: after the last sweep and before the first trade. A file from an earlier evening is not signed: make it anew.",
+          ]
+        : []),
       "Never send USDG to the pool with a plain transfer: only a deposit counts. If it happened: a deposit, then --book.",
     ],
   });
@@ -676,6 +691,22 @@ function dayNote(kind: Kind, m: CompleteManifest, config: ChainConfig | null): s
   );
 }
 
+/** Larger budgets make a push of the price for deposits cost others more, and this pool has no limit against it. */
+function raiseNote(budgets: Budgets, m: CompleteManifest, { config, pool }: ChainState): string[] {
+  const raised = (config?.assets ?? []).some(
+    ({ ticker, asset }) =>
+      ticker in m.assets && budgetOf(m, ticker, budgets) > BigInt(asset.budgetAbove),
+  );
+  if (!raised) return [];
+  const why =
+    "Trades can push the price that a depositor pays, the further the larger the budgets are, and this contract has no limit for deposits at such a price. Larger budgets with deposits of everybody need a new contract that has one.";
+  return [
+    pool.cap > 0n
+      ? `DO NOT SIGN THIS WHILE EVERYBODY CAN DEPOSIT: the budgets stay as they are. ${why}`
+      : `AFTER THIS THE POOL STAYS CLOSED TO OTHERS: no --deposit-cap with these budgets. ${why}`,
+  ];
+}
+
 export function buildBatch(
   kind: Kind,
   m: CompleteManifest,
@@ -726,6 +757,7 @@ export function buildBatch(
     ...(groups.flat().some(({ to }) => isAddressEqual(to, a.allowList))
       ? [dayNote(kind, m, config)]
       : []),
+    ...("budgets" in kind ? raiseNote(kind.budgets, m, chain) : []),
   ];
   if (groups.length === 0)
     throw new Error(["nothing changes: there is no batch to make", ...notes].join("\n"));
@@ -868,7 +900,8 @@ export function callOf({ to, data, contractMethod, contractInputsValues }: FileC
 export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path>]
   owner      --setup              every setting of the manifest and the launch delay, proposed and executed at once
              --budgets <canary|launch>
-                                  the stocks' budgets of the launch day, or the ones after it
+                                  the stocks' budgets of the launch day, or the ones after it. They are not raised while
+                                  everybody can deposit: that needs a new contract, with a limit for pushed prices
              --correct <canary|launch>
                                   every setting that differs from the manifest, with these budgets
              --final-delay        the timelock's final delay
@@ -877,7 +910,8 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
   depositor  --test-deposit       10 USDG into the pool: the opening one, to see that shares arrive
              --test-withdrawal    half of it back
              --fund               the rest of the opening amount
-             --top-up <USDG>      more money for the pool, in whole USDG
+             --top-up <USDG>      more money for the pool, in whole USDG. Make, sign and execute it in one evening, between
+                                  the last sweep and the first trade
              --book               count USDG that was sent to the pool with a plain transfer
              --withdraw <shares>  money out of the pool at once, from its free cash
              --withdraw now       as much as the free cash pays at once
