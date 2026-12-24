@@ -32,7 +32,8 @@ abstract contract Fixture is Test {
     uint64 internal constant TUE_OPEN = 1_795_530_600;
     uint64 internal constant TUE_CLOSE = 1_795_554_000;
 
-    uint96 internal constant BUDGET = 2_000e6;
+    /// @dev The budget of a market. A small-market suite sets another one in its constructor.
+    uint96 internal BUDGET = 2_000e6;
     uint32 internal constant TICK = 50_000_000;
     uint16 internal constant BAND = 50; // the launch tie band (C12)
     int64 internal constant NVDA_PRICE = 18_812_000_000; // $188.12 (Overview example 1)
@@ -55,6 +56,11 @@ abstract contract Fixture is Test {
     address internal oracleAddr;
     address internal poolAddr;
     address internal routerAddr;
+
+    /// @dev `n` whole USDG or shares in a suite with 2,000 USDG a market, scaled to `BUDGET`.
+    function _scaled(uint256 n) internal view returns (uint256) {
+        return n * BUDGET / 2_000;
+    }
 
     function setUp() public virtual {
         vm.warp(THU_OPEN - 3 hours);

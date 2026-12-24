@@ -242,7 +242,7 @@ contract SettlementOracleSettleTest is SettlementFixture {
     function test_settle_whileUsdgPaused_claimsWait() public {
         mk = _listAndFund();
         vm.prank(alice);
-        _m(0).buy(1, 10e6, type(uint256).max, type(uint64).max, address(0)); // YES on the 178.50 strike
+        _m(0).buy(1, _scaled(10), type(uint256).max, type(uint64).max, address(0)); // YES on the 178.50 strike
         _closeAt(P);
         usdg.setPaused(true);
         _settleAll(); // settlement moves no tokens, so a USDG pause cannot block it
@@ -251,7 +251,7 @@ contract SettlementOracleSettleTest is SettlementFixture {
         }
         assertEq(_m(0).claim(alice), 0, "deferred while USDG is paused");
         usdg.setPaused(false);
-        assertEq(_m(0).claim(alice), 10e6);
+        assertEq(_m(0).claim(alice), _scaled(10));
     }
 
     function test_settle_skipsEmptyAndFinal_batchBountyToTheFinishingCall() public {
@@ -289,5 +289,12 @@ contract SettlementOracleSettleTest is SettlementFixture {
         vm.prank(bob);
         so.settleMarkets(address(nvda), FRI, n - 1, n);
         assertEq(router.bounties(bob), 1e6);
+    }
+}
+
+/// @notice The same with markets of 4 USDG.
+contract SettlementOracleSettleSmallTest is SettlementOracleSettleTest {
+    constructor() {
+        BUDGET = 4e6;
     }
 }

@@ -30,7 +30,7 @@ contract ListingRoomTest is ListingRuns {
         usdg.mint(alice, 10e6);
         vm.startPrank(alice);
         usdg.approve(m, type(uint256).max);
-        LMSRMarket(m).buy(0, 1e6, type(uint256).max, type(uint64).max, address(0));
+        LMSRMarket(m).buy(0, _scaled(1), type(uint256).max, type(uint64).max, address(0));
         vm.stopPrank();
     }
 
@@ -43,9 +43,9 @@ contract ListingRoomTest is ListingRuns {
     /// at one market, for good.
     function test_reserveCap_beforeTheSweeps_theDayStaysListable() public {
         vm.prank(timelock);
-        hp.setLimits(75, 500, 25); // 5% of 300,000: 15,000, and a day takes 14,000
+        hp.setLimits(MAX_BUDGET_BPS, _reserveBps(15), 25); // seven and a half budgets, and a day takes seven
         address[] memory mk = _thu();
-        assertEq(hp.reserved(), 14_000e6);
+        assertEq(hp.reserved(), _scaled(14_000));
         _settle(THU, THU_CLOSE);
         for (uint256 i; i < 7; ++i) {
             vm.expectRevert(IHousePool.ReserveCapExceeded.selector);
@@ -79,7 +79,7 @@ contract ListingRoomTest is ListingRuns {
             _sweep(mk[0]);
             vm.prank(seeder);
             vm.expectRevert(IHousePool.DepositsFrozen.selector);
-            hp.deposit(100e6, bob, 0);
+            hp.deposit(_scaled(100), bob, 0);
             vm.expectRevert(MarketFactory.SweepsPending.selector);
             _list(next[i]);
             _sweep(mk[1]); // the last traded one: the window opens, five untraded markets are still live
@@ -87,7 +87,7 @@ contract ListingRoomTest is ListingRuns {
             _buyOne(mk[0]);
             vm.warp(morning[i]);
             vm.prank(seeder);
-            hp.deposit(100e6, bob, 0);
+            hp.deposit(_scaled(100), bob, 0);
         }
     }
 
@@ -135,5 +135,12 @@ contract ListingRoomTest is ListingRuns {
         LMSRMarket(mk[0]).sweep();
         vm.prank(lister);
         assertEq(factory.listDay(tsla, FRI).length, 7);
+    }
+}
+
+/// @notice The same with markets of 4 USDG and a pool of 200: up to 17 markets are reserved at once.
+contract ListingRoomSmallTest is ListingRoomTest {
+    constructor() {
+        (BUDGET, SEED, MAX_BUDGET_BPS) = (4e6, 200e6, 500);
     }
 }

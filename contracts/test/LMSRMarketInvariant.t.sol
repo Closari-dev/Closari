@@ -288,3 +288,16 @@ contract LMSRMarketInvariantTest is MarketFixture {
         }
     }
 }
+
+/// @notice The same with markets of 4 USDG.
+/// forge-config: default.invariant.runs = 100
+/// forge-config: default.invariant.depth = 200
+/// forge-config: nightly.invariant.runs = 5000
+/// forge-config: nightly.invariant.depth = 200
+/// forge-config: release.invariant.runs = 10000
+/// forge-config: release.invariant.depth = 200
+contract LMSRMarketInvariantSmallTest is LMSRMarketInvariantTest {
+    constructor() {
+        BUDGET = 4e6;
+    }
+}

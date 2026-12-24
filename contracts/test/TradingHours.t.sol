@@ -27,36 +27,36 @@ contract TradingHoursTest is PoolFixture {
         (uint64[2] memory ts,) = m.checkpoints();
         assertEq(c.haltTs - ts[0], 3_600, "60 minutes of void average");
         assertGt(ts[0], c.createdTs, "all of them after the listing");
-        (uint256 g, uint256 f) = m.quoteBuy(1, 10e6, alice);
+        (uint256 g, uint256 f) = m.quoteBuy(1, _scaled(10), alice);
         assertEq(f, (g * 50 + 9_999) / 10_000, "the ramp has not started");
         vm.warp(FRI_OPEN - 1_800);
-        (g, f) = m.quoteBuy(1, 10e6, alice);
+        (g, f) = m.quoteBuy(1, _scaled(10), alice);
         assertEq(f, (g * 50 + 9_999) / 10_000, "9:00 ET: its start");
         vm.warp(FRI_OPEN - 900);
-        (g, f) = m.quoteBuy(1, 10e6, alice);
+        (g, f) = m.quoteBuy(1, _scaled(10), alice);
         assertEq(f, (g * 175 + 9_999) / 10_000, "9:15 ET: half of it");
     }
 
     function test_openToResult_noTradeNoGuardianVoid_settlesAtTheBell() public {
         address[] memory mk = _lastListing();
         LMSRMarket m = LMSRMarket(mk[0]);
-        _buy(m, alice, 1, 20e6);
+        _buy(m, alice, 1, _scaled(20));
         uint64[3] memory at = [FRI_OPEN, FRI_OPEN + 3 hours, FC + 300];
         for (uint256 i; i < 3; ++i) {
             vm.warp(at[i]);
             vm.prank(bob);
             vm.expectRevert(ILMSRMarket.Halted.selector);
-            m.buy(1, 1e6, type(uint256).max, type(uint64).max, address(0));
+            m.buy(1, _scaled(1), type(uint256).max, type(uint64).max, address(0));
             vm.prank(alice);
             vm.expectRevert(ILMSRMarket.Halted.selector);
-            m.sell(1, 1e6, 0, type(uint64).max, address(0));
+            m.sell(1, _scaled(1), 0, type(uint64).max, address(0));
             vm.prank(guardian);
             vm.expectRevert(abi.encodeWithSelector(IMarketFactory.PastHalt.selector, mk[0]));
             factory.guardianVoid(mk[0], keccak256("closure"));
         }
         _closeAndSettleFri(NVDA_PRICE);
         assertEq(uint8(m.state()), uint8(ILMSRMarket.State.Resolved));
-        assertEq(m.claim(alice), 20e6);
+        assertEq(m.claim(alice), _scaled(20));
     }
 
     /// The exchange stops during the session, after the halt: the guardian cannot void any more. If the issuer pauses
@@ -65,7 +65,7 @@ contract TradingHoursTest is PoolFixture {
         address[] memory mk = _lastListing();
         LMSRMarket m = LMSRMarket(mk[0]);
         vm.warp(FRI_OPEN - 1_800);
-        _buy(m, alice, 1, 100e6);
+        _buy(m, alice, 1, _scaled(100));
         uint256[] memory c1 = m.cumulativeAt(uint64(block.timestamp));
         uint256[] memory p = m.prices();
         (, uint256[][2] memory cp) = m.checkpoints();
@@ -83,12 +83,19 @@ contract TradingHoursTest is PoolFixture {
     function test_closureDuringTheSession_noPause_settlesOnTheLastRound() public {
         address[] memory mk = _lastListing();
         LMSRMarket m = LMSRMarket(mk[0]);
-        _buy(m, alice, 1, 20e6);
+        _buy(m, alice, 1, _scaled(20));
         uint80 last = _roundAt(NVDA_PRICE, FRI_OPEN + 1 hours);
         vm.warp(FS);
         _settle(last);
         so.settleMarkets(address(nvda), FRI, 0, 7);
         assertEq(uint8(m.state()), uint8(ILMSRMarket.State.Resolved));
-        assertEq(m.claim(alice), 20e6);
+        assertEq(m.claim(alice), _scaled(20));
+    }
+}
+
+/// @notice The same with markets of 4 USDG and a pool of 100.
+contract TradingHoursSmallTest is TradingHoursTest {
+    constructor() {
+        (BUDGET, SEED, MAX_BUDGET_BPS) = (4e6, 100e6, 500);
     }
 }

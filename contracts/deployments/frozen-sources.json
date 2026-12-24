@@ -1,7 +1,8 @@
 {
-  "tree": "8f7923ebbcea36ac41dbbfacbf8241c63df901fe",
-  "reviewedTree": "8f7923ebbcea36ac41dbbfacbf8241c63df901fe",
-  "sourcesSha256": "c7d0048d8c002886ef4334a04b209ca2bc05efc606e66834762abc7311a457e2",
+  "tree": "bc17d2bff65214f89b2ddcaf15779fbbb36b8410",
+  "reviewedTree": "bc17d2bff65214f89b2ddcaf15779fbbb36b8410",
+  "review": "pending: the independent review of this tree has started and has no result yet",
+  "sourcesSha256": "ebc35569617ca9e75fac0e285f8c92121c093876cdd5bead5bb66932779e74f0",
   "history": [
     {
       "tree": "fe78a753a6a09590b2d57d8751bb7df2c2c17d3a",
@@ -17,6 +18,11 @@
       "tree": "8f7923ebbcea36ac41dbbfacbf8241c63df901fe",
       "date": "2026-12-23",
       "reason": "one change of behaviour: a corporate action voids at the opening prices (audit finding M-1, spec C41). A replay of the trees before it does not count"
+    },
+    {
+      "tree": "bc17d2bff65214f89b2ddcaf15779fbbb36b8410",
+      "date": "2026-12-24",
+      "reason": "one constant: the smallest market is 1 share (B_MIN), so that a pool of 100 USDG can open three (spec C42). A replay of the trees before it does not count"
     }
   ]
 }

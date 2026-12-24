@@ -49,10 +49,10 @@ contract MarketFactoryLMSRTest is Fixture {
         usdgMock.mint(alice, 1_000e6);
         vm.startPrank(alice);
         usdgMock.approve(address(m), type(uint256).max);
-        uint256 paid = m.buy(1, 10e6, type(uint256).max, type(uint64).max, address(0));
-        uint256 got = m.sell(1, 5e6, 0, type(uint64).max, address(0));
+        uint256 paid = m.buy(1, _scaled(10), type(uint256).max, type(uint64).max, address(0));
+        uint256 got = m.sell(1, _scaled(5), 0, type(uint64).max, address(0));
         vm.stopPrank();
-        assertEq(m.shares(alice, 1), 5e6);
+        assertEq(m.shares(alice, 1), _scaled(5));
         assertEq(usdgMock.balanceOf(alice), 1_000e6 - paid + got);
         assertGt(pool.markCalls(), 0);
         assertEq(pool.worst(address(m)), int256(m.cash() - m.liability()));
@@ -64,5 +64,12 @@ contract MarketFactoryLMSRTest is Fixture {
         g -= gasleft();
         emit log_named_uint("listDay gas (real LMSRMarket)", g);
         assertLt(g, 8_000_000);
+    }
+}
+
+/// @notice The same with markets of 4 USDG.
+contract MarketFactoryLMSRSmallTest is MarketFactoryLMSRTest {
+    constructor() {
+        BUDGET = 4e6;
     }
 }

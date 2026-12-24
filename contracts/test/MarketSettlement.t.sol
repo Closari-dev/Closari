@@ -133,3 +133,10 @@ contract MarketSettlementTest is MarketFixture {
         assertLe(reserve, hi + 4); // Σ ceil(t_i v_i) ≤ max t · Σ v + n
     }
 }
+
+/// @notice The same with markets of 4 USDG.
+contract MarketSettlementSmallTest is MarketSettlementTest {
+    constructor() {
+        BUDGET = 4e6;
+    }
+}

@@ -304,7 +304,7 @@ contract MarketFactoryListDayTest is Fixture {
     }
 
     function test_budgetOutOfRange_revertsNoMarketsOpened() public {
-        _setNvda(true, 1e6); // 1 USDG → b ≈ 1.44 shares < 1,000
+        _setNvda(true, 5e5); // 0.50 USDG → b is at most 0.72 share < B_MIN
         vm.warp(FRI_OPEN - 3 hours);
         _post(NVDA_PRICE);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.NoMarketsOpened.selector, address(nvda), FRI));
@@ -587,5 +587,12 @@ contract MarketFactoryListDayTest is Fixture {
                 assertEq(MockMarket(m[i]).config().edges[0], expected[i]);
             }
         }
+    }
+}
+
+/// @notice The same with markets of 4 USDG.
+contract MarketFactoryListDaySmallTest is MarketFactoryListDayTest {
+    constructor() {
+        BUDGET = 4e6;
     }
 }

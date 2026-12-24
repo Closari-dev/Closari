@@ -36,6 +36,8 @@ contract DividendEveTest is PoolFixture {
 
     uint64 internal constant EVE = THU_CLOSE + 5 hours; // 21:00 ET
     uint64 internal voidAfter;
+    uint96 internal budgetLow = 140e6;
+    uint96 internal budgetHigh = 250e6;
 
     function _launch(uint96 budget) internal returns (LMSRMarket[3] memory m) {
         int16[] memory e = new int16[](2);
@@ -130,7 +132,7 @@ contract DividendEveTest is PoolFixture {
     /// bob. A step of the token pays the opening prices, which nobody can push.
     function test_pushBeforeTheStep_losesMoney() public {
         uint256 snap = vm.snapshotState();
-        uint96[2] memory budget = [uint96(140e6), 250e6];
+        uint96[2] memory budget = [budgetLow, budgetHigh];
         for (uint256 i; i < 2; ++i) {
             Result memory quiet = _evening(budget[i], 80e16, Alice.Away, End.Step);
             vm.revertToState(snap);
@@ -150,7 +152,7 @@ contract DividendEveTest is PoolFixture {
     /// other side under its opening price and is paid that price, by bob and never by the pool.
     function test_limit_foreseenStep_paidByEarlierBuyers_neverByThePool() public {
         uint256 snap = vm.snapshotState();
-        uint96[2] memory budget = [uint96(140e6), 250e6];
+        uint96[2] memory budget = [budgetLow, budgetHigh];
         for (uint256 i; i < 2; ++i) {
             Result memory quiet = _evening(budget[i], 93e16, Alice.Away, End.Step);
             vm.revertToState(snap);
@@ -169,7 +171,7 @@ contract DividendEveTest is PoolFixture {
     /// the multiplier in the window: ORACLE_PAUSED.
     function test_pushBeforeAPause() public {
         uint256 snap = vm.snapshotState();
-        uint96[2] memory budget = [uint96(140e6), 250e6];
+        uint96[2] memory budget = [budgetLow, budgetHigh];
         for (uint256 i; i < 2; ++i) {
             Result memory quiet = _evening(budget[i], 80e16, Alice.Away, End.Pause);
             vm.revertToState(snap);
@@ -186,9 +188,9 @@ contract DividendEveTest is PoolFixture {
     /// prevents the one (the keeper sends it at 16:05:01), and the guardian must not use the other after a step.
     function test_push_expiredOrGuardianVoidAfterTheStep_stillPaysTheAverages() public {
         uint256 snap = vm.snapshotState();
-        Result memory e = _evening(140e6, 80e16, Alice.Pushes, End.Expired);
+        Result memory e = _evening(budgetLow, 80e16, Alice.Pushes, End.Expired);
         vm.revertToState(snap);
-        Result memory g = _evening(140e6, 80e16, Alice.Pushes, End.Guardian);
+        Result memory g = _evening(budgetLow, 80e16, Alice.Pushes, End.Guardian);
         _show("step, nobody settles, voidExpired", e);
         _show("step, guardian void", g);
         assertEq(e.reason, uint8(ISettlementOracle.VoidReason.NO_PRICE));
@@ -205,7 +207,7 @@ contract DividendEveTest is PoolFixture {
         int256 before = type(int256).min;
         for (uint256 i; i < 4; ++i) {
             voidAfter = wait[i];
-            Result memory r = _evening(140e6, 80e16, Alice.Pushes, End.PauseGuardian);
+            Result memory r = _evening(budgetLow, 80e16, Alice.Pushes, End.PauseGuardian);
             vm.revertToState(snap);
             _show(string.concat("pause, void after min ", vm.toString(wait[i] / 60)), r);
             assertEq(r.reason, uint8(ISettlementOracle.VoidReason.GUARDIAN));
@@ -222,9 +224,9 @@ contract DividendEveTest is PoolFixture {
         uint256 snap = vm.snapshotState();
         uint256[4] memory bobTo = [uint256(70e16), 80e16, 93e16, 97e16];
         for (uint256 i; i < 4; ++i) {
-            Result memory r = _evening(140e6, bobTo[i], Alice.Away, End.LatePause);
+            Result memory r = _evening(budgetLow, bobTo[i], Alice.Away, End.LatePause);
             vm.revertToState(snap);
-            Result memory opening = _evening(140e6, bobTo[i], Alice.Away, End.Step); // what the opening prices would pay
+            Result memory opening = _evening(budgetLow, bobTo[i], Alice.Away, End.Step); // what the opening prices would pay
             vm.revertToState(snap);
             _show(string.concat("late pause, bob to ", vm.toString(bobTo[i] / 1e16)), r);
             _show("    at the opening prices", opening);
@@ -232,5 +234,13 @@ contract DividendEveTest is PoolFixture {
             assertGt(r.bob, 0);
             assertLt(opening.bob, 0);
         }
+    }
+}
+
+/// @notice The same with markets of 3 and 5 USDG and a pool of 100.
+contract DividendEveSmallTest is DividendEveTest {
+    constructor() {
+        (BUDGET, SEED, MAX_BUDGET_BPS) = (4e6, 100e6, 500);
+        (budgetLow, budgetHigh) = (3e6, 5e6);
     }
 }
