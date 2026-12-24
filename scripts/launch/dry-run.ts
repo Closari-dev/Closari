@@ -28,6 +28,7 @@ import {
   lMSRMarketAbi,
   marketFactoryAbi,
   settlementOracleAbi,
+  timelock,
 } from "@closari/core";
 import {
   type Abi,
@@ -157,6 +158,8 @@ export type DryRun = {
   stopAfter?: number;
   /** A free port of this computer for the copy. */
   port?: number;
+  /** When the timelock gets its final delay: in the proposal that opens deposits, or in one of its own at the end. */
+  finalDelay?: "with-opening" | "later";
   print: (line: string) => void;
   writeRound?: WriteRound;
 };
@@ -487,6 +490,8 @@ export async function dryRun(options: DryRun): Promise<void> {
     // ------------------------------------------------------------------ somebody else's money
     const poolAt = { address: a.pool, abi: housePoolAbi } as const;
     const cap = BigInt(m.pool.depositCap);
+    const together = cap > 0n && options.finalDelay !== "later";
+    const inForce = `delay           ${timelock.duration(BigInt(together ? m.timelock.delaySeconds : m.timelock.launchDelaySeconds))}, the`;
     const stranger = synthetic(0xa4) as Address;
     /** Two fifths of the team's part, as far as the cap has room. */
     const brings = [
@@ -504,24 +509,6 @@ export async function dryRun(options: DryRun): Promise<void> {
       await refused("NotDepositor", ...comesIn(10_000_000n));
       expects(await bun("pool"), "are closed for everybody but the treasury");
     });
-    if (cap > 0n) {
-      await stage("Step 5: the owner opens deposits, and they open one hour later", async () => {
-        const { written } = await sign("--deposit-cap", String(cap / 1_000_000n));
-        expects(await bun("pool"), "THIS CAN CHANGE", "opens them up to");
-        await refused("NotDepositor", ...comesIn(10_000_000n));
-        await clock((await now()) + m.timelock.launchDelaySeconds + 1);
-        await second(written);
-        expects(await bun("post-config"), "no proposal is pending", "are open for everybody up to");
-      });
-      await stage("A stranger deposits, and not more than the cap allows", async () => {
-        const value = await client.readContract({ ...poolAt, functionName: "navDeposit" });
-        await refused("DepositCapReached", ...comesIn(cap - value + 1n));
-        const [address, abi, name, args, from] = comesIn(brings);
-        await act(address, abi, name, args, from);
-        aside(`the stranger has ${usdg(await sharesOf(stranger))} in shares, for ${usdg(brings)}`);
-        expects(await bun("pool"), "whose money", "belong to others", "nothing to do");
-      });
-    }
     await stage("A proposal that nobody can explain is found and cancelled", async () => {
       // With equal budgets for both phases there is no such step, and the final delay is as good a proposal.
       const raises = stocks.some(
@@ -534,10 +521,32 @@ export async function dryRun(options: DryRun): Promise<void> {
       await sign("--cancel", id);
       expects(await bun("post-config"), "no proposal is pending");
     });
-
+    if (cap > 0n) {
+      await stage("Step 5: the owner opens deposits, and they open one hour later", async () => {
+        const { written } = await sign(
+          ...["--deposit-cap", String(cap / 1_000_000n)],
+          ...(together ? ["--with-final-delay"] : []),
+        );
+        expects(await bun("pool"), "THIS CAN CHANGE", "opens them up to");
+        await refused("NotDepositor", ...comesIn(10_000_000n));
+        await clock((await now()) + m.timelock.launchDelaySeconds + 1);
+        await second(written);
+        const text = await bun("post-config");
+        expects(text, "no proposal is pending", "are open for everybody up to", inForce);
+      });
+      await stage("A stranger deposits, and not more than the cap allows", async () => {
+        const value = await client.readContract({ ...poolAt, functionName: "navDeposit" });
+        await refused("DepositCapReached", ...comesIn(cap - value + 1n));
+        const [address, abi, name, args, from] = comesIn(brings);
+        await act(address, abi, name, args, from);
+        aside(`the stranger has ${usdg(await sharesOf(stranger))} in shares, for ${usdg(brings)}`);
+        expects(await bun("pool"), "whose money", "belong to others", "nothing to do");
+      });
+    }
     await clock(session.openTs - LISTED_BEFORE_OPEN - 15 * 60);
     await stage("Step 7: the guardian resumes listing, and the feeds still stand", async () => {
-      await sign("--resume");
+      const { written } = await sign("--resume");
+      expects(written, inForce);
       await refused("ReferenceStale", a.factory, factoryAbi, "listDay", [anyToken, session.dayId]);
     });
 
@@ -806,10 +815,15 @@ export async function dryRun(options: DryRun): Promise<void> {
       await sign("--top-up", amount);
       expects(await bun("pool"), "nothing to do");
     });
-    await stage("The final delay: proposed, and executed one hour later", async () => {
-      const { written } = await sign("--final-delay");
-      await clock((await now()) + m.timelock.launchDelaySeconds + 1);
-      await second(written);
+    const last = together
+      ? "The final delay is in force since the pool was opened"
+      : "The final delay: proposed, and executed one hour later";
+    await stage(last, async () => {
+      if (!together) {
+        const { written } = await sign("--final-delay");
+        await clock((await now()) + m.timelock.launchDelaySeconds + 1);
+        await second(written);
+      }
       expects(await bun("post-config", "--delay", "final"), "no proposal is pending");
     });
     print("the whole launch went through on a copy of the live chain");
@@ -832,11 +846,10 @@ export async function dryRun(options: DryRun): Promise<void> {
 }
 
 const USAGE =
-  "usage: RPC_4663=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..10>] [--archive-limit <calls>] [--port <port>]";
-export function parseDryRun(
-  argv: readonly string[],
-): Pick<DryRun, "manifest" | "stopAfter" | "archiveLimit" | "port"> | string {
-  const o: Pick<DryRun, "manifest" | "stopAfter" | "archiveLimit" | "port"> = {};
+  "usage: RPC_4663=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..10>] [--archive-limit <calls>] [--port <port>] [--final-delay <with-opening|later>]";
+type Asked = Pick<DryRun, "manifest" | "stopAfter" | "archiveLimit" | "port" | "finalDelay">;
+export function parseDryRun(argv: readonly string[]): Asked | string {
+  const o: Asked = {};
   for (let i = 0; i < argv.length; i += 2) {
     const [option, value = ""] = [argv[i], argv[i + 1]];
     if (option === "--manifest" && value) o.manifest = value;
@@ -844,6 +857,8 @@ export function parseDryRun(
     else if (option === "--archive-limit" && /^\d{1,6}$/.test(value))
       o.archiveLimit = Number(value);
     else if (option === "--port" && /^[1-9]\d{3,4}$/.test(value)) o.port = Number(value);
+    else if (option === "--final-delay" && (value === "with-opening" || value === "later"))
+      o.finalDelay = value;
     else return USAGE;
   }
   return o;

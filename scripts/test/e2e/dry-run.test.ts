@@ -64,6 +64,7 @@ test(
       expect(log).toContain(words);
     // Every command says at its end whether all is well.
     expect(log).toContain("5 checks of the chain passed");
+    expect(log).toContain("$ bun run launch:batch --deposit-cap 10000 --with-final-delay");
     expect(log).toContain("not checked: staking is not live yet");
     expect(log).not.toContain("[PASS]");
     // The copied chain has seen no transaction.
@@ -150,13 +151,19 @@ test(
     const folder = mkdtempSync(join(tmpdir(), "closari-real-"));
     const path = join(folder, "manifest.json");
     writeFileSync(path, JSON.stringify(raw));
-    const { lines, failed, log } = await rehearse({ manifest: path, stopAfter: 5 });
+    const { lines, failed, log } = await rehearse({
+      manifest: path,
+      stopAfter: 5,
+      finalDelay: "later",
+    });
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
     expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(25);
     expect(log).toContain(`owner          ${raw.multisigs.owner.address}`);
     expect(log).toContain("if all 9 traded markets go against it");
     expect(log).toContain("$ bun run launch:batch --budgets launch");
+    expect(log).toContain("$ bun run launch:batch --final-delay");
+    expect(log).not.toContain("--with-final-delay");
     expect(log).toContain(`launch:manifest --check ${path}`);
     // Their manifest is not touched, and the real Safes have sent nothing.
     expect(readFileSync(path, "utf8")).toBe(JSON.stringify(raw));
