@@ -103,7 +103,7 @@ describe("settlement page", () => {
     const run = browserRun(await checkInBrowser(b, null));
     const [row] = marketFacts(b, run);
     expect([row?.kind, row?.edges.length]).toEqual(["Strike", 1]);
-    expect(row?.result).toMatch(/^Resolved: (Yes|No)$/);
+    expect(row?.result).toMatch(/^Resolved: (Yes, above|No, not above|No)/);
     expect(page(b)).toContain("Settlement price, token terms $190.15");
     expect(page(b)).not.toMatch(/Range|Bucket/);
   });

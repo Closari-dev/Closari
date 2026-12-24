@@ -5,11 +5,11 @@ import { expect, type Page, test } from "@playwright/test";
 import { type Address, createPublicClient, http, parseAbi } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
+import { base, SIZE } from "./template.ts";
 import { installWallet } from "./wallet-shim.ts";
 
 const RPC = "http://127.0.0.1:18707/rpc";
 const API = "http://127.0.0.1:18702";
-const SHARE = 1_000_000n;
 const visitor = privateKeyToAccount(generatePrivateKey());
 const chain = createPublicClient({ chain: foundry, transport: http(RPC), cacheTime: 0 });
 const abi = parseAbi(["function shares(address account, uint8 outcome) view returns (uint256)"]);
@@ -86,7 +86,7 @@ test("a stranger adds the network, gets test money, trades and sells; the pool a
   const t = ticket(page);
   await t.getByRole("button", { name: "Buy", exact: true }).click();
   await t.getByRole("button", { name: /^Yes/ }).click();
-  await t.getByLabel("Shares to buy").fill("10");
+  await t.getByLabel("Shares to buy").fill(SIZE.buy);
   const buy = t.getByRole("button", { name: "Review buy" });
   await expect(buy).toBeEnabled({ timeout: 30_000 });
   await buy.click();
@@ -94,17 +94,17 @@ test("a stranger adds the network, gets test money, trades and sells; the pool a
   await review.getByRole("button", { name: "Confirm buy" }).click();
   await confirmed(page, "Approve USDG");
   await confirmed(page, "Buy shares");
-  await expect(t).toContainText("Bought 10 Yes shares.");
+  await expect(t).toContainText(`Bought ${SIZE.buy} Yes shares.`);
 
   await t.getByRole("button", { name: "Sell", exact: true }).click();
   await t.getByRole("button", { name: /^Yes/ }).click();
-  await t.getByLabel("Shares to sell").fill("4");
+  await t.getByLabel("Shares to sell").fill(SIZE.part);
   const sell = t.getByRole("button", { name: "Review sell" });
   await expect(sell).toBeEnabled({ timeout: 30_000 });
   await sell.click();
   await review.getByRole("button", { name: "Confirm sell" }).click();
   await confirmed(page, "Sell shares");
-  await expect(t).toContainText("Sold 4 Yes shares.");
+  await expect(t).toContainText(`Sold ${SIZE.part} Yes shares.`);
 
   await page.goto("/portfolio");
   await expect(strip(page)).toBeVisible();
@@ -119,7 +119,7 @@ test("a stranger adds the network, gets test money, trades and sells; the pool a
   );
   await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
 
-  // The chain agrees: 6 shares of one TSLA market.
+  // The chain agrees: what is left, in one TSLA market.
   const listed = (await (await fetch(`${API}/v1/markets?ticker=TSLA`)).json()) as {
     data: { address: Address }[];
   };
@@ -133,7 +133,7 @@ test("a stranger adds the network, gets test money, trades and sells; the pool a
       }),
     ),
   );
-  expect(held.filter((x) => x > 0n)).toEqual([6n * SHARE]);
+  expect(held.filter((x) => x > 0n)).toEqual([base(SIZE.rest)]);
   // The second faucet request is answered with status 429, which a browser logs as an error.
   expect(errors.filter((e) => !/status of 429/.test(e))).toEqual([]);
   expect(

@@ -28,6 +28,7 @@ import { StreamHub } from "../../../api/src/stream.ts";
 import { pauseRelay, resumeRelay } from "../../../api/src/trade/relay-state.ts";
 import { setupChain } from "./chain-setup.ts";
 import { startGateway } from "./gateway.ts";
+import { LAUNCH, SMALL } from "./template.ts";
 
 export const ANVIL_PORT = 18701;
 export const API_PORT = 18702;
@@ -121,7 +122,7 @@ try {
     (a) => {
       anvil = a;
     },
-    { settledDay: true },
+    { settledDay: true, small: SMALL },
   );
   const expected = envFactory();
   if (getAddress(chain.factory) !== expected) {
@@ -174,6 +175,7 @@ try {
     RELAYER_PRIVATE_KEY: keyOf(3),
     RELAY_PUBLIC_TEST_ACCOUNTS: "true",
     GEOFENCE_MODE: "header",
+    ...(SMALL ? { RELAY_MIN_GROSS: String(LAUNCH.minGross) } : {}),
   };
   api = await startApi(baseEnv);
 
