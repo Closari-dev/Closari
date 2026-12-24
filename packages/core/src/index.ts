@@ -6,6 +6,7 @@ export * as geo from "./geo/index.ts";
 export { KILL_CRITERIA, THRESHOLDS_NOTE, type Threshold } from "./launch/kill-criteria.ts";
 export * as lmsr from "./lmsr/index.ts";
 export * as poolCopy from "./pool-copy.ts";
+export * as poolMath from "./pool-math.ts";
 export * as proof from "./proof/index.ts";
 export { hideUrl, safeErrorText } from "./safe-error.ts";
 export * as settlement from "./settlement/index.ts";

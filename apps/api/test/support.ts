@@ -29,6 +29,11 @@ export function stubChain(over: Partial<ApiChain> = {}): ApiChain {
       queueTail: 1n,
       queuedAssetsEstimate: 0n,
       owedTotal: 0n,
+      depositCap: 310_000_000_000n,
+      minRequest: 10_000_000n,
+      reservedCapBps: 5_000,
+      exitFeeCapBps: 100,
+      freezeFrom: null,
       limits: { maxBudgetBps: 75, maxReservedBps: 4_000, exitFeeBps: 25 },
     }),
     account: async () => ({

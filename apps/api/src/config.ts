@@ -1,3 +1,4 @@
+import { poolCopy } from "@closari/core";
 import {
   type AlertWebhooks,
   alertWebhooks,
@@ -39,6 +40,8 @@ export type ApiConfig = {
   relayPerConnectionDay: number;
   /** The least cost of a relayed buy before its fee, in USDG base units. */
   relayMinGross: bigint;
+  /** The least deposit into the pool of anybody but the team, in USDG base units. */
+  poolMinDeposit: bigint;
   relayDailyMax: number;
   relayMaxGas: bigint;
   relayDailyGasWei: bigint;
@@ -108,6 +111,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
     relayPerAccountDay: r.int("RELAY_PER_ACCOUNT_DAY", 20, 1),
     relayPerConnectionDay: r.int("RELAY_PER_CONNECTION_DAY", 100, 1),
     relayMinGross: r.big("RELAY_MIN_GROSS", 1_000_000n) ?? 1_000_000n,
+    poolMinDeposit: r.big("POOL_MIN_DEPOSIT", poolCopy.MIN_DEPOSIT) ?? poolCopy.MIN_DEPOSIT,
     relayDailyMax,
     relayMaxGas,
     // Default: every relay of a full day at the gas ceiling and a typical 1 gwei fee

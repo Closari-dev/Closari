@@ -61,9 +61,10 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
     );
   const US = { "x-closari-country": "US" };
   const BUY = { market: S.m0, owner: S.alice, outcome: 1, side: "buy", shares: "1000000" };
+  const DEPOSIT = { kind: "deposit", from: S.alice, assets: "100000000" };
   const RELAY = { intentId: `0x${"11".repeat(32)}`, signature: "0x12" };
 
-  test("blocked: buy build and relay, with the 451 body", async () => {
+  test("blocked: buy build, relay and pool deposit, with the 451 body", async () => {
     const a = app();
     const r1 = await post(a, "/v1/trades/build", BUY, US);
     expect(r1.status).toBe(451);
@@ -71,11 +72,12 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       error: {
         code: "GEO_BLOCKED",
         message:
-          "New positions cannot be opened from this jurisdiction through this API. Exits stay open.",
+          "New positions and pool deposits cannot be made from this jurisdiction through this API. Exits stay open.",
         details: { scope: "buy", reason: "country" },
       },
     });
     expect((await post(a, "/v1/trades/relay", RELAY, US)).status).toBe(451);
+    expect((await post(a, "/v1/pool/build", DEPOSIT, US)).status).toBe(451);
     // tRPC: the nearest code, with the API code and 451 in error.data.
     const tr = await post(a, "/trpc/trades.build", BUY, US);
     const body = (await tr.json()) as { error: { data: { apiCode: string; httpStatus: number } } };
@@ -83,7 +85,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
   });
 
   // Production runs strict: a visitor whose country nobody could tell keeps every exit.
-  test("strict: an unknown country is refused buys and relays, with the reason, and nothing else", async () => {
+  test("strict: an unknown country is refused buys, relays and pool deposits, with the reason, and nothing else", async () => {
     const a = app({ GEOFENCE_MODE: "strict" });
     for (const [i, country] of [null, "XX", ""].entries()) {
       const headers: Record<string, string> = {
@@ -94,6 +96,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
         ["/v1/trades/build", BUY, "buy"],
         ["/v1/trades/build", { ...BUY, mode: "direct" }, "buy"],
         ["/v1/trades/relay", RELAY, "relay"],
+        ["/v1/pool/build", DEPOSIT, "deposit"],
       ] as const) {
         const r = await post(a, path, body, headers);
         expect([r.status, await r.json()]).toEqual([
@@ -102,7 +105,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
             error: {
               code: "GEO_BLOCKED",
               message:
-                "Your country could not be determined, so new positions cannot be opened through this API. Exits stay open.",
+                "Your country could not be determined, so new positions and pool deposits cannot be made through this API. Exits stay open.",
               details: { scope, reason: "noCountry" },
             },
           },
@@ -114,7 +117,7 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       const open: [string, unknown][] = [
         ["/v1/claims/build", { account: S.bob }],
         ["/v1/pool/build", { kind: "withdrawInstant", owner: S.lp, shares: "1000000" }],
-        ["/v1/pool/build", { kind: "requestWithdraw", owner: S.lp, shares: "1000000" }],
+        ["/v1/pool/build", { kind: "requestWithdraw", owner: S.lp, shares: "10000000" }],
         ["/v1/pool/build", { kind: "claimWithdrawal", receiver: S.lp }],
       ];
       for (const [path, body] of open)
@@ -161,8 +164,11 @@ describe.skipIf(noPg())("geofence scope, rate limits and keys over HTTP", () => 
       mode: "header",
     });
     expect(String(g.data.note)).toContain("mitigation, not a defence");
-    // No deposit is built here for anybody, so none is in the scope (M9 H3).
-    expect(g.data.scope).toEqual(["trades.build for buys", "trades.relay"]);
+    expect(g.data.scope).toEqual([
+      "trades.build for buys",
+      "trades.relay",
+      "pool.build for deposits",
+    ]);
   });
 
   test("a header from an untrusted peer is ignored; strict mode blocks a missing header", async () => {

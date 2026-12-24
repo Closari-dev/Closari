@@ -48,6 +48,7 @@ describe("healthOf", () => {
     expect(health({ open: [critical("timelockProposed")] })).toBe("ok");
     expect(health({ open: [critical("guardianVoid")] })).toBe("ok");
     expect(health({ open: [critical("stepListEnded")] })).toBe("ok");
+    expect(health({ open: [critical("depositsClosed")] })).toBe("ok");
     expect(health({ open: [critical("timelockProposed"), critical("timelockNoDelay")] })).toBe(
       "timelockNoDelay",
     );

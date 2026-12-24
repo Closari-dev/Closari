@@ -46,6 +46,7 @@ export const CORE_EVENT_NAMES: Record<CoreName, readonly string[]> = {
     "WithdrawClaimed",
     "TransferBooked",
     "LimitsSet",
+    "DepositCapSet",
   ],
   router: [
     "Distributed",

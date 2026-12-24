@@ -104,6 +104,22 @@ export const ALERT_CODES = {
     action:
       "Compare the market and the hash with the void the team published, and if the team did not make it, treat the guardian's keys as stolen and replace them before the next listing.",
   },
+  depositsClosed: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "Deposits into the pool were closed in the last 24 hours. The guardian can do that at once, without a proposal. Withdrawals are not touched.",
+    action:
+      "Check that the team did it, and look for a proposal in the timelock that sets the deposit cap, because it would open deposits again when it is executed; if the team did not do it, treat the guardian's keys as stolen.",
+  },
+  depositCapSet: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The most that the pool may be worth with a new deposit was changed in the last 24 hours.",
+    action:
+      "Compare the cap in the alert with the proposal that the team signed, and close deposits with the guardian if it is another one.",
+  },
   dayVoid: {
     severity: "warn",
     raisedBy: ["keeper"],

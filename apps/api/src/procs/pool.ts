@@ -1,11 +1,13 @@
-import { calendar, poolCopy } from "@closari/core";
+import { calendar, poolCopy, poolMath } from "@closari/core";
 import { tsParam } from "@closari/db";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
+import { dayBudget, depositState, disclosureNow } from "../trade/deposits.ts";
 import { ok, proc } from "./registry.ts";
 
 const E6 = 1_000_000n;
 const DAY = 86_400;
+const ENTRY_SAMPLE = 100n * E6;
 type Snap = {
   nav_instant: string;
   nav_deposit: string;
@@ -23,12 +25,13 @@ export const poolGet = proc({
   path: "/pool",
   cls: "read",
   description:
-    "Free cash, reserved, both NAVs and NAV per share, limits, the queue, past changes in NAV per share over stated windows (never annualised), the pool return of the last 7 and 30 days between moments when every traded market was settled, the most the pool can lose on the newest listed day, who funds the pool and the timelock delay in force",
+    "Free cash, reserved, both NAVs and NAV per share, limits, the queue, past changes in NAV per share over stated windows (never annualised), the pool return of the last 7 and 30 days between moments when every traded market was settled, the price of a share at the launch and now, the most the pool can lose on the newest listed day, whether it takes deposits, up to which cap, from which amount on and from when they freeze, what a depositor has to read before a deposit, and the timelock delay in force",
   input: z.object({}),
   async run(ctx) {
     const sql = ctx.deps.sql;
-    const [p, minDelay, depositor] = await Promise.all([
+    const [p, head, minDelay, depositor] = await Promise.all([
       ctx.deps.chain.pool(),
+      ctx.deps.chain.head(),
       ctx.deps.chain.minDelay().catch(() => null),
       ctx.deps.chain.depositor().catch(() => null),
     ]);
@@ -115,13 +118,24 @@ export const poolGet = proc({
           }
         : null;
     };
+    /** The earliest such moment: the launch, right after the opening deposit. */
+    const [opened] = await sql<{ nav: string; supply: string; ts: string; block: string }[]>`
+      select nav_instant::text as nav, total_supply::text as supply, ts, read_block::text as block
+      from pool_snapshots
+      where not missing and traded_live = 0 and total_supply > 0 and nav_instant > 0
+      order by ts, read_block limit 1`;
+    const launch = opened
+      ? {
+          nav: BigInt(opened.nav),
+          supply: BigInt(opened.supply),
+          ts: enc.ts(opened.ts) as number,
+          block: BigInt(opened.block),
+        }
+      : null;
     const now = ctx.deps.now();
     const last = await settledAt(now);
-    const returnOver = async (days: number) => {
-      const start = now - days * DAY;
-      const from = await settledAt(start);
-      // Without such a moment before the window and one inside it there is nothing to measure.
-      if (!from || !last || last.ts <= start) return null;
+    const returnBetween = (from: typeof launch) => {
+      if (!from || !last || last.ts <= from.ts) return null;
       // The contract prices a deposit by navDeposit, so a booking is priced by it too.
       const part = withoutBookings(from.block, last.block, "nav_deposit");
       if (!part) return null;
@@ -132,6 +146,18 @@ export const poolGet = proc({
         bps: Number(((last.nav * from.supply * part.num - base) * 10_000n) / base),
       };
     };
+    // Without such a moment before the window and one inside it there is nothing to measure.
+    const returnOver = async (days: number) => {
+      const start = now - days * DAY;
+      const from = await settledAt(start);
+      return !last || last.ts <= start ? null : returnBetween(from);
+    };
+    const entry = poolMath.depositQuote(p, ENTRY_SAMPLE);
+    const launchPrice = launch && nps(launch.nav, launch.supply);
+    const [deposits, budget] = await Promise.all([
+      depositState(sql, p, head.timestamp),
+      dayBudget(sql),
+    ]);
     const [day] = await sql<{ day_id: number; n: string; budget: string }[]>`
       select day_id, count(*)::text as n, sum(budget)::text as budget from markets
       where day_id = (select max(day_id) from markets) group by day_id`;
@@ -151,6 +177,8 @@ export const poolGet = proc({
         queuedShares: enc.big(p.queuedShares),
         estimate: enc.big(p.queuedAssetsEstimate),
         owedTotal: enc.big(p.owedTotal),
+        /** The least worth of a request; null: not read. */
+        minRequest: p.minRequest === null ? null : p.minRequest.toString(),
       },
       changes: {
         days7: await at("7 days"),
@@ -161,13 +189,42 @@ export const poolGet = proc({
       poolReturn: {
         days7: await returnOver(7),
         days30: await returnOver(30),
+        sinceLaunch: returnBetween(launch),
         note: "measured between two moments when every traded market was settled, without USDG that the depositor booked for no new shares; not annualised and not a forecast",
       },
       // A market costs the pool its budget at most, so a day costs it at most the budgets of that day's markets.
       dayLoss: day
         ? { date: calendar.isoOf(day.day_id), markets: Number(day.n), budget: day.budget }
         : null,
-      // The contract refuses a deposit from any other address. Null: the read failed.
+      sharePrice: {
+        launch: launchPrice?.toString() ?? null,
+        launchAt: launch?.ts ?? null,
+        now: enc.big(nowI),
+        changeBps:
+          launch && launchPrice && nowI !== null
+            ? change(nowI, launchPrice, withoutBookings(launch.block, p.block, "nav_instant"))
+                .changeBps
+            : null,
+        note: "USDG per share, at the value for withdrawals and before the exit fee; the change leaves out USDG that the team booked for no new shares; not annualised and not a forecast",
+      },
+      deposits: {
+        status: deposits.status,
+        cap: deposits.cap === null ? null : deposits.cap.toString(),
+        room: deposits.room === null ? null : deposits.room.toString(),
+        min: ctx.deps.cfg.poolMinDeposit.toString(),
+        freezeFrom: deposits.freezeFrom,
+        reopensAfter: deposits.reopensAfter,
+        dayBudget: budget === null ? null : budget.toString(),
+        /** What 100 USDG would be worth right after a deposit now: less while open trades stretch the price. */
+        entry: {
+          assets: ENTRY_SAMPLE.toString(),
+          worth: entry.worth.toString(),
+          costBps: entry.costBps,
+          fair: entry.fair,
+        },
+      },
+      disclosure: disclosureNow(p, budget, minDelay),
+      // The team's own address, which the cap does not bind. Null: the read failed.
       funding: { depositor, note: poolCopy.POOL_FUNDING },
       timelock: { minDelaySeconds: minDelay },
     });

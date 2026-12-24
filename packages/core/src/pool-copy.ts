@@ -24,15 +24,35 @@ export function dailyUse(dayBudget: bigint | string | null): string {
     dayBudget === null
       ? "The markets use a part of the pool every trading day, whatever its size; how much could not be read now."
       : `The markets use up to ${usdgText(BigInt(dayBudget))} USDG a day of the pool, whatever its size.`;
-  return `${amount} Raising the budgets raises the risk; that takes the timelock.`;
+  return `${amount} The rest lies unused in the contracts and brings in nothing.`;
 }
-/** Nobody at Closari: the issuer of USDG can pause the token or freeze a wallet (README, "Honest boundaries"). */
+/** Not "nobody can stop withdrawals": free cash, the settlement and the issuer of USDG can. */
 export const CLOSING =
-  "The team can close deposits at once. Nobody at Closari can stop withdrawals.";
+  "The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free cash in the pool, and a queued one waits until the day's traded markets are settled. The issuer of USDG can freeze the pool's address.";
+/** Deposits are priced at the open markets' best case, withdrawals at their worst (poolMath.depositQuote). */
+export const ENTRY_COST =
+  "A deposit can be worth less right after it is made, while trades are open. The best time is after the day's settlement.";
+/** For one amount: what its shares are worth right after the deposit, in USDG base units. */
+export const entryText = (worth: bigint | string): string =>
+  `Right after the deposit your shares would be worth ${usdgText(BigInt(worth))} USDG.`;
+/** The same with what it costs, for a deposit that costs more than its limit. */
+export const entryCostText = (q: { worth: bigint; cost: bigint; costBps: number }): string =>
+  `${entryText(q.worth)} That is ${usdgText(q.cost)} USDG (${(q.costBps / 100).toFixed(2)}%) less than you pay, because open trades stretch the pool's price. It settles minutes after the bell.`;
+/** Before a deposit that costs more than 1% at once and at most 3%: the depositor has to agree to it. */
+export const confirmEntryText = (q: { worth: bigint; cost: bigint }): string =>
+  `${entryText(q.worth)} ${usdgText(q.cost)} USDG go to those who are in the pool already. If you wait until after the day's settlement, a deposit does not have this cost.`;
+/** Above 3%. `reopensAt`: when the day is settled, in words, for example "16:05 ET"; null when not known. */
+export const refusedEntryText = (reopensAt: string | null): string =>
+  `Open trades stretch the pool's price: this deposit would cost more than 3% at once. Try again after ${reopensAt ?? "the day's settlement"}${reopensAt ? ", when the day is settled" : ""}.`;
 export const FREEZE_RULE =
   "Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.";
 export const QUEUE_RULE =
   "A queued withdrawal has no fee and cannot be cancelled. It is paid, oldest first, when the day's traded markets are settled, or once 24 hours have passed and no traded market is open, as far as the pool's free cash covers it.";
+/** `minRequest`: the pool's MIN_REQUEST in USDG base units; null when not read. */
+export function smallHolding(minRequest: bigint | string | null): string {
+  const less = minRequest === null ? "a small amount" : `${usdgText(BigInt(minRequest))} USDG`;
+  return `Shares worth less than ${less} cannot be queued. When others have queued so much that the queue takes all of the free cash, whoever holds less has to wait until the evening's last settlement.`;
+}
 /** Beside the tick. */
 export const ACCEPT_RISK = "I have read this. I can lose all of the money that I deposit.";
 
@@ -42,14 +62,26 @@ export function dayLimit(bps: number | null): string {
     ? "The contract limits what the open markets can use of the pool together; the limit could not be read now."
     : `The open markets together can use at most ${bps / 100}% of the pool.`;
 }
-/** `delaySeconds`: the timelock's minDelay(); null when not read. */
-export function changesText(delaySeconds: number | null): string {
-  const what = "The team can change limits, budgets and price feeds";
-  if (delaySeconds === null)
-    return `${what} after it announces the change; how long it has to wait could not be read now.`;
-  return delaySeconds === 0
-    ? `${what} at once: there is no delay now.`
-    : `${what} ${durationText(delaySeconds)} after it announces the change.`;
+/** What the team can do with notice, and what a thief of its keys could. `delaySeconds`: the timelock's minDelay();
+ *  `exitFeeCapBps` and `reservedCapBps`: the pool's EXIT_FEE_BPS_CAP and MAX_RESERVED_BPS_CAP. Null: not read. */
+export function changesText(
+  f: Pick<DisclosureFigures, "delaySeconds" | "exitFeeCapBps" | "reservedCapBps">,
+): string {
+  const when =
+    f.delaySeconds === null
+      ? "With a notice that could not be read now"
+      : f.delaySeconds === 0
+        ? "At once, for there is no delay now,"
+        : `With ${durationText(f.delaySeconds)} of notice`;
+  const fee =
+    f.exitFeeCapBps === null
+      ? "raise the exit fee"
+      : `raise the exit fee to ${f.exitFeeCapBps / 100}%`;
+  const part =
+    f.reservedCapBps === null
+      ? "a large part of the pool"
+      : `up to ${f.reservedCapBps / 100}% of the pool`;
+  return `${when} the team can raise the budgets, choose another price source and ${fee}. If the team's keys were stolen, ${part} could be at risk in one day.`;
 }
 
 /** The least deposit of anybody but the team, in USDG base units. A rule of the API and the site, not of the contract; the
@@ -70,13 +102,16 @@ export function minimumsText(
 }
 
 /** Raise it when a point changes its meaning, so that a kept consent can be told from one to the new text. */
-export const DISCLOSURE_VERSION = "2026-12-24";
+export const DISCLOSURE_VERSION = "2026-12-24.2";
 export type PoolDisclosure = { version: string; points: string[]; accept: string };
 /** The figures in force; null for each one that could not be read, and then the text says so. */
 export type DisclosureFigures = {
   dayBudget: bigint | string | null;
   maxReservedBps: number | null;
   delaySeconds: number | null;
+  exitFeeCapBps: number | null;
+  reservedCapBps: number | null;
+  minRequest: bigint | string | null;
 };
 export const poolDisclosure = (f: DisclosureFigures): PoolDisclosure => ({
   version: DISCLOSURE_VERSION,
@@ -85,11 +120,13 @@ export const poolDisclosure = (f: DisclosureFigures): PoolDisclosure => ({
     SIMULATION,
     dailyUse(f.dayBudget),
     dayLimit(f.maxReservedBps),
-    changesText(f.delaySeconds),
+    changesText(f),
+    ENTRY_COST,
     CONTRACT_REVIEW,
     CLOSING,
     FREEZE_RULE,
     QUEUE_RULE,
+    smallHolding(f.minRequest),
   ],
   accept: ACCEPT_RISK,
 });

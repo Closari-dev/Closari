@@ -1,6 +1,6 @@
 import { poolCopy } from "@closari/core";
 import { z } from "zod";
-import { GEO_OPEN_NOTE, NEXT_STEPS } from "../copy.ts";
+import { DEPOSIT_ON_SITE, GEO_OPEN_NOTE, NEXT_STEPS } from "../copy.ts";
 import { defineTool, READ, WRITE } from "./define.ts";
 
 const none = z.object({});
@@ -14,7 +14,7 @@ export const getPool = defineTool({
     // Read from the chain by the API. An API without the field, or a failed read, gives no number.
     const t = (r.data as { timelock?: { minDelaySeconds?: unknown } | null }).timelock;
     const delay = typeof t?.minDelaySeconds === "number" ? t.minDelaySeconds : null;
-    const summary = `House pool state. ${poolCopy.POOL_FUNDING} ${poolCopy.delayText(delay)} ${poolCopy.CONTRACT_REVIEW}`;
+    const summary = `House pool state. ${poolCopy.POOL_FUNDING} ${DEPOSIT_ON_SITE} ${poolCopy.LOSE_ALL} ${poolCopy.SIMULATION} ${poolCopy.delayText(delay)} ${poolCopy.CONTRACT_REVIEW}`;
     return { summary, data: r.data, meta: r.meta };
   },
 });

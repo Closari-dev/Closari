@@ -194,6 +194,33 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
     expect(await open()).toEqual([]);
   });
 
+  test("a new deposit cap is told once and for a day; a closing is critical, whoever made it", async () => {
+    const head = (await ix.reader.block(BigInt(S.lastBlock))).timestamp;
+    const event = (n: number, cap: string, ago: number) =>
+      t.sql`insert into config_events (tx, log_index, block, block_hash, ts, contract, kind, args)
+        select decode(lpad(to_hex(${n}::int), 64, '0'), 'hex'), 0, ${n}, block_hash,
+          to_timestamp(${String(head - ago)}::double precision), contract, 'DepositCapSet',
+          ${JSON.stringify({ cap })}::text::jsonb from config_events limit 1`;
+    const key = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
+    await event(700_001, "10000000000", 60);
+    await cheap.run(ix);
+    expect(await open()).toEqual([`depositCapSet:${key(700_001)}:warn`]);
+    const [row] = await t.sql`select msg from alerts where code = 'depositCapSet'`;
+    expect(row?.msg).toContain("worth up to 10000 USDG");
+    await event(700_002, "0", 30);
+    await cheap.run(ix);
+    await cheap.run(ix);
+    expect(await open()).toEqual([
+      `depositCapSet:${key(700_001)}:warn`,
+      `depositsClosed:${key(700_002)}:critical`,
+    ]);
+    expect(posts.filter((p) => p.alert === `depositsClosed:${key(700_002)}`)).toHaveLength(1);
+    await t.sql`update config_events set ts = ts - interval '1 day' where kind = 'DepositCapSet'`;
+    await cheap.run(ix);
+    expect(await open()).toEqual([]);
+    await t.sql`delete from config_events where kind = 'DepositCapSet'`;
+  });
+
   test("void rates and the safety stops from settled days", async () => {
     await t.sql`insert into settlements (token, day_id, kind, day_void, final)
       select ${bytes(S.token)}, d, 0, case when d >= ${S.day + 3}::int then 6 else 0 end, true

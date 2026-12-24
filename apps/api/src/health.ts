@@ -9,10 +9,11 @@ export const HEAD_OLD_S = 120;
 export const INDEX_OLD_S = 300;
 
 /** Critical for whoever reads them once, and open for the 48 hours that a planned change waits, for a day after a void by the
- *  guardian, or until somebody has looked up a stock's ex-days: a check that fails all that time would hide a real fault. They have their own post, and stand in `alerts.open`. */
+ *  guardian or a closing of the deposits, or until somebody has looked up a stock's ex-days: a check that fails all that time would hide a real fault. They have their own post, and stand in `alerts.open`. */
 const NEWS: ReadonlySet<string> = new Set<AlertCode>([
   "timelockProposed",
   "guardianVoid",
+  "depositsClosed",
   "stepListEnded",
 ]);
 

@@ -234,6 +234,20 @@ export async function lateSettlementData(ix: IndexerCtx) {
   }));
 }
 
+/** Every change of the pool's deposit cap, in order. */
+export async function depositCapData(ix: IndexerCtx) {
+  const rows = await q<{ cap: string; tx: Buffer; ts: string }>(
+    ix,
+    dsql`select args->>'cap' as cap, tx, extract(epoch from ts)::bigint::text as ts
+         from config_events where kind = 'DepositCapSet' order by block, log_index`,
+  );
+  return rows.map((r) => ({
+    cap: BigInt(r.cap),
+    tx: `0x${r.tx.toString("hex")}`,
+    ts: Number(r.ts),
+  }));
+}
+
 export async function guardianVoidData(ix: IndexerCtx) {
   const rows = await q<{ market: string; reason: string; tx: Buffer; ts: string }>(
     ix,
