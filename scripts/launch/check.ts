@@ -12,7 +12,14 @@ import { hideUrl, housePoolAbi, steps, strikes } from "@closari/core";
 import { createPublicClient, http, isAddressEqual, type PublicClient } from "viem";
 import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
 import { type Repository, readRepository } from "./deploy.ts";
-import { capProblem, openingCommand } from "./deposit-cap.ts";
+import {
+  apiOf,
+  capProblem,
+  disclosureProblem,
+  GET,
+  type Get,
+  openingCommand,
+} from "./deposit-cap.ts";
 import { buildFolder, buildPlain } from "./forge.ts";
 import type { CompleteManifest } from "./input.ts";
 import { licenceHeaders, licenceProblem, licenceText, readFrozen, sourcesHash } from "./licence.ts";
@@ -228,6 +235,16 @@ async function measure(
   }
 }
 
+/** A closed pool is no fault, whether the manifest wants it or the owner has not opened it yet. */
+export function closedFinding(cap: bigint | null, wanted: bigint): Pick<Finding, "notice"> {
+  if (cap !== 0n) return {};
+  return wanted === 0n
+    ? { notice: "they are closed, as the manifest says" }
+    : {
+        notice: `they are closed. Once the pool page has been looked at and the legal yes is there: ${openingCommand(wanted)}`,
+      };
+}
+
 /** The contracts, the settings and the money. */
 export async function chainFindings(
   open: Open,
@@ -236,6 +253,7 @@ export async function chainFindings(
 ): Promise<Finding[]> {
   const { client, manifest: m, deployment, mode, url } = open;
   const { addresses: a, staking } = deployment;
+  let cap: bigint | null = null;
   return [
     await measure("contracts", "tooling", async () => {
       await buildPlain(mode, url, () => {});
@@ -264,11 +282,11 @@ export async function chainFindings(
       ...(await measure("deposits", "team", async () => {
         const { pool } = await readState(open, false);
         const wanted = BigInt(m.pool.depositCap);
-        return wanted > 0n && pool.cap === 0n
-          ? `they are closed, and the manifest opens them up to ${usdg(wanted)}: ${openingCommand(wanted)}, and one hour later its second step. To launch with a closed pool, say so in the manifest: pool.depositCap "0"`
-          : capProblem(pool.cap, wanted);
+        cap = pool.cap;
+        return capProblem(pool.cap, wanted);
       })),
-      ...(m.pool.depositCap === "0" ? { notice: "they are closed, as the manifest says" } : {}),
+      // Markets do not wait for deposits.
+      ...closedFinding(cap, BigInt(m.pool.depositCap)),
     },
     await measure("markets", "tooling", () => marketsProblem(client, m)),
   ];
@@ -324,18 +342,16 @@ export async function secondRpcProblem(
   return x.hash === y.hash ? null : `the two providers disagree about block ${blockNumber}`;
 }
 
-type Get = (url: string) => Promise<Response>;
 type Json = Record<string, unknown>;
 /** What the public pages and answers say, seen from here. */
 export async function serviceFindings(
   m: CompleteManifest,
   chain: { freeCash: () => Promise<bigint> },
-  get: Get = (url) => fetch(url, { signal: AbortSignal.timeout(20_000), redirect: "manual" }),
+  get: Get = GET,
 ): Promise<Finding[]> {
-  const { site, api, mcp } = m.service.domains;
+  const { site, mcp } = m.service.domains;
   const answer = async (path: string): Promise<{ data: Json; meta: Json }> => {
-    // On the shared host the API is a folder of the site.
-    const url = `https://${api}${api === site ? "/api" : ""}/v1${path}`;
+    const url = `${apiOf(m.service.domains)}${path}`;
     const response = await get(url);
     if (response.status !== 200) throw new Error(`${url} answers ${response.status}`);
     return (await response.json()) as { data: Json; meta: Json };
@@ -375,6 +391,13 @@ export async function serviceFindings(
         ? null
         : `it says that the pool has ${data.freeCash} of free cash, and the chain says ${cash}`;
     }),
+    ...(m.pool.depositCap === "0"
+      ? []
+      : [
+          await measure("risks for depositors", "tooling", () =>
+            disclosureProblem(m.service.domains, depositorOf(m), get),
+          ),
+        ]),
     await measure("launch date", "tooling", async () => {
       const { data } = await answer("/stats");
       return data.from === m.launchDate && data.phase === "launched"

@@ -20,16 +20,18 @@ import {
   parseBatchArgs,
   TEST_DEPOSIT,
 } from "./batch.ts";
-import type { CapProposal } from "./deposit-cap.ts";
+import { confirm } from "./deploy.ts";
+import { type CapProposal, disclosureProblem, GET, type Get } from "./deposit-cap.ts";
 import { FILES, notedPath, titleOf } from "./files.ts";
 import { forgeTest } from "./forge.ts";
+import { depositorOf } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { capProposals } from "./pool-level.ts";
 import { noteProposal, pendingLine } from "./post-config.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 import { operations, type Pending, stillPending } from "./proposals.ts";
 import { hashLines, readSafe } from "./safe-tx.ts";
-import { complain, say } from "./terminal.ts";
+import { ask, complain, say } from "./terminal.ts";
 import { makeTry, parseTry } from "./try-safe.ts";
 import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
 import { amount, inWords, usdg } from "./words.ts";
@@ -192,11 +194,28 @@ export function closing(
   };
 }
 
+/** What the outside answers: a person, and the services. */
+export type Outside = { ask: (question: string) => string | null; get: Get };
+/** What has to be so before the owner signs that deposits open, and a person's word that somebody has looked. */
+async function beforeOpening({ manifest: m, mode }: Open, { ask, get }: Outside): Promise<void> {
+  const { site } = m.service.domains;
+  // A rehearsal's pool is on a copy of the chain, which no service watches.
+  const problem =
+    mode === "live" ? await disclosureProblem(m.service.domains, depositorOf(m), get) : null;
+  if (problem) throw new Error(`the pool does not open before its risks are shown: ${problem}`);
+  confirm(
+    site,
+    ask,
+    `One hour after the owner has signed, anybody can open the pool for everybody. Has somebody looked at the pool page with its risks at https://${site}, on mainnet? Is there a legal yes?`,
+  );
+}
+
 export async function makeBatch(
   asked: Kind,
   path: string | undefined,
   print: (line: string) => void,
   now = Date.now(),
+  outside: Outside = { ask, get: GET },
 ): Promise<{ batch: Batch; files: string[] }> {
   const open = await openDeployment(path, print);
   const { manifest, hash, client, deployment, block, mode, url, recordPath, recordFile } = open;
@@ -220,6 +239,7 @@ export async function makeBatch(
   for (const p of pending) print(pendingLine(p));
   const problem = outOfOrder(kind, chain, pending);
   if (problem) throw new Error(problem);
+  if (kind.name === "deposit-cap") await beforeOpening(open, outside);
   if (kind.name === "skip") await checkNotListed(open, kind.ticker, daysOf(kind));
   const voided = kind.name === "void" ? await readMarkets(open, kind.markets) : null;
   const batch = buildBatch(kind, manifest, addresses, hash, chain);

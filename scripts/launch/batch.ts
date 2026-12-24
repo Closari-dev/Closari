@@ -720,7 +720,7 @@ export function buildBatch(
     ...(kind.name === "deposit-cap"
       ? [
           `CHECK THE AMOUNT: everybody can then deposit until the pool is worth ${usdg(kind.cap)}. The team's part counts: the pool is worth ${usdg(chain.pool.navDeposit)} now.`,
-          "Before the second step: is the page with the risks live, and are deposits blocked where they have to be?",
+          "One hour after it is signed anybody can execute it. If something is not right by then: --cancel, by the guardian.",
         ]
       : []),
     ...(groups.flat().some(({ to }) => isAddressEqual(to, a.allowList))

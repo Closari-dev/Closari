@@ -44,7 +44,6 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_4663"` i
    | `--pause` | guardian | its signers 2 and 3 |
    | `--setup` | owner | its signers 2 and 3 |
    | `--test-deposit` (10 USDG), then `--test-withdrawal` | treasury | two for the one, two for the other, so that all three have signed once |
-   | `--deposit-cap 10000`, after the test withdrawal | owner | its signer 1 and one of the other two |
 
    The numbers are the order in the manifest. Signer 1 of the owner and signer 1 of the guardian are signers of the treasury too, and prove their key there. Is that different in your manifest: spread the signatures so that every name has signed once. **Somebody cannot sign: stop before `--fund`.** Only 10 USDG are at risk then. The way out is a new deploy with new deployers and new multisigs.
 
@@ -134,15 +133,11 @@ All signed by the **treasury** (or by the manifest's depositor). In this order; 
 1. `bun run launch:batch --test-deposit`: 10 of the 100 USDG go in, signed by two of the three. Look at the treasury's pool shares: 9.999.
 2. `bun run launch:batch --test-withdrawal`: about half comes back, 4.99 USDG. The third signer is one of the two who sign it. The way out works.
 
-3. **Propose to open deposits:** `bun run launch:batch --deposit-cap 10000`, signed by the **owner**, signer 1 and one of the others. It opens nothing yet. One hour later anybody can execute it, and that hour runs while you do the next points and step 6. The setup leaves deposits closed on purpose: nobody comes in before the treasury has seen that money goes in and out again.
-
-   *Does the manifest say `"depositCap": "0"`?* Then the pool stays closed, there is no such file, and everything else goes on. Days later it is opened in the same way, after the manifest has got the cap.
-
    **Stop here and count:** has every signer of all three multisigs signed once today? Only then go on.
-4. **Only now** the rest of the USDG goes from your wallet to the treasury multisig, with an ordinary "Send". The multisig is not a contract of ours: here "Send" is right.
-5. `bun run launch:batch --fund`: the rest of the opening amount.
-6. `bun run launch:batch --bounties`: 5 USDG for whoever lists and settles. A day of three stocks pays 0.12. This money cannot be taken out again.
-7. `bun run launch:post-config` again. Until point 3 is executed it names that one proposal as pending.
+3. **Only now** the rest of the USDG goes from your wallet to the treasury multisig, with an ordinary "Send". The multisig is not a contract of ours: here "Send" is right.
+4. `bun run launch:batch --fund`: the rest of the opening amount.
+5. `bun run launch:batch --bounties`: 5 USDG for whoever lists and settles. A day of three stocks pays 0.12. This money cannot be taken out again.
+6. `bun run launch:post-config` again. It says that deposits are closed: nobody but the treasury can deposit yet.
 
 *Good:* the pool is worth 100 USDG, "nothing to do: the pool holds 100 USDG, and 69 USDG are enough". *Undo:* `--withdraw <shares>`, and `bun run launch:pool` afterwards, which says whether the next day can still be listed. Everything: see Emergency.
 
@@ -152,9 +147,16 @@ The host's steps 7 to 10 in infra/README.md: factory address and start block, `s
 
 *Good:* `/api/v1/status` starts with `"health":"ok"`. The pages say that trading ends when the session opens, what a depositor can lose, and that there was no external review. *Undo:* `switch-to-devnet.sh`.
 
-**Now open deposits:** the `cast send` line that `--deposit-cap` printed, by anybody, at the earliest one hour after the proposal. Look at the pool page first: the risks stand above the form, and a visitor from a blocked country cannot deposit there. The contract itself knows no countries. Then `bun run launch:post-config`.
+**Now open deposits for everybody.** Only after the switch, and only with the legal yes. In this order:
 
-*Good:* "deposits        are open for everybody up to 10,000 USDG in all", and no proposal is pending. *Undo:* `bun run launch:batch --close-deposits`, signed by the **guardian**, at once. Something is not right yet: leave the proposal, or cancel it. But as long as it waits, anybody can execute it.
+1. Look at the pool page on mainnet, on a phone too: the risks stand above the form, and the box has to be ticked. A visitor from a blocked country cannot deposit there. The contract itself knows neither risks nor countries.
+2. `bun run launch:batch --deposit-cap 10000`, signed by the **owner**, best by signer 1 and one of the others. The command asks the API whether it has the risks in this commit's words, and asks you to type the site's name.
+3. One hour later the `cast send` line that it printed, by anybody. As long as the proposal waits, `--resume` is refused.
+4. `bun run launch:post-config`.
+
+*Good:* "deposits        are open for everybody up to 10,000 USDG in all", and no proposal is pending. *Undo:* `bun run launch:batch --close-deposits`, signed by the **guardian**, at once. It cancels the proposal too, if it still waits.
+
+**No legal yes, or it is after 18:30 ET?** Leave it out and go on with step 7: nothing waits for it, and the markets do not need it. The pool opens on another day with the same four points. Does the manifest say `"depositCap": "0"`: then the pool is meant to stay closed, and the cap goes into the manifest first.
 
 ## 7. Open
 

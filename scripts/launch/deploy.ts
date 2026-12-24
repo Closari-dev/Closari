@@ -202,8 +202,8 @@ export function confirmation(run: {
   return `${run.local ? "rehearse: " : ""}${what} to 4663 from ${run.sender}${start}`;
 }
 
-export function confirm(phrase: string, ask: Io["ask"]): void {
-  if (ask(`This cannot be undone. To go on, type: ${phrase}`)?.trim() !== phrase)
+export function confirm(phrase: string, ask: Io["ask"], why = "This cannot be undone."): void {
+  if (ask(`${why} To go on, type: ${phrase}`)?.trim() !== phrase)
     throw new Error("not confirmed: nothing was sent");
 }
 

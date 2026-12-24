@@ -2,9 +2,43 @@
 // `depositCap` at most; 0 is closed, and the pool is deployed closed. The timelock sets the cap, and the guardian can close.
 //
 // More money in the pool changes nothing else: the budgets stay what the manifest says until the owner changes them.
-import { housePoolAbi, timelock } from "@closari/core";
+import { housePoolAbi, poolCopy, timelock } from "@closari/core";
 import { type Address, decodeFunctionData, type Hex, isAddressEqual } from "viem";
 import { DEAD_SHARES, usdg } from "./pool.ts";
+
+export type Get = (url: string) => Promise<Response>;
+export const GET: Get = (url) =>
+  fetch(url, { signal: AbortSignal.timeout(20_000), redirect: "manual" });
+/** On the shared host the API is a folder of the site. */
+export const apiOf = ({ site, api }: { site: string; api: string }): string =>
+  `https://${api}${api === site ? "/api" : ""}/v1`;
+/**
+ * Do the services tell a depositor the risks, in this commit's words, before the pool opens? The site takes them from the same
+ * place. The contract knows neither the risks nor countries. Null when they do.
+ */
+export async function disclosureProblem(
+  domains: { site: string; api: string },
+  depositor: Address,
+  get: Get = GET,
+): Promise<string | null> {
+  const url = `${apiOf(domains)}/pool`;
+  try {
+    const response = await get(url);
+    if (response.status !== 200) return `${url} answers ${response.status}`;
+    const { data, meta } = (await response.json()) as {
+      data: { funding?: { depositor?: Address }; disclosure?: { version?: unknown } };
+      meta: { chainId?: unknown };
+    };
+    if (meta.chainId !== 4663) return `${url} serves another chain than 4663`;
+    const theirs = data.funding?.depositor;
+    if (!theirs || !isAddressEqual(theirs, depositor)) return `${url} watches other contracts`;
+    return data.disclosure?.version === poolCopy.DISCLOSURE_VERSION
+      ? null
+      : `${url} does not have the risks for depositors as this commit has them (${poolCopy.DISCLOSURE_VERSION})`;
+  } catch {
+    return `${url} does not answer as it should`;
+  }
+}
 
 /** The pool as far as it says whose money it is. */
 export type Stakes = {
