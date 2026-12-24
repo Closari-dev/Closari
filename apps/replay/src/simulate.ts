@@ -46,6 +46,13 @@ export const TRADING: Trading = {
   noise: null,
 };
 
+/** One skilled trader at the profile's fee and gas. */
+export const tradingOf = ({ baseFeeBps, gas }: Settings): Trading => ({
+  ...TRADING,
+  baseFeeBps,
+  gas,
+});
+
 export type MarketResult = {
   ticker: string;
   iso: string;
@@ -388,7 +395,7 @@ export function simulate(d: Dataset, settings: Settings, trading: Trading): Mark
       const market = { kind: "ABOVE" as const, edges: [usd(x.strike8)], outcome: x.outcome, index };
       out.push(simulateMarket(day, market, settings, trading));
     });
-    if (r.range.edges8.length > 0) {
+    if (r.range && r.range.edges8.length > 0) {
       const index = r.above.length;
       const { edges8, outcome } = r.range;
       const market = { kind: "RANGE" as const, edges: edges8.map(usd), outcome, index };

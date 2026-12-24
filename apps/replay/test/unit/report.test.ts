@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { readDataset } from "../../src/dataset.ts";
 import { buildReport, type Mismatches, renderReport, type Section } from "../../src/report.ts";
+import { PROFILES } from "../../src/settings.ts";
 
 setDefaultTimeout(60_000);
 
@@ -136,6 +137,38 @@ describe("a gate passes only on data", () => {
       status: "not measured",
     });
     expect(r.unknownTokenDays).toEqual(["SYNA 2026-11-17"]);
+  });
+
+  test("a template without a range has no gate for one, and no market of it was skipped", () => {
+    // The launch profile on SYNA, SYNB and SYNC: 26 days without a void, one market each.
+    const { stocks } = PROFILES.launch;
+    PROFILES.launch.stocks = undefined;
+    const r = (() => {
+      try {
+        return report();
+      } finally {
+        PROFILES.launch.stocks = stocks;
+      }
+    })();
+    const launch = r.sections[0] as Section;
+    expect(launch).toMatchObject({ strikeBps: [0], edgeBps: [], budget: "3000000" });
+    expect(launch.gates.map((g) => g.id)).not.toContain("range-ties");
+    expect(launch.gates).toHaveLength(6);
+    expect(production(r).gates).toHaveLength(7);
+    expect(launch.byStock.map((s) => [s.skippedMarkets, s.range.markets])).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    expect(gateOf(launch, "above-ties").basis).toEndWith("of 26 markets");
+    expect(gateOf(launch, "pool-loss-above-budget")).toMatchObject({ value: 0, status: "pass" });
+    // The strike at the listing's price is the nearest one.
+    expect(launch.decided.above.markets).toBe(26);
+    expect(launch.decided.range).toEqual({ markets: 0, resolved: 0, decided: 0 });
+    const text = renderReport(r);
+    expect(text).toContain("Strike 0%, no range market, 3 USDG for each market.");
+    expect(text).toContain("| ABOVE at the listing's price |");
+    expect(text).toContain("| ABOVE at 1.5% |");
   });
 
   test("the launch profile has its own stocks, and nothing is measured without them", () => {

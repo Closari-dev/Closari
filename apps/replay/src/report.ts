@@ -3,7 +3,7 @@
 import { calendar, settlement } from "@closari/core";
 import { RULES, replay } from "./reference.ts";
 import { PROFILES, type Profile } from "./settings.ts";
-import { budgetGate, simulate, TRADING } from "./simulate.ts";
+import { budgetGate, simulate, tradingOf } from "./simulate.ts";
 import type { Dataset, DayResult, Expected, Outcome } from "./types.ts";
 
 type Listed = DayResult & Exclude<Expected, { refused: string }>;
@@ -42,7 +42,7 @@ export type StockRow = {
   range: { markets: number; ties: number };
 };
 export type Section = {
-  profile: Profile;
+  profile: Reported;
   /** The stocks that the gates are counted on. */
   stocks: string[];
   strikeBps: readonly number[];
@@ -58,7 +58,7 @@ export type Report = {
   window: { from: string; end: string; days: number };
   source: Source;
   /** Whether every gate of the profile passed. */
-  passed: Record<Profile, boolean>;
+  passed: Record<Reported, boolean>;
   sections: Section[];
   rounds: {
     /** Seconds from the close round to the bell, on every listed day with a close round. */
@@ -72,8 +72,12 @@ export type Report = {
   notMeasured: string[];
 };
 
-/** The strikes that both profiles have. */
-const NEAR_BPS = 150;
+/** The profiles that a report has a section for, in this order. */
+export const REPORTED = ["launch", "production"] as const satisfies Profile[];
+export type Reported = (typeof REPORTED)[number];
+
+/** The distance of the strikes nearest to the listing's price, in basis points. */
+const nearest = (strikeBps: readonly number[]) => Math.min(...strikeBps.map(Math.abs));
 
 const skipped = (o: Outcome) => typeof o === "string" && o.startsWith("SKIP_");
 const ties = (os: Outcome[]) => os.filter((o) => o === "TIE_ZONE").length;
@@ -97,7 +101,7 @@ function stockRow(ticker: string, rows: DayResult[]): StockRow {
       refused[r.refused] = (refused[r.refused] ?? 0) + 1;
       continue;
     }
-    const [above, range] = [r.above.map((m) => m.outcome), [r.range.outcome]];
+    const [above, range] = [r.above.map((m) => m.outcome), r.range ? [r.range.outcome] : []];
     skippedMarkets += [...above, ...range].filter(skipped).length;
     const { dayVoid } = r.close;
     if (dayVoid !== "NONE") {
@@ -118,7 +122,8 @@ function decidedAtHalt(
   profile: Profile,
   rows: Listed[],
 ): { above: Decided; range: Decided } {
-  const near = PROFILES[profile].strikeBps.flatMap((b, i) => (Math.abs(b) === NEAR_BPS ? [i] : []));
+  const { strikeBps } = PROFILES[profile];
+  const near = strikeBps.flatMap((b, i) => (Math.abs(b) === nearest(strikeBps) ? [i] : []));
   const none = { markets: 0, resolved: 0, decided: 0 };
   const [above, range] = [{ ...none }, { ...none }];
   for (const r of rows) {
@@ -146,7 +151,7 @@ function decidedAtHalt(
       const m = r.above[i];
       if (m) count(above, "ABOVE", [m.strike8], m.outcome);
     }
-    count(range, "RANGE", r.range.edges8, r.range.outcome);
+    if (r.range) count(range, "RANGE", r.range.edges8, r.range.outcome);
   }
   return { above, range };
 }
@@ -157,10 +162,11 @@ const bellOf = (d: Dataset, iso: string): number => sessionOf(d, iso).closeTs;
 
 function section(
   d: Dataset,
-  profile: Profile,
+  profile: Reported,
   mismatches: { logic: Mismatches; fork: Mismatches },
 ): Section {
   const { strikeBps, edgeBps, stocks: chosen, aboveTieLimit } = PROFILES[profile];
+  const hasRange = edgeBps.length > 0;
   const all = replay(d, RULES, PROFILES[profile]);
   const stocks = chosen ?? d.manifest.tickers.map((t) => t.ticker);
   const rows = all.filter((r) => stocks.includes(r.ticker));
@@ -191,7 +197,7 @@ function section(
         };
 
   // One skilled trader on these days (simulate.ts). The gate asks for the budgets only.
-  const trading = { ...TRADING, baseFeeBps: PROFILES[profile].baseFeeBps };
+  const trading = tradingOf(PROFILES[profile]);
   const budget = budgetGate(simulate(d, PROFILES[profile], trading));
 
   const gates = [
@@ -225,15 +231,20 @@ function section(
       value: share(aboveTies, aboveOf),
       basis: `${aboveTies} of ${aboveOf} markets`,
     }),
-    gate({
-      id: "range-ties",
-      name: "RANGE markets void in the tie zone",
-      rule: "at most",
-      unit: "share",
-      limit: 0.3,
-      value: share(rangeTies, rangeOf),
-      basis: `${rangeTies} of ${rangeOf} markets`,
-    }),
+    // A template without range edges has no RANGE market, and no gate for one.
+    ...(hasRange
+      ? [
+          gate({
+            id: "range-ties",
+            name: "RANGE markets void in the tie zone",
+            rule: "at most",
+            unit: "share",
+            limit: 0.3,
+            value: share(rangeTies, rangeOf),
+            basis: `${rangeTies} of ${rangeOf} markets`,
+          }),
+        ]
+      : []),
     gate({
       id: "logic-mismatches",
       name: "Differences between the contracts and the reference",
@@ -314,16 +325,13 @@ function roundFacts(d: Dataset): Report["rounds"] {
   };
 }
 
-/** The launch profile comes before the production one. */
-const ORDER: Profile[] = ["launch", "production"];
-
 export function buildReport(
   d: Dataset,
   source: Source,
-  mismatches: Record<Profile, { logic: Mismatches; fork: Mismatches }>,
+  mismatches: Record<Reported, { logic: Mismatches; fork: Mismatches }>,
 ): Report {
   const listed = d.sessions.filter((s) => s.listed);
-  const sections = ORDER.map((p) => section(d, p, mismatches[p]));
+  const sections = REPORTED.map((p) => section(d, p, mismatches[p]));
   const passed = Object.fromEntries(
     sections.map((s) => [s.profile, s.gates.every((g) => g.status === "pass")]),
   ) as Report["passed"];
@@ -357,7 +365,13 @@ const table = (head: string[], rows: string[][]) =>
   [head, head.map(() => "---"), ...rows].map((r) => `| ${r.join(" | ")} |`).join("\n");
 const usdg = (units: string) => `${Number(units) / 1e6} USDG`;
 const bps = (list: readonly number[]) =>
-  list.map((b) => `${b > 0 ? "+" : "-"}${Math.abs(b) / 100}%`).join(", ");
+  list.map((b) => `${b > 0 ? "+" : b < 0 ? "-" : ""}${Math.abs(b) / 100}%`).join(", ");
+const template = ({ strikeBps, edgeBps }: Section) =>
+  `${strikeBps.length === 1 ? "Strike" : "Strikes"} ${bps(strikeBps)}, ${edgeBps.length > 0 ? `range edges ${bps(edgeBps)}` : "no range market"}`;
+const nearName = (strikeBps: readonly number[]) =>
+  nearest(strikeBps) === 0
+    ? "ABOVE at the listing's price"
+    : `ABOVE at ${nearest(strikeBps) / 100}%`;
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
 const RESULT = { pass: "pass", fail: "**fail**", "not measured": "**not measured**" } as const;
@@ -383,18 +397,19 @@ const decidedTable = (sections: Section[]) =>
   table(
     ["Stocks", "Markets", "Decided at 9:30, of those with a winner", "Decided at 9:30, of all"],
     sections.flatMap((s) =>
-      [["ABOVE at 1.5%", s.decided.above] as const, ["RANGE", s.decided.range] as const].map(
-        ([kind, x]) => [
-          s.stocks.length > 5 ? `all ${s.stocks.length}` : s.stocks.join(", "),
-          kind,
-          x.resolved === 0
-            ? "no data"
-            : `${percent(x.decided / x.resolved)} (${x.decided} of ${x.resolved})`,
-          x.markets === 0
-            ? "no data"
-            : `${percent(x.decided / x.markets)} (${x.decided} of ${x.markets})`,
-        ],
-      ),
+      [
+        [nearName(s.strikeBps), s.decided.above] as const,
+        ...(s.edgeBps.length > 0 ? [["RANGE", s.decided.range] as const] : []),
+      ].map(([kind, x]) => [
+        s.stocks.length > 5 ? `all ${s.stocks.length}` : s.stocks.join(", "),
+        kind,
+        x.resolved === 0
+          ? "no data"
+          : `${percent(x.decided / x.resolved)} (${x.decided} of ${x.resolved})`,
+        x.markets === 0
+          ? "no data"
+          : `${percent(x.decided / x.markets)} (${x.decided} of ${x.markets})`,
+      ]),
     ),
   );
 
@@ -420,7 +435,7 @@ const stockTable = (s: Section) =>
     }),
   );
 
-const TITLE: Record<Profile, string> = {
+const TITLE: Record<Reported, string> = {
   launch: "The launch profile",
   production: "The production profile",
 };
@@ -437,7 +452,7 @@ export function renderReport(r: Report): string {
   for (const s of r.sections)
     parts.push(
       `## ${TITLE[s.profile]}`,
-      `Strikes ${bps(s.strikeBps)}, range edges ${bps(s.edgeBps)}, ${usdg(s.budget)} for each market. The gates are counted on ${s.stocks.join(", ")}.`,
+      `${template(s)}, ${usdg(s.budget)} for each market. The gates are counted on ${s.stocks.join(", ")}.`,
       gateTable(s),
       "By stock (in bold: those that the gates are counted on):",
       stockTable(s),

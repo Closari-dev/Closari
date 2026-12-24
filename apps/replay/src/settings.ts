@@ -17,6 +17,10 @@ export type Settings = {
   maxReservedBps: number;
   /** The report's gate for ABOVE markets void in the tie zone (M8 spec §6.6). */
   aboveTieLimit: number;
+  /** USDG for one transaction of the simulation's skilled trader. */
+  gas: number;
+  /** USDG in the pool when the simulation starts. Without it: a pool that survives the worst day the budgets allow. */
+  pool?: number;
 };
 
 export const PROFILES: Record<Profile, Settings> = {
@@ -29,9 +33,25 @@ export const PROFILES: Record<Profile, Settings> = {
     maxBudgetBps: 75,
     maxReservedBps: 4_000,
     aboveTieLimit: 0.08,
+    gas: 0.5,
   },
-  /** The small profile of the launch day: the strikes at 1.5% and the range, 140 USDG for each market. */
+  /** The launch day with a pool of 100 USDG: one market a stock, at the price of the listing, 3 USDG each and no range.
+   *  300,000 gas at the chain's 0.02 gwei is about 0.02 USDG: the 0.50 of the others would hide trades on markets this
+   *  small. */
   launch: {
+    strikeBps: [0],
+    edgeBps: [],
+    budget: 3_000_000n,
+    stocks: ["NVDA", "TSLA", "PLTR"],
+    baseFeeBps: 25,
+    maxBudgetBps: 500,
+    maxReservedBps: 5_000,
+    aboveTieLimit: 0.1,
+    gas: 0.02,
+    pool: 100,
+  },
+  /** Three markets a stock, nine a day: the strikes at 1.5% and the range, 140 USDG each. For a larger pool. */
+  nine: {
     strikeBps: [-150, 150],
     edgeBps: [-150, 150],
     budget: 140_000_000n,
@@ -40,9 +60,11 @@ export const PROFILES: Record<Profile, Settings> = {
     maxBudgetBps: 500,
     maxReservedBps: 5_000,
     aboveTieLimit: 0.1,
+    gas: 0.5,
+    pool: 5_000,
   },
 };
-export type Profile = "production" | "launch";
+export type Profile = "production" | "launch" | "nine";
 export const isProfile = (name: string): name is Profile => Object.hasOwn(PROFILES, name);
 
 /** The volatility of a made-up ticker. */
@@ -52,7 +74,7 @@ export const volBpsOf = (ticker: string): number =>
 
 /** Constants.PRIOR_MIN, B_MIN and B_MAX: the lowest opening price, and the liquidity of a market in share base units. */
 const PRIOR_MIN = 0.02;
-const [B_MIN, B_MAX] = [100_000_000n, 1_000_000_000_000n];
+const [B_MIN, B_MAX] = [1_000_000n, 1_000_000_000_000n];
 
 /** The least budget, in USDG base units, with which the factory opens a market with these edges: PriorMath.liquidity needs
  *  budget / ln(1 / p) of at least B_MIN, for the lowest opening price p. */
