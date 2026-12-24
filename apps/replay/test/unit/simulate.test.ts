@@ -148,7 +148,7 @@ describe("the pool over the days", () => {
   });
 
   test("the pool that a day needs: the limit for one market, or the one for all of them", () => {
-    expect(leastPool(PROFILES.launch, 3)).toBe(60); // 3 / 5%, over 9 / 50% = 18
+    expect(leastPool(PROFILES.launch, 3)).toBe(60); // 3 / 5%, over 9 / 20% = 45
     expect(leastPool(PROFILES.nine, 9)).toBe(2_800); // 140 / 5%, over 1,260 / 50% = 2,520
     expect(leastPool(PROFILES.nine, 15)).toBe(4_200); // 2,100 / 50%
     expect(leastPool(PROFILES.production, 7)).toBeCloseTo(266_666.67, 1); // 2,000 / 0.75%

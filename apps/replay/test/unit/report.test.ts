@@ -180,6 +180,14 @@ describe("a gate passes only on data", () => {
     expect(text).toMatch(
       /- \*\*The launch profile:\*\* .* The limit of one gate was set after its result was seen\./,
     );
+    // A depositor reads what the simulation found, from the simulation itself, and no amount.
+    const { days, down, lossOnAverage } = launch.simulated;
+    expect([days, down > 0 && down < days]).toEqual([12, true]);
+    expect(text).toContain("Whoever deposits can lose money, up to all of it");
+    expect(text).toContain(
+      `In our simulation of 12 past trading days with one skilled trader, the pool lost money on ${down} of the 12 days${lossOnAverage ? ", and on average" : ""}.`,
+    );
+    expect(text).toContain("`bun run replay simulate synthetic launch`");
     // Once, in the launch section: production has its fixed limit.
     expect(text.split("was set after the result was known").length).toBe(2);
     expect(text).toContain("The limit until then was 10%, and the template would have failed it.");
@@ -230,9 +238,8 @@ test("the text names every gate, its result and the sources, and has no hole in 
   expect(text).toContain(
     "- **The production profile:** 3 of 7 gates pass, 3 fail, 1 not measured.",
   );
-  expect(text).toContain(
-    "The team funds the pool. The pool's simulated result is not part of this report.",
-  );
+  expect(text).toContain("There is no simulation of the launch profile on this data.");
+  expect(text).not.toContain("The team funds the pool");
   expect(text).toContain("| Decided at 9:30, of those with a winner |");
   expect(text).toContain(source.dataset.manifestSha256);
   expect(text).toContain(source.contracts.tree);

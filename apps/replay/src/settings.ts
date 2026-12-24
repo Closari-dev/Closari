@@ -46,7 +46,7 @@ export const PROFILES: Record<Profile, Settings> = {
     stocks: ["NVDA", "TSLA", "PLTR"],
     baseFeeBps: 25,
     maxBudgetBps: 500,
-    maxReservedBps: 5_000,
+    maxReservedBps: 2_000,
     // Decided on 2026-12-24, after the window to 2026-12-21 had shown 12.4%. The report says so.
     aboveTieLimit: null,
     gas: 0.02,
