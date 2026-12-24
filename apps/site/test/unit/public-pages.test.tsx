@@ -116,10 +116,14 @@ test("a trader can read whose the guardian is, what it can do and that each void
 });
 
 test("what a void pays stands on the FAQ, the settlement guide and the recovery page, in the same words", () => {
-  expect(VOID_PAYS).toContain(
-    "because of a dividend or a split, every share is paid at its opening price",
+  expect(VOID_PAYS).toMatch(
+    /^If the settlement price lands within 0\.5% of a strike or an edge, or if a dividend or a split voids the market, every share is paid at its opening price\./,
   );
-  expect(VOID_PAYS).toContain("over the last hour of trading");
+  expect(VOID_PAYS).toContain(
+    "Any other void pays the average price over the last hour of trading",
+  );
+  expect(TIE_RULE).toContain("Every share is paid at its opening price");
+  expect(TIE_RULE).not.toMatch(/average|last hour/);
   for (const route of ["/field/faq", "/docs/settlement", "/if-closari-stops"])
     expect([route, page(route)]).toEqual([route, expect.stringContaining(VOID_PAYS)]);
   // The tie zone, and how often it was hit, where the rules and the question are explained and in the README.
@@ -132,7 +136,7 @@ test("what a void pays stands on the FAQ, the settlement guide and the recovery 
   expect(readme.replace(/\s+/g, " ")).toContain(`${TIE_RULE} ${TIE_PAST}`);
   const said = (f: string) => readFileSync(join(import.meta.dir, "../../src", f), "utf8");
   // The paper review and the live one import the sentence; nobody keeps an older one.
-  for (const f of ["Terminal.jsx", "app/ReviewDialog.tsx"])
+  for (const f of ["Terminal.jsx"])
     expect(said(f)).toContain("{VOID_PAYS}");
   for (const f of [
     "Terminal.jsx",

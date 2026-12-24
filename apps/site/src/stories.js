@@ -56,7 +56,7 @@ export const chapters = [
       [
         "SPY",
         "Close to a strike",
-        "SPY’s close is read from its Chainlink feed at the bell, accurate to ±0.5%. When a strike or range edge lies within 0.5% of that price, the market voids and every position is paid at its void prices.",
+        "SPY’s close is read from its Chainlink feed at the bell, accurate to ±0.5%. When a strike or range edge lies within 0.5% of that price, the market voids and every share is paid at its opening price.",
       ],
     ],
     link: ["Browse the 12 instruments", "/markets"],
@@ -84,7 +84,7 @@ export const chapters = [
       [
         "Variable",
         "A close too near the strike",
-        "If the settlement price is within 0.5% of $187, the market voids. The 2 shares are paid at the average Yes price over the last hour of trading. The 0.0028 USDG fee comes back as well.",
+        "If the settlement price is within 0.5% of $187, the market voids. Each share is paid at its opening price, about 51¢, so the ticket returns 1.02 USDG and the 0.0028 USDG fee. That is 0.12 USDG less than the shares cost, because this order moved the price.",
       ],
     ],
     link: ["Open the NVDA desk", "/terminal/nvda"],
@@ -223,7 +223,7 @@ export const faq = [
   ],
   [
     "What if the closing price lands on a range edge?",
-    "If the settlement price is within 0.5% of an edge, the whole three-bucket market voids. Otherwise, one interval wins. Each interval includes its lower bound and excludes its upper bound.",
+    "If the settlement price is within 0.5% of an edge, the whole three-bucket market voids and pays the opening prices. Otherwise, one interval wins. Each interval includes its lower bound and excludes its upper bound.",
     "Trading and settlement",
   ],
   [

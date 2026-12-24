@@ -73,6 +73,7 @@ import {
   terminalPath,
   ticketClock,
   ticketReason,
+  tieText,
   tooSmallToRelay,
   toPoints,
   tradeCash,
@@ -727,6 +728,17 @@ describe("refusals and errors", () => {
     );
     for (const maxShares of [undefined, "x", 5])
       expect(refused({ error: "PriceOutOfBounds", maxShares })).toContain("Enter fewer shares.");
+  });
+  test("what a tie pays the buyer, and that it is less when more was paid", () => {
+    const wad = (cents: number) => BigInt(cents) * 10n ** 16n;
+    const at = (average: number) =>
+      tieText({ shares: 2_000_000n, averageWad: wad(average), openingWad: wad(50) });
+    expect(at(45)).toBe(
+      "If it is a tie, you get about 0.50 USDG a share, 1.00 USDG for this order, and the fee back.",
+    );
+    expect(at(80)).toBe(
+      "If it is a tie, you get about 0.50 USDG a share, 1.00 USDG for this order, and the fee back. That is less than the 0.80 USDG a share that you pay.",
+    );
   });
   test("flow errors", () => {
     expect(flowErrorText(new TxError("cancelled", null, "whatever"))).toBe(

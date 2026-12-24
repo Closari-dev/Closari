@@ -79,15 +79,15 @@ the news, usually by less than 0.5%, because the feed writes a new round only wh
 day.
 
 **When the close is almost exactly at the strike.** If the settlement price lands within 0.5% of the strike, nobody
-wins: the market is void. Every share is paid at its average price over the last hour of trading, and the fees come
-back. In a test on 30 past days this happened to about one market in eight.
+wins: the market is void. Every share is paid at its opening price, about 0.50 USDG at launch, and the fees come back.
+In a test on 30 past days this happened to about one market in eight. Who paid more than the opening price for a share
+loses the difference.
 
 **When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
 corporate action touches the token, if the token's oracle is paused, if the feed's round is older than about a day
-or jumps by a factor of 2 from the reference, or if nobody settles within two hours. On a void, every share redeems
-at its outcome's **time-weighted price over the last 60 minutes of trading** (after a corporate action at its
-**opening price** instead, which no trade can push), and **every fee paid in that market
-comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
+or jumps by a factor of 2 from the reference, or if nobody settles within two hours. After a tie or a corporate
+action every share redeems at its **opening price**, which no trade can push; on any other void at its outcome's
+**time-weighted price over the last 60 minutes of trading**. **Every fee paid in that market comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
 set aside. The guardian, which belongs to the team that funds the pool, can also void a market before its trading ends.
 That is meant for an unscheduled exchange closure, but the contract does not check the reason. The void prices are then
 the average over the market's whole trading life. Every such void is published with its reason in the

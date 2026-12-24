@@ -289,7 +289,7 @@ function CloseScenario({ market, outcome }) {
         <b>{closeToEdge ? "Void window" : money(payout) + " USDG"}</b>
         <p>
           {closeToEdge
-            ? "The example close is within 0.5% of an edge, so the market voids. Every share is then paid at its average price over the last hour of trading, and the fees come back."
+            ? "The example close is within 0.5% of an edge, so the market voids. Every share is then paid at its opening price, and the fees come back."
             : market.labels[winning] +
               " wins at this example close. The amount shown is the gross payout."}
         </p>

@@ -602,6 +602,15 @@ export function reviewLimit(side: "buy" | "sell", r: Pick<Reviewed, "quote" | "s
   return side === "buy" ? maxTotalFor(total, r.slippageBps) : minNetFor(total, r.slippageBps);
 }
 
+/** What a buyer gets on a tie: the opening price of each share, whatever was paid for it. */
+export function tieText(o: { shares: bigint; averageWad: bigint; openingWad: bigint }): string {
+  const each = (wad: bigint) => formatUsdg(wad / 10n ** 12n);
+  const pays = `If it is a tie, you get about ${each(o.openingWad)} a share, ${formatUsdg(markValue(o.shares, o.openingWad))} for this order, and the fee back.`;
+  return o.averageWad > o.openingWad
+    ? `${pays} That is less than the ${each(o.averageWad)} a share that you pay.`
+    : pays;
+}
+
 /** Whether a newer quote's total no longer fits the limit. */
 export const pastLimit = (side: "buy" | "sell", total: bigint, limit: bigint): boolean =>
   side === "buy" ? total > limit : total < limit;

@@ -108,6 +108,48 @@ describe("settlement page", () => {
     expect(page(b)).not.toMatch(/Range|Bucket/);
   });
 
+  describe("a tie pays the opening prices, and this browser compares them with the chain", () => {
+    const half = 500_000_000_000_000_000n;
+    const tied = (reason: string, paid: bigint[]) => {
+      const all = settledRecord();
+      const above = all.markets.find((m) => m.kind === "ABOVE") as (typeof all.markets)[number];
+      const market = {
+        ...above,
+        state: "VOIDED",
+        winner: null,
+        voidReason: reason,
+        voidPricesWad: paid.map(String),
+      } as typeof above;
+      return { b: { ...all, markets: [market] }, at: market.address };
+    };
+    const row = async (reason: string, paid: bigint[], chain: bigint[] | null) => {
+      const { b, at } = tied(reason, paid);
+      const client = fakeClient(b, chain ? { openings: { [at]: chain } } : {});
+      const r = await checkInBrowser(b, client);
+      return marketFacts(b, browserRun(r), r.openings)[0];
+    };
+    test("the same prices on the chain", async () => {
+      for (const reason of ["TIE_ZONE", "CORP_ACTION"]) {
+        const m = await row(reason, [half, half], [half, half]);
+        expect(m?.voidPrices).toBe("Yes 50.0¢ · No 50.0¢ (opening prices)");
+        expect(m?.openings).toBe(
+          "These are the opening prices, read from the market on the chain.",
+        );
+      }
+    });
+    test("other prices on the chain are said, and so is nothing when it could not be read", async () => {
+      const other = await row("TIE_ZONE", [half, half], [half - 1n, half + 1n]);
+      expect(other?.openings).toBe(
+        "These are not the opening prices that the market on the chain has.",
+      );
+      expect((await row("TIE_ZONE", [half, half], null))?.openings).toBeNull();
+    });
+    test("a void that pays an average is not compared", async () => {
+      const m = await row("ORACLE_PAUSED", [half, half], [half - 1n, half + 1n]);
+      expect([m?.voidPrices, m?.openings]).toEqual(["Yes 50.0¢ · No 50.0¢", null]);
+    });
+  });
+
   test("an expired day: nobody settled the close, no price and no outcome", async () => {
     const b = await expiredRecord();
     for (const t of [page(b), await panel(b)]) {

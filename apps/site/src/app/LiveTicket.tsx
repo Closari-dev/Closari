@@ -298,7 +298,11 @@ export default function LiveTicket({
           The fee rises until trading ends at {etWithLocal(view.haltTs)}.
         </p>
       )}
-      <p className="live-desk-note">{quoteNote(q, isLate(quoteError))}</p>
+      <p className="live-desk-note">
+        {shares !== null && shares > largest
+          ? "No quote: too large"
+          : quoteNote(q, isLate(quoteError))}
+      </p>
       {/* The first reason replaces the call to action (spec §6). */}
       {reason === NETWORK ? (
         <NetworkGuard>{null}</NetworkGuard>

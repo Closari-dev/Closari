@@ -428,6 +428,14 @@ a.live-hash {
   font-size: 12px;
   fill: var(--muted);
 }
+.format-bar > span:only-child {
+  text-align: left;
+}
+.review-modal .live-desk-tie {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
 .live-desk-move {
   margin: 8px 0;
   padding: 8px 10px;

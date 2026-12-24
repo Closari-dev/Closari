@@ -38,6 +38,8 @@ export type MarketView = {
   /** The strike's share-price equivalent from the API (ABOVE only, display only). */
   shareEquivalent8: bigint | null;
   pricesWad: bigint[];
+  /** The prices at the listing: what a tie, a dividend or a split pays. */
+  openingWad: bigint[];
   /** The market's depth: what sizes fit it (live/size.ts). */
   bWad: bigint;
   state: MarketState;
@@ -159,6 +161,7 @@ export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
     strike8,
     shareEquivalent8: eq === undefined ? null : BigInt(eq),
     pricesWad: m.lastPricesWad.map((p) => BigInt(p)),
+    openingWad: m.priorWad.map((p) => BigInt(p)),
     bWad: BigInt(m.bWad),
     state: m.state,
     createdTs: m.createdTs,
@@ -173,8 +176,8 @@ export function toMarketView(m: ApiMarket, siblings: ApiMarket[]): MarketView {
 
 /** What the screen says about a market, for the comparison with the chain (chain/settings.ts). */
 export function shownOf(v: MarketView): Shown {
-  const { ticker, date, kind, edges8, haltTs } = v;
-  return { ticker, date, kind, edges8, outcomes: v.labels.length, haltTs };
+  const { ticker, date, kind, edges8, haltTs, openingWad } = v;
+  return { ticker, date, kind, edges8, outcomes: v.labels.length, haltTs, openingWad };
 }
 
 export function pickMarket(

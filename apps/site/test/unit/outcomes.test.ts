@@ -172,6 +172,7 @@ describe("the ticket's choice reaches the quote and the order as the on-chain in
         edges8: [STRIKE],
         outcomes: 2,
         haltTs: 1900,
+        openingWad: view.openingWad,
       },
       outcome: 1,
       shares: 10n,

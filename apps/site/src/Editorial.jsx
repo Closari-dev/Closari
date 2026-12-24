@@ -1,6 +1,7 @@
 import { InstrumentIcon } from "./InstrumentIcon";
 import React, { useEffect, useState } from "react";
 import {
+  paperTemplate,
   universe,
   formats,
   price,
@@ -42,7 +43,8 @@ function Markets({ route }) {
         Markets<sup>(12)</sup>
       </h1>
       <p className="lead">
-        {dailyMarkets} daily markets on {universe.length} stock tokens. Closari
+        {dailyMarkets} daily markets on {universe.length} stock tokens.{" "}
+        {paperTemplate} Closari
         uses an oracle price at the bell, which can differ from the exchange’s
         closing print.
       </p>
@@ -270,8 +272,8 @@ function Protocol() {
           <p>
             Each market asks whether a token closes above its price at listing.
             The launch is small: one market a stock, 3 USDG each, for small
-            trades only. The market maker quotes shares in USDG until the US market opens at 9:30 ET. The
-            result comes after the close.
+            trades only. The market maker quotes shares in USDG until the US
+            market opens at 9:30 ET. The result comes after the close.
           </p>
           <p>
             The guardian of the markets belongs to the same team that funds the
