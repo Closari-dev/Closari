@@ -7,7 +7,7 @@ export const LOSE_ALL =
 export const SIMULATION =
   "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average.";
 export const DAILY_USE =
-  "The markets use up to 9 USDG a day of the pool, whatever its size. Raising the budgets raises the risk; that takes the timelock.";
+  "The markets use up to 9 USDG a day of the pool, whatever its size. The rest lies unused in the contracts and brings in nothing. Raising the budgets raises the risk; that takes the timelock.";
 export const CONTRACT_REVIEW = "The contracts have not had an external review yet.";
 export const CLOSING =
   "The team can close deposits at once. Nobody at Closari can stop withdrawals.";

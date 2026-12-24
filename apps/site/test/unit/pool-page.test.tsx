@@ -91,6 +91,9 @@ describe("pool page", () => {
       expect(html).not.toMatch(/checked/);
       expect(t).toContain("Room for deposits now: 9,900.00 USDG. The cap is 10,000.00 USDG");
       expect(t).toContain("A deposit is at least 5 USDG.");
+      expect(t).toContain(
+        "The best time is after the day's settlement and before the next trades.",
+      );
       expect(t).toContain("must be worth at least 10 USDG at the current value");
     });
 

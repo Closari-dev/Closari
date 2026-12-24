@@ -3,23 +3,26 @@ import { poolCopy } from "@closari/core";
 import { useState } from "react";
 import type { Pool } from "../live/api/types.ts";
 import {
+  bpsChange,
   bpsToPct,
   etTime,
   formatShares,
   formatUsdg,
   parseUsdg,
   plainUnits,
+  signedUsdg,
 } from "../live/format.ts";
 import { geoBlockedText, requireAllowed } from "../live/geo.ts";
 import { previewInstant } from "../live/lp.ts";
 import {
+  BEST_TIME,
   depositRefusal,
   depositState,
   depositStateText,
   type ExitFigures,
+  entryOf,
   leastDeposit,
   type PoolState,
-  sharesFor,
 } from "../live/pool-state.ts";
 import { deposit } from "../live/tx/flows.ts";
 import { SLIPPAGE_DEFAULT_BPS } from "../live/tx/order.ts";
@@ -98,7 +101,7 @@ export default function Deposit({
         : "Reading the pool…");
 
   const open = now?.kind === "open" ? now : null;
-  const shares = state && open && assets !== null ? sharesFor(assets, state) : null;
+  const entry = state && open && assets !== null && assets > 0n ? entryOf(assets, state) : null;
   let reason: string | null = null;
   if (assets === null && raw !== "") reason = "Enter an amount of USDG, up to 6 decimals.";
   else if (state && assets !== null) reason = depositRefusal(state, account, assets, least);
@@ -123,16 +126,24 @@ export default function Deposit({
         }}
         fill={most > 0n ? { label: "Max", value: plainUnits(most, 6) } : null}
         preview={
-          state && shares !== null && assets !== null && reason === null
+          state && entry && assets !== null
             ? [
-                { label: "Pool shares, estimate", value: formatShares(shares) },
+                { label: "Pool shares, estimate", value: formatShares(entry.shares) },
                 {
-                  label: `If you left at once, after the ${bpsToPct(state.exitFeeBps)} exit fee`,
+                  label: "Right after the deposit your shares would be worth",
+                  value: formatUsdg(entry.worth),
+                },
+                {
+                  label: "Difference to what you deposit",
+                  value: `${signedUsdg(entry.worth - assets)} (${bpsChange(Number(((entry.worth - assets) * 10_000n) / assets))})`,
+                },
+                {
+                  label: `An instant withdrawal would then pay, after the ${bpsToPct(state.exitFeeBps)} exit fee`,
                   value: formatUsdg(
                     previewInstant(
-                      shares,
+                      entry.shares,
                       state.navInstant + assets,
-                      state.supply + shares,
+                      state.supply + entry.shares,
                       state.exitFeeBps,
                     ).net,
                   ),
@@ -150,7 +161,7 @@ export default function Deposit({
               </p>
             )}
             <p className="live-note">
-              {minimumsText(pool, state)}
+              {BEST_TIME} {minimumsText(pool, state)}
               {open?.pausesAt != null &&
                 ` Deposits pause from ${etTime(open.pausesAt)} until the day's traded markets are settled.`}
             </p>
@@ -161,13 +172,14 @@ export default function Deposit({
         reason={reason}
         action={accepted ? "Deposit" : "Tick the box to deposit"}
         busy={act.busy}
-        disabled={assets === null || !accepted}
+        disabled={entry === null || !accepted}
         outcome={act.outcome}
         onSubmit={() => {
-          if (assets === null) return;
+          if (assets === null || !entry) return;
           void act.run(async (d, onStep) => {
             requireAllowed(geo, "deposit");
-            await deposit(d, { assets, least, slippageBps: SLIP, accepted }, onStep);
+            const input = { assets, least, shown: entry.worth, slippageBps: SLIP, accepted };
+            await deposit(d, input, onStep);
             setRaw("");
             return `Deposited ${formatUsdg(assets)}.`;
           });

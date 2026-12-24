@@ -2,7 +2,7 @@
 // settings and the details.
 import { poolCopy } from "@closari/core";
 import type { Pool } from "../live/api/types.ts";
-import { bpsToPct, formatShares, formatUsdg } from "../live/format.ts";
+import { bpsChange, bpsToPct, formatShares, formatUsdg } from "../live/format.ts";
 import { lossView, navPerShareText, returnLines } from "../live/lp.ts";
 import { type Figure, Figures, Panel } from "./PageParts.tsx";
 import { AddressText } from "./RecordParts.tsx";
@@ -17,6 +17,8 @@ function SharePrice({ p }: { p: Pool["sharePrice"] }) {
     <p className="live-note">
       One pool share was worth {navPerShareText(p.launch)} at the launch and is worth{" "}
       {navPerShareText(p.now)} now, before the exit fee.
+      {p.changeBps !== null &&
+        ` Without money that the team added for no shares, that is ${bpsChange(p.changeBps)}.`}
     </p>
   );
 }

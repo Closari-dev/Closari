@@ -108,8 +108,8 @@ the cap. **Read this before you do:**
 - You can lose money, up to all of it. The pool takes the other side of every trade.
 - In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on
   average.
-- The markets use up to 9 USDG a day of the pool, whatever its size. Raising the budgets raises the risk; that takes the
-  timelock.
+- The markets use up to 9 USDG a day of the pool, whatever its size. The rest lies unused in the contracts and brings in
+  nothing. Raising the budgets raises the risk; that takes the timelock.
 - The contracts have not had an external review yet.
 - The team can close deposits at once. Nobody at Closari can stop withdrawals.
 - Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.

@@ -19,9 +19,10 @@ import {
   type ExitFigures,
   exitFigures,
   requestRefusal,
+  smallHolderText,
 } from "../live/pool-state.ts";
 import { claimWithdrawal, requestWithdraw, withdrawInstant } from "../live/tx/flows.ts";
-import { SLIPPAGE_DEFAULT_BPS } from "../live/tx/order.ts";
+import { minOut, SLIPPAGE_DEFAULT_BPS } from "../live/tx/order.ts";
 import { TxError } from "../live/tx/send.ts";
 import AmountForm, { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
@@ -32,6 +33,8 @@ import Deposit, { minimumsText } from "./PoolDeposit.tsx";
 import { PoolInfo } from "./PoolPanels.tsx";
 
 const REFRESH_MS = 30_000;
+/** The figures that decide about money. */
+const CHAIN_MS = 10_000;
 const SLIP = SLIPPAGE_DEFAULT_BPS;
 const NO_FREE_CASH =
   "The pool does not have enough free cash for this instant withdrawal: queued withdrawals are paid first. A queued withdrawal has no exit fee.";
@@ -102,16 +105,23 @@ function Withdraw({
                     value: formatUsdg(out.fee),
                   },
                   { label: "You receive, estimate", value: formatUsdg(out.net) },
+                  {
+                    label: `At least, ${bpsToPct(SLIP)} below; less is refused`,
+                    value: formatUsdg(minOut(out.net, SLIP)),
+                  },
                 ]
               : []
           }
           note={
-            out && room !== null && out.net > room ? (
-              <p className="live-warn" role="note">
-                Free cash after queued withdrawals is {formatUsdg(room)}, so the pool would refuse
-                this now. A queued withdrawal has no exit fee.
-              </p>
-            ) : null
+            <>
+              {out && room !== null && out.net > room && (
+                <p className="live-warn" role="note">
+                  Free cash after queued withdrawals is {formatUsdg(room)}, so the pool would refuse
+                  this now. A queued withdrawal has no exit fee.
+                </p>
+              )}
+              <p className="live-note">{smallHolderText(f)}</p>
+            </>
           }
           blocked={geoBlockedText(geo, "withdrawInstant")}
           reason={reasonFor(instantShares, instantRaw)}
@@ -122,7 +132,7 @@ function Withdraw({
           onSubmit={() => {
             if (instantShares === null) return;
             void instant.run(async (d, onStep) => {
-              await withdrawInstant(d, instantShares, SLIP, onStep);
+              await withdrawInstant(d, instantShares, out?.net ?? null, SLIP, onStep);
               setInstantRaw("");
               return `Withdrew ${formatShares(instantShares)} pool shares.`;
             });
@@ -344,7 +354,7 @@ export default function Pool(_props: { route: string }) {
         ? await datedPoolState(reader, contracts, account)
         : { value: null, block: Number.POSITIVE_INFINITY },
     [reader, contracts, account, reorgEpoch],
-    { refreshMs: REFRESH_MS },
+    { refreshMs: CHAIN_MS },
   );
   const reloadAll = () => {
     pool.reload();

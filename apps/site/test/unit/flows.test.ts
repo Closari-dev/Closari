@@ -982,13 +982,21 @@ describe("pool", () => {
     owedWithdrawal: 0n,
     balanceOf: 1_000_000_000n,
   };
-  const five = { assets: 5_000_000n, least: 5_000_000n, slippageBps: 50, accepted: true };
-  test("deposit reads the pool in one block, approves exactly and asks for the shares less the limit", async () => {
+  const five = {
+    assets: 5_000_000n,
+    least: 5_000_000n,
+    shown: 5_000_000n,
+    slippageBps: 50,
+    accepted: true,
+  };
+  // 99% of 5 USDG in a pool of 200 USDG and 100 shares: 0.99 × 5 × 100 / (200 + 0.05), rounded up.
+  const LEAST_SHARES = 2_474_382n;
+  test("deposit reads the pool in one block, approves exactly and asks for shares worth 99%", async () => {
     const h = harness({ answers: poolAnswers });
     await deposit(h.d, five, h.onStep);
     expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
       [contracts.usdg, "approve", [contracts.pool, 5_000_000n]],
-      [contracts.pool, "deposit", [5_000_000n, ACCOUNT, minOut(2_500_000n, 50)]],
+      [contracts.pool, "deposit", [5_000_000n, ACCOUNT, LEAST_SHARES]],
     ]);
     for (const f of ["depositCap", "navDeposit", "freezeFrom", "totalSupply"])
       expect(h.reads.find((r) => r.functionName === f)?.blockNumber).toBe(10n);
@@ -1018,6 +1026,27 @@ describe("pool", () => {
       expect(h.writes).toEqual([]);
     }
   });
+  test("deposit reads the pool again after the approval: a push in between stops it", async () => {
+    let approved = false;
+    const h = harness({
+      answers: {
+        ...poolAnswers,
+        allowance: () => {
+          approved = true;
+          return 0n;
+        },
+        navDeposit: () => (approved ? 210_000_000n : 200_000_000n),
+      },
+    });
+    await expect(deposit(h.d, five, h.onStep)).rejects.toThrow("Open trades stretch");
+    expect(h.writes.map((w) => w.functionName)).toEqual(["approve"]);
+  });
+  test("deposit stops when the shares are now worth clearly less than the page said", async () => {
+    // 0.8% apart: within the 99%, but more than 0.5% under what was shown.
+    const h = harness({ answers: { ...poolAnswers, navDeposit: 201_700_000n } });
+    await expect(deposit(h.d, five, h.onStep)).rejects.toThrow("has moved since you saw it");
+    expect(h.writes).toEqual([]);
+  });
   test("deposit refuses out-of-range slippage", async () => {
     const h = harness({ answers: poolAnswers });
     await expect(deposit(h.d, { ...five, slippageBps: 1000 }, h.onStep)).rejects.toBeInstanceOf(
@@ -1026,11 +1055,23 @@ describe("pool", () => {
     expect(h.writes).toEqual([]);
   });
 
+  test("withdrawInstant takes its least from the figure that was shown", async () => {
+    const answers = { navInstant: 3_000_000n, totalSupply: 1_000_000n, limits: [4000, 6000, 30] };
+    const h = harness({ answers });
+    await withdrawInstant(h.d, 100_000n, 299_500n, 50, h.onStep);
+    expect(h.writes[0]?.args[2]).toBe(minOut(299_500n, 50));
+    // The chain now pays 299,100, more than 0.5% under what the page said.
+    const low = harness({ answers });
+    await expect(withdrawInstant(low.d, 100_000n, 301_000n, 50, low.onStep)).rejects.toThrow(
+      "has moved since you saw it",
+    );
+    expect(low.writes).toEqual([]);
+  });
   test("withdrawInstant computes minAssets like HousePool.withdrawInstant", async () => {
     const h = harness({
       answers: { navInstant: 3_000_000n, totalSupply: 1_000_000n, limits: [4000, 6000, 30] },
     });
-    await withdrawInstant(h.d, 100_000n, 50, h.onStep);
+    await withdrawInstant(h.d, 100_000n, null, 50, h.onStep);
     // gross = 300_000, fee = ceil(300_000 × 30 / 10_000) = 900, assets = 299_100
     expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
       [contracts.pool, "withdrawInstant", [100_000n, ACCOUNT, minOut(299_100n, 50)]],
@@ -1040,13 +1081,13 @@ describe("pool", () => {
     const h = harness({
       answers: { navInstant: 1_000_001n, totalSupply: 1_000_000n, limits: [4000, 6000, 30] },
     });
-    await withdrawInstant(h.d, 333n, 10, h.onStep);
+    await withdrawInstant(h.d, 333n, null, 10, h.onStep);
     // gross = floor(333 × 1_000_001 / 1_000_000) = 333, fee = ceil(9.99) = 1, assets = 332
     expect(h.writes[0]?.args[2]).toBe(minOut(332n, 10));
   });
   test("withdrawInstant refuses out-of-range slippage", async () => {
     const h = harness({ answers: { navInstant: 2n, totalSupply: 1n, limits: [4000, 6000, 30] } });
-    await expect(withdrawInstant(h.d, 1n, 1000, h.onStep)).rejects.toBeInstanceOf(RangeError);
+    await expect(withdrawInstant(h.d, 1n, null, 1000, h.onStep)).rejects.toBeInstanceOf(RangeError);
     expect(h.writes).toEqual([]);
   });
   test("requestWithdraw sends requestWithdraw(shares, account)", async () => {

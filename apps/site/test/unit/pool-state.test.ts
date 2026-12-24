@@ -4,12 +4,14 @@ import {
   CLOSED_TEXT,
   depositRefusal,
   depositState,
+  entryOf,
   exitFigures,
   FROZEN_TEXT,
   FULL_TEXT,
   type PoolState,
   readPoolState,
   requestRefusal,
+  STRETCHED_TEXT,
   sharesFor,
 } from "../../src/live/pool-state.ts";
 
@@ -94,7 +96,8 @@ describe("deposit state", () => {
 });
 
 describe("what an amount is refused for", () => {
-  const p = state({ navDeposit: 9_950n * U });
+  const full = 9_950n * U;
+  const p = state({ navDeposit: full, navInstant: full, supply: full });
   test("above the cap it names the room that is left, to the unit", () => {
     expect(depositRefusal(p, USER, 50n * U, LEAST)).toBeNull();
     expect(depositRefusal(p, USER, 50n * U + 1n, LEAST)).toBe(
@@ -124,6 +127,40 @@ describe("what an amount is refused for", () => {
 test("shares are counted at the value for deposits, rounded down", () => {
   expect(sharesFor(10n, { navDeposit: 3n, supply: 1n })).toBe(3n);
   expect(sharesFor(10n, { navDeposit: 0n, supply: 1n })).toBe(0n);
+});
+
+describe("what a deposit is worth right after", () => {
+  test("with no open trade it is worth what was paid", () => {
+    expect(entryOf(50n * U, state())).toMatchObject({
+      shares: 50n * U,
+      worth: 50n * U,
+      stretched: false,
+    });
+  });
+
+  test("a push that costs 5.6% at once is refused, with the way out", () => {
+    // 1,000 USDG into a pool that is worth 944 at the worst case for each 1,000 at the best.
+    const p = state({ supply: 10_000n * U, navDeposit: 10_600n * U, navInstant: 9_945n * U });
+    const e = entryOf(1_000n * U, { ...p });
+    expect(Number(e.worth) / 1e6).toBeCloseTo(943.6, 0);
+    expect(e.stretched).toBe(true);
+    const roomy = { ...p, cap: 100_000n * U };
+    expect(depositRefusal(roomy, USER, 1_000n * U, LEAST)).toBe(STRETCHED_TEXT);
+  });
+
+  test("the limit is 99% of the amount: the fewest shares are worth it, one less is not", () => {
+    for (const [assets, navInstant, supply] of [
+      [5n * U, 100n * U, 100n * U],
+      [1_000n * U, 123_456_789n, 98_765_432n],
+      [9_900n * U, 100n * U, 100n * U],
+      [7_654_321n, 9_999_999_999n, 10_000_000_001n],
+    ] as const) {
+      const { minShares } = entryOf(assets, { navInstant, supply, navDeposit: navInstant });
+      // Without the rounding of a division: shares × (nav + assets) × 100 against 99 × assets × (supply + shares).
+      const enough = (n: bigint) => n * (navInstant + assets) * 100n >= 99n * assets * (supply + n);
+      expect([enough(minShares), enough(minShares - 1n)]).toEqual([true, false]);
+    }
+  });
 });
 
 describe("exits", () => {

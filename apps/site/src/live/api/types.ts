@@ -73,6 +73,11 @@ export const ERROR_CODES = [
   "UPSTREAM_RPC",
   "INDEXER_BEHIND",
   "INTERNAL",
+  "DEPOSITS_CLOSED",
+  "DEPOSITS_FROZEN",
+  "DEPOSIT_CAP_REACHED",
+  "DEPOSIT_TOO_SMALL",
+  "WITHDRAW_REQUEST_TOO_SMALL",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -208,29 +213,6 @@ export type Account = Narrow<
 type RawPool = Data<Out["pool"]["get"]>;
 /** procs/pool.ts change: `since` is a pool_snapshots ts, a not-null column. */
 export type PoolChange = Narrow<NonNullable<RawPool["changes"]["days7"]>, { since: number }>;
-/** The fields for depositors, in USDG base units. A null was not read. */
-type ForDepositors = {
-  deposits: {
-    status: "open" | "closed" | "full" | "frozen" | null;
-    cap: string | null;
-    room: string | null;
-    min: string;
-    freezeFrom: number | null;
-    reopensAfter: number | null;
-    dayBudget: string | null;
-  };
-  queue: { minRequest: string | null };
-  poolReturn: { sinceLaunch: { from: number; to: number; bps: number } | null };
-  /** At the value for withdrawals, before the exit fee, without what the team booked for no shares. */
-  sharePrice: {
-    launch: string | null;
-    launchAt: number | null;
-    now: string | null;
-    changeBps: number | null;
-    note: string;
-  };
-  disclosure: { version: string; points: string[]; accept: string };
-};
 /** procs/pool.ts. The amounts are read on chain as bigints (never null); NAV per share is NAV x 1e6 / totalSupply,
  *  null when the supply is 0. `funding.depositor` is null when it could not be read. `changes.note` is the API's fixed
  *  sentence: past changes, not annualised, not a forecast. */
@@ -248,14 +230,15 @@ export type Pool = Narrow<
       queuedShares: string;
       estimate: string;
       owedTotal: string;
+      /** Null: not read. */
+      minRequest: string | null;
     };
     changes: Narrow<
       RawPool["changes"],
       { days7: PoolChange | null; days30: PoolChange | null; sinceStart: PoolChange | null }
     >;
   }
-> &
-  ForDepositors;
+>;
 /** procs/builders.ts. `claimable`: the markets FeeRouter.claimBuilder can pay now. */
 export type BuilderInfo = Data<Out["builders"]["get"]>;
 /** core's Verification as served: `recomputeOk` is null when no recompute ran. */

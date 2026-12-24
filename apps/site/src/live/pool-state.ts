@@ -1,16 +1,11 @@
 // The house pool as the chain has it, read in one block: everything that decides about money on the pool page. The API's
 // figures are for the display only.
 import { housePoolAbi, poolCopy } from "@closari/core";
-import { type Address, erc20Abi, type PublicClient, parseAbi, zeroAddress } from "viem";
+import { type Address, erc20Abi, type PublicClient, zeroAddress } from "viem";
 import type { Pool } from "./api/types.ts";
 import { bpsToPct, formatUsdg } from "./format.ts";
 import { previewInstant } from "./lp.ts";
 import type { Dated } from "./settled.ts";
-
-const limitsAbi = parseAbi([
-  "function depositCap() view returns (uint256)",
-  "function MIN_REQUEST() view returns (uint256)",
-]);
 
 export type PoolState = {
   block: bigint;
@@ -48,7 +43,7 @@ export async function readPoolState(
   const who = [account ?? zeroAddress] as const;
   const [cap, depositor, navDeposit, navInstant, supply, freeCash, queueEstimate, limits] =
     await Promise.all([
-      reader.readContract({ ...at, abi: limitsAbi, functionName: "depositCap" }).catch(() => null),
+      reader.readContract({ ...at, functionName: "depositCap" }).catch(() => null),
       reader.readContract({ ...at, functionName: "depositor" }),
       reader.readContract({ ...at, functionName: "navDeposit" }),
       reader.readContract({ ...at, functionName: "navInstant" }),
@@ -58,7 +53,7 @@ export async function readPoolState(
       reader.readContract({ ...at, functionName: "limits" }),
     ]);
   const [minRequest, freeze, tradedLive, shares, owed, usdg] = await Promise.all([
-    reader.readContract({ ...at, abi: limitsAbi, functionName: "MIN_REQUEST" }).catch(() => null),
+    reader.readContract({ ...at, functionName: "MIN_REQUEST" }).catch(() => null),
     reader.readContract({ ...at, functionName: "freezeFrom" }),
     reader.readContract({ ...at, functionName: "tradedLiveMarkets" }),
     account ? reader.readContract({ ...at, functionName: "balanceOf", args: who }) : 0n,
@@ -158,7 +153,7 @@ export const leastDeposit = (pool: Pool | null): bigint =>
 
 /** Why this amount cannot go in, or null. */
 export function depositRefusal(
-  p: StateInput & Pick<PoolState, "usdg">,
+  p: StateInput & Pick<PoolState, "usdg" | "navInstant">,
   account: Address | null,
   assets: bigint,
   least: bigint,
@@ -169,12 +164,45 @@ export function depositRefusal(
   // A rule of the site and the API, not of the contract; the team's own address is free of it, as of the cap.
   if (s.room !== null && assets < least) return `A deposit is at least ${formatUsdg(least)}.`;
   if (account !== null && assets > p.usdg) return `Your wallet holds ${formatUsdg(p.usdg)}.`;
-  return null;
+  return entryOf(assets, p).stretched ? STRETCHED_TEXT : null;
 }
 
 /** Shares for a deposit, as HousePool._deposit counts them: floor(assets × supply / navDeposit). */
 export function sharesFor(assets: bigint, p: Pick<PoolState, "navDeposit" | "supply">): bigint {
   return p.navDeposit === 0n || p.supply === 0n ? 0n : (assets * p.supply) / p.navDeposit;
+}
+
+/** Of the amount, what the shares must be worth right after the deposit, in percent. */
+const LEAST_WORTH_PCT = 99n;
+export const STRETCHED_TEXT =
+  "Open trades stretch the pool's price. Wait until the day is settled.";
+export const BEST_TIME = "The best time is after the day's settlement and before the next trades.";
+
+export type Entry = {
+  shares: bigint;
+  /** What the shares can be given back for right after the deposit, before the exit fee. */
+  worth: bigint;
+  /** The fewest shares that are still worth LEAST_WORTH_PCT of the amount. */
+  minShares: bigint;
+  /** The deposit costs more than that at once. */
+  stretched: boolean;
+};
+
+/**
+ * A deposit buys at the open markets' best case (navDeposit) and is worth their worst case (navInstant). Trades pull the
+ * two apart, and somebody can do it on purpose, so the limit comes from the worth and not from the price paid:
+ * shares × (navInstant + assets) / (supply + shares) ≥ 99% of assets, solved for the shares and rounded up.
+ */
+export function entryOf(
+  assets: bigint,
+  p: Pick<PoolState, "navDeposit" | "navInstant" | "supply">,
+): Entry {
+  const shares = sharesFor(assets, p);
+  const worth = previewInstant(shares, p.navInstant + assets, p.supply + shares, 0).gross;
+  const top = LEAST_WORTH_PCT * assets * p.supply;
+  const under = 100n * p.navInstant + (100n - LEAST_WORTH_PCT) * assets;
+  const minShares = under === 0n ? 0n : (top + under - 1n) / under;
+  return { shares, worth, minShares, stretched: shares < minShares };
 }
 
 /** What the withdrawal forms count with: the chain's figures, or the API's while the chain cannot be read. */
@@ -194,6 +222,10 @@ export function exitFigures(state: PoolState | null, pool: Pool | null): ExitFig
     minRequest: pool.queue.minRequest === null ? null : BigInt(pool.queue.minRequest),
   };
 }
+
+/** What a small holder can meet at the instant withdrawal: the queue goes first, and is closed to them. */
+export const smallHolderText = (f: ExitFigures | null): string =>
+  `Queued withdrawals go first. When others have queued so much that the queue takes all of the pool's free cash, a holder of less than ${f && f.minRequest !== null ? formatUsdg(f.minRequest) : "the least request"} waits until the evening's last settlement.`;
 
 /** Why these shares cannot be queued, or null: HousePool refuses a request worth less than its minimum. */
 export function requestRefusal(shares: bigint, f: ExitFigures | null): string | null {
