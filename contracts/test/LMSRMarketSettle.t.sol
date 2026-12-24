@@ -9,6 +9,7 @@ import {MarketFixture} from "./utils/MarketFixture.sol";
 /// @dev In MarketFixture the test contract calls initialize, so it is the market's `factory` (guardian path).
 contract LMSRMarketSettleTest is MarketFixture {
     uint8 internal constant TIE = 3;
+    uint8 internal constant ORACLE_PAUSED = 5; // pays the averages of the hour before the halt
     uint8 internal constant GUARDIAN = 9;
 
     LMSRMarket internal m; // ABOVE, uniform prior
@@ -122,7 +123,7 @@ contract LMSRMarketSettleTest is MarketFixture {
         uint256[] memory c1 = m.cumulativeAt(HALT);
         uint256 w = HALT - ts[0];
         vm.prank(oracle);
-        m.voidMarket(TIE);
+        m.voidMarket(ORACLE_PAUSED);
         uint256[] memory v = _vOf(m);
         assertEq(v[0], (c1[0] - cp[0][0]) / w);
         assertEq(v[1], (c1[1] - cp[0][1]) / w);
@@ -163,7 +164,7 @@ contract LMSRMarketSettleTest is MarketFixture {
         _buy(r, bob, 3, bound(s2, _scaled(1), _scaled(300)));
         vm.warp(HALT);
         vm.prank(oracle);
-        r.voidMarket(TIE);
+        r.voidMarket(ORACLE_PAUSED);
         uint256[] memory v = _vOf(r);
         assertLe(v[0] + v[1] + v[2] + v[3], 1e18);
         assertLe(r.liability(), r.cash());
