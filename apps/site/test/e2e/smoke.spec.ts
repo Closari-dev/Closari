@@ -829,21 +829,21 @@ async function stretch(
     reader.readContract({ ...at, functionName: "navInstant" }),
     reader.readContract({ ...at, functionName: "totalSupply" }),
   ]);
-  const { cost } = entryOf(5n * SHARE, { navDeposit, navInstant, supply });
+  const { step } = entryOf(5n * SHARE, { navDeposit, navInstant, supply });
   await form.getByLabel("USDG to deposit").fill("5");
   await expect(form).toContainText("Right after the deposit your shares would be worth");
   await form.getByRole("checkbox").first().check();
   const send = form.getByRole("button", { name: "Deposit", exact: true });
-  if (cost === "small") await expect(send).toBeEnabled({ timeout: 30_000 });
-  if (cost === "confirm") {
+  if (step === "small") await expect(send).toBeEnabled({ timeout: 30_000 });
+  if (step === "confirm") {
     await expect(send).toHaveCount(0);
-    await form.getByRole("checkbox", { name: /Your deposit would be worth/ }).check();
+    await form.getByRole("checkbox", { name: /Deposit all the same/ }).check();
     await expect(send).toBeEnabled({ timeout: 30_000 });
   }
-  if (cost === "refused")
-    await expect(form.getByRole("status")).toContainText("would lose more than 3% at once");
-  await shot(cost);
-  if (cost === "refused") return;
+  if (step === "refused")
+    await expect(form.getByRole("status")).toContainText("would cost more than 3% at once");
+  await shot(step);
+  if (step === "refused") return;
   await form.getByLabel("USDG to deposit").fill("");
   await expect(page.getByText("Deposit all the same.")).toHaveCount(0);
 }

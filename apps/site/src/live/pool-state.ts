@@ -170,50 +170,33 @@ export function depositRefusal(
   // A rule of the site and the API, not of the contract; the team's own address is free of it, as of the cap.
   if (s.room !== null && assets < least) return `A deposit is at least ${formatUsdg(least)}.`;
   if (account !== null && assets > p.usdg) return `Your wallet holds ${formatUsdg(p.usdg)}.`;
-  return entryOf(assets, p).cost === "refused" ? refusedEntryText(again) : null;
+  return entryOf(assets, p).step === "refused"
+    ? poolCopy.refusedEntryText(again === null ? null : etTime(again))
+    : null;
 }
 
 export const BEST_TIME = "The best time is after the day's settlement and before the next trades.";
 
-/** Under this part of the amount a deposit is refused; between it and core's MIN_ENTRY_BPS it is confirmed again. */
-export const LEAST_ENTRY_BPS = 9_700n;
-const BPS = 10_000n;
-
-export type Entry = {
-  shares: bigint;
-  /** What the shares are worth right after the deposit, before the exit fee. */
-  worth: bigint;
+export type Entry = poolMath.DepositQuote & {
   /** What the deposit loses at once: "small" is shown, "confirm" needs a second yes, "refused" is not sent. */
-  cost: "small" | "confirm" | "refused";
+  step: "small" | "confirm" | "refused";
 };
 
-/** Deposits are priced at the open markets' best case and worth their worst: trades pull the two apart, and somebody can do
- *  that on purpose just before a deposit. */
+/** Core's rule on the chain's figures. `maxCostBps`: the cost that was confirmed; `minShares` and `fair` hold to it. */
 export function entryOf(
   assets: bigint,
   p: Pick<PoolState, "navDeposit" | "navInstant" | "supply">,
+  maxCostBps?: number,
 ): Entry {
-  const { shares, worth, fair } = poolMath.depositQuote({ ...p, totalSupply: p.supply }, assets);
-  const cost = fair ? "small" : worth * BPS >= assets * LEAST_ENTRY_BPS ? "confirm" : "refused";
-  return { shares, worth, cost };
+  const q = poolMath.depositQuote({ ...p, totalSupply: p.supply }, assets, maxCostBps);
+  const step =
+    q.costBps <= poolMath.ENTRY_COST_BPS
+      ? "small"
+      : q.costBps <= poolMath.MAX_ENTRY_COST_BPS
+        ? "confirm"
+        : "refused";
+  return { ...q, step };
 }
-
-/** The fewest shares that are worth `least` right after the deposit: shares × (navInstant + assets) / (supply + shares) ≥
- *  least, solved for the shares and rounded up. */
-export function sharesWorth(
-  least: bigint,
-  assets: bigint,
-  p: Pick<PoolState, "navInstant" | "supply">,
-): bigint {
-  const den = p.navInstant + assets - least;
-  return den > 0n ? (least * p.supply + den - 1n) / den : 0n;
-}
-
-export const confirmEntryText = (assets: bigint, worth: bigint): string =>
-  `Your deposit would be worth ${formatUsdg(worth, 2)} at once: ${formatUsdg(assets - worth)} go to those who are in the pool already. After the day's settlement this cost is gone.`;
-/** `again`: the earliest time at which the day can be settled; null when not known. */
-export const refusedEntryText = (again: number | null): string =>
-  `Open trades stretch the pool's price: this deposit would lose more than 3% at once. ${again === null ? "Try again after the day's settlement." : `Try again after ${etTime(again)}, when the day is settled.`}`;
 
 /** What the withdrawal forms count with: the chain's figures, or the API's while the chain cannot be read. */
 export type ExitFigures = Pick<

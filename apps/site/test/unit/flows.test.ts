@@ -988,8 +988,7 @@ describe("pool", () => {
   const five = {
     assets: 5_000_000n,
     least: 5_000_000n,
-    shown: 5_000_000n,
-    costAccepted: false,
+    maxCostBps: 100,
     accepted: true,
   };
   // 99% of 5 USDG in a pool of 200 USDG and 100 shares: 0.99 × 5 × 100 / (200 + 0.05), rounded up.
@@ -1044,25 +1043,26 @@ describe("pool", () => {
     await expect(deposit(h.d, five, h.onStep)).rejects.toThrow("Open trades stretch");
     expect(h.writes.map((w) => w.functionName)).toEqual(["approve"]);
   });
-  test("deposit above 1% goes only with the second yes, and holds to the unit what was confirmed", async () => {
+  test("deposit above 1% goes only as far as the cost that was confirmed", async () => {
     // 2% apart: 5 USDG are worth 4.90.
     const answers = { ...poolAnswers, navDeposit: 204_000_000n };
-    const { worth } = entryOf(five.assets, {
+    const { costBps, worth } = entryOf(five.assets, {
       navDeposit: 204_000_000n,
       navInstant: 200_000_000n,
       supply: 100_000_000n,
     });
-    const send = async (over: object) => {
+    expect(costBps).toBeGreaterThan(100);
+    const send = async (maxCostBps: number) => {
       const h = harness({ answers });
-      await deposit(h.d, { ...five, shown: worth, costAccepted: true, ...over }, h.onStep);
+      await deposit(h.d, { ...five, maxCostBps }, h.onStep);
       return h.writes.at(-1)?.args[2] as bigint;
     };
-    await expect(send({ costAccepted: false })).rejects.toThrow("has moved since you saw it");
-    // One unit less than what was confirmed is not what was confirmed.
-    await expect(send({ shown: worth + 1n })).rejects.toThrow("has moved since you saw it");
-    const least = await send({});
-    expect(least * 205_000_000n >= worth * (100_000_000n + least)).toBe(true);
-    expect((least - 1n) * 205_000_000n >= worth * (100_000_000n + least - 1n)).toBe(false);
+    await expect(send(100)).rejects.toThrow("has moved since you saw it");
+    await expect(send(costBps - 1)).rejects.toThrow("has moved since you saw it");
+    // The fewest shares are worth what was confirmed, to within 0.01% of the amount.
+    const least = await send(costBps);
+    const leastWorth = (least * 205_000_000n) / (100_000_000n + least);
+    expect(worth - leastWorth).toBeLessThanOrEqual(500n);
   });
 
   test("withdrawInstant takes its least from the figure that was shown", async () => {

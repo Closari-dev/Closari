@@ -104,6 +104,7 @@
       "entry": {
         "assets": "100000000",
         "worth": "99552000",
+        "costBps": 45,
         "fair": true
       }
     },

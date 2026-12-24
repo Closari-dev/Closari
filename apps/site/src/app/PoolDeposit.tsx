@@ -1,5 +1,5 @@
 // The deposit into the house pool: the state the chain gives, what has to be read before, the tick, and the form.
-import { poolCopy } from "@closari/core";
+import { poolCopy, poolMath } from "@closari/core";
 import { useState } from "react";
 import type { Pool } from "../live/api/types.ts";
 import {
@@ -16,7 +16,6 @@ import { geoBlockedText, requireAllowed } from "../live/geo.ts";
 import { previewInstant } from "../live/lp.ts";
 import {
   BEST_TIME,
-  confirmEntryText,
   depositRefusal,
   depositState,
   depositStateText,
@@ -26,7 +25,7 @@ import {
   type PoolState,
 } from "../live/pool-state.ts";
 import { deposit } from "../live/tx/flows.ts";
-import AmountForm, { useAction } from "./AmountForm.tsx";
+import AmountForm, { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
 import { Panel } from "./PageParts.tsx";
 
@@ -43,7 +42,8 @@ function Disclosure({
   pool: Pool | null;
   state: PoolState | null;
   accepted: boolean;
-  onAccept(v: boolean): void;
+  /** Null: no deposit is possible now, so there is nothing to agree to. */
+  onAccept: ((v: boolean) => void) | null;
 }) {
   const d = poolCopy.poolDisclosure({
     dayBudget: pool?.deposits.dayBudget ?? null,
@@ -55,16 +55,18 @@ function Disclosure({
   });
   return (
     <div className="live-risk live-disclosure">
-      <h3>Read this before you deposit</h3>
+      <h3>{onAccept ? "Read this before you deposit" : "What a depositor has to know"}</h3>
       <ul>
         {d.points.map((p) => (
           <li key={p}>{p}</li>
         ))}
       </ul>
-      <label>
-        <input type="checkbox" checked={accepted} onChange={(e) => onAccept(e.target.checked)} />
-        <span>{d.accept}</span>
-      </label>
+      {onAccept && (
+        <label>
+          <input type="checkbox" checked={accepted} onChange={(e) => onAccept(e.target.checked)} />
+          <span>{d.accept}</span>
+        </label>
+      )}
     </div>
   );
 }
@@ -87,8 +89,8 @@ export default function Deposit({
   const account = wallet.status === "connected" ? wallet.account : null;
   const [raw, setRaw] = useState("");
   const [accepted, setAccepted] = useState(false);
-  // The second yes, to a deposit that costs more than 1% at once: for this amount, down to this worth.
-  const [agreed, setAgreed] = useState<{ assets: bigint; worth: bigint } | null>(null);
+  // The second yes, to a deposit that costs more than 1% at once: for this amount, up to this cost.
+  const [agreed, setAgreed] = useState<{ assets: bigint; costBps: number } | null>(null);
   const act = useAction(reload);
   const assets = parseUsdg(raw);
   const least = leastDeposit(pool);
@@ -110,9 +112,12 @@ export default function Deposit({
   else if (state && assets !== null)
     reason = depositRefusal(state, account, assets, least, pool?.deposits.reopensAfter ?? null);
 
-  const costly = entry?.cost === "confirm" && reason === null ? entry : null;
+  const costly = entry?.step === "confirm" && reason === null ? entry : null;
   const costAccepted =
-    costly !== null && agreed !== null && agreed.assets === assets && costly.worth >= agreed.worth;
+    costly !== null &&
+    agreed !== null &&
+    agreed.assets === assets &&
+    costly.costBps <= agreed.costBps;
   const ready = accepted && (costly === null || costAccepted);
 
   const most =
@@ -121,6 +126,21 @@ export default function Deposit({
         ? open.room
         : state.usdg
       : 0n;
+
+  // The reason comes before everything else then, and no form asks for an amount.
+  if (blocked !== null)
+    return (
+      <Panel title="Deposit">
+        <p className="live-warn" role="status">
+          {blocked}
+        </p>
+        <OutcomeLine outcome={act.outcome} />
+        <p className="live-note">
+          {BEST_TIME} {minimumsText(pool, state)}
+        </p>
+        <Disclosure pool={pool} state={state} accepted={false} onAccept={null} />
+      </Panel>
+    );
 
   return (
     <Panel title="Deposit">
@@ -181,15 +201,15 @@ export default function Deposit({
                   type="checkbox"
                   checked={costAccepted}
                   onChange={(e) =>
-                    setAgreed(e.target.checked ? { assets, worth: costly.worth } : null)
+                    setAgreed(e.target.checked ? { assets, costBps: costly.costBps } : null)
                   }
                 />
-                <span>{confirmEntryText(assets, costly.worth)} Deposit all the same.</span>
+                <span>{poolCopy.confirmEntryText(costly)} Deposit all the same.</span>
               </label>
             )}
           </>
         }
-        blocked={blocked}
+        blocked={null}
         reason={reason}
         action={
           ready ? "Deposit" : accepted ? "Confirm the cost to deposit" : "Tick the box to deposit"
@@ -201,9 +221,8 @@ export default function Deposit({
           if (assets === null || !entry) return;
           void act.run(async (d, onStep) => {
             requireAllowed(geo, "deposit");
-            // What was agreed to, not what a refresh has shown since.
-            const shown = costAccepted && agreed ? agreed.worth : entry.worth;
-            const input = { assets, least, shown, costAccepted, accepted };
+            const maxCostBps = costAccepted && agreed ? agreed.costBps : poolMath.ENTRY_COST_BPS;
+            const input = { assets, least, maxCostBps, accepted };
             await deposit(d, input, onStep);
             setRaw("");
             setAgreed(null);

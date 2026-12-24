@@ -15,13 +15,7 @@ import { type Contracts, withMarketFacts } from "../chain/discover.ts";
 import { compareShown, DIFFERS, type ReadSettings, type Shown, UNREAD } from "../chain/settings.ts";
 import type { LiveConfig } from "../config.ts";
 import { previewInstant } from "../lp.ts";
-import {
-  depositRefusal,
-  entryOf,
-  NOT_ACCEPTED,
-  readPoolState,
-  sharesWorth,
-} from "../pool-state.ts";
+import { depositRefusal, entryOf, NOT_ACCEPTED, readPoolState } from "../pool-state.ts";
 import {
   checkBuild,
   checkQuoteBound,
@@ -613,12 +607,12 @@ const MOVED = "The pool's value has moved since you saw it. Look at the new figu
 
 /**
  * A deposit into the house pool from the wallet. `accepted`: the visitor has ticked the disclosure; nothing is sent
- * without it. `shown`: what the page said that the shares are worth right after. The pool is read on the chain again
- * before the exact approval and, because the wallet takes its time, after it.
+ * without it. `maxCostBps`: the most that the deposit may lose at once, 1% or what was confirmed. The pool is read on
+ * the chain again before the exact approval and, because the wallet takes its time, after it.
  */
 export async function deposit(
   d: FlowDeps,
-  i: { assets: bigint; least: bigint; shown: bigint; costAccepted: boolean; accepted: boolean },
+  i: { assets: bigint; least: bigint; maxCostBps: number; accepted: boolean },
   onStep: OnStep,
 ): Promise<Hex> {
   if (!i.accepted) throw new GuardError("deposit.accepted", NOT_ACCEPTED);
@@ -627,12 +621,10 @@ export async function deposit(
     const p = await readPoolState(d.reader, { pool, usdg }, d.account);
     const refusal = depositRefusal(p, d.account, i.assets, i.least);
     if (refusal !== null) throw new GuardError("deposit.refused", refusal);
-    const { worth, cost } = entryOf(i.assets, p);
-    // Up to 1% is what the page shows. A larger cost holds to the unit what was confirmed.
-    const least = cost === "small" ? (i.assets * 99n + 99n) / 100n : i.shown;
-    if (worth < least) throw new GuardError("deposit.moved", MOVED);
-    if (cost === "confirm" && !i.costAccepted) throw new GuardError("deposit.cost", MOVED);
-    return sharesWorth(least, i.assets, p);
+    // Asked again with the chain's figures of now: no more cost than what was shown, or confirmed above 1%.
+    const e = entryOf(i.assets, p, i.maxCostBps);
+    if (!e.fair) throw new GuardError("deposit.moved", MOVED);
+    return e.minShares;
   };
   let minShares = await check();
   if (await ensureAllowance(d, usdg, pool, i.assets, onStep)) minShares = await check();
