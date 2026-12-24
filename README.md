@@ -78,6 +78,10 @@ early-close days), in token terms. It is _not_ the exchange's closing print. It 
 the news, usually by less than 0.5%, because the feed writes a new round only when the price moves 0.5%, or once a
 day.
 
+**When the close is almost exactly at the strike.** If the settlement price lands within 0.5% of the strike, nobody
+wins: the market is void. Every share is paid at its average price over the last hour of trading, and the fees come
+back. In a test on 30 past days this happened to about one market in eight.
+
 **When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
 corporate action touches the token, if the token's oracle is paused, if the feed's round is older than about a day
 or jumps by a factor of 2 from the reference, or if nobody settles within two hours. On a void, every share redeems

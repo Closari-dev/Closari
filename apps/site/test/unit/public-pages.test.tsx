@@ -10,7 +10,7 @@ import { GUARDIAN_VOIDS } from "../../src/links.js";
 import { contract, dailyMarkets, marketPath, strikeLevels, universe } from "../../src/markets.js";
 import { Footer } from "../../src/shared.jsx";
 import { articles, chapters, roadmap } from "../../src/stories.js";
-import { VOID_PAYS } from "../../src/voids.js";
+import { TIE_PAST, TIE_RULE, VOID_PAYS } from "../../src/voids.js";
 
 const real = Object.getOwnPropertyDescriptor(globalThis, "location");
 /** The pages read the browser's location; bun has none. */
@@ -122,6 +122,14 @@ test("what a void pays stands on the FAQ, the settlement guide and the recovery 
   expect(VOID_PAYS).toContain("over the last hour of trading");
   for (const route of ["/field/faq", "/docs/settlement", "/if-closari-stops"])
     expect([route, page(route)]).toEqual([route, expect.stringContaining(VOID_PAYS)]);
+  // The tie zone, and how often it was hit, where the rules and the question are explained and in the README.
+  for (const route of ["/field/faq", "/docs/settlement", "/field/how-it-works"])
+    expect([route, page(route)]).toEqual([
+      route,
+      expect.stringContaining(`${TIE_RULE} ${TIE_PAST}`),
+    ]);
+  const readme = readFileSync(join(import.meta.dir, "../../../../README.md"), "utf8");
+  expect(readme.replace(/\s+/g, " ")).toContain(`${TIE_RULE} ${TIE_PAST}`);
   const said = (f: string) => readFileSync(join(import.meta.dir, "../../src", f), "utf8");
   // The paper review and the live one import the sentence; nobody keeps an older one.
   for (const f of ["Terminal.jsx", "app/ReviewDialog.tsx"])

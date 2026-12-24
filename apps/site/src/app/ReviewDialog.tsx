@@ -34,7 +34,7 @@ import { moveWarning } from "../live/size.ts";
 import { buy, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
 import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
 import { Icon } from "../shared.jsx";
-import { VOID_PAYS } from "../voids.js";
+import { TIE_PAST, TIE_RULE, VOID_PAYS } from "../voids.js";
 import { useLive } from "./context.ts";
 import type { Review } from "./LiveTicket.tsx";
 
@@ -489,6 +489,8 @@ export default function ReviewDialog({
       {warning && <p className="live-desk-move">{warning}</p>}
       <p className="review-risk">
         {buying ? WIN_SENTENCE : ""}
+        {view.kind === "ABOVE" && `${TIE_RULE} `}
+        {view.level === 0 && `${TIE_PAST} `}
         {VOID_PAYS}
       </p>
       <p className="live-desk-path">{path}</p>

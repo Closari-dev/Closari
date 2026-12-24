@@ -1,4 +1,4 @@
-import { VOID_PAYS } from "./voids.js";
+import { TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
 
 import { PAPER_DESK } from "./live/env.ts";
 export const chapters = [
@@ -43,7 +43,10 @@ export const chapters = [
       [
         "NVDA",
         "Above a strike",
-        "The token stood at $187.19 when the day was listed, so the market asks: will NVDA finish above $187.00? Choose Yes or No. The strike is per token, and the desk shows its equivalent per share alongside it. If the settlement price is within 0.5% of the strike, the market voids.",
+        "The token stood at $187.19 when the day was listed, so the market asks: will NVDA finish above $187.00? Choose Yes or No. The strike is per token, and the desk shows its equivalent per share alongside it. " +
+          TIE_RULE +
+          " " +
+          TIE_PAST,
       ],
       [
         "TSLA",
@@ -211,6 +214,11 @@ export const faq = [
     "What do I receive on a void?",
     VOID_PAYS +
       " The amount you receive can differ from what you paid. The guardian belongs to the same team that funds the pool, and Closari publishes every guardian void with its reason.",
+    "Trading and settlement",
+  ],
+  [
+    "What if the close is almost exactly at the strike?",
+    TIE_RULE + " " + TIE_PAST,
     "Trading and settlement",
   ],
   [
