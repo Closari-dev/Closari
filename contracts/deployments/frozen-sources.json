@@ -1,7 +1,7 @@
 {
   "tree": "978b287d5934a1708c6b4e21948caff3a5779db0",
   "reviewedTree": "978b287d5934a1708c6b4e21948caff3a5779db0",
-  "review": "pending: the tree before this one was reviewed on 2026-12-24; its change, what a tie pays, was not yet",
+  "review": "independent review of 2026-12-24: approved. Tree bc17d2bf (the smallest market) with one condition, M-1, which the tie rule closes; tree 978b287d (the tie rule) without a condition. It is an internal review and does not replace an outside audit",
   "sourcesSha256": "1d1b808daf34ac5eabe7da05456ee6dc7868be7a9003ffac2548876559541802",
   "history": [
     {
