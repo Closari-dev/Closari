@@ -15,6 +15,12 @@ export type PoolLiveRead = {
   queueTail: bigint;
   queuedAssetsEstimate: bigint;
   owedTotal: bigint;
+  /** The cap on the whole pool for deposits, 0 when they are closed; null when it could not be read. */
+  depositCap: bigint | null;
+  /** The least worth of a withdrawal request; null when it could not be read. */
+  minRequest: bigint | null;
+  /** When deposits freeze (unix seconds); null when no freeze is set. */
+  freezeFrom: number | null;
   limits: { maxBudgetBps: number; maxReservedBps: number; exitFeeBps: number };
 };
 export type AccountLiveRead = {
@@ -26,6 +32,9 @@ export type AccountLiveRead = {
   discountBps: number;
 };
 
+/** HousePool.freezeFrom while no traded market is open. */
+const NO_FREEZE = 2n ** 64n - 1n;
+
 export type ApiChain = {
   head(): Promise<{ number: bigint; timestamp: number }>;
   marketLive(m: Address): Promise<{ block: bigint; state: number; pricesWad: bigint[] }>;
@@ -35,7 +44,7 @@ export type ApiChain = {
   tiers(): Promise<bigint[]>;
   /** The timelock's minimum delay in seconds. Throws when it cannot be read. */
   minDelay(): Promise<number>;
-  /** The only address the pool takes deposits from. Throws when it cannot be read. */
+  /** The team's address, which no cap binds. Throws when it cannot be read. */
   depositor(): Promise<Address>;
 };
 
@@ -87,6 +96,9 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         queueTail,
         queuedAssetsEstimate,
         owedTotal,
+        freezeFrom,
+        depositCap,
+        minRequest,
         limits,
       ] = await Promise.all([
         p("freeCash"),
@@ -99,6 +111,10 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         p("queueTail"),
         p("queuedAssetsEstimate"),
         p("owedTotal"),
+        p("freezeFrom"),
+        // One of these figures must not take the rest of the answer with it.
+        p("depositCap").catch(() => null),
+        p("MIN_REQUEST").catch(() => null),
         r<readonly [number, number, number]>(c.pool, housePoolAbi, "limits", [], number),
       ]);
       return {
@@ -113,6 +129,9 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         queueTail,
         queuedAssetsEstimate,
         owedTotal,
+        depositCap,
+        minRequest,
+        freezeFrom: freezeFrom === NO_FREEZE ? null : Number(freezeFrom),
         limits: {
           maxBudgetBps: Number(limits[0]),
           maxReservedBps: Number(limits[1]),

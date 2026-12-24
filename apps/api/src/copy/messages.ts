@@ -6,7 +6,7 @@ export const ERROR_MESSAGES = {
   API_KEY_INVALID: "The API key is unknown or was deleted.",
   STAKE_LINK_INVALID: "The stake link signature, time or account is not valid.",
   GEO_BLOCKED:
-    "New positions cannot be opened from this jurisdiction through this API. Exits stay open.",
+    "New positions and pool deposits cannot be made from this jurisdiction through this API. Exits stay open.",
   RATE_LIMITED: "Too many requests. Wait and try again.",
   MARKET_NOT_TRADING: "This market is not trading.",
   MARKET_HALTED: "Trading in this market has ended. Its result follows after the close.",
@@ -30,6 +30,13 @@ export const ERROR_MESSAGES = {
     "This trade needs more gas than the relayer allows. Send the transaction directly.",
   RELAY_FEE_CAP:
     "Network fees are above the relayer fee cap now. Try again later or send the transaction directly.",
+  DEPOSITS_CLOSED: "The pool takes no deposits now. Withdrawals stay open.",
+  DEPOSITS_FROZEN:
+    "Deposits pause until the day's traded markets are settled. Withdrawals stay open.",
+  DEPOSIT_CAP_REACHED: "This deposit would take the pool above its cap. A smaller one may fit.",
+  DEPOSIT_TOO_SMALL: "This deposit is below the least amount.",
+  WITHDRAW_REQUEST_TOO_SMALL:
+    "These shares are worth less than a queued withdrawal must be. Use the instant withdrawal, which takes any amount.",
   STREAM_BACKPRESSURE: "The stream connection fell too far behind and was closed.",
   UPSTREAM_RPC: "The chain could not be read. Try again.",
   INDEXER_BEHIND: "The indexer has not reached the requested block yet.",

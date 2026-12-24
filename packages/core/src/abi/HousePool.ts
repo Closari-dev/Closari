@@ -137,6 +137,19 @@ export const housePoolAbi = [
   },
   {
     "type": "function",
+    "name": "MIN_REQUEST",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MIN_SHARES_TO_BOOK",
     "inputs": [],
     "outputs": [

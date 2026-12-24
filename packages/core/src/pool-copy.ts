@@ -24,7 +24,7 @@ export function dailyUse(dayBudget: bigint | string | null): string {
     dayBudget === null
       ? "The markets use a part of the pool every trading day, whatever its size; how much could not be read now."
       : `The markets use up to ${usdgText(BigInt(dayBudget))} USDG a day of the pool, whatever its size.`;
-  return `${amount} Raising the budgets raises the risk; that takes the timelock.`;
+  return `${amount} The rest lies unused in the contracts and brings in nothing. Raising the budgets raises the risk; that takes the timelock.`;
 }
 /** Nobody at Closari: the issuer of USDG can pause the token or freeze a wallet (README, "Honest boundaries"). */
 export const CLOSING =

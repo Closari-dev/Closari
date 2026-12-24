@@ -1,4 +1,4 @@
-import { toAddress } from "@closari/db";
+import { type Sql, toAddress } from "@closari/db";
 import { z } from "zod";
 import { tierOf } from "../chain.ts";
 import { enc } from "../envelope.ts";
@@ -9,6 +9,29 @@ import { zAddress } from "./schemas.ts";
 
 const b = (a: string) => Buffer.from(a.slice(2), "hex");
 const WAD = 10n ** 18n;
+
+/** What an account put into the pool and took out, by its own events: the USDG of deposits for its shares, the USDG of its
+ *  withdrawals (paid, or owed to the receiver it named), the shares that wait in the queue, and the balance that follows. */
+async function poolHistory(sql: Sql, account: Buffer) {
+  const [d] = await sql<Record<"deposited" | "minted" | "paid" | "burned", string>[]>`
+    select coalesce(sum(assets) filter (where kind = 'deposit'), 0)::text as deposited,
+      coalesce(sum(shares) filter (where kind = 'deposit'), 0)::text as minted,
+      coalesce(sum(assets) filter (where kind = 'withdrawInstant'), 0)::text as paid,
+      coalesce(sum(shares) filter (where kind = 'withdrawInstant'), 0)::text as burned
+    from pool_events
+    where (kind = 'deposit' and receiver = ${account}) or (kind = 'withdrawInstant' and account = ${account})`;
+  const [q] = await sql<Record<"shares" | "waiting" | "paid", string>[]>`
+    select coalesce(sum(shares), 0)::text as shares, coalesce(sum(processed_assets), 0)::text as paid,
+      coalesce(sum(shares) filter (where processed_assets is null), 0)::text as waiting
+    from withdraw_requests where owner = ${account}`;
+  const n = (v: string | undefined) => BigInt(v ?? "0");
+  return {
+    deposited: n(d?.deposited),
+    withdrawn: n(d?.paid) + n(q?.paid),
+    waiting: n(q?.waiting),
+    expected: n(d?.minted) - n(d?.burned) - n(q?.shares),
+  };
+}
 
 export const accountsGet = proc({
   name: "accounts.get",
@@ -58,8 +81,14 @@ export const accountsGet = proc({
     const [relays] = await sql<{ n: string }[]>`
       select count(*)::text as n from relays
       where account = ${b(account)} and utc_day = ${today} and status in ${sql(RELAY_COUNTED)}`;
-    const value = (nav: bigint) =>
-      pool.totalSupply > 0n ? (live.lpBalance * nav) / pool.totalSupply : 0n;
+    const worth = (shares: bigint, nav: bigint) =>
+      pool.totalSupply > 0n ? (shares * nav) / pool.totalSupply : 0n;
+    const value = (nav: bigint) => worth(live.lpBalance, nav);
+    const lp = await poolHistory(sql, b(account));
+    const queuedValue = worth(lp.waiting, pool.navInstant);
+    // Pool shares can be sent like any token, and those transfers are not indexed. Then what an account put in and took
+    // out says nothing about what it holds.
+    const transferred = live.lpBalance !== lp.expected;
     const mark = (marketHex: string) => {
       const ps = pos.filter((p) => toAddress(p.market) === marketHex);
       return ps.reduce(
@@ -97,6 +126,14 @@ export const accountsGet = proc({
         valueAtNavInstant: enc.big(value(pool.navInstant)),
         valueAtNavDeposit: enc.big(value(pool.navDeposit)),
         owedWithdrawal: enc.big(live.owedWithdrawal),
+        deposited: lp.deposited.toString(),
+        withdrawn: lp.withdrawn.toString(),
+        queuedValue: queuedValue.toString(),
+        transferred,
+        /** At the value for withdrawals, before the exit fee. It can be negative. */
+        result: transferred
+          ? null
+          : (value(pool.navInstant) + queuedValue + lp.withdrawn - lp.deposited).toString(),
       },
       queuedRequests: requests.map((q) => ({
         id: q.id,

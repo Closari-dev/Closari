@@ -35,7 +35,7 @@ describe("pool copy", () => {
     expect(d.points).toEqual([
       "You can lose money, up to all of it. The pool takes the other side of every trade.",
       "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average.",
-      "The markets use up to 9 USDG a day of the pool, whatever its size. Raising the budgets raises the risk; that takes the timelock.",
+      "The markets use up to 9 USDG a day of the pool, whatever its size. The rest lies unused in the contracts and brings in nothing. Raising the budgets raises the risk; that takes the timelock.",
       "The open markets together can use at most 20% of the pool.",
       "The team can change limits, budgets and price feeds 1 hour after it announces the change.",
       "The contracts have not had an external review yet.",
@@ -71,8 +71,8 @@ describe("pool copy", () => {
 
   test("the minimums", () => {
     expect(C.MIN_DEPOSIT).toBe(5_000_000n);
-    expect(C.minimumsText(C.MIN_DEPOSIT, "2000000", 25)).toBe(
-      "A deposit is at least 5 USDG. A queued withdrawal must be worth at least 2 USDG at the current value; whoever holds less leaves by the instant withdrawal, with its 0.25% fee.",
+    expect(C.minimumsText(C.MIN_DEPOSIT, "10000000", 25)).toBe(
+      "A deposit is at least 5 USDG. A queued withdrawal must be worth at least 10 USDG at the current value; whoever holds less leaves by the instant withdrawal, with its 0.25% fee.",
     );
     expect(C.minimumsText("5000000", null, null)).toContain("could not be read now; whoever");
   });
