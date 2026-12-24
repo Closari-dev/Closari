@@ -453,8 +453,8 @@ sets `resolved_at`.
 | `GET /v1/positions/:account` | `positions.get` | Open positions, claimable amounts (live `claimable`), deferred claims (Backend §4.5) | M5b, M6 |
 | `GET /v1/accounts/:account` | `accounts.get` | Positions, claimable, P&L, staking (`matureOf`, `pendingOf`, `discountBps`, tier), CLSR-LP balance and its value at both NAVs, `owedWithdrawal`, queued requests, relays used today | M5b |
 | `POST /v1/claims/build` | `claims.build` | `claim(account)` calldata per market with something claimable (anyone may send it) | M5b, M6 |
-| `GET /v1/pool` | `pool.get` | Free cash, reserved, both NAVs, NAV per share at each, limits, queue (head, length, estimate), changes in NAV per share over 7 and 30 days and since start (never annualised). M8c: the pool return over 7 and 30 days between moments without an open traded market, the most the newest listed day can cost, the timelock's `minDelay()` (null when the read fails). M9: `funding`, the only address the pool takes deposits from (null when the read fails) and the sentence that says so | M5b |
-| `POST /v1/pool/build` | `pool.build` | `withdrawInstant`, `requestWithdraw`, `claimWithdrawal`. M9: no deposit, because the pool takes none from the public | M5b |
+| `GET /v1/pool` | `pool.get` | Free cash, reserved, both NAVs, NAV per share at each, limits, queue (head, length, estimate), changes in NAV per share over 7 and 30 days and since start (never annualised). M8c: the pool return over 7 and 30 days between moments without an open traded market, the most the newest listed day can cost, the timelock's `minDelay()` (null when the read fails). M9: `funding`, the only address the pool takes deposits from (null when the read fails) and the sentence that says so Since 2026-12-24: `deposits` (status, cap, room, least amount, freeze, the budget of a day, what 100 USDG would be worth right after a deposit), `sharePrice`, `poolReturn.sinceLaunch`, `queue.minRequest` and `disclosure` | M5b |
+| `POST /v1/pool/build` | `pool.build` | `withdrawInstant`, `requestWithdraw`, `claimWithdrawal`. M9 had no deposit. Since 2026-12-24 (users may deposit from the launch on): `deposit`, the plain one, with its exact approval, `minShares` from the exit value (the deposit may cost 1% at once, up to 3% with `maxEntryCostBps`), the cost and the disclosure. An instant withdrawal without `minAssets` asks for 0.5% less than the pool pays now | M5b |
 | `GET /v1/builders/:address` | `builders.get` | Accruals per market, claimable markets, `claimBuilder` calldata | M5b, M6 |
 | `GET /v1/intents/:intentId` | `trades.intent` | A built or relayed intent: `stored`, `modeCurrent` (the signing mode is still the current one), `executed` (its nonce is used, by a trade or a cancellation, read at one pinned block; null when unknown), `deadline` (null once purged) and its `relay` row (`relayId`, `txHash`, `status`, `errorCode`, `createdAt`) | M5b, M6 |
 | `GET /v1/settlements/:ticker/:date` | `settlements.get` | Proof bundle with verification and per-market outcomes (§6.6) | M5b, M6 |
@@ -633,6 +633,8 @@ refusal, and 60 reads in one `eth_call`, tried singly (`bun run api:rpc-limit`).
 | `RELAY_DISABLED` | 503 | No relayer, switched off, or paused |
 | `RELAY_ACCOUNT_CAP` / `RELAY_CONNECTION_CAP` / `RELAY_GLOBAL_CAP` | 429 | Daily relay cap reached: of the account, of the internet connection over all accounts, of the relayer |
 | `RELAY_ORDER_TOO_SMALL` | 422 | The buy costs less than `RELAY_MIN_GROSS` before its fee |
+| `DEPOSITS_CLOSED` / `DEPOSITS_FROZEN` / `DEPOSIT_CAP_REACHED` / `DEPOSIT_PRICE_STRETCHED` | 409 | The pool takes no deposit now: closed, a traded market is open, no room under the cap, or it would cost more at once than its limit |
+| `DEPOSIT_TOO_SMALL` / `WITHDRAW_REQUEST_TOO_SMALL` | 422 | Below `POOL_MIN_DEPOSIT`; worth less than the pool's `MIN_REQUEST` |
 | `BODY_TOO_LARGE` | 413 | The request is above 64 KB |
 | `RELAY_DUPLICATE` | 409 | The intent was already relayed |
 | `RELAY_OWNER_CONTRACT` | 422 | The intent owner has code (a contract or a delegated account); its gas use cannot be bounded, so it is not relayed |
@@ -656,7 +658,7 @@ code-wide check cannot hold it; user-facing API copy has no such constraint.
   nginx block (§10.3) does that.
 - **Modes.** `off`: nothing blocked. `header`: block when the header names a listed country or region; a missing or
   empty header passes. `strict`: also block a missing or empty header.
-- **Scope.** Blocked with 451 `GEO_BLOCKED`: `trades.build` for buys and `trades.relay`.
+- **Scope.** Blocked with 451 `GEO_BLOCKED`: `trades.build` for buys, `trades.relay`, and since 2026-12-24 `pool.build` for deposits.
   Reads, quotes, sells, claims, LP withdrawals and the stream stay open: a blocked user can always exit
   (Backend §3.7, claims never gated).
 - **List.** `@closari/core/geo` exports `BLOCKED_COUNTRIES` and `BLOCKED_REGIONS` with a short reason per entry. It
@@ -749,7 +751,7 @@ response says `phase: "pre-launch"` and counts from the first indexed block.
 | `GEOFENCE_MODE` (`header`; on chain 4663 the API starts only with `strict`), `GEOFENCE_COUNTRY_HEADER`, `GEOFENCE_REGION_HEADER`, `GEOFENCE_ASN_HEADER`, `GEOFENCE_ASN_BLOCKLIST` | §8.8 |
 | `GAS_MARGIN_BPS` (2,500; values below 2,000 are refused); 80,000 gas are added on top, for the trade that opens the void window at 8:30 ET | D34 |
 | `USDG_EIP712_NAME`, `USDG_EIP712_VERSION` | D35 override |
-| `RELAYER_PRIVATE_KEY`, `RELAY_ENABLED` (true), `RELAY_PER_ACCOUNT_DAY` (20), `RELAY_PER_CONNECTION_DAY` (100, counted in memory: no address is stored), `RELAY_MIN_GROSS` (1000000, 1 USDG), `RELAY_DAILY_MAX` (500), `RELAY_DAILY_GAS_WEI`, `RELAY_MIN_BALANCE_WEI`, `MAX_FEE_GWEI` | §8.4; the key lives only in env |
+| `RELAYER_PRIVATE_KEY`, `RELAY_ENABLED` (true), `RELAY_PER_ACCOUNT_DAY` (20), `RELAY_PER_CONNECTION_DAY` (100, counted in memory: no address is stored), `RELAY_MIN_GROSS` (1000000, 1 USDG), `POOL_MIN_DEPOSIT` (5000000, 5 USDG), `RELAY_DAILY_MAX` (500), `RELAY_DAILY_GAS_WEI`, `RELAY_MIN_BALANCE_WEI`, `MAX_FEE_GWEI` | §8.4; the key lives only in env |
 | `ALERT_WEBHOOK_URL` | API-side alerts |
 
 Secrets (`DATABASE_URL` passwords, the relayer key, the webhook URL) come only from env files outside the
