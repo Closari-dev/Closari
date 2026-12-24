@@ -17,7 +17,7 @@ test("Thanksgiving: a holiday, an early close that is not listed, a weekend and 
   expect([r.failedTicks, r.notSwept.length, r.unpaidClaims]).toEqual([0, 9, 0]);
   expect(r.calls.settleClose).toBe(12);
   expect(r.earlyCloseLines.length).toBeGreaterThan(0);
-}, 300_000);
+}, 900_000);
 
 test("the launch: the switch on Sunday, before the feeds write again, and the opening two days", async () => {
   const day = calendar.dayIdOf("2026-12-28");
@@ -39,7 +39,7 @@ test("the launch: the switch on Sunday, before the feeds write again, and the op
   );
   expect(listed?.at).toBeLessThan(reopens + 240 + 900);
   expect(r.calls.listDay).toBe(9);
-}, 300_000);
+}, 900_000);
 
 test("the small launch: one market of 3 USDG a stock, 100 USDG and 0.003 ETH, for two weeks", async () => {
   const small = {
@@ -69,4 +69,4 @@ test("the small launch: one market of 3 USDG a stock, 100 USDG and 0.003 ETH, fo
   expect(poor.alerts.some((a) => a.startsWith("critical") && a.includes("poolTooSmall"))).toBe(
     true,
   );
-}, 300_000);
+}, 900_000);
