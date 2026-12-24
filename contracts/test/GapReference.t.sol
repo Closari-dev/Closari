@@ -94,7 +94,7 @@ contract GapReferenceTest is ListingRuns {
             Day memory right = _mondayAfter(Friday.Settled, price);
             vm.revertToState(snap);
             assertEq(right.ref, price);
-            assertLt(right.trader, -1_000e6, "NO on every market loses on the right strikes");
+            assertLt(right.trader, -int256(_scaled(1_000)), "NO on every market loses on the right strikes");
             for (uint256 how = 1; how <= uint256(type(Friday).max); ++how) {
                 string memory name =
                     string.concat("-", vm.toString(uint256(fall[i])), " bps, FRI case ", vm.toString(how));
@@ -127,7 +127,7 @@ contract GapReferenceTest is ListingRuns {
             Day memory right = _listedNextMorning(price, price);
             vm.revertToState(snap);
             assertEq(right.ref, price);
-            assertLt(right.trader, -1_000e6, "the obvious side loses on the right strikes");
+            assertLt(right.trader, -int256(_scaled(1_000)), "the obvious side loses on the right strikes");
             Day memory got = _listedNextMorning(NVDA_PRICE, price);
             vm.revertToState(snap);
             _assertSame(got, right, string.concat("overnight ", vm.toString(move[i]), " bps"));
@@ -156,12 +156,19 @@ contract GapReferenceTest is ListingRuns {
             (Day[2] memory right, uint8 none) = _twoDaysAfter(price, price, pct[i] > 100);
             vm.revertToState(snap);
             assertEq(none, uint8(ISettlementOracle.VoidReason.NONE));
-            assertLt(right[0].trader, -1_000e6, "the obvious side loses on the right strikes");
+            assertLt(right[0].trader, -int256(_scaled(1_000)), "the obvious side loses on the right strikes");
             (Day[2] memory got, uint8 friVoid) = _twoDaysAfter(NVDA_PRICE, price, pct[i] > 100);
             vm.revertToState(snap);
             assertEq(friVoid, uint8(ISettlementOracle.VoidReason.BAD_PRICE), name);
             _assertSame(got[0], right[0], string.concat(name, ", MON"));
             _assertSame(got[1], right[1], string.concat(name, ", TUE"));
         }
+    }
+}
+
+/// @notice The same with markets of 4 USDG and a pool of 100.
+contract GapReferenceSmallTest is GapReferenceTest {
+    constructor() {
+        (BUDGET, SEED, MAX_BUDGET_BPS) = (4e6, 100e6, 500);
     }
 }

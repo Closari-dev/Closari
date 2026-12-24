@@ -233,3 +233,12 @@ contract SettlementOracleTiePropsTest is Test {
         assertEq(h.tie(int256(s8), moved, uint16(b)), _twoSided(s8, e8, b));
     }
 }
+
+/// @notice The same with markets of 4 USDG.
+/// forge-config: default.fuzz.runs = 256
+/// forge-config: release.fuzz.runs = 100000
+contract SettlementOraclePropsSmallTest is SettlementOraclePropsTest {
+    constructor() {
+        BUDGET = 4e6;
+    }
+}

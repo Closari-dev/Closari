@@ -31,6 +31,9 @@ contract PoolHandler is Test {
         uint80 rid;
         uint256 seed;
         address seeder;
+        uint256 minOrder; // shares, base units
+        uint256 maxOrder;
+        uint256 maxDeposit;
     }
 
     uint256 internal constant N = 7; // LP and trading accounts; the last one is the seeder (a large LP)
@@ -46,6 +49,9 @@ contract PoolHandler is Test {
     uint32 internal mon;
     uint64 internal fc;
     uint80 internal rid;
+    uint256 internal minOrder;
+    uint256 internal maxOrder;
+    uint256 internal maxDeposit;
 
     address[7] internal actors;
     address[2] internal builders;
@@ -109,6 +115,7 @@ contract PoolHandler is Test {
         fc = w.fc;
         rid = w.rid;
         deposited = w.seed;
+        (minOrder, maxOrder, maxDeposit) = (w.minOrder, w.maxOrder, w.maxDeposit);
         myWindow = hp.windowOpenedAt();
         friday = factory.marketsOf(nvda, fri);
         for (uint256 i; i < friday.length; ++i) {
@@ -190,7 +197,7 @@ contract PoolHandler is Test {
 
     function deposit(uint256 a, uint256 amt) external tick {
         address who = actors[a % N];
-        amt = bound(amt, 1e6, 500_000e6);
+        amt = bound(amt, 1e6, maxDeposit);
         (uint256 cnt, uint64 from) = tradedSet();
         bool frozen = cnt != 0 && block.timestamp >= from;
         uint256 nav = hp.navDeposit();
@@ -224,7 +231,7 @@ contract PoolHandler is Test {
 
     /// @dev Anyone may send USDG to the pool; only the depositor books it, for all shares alike.
     function gift(uint256 a, uint256 amt) external tick {
-        amt = bound(amt, 1, 50_000e6);
+        amt = bound(amt, 1, maxDeposit / 10);
         vm.prank(actors[a % N]);
         usdg.transfer(address(hp), amt);
         gifts += amt;
@@ -335,7 +342,7 @@ contract PoolHandler is Test {
         if (mAddr == address(0)) return;
         LMSRMarket m = LMSRMarket(mAddr);
         k = uint8(bound(k, 0, nOf[mAddr] - 1));
-        sh = bound(sh, 1e6, 200e6);
+        sh = bound(sh, minOrder, maxOrder);
         address who = actors[a % N];
         address builder = b % 3 == 2 ? address(0) : builders[b % 2];
         if (m.state() == ILMSRMarket.State.Trading && block.timestamp < haltOf[mAddr]) ++tradableAttempts;
@@ -598,6 +605,9 @@ contract PoolHandler is Test {
 
 contract PoolInvariantTest is PoolFixture {
     PoolHandler internal h;
+    uint256 internal minOrder = 1e6;
+    uint256 internal maxOrder = 200e6;
+    uint256 internal maxDeposit = 500_000e6;
 
     function setUp() public override {
         super.setUp();
@@ -616,7 +626,10 @@ contract PoolInvariantTest is PoolFixture {
                 fc: FC,
                 rid: rid,
                 seed: SEED,
-                seeder: seeder
+                seeder: seeder,
+                minOrder: minOrder,
+                maxOrder: maxOrder,
+                maxDeposit: maxDeposit
             })
         );
         targetContract(address(h));
@@ -712,7 +725,11 @@ contract PoolInvariantTest is PoolFixture {
 
     /// @dev Anti-vacuity: each count is checked only against attempts made while the state was possible, never
     ///      against runs that did not try.
-    function afterInvariant() public view virtual {
+    function afterInvariant() public virtual {
+        if (vm.envOr("LOG_TRADES", false)) {
+            emit log_named_uint("tradable attempts", h.tradableAttempts());
+            emit log_named_uint("trades", h.trades());
+        }
         if (h.tradableAttempts() >= 10) assertGt(h.trades(), 0, "no trade succeeded although trades were possible");
         if (h.depositAttempts() >= 5) assertGt(h.deposits(), 0, "no deposit succeeded although deposits were open");
         if (h.sweepAttempts() > 0) assertGt(h.sweeps(), 0, "no sweep succeeded although a market was final");
@@ -725,23 +742,23 @@ contract PoolInvariantTest is PoolFixture {
 
     function _buys() internal {
         for (uint256 i; i < 12; ++i) {
-            h.buy(i, i, uint8(i), 5e6 + i * 1e6, i);
+            h.buy(i, i, uint8(i), maxOrder / 40 + i * (maxOrder / 200), i);
         }
     }
 
     /// @dev Drives every path once, in the keeper's order, so a regression shows even if a campaign misses it.
     function test_handler_reachesEveryPath() public {
-        h.deposit(0, 10_000e6);
-        h.requestWithdraw(0, 1_000e6 + 1); // made before the window reopens: matures at the last traded sweep
+        h.deposit(0, _scaled(10_000));
+        h.requestWithdraw(0, _scaled(1_000) + 1); // made before the window reopens: matures at the last traded sweep
         _buys();
         assertGe(h.trades(), 10);
-        h.withdrawInstant(0, 500e6 + 1);
+        h.withdrawInstant(0, _scaled(500) + 1);
         assertEq(h.instantExits(), 1, "the instant exit succeeded");
         h.withdrawInstant(6, 0); // the seeder's whole position: over the free-cash cap while budgets are out
         assertEq(h.cappedExits(), 1);
         h.settle(0); // 12 trades and r % 3 == 0: warps to the close and settles
         assertTrue(h.settled());
-        h.deposit(1, 1_000e6); // traded markets are unswept past the freeze point
+        h.deposit(1, _scaled(1_000)); // traded markets are unswept past the freeze point
         assertEq(h.frozenRefusals(), 1);
         h.sweep(0); // a resolved market with fees in escrow: refused until distributed
         assertEq(h.feesFirstRefusals(), 1);
@@ -768,7 +785,7 @@ contract PoolInvariantTest is PoolFixture {
         h.payouts(5);
         h.listMonday();
         assertTrue(h.monListed());
-        h.gift(1, 400e6);
+        h.gift(1, _scaled(400));
         h.book(1); // refused: not the depositor
         h.book(0);
         assertEq(h.bookings(), 1);
@@ -777,8 +794,8 @@ contract PoolInvariantTest is PoolFixture {
     }
 
     function test_keeperDay_doesTheSpecOrder() public {
-        h.deposit(0, 10_000e6);
-        h.requestWithdraw(0, 1_000e6 + 1);
+        h.deposit(0, _scaled(10_000));
+        h.requestWithdraw(0, _scaled(1_000) + 1);
         _buys();
         h.settle(0);
         h.keeperDay();
@@ -790,5 +807,19 @@ contract PoolInvariantTest is PoolFixture {
         assertTrue(h.monListed());
         invariant_poolLedgerMarksAndSolvency();
         assertFalse(h.unexpected(), h.failure());
+    }
+}
+
+/// @notice The same with markets of 4 USDG and a pool of 100. Orders go from 1 base unit to 2 shares.
+/// forge-config: default.invariant.runs = 32
+/// forge-config: default.invariant.depth = 100
+/// forge-config: nightly.invariant.runs = 1000
+/// forge-config: nightly.invariant.depth = 200
+/// forge-config: release.invariant.runs = 5000
+/// forge-config: release.invariant.depth = 200
+contract PoolInvariantSmallTest is PoolInvariantTest {
+    constructor() {
+        (BUDGET, SEED, MAX_BUDGET_BPS) = (4e6, 100e6, 500);
+        (minOrder, maxOrder, maxDeposit) = (1, 2e6, 150e6);
     }
 }

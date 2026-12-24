@@ -507,3 +507,16 @@ contract SettlementOracleInvariantTest is SettlementFixture {
         assertEq(so.closeResult(address(nvda), FRI).roundId, _id(1, 3));
     }
 }
+
+/// @notice The same with markets of 4 USDG.
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 64
+/// forge-config: nightly.invariant.runs = 5000
+/// forge-config: nightly.invariant.depth = 200
+/// forge-config: release.invariant.runs = 10000
+/// forge-config: release.invariant.depth = 200
+contract SettlementOracleInvariantSmallTest is SettlementOracleInvariantTest {
+    constructor() {
+        BUDGET = 4e6;
+    }
+}
