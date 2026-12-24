@@ -36,12 +36,13 @@ export function fromBase(v: bigint | string): string {
   return frac ? `${n / SCALE}.${frac}` : (n / SCALE).toString();
 }
 
-/** USDG with 2 decimals, or 6 when it is below 0.01; truncated. */
+/** USDG with 2 decimals; below 10 USDG with up to 4, because a cent is much of a small trade; below 0.01 with 6. Truncated. */
 export function usdg(v: bigint | string): string {
   const n = BigInt(v);
   const frac = (n % SCALE).toString().padStart(6, "0");
   if (n > 0n && n < 10_000n) return `${n / SCALE}.${frac} USDG`;
-  return `${n / SCALE}.${frac.slice(0, 2)} USDG`;
+  const more = n < 10n * SCALE ? frac.slice(2, 4).replace(/0+$/, "") : "";
+  return `${n / SCALE}.${frac.slice(0, 2)}${more} USDG`;
 }
 
 /** A WAD price as an implied chance with 4 decimals, truncated. */

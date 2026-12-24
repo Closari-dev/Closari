@@ -37,7 +37,7 @@ Design: `docs/superpowers/specs/2026-12-20-closari-m6-mcp-design.md`.
 
 Every tool description ends with the same rule text:
 
-> Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading ends at each market's haltTs, when the US market opens on that day (9:30 ET); the result follows after the close. The market is voided if a strike or range edge lies within 0.5% of the settlement price; if a split, dividend or other corporate action touches the stock token that day, or its price feed is paused; if the last round is more than about a day old, or is more than double or less than half the day's reference price; or if no usable round is recorded within two hours of the bell. A voided market pays every position at its void prices, not at cost: after a corporate action the market's opening prices, otherwise its 60-minute average before the halt. The guardian, which belongs to the same team that funds the pool, can also void a market before its trading ends. That is meant for an unscheduled exchange closure, but the contract does not check the reason. The void prices are then the average over the market's whole trading life.
+> Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print. Trading ends at each market's haltTs, when the US market opens on that day (9:30 ET); the result follows after the close. The market is voided if a strike or range edge lies within 0.5% of the settlement price; if a split, dividend or other corporate action touches the stock token that day, or its price feed is paused; if the last round is more than about a day old, or is more than double or less than half the day's reference price; or if no usable round is recorded within two hours of the bell. A voided market pays every position at its void prices, not at cost: when a strike or range edge is that close, or after a corporate action, the market's opening prices, otherwise its 60-minute average before the halt. The guardian, which belongs to the same team that funds the pool, can also void a market before its trading ends. That is meant for an unscheduled exchange closure, but the contract does not check the reason. The void prices are then the average over the market's whole trading life.
 
 ## Run it
 
@@ -132,7 +132,7 @@ Relay refusal codes and what to do:
 | `RELAY_ACCOUNT_CAP`                   | The owner's daily relay cap is used                           | Same                                                                                            |
 | `RELAY_CONNECTION_CAP`                | The internet connection's daily relay cap is used             | Same                                                                                            |
 | `RELAY_GLOBAL_CAP`                    | The relayer's daily cap is used                               | Same                                                                                            |
-| `RELAY_ORDER_TOO_SMALL`               | The buy costs less than the relayer takes (1 USDG)            | Build a larger trade, or again with mode `direct`                                               |
+| `RELAY_ORDER_TOO_SMALL`               | The buy costs less than `minGross` in the error's details     | Build a larger trade, or again with mode `direct`                                               |
 | `RELAY_OWNER_CONTRACT`                | The owner address has code (a contract or an EIP-7702 wallet) | Same                                                                                            |
 | `RELAY_GAS_LIMIT`                     | The trade needs more gas than the relayer allows              | Same                                                                                            |
 | `RELAY_FEE_CAP`                       | The network fee is above the relayer's cap                    | Retry later, or build again with mode `direct`                                                  |
@@ -194,7 +194,7 @@ Client config for recovery mode (placeholders only):
 ## Units
 
 - `outcome` is a number, never a name. ABOVE: 1 means the settlement price is strictly above the strike, 0 means not above (a settlement price within 0.5% of the strike voids the market). RANGE: buckets ascend from 0, and the index is the number of edges below the price. So "yes" on an ABOVE market is outcome 1.
-- Inputs are whole units, as decimal strings: `shares: "2.5"`, `maxTotal: "71.50"`, up to 6 decimals. The server converts them to base units before it calls the API.
+- Inputs are whole units, as decimal strings: `shares: "2.5"`, `maxTotal: "1.25"`, up to 6 decimals. The server converts them to base units before it calls the API.
 - Outputs keep the API's base units: USDG and shares have 6 decimals, prices are WAD (18 decimals), and a price is the market's implied chance. A `display` block shows readable values and is for display only; the base-unit strings in `data` are authoritative.
 
 ## Errors

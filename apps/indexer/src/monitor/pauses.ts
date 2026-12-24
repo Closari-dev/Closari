@@ -75,7 +75,7 @@ export function pauseFinding(
   return {
     code: "oraclePausedTrading",
     key: `oraclePausedTrading:${key}`,
-    msg: `${seen} before the end of trading: void its ${d.markets.length} markets by ${voidBy}; the guardian can do so until ${iso(d.openTs)} (9:30 ET).${step}`,
+    msg: `${seen} before the end of trading: void its ${d.markets.length === 1 ? "market" : `${d.markets.length} markets`} by ${voidBy}; the guardian can do so until ${iso(d.openTs)} (9:30 ET).${step}`,
     detail: { ...detail, voidBy, voidUntil: iso(d.openTs) },
   };
 }

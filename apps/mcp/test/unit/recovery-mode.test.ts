@@ -429,8 +429,8 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     expect(q?.args).toEqual([1, 2_000_000n, OWNER]);
     expect(q?.blockNumber).toBe(1_000n);
     expect(x.display).toMatchObject({
-      total: "1.28 USDG",
-      limit: "1.28 USDG",
+      total: "1.287 USDG",
+      limit: "1.2805 USDG",
       limitMeaning: "least USDG received, after the fee",
       deadline: isoTime(HEAD_TS + 120),
       gasLimit: data.direct.gas,
@@ -603,7 +603,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
     });
     expect(x.display).toMatchObject({
       shares: "10 LP shares",
-      minAssets: "9.90 USDG",
+      minAssets: "9.9002 USDG",
       expectedAssets: "9.95 USDG",
       exitFee: "0.05 USDG",
       decimals: RECOVERY_TEXT.lpDecimalsChain,

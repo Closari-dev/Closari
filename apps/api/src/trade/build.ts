@@ -4,7 +4,7 @@ import { withErrors } from "@closari/service";
 import { type Abi, type Address, encodeFunctionData, type Hex, parseAbi, toHex } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
-import { buildTurn, readsOf } from "../reads.ts";
+import { buildTurn, HEAD_MS, readsOf } from "../reads.ts";
 import {
   eip3009TypedData,
   type Intent,
@@ -57,6 +57,19 @@ const b = (h: string) => Buffer.from(h.slice(2), "hex");
 /** Spec §8.4 build: quote at the pinned block, the intent and its hash, the mode, a simulation of the direct path
  *  from the owner (spec adjustment 13), the gas limit with its margin, and the stored intent. */
 export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildResult> {
+  try {
+    return await buildOnce(deps, i);
+  } catch (e) {
+    // The quote is of a head that is up to HEAD_MS old, and the simulation of the newest state. In a small market one trade in
+    // between moves the price past the limit. Where the limit is ours, it is made again from a newer quote, once.
+    const slipped = e instanceof ApiError && e.details?.error === "Slippage";
+    if (!slipped || i.maxTotal !== undefined || i.minNet !== undefined) throw e;
+    await Bun.sleep(HEAD_MS + 10);
+    return buildOnce(deps, i);
+  }
+}
+
+async function buildOnce(deps: ApiDeps, i: BuildInput): Promise<BuildResult> {
   const client = deps.client;
   if (!client) throw new ApiError("UPSTREAM_RPC");
   const meta = await marketMeta(deps.sql, i.market);

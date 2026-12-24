@@ -46,6 +46,11 @@ describe("pauseFinding", () => {
     });
     for (const part of ["NVDA", iso(since), iso(since + 3 * HOUR), iso(S.open)])
       expect(f?.msg).toContain(part);
+    expect(f?.msg).toContain("void its 2 markets by");
+    const single = { ...day, markets: [A(2)] };
+    expect(pauseFinding(single, { since, steps: said() }, since + 60, [])?.msg).toContain(
+      "void its market by",
+    );
     // Close to the open there are no three hours left.
     expect(find(S.open - 60, said(), S.open - HOUR)?.detail?.voidBy).toBe(iso(S.open));
     expect(find(since + 60, said(), null)).toBeNull();

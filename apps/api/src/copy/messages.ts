@@ -35,3 +35,6 @@ export const ERROR_MESSAGES = {
   INDEXER_BEHIND: "The indexer has not reached the requested block yet.",
   INTERNAL: "Something went wrong on the server.",
 } as const;
+/** With SIMULATION_REVERTED, when the size is what is wrong. */
+export const TRADE_TOO_LARGE =
+  "This trade is larger than this market takes now. maxShares is the largest one, in units of 0.000001 shares.";
