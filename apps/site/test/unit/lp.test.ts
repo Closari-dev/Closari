@@ -33,6 +33,12 @@ describe("lp", () => {
     const r = pool.data.poolReturn as Pool["poolReturn"];
     expect(returnLines(r)).toEqual([
       {
+        label: "Since the launch",
+        value: "−1.35%",
+        span: "2026-10-20 16:00 ET to 2026-11-24 16:00 ET",
+        negative: true,
+      },
+      {
         label: "Last 7 days",
         value: "+0.41%",
         span: "2026-11-17 16:00 ET to 2026-11-24 16:00 ET",
@@ -45,12 +51,10 @@ describe("lp", () => {
         negative: true,
       },
     ]);
-    expect(returnLines({ ...r, days30: null })[1]?.value).toBe("Less than 30 days of history");
-    expect(returnLines({ ...r, days7: null, days30: null }).map((l) => l.value)).toEqual([
-      NO_HISTORY,
-      NO_HISTORY,
-    ]);
-    expect(returnLines({ ...r, days7: { from: 1, to: 2, bps: 0 } })[0]).toMatchObject({
+    expect(returnLines({ ...r, days30: null })[2]?.value).toBe("Less than 30 days of history");
+    const none = { ...r, sinceLaunch: null, days7: null, days30: null };
+    expect(returnLines(none).map((l) => l.value)).toEqual([NO_HISTORY, NO_HISTORY, NO_HISTORY]);
+    expect(returnLines({ ...r, days7: { from: 1, to: 2, bps: 0 } })[1]).toMatchObject({
       value: "0.00%",
       negative: false,
     });

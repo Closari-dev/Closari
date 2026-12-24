@@ -685,6 +685,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       ]);
     const tier = tiers.filter((t) => t !== 0n && t <= mature).length;
     const value = (nav: bigint) => (supply === 0n ? 0n : (lpShares * nav) / supply);
+    const flows = await lpFlows(pool, p.account);
     const res: Account = {
       account: p.account,
       positions: p.positions,
@@ -701,11 +702,32 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         valueAtNavInstant: s(value(navInstant)),
         valueAtNavDeposit: s(value(navDeposit)),
         owedWithdrawal: s(owed),
+        ...{ deposited: s(flows.deposited), withdrawn: s(flows.withdrawn), queuedValue: "0" },
+        result: s(value(navInstant) + flows.withdrawn - flows.deposited),
+        transferred: false,
       },
       queuedRequests: [],
       relaysToday: relaysByOwner.get(p.account.toLowerCase()) ?? 0,
     };
     return res;
+  }
+
+  /** What the pool's events say about an account: M5a's `deposited` and `withdrawn` (instant withdrawals only here). */
+  async function lpFlows(pool: Address, account: Address) {
+    const range = { address: pool, abi: housePoolAbi, fromBlock: 0n } as const;
+    const [ins, outs] = await Promise.all([
+      client.getContractEvents({ ...range, eventName: "Deposit" }),
+      client.getContractEvents({ ...range, eventName: "WithdrawInstant" }),
+    ]);
+    const same = (a: unknown) => String(a).toLowerCase() === account.toLowerCase();
+    return {
+      deposited: ins
+        .filter((l) => same((l.args as { receiver?: string }).receiver))
+        .reduce((n, l) => n + ((l.args as { assets?: bigint }).assets ?? 0n), 0n),
+      withdrawn: outs
+        .filter((l) => same(l.topics[1] ? `0x${l.topics[1].slice(26)}` : ""))
+        .reduce((n, l) => n + ((l.args as { assets?: bigint }).assets ?? 0n), 0n),
+    };
   }
 
   let firstPerShare: { since: number; instant: bigint; deposit: bigint } | null = null;
@@ -728,6 +750,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       estimate,
       owedTotal,
       depositor,
+      cap,
+      minRequest,
     ] = await Promise.all([
       r<bigint>("freeCash"),
       r<bigint>("reserved"),
@@ -741,6 +765,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       r<bigint>("queuedAssetsEstimate"),
       r<bigint>("owedTotal"),
       r<Address>("depositor"),
+      r<bigint>("depositCap"),
+      r<bigint>("MIN_REQUEST"),
     ]);
     const markets = await allMarkets();
     const budgets = markets.reduce((sum, m) => sum + BigInt(m.budget), 0n);
@@ -783,7 +809,29 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         queuedShares: s(queued),
         estimate: s(estimate),
         owedTotal: s(owedTotal),
+        minRequest: s(minRequest),
       },
+      deposits: {
+        status: cap === 0n ? "closed" : cap <= navDeposit ? "full" : "open",
+        cap: s(cap),
+        room: s(cap > navDeposit ? cap - navDeposit : 0n),
+        min: s(poolCopy.MIN_DEPOSIT),
+        freezeFrom: null,
+        reopensAfter: null,
+        dayBudget: s(budgets),
+      },
+      sharePrice: {
+        launch: firstPerShare ? s(firstPerShare.instant) : null,
+        launchAt: firstPerShare?.since ?? null,
+        now: instant === null ? null : s(instant),
+        changeBps: firstPerShare && instant !== null ? bps(firstPerShare.instant, instant) : null,
+        note: "",
+      },
+      disclosure: poolCopy.poolDisclosure({
+        dayBudget: budgets,
+        maxReservedBps: limits[1],
+        delaySeconds: 0,
+      }),
       changes: {
         days7: null,
         days30: null,
@@ -791,6 +839,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         note: "past changes over the stated windows; not annualised and not a forecast",
       },
       poolReturn: {
+        sinceLaunch: null,
         days7: null,
         days30: null,
         note: "measured between two moments when every traded market was settled; not annualised and not a forecast",

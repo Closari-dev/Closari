@@ -1,4 +1,4 @@
-import { housePoolAbi, poolCopy } from "@closari/core";
+import { poolCopy } from "@closari/core";
 import { useState } from "react";
 import { errorText } from "../live/api/client.ts";
 import type { Account, Pool as PoolData } from "../live/api/types.ts";
@@ -10,17 +10,25 @@ import {
   formatUsdg,
   parseUsdg,
   plainUnits,
+  signedUsdg,
 } from "../live/format.ts";
 import { geoBlockedText } from "../live/geo.ts";
 import { heldShares, instantRoom, previewInstant } from "../live/lp.ts";
+import {
+  datedPoolState,
+  type ExitFigures,
+  exitFigures,
+  requestRefusal,
+} from "../live/pool-state.ts";
 import { claimWithdrawal, requestWithdraw, withdrawInstant } from "../live/tx/flows.ts";
 import { SLIPPAGE_DEFAULT_BPS } from "../live/tx/order.ts";
 import { TxError } from "../live/tx/send.ts";
 import AmountForm, { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
-import { useAccountRead, useApi, useStreamChannel } from "./hooks.ts";
+import { useAccountRead, useApi, useSettled, useStreamChannel } from "./hooks.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
-import { Empty, Figures, Page, Panel } from "./PageParts.tsx";
+import { Empty, type Figure, Figures, Page, Panel } from "./PageParts.tsx";
+import Deposit, { minimumsText } from "./PoolDeposit.tsx";
 import { PoolInfo } from "./PoolPanels.tsx";
 
 const REFRESH_MS = 30_000;
@@ -35,10 +43,12 @@ function instantError(e: unknown): string {
 
 function Withdraw({
   pool,
+  figures: f,
   held,
   reload,
 }: {
   pool: PoolData | null;
+  figures: ExitFigures | null;
   held: bigint | null;
   reload(): void;
 }) {
@@ -61,18 +71,13 @@ function Withdraw({
   };
 
   const out =
-    pool && instantShares !== null
-      ? previewInstant(
-          instantShares,
-          BigInt(pool.navInstant),
-          BigInt(pool.totalSupply),
-          pool.limits.exitFeeBps,
-        )
+    f && instantShares !== null
+      ? previewInstant(instantShares, f.navInstant, f.supply, f.exitFeeBps)
       : null;
-  const room = pool ? instantRoom(BigInt(pool.freeCash), BigInt(pool.queue.estimate)) : null;
+  const room = f ? instantRoom(f.freeCash, f.queueEstimate) : null;
   const queuedValue =
-    pool && queuedShares !== null
-      ? previewInstant(queuedShares, BigInt(pool.navInstant), BigInt(pool.totalSupply), 0).gross
+    f && queuedShares !== null
+      ? previewInstant(queuedShares, f.navInstant, f.supply, 0).gross
       : null;
 
   return (
@@ -93,7 +98,7 @@ function Withdraw({
               ? [
                   { label: "Value at the instant NAV", value: formatUsdg(out.gross) },
                   {
-                    label: `Exit fee, ${pool ? bpsToPct(pool.limits.exitFeeBps) : ""}`,
+                    label: `Exit fee, ${f ? bpsToPct(f.exitFeeBps) : ""}`,
                     value: formatUsdg(out.fee),
                   },
                   { label: "You receive, estimate", value: formatUsdg(out.net) },
@@ -142,12 +147,14 @@ function Withdraw({
           }
           note={
             <p className="live-note">
-              The queue is filled after the day's markets settle, oldest first, with no fee. A
-              request cannot be cancelled.
+              {poolCopy.QUEUE_RULE} {minimumsText(pool, f)}
             </p>
           }
           blocked={geoBlockedText(geo, "requestWithdraw")}
-          reason={reasonFor(queuedShares, queuedRaw)}
+          reason={
+            reasonFor(queuedShares, queuedRaw) ??
+            (queuedShares === null ? null : requestRefusal(queuedShares, f))
+          }
           action="Request withdrawal"
           busy={queued.busy}
           disabled={queuedShares === null}
@@ -203,19 +210,58 @@ function Owed({ owed, reload }: { owed: bigint; reload(): void }) {
   );
 }
 
-function Position({ account }: { account: Account }) {
-  const lp = account.lp;
+/** The account's own result, as it is: value now, plus what is queued and was paid out, less what was deposited. */
+function OwnResult({ lp }: { lp: Account["lp"] }) {
+  if (lp.result === null)
+    return (
+      <p className="live-note">
+        {lp.transferred
+          ? "Pool shares came to or left this account by a transfer, so its result cannot be worked out."
+          : "The result of this account could not be read."}
+      </p>
+    );
+  const result = BigInt(lp.result);
+  return (
+    <ul className="live-change-list">
+      <li>
+        <span>
+          Your result so far:{" "}
+          <b className={result < 0n ? "live-negative" : undefined}>{signedUsdg(result)}</b>
+        </span>
+        <small>
+          What your shares are worth now, plus what is queued and what was paid out, less what you
+          deposited. Before the exit fee.
+        </small>
+      </li>
+    </ul>
+  );
+}
+
+function Position({
+  account,
+  held,
+  figures: f,
+}: {
+  account: Account | null;
+  held: bigint;
+  figures: ExitFigures | null;
+}) {
+  const lp = account?.lp;
   // Unprocessed requests only (M5a accounts.get); paid ones leave the list.
-  const requests = account.queuedRequests;
+  const requests = account?.queuedRequests ?? [];
+  const exit = f ? previewInstant(held, f.navInstant, f.supply, f.exitFeeBps) : null;
+  const rows: Figure[] = [["Pool shares", formatShares(held)]];
+  if (f && f.supply > 0n) rows.push(["Share of the pool", bpsToPct((held * 10_000n) / f.supply)]);
+  if (exit) rows.push(["An instant withdrawal of all pays now", formatUsdg(exit.net)]);
+  if (lp) {
+    rows.push(["Deposited", formatUsdg(BigInt(lp.deposited))]);
+    rows.push(["Paid out", formatUsdg(BigInt(lp.withdrawn))]);
+    if (requests.length > 0) rows.push(["Queued, worth now", formatUsdg(BigInt(lp.queuedValue))]);
+  }
   return (
     <Panel title="Your pool shares">
-      <Figures
-        rows={[
-          ["Pool shares", formatShares(BigInt(lp.balance))],
-          ["Value, open markets at their worst case", formatUsdg(BigInt(lp.valueAtNavInstant))],
-          ["Value, open markets at their best case", formatUsdg(BigInt(lp.valueAtNavDeposit))],
-        ]}
-      />
+      <Figures rows={rows} />
+      {lp && <OwnResult lp={lp} />}
       {requests.length > 0 && (
         <div className="table-wrap">
           <table className="live-table">
@@ -255,29 +301,25 @@ function Holder({
   held,
   owed,
   pool,
+  figures,
   reload,
 }: {
   account: Account | null;
   held: bigint;
   owed: bigint;
   pool: PoolData | null;
+  figures: ExitFigures | null;
   reload(): void;
 }) {
   return (
     <div className="live-page-grid live-pool-holder">
       <div className="live-col">
-        {account ? (
-          <Position account={account} />
-        ) : (
-          <Panel title="Your pool shares">
-            <Figures rows={[["Pool shares, read on chain", formatShares(held)]]} />
-          </Panel>
-        )}
+        <Position account={account} held={held} figures={figures} />
         {held > 0n && <p className="live-risk">{poolCopy.EXITS_SHIFT_RISK}</p>}
       </div>
       <div className="live-col live-actions">
         {owed > 0n && <Owed owed={owed} reload={reload} />}
-        {held > 0n && <Withdraw pool={pool} held={held} reload={reload} />}
+        {held > 0n && <Withdraw pool={pool} figures={figures} held={held} reload={reload} />}
       </div>
     </div>
   );
@@ -294,45 +336,29 @@ export default function Pool(_props: { route: string }) {
   });
   // Account details from the API; refreshed so a failed or slow read recovers.
   const acct = useAccountRead((a, who) => a.account(who), REFRESH_MS);
-  // Exits never wait on the API: the share balance and any owed payout are read on chain.
-  const lpChain = useApi(
+  // Money never waits on the API: the cap, the freeze, the own shares and what an exit pays are read on the chain, and
+  // again until they show the user's own transactions.
+  const chain = useSettled(
     async () =>
-      account && contracts
-        ? await reader.readContract({
-            address: contracts.pool,
-            abi: housePoolAbi,
-            functionName: "balanceOf",
-            args: [account],
-          })
-        : null,
-    [reader, contracts, account, reorgEpoch],
-    { refreshMs: REFRESH_MS },
-  );
-  const owed = useApi(
-    async () =>
-      account && contracts
-        ? await reader.readContract({
-            address: contracts.pool,
-            abi: housePoolAbi,
-            functionName: "owedWithdrawal",
-            args: [account],
-          })
-        : null,
+      contracts
+        ? await datedPoolState(reader, contracts, account)
+        : { value: null, block: Number.POSITIVE_INFINITY },
     [reader, contracts, account, reorgEpoch],
     { refreshMs: REFRESH_MS },
   );
   const reloadAll = () => {
     pool.reload();
     acct.reload();
-    lpChain.reload();
-    owed.reload();
+    chain.reload();
   };
   const p = pool.data;
-  const held = heldShares(acct.data?.lp.balance, lpChain.data);
-  const owes = owed.data !== null && owed.data > 0n;
+  const state = chain.data;
+  const figures = exitFigures(state, p);
+  const held = heldShares(acct.data?.lp.balance, account ? state?.shares : null);
+  const owed = state?.owed ?? 0n;
   const queued = (acct.data?.queuedRequests.length ?? 0) > 0;
   // Pool shares are read on chain and from the API; only when both fail is it unknown whether there are any.
-  const unread = account !== null && held === null && !!acct.error && !!lpChain.error;
+  const unread = account !== null && held === null && !!acct.error && !!chain.error;
 
   return (
     <Page
@@ -344,15 +370,19 @@ export default function Pool(_props: { route: string }) {
           Your pool shares could not be read. Try again soon.
         </p>
       )}
-      {account && (owes || queued || (held !== null && held > 0n)) && (
+      {account && (owed > 0n || queued || (held !== null && held > 0n)) && (
         <Holder
           account={acct.data}
           held={held ?? 0n}
-          owed={owed.data ?? 0n}
+          owed={owed}
           pool={p}
+          figures={figures}
           reload={reloadAll}
         />
       )}
+      <div className="live-pool-deposit">
+        <Deposit state={state} failed={!!chain.error} pool={p} reload={reloadAll} />
+      </div>
       {p ? (
         <PoolInfo pool={p} />
       ) : (

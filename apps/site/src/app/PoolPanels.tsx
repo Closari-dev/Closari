@@ -1,5 +1,5 @@
-// The pool page's information panels (M9): who funds it, its size, its result, how payouts are covered, the settings
-// and the details. The pool takes no deposits from visitors, so nothing here invites one.
+// The pool page's information panels: its size and cap, its result since the launch, how payouts are covered, the
+// settings and the details.
 import { poolCopy } from "@closari/core";
 import type { Pool } from "../live/api/types.ts";
 import { bpsToPct, formatShares, formatUsdg } from "../live/format.ts";
@@ -7,11 +7,30 @@ import { lossView, navPerShareText, returnLines } from "../live/lp.ts";
 import { type Figure, Figures, Panel } from "./PageParts.tsx";
 import { AddressText } from "./RecordParts.tsx";
 
+const capText = (cap: string | null): string =>
+  cap === null ? "Not read" : cap === "0" ? "Deposits are closed" : formatUsdg(BigInt(cap));
+
+/** What a pool share is worth now beside the launch; bookings of the team are left out of the result by the API. */
+function SharePrice({ p }: { p: Pool["sharePrice"] }) {
+  if (p.launch === null || p.now === null) return null;
+  return (
+    <p className="live-note">
+      One pool share was worth {navPerShareText(p.launch)} at the launch and is worth{" "}
+      {navPerShareText(p.now)} now, before the exit fee.
+    </p>
+  );
+}
+
 function Size({ pool }: { pool: Pool }) {
   const loss = lossView(pool);
   const rows: [string, string][] = [
     ["Size of the pool", formatUsdg(BigInt(pool.freeCash) + BigInt(pool.reserved))],
     ["Reserved for open markets", formatUsdg(BigInt(pool.reserved))],
+    ["Cap for the whole pool", capText(pool.deposits.cap)],
+    [
+      "Room for deposits",
+      pool.deposits.room === null ? "Not read" : formatUsdg(BigInt(pool.deposits.room)),
+    ],
     ["The most a day can cost the pool", loss ? formatUsdg(loss.budget) : "No market listed yet"],
   ];
   return (
@@ -48,6 +67,7 @@ function PoolReturn({ pool }: { pool: Pool }) {
           </li>
         ))}
       </ul>
+      <SharePrice p={pool.sharePrice} />
       <p className="live-note">
         The pool's result between two moments when every traded market was settled: 80% of the
         trading fees, minus what traders won, plus what they lost. It is a past result for those
@@ -84,10 +104,10 @@ function Contracts({ pool }: { pool: Pool }) {
         </p>
         <p>
           {pool.funding.depositor === null ? (
-            "The one address that can put money into the pool could not be read from the chain."
+            "The team's own address, which the cap does not bind, could not be read from the chain."
           ) : (
             <>
-              The one address that can put money into the pool:{" "}
+              The team's own address, which the cap does not bind:{" "}
               <AddressText address={pool.funding.depositor} />
             </>
           )}

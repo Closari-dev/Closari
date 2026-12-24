@@ -4,11 +4,12 @@
 // `site:e2e:real` runs the same tests against the M5a indexer and API (real-stack.ts). Its /__control switches
 // use the real mechanisms (a trusted country header, the relay's database pause flag, an API restart with a
 // fee cap below the base fee), so every test runs in both modes; where the real stack differs, the test says so.
-import { lMSRMarketAbi, settlement } from "@closari/core";
+import { lMSRMarketAbi, poolCopy, settlement } from "@closari/core";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   type Address,
   createPublicClient,
+  createTestClient,
   createWalletClient,
   type Hex,
   http,
@@ -28,11 +29,11 @@ const API = "http://127.0.0.1:18702";
 const MNEMONIC = "test test test test test test test test test test test junk";
 const TRADER = mnemonicToAccount(MNEMONIC, { addressIndex: 1 }).address;
 const GUARDIAN = mnemonicToAccount(MNEMONIC, { addressIndex: 2 });
-// Account 0 deployed the contracts and funded the pool.
-const FUNDER = mnemonicToAccount(MNEMONIC, { addressIndex: 0 });
 const DATE = "2026-11-25";
 const CORS = { "access-control-allow-origin": "*" };
 const REAL = process.env.CLOSARI_E2E_STACK === "real";
+/** A folder for pictures of the deposit form. */
+const SHOTS = process.env.CLOSARI_E2E_SHOTS;
 // The real stack's final day is the one before DATE (chain-setup.ts SETTLED_DATE): the indexer builds its proof
 // bundle from the keeper's mock Chainlink rounds. The stub serves its fixture bundle for DATE.
 const SETTLED_DATE = REAL ? "2026-11-24" : DATE;
@@ -725,41 +726,123 @@ test("5b. the relay refuses a signed order (RELAY_FEE_CAP): sent once from the w
   expect(used).toBe(true);
 });
 
-test("7. pool: nothing to deposit; an account with pool shares can queue a withdrawal", async ({
-  page,
-}) => {
-  // Connected on the terminal: the pool page asks a visitor for nothing, not even for the right network.
-  await openTerminal(page);
-  await page.goto("/pool");
-  await expect(page.getByRole("button", { name: `Wallet ${TRADER}` })).toBeVisible();
-  await expect(page.getByText("It takes no deposits from anyone else.")).toBeVisible();
-  await expect(panel(page, "Size")).toContainText("Size of the pool", { timeout: 30_000 });
-  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
-  await expect(panel(page, "Your pool shares")).toHaveCount(0);
-
-  // The deployer funded the pool; it hands some of its shares to the trader.
-  const pool = await reader.readContract({
-    address: await factoryAddress(),
-    abi: parseAbi(["function pool() view returns (address)"]),
-    functionName: "pool",
+const poolAbi = parseAbi([
+  "function pool() view returns (address)",
+  "function timelock() view returns (address)",
+  "function navDeposit() view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
+  "function setDepositCap(uint256 cap)",
+]);
+const poolAddress = async () =>
+  reader.readContract({ address: await factoryAddress(), abi: poolAbi, functionName: "pool" });
+const poolShares = async () =>
+  reader.readContract({
+    address: await poolAddress(),
+    abi: poolAbi,
+    functionName: "balanceOf",
+    args: [TRADER],
   });
-  const funder = createWalletClient({ account: FUNDER, chain: foundry, transport: http(RPC) });
-  const hash = await funder.writeContract({
-    address: pool,
-    abi: parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]),
-    functionName: "transfer",
-    args: [TRADER, 10n * SHARE],
+
+/** Sets the pool's cap as its timelock. */
+async function setCap(cap: bigint): Promise<void> {
+  const address = await poolAddress();
+  const timelock = await reader.readContract({ address, abi: poolAbi, functionName: "timelock" });
+  const devnet = createTestClient({ mode: "anvil", chain: foundry, transport: http(RPC) });
+  await devnet.impersonateAccount({ address: timelock });
+  await devnet.setBalance({ address: timelock, value: 10n ** 18n });
+  const owner = createWalletClient({ account: timelock, chain: foundry, transport: http(RPC) });
+  const hash = await owner.writeContract({
+    address,
+    abi: poolAbi,
+    functionName: "setDepositCap",
+    args: [cap],
   });
   expect((await reader.waitForTransactionReceipt({ hash })).status).toBe("success");
-  await page.reload();
+  await devnet.stopImpersonatingAccount({ address: timelock });
+}
+const poolValue = async () =>
+  reader.readContract({ address: await poolAddress(), abi: poolAbi, functionName: "navDeposit" });
+
+/** Types the amount, ticks the box and deposits. */
+async function depositFromPage(page: Page, amount: string): Promise<void> {
+  const form = panel(page, "Deposit");
+  await form.getByLabel("USDG to deposit").fill(amount, { timeout: 30_000 });
+  const tick = form.getByRole("button", { name: "Tick the box to deposit" });
+  await expect(tick).toBeDisabled({ timeout: 30_000 });
+  await form.getByRole("checkbox").check();
+  const send = form.getByRole("button", { name: "Deposit", exact: true });
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expectConfirmed(page, "Deposit");
+  await expect(form).toContainText(`Deposited ${amount}.00 USDG.`);
+}
+
+test("7. pool: a stranger reads the disclosure, ticks it and deposits, within the cap", async ({
+  page,
+}) => {
+  await setCap((await poolValue()) + 60n * SHARE);
+  const before = await poolShares();
+  await openTerminal(page);
+  await page.goto("/pool");
+  const form = panel(page, "Deposit");
+  await expect(form).toContainText("Room for deposits now: 60.00 USDG.", { timeout: 30_000 });
+  await expect(form).toContainText(poolCopy.LOSE_ALL);
+  await expect(form).toContainText(poolCopy.SIMULATION);
+  await form.getByLabel("USDG to deposit").fill("60.000001");
+  await expect(form.getByRole("status")).toContainText("There is room for 60.00 USDG.");
+  await form.getByLabel("USDG to deposit").fill("4.999999");
+  await expect(form.getByRole("status")).toContainText("A deposit is at least 5.00 USDG.");
+  await depositFromPage(page, "50");
+  await expectConfirmed(page, "Approve USDG");
+  const got = (await poolShares()) - before;
+  expect(got).toBeGreaterThan(0n);
+  const mine = panel(page, "Your pool shares");
+  await expect(mine).toContainText(formatShares(before + got), { timeout: 30_000 });
+  await expect(mine).toContainText(/Deposited\s*50\.00 USDG/, { timeout: 30_000 });
+  await expect(mine).toContainText("Your result so far:");
+  await expect(form).toContainText("Room for deposits now: 10.00 USDG.", { timeout: 30_000 });
+
+  // Worth less than the contract's minimum: sent to the other exit before the wallet is asked.
   const queued = panel(page, "Queued withdrawal");
-  await queued.getByLabel("Pool shares to queue").fill("1", { timeout: 30_000 });
-  const request = queued.getByRole("button", { name: "Request withdrawal" });
-  await expect(request).toBeEnabled({ timeout: 30_000 });
-  await request.click();
-  await expectConfirmed(page, "Request withdrawal");
-  await expect(queued).toContainText(/Queued 1(\.0+)? pool shares/);
-  await expect(panel(page, "Withdraw now")).toBeVisible();
+  await queued.getByLabel("Pool shares to queue").fill("1");
+  await expect(queued.getByRole("status")).toContainText("must be worth at least 10.00 USDG");
+});
+
+test("7a. pool: closed, full and blocked by region; the exits stay open", async ({ page }) => {
+  await openTerminal(page);
+  const form = panel(page, "Deposit");
+  const exits = async () => {
+    await panel(page, "Withdraw now").getByLabel("Pool shares to withdraw now").fill("1");
+    await expect(
+      panel(page, "Withdraw now").getByRole("button", { name: "Withdraw now" }),
+    ).toBeEnabled({ timeout: 30_000 });
+    await expect(form.getByRole("button", { name: /deposit/i })).toHaveCount(0);
+    await expect(form).toContainText(poolCopy.SIMULATION);
+  };
+  const shot = (name: string) =>
+    SHOTS ? form.screenshot({ path: `${SHOTS}/pool-${name}.png` }) : undefined;
+  await page.goto("/pool");
+  await expect(form).toContainText("Room for deposits now", { timeout: 30_000 });
+  await shot("open");
+  await setCap(0n);
+  await page.reload();
+  await expect(form).toContainText("Deposits are closed. Withdrawals stay open.", {
+    timeout: 30_000,
+  });
+  await exits();
+  await shot("closed");
+  await setCap(await poolValue());
+  await page.reload();
+  await expect(form).toContainText("The pool has reached its cap", { timeout: 30_000 });
+  await exits();
+  await shot("full");
+  await setCap(10_000n * SHARE);
+  await control({ geoBlocked: true });
+  await page.reload();
+  await expect(form).toContainText("Deposits are not available from your region.", {
+    timeout: 30_000,
+  });
+  await exits();
 });
 
 /** The API's pool answer with some fields replaced: states that the devnet's chain cannot be in. */
@@ -787,7 +870,7 @@ for (const [name, width, height] of [
     await expect(settings).toContainText("waits at least 1 hour before it takes effect.");
     expect(await overflow(page)).toBe(0);
     if (name === "phone") {
-      const titles = ["Size", "Pool return", "Where a payout comes from", "Details"];
+      const titles = ["Deposit", "Size", "Pool return", "Where a payout comes from", "Details"];
       const top = async (t: string) => (await panel(page, t).boundingBox())?.y ?? Number.NaN;
       const ys = await Promise.all(titles.map(top));
       expect(ys).toEqual([...ys].sort((a, b) => a - b));
@@ -796,7 +879,7 @@ for (const [name, width, height] of [
     // A day listed, after a loss, and with a timelock that could not be read.
     const days = { from: 1_794_949_200, to: 1_795_554_000 };
     await withPool(page, {
-      poolReturn: { days7: { ...days, bps: -210 }, days30: null, note: "" },
+      poolReturn: { sinceLaunch: null, days7: { ...days, bps: -210 }, days30: null, note: "" },
       dayLoss: { date: DATE, markets: 3, budget: "9000000" },
       timelock: { minDelaySeconds: null },
     });
@@ -831,7 +914,7 @@ test("7c. a phone menu that is opened while the live parts still load stays open
   await expect(strip).toBeAttached({ timeout: 30_000 });
   await page.waitForLoadState("networkidle");
   await expect(menu).toBeVisible();
-  // The pool page is information: the app's own navigation has it, this menu does not.
+  // The app's own navigation has the pool page, this menu does not.
   await expect(menu.getByRole("link", { name: /Pool/ })).toHaveCount(0);
   await menu.getByRole("link", { name: /Markets/ }).click();
   await expect(page).toHaveURL(/\/markets$/);
@@ -871,7 +954,9 @@ test("6. geo blocked: buy, deposit and stake refused; sell and unstake stay open
   await control({ geoBlocked: true });
   await openTerminal(page);
   const banner = page.getByRole("region", { name: "Region" });
-  await expect(banner).toContainText("New positions are not available from your region (FR).");
+  await expect(banner).toContainText(
+    "New positions and deposits are not available from your region (FR).",
+  );
   const t = ticket(page);
   await t.getByRole("button", { name: "Buy", exact: true }).click();
   await expect(t.getByRole("status")).toContainText(
@@ -1172,4 +1257,52 @@ test("14. recovery pages render; the footer and the status page link to them", a
   await expect(
     page.getByRole("link", { name: "What happens if the Closari service stops" }),
   ).toHaveAttribute("href", "/if-closari-stops");
+});
+
+test("15. pool: a stranger deposits, a day passes, and the stranger leaves by both ways", async ({
+  page,
+}) => {
+  test.skip(!REAL, "needs the keeper, which settles the day and pays the queue");
+  test.setTimeout(300_000);
+  await setCap(10_000n * SHARE);
+  await openTerminal(page);
+  await page.goto("/pool");
+  await depositFromPage(page, "40");
+  const usdg = await reader.readContract({
+    address: await poolAddress(),
+    abi: usdgOfAbi,
+    functionName: "USDG",
+  });
+  const cash = () =>
+    reader.readContract({
+      address: usdg,
+      abi: balanceAbi,
+      functionName: "balanceOf",
+      args: [TRADER],
+    });
+
+  const queued = panel(page, "Queued withdrawal");
+  await queued.getByLabel("Pool shares to queue").fill("20");
+  await queued.getByRole("button", { name: "Request withdrawal" }).click({ timeout: 30_000 });
+  await expectConfirmed(page, "Request withdrawal");
+  await expect(queued).toContainText("Queued 20 pool shares.");
+  const mine = panel(page, "Your pool shares");
+  await expect(mine).toContainText("Waiting in the queue", { timeout: 30_000 });
+  const before = await cash();
+
+  // The bell, the settlement, the sweep, and the queue paid by the keeper.
+  await control({ passDay: true });
+  const paid = (await cash()) - before;
+  expect(paid).toBeGreaterThan(0n);
+  await page.reload();
+  await expect(mine).toContainText("Your result so far:", { timeout: 60_000 });
+  await expect(mine).not.toContainText("Waiting in the queue", { timeout: 60_000 });
+
+  const now = panel(page, "Withdraw now");
+  await now.getByRole("button", { name: "All" }).click({ timeout: 30_000 });
+  await now.getByRole("button", { name: "Withdraw now" }).click({ timeout: 30_000 });
+  await expectConfirmed(page, "Withdraw now");
+  expect(await poolShares()).toBe(0n);
+  expect(await cash()).toBeGreaterThan(before + paid);
+  await expect(panel(page, "Withdraw now")).toHaveCount(0, { timeout: 30_000 });
 });

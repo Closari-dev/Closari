@@ -15,6 +15,7 @@ import { type Contracts, withMarketFacts } from "../chain/discover.ts";
 import { compareShown, DIFFERS, type ReadSettings, type Shown, UNREAD } from "../chain/settings.ts";
 import type { LiveConfig } from "../config.ts";
 import { previewInstant } from "../lp.ts";
+import { depositRefusal, NOT_ACCEPTED, readPoolState, sharesFor } from "../pool-state.ts";
 import {
   checkBuild,
   checkQuoteBound,
@@ -602,6 +603,37 @@ export async function claim(d: FlowDeps, markets: Address[], onStep: OnStep): Pr
 }
 
 /** Expected assets per HousePool.withdrawInstant: floor(shares × navInstant / supply) less ceil(exit fee). */
+/**
+ * A deposit into the house pool from the wallet. `accepted`: the visitor has ticked the disclosure; nothing is sent
+ * without it. The cap, the freeze and the wallet's USDG are read on the chain again before the exact approval.
+ */
+export async function deposit(
+  d: FlowDeps,
+  i: { assets: bigint; least: bigint; slippageBps: number; accepted: boolean },
+  onStep: OnStep,
+): Promise<Hex> {
+  if (!i.accepted) throw new GuardError("deposit.accepted", NOT_ACCEPTED);
+  const slippage = requireSlippage(i.slippageBps);
+  const { pool, usdg } = d.contracts;
+  const p = await readPoolState(d.reader, { pool, usdg }, d.account);
+  const refusal = depositRefusal(p, d.account, i.assets, i.least);
+  if (refusal !== null) throw new GuardError("deposit.refused", refusal);
+  const minShares = minOut(sharesFor(i.assets, p), slippage);
+  if (minShares === 0n) throw new GuardError("deposit.small", "This amount is too small.");
+  await ensureAllowance(d, usdg, pool, i.assets, onStep);
+  return send(
+    d,
+    {
+      address: pool,
+      abi: housePoolAbi,
+      functionName: "deposit",
+      args: [i.assets, d.account, minShares],
+    },
+    "Deposit",
+    onStep,
+  );
+}
+
 export async function withdrawInstant(
   d: FlowDeps,
   shares: bigint,

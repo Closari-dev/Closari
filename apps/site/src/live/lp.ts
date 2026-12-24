@@ -42,6 +42,7 @@ export function returnLines(r: Pool["poolReturn"]): ReturnLine[] {
           negative: w.bps < 0,
         };
   return [
+    line("Since the launch", r.sinceLaunch, NO_HISTORY),
     line("Last 7 days", r.days7, NO_HISTORY),
     line("Last 30 days", r.days30, r.days7 ? "Less than 30 days of history" : NO_HISTORY),
   ];

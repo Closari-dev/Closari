@@ -1,26 +1,22 @@
 // The house pool as the chain has it, read in one block: everything that decides about money on the pool page. The API's
 // figures are for the display only.
-import { housePoolAbi } from "@closari/core";
-import { type Address, erc20Abi, type PublicClient, zeroAddress } from "viem";
-import { formatUsdg } from "./format.ts";
+import { housePoolAbi, poolCopy } from "@closari/core";
+import { type Address, erc20Abi, type PublicClient, parseAbi, zeroAddress } from "viem";
+import type { Pool } from "./api/types.ts";
+import { bpsToPct, formatUsdg } from "./format.ts";
+import { previewInstant } from "./lp.ts";
 import type { Dated } from "./settled.ts";
 
-/** HousePool's cap on what others than its own depositor put in. */
-export const depositCapAbi = [
-  {
-    type: "function",
-    name: "depositCap",
-    stateMutability: "view",
-    inputs: [],
-    outputs: [{ name: "", type: "uint256" }],
-  },
-] as const;
+const limitsAbi = parseAbi([
+  "function depositCap() view returns (uint256)",
+  "function MIN_REQUEST() view returns (uint256)",
+]);
 
 export type PoolState = {
   block: bigint;
   blockTs: number;
-  /** USDG base units; 0n is closed. */
-  cap: bigint;
+  /** USDG base units; 0n is closed. Null: not read. That stops deposits only, never an exit. */
+  cap: bigint | null;
   /** The team's own address: the cap does not hold for it. */
   depositor: Address;
   navDeposit: bigint;
@@ -29,6 +25,10 @@ export type PoolState = {
   freeCash: bigint;
   queueEstimate: bigint;
   exitFeeBps: number;
+  /** What the open markets together can use of the pool. */
+  maxReservedBps: number;
+  /** The least a queued request must be worth, in USDG base units; null: not read, and the contract decides alone. */
+  minRequest: bigint | null;
   /** From this block time deposits are refused while a traded market is open; null when no freeze is set. */
   freezeFrom: number | null;
   tradedLive: bigint;
@@ -48,7 +48,7 @@ export async function readPoolState(
   const who = [account ?? zeroAddress] as const;
   const [cap, depositor, navDeposit, navInstant, supply, freeCash, queueEstimate, limits] =
     await Promise.all([
-      reader.readContract({ ...at, abi: depositCapAbi, functionName: "depositCap" }),
+      reader.readContract({ ...at, abi: limitsAbi, functionName: "depositCap" }).catch(() => null),
       reader.readContract({ ...at, functionName: "depositor" }),
       reader.readContract({ ...at, functionName: "navDeposit" }),
       reader.readContract({ ...at, functionName: "navInstant" }),
@@ -57,7 +57,8 @@ export async function readPoolState(
       reader.readContract({ ...at, functionName: "queuedAssetsEstimate" }),
       reader.readContract({ ...at, functionName: "limits" }),
     ]);
-  const [freeze, tradedLive, shares, owed, usdg] = await Promise.all([
+  const [minRequest, freeze, tradedLive, shares, owed, usdg] = await Promise.all([
+    reader.readContract({ ...at, abi: limitsAbi, functionName: "MIN_REQUEST" }).catch(() => null),
     reader.readContract({ ...at, functionName: "freezeFrom" }),
     reader.readContract({ ...at, functionName: "tradedLiveMarkets" }),
     account ? reader.readContract({ ...at, functionName: "balanceOf", args: who }) : 0n,
@@ -85,6 +86,8 @@ export async function readPoolState(
     freeCash,
     queueEstimate,
     exitFeeBps: Number(limits[2]),
+    maxReservedBps: Number(limits[1]),
+    minRequest,
     freezeFrom: Number.isSafeInteger(from) ? from : null,
     tradedLive,
     shares,
@@ -101,25 +104,32 @@ export const datedPoolState = async (
   return { value, block: Number(value.block) };
 };
 
+/** HousePool.DEAD_SHARES, a constant in the contract. */
+const DEAD_SHARES = 1_000n;
+
 export type DepositState =
   | { kind: "closed" }
   | { kind: "frozen" }
   | { kind: "full" }
+  | { kind: "unknown" }
   /** `room`: what the cap leaves; null for the pool's own depositor. `pausesAt`: when a set freeze begins. */
   | { kind: "open"; room: bigint | null; pausesAt: number | null };
 
 type StateInput = Pick<
   PoolState,
-  "cap" | "depositor" | "navDeposit" | "freezeFrom" | "tradedLive" | "blockTs"
+  "cap" | "depositor" | "navDeposit" | "supply" | "freezeFrom" | "tradedLive" | "blockTs"
 >;
 
 /** Closed before frozen, frozen before full: as the API's `deposits.status`. */
 export function depositState(p: StateInput, account: Address | null): DepositState {
   const own = account !== null && account.toLowerCase() === p.depositor.toLowerCase();
-  if (!own && p.cap === 0n) return { kind: "closed" };
+  if (!own && p.cap === null) return { kind: "unknown" };
+  // Without a holder (the dead shares at most) the pool waits for its own depositor's money.
+  if (!own && (p.cap === 0n || p.supply <= DEAD_SHARES)) return { kind: "closed" };
   if (p.tradedLive > 0n && p.freezeFrom !== null && p.blockTs >= p.freezeFrom)
     return { kind: "frozen" };
-  const room = own ? null : p.cap > p.navDeposit ? p.cap - p.navDeposit : 0n;
+  const cap = p.cap ?? 0n;
+  const room = own ? null : cap > p.navDeposit ? cap - p.navDeposit : 0n;
   if (room === 0n) return { kind: "full" };
   return { kind: "open", room, pausesAt: p.tradedLive > 0n ? p.freezeFrom : null };
 }
@@ -137,24 +147,58 @@ const STATE_TEXT: Readonly<Record<DepositState["kind"], string | null>> = {
   closed: CLOSED_TEXT,
   frozen: FROZEN_TEXT,
   full: FULL_TEXT,
+  unknown: "The pool's cap could not be read from the network, so deposits are off for now.",
   open: null,
 };
 export const depositStateText = (s: DepositState): string | null => STATE_TEXT[s.kind];
+
+/** The least a deposit can be: the API's setting, or core's while the API cannot be read. */
+export const leastDeposit = (pool: Pool | null): bigint =>
+  pool ? BigInt(pool.deposits.min) : poolCopy.MIN_DEPOSIT;
 
 /** Why this amount cannot go in, or null. */
 export function depositRefusal(
   p: StateInput & Pick<PoolState, "usdg">,
   account: Address | null,
   assets: bigint,
+  least: bigint,
 ): string | null {
   const s = depositState(p, account);
   if (s.kind !== "open") return depositStateText(s);
   if (s.room !== null && assets > s.room) return overCapText(s.room);
-  if (assets > p.usdg) return `Your wallet holds ${formatUsdg(p.usdg)}.`;
+  // A rule of the site and the API, not of the contract; the team's own address is free of it, as of the cap.
+  if (s.room !== null && assets < least) return `A deposit is at least ${formatUsdg(least)}.`;
+  if (account !== null && assets > p.usdg) return `Your wallet holds ${formatUsdg(p.usdg)}.`;
   return null;
 }
 
 /** Shares for a deposit, as HousePool._deposit counts them: floor(assets × supply / navDeposit). */
 export function sharesFor(assets: bigint, p: Pick<PoolState, "navDeposit" | "supply">): bigint {
   return p.navDeposit === 0n || p.supply === 0n ? 0n : (assets * p.supply) / p.navDeposit;
+}
+
+/** What the withdrawal forms count with: the chain's figures, or the API's while the chain cannot be read. */
+export type ExitFigures = Pick<
+  PoolState,
+  "navInstant" | "supply" | "freeCash" | "queueEstimate" | "exitFeeBps" | "minRequest"
+>;
+export function exitFigures(state: PoolState | null, pool: Pool | null): ExitFigures | null {
+  if (state) return state;
+  if (!pool) return null;
+  return {
+    navInstant: BigInt(pool.navInstant),
+    supply: BigInt(pool.totalSupply),
+    freeCash: BigInt(pool.freeCash),
+    queueEstimate: BigInt(pool.queue.estimate),
+    exitFeeBps: pool.limits.exitFeeBps,
+    minRequest: pool.queue.minRequest === null ? null : BigInt(pool.queue.minRequest),
+  };
+}
+
+/** Why these shares cannot be queued, or null: HousePool refuses a request worth less than its minimum. */
+export function requestRefusal(shares: bigint, f: ExitFigures | null): string | null {
+  if (!f || f.minRequest === null) return null;
+  const value = previewInstant(shares, f.navInstant, f.supply, 0).gross;
+  if (value >= f.minRequest) return null;
+  return `A queued withdrawal must be worth at least ${formatUsdg(f.minRequest)}; this one is worth ${formatUsdg(value)} now. Use the instant withdrawal: it has no minimum, and its fee is ${bpsToPct(f.exitFeeBps)}.`;
 }

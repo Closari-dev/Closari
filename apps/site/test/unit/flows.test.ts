@@ -22,6 +22,7 @@ import {
   claim,
   claimBuilder,
   claimWithdrawal,
+  deposit,
   type FlowDeps,
   proveRelayFill,
   RelayRefused,
@@ -966,6 +967,65 @@ describe("claim", () => {
 });
 
 describe("pool", () => {
+  const poolAnswers = {
+    depositCap: 10_000_000_000n,
+    MIN_REQUEST: 10_000_000n,
+    depositor: A(0x7ea),
+    navDeposit: 200_000_000n,
+    navInstant: 200_000_000n,
+    totalSupply: 100_000_000n,
+    freeCash: 200_000_000n,
+    queuedAssetsEstimate: 0n,
+    limits: [500, 2_000, 25],
+    freezeFrom: 2n ** 64n - 1n,
+    tradedLiveMarkets: 0n,
+    owedWithdrawal: 0n,
+    balanceOf: 1_000_000_000n,
+  };
+  const five = { assets: 5_000_000n, least: 5_000_000n, slippageBps: 50, accepted: true };
+  test("deposit reads the pool in one block, approves exactly and asks for the shares less the limit", async () => {
+    const h = harness({ answers: poolAnswers });
+    await deposit(h.d, five, h.onStep);
+    expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
+      [contracts.usdg, "approve", [contracts.pool, 5_000_000n]],
+      [contracts.pool, "deposit", [5_000_000n, ACCOUNT, minOut(2_500_000n, 50)]],
+    ]);
+    for (const f of ["depositCap", "navDeposit", "freezeFrom", "totalSupply"])
+      expect(h.reads.find((r) => r.functionName === f)?.blockNumber).toBe(10n);
+  });
+  test("deposit with enough allowance sends no approval", async () => {
+    const h = harness({ answers: { ...poolAnswers, allowance: 5_000_000n } });
+    await deposit(h.d, five, h.onStep);
+    expect(h.writes.map((w) => w.functionName)).toEqual(["deposit"]);
+  });
+  test("deposit without the tick reads and sends nothing", async () => {
+    const h = harness({ answers: poolAnswers });
+    await expect(deposit(h.d, { ...five, accepted: false }, h.onStep)).rejects.toThrow(
+      "tick the box",
+    );
+    expect([h.reads, h.writes]).toEqual([[], []]);
+  });
+  test("deposit stops before the approval when the pool has changed since the page was read", async () => {
+    for (const [over, text] of [
+      [{ depositCap: 0n }, "Deposits are closed."],
+      [{ navDeposit: 9_996_000_000n }, "There is room for 4.00 USDG."],
+      [{ navDeposit: 10_000_000_000n }, "reached its cap"],
+      [{ freezeFrom: BigInt(BLOCK_TS), tradedLiveMarkets: 1n }, "Deposits are paused"],
+      [{ balanceOf: 1_000_000n }, "Your wallet holds 1.00 USDG."],
+    ] as const) {
+      const h = harness({ answers: { ...poolAnswers, ...over } });
+      await expect(deposit(h.d, five, h.onStep)).rejects.toThrow(text);
+      expect(h.writes).toEqual([]);
+    }
+  });
+  test("deposit refuses out-of-range slippage", async () => {
+    const h = harness({ answers: poolAnswers });
+    await expect(deposit(h.d, { ...five, slippageBps: 1000 }, h.onStep)).rejects.toBeInstanceOf(
+      RangeError,
+    );
+    expect(h.writes).toEqual([]);
+  });
+
   test("withdrawInstant computes minAssets like HousePool.withdrawInstant", async () => {
     const h = harness({
       answers: { navInstant: 3_000_000n, totalSupply: 1_000_000n, limits: [4000, 6000, 30] },

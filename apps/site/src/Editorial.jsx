@@ -13,6 +13,7 @@ import { chapters, articles } from "./stories";
 import Chapter, { Questions, LocalTimes } from "./Chapters";
 import { Icon, Bracket } from "./shared";
 import { GUARDIAN_VOIDS } from "./links";
+import { CONTRACT_REVIEW, DAILY_USE, LOSE_ALL, POOL_FUNDING, SIMULATION } from "./pool-words";
 import { TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids";
 import RecoveryPage from "./Recovery";
 import "./editorial.css";
@@ -203,11 +204,15 @@ const notes = {
   pool: [
     [
       "A bounded allocation",
-      "The launch starts with a pool of 100 USDG, funded by the team. A market gets 3 USDG of it, and that is the most it can cost the pool. Its depth is the budget divided by ln(1 ÷ the lowest opening price). The NVDA example opens at about 51¢ and 49¢, which gives a liquidity parameter of about 4.2 shares. That is enough for small trades only.",
+      "The launch starts with a pool of 100 USDG from the team. A market gets 3 USDG of it, and that is the most it can cost the pool. Its depth is the budget divided by ln(1 ÷ the lowest opening price). The NVDA example opens at about 51¢ and 49¢, which gives a liquidity parameter of about 4.2 shares. That is enough for small trades only.",
     ],
     [
       "After the close",
-      "After settlement each market sends back what its winning shares do not need. The pool can lose its full budget on several markets in one session. The Closari team funds it; it takes no deposits from anyone else.",
+      "After settlement each market sends back what its winning shares do not need. The pool can lose its full budget on several markets in one session.",
+    ],
+    [
+      "Whose money it is",
+      `${POOL_FUNDING} ${LOSE_ALL} ${SIMULATION} ${DAILY_USE} ${CONTRACT_REVIEW}`,
     ],
   ],
   access: [
@@ -276,8 +281,8 @@ function Protocol() {
             market opens at 9:30 ET. The result comes after the close.
           </p>
           <p>
-            The guardian of the markets belongs to the same team that funds the
-            pool. It can void a market before its trading ends: every share is
+            The guardian of the markets belongs to the Closari team, which has
+            its own money in the pool. It can void a market before its trading ends: every share is
             then paid at its average price since the listing, and the fees come
             back.
           </p>
@@ -333,7 +338,8 @@ const documents = {
       [
         "Whose the guardian is",
         <>
-          The guardian belongs to the same team that funds the pool. Closari
+          The guardian belongs to the Closari team, which has its own money in
+          the pool. Closari
           publishes every guardian void with its reason in{" "}
           <a
             className="inline-link"

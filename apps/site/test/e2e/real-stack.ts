@@ -8,7 +8,8 @@
 //          POST /__control with the real mechanisms behind each switch: `geoBlocked` (the country header),
 //          `relayEnabled` (the relay's database pause flag, through relay-state.ts's pauseRelay and resumeRelay
 //          as `relay:pause` and `relay:resume` call them) and `relayRefuse`
-//          ("RELAY_FEE_CAP" restarts the API with MAX_FEE_GWEI=0, so the relayer's fee cap is below any base fee).
+//          (`passDay` ends the smoke's day on the chain) and (`relayRefuse`:
+//          "RELAY_FEE_CAP" restarts the API with MAX_FEE_GWEI=0, so the relayer's fee cap is below any base fee).
 // The indexer runs continuously on a fresh database in the TimescaleDB test container (TEST_DATABASE_URL, as M5a's
 // services tests). Prints READY; SIGINT or SIGTERM stops everything and drops the database. The database's name is
 // kept in a state file in the OS temp folder until it is dropped: Playwright ends this process with a hard kill on
@@ -188,6 +189,7 @@ try {
       if (body.relayEnabled) await resumeRelay(t.sql);
       else await pauseRelay(t.sql);
     }
+    if (body.passDay === true) await chain.passDay();
     if ("relayRefuse" in body) {
       const want = body.relayRefuse === "RELAY_FEE_CAP" ? "RELAY_FEE_CAP" : null;
       if (body.relayRefuse !== null && want === null)

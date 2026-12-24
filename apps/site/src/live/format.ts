@@ -40,6 +40,13 @@ export function formatUsdg(base: bigint, places?: number): string {
   return `${formatUnits6(base, dp)} USDG`;
 }
 
+/** A result in USDG with its sign, a loss as well as a gain; to the last unit when it would read as zero. */
+export function signedUsdg(base: bigint): string {
+  const size = base < 0n ? -base : base;
+  const text = formatUsdg(size, size > 0n && size < 10_000n ? 6 : 2);
+  return base === 0n ? text : `${base < 0n ? "−" : "+"}${text}`;
+}
+
 export function formatShares(base: bigint): string {
   const neg = base < 0n;
   const abs = neg ? -base : base;

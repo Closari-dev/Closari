@@ -89,22 +89,37 @@ describe("public pages", () => {
   });
 });
 
-test("the team funds the pool: no public page invites a deposit or speaks of providers", () => {
+test("where a page says that others can deposit, it says what they can lose", () => {
+  let said = 0;
+  for (const route of EVERY) {
+    const t = page(route);
+    if (!t.includes(poolCopy.POOL_FUNDING)) continue;
+    said += 1;
+    expect([route, t]).toEqual([route, expect.stringContaining(poolCopy.LOSE_ALL)]);
+    expect([route, t]).toEqual([route, expect.stringContaining(poolCopy.SIMULATION)]);
+  }
   expect(page("/field/liquidity")).toContain(poolCopy.POOL_FUNDING);
-  expect(page("/journal/pool")).toContain("it takes no deposits from anyone else");
+  expect(page("/journal/pool")).toContain(poolCopy.POOL_FUNDING);
+  expect(page("/field/faq")).toContain(poolCopy.POOL_FUNDING);
+  expect(said).toBeGreaterThanOrEqual(3);
+});
+
+test("no public page says that the pool is closed to others, or speaks of providers", () => {
   for (const route of EVERY)
     expect([route, page(route)]).toEqual([
       route,
-      expect.not.stringMatching(/liquidity provider|users fund|depositors/i),
+      expect.not.stringMatching(
+        /liquidity provider|users fund|no deposits|funded by the team|team that funds/i,
+      ),
     ]);
 });
 
 test("a trader can read whose the guardian is, what it can do and that each void is published", () => {
   expect(page("/protocol")).toContain(
-    "The guardian of the markets belongs to the same team that funds the pool. It can void a market before its trading ends: every share is then paid at its average price since the listing, and the fees come back.",
+    "The guardian of the markets belongs to the Closari team, which has its own money in the pool. It can void a market before its trading ends: every share is then paid at its average price since the listing, and the fees come back.",
   );
   expect(page("/field/faq")).toContain(
-    "The guardian belongs to the same team that funds the pool, and Closari publishes every guardian void with its reason.",
+    "The guardian belongs to the Closari team, which has its own money in the pool, and Closari publishes every guardian void with its reason.",
   );
   const rules = renderToStaticMarkup(<Editorial route="/docs/settlement" />);
   expect(rules).toContain(`href="${GUARDIAN_VOIDS}"`);

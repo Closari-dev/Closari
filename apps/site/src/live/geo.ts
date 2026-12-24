@@ -7,6 +7,7 @@ export type Action =
   | "withdrawInstant"
   | "requestWithdraw"
   | "claimWithdrawal"
+  | "deposit"
   | "stake"
   | "unstake";
 export type GeoState =
@@ -22,7 +23,7 @@ export function geoState(g: Geo | null, error: boolean): GeoState {
   return g.reason === "noCountry" ? { kind: "noCountry" } : { kind: "blocked", country: g.country };
 }
 
-const NEEDS_OPEN: ReadonlySet<Action> = new Set<Action>(["buy", "stake"]);
+const NEEDS_OPEN: ReadonlySet<Action> = new Set<Action>(["buy", "deposit", "stake"]);
 
 /** Exits are never gated; only the actions that add exposure or stake need an open state. */
 export function allows(state: GeoState, a: Action): boolean {
@@ -45,9 +46,9 @@ export function geoNotice(state: GeoState): string | null {
     case "unknown":
       return REGION_UNKNOWN;
     case "noCountry":
-      return `Your country could not be determined, so new positions and new stakes are not available. ${exits}`;
+      return `Your country could not be determined, so new positions, deposits and new stakes are not available. ${exits}`;
     case "blocked":
-      return `New positions are not available from your region${state.country ? ` (${state.country})` : ""}. ${exits}`;
+      return `New positions and deposits are not available from your region${state.country ? ` (${state.country})` : ""}. ${exits}`;
   }
 }
 
@@ -57,8 +58,11 @@ export function geoBlockedText(state: GeoState, a: Action): string | null {
   if (state.kind === "unknown") return REGION_UNKNOWN;
   if (state.kind === "noCountry" && a === "stake")
     return "Your country could not be determined, so new stakes are not available.";
+  if (state.kind === "noCountry" && a === "deposit")
+    return "Your country could not be determined, so deposits are not available. Withdrawals stay open.";
   if (state.kind === "noCountry") return NO_COUNTRY_BUY;
   if (a === "stake") return "New stakes are not available from your region.";
+  if (a === "deposit") return "Deposits are not available from your region. Withdrawals stay open.";
   if (a === "buy") return REGION_BUY;
   return "This action is not available from your region.";
 }

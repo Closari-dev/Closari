@@ -196,12 +196,41 @@ export type Account = Narrow<
       valueAtNavInstant: string;
       valueAtNavDeposit: string;
       owedWithdrawal: string;
+      deposited: string;
+      withdrawn: string;
+      queuedValue: string;
+      /** Value now, plus what is queued and was paid out, less what was deposited. Null after a share transfer. */
+      result: string | null;
+      transferred: boolean;
     };
   }
 >;
 type RawPool = Data<Out["pool"]["get"]>;
 /** procs/pool.ts change: `since` is a pool_snapshots ts, a not-null column. */
 export type PoolChange = Narrow<NonNullable<RawPool["changes"]["days7"]>, { since: number }>;
+/** The fields for depositors, in USDG base units. A null was not read. */
+type ForDepositors = {
+  deposits: {
+    status: "open" | "closed" | "full" | "frozen" | null;
+    cap: string | null;
+    room: string | null;
+    min: string;
+    freezeFrom: number | null;
+    reopensAfter: number | null;
+    dayBudget: string | null;
+  };
+  queue: { minRequest: string | null };
+  poolReturn: { sinceLaunch: { from: number; to: number; bps: number } | null };
+  /** At the value for withdrawals, before the exit fee, without what the team booked for no shares. */
+  sharePrice: {
+    launch: string | null;
+    launchAt: number | null;
+    now: string | null;
+    changeBps: number | null;
+    note: string;
+  };
+  disclosure: { version: string; points: string[]; accept: string };
+};
 /** procs/pool.ts. The amounts are read on chain as bigints (never null); NAV per share is NAV x 1e6 / totalSupply,
  *  null when the supply is 0. `funding.depositor` is null when it could not be read. `changes.note` is the API's fixed
  *  sentence: past changes, not annualised, not a forecast. */
@@ -225,7 +254,8 @@ export type Pool = Narrow<
       { days7: PoolChange | null; days30: PoolChange | null; sinceStart: PoolChange | null }
     >;
   }
->;
+> &
+  ForDepositors;
 /** procs/builders.ts. `claimable`: the markets FeeRouter.claimBuilder can pay now. */
 export type BuilderInfo = Data<Out["builders"]["get"]>;
 /** core's Verification as served: `recomputeOk` is null when no recompute ran. */

@@ -36,7 +36,7 @@ to ±0.5%. Each winning share pays **1 USDG**.
 |---|---|
 | **Underlying** | Robinhood Chain stock tokens. At launch: NVDA, TSLA and PLTR. The paper terminal also shows SPY, QQQ, AAPL, META, AMZN, MSFT, GOOGL, AMD and MU |
 | **Markets per day** | At launch one for each of NVDA, TSLA and PLTR: does the token close above its price at listing, rounded to 0.50? The contracts can also list more strikes and a range ladder; the paper terminal shows that larger template, with 7 markets per token |
-| **Size at launch** | A pool of 100 USDG, funded by the team, and 3 USDG for each market. That is a small first launch: small trades only |
+| **Size at launch** | A pool of 100 USDG from the team, open to others up to a cap, and 3 USDG for each market. That is a small first launch: small trades only |
 | **Trading** | Around the clock from listing until **9:30 ET**, when the US market opens on that day. The result comes after the close: the bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
@@ -88,7 +88,7 @@ corporate action touches the token, if the token's oracle is paused, if the feed
 or jumps by a factor of 2 from the reference, or if nobody settles within two hours. After a tie or a corporate
 action every share redeems at its **opening price**, which no trade can push; on any other void at its outcome's
 **time-weighted price over the last 60 minutes of trading**. **Every fee paid in that market comes back**. This is not "your cost back". It is the rule that can never cost the pool more than the budget it
-set aside. The guardian, which belongs to the team that funds the pool, can also void a market before its trading ends.
+set aside. The guardian belongs to the Closari team, which has its own money in the pool; it can also void a market before its trading ends.
 That is meant for an unscheduled exchange closure, but the contract does not check the reason. The void prices are then
 the average over the market's whole trading life. Every such void is published with its reason in the
 [list of guardian voids](docs/guardian-voids.md).
@@ -102,10 +102,28 @@ the loss at `b · ln(1 ÷ p)`, where `p` is the lowest opening price of its outc
 b ≈ 4.2 shares and can lose at most 3 USDG, whatever traders do. The three markets of a day can cost the pool 9 USDG at
 most.
 
-The Closari team funds the pool. It takes no deposits from anyone else: the contract refuses every other address. The
-pool receives 80% of the trading fees and carries what traders win. It can lose on a day; a winning share is paid all
-the same, from the USDG its own market holds. The pool page shows the size of the pool, what is reserved, the most a
-day can cost it and the measured result of the last 7 and 30 days, never a rate or a forecast.
+The Closari team started the pool. While deposits are open, anybody outside the blocked countries can add to it, up to
+the cap. **Read this before you do:**
+
+- You can lose money, up to all of it. The pool takes the other side of every trade.
+- In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on
+  average.
+- The markets use up to 9 USDG a day of the pool, whatever its size. Raising the budgets raises the risk; that takes the
+  timelock.
+- The contracts have not had an external review yet.
+- The team can close deposits at once. Nobody at Closari can stop withdrawals.
+- Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.
+- You can withdraw at once for a fee of 0.25%, as far as the pool's free cash covers it, or through the queue. A queued
+  withdrawal has no fee and cannot be cancelled. It is paid, oldest first, when the day's traded markets are settled, or
+  once 24 hours have passed and no traded market is open, as far as the pool's free cash covers it.
+- A deposit is at least 5 USDG. A queued withdrawal must be worth at least 10 USDG at the current value; whoever holds
+  less leaves by the instant withdrawal, with its 0.25% fee.
+
+At launch the cap is 10,000 USDG for the whole pool, the team's 100 USDG included. The contract refuses a deposit above
+it. The pool receives 80% of the trading fees and carries what traders win. It can lose on a day; a winning share is paid all
+the same, from the USDG its own market holds. The pool page shows the size of the pool, its cap and the room
+left, what is reserved, the most a day can cost it and the measured result since the launch, losses included, never a
+rate or a forecast.
 
 A change to the contracts' settings (the pool's limits, the fees and sizes of new markets) waits in a timelock before it
 takes effect: 1 hour during the launch period, 48 hours after it. The pool page shows the delay in force, read from the
@@ -204,7 +222,7 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 | **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | ✅ built and merged |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
 | **M8s** | Settlement source: Chainlink only (the price at the bell, accurate to ±0.5%), no UP/DOWN markets | ✅ built and merged |
-| **M8** | Launch on Robinhood Chain: a small pool funded by the team, three stocks, small budgets. The contracts have not had an external review yet | in work |
+| **M8** | Launch on Robinhood Chain: a small pool started by the team and open to others up to a cap, three stocks, small budgets. The contracts have not had an external review yet | in work |
 
 Open design decisions are tracked in the
 [M1 design spec](docs/superpowers/specs/2026-11-21-closari-monorepo-m1-design.md) under "Open decisions before M2/M7".
@@ -223,8 +241,8 @@ Open design decisions are tracked in the
   guardian can cancel the change while it waits, and belongs to the same team.
 - **The 48 hours are a promise, not a limit in the code.** The owner multisig can propose another delay, a shorter one or
   none. That proposal waits for the delay in force, and anybody can see it on the chain.
-- **The house pool can lose**, up to the full budget of every market on a given day. The team funds it and carries that
-  loss. It takes no deposits from anyone else.
+- **The house pool can lose**, up to the full budget of every market on a given day. Whoever holds
+  pool shares carries that loss: the team, and everybody who deposited.
 - **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
   If it froze a Closari market, no new day could be listed until it ends the freeze.
 - **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).

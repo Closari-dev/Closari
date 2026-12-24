@@ -304,6 +304,36 @@
 .live-pool-holder {
   margin-bottom: 14px;
 }
+.live-pool-deposit {
+  max-width: 720px;
+  margin-bottom: 14px;
+}
+.live-disclosure h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.live-disclosure ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+.live-disclosure label {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-weight: 600;
+  cursor: pointer;
+}
+.live-disclosure input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
 @media (min-width: 981px) {
   .live-pool-info {
     grid-template-columns: repeat(2, minmax(0, 1fr));

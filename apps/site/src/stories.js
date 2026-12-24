@@ -1,3 +1,16 @@
+import {
+  CLOSING,
+  CONTRACT_REVIEW,
+  DAILY_USE,
+  FREEZE_RULE,
+  GUARDIAN_TEAM,
+  LAUNCH_CAP,
+  LOSE_ALL,
+  MINIMUMS,
+  POOL_FUNDING,
+  QUEUE_RULE,
+  SIMULATION,
+} from "./pool-words.js";
 import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
 
 import { PAPER_DESK } from "./live/env.ts";
@@ -130,7 +143,8 @@ export const chapters = [
     alt: "A calibrated reservoir shows the liquid level above its outlet valve.",
     heading: "A budget before the first trade",
     intro:
-      "The Closari team funds the pool. It takes no deposits from anyone else. When a market is listed, the pool gives it its own USDG. The launch is small on purpose: a pool of 100 USDG and 3 USDG for each market, for small trades only. Those 3 USDG are what the market maker quotes with, and the most the pool can lose on that market. The money stays with the market through settlement.",
+      POOL_FUNDING +
+      " When a market is listed, the pool gives it its own USDG. The launch is small on purpose: the team starts the pool with 100 USDG, and a market gets 3 USDG for each market, for small trades only. Those 3 USDG are what the market maker quotes with, and the most the pool can lose on that market. The money stays with the market through settlement.",
     notes: [
       [
         "A winning share",
@@ -141,6 +155,11 @@ export const chapters = [
         "A losing day",
         "What the pool can lose",
         "Several markets can lose on the same day. The most a day can cost the pool is that day’s budgets added up, and no more.",
+      ],
+      [
+        "Before a deposit",
+        "You can lose it",
+        `${LOSE_ALL} ${SIMULATION}`,
       ],
     ],
     closing:
@@ -219,7 +238,9 @@ export const faq = [
   [
     "What do I receive on a void?",
     VOID_PAYS +
-      " The amount you receive can differ from what you paid. The guardian belongs to the same team that funds the pool, and Closari publishes every guardian void with its reason.",
+      " The amount you receive can differ from what you paid. " +
+      GUARDIAN_TEAM +
+      ", and Closari publishes every guardian void with its reason.",
     "Trading and settlement",
   ],
   [
@@ -231,6 +252,21 @@ export const faq = [
     "What if the closing price lands on a range edge?",
     "If the settlement price is within 0.5% of an edge, the whole three-bucket market voids and pays the opening prices. Otherwise, one interval wins. Each interval includes its lower bound and excludes its upper bound.",
     "Trading and settlement",
+  ],
+  [
+    "Can I put money into the pool?",
+    `${POOL_FUNDING} ${LOSE_ALL} ${SIMULATION} ${DAILY_USE} ${CONTRACT_REVIEW} ${LAUNCH_CAP}`,
+    "The pool",
+  ],
+  [
+    "How do I take money out of the pool?",
+    `At once, for a fee of 0.25%, as far as the pool’s free cash covers it, or through the queue. ${QUEUE_RULE} ${MINIMUMS}`,
+    "The pool",
+  ],
+  [
+    "When can I not deposit?",
+    `${FREEZE_RULE} ${CLOSING} When the pool has reached its cap there is no room either. None of this stops a withdrawal.`,
+    "The pool",
   ],
   [
     "Do I need $CLSR to place a trade?",
@@ -285,7 +321,7 @@ export const roadmap = [
   [
     "M8",
     "Launch",
-    "Put the contracts on Robinhood Chain and start small: a pool funded by the team, a few stocks and small budgets. The contracts have not had an external review yet.",
+    "Put the contracts on Robinhood Chain and start small: a pool that the team starts with 100 USDG, a few stocks and small budgets. The contracts have not had an external review yet.",
     "Run a whole trading day on a copy of the chain, from the listing to the payouts, before the real one.",
   ],
 ];

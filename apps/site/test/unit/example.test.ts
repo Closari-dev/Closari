@@ -133,7 +133,9 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
       `opens at about ${two(yes)} and ${two(no)}, so it has b ≈ ${nvda.b.toFixed(1)} shares`,
     );
     expect(README).toContain("can lose at most 3 USDG");
-    expect(README).toContain("A pool of 100 USDG, funded by the team, and 3 USDG for each market.");
+    expect(README).toContain(
+      "A pool of 100 USDG from the team, open to others up to a cap, and 3 USDG for each market.",
+    );
     expect(EDITORIAL).toContain(`at about ${Math.round(yes * 100)}¢ and ${Math.round(no * 100)}¢`);
     expect(EDITORIAL).toContain(`liquidity parameter of about ${nvda.b.toFixed(1)} shares`);
     expect(LAUNCH.b).toBeCloseTo(nvda.b, 4);

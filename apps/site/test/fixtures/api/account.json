@@ -72,7 +72,12 @@
       "balance": "500000000",
       "valueAtNavInstant": "510000000",
       "valueAtNavDeposit": "505000000",
-      "owedWithdrawal": "0"
+      "owedWithdrawal": "0",
+      "deposited": "510250000",
+      "withdrawn": "0",
+      "queuedValue": "0",
+      "result": "-250000",
+      "transferred": false
     },
     "queuedRequests": [
       {

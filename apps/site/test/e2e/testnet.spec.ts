@@ -113,11 +113,13 @@ test("a stranger adds the network, gets test money, trades and sells; the pool a
   await page.goto("/pool");
   await expect(strip(page)).toBeVisible();
   await expect(testPanel(page).getByRole("button", { name: "Get test money" })).toBeVisible();
-  await expect(page.getByText("It takes no deposits from anyone else.")).toBeVisible();
+  await expect(page.getByText("The Closari team started the pool.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Size", exact: true })).toContainText(
     "Size of the pool",
   );
-  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Deposit", exact: true })).toContainText(
+    "You can lose money, up to all of it.",
+  );
 
   // The chain agrees: what is left, in one TSLA market.
   const listed = (await (await fetch(`${API}/v1/markets?ticker=TSLA`)).json()) as {
