@@ -7,9 +7,58 @@ export const CONTRACT_REVIEW = "The contracts have not had an external review ye
 export const EXITS_SHIFT_RISK =
   "If others withdraw after a day's markets are listed, your share of that day's possible loss grows, up to your whole deposit.";
 
-/** Who funds the pool (M9 H3): the contract refuses every other depositor. */
+/** Whose money the pool holds. The cap is `depositCap` on the pool; the team's address is not bound by it. */
 export const POOL_FUNDING =
-  "The Closari team funds the pool. It takes no deposits from anyone else.";
+  "The Closari team started the pool. While deposits are open, anybody outside the blocked countries can add to it, up to the cap.";
+
+/** What a depositor has to have read before a deposit is made (decision of 2026-12-24). Each surface shows all of it, in this
+ *  order and in these words, and puts no rate of growth beside it. */
+export const LOSE_ALL =
+  "You can lose money, up to all of it. The pool takes the other side of every trade.";
+/** The public form of the simulation's result. Never shorten or soften it. */
+export const SIMULATION =
+  "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average.";
+/** `dayBudget`: what the markets of a day can use by the settings in force, in USDG base units; null when not known. */
+export function dailyUse(dayBudget: bigint | string | null): string {
+  const amount =
+    dayBudget === null
+      ? "The markets use a part of the pool every trading day, whatever its size; how much could not be read now."
+      : `The markets use up to ${usdgText(BigInt(dayBudget))} USDG a day of the pool, whatever its size.`;
+  return `${amount} Raising the budgets raises the risk; that takes the timelock.`;
+}
+/** Nobody at Closari: the issuer of USDG can pause the token or freeze a wallet (README, "Honest boundaries"). */
+export const CLOSING =
+  "The team can close deposits at once. Nobody at Closari can stop withdrawals.";
+export const FREEZE_RULE =
+  "Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.";
+export const QUEUE_RULE =
+  "A queued withdrawal has no fee and cannot be cancelled. It is paid, oldest first, when the day's traded markets are settled, or once 24 hours have passed and no traded market is open, as far as the pool's free cash covers it.";
+/** Beside the tick. */
+export const ACCEPT_RISK = "I have read this. I can lose all of the money that I deposit.";
+
+/** Raise it when a point changes its meaning, so that a kept consent can be told from one to the new text. */
+export const DISCLOSURE_VERSION = "2026-12-24";
+export type PoolDisclosure = { version: string; points: string[]; accept: string };
+export const poolDisclosure = (dayBudget: bigint | string | null): PoolDisclosure => ({
+  version: DISCLOSURE_VERSION,
+  points: [
+    LOSE_ALL,
+    SIMULATION,
+    dailyUse(dayBudget),
+    CONTRACT_REVIEW,
+    CLOSING,
+    FREEZE_RULE,
+    QUEUE_RULE,
+  ],
+  accept: ACCEPT_RISK,
+});
+
+/** Base units as an amount: 9000000 is "9", 9500000 is "9.5". */
+function usdgText(v: bigint): string {
+  const part = (v % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  const whole = (v / 1_000_000n).toString().replace(/\B(?=(\d{3})+$)/g, ",");
+  return part ? `${whole}.${part}` : whole;
+}
 
 /** What the owner can and cannot do. The site's settlement guide and the pool page show it; the README's
  *  "Honest boundaries" says the same in more words. */
