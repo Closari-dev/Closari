@@ -105,7 +105,7 @@ contract PriorMathTest is Test {
     }
 
     function testFuzz_liquidity_lossBound(uint96 budget, uint256 pMinRaw) public view {
-        budget = uint96(bound(budget, 10e6, 1_000_000e6));
+        budget = uint96(bound(budget, 1e6, 1_000_000e6));
         uint256 pMin = bound(pMinRaw, Constants.PRIOR_MIN, 5e17);
         uint256[] memory p = new uint256[](2);
         (p[0], p[1]) = (pMin, 1e18 - pMin);
@@ -118,7 +118,9 @@ contract PriorMathTest is Test {
 
     function test_liquidity_rangeBounds() public view {
         uint256[] memory p = UniformPrior.wad(2);
-        assertEq(h.liquidity(50e6, p), 0); // ≈72 shares < B_MIN
+        assertEq(h.liquidity(693_147, p), 0); // just under 1 share
+        assertGe(h.liquidity(693_148, p), 1e6); // the smallest budget at even prices
+        assertGt(h.liquidity(3e6, p), 4e6); // the launch budget: 4.3 shares
         assertGt(h.liquidity(100e6, p), 0); // ≈144 shares
         assertEq(h.liquidity(800_000e6, p), 0); // > B_MAX
     }

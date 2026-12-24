@@ -23,7 +23,7 @@ interface IMarketFactory {
     }
 
     /// @dev SKIP reasons for MarketSkipped.
-    /// 1 = strike collapsed (duplicate or non-positive), 2 = budget gives b outside [1e3, 1e6] shares,
+    /// 1 = strike collapsed (duplicate or non-positive), 2 = budget gives b outside [1, 1e6] shares,
     /// 3 = pool refused the allocation (ReserveCapExceeded and QueueFirst revert the listing instead),
     /// 4 = range template produced no edge, 5 = retired (never emitted),
     /// 6 = a RANGE inner bucket narrower than three tie bands: (e[j+1] − e[j]) × 10,000 < 3 × tieBandBps × e[j+1].

@@ -95,7 +95,7 @@ Every row is a controller default. Where a row reconciles or overrides a source,
 | D23 | Fresh multisigs | The deploy refuses unless each multisig has code, nonce 0, the manifest's owners and threshold (proposal 3-of-5 owner, 2-of-4 guardian) and no owner shared with the other | Backend §8 "fails if either multisig has been used" |
 | D24 | Pool opening | The team funds the pool (M9 H3, H4). One address may deposit, a constructor value of `HousePool`: the treasury multisig, unless the manifest names another. The guardian keeps listing paused until the pool holds the manifest's opening amount | User decision, 2026-12-23 (was: open deposits, 2026-12-22; before that a seed multisig) |
 | D25 | Dry runs | CI: a 4663 fork at `latest` on the public RPC, the example manifest, stub multisigs, no broadcast to 4663, then the post-deploy and post-config checks. Before the real broadcast: the same run with the real manifest on a host that reaches 4663 | none |
-| D26 | Canary day | The Backend §11 one-day dry run is the public launch day itself, with small budgets: 140 USDG per market in the small launch profile (was 50 USDG, which is under the factory's least liquidity and opens no market; each stock has its own least budget, §8.1). There is no separate day before the launch. Budgets rise through the timelock the same evening, one hour after the proposal, and only after every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn | Backend §11 M8 acceptance; amended by the Chainlink settlement design |
+| D26 | Canary day | The Backend §11 one-day dry run is the public launch day itself, with small budgets: 3 USDG per market since 2026-12-24 (§8.1), before that 140 USDG in the small launch profile (was 50 USDG, which is under the factory's least liquidity and opens no market; each stock has its own least budget, §8.1). There is no separate day before the launch. Budgets rise through the timelock the same evening, one hour after the proposal, and only after every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above warn | Backend §11 M8 acceptance; amended by the Chainlink settlement design |
 | D27 | Production host | Amended 2026-12-21 by the user: production runs on the shared host and replaces the devnet there once it is validated; there is no dedicated host. The two never run together, and each keeps its data (`infra/shared-host/production`). The services run under a non-sudo service user with systemd hardening. Signed container images are deferred after launch; a deploy is a pinned commit with a frozen lockfile | Backend §10 containers |
 | D28 | Deploy user (M1 (e)) | The site deploy key gets an `rrsync` forced command limited to the web root; the `deploy` user leaves the `docker` group; required reviewers on the `production` environment (a GitHub UI step for the team) | M1 open decision (e), carried by M4 |
 | D29 | Backend upgrade | Hono 5 and postgres.js 4. The stream gets its own single-connection LISTEN client, so it no longer reaches into postgres.js internals on any version. If postgres.js 4 blocks this, stay on 3.4.x and record why | M5a P8 |
@@ -520,13 +520,32 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
 - **Amounts.** `--check` prints every amount in whole USDG, CLSR or ETH next to its field, so that a wrong number of zeros
   shows. The opening amount is 10,000,000 USDG at most. It also prints the largest budget that the opening amount carries,
   what the launch day can cost the pool at most, and the pool that the launch budgets need.
-- **Small launch profile** (the example): NVDA, TSLA and PLTR; strikes at ±1.5% and one RANGE market with edges at ±1.5%, so
+- **The launch as decided on 2026-12-24.** The user puts 100 USDG into the pool at the start. These amounts replace the ones
+  of the small launch profile below, which stays here as the plan for a larger pool:
+
+  | | Launch of 2026-12-28 | Small launch profile, until 2026-12-24 |
+  | --- | --- | --- |
+  | Stocks | NVDA, TSLA, PLTR | the same |
+  | Markets per stock | one: above the price at listing, rounded to 0.50 USD (`strikeBps` `[0]`, `edgeBps` `[]`) | three, at ±1.5% |
+  | Budget per market | 3 USDG, on the launch day and after it | 140 USDG, then 250 |
+  | Most a day can cost | 9 USDG | 1,260 USDG |
+  | Opening amount | 100 USDG | 5,000 USDG |
+  | No listing with less than | 60 USDG | 2,800 USDG |
+  | Top up when under | 69 USDG, back to 100 | 4,060 USDG, back to 5,000 |
+  | Bounties: close, batch, listing | 0.02, 0.01, 0.01 USDG, from a fund of 5 USDG | 2, 1, 1 USDG |
+
+  Fees, pool limits, trading hours, volatilities, tie band and delays stay as they were. It needs the smallest market of one
+  share (settlement design C42). The rules below hold for both; where they work out an amount, it is the one of the old
+  profile. For 69 USDG the rule of "Opening amount" reads 3 / 5% + 9, and 3 / 5% + 6 = 66 for the last stock.
+- **Small launch profile** (the example until 2026-12-24): NVDA, TSLA and PLTR; strikes at ±1.5% and one RANGE market with edges at ±1.5%, so
   three markets per stock; 140 USDG per market on the launch day, 250 USDG after it; pool limits of 500 bps per
   market and 5,000 bps for all open ones, both the contract's caps (M9 H10). AMD and MU join when the pool carries them (§8.7).
 - **What a day can cost.** A market never costs more than its budget, so the budgets of one day count: 1,260 of 5,000 USDG on the
   launch day, 25%. The contract holds a day at `maxReservedBps`, 5,000 at the launch, its cap. A limit of 20% stood here while
   outsiders were to fund the pool; only the team does now (M9 H10).
-- **Least budget, per stock.** A market opens only when its liquidity reaches 100 shares, and that depends on its lowest
+- **Least budget, per stock.** (The amounts are those of the old least liquidity of 100 shares. Since 2026-12-24 it is 1 share
+  and every amount here is a hundredth: 3.92 USDG is enough for every market, and 0.70 USDG for one at even prices.)
+  A market opens only when its liquidity reaches 100 shares, and that depends on its lowest
   opening price. A wild stock spreads its prices, a calm one does not, so the manifest works the least budget out from each
   stock's `volBps` and the template. For the profile's three markets, measured with the contract's own `PriorMath` and rounded up to a cent: AMD and MU
   115.47 USDG, TSLA 118.11, NVDA 118.89, PLTR 125.36, META 140.33, AMZN 154.25, GOOGL 163.47, AAPL 174.88, MSFT 195.38, QQQ
@@ -665,7 +684,7 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
   `--withdraw all` goes through the queue. The receiver is always the depositor.
 - **The pool's level** is its free cash and the budgets in open markets together. Listing a day moves budgets from the one to the
   other, and trades touch neither, so the figure stands still from one evening's last sweep to the next. It has to carry a
-  worst day and the listing after it: 4,060 USDG at the launch. `bun run launch:pool` says in one line whether to top up and by
+  worst day and the listing after it: 69 USDG at the launch (4,060 in the plan before 2026-12-24). `bun run launch:pool` says in one line whether to top up and by
   how much, at the settings of the chain; `launch:post-config` prints it too. From 9:00 ET until a traded day's last sweep it
   names no amount: the pool takes no deposit then, and what the day costs is not known.
 - **USDG sent with a plain transfer** counts nowhere. `--book` calls `HousePool.bookTransfer()`, which only the depositor can,
@@ -746,7 +765,7 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
 2. **Deploy.** The user broadcasts `DeployMainnet` from the fresh deployer on a hardware or offline signer. Then
    `PostDeploy`, verification, and the deployer key is retired.
 3. **Configure.** Right after the deploy the guardian pauses listing, because anyone may list a day. Then the owner multisig
-   proposes and executes the setup batch with canary budgets (140 USDG per market, D26), in one transaction. `PostConfig`
+   proposes and executes the setup batch with canary budgets (3 USDG per market, D26; 140 before 2026-12-24), in one transaction. `PostConfig`
    passes: the delay is now 1 hour and no proposal is pending. Only then the treasury funds the bounty balance and the pool,
    with the files of §8.3 and never with "Send": 10 USDG, a part of it back, and then the rest.
    Every tick leaves the token well above 20 ticks (settlement design §8): below that it cannot list, and a new tick waits for the
@@ -758,10 +777,11 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
    session opens at 9:30 ET. The factory's rules: a listing that the pool cannot carry in full reverts and stays possible, so
    no day is listed in part for want of money; no listing while deposits are frozen; no listing in the last hour before the
    open. If the amount is not there in time, the launch date moves: the manifest gets the new dates and is checked again.
-6. **Launch day D, the canary day.** `LAUNCH_DATE` set; the launch-period base fee in force; canary budgets, 140 USDG per
-   market. Pass: every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above
+6. **Launch day D, the canary day.** `LAUNCH_DATE` set; the launch-period base fee in force; canary budgets, 3 USDG per
+   market (140 before 2026-12-24). Pass: every token-day settles from a round with no void other than `TIE_ZONE` or `CORP_ACTION`, and no alert above
    warn.
-7. **Raise the budgets, the same evening at the earliest.** The keeper lists the next day as soon as the last one is final,
+7. **Raise the budgets, the same evening at the earliest.** (Since 2026-12-24 the budgets of the canary day and the launch
+   are the same, 3 USDG. This step is for the day when the team puts more into the pool.) The keeper lists the next day as soon as the last one is final,
    and a listed day keeps its budgets. So the guardian pauses listings before D closes. After the pass, and only if the pool holds the
    amount of the next step, the owner multisig proposes the new budgets, and one hour later anyone executes. If it does not,
    the budgets stay as they are. The guardian then resumes listings, in time for the next day to be listed before 9:30 ET.
@@ -770,6 +790,9 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
    one hour later anyone executes. `PostConfig` passes again, with no older proposal pending (§8.3). The site, the funds guide,
    the MCP text and the README then say 48 hours.
 9. **End of the launch-period fee** on D+14: proposed ahead of it by the delay in force, 48 h if step 8 is done.
+
+At the launch: 100 USDG in the pool, 3 USDG a market, one market for each of three stocks, 9 USDG a day at most (§8.1). The
+team tops it up to 100 when it is worth less than 69 after the evening's sweeps; under 60 no day can be listed.
 
 Growing with the pool. Stocks, then budgets and strikes rise with what the team puts in. For three markets per stock and pool
 limits of 500 and 5,000 bps, by the rules of §8.1 (`poolCarries` in `scripts/launch/pool.ts`):
@@ -786,8 +809,8 @@ limits of 500 and 5,000 bps, by the rules of §8.1 (`poolCarries` in `scripts/la
 | 84,000 | 2,000 | 5 | 30,000 | 36% |
 
 The cost is what traders win if every market goes against the pool, fees not counted. The stocks join in the order NVDA, TSLA,
-PLTR, AMD, MU; calmer ones need larger budgets (§8.1). With 140 USDG per market, no day can be listed once the pool is worth
-less than 2,800 USDG. The team tops it up to 5,000 when it is worth less than 4,060 after the evening's sweeps. A deposit works only between the last sweep
+PLTR, AMD, MU. In the plan before 2026-12-24 calmer ones needed larger budgets (§8.1): with 140 USDG per market, no day can be listed once the pool is worth
+less than 2,800 USDG. The team would have topped it up to 5,000 when it was worth less than 4,060 after the evening's sweeps. A deposit works only between the last sweep
 and 30 minutes before the next halt.
 
 `infra/runbook-incidents.md`:
@@ -1051,16 +1074,17 @@ user broadcast.
     alert that reaches the guardian's signers;
   - `finalDelayBy`, the latest date for the 48 hours, at most 21 days after the setup. It does not move
     when the launch does. No contract enforces it: the monitor alerts when it has passed.
-- **The pool can lose on any day,** and the team carries it. At the launch profile one day can cost it 1,260 of 5,000 USDG.
+- **The pool can lose on any day,** and the team carries it. At the launch one day can cost it 9 of 100 USDG (1,260 of 5,000 in the
+  plan before 2026-12-24).
 - **WalletConnect** widens the CSP when enabled; D47 limits it to that build.
 - **Legal risk** stays real and is not removed by the access list (Overview §10).
 - **Settlement precision** (Chainlink settlement design §16). The price is accurate to about ±0.5% of the market at
   the bell, not the official close. On 2.5% of token-days (SPY excluded) the gap to the official close exceeded
   0.5%, at most 0.76%; a market can then resolve differently from the official close when its strike lies between
   the two. Disclosed in the copy; precise settlement needs a new contract.
-- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the launch template. Voids pay void prices, not
-  cost, and a likely void becomes visible before the halt, which raises the value of pushing the void-window price
-  (T13). The replay's manipulator trader measures this.
+- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the template of six strikes, and more with a strike at
+  the price. Voids pay void prices, not cost. Since 2026-12-24 a tie pays the opening prices, which no trade moves
+  (settlement design C43), so a likely tie no longer makes a push of the last hour's price worth anything.
 - **Single source.** With no cross-check, a wrong but plausible answer within a factor of 2 settles. The guards catch
   outages, zero answers and scaling errors only. The monitor cannot compare against a second on-chain source.
 - **Feed operator control.** The proxy owner can switch aggregators (a new phase, possibly mis-scaled at the start:

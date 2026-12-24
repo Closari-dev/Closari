@@ -551,3 +551,10 @@ contract SettlementOracleCloseTest is SettlementFixture {
         assertEq(_void(), uint8(NONE));
     }
 }
+
+/// @notice The same with markets of 4 USDG.
+contract SettlementOracleCloseSmallTest is SettlementOracleCloseTest {
+    constructor() {
+        BUDGET = 4e6;
+    }
+}

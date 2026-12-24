@@ -15,11 +15,11 @@ contract SettlementE2ETest is SettlementFixture {
         LMSRMarket above = LMSRMarket(mk[3]); // +150 bps strike, 191.00
         LMSRMarket range = LMSRMarket(mk[6]); // three buckets around ±1.5%
         vm.prank(alice);
-        above.buy(1, 50e6, type(uint256).max, type(uint64).max, address(0));
+        above.buy(1, _scaled(50), type(uint256).max, type(uint64).max, address(0));
         vm.prank(bob);
-        above.buy(0, 20e6, type(uint256).max, type(uint64).max, address(0));
+        above.buy(0, _scaled(20), type(uint256).max, type(uint64).max, address(0));
         vm.prank(alice);
-        range.buy(2, 10e6, type(uint256).max, type(uint64).max, address(0));
+        range.buy(2, _scaled(10), type(uint256).max, type(uint64).max, address(0));
 
         int64 s = above.config().edges[0] + 150_000_000; // $1.50 above the strike: outside every tie band
         _closeAt(s);
@@ -33,9 +33,9 @@ contract SettlementE2ETest is SettlementFixture {
             ++swept;
         }
         assertEq(pool.sweepCalls(), swept);
-        assertEq(above.claim(alice), 50e6);
+        assertEq(above.claim(alice), _scaled(50));
         assertEq(above.claim(bob), 0);
-        assertEq(range.claim(alice), 10e6);
+        assertEq(range.claim(alice), _scaled(10));
 
         vm.warp(MON_OPEN - 3 hours);
         uint80 rid = _post(s + 1);
@@ -44,5 +44,12 @@ contract SettlementE2ETest is SettlementFixture {
         IMarketFactory.DayInfo memory mon = factory.dayInfo(address(nvda), MON);
         assertEq(mon.refPrice8, s + 1, "the latest round, not the close");
         assertEq(mon.refRoundId, rid);
+    }
+}
+
+/// @notice The same with markets of 4 USDG.
+contract SettlementE2ESmallTest is SettlementE2ETest {
+    constructor() {
+        BUDGET = 4e6;
     }
 }
