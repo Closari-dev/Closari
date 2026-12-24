@@ -39,3 +39,29 @@ test("the launch: the switch on Sunday, before the feeds write again, and the op
   expect(listed?.at).toBeLessThan(reopens + 240 + 900);
   expect(r.calls.listDay).toBe(9);
 }, 300_000);
+
+test("the small launch: one market of 3 USDG a stock, 100 USDG and 0.003 ETH, for two weeks", async () => {
+  const small = {
+    from: at("2026-12-27T10:00:00-05:00"),
+    to: at("2027-01-08T20:30:00-05:00"),
+    size: { perStock: 1, budget: 3, wallet: 3_000_000_000_000_000n },
+    nav: 100,
+    env: { ...env, MIN_BALANCE_WEI: "500000000000000", BOUNTY_CLAIM_MIN: "500000" },
+  };
+  // Every stock's market ties once: that is normal, and nobody is told.
+  const r = await runWeek({ ...small, ties: (dayId, stock) => dayId % 5 === stock });
+  expect(r.alerts).toEqual([]);
+  expect(r.lines.filter((l) => /tie band/.test(String(l.msg))).length).toBeGreaterThan(2);
+  expect([r.failedTicks, r.unpaidClaims]).toEqual([0, 0]);
+  const days = (r.calls.settleClose ?? 0) / 3;
+  expect(days).toBe(9);
+  expect(r.calls.sweep).toBe(27);
+  expect(r.ethSpent / days).toBeLessThan(0.0003);
+
+  // At 3 USDG a market the pool needs 60 USDG. One that falls below is named in the evening, critical, before the next day.
+  const poor = await runWeek({ ...small, to: at("2026-12-30T20:30:00-05:00"), loss: 7 });
+  expect(poor.nav).toBeLessThan(60);
+  expect(poor.alerts.some((a) => a.startsWith("critical") && a.includes("poolTooSmall"))).toBe(
+    true,
+  );
+}, 300_000);

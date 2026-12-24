@@ -26,12 +26,35 @@ ask() {
   printf '%s' "$answer" | tr -d '[:space:]'
 }
 
-step "The address of the alert webhook"
-url=$(ask "Paste the webhook's address, which starts with https://")
+# A heartbeat service answers 200 to any message and shows it to nobody. As the webhook it would swallow every alert in silence.
+is_heartbeat() {
+  local saved s
+  shopt -s nocasematch
+  case $1 in
+    https://hc-ping.com/* | https://*.hc-ping.com/* | https://healthchecks.io/* | https://*.healthchecks.io/* | https://cronitor.link/* | \
+      https://*.cronitor.link/* | https://cronitor.io/* | https://nosnch.in/* | https://*.betterstack.com/api/*/heartbeat/* | \
+      https://betteruptime.com/api/*/heartbeat/* | https://*.betteruptime.com/api/*/heartbeat/* | https://heartbeat.uptimerobot.com/* | \
+      https://push.statuscake.com/* | https://*/api/push/*)
+      shopt -u nocasematch
+      return 0
+      ;;
+  esac
+  shopt -u nocasematch
+  for s in indexer keeper; do
+    saved=$(env_value "$s" HEARTBEAT_URL)
+    if [ -n "$saved" ] && [ "$1" = "$saved" ]; then return 0; fi
+  done
+  return 1
+}
+
+step "1 of 4: the address of the alert webhook"
+url=$(ask "Paste the address of the WEBHOOK, where the alerts are to appear (Discord, Slack). It starts with https://")
 if [ -z "$url" ]; then
   say "  unchanged"
 elif [[ ! $url =~ ^https://([A-Za-z0-9.-]+)(:[0-9]+)?/[A-Za-z0-9._~:/?@!*+,\;=%\&-]+$ ]]; then
   die "that is no webhook address (https://...); nothing was changed"
+elif is_heartbeat "$url"; then
+  die "that is a HEARTBEAT address, which belongs to question 3 or 4. This is question 1, the webhook of the channel for the alerts: a heartbeat service would take every alert and show it to nobody. Nothing was changed"
 else
   host=${BASH_REMATCH[1]}
   # The address goes to curl on stdin: other users of this computer can read every argument.
@@ -49,7 +72,7 @@ else
   say "  If not, turn on the notifications of the channel for every message, and run this again."
 fi
 
-step "The public key of the backups"
+step "2 of 4: the public key of the backups"
 key=$(ask "Paste the line that starts with age1 (from \"age-keygen -o closari-backup.key\")")
 case $key in
   "") say "  unchanged" ;;
@@ -70,6 +93,8 @@ heartbeat() { # <service> <the other one> <question>
     say "  unchanged"
   elif [[ ! $url =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?!*+,\;=%\&-]+$ ]]; then
     die "that is no heartbeat address (https://...); it was not saved"
+  elif [ "$url" = "$(env_value "$1" ALERT_WEBHOOK_URL_CRITICAL)" ] || [ "$url" = "$(env_value "$1" ALERT_WEBHOOK_URL_WARN)" ]; then
+    die "that is the WEBHOOK of the alerts, from question 1, and no heartbeat address. If it is the right heartbeat address, the webhook is wrong: run this again and answer question 1 anew. It was not saved"
   elif [ "$url" = "$(env_value "$2" HEARTBEAT_URL)" ]; then
     die "$2 has this address already. With one address for both, one of them could end unnoticed; it was not saved"
   else
@@ -77,9 +102,10 @@ heartbeat() { # <service> <the other one> <question>
     say "  saved. Nothing was called: whether it is right shows at the outside service, after the switch"
   fi
 }
-step "The heartbeats (optional): two addresses from a service outside this host"
-heartbeat indexer keeper "Paste the address for the indexer"
-heartbeat keeper indexer "Paste the address for the keeper, another one"
+step "3 of 4 (optional): the heartbeat address for the indexer, from a service outside this host"
+heartbeat indexer keeper "Paste the HEARTBEAT address of the check for the indexer"
+step "4 of 4 (optional): the heartbeat address for the keeper"
+heartbeat keeper indexer "Paste the HEARTBEAT address of the check for the keeper, another one"
 
 step "Done"
 say "Nothing was shown and nothing is in the shell's history. If the mainnet services run already, they take new addresses after:"

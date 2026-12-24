@@ -282,6 +282,62 @@ describe("I4: gas is kept back for settling", () => {
     expect(k.count("processQueue")).toBe(3);
   }, 30_000);
 
+  test("claims come after settling, sweeping and listing, and stop before the reserve, not after it", async () => {
+    const reserve = 10n ** 18n;
+    const c = new StubChain([T1, addr(0xa2)]);
+    c.baseFee = 20_000_000n; // 0.02 gwei
+    // A claim's limit in the stub: 0x30000 gas and a fifth more, at twice the base fee.
+    const most = ((0x30000n * 12n) / 10n) * 2n * c.baseFee;
+    c.now = -7_000;
+    // One transaction for each account, and gas money for two of them and a bit.
+    const env = {
+      MIN_BALANCE_WEI: String(reserve),
+      CLAIM_CHUNK: "1",
+      BOUNTY_CLAIM_MIN: "1000000000",
+    };
+    const k = await boot(c, env);
+    while ((k.keeper.memory().markets ?? 0) < 2) await k.keeper.tick();
+    for (let i = 0; i < 9; i++) c.trade(addr(0xbb00 + i));
+    c.balance = reserve + 3n * most - 1n;
+    c.costOfClaims = most;
+    for (c.now = 310; c.now <= 1_200; c.now += 60) {
+      await k.keeper.tick();
+      expect(c.balance).toBeGreaterThanOrEqual(reserve);
+    }
+    const calls = k.calls();
+    expect(k.count("claimMany")).toBe(2);
+    const last = (name: string) => calls.lastIndexOf(name);
+    for (const essential of ["settleClose", "settleMarkets", "sweep", "listDay"]) {
+      expect(k.count(essential)).toBe(2);
+      expect(last(essential)).toBeLessThan(calls.indexOf("claimMany"));
+    }
+    // The wallet is still above the reserve, and yet somebody is told that the others wait. Once, not in every tick.
+    expect(c.balance).toBeGreaterThan(reserve);
+    expect(k.critical().filter((x) => x === "balance")).toEqual(["balance"]);
+    c.balance = 2n * reserve;
+    await k.keeper.tick();
+    expect(k.count("claimMany")).toBe(9);
+    await k.keeper.tick();
+    expect(k.lines.some((l) => l.msg === "alert resolved" && l.alert === "balance")).toBe(true);
+  }, 60_000);
+
+  test("a thousand dust claims cost nothing, and the day is finished without them", async () => {
+    const c = new StubChain();
+    c.now = -7_000;
+    const k = await boot(c);
+    while (k.keeper.memory().markets === 0) await k.keeper.tick();
+    c.claim = 3n;
+    for (let i = 0; i < 1_100; i++) c.trade(addr(0xcc_0000 + i));
+    c.claim = 100_000n; // exactly CLAIM_MIN
+    c.trade(addr(0xbb));
+    for (c.now = 310; c.now <= 900; c.now += 60) await k.keeper.tick();
+    expect(k.count("claimMany")).toBe(1);
+    expect(c.day().claimable.size).toBe(1_100);
+    const named = k.lines.filter((l) => /below CLAIM_MIN/.test(String(l.msg)));
+    expect(named.reduce((n, l) => n + Number(l.claims), 0)).toBe(1_100);
+    expect(k.critical()).toEqual([]);
+  }, 60_000);
+
   test("a balance that cannot be read stops a payment, not the listing after it", async () => {
     const c = new StubChain();
     c.now = 600;
