@@ -22,8 +22,9 @@
   },
   "bounties": { "close": "20000", "batch": "10000", "listing": "10000" },
   "pool": {
-    "limits": { "maxBudgetBps": 500, "maxReservedBps": 5000, "exitFeeBps": 25 },
+    "limits": { "maxBudgetBps": 500, "maxReservedBps": 2000, "exitFeeBps": 25 },
     "openingAmount": "100000000",
+    "depositCap": "10000000000",
     "bountyFund": "5000000"
   },
   "template": { "strikeBps": [0], "edgeBps": [] },

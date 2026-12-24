@@ -434,11 +434,19 @@ export async function dryRun(options: DryRun): Promise<void> {
       throw new Error(`no account with ${usdg(missing)} was found on the chain`);
     };
     await deal(depositor, 20_000_000n, "the depositor");
-    const simulated = async (address: Address, abi: Abi, functionName: string, args: unknown[]) =>
-      client.simulateContract({ address, abi, functionName, args }).then(
-        () => null,
-        (e: Error) => e.message,
-      );
+    const simulated = async (
+      address: Address,
+      abi: Abi,
+      functionName: string,
+      args: readonly unknown[],
+      account?: Address,
+    ) =>
+      client
+        .simulateContract({ address, abi, functionName, args, ...(account ? { account } : {}) })
+        .then(
+          () => null,
+          (e: Error) => e.message,
+        );
     /** Only this refusal counts: another failure would prove nothing. */
     const refused = async (error: string, ...call: Parameters<typeof simulated>) => {
       const message = await simulated(...call);
@@ -476,6 +484,44 @@ export async function dryRun(options: DryRun): Promise<void> {
       equal("the pool's free cash", cash, BigInt(m.pool.openingAmount));
       expects(await bun("post-config"), "nothing to do");
     });
+    // ------------------------------------------------------------------ somebody else's money
+    const poolAt = { address: a.pool, abi: housePoolAbi } as const;
+    const cap = BigInt(m.pool.depositCap);
+    const stranger = synthetic(0xa4) as Address;
+    /** Two fifths of the team's part, as far as the cap has room. */
+    const brings = [
+      (BigInt(m.pool.openingAmount) * 2n) / 5n,
+      cap - BigInt(m.pool.openingAmount),
+    ].reduce((x, y) => (x < y ? x : y));
+    const comesIn = (assets: bigint) =>
+      [a.pool, housePoolAbi as Abi, "deposit", [assets, stranger, 0n], stranger] as const;
+    const sharesOf = (account: Address) =>
+      client.readContract({ ...poolAt, functionName: "balanceOf", args: [account] });
+    await stage("Step 5: nobody but the treasury can deposit", async () => {
+      await test.setBalance({ address: stranger, value: 10n ** 18n });
+      await deal(stranger, cap > 0n ? brings : 20_000_000n, "a stranger");
+      await act(usdgAt.address, usdgAt.abi, "approve", [a.pool, maxUint256], stranger);
+      await refused("NotDepositor", ...comesIn(10_000_000n));
+      expects(await bun("pool"), "are closed for everybody but the treasury");
+    });
+    if (cap > 0n) {
+      await stage("Step 5: the owner opens deposits, and they open one hour later", async () => {
+        const { written } = await sign("--deposit-cap", String(cap / 1_000_000n));
+        expects(await bun("pool"), "THIS CAN CHANGE", "opens them up to");
+        await refused("NotDepositor", ...comesIn(10_000_000n));
+        await clock((await now()) + m.timelock.launchDelaySeconds + 1);
+        await second(written);
+        expects(await bun("post-config"), "no proposal is pending", "are open for everybody up to");
+      });
+      await stage("A stranger deposits, and not more than the cap allows", async () => {
+        const value = await client.readContract({ ...poolAt, functionName: "navDeposit" });
+        await refused("DepositCapReached", ...comesIn(cap - value + 1n));
+        const [address, abi, name, args, from] = comesIn(brings);
+        await act(address, abi, name, args, from);
+        aside(`the stranger has ${usdg(await sharesOf(stranger))} in shares, for ${usdg(brings)}`);
+        expects(await bun("pool"), "whose money", "belong to others", "nothing to do");
+      });
+    }
     await stage("A proposal that nobody can explain is found and cancelled", async () => {
       // With equal budgets for both phases there is no such step, and the final delay is as good a proposal.
       const raises = stocks.some(
@@ -582,6 +628,22 @@ export async function dryRun(options: DryRun): Promise<void> {
       );
     await clock(session.openTs);
     await stage("Trading ends when the session opens", async () => {
+      if (cap > 0n) {
+        // The day's result is still open, so nobody comes in now. Everybody can ask to get out.
+        await refused("DepositsFrozen", ...comesIn(10_000_000n));
+        const half = (await sharesOf(stranger)) / 2n;
+        await refused(
+          "RequestTooSmall",
+          a.pool,
+          housePoolAbi as Abi,
+          "requestWithdraw",
+          [1_000n, stranger],
+          stranger,
+        );
+        await act(a.pool, housePoolAbi as Abi, "requestWithdraw", [half, stranger], stranger);
+        await refused("MarketsTrading", a.pool, housePoolAbi as Abi, "processQueue", [10n]);
+        aside(`the stranger asks for ${usdg(half)} of shares through the queue`);
+      }
       const [market] = open as [Address];
       const size = await sizeOf(market);
       const { side, args } = order("buy", 0, size, size);
@@ -702,6 +764,37 @@ export async function dryRun(options: DryRun): Promise<void> {
       const mark = largest([needs.afterWorstDay, needs.forLastStock]);
       return formatUnits(((cash - (mark * 19n) / 20n) * supply) / cash, 6);
     };
+    if (cap > 0n) {
+      await stage("The stranger gets the money out, by the queue and at once", async () => {
+        const start = await copy.usdgOf(stranger);
+        const read = async () => {
+          const [nav, supply] = await Promise.all([
+            client.readContract({ ...poolAt, functionName: "navInstant" }),
+            client.readContract({ ...poolAt, functionName: "totalSupply" }),
+          ]);
+          return (shares: bigint) => (shares * nav) / supply;
+        };
+        const queued = await client.readContract({ ...poolAt, functionName: "queuedShares" });
+        const byQueue = (await read())(queued);
+        await act(a.pool, housePoolAbi as Abi, "processQueue", [10n]);
+        equal("what the queue pays the stranger", (await copy.usdgOf(stranger)) - start, byQueue);
+        const rest = await sharesOf(stranger);
+        const gross = (await read())(rest);
+        const fee = (gross * BigInt(m.pool.limits.exitFeeBps) + 9_999n) / 10_000n;
+        await act(a.pool, housePoolAbi as Abi, "withdrawInstant", [rest, stranger, 0n], stranger);
+        const out = (await copy.usdgOf(stranger)) - start;
+        equal("what the stranger gets in all", out, byQueue + gross - fee);
+        equal("the stranger's shares", await sharesOf(stranger), 0n);
+        aside(
+          `the stranger put in ${usdg(brings)} and has ${usdg(out)} back, after the day and the exit fee`,
+        );
+      });
+      await stage("The guardian closes deposits at once", async () => {
+        await sign("--close-deposits");
+        await refused("NotDepositor", ...comesIn(10_000_000n));
+        expects(await bun("pool"), "are closed for everybody but the treasury");
+      });
+    }
     await stage("Step 8: the pool falls under its mark, and is topped up", async () => {
       expects(await bun("pool"), "nothing to do");
       await sign("--withdraw", await sharesUnderTheMark());

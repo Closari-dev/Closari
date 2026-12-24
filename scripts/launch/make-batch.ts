@@ -4,7 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calendar, lMSRMarketAbi, marketFactoryAbi, timelock } from "@closari/core";
-import { type Address, isAddressEqual } from "viem";
+import { type Address, type Hex, isAddressEqual } from "viem";
 import {
   BATCH_USAGE,
   type Batch,
@@ -20,17 +20,14 @@ import {
   parseBatchArgs,
   TEST_DEPOSIT,
 } from "./batch.ts";
+import type { CapProposal } from "./deposit-cap.ts";
 import { FILES, notedPath, titleOf } from "./files.ts";
 import { forgeTest } from "./forge.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
-import {
-  noteProposal,
-  operations,
-  type Pending,
-  pendingLine,
-  stillPending,
-} from "./post-config.ts";
+import { capProposals } from "./pool-level.ts";
+import { noteProposal, pendingLine } from "./post-config.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
+import { operations, type Pending, stillPending } from "./proposals.ts";
 import { hashLines, readSafe } from "./safe-tx.ts";
 import { complain, say } from "./terminal.ts";
 import { makeTry, parseTry } from "./try-safe.ts";
@@ -42,10 +39,10 @@ import { amount, inWords, usdg } from "./words.ts";
  * read only the newest state, and only the calls themselves are tried.
  */
 const ALWAYS: ReadonlySet<Kind["name"]> = new Set([
-  ...(["pause", "cancel", "withdraw", "skip", "unskip", "void"] as const),
+  ...(["pause", "close-deposits", "cancel", "withdraw", "skip", "unskip", "void"] as const),
 ]);
 const PROPOSES: ReadonlySet<Kind["name"]> = new Set([
-  ...(["final-delay", "budgets", "correct", "tiers"] as const),
+  ...(["final-delay", "budgets", "correct", "deposit-cap", "tiers"] as const),
 ]);
 
 /** What speaks against this step now; null when nothing does. */
@@ -78,6 +75,8 @@ export function outOfOrder(
     return "make the test deposit, look at the shares and take a part of it back before the rest goes in";
   if (kind.name === "fund" && supply === TEST_DEPOSIT)
     return "take a part of the test deposit back before the rest goes in: that shows the way out works";
+  if (kind.name === "deposit-cap" && (supply === 0n || supply === TEST_DEPOSIT))
+    return "the treasury's test deposit and test withdrawal come before this: no stranger is the first in the pool, and the way out has to work";
   return null;
 }
 
@@ -164,8 +163,37 @@ function phaseAfter(kind: Kind, { manifest: m }: Open, { delay, config }: ChainS
   };
 }
 
+/** A proposal that somebody could execute before a file is signed is not cancelled in the same file: the file would fail. */
+const CANCEL_TOGETHER = 1_800n;
+/** What closing deposits has to stop as well: a waiting proposal that opens them again once its hour is over. */
+export function closing(
+  cap: bigint,
+  waiting: readonly CapProposal[] | null,
+  now: bigint,
+): { cancel: Hex[]; notes: string[] } {
+  if (waiting === null)
+    return {
+      cancel: [],
+      notes: [
+        "THE RPC DID NOT SAY WHETHER A PROPOSAL WAITS THAT OPENS DEPOSITS AGAIN. Look for one with another RPC (bun run launch:pool), and cancel it.",
+      ],
+    };
+  const opening = waiting.filter((proposal) => proposal.cap > 0n);
+  if (cap === 0n && opening.length === 0)
+    throw new Error("deposits are closed already, and no proposal waits that opens them");
+  const early = opening.filter(({ ready }) => ready > now + CANCEL_TOGETHER);
+  const late = opening.filter((proposal) => !early.includes(proposal));
+  return {
+    cancel: early.map(({ id }) => id),
+    notes: late.map(
+      ({ id }) =>
+        `NOT CLOSED FOR GOOD YET: anybody can execute proposal ${id} now or very soon, and it opens deposits again. Sign this file, then at once: bun run launch:batch --cancel ${id}. If somebody was faster, close once more.`,
+    ),
+  };
+}
+
 export async function makeBatch(
-  kind: Kind,
+  asked: Kind,
   path: string | undefined,
   print: (line: string) => void,
   now = Date.now(),
@@ -173,8 +201,15 @@ export async function makeBatch(
   const open = await openDeployment(path, print);
   const { manifest, hash, client, deployment, block, mode, url, recordPath, recordFile } = open;
   const { addresses } = deployment;
-  const alone = ALWAYS.has(kind.name);
+  const alone = ALWAYS.has(asked.name);
   const chain = await readState(open, !alone);
+  const { timestamp } = await client.getBlock({ blockNumber: block });
+  const stops =
+    asked.name === "close-deposits"
+      ? closing(chain.pool.cap, await capProposals(open, print), timestamp)
+      : null;
+  const kind: Kind =
+    stops && asked.name === "close-deposits" ? { ...asked, cancel: stops.cancel } : asked;
   // An emergency waits for no search through the timelock's history, and does not fail with it.
   const pending =
     kind.name === "cancel"
@@ -234,7 +269,7 @@ export async function makeBatch(
   print("");
   print(`${titleOf(kind.name, { isRehearsal })}, tried on a copy of the chain at block ${block}:`);
   for (const line of batch.words) print(line);
-  for (const line of batch.notes) print(line);
+  for (const line of [...batch.notes, ...(stops?.notes ?? [])]) print(line);
   print(`signed by       the ${from.role} multisig, ${from.address}`);
   print(`calls hash      ${callsHash(from.address, batch.transactions)}`);
   // The Safe's next nonce. When something else waits in the app already, it gives a later one.

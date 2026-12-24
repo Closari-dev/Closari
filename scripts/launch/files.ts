@@ -34,6 +34,8 @@ const STEPS: Readonly<Record<Kind["name"], boolean>> = {
   tiers: true,
   budgets: true,
   correct: true,
+  "deposit-cap": true,
+  "close-deposits": false,
   cancel: false,
   "top-up": false,
   withdraw: false,

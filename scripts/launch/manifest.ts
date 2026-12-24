@@ -235,10 +235,13 @@ export const manifestSchema = section({
     depositor: address
       .optional()
       .describe(
-        "the only account that can deposit in the pool, one of the multisigs; the treasury if left out",
+        "the account that can always deposit in the pool, one of the multisigs; the treasury if left out",
       ),
     openingAmount: funds.describe(
       "USDG the team puts in the pool before listing starts, base units",
+    ),
+    depositCap: amount.describe(
+      "everybody can deposit while the pool is worth this much at most, the team's part included, USDG base units; 0 when only the team can",
     ),
     bountyFund: funds.describe("USDG the treasury puts behind the bounties, base units"),
   }),
@@ -719,13 +722,30 @@ const launchDay = (m: LaunchManifest) => dayOf(m, Object.values(m.assets));
  * maxReservedBps, or the day cannot be listed. poolNeeded says what that asks of the pool.
  */
 function checkPool(m: LaunchManifest, { problems, team }: Collector) {
-  const { depositor, openingAmount, limits } = m.pool;
+  const { depositor, depositCap, openingAmount, limits } = m.pool;
   if (depositor && !Object.values(m.multisigs).some(({ address }) => same(address, depositor)))
     team(
       "pool.depositor",
       "is none of the manifest's multisigs. The deploy checks no other account, and a wrong depositor can never be corrected",
     );
+  if (!isPlaceholder(depositCap) && BigInt(depositCap) > MAX_POOL_AMOUNT)
+    team(
+      "pool.depositCap",
+      `must be ${MAX_POOL_AMOUNT} (10,000,000 USDG) or less, with 6 decimals`,
+    );
   if (isPlaceholder(openingAmount)) return;
+  if (!isPlaceholder(depositCap) && depositCap !== "0") {
+    if (BigInt(depositCap) <= BigInt(openingAmount))
+      team(
+        "pool.depositCap",
+        `${depositCap} leaves no room: the team's opening amount counts, ${openingAmount}. It must be more than that, or 0 for no deposits but the team's`,
+      );
+    else if (BigInt(depositCap) % 1_000_000n !== 0n)
+      team(
+        "pool.depositCap",
+        "must be a whole number of USDG: the command that opens deposits names it",
+      );
+  }
   if (BigInt(openingAmount) > MAX_POOL_AMOUNT)
     team(
       "pool.openingAmount",
@@ -1160,7 +1180,11 @@ const USAGE = `usage: bun run launch:manifest --check [path]
 const UNITS: [fields: RegExp, symbol: string, decimals: number][] = [
   [/^staking\.tiers\[/, "CLSR", 18],
   [/^service\..*Wei$/, "ETH", 18],
-  [/^bounties\.|^canary\.|^pool\.(openingAmount|bountyFund)$|^assets\..*\.budget/, "USDG", 6],
+  [
+    /^bounties\.|^canary\.|^pool\.(openingAmount|depositCap|bountyFund)$|^assets\..*\.budget/,
+    "USDG",
+    6,
+  ],
 ];
 /** An amount in whole units, such as 1,250.5. */
 function inUnits(amount: bigint, decimals: number): string {

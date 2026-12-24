@@ -46,6 +46,7 @@ import {
 } from "./hashes.ts";
 import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
+import { usdg } from "./pool.ts";
 import {
   CONTRACTS_DIR,
   PREDICTED_PATH,
@@ -325,6 +326,7 @@ function summary(m: CompleteManifest, run: ScriptRun, prediction: Prediction, co
     `guardian       ${m.multisigs.guardian.address}`,
     `treasury       ${m.multisigs.treasury.address}`,
     `depositor      ${depositorOf(m)}${m.pool.depositor ? "" : " (the treasury)"}`,
+    `deposits       closed for everybody else${m.pool.depositCap === "0" ? "" : `, until the owner opens them up to ${usdg(BigInt(m.pool.depositCap))}`}`,
     `staking from   ${m.clsr.stakingDeployer}`,
     `factory        ${a.factory}`,
     `timelock       ${a.timelock}`,

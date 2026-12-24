@@ -111,6 +111,10 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       return [
         "USDG that reached the pool by a plain transfer counts as its cash. No shares are made for it.",
       ];
+    case "closeDeposits":
+      return [
+        "Nobody but the treasury can deposit in the pool any more, at once. Withdrawals go on as before.",
+      ];
     case "fundBounty":
       return [
         `${usdg(x)} go into the fund that pays the bounties. They cannot be taken out again.`,

@@ -12,6 +12,7 @@ import { hideUrl, housePoolAbi, steps, strikes } from "@closari/core";
 import { createPublicClient, http, isAddressEqual, type PublicClient } from "viem";
 import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
 import { type Repository, readRepository } from "./deploy.ts";
+import { capProblem, openingCommand } from "./deposit-cap.ts";
 import { buildFolder, buildPlain } from "./forge.ts";
 import type { CompleteManifest } from "./input.ts";
 import { licenceHeaders, licenceProblem, licenceText, readFrozen, sourcesHash } from "./licence.ts";
@@ -253,14 +254,22 @@ export async function chainFindings(
     await measure("money", "team", async () => {
       const { pool, bountyFund, config } = await readState(open, true);
       if (!config) throw new Error("the settings were not read");
-      const holds = pool.freeCash + pool.reserved;
+      const holds = pool.freeCash + pool.reserved - pool.queued;
       const { needed } = dayNeeds(config);
       if (holds < needed)
-        return `the pool holds ${usdg(holds)}, and the launch day needs ${usdg(needed)}`;
-      if (pool.queued > 0n)
-        return "money waits in the queue, and no day is funded before it is paid";
+        return `the pool holds ${usdg(holds)} without what waits in the queue, and the launch day needs ${usdg(needed)}`;
       return bountyFund === 0n ? "the bounty fund is empty: launch:batch --bounties" : null;
     }),
+    {
+      ...(await measure("deposits", "team", async () => {
+        const { pool } = await readState(open, false);
+        const wanted = BigInt(m.pool.depositCap);
+        return wanted > 0n && pool.cap === 0n
+          ? `they are closed, and the manifest opens them up to ${usdg(wanted)}: ${openingCommand(wanted)}, and one hour later its second step. To launch with a closed pool, say so in the manifest: pool.depositCap "0"`
+          : capProblem(pool.cap, wanted);
+      })),
+      ...(m.pool.depositCap === "0" ? { notice: "they are closed, as the manifest says" } : {}),
+    },
     await measure("markets", "tooling", () => marketsProblem(client, m)),
   ];
 }

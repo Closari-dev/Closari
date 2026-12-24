@@ -75,7 +75,12 @@ export function larger(raw: RawManifest): RawManifest {
   raw.canary = { budgetAbove: "140000000", budgetRange: "140000000" };
   for (const asset of Object.values(raw.assets) as RawManifest[])
     Object.assign(asset, { budgetAbove: "250000000", budgetRange: "250000000" });
-  Object.assign(raw.pool, { openingAmount: "5000000000", bountyFund: "300000000" });
+  Object.assign(raw.pool, {
+    openingAmount: "5000000000",
+    depositCap: "5000000000000",
+    bountyFund: "300000000",
+  });
+  raw.pool.limits.maxReservedBps = 5_000;
   raw.bounties = { close: "2000000", batch: "1000000", listing: "1000000" };
   return raw;
 }
