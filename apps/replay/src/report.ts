@@ -68,8 +68,9 @@ export type Section = {
   gates: Gate[];
   /** The markets that opened on the gates' stocks, and those of them that ended void for any reason. */
   voids: { markets: number; voided: number };
-  /** The pool's result in the simulation, with the profile's own assumptions; for the launch profile with others too. */
-  simulated: { atStake: number; base: PoolDays; others: PoolDays[] };
+  /** The pool's result in the simulation, with the profile's own assumptions and with others. For the launch profile only:
+   *  no pool runs with the other one. */
+  simulated: { atStake: number; base: PoolDays; others: PoolDays[] } | null;
   /** What the volatility model expects of the ABOVE markets, and whether the gate's limit is that rule alone. */
   ties: (TieRule & { isLimit: boolean; byStock: TieRow[] }) | null;
   /** For information: what the feed already gave when trading ended. */
@@ -341,13 +342,16 @@ function section(
       markets: opened.length,
       voided: opened.filter((m) => typeof m.outcome !== "number").length,
     },
-    simulated: {
-      atStake: dearestDay(simulated),
-      base: poolDays(simulated),
-      others: (profile === "launch" ? OTHER_ASSUMPTIONS : []).map((change) =>
-        poolDays(simulate(d, PROFILES[profile], { ...trading, ...change })),
-      ),
-    },
+    simulated:
+      profile !== "launch"
+        ? null
+        : {
+            atStake: dearestDay(simulated),
+            base: poolDays(simulated),
+            others: OTHER_ASSUMPTIONS.map((change) =>
+              poolDays(simulate(d, PROFILES[profile], { ...trading, ...change })),
+            ),
+          },
     ties: rule && { ...rule, isLimit, byStock: tieRows },
     decided: decidedAtHalt(d, profile, listed),
     byStock,
@@ -521,7 +525,9 @@ const span = (a: string, b: string) => (a === b ? a : `${a} to ${b}`);
 
 /** Others than the team may deposit, so the report says what the simulation of the launch profile found. The site, the API
  *  and the MCP server show the same sentence. */
-function poolText({ simulated: { atStake, base, others } }: Section, id: string): string[] {
+function poolText({ simulated }: Section, id: string): string[] {
+  if (!simulated) return [];
+  const { atStake, base, others } = simulated;
   const starts =
     "The team starts the pool, and others may add to it up to a cap. Whoever deposits can lose money, up to all of it: the pool takes the other side of every trade.";
   if (base.days === 0)
@@ -585,7 +591,7 @@ export function renderReport(r: Report): string {
       .join("\n"),
     ...r.sections.flatMap((s) => (s.profile === "launch" ? (voidSentence(s) ?? []) : [])),
     "A gate without data does not pass. Early closes are left out, because the keeper does not list them.",
-    ...r.sections.flatMap((s) => (s.profile === "launch" ? poolText(s, source.dataset.id) : [])),
+    ...r.sections.flatMap((s) => poolText(s, source.dataset.id)),
   ];
   for (const s of r.sections)
     parts.push(
