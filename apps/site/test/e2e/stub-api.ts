@@ -827,6 +827,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         entry: {
           assets: "100000000",
           worth: s(entry.worth),
+          costBps: entry.costBps,
           fair: entry.fair,
         },
       },

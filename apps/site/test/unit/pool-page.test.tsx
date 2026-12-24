@@ -119,7 +119,9 @@ describe("pool page", () => {
       ] as const) {
         const el = form(s, {}, s === null);
         expect(text(el)).toContain(sentence);
-        expect(renderToStaticMarkup(el)).not.toContain('type="submit"');
+        expect(renderToStaticMarkup(el)).not.toMatch(/<form|<input/);
+        // The reason is the first thing on the panel.
+        expect(text(el).trim()).toStartWith(`Deposit ${sentence}`);
         expect(text(el)).toContain(poolCopy.SIMULATION);
       }
     });
