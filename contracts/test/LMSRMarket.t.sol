@@ -69,58 +69,58 @@ contract LMSRMarketTest is MarketFixture {
     // ---------------------------------------------------------------- trading
 
     function test_buy_paysCostPlusFee_creditsShares_marks() public {
-        (uint256 gross, uint256 fee) = m.quoteBuy(1, 100e6, alice);
+        (uint256 gross, uint256 fee) = m.quoteBuy(1, _scaled(100), alice);
         uint256 before = usdg.balanceOf(alice);
-        uint256 total = _buy(m, alice, 1, 100e6);
+        uint256 total = _buy(m, alice, 1, _scaled(100));
         assertEq(total, gross + fee);
         assertEq(fee, (gross * 50 + 9_999) / 10_000);
         assertEq(before - usdg.balanceOf(alice), total);
-        assertEq(m.shares(alice, 1), 100e6);
+        assertEq(m.shares(alice, 1), _scaled(100));
         assertEq(m.cash(), BUDGET + gross);
         assertEq(m.feeEscrow(), fee);
         assertEq(m.feesPaid(alice), fee);
-        assertEq(m.liability(), 100e6);
-        assertEq(pool.worst(address(m)), int256(m.cash() - 100e6));
+        assertEq(m.liability(), _scaled(100));
+        assertEq(pool.worst(address(m)), int256(m.cash() - _scaled(100)));
         assertEq(pool.best(address(m)), int256(m.cash()));
         assertGt(m.prices()[1], 5e17);
     }
 
     function test_sell_paysNetToSeller() public {
-        _buy(m, alice, 1, 100e6);
-        (uint256 gross, uint256 fee) = m.quoteSell(1, 40e6, alice);
+        _buy(m, alice, 1, _scaled(100));
+        (uint256 gross, uint256 fee) = m.quoteSell(1, _scaled(40), alice);
         uint256 before = usdg.balanceOf(alice);
-        uint256 net = _sell(m, alice, 1, 40e6);
+        uint256 net = _sell(m, alice, 1, _scaled(40));
         assertEq(net, gross - fee);
         assertEq(usdg.balanceOf(alice) - before, net);
-        assertEq(m.shares(alice, 1), 60e6);
+        assertEq(m.shares(alice, 1), _scaled(60));
     }
 
     function test_sell_moreThanHeld_reverts() public {
-        _buy(m, alice, 1, 10e6);
+        _buy(m, alice, 1, _scaled(10));
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.InsufficientShares.selector);
-        m.sell(1, 11e6, 0, type(uint64).max, address(0));
+        m.sell(1, _scaled(11), 0, type(uint64).max, address(0));
     }
 
     function test_slippageAndDeadline() public {
-        (uint256 gross, uint256 fee) = m.quoteBuy(0, 50e6, alice);
+        (uint256 gross, uint256 fee) = m.quoteBuy(0, _scaled(50), alice);
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.Slippage.selector);
-        m.buy(0, 50e6, gross + fee - 1, type(uint64).max, address(0));
+        m.buy(0, _scaled(50), gross + fee - 1, type(uint64).max, address(0));
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.Expired.selector);
-        m.buy(0, 50e6, type(uint256).max, uint64(block.timestamp - 1), address(0));
-        _buy(m, alice, 0, 50e6);
-        (gross, fee) = m.quoteSell(0, 50e6, alice);
+        m.buy(0, _scaled(50), type(uint256).max, uint64(block.timestamp - 1), address(0));
+        _buy(m, alice, 0, _scaled(50));
+        (gross, fee) = m.quoteSell(0, _scaled(50), alice);
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.Slippage.selector);
-        m.sell(0, 50e6, gross - fee + 1, type(uint64).max, address(0));
+        m.sell(0, _scaled(50), gross - fee + 1, type(uint64).max, address(0));
     }
 
     function test_badOutcome_zeroShares_tooLarge_clamp() public {
         vm.startPrank(alice);
         vm.expectRevert(ILMSRMarket.BadOutcome.selector);
-        m.buy(2, 1e6, type(uint256).max, type(uint64).max, address(0));
+        m.buy(2, _scaled(1), type(uint256).max, type(uint64).max, address(0));
         vm.expectRevert(ILMSRMarket.ZeroShares.selector);
         m.buy(0, 0, type(uint256).max, type(uint64).max, address(0));
         uint256 b = m.config().bWad / 1e12;
@@ -133,7 +133,7 @@ contract LMSRMarketTest is MarketFixture {
 
     function test_builderAttribution() public {
         vm.prank(alice);
-        m.buy(0, 10e6, type(uint256).max, type(uint64).max, builder);
+        m.buy(0, _scaled(10), type(uint256).max, type(uint64).max, builder);
         assertEq(m.feesByBuilder(builder), m.feeEscrow());
         assertEq(m.builderFeesTotal(), m.feeEscrow());
     }
@@ -152,28 +152,28 @@ contract LMSRMarketTest is MarketFixture {
     }
 
     function test_ramp_shapeAndCap() public {
-        (uint256 g0, uint256 f0) = m.quoteBuy(0, 100e6, alice);
+        (uint256 g0, uint256 f0) = m.quoteBuy(0, _scaled(100), alice);
         assertEq(f0, (g0 * 50 + 9_999) / 10_000);
         assertEq(f0, _feeExact(g0, 50, 0, 250, 0));
         vm.warp(HALT - 1_800); // the ramp's first second still charges base only
-        (uint256 gs, uint256 fs) = m.quoteBuy(0, 100e6, alice);
+        (uint256 gs, uint256 fs) = m.quoteBuy(0, _scaled(100), alice);
         assertEq(fs, _feeExact(gs, 50, 0, 250, 0));
         vm.warp(HALT - 900); // halfway through the ramp: 50 + 125
-        (uint256 g1, uint256 f1) = m.quoteBuy(0, 100e6, alice);
+        (uint256 g1, uint256 f1) = m.quoteBuy(0, _scaled(100), alice);
         assertEq(f1, (g1 * 175 + 9_999) / 10_000);
         vm.warp(HALT - 1);
-        (uint256 g2, uint256 f2) = m.quoteBuy(0, 100e6, alice);
+        (uint256 g2, uint256 f2) = m.quoteBuy(0, _scaled(100), alice);
         assertEq(f2, _feeExact(g2, 50, 0, 250, 1_799)); // 50 + 250·1799/1800 bps, not floored to 299
         assertGt(f2, (g2 * 299 + 9_999) / 10_000);
     }
 
     function test_discount_baseOnly_I15() public {
         stakingMock.set(alice, 3_000);
-        (uint256 g, uint256 f) = m.quoteBuy(0, 100e6, alice);
+        (uint256 g, uint256 f) = m.quoteBuy(0, _scaled(100), alice);
         assertEq(f, (g * 35 + 9_999) / 10_000);
         assertEq(f, _feeExact(g, 50, 3_000, 250, 0));
         vm.warp(HALT - 900);
-        (g, f) = m.quoteBuy(0, 100e6, alice);
+        (g, f) = m.quoteBuy(0, _scaled(100), alice);
         assertEq(f, (g * (35 + 125) + 9_999) / 10_000); // ramp never discounted
         assertEq(f, _feeExact(g, 50, 3_000, 250, 900));
     }
@@ -181,19 +181,19 @@ contract LMSRMarketTest is MarketFixture {
     /// A 1-bp discount on a 50-bp base charges 49.995 bps, rounded up once: never 49 bps (no 1-bp jump).
     function test_discount_oneBp_noFloorJump() public {
         stakingMock.set(alice, 1);
-        (uint256 g, uint256 f) = m.quoteBuy(0, 100e6, alice);
-        (uint256 g0, uint256 f0) = m.quoteBuy(0, 100e6, bob); // bob holds no discount
+        (uint256 g, uint256 f) = m.quoteBuy(0, _scaled(100), alice);
+        (uint256 g0, uint256 f0) = m.quoteBuy(0, _scaled(100), bob); // bob holds no discount
         assertEq(g, g0);
         assertEq(f, _feeExact(g, 50, 1, 250, 0));
         assertGe(f * 10_000_000, g * 49_995); // ≥ the exact 49.995-bp value
         assertGt(f, (g * 49 + 9_999) / 10_000); // strictly above a floored 49-bp rate
         assertLe(f0 - f, g * 5 / 10_000_000 + 1); // the discount is worth 0.005 bp, not 1 bp
         // the same holds on the sell side, which shares `_fee`
-        _buy(m, alice, 0, 100e6);
-        (uint256 gs, uint256 fsell) = m.quoteSell(0, 50e6, alice);
+        _buy(m, alice, 0, _scaled(100));
+        (uint256 gs, uint256 fsell) = m.quoteSell(0, _scaled(50), alice);
         assertEq(fsell, _feeExact(gs, 50, 1, 250, 0));
         uint256 escrow = m.feeEscrow();
-        _sell(m, alice, 0, 50e6);
+        _sell(m, alice, 0, _scaled(50));
         assertEq(m.feeEscrow() - escrow, fsell);
     }
 
@@ -202,26 +202,26 @@ contract LMSRMarketTest is MarketFixture {
         MockStaking.Mode[3] memory modes = [MockStaking.Mode.Revert, MockStaking.Mode.BurnGas, MockStaking.Mode.Garbage];
         for (uint256 i; i < 3; ++i) {
             stakingMock.setMode(modes[i]);
-            (uint256 g, uint256 f) = m.quoteBuy(0, 100e6, alice);
+            (uint256 g, uint256 f) = m.quoteBuy(0, _scaled(100), alice);
             assertEq(f, (g * 50 + 9_999) / 10_000);
         }
         stakingMock.setMode(MockStaking.Mode.Normal);
         stakingMock.set(alice, 3_001); // above the cap → 0
-        (uint256 g2, uint256 f2) = m.quoteBuy(0, 100e6, alice);
+        (uint256 g2, uint256 f2) = m.quoteBuy(0, _scaled(100), alice);
         assertEq(f2, (g2 * 50 + 9_999) / 10_000);
     }
 
     // ---------------------------------------------------------------- guards
 
     function test_trade_reverts_atHalt_I7() public {
-        _buy(m, alice, 0, 10e6);
+        _buy(m, alice, 0, _scaled(10));
         vm.warp(HALT);
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.Halted.selector);
-        m.buy(0, 1e6, type(uint256).max, type(uint64).max, address(0));
+        m.buy(0, _scaled(1), type(uint256).max, type(uint64).max, address(0));
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.Halted.selector);
-        m.sell(0, 1e6, 0, type(uint64).max, address(0));
+        m.sell(0, _scaled(1), 0, type(uint64).max, address(0));
     }
 
     function testFuzz_noTradeAtOrAfterHalt(uint64 t) public {
@@ -229,11 +229,11 @@ contract LMSRMarketTest is MarketFixture {
         vm.warp(t);
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.Halted.selector);
-        m.buy(0, 1e6, type(uint256).max, type(uint64).max, address(0));
+        m.buy(0, _scaled(1), type(uint256).max, type(uint64).max, address(0));
     }
 
     function test_trade_reverts_whenCAVisible() public {
-        _buy(m, alice, 0, 10e6);
+        _buy(m, alice, 0, _scaled(10));
         // 1. multiplier already changed
         token.setMultiplier(2e18);
         _expectCA();
@@ -242,22 +242,22 @@ contract LMSRMarketTest is MarketFixture {
         token.schedule(2e18, CLOSE + Constants.CA_AFTER);
         _expectCA();
         token.schedule(2e18, CLOSE + Constants.CA_AFTER + 1); // outside the window: trading allowed
-        _buy(m, alice, 0, 1e6);
+        _buy(m, alice, 0, _scaled(1));
         token.schedule(1e18, 0); // cancelled
         // 3. oracle paused
         token.setOraclePaused(true);
         _expectCA();
         token.setOraclePaused(false);
-        _buy(m, alice, 0, 1e6); // resumes
+        _buy(m, alice, 0, _scaled(1)); // resumes
     }
 
     function _expectCA() internal {
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.CorporateActionVisible.selector);
-        m.buy(0, 1e6, type(uint256).max, type(uint64).max, address(0));
+        m.buy(0, _scaled(1), type(uint256).max, type(uint64).max, address(0));
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.CorporateActionVisible.selector);
-        m.sell(0, 1e6, 0, type(uint64).max, address(0));
+        m.sell(0, _scaled(1), 0, type(uint64).max, address(0));
     }
 
     /// No limit per account near the halt: the size of one trade is the only one (the late-hour cap went with M9 H1).
@@ -277,7 +277,7 @@ contract LMSRMarketTest is MarketFixture {
         assertEq(c[0], 100 * 5e17);
         assertEq(c[1], 100 * 5e17);
         vm.warp(CREATED + 200);
-        _buy(m, alice, 0, 1e6);
+        _buy(m, alice, 0, _scaled(1));
         vm.expectRevert(ILMSRMarket.BadTimestamp.selector);
         m.cumulativeAt(CREATED + 150); // before the last trade
     }
@@ -303,15 +303,15 @@ contract LMSRMarketTest is MarketFixture {
     /// The last second before the open trades; from the open on nothing does (M9 H1).
     function test_tradingEndsAtTheOpen() public {
         vm.warp(OPEN - 1);
-        _buy(m, alice, 1, 2e6);
+        _buy(m, alice, 1, _scaled(2));
         vm.warp(OPEN);
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.Halted.selector);
-        m.buy(1, 1e6, type(uint256).max, type(uint64).max, address(0));
+        m.buy(1, _scaled(1), type(uint256).max, type(uint64).max, address(0));
         vm.prank(alice);
         vm.expectRevert(ILMSRMarket.Halted.selector);
-        m.sell(1, 1e6, 0, type(uint64).max, address(0));
-        assertEq(m.shares(alice, 1), 2e6);
+        m.sell(1, _scaled(1), 0, type(uint64).max, address(0));
+        assertEq(m.shares(alice, 1), _scaled(2));
     }
 
     function test_zeroFee_noEscrow() public {
@@ -322,10 +322,10 @@ contract LMSRMarketTest is MarketFixture {
         pool.allocate(address(z), BUDGET);
         usdg.mint(address(z), BUDGET);
         z.initialize(c, address(pool), oracle, router, address(stakingMock));
-        usdg.mint(alice, 1_000e6);
+        usdg.mint(alice, _scaled(1_000));
         vm.prank(alice);
         usdg.approve(address(z), type(uint256).max);
-        _buy(z, alice, 0, 10e6);
+        _buy(z, alice, 0, _scaled(10));
         assertEq(z.feeEscrow(), 0);
         assertEq(z.feesPaid(alice), 0);
     }
@@ -336,7 +336,7 @@ contract LMSRMarketTest is MarketFixture {
         pool.allocate(address(z), BUDGET);
         usdg.mint(address(z), BUDGET);
         z.initialize(c, address(pool), oracle, router, address(0));
-        (uint256 g, uint256 f) = z.quoteBuy(0, 100e6, alice);
+        (uint256 g, uint256 f) = z.quoteBuy(0, _scaled(100), alice);
         assertEq(f, (g * 50 + 9_999) / 10_000);
     }
 
@@ -346,13 +346,13 @@ contract LMSRMarketTest is MarketFixture {
         pool.allocate(address(z), BUDGET);
         usdg.mint(address(z), BUDGET);
         z.initialize(c, address(pool), oracle, router, makeAddr("eoaStaking")); // call succeeds, returns no data
-        (uint256 g, uint256 f) = z.quoteBuy(0, 100e6, alice);
+        (uint256 g, uint256 f) = z.quoteBuy(0, _scaled(100), alice);
         assertEq(f, (g * 50 + 9_999) / 10_000);
     }
 
     function test_quote_atOrAfterHalt_usesFullRamp() public {
         vm.warp(HALT);
-        (uint256 g, uint256 f) = m.quoteBuy(0, 100e6, alice);
+        (uint256 g, uint256 f) = m.quoteBuy(0, _scaled(100), alice);
         assertEq(f, (g * 300 + 9_999) / 10_000); // base 50 + ramp max 250
     }
 
@@ -364,7 +364,7 @@ contract LMSRMarketTest is MarketFixture {
         assertEq(cum[0].length, 2);
         // a trade after the checkpoint timestamp freezes it
         vm.warp(ts[0] + 10);
-        _buy(m, alice, 0, 1e6);
+        _buy(m, alice, 0, _scaled(1));
         (, uint256[][2] memory cum2) = m.checkpoints();
         assertEq(cum2[0].length, 2);
         assertEq(cum2[0][0], uint256(ts[0] - CREATED) * 5e17); // flat uniform prior: exact
@@ -376,11 +376,11 @@ contract LMSRMarketTest is MarketFixture {
         uint64 cp = ts[0];
         uint64 t1 = CREATED + 1_000;
         vm.warp(t1);
-        _buy(m, alice, 0, 100e6);
+        _buy(m, alice, 0, _scaled(100));
         uint256 pAfter = m.prices()[0];
         assertGt(pAfter, 5e17);
         vm.warp(cp + 10);
-        _buy(m, bob, 0, 100e6); // crosses the checkpoint
+        _buy(m, bob, 0, _scaled(100)); // crosses the checkpoint
         uint256 pCross = m.prices()[0];
         assertGt(pCross, pAfter);
         (, uint256[][2] memory cum) = m.checkpoints();
@@ -470,47 +470,47 @@ contract LMSRMarketTest is MarketFixture {
         token.schedule(2e18, CREATED); // effective exactly at createdTs: inside the window
         _expectCA();
         token.schedule(2e18, CREATED - 1); // one second before the market existed: outside the window
-        _buy(m, alice, 0, 1e6);
-        _sell(m, alice, 0, 1e6);
+        _buy(m, alice, 0, _scaled(1));
+        _sell(m, alice, 0, _scaled(1));
     }
 
     // ---------------------------------------------------------------- the Trade event
 
     function test_tradeEvent_exactFields() public {
-        (uint256 g, uint256 f) = m.quoteBuy(1, 100e6, alice);
+        (uint256 g, uint256 f) = m.quoteBuy(1, _scaled(100), alice);
         uint256 snap = vm.snapshotState();
-        _buy(m, alice, 1, 100e6);
+        _buy(m, alice, 1, _scaled(100));
         uint256[] memory pAfter = m.prices();
         vm.revertToState(snap);
         vm.expectEmit(true, true, true, true, address(m));
-        emit ILMSRMarket.Trade(alice, 1, true, 100e6, g, f, builder, pAfter);
+        emit ILMSRMarket.Trade(alice, 1, true, _scaled(100), g, f, builder, pAfter);
         vm.prank(alice);
-        m.buy(1, 100e6, type(uint256).max, type(uint64).max, builder);
+        m.buy(1, _scaled(100), type(uint256).max, type(uint64).max, builder);
 
-        (g, f) = m.quoteSell(1, 40e6, alice);
+        (g, f) = m.quoteSell(1, _scaled(40), alice);
         snap = vm.snapshotState();
-        _sell(m, alice, 1, 40e6);
+        _sell(m, alice, 1, _scaled(40));
         pAfter = m.prices();
         vm.revertToState(snap);
         vm.expectEmit(true, true, true, true, address(m));
-        emit ILMSRMarket.Trade(alice, 1, false, 40e6, g, f, address(0), pAfter);
+        emit ILMSRMarket.Trade(alice, 1, false, _scaled(40), g, f, address(0), pAfter);
         vm.prank(alice);
-        m.sell(1, 40e6, 0, type(uint64).max, address(0));
+        m.sell(1, _scaled(40), 0, type(uint64).max, address(0));
     }
 
     // ---------------------------------------------------------------- pool marks on the sell side
 
     function test_sell_marksPool_deltas() public {
-        _buy(m, alice, 1, 100e6);
+        _buy(m, alice, 1, _scaled(100));
         int256 w0 = pool.worst(address(m));
         int256 b0 = pool.best(address(m));
         uint256 calls = pool.markCalls();
         uint256 cash0 = m.cash();
-        (uint256 g,) = m.quoteSell(1, 40e6, alice);
-        _sell(m, alice, 1, 40e6);
+        (uint256 g,) = m.quoteSell(1, _scaled(40), alice);
+        _sell(m, alice, 1, _scaled(40));
         assertEq(pool.markCalls(), calls + 1);
         // worst = cash - max liability: cash falls by gross, the liability on outcome 1 falls by 40 shares
-        assertEq(pool.worst(address(m)) - w0, int256(40e6) - int256(g));
+        assertEq(pool.worst(address(m)) - w0, int256(_scaled(40)) - int256(g));
         assertGt(pool.worst(address(m)), w0);
         // best = cash - min liability (outcome 0 has none): falls by gross
         assertEq(pool.best(address(m)) - b0, -int256(g));
@@ -527,16 +527,16 @@ contract LMSRMarketTest is MarketFixture {
         for (uint256 i; i < 12; ++i) {
             address a = who[i % 3];
             uint8 k = uint8(i % 2);
-            _buy(m, a, k, (i + 1) * 7e6);
-            if (i % 3 == 2) _sell(m, a, k, (i + 1) * 3e6);
+            _buy(m, a, k, (i + 1) * _scaled(7));
+            if (i % 3 == 2) _sell(m, a, k, (i + 1) * _scaled(3));
             vm.warp(block.timestamp + 1_000);
             uint256 bal = usdg.balanceOf(address(m));
             assertGe(bal, m.cash() + m.feeEscrow(), "I2");
             assertEq(bal, m.cash() + m.feeEscrow()); // nothing else moves USDG in M2
         }
         vm.warp(HALT - 600); // inside the ramp
-        _buy(m, carol, 0, 5e6);
-        _sell(m, carol, 0, 5e6);
+        _buy(m, carol, 0, _scaled(5));
+        _sell(m, carol, 0, _scaled(5));
         assertGe(usdg.balanceOf(address(m)), m.cash() + m.feeEscrow(), "I2 in the ramp");
     }
 
@@ -545,15 +545,15 @@ contract LMSRMarketTest is MarketFixture {
     /// M2 never leaves `Trading`; M3's resolve/void will. Write the state byte directly (slot 0, byte 26 of the packed
     /// `Core`) to pin that every trading entry point refuses a non-trading market.
     function test_notTrading_guards() public {
-        _buy(m, alice, 0, 1e6);
+        _buy(m, alice, 0, _scaled(1));
         for (uint256 st = 1; st <= 2; ++st) {
             _setState(address(m), st);
             assertEq(uint256(m.state()), st);
             vm.startPrank(alice);
             vm.expectRevert(ILMSRMarket.NotTrading.selector);
-            m.buy(0, 1e6, type(uint256).max, type(uint64).max, address(0));
+            m.buy(0, _scaled(1), type(uint256).max, type(uint64).max, address(0));
             vm.expectRevert(ILMSRMarket.NotTrading.selector);
-            m.sell(0, 1e6, 0, type(uint64).max, address(0));
+            m.sell(0, _scaled(1), 0, type(uint64).max, address(0));
             vm.stopPrank();
         }
     }
@@ -566,5 +566,12 @@ contract LMSRMarketTest is MarketFixture {
 
     function _clone() internal returns (address) {
         return LibClone.clone(address(impl));
+    }
+}
+
+/// @notice The same with markets of 4 USDG.
+contract LMSRMarketSmallTest is LMSRMarketTest {
+    constructor() {
+        BUDGET = 4e6;
     }
 }

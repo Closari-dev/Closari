@@ -1,11 +1,11 @@
 {
   "PriorMath": {
-    "creation": "0x628f3bf39e329f680a1f16c2b0641895efe6e1b0629a36f97707597de3a1f685",
-    "runtime": "0xdd36a57d43afd297366556e18c5b493d6556bf524a4f8458560cd10a20ff89c7"
+    "creation": "0xdf509b901d5138520612d2fc92981093ebda05b39ac7d812eacbb11c60c34e08",
+    "runtime": "0x18c662ea648319c5d9b89c8e52e9b080076f40b8fd632eeaf2e164b734e00228"
   },
   "MarketSettlement": {
-    "creation": "0x761b739e807892b14b84b3b6deabb6f5b3b4c7fc4cc8afb4e78b8bea4059fca6",
-    "runtime": "0xab3c260e5c108f366f9e7cc47173c0612aa11c611e7c4a9bf63afe55a8ea1b8a"
+    "creation": "0xd21a3a71550f3ca8bf0ff6a0ff215db81f1dcf2d8761092b66fae5cb1319ce6b",
+    "runtime": "0x29a414d4a2b4449d2585b4dbd28c3ed8d156ad5197d907d04ad6d7be09494d25"
   },
   "LMSRMarket": {
     "creation": "0x9f574277fe7cf00c6cb00e29d4d9adc938b6a3ae6bffcab9bb61438600879dd1",
@@ -40,8 +40,8 @@
     "runtime": "0x20dcb3b36cfeb768cc69538c2fa2d70982119f04b2a47e8af20e26ee471c75f2"
   },
   "DeployMainnet": {
-    "creation": "0xf263ba1f2b18d85a3166c598e49b7c761dbe42179f97c64b52477020707d3f1d",
-    "runtime": "0xb36fa99781b64e77d6ccd7bfc916aa5d3422e6e18aa568fc8a6b8dc38ade8237"
+    "creation": "0xff54d2d161c95119b5b34f8390c7febfdc0ecf51bb8a766625ce8162141c59a9",
+    "runtime": "0xf32594f3e6687a5fc703a3dac8d4162b22b2ae347ba81cc5cba0c28e0b14d760"
   },
   "ClsrStaking": {
     "creation": "0x61a5df2ef04a8ede118c63132c9459da6077287482e4c921567cb8c7ed510961",
