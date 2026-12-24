@@ -331,7 +331,7 @@ export const ALERT_CODES = {
     meaning:
       "The factory refuses to list a stock's next day because the pool has no room for its markets. Nothing that waits makes room, so that day opens without them.",
     action:
-      "Top up the pool to 5,000 USDG with the prepared batch (infra/runbook-launch.md) until one hour before the open; the keeper then lists within ten minutes.",
+      "Top up the pool with the amount and the command that `bun run launch:pool` names (infra/runbook-launch.md) until one hour before the open; the keeper then lists within ten minutes.",
   },
   nextDayUnlisted: {
     severity: "critical",

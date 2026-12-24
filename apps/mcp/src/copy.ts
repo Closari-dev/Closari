@@ -68,7 +68,7 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   RELAY_ACCOUNT_CAP: DIRECT_INSTEAD,
   RELAY_CONNECTION_CAP: DIRECT_INSTEAD,
   RELAY_GLOBAL_CAP: DIRECT_INSTEAD,
-  RELAY_ORDER_TOO_SMALL: `The relayer takes no buy this small. Build a larger trade, or this one again ${DIRECT_TAIL}`,
+  RELAY_ORDER_TOO_SMALL: `The relayer takes no buy this small (minGross in the details is the least cost before the fee, in units of 0.000001 USDG). Build a larger trade, or this one again ${DIRECT_TAIL}`,
   MARKET_HALTED:
     "No trade is possible in this market any more, so do not build it again. closari_get_market gives the time of the close; after the result, closari_build_claim builds the claim.",
   USDG_MODE_CHANGED: "Build the trade again.",
@@ -79,6 +79,8 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
     "The network fee is above the relayer's cap now. Try again later, or build the trade again with mode direct and send it from the owner.",
   RELAY_DUPLICATE:
     "Check closari_get_intent_status for this intent; do not send a direct trade for the same purpose.",
+  SIMULATION_REVERTED:
+    "Read error in the details. PriceOutOfBounds or TradeTooLarge: the trade is too large for this market, so make it smaller; maxShares, when given, is the largest one in units of 0.000001 shares. Slippage: the price has moved, so quote again.",
   RECOVERY_UNSUPPORTED: `The tools that work in recovery mode: ${RECOVERY_TOOLS.join(", ")}.`,
 };
 
@@ -168,7 +170,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   },
   closari_relay_signed_trade: {
     title: "Relay a signed buy",
-    description: `Sends a buy that the owner signed from closari_build_trade. The relayer pays the gas and cannot change any field of the trade. Daily relay caps apply. ${poolCopy.CONTRACT_REVIEW}`,
+    description: `Sends a buy that the owner signed from closari_build_trade. The relayer pays the gas and cannot change any field of the trade. Daily relay caps and a least order size apply (relay in closari_get_status, minGross in units of 0.000001 USDG). ${poolCopy.CONTRACT_REVIEW}`,
   },
   closari_get_positions: {
     title: "Positions",
@@ -263,9 +265,9 @@ export const FIELD = {
   outcome:
     "Outcome index, a number (never a name). ABOVE: 1 = the settlement price is strictly above the strike, 0 = not above (a settlement price within 0.5% of the strike voids the market). RANGE: buckets ascend from 0; the index is the number of edges below the price",
   shares:
-    "Number of shares in whole shares, for example 100 or 2.5 (up to 6 decimals). A winning share pays 1 USDG",
+    "Number of shares in whole shares, for example 2 or 0.5 (up to 6 decimals). A winning share pays 1 USDG. Markets can be small: closari_quote shows how far a trade moves the price",
   side: "buy or sell (default buy)",
-  maxTotal: "Buys only: the most USDG to pay including the fee, in whole USDG (for example 71.50)",
+  maxTotal: "Buys only: the most USDG to pay including the fee, in whole USDG (for example 1.25)",
   minNet: "Sells only: the least USDG to receive after the fee, in whole USDG",
   slippageBps: "Allowed price move in basis points when no limit is given, 0 to 500 (default 50)",
   deadline:

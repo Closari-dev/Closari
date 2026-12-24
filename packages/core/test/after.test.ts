@@ -10,6 +10,38 @@ function exactPrices(x: bigint[], bWad: bigint): bigint[] {
   return e.map((v) => BigInt(v.div(s).mul(WAD.toString()).floor().toFixed(0)));
 }
 
+describe("maxTrade", () => {
+  const E18 = 10n ** 18n;
+  const P_MIN = 10n ** 15n;
+  const lowest = (p: bigint[]) => p.reduce((a, x) => (x < a ? x : a));
+  test("the largest trade leaves every price at the market's limit, and a little more goes past it", () => {
+    for (const b of [1n, 4n, 1_682n].map((x) => x * E18))
+      for (const p of [
+        [E18 / 2n, E18 / 2n],
+        [E18 / 5n, (4n * E18) / 5n],
+        [E18 / 4n, E18 / 2n, E18 / 4n],
+      ])
+        for (const [k] of p.entries())
+          for (const isBuy of [true, false]) {
+            const most = lmsr.maxTrade(p, b, k, isBuy);
+            const more = most + b / 10n ** 12n / 1_000n;
+            expect(lowest(lmsr.pricesAfter(p, b, k, most, isBuy))).toBeGreaterThanOrEqual(P_MIN);
+            expect(lowest(lmsr.pricesAfter(p, b, k, more, isBuy))).toBeLessThan(P_MIN);
+          }
+  });
+  test("a market of 4 shares takes about 30 at even prices; one trade is 20 b at most; none at the limit", () => {
+    const even = [E18 / 2n, E18 / 2n];
+    const four = lmsr.maxTrade(even, 4n * E18, 1, true);
+    expect([four > 27_000_000n, four < 28_000_000n]).toEqual([true, true]);
+    // From one end to the other it would be 13.8 b, so 20 b binds only where a price stands past the limit.
+    const edge = [E18 - 10n ** 9n, 10n ** 9n];
+    expect(lmsr.maxTrade(edge, 4n * E18, 1, true)).toBeLessThanOrEqual(80_000_000n);
+    expect(lmsr.maxTrade([P_MIN, E18 - P_MIN], 4n * E18, 1, true)).toBe(0n);
+    expect(lmsr.maxTrade([P_MIN, E18 - P_MIN], 4n * E18, 0, false)).toBe(0n);
+    expect(() => lmsr.maxTrade(even, E18, 2, true)).toThrow(RangeError);
+  });
+});
+
 describe("pricesAfter", () => {
   test("matches the exact prices after a buy and a sell within 1e-12", () => {
     const bWad = 50_000n * 10n ** 18n;

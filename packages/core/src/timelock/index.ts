@@ -157,6 +157,11 @@ export const SENTENCES: ReadonlyMap<string, (args: never, c: TimelockContracts) 
       "MarketFactory.setTemplate",
       ([strikes, edges]: [number[], number[]]) => {
         const list = (x: number[]) => x.map(signed).join(", ") || "none";
+        const one = strikes.length === 1 && strikes[0] === 0;
+        if (edges.length === 0)
+          return one
+            ? "Markets of a day: one strike at the reference price, and no range."
+            : `Markets of a day: strikes at ${list(strikes)} of the reference price, and no range.`;
         return `Markets of a day: strikes at ${list(strikes)} and range edges at ${list(edges)} of the reference price.`;
       },
     ],

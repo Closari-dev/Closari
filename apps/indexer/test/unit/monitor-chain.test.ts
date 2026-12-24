@@ -98,6 +98,9 @@ describe("monitor rules (review fixes)", () => {
   test("a zero NAV with reserved capital alerts; nothing reserved does not", () => {
     expect(poolReserve({ reserved: 1n, navInstant: 0n }, 3_500)?.key).toBe("poolReserve");
     expect(poolReserve({ reserved: 0n, navInstant: 0n }, 3_500)).toBeNull();
+    // The launch pool of 100 USDG with a day of three markets of 3, and the same day in the smallest pool that lists it.
+    expect(poolReserve({ reserved: 9_000_000n, navInstant: 100_000_000n }, 3_500)).toBeNull();
+    expect(poolReserve({ reserved: 9_000_000n, navInstant: 60_000_000n }, 3_500)).toBeNull();
   });
 
   test("an unanswered second RPC is its own warn", () => {

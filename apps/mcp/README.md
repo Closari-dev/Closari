@@ -132,7 +132,7 @@ Relay refusal codes and what to do:
 | `RELAY_ACCOUNT_CAP`                   | The owner's daily relay cap is used                           | Same                                                                                            |
 | `RELAY_CONNECTION_CAP`                | The internet connection's daily relay cap is used             | Same                                                                                            |
 | `RELAY_GLOBAL_CAP`                    | The relayer's daily cap is used                               | Same                                                                                            |
-| `RELAY_ORDER_TOO_SMALL`               | The buy costs less than the relayer takes (1 USDG)            | Build a larger trade, or again with mode `direct`                                               |
+| `RELAY_ORDER_TOO_SMALL`               | The buy costs less than `minGross` in the error's details     | Build a larger trade, or again with mode `direct`                                               |
 | `RELAY_OWNER_CONTRACT`                | The owner address has code (a contract or an EIP-7702 wallet) | Same                                                                                            |
 | `RELAY_GAS_LIMIT`                     | The trade needs more gas than the relayer allows              | Same                                                                                            |
 | `RELAY_FEE_CAP`                       | The network fee is above the relayer's cap                    | Retry later, or build again with mode `direct`                                                  |
@@ -194,7 +194,7 @@ Client config for recovery mode (placeholders only):
 ## Units
 
 - `outcome` is a number, never a name. ABOVE: 1 means the settlement price is strictly above the strike, 0 means not above (a settlement price within 0.5% of the strike voids the market). RANGE: buckets ascend from 0, and the index is the number of edges below the price. So "yes" on an ABOVE market is outcome 1.
-- Inputs are whole units, as decimal strings: `shares: "2.5"`, `maxTotal: "71.50"`, up to 6 decimals. The server converts them to base units before it calls the API.
+- Inputs are whole units, as decimal strings: `shares: "2.5"`, `maxTotal: "1.25"`, up to 6 decimals. The server converts them to base units before it calls the API.
 - Outputs keep the API's base units: USDG and shares have 6 decimals, prices are WAD (18 decimals), and a price is the market's implied chance. A `display` block shows readable values and is for display only; the base-unit strings in `data` are authoritative.
 
 ## Errors

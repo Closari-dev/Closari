@@ -156,6 +156,12 @@ describe("a call of a proposal in words", () => {
     expect(of(C.factory, marketFactoryAbi, "setTemplate", [bps, bps])).toBe(
       "Markets of a day: strikes at -1.5%, +1.5% and range edges at -1.5%, +1.5% of the reference price.",
     );
+    expect(of(C.factory, marketFactoryAbi, "setTemplate", [[0], []])).toBe(
+      "Markets of a day: one strike at the reference price, and no range.",
+    );
+    expect(of(C.factory, marketFactoryAbi, "setTemplate", [bps, []])).toBe(
+      "Markets of a day: strikes at -1.5%, +1.5% of the reference price, and no range.",
+    );
     expect(of(C.oracle, settlementOracleAbi, "setBounties", [2_000_000n, 1_000_000n])).toBe(
       "Bounties: 2 USDG for settling a close, 1 USDG for settling its markets.",
     );
