@@ -20,7 +20,7 @@ import {
   parseBatchArgs,
   TEST_DEPOSIT,
 } from "./batch.ts";
-import { confirm } from "./deploy.ts";
+import { confirm, type Role } from "./deploy.ts";
 import { type CapProposal, disclosureProblem, GET, type Get } from "./deposit-cap.ts";
 import { FILES, notedPath, titleOf } from "./files.ts";
 import { forgeTest } from "./forge.ts";
@@ -210,6 +210,21 @@ async function beforeOpening({ manifest: m, mode }: Open, { ask, get }: Outside)
   );
 }
 
+/**
+ * The guardian keeps a --close-deposits ready in the app, one signature short. A Safe executes its transactions in the order
+ * of their nonces, and one nonce once: whatever else the guardian does has to take that nonce, and uses up the prepared one.
+ */
+export function besidePrepared(name: Kind["name"], role: Role, nonce: bigint): string[] {
+  if (role !== "guardian") return [];
+  if (name === "close-deposits")
+    return [
+      "To keep it ready for later: ONE signer signs it in the app, and nobody executes it. With all signatures anybody could send it.",
+    ];
+  return [
+    `Does the app give a later nonce than ${nonce}? Then a prepared --close-deposits waits there, and this could not be executed before it. Set the nonce ${nonce} in the app. This then takes its place: prepare --close-deposits anew afterwards.`,
+  ];
+}
+
 export async function makeBatch(
   asked: Kind,
   path: string | undefined,
@@ -295,6 +310,7 @@ export async function makeBatch(
   // The Safe's next nonce. When something else waits in the app already, it gives a later one.
   const { nonce, version } = await readSafe(client, from.address);
   for (const line of hashLines(from.address, batch.transactions, nonce, version)) print(line);
+  for (const line of besidePrepared(kind.name, from.role, nonce)) print(line);
   print(`file            ${files[0]}`);
   print(`every signer    bun run launch:read ${files[0]} --nonce ${nonce}`);
   print(

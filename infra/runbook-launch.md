@@ -170,6 +170,15 @@ On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the
 
 *Good, at 20:15 ET (01:15 UTC):* NVDA, TSLA and PLTR have one market each, the pool has reserved 9 USDG, no alert is open. *Undo:* `bun run launch:batch --pause` stops new days. Open markets go on, settle and pay.
 
+**The last thing on the evening on which deposits open: keep the closing ready.** With a file made in advance the guardian can close the pool in a minute instead of ten.
+
+1. After `--resume`: `bun run launch:batch --close-deposits`. The file opens in the guardian's Safe as always, and every signer compares it.
+2. **One** signer signs it, and nobody executes it. In the emergency any other signer signs and executes it in one go. *Not with all signatures:* they are public in Safe's service, and with all of them anybody at all could send the transaction and close the pool.
+3. **It holds the guardian's next nonce.** A Safe executes its transactions in the order of their nonces, so everything that comes later would wait behind it: a `--pause`, a `--void`, a `--skip`. So for every other file of the guardian, **set the nonce in the app back to the Safe's next one**, which `launch:batch` prints as `nonce`. `launch:read` warns when the app shows a later one. The app then shows two transactions with the same nonce. The one that is executed counts, and the other one is void.
+4. After every other transaction of the guardian the prepared one is used up. Prepare a new one at the end.
+
+It does not help against a transfer that went to the pool by mistake: programs see that at once, and in the review's test 963 of 1,000 USDG were lost that way. Only rule 3 helps there.
+
 ## 8. Every evening
 
 1. After 16:05 ET: every stock has a result, with the round and its time, and every market is swept.
@@ -235,6 +244,8 @@ So the guardian leaves such a day out: `bun run launch:batch --skip <ticker|all>
 | 5 to 10 | the host | Only the services: infra/README.md, "Alerts", has a line for each code. The contracts go on without the host, but somebody has to settle within two hours of the bell |
 | 5 to 10 | whoever decides | One plain sentence to the traders on the site or on X, but not while an open market may still have to be voided (see "A void"): what does not work, that open markets are paid by the contract, and when the next word comes. No cause before it is known |
 
+**The guardian's files and the nonce:** a prepared `--close-deposits` may wait in the app. For every other file set the nonce to the one that `launch:batch` prints, or it cannot be executed before the closing (step 7).
+
 All of these work at any time, also while a value is wrong, a proposal is pending, or the RPC refuses to search old blocks: they read only the newest state.
 
 | What happens | Command | Who signs |
@@ -244,7 +255,7 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 | A listed stock's token has made its step (dividend, split) and the day is open | Nothing. **No guardian void after a step**: it would pay the averages, pushed prices included. The day voids by itself at settlement, at the opening prices | |
 | An unscheduled closure becomes known before 9:30 ET | `launch:batch --void <market>[,<market>] --reason "<text>"`. **Tell nobody before it is executed**: see "A void" below | guardian |
 | **Alert: a stock token or its oracle is paused before 9:30 ET** | Void that stock's markets within about three hours: `launch:batch --void <market>[,<market>] --reason "<text>"`, and **tell nobody before it is executed** (see "A void" below). If the pause lasts until the settlement, the day voids at the average of the last hour of trading, and a price that somebody pushed right before the pause would be paid. A guardian void pays the average since the listing instead, in which a short push hardly counts. The sooner, the less a push pays: in the review's test it lost its maker money after ten minutes, one hour and three hours, and gained after eleven. The cost: the stock's day is cancelled, also when the pause would have ended by itself. **Not after a dividend or split step** (has `uiMultiplier` changed, or is a new one announced in `newUIMultiplier`?): then the contract pays the opening prices by itself, and a guardian void would pay the pushed hours | guardian |
-| **Something is wrong with the pool, or deposits must stop** | `launch:batch --close-deposits`. At once nobody but the treasury can deposit. Withdrawals go on, and nobody can stop them. **A waiting proposal that sets the cap opens the pool again** once its hour is over, and anybody can execute it: the tool puts its cancellation into the same file, or says that it needs a second one. `launch:pool` does not say "closed" while such a proposal waits | guardian |
+| **Something is wrong with the pool, or deposits must stop** | `launch:batch --close-deposits`. At once nobody but the treasury can deposit. Withdrawals go on, and nobody can stop them. **A waiting proposal that sets the cap opens the pool again** once its hour is over, and anybody can execute it: the tool puts its cancellation into the same file, or says that it needs a second one. `launch:pool` does not say "closed" while such a proposal waits | guardian; is one prepared in the app, a second signer signs and executes it there |
 | The team wants its money out | 1. `--pause` and `--close-deposits`. Do others have money in the pool? Say on the site that the team leaves, before you sign: they carry every later loss alone. 2. `launch:batch --withdraw now`: as much as the free cash pays at once. 3. Only after 2 was executed: `launch:batch --withdraw all` for the rest, through the queue, paid after the next traded sweep or 24 hours. A file that was made earlier has the old number of shares and fails. **3 is final.** It cannot be taken back. The queue takes no request under 10 USDG | guardian, then treasury |
 | The RPC does not answer | Set the variable to the second provider's URL (`export RPC_4663=...`) and repeat the command | |
 | The owner multisig may be in other hands | Cancel every proposal, pause, close deposits, tell the depositors, take the money out. Whoever has the owner can propose again every time | guardian, treasury |

@@ -42,7 +42,7 @@ import type { ChainConfig } from "./chain-config.ts";
 import { capIn, capProblem, depositLines, stakesOf } from "./deposit-cap.ts";
 import { misplacedFiles, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
-import { closing, outOfOrder } from "./make-batch.ts";
+import { besidePrepared, closing, outOfOrder } from "./make-batch.ts";
 import { dayNeeds, poolAdvice, tradedMarkets } from "./pool-level.ts";
 import { noteProposal, parsePhase, readNoted, strangers, verdict } from "./post-config.ts";
 import { predict } from "./predict.ts";
@@ -800,6 +800,16 @@ describe("deposits of everybody", () => {
     expect(
       outOfOrder({ name: "close-deposits", cancel: [] }, { delay: 0n, pool: EMPTY }, [{ id: ID }]),
     ).toBeNull();
+  });
+
+  test("a prepared closing keeps no other file of the guardian waiting", () => {
+    const [ready, ...more] = besidePrepared("close-deposits", "guardian", 7n);
+    expect(ready).toContain("ONE signer signs it");
+    expect(more).toEqual([]);
+    for (const name of ["pause", "resume", "void", "skip", "cancel"] as const)
+      expect(besidePrepared(name, "guardian", 7n)[0]).toContain("Set the nonce 7 in the app");
+    expect(besidePrepared("fund", "treasury", 7n)).toEqual([]);
+    expect(besidePrepared("cancel", "owner", 7n)).toEqual([]);
   });
 
   test("are not called closed while a proposal waits, or while nobody knows", () => {

@@ -167,7 +167,7 @@ export function linesOf(read: Read, { nonce, version, chain, knowsMultisigs }: S
     if (!chain) lines.push("NOTICE: the nonce was not compared with the chain (RPC_4663)");
     else if (nonce > chain.nonce)
       lines.push(
-        `NOTICE: the Safe's next nonce is ${chain.nonce}, not ${nonce}: something else has to be executed first. Do you know what it is?`,
+        `NOTICE: the Safe's next nonce is ${chain.nonce}, not ${nonce}: something else has to be executed first. Do you know what it is?${role === "guardian" ? ` If it is the prepared --close-deposits: do not wait behind it, set the nonce ${chain.nonce} in the app.` : ""}`,
       );
     if (!isRehearsal)
       lines.push(

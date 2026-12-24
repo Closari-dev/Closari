@@ -311,7 +311,12 @@ describe("what waits in the app", () => {
   });
 
   test("is not the next one, or the chain did not say", () => {
-    expect(shown(read, { ...DAY, nonce: 5n }).join()).toContain("next nonce is 3, not 5");
+    const later = { ...DAY, nonce: 5n };
+    expect(shown(read, later).join()).toContain("next nonce is 3, not 5");
+    expect(shown(read, later).join()).not.toContain("prepared");
+    // The guardian has a --close-deposits ready in the app: a pause must not wait behind it.
+    const pause = readBatchFile(textOf("Closari pause", GUARDIAN, [evil]), RECORD);
+    expect(shown(pause, later).join()).toContain("set the nonce 3 in the app");
     expect(shown(read, { ...DAY, chain: null }).join()).toContain(
       "was not compared with the chain",
     );

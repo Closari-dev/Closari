@@ -48,7 +48,7 @@ test(
     const { lines, failed, log } = await rehearse();
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(21);
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(26);
     expect(lines).toContain("the whole launch went through on a copy of the live chain");
     // The launch's own plan: three markets of 3 USDG, a pool of 100, and the marks of 69 and 60.
     for (const words of [
@@ -153,7 +153,7 @@ test(
     const { lines, failed, log } = await rehearse({ manifest: path, stopAfter: 5 });
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(20);
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(25);
     expect(log).toContain(`owner          ${raw.multisigs.owner.address}`);
     expect(log).toContain("if all 9 traded markets go against it");
     expect(log).toContain("$ bun run launch:batch --budgets launch");
