@@ -44,9 +44,9 @@ contract PoolE2ETest is PoolFixture {
 
         // A second holder gets shares before the day and queues its exit.
         vm.warp(FRI_OPEN - 3 hours);
-        uint256 s2 = _lpDeposit(lp2, 10_000e6);
-        deposited += 10_000e6;
-        assertEq(s2, 10_000e6);
+        uint256 s2 = _lpDeposit(lp2, _scaled(10_000));
+        deposited += _scaled(10_000);
+        assertEq(s2, _scaled(10_000));
         vm.prank(lp2);
         hp.requestWithdraw(s2, lp2);
 
@@ -56,20 +56,20 @@ contract PoolE2ETest is PoolFixture {
 
         LMSRMarket above = LMSRMarket(mk[3]); // +150 bps strike
         vm.prank(alice);
-        above.buy(1, 50e6, type(uint256).max, type(uint64).max, builderA);
+        above.buy(1, _scaled(50), type(uint256).max, type(uint64).max, builderA);
         vm.prank(bob);
-        above.buy(0, 20e6, type(uint256).max, type(uint64).max, address(0));
+        above.buy(0, _scaled(20), type(uint256).max, type(uint64).max, address(0));
         LMSRMarket rg = LMSRMarket(mk[6]); // the three-bucket range
         vm.prank(alice);
-        rg.buy(2, 10e6, type(uint256).max, type(uint64).max, builderA);
+        rg.buy(2, _scaled(10), type(uint256).max, type(uint64).max, builderA);
         assertEq(hp.tradedLiveMarkets(), 2);
         _ledger();
 
         int64 s = above.config().edges[0] + 150_000_000; // $1.50 above the strike, outside every tie band
         _closeAndSettleFri(s);
-        assertEq(above.claim(alice), 50e6);
+        assertEq(above.claim(alice), _scaled(50));
         assertEq(above.claim(bob), 0);
-        assertEq(rg.claim(alice), 10e6);
+        assertEq(rg.claim(alice), _scaled(10));
 
         uint256 tOwed;
         for (uint256 i; i < mk.length; ++i) {
@@ -134,5 +134,12 @@ contract PoolE2ETest is PoolFixture {
         }
         assertEq(factory.dayInfo(address(nvda), MON).refPrice8, s);
         _ledger();
+    }
+}
+
+/// @notice The same with markets of 4 USDG and a pool of 100.
+contract PoolE2ESmallTest is PoolE2ETest {
+    constructor() {
+        (BUDGET, SEED, MAX_BUDGET_BPS) = (4e6, 100e6, 500);
     }
 }

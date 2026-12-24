@@ -63,7 +63,7 @@ contract SplitReferenceTest is ListingRuns {
         assertEq(uint8(plain.split), uint8(ISettlementOracle.VoidReason.NONE), "no split: no void");
         assertEq(plain.ref[0], NVDA_PRICE);
         assertEq(plain.ref[1], MON_PRICE);
-        assertLt(plain.trader, -1_000e6, "NO on every market loses on the right strikes");
+        assertLt(plain.trader, -int256(_scaled(1_000)), "NO on every market loses on the right strikes");
 
         uint256[2][3] memory split = [[uint256(10), 1], [uint256(3), 2], [uint256(1), 2]];
         for (uint256 i; i < split.length; ++i) {
@@ -81,5 +81,12 @@ contract SplitReferenceTest is ListingRuns {
             assertEq(s.trader, plain.trader, string.concat(name, "trader"));
             assertEq(s.pool, plain.pool, string.concat(name, "pool"));
         }
+    }
+}
+
+/// @notice The same with markets of 4 USDG and a pool of 100.
+contract SplitReferenceSmallTest is SplitReferenceTest {
+    constructor() {
+        (BUDGET, SEED, MAX_BUDGET_BPS) = (4e6, 100e6, 500);
     }
 }

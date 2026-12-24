@@ -28,9 +28,10 @@ import {Timelock} from "solady/accounts/Timelock.sol";
 ///         An anvil fork and the live chain 4663 share the chain id, so the chain id cannot tell them apart. The
 ///         guards are the CLOSARI_LOCAL_DEPLOY=true flag plus an `anvil_nodeInfo` RPC probe that only anvil answers.
 ///         The hardcoded keys are anvil's PUBLIC test keys: never fund them on a live chain.
-///         CLOSARI_LOCAL_PROFILE=launch deploys with the launch settings (infra/launch/manifest.example.json): two
-///         strikes and one range at 1.5%, 140 USDG a market, fees 25 / 250 bps, limits 500 / 5,000 / 25, each launch
-///         stock's own volatility, a pool of 5,000 USDG, and a timelock that ends with one hour.
+///         CLOSARI_LOCAL_PROFILE=launch deploys with the launch settings (infra/launch/manifest.example.json): one
+///         market a stock on the price at listing, 3 USDG a market, fees 25 / 250 bps, limits 500 / 5,000 / 25,
+///         bounties of 0.02 and 0.01 USDG, each launch stock's own volatility, a pool of 100 USDG, and a timelock that
+///         ends with one hour.
 contract DeployLocal is Script {
     bytes32 constant MODE = 0x0100000000007821000100000000000000000000000000000000000000000000;
     // anvil default accounts 0, 1, 2 (public test keys)
@@ -43,9 +44,12 @@ contract DeployLocal is Script {
     uint256 constant POOL_SEED = 300_000e6; // 2,000 USDG budgets at 0.75% need 266,667 USDG
     uint256 constant CLSR_SUPPLY = 1_000_000_000e18; // a local figure: the real supply is a deploy-time decision
     uint96 constant BUDGET = 2_000e6;
-    uint256 constant LAUNCH_POOL_SEED = 5_000e6;
-    uint96 constant LAUNCH_BUDGET = 140e6;
+    uint256 constant LAUNCH_POOL_SEED = 100e6;
+    uint96 constant LAUNCH_BUDGET = 3e6;
     uint256 constant LAUNCH_DELAY = 3_600;
+    uint96 constant LAUNCH_CLOSE_BOUNTY = 20_000; // 0.02 USDG
+    uint96 constant LAUNCH_BATCH_BOUNTY = 10_000;
+    uint96 constant LAUNCH_LISTING_BOUNTY = 10_000;
 
     bool internal launch;
     uint96 internal budget = BUDGET;
@@ -96,7 +100,7 @@ contract DeployLocal is Script {
         address[] memory markets = dep.factory.listDay(dep.nvda, dayId); // the reference: the feed's round
         vm.stopBroadcast();
 
-        require(markets.length == (launch ? 3 : 7), "markets per day");
+        require(markets.length == (launch ? 1 : 7), "markets per day");
         uint256 funded;
         for (uint256 i; i < markets.length; ++i) {
             if (markets[i] == address(0)) continue; // skipped by the factory
@@ -118,17 +122,19 @@ contract DeployLocal is Script {
         (launch, budget, poolSeed) = (true, LAUNCH_BUDGET, LAUNCH_POOL_SEED);
     }
 
-    /// @dev Local chain only: buy 10 shares and sell 5 on market 0; the trade marks the pool.
+    /// @dev Local chain only: buy 10 shares (1 in the launch profile's small market) and sell half on market 0; the
+    ///      trade marks the pool.
     function _smokeTrade(Deployed memory dep, address deployer, address[] memory markets) internal {
         MockUSDG usdg = MockUSDG(dep.usdg);
         LMSRMarket m0 = LMSRMarket(markets[0]);
+        uint256 sh = launch ? 1e6 : 10e6;
         vm.startBroadcast(DEPLOYER_PK);
         usdg.mint(deployer, 1_000e6);
         usdg.approve(address(m0), type(uint256).max);
-        m0.buy(1, 10e6, type(uint256).max, type(uint64).max, address(0));
-        m0.sell(1, 5e6, 0, type(uint64).max, address(0));
+        m0.buy(1, sh, type(uint256).max, type(uint64).max, address(0));
+        m0.sell(1, sh / 2, 0, type(uint64).max, address(0));
         vm.stopBroadcast();
-        require(m0.shares(deployer, 1) == 5e6, "smoke trade");
+        require(m0.shares(deployer, 1) == sh / 2, "smoke trade");
         require(dep.pool.tradedLiveMarkets() == 1, "the trade marked the pool");
         console2.log("smoke trade ok, market0 cash", m0.cash());
     }
@@ -226,22 +232,36 @@ contract DeployLocal is Script {
             _extraLocalTokens(dep);
         }
 
+        (uint96 closeBounty, uint96 batchBounty) = _bounties();
         _viaTimelock(
-            dep.timelock, address(dep.oracle), abi.encodeCall(SettlementOracle.setBounties, (2e6, 1e6)), "bounties"
+            dep.timelock,
+            address(dep.oracle),
+            abi.encodeCall(SettlementOracle.setBounties, (closeBounty, batchBounty)),
+            "bounties"
         );
         uint256[3] memory tiers = [uint256(1_000e18), 10_000e18, 100_000e18];
         _viaTimelock(dep.timelock, address(dep.staking), abi.encodeCall(ClsrStaking.setTiers, (tiers)), "tiers");
         if (launch) _launchSettings(dep);
     }
 
-    /// @dev What the launch manifest changes. The bounties above and the factory's listing bounty have its values
-    ///      already. The delay comes last: every later change waits for it.
+    function _bounties() internal view returns (uint96 closeBounty, uint96 batchBounty) {
+        return launch ? (LAUNCH_CLOSE_BOUNTY, LAUNCH_BATCH_BOUNTY) : (uint96(2e6), uint96(1e6));
+    }
+
+    /// @dev What the launch manifest changes. The delay comes last: every later change waits for it.
     function _launchSettings(Deployed memory dep) internal {
         address factory = address(dep.factory);
-        int16[] memory levels = new int16[](2);
-        (levels[0], levels[1]) = (-150, 150);
         _viaTimelock(
-            dep.timelock, factory, abi.encodeCall(MarketFactory.setTemplate, (levels, levels)), "launch template"
+            dep.timelock,
+            factory,
+            abi.encodeCall(MarketFactory.setTemplate, (new int16[](1), new int16[](0))), // one strike, at the price
+            "launch template"
+        );
+        _viaTimelock(
+            dep.timelock,
+            factory,
+            abi.encodeCall(MarketFactory.setListingBounty, (LAUNCH_LISTING_BOUNTY)),
+            "launch listing bounty"
         );
         _viaTimelock(dep.timelock, factory, abi.encodeCall(MarketFactory.setFees, (25, 250)), "launch fees");
         _viaTimelock(
@@ -294,7 +314,8 @@ contract DeployLocal is Script {
         require(dep.clsr.balanceOf(multisig) == CLSR_SUPPLY, "CLSR to the distribution multisig");
         require(dep.staking.tiers()[0] == 1_000e18, "staking tiers");
         (uint96 cb, uint96 bb) = dep.oracle.bounties();
-        require(cb == 2e6 && bb == 1e6, "bounties set");
+        (uint96 closeBounty, uint96 batchBounty) = _bounties();
+        require(cb == closeBounty && bb == batchBounty, "bounties set");
         require(dep.timelock.minDelay() == (launch ? LAUNCH_DELAY : 0), "timelock delay");
     }
 

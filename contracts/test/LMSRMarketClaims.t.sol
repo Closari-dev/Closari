@@ -16,9 +16,9 @@ contract LMSRMarketClaimsTest is MarketFixture {
     function setUp() public override {
         super.setUp();
         m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
-        _buy(m, alice, 1, 100e6);
-        _buy(m, bob, 0, 50e6);
-        _buy(m, carol, 1, 30e6);
+        _buy(m, alice, 1, _scaled(100));
+        _buy(m, bob, 0, _scaled(50));
+        _buy(m, carol, 1, _scaled(30));
     }
 
     function _resolveYes() internal {
@@ -46,17 +46,17 @@ contract LMSRMarketClaimsTest is MarketFixture {
 
     function test_claim_resolved() public {
         _resolveYes();
-        assertEq(m.claimable(alice), 100e6);
+        assertEq(m.claimable(alice), _scaled(100));
         uint256 before = usdg.balanceOf(alice);
         vm.expectEmit(true, false, false, true, address(m));
-        emit ILMSRMarket.Claimed(alice, 100e6);
+        emit ILMSRMarket.Claimed(alice, _scaled(100));
         vm.prank(bob); // anyone may call; alice is paid
-        assertEq(m.claim(alice), 100e6);
-        assertEq(usdg.balanceOf(alice) - before, 100e6);
+        assertEq(m.claim(alice), _scaled(100));
+        assertEq(usdg.balanceOf(alice) - before, _scaled(100));
         assertEq(m.claim(alice), 0); // once
         assertEq(m.claim(bob), 0); // nothing owed, no event
         assertEq(m.claimable(alice), 0);
-        assertEq(m.paidOut(), 100e6);
+        assertEq(m.paidOut(), _scaled(100));
     }
 
     function test_claim_voided_refundsFees() public {
@@ -64,7 +64,7 @@ contract LMSRMarketClaimsTest is MarketFixture {
         assertGt(fees, 0);
         _void();
         (,, uint256[] memory v) = m.finalInfo();
-        uint256 expected = 100e6 * v[1] / 1e18 + fees;
+        uint256 expected = _scaled(100) * v[1] / 1e18 + fees;
         uint256 escrow = m.feeEscrow();
         assertEq(m.claimable(alice), expected);
         assertEq(m.claim(alice), expected);
@@ -76,13 +76,13 @@ contract LMSRMarketClaimsTest is MarketFixture {
         _resolveYes();
         usdg.setFrozen(alice, true);
         vm.expectEmit(true, false, false, true, address(m));
-        emit ILMSRMarket.ClaimDeferred(alice, 100e6);
+        emit ILMSRMarket.ClaimDeferred(alice, _scaled(100));
         m.claimMany(_addrs(alice, carol));
-        assertEq(m.claimable(alice), 100e6); // still owed
+        assertEq(m.claimable(alice), _scaled(100)); // still owed
         assertEq(m.claimable(carol), 0);
-        assertEq(m.paidOut(), 30e6);
+        assertEq(m.paidOut(), _scaled(30));
         usdg.setFrozen(alice, false);
-        assertEq(m.claim(alice), 100e6);
+        assertEq(m.claim(alice), _scaled(100));
     }
 
     /// @dev A token whose `transfer` returns malformed data must defer the claim, never revert it.
@@ -97,9 +97,9 @@ contract LMSRMarketClaimsTest is MarketFixture {
         for (uint256 i; i < modes.length; ++i) {
             _malformedTransfer(modes[i]);
             vm.expectEmit(true, false, false, true, address(m));
-            emit ILMSRMarket.ClaimDeferred(alice, 100e6);
+            emit ILMSRMarket.ClaimDeferred(alice, _scaled(100));
             assertEq(m.claim(alice), 0);
-            assertEq(m.claimable(alice), 100e6); // still owed
+            assertEq(m.claimable(alice), _scaled(100)); // still owed
             assertEq(m.paidOut(), 0);
         }
     }
@@ -108,16 +108,16 @@ contract LMSRMarketClaimsTest is MarketFixture {
         _resolveYes();
         _malformedTransfer(2);
         vm.expectEmit(true, false, false, true, address(m));
-        emit ILMSRMarket.ClaimDeferred(alice, 100e6);
+        emit ILMSRMarket.ClaimDeferred(alice, _scaled(100));
         m.claimMany(_addrs(alice, carol)); // must not revert
-        assertEq(m.claimable(alice), 100e6);
-        assertEq(m.claimable(carol), 30e6);
+        assertEq(m.claimable(alice), _scaled(100));
+        assertEq(m.claimable(carol), _scaled(30));
         // a healthy token pays everyone afterwards: restore the mode to "returns nothing" (accepted)
         vm.store(address(usdg), bytes32(0), bytes32(uint256(0)));
         m.claimMany(_addrs(alice, carol));
         assertEq(m.claimable(alice), 0);
         assertEq(m.claimable(carol), 0);
-        assertEq(m.paidOut(), 130e6);
+        assertEq(m.paidOut(), _scaled(130));
     }
 
     function test_claim_pausedToken_deferred_stateUnchanged() public {
@@ -141,14 +141,14 @@ contract LMSRMarketClaimsTest is MarketFixture {
         m.sweep();
         (uint256 budget, uint256 returned, uint256 lastWorst, uint256 lastBest) = pool.swept(address(m));
         assertEq(budget, BUDGET);
-        assertEq(returned, cash - 130e6); // winning (YES) shares: 100 + 30
-        assertEq(lastWorst, cash - 130e6); // max trader liability is YES
-        assertEq(lastBest, cash - 50e6); // min is NO
+        assertEq(returned, cash - _scaled(130)); // winning (YES) shares: 100 + 30
+        assertEq(lastWorst, cash - _scaled(130)); // max trader liability is YES
+        assertEq(lastBest, cash - _scaled(50)); // min is NO
         assertEq(usdg.balanceOf(address(pool)), returned);
         vm.expectRevert(ILMSRMarket.AlreadySwept.selector);
         m.sweep();
-        assertEq(m.claim(alice), 100e6); // claims still succeed after the sweep
-        assertEq(m.claim(carol), 30e6);
+        assertEq(m.claim(alice), _scaled(100)); // claims still succeed after the sweep
+        assertEq(m.claim(carol), _scaled(30));
     }
 
     function test_sweep_voided_thenEveryClaimSucceeds() public {
@@ -191,7 +191,7 @@ contract LMSRMarketClaimsTest is MarketFixture {
         assertEq(m.feeEscrow(), 0);
         vm.prank(router);
         assertEq(m.pullFees(), 0);
-        uint256 expectedReturn = m.cash() - 130e6;
+        uint256 expectedReturn = m.cash() - _scaled(130);
         vm.expectEmit(false, false, false, true, address(m));
         emit ILMSRMarket.Swept(expectedReturn, escrow);
         m.sweep();
@@ -202,5 +202,12 @@ contract LMSRMarketClaimsTest is MarketFixture {
         vm.prank(router);
         vm.expectRevert(ILMSRMarket.NotResolved.selector);
         m.pullFees();
+    }
+}
+
+/// @notice The same with markets of 4 USDG.
+contract LMSRMarketClaimsSmallTest is LMSRMarketClaimsTest {
+    constructor() {
+        BUDGET = 4e6;
     }
 }

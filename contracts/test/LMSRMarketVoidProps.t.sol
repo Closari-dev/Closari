@@ -13,6 +13,9 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
     uint8 internal constant CORP_ACTION = 4;
     uint8 internal constant GUARDIAN = 9;
     uint256 internal constant FUNDS = 10_000_000e6;
+    /// @dev The budgets of the corporate-action fuzz test. A prior of 2% needs 3.92 USDG for b = 1 share.
+    uint96 internal lowBudget = 600e6;
+    uint96 internal highBudget = 20_000e6;
 
     function _actors(LMSRMarket m, uint256 k, string memory tag) internal returns (address[] memory a) {
         a = new address[](k);
@@ -51,7 +54,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
     }
 
     function test_void_washCycle_noDrain() public {
-        LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), 1_000e6);
+        LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET / 2);
         address[] memory w = _actors(m, 3, "wash");
         uint256 d = m.config().bWad / 1e12;
         uint256 start = _balances(w);
@@ -66,12 +69,12 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
         assertLe(_balances(w), start, "the attackers profit from a void");
         m.sweep();
         (, uint256 returned,,) = pool.swept(address(m));
-        assertGe(returned, 1_000e6, "the pool loses on a balanced void");
+        assertGe(returned, BUDGET / 2, "the pool loses on a balanced void");
     }
 
     function test_void_netPaidRule_isDrainable() public {
         // Reference implementation of the REJECTED rule (refund each account's net USDG paid), test folder only.
-        LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), 1_000e6);
+        LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET / 2);
         address[] memory w = _actors(m, 3, "netpaid");
         uint256 d = m.config().bWad / 1e12;
         int256[3] memory net;
@@ -88,29 +91,43 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
         assertGt(refunds, m.cash() + m.feeEscrow(), "the net-paid rule must owe more than the market holds");
     }
 
-    function _randomTrades(LMSRMarket m, address[] memory a, uint256 seed, uint256 count) internal {
-        _randomTrades(m, a, seed, count, address(0));
+    function _randomTrades(LMSRMarket m, address[] memory a, uint256 seed, uint256 count)
+        internal
+        returns (uint256[2] memory tally)
+    {
+        return _randomTrades(m, a, seed, count, address(0));
     }
 
-    /// @dev One trade in two names builder `bd`.
-    function _randomTrades(LMSRMarket m, address[] memory a, uint256 seed, uint256 count, address bd) internal {
+    /// @dev Answers the trades tried and done. One trade in two names builder `bd`. Orders go from one base unit to
+    ///      b / 5, whatever the market's size.
+    function _randomTrades(LMSRMarket m, address[] memory a, uint256 seed, uint256 count, address bd)
+        internal
+        returns (uint256[2] memory tally)
+    {
         uint8 n = m.config().n;
+        uint256 most = m.config().bWad / 5e12;
         for (uint256 k; k < count; ++k) {
             uint256 r = uint256(keccak256(abi.encode(seed, k)));
             uint256 t = block.timestamp + (r % 600);
             vm.warp(t < HALT ? t : HALT - 1);
             address who = a[(r >> 8) % a.length];
             uint8 o = uint8((r >> 16) % n);
-            uint256 sh = 1e6 + (r >> 24) % 500e6;
+            uint256 sh = 1 + (r >> 24) % most;
             address by = (r >> 72) % 2 == 0 ? bd : address(0);
             if ((r >> 64) % 3 != 0) {
+                ++tally[0];
                 vm.prank(who);
-                try m.buy(o, sh, type(uint256).max, type(uint64).max, by) {} catch {}
+                try m.buy(o, sh, type(uint256).max, type(uint64).max, by) {
+                    ++tally[1];
+                } catch {}
             } else {
                 uint256 held = m.shares(who, o);
                 if (held == 0) continue;
+                ++tally[0];
                 vm.prank(who);
-                try m.sell(o, 1 + sh % held, 0, type(uint64).max, by) {} catch {}
+                try m.sell(o, 1 + sh % held, 0, type(uint64).max, by) {
+                    ++tally[1];
+                } catch {}
             }
         }
     }
@@ -184,7 +201,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
     /// forge-config: release.fuzz.runs = 100000
     function testFuzz_corpAction_poolKeepsItsBudget(uint256 seed, uint8 outcomes, uint96 budget, uint16 cut) public {
         uint256 n = bound(outcomes, 2, 8);
-        budget = uint96(bound(budget, 600e6, 20_000e6));
+        budget = uint96(bound(budget, lowBudget, highBudget));
         uint256[] memory prior = _randomPrior(seed, n);
         IMarketFactory.Kind kind = n == 2 ? IMarketFactory.Kind.ABOVE : IMarketFactory.Kind.RANGE;
         LMSRMarket m = _market(kind, prior, budget);
@@ -253,7 +270,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
         for (uint256 i; i < 6; ++i) {
             vm.warp(CREATED);
             LMSRMarket m = _market(IMarketFactory.Kind.ABOVE, _uniform(2), BUDGET);
-            _buy(m, bob, 1, 500e6);
+            _buy(m, bob, 1, _scaled(500));
             vm.warp(HALT);
             uint256 last = m.prices()[1];
             vm.prank(oracle);
@@ -287,5 +304,31 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
         m.voidMarket(GUARDIAN);
         (,, uint256[] memory v) = m.finalInfo();
         assertLe(v[1] - 5e17, uint256(60) * 1e18 / 20_000, "moves v by at most pushDuration / lifetime");
+    }
+
+    /// The void properties say something only if the random trades happen. Forty campaigns of 60 steps, half with four
+    /// even outcomes and half with eight uneven ones.
+    function test_randomTrades_mostSucceed() public {
+        uint256 tried;
+        uint256 done;
+        for (uint256 i; i < 40; ++i) {
+            vm.warp(CREATED);
+            uint256[] memory prior = i % 2 == 0 ? _uniform(4) : _randomPrior(i, 8);
+            LMSRMarket m = _market(IMarketFactory.Kind.RANGE, prior, BUDGET);
+            uint256[2] memory tally = _randomTrades(m, _actors(m, 6, "rt"), i, 60);
+            (tried, done) = (tried + tally[0], done + tally[1]);
+        }
+        emit log_named_uint("tried", tried);
+        emit log_named_uint("done", done);
+        assertGt(done * 10, tried * 8, "more than eight in ten");
+    }
+}
+
+/// @notice The same with markets of 4 USDG, and budgets of 4 to 140 USDG for a corporate action.
+/// forge-config: default.fuzz.runs = 500
+/// forge-config: release.fuzz.runs = 100000
+contract LMSRMarketVoidPropsSmallTest is LMSRMarketVoidPropsTest {
+    constructor() {
+        (BUDGET, lowBudget, highBudget) = (4e6, 4e6, 140e6);
     }
 }
