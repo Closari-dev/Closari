@@ -111,12 +111,13 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C35 | Listing ends at the open | `listDay` reverts `TooLate` from the session's `openTs` on. Since 2026-12-23 one hour earlier (C37) | M1 §4.4 check 4 (until 70 minutes before the close); final review of M8s, N3 |
 | C36 | Trading ends at the open | `haltTs = openTs` (9:30 ET) for every market, early-close days included. The fee ramp is 9:00 to 9:30 ET and the void average 8:30 to 9:30 ET. The late-hour cap is gone. §8.1 | 10 minutes before the close (M1 §4.4, M2 §6) until 2026-12-23; launch decision |
 | C37 | No listing in the last hour before the halt | `listDay` reverts `TooLate` when `block.timestamp + 3,600 ≥ openTs` (`NO_LISTING_BEFORE_HALT`). Replaces C35's cutoff | launch decision, 2026-12-23 |
-| C38 | One depositor | Only `HousePool.depositor()` may deposit, as `msg.sender` of `deposit` or as `from` of `depositWithAuthorization`; everybody else gets `NotDepositor`. It is a constructor argument and cannot be changed. The team funds the pool. Shares, exits and the queue stay as they were | M7 §3.4 (anyone); launch decision, 2026-12-23 |
-| C39 | Budget cap | The hard cap of `maxBudgetBps` is 500 (one market may take up to 5% of the pool). It holds for a pool that its own team funds: a pool open to others must not use this version's limits without a new decision | M7 §3.1 (200); launch decision, 2026-12-23 |
+| C38 | One depositor (until C44 opened the pool) | Only `HousePool.depositor()` may deposit, as `msg.sender` of `deposit` or as `from` of `depositWithAuthorization`; everybody else gets `NotDepositor`. It is a constructor argument and cannot be changed. The team funds the pool. Shares, exits and the queue stay as they were | M7 §3.4 (anyone); launch decision, 2026-12-23 |
+| C39 | Budget cap | The hard cap of `maxBudgetBps` is 500 (one market may take up to 5% of the pool). It holds for a pool that its own team funds: a pool open to others must not use this version's limits without a new decision, which C44 is | M7 §3.1 (200); launch decision, 2026-12-23 |
 | C40 | USDG sent by a plain transfer | `HousePool.bookTransfer()`, for the depositor only, books it as the pool's cash and mints no shares. It needs at least 1e6 shares (`TooFewShares`) and something to book (`ZeroAmount`). The team always leaves at least 1,000,000 shares in the pool. §8.1 | such USDG was lost; launch decision, 2026-12-23 |
 | C41 | Void prices of a corporate action | `CORP_ACTION` pays every share its market's opening price (`priorWad`), with the fees back. Every other reason pays what it paid (a tie follows since C43). §8.2 | M3 §5 (the averages of the hour before the halt); audit of 2026-12-23, M-1; decided by the user the same day |
 | C42 | The smallest market | `Constants.B_MIN` is 1 share (1e6 base units), so a market opens from a budget of 0.70 USDG at even prices and 3.92 USDG at the 2% floor. Nothing else in the contracts changes. It lets a pool of 100 USDG open one market for each of three stocks. §8.3 | 100 shares (M2 §2) until 2026-12-24; decided by the user that day |
 | C43 | Void prices of a tie | `TIE_ZONE` pays every share its market's opening price (`priorWad`), with the fees back, like C41. `ORACLE_PAUSED`, `NO_PRICE`, `BAD_PRICE` and `STALE` keep the averages of the hour before the halt, `GUARDIAN` those of the whole life. §8.2 | the averages (M3 §5) until 2026-12-24; review of the small-pool version, M-1; decided by the user the same day |
+| C44 | Everybody may deposit, up to a cap | `HousePool.depositCap`, 0 at the deployment: closed. Anybody but `depositor` may deposit while the pool's value for deposits, theirs included, is within the cap and somebody holds shares. The timelock sets it, the guardian can only close it. Withdrawals never depend on it. A queued request is worth 10 USDG or more. Launch: 10,000 USDG for the whole pool. The hard caps of C39 stay; the launch setting for all open markets is 2,000 bps. §8.4 | C38 (the team only) from 2026-12-23 to 2026-12-24; user decision |
 
 ## 4. The close rule
 
@@ -455,7 +456,7 @@ calendar are unchanged.
   thrown.
 - **Early-close days** have the same trading hours. The keeper leaves them out unless `LIST_EARLY_CLOSE=true`, as before.
 
-**Who funds the pool (C38).** The Closari team. `HousePool.depositor()` is set at deployment, for good. What else reaches
+**Who funds the pool (C38).** The Closari team, and since C44 (§8.4) others as well. This is how it was until then: `HousePool.depositor()` is set at deployment, for good. What else reaches
 the pool mints no shares: fees (`addFees`, from the router only), what a swept market returns, and USDG sent to the
 address by a plain transfer, which counts only once the depositor books it (C40). The depositor may name any receiver for its shares, and shares can be transferred, so
 others can hold shares, but nobody else can put money in.
@@ -487,7 +488,8 @@ others can hold shares, but nobody else can put money in.
 market can lose is its budget, whatever the pool's size (M2 §3), so the cap decides how large the pool must be, not
 whether it can pay: with the limits at 500 and 5,000, a pool lists a whole day while it holds at least 20 budgets and
 twice what the day takes. A bad day can take up to half of such a pool. That is the team's own money here. It would not be right for a pool that takes other people's
-money, which is why the limits of this version must not be used for one without a new decision.
+money, which is why the limits of this version must not be used for one without a new decision. That decision is C44: the
+hard caps stay, the setting for all open markets goes down to 20%.
 
 ### 8.2 A corporate action and a tie pay the opening prices (C41, C43)
 
@@ -587,6 +589,47 @@ to 0.98. The quote shows the price before every trade.
 
 **Larger markets work as before.** The suites run at both sizes: 2,000 USDG a market with a pool of 300,000, and 3 to 5 USDG
 with a pool of 100. `test/SmallPool.t.sol` runs the launch as it is configured.
+
+### 8.4 Everybody may deposit, up to a cap (C44)
+
+**Who.** The team starts the pool with 100 USDG. `depositor`, the treasury, keeps its place: no limit, and the only one for
+`bookTransfer`. Since the opening anybody else can deposit as well, by `deposit` or by a signed authorization that anybody
+may relay. The contract does not know countries: the site and the API refuse blocked ones, a direct call does not pass them.
+
+- **The cap** is held against `navDeposit`, the pool's best case, with the new deposit in it. Open trades raise that value,
+  so they can only make the room smaller for an evening. One depositor can fill the cap alone. Over it: `DepositCapReached`.
+- **Closed** is a cap of 0, as after the deployment: `NotDepositor`. The guardian closes at once (`closeDeposits`), the
+  timelock opens. A proposal that sets the cap and still waits when the guardian closes opens deposits again when anybody
+  executes it. So the guardian cancels it too.
+- **A pool without a holder**, with no shares or only the 1,000 dead ones, takes the depositor's money first. If the team
+  leaves and others stay, the pool goes on for them.
+- **The price.** A deposit pays the best case of the open markets, an instant exit gets the worst case, the queue is paid
+  only when no traded market is open, and nobody can deposit from 9:00 ET until the last traded sweep. So nobody comes in
+  before a sweep that is known to be good, or leaves before one that is known to be bad, at the cost of the others. In and
+  out again never pays. A late depositor shares in the evening's base fee, and in the day's risk. Whoever pushes prices
+  makes a deposit dear for that moment, and gains by it when they hold shares themselves. So every surface sets `minShares`
+  from `navInstant`.
+- **Getting out.** Nobody can stop withdrawals: not by closing deposits, not by pausing the listing, not in the deposit
+  freeze. Only USDG's issuer can, by a pause or a freeze of the pool's address.
+  - `withdrawInstant` pays at once, less 0.25%, from the free cash that the queue does not need. In the evening, between the
+    last sweep and the next listing, it works for every holder outside the queue, all at the same time, down to the smallest.
+  - While markets hold budgets it can fail: when others have queued so much that no free cash is left. The queue ranks
+    first. Then the rest waits for the sweeps of that day; over a weekend that is until Monday evening. With 9 USDG in the
+    markets this needs a queue of nearly the whole pool.
+  - `requestWithdraw` takes 10 USDG or more by the worst case, `RequestTooSmall` below. The factory lists no day while a due
+    request waits, and requests are paid strictly in order, so dust would hold up the listing and use the keeper's gas. There
+    is no exception for a whole balance, which could be spread over many addresses. The cap bounds the number: 1,000 a day
+    at 10,000 USDG. A higher cap raises it in proportion.
+- **What a day can take.** The budgets, 9 USDG at the launch, whatever the pool's size. The hard caps stay at 5% a market
+  and 50% for all, because 3 USDG are 3% of the first 100 and a lost cent would stop a pool that is held at 3%. The launch
+  sets all open markets to 20% (`maxReservedBps` 2,000). That holds at the listing: a day is listed only if its budgets are
+  a fifth of the pool or less. If others leave afterwards, the same 9 USDG fall on those who stay. The last holder with 20
+  USDG could lose nearly half.
+- **What the owner can change.** Budgets, limits within the hard caps, price feeds and the cap, one hour after a public
+  proposal during the launch and 48 hours after it later. One hour is short for a depositor who does not watch. Every
+  surface says so.
+- **USDG sent by a plain transfer** can be seen before it is booked. Whoever deposits in between shares in it. The team never
+  funds the pool that way. If it happened, deposits are closed first, and it is booked only if nobody came in.
 
 ## 9. Contract changes
 

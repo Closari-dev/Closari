@@ -1,7 +1,7 @@
 {
   "tree": "25e0f05994677f31b586b41afd2f2f870613e309",
   "reviewedTree": "25e0f05994677f31b586b41afd2f2f870613e309",
-  "review": "pending: the tree before this one was approved on 2026-12-24; its change, deposits by everybody up to a cap, was not reviewed yet",
+  "review": "first internal review of 2026-12-24: approved, all 13 code hashes match its own build. A second internal review by a fresh reader is pending. Neither replaces an outside audit",
   "sourcesSha256": "2ee69c517b1070db6c18deab97ba737d02b8dd5cdb60c2641ad5a597a219dd0a",
   "history": [
     {
