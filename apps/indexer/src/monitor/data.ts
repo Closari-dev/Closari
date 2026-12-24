@@ -176,7 +176,8 @@ const q = async <T>(ix: IndexerCtx, s: ReturnType<typeof dsql>) =>
   (await ix.db.execute(s)) as unknown as T[];
 
 /** Per trading day: final and voided close prices. A day counts once every listing of it is final, or once it is past
- *  the bell plus 30 minutes (`now`, unix seconds): a day half settled would read as a low void rate. */
+ *  the bell plus 30 minutes (`now`, unix seconds): a day half settled would read as a low void rate.
+ *  A tie is no void here (KILL_CRITERIA): it voids a market, and the stock's day has a price, so its day_void is 0. */
 export async function dayVoidData(ix: IndexerCtx, now: number): Promise<DayVoids[]> {
   const rows = await q<{ day_id: number; finals: string; voided: string }>(
     ix,

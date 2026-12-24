@@ -35,6 +35,14 @@ export class TxInFlight extends Error {
     this.name = "TxInFlight";
   }
 }
+/** What the transaction may cost would take the wallet below what is kept for settling: it is not sent. */
+export class ReserveError extends Error {
+  constructor() {
+    super("the wallet keeps the rest for settling");
+    this.name = "ReserveError";
+  }
+}
+
 /** MAX_FEE_GWEI is below what the next block can ask: a transaction sent now could be stuck from the start. */
 export class FeeCapError extends Error {
   constructor() {
@@ -105,6 +113,7 @@ type Loose = {
   estimateGas(p: Record<string, unknown>): Promise<bigint>;
   getBlock(): Promise<{ baseFeePerGas: bigint | null }>;
   estimateMaxPriorityFeePerGas(): Promise<bigint>;
+  getBalance(p: { address: Address }): Promise<bigint>;
   getTransactionCount(p: { address: Address; blockTag: "latest" | "pending" }): Promise<number>;
   getTransaction(p: { hash: Hex }): Promise<unknown>;
   getTransactionReceipt(p: { hash: Hex }): Promise<Omit<Receipt, "hash">>;
@@ -143,8 +152,8 @@ export class TxSender {
   }
 
   /** Simulates, prices, signs and sends a call, then waits for its receipt: at most TX_TIMEOUT_SECONDS, and not past
-   *  `deadline`. Throws the revert, what the node refused it for, or TxInFlight when it is out without a receipt. */
-  async send(call: Call, action: Action | null, deadline: number): Promise<Receipt> {
+   *  `deadline`. `keep`: what must be left in the wallet even at the full gas limit and the most that is offered. Throws the revert, what the node refused it for, or TxInFlight when it is out without a receipt. */
+  async send(call: Call, action: Action | null, deadline: number, keep?: bigint): Promise<Receipt> {
     if (this.pending) throw new TxInFlight();
     await this.simulate(call);
     const gas = await this.gasFor(call);
@@ -154,6 +163,10 @@ export class TxSender {
       throw new FeeCapError();
     }
     const fees = this.withinCap(market);
+    if (keep !== undefined) {
+      const { address } = this.d.clients.account;
+      if ((await this.c.getBalance({ address })) < keep + gas * fees.max) throw new ReserveError();
+    }
     const nonce = await this.freeNonce();
     const now = Date.now();
     const p: Pending = {

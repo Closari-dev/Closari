@@ -4,7 +4,7 @@
 // `site:e2e:real` runs the same tests against the M5a indexer and API (real-stack.ts). Its /__control switches
 // use the real mechanisms (a trusted country header, the relay's database pause flag, an API restart with a
 // fee cap below the base fee), so every test runs in both modes; where the real stack differs, the test says so.
-import { settlement } from "@closari/core";
+import { lMSRMarketAbi, settlement } from "@closari/core";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   type Address,
@@ -18,6 +18,8 @@ import {
 } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
+import { exactUsdg, formatShares, formatUsdg } from "../../src/live/format.ts";
+import { base, SIZE, SMALL } from "./template.ts";
 import { installCspListener, installWallet } from "./wallet-shim.ts";
 
 const RPC = "http://127.0.0.1:18701";
@@ -50,14 +52,15 @@ const claimableAbi = parseAbi(["function claimable(address account) view returns
 
 type Market = { address: Address; ticker: string; kind: string; edges8: string[]; token: Address };
 
-/** The market that a ticker's terminal opens: its +1.5% strike (the fourth of six ABOVE strikes, ascending). */
+/** The market that a ticker's terminal opens: the launch's one market, or the +1.5% strike (the fourth of six ABOVE
+ *  strikes, ascending). */
 async function strikeOf(ticker: string): Promise<Market> {
   // The real API lists every indexed day (the settled day too): DATE's markets only.
   const res = await fetch(`${API}/v1/markets?ticker=${ticker}&kind=ABOVE&date=${DATE}`);
   const list = ((await res.json()) as { data: Market[] }).data;
   list.sort((a, b) => Number(BigInt(a.edges8[0] ?? 0) - BigInt(b.edges8[0] ?? 0)));
-  expect(list).toHaveLength(6);
-  return list[3] as Market;
+  expect(list).toHaveLength(SMALL ? 1 : 6);
+  return list[SMALL ? 0 : 3] as Market;
 }
 const nvdaStrike = () => strikeOf("NVDA");
 
@@ -169,7 +172,7 @@ async function reviewBuy(page: Page, shares: string): Promise<void> {
   await review.click();
 }
 
-const review = (page: Page) => page.getByRole("dialog", { name: /^(Buy|Sell) \d+ shares$/ });
+const review = (page: Page) => page.getByRole("dialog", { name: /^(Buy|Sell) [\d.,]+ shares$/ });
 
 test("1. the paper desk in a live build makes no request to anvil or the API", async ({ page }) => {
   const urls: string[] = [];
@@ -343,7 +346,7 @@ test("2d. a burst of somebody's trades: on the chart from the stream, with hardl
           address: market,
           abi: buyAbi,
           functionName: "buy",
-          args: [1, SHARE, 2n * SHARE, deadline, "0x0000000000000000000000000000000000000000"],
+          args: [1, SIZE.other, 2n * SHARE, deadline, "0x0000000000000000000000000000000000000000"],
           nonce: nonce++,
           // Fixed: anvil's estimate for a buy can fall short (chain-setup.ts).
           gas: 900_000n,
@@ -414,7 +417,7 @@ test("2f. no quote for now (429): the ticket keeps its last one and says so; the
   await openTerminal(page);
   const t = ticket(page);
   await t.getByRole("button", { name: /^Yes/ }).click();
-  await t.getByLabel("Shares to buy").fill("10");
+  await t.getByLabel("Shares to buy").fill(SIZE.buy);
   const cta = t.getByRole("button", { name: "Review buy" });
   await expect(cta).toBeEnabled({ timeout: 30_000 });
   await expect(t.getByText(/Quote at block \d+$/)).toBeVisible();
@@ -487,18 +490,18 @@ test("2g. the API is behind a buy: the shares can be sold at once, and the posit
   await page.goto("/terminal/tsla");
   await connect(page);
   const t = ticket(page);
-  await reviewBuy(page, "10");
+  await reviewBuy(page, SIZE.buy);
   await expect.poll(() => before).toContain('"positions"');
   behind = true;
   await review(page).getByRole("button", { name: "Confirm buy" }).click();
-  await expect(t).toContainText("Bought 10 Yes shares.", { timeout: 60_000 });
+  await expect(t).toContainText(`Bought ${SIZE.buy} Yes shares.`, { timeout: 60_000 });
 
   // The chain says what can be sold.
   await t.getByRole("button", { name: "Sell", exact: true }).click();
   await t.getByRole("button", { name: /^Yes/ }).click();
-  await t.getByLabel("Shares to sell").fill("4");
+  await t.getByLabel("Shares to sell").fill(SIZE.part);
   await expect(t.getByRole("button", { name: "Review sell" })).toBeEnabled({ timeout: 15_000 });
-  await expect(t.locator(".ticket-balance")).toContainText("10 shares");
+  await expect(t.locator(".ticket-balance")).toContainText(`${SIZE.buy} shares`);
   // The list says that it is behind, and is asked for until it is not.
   const records = page.getByRole("toolbar", { name: "Market records" });
   await records.getByRole("button", { name: /^Positions/ }).click();
@@ -506,38 +509,115 @@ test("2g. the API is behind a buy: the shares can be sold at once, and the posit
   await expect.poll(() => old, { timeout: 15_000 }).toBeGreaterThan(2);
   behind = false;
   const row = page.locator(".ledger").getByRole("row").filter({ hasText: "TSLA" });
-  await expect(row).toContainText("10", { timeout: 35_000 });
+  await expect(row).toContainText(SIZE.buy, { timeout: 35_000 });
   await expect(page.getByText("Your last transaction is on the chain.")).toHaveCount(0);
 
   // After a sale too.
   await t.getByRole("button", { name: "Review sell" }).click();
   await review(page).getByRole("button", { name: "Confirm sell" }).click();
-  await expect(t).toContainText("Sold 4 Yes shares.", { timeout: 60_000 });
-  await expect(t.locator(".ticket-balance")).toContainText("6 shares", { timeout: 15_000 });
-  await expect(row).toContainText("6", { timeout: 35_000 });
+  await expect(t).toContainText(`Sold ${SIZE.part} Yes shares.`, { timeout: 60_000 });
+  await expect(t.locator(".ticket-balance")).toContainText(`${SIZE.rest} shares`, {
+    timeout: 15_000,
+  });
+  await expect(row).toContainText(SIZE.rest, { timeout: 35_000 });
 });
 
-test("3. buy 10 Yes through the relay; outcome 1 on chain; the portfolio lists it", async ({
+test("2h. the desk shows what the day has: formats, strikes and sizes that fit the market", async ({
+  page,
+}) => {
+  // A link from a day with another template opens the stock's market all the same.
+  await page.goto(SMALL ? "/terminal/nvda?format=Range" : "/terminal/nvda");
+  await connect(page);
+  const t = ticket(page);
+  await expect(page.getByRole("heading", { name: /^Will NVDA close above/ })).toBeVisible();
+  const ladder = page.getByRole("navigation", { name: "Daily strike markets" });
+  const range = page.locator(".format-tabs").getByRole("link", { name: "Range" });
+  await expect(ladder).toHaveCount(SMALL ? 0 : 1);
+  await expect(range).toHaveCount(SMALL ? 0 : 1);
+  await expect(page.getByText("the price at listing, rounded")).toHaveCount(SMALL ? 1 : 0);
+
+  const size = t.getByLabel("Shares to buy");
+  await expect(size).toHaveValue(SMALL ? "0.5" : "100");
+  await expect(size).toHaveAttribute("step", SMALL ? "0.1" : "1");
+  const quick = t.locator(".quick-qty button");
+  await expect(quick).toHaveText(SMALL ? ["0.5", "1", "2", "4"] : ["10", "50", "100", "250"]);
+
+  // A large order: its effect in words, on the ticket and in the review.
+  await t.getByRole("button", { name: /^Yes/ }).click();
+  await size.fill(SMALL ? "2" : "1000");
+  await expect(t).toContainText(/This order moves the price a lot: from [\d.]+¢ to [\d.]+¢\./, {
+    timeout: 30_000,
+  });
+  await t.getByRole("button", { name: "Review buy" }).click();
+  await expect(review(page)).toContainText("This order moves the price a lot");
+  await expect(review(page)).toContainText("Price now");
+  await review(page).getByRole("button", { name: "Close review" }).click();
+
+  // Too large: the largest is named, and that one is quoted.
+  await size.fill(SMALL ? "100" : "100000");
+  const refusal = t.getByText(/This market takes at most [\d.,]+ shares in one order/);
+  await expect(refusal).toBeVisible();
+  await expect(t.getByRole("button", { name: "Review buy" })).toHaveCount(0);
+  const largest = /at most ([\d.,]+) shares/.exec((await refusal.textContent()) ?? "")?.[1] ?? "";
+  await size.fill(largest.replaceAll(",", ""));
+  await expect(t.getByRole("button", { name: "Review buy" })).toBeEnabled({ timeout: 30_000 });
+  expect(await overflow(page)).toBe(0);
+});
+
+test("2i. a reorg notice while an order is being entered: outcome, side and size stay as chosen", async ({
+  page,
+}) => {
+  let notice = () => {};
+  await page.routeWebSocket(/\/v1\/stream$/, (ws) => {
+    ws.connectToServer();
+    notice = () => ws.send(JSON.stringify({ type: "reorg", fromBlock: 1 }));
+  });
+  let details = 0;
+  page.on("request", (r) => {
+    if (/\/v1\/markets\/0x[0-9a-fA-F]{40}$/.test(r.url())) details += 1;
+  });
+  await openTerminal(page);
+  const t = ticket(page);
+  const no = t.getByRole("button", { name: /^No/ });
+  await no.click();
+  await t.getByLabel("Shares to buy").fill(SIZE.part);
+  await expect(t.getByRole("button", { name: "Review buy" })).toBeEnabled({ timeout: 30_000 });
+  const before = details;
+  notice();
+  // The desk started anew: it has asked for the market again.
+  await expect.poll(() => details, { timeout: 15_000 }).toBeGreaterThan(before);
+  await expect(t.getByRole("button", { name: "Review buy" })).toBeEnabled({ timeout: 30_000 });
+  await expect(no).toHaveAttribute("aria-pressed", "true");
+  await expect(t.getByLabel("Shares to buy")).toHaveValue(SIZE.part);
+  await t.getByRole("button", { name: "Sell", exact: true }).click();
+  notice();
+  await expect(t.getByLabel("Shares to sell")).toHaveValue(SIZE.part);
+  await expect(no).toHaveAttribute("aria-pressed", "true");
+});
+
+test("3. buy Yes through the relay; outcome 1 on chain; the portfolio lists it", async ({
   page,
 }) => {
   const m = await nvdaStrike();
   const before = await yesShares(m.address);
   await openTerminal(page);
-  await reviewBuy(page, "10");
+  await reviewBuy(page, SIZE.buy);
   await expect(review(page)).toContainText("Signed order");
   await expect(review(page)).toContainText("The contracts have not had an external review yet.");
   await review(page).getByRole("button", { name: "Confirm buy" }).click();
   await expectConfirmed(page, "Sign the order", false);
   await expectConfirmed(page, "Relay the order");
-  await expect(ticket(page)).toContainText("Bought 10 Yes shares. Sent by the Closari relayer.");
-  expect(await yesShares(m.address)).toBe(before + 10n * SHARE);
+  await expect(ticket(page)).toContainText(
+    `Bought ${SIZE.buy} Yes shares. Sent by the Closari relayer.`,
+  );
+  expect(await yesShares(m.address)).toBe(before + base(SIZE.buy));
 
   await page.goto("/portfolio");
   const positions = panel(page, "Positions");
   const row = positions.getByRole("row").filter({ hasText: `NVDA · Strike · ${DATE}` });
   await expect(row).toContainText("Yes", { timeout: 30_000 });
   // Columns: market, outcome, shares, state, halt. The shares cell is exactly the on-chain balance.
-  await expect(row.getByRole("cell").nth(2)).toHaveText(String((before + 10n * SHARE) / SHARE));
+  await expect(row.getByRole("cell").nth(2)).toHaveText(formatShares(before + base(SIZE.buy)));
 });
 
 test("3b. an order too small for the relayer: the review says so, and it goes from the wallet", async ({
@@ -546,49 +626,57 @@ test("3b. an order too small for the relayer: the review says so, and it goes fr
   const m = await nvdaStrike();
   const before = await yesShares(m.address);
   await openTerminal(page);
-  await reviewBuy(page, "1");
-  await expect(review(page)).toContainText("Orders under 1.00 USDG are too small to be gas-free.");
+  // The least order is the API's to say.
+  const status = (await (await fetch(`${API}/v1/status`)).json()) as {
+    data: { relay: { minGross: string } };
+  };
+  const least = formatUsdg(BigInt(status.data.relay.minGross));
+  expect(least).toBe(SMALL ? "0.25 USDG" : "1.00 USDG");
+  await reviewBuy(page, SIZE.tiny);
+  await expect(review(page)).toContainText(`Orders under ${least} are too small to be gas-free.`);
   await expect(review(page)).not.toContainText("Signed order");
   await review(page).getByRole("button", { name: "Confirm buy" }).click();
   await expectConfirmed(page, "Buy shares");
-  await expect(ticket(page)).toContainText("Bought 1 Yes shares. Sent from your wallet.");
-  expect(await yesShares(m.address)).toBe(before + SHARE);
+  await expect(ticket(page)).toContainText(
+    `Bought ${SIZE.tiny} Yes shares. Sent from your wallet.`,
+  );
+  expect(await yesShares(m.address)).toBe(before + base(SIZE.tiny));
 });
 
-test("4. with the relay off, buy 10 Yes directly: approval, then buy", async ({ page }) => {
+test("4. with the relay off, buy Yes directly: approval, then buy", async ({ page }) => {
   const m = await nvdaStrike();
   const before = await yesShares(m.address);
   await control({ relayEnabled: false });
   await openTerminal(page);
-  await reviewBuy(page, "10");
+  await reviewBuy(page, SIZE.buy);
   await expect(review(page)).toContainText("Sent from your wallet");
   await expect(review(page)).not.toContainText("Signed order");
   await review(page).getByRole("button", { name: "Confirm buy" }).click();
   await expectConfirmed(page, "Approve USDG");
   await expectConfirmed(page, "Buy shares");
-  await expect(ticket(page)).toContainText("Bought 10 Yes shares. Sent from your wallet.");
-  expect(await yesShares(m.address)).toBe(before + 10n * SHARE);
+  await expect(ticket(page)).toContainText(`Bought ${SIZE.buy} Yes shares. Sent from your wallet.`);
+  expect(await yesShares(m.address)).toBe(before + base(SIZE.buy));
   // The direct path signs nothing.
   await expect(
     tracker(page).getByRole("listitem").filter({ hasText: "Sign the order" }),
   ).toHaveCount(0);
 });
 
-test("5. sell 5 Yes", async ({ page }) => {
+test("5. sell Yes", async ({ page }) => {
   const m = await nvdaStrike();
   const before = await yesShares(m.address);
   await openTerminal(page);
   const t = ticket(page);
   await t.getByRole("button", { name: "Sell", exact: true }).click();
   await t.getByRole("button", { name: /^Yes/ }).click();
-  await t.getByLabel("Shares to sell").fill("5");
+  await t.getByLabel("Shares to sell").fill(SIZE.sell);
   const reviewSell = t.getByRole("button", { name: "Review sell" });
   await expect(reviewSell).toBeEnabled({ timeout: 30_000 });
   await reviewSell.click();
   await review(page).getByRole("button", { name: "Confirm sell" }).click();
   await expectConfirmed(page, "Sell shares");
-  await expect(t).toContainText("Sold 5 Yes shares.");
-  expect(await yesShares(m.address)).toBe(before - 5n * SHARE);
+  await expect(t).toContainText(`Sold ${SIZE.sell} Yes shares.`);
+  expect(await yesShares(m.address)).toBe(before - base(SIZE.sell));
 });
 
 test("5b. the relay refuses a signed order (RELAY_FEE_CAP): sent once from the wallet", async ({
@@ -606,7 +694,7 @@ test("5b. the relay refuses a signed order (RELAY_FEE_CAP): sent once from the w
     }
   });
   await openTerminal(page);
-  await reviewBuy(page, "10");
+  await reviewBuy(page, SIZE.buy);
   await expect(review(page)).toContainText("Signed order");
   await review(page).getByRole("button", { name: "Confirm buy" }).click();
   await expectConfirmed(page, "Sign the order", false);
@@ -619,8 +707,8 @@ test("5b. the relay refuses a signed order (RELAY_FEE_CAP): sent once from the w
   expect(await yesShares(m.address)).toBe(before);
   await send.click();
   await expectConfirmed(page, "Buy shares");
-  await expect(ticket(page)).toContainText("Bought 10 Yes shares. Sent from your wallet.");
-  expect(await yesShares(m.address)).toBe(before + 10n * SHARE);
+  await expect(ticket(page)).toContainText(`Bought ${SIZE.buy} Yes shares. Sent from your wallet.`);
+  expect(await yesShares(m.address)).toBe(before + base(SIZE.buy));
   // The single-use authorization the user signed is the one that was used, on chain.
   expect(relayed).toHaveLength(1);
   const usdg = await reader.readContract({
@@ -649,7 +737,7 @@ test("7. pool: nothing to deposit; an account with pool shares can queue a withd
   await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
   await expect(panel(page, "Your pool shares")).toHaveCount(0);
 
-  // The deployer funded the pool; it hands 100 of its shares to the trader.
+  // The deployer funded the pool; it hands some of its shares to the trader.
   const pool = await reader.readContract({
     address: await factoryAddress(),
     abi: parseAbi(["function pool() view returns (address)"]),
@@ -660,7 +748,7 @@ test("7. pool: nothing to deposit; an account with pool shares can queue a withd
     address: pool,
     abi: parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]),
     functionName: "transfer",
-    args: [TRADER, 100n * SHARE],
+    args: [TRADER, 10n * SHARE],
   });
   expect((await reader.waitForTransactionReceipt({ hash })).status).toBe("success");
   await page.reload();
@@ -709,12 +797,12 @@ for (const [name, width, height] of [
     const days = { from: 1_794_949_200, to: 1_795_554_000 };
     await withPool(page, {
       poolReturn: { days7: { ...days, bps: -210 }, days30: null, note: "" },
-      dayLoss: { date: DATE, markets: 9, budget: "1260000000" },
+      dayLoss: { date: DATE, markets: 3, budget: "9000000" },
       timelock: { minDelaySeconds: null },
     });
     await page.reload();
     await expect(panel(page, "Pool return")).toContainText("Last 7 days: −2.10%");
-    await expect(panel(page, "Size")).toContainText("1,260.00 USDG");
+    await expect(panel(page, "Size")).toContainText("9.00 USDG");
     await expect(settings).toContainText("could not be read from the chain");
     expect(await overflow(page)).toBe(0);
   });
@@ -792,7 +880,7 @@ test("6. geo blocked: buy, deposit and stake refused; sell and unstake stay open
   await expect(t.getByRole("button", { name: "Review buy" })).toHaveCount(0);
   await t.getByRole("button", { name: "Sell", exact: true }).click();
   await t.getByRole("button", { name: /^Yes/ }).click();
-  await t.getByLabel("Shares to sell").fill("1");
+  await t.getByLabel("Shares to sell").fill(SIZE.least);
   await expect(t.getByRole("button", { name: "Review sell" })).toBeEnabled({ timeout: 30_000 });
 
   await page.goto("/staking");
@@ -804,6 +892,56 @@ test("6. geo blocked: buy, deposit and stake refused; sell and unstake stay open
   await expect(unstake.getByRole("button", { name: "Unstake", exact: true })).toBeEnabled({
     timeout: 30_000,
   });
+});
+
+test("9a. a tie: the portfolio shows what it pays, and the claim pays exactly that", async ({
+  page,
+}) => {
+  test.skip(!REAL || !SMALL, "the tied day is the settled day of the launch profile");
+  const res = await fetch(`${API}/v1/markets?ticker=SPY&kind=ABOVE&date=${SETTLED_DATE}`);
+  const m = ((await res.json()) as { data: Market[] }).data[0] as Market;
+  const at = { address: m.address, abi: lMSRMarketAbi } as const;
+  const due = await reader.readContract({ ...at, functionName: "claimable", args: [TRADER] });
+  // Two Yes shares at the opening price, whatever the buyer paid and wherever the price went, and the fee.
+  const { priorWad } = await reader.readContract({ ...at, functionName: "config" });
+  const held = (await (await fetch(`${API}/v1/positions/${TRADER}`)).json()) as {
+    data: { positions: { market: string; outcome: number; shares: string; feesPaid: string }[] };
+  };
+  const mine = held.data.positions.find((p) => p.market === m.address && p.outcome === 1);
+  expect(mine?.shares).toBe(String(2n * SHARE));
+  const fee = BigInt(mine?.feesPaid ?? 0);
+  expect(fee).toBeGreaterThan(0n);
+  expect(due).toBe((2n * SHARE * (priorWad[1] as bigint)) / 10n ** 18n + fee);
+
+  // The proof page: the void prices are the opening prices, also for this browser.
+  await page.goto(`/settlements/SPY/${SETTLED_DATE}`);
+  const markets = panel(page, "Markets");
+  await expect(markets).toContainText("(opening prices)", { timeout: 30_000 });
+  await panel(page, "Browser check").getByRole("button", { name: "Check in this browser" }).click();
+  await expect(markets).toContainText(
+    "These are the opening prices, read from the market on the chain.",
+    { timeout: 30_000 },
+  );
+
+  const usdg = await reader.readContract({ ...at, functionName: "USDG" });
+  const balance = () =>
+    reader.readContract({
+      address: usdg,
+      abi: balanceAbi,
+      functionName: "balanceOf",
+      args: [TRADER],
+    });
+  const before = await balance();
+  await page.goto("/portfolio");
+  await connect(page);
+  const row = panel(page, "Claims")
+    .getByRole("listitem")
+    .filter({ hasText: `SPY ${SETTLED_DATE}` });
+  await expect(row).toContainText(exactUsdg(due), { timeout: 30_000 });
+  await row.getByRole("button", { name: /^Claim SPY/ }).click();
+  await expectConfirmed(page, "Claim payout");
+  expect((await balance()) - before).toBe(due);
+  await expect(row).toHaveCount(0, { timeout: 30_000 });
 });
 
 test("9. guardian void: claim from the portfolio; the claimable row goes and USDG goes up", async ({

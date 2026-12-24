@@ -25,15 +25,17 @@ import {
   signedNext,
   signedPolls,
   signedText,
+  tieText,
   tooSmallToRelay,
 } from "../live/desk.ts";
 import { etTime, formatShares, formatUsdg, isTxHash, wadToCents } from "../live/format.ts";
 import { requireAllowed } from "../live/geo.ts";
 import type { MarketView } from "../live/markets.ts";
+import { moveWarning } from "../live/size.ts";
 import { buy, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
 import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
 import { Icon } from "../shared.jsx";
-import { VOID_PAYS } from "../voids.js";
+import { OTHER_VOIDS, TIE_PAST, TIE_RULE, VOID_PAYS } from "../voids.js";
 import { useLive } from "./context.ts";
 import type { Review } from "./LiveTicket.tsx";
 
@@ -278,6 +280,10 @@ export default function ReviewDialog({
   const least = relayOn ? tooSmallToRelay(q.gross, status?.relay) : null;
   const relayAllowed = relayOn && least === null;
   const after = priceAfter(q);
+  const priced = q.pricesWad[r.outcome];
+  const before = typeof priced === "string" ? BigInt(priced) : view.pricesWad[r.outcome];
+  const opening = view.openingWad[r.outcome];
+  const warning = moveWarning({ side: r.side, before, after, average: BigInt(q.avgPriceWad) });
 
   const onStep = (s: TxStep) => {
     pushStep(s);
@@ -361,6 +367,7 @@ export default function ReviewDialog({
   const lines: [string, string][] = [
     ["Outcome", label],
     ["Average price", wadToCents(BigInt(q.avgPriceWad))],
+    ["Price now", wadToCents(before ?? 0n)],
     ["Price after (computed off-chain)", after === null ? "—" : wadToCents(after)],
     ["Fee included", formatUsdg(BigInt(q.fee))],
     [buying ? "Total cost" : "Net proceeds", formatUsdg(BigInt(q.total))],
@@ -481,10 +488,18 @@ export default function ReviewDialog({
           </div>
         ))}
       </dl>
+      {warning && <p className="live-desk-move">{warning}</p>}
       <p className="review-risk">
         {buying ? WIN_SENTENCE : ""}
-        {VOID_PAYS}
+        {view.kind === "ABOVE" ? TIE_RULE : VOID_PAYS}
+        {view.level === 0 && ` ${TIE_PAST}`}
       </p>
+      {buying && opening !== undefined && (
+        <p className="live-desk-tie">
+          {tieText({ shares: r.shares, averageWad: BigInt(q.avgPriceWad), openingWad: opening })}
+        </p>
+      )}
+      {view.kind === "ABOVE" && <p className="review-risk">{OTHER_VOIDS}</p>}
       <p className="live-desk-path">{path}</p>
       {step && (
         <p className="live-desk-step" role="status">

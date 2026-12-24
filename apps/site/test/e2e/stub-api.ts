@@ -11,6 +11,7 @@ import {
   marketFactoryAbi,
   poolCopy,
   settlement,
+  THRESHOLDS_NOTE,
   units,
 } from "@closari/core";
 import type { Server, ServerWebSocket } from "bun";
@@ -72,6 +73,7 @@ import type {
   TypedDataJson,
 } from "../../src/live/api/types.ts";
 import { intentFromApi, intentHash } from "../../src/live/tx/guard.ts";
+import { MIN_GROSS } from "./template.ts";
 
 // The API's rule text comes from core (Chainlink settlement spec §11.9), so the stub reads as the API does.
 const SETTLEMENT_RULE = settlement.SETTLEMENT_RULE;
@@ -861,7 +863,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
           gasWei: "1000000000000000000",
           maxGasPerTrade: "600000",
         },
-        minGross: "1000000",
+        minGross: String(MIN_GROSS),
       },
       geofence: { mode: "header" },
       builds: { indexer: null, api: "stub" },
@@ -875,32 +877,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
       phase: "pre-launch",
       from: date,
       value: { uniqueWallets: 0, cumulativeVolume: "0", activeMarkets7dAvg: 0 },
-      thresholds: [
-        {
-          metric: "uniqueWallets",
-          offsetDays: 14,
-          threshold: 250,
-          date: null,
-          status: "PRE_LAUNCH",
-          valueAtDate: null,
-        },
-        {
-          metric: "cumulativeVolume",
-          offsetDays: 30,
-          threshold: "500000000000",
-          date: null,
-          status: "PRE_LAUNCH",
-          valueAtDate: null,
-        },
-        {
-          metric: "activeMarkets7dAvg",
-          offsetDays: 60,
-          threshold: 15,
-          date: null,
-          status: "PRE_LAUNCH",
-          valueAtDate: null,
-        },
-      ],
+      thresholds: [],
+      thresholdsNote: THRESHOLDS_NOTE,
       activeMarketsByDay: [{ date, active: 0 }],
       safety: {
         dayVoidRate: [],

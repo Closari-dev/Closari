@@ -35,6 +35,11 @@ describe("units (spec D5)", () => {
     expect(usdg("62729999")).toBe("62.72 USDG");
     expect(usdg(9_999n)).toBe("0.009999 USDG");
     expect(usdg(0n)).toBe("0.00 USDG");
+    // A trade in a small market: 1.02 for 1.0199 would be right to the cent, and hide the fee.
+    expect(usdg(1_019_999n)).toBe("1.0199 USDG");
+    expect(usdg(2_500_000n)).toBe("2.50 USDG");
+    expect(usdg(9_999_999n)).toBe("9.9999 USDG");
+    expect(usdg(10_019_999n)).toBe("10.01 USDG");
     expect(chance("624100000000000000")).toBe("0.6241");
     expect(chance(10n ** 18n)).toBe("1.0000");
     expect(chance("999999999999999")).toBe("0.0009");

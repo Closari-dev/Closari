@@ -115,6 +115,10 @@ export class StubChain {
   /** The keeper's wallet, and what each processQueue takes out of it. */
   balance = 10n ** 18n;
   costOfBatch = 0n;
+  /** What a trade leaves its trader to claim: 5 USDG. */
+  claim = 5_000_000n;
+  /** What each claimMany takes out of the wallet. */
+  costOfClaims = 0n;
   /** So many more balance reads are answered, and the ones after them fail. */
   failBalanceAfter = Number.POSITIVE_INFINITY;
   /** Refuses a transaction behind a missing nonce, as an Orbit node does. */
@@ -212,7 +216,7 @@ export class StubChain {
   /** A trade: its event, and what the trader can claim once the market is final. */
   trade(owner: Address, d = this.day(), block = this.block()): void {
     this.log(block, d.market, iLMSRMarketAbi, "Trade", { owner });
-    d.claimable.set(owner.toLowerCase(), 5n);
+    d.claimable.set(owner.toLowerCase(), this.claim);
     d.traded = true;
   }
 
@@ -583,8 +587,10 @@ export class StubChain {
       d.close = { final_: true, roundId: 0n, price8: 0n, dayVoid: 6 };
     if (call === "settleMarkets" && d) d.state = d.close.dayVoid ? 2 : 1;
     if (call === "sweep" && m) m.live = false;
-    if (call === "claimMany" && m)
+    if (call === "claimMany" && m) {
+      this.balance -= this.costOfClaims;
       for (const a of args[0] as Address[]) m.claimable.delete(a.toLowerCase());
+    }
     if (call === "listDay") this.openDay(args[0] as Address, Number(args[1]));
     if (call !== "processQueue") return [];
     this.balance -= this.costOfBatch;

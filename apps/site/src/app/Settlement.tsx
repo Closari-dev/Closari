@@ -21,6 +21,8 @@ import {
   levelHeading,
   marketCell,
   OFFLINE_NOTE,
+  openingLine,
+  paysOpening,
   priceRows,
   recomputeText,
   roundIdText,
@@ -88,12 +90,18 @@ type MarketFacts = {
   edges: { edge: string; zone: string }[];
   result: string;
   voidPrices: string | null;
+  /** What this browser found about them. */
+  openings: string | null;
   api: string;
   browser: string | null;
 };
 
 /** One market's fields, in words: shared by the desktop table and the phone cards. */
-export function marketFacts(b: Bundle, browser: CheckRun | null): MarketFacts[] {
+export function marketFacts(
+  b: Bundle,
+  browser: CheckRun | null,
+  openings: BrowserCheck["openings"] = new Map(),
+): MarketFacts[] {
   // A void for a flag that a run did not read is the record's word, and so is every guardian void.
   const word = (read: boolean) =>
     settlement.unreadFlag({ flagsRead: read, dayVoid: b.close.dayVoid }) !== null;
@@ -120,7 +128,8 @@ export function marketFacts(b: Bundle, browser: CheckRun | null): MarketFacts[] 
           : m.winner === null
             ? STATE_TEXT[m.state]
             : `${STATE_TEXT[m.state]}: ${winnerLabel(kind, m.edges8, m.winner)}`,
-      voidPrices: vp === "—" ? null : vp,
+      voidPrices: vp === "—" ? null : `${vp}${paysOpening(m) ? " (opening prices)" : ""}`,
+      openings: openingLine(openings.get(m.address.toLowerCase())),
       // The short cell text keeps the table inside its panel.
       api: marketCell(m.recomputed !== null, m.recomputed?.matches ?? null, guardian || api),
       browser: browser
@@ -151,15 +160,24 @@ function ResultLines({ f }: { f: MarketFacts }) {
     <>
       <span className="live-line">{f.result}</span>
       {f.voidPrices && <span className="live-line live-muted">Void prices {f.voidPrices}</span>}
+      {f.openings && <span className="live-line live-muted">{f.openings}</span>}
     </>
   );
 }
 
 /** Desktop: a table that fits its panel (short addresses; edges with their tie zones; void prices under the result).
  *  Phone (under 768 px): one card per market with every field. */
-function Markets({ b, browser }: { b: Bundle; browser: CheckRun | null }) {
+function Markets({
+  b,
+  browser,
+  openings,
+}: {
+  b: Bundle;
+  browser: CheckRun | null;
+  openings: BrowserCheck["openings"] | undefined;
+}) {
   if (b.markets.length === 0) return <Empty>No markets for this token-day.</Empty>;
-  const rows = marketFacts(b, browser);
+  const rows = marketFacts(b, browser, openings);
   const card = (f: MarketFacts): [string, ReactNode][] => [
     ["Market", <ShortAddress key="a" address={f.address} />],
     ["Kind", f.kind],
@@ -389,7 +407,7 @@ export function SettlementRecord({ b, reader }: { b: Bundle; reader: PublicClien
         <Facts rows={guardRows(b.close.guards, b.tieBandBps)} />
       </Panel>
       <Panel title="Markets">
-        <Markets b={b} browser={done ? browserRun(done) : null} />
+        <Markets b={b} browser={done ? browserRun(done) : null} openings={done?.openings} />
       </Panel>
       <div className="live-proof-grid">
         <ApiVerification b={b} />

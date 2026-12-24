@@ -7,6 +7,8 @@ import { defineConfig } from "@playwright/test";
 import base from "./playwright.config.ts";
 
 process.env.CLOSARI_E2E_STACK = "real";
+// The day that the launch lists (template.ts).
+process.env.CLOSARI_E2E_TEMPLATE ??= "small";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const servers = Array.isArray(base.webServer) ? base.webServer : [];

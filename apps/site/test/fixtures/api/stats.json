@@ -7,32 +7,8 @@
       "cumulativeVolume": "250000000",
       "activeMarkets7dAvg": 16
     },
-    "thresholds": [
-      {
-        "metric": "uniqueWallets",
-        "offsetDays": 14,
-        "threshold": 250,
-        "date": null,
-        "status": "PRE_LAUNCH",
-        "valueAtDate": null
-      },
-      {
-        "metric": "cumulativeVolume",
-        "offsetDays": 30,
-        "threshold": "500000000000",
-        "date": null,
-        "status": "PRE_LAUNCH",
-        "valueAtDate": null
-      },
-      {
-        "metric": "activeMarkets7dAvg",
-        "offsetDays": 60,
-        "threshold": 15,
-        "date": null,
-        "status": "PRE_LAUNCH",
-        "valueAtDate": null
-      }
-    ],
+    "thresholds": [],
+    "thresholdsNote": "This is a small test launch. Growth targets will follow when the pool gets larger.",
     "activeMarketsByDay": [
       {
         "date": "2026-11-24",

@@ -3,7 +3,14 @@ import { ApiError, errorText } from "../live/api/client.ts";
 import type { Account, BuilderInfo, DeferredClaim, Meta } from "../live/api/types.ts";
 import { tradingEnded } from "../live/clock.ts";
 import { ENDED, SETTLING, terminalPath } from "../live/desk.ts";
-import { etDateTime, formatShares, formatUsdg, localClock, shortAddress } from "../live/format.ts";
+import {
+  etDateTime,
+  exactUsdg,
+  formatShares,
+  formatUsdg,
+  localClock,
+  shortAddress,
+} from "../live/format.ts";
 import { allows, geoBlockedText } from "../live/geo.ts";
 import { FORMAT_OF } from "../live/markets.ts";
 import {
@@ -16,6 +23,7 @@ import {
   pnlTotals,
 } from "../live/portfolio.ts";
 import { claim, claimBuilder } from "../live/tx/flows.ts";
+import { KEEPER_PAYS } from "../voids.js";
 import { OutcomeLine, useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
 import { useAccountRead, useBlockTime } from "./hooks.ts";
@@ -132,7 +140,7 @@ function Claims({
                 <li key={c.market}>
                   <div className="live-claim-row">
                     <span>{name}</span>
-                    <b>{formatUsdg(BigInt(c.amount))}</b>
+                    <b>{exactUsdg(BigInt(c.amount))}</b>
                     {ready && (
                       <button
                         type="button"
@@ -174,6 +182,7 @@ function Claims({
           </div>
         </>
       )}
+      <p className="live-note">{KEEPER_PAYS}</p>
       <OutcomeLine outcome={act.outcome} />
     </Panel>
   );

@@ -19,6 +19,7 @@ const shown: Shown = {
   edges8: [18_800_000_000n, 19_400_000_000n],
   outcomes: 3,
   haltTs: 1_795_617_000,
+  openingWad: [310n, 380n, 310n].map((x) => x * 10n ** 15n),
 };
 const onChain = (token: string) => ({
   token,
@@ -27,6 +28,7 @@ const onChain = (token: string) => ({
   n: 3,
   edges: shown.edges8,
   haltTs: 1_795_617_000n,
+  priorWad: shown.openingWad,
 });
 function client(answers: Record<string, unknown>) {
   const asked: string[] = [];
@@ -91,6 +93,7 @@ describe("a market's settings on the chain", () => {
       { kind: "ABOVE" },
       { outcomes: 4 },
       { haltTs: shown.haltTs + 1 },
+      { openingWad: [380n, 310n, 310n].map((x) => x * 10n ** 15n) },
       { edges8: [18_800_000_000n, 19_400_000_001n] },
       { edges8: [18_800_000_000n] },
       { edges8: [19_400_000_000n, 18_800_000_000n] },

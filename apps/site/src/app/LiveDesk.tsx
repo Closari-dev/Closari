@@ -41,7 +41,9 @@ import { price8ToUsd, wadToCents } from "../live/format.ts";
 import {
   type Format,
   LEVELS,
+  LINK_LEVELS,
   levelOf,
+  levelText,
   outcomePicks,
   pickMarket,
   shownOf,
@@ -63,7 +65,7 @@ import {
 } from "./hooks.ts";
 import LiveChart from "./LiveChart.tsx";
 import LiveLedger, { type Tab } from "./LiveLedger.tsx";
-import LiveTicket from "./LiveTicket.tsx";
+import LiveTicket, { type Draft } from "./LiveTicket.tsx";
 import ReviewDialog, { type ReviewItem } from "./ReviewDialog.tsx";
 import { TestMoney } from "./TestNetwork.tsx";
 import "../terminal.css";
@@ -151,7 +153,7 @@ function Rail({
       <div className="ticker-list">
         {tickers.map((t) => {
           const a = assetOf(t);
-          const m = referenceMarket(day, t, sel.format);
+          const m = pickMarket(day, { ticker: t, format: sel.format, level: null, address: null });
           const p = m ? referencePrice(m) : null;
           const small =
             m === null
@@ -202,7 +204,7 @@ function Footer({ ticker, block }: { ticker: string; block: number | null }) {
 
 function Missing({ day, sel }: { day: ApiMarket[]; sel: Selection }) {
   const formats = FORMATS.filter((f) => referenceMarket(day, sel.ticker, f) !== null);
-  const levels = LEVELS.filter((lv) =>
+  const levels = LINK_LEVELS.filter((lv) =>
     day.some((m) => m.ticker === sel.ticker && m.kind === "ABOVE" && levelOf(m, day) === lv),
   );
   const others = railTickers(day, KNOWN).filter((t) => t !== sel.ticker);
@@ -228,7 +230,7 @@ function Missing({ day, sel }: { day: ApiMarket[]; sel: Selection }) {
                       date: sel.date,
                     })}
                   >
-                    Strike {pctOffset(lv)} ↗
+                    Strike {levelText(lv)} ↗
                   </a>
                 </li>
               ))}
@@ -269,6 +271,7 @@ export default function LiveDesk({ route }: { route: string }) {
   // open review, its refusal and its signed order.
   const [review, setReview] = useState<ReviewItem | null>(null);
   const [notice, setNotice] = useState<{ address: string; text: string } | null>(null);
+  const kept = useRef<Kept | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [staleTick, setStaleTick] = useState(0);
   const reviewAddress = review?.view.address ?? null;
@@ -342,6 +345,7 @@ export default function LiveDesk({ route }: { route: string }) {
           reloadTick={reloadTick}
           staleTick={staleTick}
           onReview={onReview}
+          kept={kept}
         />
       ) : (
         <>
@@ -358,6 +362,16 @@ export default function LiveDesk({ route }: { route: string }) {
   );
 }
 
+/** A visitor's choices in one market. */
+type Kept = {
+  address: string;
+  /** The outcome that the link named when they were made. */
+  linked: number | null;
+  outcome: number;
+  tab: Tab;
+  draft: Draft | null;
+};
+
 function Desk({
   base,
   day,
@@ -367,6 +381,7 @@ function Desk({
   reloadTick,
   staleTick,
   onReview,
+  kept,
 }: {
   base: ApiMarket;
   day: ApiMarket[];
@@ -379,6 +394,8 @@ function Desk({
   /** Bumped when the review asks for a new quote. */
   staleTick: number;
   onReview(item: ReviewItem): void;
+  /** What the visitor chose and entered here before the desk started anew. */
+  kept: { current: Kept | null };
 }) {
   const { api, wallet, streamStatus, isMarket, settings } = useLive();
   const address = base.address;
@@ -461,17 +478,30 @@ function Desk({
   const acct = useAccountRead((a, who) => a.account(who), ACCOUNT_MS);
   const onChainShares = useChainShares(address, base.outcomes, ACCOUNT_MS);
 
+  // The same market and the same link: the visitor's own choices go on.
+  const [before] = useState(() => {
+    const k = kept.current;
+    return k && k.address === address && k.linked === sel.outcome ? k : null;
+  });
   const [selected, setSelected] = useState(() => {
+    if (before) return before.outcome;
     const n = base.outcomes;
     return sel.outcome !== null && sel.outcome < n ? sel.outcome : defaultOutcome(base.kind, n);
   });
   // Follow the route's outcome when it changes for the same market.
   const nOutcomes = base.outcomes;
+  const linked = useRef(sel.outcome);
   useEffect(() => {
+    if (linked.current === sel.outcome) return;
+    linked.current = sel.outcome;
     if (sel.outcome !== null && sel.outcome < nOutcomes) setSelected(sel.outcome);
   }, [sel.outcome, nOutcomes]);
   const outcome = Math.min(selected, view.labels.length - 1);
-  const [tab, setTab] = useState<Tab>("Outcomes");
+  const [tab, setTab] = useState<Tab>(before?.tab ?? "Outcomes");
+  const [draft, setDraft] = useState<Draft | null>(before?.draft ?? null);
+  useEffect(() => {
+    kept.current = { address, linked: sel.outcome, outcome: selected, tab, draft };
+  }, [kept, address, sel.outcome, selected, tab, draft]);
 
   const held = useMemo(() => {
     if (!account) return null;
@@ -523,6 +553,7 @@ function Desk({
     Strike: (
       <>
         Token strike <b>{price8ToUsd(view.strike8 ?? 0n)}</b>
+        {view.level === 0 && <small>the price at listing, rounded</small>}
       </>
     ),
     Range:
@@ -535,10 +566,12 @@ function Desk({
       ),
   };
   const label = view.labels[outcome] ?? "";
+  // What the day has decides what there is to choose from: a stock with one market has no formats and no ladder.
+  const formats = FORMATS.filter((f) => referenceMarket(day, view.ticker, f) !== null);
   const strikes = LEVELS.map((lv) => ({
     lv,
     m: day.find((x) => x.ticker === view.ticker && x.kind === "ABOVE" && levelOf(x, day) === lv),
-  }));
+  })).filter((x) => x.m !== undefined);
   const line = clockLine(view, blockTs);
   // Between the end of trading and the result, the next day's markets are one click away once they are listed.
   const ended = tradingEnded(view, blockTs);
@@ -593,17 +626,19 @@ function Desk({
               </div>
             </div>
             <div className="format-bar">
-              <div className="format-tabs">
-                {FORMATS.map((f) => (
-                  <a
-                    key={f}
-                    href={terminalPath(view.ticker, { format: f, date: sel.date })}
-                    aria-current={view.format === f ? "page" : undefined}
-                  >
-                    {f}
-                  </a>
-                ))}
-              </div>
+              {formats.length > 1 && (
+                <div className="format-tabs">
+                  {formats.map((f) => (
+                    <a
+                      key={f}
+                      href={terminalPath(view.ticker, { format: f, date: sel.date })}
+                      aria-current={view.format === f ? "page" : undefined}
+                    >
+                      {f}
+                    </a>
+                  ))}
+                </div>
+              )}
               <span>
                 {formatLine[view.format]}
                 {view.shareEquivalent8 !== null && (
@@ -611,7 +646,7 @@ function Desk({
                 )}
               </span>
             </div>
-            {view.format === "Strike" && (
+            {view.format === "Strike" && strikes.length > 1 && (
               <nav className="strike-board" aria-label="Daily strike markets">
                 <div className="instrument-label">
                   <span>Strike ladder</span>
@@ -686,6 +721,8 @@ function Desk({
             refresh={refresh}
             renew={reloadTick + staleTick}
             notice={notice}
+            draft={draft}
+            onDraft={setDraft}
             onReview={(r) => onReview({ r, view })}
           />
           <section className="session-card">

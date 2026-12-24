@@ -68,7 +68,8 @@ export const ALERT_CODES = {
   dayVoidStop: {
     severity: "critical",
     raisedBy: ["monitor"],
-    meaning: "Day voids were above 10% on each of the last 3 trading days (a safety stop).",
+    meaning:
+      "Day voids were above 10% on each of the last 3 trading days (a safety stop). A tie does not count: it voids one market, not the stock's day.",
     action:
       "Have the guardian pause listing until the reasons of the void days are understood and fixed.",
   },
@@ -112,14 +113,16 @@ export const ALERT_CODES = {
   dayVoids7d: {
     severity: "warn",
     raisedBy: ["monitor"],
-    meaning: "More than 10% of the token-days of the last 7 trading days ended void.",
+    meaning:
+      "More than 10% of the token-days of the last 7 trading days ended void. A tie does not count: it voids one market, not the stock's day.",
     action:
       "Review the reasons of the void days before 3 such days in a row raise the safety stop dayVoidStop.",
   },
   tieZone: {
     severity: "warn",
     raisedBy: ["keeper"],
-    meaning: "More than a quarter of a day's markets voided in their tie band.",
+    meaning:
+      "Two or more of a stock's markets of one day, and more than a quarter of them, voided in their tie band.",
     action: "Review the token's strike distances if this happens on several days.",
   },
   proofUnverifiable: {
@@ -331,7 +334,7 @@ export const ALERT_CODES = {
     meaning:
       "The factory refuses to list a stock's next day because the pool has no room for its markets. Nothing that waits makes room, so that day opens without them.",
     action:
-      "Top up the pool to 5,000 USDG with the prepared batch (infra/runbook-launch.md) until one hour before the open; the keeper then lists within ten minutes.",
+      "Top up the pool with the amount and the command that `bun run launch:pool` names (infra/runbook-launch.md) until one hour before the open; the keeper then lists within ten minutes.",
   },
   nextDayUnlisted: {
     severity: "critical",
@@ -361,7 +364,7 @@ export const ALERT_CODES = {
     severity: "critical",
     raisedBy: ["keeper"],
     meaning:
-      "The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI): it only settles, sweeps and lists, works off the withdrawal queue down to half of that, and pays nobody. With `empty` in the key it cannot pay for a transaction at all.",
+      "The keeper's ETH is down to what it keeps for settling (MIN_BALANCE_WEI), or a claim would take it below that: it only settles, sweeps and lists, works off the withdrawal queue down to half of that, and pays nobody. With `empty` in the key it cannot pay for a transaction at all.",
     action: "Send ETH for gas to the keeper's address.",
   },
   headStale: {

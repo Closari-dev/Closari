@@ -33,7 +33,10 @@ export function formatUnits6(base: bigint, dp = 2): string {
   return decimal(base, 6, dp);
 }
 
-export function formatUsdg(base: bigint, dp = 2): string {
+/** Two decimals; more for an amount under a cent, such as the fee of a small order. */
+export function formatUsdg(base: bigint, places?: number): string {
+  const abs = base < 0n ? -base : base;
+  const dp = places ?? (abs === 0n || abs >= 10_000n ? 2 : abs >= 100n ? 4 : 6);
   return `${formatUnits6(base, dp)} USDG`;
 }
 
@@ -151,13 +154,6 @@ export function spanText(seconds: number): string {
   return h < 48 ? `${h} h ${min % 60} min` : `${Math.floor(h / 24)} d ${h % 24} h`;
 }
 
-export function parseWholeShares(input: string): bigint | null {
-  if (!/^[0-9]+$/.test(input)) return null;
-  const n = BigInt(input);
-  if (n < 1n || n > 1_000_000n) return null;
-  return n * UNIT;
-}
-
 /** A positive decimal amount with at most `decimals` places, in base units; null otherwise. */
 export function parseAmount(input: string, decimals: number): bigint | null {
   if (!/^[0-9]*\.?[0-9]*$/.test(input)) return null;
@@ -167,6 +163,15 @@ export function parseAmount(input: string, decimals: number): bigint | null {
   const v =
     BigInt(whole || "0") * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, "0") || "0");
   return v > 0n ? v : null;
+}
+
+/** The amount to its last digit: what a claim pays. */
+export const exactUsdg = (base: bigint): string => `${formatShares(base)} USDG`;
+
+/** A size in shares, parts of a share included: a small market trades in tenths. */
+export function parseShares(input: string): bigint | null {
+  const n = parseAmount(input, 6);
+  return n !== null && n <= 1_000_000n * UNIT ? n : null;
 }
 
 export function parseUsdg(input: string): bigint | null {

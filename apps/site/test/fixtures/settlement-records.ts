@@ -185,6 +185,8 @@ export function fakeClient(
     /** The latest block (default: past the settlement block). */
     head?: bigint;
     headFails?: boolean;
+    /** Each market's opening prices on the chain, by address; a market that is missing cannot be read. */
+    openings?: Record<string, bigint[]>;
   } = {},
 ): PublicClient {
   const r = b.close.round;
@@ -219,7 +221,16 @@ export function fakeClient(
       if (o.headFails) throw down();
       return o.head ?? 1_300n;
     },
-    readContract: async (c: { functionName: string; args?: readonly unknown[] }) => {
+    readContract: async (c: {
+      address: string;
+      functionName: string;
+      args?: readonly unknown[];
+    }) => {
+      if (c.functionName === "config") {
+        const priorWad = o.openings?.[c.address];
+        if (!priorWad) throw down();
+        return { priorWad };
+      }
       // A transport failure (not a revert): core's reader rethrows it and the verifier leaves the check unrun.
       if (o.readsFail) throw down();
       if (c.functionName === "latestRoundData") return rounds.get(latest);

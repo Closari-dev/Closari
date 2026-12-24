@@ -99,6 +99,7 @@ const shown: Shown = {
   edges8: [19_000_000_000n],
   outcomes: 2,
   haltTs: HALT,
+  openingWad: [500_000_000_000_000_000n, 500_000_000_000_000_000n],
 };
 const buyInput: BuyInput = {
   market: MARKET,
@@ -854,7 +855,13 @@ describe("the market on the screen is the market on the chain", () => {
     haltTs: HALT,
   };
   test("a difference: nothing is built, signed or sent, by relay, from the wallet or as a sale", async () => {
-    for (const settings of [{ ticker: "TSLA" }, { edges8: [1n] }, { date: "2026-11-24" }]) {
+    for (const settings of [
+      { ticker: "TSLA" },
+      { edges8: [1n] },
+      { date: "2026-11-24" },
+      // Opening prices that the API made up would promise a wrong payout for a tie.
+      { openingWad: [400_000_000_000_000_000n, 600_000_000_000_000_000n] },
+    ]) {
       const h = harness({ settings });
       for (const run of [
         () => buy(h.d, buyInput, h.onStep),

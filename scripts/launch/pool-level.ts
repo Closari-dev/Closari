@@ -65,6 +65,10 @@ export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigi
   );
 }
 
+/** "all 3 traded markets go", or "the traded market goes". */
+export const tradedMarkets = (count: bigint): string =>
+  count === 1n ? "the traded market goes" : `all ${count} traded markets go`;
+
 /** The pool, the bounties and the listing, for a person. The last line says what to do. */
 export async function poolLines(open: Open, state: ChainState): Promise<string[]> {
   const { client, deployment, block: blockNumber, manifest } = open;
@@ -98,7 +102,7 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
     `the pool holds  ${usdg(pool.freeCash + pool.reserved)}: ${usdg(pool.freeCash)} are free, ${usdg(pool.reserved)} are in open markets`,
     ...(traded > 0n
       ? [
-          `at worst        ${usdg(pool.navInstant)} with the trades so far, if all ${traded} traded markets go against it. More trades can lower it`,
+          `at worst        ${usdg(pool.navInstant)} with the trades so far, if ${tradedMarkets(traded)} against it. More trades can lower it`,
         ]
       : []),
     ...(pool.queued > 0n

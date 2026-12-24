@@ -2,7 +2,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { calendar } from "@closari/core";
 import { type Address, type Hex, hexToBigInt } from "viem";
-import { nextLaunchDay, packedRound, parseDryRun, roundSlot, writeRound } from "./dry-run.ts";
+import {
+  dayMove,
+  moved,
+  nextLaunchDay,
+  packedRound,
+  parseDryRun,
+  roundSlot,
+  writeRound,
+} from "./dry-run.ts";
 import { completeManifest, manifestProblems, parseManifest } from "./manifest.ts";
 import { startRelay } from "./relay.ts";
 import { completeJson, movedTo, synthetic } from "./testing.ts";
@@ -71,6 +79,18 @@ describe("a round that is written into a copy of a feed", () => {
       await writeRound(node, FEED, 2_000_000n);
       expect(word()).toBe(packedRound(answer, 1_999_987n, 2_000_000n));
     }
+  });
+
+  test("can move its price, so that a market at the price of the listing does not end as a tie", async () => {
+    const { node, word } = chain(17n, 20_000_000_000n);
+    await writeRound(node, FEED, 2_000_000n, 150);
+    expect(word()).toBe(packedRound(20_300_000_000n, 1_999_987n, 2_000_000n));
+    expect(moved(20_000_000_000n, 0)).toBe(20_000_000_000n);
+    // The launch's template, the larger one, and both together: three tie bands from every strike and edge.
+    expect(dayMove({ strikeBps: [0], edgeBps: [] }, 50)).toBe(150);
+    expect(dayMove({ strikeBps: [-150, 150], edgeBps: [-150, 150] }, 50)).toBe(0);
+    expect(dayMove({ strikeBps: [-150, 0, 150], edgeBps: [] }, 50)).toBe(300);
+    expect(dayMove({ strikeBps: [], edgeBps: [-100, 100] }, 25)).toBe(0);
   });
 
   test("is an error where the round cannot be found, or the feed does not follow", async () => {

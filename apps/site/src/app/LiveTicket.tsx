@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { InstrumentIcon } from "../InstrumentIcon.jsx";
 import type { Quote } from "../live/api/types.ts";
 import type { MarketCheck } from "../live/chain/settings.ts";
@@ -16,15 +16,10 @@ import {
   ticketReason,
   wadToFraction,
 } from "../live/desk.ts";
-import {
-  etWithLocal,
-  formatShares,
-  formatUsdg,
-  parseWholeShares,
-  wadToCents,
-} from "../live/format.ts";
+import { etWithLocal, formatShares, formatUsdg, parseShares, wadToCents } from "../live/format.ts";
 import { geoBlockedText } from "../live/geo.ts";
 import { type MarketView, outcomeButtons } from "../live/markets.ts";
+import { defaultSize, largestOrder, moveWarning, quickSizes, sizeStep } from "../live/size.ts";
 import { maxTotalFor, SLIPPAGE_MAX_BPS, SLIPPAGE_MIN_BPS } from "../live/tx/order.ts";
 import { ExecutionPreview } from "../MarketInstruments.jsx";
 import { Icon } from "../shared.jsx";
@@ -33,6 +28,8 @@ import { useQuote } from "./hooks.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
 
 export type Side = "buy" | "sell";
+/** What the visitor has entered. The desk starts anew after a reorg or a reopened stream; this outlives it. */
+export type Draft = { side: Side; raw: string };
 export type Review = {
   side: Side;
   outcome: number;
@@ -40,8 +37,6 @@ export type Review = {
   quote: Quote;
   slippageBps: number;
 };
-
-const QUICK = [10, 50, 100, 250] as const;
 
 function storage(): Storage | null {
   try {
@@ -130,12 +125,17 @@ export default function LiveTicket({
   refresh,
   renew,
   notice,
+  draft,
+  onDraft,
   onReview,
 }: {
   view: MarketView;
   blockTs: number | null;
   outcome: number;
   setOutcome(i: number): void;
+  /** Entered in this market before; null for a new one. */
+  draft: Draft | null;
+  onDraft(d: Draft): void;
   /** Whether the chain confirms the market on the screen. */
   check: MarketCheck;
   /** Shares held in the selected outcome (base units); null while unknown or disconnected. */
@@ -150,11 +150,14 @@ export default function LiveTicket({
   onReview(r: Review): void;
 }) {
   const { cfg, wallet, onRightChain, contracts, contractsError, geo } = useLive();
-  const [side, setSide] = useState<Side>("buy");
-  const [raw, setRaw] = useState("100");
+  const [side, setSide] = useState<Side>(draft?.side ?? "buy");
+  // The desk makes a new ticket for each market, so its sizes hold for as long as the ticket does.
+  const [raw, setRaw] = useState(() => draft?.raw ?? String(defaultSize(view.bWad)));
+  useEffect(() => onDraft({ side, raw }), [onDraft, side, raw]);
   const [slipRaw, setSlipRaw] = useState(() => String(readSlippage(storage())));
   const slippageBps = slippageFromInput(slipRaw);
-  const shares = parseWholeShares(raw);
+  const shares = parseShares(raw);
+  const largest = largestOrder(side, outcome, view.pricesWad, view.bWad);
   const account = wallet.status === "connected" ? wallet.account : null;
 
   // The API's block time, from the quote's answers.
@@ -164,7 +167,7 @@ export default function LiveTicket({
   const trading = view.state === "TRADING" && !ended;
   const { quote: q, error: quoteError } = useQuote(
     { market: view.address, side, outcome, shares, account, slippageBps },
-    trading,
+    trading && (shares === null || shares <= largest),
     refresh,
     renew,
     setApiTs,
@@ -179,6 +182,7 @@ export default function LiveTicket({
     blockTs: clock,
     haltTs: view.haltTs,
     shares,
+    largest,
     quoteError,
     held,
   });
@@ -189,6 +193,7 @@ export default function LiveTicket({
   const nowWad = view.pricesWad[outcome] ?? 0n;
   const buying = side === "buy";
   const after = q ? priceAfter(q) : null;
+  const warning = q && moveWarning({ side, before: nowWad, after, average: BigInt(q.avgPriceWad) });
 
   function commitSlippage() {
     setSlipRaw(String(slippageBps));
@@ -234,11 +239,11 @@ export default function LiveTicket({
       <div className="qty-input">
         <input
           id="live-share-qty"
-          inputMode="numeric"
+          inputMode="decimal"
           type="number"
-          min="1"
+          min={sizeStep(view.bWad)}
           max="1000000"
-          step="1"
+          step={sizeStep(view.bWad)}
           value={raw}
           onChange={(e) => setRaw(e.target.value)}
           aria-describedby={reason && reason !== NETWORK ? "live-ticket-error" : undefined}
@@ -246,7 +251,7 @@ export default function LiveTicket({
         <span>shares</span>
       </div>
       <div className="quick-qty">
-        {QUICK.map((v) => (
+        {quickSizes(view.bWad).map((v) => (
           <button
             type="button"
             key={v}
@@ -280,6 +285,7 @@ export default function LiveTicket({
       {after !== null && (
         <ExecutionPreview before={wadToFraction(nowWad)} q={{ priceAfter: wadToFraction(after) }} />
       )}
+      {warning && <p className="live-desk-move">{warning}</p>}
       <dl className="quote-lines">
         <Line label="Average / share" value={q ? wadToCents(BigInt(q.avgPriceWad)) : "—"} />
         <Line
@@ -300,7 +306,11 @@ export default function LiveTicket({
           The fee rises until trading ends at {etWithLocal(view.haltTs)}.
         </p>
       )}
-      <p className="live-desk-note">{quoteNote(q, isLate(quoteError))}</p>
+      <p className="live-desk-note">
+        {shares !== null && shares > largest
+          ? "No quote: too large"
+          : quoteNote(q, isLate(quoteError))}
+      </p>
       {/* The first reason replaces the call to action (spec §6). */}
       {reason === NETWORK ? (
         <NetworkGuard>{null}</NetworkGuard>

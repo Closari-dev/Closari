@@ -9,8 +9,9 @@ import {MarketFixture} from "./utils/MarketFixture.sol";
 
 /// @notice Backend §3.6 void tests, by name. Fees are on (base 50 bps) and refunded on a void.
 contract LMSRMarketVoidPropsTest is MarketFixture {
-    uint8 internal constant TIE = 3;
+    uint8 internal constant TIE_ZONE = 3;
     uint8 internal constant CORP_ACTION = 4;
+    uint8 internal constant ORACLE_PAUSED = 5; // pays the averages of the hour before the halt, like 6, 8 and 10
     uint8 internal constant GUARDIAN = 9;
     uint256 internal constant FUNDS = 10_000_000e6;
     /// @dev The budgets of the corporate-action fuzz test. A prior of 2% needs 3.92 USDG for b = 1 share.
@@ -42,7 +43,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
     function _voidAtHalt(LMSRMarket m) internal {
         vm.warp(HALT);
         vm.prank(oracle);
-        m.voidMarket(TIE);
+        m.voidMarket(ORACLE_PAUSED);
     }
 
     /// @dev The brief's 4-cycle attack: A buys Δ YES, B buys Δ YES, A sells Δ YES, E buys Δ NO (Δ = b).
@@ -174,7 +175,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
         assertLe(reserve, m.cash(), "any simplex v: L_void <= cash, so the pool loses at most the budget");
     }
 
-    // ------------------------------------------------------------ a corporate action pays the opening prices
+    // ------------------------------------------------------------ a tie and a corporate action pay the opening prices
 
     /// @dev n opening prices of at least 2% that sum to 1e18 exactly, from very even to very uneven.
     function _randomPrior(uint256 seed, uint256 n) internal pure returns (uint256[] memory p) {
@@ -200,6 +201,17 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
     /// forge-config: default.fuzz.runs = 1000
     /// forge-config: release.fuzz.runs = 100000
     function testFuzz_corpAction_poolKeepsItsBudget(uint256 seed, uint8 outcomes, uint96 budget, uint16 cut) public {
+        _poolKeepsItsBudget(CORP_ACTION, seed, outcomes, budget, cut);
+    }
+
+    /// The same for a tie (C43).
+    /// forge-config: default.fuzz.runs = 1000
+    /// forge-config: release.fuzz.runs = 100000
+    function testFuzz_tie_poolKeepsItsBudget(uint256 seed, uint8 outcomes, uint96 budget, uint16 cut) public {
+        _poolKeepsItsBudget(TIE_ZONE, seed, outcomes, budget, cut);
+    }
+
+    function _poolKeepsItsBudget(uint8 reason, uint256 seed, uint8 outcomes, uint96 budget, uint16 cut) internal {
         uint256 n = bound(outcomes, 2, 8);
         budget = uint96(bound(budget, lowBudget, highBudget));
         uint256[] memory prior = _randomPrior(seed, n);
@@ -214,7 +226,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
         (x.cash, x.escrow, x.hi) = (m.cash(), m.feeEscrow(), m.liability());
         vm.warp(CLOSE + 301);
         vm.prank(oracle);
-        m.voidMarket(CORP_ACTION);
+        m.voidMarket(reason);
 
         // 1. The prices are the opening prices and sum to 1e18. 2. The reserve is made from the same prices, rounded up.
         (,, uint256[] memory v) = m.finalInfo();
@@ -253,19 +265,23 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
         assertEq(usdg.balanceOf(address(m)), x.reserve - m.paidOut(), "only the rounding stays");
     }
 
-    /// Without a trade a corporate action gives the budget back to the unit.
-    function test_corpAction_untraded() public {
-        LMSRMarket m = _market(IMarketFactory.Kind.RANGE, _randomPrior(7, 8), BUDGET);
-        vm.warp(CLOSE);
-        vm.prank(oracle);
-        m.voidMarket(CORP_ACTION);
-        m.sweep();
-        (, uint256 returned,,) = pool.swept(address(m));
-        assertEq(returned, BUDGET);
+    /// Without a trade a tie or a corporate action gives the budget back to the unit.
+    function test_tieAndCorpAction_untraded() public {
+        for (uint8 reason = TIE_ZONE; reason <= CORP_ACTION; ++reason) {
+            vm.warp(CREATED);
+            LMSRMarket m = _market(IMarketFactory.Kind.RANGE, _randomPrior(7, 8), BUDGET);
+            vm.warp(CLOSE);
+            vm.prank(oracle);
+            m.voidMarket(reason);
+            m.sweep();
+            (, uint256 returned,,) = pool.swept(address(m));
+            assertEq(returned, BUDGET);
+        }
     }
 
-    /// Only CORP_ACTION pays the opening prices: every other reason of the oracle still pays the hour before the halt.
-    function test_onlyCorpActionPaysTheOpeningPrices() public {
+    /// Only TIE_ZONE and CORP_ACTION pay the opening prices: every other reason of the oracle still pays the hour before
+    /// the halt.
+    function test_onlyTieAndCorpActionPayTheOpeningPrices() public {
         uint8[6] memory reason = [3, 4, 5, 6, 8, 10];
         for (uint256 i; i < 6; ++i) {
             vm.warp(CREATED);
@@ -276,7 +292,7 @@ contract LMSRMarketVoidPropsTest is MarketFixture {
             vm.prank(oracle);
             m.voidMarket(reason[i]);
             (,, uint256[] memory v) = m.finalInfo();
-            if (reason[i] == CORP_ACTION) assertEq(v[1], 5e17);
+            if (reason[i] == TIE_ZONE || reason[i] == CORP_ACTION) assertEq(v[1], 5e17);
             else assertApproxEqAbs(v[1], last, 1);
         }
     }

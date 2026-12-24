@@ -2,6 +2,7 @@ import { clsrStakingAbi, iLMSRMarketAbi, lmsr } from "@closari/core";
 import { fromTs, type Sql, toAddress } from "@closari/db";
 import { MOCK_CHAIN_ID, withErrors } from "@closari/service";
 import type { Abi, Address } from "viem";
+import { TRADE_TOO_LARGE } from "../copy/messages.ts";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError, toApiError } from "../errors.ts";
 import { Lru } from "../lru.ts";
@@ -129,6 +130,16 @@ export async function quoteAt(
   if (Number(value(state)) !== 0) throw new ApiError("MARKET_NOT_TRADING", { market: m.address });
   assertNotHalted(m, tradingTime(deps, head));
   const before = value(prices);
+  // The market quotes trades that it then refuses, and in a small one an ordinary size is such a trade. What is only just
+  // too large is left to the chain, for the prices are rounded.
+  const maxShares = lmsr.maxTrade(before, m.bWad, i.outcome, i.side === "buy");
+  if (i.shares > maxShares + 2n)
+    throw new ApiError(
+      "SIMULATION_REVERTED",
+      { error: "PriceOutOfBounds", maxShares: maxShares.toString() },
+      undefined,
+      TRADE_TOO_LARGE,
+    );
   const [gross, fee] = value(q);
   const after = lmsr.pricesAfter(before, m.bWad, i.outcome, i.shares, i.side === "buy");
   return {

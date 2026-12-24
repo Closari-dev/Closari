@@ -69,6 +69,10 @@ export const GEOFENCE_TEXT: Readonly<Record<"off" | "header" | "strict", string>
 
 export const PRE_LAUNCH = "Pre-launch: counted from the first indexed block.";
 
+/** Whole USDG without decimals, any other amount with two: a market of the launch holds 3 USDG. */
+export const statUsdg = (base: bigint): string =>
+  formatUsdg(base, base % 1_000_000n === 0n ? 0 : 2);
+
 export const THRESHOLD_NAME: Readonly<Record<ThresholdMetric, string>> = {
   uniqueWallets: "Unique trading wallets",
   cumulativeVolume: "Cumulative volume",
@@ -79,7 +83,7 @@ export const THRESHOLD_NAME: Readonly<Record<ThresholdMetric, string>> = {
 export function thresholdFigure(metric: string, v: string | number | null): string {
   if (v === null) return "—";
   const t = String(v);
-  if (metric === "cumulativeVolume" && /^[0-9]+$/.test(t)) return formatUsdg(BigInt(t), 0);
+  if (metric === "cumulativeVolume" && /^[0-9]+$/.test(t)) return statUsdg(BigInt(t));
   if (/^[0-9]+$/.test(t)) return BigInt(t).toLocaleString("en-US");
   if (/^[0-9]+\.[0-9]+$/.test(t)) return Number(t).toFixed(1);
   return t;
@@ -124,10 +128,10 @@ export function safetyRows(s: Stats["safety"]): [string, string][] {
   const loss =
     last === undefined || BigInt(last.budget) === 0n
       ? "None counted"
-      : `${formatUsdg(BigInt(last.loss), 0)} of ${formatUsdg(BigInt(last.budget), 0)} from ${last.from}${last.over25 ? `, above ${voidLoss.abovePct}%` : ""}`;
+      : `${statUsdg(BigInt(last.loss))} of ${statUsdg(BigInt(last.budget))} from ${last.from}${last.over25 ? `, above ${voidLoss.abovePct}%` : ""}`;
   return [
     [
-      `${dayVoids.days}-day day-void rule`,
+      `${dayVoids.days}-day day-void rule (a tie does not count)`,
       s.threeDayRule
         ? `On: day voids above ${dayVoids.abovePct}% on ${dayVoids.days} consecutive trading days`
         : "Off",

@@ -7,6 +7,7 @@ import { getAddress } from "viem";
 import { setupChain } from "./chain-setup.ts";
 import { startGateway } from "./gateway.ts";
 import { startStubApi } from "./stub-api.ts";
+import { SMALL } from "./template.ts";
 
 export const ANVIL_PORT = 18701;
 export const API_PORT = 18702;
@@ -38,9 +39,13 @@ process.on("SIGINT", () => void stop(0));
 process.on("SIGTERM", () => void stop(0));
 
 try {
-  const chain = await setupChain(ANVIL_PORT, (a) => {
-    anvil = a;
-  });
+  const chain = await setupChain(
+    ANVIL_PORT,
+    (a) => {
+      anvil = a;
+    },
+    { small: SMALL },
+  );
   // The site is built with this address: DeployLocal is deterministic from a fresh anvil.
   const expected = envFactory();
   if (getAddress(chain.factory) !== expected) {

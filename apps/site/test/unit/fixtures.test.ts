@@ -250,7 +250,15 @@ describe("api fixtures", () => {
     );
     expect(keys(typed.status.data.alerts)).toEqual(["open", "resolved7d"]);
     expect(keys(typed.stats.data)).toEqual(
-      ["activeMarketsByDay", "from", "phase", "safety", "thresholds", "value"].sort(),
+      [
+        "activeMarketsByDay",
+        "from",
+        "phase",
+        "safety",
+        "thresholds",
+        "thresholdsNote",
+        "value",
+      ].sort(),
     );
     expect(keys(typed.geoOpen.data)).toEqual(
       ["blocked", "country", "mode", "note", "open", "reason", "region", "scope"].sort(),

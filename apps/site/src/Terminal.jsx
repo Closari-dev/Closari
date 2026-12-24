@@ -12,6 +12,7 @@ import {
   universe,
   formats,
   baseFeeBps,
+  paperTemplate,
   contract,
   chances,
   quote,
@@ -288,7 +289,7 @@ function CloseScenario({ market, outcome }) {
         <b>{closeToEdge ? "Void window" : money(payout) + " USDG"}</b>
         <p>
           {closeToEdge
-            ? "The example close is within 0.5% of an edge, so the market voids. Every share is then paid at its average price over the last hour of trading, and the fees come back."
+            ? "The example close is within 0.5% of an edge, so the market voids. Every share is then paid at its opening price, and the fees come back."
             : market.labels[winning] +
               " wins at this example close. The amount shown is the gross payout."}
         </p>
@@ -743,7 +744,10 @@ function Desk({ asset, format, listing, requestedOutcome }) {
         </div>
       </div>
       <div className="desk-footer">
-        <span>Illustrative session · Paper cash stays in this browser</span>
+        <span>
+          Illustrative session · Paper cash stays in this browser.{" "}
+          {paperTemplate}
+        </span>
         <a href="/markets">Market index ↗</a>
       </div>
       <dialog

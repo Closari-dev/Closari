@@ -7,6 +7,7 @@ import {
   housePoolAbi,
   iUSDGAbi,
   marketFactoryAbi,
+  stockTokenAllowListAbi,
   timelock,
 } from "@closari/core";
 import {
@@ -142,14 +143,14 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       const when = delay === 0n ? "at once" : `${timelock.duration(delay)} later`;
       return [
         `Proposal ${proposalId(mode, executionData)}, which anybody can execute ${when}:`,
-        ...callsIn(executionData, inWords),
+        ...callsIn(executionData, inWords, known),
       ];
     }
     case "execute": {
       const [mode, executionData] = args as unknown as [Hex, Hex];
       return [
         `Executes proposal ${proposalId(mode, executionData)}:`,
-        ...callsIn(executionData, inWords),
+        ...callsIn(executionData, inWords, known),
       ];
     }
     case "cancel":
@@ -158,10 +159,68 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       return otherwise;
   }
 }
-const callsIn = (executionData: Hex, inWords: (call: timelock.TimelockCall) => string): string[] =>
-  (timelock.callsOf(executionData)?.map(inWords) ?? ["CALLS THAT CANNOT BE READ"]).map(
-    (words) => `   - ${words}`,
-  );
+function callsIn(
+  executionData: Hex,
+  inWords: (call: timelock.TimelockCall) => string,
+  known: Known,
+): string[] {
+  const calls = timelock.callsOf(executionData);
+  const words = calls
+    ? [...calls.map(inWords), ...budgetLine(calls, known)]
+    : ["CALLS THAT CANNOT BE READ"];
+  return words.map((line) => `   - ${line}`);
+}
+/**
+ * What the budgets in a proposal add up to: a budget with two zeros too many or too few is a valid one, and has to show (review
+ * of 2026-12-24, L-2). A file has the number of markets only when it sets the template too.
+ */
+function budgetLine(
+  calls: readonly timelock.TimelockCall[],
+  { addresses: a, stocks }: Known,
+): string[] {
+  if (!a) return [];
+  const read = (to: Address, abi: Abi, name: string) =>
+    calls.flatMap((call) => {
+      if (!isAddressEqual(call.to, to)) return [];
+      try {
+        const { functionName, args = [] } = decodeFunctionData({ abi, data: call.data });
+        return functionName === name ? [args] : [];
+      } catch {
+        return [];
+      }
+    });
+  type Asset = { budgetAbove: bigint; budgetRange: bigint; listed: boolean };
+  const own = (read(a.allowList, stockTokenAllowListAbi, "setAsset") as [Address, Asset][])
+    .filter(([, asset]) => asset.listed)
+    .map(([token, asset]) => ({
+      ticker: Object.entries(stocks).find(([, s]) => isAddressEqual(s.token, token))?.[0] ?? token,
+      ...asset,
+    }));
+  if (own.length === 0) return [];
+  const each = new Map<string, string[]>();
+  for (const { ticker, budgetAbove: above, budgetRange: range } of own) {
+    const text =
+      above === range ? usdg(above) : `${usdg(above)} (above) and ${usdg(range)} (range)`;
+    each.set(text, [...(each.get(text) ?? []), ticker]);
+  }
+  const budgets = [...each].map(([text, of]) => `${text} for each market of ${of.join(", ")}`);
+  const day = (strikes: number, ranges: number) =>
+    usdg(
+      own.reduce(
+        (sum, x) => sum + BigInt(strikes) * x.budgetAbove + BigInt(ranges) * x.budgetRange,
+        0n,
+      ),
+    );
+  const [strikeBps, edgeBps] = (read(a.factory, marketFactoryAbi, "setTemplate").at(-1) ?? []) as
+    | [readonly number[], readonly number[]]
+    | [];
+  const [strikes, ranges] = [strikeBps?.length ?? 0, edgeBps?.length ? 1 : 0];
+  const markets = own.length * (strikes + ranges);
+  const total = strikeBps
+    ? `A day has ${markets} market${markets === 1 ? "" : "s"} and can cost the pool ${day(strikes, ranges)} at most`
+    : `A day of these stocks can cost the pool ${day(1, 0)} at most with one market a stock, and ${day(2, 1)} with three`;
+  return [`IN ALL: ${budgets.join("; ")}. ${total}.`];
+}
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Every transaction of a file, numbered. One that executes the proposal right before it does not repeat its calls. */

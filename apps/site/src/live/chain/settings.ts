@@ -14,6 +14,8 @@ export type Shown = {
   edges8: readonly bigint[];
   outcomes: number;
   haltTs: number;
+  /** What a tie, a dividend or a split pays a share of each outcome. */
+  openingWad: readonly bigint[];
 };
 /** The same from the chain; the ticker is null for a stock token that this build does not know. */
 export type MarketSettings = Omit<Shown, "ticker"> & { ticker: string | null };
@@ -85,6 +87,7 @@ export function createSettingsReader(
       edges8: c.edges,
       outcomes: c.n,
       haltTs: Number(c.haltTs),
+      openingWad: c.priorWad,
     };
   };
   return (market) => {
@@ -100,14 +103,17 @@ export function createSettingsReader(
   };
 }
 
+const equal = (a: readonly bigint[], b: readonly bigint[]) =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
 export function compareShown(shown: Shown, chain: MarketSettings): "ok" | "differs" | "unread" {
   const same =
     shown.date === chain.date &&
     shown.kind === chain.kind &&
     shown.outcomes === chain.outcomes &&
     shown.haltTs === chain.haltTs &&
-    shown.edges8.length === chain.edges8.length &&
-    shown.edges8.every((e, i) => e === chain.edges8[i]);
+    equal(shown.edges8, chain.edges8) &&
+    equal(shown.openingWad, chain.openingWad);
   if (!same) return "differs";
   if (chain.ticker === null) return "unread";
   return shown.ticker === chain.ticker ? "ok" : "differs";
