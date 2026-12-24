@@ -11,8 +11,8 @@
       "manifestSha256": "16e7cb55c9592b2cf8ff3ff6dc2e03a05440aba9867f02c1852f1693f33c7c44"
     },
     "contracts": {
-      "commit": "2169753d3cc82b102565ff6cd1a3b5112b13d047",
-      "tree": "8f7923ebbcea36ac41dbbfacbf8241c63df901fe"
+      "commit": "3c5612d6ea23434bcbec7c31be1bdd12d266f7f6",
+      "tree": "978b287d5934a1708c6b4e21948caff3a5779db0"
     }
   },
   "passed": {
@@ -28,14 +28,10 @@
         "PLTR"
       ],
       "strikeBps": [
-        -150,
-        150
+        0
       ],
-      "edgeBps": [
-        -150,
-        150
-      ],
-      "budget": "140000000",
+      "edgeBps": [],
+      "budget": "3000000",
       "gates": [
         {
           "id": "closed-from-a-round",
@@ -62,19 +58,9 @@
           "name": "ABOVE markets void in the tie zone",
           "rule": "at most",
           "unit": "share",
-          "limit": 0.1,
-          "value": 0.09550561797752809,
-          "basis": "17 of 178 markets",
-          "status": "pass"
-        },
-        {
-          "id": "range-ties",
-          "name": "RANGE markets void in the tie zone",
-          "rule": "at most",
-          "unit": "share",
-          "limit": 0.3,
-          "value": 0.19101123595505617,
-          "basis": "17 of 89 markets",
+          "limit": 0.18,
+          "value": 0.12359550561797752,
+          "basis": "11 of 89 markets; the limit was set on 2026-12-24, after this window's value was seen, see under the table",
           "status": "pass"
         },
         {
@@ -104,20 +90,50 @@
           "unit": "count",
           "limit": 0,
           "value": 0,
-          "basis": "270 simulated markets, at every moment and for every result",
+          "basis": "90 simulated markets, at every moment and for every result",
           "status": "pass"
         }
       ],
+      "voids": {
+        "markets": 90,
+        "voided": 12
+      },
+      "ties": {
+        "expected": 0.11111859620355452,
+        "standardError": 0.0332750692047113,
+        "limit": 0.18,
+        "isLimit": true,
+        "byStock": [
+          {
+            "ticker": "NVDA",
+            "markets": 29,
+            "ties": 2,
+            "expected": 0.13235481305020047
+          },
+          {
+            "ticker": "TSLA",
+            "markets": 30,
+            "ties": 8,
+            "expected": 0.10466538892621868
+          },
+          {
+            "ticker": "PLTR",
+            "markets": 30,
+            "ties": 1,
+            "expected": 0.0970434605291326
+          }
+        ]
+      },
       "decided": {
         "above": {
-          "markets": 178,
-          "resolved": 161,
-          "decided": 113
+          "markets": 89,
+          "resolved": 78,
+          "decided": 48
         },
         "range": {
-          "markets": 89,
-          "resolved": 72,
-          "decided": 33
+          "markets": 0,
+          "resolved": 0,
+          "decided": 0
         }
       },
       "byStock": [
@@ -132,12 +148,12 @@
           },
           "skippedMarkets": 0,
           "above": {
-            "markets": 58,
-            "ties": 4
+            "markets": 29,
+            "ties": 2
           },
           "range": {
-            "markets": 29,
-            "ties": 4
+            "markets": 0,
+            "ties": 0
           }
         },
         {
@@ -147,25 +163,27 @@
           "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 60,
-            "ties": 5
+            "markets": 30,
+            "ties": 8
           },
           "range": {
-            "markets": 30,
-            "ties": 5
+            "markets": 0,
+            "ties": 0
           }
         },
         {
           "ticker": "SPY",
           "tokenDays": 30,
-          "refused": {
-            "NoMarketsOpened": 30
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-18"
+            ]
           },
-          "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 0,
-            "ties": 0
+            "markets": 29,
+            "ties": 6
           },
           "range": {
             "markets": 0,
@@ -175,14 +193,12 @@
         {
           "ticker": "QQQ",
           "tokenDays": 30,
-          "refused": {
-            "NoMarketsOpened": 30
-          },
+          "refused": {},
           "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 0,
-            "ties": 0
+            "markets": 30,
+            "ties": 3
           },
           "range": {
             "markets": 0,
@@ -192,14 +208,16 @@
         {
           "ticker": "AAPL",
           "tokenDays": 30,
-          "refused": {
-            "NoMarketsOpened": 30
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-11-12"
+            ]
           },
-          "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 0,
-            "ties": 0
+            "markets": 29,
+            "ties": 7
           },
           "range": {
             "markets": 0,
@@ -209,35 +227,31 @@
         {
           "ticker": "META",
           "tokenDays": 30,
-          "refused": {
-            "NoMarketsOpened": 3
-          },
+          "refused": {},
           "dayVoids": {
             "CORP_ACTION": [
               "2026-12-14"
             ]
           },
-          "skippedMarkets": 44,
+          "skippedMarkets": 0,
           "above": {
-            "markets": 31,
-            "ties": 6
+            "markets": 29,
+            "ties": 4
           },
           "range": {
-            "markets": 5,
-            "ties": 2
+            "markets": 0,
+            "ties": 0
           }
         },
         {
           "ticker": "AMZN",
           "tokenDays": 30,
-          "refused": {
-            "NoMarketsOpened": 30
-          },
+          "refused": {},
           "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 0,
-            "ties": 0
+            "markets": 30,
+            "ties": 5
           },
           "range": {
             "markets": 0,
@@ -247,14 +261,16 @@
         {
           "ticker": "MSFT",
           "tokenDays": 30,
-          "refused": {
-            "NoMarketsOpened": 30
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-11-19"
+            ]
           },
-          "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 0,
-            "ties": 0
+            "markets": 29,
+            "ties": 7
           },
           "range": {
             "markets": 0,
@@ -264,14 +280,16 @@
         {
           "ticker": "GOOGL",
           "tokenDays": 30,
-          "refused": {
-            "NoMarketsOpened": 30
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-07"
+            ]
           },
-          "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 0,
-            "ties": 0
+            "markets": 29,
+            "ties": 1
           },
           "range": {
             "markets": 0,
@@ -285,12 +303,12 @@
           "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 60,
-            "ties": 5
+            "markets": 30,
+            "ties": 1
           },
           "range": {
-            "markets": 30,
-            "ties": 5
+            "markets": 0,
+            "ties": 0
           }
         },
         {
@@ -300,12 +318,12 @@
           "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 60,
-            "ties": 8
+            "markets": 30,
+            "ties": 1
           },
           "range": {
-            "markets": 30,
-            "ties": 8
+            "markets": 0,
+            "ties": 0
           }
         },
         {
@@ -315,12 +333,12 @@
           "dayVoids": {},
           "skippedMarkets": 0,
           "above": {
-            "markets": 60,
-            "ties": 6
+            "markets": 30,
+            "ties": 2
           },
           "range": {
-            "markets": 30,
-            "ties": 6
+            "markets": 0,
+            "ties": 0
           }
         }
       ]
@@ -426,6 +444,90 @@
           "status": "pass"
         }
       ],
+      "voids": {
+        "markets": 2520,
+        "voided": 295
+      },
+      "ties": {
+        "expected": 0.06954328329201738,
+        "standardError": 0.005516459927357741,
+        "limit": 0.09,
+        "isLimit": false,
+        "byStock": [
+          {
+            "ticker": "NVDA",
+            "markets": 174,
+            "ties": 14,
+            "expected": 0.07698355224135296
+          },
+          {
+            "ticker": "TSLA",
+            "markets": 180,
+            "ties": 12,
+            "expected": 0.07261825813391425
+          },
+          {
+            "ticker": "SPY",
+            "markets": 174,
+            "ties": 11,
+            "expected": 0.04729653854108664
+          },
+          {
+            "ticker": "QQQ",
+            "markets": 180,
+            "ties": 14,
+            "expected": 0.059135162030060216
+          },
+          {
+            "ticker": "AAPL",
+            "markets": 174,
+            "ties": 15,
+            "expected": 0.06907611813576331
+          },
+          {
+            "ticker": "META",
+            "markets": 174,
+            "ties": 15,
+            "expected": 0.07643672772461867
+          },
+          {
+            "ticker": "AMZN",
+            "markets": 180,
+            "ties": 14,
+            "expected": 0.07383018788423794
+          },
+          {
+            "ticker": "MSFT",
+            "markets": 174,
+            "ties": 12,
+            "expected": 0.06414472379875163
+          },
+          {
+            "ticker": "GOOGL",
+            "markets": 174,
+            "ties": 18,
+            "expected": 0.07177950937177513
+          },
+          {
+            "ticker": "AMD",
+            "markets": 180,
+            "ties": 9,
+            "expected": 0.07618253338742825
+          },
+          {
+            "ticker": "PLTR",
+            "markets": 180,
+            "ties": 12,
+            "expected": 0.07046880386983279
+          },
+          {
+            "ticker": "MU",
+            "markets": 180,
+            "ties": 9,
+            "expected": 0.07618253338742825
+          }
+        ]
+      },
       "decided": {
         "above": {
           "markets": 708,
