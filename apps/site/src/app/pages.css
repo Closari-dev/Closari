@@ -328,6 +328,13 @@
   font-weight: 600;
   cursor: pointer;
 }
+.live-second-yes {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.live-second-yes input,
 .live-disclosure input {
   flex: none;
   width: 20px;

@@ -269,7 +269,7 @@ export const faq = [
   ],
   [
     "When can I not deposit?",
-    `${FREEZE_RULE} ${CLOSING} When the pool has reached its cap there is no room either. ${ENTRY_COST} The site refuses a deposit that would be worth less than 99% of its amount right after it.`,
+    `${FREEZE_RULE} ${CLOSING} When the pool has reached its cap there is no room either. ${ENTRY_COST} The page shows that cost. Above 1% it asks you again, and above 3% it refuses the deposit.`,
     "The pool",
   ],
   [

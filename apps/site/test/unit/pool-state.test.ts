@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type Address, getAddress, type PublicClient } from "viem";
 import {
   CLOSED_TEXT,
+  confirmEntryText,
   depositRefusal,
   depositState,
   entryOf,
@@ -10,8 +11,9 @@ import {
   FULL_TEXT,
   type PoolState,
   readPoolState,
+  refusedEntryText,
   requestRefusal,
-  STRETCHED_TEXT,
+  sharesWorth,
 } from "../../src/live/pool-state.ts";
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
@@ -130,7 +132,7 @@ describe("what a deposit is worth right after", () => {
     expect(entryOf(50n * U, state())).toMatchObject({
       shares: 50n * U,
       worth: 50n * U,
-      fair: true,
+      cost: "small",
     });
   });
 
@@ -139,22 +141,41 @@ describe("what a deposit is worth right after", () => {
     const p = state({ supply: 10_000n * U, navDeposit: 10_600n * U, navInstant: 9_945n * U });
     const e = entryOf(1_000n * U, { ...p });
     expect(Number(e.worth) / 1e6).toBeCloseTo(943.6, 0);
-    expect(e.fair).toBe(false);
+    expect(e.cost).toBe("refused");
     const roomy = { ...p, cap: 100_000n * U };
-    expect(depositRefusal(roomy, USER, 1_000n * U, LEAST)).toBe(STRETCHED_TEXT);
+    expect(depositRefusal(roomy, USER, 1_000n * U, LEAST)).toBe(refusedEntryText(null));
+    // 2026-11-25, 16:05 ET.
+    expect(depositRefusal(roomy, USER, 1_000n * U, LEAST, 1_795_640_700)).toBe(
+      "Open trades stretch the pool's price: this deposit would lose more than 3% at once. Try again after 16:05 ET, when the day is settled.",
+    );
   });
 
-  test("the limit is 99% of the amount: the fewest shares are worth it, one less is not", () => {
-    for (const [assets, navInstant, supply] of [
-      [5n * U, 100n * U, 100n * U],
-      [1_000n * U, 123_456_789n, 98_765_432n],
-      [9_900n * U, 100n * U, 100n * U],
-      [7_654_321n, 9_999_999_999n, 10_000_000_001n],
+  test("up to 1% is small, up to 3% needs a second yes, above is refused", () => {
+    // The deposit is part of the pool then: worth = 100 × 100,100 / (navDeposit + 100).
+    const cost = (navDeposit: bigint) =>
+      entryOf(100n * U, { navDeposit, navInstant: 100_000n * U, supply: 100_000n * U }).cost;
+    expect(cost(101_010n * U)).toBe("small");
+    expect(cost(101_012n * U)).toBe("confirm");
+    expect(cost(103_095n * U)).toBe("confirm");
+    expect(cost(103_096n * U)).toBe("refused");
+  });
+
+  test("the second confirmation names both amounts", () => {
+    expect(confirmEntryText(100n * U, 97_600_000n)).toBe(
+      "Your deposit would be worth 97.60 USDG at once: 2.40 USDG go to those who are in the pool already. After the day's settlement this cost is gone.",
+    );
+  });
+
+  test("the fewest shares are worth what was accepted; one less is not", () => {
+    for (const [assets, least, navInstant, supply] of [
+      [5n * U, 4_950_000n, 100n * U, 100n * U],
+      [100n * U, 97_600_000n, 123_456_789n, 98_765_432n],
+      [9_900n * U, 9_801n * U, 100n * U, 100n * U],
+      [7_654_321n, 7_654_320n, 9_999_999_999n, 10_000_000_001n],
     ] as const) {
-      const { minShares } = entryOf(assets, { navInstant, supply, navDeposit: navInstant });
-      // Without the rounding of a division: shares × (nav + assets) × 100 against 99 × assets × (supply + shares).
-      const enough = (n: bigint) => n * (navInstant + assets) * 100n >= 99n * assets * (supply + n);
-      expect([enough(minShares), enough(minShares - 1n)]).toEqual([true, false]);
+      const n = sharesWorth(least, assets, { navInstant, supply });
+      const enough = (m: bigint) => m * (navInstant + assets) >= least * (supply + m);
+      expect([enough(n), enough(n - 1n)]).toEqual([true, false]);
     }
   });
 });

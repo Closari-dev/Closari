@@ -16,6 +16,7 @@ import { geoBlockedText, requireAllowed } from "../live/geo.ts";
 import { previewInstant } from "../live/lp.ts";
 import {
   BEST_TIME,
+  confirmEntryText,
   depositRefusal,
   depositState,
   depositStateText,
@@ -25,12 +26,9 @@ import {
   type PoolState,
 } from "../live/pool-state.ts";
 import { deposit } from "../live/tx/flows.ts";
-import { SLIPPAGE_DEFAULT_BPS } from "../live/tx/order.ts";
 import AmountForm, { useAction } from "./AmountForm.tsx";
 import { useLive } from "./context.ts";
 import { Panel } from "./PageParts.tsx";
-
-const SLIP = SLIPPAGE_DEFAULT_BPS;
 
 export const minimumsText = (pool: Pool | null, f: ExitFigures | null): string =>
   poolCopy.minimumsText(leastDeposit(pool), f?.minRequest ?? null, f?.exitFeeBps ?? null);
@@ -89,6 +87,8 @@ export default function Deposit({
   const account = wallet.status === "connected" ? wallet.account : null;
   const [raw, setRaw] = useState("");
   const [accepted, setAccepted] = useState(false);
+  // The second yes, to a deposit that costs more than 1% at once: for this amount, down to this worth.
+  const [agreed, setAgreed] = useState<{ assets: bigint; worth: bigint } | null>(null);
   const act = useAction(reload);
   const assets = parseUsdg(raw);
   const least = leastDeposit(pool);
@@ -107,7 +107,13 @@ export default function Deposit({
   const entry = state && open && assets !== null && assets > 0n ? entryOf(assets, state) : null;
   let reason: string | null = null;
   if (assets === null && raw !== "") reason = "Enter an amount of USDG, up to 6 decimals.";
-  else if (state && assets !== null) reason = depositRefusal(state, account, assets, least);
+  else if (state && assets !== null)
+    reason = depositRefusal(state, account, assets, least, pool?.deposits.reopensAfter ?? null);
+
+  const costly = entry?.cost === "confirm" && reason === null ? entry : null;
+  const costAccepted =
+    costly !== null && agreed !== null && agreed.assets === assets && costly.worth >= agreed.worth;
+  const ready = accepted && (costly === null || costAccepted);
 
   const most =
     state && open && account
@@ -169,21 +175,38 @@ export default function Deposit({
                 ` Deposits pause from ${etTime(open.pausesAt)} until the day's traded markets are settled.`}
             </p>
             <Disclosure pool={pool} state={state} accepted={accepted} onAccept={setAccepted} />
+            {costly && assets !== null && (
+              <label className="live-warn live-second-yes">
+                <input
+                  type="checkbox"
+                  checked={costAccepted}
+                  onChange={(e) =>
+                    setAgreed(e.target.checked ? { assets, worth: costly.worth } : null)
+                  }
+                />
+                <span>{confirmEntryText(assets, costly.worth)} Deposit all the same.</span>
+              </label>
+            )}
           </>
         }
         blocked={blocked}
         reason={reason}
-        action={accepted ? "Deposit" : "Tick the box to deposit"}
+        action={
+          ready ? "Deposit" : accepted ? "Confirm the cost to deposit" : "Tick the box to deposit"
+        }
         busy={act.busy}
-        disabled={entry === null || !accepted}
+        disabled={entry === null || !ready}
         outcome={act.outcome}
         onSubmit={() => {
           if (assets === null || !entry) return;
           void act.run(async (d, onStep) => {
             requireAllowed(geo, "deposit");
-            const input = { assets, least, shown: entry.worth, slippageBps: SLIP, accepted };
+            // What was agreed to, not what a refresh has shown since.
+            const shown = costAccepted && agreed ? agreed.worth : entry.worth;
+            const input = { assets, least, shown, costAccepted, accepted };
             await deposit(d, input, onStep);
             setRaw("");
+            setAgreed(null);
             return `Deposited ${formatUsdg(assets)}.`;
           });
         }}

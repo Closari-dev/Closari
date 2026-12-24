@@ -4,8 +4,8 @@
 // `site:e2e:real` runs the same tests against the M5a indexer and API (real-stack.ts). Its /__control switches
 // use the real mechanisms (a trusted country header, the relay's database pause flag, an API restart with a
 // fee cap below the base fee), so every test runs in both modes; where the real stack differs, the test says so.
-import { lMSRMarketAbi, poolCopy, settlement } from "@closari/core";
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { housePoolAbi, lMSRMarketAbi, poolCopy, settlement } from "@closari/core";
+import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import {
   type Address,
   createPublicClient,
@@ -20,6 +20,7 @@ import {
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { exactUsdg, formatShares, formatUsdg } from "../../src/live/format.ts";
+import { entryOf } from "../../src/live/pool-state.ts";
 import { base, SIZE, SMALL } from "./template.ts";
 import { installCspListener, installWallet } from "./wallet-shim.ts";
 
@@ -814,6 +815,39 @@ test("5b. the relay refuses a signed order (RELAY_FEE_CAP): sent once from the w
   expect(used).toBe(true);
 });
 
+/** The trades of the tests before 7a have pulled the pool's two values apart: what a deposit loses at once is shown,
+ *  above 1% confirmed again, and above 3% refused. Which of them it is here, the chain says. */
+async function stretch(
+  page: Page,
+  form: Locator,
+  shot: (name: string) => Promise<unknown> | undefined,
+): Promise<void> {
+  const address = await poolAddress();
+  const at = { address, abi: housePoolAbi } as const;
+  const [navDeposit, navInstant, supply] = await Promise.all([
+    reader.readContract({ ...at, functionName: "navDeposit" }),
+    reader.readContract({ ...at, functionName: "navInstant" }),
+    reader.readContract({ ...at, functionName: "totalSupply" }),
+  ]);
+  const { cost } = entryOf(5n * SHARE, { navDeposit, navInstant, supply });
+  await form.getByLabel("USDG to deposit").fill("5");
+  await expect(form).toContainText("Right after the deposit your shares would be worth");
+  await form.getByRole("checkbox").first().check();
+  const send = form.getByRole("button", { name: "Deposit", exact: true });
+  if (cost === "small") await expect(send).toBeEnabled({ timeout: 30_000 });
+  if (cost === "confirm") {
+    await expect(send).toHaveCount(0);
+    await form.getByRole("checkbox", { name: /Your deposit would be worth/ }).check();
+    await expect(send).toBeEnabled({ timeout: 30_000 });
+  }
+  if (cost === "refused")
+    await expect(form.getByRole("status")).toContainText("would lose more than 3% at once");
+  await shot(cost);
+  if (cost === "refused") return;
+  await form.getByLabel("USDG to deposit").fill("");
+  await expect(page.getByText("Deposit all the same.")).toHaveCount(0);
+}
+
 test("7a. pool: closed, full and blocked by region; the exits stay open", async ({ page }) => {
   await openTerminal(page);
   const form = panel(page, "Deposit");
@@ -829,15 +863,7 @@ test("7a. pool: closed, full and blocked by region; the exits stay open", async 
     SHOTS ? form.screenshot({ path: `${SHOTS}/pool-${name}.png` }) : undefined;
   await page.goto("/pool");
   await expect(form).toContainText("Room for deposits now", { timeout: 30_000 });
-  if (SMALL) {
-    // The trades of the tests before this one: what a deposit would lose at once is shown, and stops it.
-    await form.getByLabel("USDG to deposit").fill("5");
-    await expect(form.getByRole("status")).toContainText(
-      "Open trades stretch the pool's price. Wait until the day is settled.",
-    );
-    await expect(form).toContainText("Right after the deposit your shares would be worth");
-    await shot("stretched");
-  }
+  await stretch(page, form, shot);
   await setCap(0n);
   await page.reload();
   await expect(form).toContainText("Deposits are closed. Withdrawals stay open.", {

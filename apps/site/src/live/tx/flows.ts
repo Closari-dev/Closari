@@ -15,7 +15,13 @@ import { type Contracts, withMarketFacts } from "../chain/discover.ts";
 import { compareShown, DIFFERS, type ReadSettings, type Shown, UNREAD } from "../chain/settings.ts";
 import type { LiveConfig } from "../config.ts";
 import { previewInstant } from "../lp.ts";
-import { depositRefusal, entryOf, NOT_ACCEPTED, readPoolState } from "../pool-state.ts";
+import {
+  depositRefusal,
+  entryOf,
+  NOT_ACCEPTED,
+  readPoolState,
+  sharesWorth,
+} from "../pool-state.ts";
 import {
   checkBuild,
   checkQuoteBound,
@@ -612,19 +618,21 @@ const MOVED = "The pool's value has moved since you saw it. Look at the new figu
  */
 export async function deposit(
   d: FlowDeps,
-  i: { assets: bigint; least: bigint; shown: bigint; slippageBps: number; accepted: boolean },
+  i: { assets: bigint; least: bigint; shown: bigint; costAccepted: boolean; accepted: boolean },
   onStep: OnStep,
 ): Promise<Hex> {
   if (!i.accepted) throw new GuardError("deposit.accepted", NOT_ACCEPTED);
-  const slippage = requireSlippage(i.slippageBps);
   const { pool, usdg } = d.contracts;
   const check = async (): Promise<bigint> => {
     const p = await readPoolState(d.reader, { pool, usdg }, d.account);
     const refusal = depositRefusal(p, d.account, i.assets, i.least);
     if (refusal !== null) throw new GuardError("deposit.refused", refusal);
-    const e = entryOf(i.assets, p);
-    if (e.worth < minOut(i.shown, slippage)) throw new GuardError("deposit.moved", MOVED);
-    return e.minShares;
+    const { worth, cost } = entryOf(i.assets, p);
+    // Up to 1% is what the page shows. A larger cost holds to the unit what was confirmed.
+    const least = cost === "small" ? (i.assets * 99n + 99n) / 100n : i.shown;
+    if (worth < least) throw new GuardError("deposit.moved", MOVED);
+    if (cost === "confirm" && !i.costAccepted) throw new GuardError("deposit.cost", MOVED);
+    return sharesWorth(least, i.assets, p);
   };
   let minShares = await check();
   if (await ensureAllowance(d, usdg, pool, i.assets, onStep)) minShares = await check();
