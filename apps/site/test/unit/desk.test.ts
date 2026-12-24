@@ -687,6 +687,9 @@ describe("refusals and errors", () => {
     expect(refusalText("RELAY_ORDER_TOO_SMALL")).toBe(
       "This order is too small to be gas-free. Make it larger, or send from your wallet.",
     );
+    expect(refusalText("RELAY_ORDER_TOO_SMALL", { gross: "100000", minGross: "250000" })).toBe(
+      "This order is too small to be gas-free: the least is 0.25 USDG. Make it larger, or send from your wallet.",
+    );
     expect(refusalText("BODY_TOO_LARGE")).toBe("The request is too large.");
     expect(refusalText("UNKNOWN")).toBe("The request could not be completed.");
   });
@@ -715,6 +718,15 @@ describe("refusals and errors", () => {
     expect(tooSmallToRelay("1000000", relay)).toBeNull();
     expect(tooSmallToRelay("1", undefined)).toBeNull();
     expect(tooSmallToRelay("1", {})).toBeNull();
+  });
+  test("a size that the API refuses in the quote names the largest one", () => {
+    const refused = (details: Record<string, unknown>) =>
+      flowErrorText(new ApiError("SIMULATION_REVERTED", 422, "", details));
+    expect(refused({ error: "PriceOutOfBounds", maxShares: "29912345" })).toBe(
+      "This market takes at most 29.91 shares in one order. A larger one would push a price under 0.1¢.",
+    );
+    for (const maxShares of [undefined, "x", 5])
+      expect(refused({ error: "PriceOutOfBounds", maxShares })).toContain("Enter fewer shares.");
   });
   test("flow errors", () => {
     expect(flowErrorText(new TxError("cancelled", null, "whatever"))).toBe(

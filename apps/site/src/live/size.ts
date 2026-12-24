@@ -1,6 +1,7 @@
 // Order sizes that fit a market, from its depth b. A market of 3 USDG has b of about 4 shares and 100 shares are
 // impossible there; one of 2,000 USDG has about 2,900. Estimates for the ticket: the API's quote and the contract decide.
-import { formatShares, UNIT, wadToCents } from "./format.ts";
+import { lmsr } from "@closari/core";
+import { formatShares, wadToCents } from "./format.ts";
 
 const shareCount = (bWad: bigint): number => Number(bWad / 10n ** 12n) / 1e6;
 
@@ -28,19 +29,15 @@ export function quickSizes(bWad: bigint): number[] {
   return [...new Set(sizes)];
 }
 
-/** What the ticket opens with: a quarter of the depth moves an even market by about 6 cents. At most 100 shares. */
+/** What the ticket opens with: an eighth of the depth moves an even market by about 3 cents. At most 100 shares. */
 export function defaultSize(bWad: bigint): number {
   const b = shareCount(bWad);
-  return b <= 0 ? 1 : Math.min(100, oneDigit(b / 4));
+  return b <= 0 ? 1 : Math.min(100, oneDigit(b / 8));
 }
 
-/** The contract keeps every price between 0.1 and 99.9 cents, and a trade under 20 b. */
-const P_MIN = 0.001;
-const MAX_TRADE_B = 20;
-
 /**
- * The largest order that the prices allow, in base units, rounded down to the size field's step; 0n when none is
- * possible. A buy pushes the other outcomes down to the least price, a sale the outcome itself.
+ * The largest order that the prices allow, in base units: core's figure, a thousandth off because the price can move a
+ * little before the order is mined, and rounded down to the size field's step. 0n when none is possible.
  */
 export function largestOrder(
   side: "buy" | "sell",
@@ -48,19 +45,10 @@ export function largestOrder(
   pricesWad: readonly bigint[],
   bWad: bigint,
 ): bigint {
-  const prices = pricesWad.map((p) => Number(p) / 1e18);
-  const p = prices[outcome];
-  const b = shareCount(bWad);
-  if (p === undefined || p <= 0 || p >= 1 || b <= 0) return 0n;
-  const least = Math.min(...prices.filter((_, i) => i !== outcome));
-  // With x = e^(shares / b): a buy leaves the others at price / (1 - p + p x), a sale the outcome at p / (p + (1 - p) x).
-  const x = side === "buy" ? (least / P_MIN - (1 - p)) / p : (p * (1 / P_MIN - 1)) / (1 - p);
-  if (!(x > 1)) return 0n;
-  const step = sizeStep(bWad);
-  // A thousandth off: the price can move a little before the order is mined.
-  const shares = Math.min(Math.log(x), MAX_TRADE_B) * b * 0.999;
-  const steps = Math.floor(shares / step + 1e-9);
-  return (BigInt(steps) * UNIT) / BigInt(Math.round(1 / step));
+  if (outcome >= pricesWad.length || bWad <= 0n) return 0n;
+  const most = (lmsr.maxTrade(pricesWad, bWad, outcome, side === "buy") * 999n) / 1_000n;
+  const step = BigInt(Math.round(sizeStep(bWad) * 1e6));
+  return most - (most % step);
 }
 
 export const tooLargeText = (largest: bigint): string =>

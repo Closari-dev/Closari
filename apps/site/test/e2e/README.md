@@ -28,6 +28,13 @@ account and chain requests itself and forwards everything else to anvil through 
 exposes, so anvil's unlocked account signs and no key enters the page. Every test also fails on an
 unexpected console error or any CSP violation.
 
+## Two templates
+
+`template.ts` holds the order sizes. `site:e2e:real` lists the launch: one market a stock on the strike at the listing's
+price, 3 USDG each (its settled day still has NVDA's seven markets from `DeployLocal`). `site:e2e` lists the factory's own
+template, seven markets of 2,000 USDG, which the site must go on supporting. `CLOSARI_E2E_TEMPLATE=large` runs the real
+stack with the large day.
+
 ## Running it
 
 ```sh

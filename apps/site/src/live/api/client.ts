@@ -1,5 +1,7 @@
 import type { Address, Hex } from "viem";
+import { formatUsdg } from "../format.ts";
 import { NO_COUNTRY_BUY, REGION_BUY } from "../geo.ts";
+import { tooLargeText } from "../size.ts";
 import { revertNameText } from "../tx/send.ts";
 import type {
   Account,
@@ -223,6 +225,10 @@ export async function listMarkets(
   return out;
 }
 
+/** An amount that the API gives in an error's details; null when it is not one. */
+const baseUnits = (x: unknown): bigint | null =>
+  typeof x === "string" && /^[0-9]{1,30}$/.test(x) ? BigInt(x) : null;
+
 // Fixed copy per code. The server's message is never shown: API copy may change.
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiError)) return "The request could not be completed.";
@@ -240,8 +246,11 @@ export function errorText(e: unknown): string {
       return "Gas-free orders are off for this account until midnight UTC. Send from your wallet instead.";
     case "RELAY_CONNECTION_CAP":
       return "This internet connection has no gas-free orders left today. Send from your wallet instead.";
-    case "RELAY_ORDER_TOO_SMALL":
-      return "This order is too small to be gas-free. Make it larger, or send from your wallet.";
+    case "RELAY_ORDER_TOO_SMALL": {
+      const least = baseUnits(e.details?.minGross);
+      const which = least === null ? "" : `: the least is ${formatUsdg(least)}`;
+      return `This order is too small to be gas-free${which}. Make it larger, or send from your wallet.`;
+    }
     case "BODY_TOO_LARGE":
       return "The request is too large.";
     case "RELAY_OWNER_CONTRACT":
@@ -256,8 +265,12 @@ export function errorText(e: unknown): string {
     case "TIMEOUT":
     case "UPSTREAM_RPC":
       return "The Closari API could not be reached.";
-    case "SIMULATION_REVERTED":
+    case "SIMULATION_REVERTED": {
+      const most = baseUnits(e.details?.maxShares);
+      if (e.details?.error === "PriceOutOfBounds" && most !== null)
+        return tooLargeText(most - (most % 10_000n)); // hundredths of a share are enough
       return revertNameText(e.details?.error);
+    }
     default:
       return "The request could not be completed.";
   }

@@ -26,14 +26,14 @@ const LAUNCH_140 = depth(140, 0.3044); // about 118 shares
 const DEEP = depth(2_000, 0.5); // about 2,885 shares
 
 describe("sizes that fit the market", () => {
-  test("a market of 3 USDG: tenths of a share, and one share to begin with", () => {
+  test("a market of 3 USDG: tenths of a share, and half a share to begin with", () => {
     expect(sizeStep(SMALL)).toBe(0.1);
-    expect(defaultSize(SMALL)).toBe(1);
+    expect(defaultSize(SMALL)).toBe(0.5);
     expect(quickSizes(SMALL)).toEqual([0.5, 1, 2, 4]);
   });
   test("a market of 140 USDG", () => {
     expect(sizeStep(LAUNCH_140)).toBe(1);
-    expect(defaultSize(LAUNCH_140)).toBe(20);
+    expect(defaultSize(LAUNCH_140)).toBe(10);
     expect(quickSizes(LAUNCH_140)).toEqual([10, 20, 50, 100]);
   });
   test("a deep market keeps the usual sizes", () => {
@@ -41,9 +41,19 @@ describe("sizes that fit the market", () => {
     expect(defaultSize(DEEP)).toBe(100);
     expect(quickSizes(DEEP)).toEqual([10, 50, 100, 250]);
   });
+  test("what the ticket opens with moves the price by 3 cents at most, and never warns", () => {
+    for (const b of [10n ** 18n, SMALL, LAUNCH_140, DEEP])
+      for (const p of [0.1, 0.5, 0.9]) {
+        const before = [wad(1 - p), wad(p)];
+        const size = BigInt(Math.round(defaultSize(b) * 1e6));
+        const after = lmsr.pricesAfter(before, b, 1, size, true)[1] as bigint;
+        expect(Number(after - wad(p)) / 1e16).toBeLessThan(3.2);
+        expect(moveWarning({ side: "buy", before: wad(p), after, average: after })).toBeNull();
+      }
+  });
   test("the smallest market that the contract allows, 1 share", () => {
     const b = 10n ** 18n;
-    expect([sizeStep(b), defaultSize(b)]).toEqual([0.01, 0.2]);
+    expect([sizeStep(b), defaultSize(b)]).toEqual([0.01, 0.1]);
     expect(quickSizes(b)).toEqual([0.1, 0.2, 0.5, 1]);
     expect([defaultSize(0n), quickSizes(0n)]).toEqual([1, []]);
   });

@@ -537,7 +537,7 @@ test("2h. the desk shows what the day has: formats, strikes and sizes that fit t
   await expect(page.getByText("the price at listing, rounded")).toHaveCount(SMALL ? 1 : 0);
 
   const size = t.getByLabel("Shares to buy");
-  await expect(size).toHaveValue(SMALL ? "1" : "100");
+  await expect(size).toHaveValue(SMALL ? "0.5" : "100");
   await expect(size).toHaveAttribute("step", SMALL ? "0.1" : "1");
   const quick = t.locator(".quick-qty button");
   await expect(quick).toHaveText(SMALL ? ["0.5", "1", "2", "4"] : ["10", "50", "100", "250"]);
