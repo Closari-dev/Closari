@@ -607,7 +607,8 @@ may relay. The contract does not know countries: the site and the API refuse blo
   only when no traded market is open, and nobody can deposit from 9:00 ET until the last traded sweep. So nobody comes in
   before a sweep that is known to be good, or leaves before one that is known to be bad, at the cost of the others. In and
   out again never pays. A late depositor shares in the evening's base fee, and in the day's risk. Whoever pushes prices
-  makes a deposit dear for that moment, so every surface sets `minShares` from `navInstant`.
+  makes a deposit dear for that moment, and gains by it when they hold shares themselves. So every surface sets `minShares`
+  from `navInstant`.
 - **Getting out.** Nobody can stop withdrawals: not by closing deposits, not by pausing the listing, not in the deposit
   freeze. Only USDG's issuer can, by a pause or a freeze of the pool's address.
   - `withdrawInstant` pays at once, less 0.25%, from the free cash that the queue does not need. In the evening, between the
@@ -621,7 +622,9 @@ may relay. The contract does not know countries: the site and the API refuse blo
     at 10,000 USDG. A higher cap raises it in proportion.
 - **What a day can take.** The budgets, 9 USDG at the launch, whatever the pool's size. The hard caps stay at 5% a market
   and 50% for all, because 3 USDG are 3% of the first 100 and a lost cent would stop a pool that is held at 3%. The launch
-  sets all open markets to 20% (`maxReservedBps` 2,000), so a day can take a fifth of the pool at most.
+  sets all open markets to 20% (`maxReservedBps` 2,000). That holds at the listing: a day is listed only if its budgets are
+  a fifth of the pool or less. If others leave afterwards, the same 9 USDG fall on those who stay. The last holder with 20
+  USDG could lose nearly half.
 - **What the owner can change.** Budgets, limits within the hard caps, price feeds and the cap, one hour after a public
   proposal during the launch and 48 hours after it later. One hour is short for a depositor who does not watch. Every
   surface says so.
