@@ -1,7 +1,7 @@
 {
   "tree": "25e0f05994677f31b586b41afd2f2f870613e309",
   "reviewedTree": "25e0f05994677f31b586b41afd2f2f870613e309",
-  "review": "first internal review of 2026-12-24: approved, all 13 code hashes match its own build. A second internal review by a fresh reader is pending. Neither replaces an outside audit",
+  "review": "two internal reviews of 2026-12-24, the second by a fresh reader: both approved. The second with conditions outside the source: minShares from navInstant on every deposit path, what depositors are told, budgets of 3 USDG a market while this pool is open to others, and no plain transfers to the pool. Internal reviews do not replace an outside audit",
   "sourcesSha256": "2ee69c517b1070db6c18deab97ba737d02b8dd5cdb60c2641ad5a597a219dd0a",
   "history": [
     {
