@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { units } from "@closari/core";
 import type { ApiMarket } from "../../src/live/api/types.ts";
-import { LEVELS, levelOf, pickMarket, toMarketView } from "../../src/live/markets.ts";
+import { LEVELS, levelOf, levelText, pickMarket, toMarketView } from "../../src/live/markets.ts";
 
 const REF = 18_812_000_000n;
 const MULT = "1000775000000000000";
@@ -79,6 +79,47 @@ describe("markets", () => {
     expect(pickMarket([low, range], q)).toBe(low);
     // A strike that a link names and the day does not have stays missing.
     expect(pickMarket(day, { ...q, level: 300 })).toBeNull();
+  });
+  describe("one market a stock: the strike at the listing's price, no range", () => {
+    const one = (ticker: string, over: Partial<ApiMarket> = {}) =>
+      market({
+        ticker,
+        address: `0x${ticker.charCodeAt(0).toString(16).padStart(40, "0")}`,
+        slot: 0,
+        ...over,
+      });
+    const day = [one("NVDA"), one("TSLA"), one("PLTR")];
+    const q = { ticker: "TSLA", format: "Strike" as const, level: null, address: null };
+    test("its level is 0", () => {
+      expect(day.map((m) => levelOf(m, day))).toEqual([0, 0, 0]);
+      expect(toMarketView(day[0] as ApiMarket, day).level).toBe(0);
+      expect([levelText(0), levelText(150), levelText(-500)]).toEqual([
+        "at the price of the listing",
+        "+1.5%",
+        "−5%",
+      ]);
+    });
+    test("every link to the stock opens it, also one with a level or a format of another day", () => {
+      const tsla = day[1] as ApiMarket;
+      expect(pickMarket(day, q)).toBe(tsla);
+      for (const level of [0, 150, -500]) expect(pickMarket(day, { ...q, level })).toBe(tsla);
+      expect(pickMarket(day, { ...q, format: "Range" })).toBe(tsla);
+      expect(pickMarket(day, { ...q, ticker: "SPY" })).toBeNull();
+      expect(pickMarket(day, { ...q, address: `0x${"12".repeat(20)}` })).toBeNull();
+    });
+    test("beside a stock with more markets the larger template counts", () => {
+      // NVDA's other strikes were skipped at the listing; TSLA has slots up to the range's.
+      const range = market({
+        ticker: "TSLA",
+        kind: "RANGE",
+        outcomes: 3,
+        slot: 2,
+        edges8: ["1", "2"],
+      });
+      expect(levelOf(day[0] as ApiMarket, [day[0] as ApiMarket, range])).toBe(-150);
+      const sixth = one("TSLA", { slot: 5 });
+      expect(levelOf(day[0] as ApiMarket, [day[0] as ApiMarket, sixth])).toBe(-500);
+    });
   });
   test("a day without its +1.5% strike opens on the nearest one", () => {
     const partial = [0, 2, 5].map((i) => ({ ...(aboves[i] as ApiMarket), slot: i }));

@@ -2,7 +2,7 @@ import { InstrumentIcon } from "./InstrumentIcon";
 import React, { useId, useState } from "react";
 import { chapters, faq, roadmap } from "./stories";
 import { Accordion, Bracket, Icon } from "./shared";
-import { baseFeeBps, universe, contract, percent, quote, money } from "./markets";
+import { baseFeeBps, launchMarket, money, percent, price, quote } from "./markets";
 import { etClockTs, localClock } from "./live/format.ts";
 const etNow = (hhmm) => localClock(etClockTs(hhmm, Date.now() / 1000));
 /** A label such as "09:30 ET" with the reader's own time beside it; any other label as it is. */
@@ -104,12 +104,14 @@ export function Roadmap() {
     </section>
   );
 }
-const examples = ["$190.00", "3 intervals"];
+const examples = ["$187.00", "3 intervals"];
 const labels = ["Strike", "Range"];
 function Study({ story }) {
   const [setting, setSetting] = useState(0),
-    [quantity, setQuantity] = useState(100);
-  const q = quote(contract(universe[0], "Strike"), [], 0, quantity, "Buy"),
+    [quantity, setQuantity] = useState(2);
+  const market = launchMarket(),
+    opens = market.probabilities[0];
+  const q = quote(market, [], 0, quantity, "Buy"),
     id = useId();
   const headline = (
     <div className="sheet-head">
@@ -125,13 +127,13 @@ function Study({ story }) {
   let content;
   switch (story.slug) {
     case "technology": {
-      const { b } = contract(universe[0], "Strike"),
-        chance = (n) => 1 / (1 + (1 / 0.62 - 1) * Math.exp(-n / b));
-      const px = (n) => 6 + (n / 300) * 264,
-        py = (n) => 82 - (chance(n) - 0.62) * 220;
+      const chance = (n) =>
+        1 / (1 + (1 / opens - 1) * Math.exp(-n / market.b));
+      const px = (n) => 6 + (n / 10) * 264,
+        py = (n) => 82 - (chance(n) - opens) * 180;
       const line = Array.from(
         { length: 61 },
-        (_, i) => (i ? "L" : "M") + px(i * 5) + " " + py(i * 5),
+        (_, i) => (i ? "L" : "M") + px(i / 6) + " " + py(i / 6),
       ).join(" ");
       content = (
         <>
@@ -167,8 +169,9 @@ function Study({ story }) {
             id={id}
             aria-label="Shares added to the inventory curve"
             type="range"
-            min="1"
-            max="300"
+            min="0.5"
+            max="10"
+            step="0.5"
             value={quantity}
             onChange={(e) => setQuantity(Number(e.target.value))}
           />
@@ -179,7 +182,9 @@ function Study({ story }) {
     case "case-study":
       content = (
         <>
-          <span className="sheet-kicker">NVDA · Yes / $190 strike</span>
+          <span className="sheet-kicker">
+            NVDA · Yes / {price(market.strike)} strike
+          </span>
           <strong className="sheet-number">
             {money(q.total)}
             <small> USDG</small>
@@ -191,7 +196,7 @@ function Study({ story }) {
           </div>
           <div className="sheet-row">
             <span>Launch fee · {percent(baseFeeBps)}</span>
-            <b>{money(q.fee)}</b>
+            <b>{q.fee.toFixed(4)}</b>
           </div>
           <label className="sheet-control" htmlFor={id}>
             Order size <b>{quantity} shares</b>
@@ -199,8 +204,9 @@ function Study({ story }) {
           <input
             id={id}
             type="range"
-            min="1"
-            max="300"
+            min="0.5"
+            max="10"
+            step="0.5"
             value={quantity}
             onChange={(e) => setQuantity(Number(e.target.value))}
           />

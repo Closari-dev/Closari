@@ -5,7 +5,7 @@
 <h1 align="center">CLOSARI</h1>
 
 <p align="center">
-  <b>Yes/no and range markets on where tokenized stocks close, on Robinhood Chain.<br>
+  <b>Yes/no markets on where tokenized stocks close, on Robinhood Chain.<br>
   Settled automatically after the bell, in USDG.</b>
 </p>
 
@@ -27,7 +27,7 @@
 ## What it is
 
 Every trading day Closari lists a fresh set of markets on where the most liquid Robinhood Chain stock tokens will
-close. Each market asks whether the token will close above or below a strike, or inside a price range. An
+close. Each market asks whether the token will close above its price at listing, or not. An
 always-on market maker quotes every market, so there is no order book to wait on. More than five minutes after the bell, a
 published formula settles each market from the token's Chainlink price feed: the Chainlink price at the bell, accurate
 to ±0.5%. Each winning share pays **1 USDG**.
@@ -35,7 +35,8 @@ to ±0.5%. Each winning share pays **1 USDG**.
 | | |
 |---|---|
 | **Underlying** | Robinhood Chain stock tokens. At launch: NVDA, TSLA and PLTR. The paper terminal also shows SPY, QQQ, AAPL, META, AMZN, MSFT, GOOGL, AMD and MU |
-| **Markets per day** | At launch 3 per token: strikes at ±1.5% and one three-bucket range ladder. The paper terminal shows 7 per token, with strikes at ±1.5/3/5% |
+| **Markets per day** | At launch one for each of NVDA, TSLA and PLTR: does the token close above its price at listing, rounded to 0.50? The contracts can also list more strikes and a range ladder; the paper terminal shows that larger template, with 7 markets per token |
+| **Size at launch** | A pool of 100 USDG, funded by the team, and 3 USDG for each market. That is a small first launch: small trades only |
 | **Trading** | Around the clock from listing until **9:30 ET**, when the US market opens on that day. The result comes after the close: the bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
@@ -43,13 +44,14 @@ to ±0.5%. Each winning share pays **1 USDG**.
 
 ## <img src="apps/site/public/chapter-icons/how-it-works.webp" width="36" align="center"> Two market formats
 
-**Close above a strike.** _"Will NVDA close above $190.00 today?"_ YES shows 0.62, so the market puts about a 62%
-chance on YES. At launch size (140 USDG for a market), buying 100 YES costs 71.13 USDG plus the 0.25% launch fee
-(71.31 USDG in total) and moves YES to about 0.79: a small market moves with every trade, and smaller orders pay closer
-to the price shown. In the last minute of trading the same buy pays up to 1.96 USDG in fees. If NVDA settles more than
-0.5% above $190.00, the shares pay 100.00 USDG.
+**Close above a strike.** _"Will NVDA close above $187.00 today?"_ The token stood at $187.19 when the day was listed. YES opens at
+about 0.51, so the market puts about a 51% chance on YES. At launch size (3 USDG for a market), buying 2 YES costs 1.13
+USDG plus the 0.25% launch fee of 0.0028 USDG, and moves YES to about 0.62: a small market moves with every trade, and
+smaller orders pay closer to the price shown. A buy of 1 USDG moves it from 0.51 to about 0.61. In the last minute of
+trading the 2-share buy pays up to 0.03 USDG in fees. If NVDA settles more than 0.5% above $187.00, the shares pay 2.00
+USDG.
 
-**A range ladder.** _"Where will TSLA close today?"_ Three buckets around the token's price when the day was listed,
+**A range ladder** (not in the launch). _"Where will TSLA close today?"_ Three buckets around the token's price when the day was listed,
 **under $394 · $394–$406 · $406 and over**. The bucket the settlement price lands in pays 1 USDG per share.
 
 Strikes are quoted per **token**, which is what the chain's price feeds track. One token tracks one share plus
@@ -61,7 +63,7 @@ to every strike.
 
 | Day D (Eastern Time) | What happens |
 |---|---|
-| Once D−1 is settled | Anyone can list day D: the strikes and the range are centred on the token's Chainlink price at that moment. The last chance is just before 8:30 on day D, an hour before its trading ends |
+| Once D−1 is settled | Anyone can list day D: the strike is the token's Chainlink price at that moment, rounded to 0.50. The last chance is just before 8:30 on day D, an hour before its trading ends |
 | Until 9:00 | Trading around the clock, over a weekend too, at the base fee |
 | 9:00 – 9:30 | The fee rises in a straight line, by up to an extra 2.50% |
 | **9:30** | Trading ends as the US market opens, on early-close days too |
@@ -92,8 +94,9 @@ the average over the market's whole trading life. Every such void is published w
 Every market is funded by one **house pool** of USDG. When a market opens, the pool sets aside a **budget**, which
 is the most that market can ever cost the pool. The market maker (a fixed-b logarithmic market scoring rule) caps
 the loss at `b · ln(1 ÷ p)`, where `p` is the lowest opening price of its outcomes, and Closari sets
-`b = budget ÷ ln(1 ÷ p)`. At launch a market has 140 USDG. The NVDA market above, with its strike 1.5% over the price at
-listing, opens YES at about 0.30, so it has b ≈ 118 shares and can lose at most 140 USDG, whatever traders do.
+`b = budget ÷ ln(1 ÷ p)`. At launch a market has 3 USDG. The NVDA market above opens at about 0.51 and 0.49, so it has
+b ≈ 4.2 shares and can lose at most 3 USDG, whatever traders do. The three markets of a day can cost the pool 9 USDG at
+most.
 
 The Closari team funds the pool. It takes no deposits from anyone else: the contract refuses every other address. The
 pool receives 80% of the trading fees and carries what traders win. It can lose on a day; a winning share is paid all

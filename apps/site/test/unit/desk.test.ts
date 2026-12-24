@@ -123,6 +123,8 @@ describe("parseSelection", () => {
     expect(s.outcome).toBeNull();
     expect(parseSelection("/terminal/nvda?format=Up%2Fdown").format).toBe("Strike"); // no such format any more
     expect(parseSelection("/terminal/nvda?format=Nope&level=400").level).toBeNull();
+    expect(parseSelection("/terminal/nvda?level=0").level).toBe(0);
+    expect(parseSelection("/terminal/nvda").level).toBeNull();
   });
 });
 
@@ -452,6 +454,7 @@ describe("ticketReason", () => {
     blockTs: 100,
     haltTs: 200,
     shares: 100_000_000n,
+    largest: 500_000_000n,
     quoteError: null,
     held: null,
   };
@@ -488,6 +491,18 @@ describe("ticketReason", () => {
     expect(pastLimit("buy", 10_050_001n, 10_050_000n)).toBe(true);
     expect(pastLimit("sell", 9_950_000n, 9_950_000n)).toBe(false);
     expect(pastLimit("sell", 9_949_999n, 9_950_000n)).toBe(true);
+  });
+  test("an order that the market cannot take names the largest one, before any quote", () => {
+    const small = { ...ok, shares: 30_000_000n, largest: 29_200_000n };
+    const text =
+      "This market takes at most 29.2 shares in one order. A larger one would push a price under 0.1¢.";
+    expect(ticketReason(small)).toBe(text);
+    expect(ticketReason({ ...small, shares: 29_200_000n })).toBeNull();
+    expect(ticketReason({ ...small, side: "sell", held: 40_000_000n })).toBe(text);
+    // Who holds less hears that.
+    expect(ticketReason({ ...small, side: "sell", held: 2_000_000n })).toContain(
+      "You hold 2 shares",
+    );
   });
   test("each reason in order", () => {
     // Every condition fails at once; peel them off one at a time.

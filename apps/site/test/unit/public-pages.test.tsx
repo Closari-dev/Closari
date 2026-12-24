@@ -67,8 +67,10 @@ describe("public pages", () => {
     expect(page("/markets")).toContain("84 daily markets on 12 stock tokens.");
   });
 
-  test("the protocol page names the two formats that are listed", () => {
-    expect(page("/protocol")).toContain("Take a position above a strike or inside a range.");
+  test("the protocol page says what the launch lists and how small it is", () => {
+    expect(page("/protocol")).toContain(
+      "Each market asks whether a token closes above its price at listing. The launch is small: one market a stock, 3 USDG each, for small trades only.",
+    );
   });
 
   test("settlement and keeper: a round's id is submitted, within a settle window", () => {

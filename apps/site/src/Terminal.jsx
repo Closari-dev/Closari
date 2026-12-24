@@ -12,6 +12,7 @@ import {
   universe,
   formats,
   baseFeeBps,
+  paperTemplate,
   contract,
   chances,
   quote,
@@ -743,7 +744,10 @@ function Desk({ asset, format, listing, requestedOutcome }) {
         </div>
       </div>
       <div className="desk-footer">
-        <span>Illustrative session · Paper cash stays in this browser</span>
+        <span>
+          Illustrative session · Paper cash stays in this browser.{" "}
+          {paperTemplate}
+        </span>
         <a href="/markets">Market index ↗</a>
       </div>
       <dialog

@@ -95,6 +95,19 @@ describe("settlement page", () => {
     expect(t).toContain("Outcome recomputed from the price: matches the on-chain result");
   });
 
+  test("a day with one market, the strike at the listing's price: one row, checked like any other", async () => {
+    const all = settledRecord();
+    const above = all.markets.find((m) => m.kind === "ABOVE") as (typeof all.markets)[number];
+    const b = { ...all, markets: [above] };
+    expect(marketFacts(b, null)).toHaveLength(1);
+    const run = browserRun(await checkInBrowser(b, null));
+    const [row] = marketFacts(b, run);
+    expect([row?.kind, row?.edges.length]).toEqual(["Strike", 1]);
+    expect(row?.result).toMatch(/^Resolved: (Yes|No)$/);
+    expect(page(b)).toContain("Settlement price, token terms $190.15");
+    expect(page(b)).not.toMatch(/Range|Bucket/);
+  });
+
   test("an expired day: nobody settled the close, no price and no outcome", async () => {
     const b = await expiredRecord();
     for (const t of [page(b), await panel(b)]) {

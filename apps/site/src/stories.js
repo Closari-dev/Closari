@@ -6,11 +6,11 @@ export const chapters = [
     slug: "technology",
     name: "Technology",
     tag: "Pricing",
-    deck: "The screen says 62¢. What will a hundred shares cost?",
+    deck: "The screen says 51¢. What will two shares cost?",
     alt: "An oscilloscope displays two stepped signals above a coiled coral cable.",
     heading: "The price of the next share",
     intro:
-      "On the NVDA paper desk, 62¢ is the price of the next Yes share. Start buying and the quote moves. The slider above traces what happens to that price as a single order grows.",
+      "A launch market on NVDA opens near 51¢ for the next Yes share. Start buying and the quote moves. The market is small, so it moves quickly. The slider above traces what happens to that price as a single order grows.",
     notes: [
       [
         "Inventory",
@@ -20,7 +20,7 @@ export const chapters = [
       [
         "Market depth",
         "Why the budget matters",
-        "Before trading opens, the house pool assigns a budget to the market. A larger budget makes the curve flatter. The same purchase then moves the quote less. The budget also sets the most the pool can lose on that market.",
+        "Before trading opens, the house pool assigns a budget to the market. A larger budget makes the curve flatter. The same purchase then moves the quote less. At launch the budget is 3 USDG, so 1 USDG of Yes moves the price from 51¢ to about 61¢. The budget also sets the most the pool can lose on that market.",
       ],
       [
         "On the ticket",
@@ -34,21 +34,21 @@ export const chapters = [
     slug: "how-it-works",
     name: "What we do",
     tag: "Market formats",
-    deck: "Trade a price level or a range.",
+    deck: "One question a stock: above the price at listing, or not?",
     alt: "A mechanical selector slides between three translucent outcome tabs.",
-    heading: "Two ways to read the same close",
+    heading: "One question about the close",
     intro:
-      "The paper desk has seven markets per stock token each trading day. Six ask about individual strikes. The range market asks a different question about the same closing price.",
+      "The launch lists one market a stock each trading day. It asks whether the token closes above its price at listing, rounded to 0.50. The paper desk uses another template: seven markets a stock with 140 USDG each. The launch has one market a stock with 3 USDG.",
     notes: [
       [
         "NVDA",
         "Above a strike",
-        "Will the NVDA token finish above $190.00? Choose Yes or No. The strike is per token, and the desk shows its equivalent per share alongside it. If the settlement price is within 0.5% of the strike, the market voids.",
+        "The token stood at $187.19 when the day was listed, so the market asks: will NVDA finish above $187.00? Choose Yes or No. The strike is per token, and the desk shows its equivalent per share alongside it. If the settlement price is within 0.5% of the strike, the market voids.",
       ],
       [
         "TSLA",
-        "Inside a range",
-        "With a $400 reference, the middle of TSLA’s three intervals runs from $394 up to, but excluding, $406. A $399.40 close, more than 0.5% from both edges, puts that interval in the money. Each winning share pays 1 USDG.",
+        "Inside a range, on the paper desk",
+        "The launch has no range markets. On the paper desk, with a $400 reference, the middle of TSLA’s three intervals runs from $394 up to, but excluding, $406. A $399.40 close, more than 0.5% from both edges, puts that interval in the money. Each winning share pays 1 USDG.",
       ],
       [
         "SPY",
@@ -62,29 +62,29 @@ export const chapters = [
     slug: "case-study",
     name: "Case study",
     tag: "NVDA trade",
-    deck: "Follow 100 NVDA Yes shares from a 62¢ quote to the closing bell.",
+    deck: "Follow 2 NVDA Yes shares from a 51¢ quote to the closing bell.",
     alt: "An open case file holds a price chart and a silicon die.",
-    heading: "A 71.31 USDG ticket",
+    heading: "A 1.13 USDG ticket",
     intro:
-      "Take the paper market asking whether NVDA will close above $190.00. Starting at 62¢, a 100-share buy costs 71.13 USDG before fees. A launch market is small, so the price rises along the way. The 0.25% launch fee adds 0.18 USDG. That puts the entry cost at 71.31 USDG and the next Yes quote at about 79.2¢.",
+      "Take the launch market asking whether NVDA will close above $187.00. It opens at about 51¢. A 2-share buy costs 1.13 USDG before fees, not 1.02: the market holds only 3 USDG, so the price rises along the way. The 0.25% launch fee adds 0.0028 USDG. That puts the entry cost at 1.13 USDG and the next Yes quote at about 62.3¢.",
     notes: [
       [
-        "100.00 USDG",
-        "A clear close above $190",
-        "Each Yes share pays 1 USDG when the close is above the strike by more than 0.5%. Receiving 100.00 USDG against the 71.31 USDG entry leaves a gain of 28.69 USDG.",
+        "2.00 USDG",
+        "A clear close above $187",
+        "Each Yes share pays 1 USDG when the close is above the strike by more than 0.5%. Receiving 2.00 USDG against the 1.13 USDG entry leaves a gain of 0.87 USDG.",
       ],
       [
         "0.00 USDG",
-        "A clear close below $190",
-        "The No shares pay 1 USDG each. This ticket holds only Yes shares, so it pays zero. The buyer loses the 71.31 USDG paid at entry.",
+        "A clear close below $187",
+        "The No shares pay 1 USDG each. This ticket holds only Yes shares, so it pays zero. The buyer loses the 1.13 USDG paid at entry.",
       ],
       [
         "Variable",
         "A close too near the strike",
-        "If the settlement price is within 0.5% of $190, the market voids. The 100 shares are paid at the average Yes price over the last hour of trading. The 0.18 USDG fee comes back as well.",
+        "If the settlement price is within 0.5% of $187, the market voids. The 2 shares are paid at the average Yes price over the last hour of trading. The 0.0028 USDG fee comes back as well.",
       ],
     ],
-    link: ["Open this ticket", "/terminal/nvda"],
+    link: ["Open the NVDA desk", "/terminal/nvda"],
   },
   {
     slug: "settlement",
@@ -127,7 +127,7 @@ export const chapters = [
     alt: "A calibrated reservoir shows the liquid level above its outlet valve.",
     heading: "A budget before the first trade",
     intro:
-      "The Closari team funds the pool. It takes no deposits from anyone else. When a market is listed, the pool gives it its own USDG. A launch budget of 140 USDG gives the market maker room to quote and limits the pool’s loss on that market to 140 USDG. The money stays with the market through settlement.",
+      "The Closari team funds the pool. It takes no deposits from anyone else. When a market is listed, the pool gives it its own USDG. The launch is small on purpose: a pool of 100 USDG and 3 USDG for each market, for small trades only. Those 3 USDG are what the market maker quotes with, and the most the pool can lose on that market. The money stays with the market through settlement.",
     notes: [
       [
         "A winning share",
@@ -194,7 +194,7 @@ export const faq = [
   ],
   [
     "Which stocks and funds can I explore?",
-    "The desk covers ten companies and two funds. Search NVDA, TSLA, AAPL, AMD, META, MSFT, AMZN, GOOGL, PLTR or MU for a company. SPY and QQQ open the ETF markets. Each instrument has six strikes and one range ladder.",
+    "The desk covers ten companies and two funds. Search NVDA, TSLA, AAPL, AMD, META, MSFT, AMZN, GOOGL, PLTR or MU for a company. SPY and QQQ open the ETF markets. Each instrument has six strikes and one range ladder here. The launch starts with NVDA, TSLA and PLTR and one market for each.",
     "Using the terminal",
   ],
   [
@@ -278,7 +278,7 @@ export const roadmap = [
 export const articles = [
   [
     "strike",
-    "A hundred shares at 62¢",
+    "Two shares at 51¢",
     "Pricing",
     "How order size changes the price you actually pay.",
     "case-study",
@@ -288,7 +288,7 @@ export const articles = [
     "range",
     "Three ways a stock can close",
     "Markets",
-    "Inside the three buckets of a TSLA range market.",
+    "Inside the three buckets of a TSLA range market on the paper desk.",
     "how-it-works",
     "A row of compartments represents possible closing ranges.",
   ],

@@ -62,9 +62,13 @@ export const dailyMarkets = universe.length * (strikeLevels.length + 1);
 export const pctOffset = (level) =>
   (level > 0 ? "+" : "−") + Math.abs(level / 100) + "%";
 
-// The size and the fee of a market at launch (infra/launch/manifest.example.json).
-export const marketBudget = 140;
+// The launch (infra/launch/manifest.example.json): one market a stock, on the strike at the price of the listing.
+export const launch = { budget: 3, pool: 100, tick: 0.5 };
 export const baseFeeBps = 25;
+// The paper desk is another, larger template, and says so wherever it shows a size.
+export const marketBudget = 140;
+export const paperTemplate =
+  "The paper desk uses another template: seven markets a stock with 140 USDG each. The launch has one market a stock with 3 USDG.";
 export const percent = (bps) => (bps / 100).toFixed(2) + "%";
 
 // The contract's opening prices and depth (PriorMath.sol): the chance of each outcome from the price at listing and the
@@ -171,6 +175,23 @@ export function contract(asset, format, listing = "example") {
     boundaries,
   };
 }
+/** The launch market of the examples: NVDA, listed at $187.19, so its strike is $187.00. */
+export function launchMarket() {
+  const paper = contract(universe[0], "Strike");
+  const reference = 187.19;
+  const strike = Math.round(reference / launch.tick) * launch.tick;
+  const [no, yes] = openingPrices(reference, [strike], paper.asset.volBps);
+  return {
+    ...paper,
+    id: "launch",
+    strike,
+    reference,
+    question: "Will NVDA close above " + price(strike) + "?",
+    probabilities: [yes, no],
+    b: depth(launch.budget, [no, yes]),
+    equivalent: strike / paper.asset.multiplier,
+  };
+}
 export function marketPath(market, outcome) {
   const params = new URLSearchParams();
   if (market.format !== "Strike") params.set("format", market.format);
@@ -198,7 +219,8 @@ export function chances(market, inventory = []) {
 }
 export function quote(market, inventory, outcome, quantity, side) {
   if (
-    !Number.isSafeInteger(quantity) ||
+    // The paper desk trades whole shares; the launch example shows parts of one.
+    !(market.id === "launch" ? Number.isFinite : Number.isSafeInteger)(quantity) ||
     quantity <= 0 ||
     quantity > 25000 ||
     !Number.isInteger(outcome) ||

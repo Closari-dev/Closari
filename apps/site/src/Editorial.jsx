@@ -160,18 +160,18 @@ function Journal() {
 const notes = {
   strike: [
     [
-      "One hundred Yes shares",
-      "With NVIDIA Yes at 0.62 USDG, the first share is only the starting point. A 100-share buy in a market with the launch budget of 140 USDG costs about 71.13 USDG before fees.",
+      "Two Yes shares",
+      "A launch market on NVIDIA opens Yes at about 0.51 USDG, and that is only the starting point. Its budget is 3 USDG, so every order moves it. A 2-share buy costs about 1.13 USDG before fees, 57¢ a share on average.",
     ],
     [
       "Follow the fill",
-      "At the 0.25% launch fee, the total rounds to 71.31 USDG. The market then quotes Yes at about 79.2¢. Just before trading ends the extra fee would add up to 1.78 USDG. The paper terminal uses the same pricing curve.",
+      "At the 0.25% launch fee, the total still rounds to 1.13 USDG. The market then quotes Yes at about 62.3¢. Just before trading ends the extra fee would add up to 0.03 USDG. The paper terminal uses the same pricing curve with larger markets, so the same order moves it less.",
     ],
   ],
   range: [
     [
       "The three intervals",
-      "With a $400 TSLA reference, the example edges are $394 and $406 per token, 1.5% either side. Each bucket includes its lower edge. The upper edge belongs to the next bucket.",
+      "The launch has no range markets; the paper desk shows them with 140 USDG each. With a $400 TSLA reference, the example edges are $394 and $406 per token, 1.5% either side. Each bucket includes its lower edge. The upper edge belongs to the next bucket.",
     ],
     [
       "Inside the middle bucket",
@@ -201,7 +201,7 @@ const notes = {
   pool: [
     [
       "A bounded allocation",
-      "At launch a market gets 140 USDG of pool capital, and that is the most it can cost the pool. Its depth is the budget divided by ln(1 ÷ the lowest opening price). The NVDA example opened Yes at about 30¢, which gives a liquidity parameter of about 118 shares.",
+      "The launch starts with a pool of 100 USDG, funded by the team. A market gets 3 USDG of it, and that is the most it can cost the pool. Its depth is the budget divided by ln(1 ÷ the lowest opening price). The NVDA example opens at about 51¢ and 49¢, which gives a liquidity parameter of about 4.2 shares. That is enough for small trades only.",
     ],
     [
       "After the close",
@@ -268,8 +268,9 @@ function Protocol() {
         </p>
         <div>
           <p>
-            Take a position above a strike or inside a range. The market maker
-            quotes shares in USDG until the US market opens at 9:30 ET. The
+            Each market asks whether a token closes above its price at listing.
+            The launch is small: one market a stock, 3 USDG each, for small
+            trades only. The market maker quotes shares in USDG until the US market opens at 9:30 ET. The
             result comes after the close.
           </p>
           <p>
