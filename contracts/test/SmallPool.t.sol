@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
+import {HousePool} from "../src/HousePool.sol";
 import {LMSRMarket} from "../src/LMSRMarket.sol";
 import {ILMSRMarket} from "../src/interfaces/ILMSRMarket.sol";
 import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
@@ -30,7 +31,7 @@ contract SmallPoolTest is PoolFixture {
         factory.setFees(25, 250);
         factory.setListingBounty(10_000);
         so.setBounties(20_000, 10_000);
-        hp.setLimits(500, 5_000, 25);
+        hp.setLimits(500, 2_000, 25);
         a.volBps = 380;
         allowList.setAsset(address(tsla), a);
         a.volBps = 410;
@@ -137,12 +138,81 @@ contract SmallPoolTest is PoolFixture {
         assertEq(_listThree(MON).length, 3, "the next day lists");
     }
 
+    // ------------------------------------------------------------ others in the pool (C44)
+
+    function _joins(address who, uint256 assets) internal returns (uint256 sh) {
+        usdg.mint(who, assets);
+        vm.startPrank(who);
+        usdg.approve(address(hp), assets);
+        sh = hp.deposit(assets, who, 0);
+        vm.stopPrank();
+    }
+
+    /// The owner opens the pool to 10,000 USDG. carol and dave come in, the day costs the pool money, everybody leaves:
+    /// carol at once in the evening, dave by the queue after the last sweep. Each bears the loss by their shares, and the
+    /// guardian, whom the pool asks the factory for, closes deposits in between.
+    function test_othersJoin_loseWithThePool_andLeave() public {
+        address carol = makeAddr("carol");
+        address dave = makeAddr("dave");
+        usdg.mint(carol, 1e6);
+        vm.prank(carol);
+        vm.expectRevert(HousePool.NotDepositor.selector);
+        hp.deposit(1e6, carol, 0);
+        vm.prank(timelock);
+        hp.setDepositCap(10_000e6);
+        uint256 c = _joins(carol, 900e6);
+        uint256 d = _joins(dave, 1_000e6);
+        address[] memory mk = _friday();
+        for (uint256 i; i < 3; ++i) {
+            _pushTo(mk[i], alice, 1, 95e16);
+        }
+        assertLt(hp.navInstant(), hp.navDeposit());
+        vm.prank(guardian);
+        hp.closeDeposits();
+        vm.prank(carol);
+        vm.expectRevert(HousePool.NotDepositor.selector);
+        hp.deposit(1e6, carol, 0);
+
+        uint256 worth = c * hp.navInstant() / hp.totalSupply();
+        vm.prank(carol);
+        uint256 got = hp.withdrawInstant(c, carol, 0); // the markets are open, deposits closed
+        assertApproxEqAbs(got, worth * 9_975 / 10_000, 1);
+        assertLt(got, 900e6);
+        vm.prank(dave);
+        hp.requestWithdraw(d, dave);
+        _settleThree(NVDA_PRICE * 105 / 100);
+        _sweepThree(mk);
+        worth = d * hp.navInstant() / hp.totalSupply();
+        hp.processQueue(5);
+        assertEq(usdg.balanceOf(dave), worth);
+        assertLt(worth, 1_000e6, "a loss is shared");
+        assertGt(worth, 991e6, "and no more than the day's budgets");
+        assertGe(hp.navInstant(), 91e6, "the team's part bears no more than its own");
+    }
+
+    /// Ties give the pool its budgets back, so nobody who holds shares loses on them.
+    function test_othersJoin_tieCostsThemNothing() public {
+        vm.prank(timelock);
+        hp.setDepositCap(10_000e6);
+        address carol = makeAddr("carol");
+        uint256 c = _joins(carol, 9_900e6);
+        address[] memory mk = _friday();
+        for (uint256 i; i < 3; ++i) {
+            _pushTo(mk[i], alice, 1, 95e16);
+        }
+        _settleThree(NVDA_PRICE);
+        for (uint256 i; i < 3; ++i) {
+            LMSRMarket(mk[i]).sweep();
+        }
+        assertGe(c * hp.navInstant() / hp.totalSupply(), 9_900e6);
+    }
+
     // ------------------------------------------------------------ room in the pool
 
     /// @dev Takes `amount` out of the pool without a fee: what an earlier loss would have left.
     function _lose(uint256 amount) internal {
         vm.prank(timelock);
-        hp.setLimits(500, 5_000, 0);
+        hp.setLimits(500, 2_000, 0);
         uint256 sh = amount * hp.totalSupply() / hp.navInstant();
         vm.prank(seeder);
         hp.withdrawInstant(sh, seeder, 0);

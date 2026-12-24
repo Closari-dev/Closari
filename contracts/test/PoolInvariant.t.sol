@@ -34,6 +34,9 @@ contract PoolHandler is Test {
         uint256 minOrder; // shares, base units
         uint256 maxOrder;
         uint256 maxDeposit;
+        address timelock;
+        address guardian;
+        uint256 cap;
     }
 
     uint256 internal constant N = 7; // LP and trading accounts; the last one is the seeder (a large LP)
@@ -49,6 +52,14 @@ contract PoolHandler is Test {
     uint32 internal mon;
     uint64 internal fc;
     uint80 internal rid;
+    address internal timelock;
+    address internal guardian;
+    uint256 internal openCap; // what the owner opens deposits to
+    uint256 internal cap; // the handler's own copy of the cap in force
+    uint256 public othersDeposits;
+    uint256 public othersRefused;
+    uint256 public tooSmall;
+    uint256 public stampedes;
     uint256 internal minOrder;
     uint256 internal maxOrder;
     uint256 internal maxDeposit;
@@ -116,6 +127,8 @@ contract PoolHandler is Test {
         rid = w.rid;
         deposited = w.seed;
         (minOrder, maxOrder, maxDeposit) = (w.minOrder, w.maxOrder, w.maxDeposit);
+        (timelock, guardian, openCap) = (w.timelock, w.guardian, w.cap);
+        _open(w.cap);
         myWindow = hp.windowOpenedAt();
         friday = factory.marketsOf(nvda, fri);
         for (uint256 i; i < friday.length; ++i) {
@@ -195,37 +208,74 @@ contract PoolHandler is Test {
 
     // ------------------------------------------------------------ LP actions
 
-    function deposit(uint256 a, uint256 amt) external tick {
-        address who = actors[a % N];
-        amt = bound(amt, 1e6, maxDeposit);
-        (uint256 cnt, uint64 from) = tradedSet();
-        bool frozen = cnt != 0 && block.timestamp >= from;
-        uint256 nav = hp.navDeposit();
-        bool dust = nav == 0 || amt * hp.totalSupply() / nav == 0; // a deposit that would mint nothing
-        if (frozen) ++frozenAttempts;
-        else if (!dust) ++depositAttempts;
-        address payer = actors[N - 1]; // the pool's one depositor (M9 H3); `who` receives the shares
-        if (who != payer) {
-            vm.prank(who);
-            try hp.deposit(amt, who, 0) {
-                _fail("someone else's deposit was accepted");
-            } catch (bytes memory e) {
-                if (_sel(e) != HousePool.NotDepositor.selector) _fail("someone else's deposit was refused wrongly");
-            }
+    function _open(uint256 c) internal {
+        vm.prank(timelock);
+        hp.setDepositCap(c);
+        cap = c;
+    }
+
+    /// @dev The owner opens or moves the cap; one call in four is the guardian closing deposits.
+    function moveCap(uint256 r) external tick {
+        if (r % 4 == 0) {
+            vm.prank(guardian);
+            hp.closeDeposits();
+            cap = 0;
+        } else {
+            _open(r % 4 == 1 ? bound(r >> 2, 1, 2 * openCap) : openCap);
         }
-        vm.prank(payer);
+    }
+
+    /// @dev Everybody pays for their own shares: the last actor is the pool's depositor and has no limit, the others
+    ///      have the cap.
+    function deposit(uint256 a, uint256 amt) external tick {
+        _depositAs(a % N, bound(amt, 1, maxDeposit));
+    }
+
+    /// @dev Fills the cap to the unit, or goes one unit over it.
+    function fillCap(uint256 a, bool over) external tick {
+        uint256 nav = hp.navDeposit();
+        if (cap <= nav) return;
+        _depositAs(a % (N - 1), cap - nav + (over ? 1 : 0));
+    }
+
+    function _depositAs(uint256 i, uint256 amt) internal {
+        address who = actors[i];
+        bool other = i != N - 1;
+        (uint256 cnt, uint64 from) = tradedSet();
+        uint256 nav = hp.navDeposit();
+        bytes4 want;
+        if (other && (cap == 0 || hp.totalSupply() <= 1_000)) want = HousePool.NotDepositor.selector;
+        else if (other && nav + amt > cap) want = HousePool.DepositCapReached.selector;
+        else if (cnt != 0 && block.timestamp >= from) want = IHousePool.DepositsFrozen.selector;
+        else if (nav == 0) want = IHousePool.PoolInsolvent.selector;
+        else if (amt * hp.totalSupply() / nav == 0) want = IHousePool.Slippage.selector; // would mint nothing
+        bool frozen = want == IHousePool.DepositsFrozen.selector;
+        if (frozen) ++frozenAttempts;
+        else if (want == bytes4(0)) ++depositAttempts;
+        vm.prank(who);
         try hp.deposit(amt, who, 0) {
-            if (frozen || dust) _fail("deposit succeeded when it had to be refused");
+            if (want != bytes4(0)) _fail("deposit succeeded when it had to be refused");
+            if (other && hp.navDeposit() > cap) _fail("a deposit of another went over the cap");
             deposited += amt;
             ++deposits;
+            if (other) ++othersDeposits;
         } catch (bytes memory e) {
-            bytes4 want =
-                frozen ? IHousePool.DepositsFrozen.selector : (dust ? IHousePool.Slippage.selector : bytes4(0));
-            if (want == bytes4(0) || _sel(e) != want) {
-                _fail("deposit refused for an unexplained reason");
-            } else if (frozen) {
-                ++frozenRefusals;
-            }
+            if (want == bytes4(0) || _sel(e) != want) _fail("deposit refused for an unexplained reason");
+            else if (frozen) ++frozenRefusals;
+            else if (other) ++othersRefused;
+        }
+    }
+
+    /// @dev Every actor but one asks for everything, at once or by the queue: a run on the pool.
+    function stampede(uint256 r) external tick {
+        if (r % 4 != 0) return;
+        ++stampedes;
+        uint256 stays = (r >> 3) % N;
+        for (uint256 i; i < N; ++i) {
+            uint256 bal = hp.balanceOf(actors[i]);
+            if (i == stays || bal == 0) continue;
+            if ((r >> (8 + i)) % 2 == 0) _exit(actors[i], bal);
+            else _ask(actors[i], bal);
         }
     }
 
@@ -258,17 +308,23 @@ contract PoolHandler is Test {
         address who = actors[a % N];
         uint256 bal = hp.balanceOf(who);
         if (bal == 0) return;
-        sh = sh % 4 == 0 ? bal : bound(sh, 1, bal); // a quarter of the exits are whole positions
+        _exit(who, sh % 4 == 0 ? bal : bound(sh, 1, bal)); // a quarter of the exits are whole positions
+    }
+
+    /// @dev Anybody can leave whenever the free cash that is not queued covers it, closed or frozen or not.
+    function _exit(address who, uint256 sh) internal {
         uint256 out = _instantOut(sh);
         uint256 q = hp.queuedAssetsEstimate();
         uint256 free = hp.freeCash();
         bool capped = out > (free > q ? free - q : 0);
         if (capped) ++capExpected;
         uint256 before = usdg.balanceOf(who) + hp.owedWithdrawal(who);
+        (uint256 nav0, uint256 supply0) = (hp.navInstant(), hp.totalSupply());
         vm.prank(who);
         try hp.withdrawInstant(sh, who, 0) returns (uint256 got) {
             uint256 paid = usdg.balanceOf(who) + hp.owedWithdrawal(who) - before;
             if (capped || got != out || paid != out) _fail("instant exit differs from the oracle");
+            if (hp.navInstant() * supply0 < nav0 * hp.totalSupply()) _fail("an exit took from the other holders");
             withdrawn += paid;
             ++instantExits;
         } catch (bytes memory e) {
@@ -288,11 +344,17 @@ contract PoolHandler is Test {
         address who = actors[a % N];
         uint256 bal = hp.balanceOf(who);
         if (bal == 0) return;
-        sh = sh % 4 == 0 ? bal : bound(sh, 1, bal);
+        _ask(who, sh % 4 == 0 ? bal : bound(sh, 1, bal));
+    }
+
+    function _ask(address who, uint256 sh) internal {
+        bool small = sh * hp.navInstant() / hp.totalSupply() < 10e6;
         vm.prank(who);
-        try hp.requestWithdraw(sh, who) {}
-        catch {
-            _fail("a funded request was refused");
+        try hp.requestWithdraw(sh, who) {
+            if (small) _fail("a request under 10 USDG was taken");
+        } catch (bytes memory e) {
+            if (!small || _sel(e) != HousePool.RequestTooSmall.selector) _fail("a funded request was refused");
+            else ++tooSmall;
         }
     }
 
@@ -608,6 +670,7 @@ contract PoolInvariantTest is PoolFixture {
     uint256 internal minOrder = 1e6;
     uint256 internal maxOrder = 200e6;
     uint256 internal maxDeposit = 500_000e6;
+    uint256 internal openCap = 1_000_000e6;
 
     function setUp() public override {
         super.setUp();
@@ -629,7 +692,10 @@ contract PoolInvariantTest is PoolFixture {
                 seeder: seeder,
                 minOrder: minOrder,
                 maxOrder: maxOrder,
-                maxDeposit: maxDeposit
+                maxDeposit: maxDeposit,
+                timelock: timelock,
+                guardian: guardian,
+                cap: openCap
             })
         );
         targetContract(address(h));
@@ -729,6 +795,12 @@ contract PoolInvariantTest is PoolFixture {
         if (vm.envOr("LOG_TRADES", false)) {
             emit log_named_uint("tradable attempts", h.tradableAttempts());
             emit log_named_uint("trades", h.trades());
+            emit log_named_uint("deposits of others", h.othersDeposits());
+            emit log_named_uint("refused", h.othersRefused());
+            emit log_named_uint("instant exits", h.instantExits());
+            emit log_named_uint("queue payouts", h.queuePaid());
+            emit log_named_uint("requests too small", h.tooSmall());
+            emit log_named_uint("stampedes", h.stampedes());
         }
         if (h.tradableAttempts() >= 10) assertGt(h.trades(), 0, "no trade succeeded although trades were possible");
         if (h.depositAttempts() >= 5) assertGt(h.deposits(), 0, "no deposit succeeded although deposits were open");
@@ -749,7 +821,7 @@ contract PoolInvariantTest is PoolFixture {
     /// @dev Drives every path once, in the keeper's order, so a regression shows even if a campaign misses it.
     function test_handler_reachesEveryPath() public {
         h.deposit(0, _scaled(10_000));
-        h.requestWithdraw(0, _scaled(1_000) + 1); // made before the window reopens: matures at the last traded sweep
+        h.requestWithdraw(0, _scaled(6_000) + 1); // made before the window reopens: matures at the last traded sweep
         _buys();
         assertGe(h.trades(), 10);
         h.withdrawInstant(0, _scaled(500) + 1);
@@ -795,7 +867,7 @@ contract PoolInvariantTest is PoolFixture {
 
     function test_keeperDay_doesTheSpecOrder() public {
         h.deposit(0, _scaled(10_000));
-        h.requestWithdraw(0, _scaled(1_000) + 1);
+        h.requestWithdraw(0, _scaled(6_000) + 1);
         _buys();
         h.settle(0);
         h.keeperDay();
@@ -810,7 +882,8 @@ contract PoolInvariantTest is PoolFixture {
     }
 }
 
-/// @notice The same with markets of 4 USDG and a pool of 100. Orders go from 1 base unit to 2 shares.
+/// @notice The same with markets of 4 USDG and a pool of 100. Orders go from 1 base unit to 2 shares, and
+///         strangers hold up to 99% of the pool.
 /// forge-config: default.invariant.runs = 32
 /// forge-config: default.invariant.depth = 100
 /// forge-config: nightly.invariant.runs = 1000
@@ -820,6 +893,6 @@ contract PoolInvariantTest is PoolFixture {
 contract PoolInvariantSmallTest is PoolInvariantTest {
     constructor() {
         (BUDGET, SEED, MAX_BUDGET_BPS) = (4e6, 100e6, 500);
-        (minOrder, maxOrder, maxDeposit) = (1, 2e6, 150e6);
+        (minOrder, maxOrder, maxDeposit, openCap) = (1, 2e6, 3_000e6, 10_000e6);
     }
 }
