@@ -1683,8 +1683,8 @@ describe("proposals in the timelock", () => {
     }
     // A long history is asked for in parts from the start, and a refusal is said.
     const long = node(all);
-    await operations(long.client, at, 10n, 250_009n);
-    expect(long.asked.map(([from, to]) => to - from + 1n)).toEqual([LOG_SPAN, LOG_SPAN, 50_000n]);
+    await operations(long.client, at, 10n, 2n * LOG_SPAN + 50n);
+    expect(long.asked.map(([from, to]) => to - from + 1n)).toEqual([LOG_SPAN, LOG_SPAN, 41n]);
     const lines: string[] = [];
     await operations(node(all, 30_000).client, at, 10n, 100_009n, (line) => lines.push(line));
     expect(lines).toEqual([
