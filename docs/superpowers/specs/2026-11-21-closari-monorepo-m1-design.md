@@ -491,3 +491,15 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
 - Affects: M4 keeper (requests of others in the queue), M5a (deposits and requests of others, the cap and its event), M5b and
   M6 (deposit, its limits and its warning), M8 deploy (the cap in the manifest, the code hashes of `HousePool` and
   `DeployMainnet`), M8a replay (nothing in the rules).
+
+### 2026-12-25 — Base: StockViews and StockView are new; no interface changes
+
+- Change: two new contracts in `contracts/src/base/`. A `StockView` answers the four reads of `IStockToken` for
+  one B20 stock token on Base: `uiMultiplier`, `newUIMultiplier` and `effectiveAt` from the token, `oraclePaused` from
+  Coinbase's oracle registry. `StockViews` makes the views and stands where `StockTokenAllowList` expects its beacon. No
+  existing contract, interface or signature changes, and the code hashes of the thirteen existing contracts stay.
+- Why: Closari moves to Base (user decision of 2026-12-25). The stock tokens there have no `oraclePaused()` and no beacon
+  proxy, so the existing reads would revert (Chainlink settlement spec §8.5, C45).
+- Affects: M4 keeper, M5a, M5b and M6 (the token of a market is the view; `token()` of a view names the stock token), M8a
+  replay (feeds of Base), M8 deploy (one more contract before the allow-list, the views after the deploy, chain 8453, USDC
+  in the place of USDG).

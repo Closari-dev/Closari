@@ -26,6 +26,8 @@ export const INTERFACES = [
 export const CONTRACTS = [
   "ExchangeCalendar",
   "StockTokenAllowList",
+  "StockViews",
+  "StockView",
   "MarketFactory",
   "HousePool",
   "FeeRouter",

@@ -64,14 +64,18 @@ abstract contract Fixture is Test {
 
     function setUp() public virtual {
         vm.warp(THU_OPEN - 3 hours);
-        beacon = new MockBeacon(makeAddr("implementation"));
-        nvda = new MockStockToken(1e18);
+        (beacon, nvda) = _stock();
         feed = new MockProxy(8, "RHNVDA / USD");
         feed.push(NVDA_PRICE, block.timestamp); // setAsset needs a live answer (C16): phase 1, round 1
         marketImpl = MockMarket(_impl());
         _deployCore();
         _seedCalendar();
         _setNvda(true, BUDGET);
+    }
+
+    /// @dev The beacon and the stock token. The Base suites answer with their hub and a view of a B20 token.
+    function _stock() internal virtual returns (MockBeacon, MockStockToken) {
+        return (new MockBeacon(makeAddr("implementation")), new MockStockToken(1e18));
     }
 
     /// @dev The market implementation the factory clones. M1 tests keep the mock; integration tests override it.

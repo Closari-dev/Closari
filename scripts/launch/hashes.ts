@@ -33,6 +33,8 @@ export const DEPLOYED_BY = {
     "LMSRMarket",
     "Timelock",
     "ExchangeCalendar",
+    "StockViews",
+    "StockView", // StockViews makes them, one for each stock
     "StockTokenAllowList",
     "HousePool",
     "FeeRouter",
