@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
+import {StockView} from "../src/base/StockView.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {LibString} from "solady/utils/LibString.sol";
 
@@ -24,6 +25,7 @@ library LaunchInput {
         uint256 threshold;
     }
 
+    /// @dev `token` is the B20 stock token, as Coinbase publishes it. Closari's contracts know the stock by its view.
     struct Asset {
         string ticker;
         address token;
@@ -62,10 +64,11 @@ library LaunchInput {
         uint256 launchDelay;
         uint256 finalDelay;
         Clsr clsr;
-        Pinned usdg;
+        Pinned usdg; // USDC on Base
         Pinned permit2;
-        Pinned beacon;
-        Pinned stockToken; // the NVDA token: every genuine stock token shares its proxy code
+        Pinned oracleRegistry;
+        address b20Factory; // a precompile without code: nothing to pin, scripts/base/live-probe.ts asks it on the chain
+        Pinned stockToken; // the NVDA token. Its code hash is that of every B20 token and proves no more than that
         SafePins safe;
         Asset[] assets;
         Signed signed;
@@ -78,6 +81,7 @@ library LaunchInput {
         address marketImpl;
         address timelock;
         address calendar;
+        address stockViews;
         address allowList;
         address pool;
         address router;
@@ -102,7 +106,8 @@ library LaunchInput {
         });
         i.usdg = _pinned(json, ".pinned.usdg");
         i.permit2 = _pinned(json, ".pinned.permit2");
-        i.beacon = _pinned(json, ".pinned.beacon");
+        i.oracleRegistry = _pinned(json, ".pinned.oracleRegistry");
+        i.b20Factory = vm.parseJsonAddress(json, ".pinned.b20Factory");
         i.stockToken = _pinned(json, ".pinned.stockToken");
         i.safe = SafePins({
             proxyCode: vm.parseJsonBytes32Array(json, ".pinned.safe.proxyCodeHashes"),
@@ -178,12 +183,20 @@ library LaunchInput {
         d.timelock = vm.computeCreateAddress(deployer, 3);
         // nonce 4 is the call Timelock.initialize
         d.calendar = vm.computeCreateAddress(deployer, 5);
-        d.allowList = vm.computeCreateAddress(deployer, 6);
-        d.pool = vm.computeCreateAddress(deployer, 7);
-        d.router = vm.computeCreateAddress(deployer, 8);
-        d.oracle = vm.computeCreateAddress(deployer, 9);
-        d.factory = vm.computeCreateAddress(deployer, 10);
+        d.stockViews = vm.computeCreateAddress(deployer, 6);
+        d.allowList = vm.computeCreateAddress(deployer, 7);
+        d.pool = vm.computeCreateAddress(deployer, 8);
+        d.router = vm.computeCreateAddress(deployer, 9);
+        d.oracle = vm.computeCreateAddress(deployer, 10);
+        d.factory = vm.computeCreateAddress(deployer, 11);
         d.staking = vm.computeCreateAddress(stakingDeployer, 0);
+    }
+
+    /// @notice The address of a stock's view, before and after it exists: StockViews makes it with CREATE2 and salt 0. This
+    ///         is "the token" in every contract and event of Closari.
+    function viewOf(Input memory i, Deployed memory d, address token) internal pure returns (address) {
+        bytes memory code = abi.encodePacked(type(StockView).creationCode, abi.encode(token, i.oracleRegistry.at));
+        return vm.computeCreate2Address(bytes32(0), keccak256(code), d.stockViews);
     }
 
     /// @notice The addresses that scripts/launch/deploy.ts recorded after the broadcast.
@@ -193,6 +206,7 @@ library LaunchInput {
         d.marketImpl = vm.parseJsonAddress(json, ".addresses.marketImpl");
         d.timelock = vm.parseJsonAddress(json, ".addresses.timelock");
         d.calendar = vm.parseJsonAddress(json, ".addresses.calendar");
+        d.stockViews = vm.parseJsonAddress(json, ".addresses.stockViews");
         d.allowList = vm.parseJsonAddress(json, ".addresses.allowList");
         d.pool = vm.parseJsonAddress(json, ".addresses.pool");
         d.router = vm.parseJsonAddress(json, ".addresses.router");

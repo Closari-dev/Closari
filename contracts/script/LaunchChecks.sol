@@ -51,7 +51,7 @@ abstract contract LaunchChecks is CommonBase {
     error BadFeed(string ticker, string reason);
     error BadClsr(string reason);
 
-    uint256 internal constant CHAIN_ID = 4663;
+    uint256 internal constant CHAIN_ID = 8453; // Base
     uint256 internal constant MIN_LAUNCH_DELAY = 1 hours;
     uint256 internal constant MIN_FINAL_DELAY = 48 hours;
     uint256 internal constant MAX_FINAL_DELAY = 30 days;
@@ -183,9 +183,10 @@ abstract contract LaunchChecks is CommonBase {
     // ------------------------------------------------------------------ outside contracts
 
     function _checkOutsideCode(LaunchInput.Input memory i) internal view {
-        _checkCode("USDG", i.usdg.at, i.usdg.codehash);
+        _checkCode("USDC", i.usdg.at, i.usdg.codehash);
         _checkCode("Permit2", i.permit2.at, i.permit2.codehash);
-        _checkCode("beacon", i.beacon.at, i.beacon.codehash);
+        _checkCode("oracle registry", i.oracleRegistry.at, i.oracleRegistry.codehash);
+        // Every B20 token has the same one-byte stub, a stranger's as well: this only catches an address that is none.
         _checkCode("NVDA", i.stockToken.at, i.stockToken.codehash);
         for (uint256 k; k < i.assets.length; ++k) {
             _checkCode(i.assets[k].ticker, i.assets[k].token, i.stockToken.codehash);
@@ -204,15 +205,15 @@ abstract contract LaunchChecks is CommonBase {
     }
 
     /// @dev What StockTokenAllowList.setAsset asks of a feed, and D10: it names its ticker, no access controller can
-    ///      close it, it agrees with its aggregator, it is not that aggregator's SVR proxy (settlement spec C31), and its
+    ///      close the proxy, it agrees with its aggregator, it is not that aggregator's SVR proxy (settlement spec C31), and its
     ///      answer is on the factory's price scale. packages/core/scripts/feed-check.ts makes the same checks and more.
     function _feedFault(LaunchInput.Asset memory a, IFeedProxy feed) private view returns (string memory) {
         if (address(feed).code.length == 0) return "it has no code";
         if (feed.decimals() != 8) return "it does not have 8 decimals";
         string memory name = feed.description();
         if (
-            !LibString.eq(name, string.concat("RH", a.ticker, " / USD"))
-                && !LibString.eq(name, string.concat("Robinhood ", a.ticker, " / USD"))
+            !LibString.eq(name, string.concat("Coinbase ", a.ticker))
+                && !LibString.eq(name, string.concat("Coinbase ", a.ticker, " / USD"))
         ) return "its description does not name the ticker";
         if (feed.accessController() != address(0)) return "it has an access controller";
         uint16 phase = feed.phaseId();
@@ -227,7 +228,7 @@ abstract contract LaunchChecks is CommonBase {
         if (answer <= 0 || answer > type(int64).max) return "its answer is not a price";
         int256 tick = int256(a.tickPrice8);
         if (answer < REF_MIN_TICKS * tick || answer > REF_MAX_TICKS * tick) return "its answer is off the price scale";
-        // An aggregator that is closed to direct reads reverts here. That is no fault: Closari reads the proxy.
+        // Base's aggregators are closed to other contracts, so this reverts. That is no fault: Closari reads the proxy.
         try IFeedProxy(aggregator).latestRoundData() returns (uint80 own, int256 ownAnswer, uint256, uint256, uint80) {
             if (uint64(own) != uint64(round) || ownAnswer != answer) return "it disagrees with its aggregator";
         } catch {}

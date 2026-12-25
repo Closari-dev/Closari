@@ -66,9 +66,11 @@ library LaunchConfig {
 /// @notice Every configured value equals the manifest (M8 spec §8.4, second list). test/fork/PostConfig.t.sol runs it on the
 ///         chain; whether a proposal is pending, scripts/launch/post-config.ts reads from the timelock's events.
 abstract contract ConfigChecks is DeployedChecks {
+    using LaunchInput for LaunchInput.Input;
+
     Vm private constant vm_ = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    /// @param others Tokens that must not be listed unless the manifest has them.
+    /// @param others Views that must not be listed unless the manifest has their stock.
     function _checkConfig(
         LaunchInput.Input memory i,
         LaunchConfig.Config memory c,
@@ -76,7 +78,8 @@ abstract contract ConfigChecks is DeployedChecks {
         address[] memory others
     ) internal view {
         _checkSessions(c, ExchangeCalendar(d.calendar));
-        _checkAssets(i, c, StockTokenAllowList(d.allowList), others);
+        _checkViews(i, d);
+        _checkAssets(i, c, d, others);
         _checkFactory(c, MarketFactory(d.factory));
 
         (uint96 close, uint96 batch) = SettlementOracle(d.oracle).bounties();
@@ -120,12 +123,13 @@ abstract contract ConfigChecks is DeployedChecks {
     function _checkAssets(
         LaunchInput.Input memory i,
         LaunchConfig.Config memory c,
-        StockTokenAllowList list,
+        LaunchInput.Deployed memory d,
         address[] memory others
     ) private view {
+        StockTokenAllowList list = StockTokenAllowList(d.allowList);
         for (uint256 k; k < i.assets.length; ++k) {
             LaunchInput.Asset memory want = i.assets[k];
-            IStockTokenAllowList.Asset memory a = list.asset(want.token);
+            IStockTokenAllowList.Asset memory a = list.asset(i.viewOf(d, want.token));
             _require(a.listed, string.concat(want.ticker, ": listed"));
             _require(a.clFeed == want.clFeed, string.concat(want.ticker, ": feed"));
             _require(a.tickPrice8 == want.tickPrice8, string.concat(want.ticker, ": tick"));
@@ -137,7 +141,7 @@ abstract contract ConfigChecks is DeployedChecks {
         for (uint256 k; k < others.length; ++k) {
             bool ours;
             for (uint256 j; j < i.assets.length; ++j) {
-                if (i.assets[j].token == others[k]) ours = true;
+                if (i.viewOf(d, i.assets[j].token) == others[k]) ours = true;
             }
             _require(ours || !list.asset(others[k]).listed, string.concat("not listed: ", vm_.toString(others[k])));
         }
