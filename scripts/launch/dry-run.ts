@@ -74,6 +74,7 @@ import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
 import { byViews, runCommand } from "./open.ts";
 import { type Outside, outsideFindings, outsideLines, outsideProblem } from "./outside.ts";
+import { paced } from "./pace.ts";
 import { largest, poolNeeded } from "./pool.ts";
 import { tradedMarkets } from "./pool-level.ts";
 import { CONTRACTS_DIR, predict, predictedPath, STEPS } from "./predict.ts";
@@ -303,7 +304,11 @@ export async function dryRun(options: DryRun): Promise<void> {
   /** What a person would do by hand or see elsewhere, in brackets: it is no output of a command. */
   const aside = (line: string) => log(`  [${line}]`);
 
-  const relay = startRelay({ upstream, spare, archive, limit: archiveLimit });
+  const relay = startRelay({
+    // Its own pace: what a public node refuses for the rate is asked again there, and not taken for an answer.
+    upstream: paced(upstream),
+    ...{ spare, archive, limit: archiveLimit },
+  });
   let node: Local | undefined;
   const toStop: (() => unknown)[] = [];
   let step = "the copy of the chain";
