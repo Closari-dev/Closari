@@ -20,6 +20,7 @@ import { installWallet } from "./wallet-shim.ts";
 
 const RPC = "http://127.0.0.1:18701";
 const API = "http://127.0.0.1:18702";
+const GATEWAY = "http://127.0.0.1:18707/rpc";
 const DATE = "2026-11-25";
 // anvil's public test mnemonic: account 0 may mint the test USDG, 2 is the guardian, and 7 is new to this chain.
 const MNEMONIC = "test test test test test test test test test test test junk";
@@ -147,7 +148,10 @@ test("no staking contract: buy, sell, claim, deposit and withdraw work, and stak
   test.setTimeout(240_000);
   const errors: string[] = [];
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    // The specs before this one have used the visitor's budget at the gateway, and this one visits six pages in half a
+    // minute: the gateway puts some reads off (429), and the site asks again. Every step below still has to succeed.
+    const isPutOff = /status of 429/.test(m.text()) && m.location().url === GATEWAY;
+    if (m.type() === "error" && !isPutOff) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(e.message));
   await installWallet(page, { rpc: RPC, account: VISITOR.address, startChainId: 1 });
