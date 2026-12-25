@@ -446,6 +446,7 @@ describe("the money", () => {
         const findings = await chainFindings(await openDeployment(path), path, print);
         expect(findings.map((f) => f.item)).toEqual([
           "contracts",
+          "views",
           "settings",
           "money",
           "deposits",
