@@ -221,6 +221,7 @@ export class ChainReader {
     this.p = {
       getBlock: () => port.getBlock(),
       read: <T>(c: ReadCall) => this.limiter.run(() => port.read<T>(c)),
+      hasCode: (a, block) => this.limiter.run(() => port.hasCode(a, block)),
       getLogs: (q) => port.getLogs(q),
       estimateGas: (tx) => port.estimateGas(tx),
       chainId: () => port.chainId(),
@@ -269,18 +270,26 @@ export class ChainReader {
     });
   }
 
-  /** discoverAll from the factory, read once per process. */
+  /** discoverAll from the factory, read once per process. While staking is not deployed its address is looked at again on
+   *  every call, so this server needs no restart when it is. */
   contracts(): Promise<ChainContracts> {
-    return this.guard("contracts", () => {
-      if (!this.contractsP) {
-        const p = discoverFromPort(this.p, this.factory);
-        this.contractsP = p;
-        p.catch(() => {
-          if (this.contractsP === p) this.contractsP = null;
-        });
-      }
-      return this.contractsP;
+    return this.guard("contracts", async () => {
+      const known = await this.discovered();
+      if (known.clsr !== null || !(await this.p.hasCode(known.staking))) return known;
+      this.contractsP = null;
+      return this.discovered();
     });
+  }
+
+  private discovered(): Promise<ChainContracts> {
+    if (!this.contractsP) {
+      const p = discoverFromPort(this.p, this.factory);
+      this.contractsP = p;
+      p.catch(() => {
+        if (this.contractsP === p) this.contractsP = null;
+      });
+    }
+    return this.contractsP;
   }
 
   /** Every market the factory listed (DayListed), scanned from the start block to the head; later calls scan only
@@ -394,11 +403,13 @@ export class ChainReader {
     });
   }
 
-  /** Staking's matureOf and pendingOf, and the staked token's decimals, at one block. */
-  staking(account: Address, at?: Head): Promise<StakingView> {
+  /** Staking's matureOf and pendingOf, and the staked token's decimals, at one block; null while the staking contract is
+   *  not deployed. */
+  staking(account: Address, at?: Head): Promise<StakingView | null> {
     return this.guard("staking", async () => {
       const { staking, clsr } = await this.contracts();
       const h = at ?? (await this.p.getBlock());
+      if (clsr === null || !(await this.p.hasCode(staking, h.number))) return null;
       const a = getAddress(account);
       const s = { address: staking, abi: clsrStakingAbi, blockNumber: h.number } as const;
       const [mature, pendingOf, decimals] = await Promise.all([

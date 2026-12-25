@@ -3,7 +3,7 @@
 // line holds a value of a setting: the operator pastes them into a chat.
 import { type Address, createPublicClient, http, type PublicClient } from "viem";
 import type { AlertWebhooks } from "./alerts.ts";
-import { type Contracts, discoverContracts } from "./chain.ts";
+import { type Contracts, discoverAll, discoverContracts } from "./chain.ts";
 import { ServiceConfigError } from "./env.ts";
 import { safeErrorText } from "./errors.ts";
 
@@ -133,6 +133,14 @@ export async function checkChain(
   );
   return contracts && { ...first, contracts };
 }
+
+/** Staking, USDG and CLSR. On mainnet the staking contract comes after the others: that is said, and it is no fault. */
+export const checkStaking = (check: SelfCheck, client: PublicClient, factory: Address) =>
+  check.part("staking, USDG and CLSR", async (note) => {
+    const c = await discoverAll(client, factory);
+    if (c.clsr === null) note("staking is not deployed yet, so there is no CLSR");
+    return c;
+  });
 
 const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname.toLowerCase() : url);
 

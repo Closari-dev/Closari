@@ -128,6 +128,15 @@ export class FakeChain implements ChainPort {
   readonly okLogCalls: ChainLogQuery[] = [];
   blockCalls = 0;
 
+  /** Addresses without a contract. */
+  readonly empty = new Set<Address>();
+  codeCalls = 0;
+  async hasCode(address: Address): Promise<boolean> {
+    this.check();
+    this.codeCalls += 1;
+    return !this.empty.has(address);
+  }
+
   /** The factory's discovery reads (discoverAll). */
   withContracts(): this {
     const c = CONTRACTS;

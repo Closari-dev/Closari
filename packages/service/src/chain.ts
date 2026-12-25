@@ -133,9 +133,26 @@ export async function connectRead(cfg: {
   return { client, client2, chainId };
 }
 
-export type ServiceContracts = Contracts & { staking: Address; usdg: Address; clsr: Address };
+export type ServiceContracts = Contracts & {
+  /** Fixed in the factory from its deployment on. On mainnet nothing stands there until $CLSR exists. */
+  staking: Address;
+  usdg: Address;
+  /** The staked token; null exactly while there is no code at `staking`. */
+  clsr: Address | null;
+};
 
-/** `discoverContracts` plus staking (from the factory), USDG (from the pool) and CLSR (from staking). */
+/** Whether a contract stands at the address. A failed read throws: it is never an answer. */
+export async function hasCode(
+  client: Pick<PublicClient, "getCode">,
+  address: Address,
+  blockNumber?: bigint,
+): Promise<boolean> {
+  const code = await client.getCode({ address, blockNumber });
+  return code !== undefined && code !== "0x";
+}
+
+/** `discoverContracts` plus staking (from the factory), USDG (from the pool) and CLSR (from staking, once it is deployed).
+ *  Only an empty address makes CLSR null: a staking contract that does not answer is an error. */
 export async function discoverAll(
   client: PublicClient,
   factory: Address,
@@ -145,11 +162,9 @@ export async function discoverAll(
     client.readContract({ address: factory, abi: marketFactoryAbi, functionName: "staking" }),
     client.readContract({ address: base.pool, abi: housePoolAbi, functionName: "USDG" }),
   ]);
-  const clsr = await client.readContract({
-    address: staking,
-    abi: clsrStakingAbi,
-    functionName: "token",
-  });
+  const clsr = (await hasCode(client, staking))
+    ? await client.readContract({ address: staking, abi: clsrStakingAbi, functionName: "token" })
+    : null;
   return { ...base, staking, usdg, clsr };
 }
 

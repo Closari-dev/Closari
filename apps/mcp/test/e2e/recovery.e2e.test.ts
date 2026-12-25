@@ -509,8 +509,8 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
   }, 120_000);
 
   test("9: closari_build_unstake builds unstake; sent, the CLSR comes back", async () => {
-    await write(MULTISIG, c.clsr, erc20Abi, "transfer", [USER.address, 5_000n * E18]);
-    await write(USER, c.clsr, erc20Abi, "approve", [c.staking, MAX]);
+    await write(MULTISIG, c.clsr as Address, erc20Abi, "transfer", [USER.address, 5_000n * E18]);
+    await write(USER, c.clsr as Address, erc20Abi, "approve", [c.staking, MAX]);
     await write(USER, c.staking, clsrStakingAbi, "stake", [5_000n * E18]);
     const r = await call("closari_build_unstake", { account: USER.address, amount: "1500" });
     const d = r.data as { amount: string; decimals: number; call: Tx; stake: { pending: string } };
@@ -519,11 +519,11 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
       18,
       (5_000n * E18).toString(),
     ]);
-    const before = await read<bigint>(c.clsr, erc20Abi, "balanceOf", [USER.address]);
+    const before = await read<bigint>(c.clsr as Address, erc20Abi, "balanceOf", [USER.address]);
     await send(USER, d.call);
-    expect((await read<bigint>(c.clsr, erc20Abi, "balanceOf", [USER.address])) - before).toBe(
-      1_500n * E18,
-    );
+    expect(
+      (await read<bigint>(c.clsr as Address, erc20Abi, "balanceOf", [USER.address])) - before,
+    ).toBe(1_500n * E18);
     const [pending] = await read<readonly [bigint, bigint]>(
       c.staking,
       clsrStakingAbi,

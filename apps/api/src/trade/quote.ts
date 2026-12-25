@@ -1,4 +1,4 @@
-import { clsrStakingAbi, iLMSRMarketAbi, lmsr } from "@closari/core";
+import { iLMSRMarketAbi, lmsr } from "@closari/core";
 import { fromTs, type Sql, toAddress } from "@closari/db";
 import { MOCK_CHAIN_ID, withErrors } from "@closari/service";
 import type { Abi, Address } from "viem";
@@ -122,9 +122,7 @@ export async function quoteAt(
       i.side === "buy" ? "quoteBuy" : "quoteSell",
       [i.outcome, i.shares, i.account ?? ZERO],
     ),
-    i.account
-      ? read<number>(deps.contracts.staking, clsrStakingAbi, "discountBps", [i.account])
-      : settle(Promise.resolve(0)),
+    settle(i.account ? deps.chain.discountBps(i.account, head.number) : Promise.resolve(0)),
   ]);
   // The state is checked first: a final market's quote can revert, and that is MARKET_NOT_TRADING.
   if (Number(value(state)) !== 0) throw new ApiError("MARKET_NOT_TRADING", { market: m.address });

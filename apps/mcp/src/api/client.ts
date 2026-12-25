@@ -89,6 +89,7 @@ export const MCP_CODES = [
   "RECOVERY_UNSUPPORTED",
   "RECOVERY_EXITS_ONLY",
   "CHAIN_NOT_CONFIGURED",
+  "STAKING_NOT_OPEN",
 ] as const;
 export type McpCode = (typeof MCP_CODES)[number];
 

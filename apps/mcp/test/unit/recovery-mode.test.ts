@@ -253,6 +253,7 @@ describe("closari_get_positions from the chain (D34)", () => {
         owedWithdrawal: "0",
       },
       staking: {
+        open: true,
         staking: CONTRACTS.staking,
         decimals: 18,
         mature: (9n * E18).toString(),
@@ -850,6 +851,34 @@ describe("closari_build_unstake (D34)", () => {
     }
   });
 
+  test("before the staking contract is deployed: said plainly, and every other exit is as always", async () => {
+    const c = chainSetup();
+    c.port.empty.add(CONTRACTS.staking);
+    const s = await connect(DOWN, { tools, cfg: { mode: "recovery" }, chain: c.reader });
+    const r = await run(s, "closari_build_unstake", { account: OWNER, amount: "5" });
+    expect(sc(r).error).toMatchObject({
+      code: "STAKING_NOT_OPEN",
+      message: MCP_MESSAGES.STAKING_NOT_OPEN,
+    });
+    const p = await run(s, "closari_get_positions", { account: OWNER });
+    expect(p.isError).toBeFalsy();
+    expect(sc(p).data.staking).toEqual({
+      open: false,
+      staking: null,
+      decimals: null,
+      mature: "0",
+      pending: "0",
+    });
+    expect((sc(p).display as { staking: object }).staking).toEqual({
+      note: MCP_MESSAGES.STAKING_NOT_OPEN,
+    });
+    const i = await run(s, "closari_recovery_info", { account: OWNER });
+    expect(i.isError).toBeFalsy();
+    expect(textOf(i)).toContain(`LP shares. ${MCP_MESSAGES.STAKING_NOT_OPEN}`);
+    expect(sc(i).data.chain).toMatchObject({ reachable: true, contracts: { clsr: null } });
+    await s.close();
+  });
+
   test("over the stake is BAD_INPUT; no chain is CHAIN_NOT_CONFIGURED, both with mode recovery", async () => {
     const { s } = await recovery();
     const over = await run(s, "closari_build_unstake", {
@@ -960,7 +989,12 @@ describe("closari_recovery_info (D34, §8b)", () => {
         owedWithdrawal: "1000000",
         instantAvailable: "95000000",
       },
-      staking: { decimals: 18, mature: (9n * E18).toString(), pending: (4n * E18).toString() },
+      staking: {
+        open: true,
+        decimals: 18,
+        mature: (9n * E18).toString(),
+        pending: (4n * E18).toString(),
+      },
     });
     expect(x.display).toMatchObject({
       claimable: [{ market: M1, amount: "25.00 USDG" }],

@@ -1,5 +1,6 @@
 // Every visitor's reads of the chain in as few requests as possible, and never more than a fixed number a second: the
 // API reads through a public RPC that refuses whoever asks too much, and then it refuses everybody.
+import { hasCode } from "@closari/service";
 import { type Address, BaseError, HttpRequestError, type PublicClient } from "viem";
 import { ApiError } from "./errors.ts";
 import { revertOf } from "./trade/revert.ts";
@@ -89,6 +90,9 @@ export class SharedReads {
   private asked: { at: number; v: Promise<Head> } | null = null;
   private good: { at: number; v: Head } | null = null;
   private failedAt = Number.NEGATIVE_INFINITY;
+  private readonly coded = new Set<Address>();
+  /** Only staking is asked for, so one answer is kept. */
+  private uncoded: { key: string; v: Promise<boolean> } | null = null;
   /** For the load test: how much was asked of us, and how much we asked. */
   readonly stats = { heads: 0, requests: 0, asked: 0, sent: 0 };
 
@@ -129,6 +133,26 @@ export class SharedReads {
     if (!this.good || v.number >= this.good.v.number || this.clock() - this.good.at >= STALE_MS)
       this.good = { at: this.clock(), v };
     return this.good.v;
+  }
+
+  /** Whether a contract stands at `address` at `block`. Code that was seen once stays; that there is none is asked again at
+   *  every block, so nothing has to be restarted when it comes. A failed read throws, and the next one asks again. */
+  hasCode(address: Address, block: bigint): Promise<boolean> {
+    if (this.coded.has(address)) return Promise.resolve(true);
+    const key = `${address}|${block}`;
+    if (this.uncoded?.key === key) return this.uncoded.v;
+    const v = this.pace.turn().then(async () => {
+      const there = await hasCode(this.client, address, block);
+      if (there) this.coded.add(address);
+      return there;
+    });
+    const asked = { key, v };
+    this.uncoded = asked;
+    v.catch((e) => {
+      if (refused(e)) this.pace.refused();
+      if (this.uncoded === asked) this.uncoded = null;
+    });
+    return v;
   }
 
   /** The answer at `block`. A revert is an answer too, and rejects as viem's own error. */

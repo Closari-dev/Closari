@@ -60,6 +60,8 @@ export type FakeRpc = {
   /** Whether there is code at any address, and whether old state is served. */
   deployed: boolean;
   archive: boolean;
+  /** Whether the staking contract is deployed. On mainnet it comes long after the others. */
+  staking: boolean;
   /** Answer HTTP 500 with the request's path, as some providers do. */
   broken: boolean;
   /** Take requests and never answer. */
@@ -103,6 +105,7 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
     balance: 10n ** 18n,
     deployed: true,
     archive: true,
+    staking: true,
     broken: false,
     hangs: false,
     asked: new Set(),
@@ -143,12 +146,15 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
       case "eth_maxPriorityFeePerGas":
         return "0x1";
       case "eth_getCode":
+        if (!rpc.staking && String(params[0]).toLowerCase() === NAMED.staking) return "0x";
         return rpc.deployed ? "0x60" : "0x";
       case "eth_getBalance":
         if (params[1] !== "latest" && !rpc.archive) throw new Error("missing trie node");
         return numberToHex(rpc.balance);
       case "eth_call": {
-        const { data } = params[0] as { data: Hex };
+        const { data, to } = params[0] as { data: Hex; to?: string };
+        // As a node does it: a call to an address without code succeeds and gives nothing.
+        if (!rpc.staking && to?.toLowerCase() === NAMED.staking) return "0x";
         const { functionName } = decodeFunctionData({ abi: ABI, data });
         const { outputs } = getAbiItem({ abi: ABI, name: functionName }) as AbiFunction;
         const named = NAMED[functionName];

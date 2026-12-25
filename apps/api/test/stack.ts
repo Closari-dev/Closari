@@ -66,6 +66,7 @@ export async function startStack(
     const factory = await deployLocal(chain.rpc, ["NVDA"]);
     await placePermit2(chain.test);
     const c = await discoverAll(chain.client, factory);
+    const clsr = c.clsr as Address;
     // Stakers: anvil account 1 (DeployLocal's multisig) holds the CLSR supply.
     for (const [i, amount] of [
       [10, 1_000n],
@@ -73,8 +74,8 @@ export async function startStack(
     ] as const) {
       const a = acct(i);
       await chain.test.setBalance({ address: a.address, value: 10n ** 21n });
-      await send(chain, acct(1), c.clsr, erc20, "transfer", [a.address, amount * 10n ** 18n]);
-      await send(chain, a, c.clsr, erc20, "approve", [c.staking, amount * 10n ** 18n]);
+      await send(chain, acct(1), clsr, erc20, "transfer", [a.address, amount * 10n ** 18n]);
+      await send(chain, a, clsr, erc20, "approve", [c.staking, amount * 10n ** 18n]);
       await send(chain, a, c.staking, clsrStakingAbi, "stake", [amount * 10n ** 18n]);
     }
     if (template) await setTemplate(chain, c, factory, template);

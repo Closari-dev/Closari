@@ -4,8 +4,8 @@ import {
   CheckFailure,
   checkChain,
   checkHeartbeat,
+  checkStaking,
   checkWebhooks,
-  discoverAll,
   LIVE_CHAIN_ID,
   runCheck,
   wantedChain,
@@ -43,7 +43,7 @@ export function checkIndexer(
         wanted: cfg.wanted,
       });
       if (chain) {
-        await check.part("staking, USDG and CLSR", () => discoverAll(chain.client, cfg.factory));
+        await checkStaking(check, chain.client, cfg.factory);
         await check.part("old state on RPC_URL (settlement records, level 3)", async (note) => {
           // The start-up believes RPC_ARCHIVE; here the node is asked in any case.
           const probe = () => probeArchive(chain.client, cfg.startBlock);

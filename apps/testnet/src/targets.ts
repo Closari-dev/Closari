@@ -38,8 +38,8 @@ export class Targets {
     private readonly node: Pick<Upstream, "request">,
   ) {
     this.open = new Set(
-      [c.factory, c.pool, c.oracle, c.router, c.staking, c.clsr, PERMIT2].map((a) =>
-        a.toLowerCase(),
+      [c.factory, c.pool, c.oracle, c.router, c.staking, c.clsr, PERMIT2].flatMap((a) =>
+        a === null ? [] : [a.toLowerCase()],
       ),
     );
     this.usdg = c.usdg.toLowerCase();

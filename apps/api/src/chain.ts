@@ -44,7 +44,10 @@ export type ApiChain = {
   claimable(m: Address, account: Address): Promise<bigint>;
   pool(): Promise<PoolLiveRead>;
   account(a: Address): Promise<AccountLiveRead>;
+  /** Three thresholds; zeros while they are unset, and while there is no staking contract. */
   tiers(): Promise<bigint[]>;
+  /** The part of the trading fee that the account's stake takes off, at `block`. */
+  discountBps(a: Address, block: bigint): Promise<number>;
   /** The timelock's minimum delay in seconds. Throws when it cannot be read. */
   minDelay(): Promise<number>;
   /** The team's address, which no cap binds. Throws when it cannot be read. */
@@ -74,6 +77,13 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
       ? shared.head().then((h) => shared.read<T>(call, h.number))
       : shared.read<T>(call, blockNumber);
   };
+  /** A read of the staking contract. The factory names its address from the start, but on mainnet it is deployed only when
+   *  $CLSR exists. Before that nobody has a stake, and `none` is the true answer. The address is looked at again at each
+   *  block, so the API sees staking in the block in which it appears, without a restart. */
+  const staked = async <T>(functionName: string, args: unknown[], block: bigint, none: T) =>
+    (await shared.hasCode(c.staking, block))
+      ? r<T>(c.staking, clsrStakingAbi, functionName, args, block)
+      : none;
   const chain: ApiChain = {
     head: () => shared.head(),
     async marketLive(m) {
@@ -149,12 +159,13 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
       };
     },
     async account(a) {
+      const { number } = await chain.head();
       const [lpBalance, owedWithdrawal, matureOf, pending, discountBps] = await Promise.all([
-        r<bigint>(c.pool, housePoolAbi, "balanceOf", [a]),
-        r<bigint>(c.pool, housePoolAbi, "owedWithdrawal", [a]),
-        r<bigint>(c.staking, clsrStakingAbi, "matureOf", [a]),
-        r<readonly [bigint, bigint]>(c.staking, clsrStakingAbi, "pendingOf", [a]),
-        r<number>(c.staking, clsrStakingAbi, "discountBps", [a]),
+        r<bigint>(c.pool, housePoolAbi, "balanceOf", [a], number),
+        r<bigint>(c.pool, housePoolAbi, "owedWithdrawal", [a], number),
+        staked<bigint>("matureOf", [a], number, 0n),
+        staked<readonly [bigint, bigint]>("pendingOf", [a], number, [0n, 0n]),
+        chain.discountBps(a, number),
       ]);
       return {
         lpBalance,
@@ -162,11 +173,15 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
         matureOf,
         pendingAmount: pending[0],
         pendingSince: Number(pending[1]),
-        discountBps: Number(discountBps),
+        discountBps,
       };
     },
     async tiers() {
-      return [...(await r<readonly bigint[]>(c.staking, clsrStakingAbi, "tiers"))];
+      const { number } = await chain.head();
+      return [...(await staked<readonly bigint[]>("tiers", [], number, [0n, 0n, 0n]))];
+    },
+    async discountBps(a, block) {
+      return Number(await staked<number>("discountBps", [a], block, 0));
     },
     async minDelay() {
       // The pool's timelock address is immutable: once read, it is kept.

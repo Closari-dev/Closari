@@ -94,6 +94,31 @@ describe("ChainReader: discovery (D33)", () => {
     expect(port.readCalls.length).toBe(n);
   });
 
+  test("without a staking contract there is no CLSR and no stake; when it is deployed the next call sees it", async () => {
+    const { port, reader } = setup();
+    port.empty.add(CONTRACTS.staking);
+    port.on(CONTRACTS.staking, "token", () => expect.unreachable());
+    expect(await reader.contracts()).toEqual({ ...CONTRACTS, clsr: null });
+    expect(await reader.staking(OWNER)).toBeNull();
+    const n = port.readCalls.length;
+    await reader.contracts();
+    expect(port.readCalls.length).toBe(n);
+    // An RPC that fails says nothing about it.
+    port.fail = () => new Error("no answer");
+    await expect(reader.contracts()).rejects.toThrow();
+    port.fail = null;
+    port.empty.clear();
+    port.on(CONTRACTS.staking, "token", CONTRACTS.clsr);
+    port.on(CONTRACTS.staking, "matureOf", 9n);
+    port.on(CONTRACTS.staking, "pendingOf", [4n, 1_700_000_000n]);
+    port.on(CONTRACTS.clsr, "decimals", 18);
+    expect(await reader.contracts()).toEqual({ ...CONTRACTS });
+    expect(await reader.staking(OWNER)).toMatchObject({ mature: 9n, pending: 4n });
+    const codes = port.codeCalls;
+    await reader.contracts();
+    expect(port.codeCalls).toBe(codes);
+  });
+
   test("markets(): DayListed scanned with the adaptive pager across several pages", async () => {
     const { port, reader } = setup(10n);
     port.maxSpan = 300n;

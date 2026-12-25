@@ -17,6 +17,7 @@ import {
   FIELD,
   INTENT_NEXT,
   type IntentStatus,
+  MCP_MESSAGES,
   MODE_REASON_API_DOWN,
   MODE_REASON_API_DOWN_RECENT,
   plural,
@@ -405,6 +406,7 @@ export const buildUnstake = defineTool({
     withModeOutput(deps, {
       chain: async () => {
         const s = await (deps.chain as ChainReader).staking(i.account);
+        if (!s) throw new ApiFailure("STAKING_NOT_OPEN", MCP_MESSAGES.STAKING_NOT_OPEN, 0);
         const amount = toUnits("amount", i.amount, s.decimals, { positive: true });
         const staked = s.mature + s.pending;
         if (amount > staked)
@@ -491,9 +493,10 @@ async function chainInfo(chain: ChainReader, account?: Address) {
         instantAvailable: pool.instantAvailable.toString(),
       },
       staking: {
-        decimals: staking.decimals,
-        mature: staking.mature.toString(),
-        pending: staking.pending.toString(),
+        open: staking !== null,
+        decimals: staking?.decimals ?? null,
+        mature: (staking?.mature ?? 0n).toString(),
+        pending: (staking?.pending ?? 0n).toString(),
       },
     },
   };
@@ -569,14 +572,23 @@ async function infoOf(deps: ToolDeps, forAccount?: Address): Promise<ToolOutput>
 type AccountExits = NonNullable<Awaited<ReturnType<typeof chainInfo>>["account"]>;
 function exitSummary(a: AccountExits): string {
   const claim = a.claimable.reduce((s, c) => s + BigInt(c.amount), 0n);
-  return `${a.account} can claim ${usdg(claim)} in ${plural(a.claimable.length, "market", "markets")}, is owed ${usdg(a.lp.owedWithdrawal)} by the pool, holds ${fromUnits(a.lp.balance, a.lp.decimals)} LP shares and has ${fromUnits(BigInt(a.staking.mature) + BigInt(a.staking.pending), a.staking.decimals)} CLSR staked.`;
+  const { mature, pending, decimals } = a.staking;
+  const stake =
+    decimals === null
+      ? `. ${MCP_MESSAGES.STAKING_NOT_OPEN}`
+      : ` and has ${fromUnits(BigInt(mature) + BigInt(pending), decimals)} CLSR staked.`;
+  return `${a.account} can claim ${usdg(claim)} in ${plural(a.claimable.length, "market", "markets")}, is owed ${usdg(a.lp.owedWithdrawal)} by the pool, holds ${fromUnits(a.lp.balance, a.lp.decimals)} LP shares${stake}`;
 }
 function accountDisplay(a: AccountExits) {
   return {
     claimable: a.claimable.map((c) => ({ market: c.market, amount: usdg(c.amount) })),
     lpOwed: usdg(a.lp.owedWithdrawal),
     lpBalance: `${fromUnits(a.lp.balance, a.lp.decimals)} LP shares`,
-    stakeMature: `${fromUnits(a.staking.mature, a.staking.decimals)} CLSR`,
-    stakePending: `${fromUnits(a.staking.pending, a.staking.decimals)} CLSR`,
+    ...(a.staking.decimals === null
+      ? { stake: MCP_MESSAGES.STAKING_NOT_OPEN }
+      : {
+          stakeMature: `${fromUnits(a.staking.mature, a.staking.decimals)} CLSR`,
+          stakePending: `${fromUnits(a.staking.pending, a.staking.decimals)} CLSR`,
+        }),
   };
 }

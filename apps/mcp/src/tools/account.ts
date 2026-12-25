@@ -2,7 +2,7 @@ import { calendar } from "@closari/core";
 import { z } from "zod";
 import type { Positions } from "../api/types.ts";
 import type { ChainReader } from "../chain/reader.ts";
-import { FIELD, outcomeLabel, plural, RECOVERY_TEXT, WAITING } from "../copy.ts";
+import { FIELD, MCP_MESSAGES, outcomeLabel, plural, RECOVERY_TEXT, WAITING } from "../copy.ts";
 import { withModeOutput } from "../mode.ts";
 import { fromBase, fromUnits, isoTime, usdg } from "../units.ts";
 import { defineTool, nowOf, READ, type ToolOutput, zAddress } from "./define.ts";
@@ -76,10 +76,11 @@ async function positionsFromChain(chain: ChainReader, account: `0x${string}`): P
       owedWithdrawal: pool.owedWithdrawal.toString(),
     },
     staking: {
-      staking: staking.staking,
-      decimals: staking.decimals,
-      mature: staking.mature.toString(),
-      pending: staking.pending.toString(),
+      open: staking !== null,
+      staking: staking?.staking ?? null,
+      decimals: staking?.decimals ?? null,
+      mature: (staking?.mature ?? 0n).toString(),
+      pending: (staking?.pending ?? 0n).toString(),
     },
   };
   const v = positionsView(data, head.timestamp);
@@ -115,10 +116,12 @@ async function positionsFromChain(chain: ChainReader, account: `0x${string}`): P
         balance: `${fromUnits(pool.balance, pool.decimals)} LP shares`,
         owedWithdrawal: usdg(pool.owedWithdrawal),
       },
-      staking: {
-        mature: `${fromUnits(staking.mature, staking.decimals)} CLSR`,
-        pending: `${fromUnits(staking.pending, staking.decimals)} CLSR`,
-      },
+      staking: staking
+        ? {
+            mature: `${fromUnits(staking.mature, staking.decimals)} CLSR`,
+            pending: `${fromUnits(staking.pending, staking.decimals)} CLSR`,
+          }
+        : { note: MCP_MESSAGES.STAKING_NOT_OPEN },
     },
     extra: { deferredNote: RECOVERY_TEXT.deferredNote },
   };

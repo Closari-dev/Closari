@@ -1,7 +1,14 @@
 // The narrow chain interface the recovery-mode reader uses (spec D31–D33), so tests can fake it. viemPort is the real
 // one. Errors leave the port as fixed codes only: the RPC URL can hold a provider key, and viem's texts carry it.
 import { proof } from "@closari/core";
-import { ERROR_ABI, isPagingError, type LogQuery, revertName, withErrors } from "@closari/service";
+import {
+  ERROR_ABI,
+  hasCode,
+  isPagingError,
+  type LogQuery,
+  revertName,
+  withErrors,
+} from "@closari/service";
 import {
   type Abi,
   type Address,
@@ -35,6 +42,8 @@ export interface ChainPort {
   /** The latest block. */
   getBlock(): Promise<Head>;
   read<T>(call: ReadCall): Promise<T>;
+  /** Whether a contract stands at the address; at the latest block when none is given. */
+  hasCode(address: Address, blockNumber?: bigint): Promise<boolean>;
   /** Paging errors (a range the RPC refuses) leave raw, so the adaptive pager can shrink its span. */
   getLogs(q: ChainLogQuery): Promise<Log[]>;
   estimateGas(tx: GasCall): Promise<bigint>;
@@ -106,6 +115,7 @@ export function viemPort(rpcUrl: string, o: { timeoutMs?: number } = {}): ChainP
             blockNumber: c.blockNumber,
           } as never)) as T,
       ),
+    hasCode: (address, blockNumber) => guard(() => hasCode(client, address, blockNumber)),
     async getLogs(q) {
       // rawGetLogs (@closari/service) plus the optional topic1 filter.
       const params = {

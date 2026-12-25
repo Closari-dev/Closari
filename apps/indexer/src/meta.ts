@@ -21,14 +21,27 @@ export class MetaMismatchError extends Error {
   }
 }
 
-/** D8: the earliest run records chain id, factory and start block; later runs must match all three. */
+/** The staked token is the one address that the factory does not fix: staking can be deployed after everything else. Then it
+ *  is stored, once, and the database goes on: the staking contract's address was among the event sources from the start, so
+ *  none of its events is missing. Any other change means other contracts. */
+function clsrChange(stored: string | null, now: string | null): "same" | "found" {
+  if (stored === now || (stored !== null && now !== null && getAddress(stored) === getAddress(now)))
+    return "same";
+  if (stored === null) return "found";
+  throw new MetaMismatchError(
+    now === null ? "its staking contract is gone from the chain" : `staked token ${stored}`,
+  );
+}
+
+/** D8: the earliest run records chain id, factory and start block; later runs must match all three, and the staked token
+ *  once there is one. */
 export async function checkMeta(
   db: Db,
   want: {
     chainId: number;
     factory: Address;
     startBlock: bigint;
-    contracts: Record<string, string>;
+    contracts: Record<string, string | null>;
   },
 ): Promise<"created" | "ok"> {
   const [m] = await db.select().from(schema.indexerMeta).where(eq(schema.indexerMeta.id, 1));
@@ -49,6 +62,12 @@ export async function checkMeta(
     throw new MetaMismatchError(`factory ${m.factory}`);
   if (BigInt(m.startBlock) !== want.startBlock)
     throw new MetaMismatchError(`start block ${m.startBlock}`);
+  // A database of an earlier build, or of a chain whose staking came with the rest, has a token here.
+  if (clsrChange(m.contracts.clsr ?? null, want.contracts.clsr ?? null) === "found")
+    await db
+      .update(schema.indexerMeta)
+      .set({ contracts: { ...m.contracts, clsr: want.contracts.clsr ?? null } })
+      .where(eq(schema.indexerMeta.id, 1));
   if (m.schemaVersion !== SCHEMA_VERSION)
     await db
       .update(schema.indexerMeta)

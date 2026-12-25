@@ -43,6 +43,31 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     await expect(checkMeta(t.db, { ...want, startBlock: 6n })).rejects.toThrow(/--reset/);
   });
 
+  test("staking that is deployed later is accepted once; another token, or none any more, is another deployment", async () => {
+    const d = await freshDatabase();
+    try {
+      const of = (clsr: string | null) => ({
+        chainId: 4663,
+        factory: A(0xf1),
+        startBlock: 5n,
+        contracts: { staking: A(0x57), clsr },
+      });
+      const stored = async () =>
+        (await d.sql`select contracts from indexer_meta where id = 1`)[0]?.contracts;
+      expect(await checkMeta(d.db, of(null))).toBe("created");
+      expect(await checkMeta(d.db, of(null))).toBe("ok");
+      expect(await stored()).toEqual({ staking: A(0x57), clsr: null });
+      expect(await checkMeta(d.db, of(A(0xc1)))).toBe("ok");
+      expect(await stored()).toEqual({ staking: A(0x57), clsr: A(0xc1) });
+      expect(await checkMeta(d.db, of(A(0xc1).toLowerCase()))).toBe("ok");
+      for (const other of [A(0xc2), null])
+        await expect(checkMeta(d.db, of(other))).rejects.toBeInstanceOf(MetaMismatchError);
+      expect(await stored()).toEqual({ staking: A(0x57), clsr: A(0xc1) });
+    } finally {
+      await d.drop();
+    }
+  });
+
   test("no AssetSet after the initial catch-up raises noAssets (critical)", async () => {
     const ix = await testCtx(t, stubReader());
     await firstCatchUpChecks(ix);

@@ -36,7 +36,8 @@ export const indexerMeta = pgTable(
     factory: address("factory").notNull(),
     startBlock: num("start_block").notNull(),
     schemaVersion: integer("schema_version").notNull(),
-    contracts: jsonb("contracts").$type<Record<string, string>>().notNull(),
+    /** By name; `clsr` is null until the staking contract is deployed. */
+    contracts: jsonb("contracts").$type<Record<string, string | null>>().notNull(),
     createdAt: tz("created_at").notNull().defaultNow(),
   },
   () => [check("indexer_meta_single_row", sql`id = 1`)],

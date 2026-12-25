@@ -18,6 +18,7 @@ describe("discoverAll", () => {
       PERMIT2: a(10),
     };
     const client = {
+      getCode: async () => "0x60",
       readContract: async (p: { functionName: string }) => answers[p.functionName],
     } as unknown as PublicClient;
     const c = await discoverAll(client, a(99));
@@ -34,6 +35,46 @@ describe("discoverAll", () => {
     });
     expect("pyth" in c).toBe(false);
     expect(await readPermit2(client, a(20))).toBe(a(10));
+  });
+
+  describe("the staking contract, which mainnet has only once $CLSR exists", () => {
+    const client = (code: () => Promise<string | undefined>, token = async () => a(9)) => {
+      const asked: string[] = [];
+      const c = {
+        getCode: async (q: { address: Address }) => {
+          asked.push(q.address);
+          return code();
+        },
+        readContract: (p: { functionName: string }) =>
+          p.functionName === "token" ? token() : Promise.resolve(a(7)),
+      } as unknown as PublicClient;
+      return { c, asked };
+    };
+    test("no code: no CLSR, and its address is known all the same", async () => {
+      // viem gives undefined for an empty address, a node "0x".
+      for (const none of [undefined, "0x"]) {
+        const { c, asked } = client(
+          async () => none,
+          () => expect.unreachable(),
+        );
+        expect(await discoverAll(c, a(99))).toMatchObject({ staking: a(7), clsr: null });
+        expect(asked).toEqual([a(7)]);
+      }
+    });
+    test("a failed read is an error and never an empty address", async () => {
+      const down = client(async () => {
+        throw new Error("no answer");
+      });
+      await expect(discoverAll(down.c, a(99))).rejects.toThrow("no answer");
+      // A contract that stands there and does not answer is broken, not missing.
+      const broken = client(
+        async () => "0x60",
+        async () => {
+          throw new Error("execution reverted");
+        },
+      );
+      await expect(discoverAll(broken.c, a(99))).rejects.toThrow("reverted");
+    });
   });
 });
 

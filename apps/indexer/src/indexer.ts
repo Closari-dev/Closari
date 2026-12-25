@@ -165,7 +165,9 @@ export async function openIndexer(
       chainId: rc.chainId,
       factory: getAddress(cfg.factory),
       startBlock: cfg.startBlock,
-      contracts: Object.fromEntries(Object.entries(contracts).map(([k, v]) => [k, getAddress(v)])),
+      contracts: Object.fromEntries(
+        Object.entries(contracts).map(([k, v]) => [k, v === null ? null : getAddress(v)]),
+      ),
     });
     await setState(h.sql, "launchDate", cfg.launchDate ?? null);
     await setState(h.sql, "indexer.build", buildId());

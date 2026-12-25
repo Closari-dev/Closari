@@ -16,6 +16,8 @@ export const MCP_MESSAGES: Record<McpCode, string> = {
   INTERNAL: "Something went wrong in the MCP server.",
   CHAIN_UNAVAILABLE: "The chain could not be read through the configured RPC.",
   RECOVERY_UNSUPPORTED: "This tool needs the Closari API. Recovery mode covers exits only.",
+  STAKING_NOT_OPEN:
+    "Staking is not open yet: the CLSR staking contract is not deployed, so nobody has a stake.",
   RECOVERY_EXITS_ONLY:
     "Recovery mode builds exits only: sells, claims, LP withdrawals and unstaking. New positions need the Closari API.",
   CHAIN_NOT_CONFIGURED: "This needs CLOSARI_RPC_URL and CLOSARI_FACTORY.",

@@ -3,9 +3,9 @@ import { checkDatabase } from "@closari/db";
 import {
   CheckFailure,
   checkChain,
+  checkStaking,
   checkWallet,
   checkWebhooks,
-  discoverAll,
   LIVE_CHAIN_ID,
   runCheck,
   wantedChain,
@@ -51,8 +51,7 @@ export function checkApi(
           assertLiveSettings(cfg, chain.chainId);
           return true;
         });
-      if (chain)
-        await check.part("staking, USDG and CLSR", () => discoverAll(chain.client, cfg.factory));
+      if (chain) await checkStaking(check, chain.client, cfg.factory);
       await checkDatabase(check, {
         url: cfg.databaseUrl,
         service: "api",
