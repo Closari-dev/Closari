@@ -12,12 +12,15 @@ import {
   headsOf,
   MOCK_CHAIN_ID,
   mapLimit,
+  rawGetLogs,
   resolveStocks,
   type ServiceContracts,
+  STOCK_EVENTS,
   StockMismatchError,
+  viewOf,
 } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
-import { type Address, type PublicClient, parseAbi } from "viem";
+import { type Address, type Log, type PublicClient, parseAbi } from "viem";
 import type { IndexerCtx } from "../context.ts";
 import type {
   BundleRow,
@@ -44,6 +47,10 @@ export type MonitorChain = {
   steps?(token: Address, block: bigint): Promise<steps.StepState>;
   /** What is wrong with these addresses of stocks, or null; absent in stubs. */
   stocks?(named: { address: Address; ticker: string }[]): Promise<string | null>;
+  /** STOCK_EVENTS of these addresses, both blocks included; absent in stubs. */
+  stockLogs?(address: Address[], from: number, to: number): Promise<Log[]>;
+  /** Where the pause of a listed address stands; null when it is no view. Absent in stubs. */
+  registryOf?(token: Address): Promise<Address | null>;
   /** Whether the stock token's price is paused, as the settlement reads it; absent in stubs. A read that fails throws: it says
    *  nothing about a pause. */
   oraclePaused?(token: Address, block: bigint): Promise<boolean>;
@@ -156,6 +163,14 @@ export function rpcMonitorChain(
           throw e;
         },
       ),
+    stockLogs: (address, from, to) =>
+      rawGetLogs(client)({
+        address,
+        events: [...STOCK_EVENTS],
+        fromBlock: BigInt(from),
+        toBlock: BigInt(to),
+      }),
+    registryOf: async (token) => (await viewOf(client, token))?.registry ?? null,
     oraclePaused: (token, block) => r<boolean>(block, token, iStockTokenAbi, "oraclePaused"),
     heads,
     async pool(block) {

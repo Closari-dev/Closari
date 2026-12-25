@@ -19,6 +19,14 @@ export const MULTIPLIER_EVENT = parseAbiItem(
   "event UIMultiplierUpdated(uint256 oldMultiplier, uint256 newMultiplier, uint256 at)",
 );
 
+/** What can happen to a stock between a day's listing and its settlement: the registry's pause, and the multiplier, which the
+ *  token tells in two events of one transaction. All three as seen on Base (SNDKc's pause, NVDAc's dividend). */
+export const STOCK_EVENTS = [
+  MULTIPLIER_EVENT,
+  parseAbiItem("event MultiplierUpdated(uint256 newMultiplier)"),
+  parseAbiItem("event OraclePausedSet(address indexed token, bool paused)"),
+] as const;
+
 /** By how much a multiplier has changed, in basis points, rounded up. */
 export function changeBps(from: bigint, to: bigint): number {
   if (from === 0n) return Number.MAX_SAFE_INTEGER;

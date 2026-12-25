@@ -76,6 +76,7 @@ describe("ALERT_CODES", () => {
         "stepListEnded",
         "stockMismatch",
         "stockTwice",
+        "stockTouched",
         "chainVeryLate",
         "feedUnreadable",
         "feedAccessController",
