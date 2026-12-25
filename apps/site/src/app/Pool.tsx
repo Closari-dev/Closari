@@ -308,6 +308,7 @@ function Position({
 function Holder({
   account,
   held,
+  settled,
   owed,
   pool,
   figures,
@@ -315,6 +316,8 @@ function Holder({
 }: {
   account: Account | null;
   held: bigint;
+  /** False while `held` may be from before the account's own last transaction. */
+  settled: boolean;
   owed: bigint;
   pool: PoolData | null;
   figures: ExitFigures | null;
@@ -328,7 +331,9 @@ function Holder({
       </div>
       <div className="live-col live-actions">
         {owed > 0n && <Owed owed={owed} reload={reload} />}
-        {held > 0n && <Withdraw pool={pool} figures={figures} held={held} reload={reload} />}
+        {held > 0n && (
+          <Withdraw pool={pool} figures={figures} held={settled ? held : null} reload={reload} />
+        )}
       </div>
     </div>
   );
@@ -383,6 +388,7 @@ export default function Pool(_props: { route: string }) {
         <Holder
           account={acct.data}
           held={held ?? 0n}
+          settled={chain.settled}
           owed={owed}
           pool={p}
           figures={figures}

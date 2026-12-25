@@ -550,3 +550,11 @@ path.
   staking the staking page says that it is not open yet and offers no action, and the stake and unstake flows refuse before
   the wallet: a call to an address without code would succeed and do nothing. When staking appears, a reload of the page finds it.
 - **Affected.** The site only. No contract interface and no answer of the API changes.
+
+### 2026-12-25: the pool's exits wait for the account's own last transaction
+
+- **What.** After a transaction of the account, the withdrawal forms take its pool shares only from a read as new as that
+  transaction. Until then they say "Reading your pool shares…" and offer no "All".
+- **Why.** When the RPC refused a read after a queued withdrawal, the page went on showing the old number, and "All" asked for
+  more shares than were left. The simulation refused it before the wallet opened. The terminal's sales already wait like this.
+- **Affected.** `src/app/Pool.tsx` only.

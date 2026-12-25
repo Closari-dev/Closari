@@ -21,6 +21,7 @@ import { installWallet } from "./wallet-shim.ts";
 const RPC = "http://127.0.0.1:18701";
 const API = "http://127.0.0.1:18702";
 const GATEWAY = "http://127.0.0.1:18707/rpc";
+const CORS = { "access-control-allow-origin": "*" };
 const DATE = "2026-11-25";
 // anvil's public test mnemonic: account 0 may mint the test USDG, 2 is the guardian, and 7 is new to this chain.
 const MNEMONIC = "test test test test test test test test test test test junk";
@@ -210,11 +211,24 @@ test("no staking contract: buy, sell, claim, deposit and withdraw work, and stak
 
     const queued = panel(page, "Queued withdrawal");
     await queued.getByLabel("Pool shares to queue").fill("20", { timeout: 30_000 });
+    // The balance cannot be read for a while after the request: the page must not offer the old one.
+    let isPutOff = true;
+    await page.route(GATEWAY, async (route) => {
+      const reads = route.request().postData()?.includes("70a08231"); // balanceOf(address)
+      if (isPutOff && reads) await route.fulfill({ status: 429, headers: CORS, body: "" });
+      else await route.continue();
+    });
     await queued.getByRole("button", { name: "Request withdrawal" }).click({ timeout: 30_000 });
     await confirmed(page, "Request withdrawal");
     const now = panel(page, "Withdraw now");
+    const everything = now.getByRole("button", { name: "All" });
+    await expect(now).toBeVisible();
+    await expect(everything).toHaveCount(0);
+    await now.getByLabel("Pool shares to withdraw now").fill("1");
+    await expect(now.getByRole("status")).toContainText("Reading your pool shares");
+    isPutOff = false;
     const before = await money();
-    await now.getByRole("button", { name: "All" }).click({ timeout: 30_000 });
+    await everything.click({ timeout: 40_000 });
     await now.getByRole("button", { name: "Withdraw now" }).click({ timeout: 30_000 });
     await confirmed(page, "Withdraw now");
     expect(await poolShares()).toBe(0n);
