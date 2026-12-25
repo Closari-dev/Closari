@@ -4,54 +4,38 @@ pragma solidity 0.8.28;
 import {ExchangeCalendar} from "../../src/ExchangeCalendar.sol";
 import {MarketFactory} from "../../src/MarketFactory.sol";
 import {StockTokenAllowList} from "../../src/StockTokenAllowList.sol";
+import {StockViews} from "../../src/base/StockViews.sol";
 import {IExchangeCalendar} from "../../src/interfaces/IExchangeCalendar.sol";
 import {IMarketFactory} from "../../src/interfaces/IMarketFactory.sol";
 import {IStockTokenAllowList} from "../../src/interfaces/IStockTokenAllowList.sol";
-import {IStockToken} from "../../src/interfaces/external/IStockToken.sol";
 import {Constants} from "../../src/lib/Constants.sol";
 import {MockFeeRouter} from "../mocks/MockFeeRouter.sol";
 import {MockHousePool} from "../mocks/MockHousePool.sol";
 import {MockMarket} from "../mocks/MockMarket.sol";
 import {MockSettlementOracle} from "../mocks/MockSettlementOracle.sol";
+import {BaseFork} from "../utils/BaseFork.sol";
 import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
-import {Test, console2} from "forge-std/Test.sol";
 
-/// @notice Chain 4663: a listing whose reference is the real NVDA proxy's latest round at the fork block
-///         (Chainlink settlement spec §8 and §9 "Fork tests"). The real NVDA token and beacon; mocks for the pool,
-///         router, oracle and market. Runs whenever RPC_4663 is set (FORK_BLOCK pins the block); skips otherwise.
-contract FactoryForkTest is Test {
+/// @notice Base: a listing whose reference is the real NVDA proxy's latest round (Chainlink settlement spec §8 and §9 "Fork
+///         tests"), with the real oracle registry. Mocks for the B20 token (BaseFork), pool, router, oracle and market.
+contract FactoryForkTest is BaseFork {
     address internal timelock = makeAddr("timelock");
     address internal guardian = makeAddr("guardian");
-    bool internal enabled;
-    string internal cfg;
-    string internal deployments;
+    StockViews internal hub;
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_4663", string(""));
-        enabled = bytes(rpc).length != 0;
-        if (!enabled) return;
-        uint256 blk = vm.envOr("FORK_BLOCK", uint256(0));
-        if (blk == 0) vm.createSelectFork(rpc);
-        else vm.createSelectFork(rpc, blk);
-        cfg = vm.readFile(string.concat(vm.projectRoot(), "/config/assets.4663.json"));
-        deployments = vm.readFile(string.concat(vm.projectRoot(), "/deployments/4663-assets.json"));
-    }
-
-    modifier onlyFork() {
-        if (!enabled) vm.skip(true);
-        _;
+        _selectFork();
     }
 
     /// @dev Calendar, allow-list, pool, router, oracle, factory at consecutive nonces, as the fixtures do.
     function _deploy() internal returns (MarketFactory f, StockTokenAllowList list, ExchangeCalendar cal) {
+        hub = _hub(timelock);
+        bytes32 viewCode = hub.VIEW_CODEHASH();
         address impl = address(new MockMarket());
-        address staking = makeAddr("staking");
         uint256 n = vm.getNonce(address(this));
         address predicted = vm.computeCreateAddress(address(this), n + 5);
         cal = new ExchangeCalendar(timelock, predicted);
-        list = new StockTokenAllowList(
-            vm.parseJsonAddress(deployments, ".beacon"), vm.parseJsonBytes32(deployments, ".proxyCodehash"), timelock
-        );
+        list = new StockTokenAllowList(address(hub), viewCode, timelock);
         address pool = address(new MockHousePool());
         address router = address(new MockFeeRouter());
         address oracle = address(new MockSettlementOracle());
@@ -62,7 +46,7 @@ contract FactoryForkTest is Test {
                 pool: pool,
                 oracle: oracle,
                 router: router,
-                staking: staking,
+                staking: makeAddr("staking"),
                 marketImpl: impl,
                 timelock: timelock,
                 guardian: guardian
@@ -71,29 +55,29 @@ contract FactoryForkTest is Test {
         require(address(f) == predicted, "factory address prediction");
     }
 
+    /// @dev The clock stands a minute after the latest round, so that this lists at weekends and on holidays as well.
     function test_listing_againstTheRealNvdaProxy() public onlyFork {
-        address token = vm.parseJsonAddress(cfg, ".assets.NVDA.token");
-        address feed = vm.parseJsonAddress(cfg, ".assets.NVDA.clFeed");
-        IStockToken t = IStockToken(token);
-        if (t.oraclePaused() || t.newUIMultiplier() != t.uiMultiplier()) {
-            console2.log("skipped: NVDA has a paused oracle or a pending multiplier change at this block");
-            vm.skip(true);
-        }
-        (MarketFactory f, StockTokenAllowList list, ExchangeCalendar cal) = _deploy();
-        uint32 dayId = _sessionAndAsset(cal, list, token, feed);
-
+        address feed = _feed("NVDA");
         (uint80 rid, int256 answer,, uint256 updatedAt,) = AggregatorV3Interface(feed).latestRoundData();
-        if (block.timestamp - updatedAt > Constants.CL_STALE_MAX) {
-            // The feeds write nothing from Friday 20:00 to Sunday 20:00 ET (spec §2): a listing waits.
-            vm.expectRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, updatedAt));
-            f.listDay(token, dayId);
-            console2.log("the NVDA feed is older than CL_STALE_MAX at this block: ReferenceStale, as specified");
-            return;
-        }
+        vm.warp(updatedAt + 60);
+        (MarketFactory f, StockTokenAllowList list, ExchangeCalendar cal) = _deploy();
+        (, address token) = _mockStock(hub, "NVDA");
+        uint32 dayId = _sessionAndAsset(cal, list, token, feed);
         address[] memory markets = f.listDay(token, dayId);
         assertEq(markets.length, 7);
         _assertReference(f.dayInfo(token, dayId), feed, rid, answer);
-        console2.log("listed NVDA from round", uint256(rid), "answer", uint256(answer));
+    }
+
+    /// @dev The feeds rest at weekends: then a listing waits.
+    function test_listing_waitsForAFreshRound() public onlyFork {
+        address feed = _feed("NVDA");
+        (,,, uint256 updatedAt,) = AggregatorV3Interface(feed).latestRoundData();
+        vm.warp(updatedAt + Constants.CL_STALE_MAX + 1);
+        (MarketFactory f, StockTokenAllowList list, ExchangeCalendar cal) = _deploy();
+        (, address token) = _mockStock(hub, "NVDA");
+        uint32 dayId = _sessionAndAsset(cal, list, token, feed);
+        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.ReferenceStale.selector, updatedAt));
+        f.listDay(token, dayId);
     }
 
     /// @dev Tomorrow (UTC) as a full session closing at 20:00 UTC, so the listing is never too late; NVDA listed with

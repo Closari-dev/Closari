@@ -17,16 +17,18 @@ import {Test, console2} from "forge-std/Test.sol";
 ///         a copy of the chain before anybody signs it. Without a deployment it skips; REQUIRE_DEPLOYMENT makes that a
 ///         failure.
 contract PostConfigTest is Test, ConfigChecks, LaunchChecks {
+    using LaunchInput for LaunchInput.Input;
+
     string internal missing;
     string internal inputJson;
     string internal deployedJson;
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_4663", string(""));
-        string memory file = vm.envOr("DEPLOYMENT_FILE", string("deployments/4663.json"));
+        string memory rpc = vm.envOr("RPC_8453", string(""));
+        string memory file = vm.envOr("DEPLOYMENT_FILE", string("deployments/8453.json"));
         if (!vm.exists(file)) missing = string.concat(file, " is absent: nothing is deployed yet");
         else if (!vm.exists("launch/input.json")) missing = "launch/input.json is absent: run `bun run launch:input`";
-        else if (bytes(rpc).length == 0) missing = "RPC_4663 is not set";
+        else if (bytes(rpc).length == 0) missing = "RPC_8453 is not set";
         if (bytes(missing).length != 0) {
             require(!vm.envOr("REQUIRE_DEPLOYMENT", false), missing);
             return;
@@ -75,7 +77,7 @@ contract PostConfigTest is Test, ConfigChecks, LaunchChecks {
         if (bytes(vm.envOr("LAUNCH_OTHER_DAYS", string(""))).length != 0) {
             c.otherDays = vm.envUint("LAUNCH_OTHER_DAYS", ",");
         }
-        _checkConfig(input, c, d, _knownTokens());
+        _checkConfig(input, c, d, _knownViews(input, d));
     }
 
     function test_theDelayIsThatOfThePhase() public onlyDeployed {
@@ -103,21 +105,26 @@ contract PostConfigTest is Test, ConfigChecks, LaunchChecks {
     function test_showsThePool() public onlyDeployed {
         (LaunchInput.Input memory input, LaunchInput.Deployed memory d) = _read();
         HousePool pool = HousePool(d.pool);
-        console2.log("pool: free cash, USDG base units:", pool.freeCash());
-        console2.log("pool: its USDG balance          :", IUSDG(input.usdg.at).balanceOf(d.pool));
+        console2.log("pool: free cash, USDC base units:", pool.freeCash());
+        console2.log("pool: its USDC balance          :", IUSDG(input.usdg.at).balanceOf(d.pool));
         console2.log("pool: shares of the depositor   :", pool.balanceOf(pool.depositor()));
         console2.log("pool: its only depositor        :", pool.depositor());
-        console2.log("bounty fund, USDG base units    :", FeeRouter(d.router).bountyFund());
+        console2.log("bounty fund, USDC base units    :", FeeRouter(d.router).bountyFund());
         console2.log("listing is paused               :", MarketFactory(d.factory).listingPaused());
     }
 
-    /// @dev Every stock token that the repository knows.
-    function _knownTokens() private view returns (address[] memory tokens) {
-        string memory json = vm.readFile("deployments/4663-assets.json");
-        string[] memory tickers = vm.parseJsonKeys(json, ".tokens");
-        tokens = new address[](tickers.length);
+    /// @dev The views of every stock that the repository knows, whether they exist or not.
+    function _knownViews(LaunchInput.Input memory input, LaunchInput.Deployed memory d)
+        private
+        view
+        returns (address[] memory views)
+    {
+        string memory json = vm.readFile("config/assets.8453.json");
+        string[] memory tickers = vm.parseJsonStringArray(json, ".tickers");
+        views = new address[](tickers.length);
         for (uint256 k; k < tickers.length; ++k) {
-            tokens[k] = vm.parseJsonAddress(json, string.concat(".tokens.", tickers[k]));
+            address token = vm.parseJsonAddress(json, string.concat(".assets.", tickers[k], ".token"));
+            views[k] = input.viewOf(d, token);
         }
     }
 }
