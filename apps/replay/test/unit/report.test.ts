@@ -232,6 +232,53 @@ describe("a gate passes only on data", () => {
     expect(text).not.toMatch(/USDG|NaN|undefined|null|Infinity|production/);
   });
 
+  test("a longer window stands beside the gate and the pool's result, and changes neither", () => {
+    const r = structuredClone(BASE);
+    const launch = r.sections[0] as Section;
+    const day = (days: number, down: number, average: number) => ({ days, down, average });
+    launch.stocks = ["NVDA", "TSLA"];
+    launch.ties = {
+      expected: 0.118,
+      standardError: 0.042,
+      limit: 0.21,
+      isLimit: true,
+      byStock: [],
+    };
+    launch.simulated = { atStake: 6, base: day(30, 18, -1.09), others: [day(30, 17, -1)] };
+    r.chain = { id: 8453, name: "Base", coin: "USDC" };
+    expect(renderReport(r)).not.toContain("On all 95 trading days");
+    r.longer = {
+      dataset: { id: "long", manifestSha256: "ef".repeat(32) },
+      window: { from: "2026-08-10", end: "2026-12-23", days: 95 },
+      stocks: ["NVDA", "TSLA"],
+      aboveTies: {
+        id: "above-ties",
+        name: "",
+        rule: "at most",
+        unit: "share",
+        limit: 0.17,
+        value: 33 / 188,
+        basis: "33 of 188 markets; a note",
+        status: "fail",
+      },
+      voids: { markets: 190, voided: 35 },
+      simulated: { atStake: 6, base: day(95, 66, -1.167), others: [] },
+    };
+    const text = renderReport(r);
+    expect(text).toContain(
+      "the same gate has 17.6% (33 of 188 markets) against at most 17.0%, and **would fail**.",
+    );
+    expect(text).toContain("NVDA on 13.7%, TSLA on 14.4%");
+    expect(text).toContain(
+      "**On all 95 trading days** that NVDA and TSLA have on this chain (2026-08-10 to 2026-12-23), with the same markets and the same trader, the pool lost money on 66 of the 95 days, and on average 1.17 USDC a day.",
+    );
+    expect(text).toContain(
+      "the pool lost money on 18 of the 30 days, and on average 1.09 USDC a day.",
+    );
+    expect(text).toContain("--beside long`");
+    expect(text).toContain("ef".repeat(32));
+  });
+
   test("the sentence for whoever deposits, with the figures of the launch window", () => {
     const r = structuredClone(BASE);
     const day = (down: number, average: number) => ({ days: 30, down, average });

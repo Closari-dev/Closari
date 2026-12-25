@@ -16,7 +16,7 @@ the feed made a move that it soon took back: one of those at the bell would be t
 - **The dip of 9 December** (NVDA, 16:40 New York time, 5% down) came after the bell of that day and settled nothing. It was a
   move of the market: the minute prices of that minute reach lower than the feed's lowest round.
 
-## What this does not show
+## What the prices do not show
 
 The sample is small: 95 days, the same ones for both stocks, and one autumn. No round was seen that the market had not traded near, so nothing
 here says how often a feed makes a real mistake. Nothing in the contracts would catch one below a factor of two.
@@ -167,6 +167,44 @@ Every one of 1% or more, New York time:
 | TSLA | 2026-12-21 09:31:06 | 09:31:36 | 09:42:37 | +1.25% | 399.55, 404.55, 399.34 | regular hours |
 | PLTR | 2026-12-21 09:38:21 | 09:38:21 | 09:50:22 | +1.07% | 208.40, 210.63, 208.39 | regular hours |
 | TSLA | 2026-12-22 09:28:24 | 09:30:24 | 09:42:25 | -1.45% | 390.44, 384.78, 388.84 | other times |
+
+## How often a strike at the price ends in a tie, over five years
+
+Made with `bun run apps/replay/src/tie-rate.ts 2026-12-23-base 2026-12-23-base-three`, on the same source of closes, five years of them. Only
+counts and rates are stored here.
+
+- **The rule:** the strike is the exchange's close of the day before, and a day counts as a tie when its close lies within 0.5% of
+  that strike, by the same function that the settlement's reference uses. The rates in bold leave the strike unrounded. Closes from before a split are
+  adjusted, so they are not the prices of that time and cannot be rounded to a step of 0.50 as they stand. The column beside them takes
+  each day's change from the price level of the datasets' last day, with the strike rounded to 0.50: the step changes the rate by
+  a fifth of a point at most.
+- **How sure:** about two points to each side for each stock, if the next years are like these. Single years lie between 6% and 18%.
+- **Not the same as a market:** a market takes its strike from the feed's last round 420 seconds after the bell and settles on the
+  feed's last round at the next bell. Each of them can be about 0.5% from the exchange's close. On Base's days that made little
+  difference: 35 ties by the feed, and 34 by the exchange's close on the same strikes.
+- **Why Base's days show more, 35 of 204 (17.2%):** mostly chance, as far as this can tell. The table counts 202 markets,
+  because two of NVDA's days voided as a whole. The five years expect 28 ties on them, and 35 or more come up about one time in nine. All of
+  the surplus is TSLA's: 22 against 14, which chance alone gives in 1.5% of the cases. TSLA stands out as one of three stocks, and nothing about
+  its strike explains it: rounding moves that by 0.07% at most. A change in how TSLA trades cannot be ruled out.
+- **The volatility model** takes a day's move for normally distributed, with the volatility that sets the opening prices. It fits NVDA
+  and expects too few ties of TSLA and PLTR, whose prices stay near the last close more often than that.
+
+The days from 2021 to 2026, all of them before the datasets' earliest day, 2026-08-10. The step of 0.50 is taken at the price of the datasets' last day.
+
+| Stock | Trading days | Period | Ties | Rate | 95% interval | Rate with the step of 0.50 | The volatility model |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| NVDA | 1157 | 2021-12-28 to 2026-08-07 | 159 | **13.7%** | 11.9% to 15.8% | 13.7% | 13.2% |
+| TSLA | 1157 | 2021-12-28 to 2026-08-07 | 167 | **14.4%** | 12.5% to 16.6% | 14.6% | 10.5% |
+| PLTR | 1157 | 2021-12-28 to 2026-08-07 | 152 | **13.1%** | 11.3% to 15.2% | 13.3% | 9.7% |
+
+The days of the datasets, without those that voided as a whole:
+
+| Stock | Markets | Ties | Rate | 95% interval | Expected by the five years | Chance of so many or more |
+| --- | --- | --- | --- | --- | --- | --- |
+| NVDA | 93 | 11 | 11.8% | 6.7% to 20.0% | 12.8 | 74.8% |
+| TSLA | 95 | 22 | 23.2% | 15.8% to 32.6% | 13.7 | 1.5% |
+| PLTR | 14 | 2 | 14.3% | 4.0% to 39.9% | 1.8 | 56.6% |
+| **All** | 202 | 35 | 17.3% | 12.7% to 23.1% | 28.3 | 10.8% |
 
 ## Data
 

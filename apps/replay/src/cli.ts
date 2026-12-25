@@ -54,7 +54,9 @@ const USAGE = `usage: bun run replay <command>
                    replay the launch stocks over the newest days on an archive fork of the chain
   simulate <id> [--opening <USDG>] [--below <USDG>] [--to <USDG>]
                    what the pool gains or loses when a skilled trader trades the dataset's days
-  report <id>      write replay/reports/<id>.md and .json from the runs of both profiles
+  report <id> [--beside <id>]
+                   write replay/reports/<id>.md and .json from the runs of the profiles. --beside names a dataset with more
+                   days: the report then says what the launch profile gave on them
 The steps from run to simulate take a profile after the id: production (the default), launch or nine. They
 write to replay/out/<id>/<profile>.`;
 
@@ -405,8 +407,13 @@ function mismatches(
   return { count: errors.length, tokenDays, ...(file === FORK ? { of: stocks.join(", ") } : {}) };
 }
 
-function report(id: string): number {
-  if (verify(id) !== 0) return 1;
+function reportCommand([id, ...rest]: string[]): number | null {
+  const { values } = parseArgs({ args: rest, options: { beside: { type: "string" } } });
+  return id === undefined ? null : report(id, values.beside);
+}
+
+function report(id: string, beside?: string): number {
+  if (verify(id) !== 0 || (beside !== undefined && verify(beside) !== 0)) return 1;
   const { changed, ...source } = sourceOf(id);
   if (changed.length > 0) {
     console.error(
@@ -430,10 +437,20 @@ function report(id: string): number {
   });
   const d = readDataset(join(DATASETS, id));
   // The production profile was made for Robinhood Chain's twelve stocks. On Base only the launch is reported.
-  const r = buildReport(d, source, {
-    launch: of("launch"),
-    ...(chainOf(d.manifest.chain).id === ROBINHOOD.id ? { production: of("production") } : {}),
-  });
+  const r = buildReport(
+    d,
+    source,
+    {
+      launch: of("launch"),
+      ...(chainOf(d.manifest.chain).id === ROBINHOOD.id ? { production: of("production") } : {}),
+    },
+    beside === undefined
+      ? undefined
+      : {
+          data: readDataset(join(DATASETS, beside)),
+          dataset: sourceOf(beside).dataset,
+        },
+  );
   mkdirSync(REPORTS, { recursive: true });
   writeFileSync(join(REPORTS, `${id}.json`), `${JSON.stringify(r, null, 2)}\n`);
   writeFileSync(join(REPORTS, `${id}.md`), renderReport(r));
@@ -574,7 +591,10 @@ async function main([command = "", ...args]: string[]): Promise<number> {
     const code = simulateCommand(args);
     if (code !== null) return code;
   }
-  if (command === "report" && id !== undefined && args.length === 1) return report(id);
+  if (command === "report") {
+    const code = reportCommand(args);
+    if (code !== null) return code;
+  }
   if (id !== undefined && args.length <= 2 && isProfile(profile)) {
     if (command === "run") return steps(id, profile, Object.keys(STEPS));
     if (Object.hasOwn(STEPS, command)) return steps(id, profile, [command]);

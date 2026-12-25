@@ -82,6 +82,9 @@ Only the launch profile is reported.
   `--tickers NVDA,TSLA --end 2026-12-23 --days 95 --max-calls 6000 --max-archive-calls 600`. Their feeds began on 2026-08-03, but
   the proxies changed to their second phase between the bells of 2026-08-06 and 2026-08-07, while that phase had been
   writing since 2026-08-05. The replay takes the newest phase with a round as the current one, so the window begins after it.
+- **2026-12-23-base-30:** NVDA and TSLA, the last 30 of those days, as `launch:check` asks: the same with
+  `--id 2026-12-23-base-30 --days 30`. Its report is made with `--beside 2026-12-23-base`, so that it also says what the longer
+  window gave.
 - **2026-12-23-base-three:** NVDA, TSLA and PLTR, the 14 trading days that PLTR's feed has:
   `--id 2026-12-23-base-three --end 2026-12-23 --days 14 --max-archive-calls 200`.
 - Until a version of the chain between 2026-09-07 and 2026-10-01 the tokens had a multiplier but could not announce a change
@@ -161,6 +164,9 @@ of the template, plus two standard errors for the number of markets, rounded up 
 often the two lie on different sides of the strike, and lists every short dip or spike of the feeds. The official closes are read
 from files in `replay/out/closes` and never stored in the repository; the script's opening lines say how to get them. The
 figures for Base are in `docs/measurements/2026-12-25-base-feeds.md`.
+
+`bun run apps/replay/src/tie-rate.ts <dataset id>...` counts on five years of closes how often a strike at the price ends in a
+tie, and compares that with the datasets. The record is in the same file.
 
 ## Publishing a dataset
 

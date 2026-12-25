@@ -155,7 +155,7 @@ const NEW_YORK = new Intl.DateTimeFormat("sv-SE", {
 });
 const inNewYork = (ts: number) => NEW_YORK.format(new Date(ts * 1_000));
 
-function closesOf(file: string): Map<string, number> {
+export function closesOf(file: string): Map<string, number> {
   const c = chartOf(file);
   const close = c?.indicators.quote[0]?.close ?? [];
   return new Map(

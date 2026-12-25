@@ -90,6 +90,14 @@ export function expectedTies(
   return shares.reduce((a, b) => a + b, 0) / shares.length;
 }
 
+/** How often each stock closed within the tie zone of the day before, on the 1,157 trading days to 2026-08-07. For the
+ *  report's words only, no limit uses it. From tie-rate.ts, on record in docs/measurements/2026-12-25-base-feeds.md. */
+export const FIVE_YEAR_TIES: Readonly<Record<string, number>> = {
+  NVDA: 159 / 1_157,
+  TSLA: 167 / 1_157,
+  PLTR: 152 / 1_157,
+};
+
 export type TieRule = { expected: number; standardError: number; limit: number };
 /** The limit that follows from the template: the expected share plus two standard errors for this number of markets,
  *  rounded up to a whole percent. Nothing in it looks at how the markets ended. Null without a market. */
