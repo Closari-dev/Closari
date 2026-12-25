@@ -147,7 +147,8 @@ contract ReplayLogicTest is PoolFixture {
     }
 
     /// @dev In the order of their ids, so that a phase starts with its opening round. Rounds of a phase are in time order:
-    ///      in the last phase, the one after the clock ends the search.
+    ///      in the last phase, the one after the clock ends the search. A feed that opens after the clock's start shows its
+    ///      opening round from the start, because the allow list takes no feed without an answer. Nothing is listed before.
     function _writeRounds(Asset memory a) internal virtual {
         uint256 n = a.rounds.length;
         while (a.from < n && a.rounds[a.from].written) ++a.from;
@@ -160,6 +161,10 @@ contract ReplayLogicTest is PoolFixture {
             }
             r.written = true;
             a.feed.setRoundFull(r.id, r.answer, r.startedAt, r.updatedAt);
+        }
+        Round memory opening = a.rounds[0];
+        if (!opening.written) {
+            a.feed.setRoundFull(opening.id, opening.answer, opening.startedAt, opening.updatedAt);
         }
     }
 
