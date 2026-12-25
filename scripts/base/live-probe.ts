@@ -51,6 +51,8 @@ const RUNNER = getAddress("0x000000000000000000000000000000C105A21000");
 /** The pool keeps 1,000 units of the opening deposit's shares for good. */
 const DEAD = 1_000n;
 const SHARE = 1_000_000n;
+/** ISettlementOracle.VoidReason.TIE_ZONE. */
+const TIE_ZONE = 3;
 const MAX = 2n ** 256n - 1n;
 
 export type Settings = {
@@ -474,7 +476,8 @@ export async function probe(
         [{ type: "uint8" }, { type: "uint8" }, { type: "uint256[]" }],
         ret,
       );
-      const is = reason !== 0 ? "tie" : winner === 1 ? "YES" : "NO";
+      const result = winner === 1 ? "YES" : "NO";
+      const is = reason === 0 ? result : reason === TIE_ZONE ? "tie" : "another void";
       return is === end ? null : `ends as ${is}, void reason ${reason}`;
     });
     // One share of each side is worth one USDC, whatever the result. A tie rounds each side down.
