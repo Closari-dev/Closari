@@ -9,6 +9,7 @@ import {
   marketFactoryAbi,
   settlementOracleAbi,
   stockTokenAllowListAbi,
+  stockViewAbi,
   timelock,
 } from "@closari/core";
 import {
@@ -22,6 +23,7 @@ import {
   type Hex,
   numberToHex,
 } from "viem";
+import { ORACLE_REGISTRY } from "./stock-token.ts";
 
 export const contractAt = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 /** The address that each of these getters answers, whoever is asked. */
@@ -46,6 +48,7 @@ const ABI = [
   ...clsrStakingAbi,
   ...lMSRMarketAbi,
   ...timelock.timelockAbi,
+  ...stockViewAbi,
 ] as Abi;
 
 export type FakeRpc = {
@@ -232,9 +235,11 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
         const { functionName } = decodeFunctionData({ abi: ABI, data });
         const { outputs } = getAbiItem({ abi: ABI, name: functionName }) as AbiFunction;
         const named =
-          functionName === "token" && to && rpc.stocks[to.toLowerCase()]
-            ? rpc.stocks[to.toLowerCase()]
-            : NAMED[functionName];
+          functionName === "registry"
+            ? ORACLE_REGISTRY
+            : functionName === "token" && to && rpc.stocks[to.toLowerCase()]
+              ? rpc.stocks[to.toLowerCase()]
+              : NAMED[functionName];
         return encodeAbiParameters(outputs, named ? [named] : outputs.map(zero));
       }
       default:

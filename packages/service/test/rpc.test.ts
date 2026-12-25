@@ -95,10 +95,13 @@ describe("event logs from a pool with nodes that are behind", () => {
     const both = { rpcUrl: a.url, rpcUrl2: b.url, rpcBatchSize: 100 };
     const read = await connectRead(both);
     const keeper = await connect({ ...both, privateKey: `0x${"11".repeat(32)}` });
+    b.asked.clear();
     for (const client of [read.client, keeper.client])
       expect(isNodeBehind(await errorOf(rawGetLogs(client)(range(MARKETS, 900n, 1_000n))))).toBe(
         true,
       );
+    // A moment helps, not the other RPC.
+    expect(b.asked.has("eth_getLogs")).toBe(false);
   }, 20_000);
 });
 
@@ -169,28 +172,39 @@ describe("a plan that allows ten blocks", () => {
 describe("old state from the second RPC", () => {
   const token = (client: PublicClient, blockNumber?: bigint) =>
     client.getBalance({ address: FACTORY as Address, blockNumber });
-  test("only what the primary has forgotten is asked there; everything else never is", async () => {
+  test("what the primary has forgotten is asked there; what it answers is not", async () => {
     const [now, old] = [rpc({ keeps: 100n, balance: 1n }), rpc({ balance: 2n, logSpan: 10n })];
     const { client } = await connectRead({ rpcUrl: now.url, rpcUrl2: old.url, rpcBatchSize: 100 });
+    old.asked.clear();
     expect(await token(client)).toBe(1n);
     expect(await token(client, 950n)).toBe(1n);
     await rawGetLogs(client)(range(MARKETS, 1n, 1_000n));
     expect([...old.asked]).toEqual([]);
     expect(await token(client, 500n)).toBe(2n);
     expect(await probeArchive(client, 500n)).toBe(true);
-    expect([...old.asked].sort()).toEqual(["eth_chainId", "eth_getBalance"]);
     // When it does not know either, that is said as it is.
     old.keeps = 100n;
     expect(await probeArchive(client, 500n)).toBe(false);
   });
 
-  test("a second RPC of another chain never answers, and an error of the primary is not hidden", async () => {
-    const [now, old] = [rpc({ keeps: 100n }), rpc({ chainId: 1 })];
-    const { client } = await connectRead({ rpcUrl: now.url, rpcUrl2: old.url, rpcBatchSize: 100 });
-    await expect(token(client, 500n)).rejects.toThrow();
-    expect(old.asked.has("eth_getBalance")).toBe(false);
-    old.chainId = 8453;
+  test("the indexer goes on through it while the primary is down, logs included, and starts without the primary", async () => {
+    const [now, other] = [rpc({ balance: 1n }), rpc({ balance: 2n, events: [990n] })];
+    const cfg = { rpcUrl: now.url, rpcUrl2: other.url, rpcBatchSize: 100 };
+    const { client } = await connectRead(cfg);
     now.broken = true;
+    expect(await token(client)).toBe(2n);
+    expect(await rawGetLogs(client)(range(CORE, 900n, 1_000n))).toHaveLength(1);
+    expect((await connectRead(cfg)).chainId).toBe(8453);
+  }, 20_000);
+
+  test("two RPCs of different chains are refused at the start; one that was silent then never answers", async () => {
+    const [now, old] = [rpc({ keeps: 100n }), rpc({ chainId: 1 })];
+    const cfg = { rpcUrl: now.url, rpcUrl2: old.url, rpcBatchSize: 100 };
+    await expect(connectRead(cfg)).rejects.toThrow("different chains");
+    old.broken = true;
+    const { client } = await connectRead(cfg);
+    Object.assign(old, { broken: false });
+    old.asked.clear();
     await expect(token(client, 500n)).rejects.toThrow();
     expect(old.asked.has("eth_getBalance")).toBe(false);
   }, 20_000);
@@ -204,16 +218,17 @@ describe("old state from the second RPC", () => {
       { client: of(a) as PublicClient, client2: of(b) as PublicClient },
       { now: () => t },
     );
-    expect(await heads()).toEqual({ primary: 1_000n, secondary: 1_003n, secondaryDown: false });
+    b.age = 41;
+    expect(await heads()).toMatchObject({ primary: 1_000n, secondary: 1_003n, apart: 40 });
     a.head = 1_100n;
     t = 59_999;
-    expect(await heads()).toEqual({ primary: 1_100n, secondary: 1_103n, secondaryDown: false });
-    expect(b.count.eth_blockNumber).toBe(1);
+    expect(await heads()).toMatchObject({ primary: 1_100n, secondary: 1_103n, apart: 40 });
+    expect(b.count.eth_getBlockByNumber).toBe(1);
     t = 60_000;
-    expect(await heads()).toEqual({ primary: 1_100n, secondary: 1_003n, secondaryDown: false });
+    expect(await heads()).toMatchObject({ primary: 1_100n, secondary: 1_003n });
     b.broken = true;
     t = 120_000;
-    expect(await heads()).toEqual({ primary: 1_100n, secondary: null, secondaryDown: true });
+    expect(await heads()).toMatchObject({ primary: 1_100n, secondary: null, secondaryDown: true });
   });
 });
 

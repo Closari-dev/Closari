@@ -974,6 +974,34 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(status.relay).toMatchObject({ caps: { perConnection: 100 }, minGross: "1000000" });
   });
 
+  test("a multiplier that changed since the listing: no quote and no trade until it is what it was", async () => {
+    const m = s.markets[0] as Address;
+    const market = await data(call(s.app, `/v1/markets/${m}`));
+    // On a local chain the address is the stock token itself, and the answer says so.
+    expect(market).toMatchObject({ tokenIsView: false, stockToken: market.token as string });
+    const abi = parseAbi([
+      "function setMultiplier(uint256 m)",
+      "function uiMultiplier() view returns (uint256)",
+    ]);
+    const token = market.token as Address;
+    const was = await s.chain.client.readContract({
+      address: token,
+      abi,
+      functionName: "uiMultiplier",
+    });
+    const ask = () => call(s.app, `/v1/markets/${m}/quote?outcome=1&shares=1000000&side=buy`);
+    await data(ask());
+    await send(s.chain, acct(0), token, abi, "setMultiplier", [(was * 10_007n) / 10_000n]);
+    await Bun.sleep(600);
+    try {
+      expect(await err(ask())).toMatchObject({ code: "CORPORATE_ACTION_STOP" });
+    } finally {
+      await send(s.chain, acct(0), token, abi, "setMultiplier", [was]);
+      await Bun.sleep(600);
+    }
+    await data(ask());
+  });
+
   test("an owner with code is refused; an estimate above RELAY_MAX_GAS is refused; a fee cap below the base fee is refused", async () => {
     const owner = acct(8);
     const x = await signedBuy(owner);
@@ -984,6 +1012,19 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         post(s, "/v1/trades/relay", { intentId: x.build.intentId, signature: x.signature }),
       ),
     ).toMatchObject({ code: "RELAY_OWNER_CONTRACT" });
+    // Built for such an account, the trade is a plain purchase from the start; a signed one is refused with the way out.
+    const order = {
+      market: x.build.intent ? (x.build.intent as { market: string }).market : "",
+      owner: owner.address,
+      outcome: 1,
+      side: "buy",
+      shares: "3000000",
+    };
+    const plain = await data(post(s, "/v1/trades/build", order));
+    expect([plain.mode, plain.typedData]).toEqual(["direct", null]);
+    expect((plain.direct as { data: string }).data).toStartWith("0x");
+    const signed = await err(post(s, "/v1/trades/build", { ...order, mode: "eip3009" }));
+    expect(signed.code).toBe("RELAY_OWNER_CONTRACT");
     await s.chain.test.setCode({ address: owner.address, bytecode: "0x" });
     const tight = await openApi(loadApiConfig({ ...s.env, RELAY_MAX_GAS: "60000" }), {
       log: () => {},

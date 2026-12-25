@@ -172,43 +172,6 @@ export function isStateUnavailable(e: unknown): boolean {
   );
 }
 
-const STATE_METHODS = new Set(["eth_call", "eth_getBalance", "eth_getCode", "eth_getStorageAt"]);
-
-/** Everything goes to `now`. Only a read of state that it no longer has goes to `old`, whose quota may be small. `old` has to
- *  name the same chain before its earliest answer is used. */
-export function withOldState(now: Transport, old: Transport, chainId: number): Transport {
-  return (params) => {
-    const ask = now(params).request as Ask;
-    const askOld = old(params).request as Ask;
-    let proof: Promise<void> | undefined;
-    const prove = () => {
-      proof ??= askOld({ method: "eth_chainId" }).then((id) => {
-        if (Number(id) !== chainId) throw new Error("the second RPC serves another chain");
-      });
-      proof.catch(() => {
-        proof = undefined;
-      });
-      return proof;
-    };
-    return createTransport({
-      key: "withOldState",
-      name: "RPC with old state from another",
-      type: "withOldState",
-      // Each of the two has retries of its own.
-      retryCount: 0,
-      request: (async (args: Args, options?: { signal?: AbortSignal }) => {
-        try {
-          return await ask(args, options);
-        } catch (e) {
-          if (!STATE_METHODS.has(args.method) || !isStateUnavailable(e)) throw e;
-          await prove();
-          return askOld(args, options);
-        }
-      }) as EIP1193RequestFn,
-    });
-  };
-}
-
 /** Somewhat more than a day of Base, which makes five blocks a second. */
 const LONG_AGO = 500_000n;
 
@@ -232,20 +195,27 @@ export async function probeArchive(client: PublicClient, startBlock: bigint): Pr
   }
 }
 
-export type BothHeads = { primary: bigint; secondary: bigint | null; secondaryDown: boolean };
+/** `apart`: seconds between the newest blocks of the two, as last compared; null: not known. */
+export type BothHeads = {
+  primary: bigint;
+  secondary: bigint | null;
+  secondaryDown: boolean;
+  apart?: number | null;
+};
 
-/** How often the second RPC is asked for its head. It is there for old state, and its quota may be small. */
+/** How often the second RPC is asked for its head: its quota may be small. */
 export const SECOND_HEAD_EVERY_MS = 60_000;
 
 /** The heads of both RPCs. They are compared at one moment, once a minute; in between the second head is the primary's plus
- *  the distance that was measured then. */
+ *  the distance that was measured then. `client` may go to the second RPC when the primary fails, so the comparison needs the
+ *  primary by itself (`alone`). */
 export function headsOf(
-  c: { client: PublicClient; client2?: PublicClient },
+  c: { client: PublicClient; client2?: PublicClient; alone?: PublicClient },
   o: { everyMs?: number; now?: () => number } = {},
 ): () => Promise<BothHeads> {
   const { everyMs = SECOND_HEAD_EVERY_MS, now = Date.now } = o;
-  const { client, client2 } = c;
-  let measured: { at: number; ahead: bigint | null } | undefined;
+  const { client, client2, alone = client } = c;
+  let measured: { at: number; ahead: bigint | null; apart: number | null } | undefined;
   return async () => {
     if (!client2)
       return {
@@ -255,19 +225,30 @@ export function headsOf(
       };
     if (!measured || now() - measured.at >= everyMs) {
       const at = now();
-      const [primary, secondary] = await Promise.all([
-        client.getBlockNumber({ cacheTime: 0 }),
-        client2.getBlockNumber({ cacheTime: 0 }).catch(() => null),
+      const [a, b] = await Promise.all([
+        alone.getBlock().catch(() => null),
+        client2.getBlock().catch(() => null),
       ]);
-      measured = { at, ahead: secondary === null ? null : secondary - primary };
-      return { primary, secondary, secondaryDown: secondary === null };
+      measured = {
+        at,
+        ahead: a && b ? b.number - a.number : b ? 0n : null,
+        apart: a && b ? Math.abs(Number(b.timestamp - a.timestamp)) : null,
+      };
+      if (a)
+        return {
+          primary: a.number,
+          secondary: b?.number ?? null,
+          secondaryDown: b === null,
+          apart: measured.apart,
+        };
     }
     const primary = await client.getBlockNumber({ cacheTime: 0 });
-    const { ahead } = measured;
+    const { ahead, apart } = measured;
     return {
       primary,
       secondary: ahead === null ? null : primary + ahead,
       secondaryDown: ahead === null,
+      apart,
     };
   };
 }

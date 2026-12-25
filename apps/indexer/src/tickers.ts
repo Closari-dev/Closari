@@ -12,7 +12,8 @@ const ROOT = join(import.meta.dir, "..", "..", "..");
 export const assetsConfigPath = (chainId: number) =>
   join(ROOT, "contracts", "config", `assets.${chainId}.json`);
 
-/** contracts/config/assets.<chainId>.json: lower-case token → ticker. Missing file: empty. */
+/** contracts/config/assets.<chainId>.json: lower-case token → ticker. Missing file: empty. The views are not in it: core has
+ *  them. */
 export function loadAssetsConfig(path: string): Map<string, string> {
   const out = new Map<string, string>();
   if (!existsSync(path)) return out;
@@ -24,18 +25,14 @@ export function loadAssetsConfig(path: string): Map<string, string> {
   return out;
 }
 
-/** The entries of the file, as resolveStocks takes them. */
-export const viewsIn = (
-  config: ReadonlyMap<string, string>,
-): { address: Address; ticker: string }[] =>
-  [...config].map(([address, ticker]) => ({ address: getAddress(address), ticker }));
-
 /** The tickers of a chain's stock tokens: on the live chain the launch's from core, and what the file adds or says otherwise.
  *  The tokens' own symbols are no tickers there (NVDAc). */
 export function assetsOf(chainId: number, path?: string): Map<string, string> {
   const launch = chainId === chain.BASE.id ? chain.LAUNCH_STOCKS : [];
   return new Map([
-    ...launch.map((s) => [s.token.toLowerCase(), s.ticker] as const),
+    ...launch.flatMap((s) =>
+      [s.token, s.view].flatMap((a) => (a ? [[a.toLowerCase(), s.ticker] as const] : [])),
+    ),
     ...loadAssetsConfig(path ?? assetsConfigPath(chainId)),
   ]);
 }

@@ -232,7 +232,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   },
   closari_get_pool: {
     title: "House pool",
-    description: `The house pool: its USDC, NAVs, limits and queue, whether it takes deposits, the most the newest listed day can cost, and its measured result over 7 and 30 days and since the launch. ${poolCopy.POOL_FUNDING} ${DEPOSIT_ON_SITE} ${poolCopy.LOSE_ALL} ${poolCopy.SIMULATION} A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it. The summary gives the delay in force.`,
+    description: `The house pool: its USDC, NAVs, limits and queue, whether it takes deposits, the most the newest listed day can cost, and its measured results. ${poolCopy.POOL_FUNDING} ${DEPOSIT_ON_SITE} ${poolCopy.LOSE_ALL} ${poolCopy.SIMULATION} A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it; the summary has the one in force.`,
   },
   closari_get_status: {
     title: "Status",

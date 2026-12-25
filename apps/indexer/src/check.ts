@@ -8,6 +8,7 @@ import {
   checkStaking,
   checkWebhooks,
   LIVE_CHAIN_ID,
+  launchViews,
   probeArchive,
   resolveStocks,
   runCheck,
@@ -17,7 +18,7 @@ import { createPublicClient, http } from "viem";
 import { loadIndexerConfig } from "./config.ts";
 import { logFilters } from "./events.ts";
 import { decideArchive, StartupError } from "./indexer.ts";
-import { assetsConfigPath, assetsOf, loadAssetsConfig, viewsIn } from "./tickers.ts";
+import { assetsOf } from "./tickers.ts";
 
 export function checkIndexer(
   env: Record<string, string | undefined>,
@@ -90,12 +91,14 @@ export function checkIndexer(
           const list = assetsOf(chain.chainId, cfg.assetsConfig);
           if (list.size === 0 && chain.chainId === LIVE_CHAIN_ID)
             throw new CheckFailure("the file is missing or names no token");
-          // The file names the views, core the stock tokens themselves.
-          const views = viewsIn(
-            loadAssetsConfig(cfg.assetsConfig ?? assetsConfigPath(chain.chainId)),
-          );
-          const stocks = await resolveStocks(chain.client, chain.chainId, views);
-          note(`${list.size} names, ${stocks.size} addresses looked up on the chain`);
+          note(`${list.size} names`);
+          if (chain.chainId === LIVE_CHAIN_ID) {
+            const views = launchViews();
+            await resolveStocks(chain.client, chain.chainId, views);
+            note(
+              views.length ? `${views.length} views are what core says` : "core names no view yet",
+            );
+          }
           return true;
         });
       }

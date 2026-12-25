@@ -13,7 +13,7 @@ describe("discoverAll", () => {
       oracle: a(4),
       router: a(5),
       staking: a(7),
-      USDC: a(8),
+      USDG: a(8),
       token: a(9),
       PERMIT2: a(10),
     };

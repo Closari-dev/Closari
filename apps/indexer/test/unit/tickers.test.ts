@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { chain } from "@closari/core";
-import { type Address, getAddress } from "viem";
+import type { Address } from "viem";
 import {
   assetsConfigPath,
   assetsOf,
   loadAssetsConfig,
   TickerBook,
   tickerOfDescription,
-  viewsIn,
 } from "../../src/tickers.ts";
 import { A } from "../support/index.ts";
 
@@ -81,11 +80,11 @@ describe("TickerBook", () => {
     expect(await b.resolve(A(8), A(0xf1))).toMatchObject({ ticker: "ZZZ", stockToken: A(0x88) });
   });
   test("the file of a chain names its addresses; a chain without a file has none, and Base has the launch's", () => {
-    const file = loadAssetsConfig(assetsConfigPath(4663));
-    expect(viewsIn(file)).toContainEqual({
-      address: getAddress("0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec"),
-      ticker: "NVDA",
-    });
+    // Core and the contracts' file say the same of the launch's stocks.
+    for (const s of chain.LAUNCH_STOCKS)
+      expect(loadAssetsConfig(assetsConfigPath(chain.BASE.id)).get(s.token.toLowerCase())).toBe(
+        s.ticker,
+      );
     expect(assetsOf(31337).size).toBe(0);
     expect(new Set(assetsOf(8453).values())).toEqual(new Set(["NVDA", "TSLA", "PLTR"]));
   });

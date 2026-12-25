@@ -12,6 +12,7 @@ import {
   LIVE_CHAIN_ID,
   type Logger,
   LogPager,
+  launchViews,
   probeArchive,
   type ReadClients,
   rawGetLogs,
@@ -37,7 +38,7 @@ import { nextListingJob } from "./monitor/next-listing.ts";
 import { pausesJob } from "./monitor/pauses.ts";
 import { requeueCapped } from "./proofs/job.ts";
 import { chainReader, type Reader } from "./reader.ts";
-import { assetsConfigPath, assetsOf, loadAssetsConfig, TickerBook, viewsIn } from "./tickers.ts";
+import { assetsOf, TickerBook } from "./tickers.ts";
 
 export type TickReport = {
   head: bigint;
@@ -180,14 +181,14 @@ export async function openIndexer(
     await setState(h.sql, "indexer.build", buildId());
     const sink = createAlerts({ log, webhooks: cfg.alertWebhooks, fetch: deps.fetch });
     const alerts = new AlertBook(sink, alertStore(h.sql), "indexer", log);
-    // What the file and the database call a stock has to be that stock on the chain.
+    // What core and the database call a stock has to be that stock on the chain.
     const named = await h.db
       .select({ address: schema.assets.token, ticker: schema.assets.ticker })
       .from(schema.assets)
       .where(eq(schema.assets.listed, true));
-    const file = viewsIn(loadAssetsConfig(cfg.assetsConfig ?? assetsConfigPath(rc.chainId)));
+    const core = launchViews();
     if (rc.chainId === LIVE_CHAIN_ID)
-      await resolveStocks(rc.client, rc.chainId, [...named, ...file]).catch((e) => {
+      await resolveStocks(rc.client, rc.chainId, [...named, ...core]).catch((e) => {
         throw e instanceof StockMismatchError ? new StartupError(e.message) : e;
       });
     const reader = deps.reader ?? chainReader(rc.client, contracts, log);

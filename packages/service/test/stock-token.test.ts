@@ -11,8 +11,10 @@ import {
   byView,
   changeBps,
   LIVE_CHAIN_ID,
+  launchViews,
   leftOutOf,
   MULTIPLIER_EVENT,
+  ORACLE_REGISTRY,
   resolveStocks,
   StockMismatchError,
   stockTokenOf,
@@ -20,14 +22,14 @@ import {
 
 const view = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 const [NVDA, TSLA] = chain.LAUNCH_STOCKS.map((s) => s.token) as [Address, Address];
-/** A client over view → stock token; an address that is not in it has no token(). */
-const over = (views: Record<string, string | Error>) =>
+/** A client over view → stock token; an address that is not in it is no view. */
+const over = (views: Record<string, string | Error>, registry: string = ORACLE_REGISTRY) =>
   ({
-    readContract: async ({ address }: { address: Address }) => {
+    readContract: async ({ address, functionName }: { address: Address; functionName: string }) => {
       const t = views[address.toLowerCase()];
       if (t instanceof Error) throw t;
       if (!t) throw new ContractFunctionZeroDataError({ functionName: "token" });
-      return t;
+      return functionName === "registry" ? registry : t;
     },
   }) as unknown as Parameters<typeof stockTokenOf>[0];
 
@@ -65,6 +67,22 @@ describe("resolveStocks", () => {
     expect(await refused({ [view(1)]: NVDA, [view(2)]: NVDA }, [1], [2])).toContain("same");
     // Every problem is named at once.
     expect(await refused({ [view(1)]: view(99) }, [1], [2])).toMatch(/not in .*; .* is no view/);
+  });
+
+  test("another registry, and another view than core names, are refused too", async () => {
+    const one = [{ address: view(1) }];
+    const strange = over({ [view(1)]: NVDA }, view(0xbad));
+    await expect(resolveStocks(strange, LIVE_CHAIN_ID, one)).rejects.toThrow(
+      "reads the pause from",
+    );
+    const known = chain.LAUNCH_STOCKS.map((s) => ({
+      ...s,
+      view: s.ticker === "NVDA" ? view(5) : null,
+    }));
+    expect(launchViews(known)).toEqual([{ address: view(5), ticker: "NVDA" }]);
+    await expect(resolveStocks(good, LIVE_CHAIN_ID, one, known)).rejects.toThrow("whose view is");
+    const right = over({ [view(5)]: NVDA });
+    expect((await resolveStocks(right, LIVE_CHAIN_ID, launchViews(known), known)).size).toBe(1);
   });
 
   test("a read that fails says nothing about the address", async () => {

@@ -29,8 +29,7 @@ const fakeChain = (head: bigint, span: bigint) => {
         (l.blockNumber ?? 0n) >= q.fromBlock &&
         (l.blockNumber ?? 0n) <= q.toBlock &&
         tops.has(l.topics[0] as `0x${string}`) &&
-        addrs !== null &&
-        addrs.has(getAddress(l.address)),
+        addrs?.has(getAddress(l.address)),
     );
   };
   const rc = {

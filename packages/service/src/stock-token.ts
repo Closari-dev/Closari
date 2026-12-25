@@ -1,11 +1,9 @@
 // The stock behind an address of our contracts. On Base each stock has a small view contract, and the view is "the token" in every
 // event and call of ours: it answers the multiplier and the pause. The stock token itself (NVDAc) is behind it. A view cannot be
 // bought, held or sold, so whoever sees an address must be told which of the two it is.
-import { chain, leftOut, proof } from "@closari/core";
-import { type Address, getAddress, type PublicClient, parseAbi, parseAbiItem } from "viem";
+import { chain, leftOut, proof, stockViewAbi } from "@closari/core";
+import { type Address, getAddress, type PublicClient, parseAbiItem } from "viem";
 import { CheckFailure, LIVE_CHAIN_ID } from "./check.ts";
-
-const viewAbi = parseAbi(["function token() view returns (address)"]);
 
 /** The stock token says so itself when its multiplier changes; its view does not. On Base a change can come in the middle of a
  *  session and with nothing scheduled before (NVDAc, block 74313269): `effectiveAt()` stays 0 then, and only this event has the
@@ -21,19 +19,27 @@ export function changeBps(from: bigint, to: bigint): number {
   return Number((diff * 10_000n + from - 1n) / from);
 }
 
-/** The stock token behind a view, or null when the address is no view (a local chain lists the token itself). A read that fails
- *  for another reason throws: then nothing is known. */
-export async function stockTokenOf(
-  client: Pick<PublicClient, "readContract">,
-  address: Address,
-): Promise<Address | null> {
+/** Coinbase's registry, where the pause of a stock token stands (contracts/config/chain.8453.json has its code hash). */
+export const ORACLE_REGISTRY = getAddress("0x3f3E8cf41cdd3b1D118c16471aB0113DfDDd5CaD");
+
+type Client = Pick<PublicClient, "readContract">;
+export type View = { token: Address; registry: Address };
+
+/** What a view says of itself, or null when the address is no view (a local chain lists the token itself). A read that fails for
+ *  another reason throws: then nothing is known. */
+export async function viewOf(client: Client, address: Address): Promise<View | null> {
+  const ask = (functionName: "token" | "registry") =>
+    client.readContract({ address, abi: stockViewAbi, functionName });
   try {
-    return getAddress(await client.readContract({ address, abi: viewAbi, functionName: "token" }));
+    const [token, registry] = await Promise.all([ask("token"), ask("registry")]);
+    return { token: getAddress(token), registry: getAddress(registry) };
   } catch (e) {
     if (proof.isRevert(e)) return null;
     throw e;
   }
 }
+export const stockTokenOf = async (client: Client, address: Address): Promise<Address | null> =>
+  (await viewOf(client, address))?.token ?? null;
 
 /** An address stands for another stock than it should, or for none that Closari knows. */
 export class StockMismatchError extends CheckFailure {
@@ -43,49 +49,57 @@ export class StockMismatchError extends CheckFailure {
   }
 }
 
-export type LaunchStock = { ticker: string; token: string };
+/** The views that core names, once they exist. */
+export const launchViews = (
+  stocks: readonly chain.LaunchStock[] = chain.LAUNCH_STOCKS,
+): { address: Address; ticker: string }[] =>
+  stocks.flatMap(({ view, ticker }) => (view ? [{ address: getAddress(view), ticker }] : []));
 
 /** What is wrong with a view on the live chain, or null. The chain cannot prove that a token is the issuer's: only core's list
  *  can, so a stock that is not in it is refused. */
 export function stockProblem(
-  view: Address,
-  token: Address | null,
+  address: Address,
+  view: View | null,
   ticker: string | undefined,
-  known: readonly LaunchStock[] = chain.LAUNCH_STOCKS,
+  known: readonly chain.LaunchStock[] = chain.LAUNCH_STOCKS,
 ): string | null {
-  if (!token) return `${view} is no view of a stock token`;
+  if (!view) return `${address} is no view of a stock token`;
+  const { token, registry } = view;
   const stock = known.find((s) => s.token.toLowerCase() === token.toLowerCase());
-  if (!stock) return `${view} stands for ${token}, which is not in LAUNCH_STOCKS`;
+  if (!stock) return `${address} stands for ${token}, which is not in LAUNCH_STOCKS`;
   if (ticker !== undefined && stock.ticker !== ticker)
-    return `${view} is entered as ${ticker} and stands for ${stock.ticker} (${token})`;
+    return `${address} is entered as ${ticker} and stands for ${stock.ticker} (${token})`;
+  if (registry !== ORACLE_REGISTRY)
+    return `${address} reads the pause from ${registry} and not from ${ORACLE_REGISTRY}`;
+  if (stock.view && getAddress(stock.view) !== address)
+    return `${address} stands for ${stock.ticker}, whose view is ${stock.view} in LAUNCH_STOCKS`;
   return null;
 }
 
 /** Address → stock token for each address, read from the chain. On the live chain every one has to be a view of a stock that core
  *  knows, under its ticker, and no two of the same stock; elsewhere an address without a view behind it is the token itself. */
 export async function resolveStocks(
-  client: Pick<PublicClient, "readContract">,
+  client: Client,
   chainId: number,
   named: Iterable<{ address: Address; ticker?: string }>,
-  known?: readonly LaunchStock[],
+  known?: readonly chain.LaunchStock[],
 ): Promise<Map<Address, Address>> {
   const out = new Map<Address, Address>();
   const problems: string[] = [];
   const entries = [...named];
-  const tokens = await Promise.all(entries.map((e) => stockTokenOf(client, e.address)));
-  for (const [i, { address, ticker }] of entries.entries()) {
-    const view = getAddress(address);
-    const token = tokens[i] ?? null;
+  const views = await Promise.all(entries.map((e) => viewOf(client, e.address)));
+  for (const [i, e] of entries.entries()) {
+    const address = getAddress(e.address);
+    const view = views[i] ?? null;
     if (chainId === LIVE_CHAIN_ID) {
-      const problem = stockProblem(view, token, ticker, known);
-      if (problem) {
-        problems.push(problem);
+      const problem = stockProblem(address, view, e.ticker, known);
+      const other = [...out].find(([a, t]) => t === view?.token && a !== address);
+      if (problem || other) {
+        problems.push(problem ?? `${other?.[0]} and ${address} stand for the same ${view?.token}`);
         continue;
       }
-      const other = [...out].find(([v, t]) => t === token && v !== view);
-      if (other) problems.push(`${other[0]} and ${view} stand for the same ${token}`);
     }
-    out.set(view, token ?? view);
+    out.set(address, view?.token ?? address);
   }
   if (problems.length) throw new StockMismatchError(problems.join("; "));
   return out;

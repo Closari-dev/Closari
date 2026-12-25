@@ -89,7 +89,12 @@ export type IndexerCtx = {
   /** Markets traded since the monitor's last run: the monitor drains it (a tick never clears it). */
   recentTrades: Set<Address>;
   /** `secondaryDown`: a second RPC is configured but did not answer (so no gap can be measured). */
-  heads: { primary: bigint; secondary: bigint | null; secondaryDown?: boolean };
+  heads: {
+    primary: bigint;
+    secondary: bigint | null;
+    secondaryDown?: boolean;
+    apart?: number | null;
+  };
 };
 
 export type PageCtx = {

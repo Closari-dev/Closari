@@ -23,6 +23,7 @@ const meta: MarketMeta = {
   openTs: session.openTs,
   haltTs: calendar.haltTs(session),
   closeTs: session.closeTs,
+  multiplier: 10n ** 18n,
 };
 const ANSWERS: Record<string, unknown> = {
   state: 0,

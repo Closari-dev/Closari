@@ -1,19 +1,19 @@
 import { calendar } from "@closari/core";
+import type { BothHeads } from "@closari/service";
 import { type Address, formatUnits } from "viem";
 import type { Finding } from "../context.ts";
 
-export const HEAD_GAP_BLOCKS = 20n;
+/** Seconds, for a block takes 0.2 s on Base and 0.1 s or 12 elsewhere. */
+export const HEAD_GAP_S = 15;
 export const LAG_HOLD_MS = 120_000;
 
-export function headGap(primary: bigint, secondary: bigint | null): Finding | null {
-  if (secondary === null) return null;
-  const gap = primary > secondary ? primary - secondary : secondary - primary;
-  return gap > HEAD_GAP_BLOCKS
+export function headGap(h: BothHeads): Finding | null {
+  return h.apart !== undefined && h.apart !== null && h.apart > HEAD_GAP_S
     ? {
         code: "headGap",
         key: "headGap",
-        msg: "the two RPC heads are more than 20 blocks apart",
-        detail: { primary, secondary },
+        msg: `the newest blocks of the two RPCs are more than ${HEAD_GAP_S} seconds apart`,
+        detail: { seconds: h.apart, primary: h.primary, secondary: h.secondary },
       }
     : null;
 }

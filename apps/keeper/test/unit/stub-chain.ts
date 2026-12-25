@@ -1,5 +1,5 @@
-import { calendar, chain } from "@closari/core";
-import { LIVE_CHAIN_ID, MULTIPLIER_EVENT } from "@closari/service";
+import { calendar, chain, stockViewAbi } from "@closari/core";
+import { LIVE_CHAIN_ID, MULTIPLIER_EVENT, ORACLE_REGISTRY } from "@closari/service";
 import {
   type Abi,
   type AbiEvent,
@@ -14,7 +14,6 @@ import {
   type Hex,
   keccak256,
   numberToHex,
-  parseAbi,
   parseTransaction,
   toHex,
   zeroAddress,
@@ -26,7 +25,6 @@ import {
   feeRouterAbi,
   housePoolAbi,
   iLMSRMarketAbi,
-  iStockTokenAbi,
   marketFactoryAbi,
   settlementOracleAbi,
   stockTokenAllowListAbi,
@@ -51,10 +49,7 @@ const ABIS: Record<string, Abi> = {
   [C.router]: feeRouterAbi,
   [FEED]: aggregatorAbi,
 };
-const TOKEN_ABI: Abi = [
-  ...iStockTokenAbi,
-  ...parseAbi(["function token() view returns (address)"]),
-];
+const TOKEN_ABI: Abi = stockViewAbi;
 /** The block at closeTs − GENESIS is number 0; one block a second. */
 const GENESIS = CLOSE - 10_000;
 const HASH = `0x${"22".repeat(32)}`;
@@ -516,7 +511,7 @@ export class StubChain {
       return { code: -32603, message: "Internal error" };
     if (this.tokensFail && this.tokens.some((t) => t.toLowerCase() === to.toLowerCase()))
       return { code: -32603, message: "Internal error" };
-    if (name === "token" && !this.stockAt(to))
+    if ((name === "token" || name === "registry") && !this.stockAt(to))
       return { code: 3, message: "execution reverted", data: "0x" };
     const errorName =
       this.refuse[name] ??
@@ -592,6 +587,8 @@ export class StubChain {
         return BigInt(this.tradedLive());
       case "token":
         return this.stockAt(to);
+      case "registry":
+        return ORACLE_REGISTRY;
       case "uiMultiplier":
         return this.multiplier.now;
       case "newUIMultiplier":

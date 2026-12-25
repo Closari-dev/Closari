@@ -7,6 +7,7 @@ import { encodePosition, type PosRow } from "../../src/procs/positions.ts";
 const row = (o: Partial<MarketRow> = {}): MarketRow => ({
   address: Buffer.alloc(20, 0xa0),
   token: Buffer.alloc(20, 0x70),
+  stock_token: null,
   ticker: "NVDA",
   day_id: 20782,
   slot: 6,

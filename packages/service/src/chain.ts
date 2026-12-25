@@ -10,7 +10,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ServiceConfigError } from "./env.ts";
-import { rpcHttp, withOldState } from "./rpc.ts";
+import { rpcHttp } from "./rpc.ts";
 import { type TwoRpcs, twoRpcs } from "./two-rpcs.ts";
 
 export type Contracts = {
@@ -108,10 +108,16 @@ export type ConnectConfig = {
   rpcBatchSize: number;
 };
 
-export type ReadClients = { client: PublicClient; client2?: PublicClient; chainId: number };
+export type ReadClients = {
+  client: PublicClient;
+  client2?: PublicClient;
+  alone?: PublicClient;
+  chainId: number;
+};
 
 /** Read-only clients for the indexer and the API: the same batched transport as `connect`, no wallet. With two RPCs `client`
- *  asks the second one only for state that the primary has forgotten; `client2` is the second one by itself. */
+ *  asks the second one whatever the primary does not answer: when it is silent or refuses, and for state that it has forgotten.
+ *  `alone` is the primary and `client2` the second one, each by itself. */
 export async function connectRead(cfg: {
   rpcUrl: string;
   rpcUrl2?: string;
@@ -119,19 +125,27 @@ export async function connectRead(cfg: {
   /** Fail at once when the RPC takes no more requests: the API answers visitors, and has a pace of its own. */
   impatient?: boolean;
 }): Promise<ReadClients> {
-  const now = rpcHttp(cfg.rpcUrl, {
-    batchSize: cfg.rpcBatchSize,
-    retryCount: 2,
-    impatient: cfg.impatient,
-  });
-  const chainId = await createPublicClient({ transport: now }).getChainId();
-  const transport = cfg.rpcUrl2
-    ? withOldState(
-        now,
-        rpcHttp(cfg.rpcUrl2, { batchSize: cfg.rpcBatchSize, retryCount: 1 }),
-        chainId,
-      )
-    : now;
+  const of = (url: string, retryCount: number) =>
+    rpcHttp(url, { batchSize: cfg.rpcBatchSize, retryCount, impatient: cfg.impatient });
+  const two = cfg.rpcUrl2
+    ? twoRpcs({ primary: of(cfg.rpcUrl, 0), secondary: of(cfg.rpcUrl2, 0) })
+    : undefined;
+  const one = (url: string) => createPublicClient({ transport: of(url, 1) }) as PublicClient;
+  const alone = cfg.rpcUrl2 ? one(cfg.rpcUrl) : undefined;
+  const second = cfg.rpcUrl2 ? one(cfg.rpcUrl2) : undefined;
+  // One of the two is enough to start. Both have to be of the same chain.
+  const ids = await Promise.all(
+    [alone, second].map((c) => c?.getChainId().catch(() => undefined) ?? undefined),
+  );
+  if (ids[0] !== undefined && ids[1] !== undefined && ids[0] !== ids[1])
+    throw new ServiceConfigError("rpc", [
+      `the two RPCs serve different chains (${ids[0]}, ${ids[1]})`,
+    ]);
+  const transport = two?.transport ?? of(cfg.rpcUrl, 2);
+  const chainId = ids[0] ?? ids[1] ?? (await createPublicClient({ transport }).getChainId());
+  two?.serves(chainId);
+  two?.proven("primary", ids[0] !== undefined);
+  two?.proven("secondary", ids[1] !== undefined);
   const chain = defineChain({
     id: chainId,
     name: `chain-${chainId}`,
@@ -139,13 +153,7 @@ export async function connectRead(cfg: {
     rpcUrls: { default: { http: [cfg.rpcUrl] } },
   });
   const client = createPublicClient({ chain, transport, pollingInterval: 1_000 }) as PublicClient;
-  const client2 = cfg.rpcUrl2
-    ? (createPublicClient({
-        chain,
-        transport: http(cfg.rpcUrl2, { retryCount: 1 }),
-      }) as PublicClient)
-    : undefined;
-  return { client, client2, chainId };
+  return { client, client2: second, alone, chainId };
 }
 
 export type ServiceContracts = Contracts & {

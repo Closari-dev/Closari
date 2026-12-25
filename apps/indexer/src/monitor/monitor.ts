@@ -204,7 +204,7 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
       const target = heads.primary - BigInt(ix.cfg.confirmations);
       const now = (await ix.reader.block(cur.block)).timestamp;
       await check("headGap", async () => {
-        await run.raiseAndSettle("headGap", [headGap(heads.primary, heads.secondary)]);
+        await run.raiseAndSettle("headGap", [headGap({ ...heads, secondaryDown: false })]);
         await run.raiseAndSettle("secondaryRpcDown", [secondaryDown(heads.secondaryDown === true)]);
       });
       await check("indexerLag", () =>
