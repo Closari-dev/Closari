@@ -1,16 +1,18 @@
 // The steps of a stock token's multiplier: a dividend or a split. A day that is listed before a step and settled after it
 // is void, and its trading stops the moment the step can be seen on the token. Whoever foresees that can trade just before
 // it at the cost of the others. Such a day is listed after its step.
+import { BASE, LAUNCH_STOCKS } from "../chain.ts";
 import { CA_AFTER } from "../settlement/rules.ts";
 import { dayIdOf, isoOf, LISTING_ENDS_BEFORE_OPEN, sessionFor } from "./nyse.ts";
 
 /** What a stock token says about its multiplier (IStockToken). `effectiveAt` is the time of the pending step while the
- *  two multipliers differ, and of the latest step once they are equal. */
+ *  two multipliers differ, and of the latest step once they are equal. On Base it is not always so: a step made with
+ *  the token's immediate function leaves `effectiveAt` at 0, and NVDAc's latest one was such a step. */
 export type StepState = { uiMultiplier: bigint; newUIMultiplier: bigint; effectiveAt: bigint };
 
 export type ExDay = {
   ticker: string;
-  /** The stock token on chain 4663 (contracts/config/assets.4663.json). */
+  /** The stock token, on the chain under which the entry stands. */
   token: `0x${string}`;
   /** The earliest session without the dividend, or with the split, as YYYY-MM-DD in New York. */
   day: string;
@@ -24,16 +26,26 @@ export type ExDay = {
  *  (replay/datasets/sample/tokens/NVDA.jsonl). So each day has to be entered here as soon as the company announces it,
  *  and the keeper and the monitor deployed with it before the bell of the session before. US stocks settle in one day,
  *  so the ex-day of a cash dividend is normally its record date. */
-export const EX_DAYS: readonly ExDay[] = [
-  {
-    ticker: "NVDA",
-    token: "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
-    day: "2026-12-02",
-    kind: "dividend",
-    source:
-      "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-third-quarter-fiscal-2027",
-  },
-];
+const EX_DAYS_BY_CHAIN: Readonly<Record<number, readonly ExDay[]>> = {
+  4663: [
+    {
+      ticker: "NVDA",
+      token: "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
+      day: "2026-12-02",
+      kind: "dividend",
+      source:
+        "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-third-quarter-fiscal-2027",
+    },
+  ],
+  // OPEN: on which day a token of Base takes a dividend in. It is not the share's ex-day: NVDA went ex on 2026-12-02, and
+  // NVDAc's multiplier rose on 2026-12-23 at 14:10:29 ET (block 74313269), at once and without a time set on the token before.
+  // No rule for the day is known, so none is entered here, and `stepAhead` does not foresee such a step.
+  [BASE.id]: [],
+};
+/** All of them: a token's address says which chain it is on. */
+export const EX_DAYS: readonly ExDay[] = Object.values(EX_DAYS_BY_CHAIN).flat();
+/** Those of one chain. A chain without a list of its own (a test network, a local node) gets all. */
+export const exDaysOf = (chainId: number): readonly ExDay[] => EX_DAYS_BY_CHAIN[chainId] ?? EX_DAYS;
 
 export type StepCheck = {
   ticker: string;
@@ -41,6 +53,8 @@ export type StepCheck = {
   /** Up to and with this day (YYYY-MM-DD) every ex-day of the stock is in EX_DAYS, as far as the source goes. */
   checkedUntil: string;
   source: string;
+  /** What the date does not cover. */
+  open?: string;
 };
 
 /** How far EX_DAYS was checked, for every listed stock. A list that nobody keeps looks like one without a step ahead, so the
@@ -48,7 +62,7 @@ export type StepCheck = {
  *  page, enter the ex-days that it names, then the new date with its source. A date ends where the next news is expected:
  *  NVDA names its next dividend with the results at the end of February. TSLA and PLTR say in their annual reports that
  *  they never paid one, and the next reports are due at the end of January and in the middle of February. */
-export const STEP_CHECKS: readonly StepCheck[] = [
+const CHECKS_4663: readonly StepCheck[] = [
   {
     ticker: "NVDA",
     token: "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
@@ -70,6 +84,25 @@ export const STEP_CHECKS: readonly StepCheck[] = [
       "https://www.sec.gov/Archives/edgar/data/0001321655/000132165526000011/pltr-20251231.htm",
   },
 ];
+
+/** The dates are what the companies' own pages say about their dividends and splits, and so the same for every token of the
+ *  stock. They say nothing about the day on which a token of Base takes a dividend in, nor about a change for another reason. */
+const OPEN_ON_BASE =
+  "The day on which the token takes a dividend in is not known: NVDAc's came three weeks after the share's ex-day, without a time set on the token before. The issuer also names fees and taxes as reasons for a change.";
+const CHECKS_BASE: readonly StepCheck[] = LAUNCH_STOCKS.flatMap(({ ticker, token }) => {
+  const company = CHECKS_4663.find((c) => c.ticker === ticker);
+  return company ? [{ ...company, token, open: OPEN_ON_BASE }] : [];
+});
+
+const CHECKS_BY_CHAIN: Readonly<Record<number, readonly StepCheck[]>> = {
+  4663: CHECKS_4663,
+  [BASE.id]: CHECKS_BASE,
+};
+/** All of them: a token's address says which chain it is on. */
+export const STEP_CHECKS: readonly StepCheck[] = Object.values(CHECKS_BY_CHAIN).flat();
+/** Those of one chain. A chain without a list of its own (a test network, a local node) gets all. */
+export const stepChecksOf = (chainId: number): readonly StepCheck[] =>
+  CHECKS_BY_CHAIN[chainId] ?? STEP_CHECKS;
 
 export const stepCheckOf = (
   token: string,

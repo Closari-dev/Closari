@@ -4,7 +4,7 @@ const BPS = 10_000n;
 /** HousePool mints this many shares to nobody in the opening deposit, which is the team's. */
 export const DEAD_SHARES = 1_000n;
 /** What a deposit may cost at once, at the value for withdrawals: by default 1%, and 3% when the depositor agrees to it. In
- *  a pool of 100 USDG one trade of about 1 USDG moves the price that far. */
+ *  a pool of 100 USDC one trade of about 1 USDC moves the price that far. */
 export const ENTRY_COST_BPS = 100;
 export const MAX_ENTRY_COST_BPS = 300;
 /** A deposit also gets at least this part of the shares that it would get now: the allowed cost alone would leave a push of

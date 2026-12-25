@@ -4,6 +4,9 @@ import type { StateName, VoidReasonName } from "./enums.ts";
 
 export const SETTLEMENT_RULE =
   "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.";
+/** Said wherever a price could be taken for the share's. */
+export const TOKEN_PRICE =
+  "A price here is the price of the stock token, not exactly of the share: Chainlink's feed gives the share's price times the token's multiplier. The multiplier grows when a dividend is put into the token, and a split changes it.";
 export const HALT_RULE =
   "Trading ends at each market's haltTs, when the US market opens on that day (9:30 ET); the result follows after the close.";
 export const VOID_RULE =

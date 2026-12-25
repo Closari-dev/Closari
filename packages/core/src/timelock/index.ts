@@ -82,7 +82,7 @@ export type TimelockContracts = {
 
 const pct = (bps: number) => `${bps / 100}%`;
 const signed = (bps: number) => `${bps > 0 ? "+" : ""}${pct(bps)}`;
-const usdg = (x: bigint) => `${formatUnits(x, 6)} USDG`;
+const usdg = (x: bigint) => `${formatUnits(x, 6)} USDC`;
 /** 1000000000 is "1,000". */
 const grouped = (x: bigint): string => {
   const [whole = "0", part] = formatUnits(x, 6).split(".");
@@ -158,7 +158,7 @@ export const SENTENCES: ReadonlyMap<string, (args: never, c: TimelockContracts) 
       ([cap]: [bigint]) =>
         cap === 0n
           ? "Only the treasury can deposit."
-          : `Deposits by everybody are open while the pool is worth up to ${grouped(cap)} USDG with them.`,
+          : `Deposits by everybody are open while the pool is worth up to ${grouped(cap)} USDC with them.`,
     ],
     [
       "MarketFactory.setFees",

@@ -125,7 +125,7 @@ describe("a call of a proposal in words", () => {
 
   test("an asset: another price feed than the one in use is called out", () => {
     expect(words(call(C.allowList, setAsset()))).toBe(
-      `NVDA: price feed ${FEED} (unchanged), tie band 0.5%, volatility 3%, strike step 0.5 USD, budget per market 140 USDG (above) and 130.5 USDG (range), listed.`,
+      `NVDA: price feed ${FEED} (unchanged), tie band 0.5%, volatility 3%, strike step 0.5 USD, budget per market 140 USDC (above) and 130.5 USDC (range), listed.`,
     );
     expect(words(call(C.allowList, setAsset({ clFeed: A(0xee) })))).toStartWith(
       `NVDA: ANOTHER PRICE FEED, ${A(0xee)} instead of ${FEED}, tie band`,
@@ -148,15 +148,15 @@ describe("a call of a proposal in words", () => {
     );
     const cap = (x: bigint) => of(C.pool, housePoolAbi, "setDepositCap", [x]);
     expect(cap(1_000_000_000n)).toBe(
-      "Deposits by everybody are open while the pool is worth up to 1,000 USDG with them.",
+      "Deposits by everybody are open while the pool is worth up to 1,000 USDC with them.",
     );
-    expect(cap(1_234_567_500_000n)).toContain("up to 1,234,567.5 USDG");
+    expect(cap(1_234_567_500_000n)).toContain("up to 1,234,567.5 USDC");
     expect(cap(0n)).toBe("Only the treasury can deposit.");
     expect(of(C.factory, marketFactoryAbi, "setFees", [100, 300])).toBe(
       "Trading fee: 1%, and up to 3% more before the halt.",
     );
     expect(of(C.factory, marketFactoryAbi, "setListingBounty", [1_000_000n])).toBe(
-      "Bounty for listing: 1 USDG.",
+      "Bounty for listing: 1 USDC.",
     );
     const bps = [-150, 150];
     expect(of(C.factory, marketFactoryAbi, "setTemplate", [bps, bps])).toBe(
@@ -169,7 +169,7 @@ describe("a call of a proposal in words", () => {
       "Markets of a day: strikes at -1.5%, +1.5% of the reference price, and no range.",
     );
     expect(of(C.oracle, settlementOracleAbi, "setBounties", [2_000_000n, 1_000_000n])).toBe(
-      "Bounties: 2 USDG for settling a close, 1 USDG for settling its markets.",
+      "Bounties: 2 USDC for settling a close, 1 USDC for settling its markets.",
     );
     expect(of(C.router, feeRouterAbi, "setTreasury", [A(7)])).toBe(
       `The treasury's part of the fees goes to ${A(7)}.`,
