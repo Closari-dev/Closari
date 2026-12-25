@@ -1,3 +1,4 @@
+import { BASE } from "@closari/core/chain";
 import { type EnvLike, parseConfig, REQUIRED_KEYS, type SiteConfig } from "./config.ts";
 
 // Vite replaces each `import.meta.env.VITE_…` read with its build-time value. When a required key is
@@ -14,10 +15,10 @@ export const siteConfig: SiteConfig =
         missing: REQUIRED_KEYS.filter((k) => !(import.meta.env as unknown as EnvLike)[k]?.trim()),
       };
 
-/** Which site this build is: the paper demo, the live site on the test network, or the one on Robinhood Chain. */
+/** Which site this build is: the paper demo, the live site on the test network, or the one on Base. */
 export type Site = "paper" | "testnet" | "mainnet";
 export const SITE: Site =
-  siteConfig.mode === "paper" ? "paper" : siteConfig.chainId === 4663 ? "mainnet" : "testnet";
+  siteConfig.mode === "paper" ? "paper" : siteConfig.chainId === BASE.id ? "mainnet" : "testnet";
 
 /** The paper terminal: a live build gives /terminal to the live desk and keeps the paper one at /paper (spec B4). */
 export const PAPER_DESK = siteConfig.mode === "live" ? "/paper/nvda" : "/terminal/nvda";

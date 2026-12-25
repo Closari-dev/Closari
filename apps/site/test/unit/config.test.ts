@@ -37,7 +37,7 @@ describe("parseConfig", () => {
       ],
     });
   });
-  test("chain ids other than 4663 and 31337 are refused", () => {
+  test("chain ids other than 8453 and 31337 are refused", () => {
     expect(parseConfig({ ...good, VITE_CLOSARI_CHAIN_ID: "1" })).toEqual({
       mode: "paper",
       missing: ["VITE_CLOSARI_CHAIN_ID"],
@@ -62,7 +62,7 @@ describe("parseConfig", () => {
     const url = "http://127.0.0.1:18701/faucet";
     expect(faucet({})).toBeNull();
     expect(faucet({ VITE_CLOSARI_FAUCET_URL: url })).toBe(url);
-    expect(faucet({ VITE_CLOSARI_FAUCET_URL: url, VITE_CLOSARI_CHAIN_ID: "4663" })).toBeNull();
+    expect(faucet({ VITE_CLOSARI_FAUCET_URL: url, VITE_CLOSARI_CHAIN_ID: "8453" })).toBeNull();
     for (const other of ["http://127.0.0.1:18709/faucet", "https://127.0.0.1:18701/faucet", "x"])
       expect(faucet({ VITE_CLOSARI_FAUCET_URL: other })).toBeNull();
   });

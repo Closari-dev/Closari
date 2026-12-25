@@ -77,7 +77,7 @@ describe("lp", () => {
   });
 
   test("navPerShareText", () => {
-    expect(navPerShareText("1025510")).toBe("1.025510 USDG");
+    expect(navPerShareText("1025510")).toBe("1.025510 USDC");
     expect(navPerShareText(null)).toBe("—");
   });
   test("heldShares prefers the chain, then the API, else unknown", () => {

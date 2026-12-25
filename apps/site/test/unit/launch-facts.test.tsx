@@ -35,7 +35,7 @@ beforeAll(async () => {
   [paper, testnet, mainnet] = await Promise.all([
     render({}),
     render(env("31337")),
-    render(env("4663")),
+    render(env("8453")),
   ]);
 }, 60_000);
 
@@ -138,10 +138,10 @@ describe("the live site", () => {
     for (const [pages, stage, network] of [
       [paper, "Design preview", "Sample session"],
       [testnet, "Stock-close markets", "Test network"],
-      [mainnet, "Stock-close markets", "Robinhood Chain"],
+      [mainnet, "Stock-close markets", "Base"],
     ] as const) {
       expect(pages.footer).toContain(`<span>Closari · ${stage}</span>`);
-      expect(pages.footer).toContain(`<span>${network} / USDG</span>`);
+      expect(pages.footer).toContain(`<span>${network} / USDC</span>`);
     }
     // The terms have a section on the paper terminal, with that heading.
     for (const [, pages] of live())
@@ -153,7 +153,7 @@ describe("the live site", () => {
   });
 
   test("says what kind of money it is", () => {
-    expect(mainnet.faq).toContain("Yes. The terminal trades real USDG on Robinhood Chain");
+    expect(mainnet.faq).toContain("Yes. The terminal trades real USDC on Base");
     expect(testnet.faq).toContain("No. This is a test network");
     for (const [, pages] of live()) expect(pages.faq).not.toContain("This is a paper terminal");
     for (const pages of [paper, testnet, mainnet])
@@ -182,10 +182,10 @@ test("fees, limits and hours are the same on every build", () => {
     expect(fees).not.toContain("proposed");
     const pool = text(pages["/field/liquidity"]);
     expect(pool).toContain(
-      "20 of the 100 USDG with which the team starts the pool. The markets of a launch day take 9.",
+      "20 of the 100 USDC with which the team starts the pool. The markets of a launch day take 9.",
     );
-    expect(pool).toContain("each market gets 3 USDG, for small trades only.");
-    expect(pool).not.toMatch(/50 %|5,000|10,000 USDG pool/);
+    expect(pool).toContain("each market gets 3 USDC, for small trades only.");
+    expect(pool).not.toMatch(/50 %|5,000|10,000 USDC pool/);
     expect(text(pages["/protocol"])).toContain("until the US market opens at 9:30 ET");
   }
 });

@@ -102,15 +102,15 @@ describe("what an amount is refused for", () => {
   test("above the cap it names the room that is left, to the unit", () => {
     expect(depositRefusal(p, USER, 50n * U, LEAST)).toBeNull();
     expect(depositRefusal(p, USER, 50n * U + 1n, LEAST)).toBe(
-      "This is more than the pool's cap allows. There is room for 50.00 USDG.",
+      "This is more than the pool's cap allows. There is room for 50.00 USDC.",
     );
   });
   test("under the least deposit, and more than the wallet has", () => {
     expect(depositRefusal(p, USER, LEAST, LEAST)).toBeNull();
-    expect(depositRefusal(p, USER, LEAST - 1n, LEAST)).toBe("A deposit is at least 5.00 USDG.");
+    expect(depositRefusal(p, USER, LEAST - 1n, LEAST)).toBe("A deposit is at least 5.00 USDC.");
     expect(depositRefusal(p, TEAM, 1n, LEAST)).toBeNull();
     expect(depositRefusal(state({ usdg: 7n * U }), USER, 8n * U, LEAST)).toBe(
-      "Your wallet holds 7.00 USDG.",
+      "Your wallet holds 7.00 USDC.",
     );
     // Without a wallet there is no balance to compare with.
     expect(depositRefusal(state({ usdg: 0n }), null, 8n * U, LEAST)).toBeNull();
@@ -136,7 +136,7 @@ describe("what a deposit is worth right after", () => {
   });
 
   test("a push that costs 5.6% at once is refused, with the way out", () => {
-    // 1,000 USDG into a pool that is worth 944 at the worst case for each 1,000 at the best.
+    // 1,000 USDC into a pool that is worth 944 at the worst case for each 1,000 at the best.
     const p = state({ supply: 10_000n * U, navDeposit: 10_600n * U, navInstant: 9_945n * U });
     const e = entryOf(1_000n * U, { ...p });
     expect(Number(e.worth) / 1e6).toBeCloseTo(943.6, 0);
@@ -177,10 +177,10 @@ describe("what a deposit is worth right after", () => {
 describe("exits", () => {
   test("a request under the contract's minimum is sent to the instant withdrawal", () => {
     const f = state({ navInstant: 90n * U });
-    // 11.2 shares at 0.9 are worth 10.08 USDG, 11 shares 9.90.
+    // 11.2 shares at 0.9 are worth 10.08 USDC, 11 shares 9.90.
     expect(requestRefusal(11_200_000n, f)).toBeNull();
     expect(requestRefusal(11n * U, f)).toBe(
-      "A queued withdrawal must be worth at least 10.00 USDG; this one is worth 9.90 USDG now. Use the instant withdrawal: it has no minimum, and its fee is 0.25%.",
+      "A queued withdrawal must be worth at least 10.00 USDC; this one is worth 9.90 USDC now. Use the instant withdrawal: it has no minimum, and its fee is 0.25%.",
     );
   });
   test("an unread minimum stops nobody: the contract decides", () => {

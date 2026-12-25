@@ -488,7 +488,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         } as Parameters<typeof hashDomain>[0]);
         if (h.toLowerCase() === separator.toLowerCase()) return domain;
       }
-      throw new HttpError("INTERNAL", "USDG domain not derivable");
+      throw new HttpError("INTERNAL", "USDC domain not derivable");
     })().catch((e) => {
       usdgDomain = null;
       throw e;

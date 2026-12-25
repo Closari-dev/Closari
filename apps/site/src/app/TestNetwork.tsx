@@ -1,5 +1,5 @@
 // The public test network's own parts: the strip on every page, and the way to test money on the app's pages. They
-// exist on chain 31337 only. The build puts its chain id in place of the env read, so a build for 4663 does not even
+// exist on chain 31337 only. The build puts its chain id in place of the env read, so a build for Base does not even
 // carry this code (bundle-check.mjs --mainnet); the configuration is asked as well when it runs.
 import { useEffect, useRef, useState } from "react";
 import { askFaucet, type FaucetState, faucetText } from "../live/faucet.ts";
@@ -49,7 +49,7 @@ function Panel() {
       <p>
         Everything here is test money.
         {account
-          ? " Add the network to your wallet, then get test ETH for fees and test USDG to trade with."
+          ? " Add the network to your wallet, then get test ETH for fees and test USDC to trade with."
           : " Connect a wallet to try it."}
       </p>
       <div className="live-testnet-actions">

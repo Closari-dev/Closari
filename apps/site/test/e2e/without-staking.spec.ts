@@ -185,7 +185,7 @@ test("no staking contract: buy, sell, claim, deposit and withdraw work, and stak
     await control({ relayEnabled: false });
     await page.reload();
     await order("Buy", SIZE.buy, "Confirm buy");
-    await confirmed(page, "Approve USDG");
+    await confirmed(page, "Approve USDC");
     await confirmed(page, "Buy shares");
     expect(await shares()).toBe(2n * base(SIZE.buy));
     await control({ relayEnabled: true });
@@ -200,7 +200,7 @@ test("no staking contract: buy, sell, claim, deposit and withdraw work, and stak
   await test.step("a deposit into the pool, and both ways out", async () => {
     await page.goto("/pool");
     const form = panel(page, "Deposit");
-    await form.getByLabel("USDG to deposit").fill("40", { timeout: 30_000 });
+    await form.getByLabel("USDC to deposit").fill("40", { timeout: 30_000 });
     await form.getByRole("checkbox").first().check();
     // The trades so far can have stretched the price: up to 3% is agreed to.
     const again = form.getByRole("checkbox", { name: /Deposit all the same/ });

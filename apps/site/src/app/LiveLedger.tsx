@@ -1,3 +1,4 @@
+import { settlement } from "@closari/core";
 import type { ApiMarket, ApiTrade, MarketRule, Position } from "../live/api/types.ts";
 import { resultTs } from "../live/clock.ts";
 import {
@@ -77,6 +78,7 @@ function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
         {equivalents.length > 0 &&
           ` Equivalent share prices ${equivalents.join(" · ")} (display only).`}
       </p>
+      <p>{settlement.TOKEN_PRICE}</p>
       {m.tieBand && (
         <p>
           Void zones, token terms:{" "}

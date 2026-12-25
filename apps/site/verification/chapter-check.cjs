@@ -127,7 +127,7 @@ async function run() {
     check(
       (await page.locator(".sheet-number").innerText()) === "0.75%" &&
         (await page.locator(".sheet-content p").innerText()).includes(
-          "750 USDG",
+          "750 USDC",
         ),
       "One-market budget and cap agree",
     );
@@ -136,7 +136,7 @@ async function run() {
       .click();
     check(
       (await page.locator(".sheet-content p").innerText()).includes(
-        "40,000 USDG",
+        "40,000 USDC",
       ),
       "Pool-wide budget switches back",
     );

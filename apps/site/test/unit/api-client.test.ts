@@ -84,7 +84,7 @@ describe("api client", () => {
     [
       "RELAY_OWNER_CONTRACT",
       422,
-      "This wallet is a contract account, so the relay cannot send for it. Send from your wallet instead.",
+      "This account has code of its own (a smart wallet), and USDC may refuse its signature. Review a new quote: the order then goes from your wallet as a normal transaction.",
     ],
     [
       "RELAY_GAS_LIMIT",

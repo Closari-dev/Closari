@@ -32,7 +32,7 @@ describe("format", () => {
     expect(formatUnits6(-1_005_000n)).toBe(`${MINUS}1.01`);
     expect(formatUnits6(0n)).toBe("0.00");
     expect(formatUnits6(1_500_000n, 0)).toBe("2");
-    expect(formatUsdg(1_000_000n)).toBe("1.00 USDG");
+    expect(formatUsdg(1_000_000n)).toBe("1.00 USDC");
   });
   test("formatShares", () => {
     expect(formatShares(100_000_000n)).toBe("100");
@@ -102,11 +102,11 @@ describe("format", () => {
       expect(parseShares(x)).toBeNull();
   });
   test("an amount under a cent keeps its digits", () => {
-    expect(formatUsdg(2_830n)).toBe("0.0028 USDG");
-    expect(formatUsdg(12n)).toBe("0.000012 USDG");
-    expect(formatUsdg(10_000n)).toBe("0.01 USDG");
-    expect(formatUsdg(0n)).toBe("0.00 USDG");
-    expect(formatUsdg(-2_830n)).toBe("−0.0028 USDG");
+    expect(formatUsdg(2_830n)).toBe("0.0028 USDC");
+    expect(formatUsdg(12n)).toBe("0.000012 USDC");
+    expect(formatUsdg(10_000n)).toBe("0.01 USDC");
+    expect(formatUsdg(0n)).toBe("0.00 USDC");
+    expect(formatUsdg(-2_830n)).toBe("−0.0028 USDC");
   });
   test("parseUsdg", () => {
     expect(parseUsdg("12.5")).toBe(12_500_000n);

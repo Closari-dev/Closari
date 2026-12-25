@@ -3,8 +3,9 @@
 //                                                         and a CSP whose connect-src is 'self' only
 //   node apps/site/verification/bundle-check.mjs --live   live build: the proof verifier is only in a chunk
 //                                                         loaded on demand, never with the first page
-//   node apps/site/verification/bundle-check.mjs --mainnet   a live build for chain 4663: as --live, and nothing of the
-//                                                         test network (its strip, its faucet) in any chunk
+//   node apps/site/verification/bundle-check.mjs --mainnet   a live build for Base: as --live, and in no file anything
+//                                                         of the test network (its strip, its faucet), nor the
+//                                                         names of the chain and the coin that Base and USDC replaced
 // All: no server code (hono, tRPC, zod) in any chunk. The site imports the API's types only (src/live/api/types.ts).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -42,9 +43,31 @@ const TEST_NETWORK = ["Real prices, test money", "Get test money", "The faucet d
 if (live) {
   for (const words of TEST_NETWORK) {
     const holders = chunks.filter((f) => text.get(f).includes(words));
-    if (mainnet) assert.equal(holders.length, 0, `"${words}" is in a build for 4663: ${holders.join(", ")}`);
+    if (mainnet) assert.equal(holders.length, 0, `"${words}" is in a build for Base: ${holders.join(", ")}`);
     else assert.ok(holders.length > 0, `"${words}" is missing from the test network's build`);
   }
+}
+
+// Base and USDC took the place of another chain and its coin on 2026-12-25. What is left of the coin's old name is not
+// copy: the getter `USDG()`, which the contracts keep, and one code of the API.
+const OLD_NAMES = /[Rr]obinhood|ROBINHOOD|\b4663\b|\b46630\b|\bUSDG|Global Dollar|[Pp]axos|[Bb]lockscout/;
+const OLD_IDENTIFIERS = [/(["'`])USDG\1/g, /`USDG\(\)`/g, /\bUSDG_MODE_CHANGED\b/g];
+const withoutIdentifiers = (s) => OLD_IDENTIFIERS.reduce((t, id) => t.replace(id, ""), s);
+if (mainnet) {
+  const files = readdirSync(dist, { recursive: true }).map(String);
+  assert.deepEqual(files.filter((f) => OLD_NAMES.test(f)), [], "no file is named after the old chain");
+  for (const f of files.filter((n) => /\.(js|css|html|json|conf|svg|txt|xml|webmanifest)$/.test(n))) {
+    const s = withoutIdentifiers(readFileSync(new URL(f.replaceAll("\\", "/"), dist), "utf8"));
+    const at = s.search(OLD_NAMES);
+    assert.equal(at, -1, `${f} still says: ${s.slice(Math.max(0, at - 60), at + 60)}`);
+  }
+  const app = [...text.values()].join("");
+  for (const word of ["Base", "USDC", "https://basescan.org"])
+    assert.ok(app.includes(word), `"${word}" is missing from the build for Base`);
+  // LAUNCH_STOCKS in packages/core/src/chain.ts. Without the reader contract's address a stock cannot be bought.
+  const missing = [...app.matchAll(/symbol:"(\w+)",token:"0x[0-9a-fA-F]{40}",view:null/g)].map((m) => m[1]);
+  if (missing.length > 0)
+    console.log(`NOT READY FOR THE LAUNCH: no reader contract (view) for ${[...new Set(missing)].join(", ")}`);
 }
 
 if (!live) {
@@ -77,6 +100,6 @@ if (!live) {
     assert.ok(!first.has(f), `the verifier chunk ${f} is not loaded with the first page`);
   }
   console.log(
-    `${mainnet ? "4663" : "live"} bundle ok: verifier in ${holders.join(", ")}, first page ${first.size} chunks, no server code`,
+    `${mainnet ? "Base" : "live"} bundle ok: verifier in ${holders.join(", ")}, first page ${first.size} chunks, no server code`,
   );
 }

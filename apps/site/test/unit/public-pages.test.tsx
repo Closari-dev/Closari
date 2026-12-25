@@ -69,7 +69,7 @@ describe("public pages", () => {
 
   test("the protocol page says what the launch lists and how small it is", () => {
     expect(page("/protocol")).toContain(
-      "Each market asks whether a token closes above its price at listing. The launch is small: one market a stock, 3 USDG each, for small trades only.",
+      "Each market asks whether a token closes above its price at listing. The launch is small: one market a stock, 3 USDC each, for small trades only.",
     );
   });
 

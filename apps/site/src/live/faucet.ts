@@ -27,7 +27,7 @@ export function faucetText(s: FaucetState): string | null {
   if (s.kind === "idle") return null;
   if (s.kind !== "sent") return FAUCET_TEXT[s.kind];
   return s.arrived
-    ? "You got 0.05 test ETH and 1,000 test USDG."
+    ? "You got 0.05 test ETH and 1,000 test USDC."
     : "Test money is on its way. It can take a minute to arrive.";
 }
 

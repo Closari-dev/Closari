@@ -187,7 +187,7 @@ function Study({ story }) {
           </span>
           <strong className="sheet-number">
             {money(q.total)}
-            <small> USDG</small>
+            <small> USDC</small>
           </strong>
           <div className="sheet-rule" />
           <div className="sheet-row">
@@ -291,8 +291,8 @@ function Study({ story }) {
           </div>
           <p>
             {setting === 0
-              ? `All open markets together can hold up to ${held} of the ${launch.pool} USDG with which the team starts the pool. The markets of a launch day take ${launch.budget * launch.tickers.length}.`
-              : `One market can hold up to ${held} USDG of that pool. A launch market takes ${launch.budget}.`}
+              ? `All open markets together can hold up to ${held} of the ${launch.pool} USDC with which the team starts the pool. The markets of a launch day take ${launch.budget * launch.tickers.length}.`
+              : `One market can hold up to ${held} USDC of that pool. A launch market takes ${launch.budget}.`}
           </p>
           <div className="sheet-choices">
             {["All open markets", "One market"].map((name, i) => (

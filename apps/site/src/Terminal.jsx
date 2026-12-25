@@ -198,15 +198,15 @@ function Ticket({ market, account, outcome, setOutcome, onReview, notice }) {
         {info("Average / share", q ? money(q.average * 100) + "¢" : "—")}
         {info(
           side === "Buy" ? "Gross cost" : "Gross proceeds",
-          q ? money(q.value) + " USDG" : "—",
+          q ? money(q.value) + " USDC" : "—",
         )}
-        {info("Fee · " + percent(baseFeeBps), q ? money(q.fee) + " USDG" : "—")}
+        {info("Fee · " + percent(baseFeeBps), q ? money(q.fee) + " USDC" : "—")}
         {info(
           side === "Buy" ? "Total cost" : "Net proceeds",
-          q ? money(q.total) + " USDG" : "—",
+          q ? money(q.total) + " USDC" : "—",
         )}
         {side === "Buy" &&
-          info("Payout if correct", q ? money(qty) + " USDG" : "—")}
+          info("Payout if correct", q ? money(qty) + " USDC" : "—")}
       </dl>
       {reason && (
         <p id="ticket-error" className="ticket-error" role="status">
@@ -238,7 +238,7 @@ function Ticket({ market, account, outcome, setOutcome, onReview, notice }) {
           {side === "Buy" ? "Available paper cash" : "Held in this outcome"}
         </span>
         <b>
-          {side === "Buy" ? money(account.cash) + " USDG" : held + " shares"}
+          {side === "Buy" ? money(account.cash) + " USDC" : held + " shares"}
         </b>
       </div>
       {notice && (
@@ -286,7 +286,7 @@ function CloseScenario({ market, outcome }) {
       </div>
       <div aria-live="polite">
         <p className="eyebrow">100 {market.labels[outcome]} shares</p>
-        <b>{closeToEdge ? "Void window" : money(payout) + " USDG"}</b>
+        <b>{closeToEdge ? "Void window" : money(payout) + " USDC"}</b>
         <p>
           {closeToEdge
             ? "The example close is within 0.5% of an edge, so the market voids. Every share is then paid at its opening price, and the fees come back."
@@ -388,7 +388,7 @@ function Ledger({ tab, setTab, market, probs, account, onChoose, outcome }) {
                       </td>
                       <td>{p.market.labels[p.outcome]}</td>
                       <td>{p.shares}</td>
-                      <td>{money(prob * p.shares)} USDG</td>
+                      <td>{money(prob * p.shares)} USDC</td>
                     </tr>
                   );
                 })}
@@ -437,7 +437,7 @@ function Ledger({ tab, setTab, market, probs, account, onChoose, outcome }) {
                       <td>{t.quantity}</td>
                       <td>
                         {t.side === "Buy" ? "−" : "+"}
-                        {money(t.total)} USDG
+                        {money(t.total)} USDC
                       </td>
                     </tr>
                   ))}
@@ -776,12 +776,12 @@ function Desk({ asset, format, listing, requestedOutcome }) {
                 ["Outcome", market.labels[review.trade.outcome]],
                 ["Average price", money(review.q.average * 100) + "¢"],
                 ["Price after order", money(review.q.priceAfter * 100) + "¢"],
-                ["Fee included", money(review.q.fee) + " USDG"],
+                ["Fee included", money(review.q.fee) + " USDC"],
                 [
                   review.trade.side === "Buy"
                     ? "Total paper cost"
                     : "Net paper proceeds",
-                  money(review.q.total) + " USDG",
+                  money(review.q.total) + " USDC",
                 ],
               ].map(([k, v]) => (
                 <div key={k}>
@@ -792,7 +792,7 @@ function Desk({ asset, format, listing, requestedOutcome }) {
             </dl>
             <p className="review-risk">
               {review.trade.side === "Buy"
-                ? "A winning share pays 1 USDG. A losing share pays 0. "
+                ? "A winning share pays 1 USDC. A losing share pays 0. "
                 : ""}
               {VOID_PAYS}
             </p>

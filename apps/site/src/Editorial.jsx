@@ -13,8 +13,8 @@ import { chapters, articles } from "./stories";
 import Chapter, { Questions, LocalTimes } from "./Chapters";
 import { Icon, Bracket } from "./shared";
 import { GUARDIAN_VOIDS } from "./links";
-import { SITE } from "./live/env.ts";
-import { marketIndex, stage } from "./site-words";
+import { SITE, siteConfig } from "./live/env.ts";
+import { LEFT_OUT_DAYS, marketIndex, stage, TOKEN_PRICE } from "./site-words";
 import { paperPrivacy, paperTerms, privacy, terms } from "./privacy-terms";
 import { CONTRACT_REVIEW, DAILY_USE, LOSE_ALL, POOL_FUNDING, SIMULATION } from "./pool-words";
 import { TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids";
@@ -172,27 +172,27 @@ const notes = {
   strike: [
     [
       "Two Yes shares",
-      "A launch market on NVIDIA opens Yes at about 0.51 USDG, and that is only the starting point. Its budget is 3 USDG, so every order moves it. A 2-share buy costs about 1.13 USDG before fees, 57¢ a share on average.",
+      "A launch market on NVIDIA opens Yes at about 0.51 USDC, and that is only the starting point. Its budget is 3 USDC, so every order moves it. A 2-share buy costs about 1.13 USDC before fees, 57¢ a share on average.",
     ],
     [
       "Follow the fill",
-      "At the 0.25% launch fee, the total still rounds to 1.13 USDG. The market then quotes Yes at about 62.3¢. Just before trading ends the extra fee would add up to 0.03 USDG. The paper terminal uses the same pricing curve with larger markets, so the same order moves it less.",
+      "At the 0.25% launch fee, the total still rounds to 1.13 USDC. The market then quotes Yes at about 62.3¢. Just before trading ends the extra fee would add up to 0.03 USDC. The paper terminal uses the same pricing curve with larger markets, so the same order moves it less.",
     ],
   ],
   range: [
     [
       "The three intervals",
-      "The launch has no range markets; the paper desk shows them with 140 USDG each. With a $400 TSLA reference, the example edges are $394 and $406 per token, 1.5% either side. Each bucket includes its lower edge. The upper edge belongs to the next bucket.",
+      "The launch has no range markets; the paper desk shows them with 140 USDC each. With a $400 TSLA reference, the example edges are $394 and $406 per token, 1.5% either side. Each bucket includes its lower edge. The upper edge belongs to the next bucket.",
     ],
     [
       "Inside the middle bucket",
-      "They start at about 35¢, 31¢ and 34¢. Fifty shares of the $394–$406 bucket cost about 17.70 USDG before fees. A $399.40 settlement, more than 0.5% from both edges, pays 50 USDG. A settlement within 0.5% of an edge voids the ladder.",
+      "They start at about 35¢, 31¢ and 34¢. Fifty shares of the $394–$406 bucket cost about 17.70 USDC before fees. A $399.40 settlement, more than 0.5% from both edges, pays 50 USDC. A settlement within 0.5% of an edge voids the ladder.",
     ],
   ],
   bell: [
     [
       "The price at the bell",
-      "Closari's settlement price is the last Chainlink round for the stock token written at or before 16:00 ET: the Chainlink price at the bell, accurate to ±0.5%. It is already in token terms. It is not the exchange's closing print.",
+      "Closari's settlement price is the last Chainlink round for the stock token written at or before 16:00 ET: the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print. " + TOKEN_PRICE,
     ],
     [
       "Why there is a void band",
@@ -212,7 +212,7 @@ const notes = {
   pool: [
     [
       "A bounded allocation",
-      "The launch starts with a pool of 100 USDG from the team. A market gets 3 USDG of it, and that is the most it can cost the pool. Its depth is the budget divided by ln(1 ÷ the lowest opening price). The NVDA example opens at about 51¢ and 49¢, which gives a liquidity parameter of about 4.2 shares. That is enough for small trades only.",
+      "The launch starts with a pool of 100 USDC from the team. A market gets 3 USDC of it, and that is the most it can cost the pool. Its depth is the budget divided by ln(1 ÷ the lowest opening price). The NVDA example opens at about 51¢ and 49¢, which gives a liquidity parameter of about 4.2 shares. That is enough for small trades only.",
     ],
     [
       "After the close",
@@ -284,8 +284,8 @@ function Protocol() {
         <div>
           <p>
             Each market asks whether a token closes above its price at listing.
-            The launch is small: one market a stock, 3 USDG each, for small
-            trades only. The market maker quotes shares in USDG until the US
+            The launch is small: one market a stock, 3 USDC each, for small
+            trades only. The market maker quotes shares in USDC until the US
             market opens at 9:30 ET. The result comes after the close.
           </p>
           <p>
@@ -316,6 +316,7 @@ function Protocol() {
     </main>
   );
 }
+const RPC_NODES = [siteConfig.rpcUrl, siteConfig.fallbackRpcUrl].filter(Boolean);
 const documents = {
   settlement: {
     title: "Settlement rules",
@@ -330,6 +331,7 @@ const documents = {
         "The price at the bell",
         "The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print. Settlement opens five minutes after the bell, at 16:05 ET (13:05 on early-close days). The wait gives every round written by the bell time to show on the feed.",
       ],
+      ["The token's price", TOKEN_PRICE],
       [
         "One source",
         "The asset's Chainlink feed is the only source. There is no second feed to compare against: fixed guards catch an unusable round instead.",
@@ -338,6 +340,7 @@ const documents = {
         "Guards and corporate actions",
         "A specified multiplier change, an oracle pause, a zero or negative answer, a round more than about a day older than the bell, or an answer more than twice or less than half the day's reference price voids the stock's daily markets. That reference is the feed's latest round when the day was listed. A strike or interval edge within 0.5% of the settlement price voids that market.",
       ],
+      ["Dividends and splits", LEFT_OUT_DAYS],
       ["Too close to the strike", TIE_RULE + " " + TIE_PAST],
       [
         "No observation or unscheduled closure",
@@ -377,7 +380,7 @@ const documents = {
     sections: [
       [
         "Market price and fill price",
-        "Shares are quoted in USDG. The marginal price changes along the market-maker curve as shares are bought or sold. The trade review shows the average price and total fee.",
+        "Shares are quoted in USDC. The marginal price changes along the market-maker curve as shares are bought or sold. The trade review shows the average price and total fee.",
       ],
       [
         "The rates",
@@ -408,8 +411,8 @@ const documents = {
       ],
     ],
   },
-  privacy: SITE === "paper" ? paperPrivacy : privacy(SITE),
-  terms: SITE === "paper" ? paperTerms : terms(),
+  privacy: SITE === "paper" ? paperPrivacy : privacy(SITE, RPC_NODES),
+  terms: SITE === "paper" ? paperTerms : terms(SITE),
 };
 function Docs({ slug }) {
   const d = documents[slug];

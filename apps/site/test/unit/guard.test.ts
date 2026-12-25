@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { BASE, COIN } from "@closari/core/chain";
 import { type Address, getAddress, type Hex, hashDomain, keccak256, toBytes } from "viem";
 import type { BuildResponse, TradeIntent, TypedDataJson } from "../../src/live/api/types.ts";
 import {
@@ -401,8 +402,28 @@ describe("checkBuild: EIP-3009", () => {
   test("a domain hash that matches but names another chain fails typed.domain", () => {
     expectCheck(eip3009Build(), { ...facts, chainId: 1 }, "typed.domain");
   });
-  test("a domain hash that matches but names another USDG fails typed.domain", () => {
+  test("a domain hash that matches but names another USDC fails typed.domain", () => {
     expectCheck(eip3009Build(), { ...facts, usdg: A(0x44) }, "typed.domain");
+  });
+  test("USDC on Base: its real domain passes, and another version of it does not", () => {
+    const onBase = (version: string) => {
+      const b = eip3009Build();
+      td(b).domain = {
+        name: COIN.eip712.name,
+        version,
+        chainId: BASE.id,
+        verifyingContract: COIN.address,
+      };
+      return b;
+    };
+    const base: GuardFacts = {
+      ...facts,
+      chainId: BASE.id,
+      usdg: COIN.address,
+      usdgDomainSeparator: COIN.domainSeparator,
+    };
+    expect(() => checkBuild(order, onBase(COIN.eip712.version), base)).not.toThrow();
+    expectCheck(onBase("1"), base, "typed.domain");
   });
   test("a malformed intent fails intent.shape", () => {
     const b = eip3009Build();
