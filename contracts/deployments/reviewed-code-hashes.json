@@ -1,0 +1,50 @@
+{
+  "commit": "92e2773",
+  "sourcesTree": "25e0f05994677f31b586b41afd2f2f870613e309",
+  "contracts": {
+    "PriorMath": {
+      "creation": "0xdf509b901d5138520612d2fc92981093ebda05b39ac7d812eacbb11c60c34e08",
+      "runtime": "0x18c662ea648319c5d9b89c8e52e9b080076f40b8fd632eeaf2e164b734e00228"
+    },
+    "MarketSettlement": {
+      "creation": "0xd21a3a71550f3ca8bf0ff6a0ff215db81f1dcf2d8761092b66fae5cb1319ce6b",
+      "runtime": "0x29a414d4a2b4449d2585b4dbd28c3ed8d156ad5197d907d04ad6d7be09494d25"
+    },
+    "LMSRMarket": {
+      "creation": "0x9f574277fe7cf00c6cb00e29d4d9adc938b6a3ae6bffcab9bb61438600879dd1",
+      "runtime": "0x2a4c5a0110f04a963cf63774e966a951f7cbab974ba18a4d6a7497f8eaf63488"
+    },
+    "Timelock": {
+      "creation": "0x8f9549977fdab9599e3167353d37eee77b4ce91310bc1eb35b91c2d9e2ca8049",
+      "runtime": "0x68ae27644021357f9c91b053f780917494959b250c1a94b3888214d0c65de007"
+    },
+    "ExchangeCalendar": {
+      "creation": "0x6ed9dbdad469abe8bce48a58d0fa810c95e8546b4f5f4a9b224fc19f77c1d227",
+      "runtime": "0xea8741b763f88bb70a7ecb9dedc8221b1d6b3e08693a3f4e41556dda178641c9"
+    },
+    "StockTokenAllowList": {
+      "creation": "0x9e08ae7db7688279f26f8070fd573dd8b65240e119cd148836d09be906829fb8",
+      "runtime": "0xe1ba06e0cdd2736453b46c44ed7418849d9d15ec6d25a3011fb3707caf99f188"
+    },
+    "HousePool": {
+      "creation": "0xf07e5e8b351ffb9e1d0b9bb9a9873073c90ac1e8724f5913c2a780e7644a8c8e",
+      "runtime": "0x41c8f8d218e4c806e7480455260f78b3c1fd8635218de4bcf8151f2d0b886f59"
+    },
+    "FeeRouter": {
+      "creation": "0x2fcbff50458637152d9591ecccc348820655bb5f4b7e5903090ee6b67844238e",
+      "runtime": "0xff0c095dfa5f317c99286488f01d885f7073e72f55d4ea68974713dc3b67fffb"
+    },
+    "SettlementOracle": {
+      "creation": "0xae09179e5afbc6998afc655f6a6a77a6c00a475f6a2b4e58735c4bfeca35ca03",
+      "runtime": "0x7bac0367f654b484524be2d18afae9250abada028a8564029f8053136e961990"
+    },
+    "MarketFactory": {
+      "creation": "0x22ba3d28304cab2adb2ca59074b7616de946003d0828c3367cc4c117af5c5600",
+      "runtime": "0x20dcb3b36cfeb768cc69538c2fa2d70982119f04b2a47e8af20e26ee471c75f2"
+    },
+    "ClsrStaking": {
+      "creation": "0x61a5df2ef04a8ede118c63132c9459da6077287482e4c921567cb8c7ed510961",
+      "runtime": "0x0784804ba07a347fff74aa0f40dbeead121c8882372b3a5c7684dc09f563f281"
+    }
+  }
+}

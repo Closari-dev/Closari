@@ -9,9 +9,9 @@ import {LaunchInput} from "../script/LaunchInput.sol";
 import {ClsrStaking} from "../src/ClsrStaking.sol";
 import {ClsrToken} from "../src/ClsrToken.sol";
 import {HousePool} from "../src/HousePool.sol";
+import {StockViews} from "../src/base/StockViews.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
-import {MockBeacon} from "./mocks/MockBeacon.sol";
 import {MockProxy} from "./mocks/MockProxy.sol";
 import {MockTaxToken} from "./mocks/MockTaxToken.sol";
 import {MockUSDG} from "./mocks/MockUSDG.sol";
@@ -94,14 +94,15 @@ contract DeployMainnetTest is LaunchFixture {
         LaunchInput.Deployed memory p = LaunchInput.predict(deployer, stakingDeployer);
         LaunchInput.Deployed memory d = script.deploy(input, deployer);
         assertEq(abi.encode(d), abi.encode(p));
-        assertEq(vm.getNonce(deployer), 11, "eleven transactions");
+        assertEq(vm.getNonce(deployer), 12, "twelve transactions");
         assertEq(vm.getNonce(stakingDeployer), 0, "the staking deployer sent nothing");
-        address[10] memory made = [
+        address[11] memory made = [
             p.priorMath,
             p.marketSettlement,
             p.marketImpl,
             p.timelock,
             p.calendar,
+            p.stockViews,
             p.allowList,
             p.pool,
             p.router,
@@ -141,6 +142,7 @@ contract DeployMainnetTest is LaunchFixture {
             vm.toString(p.timelock),
             vm.toString(p.calendar)
         );
+        all = string.concat(all, vm.toString(p.stockViews));
         all = string.concat(
             all,
             vm.toString(p.allowList),
@@ -151,7 +153,7 @@ contract DeployMainnetTest is LaunchFixture {
         );
         assertEq(
             keccak256(bytes(string.concat(all, vm.toString(p.staking)))),
-            0xfde9ac4180f3a54a9de221305c580b7a44a14fa803432498be55b7f9f2e7c6fa
+            0xa9123c502d6e368558713113080ca2c0868dad6c4808242b4b1d7b191f0185f1
         );
     }
 
@@ -259,12 +261,13 @@ contract DeployMainnetTest is LaunchFixture {
 
     function test_goesOn_namesTheStepThatIsMissing() public {
         LaunchInput.Deployed memory d = script.deploy(input, deployer);
-        script.deployFrom(input, 11); // nothing left to send: only the checks
+        script.deployFrom(input, 12); // nothing left to send: only the checks
         _missing(d.priorMath, "PriorMath");
         _missing(d.marketSettlement, "MarketSettlement");
         _missing(d.marketImpl, "LMSRMarket");
         _missing(d.timelock, "Timelock");
         _missing(d.calendar, "ExchangeCalendar");
+        _missing(d.stockViews, "StockViews");
         _missing(d.allowList, "StockTokenAllowList");
         _missing(d.pool, "HousePool");
         _missing(d.router, "FeeRouter");
@@ -273,14 +276,14 @@ contract DeployMainnetTest is LaunchFixture {
         // Solady keeps the delay, negated, in this slot. Empty means never initialised.
         vm.store(d.timelock, bytes32(uint256(0x477f2812565c76a73f)), 0);
         vm.expectRevert(abi.encodeWithSelector(DeployMainnet.StepMissing.selector, "Timelock.initialize", d.timelock));
-        script.deployFrom(input, 11);
+        script.deployFrom(input, 12);
     }
 
     function _missing(address at, string memory what) internal {
         bytes memory code = at.code;
         vm.etch(at, "");
         vm.expectRevert(abi.encodeWithSelector(DeployMainnet.StepMissing.selector, what, at));
-        script.deployFrom(input, 11);
+        script.deployFrom(input, 12);
         vm.etch(at, code);
     }
 
@@ -290,15 +293,15 @@ contract DeployMainnetTest is LaunchFixture {
         LaunchInput.Input memory i = input;
         i.multisigs[1].at = treasury;
         _wrong("factory: guardian");
-        script.deployFrom(i, 11);
+        script.deployFrom(i, 12);
         i = input;
         i.multisigs[2].at = guardian;
         _wrong("router: treasury");
-        script.deployFrom(i, 11);
+        script.deployFrom(i, 12);
         i = input;
         i.multisigs[0].at = treasury;
         _wrong("timelock: proposer");
-        script.deployFrom(i, 11);
+        script.deployFrom(i, 12);
     }
 
     // ------------------------------------------------------------------ refusals: multisigs
@@ -434,7 +437,7 @@ contract DeployMainnetTest is LaunchFixture {
         _refusesSafe("it has an unknown fallback handler");
     }
 
-    /// @dev The version that Safe's app takes by default on 4663.
+    /// @dev The version that Safe's app takes by default.
     function test_accepts_version150() public {
         string memory code = vm.readFile("test/fixtures/safe.runtime.json");
         vm.etch(SAFE_L2_150, vm.parseJsonBytes(code, ".safeL2_150"));
@@ -471,9 +474,9 @@ contract DeployMainnetTest is LaunchFixture {
     // ------------------------------------------------------------------ refusals: outside contracts
 
     function test_refuses_otherCode() public {
-        _refusesCode("USDG", USDG);
+        _refusesCode("USDC", USDG);
         _refusesCode("Permit2", PERMIT2);
-        _refusesCode("beacon", BEACON);
+        _refusesCode("oracle registry", REGISTRY);
         _refusesCode("NVDA", input.assets[0].token);
         _refusesCode("PLTR", input.assets[1].token);
     }
@@ -516,7 +519,7 @@ contract DeployMainnetTest is LaunchFixture {
     }
 
     function test_refuses_feedDecimals() public {
-        MockProxy f = new MockProxy(18, "RHPLTR / USD");
+        MockProxy f = new MockProxy(18, "Coinbase PLTR");
         f.push(1e18, block.timestamp);
         _pltrFeed(address(f));
         _refusesFeed("it does not have 8 decimals");
@@ -528,7 +531,7 @@ contract DeployMainnetTest is LaunchFixture {
     }
 
     function test_accepts_theOtherDescription() public {
-        MockProxy f = new MockProxy(8, "Robinhood PLTR / USD");
+        MockProxy f = new MockProxy(8, "Coinbase PLTR / USD");
         f.push(19_100_000_000, block.timestamp);
         _pltrFeed(address(f));
         script.deploy(input, deployer);
@@ -560,7 +563,7 @@ contract DeployMainnetTest is LaunchFixture {
     }
 
     function test_refuses_feedWithoutAnAnswer() public {
-        MockProxy f = new MockProxy(8, "RHPLTR / USD");
+        MockProxy f = new MockProxy(8, "Coinbase PLTR");
         _pltrFeed(address(f));
         _refusesFeed("its answer is not a price"); // no round yet
         f.push(int256(type(int64).max) + 1, block.timestamp);
@@ -607,7 +610,7 @@ contract DeployMainnetTest is LaunchFixture {
         script.deploy(input, deployer);
         assertEq(token.balanceOf(makeAddr("holder")), 1e27);
         assertEq(token.moves(), 0, "the state in which it was tried is dropped");
-        assertEq(vm.getNonce(deployer), 11, "the check sent nothing");
+        assertEq(vm.getNonce(deployer), 12, "the check sent nothing");
     }
 
     function test_clsr_refusals() public {
@@ -650,8 +653,8 @@ contract DeployMainnetTest is LaunchFixture {
     /// @dev They are part of the simulated deploy: a value that only shows afterwards stops it before anything is sent.
     function test_deploy_runsTheChecksOnItsOwnResult() public {
         uint256 before = vm.snapshotState();
-        MockBeacon(BEACON).setImplementation(address(0));
-        _wrong("allow list: genuine NVDA");
+        input.signed.bountyBps = 700;
+        _wrong("fee split: bounties");
         script.deploy(input, deployer);
         vm.revertToState(before);
 
@@ -679,6 +682,9 @@ contract DeployMainnetTest is LaunchFixture {
         _link(d, d.marketImpl, "PERMIT2()", "market implementation: Permit2");
         _link(d, d.calendar, "timelock()", "calendar: timelock");
         _link(d, d.calendar, "factory()", "calendar: factory");
+        _link(d, d.stockViews, "FACTORY()", "stock views: B20 factory");
+        _link(d, d.stockViews, "timelock()", "stock views: timelock");
+        _link(d, d.stockViews, "registry()", "stock views: oracle registry");
         _link(d, d.allowList, "BEACON()", "allow list: beacon");
         _link(d, d.allowList, "PROXY_CODEHASH()", "allow list: proxy code hash");
         _link(d, d.allowList, "timelock()", "allow list: timelock");
@@ -712,6 +718,43 @@ contract DeployMainnetTest is LaunchFixture {
         _wrong(what);
         script.checkLinks(input, d);
         vm.clearMockedCalls();
+    }
+
+    /// @dev The views come after the deploy, by calls of anybody. Each stands where it was predicted and names its token.
+    function test_views_standAtThePredictedAddresses_andEachWrongValueIsNamed() public {
+        LaunchInput.Deployed memory d = script.deploy(input, deployer);
+        _wrong("view of NVDA");
+        script.checkViews(input, d);
+        address[2] memory views;
+        for (uint256 k; k < 2; ++k) {
+            address want = script.viewOf(input, d, input.assets[k].token);
+            assertEq(want.code.length, 0);
+            views[k] = StockViews(d.stockViews).create(input.assets[k].token);
+            assertEq(views[k], want);
+        }
+        script.checkViews(input, d);
+        _view(d, d.stockViews, "viewOf(address,address)", "view of NVDA");
+        _view(d, views[0], "token()", "view of NVDA: token");
+        _view(d, views[1], "token()", "view of PLTR: token");
+        _view(d, views[1], "registry()", "view of PLTR: registry");
+        vm.etch(views[1], hex"00");
+        _wrong("view of PLTR: code");
+        script.checkViews(input, d);
+    }
+
+    function _view(LaunchInput.Deployed memory d, address at, string memory getter, string memory what) internal {
+        vm.mockCall(at, abi.encodeWithSignature(getter), abi.encode(address(0xBAD)));
+        _wrong(what);
+        script.checkViews(input, d);
+        vm.clearMockedCalls();
+    }
+
+    /// @dev A registry without code stops the deploy itself.
+    function test_deploy_refusesARegistryWithoutCode() public {
+        vm.etch(REGISTRY, "");
+        input.oracleRegistry.codehash = REGISTRY.codehash;
+        vm.expectRevert(abi.encodeWithSelector(StockViews.RegistryWithoutCode.selector, REGISTRY));
+        script.deploy(input, deployer);
     }
 
     function test_checkRoles_namesEachWrongRole() public {
@@ -790,11 +833,12 @@ contract DeployMainnetTest is LaunchFixture {
         script.checkNotConfigured(input, d);
         vm.revertToState(before);
 
+        address view_ = StockViews(d.stockViews).create(input.assets[1].token);
         before = vm.snapshotState();
         vm.prank(d.timelock);
         IStockTokenAllowList(d.allowList)
             .setAsset(
-                input.assets[1].token,
+                view_,
                 IStockTokenAllowList.Asset({
                     clFeed: input.assets[1].clFeed,
                     tickPrice8: 50_000_000,
@@ -853,7 +897,7 @@ contract DeployMainnetTest is LaunchFixture {
         vm.chainId(1);
         vm.expectRevert(abi.encodeWithSelector(LaunchChecks.WrongChain.selector, 1));
         second.deploy(input, stakingDeployer);
-        vm.chainId(4663);
+        vm.chainId(8453);
 
         script.deploy(input, deployer);
         _wrong("staking: it is there");

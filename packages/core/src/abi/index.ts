@@ -12,6 +12,8 @@ export { iBeaconAbi } from "./IBeacon.ts";
 export { iUSDGAbi } from "./IUSDG.ts";
 export { exchangeCalendarAbi } from "./ExchangeCalendar.ts";
 export { stockTokenAllowListAbi } from "./StockTokenAllowList.ts";
+export { stockViewsAbi } from "./StockViews.ts";
+export { stockViewAbi } from "./StockView.ts";
 export { marketFactoryAbi } from "./MarketFactory.ts";
 export { housePoolAbi } from "./HousePool.ts";
 export { feeRouterAbi } from "./FeeRouter.ts";

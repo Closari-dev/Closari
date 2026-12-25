@@ -8,6 +8,8 @@ import {LMSRMarket} from "../src/LMSRMarket.sol";
 import {MarketFactory} from "../src/MarketFactory.sol";
 import {SettlementOracle} from "../src/SettlementOracle.sol";
 import {StockTokenAllowList} from "../src/StockTokenAllowList.sol";
+import {StockView} from "../src/base/StockView.sol";
+import {StockViews} from "../src/base/StockViews.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
 import {Constants} from "../src/lib/Constants.sol";
 import {LaunchInput} from "./LaunchInput.sol";
@@ -36,13 +38,14 @@ abstract contract DeployedChecks {
         _require(ExchangeCalendar(d.calendar).timelock() == d.timelock, "calendar: timelock");
         _require(address(ExchangeCalendar(d.calendar).factory()) == d.factory, "calendar: factory");
 
+        StockViews views = StockViews(d.stockViews);
+        _require(address(views.FACTORY()) == i.b20Factory, "stock views: B20 factory");
+        _require(views.timelock() == d.timelock, "stock views: timelock");
+        _require(address(views.registry()) == i.oracleRegistry.at, "stock views: oracle registry");
         StockTokenAllowList list = StockTokenAllowList(d.allowList);
-        _require(list.BEACON() == i.beacon.at, "allow list: beacon");
-        _require(list.PROXY_CODEHASH() == i.stockToken.codehash, "allow list: proxy code hash");
+        _require(list.BEACON() == d.stockViews, "allow list: beacon");
+        _require(list.PROXY_CODEHASH() == views.VIEW_CODEHASH(), "allow list: proxy code hash");
         _require(list.timelock() == d.timelock, "allow list: timelock");
-        for (uint256 k; k < i.assets.length; ++k) {
-            _require(list.isGenuine(i.assets[k].token), string.concat("allow list: genuine ", i.assets[k].ticker));
-        }
 
         HousePool pool = HousePool(d.pool);
         _require(pool.USDG() == i.usdg.at, "pool: USDG");
@@ -78,6 +81,21 @@ abstract contract DeployedChecks {
         _require(factory.marketImpl() == d.marketImpl, "factory: market implementation");
         _require(factory.timelock() == d.timelock, "factory: timelock");
         _require(factory.guardian() == i.multisig("guardian"), "factory: guardian");
+    }
+
+    /// @dev Once StockViews.create has run for every stock, and before anybody signs `setAsset`: the hub names the view at
+    ///      the address that everybody was told, for the stock token of the manifest and Coinbase's registry. That is the
+    ///      proof. The code hash and the view's own answers alone are not: a forged view has them too.
+    function _checkViews(LaunchInput.Input memory i, LaunchInput.Deployed memory d) internal view {
+        for (uint256 k; k < i.assets.length; ++k) {
+            LaunchInput.Asset memory a = i.assets[k];
+            address at = i.viewOf(d, a.token);
+            string memory what = string.concat("view of ", a.ticker);
+            _require(StockViews(d.stockViews).viewOf(a.token, i.oracleRegistry.at) == at, what);
+            _require(StockTokenAllowList(d.allowList).isGenuine(at), string.concat(what, ": code"));
+            _require(StockView(at).token() == a.token, string.concat(what, ": token"));
+            _require(address(StockView(at).registry()) == i.oracleRegistry.at, string.concat(what, ": registry"));
+        }
     }
 
     /// @dev Only right after the deploy: the owner opens deposits to others later (settlement spec C44).
@@ -150,7 +168,7 @@ abstract contract DeployedChecks {
             _require(ExchangeCalendar(d.calendar).session(day).closeTs == 0, "calendar: no session before the setup");
         }
         for (uint256 k; k < i.assets.length; ++k) {
-            IStockTokenAllowList.Asset memory a = StockTokenAllowList(d.allowList).asset(i.assets[k].token);
+            IStockTokenAllowList.Asset memory a = StockTokenAllowList(d.allowList).asset(i.viewOf(d, i.assets[k].token));
             _require(!a.listed && a.clFeed == address(0), "allow list: no stock before the setup");
         }
     }

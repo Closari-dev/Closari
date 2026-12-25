@@ -1,8 +1,8 @@
 {
-  "tree": "25e0f05994677f31b586b41afd2f2f870613e309",
-  "reviewedTree": "25e0f05994677f31b586b41afd2f2f870613e309",
-  "review": "two internal reviews of 2026-12-24, the second by a fresh reader: both approved. The second with conditions outside the source: minShares from navInstant on every deposit path, what depositors are told, budgets of 3 USDG a market while this pool is open to others, and no plain transfers to the pool. Internal reviews do not replace an outside audit",
-  "sourcesSha256": "2ee69c517b1070db6c18deab97ba737d02b8dd5cdb60c2641ad5a597a219dd0a",
+  "tree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2",
+  "reviewedTree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2",
+  "review": "pending: a fresh reader approved StockView and StockViews on 2026-12-25 with conditions, one of them a change of StockView, and has not read the changed tree yet. The eleven other contracts were approved in two internal reviews on 2026-12-24 and have the same code (reviewed-code-hashes.json). Internal reviews do not replace an outside audit",
+  "sourcesSha256": "a1719bc1e8ba04931ef0fbb6b8574463ef8be4d982ab7dd000c57243ce3d5817",
   "history": [
     {
       "tree": "fe78a753a6a09590b2d57d8751bb7df2c2c17d3a",
@@ -33,6 +33,16 @@
       "tree": "25e0f05994677f31b586b41afd2f2f870613e309",
       "date": "2026-12-24",
       "reason": "one change of behaviour: everybody may deposit into the pool up to a cap, and a withdrawal request is worth 10 USDG or more (spec C44). Nothing in the markets or the settlement changes"
+    },
+    {
+      "tree": "cb56c5b9684c853e424624ec3c446518dc2b5681",
+      "date": "2026-12-25",
+      "reason": "Closari on Base: StockView and StockViews are added, and no other source changes (spec C45). The replays count again only with Base's feeds"
+    },
+    {
+      "tree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2",
+      "date": "2026-12-25",
+      "reason": "every read of a StockView asks its hub, so that a forged view answers nothing (review of 2026-12-25). No other source changes"
     }
   ]
 }

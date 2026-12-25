@@ -11,12 +11,16 @@ import {MockStockToken} from "../mocks/MockStockToken.sol";
 ///         proxies and the real stock tokens. The system is deployed once and carried along while the fork rolls to each
 ///         day's listing block and settling block. Nothing on the chain is written or mocked; only USDG is ours. Skipped
 ///         without RPC_4663_ARCHIVE and REPLAY_FORK=<folder under replay/out>; `bun run replay fork <id>` sets both.
+///         With REPLAY_FORK_MOCK_TOKENS=true the tokens are mocks that say what the dataset read from the real ones. That is
+///         for Base, whose stock tokens are part of the node's software and answer nothing inside forge.
 contract ReplayForkTest is ReplayLogicTest {
     string internal rpc;
+    bool internal mockTokens;
     mapping(uint64 => uint256) internal blockAt; // by the timestamp that the dataset gives the block
 
     function test_replay_writesEveryTokenDay() public override {
         rpc = vm.envOr("RPC_4663_ARCHIVE", string(""));
+        mockTokens = vm.envOr("REPLAY_FORK_MOCK_TOKENS", false);
         string memory folder = vm.envOr("REPLAY_FORK", string(""));
         string memory profile = vm.envOr("REPLAY_PROFILE", string("launch"));
         vm.skip(bytes(rpc).length == 0 || bytes(folder).length == 0, "no archive RPC: bun run replay fork <id>");
@@ -35,11 +39,14 @@ contract ReplayForkTest is ReplayLogicTest {
             blockAt[day[i].settledAt] = vm.parseJsonUint(b, string.concat(_at(i), ".settlement.block"));
         }
 
-        string memory pins = vm.readFile(string.concat(vm.projectRoot(), "/deployments/4663-assets.json"));
-        StockTokenAllowList real = new StockTokenAllowList(
-            vm.parseJsonAddress(pins, ".beacon"), vm.parseJsonBytes32(pins, ".proxyCodehash"), timelock
-        );
-        vm.etch(address(allowList), address(real).code); // the fixture's list pins the mock beacon
+        // The fixture's list pins the mock beacon, which is right for mock tokens.
+        if (!mockTokens) {
+            string memory pins = vm.readFile(string.concat(vm.projectRoot(), "/deployments/4663-assets.json"));
+            StockTokenAllowList real = new StockTokenAllowList(
+                vm.parseJsonAddress(pins, ".beacon"), vm.parseJsonBytes32(pins, ".proxyCodehash"), timelock
+            );
+            vm.etch(address(allowList), address(real).code);
+        }
 
         address[19] memory ours = [
             address(usdg),
@@ -66,6 +73,7 @@ contract ReplayForkTest is ReplayLogicTest {
             vm.makePersistent(ours[i]);
         }
         _claimMarkets(day);
+        if (mockTokens) _mockTokens();
         vm.createSelectFork(rpc, blockAt[day[0].listedAt]);
     }
 
@@ -86,6 +94,18 @@ contract ReplayForkTest is ReplayLogicTest {
                     vm.makePersistent(market);
                 }
             }
+        }
+    }
+
+    /// @dev A mock at the address of each real token, and the mock beacon, carried along like our own accounts.
+    function _mockTokens() internal {
+        vm.makePersistent(allowList.BEACON());
+        bytes memory code = address(new MockStockToken(1e18)).code;
+        string memory m = vm.readFile(string.concat(data, "manifest.json"));
+        for (uint256 k; vm.keyExistsJson(m, string.concat(".tickers", _index(k))); ++k) {
+            address token = vm.parseJsonAddress(m, string.concat(".tickers", _index(k), ".token"));
+            vm.etch(token, code);
+            vm.makePersistent(token);
         }
     }
 
@@ -114,10 +134,12 @@ contract ReplayForkTest is ReplayLogicTest {
             );
     }
 
-    /// @dev The chain has its own rounds and token states.
+    /// @dev The chain has its own rounds, and token states where the tokens are real.
     function _writeRounds(Asset memory a) internal override {}
 
-    function _setToken(MockStockToken t, TokenState memory s) internal override {}
+    function _setToken(MockStockToken t, TokenState memory s) internal override {
+        if (mockTokens) super._setToken(t, s);
+    }
 
     /// @dev Trying every round of the feed would cost thousands of calls. The logic replay does it.
     function _nothingSettles(Asset memory a, Day memory d) internal override {}
