@@ -44,7 +44,7 @@ describe.skipIf(noPg())("api --check", () => {
     await h.close();
   });
   beforeEach(() => {
-    Object.assign(a, { balance: 10n ** 18n });
+    Object.assign(a, { balance: 10n ** 18n, receipts: true });
   });
   afterAll(async () => {
     a?.stop();
@@ -62,6 +62,14 @@ describe.skipIf(noPg())("api --check", () => {
     const [n] = await t.sql`select (select count(*) from service_state)::int as state,
       (select count(*) from alerts)::int as alerts`;
     expect(n).toMatchObject({ state: 0, alerts: 0 });
+  }, 60_000);
+
+  test("a node that does not say null for an unknown transaction is refused for a relayer, and only for one", async () => {
+    a.receipts = false;
+    const r = await check(env(), "8453");
+    expect(r.missing).toEqual([expect.stringContaining("receipts from RPC_URL: no receipts")]);
+    const { RELAYER_PRIVATE_KEY: _, ...reader } = env();
+    expect((await check(reader, "8453")).missing).toEqual([]);
   }, 60_000);
 
   test("what must not be on the live chain, a relayer without money, one that is switched off", async () => {

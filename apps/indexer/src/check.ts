@@ -12,6 +12,7 @@ import {
   probeArchive,
   resolveStocks,
   runCheck,
+  servesReceipts,
   wantedChain,
 } from "@closari/service";
 import { createPublicClient, http } from "viem";
@@ -86,6 +87,20 @@ export function checkIndexer(
           });
           note(archive ? `served by ${from}` : "not served, RPC_ARCHIVE is false");
           return true;
+        });
+        // Who settled, who voided and what it cost is read from the transaction; either RPC may have it.
+        await check.part("receipts", async (note) => {
+          for (const [name, url] of [
+            ["RPC_URL", cfg.rpcUrl],
+            ["RPC_URL_SECONDARY", cfg.rpcUrl2],
+          ] as const) {
+            if (!url || !(await servesReceipts(url).catch(() => false))) continue;
+            note(`served by ${name}`);
+            return true;
+          }
+          throw new CheckFailure(
+            "no RPC answers null for a transaction that it does not know, so none can say that there is no receipt",
+          );
         });
         await check.part("the list of assets", async (note) => {
           const list = assetsOf(chain.chainId, cfg.assetsConfig);

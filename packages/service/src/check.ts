@@ -8,14 +8,16 @@ import {
   createPublicClient,
   http,
   type PublicClient,
+  RpcRequestError,
   TimeoutError,
+  toHex,
 } from "viem";
 import type { AlertWebhooks } from "./alerts.ts";
 import { type Contracts, discoverAll, discoverContracts } from "./chain.ts";
 import { ServiceConfigError } from "./env.ts";
 import { safeErrorText } from "./errors.ts";
 import { inParts, LOG_ADDRESSES_MAX, type LogFilter, rawGetLogs } from "./logs.ts";
-import { isNodeBehind, rpcHttp } from "./rpc.ts";
+import { isNodeBehind, isUnknownHere, rpcHttp } from "./rpc.ts";
 
 /** Closari's mainnet: Base. */
 export const LIVE_CHAIN_ID: number = chain.BASE.id;
@@ -143,6 +145,32 @@ export async function checkChain(
   );
   return contracts && { ...first, contracts };
 }
+
+/** Does this node say null for a transaction that nobody has sent? One that refuses the question instead cannot tell "not mined yet"
+ *  from "no". Asked by itself, not in a batch: Base's largest free RPC answers most batches with null. */
+export async function servesReceipts(url: string): Promise<boolean> {
+  const client = createPublicClient({ transport: http(url, { retryCount: 1, timeout: 8_000 }) });
+  const hash = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  try {
+    for (const method of ["eth_getTransactionReceipt", "eth_getTransactionByHash"] as const)
+      if ((await client.request({ method, params: [hash] })) !== null) return false;
+    return true;
+  } catch (e) {
+    if (isUnknownHere(e) || (e instanceof BaseError && e.walk((x) => x instanceof RpcRequestError)))
+      return false;
+    throw e;
+  }
+}
+
+/** The RPC that a service asks for its transactions, by the name of its setting, has to serve receipts. */
+export const checkReceipts = (check: SelfCheck, name: string, url: string, instead: string) =>
+  check.part(`receipts from ${name}`, async () => {
+    if (!(await servesReceipts(url)))
+      throw new CheckFailure(
+        `no receipts: it does not answer null for a transaction that it does not know. ${instead}`,
+      );
+    return true;
+  });
 
 /** Staking, USDC and CLSR. On mainnet the staking contract comes after the others: that is said, and it is no fault. */
 export const checkStaking = (check: SelfCheck, client: PublicClient, factory: Address) =>

@@ -3,6 +3,7 @@ import { checkDatabase } from "@closari/db";
 import {
   CheckFailure,
   checkChain,
+  checkReceipts,
   checkStaking,
   checkWallet,
   checkWebhooks,
@@ -58,6 +59,9 @@ export function checkApi(
         deployment: chain && { chainId: chain.chainId, factory: cfg.factory },
       });
       await checkWebhooks(check, cfg.alertWebhooks, cfg.wanted ?? chain?.chainId);
+      // The API has one RPC: a relay whose receipt it cannot ask for would stay open, and hold its share of the limits.
+      if (chain && cfg.relayEnabled && cfg.relayerPrivateKey)
+        await checkReceipts(check, "RPC_URL", cfg.rpcUrl, "Take another node for the API.");
       if (chain && cfg.relayEnabled && cfg.relayerPrivateKey)
         await checkWallet(check, {
           what: "gas money of the relayer",

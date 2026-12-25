@@ -47,7 +47,8 @@ describe.skipIf(noPg())("indexer --check", () => {
     await h.close();
   });
   beforeEach(() => {
-    for (const r of [a, b]) Object.assign(r, { archive: true, age: 1, logSpan: null });
+    for (const r of [a, b])
+      Object.assign(r, { archive: true, age: 1, logSpan: null, receipts: true });
   });
   afterAll(async () => {
     for (const r of [a, b]) r?.stop();
@@ -88,6 +89,17 @@ describe.skipIf(noPg())("indexer --check", () => {
     Object.assign(a, { logSpan: null });
     b.logSpan = 10n;
     expect((await check(env(), "8453")).code).toBe(0);
+  }, 60_000);
+
+  test("one of the two RPCs has to say null for a transaction that it does not know", async () => {
+    a.receipts = false;
+    const r = await check(env(), "8453");
+    expect(r.missing).toEqual([]);
+    expect(r.out).toContain("receipts (served by RPC_URL_SECONDARY)");
+    b.receipts = false;
+    expect((await check(env(), "8453")).missing).toEqual([
+      expect.stringContaining("receipts: no RPC answers null"),
+    ]);
   }, 60_000);
 
   test("RPC_ARCHIVE=true is not believed; the launch's days are needed on the live chain", async () => {

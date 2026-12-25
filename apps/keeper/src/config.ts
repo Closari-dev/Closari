@@ -13,6 +13,8 @@ import type { Address, Hex } from "viem";
 export type KeeperConfig = {
   rpcUrl: string;
   rpcUrl2?: string;
+  /** Which RPC is asked before the other for nonces, sends and receipts (TX_RPC). */
+  txRpc?: "primary" | "secondary";
   privateKey: Hex;
   factory: Address;
   tokens?: Address[];
@@ -81,8 +83,12 @@ export function loadConfig(
   const tokensRaw = str("TOKENS");
   const tokens = tokensRaw?.split(",").map((t) => addr("TOKENS", t.trim()));
 
+  const txRpc = str("TX_RPC") ?? "primary";
+  if (txRpc !== "primary" && txRpc !== "secondary")
+    problems.push("TX_RPC must be primary or secondary");
   const cfg: KeeperConfig = {
     rpcUrl,
+    txRpc: txRpc === "secondary" ? "secondary" : "primary",
     rpcUrl2: str("RPC_URL_SECONDARY") ?? str("RPC_URL_2"),
     privateKey: key as Hex,
     factory,
@@ -109,6 +115,8 @@ export function loadConfig(
     minBalanceWei: big("MIN_BALANCE_WEI"),
     reservedAlertBps: int("RESERVED_ALERT_BPS", 3_500),
   };
+  if (cfg.txRpc === "secondary" && cfg.rpcUrl2 === undefined)
+    problems.push("TX_RPC is secondary, but RPC_URL_SECONDARY is not set");
   if (cfg.maxFeeGwei === 0n) problems.push("MAX_FEE_GWEI must be at least 1");
   if (problems.length) throw new ConfigError(problems);
   return cfg;

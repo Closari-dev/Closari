@@ -58,6 +58,34 @@ const keepsErrors = (async (url: string, init: RequestInit) => {
   });
 }) as typeof fetch;
 
+/** Base's largest free RPC answers a question for a transaction that it does not know with HTTP 403 and "Archive requests require a
+ *  personal token" (code -32602), where other nodes answer null; in a batch it does so now and then. A 403 is no silence when a
+ *  node says something with it, so its body is read like any other answer. */
+const reads403 = (async (url: string, init: RequestInit) => {
+  const r = await fetch(url, init);
+  if (r.status !== 403) return r;
+  const text = await r.text();
+  const says = /^\s*[[{]/.test(text) && text.includes('"jsonrpc"');
+  return new Response(text, {
+    status: says ? 200 : 403,
+    statusText: r.statusText,
+    headers: { "content-type": says ? "application/json" : (r.headers.get("content-type") ?? "") },
+  });
+}) as typeof fetch;
+
+/** The node does not know the transaction, and says so by asking for a token: unknown to this node, and no proof that the
+ *  transaction does not exist. */
+export function isUnknownHere(e: unknown): boolean {
+  return (
+    e instanceof BaseError &&
+    e.walk(
+      (x) =>
+        x instanceof BaseError &&
+        /archive requests? requires?/i.test(`${x.shortMessage} ${x.details}`),
+    ) !== null
+  );
+}
+
 /** The RPC takes no more requests at this moment. In a batch each refused request has an error of its own, and the HTTP status
  *  says nothing. */
 export function isRateLimited(e: unknown): boolean {
@@ -106,6 +134,7 @@ export function rpcHttp(
   };
   const plain = http(url, {
     batch: { batchSize: o.batchSize },
+    fetchFn: reads403,
     retryCount: 0,
     timeout: o.timeoutMs,
   });

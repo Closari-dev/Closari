@@ -11,7 +11,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { ServiceConfigError } from "./env.ts";
 import { rpcHttp } from "./rpc.ts";
-import { type TwoRpcs, twoRpcs } from "./two-rpcs.ts";
+import { type RpcName, type TwoRpcs, twoRpcs } from "./two-rpcs.ts";
 
 export type Contracts = {
   factory: Address;
@@ -45,7 +45,10 @@ export async function connect(
     rpcHttp(url, { batchSize: cfg.rpcBatchSize, retryCount });
   // Only when both have failed is there another round.
   const two = cfg.rpcUrl2
-    ? twoRpcs({ primary: batched(cfg.rpcUrl, 0), secondary: batched(cfg.rpcUrl2, 0) })
+    ? twoRpcs(
+        { primary: batched(cfg.rpcUrl, 0), secondary: batched(cfg.rpcUrl2, 0) },
+        { transactions: cfg.txRpc },
+      )
     : undefined;
   const transport = two?.transport ?? batched(cfg.rpcUrl, 2);
   // One short try: these answer whether an RPC is there now, once a tick.
@@ -106,6 +109,8 @@ export type ConnectConfig = {
   rpcUrl2?: string;
   privateKey: Hex;
   rpcBatchSize: number;
+  /** Which RPC is asked before the other for nonces, sends and receipts. */
+  txRpc?: RpcName;
 };
 
 export type ReadClients = {

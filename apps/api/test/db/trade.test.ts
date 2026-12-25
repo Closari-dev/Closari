@@ -13,6 +13,7 @@ import {
   http,
   parseAbi,
   parseSignature,
+  RpcRequestError,
 } from "viem";
 import { foundry } from "viem/chains";
 import { createApp } from "../../src/app.ts";
@@ -539,6 +540,20 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     const [badRow] = await fakeSent(1, { tx: badHash });
     const [lostRow] = await fakeSent(1, { tx: `0x${"ab".repeat(32)}`, ageSeconds: 3_600 });
     const [freshRow] = await fakeSent(1, { tx: `0x${"cd".repeat(32)}` });
+    // A node that asks for a token has not said that there is no such transaction: nothing is dropped on its word.
+    const real = s.deps.client as NonNullable<ApiDeps["client"]>;
+    const token = async () => {
+      throw new RpcRequestError({
+        body: {},
+        url: "https://rpc.example",
+        error: { code: -32602, message: "Archive requests require a personal token." },
+      });
+    };
+    Object.assign(s.deps, {
+      client: { ...real, getTransactionReceipt: token, getTransaction: token },
+    });
+    expect(await relay.sweep()).toBe(0);
+    Object.assign(s.deps, { client: real });
     expect(await relay.sweep()).toBe(3);
     const status = async (id: number | undefined) =>
       (
