@@ -37,7 +37,7 @@
     "api:load": "bun run apps/api/test/load/visitors.ts",
     "services:e2e": "bun test apps/api/test/e2e --timeout 1200000",
     "testnet:e2e": "bun test apps/testnet/test/e2e --timeout 600000",
-    "test:ts": "bun test scripts/checks scripts/release scripts/launch packages/core packages/service apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit apps/mcp/test/unit apps/replay/test/unit apps/testnet/test/unit apps/site/test/unit && bun test packages/db/test --timeout 120000",
+    "test:ts": "bun test scripts/base scripts/checks scripts/release scripts/launch packages/core packages/service apps/keeper/test/unit apps/indexer/test/unit apps/api/test/unit apps/mcp/test/unit apps/replay/test/unit apps/testnet/test/unit apps/site/test/unit && bun test packages/db/test --timeout 120000",
     "indexer": "bun run apps/indexer/src/main.ts",
     "api": "bun run apps/api/src/main.ts",
     "keeper": "bun run apps/keeper/src/main.ts",

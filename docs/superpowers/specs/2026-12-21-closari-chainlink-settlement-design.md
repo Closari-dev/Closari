@@ -675,17 +675,25 @@ takes that address as the token. So no contract that holds money or decides a re
   them keep theirs, so this reaches no live day. A registry without code is refused. The old registry may go on answering
   "not paused" for ever, so an old view does not fail by itself. The change is one batch of the timelock for all of it:
   `setRegistry`, `create`, `setAsset` for the old view with `listed` false and for the new one with `listed` true. Both listed
-  on one day would take the budget of the stock twice. The new view is a new token for the factory: its opening listing has
+  on one day would take the budget of the stock twice. The old view may already have days listed ahead, and anybody could
+  list them for the new one. So before the batch is executed the guardian calls `setSkip(newView, day)` for each of them. The new view is a new token for the factory: its opening listing has
   no close of the day before, so the bound against that close (§8) does not apply to it.
 
 **The multiplier.** It rose twice for NVDAc, on 2026-10-01 at 12:47 ET and on 2026-12-23 at 14:10 ET, at once, without a
 schedule and without a pause. Both are NVIDIA's dividend payment days. The guards see such a change, because they compare
-with the multiplier at the listing: before the halt trading stops, and until the settling call the day voids `CORP_ACTION`.
+with the multiplier at the listing: before the halt trading stops, and in the settling call the day voids `CORP_ACTION`.
+
+**What the guards do not see.** They read the multiplier and the pause when somebody trades and in the settling call, and not
+at the bell. A pause that is lifted, or a multiplier that is put back, before the settling call leaves no trace, and the day
+settles on the round of that time. The feed answers the price times the multiplier, so Coinbase's keys can decide a
+settlement price within a factor of 2, where the jump guard voids. That is accepted as trust in the issuer of the stock
+token. The monitor reports every change between the listing and the settlement.
 
 - The feed answers price times multiplier and takes the new one with its next round, 55 and 42 minutes later in the two
   cases. Closari never divides by a multiplier (I11), so that gap, 0.05% and 0.07%, stays inside the feed's own precision.
 - **Days that are not listed.** A payment day voids, and it is public weeks before. Whoever knows it can buy the side that
-  trades under its opening price. So the guardian skips a stock's dividend payment days (`setSkip`). The same for the day
+  trades under its opening price. The pool gets its whole budget back on such a void; what is lost, other traders lose who paid
+  more than the opening price, and no budget limits it. So the guardian skips a stock's dividend payment days (`setSkip`). The same for the day
   before a split and the split day: in the only split so far Coinbase paused the feed eleven minutes before the bell of the
   day before, which voids `ORACLE_PAUSED` at averages that can be pushed.
 
@@ -708,7 +716,8 @@ assume that they do, and nobody has proven it. Closari's times are the chain's, 
 That is accepted. The limit is the day's budgets, plus what other traders lose to those who know. The way out is
 `guardianVoid`, which goes by the same clock: it works for as long as the chain's time is before `haltTs`
 (`test_chainClockBehind_theGuardianCanStillVoid`). It pays the averages of the whole life. After a halt that reaches over the
-open, the guardian voids the day's markets at once.
+open, the guardian voids the day's markets at once. While the chain catches up its clock may run faster than the real one, so
+the signatures have to be ready before it goes on.
 
 ## 9. Contract changes
 

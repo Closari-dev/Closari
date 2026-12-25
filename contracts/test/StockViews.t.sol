@@ -411,6 +411,65 @@ contract StockViewsDayTest is BaseStockFixture {
         assertFalse(ok);
     }
 
+    /// KNOWN, accepted as trust in the issuer (review of 2026-12-25): the guards read in the settling call and not at the bell.
+    /// A pause over the bell that is lifted before the settling call leaves no trace.
+    function test_known_pauseLiftedBeforeTheSettlement_leavesNoTrace() public {
+        LMSRMarket m = _day();
+        uint80 rid = _roundAt(NVDA_PRICE, FC - 1 hours);
+        vm.warp(FC - 30 minutes);
+        registry.setOraclePaused(address(b20), true);
+        vm.warp(FC + 2 minutes);
+        registry.setOraclePaused(address(b20), false);
+        vm.warp(FS);
+        _settle(rid);
+        so.settleMarkets(address(nvda), FRI, 0, 7);
+        assertEq(uint8(_close().dayVoid), 0);
+        assertEq(uint8(m.state()), uint8(ILMSRMarket.State.Resolved));
+    }
+
+    /// KNOWN, the same: a multiplier 40% higher over the bell moves the feed by 40%, and the day settles there.
+    function test_known_multiplierRestoredBeforeTheSettlement_decidesThePrice() public {
+        _day();
+        uint256 usual = b20.uiMultiplier();
+        vm.warp(FC - 5 minutes);
+        b20.updateMultiplier(usual * 14 / 10);
+        uint80 rid = _roundAt(NVDA_PRICE * 14 / 10, FC - 60);
+        vm.warp(FC + 2 minutes);
+        b20.updateMultiplier(usual);
+        vm.warp(FS);
+        _settle(rid);
+        assertEq(uint8(_close().dayVoid), 0);
+        assertEq(_close().price8, NVDA_PRICE * 14 / 10);
+    }
+
+    /// Coinbase moves to another registry while the old view has a day listed. Without the guardian's skip anybody could list
+    /// that day for the new view too, and the stock's budget would go out twice.
+    function test_newRegistry_theSkippedDayIsNotListedTwice() public {
+        _listAndFund();
+        MockOracleRegistry next = new MockOracleRegistry();
+        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+        vm.startPrank(timelock);
+        hub.setRegistry(IOracleRegistry(address(next)));
+        address v = hub.create(address(b20));
+        allowList.setAsset(v, a);
+        vm.stopPrank();
+        uint256 before = vm.snapshotState();
+        vm.warp(FRI_OPEN - 2 hours);
+        vm.prank(lister);
+        assertTrue(factory.listDay(v, FRI)[0] != address(0), "without the skip it is listed twice");
+        vm.revertToState(before);
+
+        address[] memory tokens = new address[](1);
+        uint32[] memory days_ = new uint32[](1);
+        (tokens[0], days_[0]) = (v, FRI);
+        vm.prank(guardian);
+        factory.setSkip(tokens, days_, true);
+        vm.warp(FRI_OPEN - 2 hours);
+        vm.prank(lister);
+        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.DaySkipped.selector, v, FRI));
+        factory.listDay(v, FRI);
+    }
+
     function _forged() internal returns (address forged, MockOracleRegistry own) {
         own = new MockOracleRegistry();
         forged = address(new ForgedView(address(nvda), address(b20), address(own)));
