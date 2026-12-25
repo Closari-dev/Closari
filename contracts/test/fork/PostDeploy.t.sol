@@ -7,22 +7,24 @@ import {ClsrStaking} from "../../src/ClsrStaking.sol";
 import {Test} from "forge-std/Test.sol";
 import {Timelock} from "solady/accounts/Timelock.sol";
 
-/// @notice The deployed contracts against the launch manifest (M8 spec §8.4). Reads deployments/4663.json, which
+/// @notice The deployed contracts against the launch manifest (M8 spec §8.4). Reads deployments/8453.json, which
 ///         `bun run launch:deploy` writes, and launch/input.json, which `bun run launch:input` writes. Without them, or
-///         without RPC_4663, it skips with the reason, so a normal fork run stays green. `bun run launch:post-deploy` sets
+///         without RPC_8453, it skips with the reason, so a normal fork run stays green. `bun run launch:post-deploy` sets
 ///         REQUIRE_DEPLOYMENT: then a missing file is a failure. DEPLOYMENT_FILE names another record, of a local fork.
 ///         Runtime code is compared by `bun run launch:code`.
 contract PostDeployTest is Test, DeployedChecks {
+    using LaunchInput for LaunchInput.Input;
+
     string internal missing;
     string internal inputJson;
     string internal deployedJson;
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_4663", string(""));
-        string memory file = vm.envOr("DEPLOYMENT_FILE", string("deployments/4663.json"));
+        string memory rpc = vm.envOr("RPC_8453", string(""));
+        string memory file = vm.envOr("DEPLOYMENT_FILE", string("deployments/8453.json"));
         if (!vm.exists(file)) missing = string.concat(file, " is absent: nothing is deployed yet");
         else if (!vm.exists("launch/input.json")) missing = "launch/input.json is absent: run `bun run launch:input`";
-        else if (bytes(rpc).length == 0) missing = "RPC_4663 is not set";
+        else if (bytes(rpc).length == 0) missing = "RPC_8453 is not set";
         if (bytes(missing).length != 0) {
             require(!vm.envOr("REQUIRE_DEPLOYMENT", false), missing);
             return;
@@ -42,7 +44,7 @@ contract PostDeployTest is Test, DeployedChecks {
     }
 
     function test_chain() public onlyDeployed {
-        assertEq(block.chainid, 4663);
+        assertEq(block.chainid, 8453);
     }
 
     function test_addressesFollowFromTheDeployers() public onlyDeployed {
@@ -53,6 +55,17 @@ contract PostDeployTest is Test, DeployedChecks {
     function test_links() public onlyDeployed {
         (LaunchInput.Input memory input, LaunchInput.Deployed memory d) = _read();
         _checkLinks(input, d);
+    }
+
+    /// @dev One call of StockViews.create for each stock comes after the deploy. Forge can check its results, not make it.
+    function test_views() public onlyDeployed {
+        (LaunchInput.Input memory input, LaunchInput.Deployed memory d) = _read();
+        uint256 made;
+        for (uint256 k; k < input.assets.length; ++k) {
+            if (input.viewOf(d, input.assets[k].token).code.length != 0) ++made;
+        }
+        vm.skip(made == 0, "the stocks have no views yet: StockViews.create comes before the setup batch");
+        _checkViews(input, d);
     }
 
     function test_roles_deployerHoldsNone() public onlyDeployed {

@@ -1,12 +1,14 @@
 // Runs this build's contracts against the real Base in one read-only call: no key, no transaction, nothing is created.
-// The whole stack is made inside an `eth_call`, with the real stock tokens, Coinbase's oracle registry, Chainlink's feeds,
-// Permit2 and USDC. Then every launch stock gets its view, enters the allow-list and is listed for a day, and one share of
-// each market is bought. Stock forge cannot do this: it does not know Base's B20 precompiles.
+// The launch happens inside an `eth_call`, in its real order, with the real stock tokens, Coinbase's oracle registry,
+// Chainlink's feeds, Permit2 and USDC: the twelve steps of the deploy, a view for every stock, the setup as one batch through
+// the timelock, the opening deposit, a listed day and one bought share for each stock. Stock forge cannot do this: it does
+// not know Base's B20 precompiles. It also says what each step costs as a transaction.
 //
 // Usage: bun run scripts/base/live-probe.ts        (BASE_RPC names another node; the default is Base's public one)
 // It needs `forge build`, and a node that takes state and block overrides in eth_call.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { calendar as sessionsOf } from "@closari/core";
 import {
   type Abi,
   type Address,
@@ -23,6 +25,8 @@ import {
   http,
   keccak256,
   pad,
+  size,
+  stringToHex,
   toHex,
   zeroAddress,
 } from "viem";
@@ -59,7 +63,52 @@ function linked(name: string, libraries: Record<string, Address>): Hex {
   return `0x${code}`;
 }
 
-type Step = { what: string; to: Address; data: Hex; check?: (ret: Hex) => string | null };
+type Step = {
+  what: string;
+  to: Address;
+  data: Hex;
+  check?: (ret: Hex) => string | null;
+  /** A transaction of the launch, whose whole cost is worth knowing. */
+  isTx?: true;
+};
+
+/**
+ * A step's gas as a transaction of its own: what it used, 21,000 and its data. The runner's creations already hold the
+ * 32,000 of a creation and the price of the code's words. The floor is that of EIP-7623. What the call has touched before is
+ * cheaper than in a transaction of its own, by 2,600 at most for each account and 2,100 for each slot.
+ */
+export function txGas(gasUsed: bigint, data: Hex): bigint {
+  const zeros = BigInt((data.slice(2).match(/../g) ?? []).filter((b) => b === "00").length);
+  const others = BigInt(size(data)) - zeros;
+  const usual = 21_000n + zeros * 4n + others * 16n + gasUsed;
+  const floor = 21_000n + 10n * (zeros + 4n * others);
+  if (usual > floor) return usual;
+  return floor;
+}
+
+/** ERC-7821 with a predecessor and a salt, as solady's Timelock reads it. */
+const MODE: Hex = "0x0100000000007821000100000000000000000000000000000000000000000000";
+const batchOf = (calls: readonly { to: Address; data: Hex }[]): Hex =>
+  encodeAbiParameters(
+    [
+      {
+        type: "tuple[]",
+        components: [
+          { name: "to", type: "address" },
+          { name: "value", type: "uint256" },
+          { name: "data", type: "bytes" },
+        ],
+      },
+      { type: "bytes" },
+    ],
+    [
+      calls.map(({ to, data }) => ({ to, value: 0n, data })),
+      encodeAbiParameters(
+        [{ type: "bytes32" }, { type: "bytes32" }],
+        [pad("0x00"), keccak256(stringToHex("live-probe"))],
+      ),
+    ],
+  );
 
 export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.org") {
   const client = createPublicClient({ transport: http(rpc, { timeout: 60_000 }) });
@@ -75,7 +124,7 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
     const data = args.length
       ? encodeDeployData({ abi, bytecode: linked(name, libraries), args })
       : linked(name, libraries);
-    steps.push({ what: `create ${name}`, to: zeroAddress, data });
+    steps.push({ what: `create ${name}`, to: zeroAddress, data, isTx: true });
     return at;
   };
   const call = (
@@ -85,9 +134,16 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
     fn: string,
     args: unknown[],
     check?: Step["check"],
+    isTx?: true,
   ) => {
     const { abi } = artifact(name);
-    steps.push({ what, to, data: encodeFunctionData({ abi, functionName: fn, args }), check });
+    steps.push({
+      what,
+      to,
+      data: encodeFunctionData({ abi, functionName: fn, args }),
+      check,
+      isTx,
+    });
   };
   const answer = (name: string, fn: string, ret: Hex): unknown =>
     decodeFunctionResult({ abi: artifact(name).abi, functionName: fn, data: ret });
@@ -112,14 +168,24 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
     ),
   );
   const now = rounds.reduce((t, r) => (r[3] > t ? r[3] : t), 0n) + 60n;
-  // A made-up day, two hours or more away, with a normal session inside one UTC day.
-  const day = now / 86_400n + 1n;
-  const openTs = day * 86_400n + 13n * 3_600n;
+  // The real sessions of the half-year that begins on the next UTC day: two quarters are the most that a manifest has.
+  const isoOf = (ts: bigint) => new Date(Number(ts) * 1_000).toISOString().slice(0, 10);
+  const sessions = sessionsOf.sessionsBetween(isoOf(now + 86_400n), isoOf(now + 183n * 86_400n));
+  const day = sessions[0]?.dayId;
+  if (day === undefined) throw new Error("core's calendar has no session after the newest round");
 
   const usdc = getAddress(chain.usdg.address);
   libraries.PriorMath = create("PriorMath");
   libraries.MarketSettlement = create("MarketSettlement");
   const marketImpl = create("LMSRMarket", [usdc, getAddress(chain.permit2.address)]);
+  const timelock = create("Timelock");
+  const roles = [RUNNER];
+  call(
+    ...(["Timelock.initialize", timelock, "Timelock", "initialize"] as const),
+    [0n, zeroAddress, roles, roles, roles],
+    undefined,
+    true,
+  );
   const [calendar, hub, allowList, pool, router, oracle, factory] = [
     0n,
     1n,
@@ -135,15 +201,15 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
       linked("StockView", libraries),
       encodeAbiParameters([{ type: "address" }, { type: "address" }], [token, registry]),
     ]);
-  create("ExchangeCalendar", [RUNNER, factory]);
-  create("StockViews", [getAddress(chain.b20Factory), registry, RUNNER]);
+  create("ExchangeCalendar", [timelock, factory]);
+  create("StockViews", [getAddress(chain.b20Factory), registry, timelock]);
   // The code hash of a view depends on the hub's address alone. It is read from the chain in the step before it is used,
   // so the allow-list is made with the value that a view of this hub has: filled in below, from a dry call.
   const viewHash = await viewCodeHash(client, [...steps], hub);
-  create("StockTokenAllowList", [hub, viewHash, RUNNER]);
-  create("HousePool", [usdc, router, factory, RUNNER, RUNNER]);
-  create("FeeRouter", [usdc, pool, factory, oracle, RUNNER, RUNNER]);
-  create("SettlementOracle", [factory, router, RUNNER]);
+  create("StockTokenAllowList", [hub, viewHash, timelock]);
+  create("HousePool", [usdc, router, factory, timelock, RUNNER]);
+  create("FeeRouter", [usdc, pool, factory, oracle, timelock, RUNNER]);
+  create("SettlementOracle", [factory, router, timelock]);
   create("MarketFactory", [
     {
       calendar,
@@ -153,30 +219,10 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
       router,
       staking: RUNNER,
       marketImpl,
-      timelock: RUNNER,
+      timelock,
       guardian: RUNNER,
     },
   ]);
-
-  call("setSessions", calendar, "ExchangeCalendar", "setSessions", [
-    [Number(day)],
-    [{ openTs, closeTs: openTs + 23_400n }],
-  ]);
-  call("setTemplate", factory, "MarketFactory", "setTemplate", [[0], []]);
-  call("setLimits", pool, "HousePool", "setLimits", [500, 2_000, 25]);
-  const erc20 = artifact("IUSDG").abi;
-  const usdcCall = (what: string, fn: string, args: unknown[], check?: Step["check"]) =>
-    steps.push({
-      what,
-      to: usdc,
-      data: encodeFunctionData({ abi: erc20, functionName: fn, args }),
-      check,
-    });
-  usdcCall("USDC balance", "balanceOf", [RUNNER], equals("IUSDG", "balanceOf", 1_000_000_000n));
-  const approve = (spender: Address): Hex =>
-    concat(["0x095ea7b3", pad(spender), toHex(2n ** 256n - 1n, { size: 32 })]);
-  steps.push({ what: "USDC approve pool", to: usdc, data: approve(pool) });
-  call("deposit 100 USDC", pool, "HousePool", "deposit", [100_000_000n, RUNNER, 0n]);
 
   // The factory has no code, so its answers are the only proof of it: yes for each stock, no for an ordinary contract and
   // for an address that only has the prefix of a B20 token.
@@ -199,11 +245,14 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
     });
   const views: Record<string, Address> = {};
   for (const s of STOCKS) {
-    const { token, clFeed } = assets.assets[s];
-    const b20 = getAddress(token);
+    const b20 = getAddress(assets.assets[s].token);
     const view = getCreate2Address({ from: hub, salt: pad("0x00"), bytecode: viewCode(b20) });
     views[s] = view;
-    call(`${s}: view`, hub, "StockViews", "create", [b20], equals("StockViews", "create", view));
+    call(
+      ...([`${s}: view`, hub, "StockViews", "create", [b20]] as const),
+      equals("StockViews", "create", view),
+      true,
+    );
     call(
       `${s}: viewOf`,
       hub,
@@ -230,20 +279,61 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
       [view],
       equals("StockTokenAllowList", "isGenuine", true),
     );
-    call(`${s}: setAsset`, allowList, "StockTokenAllowList", "setAsset", [
-      view,
-      {
-        clFeed: getAddress(clFeed),
-        tickPrice8: assets.tickPrice8,
-        tieBandBps: assets.tieBandBps,
-        volBps: assets.volBps[s],
-        budgetAbove: 3_000_000n,
-        budgetRange: 3_000_000n,
-        listed: true,
-      },
-    ]);
-    call(`${s}: listDay`, factory, "MarketFactory", "listDay", [view, Number(day)]);
-    const market = predictMarket(factory, marketImpl, view, Number(day));
+  }
+
+  // The setup batch, as the owner proposes it and anybody executes it. No Safe is between here.
+  const of = (to: Address, name: string, fn: string, args: unknown[]) => ({
+    to,
+    data: encodeFunctionData({ abi: artifact(name).abi, functionName: fn, args }),
+  });
+  const setup = batchOf([
+    of(calendar, "ExchangeCalendar", "setSessions", [
+      sessions.map((s) => s.dayId),
+      sessions.map(({ openTs, closeTs }) => ({ openTs: BigInt(openTs), closeTs: BigInt(closeTs) })),
+    ]),
+    ...STOCKS.map((s) =>
+      of(allowList, "StockTokenAllowList", "setAsset", [
+        views[s],
+        {
+          clFeed: getAddress(assets.assets[s].clFeed),
+          tickPrice8: assets.tickPrice8,
+          tieBandBps: assets.tieBandBps,
+          volBps: assets.volBps[s],
+          budgetAbove: 3_000_000n,
+          budgetRange: 3_000_000n,
+          listed: true,
+        },
+      ]),
+    ),
+    of(factory, "MarketFactory", "setTemplate", [[0], []]),
+    of(factory, "MarketFactory", "setFees", [25, 250]),
+    of(oracle, "SettlementOracle", "setBounties", [20_000n, 10_000n]),
+    of(pool, "HousePool", "setLimits", [500, 2_000, 25]),
+    of(factory, "MarketFactory", "setListingBounty", [10_000n]),
+    of(timelock, "Timelock", "setMinDelay", [3_600n]),
+  ]);
+  const what = `setup of ${sessions.length} days`;
+  call(`${what}: propose`, timelock, "Timelock", "propose", [MODE, setup, 0n], undefined, true);
+  call(`${what}: execute`, timelock, "Timelock", "execute", [MODE, setup], undefined, true);
+
+  const erc20 = artifact("IUSDG").abi;
+  const usdcCall = (what: string, fn: string, args: unknown[], check?: Step["check"]) =>
+    steps.push({
+      what,
+      to: usdc,
+      data: encodeFunctionData({ abi: erc20, functionName: fn, args }),
+      check,
+    });
+  usdcCall("USDC balance", "balanceOf", [RUNNER], equals("IUSDG", "balanceOf", 1_000_000_000n));
+  const approve = (spender: Address): Hex =>
+    concat(["0x095ea7b3", pad(spender), toHex(2n ** 256n - 1n, { size: 32 })]);
+  steps.push({ what: "USDC approve pool", to: usdc, data: approve(pool) });
+  call("deposit 100 USDC", pool, "HousePool", "deposit", [100_000_000n, RUNNER, 0n]);
+
+  for (const s of STOCKS) {
+    const view = views[s] as Address;
+    call(`${s}: listDay`, factory, "MarketFactory", "listDay", [view, day], undefined, true);
+    const market = predictMarket(factory, marketImpl, view, day);
     call(
       `${s}: market`,
       factory,
@@ -349,7 +439,14 @@ if (import.meta.main) {
   });
   console.log("views in this probe (not the launch's):", views);
   console.log(`the call's clock: ${new Date(Number(now) * 1000).toISOString()}`);
-  const largest = results.reduce((m, r) => (r.gasUsed > m ? r.gasUsed : m), 0n);
-  console.log(`largest step: ${largest} gas; one transaction may use ${TX_GAS_MAX}`);
+  console.log("as transactions of their own, with their data:");
+  steps.forEach((step, i) => {
+    if (!step.isTx) return;
+    const gas = txGas(results[i]?.gasUsed ?? 0n, step.data);
+    if (gas > TX_GAS_MAX) bad += 1;
+    const share = `${((Number(gas) / Number(TX_GAS_MAX)) * 100).toFixed(1)}%`;
+    console.log(`    ${step.what.padEnd(32)} ${String(gas).padStart(9)} ${share.padStart(6)}`);
+  });
+  console.log(`one transaction may use ${TX_GAS_MAX}`);
   if (bad) process.exitCode = 1;
 }
