@@ -1,3 +1,4 @@
+import { chain } from "@closari/core";
 // Whole units at the tool boundary, base units on the wire (spec D5). Display values are display only (spec §6).
 export const BASE_DECIMALS = 6;
 const SCALE = 10n ** 6n;
@@ -40,9 +41,9 @@ export function fromBase(v: bigint | string): string {
 export function usdg(v: bigint | string): string {
   const n = BigInt(v);
   const frac = (n % SCALE).toString().padStart(6, "0");
-  if (n > 0n && n < 10_000n) return `${n / SCALE}.${frac} USDC`;
+  if (n > 0n && n < 10_000n) return `${n / SCALE}.${frac} ${chain.COIN.symbol}`;
   const more = n < 10n * SCALE ? frac.slice(2, 4).replace(/0+$/, "") : "";
-  return `${n / SCALE}.${frac.slice(0, 2)}${more} USDC`;
+  return `${n / SCALE}.${frac.slice(0, 2)}${more} ${chain.COIN.symbol}`;
 }
 
 /** A WAD price as an implied chance with 4 decimals, truncated. */

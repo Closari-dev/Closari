@@ -26,7 +26,7 @@ describe("account tools", () => {
       display: { positions: { shares: string }[]; claimable: { amount: string }[] };
     }>(r).display;
     expect(d.positions[0]?.shares).toBe("100");
-    expect(d.claimable[0]?.amount).toBe("25.00 USDG");
+    expect(d.claimable[0]?.amount).toBe("25.00 USDC");
     await s.close();
   });
   test("a position whose market waits for its result is named: it can be neither sold nor claimed", async () => {

@@ -132,8 +132,8 @@ describe("market read tools", () => {
       ),
     ).toBe(true);
     expect(structured<{ display: Record<string, unknown> }>(r).display).toMatchObject({
-      total: "62.72 USDG",
-      fee: "0.312 USDG",
+      total: "62.72 USDC",
+      fee: "0.312 USDC",
       averagePrice: "0.6241",
       impliedChanceAfter: ["0.3720", "0.6280"],
     });

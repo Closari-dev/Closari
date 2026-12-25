@@ -57,6 +57,8 @@ export type DiscoveryOptions = {
   /** Stocks that are watched whatever the logs say (TOKENS). */
   watched?: readonly Address[];
   initialSpan?: bigint;
+  /** Addresses in one request for logs. */
+  maxAddresses?: number;
   log?: Logger;
   sleep?: (ms: number) => Promise<void>;
 };

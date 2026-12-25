@@ -3,10 +3,9 @@
 // the price is 0.5% away from its last round, or 24 hours after it. So this says what to compare, and a person decides.
 //
 //   RPC_URL=<rpc> bun run apps/keeper/scripts/feed-silence.ts [NVDA TSLA PLTR]
-import { calendar, steps } from "@closari/core";
+import { calendar, chain, steps } from "@closari/core";
 import { safeErrorText } from "@closari/service";
-import { type Address, createPublicClient, http, parseAbi } from "viem";
-import ASSETS from "../../../contracts/config/assets.4663.json";
+import { createPublicClient, http, parseAbi } from "viem";
 
 /** A close settles from a round of the last 24 hours and 15 minutes: so one from before 15:45 ET is too old at the next day's bell. */
 const BEFORE_BELL_S = 900;
@@ -61,20 +60,20 @@ if (import.meta.main) {
   const abi = parseAbi([
     "function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)",
   ]);
-  const assets = ASSETS.assets as Record<string, { clFeed: string } | undefined>;
-  const tickers = process.argv.length > 2 ? process.argv.slice(2) : ["NVDA", "TSLA", "PLTR"];
+  const all = chain.LAUNCH_STOCKS.map((s) => s.ticker);
+  const tickers = process.argv.length > 2 ? process.argv.slice(2) : all;
   const now = Math.floor(Date.now() / 1_000);
   let bad = 0;
   for (const t of tickers)
     try {
-      const feed = assets[t]?.clFeed;
+      const feed = chain.LAUNCH_STOCKS.find((s) => s.ticker === t)?.feed;
       if (!feed) {
-        console.log(`FAILED  ${t}: not in contracts/config/assets.4663.json`);
+        console.log(`FAILED  ${t}: not in LAUNCH_STOCKS (packages/core/src/chain.ts)`);
         bad++;
         continue;
       }
       const [, answer, , updatedAt] = await client.readContract({
-        address: feed as Address,
+        address: feed,
         abi,
         functionName: "latestRoundData",
       });

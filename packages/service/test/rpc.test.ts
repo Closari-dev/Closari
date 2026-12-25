@@ -1,5 +1,6 @@
-// Against a node that behaves as the two RPCs of chain 4663 were measured to: a plan of ten blocks, a pool with nodes that are
-// behind, and state that is forgotten.
+// Against a node that behaves as public RPCs were measured to in December 2026: a plan of ten blocks, a pool with nodes that are
+// behind, state that is forgotten, few addresses in a request for logs, and a limit of requests a second that counts each one
+// in a batch (Base).
 import { afterEach, describe, expect, test } from "bun:test";
 import { type Address, createPublicClient, type PublicClient, parseAbiItem } from "viem";
 import {
@@ -9,6 +10,8 @@ import {
   headsOf,
   isNodeBehind,
   isPagingError,
+  isRateLimited,
+  isStateUnavailable,
   type LogFilter,
   LogPager,
   probeArchive,
@@ -186,7 +189,7 @@ describe("old state from the second RPC", () => {
     const { client } = await connectRead({ rpcUrl: now.url, rpcUrl2: old.url, rpcBatchSize: 100 });
     await expect(token(client, 500n)).rejects.toThrow();
     expect(old.asked.has("eth_getBalance")).toBe(false);
-    old.chainId = 4663;
+    old.chainId = 8453;
     now.broken = true;
     await expect(token(client, 500n)).rejects.toThrow();
     expect(old.asked.has("eth_getBalance")).toBe(false);
@@ -212,4 +215,113 @@ describe("old state from the second RPC", () => {
     t = 120_000;
     expect(await heads()).toEqual({ primary: 1_100n, secondary: null, secondaryDown: true });
   });
+});
+
+describe("few addresses in one request, and none refused", () => {
+  const at = (n: number) => contractAt(0x1000 + n);
+  test("a long list is asked in parts; what the first logs name is asked in the same page", async () => {
+    const r = rpc({ logAddresses: 10, events: [950n] });
+    let given: number | undefined;
+    const pager = new LogPager({
+      getLogs: logsOf(r),
+      filters: [CORE],
+      follow: (logs) => {
+        given = logs.length;
+        return [
+          { name: "markets", address: Array.from({ length: 23 }, (_, i) => at(i)), events: [EV] },
+        ];
+      },
+    });
+    const page = await pager.page(900n, 1_000n);
+    // One request for the core contracts and three for 23 markets; the fake finds the event for each.
+    expect([r.count.eth_getLogs, given, page.logs.length]).toEqual([4, 1, 4]);
+  });
+
+  test("an empty list of addresses asks nothing: a node would take it for any address", async () => {
+    const r = rpc({ logAddresses: 10 });
+    const pager = new LogPager({
+      getLogs: logsOf(r),
+      filters: [CORE],
+      follow: () => [{ name: "markets", address: [], events: [EV] }],
+    });
+    await pager.page(900n, 1_000n);
+    expect(r.count.eth_getLogs).toBe(1);
+  });
+
+  test("a request that no smaller range can cure fails at once and keeps the span", async () => {
+    const r = rpc({ logAddresses: 10 });
+    for (const [filter, maxAddresses] of [
+      [MARKETS, 10],
+      [{ ...CORE, address: Array.from({ length: 11 }, (_, i) => at(i)) }, 100],
+    ] as const) {
+      const pager = new LogPager({
+        getLogs: logsOf(r),
+        filters: [filter],
+        maxAddresses,
+        initialSpan: 50n,
+        sleep: async () => expect.unreachable(),
+      });
+      expect(isPagingError(await errorOf(pager.page(900n, 1_000n)))).toBe(false);
+      expect(pager.span).toBe(50n);
+    }
+  });
+
+  test("a part that fails fails the whole page: a missing part is never taken for no events", async () => {
+    const r = rpc({ events: [950n] });
+    const whole = logsOf(r);
+    let n = 0;
+    const pager = new LogPager({
+      getLogs: (q, signal) =>
+        ++n === 3 ? Promise.reject(new Error("connection refused")) : whole(q, signal),
+      filters: [CORE],
+      follow: () => [
+        { name: "markets", address: Array.from({ length: 30 }, (_, i) => at(i)), events: [EV] },
+      ],
+    });
+    await expect(pager.page(900n, 1_000n)).rejects.toThrow("connection refused");
+  });
+});
+
+describe("a limit of requests a second that counts each one in a batch", () => {
+  const client = (r: FakeRpc, impatient = false) =>
+    createPublicClient({
+      transport: rpcHttp(r.url, { batchSize: 100, retryCount: 0, impatient, limitPauseMs: 1_000 }),
+    });
+  test("the refused ones are asked again, until all have an answer", async () => {
+    const r = rpc({ perSecond: 25 });
+    const c = client(r);
+    const all = await Promise.all(
+      Array.from({ length: 60 }, () => c.getBalance({ address: FACTORY })),
+    );
+    expect(all).toHaveLength(60);
+  }, 20_000);
+
+  test("who has a pace of its own hears of it at once; it is no paging error", async () => {
+    const r = rpc({ perSecond: 0 });
+    const t0 = performance.now();
+    const e = await errorOf(client(r, true).getBalance({ address: FACTORY }));
+    expect([isRateLimited(e), isPagingError(e), performance.now() - t0 < 900]).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(
+      isRateLimited(
+        await errorOf(
+          client(rpc({ logSpan: 1n }), true).request({
+            method: "eth_getLogs",
+            params: [{ fromBlock: "0x1", toBlock: "0x9" }],
+          }),
+        ),
+      ),
+    ).toBe(false);
+  });
+});
+
+test("a provider that wants a token for old state has none for us: the other one is asked", async () => {
+  const { BaseError } = await import("viem");
+  const e = new BaseError("RPC Request failed.", {
+    details: "Archive requests require a personal token. Get one at: https://rpc.example",
+  });
+  expect(isStateUnavailable(e)).toBe(true);
 });

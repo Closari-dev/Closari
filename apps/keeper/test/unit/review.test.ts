@@ -371,13 +371,13 @@ describe("I4: gas is kept back for settling", () => {
     expect(k.calls()).toContain("processQueue");
   }, 30_000);
 
-  test("the default on chain 4663 is a day of five stocks at MAX_FEE_GWEI", async () => {
+  test("the default on chain 8453 is a day of five stocks at MAX_FEE_GWEI", async () => {
     for (const [gwei, reserve] of [
       ["1", 5n * 10n ** 16n],
       ["3", 15n * 10n ** 16n],
     ] as const) {
       const c = new StubChain();
-      c.chainId = 4663;
+      c.chainId = 8453;
       c.now = -600;
       c.balance = reserve - 1n;
       const env = { RPC_URL_SECONDARY: c.secondaryUrl, START_BLOCK: "1", MAX_FEE_GWEI: gwei };

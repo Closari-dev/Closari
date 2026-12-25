@@ -1,6 +1,7 @@
 import { calendar } from "@closari/core";
 import { z } from "zod";
 import { ApiError } from "../errors.ts";
+import { stockAddresses } from "./encode.ts";
 import { ok, proc } from "./registry.ts";
 import { zDay } from "./schemas.ts";
 
@@ -17,6 +18,8 @@ export const settlementsGet = proc({
     const sql = ctx.deps.sql;
     const [r] = await sql<
       {
+        token: Buffer;
+        stock_token: Buffer | null;
         bundle: Record<string, unknown> | string;
         level: number;
         verify_ok: boolean;
@@ -25,7 +28,7 @@ export const settlementsGet = proc({
         built_block: string;
       }[]
     >`
-      select pb.bundle, pb.level, pb.verify_ok, pb.recompute_ok, pb.rpc, pb.built_block::text
+      select pb.token, a.stock_token, pb.bundle, pb.level, pb.verify_ok, pb.recompute_ok, pb.rpc, pb.built_block::text
       from proof_bundles pb join assets a on a.token = pb.token
       where upper(a.ticker) = ${ticker.toUpperCase()} and pb.day_id = ${date}`;
     if (!r) throw new ApiError("NOT_FOUND", { ticker, date: calendar.isoOf(date) });
@@ -35,6 +38,7 @@ export const settlementsGet = proc({
     >;
     return ok(ctx, {
       ...bundle,
+      ...stockAddresses(r.token, r.stock_token),
       summary: {
         level: r.level,
         verifyOk: r.verify_ok,

@@ -3,12 +3,14 @@ import { withErrors } from "@closari/service";
 import {
   type Abi,
   type Address,
+  BaseError,
   createWalletClient,
   encodeFunctionData,
   type Hex,
   http,
   keccak256,
   type PublicClient,
+  RpcRequestError,
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -46,12 +48,20 @@ export class FeeCapError extends Error {
 }
 
 const GWEI = 1_000_000_000n;
+/** Base includes a transaction within a second or two. One that is still out after this long is the chain's to count. */
+export const NONCE_KEPT_MS = 20_000;
+/** The node read the transaction and said no. */
+const answered = (e: unknown): boolean =>
+  e instanceof BaseError && e.walk((x) => x instanceof RpcRequestError) !== null;
 
 /** The relayer's transactions (spec §8.4 step 7): simulated from the relayer, the gas limit with its margin and never
  *  above the ceiling, the fee cap, the pending nonce. `prepare` signs locally so the hash is known (and stored) before
  *  the broadcast. The key stays inside the wallet client: it is never stored on this object, logged or returned. */
 export class TxSender {
   readonly address: Address;
+  /** The nonce after the last one sent, for a moment: on a chain without a public list of pending transactions (Base) a node
+   *  may not count a transaction that waits at the sequencer, and may be some blocks behind. */
+  private next: { nonce: number; until: number } | null = null;
   private readonly wallet: WalletClient;
   private readonly o: {
     client: PublicClient;
@@ -106,7 +116,9 @@ export class TxSender {
     const maxPriorityFeePerGas =
       // biome-ignore lint/complexity/useMathMinMax: bigints
       fees.maxPriorityFeePerGas < maxFeePerGas ? fees.maxPriorityFeePerGas : maxFeePerGas;
-    const nonce = await c.getTransactionCount({ address: this.address, blockTag: "pending" });
+    const counted = await c.getTransactionCount({ address: this.address, blockTag: "pending" });
+    const mine = this.next && Date.now() < this.next.until ? this.next.nonce : 0;
+    const nonce = Math.max(counted, mine);
     const raw = await this.wallet.signTransaction({
       account: this.wallet.account,
       chain: c.chain,
@@ -121,7 +133,18 @@ export class TxSender {
     return { hash: keccak256(raw), raw, nonce, gas, maxFeePerGas, reserveWei: gas * maxFeePerGas };
   }
 
-  broadcast(p: Prepared): Promise<Hex> {
-    return this.o.client.sendRawTransaction({ serializedTransaction: p.raw });
+  /** A send whose answer was lost may have arrived, so its nonce counts as used too; one that a node refused does not. After
+   *  NONCE_KEPT_MS the chain knows better. */
+  async broadcast(p: Prepared): Promise<Hex> {
+    const used = { nonce: p.nonce + 1, until: Date.now() + NONCE_KEPT_MS };
+    try {
+      const hash = await this.o.client.sendRawTransaction({ serializedTransaction: p.raw });
+      this.next = used;
+      return hash;
+    } catch (e) {
+      if (answered(e)) this.next = null;
+      else this.next = used;
+      throw e;
+    }
   }
 }

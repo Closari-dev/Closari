@@ -73,8 +73,8 @@ describe("closari_build_trade", () => {
     expect(sc.data.direct.gas).toBe(BUILD_EIP3009.direct.gas);
     expect(sc.data.intentId).toBe(BUILD_EIP3009.intentId);
     expect(sc.display).toMatchObject({
-      limit: "63.03 USDG",
-      total: "62.72 USDG",
+      limit: "63.03 USDC",
+      total: "62.72 USDC",
       deadline: isoTime(Number(INTENT.deadline)),
     });
     expect(sc.nextSteps[0]).toContain("Sign typedData");
@@ -449,7 +449,7 @@ describe("closari_build_claim", () => {
     });
     const sc = structured<{ data: { calls: unknown[] }; display: { total: string } }>(one);
     expect(sc.data.calls.length).toBe(1);
-    expect(sc.display.total).toBe("0.005000 USDG");
+    expect(sc.display.total).toBe("0.005000 USDC");
     await s.close();
   });
   test("nothing to claim", async () => {

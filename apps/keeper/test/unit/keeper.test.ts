@@ -270,13 +270,13 @@ describe("mock rounds", () => {
   const given = { rounds: new MockRounds() };
 
   test("a keeper with mock rounds refuses to start on any chain but anvil's", async () => {
-    for (const refused of [start(mock, {}, 4663), start({}, given, 4663)]) {
+    for (const refused of [start(mock, {}, 8453), start({}, given, 8453)]) {
       const e = await refused.then(
         () => null,
         (x: unknown) => x,
       );
       expect(e).toBeInstanceOf(ConfigError);
-      expect((e as Error).message).toMatch(/MOCK_ROUNDS.*4663/);
+      expect((e as Error).message).toMatch(/MOCK_ROUNDS.*8453/);
     }
   });
 

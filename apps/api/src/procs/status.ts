@@ -1,10 +1,11 @@
 import { calendar, settlement } from "@closari/core";
-import { getApiState, getState, schemaVersion, toAddress, tsParam } from "@closari/db";
+import { getApiState, getState, schemaVersion, tsParam } from "@closari/db";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
 import { healthOf } from "../health.ts";
 import { monitorRuns } from "../monitor-watch.ts";
 import { RELAY_COUNTED } from "../trade/relay.ts";
+import { stockAddresses } from "./encode.ts";
 import { ok, proc } from "./registry.ts";
 
 /** Recently resolved alerts listed at most. */
@@ -55,6 +56,7 @@ export const statusGet = proc({
     const settle = await sql<
       {
         token: Buffer;
+        stock_token: Buffer | null;
         ticker: string | null;
         day_id: number;
         final: boolean;
@@ -73,7 +75,7 @@ export const statusGet = proc({
         select l.token, l.day_id from listings l left join calendar_days c on c.day_id = l.day_id
         where coalesce(l.close_ts, c.close_ts) <= ${tsParam(sql, cursorTs ?? ctx.deps.now())}
       )
-      select d.token, a.ticker, d.day_id, coalesce(s.final, false) as final, coalesce(s.day_void, 0) as day_void,
+      select d.token, a.stock_token, a.ticker, d.day_id, coalesce(s.final, false) as final, coalesce(s.day_void, 0) as day_void,
         (extract(epoch from l.close_ts) - extract(epoch from s.updated_at))::int as age,
         pb.level, pb.verify_ok, pb.recompute_ok,
         exists (select 1 from markets m where m.token = d.token and m.day_id = d.day_id and m.state = 0) as trading,
@@ -132,7 +134,7 @@ export const statusGet = proc({
         resolved7d: resolved.map(map),
       },
       settlement: settle.map((s) => ({
-        token: toAddress(s.token),
+        ...stockAddresses(s.token, s.stock_token),
         ticker: s.ticker,
         date: calendar.isoOf(s.day_id),
         final: s.final,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Market, MarketDetail, Quote } from "../api/types.ts";
-import { FIELD, plural, WAITING } from "../copy.ts";
+import { FIELD, plural, STOCK_ADDRESSES, WAITING } from "../copy.ts";
 import { chance, fromBase, isoTime, toBase, usdg } from "../units.ts";
 import { defineTool, nowOf, READ, zAddress, zAmount, zDate, zOutcome, zSide } from "./define.ts";
 
@@ -20,6 +20,7 @@ function stateText(m: MarketDetail, now: number): string {
 export const marketDisplay = (m: Market, now: number) => ({
   address: m.address,
   ticker: m.ticker,
+  ...(m.tokenIsView ? { stock: STOCK_ADDRESSES(m.stockToken ?? "", m.token) } : {}),
   kind: m.kind,
   state: m.state,
   openForTrading: openForTrading(m, now),

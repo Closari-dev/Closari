@@ -41,7 +41,7 @@ export type MonitorInput = {
   marketMissing: boolean;
   /** A claim was not paid, because it would have taken the wallet below the reserve. */
   claimsWait: boolean;
-  /** The base fee of the newest block: what a unit of gas costs on chain 4663. */
+  /** The base fee of the newest block: what a unit of gas costs, but for a tip of about a tenth of it. */
   gasPrice: bigint;
   /** One market of a day ended in its tie band. Called on every run; `key` names the token and the day. */
   oneTie: (key: string, fields: Record<string, unknown>) => void;

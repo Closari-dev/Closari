@@ -61,7 +61,7 @@ export function weekChain(
   c.days.clear();
   c.logs.length = 0;
   c.now = start - CLOSE;
-  c.chainId = 4663;
+  c.chainId = 8453;
   c.baseFee = 20_000_000n; // 0.02 gwei
   c.balance = wallet;
   c.since = start - history * 86_400;

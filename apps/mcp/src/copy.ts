@@ -6,7 +6,7 @@ import type { ApiCode, McpCode } from "./api/client.ts";
 export const RULE_TEXT: string = settlement.CLOSE_RULE_TEXT;
 
 export const SERVER_INSTRUCTIONS =
-  "Closari lists daily yes/no and range markets on where Robinhood Chain stock tokens close, priced by an automated market maker and settled in USDC. Trading in a day's markets ends when the US market opens on that day (9:30 ET); from then until the result after the close, shares can be neither sold nor claimed. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. Amounts in tool inputs are whole units (shares or USDC, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
+  "Closari lists daily yes/no and range markets on where the stock tokens on Base close, priced by an automated market maker and settled in USDC. Trading in a day's markets ends when the US market opens on that day (9:30 ET); from then until the result after the close, shares can be neither sold nor claimed. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. Amounts in tool inputs are whole units (shares or USDC, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
 
 export const MCP_MESSAGES: Record<McpCode, string> = {
   API_UNREACHABLE: "The Closari API could not be reached.",
@@ -276,7 +276,7 @@ export const FIELD = {
     "Number of shares in whole shares, for example 2 or 0.5 (up to 6 decimals). A winning share pays 1 USDC. Markets can be small: closari_quote shows how far a trade moves the price",
   side: "buy or sell (default buy)",
   maxTotal: "Buys only: the most USDC to pay including the fee, in whole USDC (for example 1.25)",
-  minNet: "Sells only: the least USDC to receive after the fee, in whole USDG",
+  minNet: "Sells only: the least USDC to receive after the fee, in whole USDC",
   slippageBps: "Allowed price move in basis points when no limit is given, 0 to 500 (default 50)",
   deadline:
     "Unix seconds after which the trade cannot execute; never after the halt (default 120 s from now)",
@@ -482,6 +482,10 @@ export const NEXT_STEPS = {
   nothingToClaim: "Nothing is claimable now for this account.",
   apiKey: APIKEY_USE,
 } as const;
+
+/** On Base Closari's contracts know a stock by a contract of their own, and both addresses are in the answers. */
+export const STOCK_ADDRESSES = (stockToken: string, view: string) =>
+  `The stock token is ${stockToken}. Closari's contracts read it through their own contract ${view} (the field token), which is no token: nobody can buy, hold or send it.`;
 
 /** A market between its halt and its result has the state TRADING and takes no trade. */
 export const WAITING = {

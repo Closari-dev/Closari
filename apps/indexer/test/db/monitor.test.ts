@@ -206,7 +206,7 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
     await cheap.run(ix);
     expect(await open()).toEqual([`depositCapSet:${key(700_001)}:warn`]);
     const [row] = await t.sql`select msg from alerts where code = 'depositCapSet'`;
-    expect(row?.msg).toContain("worth up to 10000 USDG");
+    expect(row?.msg).toContain("worth up to 10000 USDC");
     await event(700_002, "0", 30);
     await cheap.run(ix);
     await cheap.run(ix);

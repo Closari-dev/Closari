@@ -256,7 +256,7 @@ export const ALERT_CODES = {
     meaning:
       "The multiplier of a stock token has changed since an unsettled day of the stock was listed. The issuer can do that at any time, in the middle of a session and without announcing it on the chain. Our contracts compare the multiplier with the one at the listing: trading in the day's markets stops, and the settlement treats the change as a corporate action. The alert ends when the day is settled.",
     action:
-      "Look up on the stock token's page why the multiplier changed. If a payment or a split was not on the list of days that must not be listed (packages/service/src/no-list-days.ts), enter it with its source, and tell the traders what happens to the day.",
+      "Look up on the stock token's page why the multiplier changed. If a payment or a split was not on the list of days that are left out (packages/core/src/calendar/left-out.ts), enter it with its source, and tell the traders what happens to the day.",
   },
   multiplierStep: {
     severity: "info",
@@ -269,9 +269,25 @@ export const ALERT_CODES = {
     severity: "warn",
     raisedBy: ["monitor"],
     meaning:
-      "A session of a listed stock is known beforehand to be void: the company pays its dividend on it, or it is the eve or the day of a split (packages/service/src/no-list-days.ts). Our keeper does not list it, but anybody else can, from the bell of the trading day before on.",
+      "A day of a listed stock is on the list of days that are left out (packages/core/src/calendar/left-out.ts): the company pays its dividend on it, or it is the eve or the day of a split. The keeper does not list it, but the factory still takes it from anybody, from the bell of the trading day before on. The alert comes every day, and every hour in the last day, until the factory shows the skip.",
     action:
       "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the time in the alert. If the day is listed already, it cannot be skipped any more: tell the traders that it will be void.",
+  },
+  leftOutOpen: {
+    severity: "info",
+    raisedBy: ["monitor"],
+    meaning:
+      "The list of days that are left out has no date for something that will come, such as a company's next dividend payment. The alert comes once a week.",
+    action:
+      "Look at the source in the alert whether the company has named the day, and enter it in packages/core/src/calendar/left-out.ts with its source.",
+  },
+  leftOutIncomplete: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "A stock token's multiplier changed, or its price was paused, on a day that is not on the list of days that are left out. So the list lacks something, and a day like this one could be listed again.",
+    action:
+      "Find out why it happened (the issuer's page and the company's news), enter such days in packages/core/src/calendar/left-out.ts, and deploy the keeper and the indexer with it.",
   },
   stockMismatch: {
     severity: "critical",

@@ -1,4 +1,4 @@
-import { settlement, steps } from "@closari/core";
+import { type leftOut, settlement, steps } from "@closari/core";
 import {
   type AlertSink,
   byView,
@@ -10,7 +10,7 @@ import {
   discoverContracts,
   jsonLogger,
   type Logger,
-  type NoListDay,
+  leftOutOf,
   rawGetLogs,
   safeErrorText,
   TICK_FAIL_ALERT,
@@ -75,8 +75,8 @@ export type KeeperOptions = {
   now?: () => number;
   /** The known ex-days (default those of the chain, from @closari/core). */
   exDays?: readonly steps.ExDay[];
-  /** The days that must not be listed (default NO_LIST_DAYS of @closari/service). */
-  noListDays?: readonly NoListDay[];
+  /** The days that are left out (default those of the chain, from @closari/core). */
+  leftOut?: leftOut.LeftOutLists;
   /** Stands in for fetch in the calls to HEARTBEAT_URL. */
   heartbeatFetch?: typeof fetch;
 };
@@ -134,8 +134,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const oneTies = new Set<string>();
   /** Days that are left out for good, and were logged as such. */
   const heldFor = new Set<string>();
-  /** The last block whose multiplier changes were told. */
-  let multipliersTold: bigint | null = null;
+  /** The changes of a multiplier that were told. A block can be read more than once. */
+  const multipliersTold = new Set<string>();
   /** Days whose wait for the feeds was logged. */
   const waited = new Set<number>();
   const doneDays = new Set<string>();
@@ -239,7 +239,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         oldDays: old.found.values(),
         exDays: byView(opts.exDays ?? steps.exDaysOf(clients.chainId), stocks.known),
         stocks: stocks.known,
-        noListDays: opts.noListDays,
+        leftOut: opts.leftOut ?? leftOutOf(clients.chainId),
       },
       head,
     );
@@ -305,10 +305,14 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   /** Says once for each day why it is left out. */
   const sayHeldBack = (s: Snapshot) => {
     for (const { token, dayId, step, hold } of heldBack(s, rules)) {
-      if (hold?.by === "noList" && !heldFor.has(`${token}:${dayId}`)) {
+      if (hold?.by === "leftOut" && !heldFor.has(`${token}:${dayId}`)) {
         heldFor.add(`${token}:${dayId}`);
         // The monitor asks the guardian for the skip (daySkipNeeded).
-        log("info", "the day is not listed: it is known to be void", { token, dayId, ...hold.day });
+        log("info", "the day is not listed: it is on the list of days that are left out", {
+          token,
+          dayId,
+          ...hold.day,
+        });
       }
       if (hold?.by === "feed")
         alerts.raise(
@@ -341,13 +345,14 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
 
   /** A change of a multiplier since the keeper started, by the token's own event. */
   const sayMultipliers = (since: bigint) => {
-    const from = multipliersTold ?? since;
     for (const [token, all] of discovery.multiplierSteps)
       for (const step of all) {
-        if (step.block <= from) continue;
+        const key = `${token}:${step.block}`;
+        if (step.block <= since || multipliersTold.has(key)) continue;
+        multipliersTold.add(key);
         alerts.raise(
           "multiplierChanged",
-          `${token}:${step.block}`,
+          key,
           "a stock token's multiplier has changed: a day that was listed before it is not what it was",
           {
             token,
@@ -360,7 +365,6 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
           { once: true },
         );
       }
-    if (discovery.cursor > from) multipliersTold = discovery.cursor;
   };
 
   /** Reads the event logs as far as they come in time. Returns whether all of them up to `head` are known. */

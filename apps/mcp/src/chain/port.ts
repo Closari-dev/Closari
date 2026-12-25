@@ -8,6 +8,7 @@ import {
   isPagingError,
   type LogQuery,
   revertName,
+  rpcHttp,
   withErrors,
 } from "@closari/service";
 import {
@@ -98,6 +99,15 @@ export function viemPort(rpcUrl: string, o: { timeoutMs?: number } = {}): ChainP
   const client = createPublicClient({
     transport: http(rpcUrl, { retryCount: 1, retryDelay: 100, timeout: o.timeoutMs ?? 10_000 }),
   });
+  // Event logs go with a proof of how far the node is: some public RPCs answer for a range that they have not reached yet.
+  const logClient = createPublicClient({
+    transport: rpcHttp(rpcUrl, {
+      batchSize: 1,
+      retryCount: 1,
+      impatient: true,
+      timeoutMs: o.timeoutMs,
+    }),
+  });
   return {
     getBlock: () =>
       guard(async () => {
@@ -126,7 +136,7 @@ export function viemPort(rpcUrl: string, o: { timeoutMs?: number } = {}): ChainP
         toBlock: numberToHex(q.toBlock),
       };
       try {
-        const raw = (await client.request({
+        const raw = (await logClient.request({
           method: "eth_getLogs",
           params: [params as never],
         })) as RpcLog[];

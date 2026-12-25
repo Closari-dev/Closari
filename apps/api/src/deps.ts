@@ -100,7 +100,11 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   const log = opts.log ?? jsonLogger();
   const h = openDb(cfg.databaseUrl, { max: 10, app: "closari-api" });
   await checkSchema(h.sql);
-  const rc = await connectRead({ rpcUrl: cfg.rpcUrl, rpcBatchSize: cfg.rpcBatchSize });
+  const rc = await connectRead({
+    rpcUrl: cfg.rpcUrl,
+    rpcBatchSize: cfg.rpcBatchSize,
+    impatient: true,
+  });
   assertLiveSettings(cfg, rc.chainId);
   const contracts = await discoverAll(rc.client, cfg.factory);
   const once = createPublicClient({

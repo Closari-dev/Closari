@@ -4,7 +4,7 @@ import { healthOf } from "../../src/health.ts";
 const NOW = 1_798_000_000;
 const well = {
   now: NOW,
-  chainId: 4663,
+  chainId: 8453,
   headAt: NOW - 1,
   indexedAt: NOW - 2,
   runs: { checks: NOW - 10, timelock: NOW - 20 },

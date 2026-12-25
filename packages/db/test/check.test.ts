@@ -6,7 +6,7 @@ import { noPg, ownedDatabase } from "../src/testing.ts";
 describe.skipIf(noPg())("checkDatabase", () => {
   let t: Awaited<ReturnType<typeof ownedDatabase>>;
   const FACTORY = `0x${"0F".repeat(20)}` as const;
-  const deployment = { chainId: 4663, factory: FACTORY, startBlock: 900n };
+  const deployment = { chainId: 8453, factory: FACTORY, startBlock: 900n };
   const run = async (o: Partial<Parameters<typeof checkDatabase>[1]> = {}) => {
     const lines: string[] = [];
     const service = o.service ?? "indexer";
@@ -76,9 +76,9 @@ describe.skipIf(noPg())("checkDatabase", () => {
     await t.sql`insert into indexer_meta (id, chain_id, factory, start_block, schema_version, contracts)
       values (1, 31337, ${Buffer.from("0e".repeat(20), "hex")}::bytea, 7, 3, '{}')`;
     expect((await run()).missing[0]).toEndWith(
-      `it is of chain 31337, not 4663; it is of factory 0x${"0e".repeat(20)}; it starts at block 7, not 900`,
+      `it is of chain 31337, not 8453; it is of factory 0x${"0e".repeat(20)}; it starts at block 7, not 900`,
     );
-    await t.sql`update indexer_meta set chain_id = 4663, start_block = 900,
+    await t.sql`update indexer_meta set chain_id = 8453, start_block = 900,
       factory = ${Buffer.from("0f".repeat(20), "hex")}::bytea`;
     for (const service of both) expect((await run({ service })).code).toBe(0);
   });

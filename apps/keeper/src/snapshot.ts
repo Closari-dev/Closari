@@ -1,5 +1,5 @@
-import { calendar, settlement, steps } from "@closari/core";
-import { type Contracts, changeBps, limiter, type NoListDay, noListDay } from "@closari/service";
+import { calendar, leftOut, settlement, steps } from "@closari/core";
+import { type Contracts, changeBps, limiter } from "@closari/service";
 import type { Address, PublicClient } from "viem";
 import {
   aggregatorAbi,
@@ -58,10 +58,10 @@ export type Candidate = {
   /** Why the keeper leaves the day out for now, or for good. */
   hold?: Hold | null;
 };
-/** `noList`: the day is known to be void. `unknownStock`: what the address stands for is not known. `feed`: the multiplier has
+/** `leftOut`: the day is on core's list of days that are left out. `unknownStock`: what the address stands for is not known. `feed`: the multiplier has
  *  changed by more than the feed's own step, and the feed has not written since, so the day would get an old reference. */
 export type Hold =
-  | { by: "noList"; day: NoListDay }
+  | { by: "leftOut"; day: leftOut.LeftOutDay }
   | { by: "unknownStock" }
   | { by: "feed"; at: number; changeBps: number };
 export type Snapshot = {
@@ -116,8 +116,8 @@ export type SnapshotCtx = {
   exDays?: readonly steps.ExDay[];
   /** Address of our contracts → stock token. */
   stocks: ReadonlyMap<Address, Address>;
-  /** The days that must not be listed (default NO_LIST_DAYS). */
-  noListDays?: readonly NoListDay[];
+  /** The days that are left out (default: none; keeper.ts gives those of the chain). */
+  leftOut?: leftOut.LeftOutLists;
 };
 
 export const newCache = (): SnapshotCache => ({
@@ -303,7 +303,7 @@ export async function takeSnapshot(
         const stock = ctx.stocks.get(u.token);
         u.forStep =
           steps.heldForStep(u, await stateOf(u.token), ctx.exDays) ||
-          (stock !== undefined && noListDay(stock, u.dayId, ctx.noListDays) !== null);
+          (stock !== undefined && leftOut.leftOut(stock, u.dayId, ctx.leftOut) !== null);
       }),
   ]);
   days.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
@@ -358,8 +358,8 @@ async function holdOf(
 ): Promise<Hold | null> {
   const stock = ctx.stocks.get(c.token);
   if (!stock) return { by: "unknownStock" };
-  const day = noListDay(stock, c.dayId, ctx.noListDays);
-  if (day) return { by: "noList", day };
+  const day = leftOut.leftOut(stock, c.dayId, ctx.leftOut);
+  if (day) return { by: "leftOut", day };
   const step = ctx.discovery.multiplierSteps
     .get(stock)
     ?.filter((s) => s.at <= now)

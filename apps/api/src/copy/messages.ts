@@ -25,7 +25,7 @@ export const ERROR_MESSAGES = {
     "This trade is too small to be relayed. Make it larger, or send the transaction directly.",
   RELAY_DUPLICATE: "This intent was already relayed.",
   RELAY_OWNER_CONTRACT:
-    "This account holds code (a contract or a delegated account), so it is not relayed. Send the transaction directly.",
+    "This account holds code (a smart wallet or a delegated account), so a signed purchase may fail and is not relayed. Buy with an ordinary transaction instead: build the trade with mode direct.",
   RELAY_GAS_LIMIT:
     "This trade needs more gas than the relayer allows. Send the transaction directly.",
   RELAY_FEE_CAP:

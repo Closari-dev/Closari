@@ -1,7 +1,7 @@
 // Is a dividend or split step of a listed stock ahead? A day that is listed before it will be void, and anybody can list
 // one, so the guardian has to hear of it while there is time to skip the day.
-import { calendar, steps } from "@closari/core";
-import { LIVE_CHAIN_ID, NO_LIST_DAYS, type NoListDay, noListDay } from "@closari/service";
+import { calendar, leftOut, steps } from "@closari/core";
+import { LIVE_CHAIN_ID } from "@closari/service";
 import type { Address } from "viem";
 import type { Finding } from "../context.ts";
 import type { SessionToken } from "./next-listing.ts";
@@ -60,24 +60,26 @@ export function listAgeFindings(
   return out;
 }
 
-/** A session that is known to be void before anybody trades in it has to be skipped by the guardian, because anybody can list it
- *  from the bell before on. Said once from eight days before, and every hour in the last day before that bell. */
-export function noListFindings(
+/** A day that is left out has to be skipped by the guardian too, because anybody can list it from the bell before on. Said once a
+ *  day from eight days before, and every hour in the last day before that bell, until the factory's own event shows the skip. */
+export function skipFindings(
   rows: SessionToken[],
   views: ReadonlyMap<Address, Address>,
   now: number,
-  days: readonly NoListDay[] = NO_LIST_DAYS,
+  lists: leftOut.LeftOutLists,
 ): Finding[] {
   return rows.flatMap((r) => {
-    const why = noListDay(views.get(r.token) ?? r.token, r.dayId, days);
+    const why = leftOut.leftOut(views.get(r.token) ?? r.token, r.dayId, lists);
     if (!why || r.skipped || now >= r.openTs) return [];
+    const urgent = r.listed || now >= r.prevCloseTs - URGENT;
+    const key = `daySkipNeeded:${r.token}:${r.dayId}`;
     return [
       {
         code: "daySkipNeeded",
-        key: `daySkipNeeded:${r.token}:${r.dayId}`,
+        key: urgent ? key : `${key}:${Math.floor(now / 86_400)}`,
         msg: r.listed
-          ? `${r.ticker}'s day ${why.day} is listed although it is known for a void (${why.reason})`
-          : `${r.ticker}'s day ${why.day} must not be listed (${why.reason}) and is not skipped: anybody can list it from the bell of the trading day before on`,
+          ? `${r.ticker}'s day ${why.day} is listed although it is on the list of days that are left out (${why.reason})`
+          : `${r.ticker}'s day ${why.day} is left out (${why.reason}) and not skipped on the factory: anybody can list it from the bell of the trading day before on`,
         detail: {
           token: r.token,
           ticker: r.ticker,
@@ -87,10 +89,29 @@ export function noListFindings(
           source: why.source,
           skipBefore: new Date(r.prevCloseTs * 1_000).toISOString(),
         },
-        once: !r.listed && now < r.prevCloseTs - URGENT,
+        once: !urgent,
       },
     ];
   });
+}
+
+/** What the list of left-out days does not know yet, for the listed stocks: a line a week until somebody has looked it up. */
+export function openQuestionFindings(
+  listed: readonly { token: Address; ticker: string }[],
+  now: number,
+  lists: leftOut.LeftOutLists,
+): Finding[] {
+  const today = Math.floor(now / 86_400);
+  return leftOut
+    .openQuestions(today, lists)
+    .filter((q) => listed.some((l) => l.ticker === q.ticker))
+    .map((q) => ({
+      code: "leftOutOpen",
+      key: `leftOutOpen:${q.ticker}:${q.reason}:${Math.floor(today / 7)}`,
+      msg: `the next ${q.reason} of ${q.ticker} has no date in the list of days that are left out: ${q.note}`,
+      detail: { ticker: q.ticker, reason: q.reason, since: q.since, source: q.source },
+      once: true,
+    }));
 }
 
 /** The states read from the tokens; null: this one did not answer. */

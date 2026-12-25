@@ -186,7 +186,7 @@ export class TxSender {
     p.versions.push(version);
     this.pending = p;
     try {
-      p.taken = await this.broadcast(version);
+      p.taken = (await this.broadcast(version)).taken;
     } catch (e) {
       this.pending = null;
       if (says(e, NONCE_USED)) this.floor = Math.max(this.floor, nonce + 1);
@@ -240,7 +240,7 @@ export class TxSender {
       if (!(await this.replace(p))) return null;
     } else if (last && !p.taken) {
       try {
-        p.taken = await this.broadcast(last);
+        p.taken = (await this.broadcast(last)).taken;
       } catch (e) {
         this.d.log("warn", "a keeper transaction never arrived", {
           nonce: p.nonce,
@@ -284,7 +284,13 @@ export class TxSender {
     }
     const version = await this.sign({ ...p, gas, fees }, p.call);
     try {
-      p.taken = await this.broadcast(version);
+      const sent = await this.broadcast(version);
+      p.taken = sent.taken;
+      // The same bytes as before, and the node has them: nothing was replaced. It is out, so the next offer is higher.
+      if (sent.had && !p.occupied && p.versions.some((v) => v.hash === version.hash)) {
+        p.occupied = true;
+        return this.replace(p);
+      }
     } catch (e) {
       // Refused for too little: the next tick offers more. Any other refusal is not cured by a higher fee.
       if (says(e, OCCUPIED)) Object.assign(p, { fees, occupied: true });
@@ -333,20 +339,21 @@ export class TxSender {
     return new TxInFlight();
   }
 
-  /** Whether a node took it (true) or its answer was lost (false). Throws when it was refused and no node knows it. */
-  private async broadcast(v: Version): Promise<boolean> {
+  /** Whether a node took it, or its answer was lost (`taken` false). `had`: the node held these very bytes already, so they are
+   *  out. Throws when it was refused and no node knows it. */
+  private async broadcast(v: Version): Promise<{ taken: boolean; had: boolean }> {
     try {
       await this.c.sendRawTransaction({ serializedTransaction: v.raw });
-      return true;
+      return { taken: true, had: false };
     } catch (e) {
-      if (says(e, HAS_IT)) return true;
+      if (says(e, HAS_IT)) return { taken: true, had: true };
       // With two RPCs the refusal can be the second one's, after the primary took it.
       if (answered(e) && !(await this.known(v.hash))) throw e;
       this.d.log("warn", "a send was not confirmed by the node", {
         hash: v.hash,
         error: safeErrorText(e),
       });
-      return false;
+      return { taken: false, had: false };
     }
   }
 

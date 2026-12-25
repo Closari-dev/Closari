@@ -31,15 +31,15 @@ describe("units (spec D5)", () => {
     expect(fromBase(2_500_000n)).toBe("2.5");
     expect(fromBase("100000000")).toBe("100");
     expect(fromBase(1n)).toBe("0.000001");
-    expect(usdg(62_720_000n)).toBe("62.72 USDG");
-    expect(usdg("62729999")).toBe("62.72 USDG");
-    expect(usdg(9_999n)).toBe("0.009999 USDG");
-    expect(usdg(0n)).toBe("0.00 USDG");
+    expect(usdg(62_720_000n)).toBe("62.72 USDC");
+    expect(usdg("62729999")).toBe("62.72 USDC");
+    expect(usdg(9_999n)).toBe("0.009999 USDC");
+    expect(usdg(0n)).toBe("0.00 USDC");
     // A trade in a small market: 1.02 for 1.0199 would be right to the cent, and hide the fee.
-    expect(usdg(1_019_999n)).toBe("1.0199 USDG");
-    expect(usdg(2_500_000n)).toBe("2.50 USDG");
-    expect(usdg(9_999_999n)).toBe("9.9999 USDG");
-    expect(usdg(10_019_999n)).toBe("10.01 USDG");
+    expect(usdg(1_019_999n)).toBe("1.0199 USDC");
+    expect(usdg(2_500_000n)).toBe("2.50 USDC");
+    expect(usdg(9_999_999n)).toBe("9.9999 USDC");
+    expect(usdg(10_019_999n)).toBe("10.01 USDC");
     expect(chance("624100000000000000")).toBe("0.6241");
     expect(chance(10n ** 18n)).toBe("1.0000");
     expect(chance("999999999999999")).toBe("0.0009");

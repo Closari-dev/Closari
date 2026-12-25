@@ -13,7 +13,7 @@ describe("loadIndexerConfig", () => {
     const c = loadIndexerConfig(base);
     expect(c.startBlock).toBe(1n);
     expect([c.confirmations, c.reorgWindow, c.pollMs]).toEqual([0, 64, 1_000]);
-    expect([c.logSpanInitial, c.logSpanMax]).toEqual([2_000n, 100_000n]);
+    expect([c.logSpanInitial, c.logSpanMax]).toEqual([2_000n, 50_000n]);
     expect([c.rpcBatchSize, c.rpcConcurrency, c.lagAlertBlocks, c.reservedAlertBps]).toEqual([
       100, 8, 300, 3_500,
     ]);

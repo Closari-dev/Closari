@@ -60,12 +60,24 @@ type SentRow = {
   intentId: Hex;
   createdAt: number;
 };
+/** What the search for an execution needs of a Trade event. */
+type TradeFound = {
+  transactionHash: Hex | null;
+  blockNumber: bigint | null;
+  args: { shares?: bigint; isBuy?: boolean };
+};
 type Receipt = {
   status: "success" | "reverted";
   gasUsed: bigint;
   effectiveGasPrice: bigint;
   blockNumber: bigint;
+  /** Base charges for the data on its parent chain apart from the gas. */
+  l1Fee?: unknown;
 };
+/** The whole price of a transaction, in wei. */
+const paidFor = (r: Receipt): bigint =>
+  r.gasUsed * r.effectiveGasPrice +
+  (typeof r.l1Fee === "bigint" || typeof r.l1Fee === "string" ? BigInt(r.l1Fee) : 0n);
 const QUOTE_ABI = withErrors(iLMSRMarketAbi as Abi) as typeof iLMSRMarketAbi;
 const b = (h: string) => Buffer.from(h.slice(2), "hex");
 /** The relays that count as used (spec P21), the one definition behind the caps, `/v1/status` and
@@ -409,7 +421,7 @@ export class RelayService {
 
   /** Mined, reverted, or superseded (reverted because this very intent was traded in another transaction). */
   async settleReceipt(relayId: number, r: Receipt): Promise<RelayOutcome | null> {
-    const fee = r.gasUsed * r.effectiveGasPrice;
+    const fee = paidFor(r);
     if (r.status === "reverted") {
       const row = await this.sentRow(relayId);
       for (const hash of row ? await this.executions(row, r.blockNumber) : []) {
@@ -468,13 +480,17 @@ export class RelayService {
       if (!ti) return [];
       const t = intentFromJson(ti.intent);
       if (t.owner !== row.account || t.market !== row.market) return [];
-      const logs = await client.getLogs({
-        address: t.market,
-        event: TRADE_EVENT,
-        args: { owner: t.owner, outcome: t.outcome, builder: t.builder },
-        fromBlock: atBlock > SUPERSEDE_LOOKBACK_BLOCKS ? atBlock - SUPERSEDE_LOOKBACK_BLOCKS : 0n,
-        toBlock: atBlock,
-      });
+      const from = atBlock > SUPERSEDE_LOOKBACK_BLOCKS ? atBlock - SUPERSEDE_LOOKBACK_BLOCKS : 0n;
+      // Base's own public RPC serves no event logs: then the indexed trades say it.
+      const logs = await client
+        .getLogs({
+          address: t.market,
+          event: TRADE_EVENT,
+          args: { owner: t.owner, outcome: t.outcome, builder: t.builder },
+          fromBlock: from,
+          toBlock: atBlock,
+        })
+        .catch(() => this.indexedTrades(t, from, atBlock));
       const found: Hex[] = [];
       for (const l of logs) {
         const hash = l.transactionHash;
@@ -497,6 +513,29 @@ export class RelayService {
       });
       return [];
     }
+  }
+
+  /** The same trades from the database, once the indexer has reached `to`: before that a trade could be missing, and nothing is
+   *  concluded from it. */
+  private async indexedTrades(t: Intent, from: bigint, to: bigint): Promise<TradeFound[]> {
+    const { sql } = this.deps;
+    for (let i = 0; ; i++) {
+      const [c] = await sql<{ block: string }[]>`
+        select block::text from indexer_cursor where stream = 'main'`;
+      if (c && BigInt(c.block) >= to) break;
+      if (i >= 30) throw new Error("the indexer has not reached the block of the relay");
+      await Bun.sleep(1_000);
+    }
+    const rows = await sql<{ tx: Buffer; block: string; shares: string; is_buy: boolean }[]>`
+      select tx, block::text, shares::text, is_buy from trades
+      where market = ${b(t.market)} and owner = ${b(t.owner)} and outcome = ${t.outcome}
+        and block between ${from.toString()}::bigint and ${to.toString()}::bigint
+      order by block, log_index`;
+    return rows.map((r) => ({
+      transactionHash: toHex(r.tx),
+      blockNumber: BigInt(r.block),
+      args: { shares: BigInt(r.shares), isBuy: r.is_buy },
+    }));
   }
 
   /** Marks the row superseded by `hash` unless another row already claimed that transaction. One transaction, under

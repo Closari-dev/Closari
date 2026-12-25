@@ -10,7 +10,7 @@ import { DAY, SMALL, type Stack, startStack } from "../stack.ts";
 import { call } from "../support.ts";
 
 const PORT = Number(process.env.API_TRADE_TEST_RPC_PORT ?? 18602);
-/** The relayer's settings of the launch, and the price of gas on chain 4663. */
+/** The relayer's settings of the launch, and the price of gas on a quiet chain. */
 const DAILY_WEI = 500_000_000_000_000n;
 const GWEI_002 = 20_000_000n;
 const ENV = {
@@ -45,7 +45,7 @@ describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
   beforeAll(async () => {
     s = await startStack(PORT, ENV, SMALL);
     m = s.markets[0] as Address;
-    // anvil asks for a tip of 1 gwei, which is fifty times what chain 4663 asks altogether.
+    // anvil asks for a tip of 1 gwei, which is fifty times what chain 8453 asks altogether.
     Object.assign(s.deps.client as object, {
       estimateFeesPerGas: async () => ({
         maxFeePerGas: (GWEI_002 * 12n) / 10n,

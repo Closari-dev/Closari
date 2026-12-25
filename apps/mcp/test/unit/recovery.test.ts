@@ -197,7 +197,7 @@ describe("closari_build_lp_claim (D29)", () => {
     expect(sc.data.owedWithdrawal).toBe("25000000");
     expect(sc.data.receiver).toBe(OWNER);
     expect(sc.data.call).toEqual(POOL_CLAIM);
-    expect(sc.display.owed).toBe("25.00 USDG");
+    expect(sc.display.owed).toBe("25.00 USDC");
     expect(sc.nextSteps).toEqual([
       "Send the call from any account; the payout goes to the receiver.",
     ]);

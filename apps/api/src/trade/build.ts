@@ -1,7 +1,15 @@
 import { gas as gasRules, iLMSRMarketAbi, lMSRMarketAbi } from "@closari/core";
 import { jsonb, tsParam } from "@closari/db";
-import { withErrors } from "@closari/service";
-import { type Abi, type Address, encodeFunctionData, type Hex, parseAbi, toHex } from "viem";
+import { hasCode, withErrors } from "@closari/service";
+import {
+  type Abi,
+  type Address,
+  encodeFunctionData,
+  type Hex,
+  type PublicClient,
+  parseAbi,
+  toHex,
+} from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
 import { buildTurn, HEAD_MS, readsOf } from "../reads.ts";
@@ -54,6 +62,12 @@ export type BuildResult = {
 const usdgOf = (deps: ApiDeps) => deps.services.usdg as UsdgService | undefined;
 const b = (h: string) => Buffer.from(h.slice(2), "hex");
 
+/** The owner is a contract wallet, or an account that has delegated to one (EIP-7702). */
+async function hasOwnCode(client: PublicClient, owner: Address): Promise<boolean> {
+  await buildTurn(client);
+  return hasCode(client, owner);
+}
+
 /** Spec §8.4 build: quote at the pinned block, the intent and its hash, the mode, a simulation of the direct path
  *  from the owner (spec adjustment 13), the gas limit with its margin, and the stored intent. */
 export async function buildTrade(deps: ApiDeps, i: BuildInput): Promise<BuildResult> {
@@ -105,7 +119,12 @@ async function buildOnce(deps: ApiDeps, i: BuildInput): Promise<BuildResult> {
   const usdg = usdgOf(deps);
   let mode: BuildResult["mode"];
   if (i.side === "sell" || i.mode === "direct") mode = "direct";
-  else if (i.mode === "eip3009") {
+  else if (await hasOwnCode(client, i.owner)) {
+    // USDC asks an account with code whether it signed (ERC-1271), and Permit2 does too. Many such wallets answer no, and the
+    // relayer takes none of them, so they are offered the plain purchase.
+    if (i.mode !== "auto") throw new ApiError("RELAY_OWNER_CONTRACT");
+    mode = "direct";
+  } else if (i.mode === "eip3009") {
     if (!usdg?.eip3009Ready())
       throw new ApiError("BAD_REQUEST", { field: "mode", issue: "EIP-3009 is not available" });
     mode = "eip3009";

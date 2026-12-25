@@ -89,6 +89,8 @@ export function rpcHttp(
     retryCount: number;
     /** Do not wait when the RPC takes no more requests: the caller has a pace of its own. */
     impatient?: boolean;
+    /** How long one request may take (default 10 s). */
+    timeoutMs?: number;
     /** The pause after such a refusal. */
     limitPauseMs?: number;
   },
@@ -102,7 +104,11 @@ export function rpcHttp(
         await Bun.sleep(o.limitPauseMs ?? LIMIT_PAUSE_MS);
       }
   };
-  const plain = http(url, { batch: { batchSize: o.batchSize }, retryCount: 0 });
+  const plain = http(url, {
+    batch: { batchSize: o.batchSize },
+    retryCount: 0,
+    timeout: o.timeoutMs,
+  });
   return (params) => {
     const inner = plain(params);
     const ask = inner.request as Ask;

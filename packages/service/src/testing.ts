@@ -60,12 +60,18 @@ export type FakeRpc = {
   /** Whether there is code at any address, and whether old state is served. */
   deployed: boolean;
   archive: boolean;
+  /** View (lower case) → the stock token behind it, for `token()`. */
+  stocks: Record<string, string>;
   /** Whether the staking contract is deployed. On mainnet it comes long after the others. */
   staking: boolean;
   /** The most blocks that the provider's plan allows for one eth_getLogs; null: any. */
   logSpan: bigint | null;
   /** The node that answers for logs is so many blocks behind the head that the pool names. */
   behind: bigint;
+  /** The most addresses in one request for logs, and none is refused; null: any, or none. */
+  logAddresses: number | null;
+  /** The most requests a second, each one in a batch counted; null: any. */
+  perSecond: number | null;
   /** State older than so many blocks is forgotten; null: it is kept. */
   keeps: bigint | null;
   /** Blocks with an event that every filter finds. */
@@ -117,16 +123,19 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
   const started = Date.now();
   const rpc: FakeRpc = {
     url: "",
-    chainId: 4663,
+    chainId: 8453,
     head: 1_000n,
     age: 1,
     blockTime: 0,
     balance: 10n ** 18n,
     deployed: true,
     archive: true,
+    stocks: {},
     staking: true,
     logSpan: null,
     behind: 0n,
+    logAddresses: null,
+    perSecond: null,
     keeps: null,
     events: [],
     count: {},
@@ -152,6 +161,15 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
         -32600,
         `Under the Free tier plan, you can make eth_getLogs requests with up to a ${rpc.logSpan} block range.`,
       );
+    if (rpc.logAddresses !== null) {
+      const n = Array.isArray(q.address) ? q.address.length : q.address ? 1 : 0;
+      if (n === 0) throw new Refusal(-32701, "Please specify an address in your request");
+      if (n > rpc.logAddresses)
+        throw new Refusal(
+          -32602,
+          `A maximum of ${rpc.logAddresses} addresses is allowed. No limit on a dedicated node`,
+        );
+    }
     const newest = head() - rpc.behind;
     // By address the node refuses a range that it has not reached; without one it says nothing and cuts it.
     if (q.address && to > newest)
@@ -213,15 +231,23 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
         if (!rpc.staking && to?.toLowerCase() === NAMED.staking) return "0x";
         const { functionName } = decodeFunctionData({ abi: ABI, data });
         const { outputs } = getAbiItem({ abi: ABI, name: functionName }) as AbiFunction;
-        const named = NAMED[functionName];
+        const named =
+          functionName === "token" && to && rpc.stocks[to.toLowerCase()]
+            ? rpc.stocks[to.toLowerCase()]
+            : NAMED[functionName];
         return encodeAbiParameters(outputs, named ? [named] : outputs.map(zero));
       }
       default:
         throw new Error(`the fake RPC does not serve ${method}`);
     }
   };
+  let second = { at: 0, used: 0 };
   const reply = (r: Request, batch: Request[]) => {
     try {
+      const at = Math.floor(Date.now() / 1_000);
+      if (second.at !== at) second = { at, used: 0 };
+      if (rpc.perSecond !== null && ++second.used > rpc.perSecond)
+        throw new Refusal(-32007, `${rpc.perSecond}/second request limit reached`);
       return { jsonrpc: "2.0", id: r.id, result: result(r, batch) };
     } catch (e) {
       const code = e instanceof Refusal ? e.code : -32000;

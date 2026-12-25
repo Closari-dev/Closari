@@ -1,5 +1,5 @@
 // The opening weeks: one market a stock of 3 USDC each, a pool of 100 USDC, a bounty fund of 5 USDC and a keeper with 0.003 ETH, at the
-// price of gas on chain 4663 in December 2026. What a day costs, and what one transaction asks to have in the wallet.
+// price of gas on chain 8453 in December 2026. What a day costs, and what one transaction asks to have in the wallet.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   feeRouterAbi,
@@ -118,7 +118,7 @@ const alerts = () =>
     .filter((l) => l.alert && l.severity)
     .map((l) => l.alert as string);
 
-/** The node as the keeper sees it. On chain 4663 nodes suggest no tip. anvil always suggests 1 gwei, fifty times the price of gas, and
+/** The node as the keeper sees it. On chain 8453 nodes suggest no tip. anvil always suggests 1 gwei, fifty times the price of gas, and
  *  fills it in when viem asks for that (eth_fillTransaction); without that method viem works the fees out by itself. */
 const withoutTip = (rpc: string) =>
   Bun.serve({

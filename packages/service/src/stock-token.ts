@@ -1,9 +1,9 @@
 // The stock behind an address of our contracts. On Base each stock has a small view contract, and the view is "the token" in every
 // event and call of ours: it answers the multiplier and the pause. The stock token itself (NVDAc) is behind it. A view cannot be
 // bought, held or sold, so whoever sees an address must be told which of the two it is.
-import { chain, proof } from "@closari/core";
+import { chain, leftOut, proof } from "@closari/core";
 import { type Address, getAddress, type PublicClient, parseAbi, parseAbiItem } from "viem";
-import { LIVE_CHAIN_ID } from "./check.ts";
+import { CheckFailure, LIVE_CHAIN_ID } from "./check.ts";
 
 const viewAbi = parseAbi(["function token() view returns (address)"]);
 
@@ -36,7 +36,7 @@ export async function stockTokenOf(
 }
 
 /** An address stands for another stock than it should, or for none that Closari knows. */
-export class StockMismatchError extends Error {
+export class StockMismatchError extends CheckFailure {
   constructor(what: string) {
     super(`a stock's address is not what it should be: ${what}`);
     this.name = "StockMismatchError";
@@ -89,4 +89,21 @@ export async function resolveStocks(
   }
   if (problems.length) throw new StockMismatchError(problems.join("; "));
   return out;
+}
+
+/** Core's list of days that are left out, for one chain: a chain without a list has none. */
+export const leftOutOf = (chainId: number): leftOut.LeftOutLists => ({
+  days: leftOut.leftOutDaysOf(chainId),
+  open: leftOut.openQuestionsOf(chainId),
+});
+
+/** Core's lists name the stock tokens; everything on the chain names the views. `views`: view → stock token. */
+export function byView<T extends { token: string }>(
+  list: readonly T[],
+  views: ReadonlyMap<Address, Address>,
+): T[] {
+  return list.flatMap((x) => {
+    const named = [...views].filter(([, t]) => t.toLowerCase() === x.token.toLowerCase());
+    return named.length ? named.map(([view]) => ({ ...x, token: view })) : [x];
+  });
 }

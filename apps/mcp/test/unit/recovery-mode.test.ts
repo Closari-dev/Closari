@@ -282,9 +282,9 @@ describe("closari_get_positions from the chain (D34)", () => {
           haltTime: isoTime(HALT),
         },
       ],
-      claimable: [{ market: M1, amount: "25.00 USDG" }],
+      claimable: [{ market: M1, amount: "25.00 USDC" }],
       deferred: [],
-      lp: { balance: "50 LP shares", owedWithdrawal: "0.00 USDG" },
+      lp: { balance: "50 LP shares", owedWithdrawal: "0.00 USDC" },
       staking: { mature: "9 CLSR", pending: "4 CLSR" },
     });
     expect(
@@ -320,8 +320,8 @@ describe("closari_build_claim from the chain (D34)", () => {
     const d = decodeFunctionData({ abi: iLMSRMarketAbi, data: calls[0]?.data as Hex });
     expect([d.functionName, d.args]).toEqual(["claim", [OWNER]]);
     expect(x.display).toEqual({
-      total: "25.00 USDG",
-      perMarket: [{ market: M1, amount: "25.00 USDG" }],
+      total: "25.00 USDC",
+      perMarket: [{ market: M1, amount: "25.00 USDC" }],
       note: expect.any(String),
     });
     expect(x.nextSteps).toEqual([NEXT_STEPS.claim]);
@@ -357,7 +357,7 @@ describe("closari_build_lp_claim from the chain (D34)", () => {
     expect([c.call.to, c.call.value]).toEqual([CONTRACTS.pool, "0"]);
     const d = decodeFunctionData({ abi: housePoolAbi, data: c.call.data });
     expect([d.functionName, d.args]).toEqual(["claimWithdrawal", [RECV]]);
-    expect(x.display).toMatchObject({ owed: "2.50 USDG" });
+    expect(x.display).toMatchObject({ owed: "2.50 USDC" });
     expect(x.nextSteps).toEqual([RECOVERY_TEXT.lpClaimSend]);
     expect(s.calls.length).toBe(0);
     await s.close();
@@ -430,8 +430,8 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     expect(q?.args).toEqual([1, 2_000_000n, OWNER]);
     expect(q?.blockNumber).toBe(1_000n);
     expect(x.display).toMatchObject({
-      total: "1.287 USDG",
-      limit: "1.2805 USDG",
+      total: "1.287 USDC",
+      limit: "1.2805 USDC",
       limitMeaning: "least USDC received, after the fee",
       deadline: isoTime(HEAD_TS + 120),
       gasLimit: data.direct.gas,
@@ -604,9 +604,9 @@ describe("closari_build_lp_withdraw (D34)", () => {
     });
     expect(x.display).toMatchObject({
       shares: "10 LP shares",
-      minAssets: "9.9002 USDG",
-      expectedAssets: "9.95 USDG",
-      exitFee: "0.05 USDG",
+      minAssets: "9.9002 USDC",
+      expectedAssets: "9.95 USDC",
+      exitFee: "0.05 USDC",
       decimals: RECOVERY_TEXT.lpDecimalsChain,
     });
     // The money goes to somebody else: that is said before anything else.
@@ -997,8 +997,8 @@ describe("closari_recovery_info (D34, §8b)", () => {
       },
     });
     expect(x.display).toMatchObject({
-      claimable: [{ market: M1, amount: "25.00 USDG" }],
-      lpOwed: "1.00 USDG",
+      claimable: [{ market: M1, amount: "25.00 USDC" }],
+      lpOwed: "1.00 USDC",
       lpBalance: "50 LP shares",
       stakeMature: "9 CLSR",
       stakePending: "4 CLSR",

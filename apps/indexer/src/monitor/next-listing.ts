@@ -1,8 +1,8 @@
 // Is the next session listed? The keeper lists it minutes after the bell of the day before, and only the keeper says when
 // it could not. A keeper that is gone says nothing, so the monitor looks too, while there is still time to act.
-import { calendar, steps } from "@closari/core";
+import { calendar, leftOut, steps } from "@closari/core";
 import { toAddress } from "@closari/db";
-import { byView, NO_LIST_DAYS, type NoListDay, noListDay } from "@closari/service";
+import { byView, leftOutOf } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
 import type { Address } from "viem";
 import type { Finding, IndexerCtx, Job } from "../context.ts";
@@ -11,9 +11,10 @@ import type { MonitorChain } from "./data.ts";
 import { inSync, MonitorRun } from "./monitor.ts";
 import {
   listAgeFindings,
-  noListFindings,
+  openQuestionFindings,
   STEP_NOTICE,
   type StepStates,
+  skipFindings,
   stepFindings,
 } from "./steps.ts";
 
@@ -50,7 +51,7 @@ export function unlistedSessions(
   states: StepStates = new Map(),
   exDays: readonly steps.ExDay[] = steps.EX_DAYS,
   views: ReadonlyMap<Address, Address> = new Map(),
-  noList: readonly NoListDay[] = NO_LIST_DAYS,
+  lists: leftOut.LeftOutLists = {},
 ): Finding[] {
   if (paused) return [];
   const used = new Set(rows.filter((r) => r.listed).map((r) => r.dayId));
@@ -59,7 +60,7 @@ export function unlistedSessions(
       .filter((r) => now >= r.openTs - LISTED_BEFORE_OPEN && now < r.closeTs)
       .filter((r) => !r.listed && !r.skipped && (!r.earlyClose || used.has(r.dayId)))
       // The keeper leaves these out on purpose.
-      .filter((r) => !noListDay(views.get(r.token) ?? r.token, r.dayId, noList))
+      .filter((r) => !leftOut.leftOut(views.get(r.token) ?? r.token, r.dayId, lists))
       .filter(
         (r) => now - r.since >= JOINING && r.since < r.openTs - calendar.LISTING_ENDS_BEFORE_OPEN,
       )
@@ -145,13 +146,14 @@ export function nextListingJob(
   chain: Pick<MonitorChain, "heads" | "steps">,
   known?: readonly steps.ExDay[],
   checked?: readonly steps.StepCheck[],
-  noList: readonly NoListDay[] = NO_LIST_DAYS,
+  left?: leftOut.LeftOutLists,
 ): Job {
   return {
     name: "monitor.nextListing",
     everyMs: 60_000,
     async run(ix) {
       const views = await viewsOf(ix);
+      const lists = left ?? leftOutOf(ix.chainId);
       const exDays = byView(known ?? steps.exDaysOf(ix.chainId), views);
       const checks = byView(checked ?? steps.stepChecksOf(ix.chainId), views);
       const cur = await getCursor(ix.db);
@@ -179,9 +181,13 @@ export function nextListingJob(
         }
       await run.raiseAndSettle(
         "nextDayUnlisted:",
-        unlistedSessions(rows, await listingPaused(ix), now, states, exDays, views, noList),
+        unlistedSessions(rows, await listingPaused(ix), now, states, exDays, views, lists),
       );
-      await run.raiseAndSettle("daySkipNeeded:", noListFindings(rows, views, now, noList));
+      await run.raiseAndSettle("daySkipNeeded:", skipFindings(rows, views, now, lists));
+      await run.raiseAndSettle(
+        "leftOutOpen:",
+        openQuestionFindings(await listedAssets(ix), now, lists),
+      );
       const { findings, unmeasured } = stepFindings(rows, states, now, exDays);
       await run.raiseAndSettle("multiplierPending:", findings, unmeasured);
       // A token that keeps failing is an alert of its own (jobFailed).
