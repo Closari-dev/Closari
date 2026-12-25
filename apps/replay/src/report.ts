@@ -1,6 +1,7 @@
 // The replay report (M8 spec §6.6): every gate with its value, limit and result, for the launch profile and for the
 // production one. A number that has no data behind it is "not measured", and a gate without a number is not passed.
 import { calendar, settlement } from "@closari/core";
+import { chainOf, ROBINHOOD } from "./chains.ts";
 import { RULES, replay } from "./reference.ts";
 import {
   expectedTies,
@@ -79,10 +80,12 @@ export type Section = {
 };
 export type Report = {
   format: 2;
+  /** The chain whose feeds and tokens were replayed, and the coin of the markets there. */
+  chain: { id: number; name: string; coin: string };
   window: { from: string; end: string; days: number };
   source: Source;
   /** Whether every gate of the profile passed. */
-  passed: Record<Reported, boolean>;
+  passed: Partial<Record<Reported, boolean>>;
   sections: Section[];
   rounds: {
     /** Seconds from the close round to the bell, on every listed day with a close round. */
@@ -206,9 +209,12 @@ function dearestDay(rows: readonly MarketResult[]): number {
   return Math.max(0, ...days.values());
 }
 
-/** Beside the gate whose limit is `tieRule` alone. */
-const LIMIT_NOTE =
-  "the limit was set on 2026-12-24, after this window's value was seen, see under the table";
+/** Beside the gate whose limit is `tieRule` alone. The rule was decided on Robinhood Chain's window, and nothing had been
+ *  read from another chain by then. */
+const limitNote = (chain: number) =>
+  chain === ROBINHOOD.id
+    ? "the limit was set on 2026-12-24, after this window's value was seen, see under the table"
+    : "the rule for the limit is older than this data, see under the table";
 
 function section(
   d: Dataset,
@@ -218,7 +224,10 @@ function section(
   const { strikeBps, edgeBps, stocks: chosen, aboveTieLimit } = PROFILES[profile];
   const hasRange = edgeBps.length > 0;
   const all = replay(d, RULES, PROFILES[profile]);
-  const stocks = chosen ?? d.manifest.tickers.map((t) => t.ticker);
+  const has = d.manifest.tickers.map((t) => t.ticker);
+  // A dataset of another chain may hold some of the launch stocks only: their feeds there are not equally old.
+  const found = chosen?.filter((t) => has.includes(t));
+  const stocks = d.manifest.chain !== undefined && found?.length ? found : (chosen ?? has);
   const rows = all.filter((r) => stocks.includes(r.ticker));
   const listed = rows.filter(isListed);
   const byStock = d.manifest.tickers.map(({ ticker }) =>
@@ -289,7 +298,7 @@ function section(
       unit: "share",
       limit: Math.min(aboveTieLimit ?? 1, rule?.limit ?? 0),
       value: share(aboveTies, aboveOf),
-      basis: `${aboveTies} of ${aboveOf} markets${isLimit ? `; ${LIMIT_NOTE}` : ""}`,
+      basis: `${aboveTies} of ${aboveOf} markets${isLimit ? `; ${limitNote(chainOf(d.manifest.chain).id)}` : ""}`,
     }),
     // A template without range edges has no RANGE market, and no gate for one.
     ...(hasRange
@@ -403,15 +412,20 @@ function roundFacts(d: Dataset): Report["rounds"] {
 export function buildReport(
   d: Dataset,
   source: Source,
-  mismatches: Record<Reported, { logic: Mismatches; fork: Mismatches }>,
+  mismatches: Partial<Record<Reported, { logic: Mismatches; fork: Mismatches }>>,
 ): Report {
+  const { id, name, coin } = chainOf(d.manifest.chain);
   const listed = d.sessions.filter((s) => s.listed);
-  const sections = REPORTED.map((p) => section(d, p, mismatches[p]));
+  const sections = REPORTED.flatMap((p) => {
+    const m = mismatches[p];
+    return m ? [section(d, p, m)] : [];
+  });
   const passed = Object.fromEntries(
     sections.map((s) => [s.profile, s.gates.every((g) => g.status === "pass")]),
   ) as Report["passed"];
   return {
     format: 2,
+    chain: { id, name, coin },
     window: { from: listed[0]?.iso ?? "", end: d.manifest.window.end, days: listed.length },
     source,
     passed,
@@ -525,7 +539,7 @@ const span = (a: string, b: string) => (a === b ? a : `${a} to ${b}`);
 
 /** Others than the team may deposit, so the report says what the simulation of the launch profile found. The site, the API
  *  and the MCP server show the same sentence. */
-function poolText({ simulated }: Section, id: string): string[] {
+function poolText({ simulated, stocks, budget }: Section, r: Report): string[] {
   if (!simulated) return [];
   const { atStake, base, others } = simulated;
   const starts =
@@ -533,6 +547,13 @@ function poolText({ simulated }: Section, id: string): string[] {
   if (base.days === 0)
     return [`${starts} There is no simulation of the launch profile on this data.`];
   const { days, down, average } = base;
+  const { chain, window, source } = r;
+  const { id } = source.dataset;
+  // The sentence of Robinhood Chain is older than this and is quoted word for word elsewhere.
+  const where =
+    chain.id === ROBINHOOD.id
+      ? ""
+      : ` on ${chain.name} (${window.from} to ${window.end}, ${stocks.join(" and ")}, ${usdg(budget)} a market)`;
   const mean = `${average < 0 ? "" : "it gained "}${cents(average)} USDG a day`;
   const downs = others.map((x) => x.down).sort(ascending);
   const averages = others.map((x) => x.average).sort(ascending);
@@ -542,13 +563,15 @@ function poolText({ simulated }: Section, id: string): string[] {
       ? `it lost ${span(cents(best), cents(worst))} USDG a day on average`
       : `its average day was between ${worst.toFixed(2)} and ${best.toFixed(2)} USDG`;
   return [
-    `${starts} In our simulation of ${days} past trading days with one skilled trader, the pool lost money on ${down} of the ${days} days, and on average ${mean}. At most ${atStake} USDG a day were at stake: the budgets of a day's markets, whatever the size of the pool.`,
+    `${starts} In our simulation of ${days} past trading days${where} with one skilled trader, the pool lost money on ${down} of the ${days} days, and on average ${mean}. At most ${atStake} USDG a day were at stake: the budgets of a day's markets, whatever the size of the pool.`,
     `The simulated trader sees every update of the price feed at once and trades each market whenever its price is off by more than the fee and the gas. With other assumptions (no cost for gas, 0.50 USDG for each trade, or random trades by others of five times the budgets) the pool lost money on ${span(String(downs[0]), String(downs.at(-1)))} of the ${days} days, and ${range}. To repeat it, with the dataset named at the end: \`bun run replay simulate ${id} launch\`. It is a simulation on days that are over and says nothing about other days.`,
   ];
 }
 
+const AFTER_THE_RESULT =
+  "**The limit for ABOVE markets in the tie zone was set after the result was known.** The window to 2026-12-21 showed 12.4% for this template. The limit until then was 10%, and the template would have failed it. On 2026-12-24 the limit for this template alone was replaced by a rule.";
 /** How the limit for ties was found, for a profile whose limit is the rule alone. */
-function tieText({ ties }: Section): string[] {
+function tieText({ ties }: Section, chain: Report["chain"]): string[] {
   if (!ties?.isLimit) return [];
   const { expected, standardError, limit, byStock } = ties;
   // More than two of the stock's own standard errors above what is expected of it.
@@ -556,8 +579,12 @@ function tieText({ ties }: Section): string[] {
     (s) =>
       s.ties > s.markets * s.expected + 2 * Math.sqrt(s.markets * s.expected * (1 - s.expected)),
   );
+  const history =
+    chain.id === ROBINHOOD.id
+      ? AFTER_THE_RESULT
+      : `**The rule for the limit for ABOVE markets in the tie zone is older than this data.** It was decided on 2026-12-24 for ${ROBINHOOD.name}, after a window there had shown 12.4% against the 10% of before. No price on ${chain.name} had been read by then.`;
   return [
-    "**The limit for ABOVE markets in the tie zone was set after the result was known.** The window to 2026-12-21 showed 12.4% for this template. The limit until then was 10%, and the template would have failed it. On 2026-12-24 the limit for this template alone was replaced by a rule.",
+    history,
     [
       `- The rule: the share that the volatility model expects, plus two standard errors, rounded up to a whole percent. Here ${percent(expected)} plus two times ${percent(standardError)}, so ${percent(limit)}. It uses the template's strike, each stock's configured volatility, the tie zone's width and the number of markets, not how the markets ended.`,
       "- Why 10% does not fit: the expected share alone is above it. The strike is the listing's price, and the close is most likely to lie near that.",
@@ -579,8 +606,8 @@ const TITLE: Record<Reported, string> = {
 export function renderReport(r: Report): string {
   const { window: w, source, rounds } = r;
   const parts = [
-    `# Settlement replay: ${w.days} trading days to ${w.end}`,
-    `Every trading day from ${w.from} to ${w.end} was listed and settled again, from the Chainlink rounds and token states recorded on chain 4663. It was done twice, by the contracts and by a separate reference in TypeScript, and the two are compared value by value.`,
+    `# Settlement replay${r.chain.id === ROBINHOOD.id ? "" : ` on ${r.chain.name}`}: ${w.days} trading days to ${w.end}`,
+    `Every trading day from ${w.from} to ${w.end} was listed and settled again, from the Chainlink rounds and token states recorded on chain ${r.chain.id}. It was done twice, by the contracts and by a separate reference in TypeScript, and the two are compared value by value.`,
     r.sections
       .map((s) => {
         const late = s.ties?.isLimit
@@ -591,14 +618,14 @@ export function renderReport(r: Report): string {
       .join("\n"),
     ...r.sections.flatMap((s) => (s.profile === "launch" ? (voidSentence(s) ?? []) : [])),
     "A gate without data does not pass. Early closes are left out, because the keeper does not list them.",
-    ...r.sections.flatMap((s) => poolText(s, source.dataset.id)),
+    ...r.sections.flatMap((s) => poolText(s, r)),
   ];
   for (const s of r.sections)
     parts.push(
       `## ${TITLE[s.profile]}`,
       `${template(s)}, ${usdg(s.budget)} for each market. The gates are counted on ${s.stocks.join(", ")}.`,
       gateTable(s),
-      ...tieText(s),
+      ...tieText(s, r.chain),
       "By stock (in bold: those that the gates are counted on):",
       stockTable(s),
     );
@@ -625,8 +652,9 @@ export function renderReport(r: Report): string {
     [
       `- Dataset \`${source.dataset.id}\`: sha256 of its \`manifest.json\` \`${source.dataset.manifestSha256}\`. That file holds the hash of every other one.`,
       `- Contracts: commit \`${source.contracts.commit}\`, tree of \`contracts/src\` \`${source.contracts.tree}\` (\`git rev-parse <commit>:contracts/src\`).`,
-      `- To repeat it: put the dataset into \`replay/datasets/${source.dataset.id}\`, then \`bun run replay run ${source.dataset.id} launch\`, the same with \`production\`, and \`bun run replay report ${source.dataset.id}\`.`,
+      `- To repeat it: put the dataset into \`replay/datasets/${source.dataset.id}\`, then \`bun run replay run ${source.dataset.id} launch\`${r.sections.length > 1 ? ", the same with `production`," : ""} and \`bun run replay report ${source.dataset.id}\`.`,
     ].join("\n"),
   );
-  return `${parts.join("\n\n")}\n`;
+  // The texts are written with the coin of Robinhood Chain.
+  return `${parts.join("\n\n")}\n`.replaceAll("USDG", r.chain.coin);
 }

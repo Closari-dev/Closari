@@ -199,6 +199,37 @@ describe("a gate passes only on data", () => {
     expect(text).toContain("| ABOVE at 1.5% |");
   });
 
+  test("on Base: its own name, coin and stocks, the launch only, and a rule older than the data", () => {
+    // The synthetic feeds under the names of two launch stocks, as if they had been read on Base.
+    const base = structuredClone(d);
+    base.manifest.chain = 8453;
+    const names: Record<string, string> = { SYNA: "NVDA", SYNB: "TSLA" };
+    const tickers = base.manifest.tickers.filter((t) => names[t.ticker]);
+    for (const t of tickers) {
+      const name = names[t.ticker] as string;
+      base.rounds[name] = base.rounds[t.ticker] ?? [];
+      base.tokens[name] = base.tokens[t.ticker] ?? [];
+      t.ticker = name;
+    }
+    base.manifest.tickers = tickers;
+    base.rounds = { NVDA: base.rounds.NVDA ?? [], TSLA: base.rounds.TSLA ?? [] };
+    base.tokens = { NVDA: base.tokens.NVDA ?? [], TSLA: base.tokens.TSLA ?? [] };
+    const r = buildReport(base, source, { launch: { logic: same, fork: same } });
+    expect(r.chain).toEqual({ id: 8453, name: "Base", coin: "USDC" });
+    expect(r.sections.map((s) => [s.profile, s.stocks])).toEqual([["launch", ["NVDA", "TSLA"]]]);
+    expect(r.passed.production).toBeUndefined();
+    const text = renderReport(r);
+    expect(text).toContain("# Settlement replay on Base: 12 trading days to 2026-12-04");
+    expect(text).toContain("recorded on chain 8453");
+    expect(text).toContain(
+      "In our simulation of 12 past trading days on Base (2026-11-17 to 2026-12-04, NVDA and TSLA, 3 USDC a market) with one skilled trader",
+    );
+    expect(text).toContain("At most 6 USDC a day were at stake");
+    expect(text).toContain("the rule for the limit is older than this data");
+    expect(text).not.toContain("was set after the result was known");
+    expect(text).not.toMatch(/USDG|NaN|undefined|null|Infinity|production/);
+  });
+
   test("the sentence for whoever deposits, with the figures of the launch window", () => {
     const r = structuredClone(BASE);
     const day = (down: number, average: number) => ({ days: 30, down, average });

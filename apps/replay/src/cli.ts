@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { safeErrorText } from "@closari/core";
 import config from "../../../contracts/config/assets.4663.json";
+import { BASE, type ChainInfo, chainOf, ROBINHOOD } from "./chains.ts";
 import { type Asset, collect, openCache } from "./collect.ts";
 import { compare } from "./compare.ts";
 import { cut } from "./cut.ts";
@@ -19,7 +20,7 @@ import {
   type Source,
   verdict,
 } from "./report.ts";
-import { checkChain, PUBLIC_RPC, pacedRpc, viemChain } from "./rpc.ts";
+import { checkChain, pacedRpc, viemChain } from "./rpc.ts";
 import { isProfile, PROFILES, type Profile, volBpsOf } from "./settings.ts";
 import {
   budgetGate,
@@ -41,8 +42,9 @@ const REPORTS = join(ROOT, "replay/reports");
 const USAGE = `usage: bun run replay <command>
   generate         write the synthetic dataset to replay/datasets/synthetic
   verify [id]      check one dataset in replay/datasets, or all of them
-  collect [--end <day>] [--days <n>] [--tickers <A,B>] [--max-calls <n>] [--max-archive-calls <n>]
-                   read a dataset from chain 4663; the same command goes on after an interruption
+  collect [--chain base] [--id <name>] [--end <day>] [--days <n>] [--tickers <A,B>] [--max-calls <n>]
+          [--max-archive-calls <n>]
+                   read a dataset from chain 4663, or from Base; the same command goes on after an interruption
   run <id>         every step below, in order
   reference <id>   replay the dataset with @closari/core
   prepare <id>     look up the round ids the keeper would settle with
@@ -82,11 +84,9 @@ export function verify(id?: string, datasets = DATASETS): number {
 
 // ------------------------------------------------------------------ collect
 
-const assets = config.assets as Record<string, { token: string; clFeed: string }>;
-
-function assetOf(ticker: string): Asset {
-  const a = assets[ticker];
-  if (!a) throw new UsageError(`${ticker} is not in contracts/config/assets.4663.json`);
+function assetOf(chain: ChainInfo, ticker: string): Asset {
+  const a = chain.assets[ticker];
+  if (!a) throw new UsageError(`${ticker} has no feed for the replay on ${chain.name}`);
   return {
     ticker,
     token: a.token as Asset["token"],
@@ -105,18 +105,26 @@ function count(name: string, text: string): number {
 }
 
 /** Rounds and block times come from RPC_4663, or the public RPC when it is not set. Only the token states need
- *  RPC_4663_ARCHIVE: one call per block, two blocks a day, for all tickers together. */
+ *  RPC_4663_ARCHIVE: one call per block, two blocks a day, for all tickers together. With `--chain base` the variables are
+ *  RPC_8453 and RPC_8453_ARCHIVE. Base's public RPC answers for old blocks too, so it stands in for both. */
 async function collectCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
     options: {
+      chain: { type: "string", default: "robinhood" },
+      id: { type: "string" },
       end: { type: "string" },
       days: { type: "string", default: "30" },
-      tickers: { type: "string", default: config.tickers.join(",") },
+      tickers: { type: "string" },
       "max-calls": { type: "string", default: "5000" },
       "max-archive-calls": { type: "string", default: "200" },
     },
   });
+  if (values.chain !== "robinhood" && values.chain !== "base")
+    throw new UsageError("--chain is robinhood or base");
+  const info = values.chain === "base" ? BASE : ROBINHOOD;
+  if (values.id !== undefined && !/^20\d\d-[a-z0-9-]+$/.test(values.id))
+    throw new UsageError("--id is a name like 2026-12-23-base");
   const newest = rehearsalEnd(Math.floor(Date.now() / 1000));
   const end = values.end ?? newest;
   if (!/^\d{4}-\d\d-\d\d$/.test(end) || end > newest)
@@ -124,28 +132,33 @@ async function collectCommand(args: string[]): Promise<number> {
       `--end needs a day like ${newest}, the newest one that is closed for good`,
     );
   const window = windowEnding(end, count("days", values.days));
-  const chosen = values.tickers.split(",").map(assetOf);
+  const tickers =
+    values.tickers?.split(",") ?? (info === BASE ? Object.keys(info.assets) : config.tickers);
+  const chosen = tickers.map((t) => assetOf(info, t));
   const pace = { pauseMs: 200, retryMs: 1_000, log: (line: string) => console.log(line) };
-  const rpc = pacedRpc("public", process.env.RPC_4663 || PUBLIC_RPC, {
+  const publicUrl = process.env[`RPC_${info.id}`] || info.publicRpc;
+  const rpc = pacedRpc("public", publicUrl, {
     ...pace,
     maxCalls: count("max-calls", values["max-calls"]),
   });
-  const archiveUrl = process.env.RPC_4663_ARCHIVE;
+  const archiveUrl =
+    process.env[`RPC_${info.id}_ARCHIVE`] || (info === BASE ? info.publicRpc : undefined);
   const archive = archiveUrl
     ? pacedRpc("archive", archiveUrl, {
         ...pace,
         maxCalls: count("max-archive-calls", values["max-archive-calls"]),
       })
     : null;
-  const id = window.end;
+  const id = values.id ?? (info === BASE ? `${window.end}-base` : window.end);
   const from = window.days[0]?.iso;
   console.log(`${id}: ${window.days.length} days from ${from}, ${chosen.length} tickers`);
   if (!archive) console.log(`${id}: RPC_4663_ARCHIVE is not set, so token states stay unknown`);
   try {
-    await checkChain(rpc, "public");
-    if (archive) await checkChain(archive, "archive");
+    await checkChain(rpc, "public", info.id);
+    if (archive) await checkChain(archive, "archive", info.id);
     const dataset = await collect({
-      chain: viemChain(rpc, archive),
+      chain: viemChain(rpc, archive, info),
+      info,
       window,
       assets: chosen,
       cache: openCache(join(OUT, id, "collected.jsonl")),
@@ -304,7 +317,9 @@ async function prepare(run: Run, d = readDataset(join(DATASETS, run.id))): Promi
 function simulation(id: string, profile: Profile, asked: Partial<Funding>): number {
   if (verify(id) !== 0) return 1;
   const settings = PROFILES[profile];
-  const rows = simulate(readDataset(join(DATASETS, id)), settings, tradingOf(settings));
+  const d = readDataset(join(DATASETS, id));
+  const { coin } = chainOf(d.manifest.chain);
+  const rows = simulate(d, settings, tradingOf(settings));
   const out = join(OUT, id, profile);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, "simulation.jsonl"), rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
@@ -325,7 +340,7 @@ function simulation(id: string, profile: Profile, asked: Partial<Funding>): numb
   // Cents only for a small pool.
   const digits = least < 1_000 ? 2 : 0;
   const usdg = (x: number) =>
-    `${x.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} USDG`;
+    `${x.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${coin}`;
   const say = (line: string) => console.log(`${id} ${profile}: ${line}`);
   say(
     `simulation on ${days.length} days that are over, ${gate.markets} markets, one skilled trader`,
@@ -413,9 +428,11 @@ function report(id: string): number {
       join(forked, "dataset"),
     ),
   });
-  const r = buildReport(readDataset(join(DATASETS, id)), source, {
+  const d = readDataset(join(DATASETS, id));
+  // The production profile was made for Robinhood Chain's twelve stocks. On Base only the launch is reported.
+  const r = buildReport(d, source, {
     launch: of("launch"),
-    production: of("production"),
+    ...(chainOf(d.manifest.chain).id === ROBINHOOD.id ? { production: of("production") } : {}),
   });
   mkdirSync(REPORTS, { recursive: true });
   writeFileSync(join(REPORTS, `${id}.json`), `${JSON.stringify(r, null, 2)}\n`);
@@ -431,7 +448,8 @@ function report(id: string): number {
 const CALLS_PER_BLOCK = { shared: 10, stock: 28 };
 
 /** Layer 3 (M8 spec §6.4): the launch stocks over the newest days, on the real feeds and tokens. Both profiles read the same
- *  blocks, so the second one costs next to nothing. */
+ *  blocks, so the second one costs next to nothing. On Base the stock tokens are part of the node's software, which forge
+ *  does not have: the feeds are the real ones there, and mock tokens say what the dataset read from the real ones. */
 async function forkCommand([id, ...rest]: string[]): Promise<number | null> {
   const { values } = parseArgs({
     args: rest,
@@ -443,15 +461,18 @@ async function forkCommand([id, ...rest]: string[]): Promise<number | null> {
   if (id === undefined) return null;
   const [days, maxCalls] = [count("days", values.days), count("max-calls", values["max-calls"])];
   if (verify(id) !== 0) return 1;
-  const rpc = process.env.RPC_4663_ARCHIVE;
+  const whole = readDataset(join(DATASETS, id));
+  const chain = chainOf(whole.manifest.chain);
+  const isBase = chain.id === BASE.id;
+  const variable = `RPC_${chain.id}_ARCHIVE`;
+  const rpc = process.env[variable] || (isBase ? chain.publicRpc : undefined);
   if (!rpc) {
     console.error(
-      "RPC_4663_ARCHIVE is not set: the fork replay needs an archive RPC of chain 4663",
+      `${variable} is not set: the fork replay needs an archive RPC of chain ${chain.id}`,
     );
     return 1;
   }
   const base = join(OUT, id, "fork");
-  const whole = readDataset(join(DATASETS, id));
   const stocks = (PROFILES.launch.stocks ?? []).filter((t) =>
     whole.manifest.tickers.some((x) => x.ticker === t),
   );
@@ -468,7 +489,7 @@ async function forkCommand([id, ...rest]: string[]): Promise<number | null> {
     rpc,
     cache: openCache(join(base, "answers.jsonl")),
     maxCalls,
-    pauseMs: 50,
+    pauseMs: isBase ? 200 : 50,
     retryMs: 1_000,
     log: say,
   });
@@ -479,7 +500,7 @@ async function forkCommand([id, ...rest]: string[]): Promise<number | null> {
     say(`expects up to about ${expected} archive calls for a run that knows nothing yet`);
     say(`${relay.calls()} calls were made by earlier runs, the limit for all runs is ${maxCalls}`);
     let bad = 0;
-    for (const profile of REPORTED) {
+    for (const profile of isBase ? (["launch"] as const) : REPORTED) {
       const run = { id, profile, name: `${id} fork ${profile}`, out: join(base, profile) };
       if ((await prepare(run, d)) !== 0) return 1;
       for (const file of [FORK, SOURCE]) rmSync(join(run.out, file), { force: true });
@@ -493,6 +514,7 @@ async function forkCommand([id, ...rest]: string[]): Promise<number | null> {
           RPC_4663_ARCHIVE: relay.url,
           REPLAY_FORK: `${id}/fork`,
           REPLAY_PROFILE: profile,
+          ...(isBase ? { REPLAY_FORK_MOCK_TOKENS: "true" } : {}),
         },
         stdio: ["ignore", "inherit", "inherit"],
       });
