@@ -9,7 +9,17 @@ import {
   stockTokenAllowListAbi,
 } from "@closari/core";
 import type { LogFilter, ServiceContracts } from "@closari/service";
-import { type Abi, type AbiEvent, type Address, getAddress, type Hex, toEventSelector } from "viem";
+import {
+  type Abi,
+  type AbiEvent,
+  type Address,
+  decodeEventLog,
+  getAddress,
+  type Hex,
+  type Log,
+  toEventSelector,
+  zeroAddress,
+} from "viem";
 
 export type CoreName =
   | "calendar"
@@ -116,7 +126,7 @@ export function coreAddresses(c: ServiceContracts): Map<Address, CoreName> {
   ]);
 }
 
-/** D10: core contracts by address; market events by topic only (the market set is unbounded). */
+/** The core contracts, by address. */
 export function logFilters(c: ServiceContracts): LogFilter[] {
   return [
     {
@@ -124,6 +134,27 @@ export function logFilters(c: ServiceContracts): LogFilter[] {
       address: [...coreAddresses(c).keys()],
       events: Object.values(CORE_EVENTS).flat(),
     },
-    { name: "markets", events: MARKET_EVENTS },
   ];
+}
+
+const DAY_LISTED = CORE_EVENTS.factory.find((e) => e.name === "DayListed") as AbiEvent;
+
+/** The markets, by address too: public RPCs refuse a request for logs without one. Those known before the page, and those that
+ *  the factory lists in it: they can have trades in the same page. A listing that does not decode stops the page here, for its
+ *  markets would be missed. */
+export function marketFilter(
+  c: Pick<ServiceContracts, "factory">,
+  known: Iterable<Address>,
+  logs: readonly Log[],
+): LogFilter {
+  const factory = getAddress(c.factory);
+  const listed = logs
+    .filter((l) => l.topics[0] === toEventSelector(DAY_LISTED) && getAddress(l.address) === factory)
+    .flatMap((l) => {
+      const { args } = decodeEventLog({ abi: [DAY_LISTED], data: l.data, topics: l.topics });
+      return (args as unknown as { markets: readonly Address[] }).markets;
+    })
+    .filter((m) => m !== zeroAddress)
+    .map((m) => getAddress(m));
+  return { name: "markets", address: [...new Set([...known, ...listed])], events: MARKET_EVENTS };
 }

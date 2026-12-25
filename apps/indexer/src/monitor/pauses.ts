@@ -3,12 +3,14 @@
 // the pause stands. A guardian void soon after the pause pays the averages of the market's whole life instead.
 import { settlement, steps } from "@closari/core";
 import { getState, setState, toAddress } from "@closari/db";
+import { byView } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
 import type { Address } from "viem";
 import type { Finding, IndexerCtx, Job } from "../context.ts";
 import { getCursor } from "../meta.ts";
 import type { MonitorChain } from "./data.ts";
 import { inSync, MonitorRun } from "./monitor.ts";
+import { viewsOf } from "./next-listing.ts";
 
 /** The longer the pause lasts, the more of the market's life has the pushed price: so soon the guardian should have voided. */
 export const VOID_WITHIN = 3 * 3_600;
@@ -80,7 +82,7 @@ export function pauseFinding(
   };
 }
 
-async function openDays(ix: IndexerCtx, now: number): Promise<OpenDay[]> {
+export async function openDays(ix: IndexerCtx, now: number): Promise<OpenDay[]> {
   const rows = (await ix.db.execute(dsql`
     select m.token, a.ticker, m.day_id, min(m.multiplier)::text as multiplier,
       extract(epoch from min(m.created_ts))::float8 as created,
@@ -114,13 +116,14 @@ const sinceKey = (token: Address) => `indexer.oraclePausedSince:${token.toLowerC
 
 export function pausesJob(
   chain: Pick<MonitorChain, "heads" | "steps" | "oraclePaused">,
-  exDays: readonly steps.ExDay[] = steps.EX_DAYS,
+  known?: readonly steps.ExDay[],
 ): Job {
   return {
     name: "monitor.pauses",
     everyMs: 60_000,
     async run(ix) {
       if (!chain.oraclePaused || !chain.steps) return;
+      const exDays = byView(known ?? steps.exDaysOf(ix.chainId), await viewsOf(ix));
       const cur = await getCursor(ix.db);
       const head = (chain.heads ? await chain.heads() : ix.heads).primary;
       if (!cur || !(await inSync(ix, cur.block, head))) return;

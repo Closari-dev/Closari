@@ -1,5 +1,5 @@
 import { proof } from "@closari/core";
-import { alertStore, migrate, openDb, type Sql, setState } from "@closari/db";
+import { alertStore, migrate, openDb, type Sql, schema, setState } from "@closari/db";
 import {
   AlertBook,
   buildId,
@@ -9,30 +9,35 @@ import {
   discoverAll,
   headsOf,
   jsonLogger,
+  LIVE_CHAIN_ID,
   type Logger,
   LogPager,
   probeArchive,
   type ReadClients,
   rawGetLogs,
+  resolveStocks,
+  StockMismatchError,
   safeErrorText,
 } from "@closari/service";
+import { eq } from "drizzle-orm";
 import { getAddress } from "viem";
 import { markAggregateDue } from "./aggregate.ts";
 import type { IndexerConfig } from "./config.ts";
 import { type IndexerCtx, MONITOR_PARTS } from "./context.ts";
 import { LogDecodeError } from "./decode.ts";
 import { installDerived } from "./derived/install.ts";
-import { coreAddresses, logFilters } from "./events.ts";
+import { coreAddresses, logFilters, marketFilter } from "./events.ts";
 import { ingestPage } from "./ingest.ts";
 import { loadKnown } from "./known.ts";
 import { checkMeta, getCursor, isHalted } from "./meta.ts";
 import { rpcMonitorChain } from "./monitor/data.ts";
 import { monitorJobs, startMonitor } from "./monitor/monitor.ts";
+import { multipliersJob } from "./monitor/multipliers.ts";
 import { nextListingJob } from "./monitor/next-listing.ts";
 import { pausesJob } from "./monitor/pauses.ts";
 import { requeueCapped } from "./proofs/job.ts";
 import { chainReader, type Reader } from "./reader.ts";
-import { assetsConfigPath, loadAssetsConfig, TickerBook } from "./tickers.ts";
+import { assetsConfigPath, assetsOf, loadAssetsConfig, TickerBook, viewsIn } from "./tickers.ts";
 
 export type TickReport = {
   head: bigint;
@@ -62,7 +67,7 @@ export class StartupError extends Error {
 }
 
 /** Whether one of the RPCs serves historical state (bundles verified at level 3, M8 D32): RPC_ARCHIVE when set, else
- *  the probe, retried with backoff (a probe that throws could not tell). On chain 4663 an undecided probe, or a probe
+ *  the probe, retried with backoff (a probe that throws could not tell). On the live chain an undecided probe, or a probe
  *  that answers "not archive", refuses to start unless RPC_ARCHIVE=false is set, since running without level 3 there
  *  would go unnoticed; elsewhere an undecided probe falls back to false with a warning.
  *  The decision and its source are logged. */
@@ -90,9 +95,9 @@ export async function decideArchive(o: {
       if (i + 1 < attempts) await Bun.sleep((o.delayMs ?? 1_000) * 2 ** i);
       continue;
     }
-    // M8 D32: chain 4663 is verified at level 3, which needs historical state. Running without it is the operator's
+    // M8 D32: the live chain is verified at level 3, which needs historical state. Running without it is the operator's
     // explicit choice (RPC_ARCHIVE=false), never a silent default.
-    if (!archive && o.chainId === 4663) {
+    if (!archive && o.chainId === LIVE_CHAIN_ID) {
       o.log("error", "archive RPC refused", {
         archive,
         source: "probe",
@@ -101,13 +106,13 @@ export async function decideArchive(o: {
         fix: "use an archive RPC or set RPC_ARCHIVE=false",
       });
       throw new StartupError(
-        "the RPC does not serve historical state, which chain 4663 needs for level-3 settlement checks; use an archive RPC, or set RPC_ARCHIVE=false to run at level 2",
+        "the RPC does not serve historical state, which the live chain needs for level-3 settlement checks; use an archive RPC, or set RPC_ARCHIVE=false to run at level 2",
       );
     }
     o.log("info", "archive RPC decided", { archive, source: "probe", attempt: i + 1 });
     return archive;
   }
-  if (o.chainId === 4663)
+  if (o.chainId === LIVE_CHAIN_ID)
     throw new StartupError(
       `could not tell whether the RPC serves historical state (${safeErrorText(last)}); set RPC_ARCHIVE=true or false`,
     );
@@ -175,6 +180,16 @@ export async function openIndexer(
     await setState(h.sql, "indexer.build", buildId());
     const sink = createAlerts({ log, webhooks: cfg.alertWebhooks, fetch: deps.fetch });
     const alerts = new AlertBook(sink, alertStore(h.sql), "indexer", log);
+    // What the file and the database call a stock has to be that stock on the chain.
+    const named = await h.db
+      .select({ address: schema.assets.token, ticker: schema.assets.ticker })
+      .from(schema.assets)
+      .where(eq(schema.assets.listed, true));
+    const file = viewsIn(loadAssetsConfig(cfg.assetsConfig ?? assetsConfigPath(rc.chainId)));
+    if (rc.chainId === LIVE_CHAIN_ID)
+      await resolveStocks(rc.client, rc.chainId, [...named, ...file]).catch((e) => {
+        throw e instanceof StockMismatchError ? new StartupError(e.message) : e;
+      });
     const reader = deps.reader ?? chainReader(rc.client, contracts, log);
     const archive = await decideArchive({
       override: cfg.rpcArchive,
@@ -199,9 +214,10 @@ export async function openIndexer(
       known: await loadKnown(h.db, coreAddresses(contracts)),
       tickers: await TickerBook.load(h.db, {
         chainId: rc.chainId,
-        config: loadAssetsConfig(cfg.assetsConfig ?? assetsConfigPath(rc.chainId)),
+        config: assetsOf(rc.chainId, cfg.assetsConfig),
         symbol: (t) => reader.symbol(t),
         description: (f) => reader.description(f),
+        stockToken: (t) => reader.stockToken(t),
       }),
       log,
       alerts,
@@ -220,6 +236,9 @@ export async function openIndexer(
     const pager = new LogPager({
       getLogs: rawGetLogs(rc.client),
       filters: logFilters(contracts),
+      // tick() reads the set again for each page: a page before this one can have listed a market.
+      follow: (logs) => [marketFilter(contracts, ctx.known.markets.keys(), logs)],
+      maxAddresses: cfg.logAddressesMax,
       initialSpan: cfg.logSpanInitial,
       maxSpan: cfg.logSpanMax,
       log,
@@ -239,6 +258,7 @@ export async function openIndexer(
       ...monitorJobs(chain, cfg.monitorEveryMs),
       nextListingJob(chain),
       pausesJob(chain),
+      multipliersJob(chain),
     ];
     const built = buildIndexer(ctx, pager, rc, h.sql, () => h.close());
     built.startMonitor = () => startMonitor(ctx, monitor);

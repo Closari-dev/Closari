@@ -104,6 +104,8 @@ type Pending = {
   lastSent: number;
   /** A node said it has the latest version. */
   taken: boolean;
+  /** A node refused a replacement for too little: one of the versions is out, though no node may show it. */
+  occupied?: boolean;
 };
 
 /** viem's generics want literal ABIs; calls are built at run time, so the client is used loosely. */
@@ -269,7 +271,10 @@ export class TxSender {
     }
     if (!p.call) gas = withMargin(await this.c.estimateGas(this.nothing()));
     const { market } = await this.market();
-    const out = p.versions.length === 0 || (await this.known(...p.versions.map((v) => v.hash)));
+    // On a chain without a public list of pending transactions (Base) a node may not know one that waits at the sequencer. Then
+    // only the refusal of a replacement tells that it is out.
+    const out =
+      p.occupied || p.versions.length === 0 || (await this.known(...p.versions.map((v) => v.hash)));
     if (out && p.versions.length > 0 && p.fees.max >= ENOUGH * market.max) return false;
     // One that no node has any more has nothing to outbid.
     const fees = out ? raiseFees(p.fees, market, this.cap) : this.withinCap(market);
@@ -282,7 +287,7 @@ export class TxSender {
       p.taken = await this.broadcast(version);
     } catch (e) {
       // Refused for too little: the next tick offers more. Any other refusal is not cured by a higher fee.
-      if (says(e, OCCUPIED)) p.fees = fees;
+      if (says(e, OCCUPIED)) Object.assign(p, { fees, occupied: true });
       this.d.log("error", "a stuck transaction could not be replaced", {
         nonce: p.nonce,
         maxFeePerGas: fees.max,
@@ -290,7 +295,7 @@ export class TxSender {
       });
       return false;
     }
-    Object.assign(p, { gas, fees, lastSent: Date.now() });
+    Object.assign(p, { gas, fees, lastSent: Date.now(), occupied: false });
     p.versions.push(version);
     this.d.log("warn", "stuck transaction replaced", {
       nonce: p.nonce,

@@ -105,9 +105,9 @@ function listable(s: Snapshot, cfg: Pick<PlannerConfig, "listEarlyClose">): Cand
   );
 }
 
-/** The days that would be listed now, were it not for a dividend or split step that is still to come. */
+/** The days that would be listed now, were it not for a dividend or split step or for another reason to wait. */
 export const heldBack = (s: Snapshot, cfg: Pick<PlannerConfig, "listEarlyClose">): Candidate[] =>
-  listable(s, cfg).filter((c) => c.step);
+  listable(s, cfg).filter((c) => c.step || c.hold);
 
 /** What still stands between the earlier days and a new listing (M1 open decision b; M4 spec §5.6). */
 export function pipelinePending(s: Snapshot, beforeDay: number): string[] {
@@ -227,7 +227,7 @@ function planWith(
 
   const listing = new Set<Address>();
   for (const c of listable(s, cfg)) {
-    if (listing.has(c.token) || c.step) continue;
+    if (listing.has(c.token) || c.step || c.hold) continue;
     const pending = pipelinePending(s, c.dayId);
     const forced = pending.length > 0;
     const due = forced ? c.prevCloseTs + cfg.listWaitSeconds : c.prevCloseTs;

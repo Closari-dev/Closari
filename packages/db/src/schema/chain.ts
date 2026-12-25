@@ -76,6 +76,9 @@ export const assets = pgTable("assets", {
   token: address("token").primaryKey(),
   ticker: text("ticker").notNull().unique(),
   tickerSource: text("ticker_source").notNull(),
+  /** `token` is what our contracts call the stock. On Base that is a view, and this is the stock token behind it; null: `token`
+   *  is the stock token itself. */
+  stockToken: address("stock_token"),
   clFeed: address("cl_feed").notNull(),
   tieBandBps: integer("tie_band_bps").notNull(),
   tickPrice8: i64("tick_price8").notNull(),

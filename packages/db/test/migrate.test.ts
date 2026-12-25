@@ -38,7 +38,7 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
       "0002_chainlink",
       "0003_api_state",
     ]);
-    expect(SCHEMA_VERSION).toBe(4);
+    expect(SCHEMA_VERSION).toBe(5);
   });
 
   test("three hypertables, their compression policies and the 1-minute aggregate", async () => {

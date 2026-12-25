@@ -9,6 +9,7 @@ import {
   checkWebhooks,
   LIVE_CHAIN_ID,
   probeArchive,
+  resolveStocks,
   runCheck,
   wantedChain,
 } from "@closari/service";
@@ -16,7 +17,7 @@ import { createPublicClient, http } from "viem";
 import { loadIndexerConfig } from "./config.ts";
 import { logFilters } from "./events.ts";
 import { decideArchive, StartupError } from "./indexer.ts";
-import { assetsConfigPath, loadAssetsConfig } from "./tickers.ts";
+import { assetsConfigPath, assetsOf, loadAssetsConfig, viewsIn } from "./tickers.ts";
 
 export function checkIndexer(
   env: Record<string, string | undefined>,
@@ -51,6 +52,7 @@ export function checkIndexer(
           await checkLogs(check, {
             ...cfg,
             filters: logFilters(contracts),
+            maxAddresses: cfg.logAddressesMax,
             span: cfg.logSpanInitial,
           });
         await check.part("old state (settlement records, level 3)", async (note) => {
@@ -84,11 +86,16 @@ export function checkIndexer(
           note(archive ? `served by ${from}` : "not served, RPC_ARCHIVE is false");
           return true;
         });
-        await check.part("the list of assets", (note) => {
-          const list = loadAssetsConfig(cfg.assetsConfig ?? assetsConfigPath(chain.chainId));
+        await check.part("the list of assets", async (note) => {
+          const list = assetsOf(chain.chainId, cfg.assetsConfig);
           if (list.size === 0 && chain.chainId === LIVE_CHAIN_ID)
             throw new CheckFailure("the file is missing or names no token");
-          note(`${list.size} tokens`);
+          // The file names the views, core the stock tokens themselves.
+          const views = viewsIn(
+            loadAssetsConfig(cfg.assetsConfig ?? assetsConfigPath(chain.chainId)),
+          );
+          const stocks = await resolveStocks(chain.client, chain.chainId, views);
+          note(`${list.size} names, ${stocks.size} addresses looked up on the chain`);
           return true;
         });
       }

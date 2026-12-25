@@ -8,6 +8,7 @@ import {
   checkWallet,
   checkWebhooks,
   LIVE_CHAIN_ID,
+  resolveStocks,
   runCheck,
   wantedChain,
 } from "@closari/service";
@@ -44,6 +45,7 @@ export function checkKeeper(
         filters: discoveryFilters(chain.contracts),
         startBlock: cfg.startBlock ?? 0n,
         span: cfg.logChunkBlocks,
+        maxAddresses: cfg.logAddressesMax,
       });
       if (cfg.wanted === undefined)
         await check.part("the settings for this chain", () => {
@@ -52,20 +54,30 @@ export function checkKeeper(
         });
       const reserve = reserveOf(cfg, chain.chainId);
       const live = chain.chainId === LIVE_CHAIN_ID;
-      if (live && cfg.tokens)
+      // What each address of TOKENS stands for: on the live chain a view of a stock that core knows.
+      const stocks = cfg.tokens
+        ? await check.part("the stocks behind TOKENS", async (note) => {
+            const named = (cfg.tokens ?? []).map((address) => ({ address }));
+            const found = await resolveStocks(chain.client, chain.chainId, named);
+            for (const [view, token] of found) if (view !== token) note(`${view} is ${token}`);
+            return found;
+          })
+        : undefined;
+      const checks = steps.stepChecksOf(chain.chainId);
+      if (live && stocks)
         await check.part("the known ex-days of TOKENS", (note) => {
-          const none = (cfg.tokens ?? []).filter((t) => !steps.stepCheckOf(t));
+          const none = [...stocks.values()].filter((t) => !steps.stepCheckOf(t, checks));
           if (none.length)
             throw new CheckFailure(
               `packages/core/src/calendar/steps.ts does not say how far they were checked for ${none.join(", ")}`,
             );
-          for (const t of cfg.tokens ?? []) {
-            const c = steps.stepCheckOf(t);
+          for (const t of stocks.values()) {
+            const c = steps.stepCheckOf(t, checks);
             if (c) note(`${c.ticker} until ${c.checkedUntil}`);
           }
           return true;
         });
-      else if (live)
+      else if (live && !cfg.tokens)
         check.notice("TOKENS is not set, so the known ex-days are not compared with the stocks");
       await checkWallet(check, {
         what: "gas money of",

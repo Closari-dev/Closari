@@ -2,13 +2,20 @@
 // it could not. A keeper that is gone says nothing, so the monitor looks too, while there is still time to act.
 import { calendar, steps } from "@closari/core";
 import { toAddress } from "@closari/db";
+import { byView, NO_LIST_DAYS, type NoListDay, noListDay } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
 import type { Address } from "viem";
 import type { Finding, IndexerCtx, Job } from "../context.ts";
 import { getCursor } from "../meta.ts";
 import type { MonitorChain } from "./data.ts";
 import { inSync, MonitorRun } from "./monitor.ts";
-import { listAgeFindings, STEP_NOTICE, type StepStates, stepFindings } from "./steps.ts";
+import {
+  listAgeFindings,
+  noListFindings,
+  STEP_NOTICE,
+  type StepStates,
+  stepFindings,
+} from "./steps.ts";
 
 /** From this long before the open on, a day without its listing is an alert, and until the bell. The day's markets
  *  trade only until the open, so every hour without them counts. The keeper lists at the latest LIST_WAIT_SECONDS
@@ -42,29 +49,35 @@ export function unlistedSessions(
   now: number,
   states: StepStates = new Map(),
   exDays: readonly steps.ExDay[] = steps.EX_DAYS,
+  views: ReadonlyMap<Address, Address> = new Map(),
+  noList: readonly NoListDay[] = NO_LIST_DAYS,
 ): Finding[] {
   if (paused) return [];
   const used = new Set(rows.filter((r) => r.listed).map((r) => r.dayId));
-  return rows
-    .filter((r) => now >= r.openTs - LISTED_BEFORE_OPEN && now < r.closeTs)
-    .filter((r) => !r.listed && !r.skipped && (!r.earlyClose || used.has(r.dayId)))
-    .filter(
-      (r) => now - r.since >= JOINING && r.since < r.openTs - calendar.LISTING_ENDS_BEFORE_OPEN,
-    )
-    .filter((r) => {
-      const state = states.get(r.token) ?? null;
-      const since = now - Number(state?.effectiveAt ?? 0n);
-      return !steps.heldForStep(r, state, exDays) && !(since >= 0 && since < JOINING);
-    })
-    .map((r) => ({
-      code: "nextDayUnlisted",
-      key: `nextDayUnlisted:${r.token}:${r.dayId}`,
-      msg:
-        now < r.openTs - calendar.LISTING_ENDS_BEFORE_OPEN
-          ? "the next session opens in less than 12 hours and a listed token has no day in it"
-          : "a listed token has no day in this session, and it can no longer be listed",
-      detail: { token: r.token, ticker: r.ticker, dayId: r.dayId, openTs: r.openTs },
-    }));
+  return (
+    rows
+      .filter((r) => now >= r.openTs - LISTED_BEFORE_OPEN && now < r.closeTs)
+      .filter((r) => !r.listed && !r.skipped && (!r.earlyClose || used.has(r.dayId)))
+      // The keeper leaves these out on purpose.
+      .filter((r) => !noListDay(views.get(r.token) ?? r.token, r.dayId, noList))
+      .filter(
+        (r) => now - r.since >= JOINING && r.since < r.openTs - calendar.LISTING_ENDS_BEFORE_OPEN,
+      )
+      .filter((r) => {
+        const state = states.get(r.token) ?? null;
+        const since = now - Number(state?.effectiveAt ?? 0n);
+        return !steps.heldForStep(r, state, exDays) && !(since >= 0 && since < JOINING);
+      })
+      .map((r) => ({
+        code: "nextDayUnlisted",
+        key: `nextDayUnlisted:${r.token}:${r.dayId}`,
+        msg:
+          now < r.openTs - calendar.LISTING_ENDS_BEFORE_OPEN
+            ? "the next session opens in less than 12 hours and a listed token has no day in it"
+            : "a listed token has no day in this session, and it can no longer be listed",
+        detail: { token: r.token, ticker: r.ticker, dayId: r.dayId, openTs: r.openTs },
+      }))
+  );
 }
 
 async function sessionTokens(ix: IndexerCtx, now: number): Promise<SessionToken[]> {
@@ -106,6 +119,14 @@ async function sessionTokens(ix: IndexerCtx, now: number): Promise<SessionToken[
   }));
 }
 
+/** View → stock token, for the stocks whose address is a view. */
+export async function viewsOf(ix: IndexerCtx): Promise<Map<Address, Address>> {
+  const rows = (await ix.db.execute(
+    dsql`select token, stock_token from assets where stock_token is not null`,
+  )) as unknown as { token: Buffer; stock_token: Buffer }[];
+  return new Map(rows.map((r) => [toAddress(r.token), toAddress(r.stock_token)]));
+}
+
 async function listedAssets(ix: IndexerCtx): Promise<{ token: Address; ticker: string }[]> {
   const rows = (await ix.db.execute(
     dsql`select token, ticker from assets where listed order by ticker`,
@@ -122,13 +143,17 @@ async function listingPaused(ix: IndexerCtx): Promise<boolean> {
 
 export function nextListingJob(
   chain: Pick<MonitorChain, "heads" | "steps">,
-  exDays: readonly steps.ExDay[] = steps.EX_DAYS,
-  checks: readonly steps.StepCheck[] = steps.STEP_CHECKS,
+  known?: readonly steps.ExDay[],
+  checked?: readonly steps.StepCheck[],
+  noList: readonly NoListDay[] = NO_LIST_DAYS,
 ): Job {
   return {
     name: "monitor.nextListing",
     everyMs: 60_000,
     async run(ix) {
+      const views = await viewsOf(ix);
+      const exDays = byView(known ?? steps.exDaysOf(ix.chainId), views);
+      const checks = byView(checked ?? steps.stepChecksOf(ix.chainId), views);
       const cur = await getCursor(ix.db);
       const head = (chain.heads ? await chain.heads() : ix.heads).primary;
       // While the database is behind, a listing that it does not have says nothing.
@@ -154,8 +179,9 @@ export function nextListingJob(
         }
       await run.raiseAndSettle(
         "nextDayUnlisted:",
-        unlistedSessions(rows, await listingPaused(ix), now, states, exDays),
+        unlistedSessions(rows, await listingPaused(ix), now, states, exDays, views, noList),
       );
+      await run.raiseAndSettle("daySkipNeeded:", noListFindings(rows, views, now, noList));
       const { findings, unmeasured } = stepFindings(rows, states, now, exDays);
       await run.raiseAndSettle("multiplierPending:", findings, unmeasured);
       // A token that keeps failing is an alert of its own (jobFailed).

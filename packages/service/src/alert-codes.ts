@@ -250,6 +250,37 @@ export const ALERT_CODES = {
     action:
       "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the bell of the trading day before, and open it again with `--unskip` after the step has been applied.",
   },
+  multiplierChanged: {
+    severity: "critical",
+    raisedBy: ["monitor", "keeper"],
+    meaning:
+      "The multiplier of a stock token has changed since an unsettled day of the stock was listed. The issuer can do that at any time, in the middle of a session and without announcing it on the chain. Our contracts compare the multiplier with the one at the listing: trading in the day's markets stops, and the settlement treats the change as a corporate action. The alert ends when the day is settled.",
+    action:
+      "Look up on the stock token's page why the multiplier changed. If a payment or a split was not on the list of days that must not be listed (packages/service/src/no-list-days.ts), enter it with its source, and tell the traders what happens to the day.",
+  },
+  multiplierStep: {
+    severity: "info",
+    raisedBy: ["monitor"],
+    meaning:
+      "The multiplier of a stock token has changed, and no unsettled day was listed before the change.",
+    action: "Nothing. Later days are listed with the new multiplier.",
+  },
+  daySkipNeeded: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "A session of a listed stock is known beforehand to be void: the company pays its dividend on it, or it is the eve or the day of a split (packages/service/src/no-list-days.ts). Our keeper does not list it, but anybody else can, from the bell of the trading day before on.",
+    action:
+      "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the time in the alert. If the day is listed already, it cannot be skipped any more: tell the traders that it will be void.",
+  },
+  stockMismatch: {
+    severity: "critical",
+    raisedBy: ["keeper"],
+    meaning:
+      "An address on the allow-list does not stand for a stock that Closari knows, or for another one than its entry says. The keeper does not list it.",
+    action:
+      "Compare the address with contracts/config/assets.8453.json and with core's LAUNCH_STOCKS, and have the guardian skip its days until it is clear what it is.",
+  },
   calendar: {
     severity: "critical",
     raisedBy: ["keeper"],
@@ -340,7 +371,7 @@ export const ALERT_CODES = {
     severity: "warn",
     raisedBy: ["keeper"],
     meaning:
-      "The keeper does not list a stock's next day yet, because a dividend or split step of the stock is still to come. It lists the day by itself after the step. Anybody else can list it before.",
+      "The keeper does not list a stock's next day yet, because a dividend or split step of the stock is still to come, or because the multiplier has just changed by more than half a percent and the price feed has written no round since (the detail then has `changedAt`). It lists the day by itself after that. Anybody else can list it before.",
     action:
       "If the day is not skipped yet, have the guardian skip it now (`bun run launch:batch --skip <ticker> <day>`), which works as long as nobody has listed it, and open it again with `--unskip` after the step has been applied.",
   },

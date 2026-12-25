@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { chain } from "@closari/core";
 import { type Db, schema } from "@closari/db";
 import { type Address, getAddress } from "viem";
 
 export type TickerSource = "config" | "symbol" | "local" | "address";
-type Entry = { ticker: string; source: TickerSource };
+/** `stockToken`: the token behind the view; null: the address is the token itself. */
+type Entry = { ticker: string; source: TickerSource; stockToken: Address | null };
 
 const ROOT = join(import.meta.dir, "..", "..", "..");
 export const assetsConfigPath = (chainId: number) =>
@@ -20,6 +22,22 @@ export function loadAssetsConfig(path: string): Map<string, string> {
   for (const [t, a] of Object.entries(j.assets ?? {}))
     if (a.token) out.set(a.token.toLowerCase(), t);
   return out;
+}
+
+/** The entries of the file, as resolveStocks takes them. */
+export const viewsIn = (
+  config: ReadonlyMap<string, string>,
+): { address: Address; ticker: string }[] =>
+  [...config].map(([address, ticker]) => ({ address: getAddress(address), ticker }));
+
+/** The tickers of a chain's stock tokens: on the live chain the launch's from core, and what the file adds or says otherwise.
+ *  The tokens' own symbols are no tickers there (NVDAc). */
+export function assetsOf(chainId: number, path?: string): Map<string, string> {
+  const launch = chainId === chain.BASE.id ? chain.LAUNCH_STOCKS : [];
+  return new Map([
+    ...launch.map((s) => [s.token.toLowerCase(), s.ticker] as const),
+    ...loadAssetsConfig(path ?? assetsConfigPath(chainId)),
+  ]);
 }
 
 const clean = (s: string | null): string | null => {
@@ -44,13 +62,18 @@ export class TickerBook {
       config: Map<string, string>;
       symbol: (token: Address) => Promise<string | null>;
       description: (feed: Address) => Promise<string | null>;
+      stockToken: (address: Address) => Promise<Address | null>;
     },
   ) {}
 
   static async load(db: Db, o: ConstructorParameters<typeof TickerBook>[0]): Promise<TickerBook> {
     const b = new TickerBook(o);
     for (const r of await db.select().from(schema.assets))
-      b.set(r.token, { ticker: r.ticker, source: r.tickerSource as TickerSource });
+      b.set(r.token, {
+        ticker: r.ticker,
+        source: r.tickerSource as TickerSource,
+        stockToken: r.stockToken,
+      });
     return b;
   }
 
@@ -59,7 +82,11 @@ export class TickerBook {
     this.byToken.clear();
     this.owner.clear();
     for (const r of await db.select().from(schema.assets))
-      this.set(r.token, { ticker: r.ticker, source: r.tickerSource as TickerSource });
+      this.set(r.token, {
+        ticker: r.ticker,
+        source: r.tickerSource as TickerSource,
+        stockToken: r.stockToken,
+      });
   }
 
   has(token: Address): boolean {
@@ -79,18 +106,21 @@ export class TickerBook {
     const t = getAddress(token);
     const hit = this.byToken.get(t);
     if (hit) return hit;
+    const stockToken = await this.o.stockToken(t);
     const free = (ticker: string | null, source: TickerSource): Entry | null => {
       if (!ticker) return null;
       const o = this.owner.get(ticker);
-      return o === undefined || o === t ? { ticker, source } : null;
+      return o === undefined || o === t ? { ticker, source, stockToken } : null;
     };
+    const named = (a: Address | null) => (a ? this.o.config.get(a.toLowerCase()) : undefined);
     const local = async () =>
       this.o.chainId === 31337 ? tickerOfDescription(await this.o.description(clFeed)) : null;
-    const e = free(this.o.config.get(t.toLowerCase()) ?? null, "config") ??
-      free(clean(await this.o.symbol(t)), "symbol") ??
+    const e = free(named(stockToken) ?? named(t) ?? null, "config") ??
+      free(clean(await this.o.symbol(stockToken ?? t)), "symbol") ??
       free(await local(), "local") ?? {
         ticker: `T${t.slice(2, 10).toUpperCase()}`,
         source: "address" as const,
+        stockToken,
       };
     this.set(t, e);
     return e;

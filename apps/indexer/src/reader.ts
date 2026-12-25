@@ -4,6 +4,7 @@ import {
   type Logger,
   type ServiceContracts,
   safeErrorText,
+  stockTokenOf,
 } from "@closari/service";
 import { type Address, type Hex, type PublicClient, parseAbi } from "viem";
 
@@ -64,6 +65,8 @@ export type Reader = {
   dayInfo(token: Address, dayId: number, block: bigint): Promise<DayInfoRead>;
   marketConfig(market: Address, block: bigint): Promise<MarketConfigRead>;
   symbol(token: Address): Promise<string | null>;
+  /** The stock token behind a view; null when the address is no view. */
+  stockToken(address: Address): Promise<Address | null>;
   /** The Chainlink proxy's description(); null when it has none (a revert or empty data). */
   description(feed: Address): Promise<string | null>;
   request(id: bigint, block: bigint): Promise<RequestRead>;
@@ -193,6 +196,7 @@ export function chainReader(client: PublicClient, c: ServiceContracts, log: Logg
         throw e;
       }
     },
+    stockToken: (address) => stockTokenOf(client, address),
     async description(feed) {
       try {
         return await read<string>(feed, descriptionAbi, "description", []);
@@ -311,6 +315,7 @@ export function memoReader(r: Reader): Reader {
     dayInfo: wrap("dayInfo", r.dayInfo),
     marketConfig: wrap("marketConfig", r.marketConfig),
     symbol: wrap("symbol", r.symbol),
+    stockToken: wrap("stockToken", r.stockToken),
     description: wrap("description", r.description),
     request: wrap("request", r.request),
     builderClaimed: wrap("builderClaimed", r.builderClaimed),

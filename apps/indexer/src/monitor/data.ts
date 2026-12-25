@@ -34,7 +34,8 @@ export type MonitorChain = {
   feeds?: FeedChain;
   /** What a stock token says about its multiplier; absent in stubs, which then have no steps. */
   steps?(token: Address, block: bigint): Promise<steps.StepState>;
-  /** The stock token's own flag for its price oracle, which the settlement reads; absent in stubs. */
+  /** Whether the stock token's price is paused, as the settlement reads it; absent in stubs. A read that fails throws: it says
+   *  nothing about a pause. */
   oraclePaused?(token: Address, block: bigint): Promise<boolean>;
 };
 

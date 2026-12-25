@@ -11,12 +11,18 @@ import {
   TimeoutError,
   toEventSelector,
 } from "viem";
+import { mapLimit } from "./concurrency.ts";
 import { safeErrorText } from "./errors.ts";
 import type { Logger } from "./log.ts";
-import { isNodeBehind } from "./rpc.ts";
+import { isNodeBehind, isRateLimited } from "./rpc.ts";
 
 export const LOG_SPAN_INITIAL = 2_000n;
-export const LOG_SPAN_MAX = 100_000n; // the topic-filter cap (Backend §1)
+/** What the public RPC of Base that serves logs allows: 2.8 hours of blocks. */
+export const LOG_SPAN_MAX = 50_000n;
+/** Public RPCs take few addresses, and refuse a request for logs without any. */
+export const LOG_ADDRESSES_MAX = 10;
+/** Requests for one page that run at the same time. */
+const LOG_REQUESTS = 4;
 export const CLEAN_PAGES_TO_GROW = 4;
 export const NEAR_CAP_LOGS = 9_000; // the 10,000-log cap
 /** The pause before a page is tried again at half the span; it doubles up to the maximum until a page is clean. */
@@ -40,6 +46,11 @@ export type Page = { from: bigint; to: bigint; logs: Log[] };
 export type PagerOptions = {
   getLogs: GetLogs;
   filters: LogFilter[];
+  /** Further filters for the same range, once the logs of `filters` are there: a market that is listed in this page can have
+   *  trades in it. */
+  follow?: (logs: Log[]) => LogFilter[];
+  /** Addresses in one request; a longer list is asked for in parts. */
+  maxAddresses?: number;
   initialSpan?: bigint;
   maxSpan?: bigint;
   timeoutMs?: number;
@@ -65,10 +76,15 @@ class PageTimeout extends Error {
 
 const RANGE_TEXT = /range|limit|too many|exceed|results|response size|too large/i;
 
-/** An error that a smaller range can cure: JSON-RPC -32005, or -32602, -32000 and -32614 naming a range, limit or size, or
- *  -32600 naming a block range (a provider's plan), HTTP 413, a timeout. Not a node that is behind the range. */
+/** A plan's limit in the providers' own words, whatever code they give it (-32600, -32701 and 35 were seen). */
+const SPAN_TEXT = /block range|blocks range|ranges? over \d+ blocks|max(imum)? results/i;
+/** What no smaller range cures. */
+const NOT_THE_RANGE = /addresses is allowed|specify an address/i;
+
+/** An error that a smaller range can cure: JSON-RPC -32005, or -32602, -32000 and -32614 naming a range, limit or size, or any
+ *  code naming a block range, HTTP 413, a timeout. Not a node that is behind the range, nor a limit of requests a second. */
 export function isPagingError(e: unknown): boolean {
-  if (isNodeBehind(e)) return false;
+  if (isNodeBehind(e) || isRateLimited(e)) return false;
   if (e instanceof PageTimeout || e instanceof TimeoutError) return true;
   if (!(e instanceof BaseError)) return false;
   return (
@@ -76,18 +92,14 @@ export function isPagingError(e: unknown): boolean {
       if (x instanceof TimeoutError) return true;
       if (x instanceof HttpRequestError && x.status === 413) return true;
       const code = (x as { code?: unknown }).code;
+      if (typeof code !== "number") return false;
+      const text = `${(x as BaseError).shortMessage} ${(x as BaseError).details}`;
+      if (NOT_THE_RANGE.test(text)) return false;
       if (code === -32005) return true;
       // -32602 (invalid params) and the providers' -32000 / -32614 limit signals count only when the text names a
       // range, limit or size.
-      if (code === -32602 || code === -32000 || code === -32614) {
-        const b = x as BaseError;
-        return RANGE_TEXT.test(`${b.shortMessage} ${b.details}`);
-      }
-      if (code === -32600) {
-        const b = x as BaseError;
-        return /block range/i.test(`${b.shortMessage} ${b.details}`);
-      }
-      return false;
+      if (code === -32602 || code === -32000 || code === -32614) return RANGE_TEXT.test(text);
+      return SPAN_TEXT.test(text);
     }) !== null
   );
 }
@@ -161,22 +173,32 @@ export class LogPager {
     }
   }
 
-  /** Every filter's logs over the range. When one request fails or the time is up, all of them are aborted: nothing of
-   *  a failed page is left running beside the next try. */
+  /** Every filter's logs over the range, and then those of `follow`. When one request fails or the time is up, all of them are
+   *  aborted: nothing of a failed page is left running beside the next try. */
   private async fetch(from: bigint, to: bigint): Promise<Log[]> {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new PageTimeout()), this.o.timeoutMs ?? 20_000);
     });
+    const all = (filters: LogFilter[]) =>
+      mapLimit(
+        filters.flatMap((f) => inParts(f, this.o.maxAddresses ?? LOG_ADDRESSES_MAX)),
+        LOG_REQUESTS,
+        (f) => {
+          abort.signal.throwIfAborted();
+          return this.o.getLogs(
+            { address: f.address, events: f.events, fromBlock: from, toBlock: to },
+            abort.signal,
+          );
+        },
+      ).then((parts) => parts.flat());
+    const work = async () => {
+      const logs = await all(this.o.filters);
+      return this.o.follow ? [...logs, ...(await all(this.o.follow(logs)))] : logs;
+    };
     try {
-      const parts = this.o.filters.map((f) =>
-        this.o.getLogs(
-          { address: f.address, events: f.events, fromBlock: from, toBlock: to },
-          abort.signal,
-        ),
-      );
-      return (await Promise.race([Promise.all(parts), limit])).flat();
+      return await Promise.race([work(), limit]);
     } catch (e) {
       abort.abort();
       throw e;
@@ -184,6 +206,15 @@ export class LogPager {
       clearTimeout(timer);
     }
   }
+}
+
+/** One filter for each `max` of its addresses; none for an empty list, which an RPC would take for "any address". */
+export function inParts(f: LogFilter, max: number): LogFilter[] {
+  if (!f.address) return [f];
+  const parts: LogFilter[] = [];
+  for (let i = 0; i < f.address.length; i += max)
+    parts.push({ ...f, address: f.address.slice(i, i + max) });
+  return parts;
 }
 
 const half = (s: bigint) => (s / 2n > 1n ? s / 2n : 1n);

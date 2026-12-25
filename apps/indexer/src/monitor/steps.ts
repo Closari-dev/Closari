@@ -1,7 +1,7 @@
 // Is a dividend or split step of a listed stock ahead? A day that is listed before it will be void, and anybody can list
 // one, so the guardian has to hear of it while there is time to skip the day.
 import { calendar, steps } from "@closari/core";
-import { LIVE_CHAIN_ID } from "@closari/service";
+import { LIVE_CHAIN_ID, NO_LIST_DAYS, type NoListDay, noListDay } from "@closari/service";
 import type { Address } from "viem";
 import type { Finding } from "../context.ts";
 import type { SessionToken } from "./next-listing.ts";
@@ -58,6 +58,39 @@ export function listAgeFindings(
       });
   }
   return out;
+}
+
+/** A session that is known to be void before anybody trades in it has to be skipped by the guardian, because anybody can list it
+ *  from the bell before on. Said once from eight days before, and every hour in the last day before that bell. */
+export function noListFindings(
+  rows: SessionToken[],
+  views: ReadonlyMap<Address, Address>,
+  now: number,
+  days: readonly NoListDay[] = NO_LIST_DAYS,
+): Finding[] {
+  return rows.flatMap((r) => {
+    const why = noListDay(views.get(r.token) ?? r.token, r.dayId, days);
+    if (!why || r.skipped || now >= r.openTs) return [];
+    return [
+      {
+        code: "daySkipNeeded",
+        key: `daySkipNeeded:${r.token}:${r.dayId}`,
+        msg: r.listed
+          ? `${r.ticker}'s day ${why.day} is listed although it is known for a void (${why.reason})`
+          : `${r.ticker}'s day ${why.day} must not be listed (${why.reason}) and is not skipped: anybody can list it from the bell of the trading day before on`,
+        detail: {
+          token: r.token,
+          ticker: r.ticker,
+          dayId: r.dayId,
+          day: why.day,
+          reason: why.reason,
+          source: why.source,
+          skipBefore: new Date(r.prevCloseTs * 1_000).toISOString(),
+        },
+        once: !r.listed && now < r.prevCloseTs - URGENT,
+      },
+    ];
+  });
 }
 
 /** The states read from the tokens; null: this one did not answer. */

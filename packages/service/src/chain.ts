@@ -116,8 +116,14 @@ export async function connectRead(cfg: {
   rpcUrl: string;
   rpcUrl2?: string;
   rpcBatchSize: number;
+  /** Fail at once when the RPC takes no more requests: the API answers visitors, and has a pace of its own. */
+  impatient?: boolean;
 }): Promise<ReadClients> {
-  const now = rpcHttp(cfg.rpcUrl, { batchSize: cfg.rpcBatchSize, retryCount: 2 });
+  const now = rpcHttp(cfg.rpcUrl, {
+    batchSize: cfg.rpcBatchSize,
+    retryCount: 2,
+    impatient: cfg.impatient,
+  });
   const chainId = await createPublicClient({ transport: now }).getChainId();
   const transport = cfg.rpcUrl2
     ? withOldState(
