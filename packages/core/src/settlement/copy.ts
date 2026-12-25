@@ -6,7 +6,10 @@ export const SETTLEMENT_RULE =
   "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.";
 /** Said wherever a price could be taken for the share's. */
 export const TOKEN_PRICE =
-  "A price here is the price of the stock token, not exactly of the share: Chainlink's feed gives the share's price times the token's multiplier. The multiplier grows when a dividend is put into the token, and a split changes it.";
+  "A price here is the price of the stock token, not exactly of the share: Chainlink's feed gives the share's price times the token's multiplier. The multiplier grows on the day a dividend is paid, and a split changes it.";
+/** Which days are left out (contracts study for Base, 2026-12-25). A habit of the team, not a rule of the contracts. */
+export const LEFT_OUT_DAYS =
+  "The team normally lists no market of a stock for the day on which its dividend is paid, for the day of a split and for the day before a split. If such a day is listed all the same, its markets are expected to void.";
 export const HALT_RULE =
   "Trading ends at each market's haltTs, when the US market opens on that day (9:30 ET); the result follows after the close.";
 export const VOID_RULE =

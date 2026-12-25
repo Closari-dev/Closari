@@ -2,7 +2,7 @@
 // compared with the value that the chain gave.
 import { expect, test } from "bun:test";
 import { getAddress, hashDomain } from "viem";
-import { BASE, COIN, LAUNCH_STOCKS } from "../src/chain.ts";
+import { BASE, COIN, LAUNCH_STOCKS, type LaunchStock, sameStock, stockOf } from "../src/chain.ts";
 
 test("USDC on Base: the domain separator is made of the name, the version, the chain and the address", () => {
   expect(
@@ -28,4 +28,17 @@ test("the launch's stocks: each one once, with addresses that pass their checksu
     for (const a of [s.token, s.feed]) expect(getAddress(a.toLowerCase())).toBe(a);
   }
   expect(getAddress(COIN.address.toLowerCase())).toBe(COIN.address);
+});
+
+test("a stock is found by Coinbase's token and by Closari's reader contract, in any case", () => {
+  const view = `0x${"Ab".repeat(20)}` as const;
+  const [first, second] = LAUNCH_STOCKS as readonly [LaunchStock, LaunchStock];
+  const stocks = [{ ...first, view }, second];
+  expect(stockOf(view.toLowerCase(), stocks)?.ticker).toBe(first.ticker);
+  expect(stockOf(first.token.toLowerCase(), stocks)?.ticker).toBe(first.ticker);
+  expect(sameStock(view, first.token, stocks)).toBe(true);
+  expect(sameStock(view, second.token, stocks)).toBe(false);
+  // Without a reader contract nothing matches one, and two unknown addresses are no stock in common.
+  expect(stockOf(view)).toBeUndefined();
+  expect(sameStock(view, `0x${"12".repeat(20)}`)).toBe(false);
 });
