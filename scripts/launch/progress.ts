@@ -10,9 +10,12 @@ import {
   encodeFunctionData,
   type Hex,
   isAddressEqual,
+  keccak256,
   maxUint256,
   type PublicClient,
   parseAbi,
+  TransactionReceiptNotFoundError,
+  toHex,
 } from "viem";
 import { type Contract, type DeployValues, deployedContracts, stakingContract } from "./code.ts";
 import { linkedCreation, readArtifact } from "./hashes.ts";
@@ -265,6 +268,23 @@ export async function findTransactions(
     found.push({ hash, block, input: tx.input });
   }
   return found;
+}
+
+/**
+ * Refuses a node that answers with an error when it is asked for a transaction that it does not know. Forge and cast ask exactly
+ * that while they wait for one, and take the error for a failure: the broadcast would stop after each transaction. A public node
+ * of Base did so on 2026-12-26, with "Archive requests require a personal token".
+ */
+export async function checkWaiting(client: Pick<PublicClient, "getTransactionReceipt">) {
+  const hash = keccak256(toHex(crypto.getRandomValues(new Uint8Array(32))));
+  try {
+    await client.getTransactionReceipt({ hash });
+  } catch (e) {
+    if (e instanceof TransactionReceiptNotFoundError) return;
+  }
+  throw new Error(
+    "the RPC gives an error for a transaction that it does not know yet, and the signing tool would stop at each one: use another RPC to send. Nothing was sent",
+  );
 }
 
 /** Refuses a node without the state of past blocks: a finished deploy could not be recorded with it. */

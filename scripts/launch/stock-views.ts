@@ -44,6 +44,7 @@ import { type CompleteManifest, PINNED } from "./input.ts";
 import { type Open, openDeployment, runCommand } from "./open.ts";
 import { tokensProblem } from "./outside.ts";
 import { type Addresses, type Prediction, type Views, writeJson } from "./predict.ts";
+import { checkWaiting } from "./progress.ts";
 import { ask, complain, say } from "./terminal.ts";
 import type { Transaction } from "./words.ts";
 
@@ -306,6 +307,7 @@ export async function makeViews(
   }
   const refused = signerProblem(mode, signer);
   if (refused) throw new Error(refused);
+  await checkWaiting(client);
   // On the live chain a token that is not on Coinbase's list gets no view, and neither does one that could not be compared.
   const list = mode === "live" ? await tokensProblem(tokens) : null;
   if (list) throw new Error(`Coinbase's list: ${list}`);

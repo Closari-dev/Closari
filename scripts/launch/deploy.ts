@@ -60,6 +60,7 @@ import {
 } from "./predict.ts";
 import {
   checkHistory,
+  checkWaiting,
   type DeployStep,
   findTransactions,
   mainSteps,
@@ -440,6 +441,7 @@ export async function deploy(
 
   // A rehearsal's own transactions are always at hand, also on a copy of a chain whose node has no history.
   if (mode === "live") await checkHistory(client, run.sender);
+  if (broadcast) await checkWaiting(client);
   let transactions = await compare(sent, progress.block);
   if (!staking && sent < steps.length)
     for (const [role, { address }] of Object.entries(manifest.multisigs)) {

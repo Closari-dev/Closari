@@ -12,6 +12,7 @@ import {
   keccak256,
   pad,
   stringToHex,
+  TransactionReceiptNotFoundError,
   toEventSelector,
   zeroAddress,
 } from "viem";
@@ -54,6 +55,7 @@ import {
 } from "./predict.ts";
 import {
   checkHistory,
+  checkWaiting,
   type DeployStep,
   findTransactions,
   mainSteps,
@@ -489,6 +491,28 @@ const sentWell = (count: number, change: Record<number, Partial<Tx>> = {}): Tx[]
     to: call?.to ?? null,
     ...change[nonce],
   }));
+
+test("a node that has an error for an unknown transaction is refused before anything is sent", async () => {
+  const node = (answer: (hash: Hex) => never) => ({
+    getTransactionReceipt: async (q: { hash: Hex }) => answer(q.hash),
+  });
+  const asked: Hex[] = [];
+  await checkWaiting(
+    node((hash) => {
+      asked.push(hash);
+      throw new TransactionReceiptNotFoundError({ hash });
+    }),
+  );
+  expect(asked[0]).toMatch(/^0x[0-9a-f]{64}$/);
+  const forbidden = node(() => {
+    throw new Error("HTTP request failed. Status: 403");
+  });
+  await expect(checkWaiting(forbidden)).rejects.toThrow(
+    "use another RPC to send. Nothing was sent",
+  );
+  // An answer for a hash that nobody has used is no better.
+  await expect(checkWaiting(node(() => ({}) as never))).rejects.toThrow("use another RPC");
+});
 
 describe("how far a deploy has come", () => {
   const once = { tries: 1, waitMs: 0 };
