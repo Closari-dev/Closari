@@ -1,7 +1,7 @@
 // The steps of a stock token's multiplier: a dividend or a split. A day that is listed before a step and settled after it
 // is void, and its trading stops the moment the step can be seen on the token. Whoever foresees that can trade just before
 // it at the cost of the others. Such a day is listed after its step.
-import { BASE, LAUNCH_STOCKS } from "../chain.ts";
+import { BASE, LAUNCH_STOCKS, sameStock } from "../chain.ts";
 import { CA_AFTER } from "../settlement/rules.ts";
 import { dayIdOf, isoOf, LISTING_ENDS_BEFORE_OPEN, sessionFor } from "./nyse.ts";
 
@@ -37,9 +37,10 @@ const EX_DAYS_BY_CHAIN: Readonly<Record<number, readonly ExDay[]>> = {
         "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-third-quarter-fiscal-2027",
     },
   ],
-  // OPEN: on which day a token of Base takes a dividend in. It is not the share's ex-day: NVDA went ex on 2026-12-02, and
-  // NVDAc's multiplier rose on 2026-12-23 at 14:10:29 ET (block 74313269), at once and without a time set on the token before.
-  // No rule for the day is known, so none is entered here, and `stepAhead` does not foresee such a step.
+  // A token of Base takes a dividend in on the day it is PAID, not on the ex-day: NVDAc's multiplier rose on 2026-10-01 at
+  // 12:47 ET and on 2026-12-23 at 14:10 ET, NVIDIA's two payment days, each time at once and with no time set on the token
+  // (`effectiveAt` 0). `stepAhead` works with ex-days and with `effectiveAt`, so a payment day does not belong here: it needs
+  // a rule of its own, which leaves that day unlisted. OPEN until the keeper has one.
   [BASE.id]: [],
 };
 /** All of them: a token's address says which chain it is on. */
@@ -86,9 +87,9 @@ const CHECKS_4663: readonly StepCheck[] = [
 ];
 
 /** The dates are what the companies' own pages say about their dividends and splits, and so the same for every token of the
- *  stock. They say nothing about the day on which a token of Base takes a dividend in, nor about a change for another reason. */
+ *  stock. They do not cover the day on which a dividend is paid, nor about a change for another reason. */
 const OPEN_ON_BASE =
-  "The day on which the token takes a dividend in is not known: NVDAc's came three weeks after the share's ex-day, without a time set on the token before. The issuer also names fees and taxes as reasons for a change.";
+  "The token takes a dividend in on its payment day, not on the ex-day, and sets no time for it before; this date does not cover payment days. The issuer also names fees and taxes as reasons for a change.";
 const CHECKS_BASE: readonly StepCheck[] = LAUNCH_STOCKS.flatMap(({ ticker, token }) => {
   const company = CHECKS_4663.find((c) => c.ticker === ticker);
   return company ? [{ ...company, token, open: OPEN_ON_BASE }] : [];
@@ -107,7 +108,7 @@ export const stepChecksOf = (chainId: number): readonly StepCheck[] =>
 export const stepCheckOf = (
   token: string,
   checks: readonly StepCheck[] = STEP_CHECKS,
-): StepCheck | undefined => checks.find((c) => c.token.toLowerCase() === token.toLowerCase());
+): StepCheck | undefined => checks.find((c) => sameStock(c.token, token));
 
 /** The days left until a date runs out, counted in UTC: 0 on its last day, below 0 once it has passed. */
 export const checkedDaysLeft = (c: StepCheck, now: number): number =>
@@ -140,7 +141,7 @@ export function stepAhead(
   if (pending && state.effectiveAt <= BigInt(d.closeTs + CA_AFTER))
     return { by: "token", effectiveAt: Number(state.effectiveAt) };
   const exDay = exDays
-    .filter((e) => e.token.toLowerCase() === d.token.toLowerCase())
+    .filter((e) => sameStock(e.token, d.token))
     .filter((e) => dayIdOf(e.day) <= d.dayId && d.dayId - dayIdOf(e.day) <= LATE_STEP_DAYS)
     .sort((a, b) => b.day.localeCompare(a.day))[0];
   if (!exDay) return null;
