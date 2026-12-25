@@ -155,6 +155,13 @@ than `tieRule` gives. The launch profile has `tieRule` alone (`src/settings.ts`)
 of the template, plus two standard errors for the number of markets, rounded up to a whole percent. That was decided on
 2026-12-24, after the window to 2026-12-21 had shown 12.4% against the 10% of before, and the report says so.
 
+## The precision of a settlement price
+
+`bun run apps/replay/src/precision.ts <dataset id>...` compares each close round with the exchange's official close, says how
+often the two lie on different sides of the strike, and lists every short dip or spike of the feeds. The official closes are read
+from files in `replay/out/closes` and never stored in the repository; the script's opening lines say how to get them. The
+figures for Base are in `docs/measurements/2026-12-25-base-feeds.md`.
+
 ## Publishing a dataset
 
 Datasets are not in git, so nobody else can repeat a report until its dataset is attached to a GitHub release. The launch
