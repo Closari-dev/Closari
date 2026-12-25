@@ -1,6 +1,6 @@
 # Host runbook
 
-What is done on the server for the launch on Monday 2026-12-28. The contracts' side is `infra/runbook-launch.md`; the two meet at three points, **A**, **B** and **C**. How the parts work, and why, is in `infra/README.md`, "Mainnet on the shared host". The step numbers are the same there.
+What is done on the server for the launch on Monday 2026-12-28. The setup was moved from Sunday to Friday 2026-12-25; steps 11 and 12 keep their days. The contracts' side is `infra/runbook-launch.md`; the two meet at three points, **A**, **B** and **C**. How the parts work, and why, is in `infra/README.md`, "Mainnet on the shared host". The step numbers are the same there.
 
 New York is UTC-5 on these days. `<host>` is the server as ssh knows it, `<domain>` the site's name. On the server, once for each terminal:
 

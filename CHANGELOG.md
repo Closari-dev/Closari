@@ -2,24 +2,25 @@
 
 A version is the state of the whole repository from which the contracts were deployed. Its tag names that commit.
 
-## 1.0.0 (planned for 2026-12-28, not deployed yet)
+## 1.0.0 (deploy planned for 2026-12-25, first trading day 2026-12-28)
 
 The launch version, on Robinhood Chain (4663).
 
 **Markets**
 
-- Three stocks: NVDA, TSLA and PLTR. Each trading day has two "close above" markets and one range market for each stock.
+- Three stocks: NVDA, TSLA and PLTR, with one market a stock and trading day: does it close above its price at the listing?
 - Trading runs from the evening before until the session opens at 9:30 ET.
 - Settlement by formula from the stock token's Chainlink feed: the last round written at or before the bell. A result within
   0.5% of a strike or an edge, a corporate action, or a missing round voids the market.
-- A void pays every share the average price of the last hour of trading. After a dividend or a split it pays the market's
-  opening prices, which no trade can move.
+- A void pays every share the average price of the last hour of trading. When the price ends too close to the strike,
+  or after a dividend or a split, it pays the market's opening prices, which no trade can move.
 - A trading fee of 0.50%, half of that during the launch period, and an extra part that rises from 9:00 ET until trading ends.
   How fees are split is fixed in the code.
 
 **The pool**
 
-- Only the team funds it. A market can cost it at most its budget: 140 USDG on the launch day.
+- The team starts it with 100 USDG. Once the owner opens deposits, everybody can take part, up to 10,000 USDG in all.
+- A market can cost it at most its budget of 3 USDG, so 9 USDG a day. Depositors can lose money.
 
 **Roles**
 

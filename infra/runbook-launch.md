@@ -1,6 +1,6 @@
 # Launch runbook
 
-For a launch on Monday 2026-12-28, with everything set up on Sunday 2026-12-27. New York is UTC-5 on these days. The design behind each step is in the [M8 spec](../docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md), §8.
+For a launch on Monday 2026-12-28. **The setup was moved forward from Sunday 2026-12-27 to Friday 2026-12-25:** read "Sunday" as Friday in steps 1 to 7. The feeds still write again on Sunday at 20:00 ET, and the first listing waits for them. New York is UTC-5 on these days. The design behind each step is in the [M8 spec](../docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md), §8.
 
 **The plan in numbers:** 100 USDG of the team in the pool, deposits of everybody until the pool is worth 10,000 USDG, three stocks, one market a stock ("does it close above the price at the listing?"), 3 USDG a market. A day costs the pool 9 USDG at most, however much money is in it: more deposits change no budget. The amounts below are of this plan. The tools read them from the manifest and the chain, so when the plan grows, their output counts and not this text.
 
