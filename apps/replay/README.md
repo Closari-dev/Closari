@@ -71,6 +71,24 @@ REPLAY_ROOT=. bun replay.js collect
   Where a token state is `unknown`, both replays go on with a token that does nothing, and the comparison says on how many
   token-days the corporate-action and pause guards were not measured.
 
+## Datasets from Base
+
+`bun run replay collect --chain base` reads Chainlink's proxies on Base (8453), the multiplier from Coinbase's token and the
+pause from Coinbase's registry, at the blocks of each day. Base's public RPC answers for old blocks too; `RPC_8453` and
+`RPC_8453_ARCHIVE` take its place when they are set. The replays and the report of such a dataset name the chain and its coin.
+Only the launch profile is reported.
+
+- **2026-12-23-base:** NVDA and TSLA, 95 trading days from 2026-08-10:
+  `--tickers NVDA,TSLA --end 2026-12-23 --days 95 --max-calls 6000 --max-archive-calls 600`. Their feeds began on 2026-08-03, but
+  the proxies changed to their second phase between the bells of 2026-08-06 and 2026-08-07, while that phase had been
+  writing since 2026-08-05. The replay takes the newest phase with a round as the current one, so the window begins after it.
+- **2026-12-23-base-three:** NVDA, TSLA and PLTR, the 14 trading days that PLTR's feed has:
+  `--id 2026-12-23-base-three --end 2026-12-23 --days 14 --max-archive-calls 200`.
+- Until a version of the chain between 2026-09-07 and 2026-10-01 the tokens had a multiplier but could not announce a change
+  of it. Those days are written as days without an announced change.
+- forge does not have Base's stock tokens, so a fork replay needs mock tokens with the states of the dataset. The feeds are
+  the real ones.
+
 ## A dataset
 
 `replay/datasets/<window end>/`, all public data. Every bigint is a decimal string.

@@ -535,6 +535,9 @@ function voidSentence({ voids: { markets, voided } }: Section): string | null {
 }
 
 const cents = (x: number) => Math.abs(x).toFixed(2);
+/** "NVDA, TSLA and PLTR" */
+const and = (names: readonly string[]) =>
+  [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
 const span = (a: string, b: string) => (a === b ? a : `${a} to ${b}`);
 
 /** Others than the team may deposit, so the report says what the simulation of the launch profile found. What the site, the
@@ -553,7 +556,7 @@ function poolText({ simulated, stocks, budget }: Section, r: Report): string[] {
   const where =
     chain.id === ROBINHOOD.id
       ? ""
-      : ` on ${chain.name} (${window.from} to ${window.end}, ${stocks.join(" and ")}, ${usdg(budget)} a market)`;
+      : ` on ${chain.name} (${window.from} to ${window.end}, ${and(stocks)}, ${usdg(budget)} a market)`;
   const mean = `${average < 0 ? "" : "it gained "}${cents(average)} USDG a day`;
   const downs = others.map((x) => x.down).sort(ascending);
   const averages = others.map((x) => x.average).sort(ascending);
@@ -610,9 +613,10 @@ export function renderReport(r: Report): string {
     `Every trading day from ${w.from} to ${w.end} was listed and settled again, from the Chainlink rounds and token states recorded on chain ${r.chain.id}. It was done twice, by the contracts and by a separate reference in TypeScript, and the two are compared value by value.`,
     r.sections
       .map((s) => {
-        const late = s.ties?.isLimit
-          ? " The limit of one gate was set after its result was seen."
-          : "";
+        const late =
+          s.ties?.isLimit && r.chain.id === ROBINHOOD.id
+            ? " The limit of one gate was set after its result was seen."
+            : "";
         return `- **${TITLE[s.profile]}:** ${verdict(s)}.${late}`;
       })
       .join("\n"),
