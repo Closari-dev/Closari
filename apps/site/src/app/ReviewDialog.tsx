@@ -33,7 +33,7 @@ import { requireAllowed } from "../live/geo.ts";
 import type { MarketView } from "../live/markets.ts";
 import { moveWarning } from "../live/size.ts";
 import { buy, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
-import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
+import { SENT_TEXT, type TxStep } from "../live/tx/send.ts";
 import { Icon } from "../shared.jsx";
 import { OTHER_VOIDS, TIE_PAST, TIE_RULE, VOID_PAYS } from "../voids.js";
 import { useLive } from "./context.ts";
@@ -74,13 +74,13 @@ function stepText(s: TxStep): string {
     case "wallet":
       return "waiting for the wallet";
     case "sent":
-      return "sent, waiting for a block";
+      return "sent, waiting for confirmation";
     case "confirmed":
       return s.block !== null ? `confirmed in block ${s.block}` : "done";
     case "cancelled":
       return "cancelled in the wallet";
     case "unknown":
-      return "not confirmed yet";
+      return s.hash ? "sent, waiting for confirmation" : "not confirmed yet";
     default:
       return s.error ?? s.status;
   }
@@ -418,7 +418,7 @@ export default function ReviewDialog({
   if (phase.kind === "unknown") {
     body = (
       <div className="live-desk-refusal" role="alert">
-        <p>{UNKNOWN_TEXT}</p>
+        <p>{SENT_TEXT}</p>
         <TxHash hash={phase.hash} explorerUrl={cfg.explorerUrl} />
         {endButtons}
       </div>

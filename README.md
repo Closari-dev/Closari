@@ -200,7 +200,7 @@ both. The config is read at build time:
 | `VITE_CLOSARI_API_URL` | Base URL of the public API (M5a) |
 | `VITE_CLOSARI_CHAIN_ID` | Chain id: `31337` for a local devnet, `8453` for Base |
 | `VITE_CLOSARI_RPC_URL` | JSON-RPC URL used for chain reads. For Base: `https://base-rpc.publicnode.com` |
-| `VITE_CLOSARI_RPC_FALLBACK_URL` | Optional. A second one, asked when the first gives no answer. For Base: `https://mainnet.base.org`, which allows 25 calls a second and serves no logs; the site reads no logs in the browser |
+| `VITE_CLOSARI_RPC_FALLBACK_URL` | Optional. A second one, asked when the first gives no answer, and asked first about a transaction that was just sent. For Base: `https://mainnet.base.org`, which answers `null` for a hash that it does not know yet (the first one refuses it), allows 25 calls a second and serves no logs; the site reads no logs in the browser |
 | `VITE_CLOSARI_FACTORY` | `MarketFactory` address |
 | `VITE_CLOSARI_EXPLORER_URL` | Optional. Block explorer base URL. For Base it is `https://basescan.org` when nothing is set; on a devnet a transaction hash is then shown as text |
 | `VITE_CLOSARI_BUILDER` | Optional. Builder address recorded on trades |

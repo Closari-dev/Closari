@@ -8,9 +8,10 @@ export const VOID_PAYS =
 export const TIE_RULE =
   "If the settlement price lands within 0.5% of the strike, nobody wins: the market is void. Every share is paid at its opening price, about 0.50 USDC at launch, and the fees come back. Whoever paid more loses the difference.";
 
-/** How often that would have happened with the strike at the listing's price, over five
- *  years of closes. For that strike only. On the 204 stock days of Base's own feeds it was 35, about one in six.
- *  Both are on record in docs/measurements/2026-12-25-base-feeds.md. */
+/** How often that would have happened with one strike at the price of the listing. Both figures are on record in
+ *  docs/measurements/2026-12-25-base-feeds.md: 1,157 days a stock over five years of closes (13.1 to 14.4%, the strike at the
+ *  close before and not rounded to a step), and 35 of 204 stock days by Base's own feeds. That record gives no reason for
+ *  the difference, so none is given here. */
 export const TIE_PAST =
   "In five years of closes this would have happened about one time in seven; by the prices on Base so far, about one in six.";
 

@@ -158,7 +158,7 @@ export default function AmountForm({
             </p>
           ) : (
             <button type="submit" className="ticket-cta" disabled={busy || disabled}>
-              <span>{busy ? "Waiting for the wallet…" : action}</span>
+              <span>{busy ? "Working…" : action}</span>
             </button>
           )}
         </NetworkGuard>

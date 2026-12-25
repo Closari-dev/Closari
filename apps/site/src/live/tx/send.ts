@@ -19,6 +19,7 @@ import {
   type Hex,
   type PublicClient,
   type TransactionReceipt,
+  WaitForTransactionReceiptTimeoutError,
   type WalletClient,
 } from "viem";
 import { walletErrorText } from "../wallet/session.ts";
@@ -166,6 +167,9 @@ function findCode(e: unknown, codes: number[]): unknown {
 }
 
 export const UNKNOWN_TEXT = "Not confirmed yet. Check the transaction before trying again.";
+/** A transaction with a hash that nobody has seen mined yet: it is under way, and never "failed". */
+export const SENT_TEXT =
+  "Sent, waiting for confirmation. Open the transaction to see whether it went through before you try again.";
 export const NO_GAS_TEXT = "Not enough ETH for the network fee.";
 
 function isInsufficientFunds(e: unknown): boolean {
@@ -224,6 +228,35 @@ export function failStep(
   return err;
 }
 
+/** How long a wait for a receipt goes on, and the pause after an answer that says nothing about the transaction. */
+export type Wait = { forMs: number; pauseMs: number };
+const WAIT: Wait = { forMs: 180_000, pauseMs: 2_000 };
+
+/**
+ * The receipt, however often the nodes refuse to answer in between: a public node limits its rate, and one of Base's answers a
+ * hash that it does not know yet with an error (unit/two-nodes.test.ts). Such an answer says nothing about the transaction,
+ * so the wait goes on until its time is over.
+ */
+async function receiptOf(
+  reader: Pick<PublicClient, "waitForTransactionReceipt">,
+  hash: Hex,
+  { forMs, pauseMs }: Wait,
+): Promise<TransactionReceipt> {
+  const end = Date.now() + forMs;
+  for (;;) {
+    try {
+      return await reader.waitForTransactionReceipt({
+        hash,
+        timeout: Math.max(1, end - Date.now()),
+      });
+    } catch (e) {
+      if (e instanceof WaitForTransactionReceiptTimeoutError || Date.now() + pauseMs >= end)
+        throw e;
+      await new Promise((r) => setTimeout(r, pauseMs));
+    }
+  }
+}
+
 /**
  * Waits on the site's own RPC. A reverted receipt, one sent to another contract than `to`, or one
  * `verify` rejects, throws. A wait that times out or loses the network is "unknown", never "failed":
@@ -238,16 +271,17 @@ export async function waitForHash(
     id?: string;
     to?: Address;
     verify?: (receipt: TransactionReceipt) => Promise<void>;
+    wait?: Wait;
   } = {},
 ): Promise<TransactionReceipt> {
   const base = { id: opts.id ?? stepId(label), label, hash };
   onStep({ ...base, status: "sent", block: null, error: null });
   let receipt: TransactionReceipt;
   try {
-    receipt = await d.reader.waitForTransactionReceipt({ hash });
+    receipt = await receiptOf(d.reader, hash, opts.wait ?? WAIT);
   } catch {
-    onStep({ ...base, status: "unknown", block: null, error: UNKNOWN_TEXT });
-    throw new TxError("network", null, UNKNOWN_TEXT, hash);
+    onStep({ ...base, status: "unknown", block: null, error: SENT_TEXT });
+    throw new TxError("network", null, SENT_TEXT, hash);
   }
   const block = Number(receipt.blockNumber);
   if (receipt.status !== "success") {

@@ -11,10 +11,12 @@ import ts from "typescript";
 import { contentSecurityPolicy } from "../../security-headers.mjs";
 import { type Live, LiveContext } from "../../src/app/context.ts";
 import { type StockAddresses, StockToken } from "../../src/app/RecordParts.tsx";
+import TxTracker from "../../src/app/TxTracker.tsx";
 import { OFFICIAL_X } from "../../src/links.js";
 import { chainFor } from "../../src/live/chains.ts";
 import { parseConfig } from "../../src/live/config.ts";
 import { formatUsdg } from "../../src/live/format.ts";
+import { SENT_TEXT } from "../../src/live/tx/send.ts";
 import { launch } from "../../src/markets.js";
 import {
   CHAIN_CLOCK,
@@ -74,9 +76,11 @@ describe("the old chain and the old coin", () => {
   test("are in no string of the site's source, the desk's included", () => {
     const found: string[] = [];
     for (const f of new Glob("**/*.{ts,tsx,js,jsx}").scanSync(SRC)) {
+      const code = readFileSync(join(SRC, f), "utf8");
+      if (!OLD.test(code)) continue; // parsed only when there is something to look at
       const source = ts.createSourceFile(
         f,
-        readFileSync(join(SRC, f), "utf8"),
+        code,
         ts.ScriptTarget.Latest,
         true,
         /x$/.test(f) ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
@@ -136,6 +140,22 @@ describe("the mainnet's build", () => {
           readFileSync(join(SRC, f), "utf8"),
         ),
       ]).toEqual([f, false]);
+  });
+
+  test("a transaction without a receipt yet is shown as sent, with its page on the explorer, and never as failed", () => {
+    const hash = `0x${"ab".repeat(32)}` as const;
+    for (const status of ["sent", "unknown"] as const) {
+      const error = status === "unknown" ? SENT_TEXT : null;
+      const steps = [{ id: "1", label: "Buy shares", hash, status, block: null, error }];
+      const html = renderToStaticMarkup(
+        <LiveContext.Provider value={{ cfg, steps, clearSteps() {} } as unknown as Live}>
+          <TxTracker />
+        </LiveContext.Provider>,
+      );
+      expect(html).toContain("Sent, waiting for confirmation");
+      expect(html).toContain(`href="https://basescan.org/tx/${hash}"`);
+      expect(html).not.toMatch(/fail/i);
+    }
   });
 
   test("the old chain's id builds no live site", () => {

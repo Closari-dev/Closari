@@ -1118,8 +1118,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         return ok(b, h);
       }
       if (r[0] === "settlements" && r.length === 3) {
-        const stored = JSON.parse(readFileSync(o.settlementPath, "utf8")) as Settlement;
-        const bundle = { ...stored, tokenIsView: false, stockToken: stored.token };
+        const bundle = JSON.parse(readFileSync(o.settlementPath, "utf8")) as Settlement;
         if (bundle.ticker !== (r[1] as string).toUpperCase() || bundle.date !== r[2])
           throw new HttpError("NOT_FOUND", "no settlement record");
         return ok(bundle, h);

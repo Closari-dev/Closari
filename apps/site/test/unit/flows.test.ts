@@ -9,6 +9,7 @@ import {
   hashDomain,
   type PublicClient,
   parseSignature,
+  WaitForTransactionReceiptTimeoutError,
   type WalletClient,
 } from "viem";
 import { type ApiClient, ApiError } from "../../src/live/api/client.ts";
@@ -304,7 +305,7 @@ function harness(o: Opts = {}) {
     },
     waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => {
       log.push("waitForTransactionReceipt");
-      if (o.receiptFails) throw new Error("timed out");
+      if (o.receiptFails) throw new WaitForTransactionReceiptTimeoutError({ hash: hash });
       return {
         status: o.receiptStatus ?? "success",
         blockNumber: 9n,
